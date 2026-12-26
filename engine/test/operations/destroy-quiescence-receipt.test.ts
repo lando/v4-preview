@@ -99,6 +99,11 @@ test.each(["accelerated", "ordinary", "no-observations"] as const)(
             ...(mode === "no-observations" ? {} : { shutdownObservations: observations }),
           };
         }),
+      prepareFileSyncTargets: () =>
+        Effect.sync(() => {
+          calls.push("ready");
+          return { targets: [] };
+        }),
       disposeFileSyncTargets: () =>
         Effect.sync(() => {
           calls.push("targets");
@@ -134,10 +139,9 @@ test.each(["accelerated", "ordinary", "no-observations"] as const)(
           Effect.provideService(
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
-              ...registry,
+              base: registry,
               select: () => Effect.succeed(provider),
-              resolveAppliedPlan: () => Effect.succeed(plan),
-              resolveTeardownEvidence: () => Effect.succeed({ kind: "applied" as const, plan }),
+              appliedState: () => Effect.succeed({ kind: "applied" as const, plan }),
             }),
           ),
         );
@@ -145,7 +149,7 @@ test.each(["accelerated", "ordinary", "no-observations"] as const)(
     );
     // Then terminal facts and sanitized diagnostics survive without later absence placeholders.
     expect(calls).toEqual(
-      mode === "ordinary" ? ["destroy"] : ["quiesce", "flush", "dispose", "targets", "destroy"],
+      mode === "ordinary" ? ["destroy"] : ["quiesce", "ready", "flush", "dispose", "targets", "destroy"],
     );
     expect(result.containers).toEqual(mode === "ordinary" ? undefined : [quiesced]);
     if (mode === "no-observations") expect(result).not.toHaveProperty("shutdownObservations");

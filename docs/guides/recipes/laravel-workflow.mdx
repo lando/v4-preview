@@ -7,7 +7,7 @@ tags: [docs, recipes, laravel, php, node, mariadb, redis]
 
 # Run the Laravel recipe
 
-Create a local Laravel environment with PHP, MariaDB, Redis, and Node. Run the commands from your host terminal, then scaffold Laravel below.
+Create a local Laravel environment with PHP, MariaDB, and Node, and add Redis if you want it. Run the commands from your host terminal, then scaffold Laravel below.
 
 ```sh
 lando init --recipe laravel --name=laravel-demo --yes
@@ -15,9 +15,9 @@ cd laravel-demo
 lando start
 ```
 
-The named init creates `laravel-demo/` and writes only `.lando.yml` there. Change into it before app commands. `--yes` keeps PHP 8.4, MariaDB 11.4, Composer 2, webroot `public`, no worker, and no scheduler. Apache is up after start. Drop a Laravel app in so `artisan` exists.
+The named init creates `laravel-demo/` and writes only `.lando.yml` there. Change into it before app commands. `--yes` keeps PHP 8.4, MariaDB 11.4, Composer 2, webroot `public`, no Redis, no worker, and no scheduler. Apache is up after start. Drop a Laravel app in so `artisan` exists.
 
-When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
+When the router serves HTTPS on a port other than 443, `lando info` includes that port in the URL, for example `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 ## Run Artisan, Composer, npm, and the clients
 
@@ -36,7 +36,6 @@ application and tools:
 ```sh
 lando artisan --version
 lando composer --version
-lando redis-cli ping
 lando mariadb
 ```
 
@@ -73,14 +72,14 @@ The appserver sets `uploadDirs: [storage]` beneath webroot `public` to keep PHP 
 
 | Piece | What you get |
 | --- | --- |
-| `appserver` | `php:8.4`, webroot `public`, Composer `2`, Apache on port `80`, depends on `database` and `cache` |
+| `appserver` | `php:8.4`, webroot `public`, Composer `2`, Apache on port `80`, depends on `database` (and `cache` with Redis) |
 | `database` | `type: mariadb:11.4` |
-| `cache` | `type: redis` |
+| `cache` (optional) | `type: redis` with `--answer=redis=true`, plus phpredis on `appserver` and `worker` |
 | `node` | `node:22`, no `command`, idle until `lando npm` runs |
 | `worker` (optional) | `php:8.4`, `via: cli`, `command: php artisan queue:work` with `--answer=worker=true` |
 | Tooling | `lando artisan` (`php artisan` from the app root, wherever you run it) and `lando composer` on `appserver`. The `node` service adds `lando npm` and `lando npx` |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `--answer=database=postgres:16` when you want Postgres instead.
+Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass `--answer=database=postgres:18` when you want Postgres instead. After init, set `recipe.options.database` in `.lando.yml`, restart, and run `lando artisan migrate` against the new, empty database; Lando doesn't move data between engines. See [Change recipe options after init](./recipe-options.mdx).
 
 ## Init, start, and tear down
 
@@ -94,9 +93,9 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `-
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.4\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb:11\\.4\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"cache\":\\s*\\{[^}]*\"type\":\\s*\"redis\"" } }} />
+      <Verify command={`lando app:config --jq '.result.landofile.services | has("cache")'`} expect={{ stdout: "false\n" }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"artisan\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"composer\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
+      <Verify command="lando help composer --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"appserver\"[\\s\\S]*\"program\":\\s*\"composer\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"node\":\\s*\\{[^}]*\"type\":\\s*\"node:22\"" } }} />
       <Verify command="lando help npm --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"node\"[\\s\\S]*\"program\":\\s*\"npm\"" } }} />
     </Step>
@@ -112,6 +111,27 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `-
       <Run command="lando destroy -y" />
     </Step>
   </Scenario>
+  <Scenario id="redis-option" layer="e2e" timeout={900000} render={false} reason="Without the option no Redis starts; with it, Laravel reads and writes Redis through phpredis from appserver and the worker (#4134)">
+    <Step name="without-redis">
+      <Run command="lando init . --recipe laravel --name=laravel-redis --yes" />
+      <Run command={`lando create-project laravel/laravel "^13"`} />
+      <Run command="lando start" />
+      <Verify command={`lando info --format=json --jq '[.result.services[].service] | sort | join(",")'`} expect={{ stdout: "appserver,database,node\n" }} />
+      <Verify command="lando exec appserver -- grep -c REDIS_HOST=cache .env" expectExit={1} expect={{ stdout: "0\n" }} />
+    </Step>
+    <Step name="turn-on-redis">
+      <Run command="lando app:config:set recipe.options.redis true" />
+      <Run command="lando app:config:set recipe.options.worker true" />
+      <Run command="lando restart" />
+      <Verify command={`lando artisan tinker --execute "Illuminate\\Support\\Facades\\Redis::set('greeting', 'hello'); echo Illuminate\\Support\\Facades\\Redis::get('greeting');"`} expect={{ stdout: { regex: "^hello\\s*$" } }} />
+      <Verify command="lando redis-cli ping" expect={{ stdout: { regex: "PONG" } }} />
+      <Verify command={`lando exec worker -- php artisan tinker --execute 'echo get_class(Illuminate\\Support\\Facades\\Redis::connection()->client()), " ", Illuminate\\Support\\Facades\\Redis::get("greeting");'`} expect={{ stdout: { regex: "^Redis hello\\s*$" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
   <Scenario id="worker-vendor-sharing" render={false} reason="The worker recipe authors no vendor mount entries and plans no vendor volume, so both services share the app mount">
     <Step name="scaffold-worker">
       <Run command="lando init --recipe laravel --name=laravel-worker --yes --answer=worker=true" />
@@ -121,6 +141,12 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `-
       <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "\"(includes|excludes)\":\\s*\\[\\s*\"vendor\"" } } }} />
       <Run command="lando app:cache:refresh" />
       <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"target\":\\s*\"/app/vendor\"" } } }} />
+    </Step>
+    <Step name="options-after-init">
+      <Run command="lando app:config:set recipe.options.scheduler true" />
+      <Run command="lando app:config:set recipe.options.worker false" />
+      <Run command="lando app:config:set recipe.options.database postgres:18" />
+      <Verify command={`lando app:config --format=json --jq '.result.landofile.services | [.appserver.schedule[0].name, has("worker"), .database.type]'`} expect={{ stdout: "[\"laravel-scheduler\",false,\"postgres:18\"]\n" }} />
     </Step>
   </Scenario>
 </Guide>
@@ -144,7 +170,7 @@ lando start
 ```
 
 `create-project` runs on `appserver`. Because the app is stopped, Lando first
-starts `appserver` and the services it depends on, `database` and `cache`. It
+starts `appserver` and `database`, which it depends on. It
 leaves the worker alone, because nothing `appserver` needs depends on it. The
 `lando start` that follows brings the worker up against an installed app.
 Check that it's processing the queue:
@@ -155,27 +181,25 @@ lando logs --service=worker
 
 The worker's `restart: unless-stopped` policy brings it back if it crashes later.
 
-## Run the Laravel scheduler
-
-The worker handles queued jobs. Laravel's task scheduler is separate: it expects `php artisan schedule:run` once a minute. Choose it at init with the same `--answer` flag the other options use:
+To add the worker to an app you already run, turn on the option and restart:
 
 ```sh
-lando init --recipe laravel --name=laravel-demo --yes --answer=scheduler=true
+lando app:config:set recipe.options.worker true
+lando restart
 ```
 
-That adds a `laravel-scheduler` job to `appserver` that runs every minute as `www-data`, the user your site's PHP runs as, so files the job writes stay writable by the site.
+If the queue's tables are missing, run your migrations with `lando artisan migrate`. The worker restarts until they exist, as it does on a new app.
 
-To add the job to an existing app, keep the `recipe:` block and the other generated keys, add it to `appserver` in `.lando.yml`, then run `lando restart`:
+## Run the Laravel scheduler
 
-```yaml
-services:
-  appserver:
-    schedule:
-      - name: laravel-scheduler
-        every: "* * * * *"
-        run: [php, /app/artisan, "schedule:run"]
-        user: www-data
+The worker handles queued jobs. Laravel's task scheduler is separate: it expects `php artisan schedule:run` once a minute. Turn on the `scheduler` option and restart:
+
+```sh
+lando app:config:set recipe.options.scheduler true
+lando restart
 ```
+
+For a new app, pass `--answer=scheduler=true` to `lando init` instead. Either way, `appserver` gets a `laravel-scheduler` job that runs every minute as `www-data`, the user your site's PHP runs as, so files the job writes stay writable by the site.
 
 Check that Lando sees the job, then run it once without waiting:
 
@@ -186,7 +210,7 @@ lando schedule:run laravel-scheduler
 
 Timed runs write their output to the job's sidecar, which shares the code and environment of `appserver`. Read it with `lando logs --service appserver-schedule-www-data`. See [Run scheduled jobs](../services/schedule.mdx) for users, timezones, and logs.
 
-## Connect Eloquent and Redis
+## Connect Eloquent
 
 The database settings are already in `.env`. Lando keeps a block in that file
 with `DB_CONNECTION` (`mysql` for MariaDB, `pgsql` for PostgreSQL), `DB_HOST`,
@@ -205,18 +229,45 @@ replace a variable the container already has.
 To change one of the block's values, add your own line below the block. Lando
 reconciles the block on each start and leaves a matching block untouched. [Write
 service settings to a dotenv file](../services/dotenv-files.mdx) covers the block
-in full. Point your Redis client at `cache`.
+in full.
 
-| Setting | MariaDB | Redis |
-| --- | --- | --- |
-| Host | `database` | `cache` |
-| Database | app name (here `laravel-demo`) | n/a |
-| User | `lando` | n/a (no auth) |
-| Password | `lando` | n/a |
-| Port | `3306` | `6379` |
+| Setting | MariaDB |
+| --- | --- |
+| Host | `database` |
+| Database | app name (here `laravel-demo`) |
+| User | `lando` |
+| Password | `lando` |
+| Port | `3306` |
 
 Use the service key `database`, not `127.0.0.1` or `localhost`, if you add
 your own connection lines. Root password is generated; you do not need it for Eloquent.
+
+## Use Redis
+
+Turn on the `redis` option in an app you already have, then restart it:
+
+```sh
+lando app:config:set recipe.options.redis true
+lando restart
+```
+
+For a new app, pass `--answer=redis=true` to `lando init` instead. Either way you get a `cache` service, the phpredis extension on `appserver` and the worker, and `REDIS_HOST=cache` in the block Lando keeps in `.env`. Laravel already uses phpredis and port `6379`, and the service has no password, so there is nothing else to set. Write and read a value:
+
+```sh
+lando artisan tinker --execute "Illuminate\Support\Facades\Redis::set('greeting', 'hello'); echo Illuminate\Support\Facades\Redis::get('greeting');"
+lando redis-cli ping
+```
+
+The first command prints `hello` and the second `PONG`. In your own code, import the facade with `use Illuminate\Support\Facades\Redis;`. Without that line, `Redis` is the PHP extension's class.
+
+Laravel keeps its cache and queue in the database until you say otherwise. To move them, change these lines in `.env`:
+
+```dotenv
+CACHE_STORE=redis
+QUEUE_CONNECTION=redis
+```
+
+Then run `lando restart` if you have a worker, because it reads `.env` once when it starts. To run the queue with a dashboard, see [Run Laravel Horizon queues on Redis](./laravel-horizon.mdx).
 
 ## Use SQLite
 
@@ -229,7 +280,7 @@ lando app:config:lint
 ```
 
 Follow the Laravel creation steps above, skipping `lando mariadb`. Composer creates and migrates
-`database/database.sqlite`; Lando writes only `DB_CONNECTION=sqlite` to `.env` and
+`database/database.sqlite`; Lando writes `DB_CONNECTION=sqlite` and no other `DB_*` setting to `.env`, and
 declares that file on `appserver`. There is no database service. An optional queue worker
 uses the same file and connection. After the app is running and the file exists,
 these commands export, import, and snapshot it. **Import replaces the database's
@@ -247,10 +298,10 @@ backups and restore behavior.
 ## Destroy the app
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-That removes containers and networks. Volumes stay unless you pass `--volumes` or `--purge`.
+This removes containers and networks. Without `--keep-data`, Lando also deletes the app's named data volumes, including any databases stored there.
 
 ## Next
 

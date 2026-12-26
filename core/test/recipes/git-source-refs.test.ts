@@ -15,7 +15,7 @@ import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { makeGitRecipeTransport, withRecipeSources } from "../_support/recipe-source-session.ts";
 
 const MANIFEST =
-  "id: remote\ntitle: Remote\ndescription: Ref fixture\nversion: 1.0.0\nconfig:\n  runtime: 4\n";
+  "id: remote\ntitle: Remote\ndescription: Ref fixture\nversion: 1.0.0\nconfig:\n  lando: ^4\n";
 const SHA = "a".repeat(40);
 const withRoot = async (body: (root: string) => Promise<void>): Promise<void> => {
   const root = await mkdtemp(join(tmpdir(), "lando-recipe-refs-"));
@@ -88,17 +88,19 @@ describe("recipe git ref propagation", () => {
             }),
           },
           async ({ session }) => {
-            const { resolution } = await acquireInitRecipe(
-              {
-                ...selector,
-                cwd: root,
-                sources: session,
-                privateFileAccess: ownerOnlyFileAccess,
-                recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized"),
-              },
-              parseInitSourceFlags(selector),
-              "recipe" in selector ? selector.recipe : selector.url,
-              undefined,
+            const { resolution } = await Effect.runPromise(
+              acquireInitRecipe(
+                {
+                  ...selector,
+                  cwd: root,
+                  sources: session,
+                  privateFileAccess: ownerOnlyFileAccess,
+                  recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized"),
+                },
+                parseInitSourceFlags(selector),
+                "recipe" in selector ? selector.recipe : selector.url,
+                undefined,
+              ),
             );
             expect(calls[0]).toMatchObject({ url: "https://github.com/owner/repo.git", ref: "release/web" });
             expect(resolution.source.id).toBe("remote");
@@ -207,7 +209,7 @@ describe("recipe git ref propagation", () => {
                 description: "c",
                 version: "1.0.0",
                 extends: "github:owner/repo@v9",
-                config: { runtime: 4 },
+                config: { lando: "^4" },
               },
               { sources: session, recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized") },
             ),

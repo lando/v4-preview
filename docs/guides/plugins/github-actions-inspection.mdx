@@ -262,7 +262,7 @@ directory you ran `lando` from.
     <Hidden reason="The topic and the command help name both commands and every list flag">
       <Step name="verify-help">
         <Verify command="lando help github-actions" expect={{ stdout: { regex: "\\n  github-actions:list  Inspect local GitHub Actions workflows without executing or fetching anything\\.\\n  github-actions:plan  Show which local GitHub Actions workflows" } }} />
-        <Verify command="lando github-actions:list --help" expect={{ stdout: { regex: "\\n  lando github-actions:list\\n[\\s\\S]*\\n  --root <value> Repository directory \\(defaults to invocation working directory\\)\\.\\n  --workflow <value> Exact \\.github/workflows/<filename>\\.yml or \\.yaml path; no glob patterns\\.\\n" } }} />
+        <Verify command="lando github-actions:list --help" expect={{ stdout: { regex: "\\n  lando github-actions:list \\[flags\\]\\n[\\s\\S]*\\n  --root <value>      Repository directory \\(defaults to invocation working directory\\)\\.\\n  --workflow <value>  Exact \\.github/workflows/<filename>\\.yml or \\.yaml path; no glob patterns\\.\\n" } }} />
       </Step>
     </Hidden>
     <Step name="inspect-two-workflows">

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import { CommandStdioError, SqlConfirmRequiredError } from "@lando/sdk/errors";
+import { CommandConfirmationError, CommandStdioError } from "@lando/sdk/errors";
 import { Cause, Effect, Exit, Option, Stream } from "effect";
 import { dbInputFromCommand } from "../src/command-input.ts";
 import { spec as exportSpec } from "../src/commands/export.ts";
@@ -9,7 +9,7 @@ import { spec as importSpec } from "../src/commands/import.ts";
 import { spec as seedSpec } from "../src/commands/seed.ts";
 import { executeDbCommand } from "../src/execute.ts";
 import { dumpCommand } from "../src/families.ts";
-import { cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";
+import { cleanupSqlTestDeps, makeSqlTestDeps, refuseConfirmation } from "./support/fakes.ts";
 
 afterEach(cleanupSqlTestDeps);
 
@@ -53,7 +53,6 @@ describe("db dump stdio", () => {
     // When
     const exit = await run(harness.deps, {
       action: "export",
-      yes: false,
       file: "-",
       stdio: {
         stdout: (chunk) =>
@@ -91,7 +90,6 @@ describe("db dump stdio", () => {
       // When
       const exit = await run(harness.deps, {
         action: "export",
-        yes: false,
         file: "-",
         compression,
         stdio: {
@@ -130,7 +128,6 @@ describe("db dump stdio", () => {
     // When
     const exit = await run(deps, {
       action: "export",
-      yes: false,
       file: "-",
       compression: "gzip",
       stdio: { stdout: () => Effect.interrupt },
@@ -153,7 +150,6 @@ describe("db dump stdio", () => {
     // When
     const exit = await run(harness.deps, {
       action: "export",
-      yes: false,
       file: "-",
       stdio: {
         stdout: (chunk) =>
@@ -175,32 +171,32 @@ describe("db dump stdio", () => {
     expect(harness.transfers()).toEqual([]);
   });
 
-  test("import - without --yes fails before reading stdin or counting", async () => {
+  test("import - asks for consent before reading stdin or counting", async () => {
     // Given
     let stdinPulled = false;
     const harness = makeSqlTestDeps({ password: SECRET, countStdout: "3" });
     // When
-    const exit = await run(harness.deps, {
-      action: "import",
-      yes: false,
-      file: "-",
-      stdio: {
-        stdin: Stream.unwrap(
-          Effect.sync(() => {
-            stdinPulled = true;
-            return Stream.succeed(new TextEncoder().encode("select 1;"));
-          }),
-        ),
+    const exit = await run(
+      { ...harness.deps, confirm: refuseConfirmation },
+      {
+        action: "import",
+        file: "-",
+        stdio: {
+          stdin: Stream.unwrap(
+            Effect.sync(() => {
+              stdinPulled = true;
+              return Stream.succeed(new TextEncoder().encode("select 1;"));
+            }),
+          ),
+        },
       },
-    });
+    );
     // Then
     expect(Exit.isFailure(exit)).toBe(true);
     if (!Exit.isFailure(exit)) return;
     const error = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
-    expect(error).toBeInstanceOf(SqlConfirmRequiredError);
-    if (!(error instanceof SqlConfirmRequiredError)) return;
-    expect(error.remediation).toContain("--yes");
-    expect(error.remediation.toLowerCase()).toContain("stdin");
+    expect(error).toBeInstanceOf(CommandConfirmationError);
+    expect(error).toMatchObject({ steps: ["Replace the data in database with the dump on stdin."] });
     expect(stdinPulled).toBe(false);
     expect(harness.countAttempts()).toBe(0);
     expect(harness.transfers()).toEqual([]);
@@ -233,7 +229,6 @@ describe("db dump stdio", () => {
       // When
       const exit = await run(deps, {
         action: "import",
-        yes: true,
         file: "-",
         stdio: { stdin: Stream.succeed(raw) },
       });
@@ -266,7 +261,6 @@ describe("db dump stdio", () => {
     // When
     const exit = await run(deps, {
       action: "seed",
-      yes: false,
       file: "-",
       stdio: { stdin: Stream.succeed(payload) },
     });
@@ -282,8 +276,8 @@ describe("db dump stdio", () => {
     // Given
     const harness = makeSqlTestDeps({ password: SECRET });
     // When
-    const exportExit = await run(harness.deps, { action: "export", yes: false, file: "-" });
-    const importExit = await run(harness.deps, { action: "import", yes: true, file: "-" });
+    const exportExit = await run(harness.deps, { action: "export", file: "-" });
+    const importExit = await run(harness.deps, { action: "import", file: "-" });
     // Then
     for (const [exit, stream] of [
       [exportExit, "stdout"],
@@ -311,7 +305,6 @@ describe("db dump stdio", () => {
     // When
     const exit = await run(harness.deps, {
       action: "export",
-      yes: false,
       file: "-",
       compressionLevel: 6,
       stdio: { stdout: () => Effect.void },
@@ -343,7 +336,6 @@ describe("db dump stdio", () => {
     // When
     const exit = await run(harness.deps, {
       action: "import",
-      yes: true,
       file: "-",
       stdio: { stdin: Stream.fail(failure) },
     });

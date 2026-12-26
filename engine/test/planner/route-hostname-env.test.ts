@@ -72,6 +72,7 @@ const planDocument = async (root: string, document: unknown, config?: GlobalConf
       const registry = yield* PluginRegistry;
       return yield* planApp(
         {
+          purpose: "create",
           landofile,
           providerCapabilities: TestRuntimeProvider.capabilities,
           appRoot: root,
@@ -103,7 +104,12 @@ test("records the filled key on the planned service so a hostname rewrite can fo
       Effect.gen(function* () {
         const registry = yield* PluginRegistry;
         return yield* planApp(
-          { landofile, providerCapabilities: TestRuntimeProvider.capabilities, appRoot: root },
+          {
+            purpose: "create",
+            landofile,
+            providerCapabilities: TestRuntimeProvider.capabilities,
+            appRoot: root,
+          },
           Layer.succeed(PluginRegistry, registry),
         );
       }).pipe(Effect.provide(Layer.mergeAll(PluginRegistryLayer.layer, BunFileSystem.layer))),
@@ -144,7 +150,12 @@ test("never names another service's route", async () => {
         const landofile = yield* compileTestLandofile(document, root);
         const registry = yield* PluginRegistry;
         return yield* planApp(
-          { landofile, providerCapabilities: TestRuntimeProvider.capabilities, appRoot: root },
+          {
+            purpose: "create",
+            landofile,
+            providerCapabilities: TestRuntimeProvider.capabilities,
+            appRoot: root,
+          },
           Layer.succeed(PluginRegistry, registry),
         );
       }).pipe(Effect.provide(Layer.mergeAll(PluginRegistryLayer.layer, BunFileSystem.layer))),
@@ -358,11 +369,16 @@ const planDependencyApp = async (root: string, document: unknown) => {
     Effect.gen(function* () {
       const registry = yield* PluginRegistry;
       return yield* planApp(
-        { landofile, providerCapabilities: TestRuntimeProvider.capabilities, appRoot: root },
+        {
+          purpose: "create",
+          landofile,
+          providerCapabilities: TestRuntimeProvider.capabilities,
+          appRoot: root,
+        },
         Layer.succeed(PluginRegistry, {
           ...registry,
           loadServiceType: () => Effect.succeed(dependencyServiceType),
-          loadServiceFeature: () => Effect.succeed(dependencyFeature),
+          loadServiceFeature: () => Effect.succeed({ definition: dependencyFeature, pluginId: "test" }),
         }),
       );
     }).pipe(Effect.provide(Layer.mergeAll(PluginRegistryLayer.layer, BunFileSystem.layer))),

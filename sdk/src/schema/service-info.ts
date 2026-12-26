@@ -2,11 +2,17 @@ import { Schema } from "effect";
 import { ServiceHomePlan } from "./app-plan.ts";
 import { ServiceCredsDisplay } from "./database-connection.ts";
 import { EndpointRef } from "./endpoint.ts";
+import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { HealthcheckPlan } from "./healthcheck-plan.ts";
 import { ListenerAuthority } from "./listener.ts";
 import { LogSourceStream } from "./log-source.ts";
 import { BindMountPlan } from "./mounts.ts";
-import { PortablePath, ProjectUserExplanation, ServiceProjectUser } from "./primitives.ts";
+import {
+  PortablePath,
+  ProjectUserExplanation,
+  ServiceProcessUser,
+  ServiceProjectUser,
+} from "./primitives.ts";
 import { ServiceConnection, ServiceState } from "./service-connection.ts";
 import { ServiceCreateConfig } from "./service-create-config.ts";
 import { ServiceInfoMount } from "./service-mount.ts";
@@ -53,23 +59,28 @@ export const ServiceInfoLogSource = Schema.Union([
 ]);
 export type ServiceInfoLogSource = typeof ServiceInfoLogSource.Type;
 
+export const ServiceReplacementReason = Schema.Literals([
+  "reconcile",
+  "config",
+  "park",
+  "unpark",
+  "publish-port",
+  "bind-source",
+  "network",
+  "host-port",
+  "secret-file",
+  "data-root",
+]);
+export type ServiceReplacementReason = typeof ServiceReplacementReason.Type;
+
 export const ServiceContainerChange = Schema.Struct({
   action: Schema.Literals(["kept", "started", "replaced", "created"]).annotate({
     description: "What apply did to the service container: kept, started in place, replaced, or created.",
   }),
   reason: Schema.optionalKey(
-    Schema.Literals([
-      "reconcile",
-      "config",
-      "park",
-      "unpark",
-      "publish-port",
-      "bind-source",
-      "network",
-      "host-port",
-    ]).annotate({
+    ServiceReplacementReason.annotate({
       description:
-        "Why an existing container was replaced: reconcile, create-config drift, parking the service (park) or running a parked service's own process again (unpark) when nothing else in its create config changed, published ports, a bind source, a missing network, or a taken host port. Absent for kept, started, and created containers.",
+        "Why an existing container was replaced: reconcile, create-config drift, parking the service (park) or running a parked service's own process again (unpark) when nothing else in its create config changed, published ports, a bind source, a missing network, a taken host port, a secret file whose value differs from the one the container holds, or a container from before Lando recorded which data root owns it. Absent for kept, started, and created containers.",
     }),
   ),
   anonymousVolumes: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
@@ -190,7 +201,10 @@ export const ServiceInfo = Schema.Struct({
   app: Schema.String.annotate({ description: "Application identifier." }),
   service: Schema.String.annotate({ description: "Service name within the application." }),
   api: Schema.Literal(4).annotate({ description: "Lando service API version." }),
-  type: Schema.String.annotate({ description: "Service type identifier." }),
+  type: Schema.String.annotate({
+    description:
+      "Service type identifier, or `unknown` for a container whose service no recorded start or current configuration describes.",
+  }),
   provider: Schema.String.annotate({ description: "Container runtime provider identifier." }),
   primary: Schema.Boolean.annotate({ description: "Whether this service is the app's primary service." }),
   status: ServiceState.annotate({ description: "Latest observed or supervised service state." }),
@@ -205,7 +219,14 @@ export const ServiceInfo = Schema.Struct({
   artifact: Schema.optionalKey(ServiceInfoArtifact).annotate({
     description: "Selected artifact identity without build context, arguments, or inline source.",
   }),
-  user: Schema.optionalKey(Schema.String).annotate({ description: "Planned container user." }),
+  user: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "Composed user input for the image USER and build key. See processUser for runtime identity.",
+  }),
+  processUser: Schema.optionalKey(ServiceProcessUser).annotate({
+    description:
+      "Planned main process identity: `project-user` or `user` with the account, or `image` to use the image's configured user.",
+  }),
   projectUser: Schema.optionalKey(ServiceProjectUser).annotate({
     description: "Realized project-user identity whose files belong to the host user.",
   }),
@@ -245,6 +266,26 @@ export const ServiceInfo = Schema.Struct({
   mounts: Schema.optionalKey(Schema.Array(ServiceInfoMount)).annotate({
     description: "Planned and runtime user mounts with explicit observation and storage lifetime evidence.",
   }),
+  secretFiles: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        target: PortablePath.annotate({
+          description: "File path inside the container.",
+          [SchemaNotCredentialAnnotationId]: true,
+        }),
+        name: Schema.String.annotate({
+          description: "Top-level secrets entry the file comes from.",
+          [SchemaNotCredentialAnnotationId]: true,
+        }),
+        source: Schema.Literals(["content", "file", "environment"]).annotate({
+          description:
+            "Kind of source: text built from secret store references, a host file, or a host variable.",
+        }),
+      }),
+    ),
+  ).annotate({
+    description: "Secrets delivered to the service as files, never their values.",
+  }),
   appMount: Schema.optionalKey(BindMountPlan).annotate({
     description: "Full resolved application source mount, absent when disabled.",
   }),
@@ -257,6 +298,14 @@ export const ServiceInfo = Schema.Struct({
   stop: Schema.optionalKey(ServiceStopObservation).annotate({
     description:
       "Stop signal and grace period the service container was created with, as the runtime reports them. Absent when the service has no container or the runtime reported neither; a Landofile change shows here only after the container is recreated.",
+  }),
+  exitCode: Schema.optionalKey(Schema.Int).annotate({
+    description:
+      "Code the service container's command exited with, from the same container inspection. Present only when that container has exited and the runtime reported a code. It is the raw code: a stop with SIGTERM usually reports 143 and a kill after the grace period 137.",
+  }),
+  oomKilled: Schema.optionalKey(Schema.Literal(true)).annotate({
+    description:
+      "The runtime reported that the exited container ran out of memory, from the same container inspection. Absent otherwise.",
   }),
   restartCount: Schema.optionalKey(
     Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),

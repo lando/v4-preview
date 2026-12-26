@@ -13,7 +13,23 @@ export const GuideId = patternString(KEBAB_CASE_ID_PATTERN, {
 }).annotate({ identifier: "GuideId" });
 export type GuideId = typeof GuideId.Type;
 
-export const GuidePlatform = Schema.Literals(["darwin", "linux", "win32", "wsl"]);
+export const GuidePlatform = Schema.Literals([
+  "darwin",
+  "darwin-x64",
+  "darwin-arm64",
+  "linux",
+  "linux-x64",
+  "linux-arm64",
+  "win32",
+  "win32-x64",
+  "win32-arm64",
+  "wsl",
+  "wsl-x64",
+  "wsl-arm64",
+]).annotate({
+  description:
+    "Host platform allowed to run a scenario. Add a CPU architecture (`linux-x64`) to require it. A `linux` entry also matches WSL hosts.",
+});
 export type GuidePlatform = typeof GuidePlatform.Type;
 
 const TabAxisValue = patternString(KEBAB_CASE_ID_PATTERN, {

@@ -1,4 +1,4 @@
-import { readProxyDefaultDomain } from "@lando/engine/config/proxy-default-domain";
+import { readRouterDefaultDomain } from "@lando/engine/config/router-default-domain";
 import { normalizeAppSlug } from "@lando/engine/planner/naming";
 import {
   type ExpressionContext,
@@ -7,21 +7,21 @@ import {
 } from "@lando/sdk/expressions";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import { SNAPSHOT_RENDER_BUDGET } from "@lando/sdk/recipes";
-import { AuthoringExpression, type GlobalConfig, type RouterConfig } from "@lando/sdk/schema";
+import { AbsolutePath, AuthoringExpression, type GlobalConfig } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import type { RecipeInitReview } from "../../recipes/prepared-init";
 
-export type InitReviewConfig = Pick<GlobalConfig, "proxy"> & { readonly router?: RouterConfig };
+export type InitReviewConfig = Pick<GlobalConfig, "router">;
 export const UNRESOLVED_REVIEW_SITE = Symbol("unresolved-review-site");
 export const INIT_REVIEW_LIMIT = 64;
 
 /** Evaluate only existing authored sites; strings produced by options stay inert. */
 export const reviewSites = (review: RecipeInitReview, config: InitReviewConfig | undefined) => {
-  const slug = normalizeAppSlug(review.appName, review.appRoot);
+  const slug = normalizeAppSlug(review.appName, AbsolutePath.make(review.appRoot));
   const recipe = "recipe" in review.source ? review.source.recipe : undefined;
   const context: ExpressionContext = {
     app: { name: slug, slug },
-    ...(config === undefined ? {} : { proxy: { defaultDomain: readProxyDefaultDomain(config) } }),
+    ...(config === undefined ? {} : { router: { defaultDomain: readRouterDefaultDomain(config) } }),
     ...(isPlainRecord(recipe) && "options" in recipe && isPlainRecord(recipe.options)
       ? { recipe: recipe.options }
       : {}),
@@ -29,7 +29,7 @@ export const reviewSites = (review: RecipeInitReview, config: InitReviewConfig |
   let remaining = INIT_REVIEW_LIMIT * 8;
   const value = (input: unknown): unknown => {
     if (!Schema.is(AuthoringExpression)(input)) return input;
-    if (--remaining < 0 || !expressionTouchesOnlyScopes(input.template, ["app", "recipe", "proxy"]))
+    if (--remaining < 0 || !expressionTouchesOnlyScopes(input.template, ["app", "recipe", "router"]))
       return UNRESOLVED_REVIEW_SITE;
     const evaluated = evaluateTemplateEither(input.template, context, { budget: SNAPSHOT_RENDER_BUDGET });
     return Result.isSuccess(evaluated) ? evaluated.success : UNRESOLVED_REVIEW_SITE;

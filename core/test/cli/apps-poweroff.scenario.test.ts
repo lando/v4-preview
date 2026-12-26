@@ -16,7 +16,7 @@ import {
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
 import { makeAppliedAppPlanFixture } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
-import { poweroff, renderPoweroffResult } from "../../src/cli/commands/poweroff.ts";
+import { buildPoweroffDocument, poweroff, renderPoweroffResult } from "../../src/cli/commands/poweroff.ts";
 import { makePoweroffFixture } from "./poweroff-support";
 
 const providerId = ProviderId.make("lando");
@@ -108,7 +108,7 @@ describe("apps:poweroff command", () => {
       appliedPlans: [planAt(dataRoot)],
       scratch: [scratchSummary(dataRoot)],
     });
-    const result = await Effect.runPromise(poweroff().pipe(Effect.provide(fixture.layer)));
+    const result = await Effect.runPromise(poweroff({ yes: true }).pipe(Effect.provide(fixture.layer)));
     expect(fixture.calls.slice(0, 3)).toEqual([
       `stop:${dataRoot}`,
       "scratch:scratch-1",
@@ -131,11 +131,13 @@ describe("apps:poweroff command", () => {
     const result = await Effect.runPromise(poweroff().pipe(Effect.provide(fixture.layer)));
     expect(fixture.calls.filter((call) => call === "runtime")).toHaveLength(1);
     expect(fixture.calls.at(-1)).toBe("runtime");
-    expect(result.runtimeServiceStopped).toBe(true);
-    expect(result.runtimeServicePid).toBe(4242);
+    expect(result.backgroundServices).toEqual({
+      stopped: [{ plugin: "@lando/test", pid: 4242 }],
+      notStopped: [],
+    });
   });
 
-  test("reports a runtime service that stays running", async () => {
+  test("lists what stopped and what is still running, and warns about the latter", async () => {
     const fixture = await makePoweroffFixture({ dataRoot });
     const layer = Layer.merge(
       fixture.layer,
@@ -143,18 +145,36 @@ describe("apps:poweroff command", () => {
         HostMaintenanceRegistry,
         HostMaintenanceRegistry.of({
           maintainers: [
+            { pluginId: "@lando/a", id: "a", teardown: () => Effect.succeed({ state: "stopped", pid: 1 }) },
             {
-              pluginId: "@lando/test",
-              id: "runtime",
-              teardown: () => Effect.succeed({ terminated: false }),
+              pluginId: "@lando/b",
+              id: "b",
+              teardown: () => Effect.succeed({ state: "running", executable: "/opt/b", pid: 2 }),
+            },
+            {
+              pluginId: "@lando/c",
+              id: "c",
+              teardown: () => Effect.succeed({ state: "running", executable: "/opt/c" }),
             },
           ],
         }),
       ),
     );
     const result = await Effect.runPromise(poweroff().pipe(Effect.provide(layer)));
-    expect(result.runtimeServiceStopped).toBe(false);
-    expect(result.runtimeServicePid).toBeUndefined();
+    expect(result.backgroundServices).toEqual({
+      stopped: [{ plugin: "@lando/a", pid: 1 }],
+      notStopped: [
+        { plugin: "@lando/b", executable: "/opt/b", pid: 2 },
+        { plugin: "@lando/c", executable: "/opt/c" },
+      ],
+    });
+    expect(renderPoweroffResult(result).split("\n").slice(-2)).toEqual([
+      "Stopped Lando's background services",
+      "Warning: /opt/b (process 2) and /opt/c are still running. End them, then run `lando poweroff` again.",
+    ]);
+    const document = buildPoweroffDocument(result);
+    expect(document.tone).toBe("warn");
+    expect(JSON.stringify(document)).toContain("/opt/b (process 2)");
   });
 
   test("runs host maintenance with runtime paths and reports its pid", async () => {
@@ -171,7 +191,7 @@ describe("apps:poweroff command", () => {
               id: "fake-runtime",
               teardown: (input) => {
                 teardownInputs.push(input);
-                return Effect.succeed({ terminated: true, pid: 4321 });
+                return Effect.succeed({ state: "stopped", pid: 4321 });
               },
             },
           ],
@@ -181,8 +201,7 @@ describe("apps:poweroff command", () => {
     const result = await Effect.runPromise(poweroff().pipe(Effect.provide(layer)));
     expect(teardownInputs).toHaveLength(1);
     expect(teardownInputs[0]?.paths.runtimeBinDir).toBe(join(dataRoot, "runtime", "bin"));
-    expect(result.runtimeServiceStopped).toBe(true);
-    expect(result.runtimeServicePid).toBe(4321);
+    expect(result.backgroundServices.stopped).toEqual([{ plugin: "@lando/test", pid: 4321 }]);
   });
 
   test("skips host maintenance when the registry is absent", async () => {
@@ -192,8 +211,7 @@ describe("apps:poweroff command", () => {
       Layer.succeed(HostMaintenanceRegistry, HostMaintenanceRegistry.of({ maintainers: [] })),
     );
     const result = await Effect.runPromise(poweroff().pipe(Effect.provide(layer)));
-    expect(result.runtimeServiceStopped).toBe(false);
-    expect(result.runtimeServicePid).toBeUndefined();
+    expect(result.backgroundServices).toEqual({ stopped: [], notStopped: [] });
   });
 
   test("respects --keep-global and --keep-scratch", async () => {
@@ -227,8 +245,7 @@ describe("apps:poweroff command", () => {
       ],
       keptGlobalApp: false,
       keptScratchApps: 0,
-      runtimeServiceStopped: true,
-      runtimeServicePid: 1234,
+      backgroundServices: { stopped: [{ plugin: "@lando/provider-lando", pid: 1234 }], notStopped: [] },
     });
 
     const notStopped = renderPoweroffResult({
@@ -244,7 +261,7 @@ describe("apps:poweroff command", () => {
       ],
       keptGlobalApp: false,
       keptScratchApps: 0,
-      runtimeServiceStopped: false,
+      backgroundServices: { stopped: [], notStopped: [] },
     });
     expect(stopped.split("\n")).toEqual([notStopped, expect.stringMatching(/\S/u)]);
   });

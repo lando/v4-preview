@@ -15,7 +15,7 @@ describe("router selection at bootstrap", () => {
     // Given: global config names a router no installed plugin contributes.
     const runtime = makeLandoRuntime({
       bootstrap: "app",
-      config: { defaultRouterService: "missing" },
+      config: { defaultRouter: "missing" },
       configSources: { user: false, env: false },
     });
 
@@ -36,7 +36,7 @@ describe("router selection at bootstrap", () => {
     onTestFinished(() => rm(dataRoot, { recursive: true, force: true }));
     const runtime = makeLandoRuntime({
       bootstrap: "app",
-      config: { defaultRouterService: "missing", userDataRoot: dataRoot },
+      config: { defaultRouter: "missing", userDataRoot: dataRoot },
       configSources: { user: false, env: false },
     });
     const owner = { id: AppId.make("demo"), ownerKey: appIdentityKey("owner", "/apps/demo") };

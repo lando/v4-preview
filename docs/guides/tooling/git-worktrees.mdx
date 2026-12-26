@@ -7,12 +7,11 @@ tags: [docs, tooling, git, database]
 
 # Run a git worktree as its own Lando app
 
-Give each `git worktree` its own app name, URL, and database, then copy the main checkout's data into it with one command. A feature branch, a hotfix, and a coding agent can each run a copy of the same repo at once. You need Lando 4 with a ready provider. The default provider is `lando` (managed Podman).
+Each `git worktree` runs as its own Lando app, with its own URL and database, and one command copies the main checkout's data into it. A feature branch, a hotfix, and a coding agent can each run a copy of the same repo at once. You need Lando 4 with a ready provider. The default provider is `lando` (managed Podman).
 
 The commands below use `shop` as the main checkout and `shop-feature` as the worktree, side by side in one parent folder. This is the main checkout's `.lando.yml`:
 
-```yaml
-name: shop
+```yaml fixture="shop-feature/.lando.yml"
 primary: web
 services:
   web:
@@ -24,11 +23,7 @@ services:
     type: postgres
 ```
 
-Ignore the per-checkout file once, in the main checkout's `.gitignore`. Every worktree shares it:
-
-```text
-.lando.local.yml
-```
+The Landofile sets no `name:`, so Lando names each app after its folder. That's all a worktree needs: a new folder is a new app. If your Landofile does set `name:`, do the one extra step in [Rename the worktree when the Landofile sets `name:`](#rename-the-worktree-when-the-landofile-sets-name).
 
 Keep the main app running. The worktree copies its database straight from the running containers, so there is no dump file to manage.
 
@@ -41,25 +36,35 @@ git worktree add ../shop-feature -b feature
 cd ../shop-feature
 ```
 
-The worktree has the same `.lando.yml`, so it also claims `name: shop`. Start it like that and Lando stops with a `VolumeOperationError`: the main checkout's folder already owns the volumes for that name. Two checkouts don't get to fight over one database.
-
-## Rename the worktree in `.lando.local.yml`
-
-Save this as `.lando.local.yml` in the worktree. The committed Landofile stays untouched:
-
-```yaml
-name: shop-feature
-```
-
-The new name gives the worktree its own containers, volumes, database, and hostname. That's the only change a worktree needs. In a worktree, `.git` is a one-line file that points at the main checkout's `.git` directory; on Linux, Lando mounts that directory into the container at the same path, so `git` works at `/app` like it does in the main checkout. See [Exclude paths from the app mount](../setup/file-sync-excludes.mdx#keep-git-metadata-available).
-
-Check the layer took:
+The worktree has the same `.lando.yml` in a folder called `shop-feature`, so its app is `shop-feature`. Check it:
 
 ```sh
 lando app:config --format=json
 ```
 
-`result.app` reads `shop-feature`.
+`result.app` reads `shop-feature`. The name gives the worktree its own containers, volumes, database, and hostname.
+
+Git works at `/app` in the worktree's containers, as it does in the main checkout. If Lando syncs your files with Mutagen, the default on Windows, add `includes: [.git]` to the app mount first, as [Keep Git metadata available](../setup/file-sync-excludes.mdx#keep-git-metadata-available) shows. That section also covers the few differences, such as pruning worktrees from the host.
+
+## Rename the worktree when the Landofile sets `name:`
+
+Skip this section if your Landofile has no `name:`.
+
+With `name: shop` in the committed `.lando.yml`, the worktree claims `shop` too. Start it like that and Lando stops with `AppIdCollisionError` before it changes anything, because the main checkout already uses the name. The error suggests a free name and the file to put it in. Two checkouts don't get to fight over one database.
+
+Save the name as `.lando.local.yml` in the worktree. The committed Landofile stays untouched:
+
+```yaml fixture="shop-feature-named/.lando.local.yml"
+name: shop-feature
+```
+
+Ignore that file once, in the main checkout's `.gitignore`. Every worktree shares it:
+
+```text
+.lando.local.yml
+```
+
+Run `lando app:config --format=json` again. `result.app` now reads `shop-feature`. [Name an app](../landofile/app-name-edge-cases.mdx#fix-a-name-thats-already-in-use) covers the error and its other fixes.
 
 ## Start the worktree
 
@@ -87,7 +92,7 @@ lando db:seed --from-app shop
 lando psql -tAc 'SELECT count(*) FROM products;'
 ```
 
-`--from-app` names a running app by its id, the `name` in its Landofile. Lando streams a logical dump out of that app's database container, through a checked temp file in its own scratch space, and into this one. Nothing lands in either checkout, and credentials never hit the command line. `--from-path ../shop` picks the source by folder instead, and `--from-service` picks the database service when the source has more than one. Both apps need the same database type and must be on the selected provider.
+`--from-app` names a running app by its id. That's the folder's name here, or the Landofile's `name:` when it sets one, as [a lowercase machine name](../landofile/app-name-edge-cases.mdx#read-the-planner-naming-rules). Lando streams a logical dump out of that app's database container, through a checked temp file in its own scratch space, and into this one. Nothing lands in either checkout, and credentials never hit the command line. `--from-path ../shop` picks the source by folder instead, and `--from-service` picks the database service when the source has more than one. Both apps need the same database type and must be on the selected provider.
 
 `db:seed` only loads into a database Lando freshly created that nothing has written to yet. No prompt, no `--yes`. Seed once. A second `db:seed` fails with `SqlSeedStateError`. Snapshot the seeded database so you can get back to it without the main checkout:
 
@@ -125,7 +130,7 @@ For snapshots, `--from-app` only matches checkouts of the same Git repository. T
 
 ## Remove the worktree
 
-Destroy the app before you delete its folder. `--volumes` deletes the worktree's database; drop it to keep the data. The worktree's snapshots outlive both. **Use `--purge` instead of `--volumes` to delete its catalogued snapshots too**, through each snapshot's recording provider. This also works after an earlier destroy left only ownership inventory. The main checkout's snapshots stay either way:
+Destroy the app before you delete its folder. A worktree removed with its app still in place leaves data behind, and the next worktree you add beside it [starts with a warning about that folder](../landofile/app-name-edge-cases.mdx#move-or-rename-an-apps-folder). **This deletes the worktree's database by default.** To keep it, replace `--volumes` with `--keep-data`. The worktree's snapshots outlive both. **Use `--purge` instead of `--volumes` to delete its catalogued snapshots too**, through each snapshot's recording provider. This also works after an earlier destroy left only ownership inventory. The main checkout's snapshots stay either way:
 
 ```sh
 lando destroy -y --volumes
@@ -160,6 +165,20 @@ Lando keeps the newest image it built for each service for up to seven days. For
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"app\":\\s*\"shop-feature\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DB_NAME\":\\s*\"\\{\\{ services\\.database\\.creds\\.database \\}\\}\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="worktree-local-name" render>
+    <Step name="scaffold">
+      <UseFixture name="shop-feature-named" />
+    </Step>
+    <Step name="confirm-config">
+      <Run command="lando app:config --format=json" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"app\":\\s*\"shop-feature\"" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />

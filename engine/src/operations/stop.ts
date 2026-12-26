@@ -19,13 +19,14 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Effect, Result } from "effect";
+import { Effect, Exit, Result } from "effect";
 
 import {
   type ResolvedAppTarget,
   resolveDesiredAppTarget,
   resolveDesiredAppTargetAtRoot,
 } from "../landofile/app-resolution.ts";
+import { runAllAndMergeFailures } from "../lifecycle/failure-compensation.ts";
 import { routeOwnerFromPlan, routeOwnerFromRoot } from "../lifecycle/route-owner.ts";
 import { withdrawOwnerRoutes } from "../lifecycle/route-withdrawal.ts";
 import {
@@ -34,14 +35,14 @@ import {
 } from "../lifecycle/volume-coordination.ts";
 import { planUsesEphemeralSteps } from "../planner/resource-capabilities.ts";
 import {
+  ProjectApprovalPrompt,
   ProjectApprovalRootPin,
-  ReserveProjectApprovalPrompt,
   missingProjectApproval,
   pinProjectApprovalRoot,
   verifyNativeProjectRootPin,
 } from "../project-approval/authorize.ts";
+import { STOP_EVENTS, askAboutEventSteps } from "../project-approval/plan-exposure.ts";
 import { TeardownProvider, requireOwningEngine, resolveAppPlacement } from "../providers/app-placement.ts";
-import { shellArg } from "../services/shell-quote.ts";
 import { readDiscardableStart } from "./accelerated-start-disposal.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import {
@@ -52,11 +53,21 @@ import {
   teardownResolutionAtRoot,
   validateResolvedAppTarget,
 } from "./applied-state-target.ts";
-import { landofilePresentAt, prepareLandofileEventPlan } from "./landofile-events.ts";
+import {
+  type PreparedLandofileEventPlan,
+  landofilePresentAt,
+  prepareLandofileEventPlan,
+} from "./landofile-events.ts";
+import { listLeftovers } from "./owned-containers.ts";
 import { validateRequested } from "./service-selection.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
-import { stopIdleApp } from "./stop-idle.ts";
-import { preflightStopApp, stopAppWithPlanUnlocked } from "./stop-internal.ts";
+import {
+  type StoppedRuntime,
+  preflightStopApp,
+  resolveStopEvidence,
+  runStopPlan,
+  stopAppWithPlanUnlocked,
+} from "./stop-internal.ts";
 import { journalPending, stopMissingRootStart } from "./stop-missing-root.ts";
 import { type StoppedRealizations, stopOrphans, stopSupersededRealizations } from "./stop-realizations.ts";
 import { withContainerReceipts } from "./stop-receipts.ts";
@@ -91,7 +102,6 @@ type StopExecution<E = never> = {
 type StopScope = {
   readonly root: AbsolutePath;
   readonly rootExists: boolean;
-  readonly retryCommand: string;
   readonly options: StopAppOptions;
   readonly desired: Effect.Effect<ResolvedAppTarget, StopAppError, StopAppServices>;
   /** The cwd command keeps its missing-Landofile error; an explicit root reports unchanged. */
@@ -124,8 +134,6 @@ const withSuperseded = (result: StopAppResult, superseded: StoppedRealizations |
         result.shutdownObservations,
       );
 
-type StoppedRuntime = { readonly result: StopAppResult; readonly plan: AppPlanBase };
-
 /** Shared stop body; callers hold the app mutation lock and decide what happens to routes. */
 const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
   options: StopAppOptions | undefined,
@@ -135,6 +143,7 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
   const registry = yield* RuntimeProviderRegistry;
   const stateStore = yield* StateStore;
   let superseded: StoppedRealizations | undefined;
+  let events: PreparedLandofileEventPlan | undefined;
   const requestedTarget = execution.revalidate ? yield* validateResolvedAppTarget(target) : target;
   const placement = yield* resolveAppPlacement(
     execution.reconcileApp ?? requestedTarget.app,
@@ -169,7 +178,18 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
   yield* requireOwningEngine(owningProvider, target.app.kind, [placement.plan, ...placement.superseded]);
   const selected = requestedStopServices(options);
   if (selected !== undefined) {
-    const services = yield* validateRequested(validatedTarget.plan, selected);
+    // Recorded names are checked without contacting the runtime; only another name may be a leftover.
+    const leftovers =
+      placement.plan === undefined ||
+      selected.every((name) => Object.hasOwn(validatedTarget.plan.services, name)) ||
+      (yield* owningProvider.getStatus).state === "idle"
+        ? []
+        : yield* listLeftovers(validatedTarget.plan, owningProvider);
+    const services = yield* validateRequested(
+      validatedTarget.plan,
+      selected,
+      leftovers.map(({ service }) => String(service)),
+    );
     const refusal = selectedStopRefusal({
       journal: pending !== null && pending.phase !== "completed" ? pending : undefined,
       rootExists: execution.missingRoot !== true,
@@ -188,11 +208,19 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
       ...validatedTarget.app,
       id: placement.plan?.id ?? placement.superseded[0]?.id ?? validatedTarget.app.id,
     });
-    yield* preflightStopApp(validatedTarget, runtimeState, execution.missingRoot === true);
+    yield* preflightStopApp(validatedTarget, {
+      evidence: execution.evidence ?? "teardown",
+      observedState: runtimeState,
+      missingRoot: execution.missingRoot === true,
+    });
     const previousProvider = yield* registry.select(
       placement.plan ?? placement.superseded[0] ?? validatedTarget.plan,
     );
     yield* requireOwningEngine(previousProvider, target.app.kind, placement.superseded);
+    if (placement.plan !== undefined && execution.runInitEvents !== false) {
+      events = yield* prepareLandofileEventPlan(eventTarget);
+      yield* askAboutEventSteps(events.resolved.plan, STOP_EVENTS);
+    }
     superseded = yield* stopSupersededRealizations(placement.superseded, previousProvider);
     // The kept earlier names stay applied until the next start or destroy retires them, and
     // without a realization under the current name nothing else runs at this root.
@@ -209,16 +237,11 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
     (pending === null || pending.phase === "completed") &&
     (execution.requireAppliedEvidence || superseded !== undefined)
   ) {
-    const evidence =
-      execution.evidence === "applied"
-        ? yield* registry
-            .resolveAppliedPlan(validatedTarget.plan.root, validatedTarget.app, "exact")
-            .pipe(
-              Effect.map((plan) =>
-                plan === undefined ? { kind: "absent" as const } : { kind: "applied" as const, plan },
-              ),
-            )
-        : yield* registry.resolveTeardownEvidence(validatedTarget.plan.root, validatedTarget.app);
+    const evidence = yield* resolveStopEvidence(
+      validatedTarget.plan.root,
+      validatedTarget.app,
+      execution.evidence ?? "teardown",
+    );
     switch (evidence.kind) {
       case "applied":
         break;
@@ -233,11 +256,29 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
       // An ownership inventory with no observed container has nothing left to stop.
       case "owned":
       case "absent": {
-        if (runtimeState === "idle")
-          yield* stopIdleApp(validatedTarget, yield* preflightStopApp(validatedTarget, runtimeState));
+        const stopped =
+          runtimeState === "idle"
+            ? yield* runStopPlan(
+                validatedTarget,
+                yield* preflightStopApp(validatedTarget, {
+                  evidence: execution.evidence ?? "teardown",
+                  observedState: runtimeState,
+                }),
+                { foreignRoot: validatedTarget.root },
+              )
+            : undefined;
         return {
           result: withSuperseded(
-            { app: validatedTarget.plan.name, outcome: "unchanged", servicesStopped: [], runtimeState },
+            {
+              app: validatedTarget.plan.name,
+              outcome: stopped !== undefined && stopped.servicesStopped.length > 0 ? "stopped" : "unchanged",
+              servicesStopped: stopped?.servicesStopped ?? [],
+              runtimeState,
+              ...(stopped?.containers === undefined ? {} : { containers: stopped.containers }),
+              ...(stopped?.shutdownObservations === undefined
+                ? {}
+                : { shutdownObservations: stopped.shutdownObservations }),
+            },
             superseded,
           ),
           plan: validatedTarget.plan,
@@ -253,15 +294,19 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
   const stopped = yield* runtimeState === "idle"
     ? stopAppWithPlanUnlocked(validatedTarget, {
         ...stopOptions,
-        prepared: yield* preflightStopApp(validatedTarget, runtimeState, execution.missingRoot === true),
+        prepared: yield* preflightStopApp(validatedTarget, {
+          evidence: execution.evidence ?? "teardown",
+          observedState: runtimeState,
+          missingRoot: execution.missingRoot === true,
+        }),
         eventTarget,
       })
     : Effect.gen(function* () {
         // The Landofile can mount a volume the applied plan lacks. An ephemeral step's one-off
         // needs it under these locks, so it is taken here in order with the rest. Its skip notice
         // waits for the preflight, which must refuse an untrusted stop before anything is published.
-        const events = yield* prepareLandofileEventPlan(eventTarget);
-        const eventPlan = events.resolved.plan;
+        const prepared = events ?? (yield* prepareLandofileEventPlan(eventTarget));
+        const eventPlan = prepared.resolved.plan;
         return yield* withPlanVolumeCoordination({
           plan: validatedTarget.plan,
           additionalPlans: [
@@ -272,16 +317,16 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
           stateStore,
           body: Effect.fnUntraced(function* () {
             yield* verifyActiveVolumeCoordination(provider);
-            const preflight = yield* preflightStopApp(
-              validatedTarget,
-              runtimeState,
-              execution.missingRoot === true,
-            );
+            const preflight = yield* preflightStopApp(validatedTarget, {
+              evidence: execution.evidence ?? "teardown",
+              observedState: runtimeState,
+              missingRoot: execution.missingRoot === true,
+            });
             return yield* stopAppWithPlanUnlocked(validatedTarget, {
               ...stopOptions,
               prepared: preflight,
               eventTarget,
-              events,
+              events: prepared,
             });
           }),
         });
@@ -298,10 +343,13 @@ const stopAppWithResolvedPlan = (
   withAppMutationLock(
     appLockTarget(target.plan),
     stopResolvedRuntime(options, target, execution).pipe(
-      Effect.tap(({ plan }) =>
+      Effect.tap(({ plan, completion = Exit.void }) =>
         requestedStopServices(options) === undefined
-          ? withdrawOwnerRoutes(routeOwnerFromPlan(plan))
-          : Effect.void,
+          ? runAllAndMergeFailures<SdkStopAppError, StopAppServices>([
+              completion,
+              withdrawOwnerRoutes(routeOwnerFromPlan(plan)),
+            ])
+          : completion,
       ),
     ),
   );
@@ -310,7 +358,10 @@ const haltResolvedRuntime = <E>(
   target: ResolvedAppTarget,
   execution: StopExecution<E>,
 ): Effect.Effect<StoppedRuntime, SdkStopAppError | E, StopAppServices> =>
-  withAppMutationLock(appLockTarget(target.plan), stopResolvedRuntime({}, target, execution));
+  withAppMutationLock(
+    appLockTarget(target.plan),
+    stopResolvedRuntime({}, target, execution).pipe(Effect.tap(({ completion = Exit.void }) => completion)),
+  );
 
 /**
  * Halts the app runtime for restart and rebuild. Containers are stopped and kept, and published
@@ -326,7 +377,7 @@ export const haltAppRuntime = Effect.fn("AppOperation.haltRuntime")(function* <E
   StopAppServices
 > {
   return yield* target === undefined
-    ? resolveDesiredAppTarget("available").pipe(
+    ? resolveDesiredAppTarget("available", "existing").pipe(
         Effect.flatMap((resolved) =>
           haltResolvedRuntime<E>(resolved, {
             revalidate: false,
@@ -374,7 +425,8 @@ const stopRetainedStart = Effect.fnUntraced(function* (
         engineId: pending.engineId,
         sessionRef: pending.appId,
         message: "The desired app root differs from the pending stop target.",
-        remediation: "Restore the matching Landofile and run `lando stop` in the recorded app root.",
+        remediation:
+          "Restore the matching Landofile for the recorded app root, then run the same command again.",
       }),
     );
   }
@@ -384,7 +436,8 @@ const stopRetainedStart = Effect.fnUntraced(function* (
         engineId: pending.engineId,
         sessionRef: pending.appId,
         message: "The desired app identity differs from pending applied runtime state.",
-        remediation: "Restore the matching Landofile and retry `lando stop` in the recorded app root.",
+        remediation:
+          "Restore the matching Landofile for the recorded app root, then run the same command again.",
       }),
     );
   }
@@ -509,12 +562,11 @@ const stopAtRoot = Effect.fnUntraced(function* <E, R>(
           {
             root,
             rootExists,
-            retryCommand: mode === "poweroff" ? "lando poweroff" : `lando stop --root ${shellArg(root)}`,
             options,
             desired:
               mode === "cwd"
-                ? resolveDesiredAppTarget("available")
-                : resolveDesiredAppTargetAtRoot(root, "available"),
+                ? resolveDesiredAppTarget("available", "existing")
+                : resolveDesiredAppTargetAtRoot(root, "available", "existing"),
             loadDesiredOnAbsent: mode === "cwd",
           },
           resolution,
@@ -536,7 +588,7 @@ const stopAtRoot = Effect.fnUntraced(function* <E, R>(
       });
       return yield* stop.pipe(
         Effect.provideService(ProjectApprovalRootPin, pin),
-        Effect.provideService(ReserveProjectApprovalPrompt, () => false),
+        Effect.provideService(ProjectApprovalPrompt, { allowed: false }),
       );
     }),
   );

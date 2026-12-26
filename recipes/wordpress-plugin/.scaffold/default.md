@@ -30,7 +30,7 @@ lando info
 Composer 2. The first `lando start` downloads WordPress and its bundled themes
 into the volume, skipping bundled plugins. It installs your checkout's Composer
 dependencies before activation. This can take a few minutes. `lando info` shows
-the site URL.
+the HTTPS site URL. HTTP requests redirect to HTTPS.
 
 Check that WordPress activated the checkout:
 
@@ -72,7 +72,9 @@ password back, not the one you set.
 
 To pick nginx plus FPM, another PHP, another database, or another WordPress
 version, pass more `--answer` flags to the init command. Run this instead of
-the first init command, not after it.
+the first init command, not after it. In an app you already initialized, change
+the answer under `recipe.options` in `.lando.yml` and run `lando restart`. See
+[Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/).
 
 Choose a MariaDB (10.11, 11.4, 11.8) or MySQL (8.0, 8.4, 9.7) version
 that matches your app. For example, use `--answer=database=mysql:8.4`.
@@ -92,10 +94,10 @@ WordPress and your plugin or theme support.
 
 ## Next
 
-[Develop a WordPress plugin or theme](../../../docs/guides/recipes/wordpress-plugin-workflow.mdx)
-picks up from here: [edit code and reload](../../../docs/guides/recipes/wordpress-plugin-workflow.mdx#edit-code-and-reload),
-[run your PHPUnit tests](../../../docs/guides/recipes/wordpress-plugin-workflow.mdx#run-the-phpunit-tests),
-and [apply Composer, WordPress version, slug, or database changes](../../../docs/guides/recipes/wordpress-plugin-workflow.mdx#apply-a-change).
+[Develop a WordPress plugin or theme](https://lando.github.io/v4-preview/guides/recipes/wordpress-plugin-workflow/)
+picks up from here: [edit code and reload](https://lando.github.io/v4-preview/guides/recipes/wordpress-plugin-workflow/#edit-code-and-reload),
+[run your PHPUnit tests](https://lando.github.io/v4-preview/guides/recipes/wordpress-plugin-workflow/#run-the-phpunit-tests),
+and [apply Composer, WordPress version, slug, or database changes](https://lando.github.io/v4-preview/guides/recipes/wordpress-plugin-workflow/#apply-a-change).
 
-`lando destroy -y` removes the app containers and networks and keeps its named
+`lando destroy --keep-data` removes containers and networks but keeps named data
 volumes, including the WordPress site at `/app`.

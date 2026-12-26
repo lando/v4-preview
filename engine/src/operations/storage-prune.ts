@@ -9,8 +9,9 @@ import {
   reloadAppTarget,
   resolveDesiredAppTargetReadOnly,
 } from "../landofile/app-resolution.ts";
-import { withHeldVolumesRemoved, withPlanVolumeCoordination } from "../lifecycle/volume-coordination.ts";
+import { withPlanVolumeCoordination } from "../lifecycle/volume-coordination.ts";
 import { inUseHolders } from "../lifecycle/volume-delete-refusal.ts";
+import { withHeldVolumesRemoved } from "../lifecycle/volume-removal.ts";
 import { interruptOnAbort } from "../subsystems/healthcheck/attempt.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import type { StorageOwner } from "./storage-holders.ts";
@@ -33,19 +34,23 @@ export const previewStoragePrune = Effect.fn("StoragePrune.preview")(function* (
   target?: ResolvedAppTarget,
   options?: { readonly prepare?: true },
 ) {
-  const initial = target ?? (yield* resolveDesiredAppTargetReadOnly);
+  const initial = target ?? (yield* resolveDesiredAppTargetReadOnly("existing"));
   const { plan, rows } =
     options?.prepare === true
       ? yield* withAppMutationLock(
           appLockTarget(initial.plan),
-          reloadAppTarget(initial, { readOnly: true, capabilities: "available" }).pipe(
+          reloadAppTarget(initial, { readOnly: true, capabilities: "available", purpose: "existing" }).pipe(
             Effect.flatMap((current) => observePruneTarget(current, "prepare")),
           ),
         )
       : yield* observePruneTarget(
           target === undefined
             ? initial
-            : yield* reloadAppTarget(target, { readOnly: true, capabilities: "available" }),
+            : yield* reloadAppTarget(target, {
+                readOnly: true,
+                capabilities: "available",
+                purpose: "existing",
+              }),
           "observe",
         );
   const volumes: readonly ListedVolume[] = rows.map(({ listed }) => listed);
@@ -86,7 +91,7 @@ const removeCandidate = Effect.fnUntraced(function* (input: {
         )
         .pipe(Effect.catchTag("EventError", () => Effect.void)),
     onAttempt: () => Ref.update(progress, ({ deleted }) => ({ deleted, pending: name })),
-    onInUse: () => Ref.update(progress, ({ deleted }) => ({ deleted })),
+    onNotDeleted: () => Ref.update(progress, ({ deleted }) => ({ deleted })),
     // The shared delete retires this generation's initialization receipt. The provider's ownership
     // inventory keeps the volume's member until a volume-removing destroy observes it absent and
     // retires it.
@@ -145,7 +150,7 @@ const executePrune = Effect.fnUntraced(function* (input: {
   readonly progress: Ref.Ref<DeletionProgress>;
 }) {
   const owner = yield* observePruneTarget(
-    yield* reloadAppTarget(input.initial, { readOnly: true, capabilities: "available" }),
+    yield* reloadAppTarget(input.initial, { readOnly: true, capabilities: "available", purpose: "existing" }),
     "prepare",
   );
   const { plan, provider, rows } = owner;
@@ -227,7 +232,7 @@ export const pruneAppStorage = Effect.fn("StoragePrune.run")(function* (
   options?: PruneStorageOptions,
   target?: ResolvedAppTarget,
 ) {
-  const initial = target ?? (yield* resolveDesiredAppTargetReadOnly);
+  const initial = target ?? (yield* resolveDesiredAppTargetReadOnly("existing"));
   const progress = yield* Ref.make<DeletionProgress>({ deleted: [] });
   const run = withAppMutationLock(
     appLockTarget(initial.plan),

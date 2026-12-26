@@ -1,0 +1,27 @@
+id: optional-unguarded
+title: T
+description: D.
+version: 1.0.0
+options:
+  worker:
+    type:
+      kind: boolean
+    default: false
+  mode:
+    type:
+      kind: optional
+      inner:
+        kind: boolean
+config:
+  services:
+    tools:
+      type: lando
+      image: busybox:1.37
+      command: sleep infinity
+variants:
+  - when: "{{ recipe.mode }}"
+    config:
+      services:
+        w:
+          type: lando
+          image: busybox:1.37

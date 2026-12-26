@@ -28,7 +28,7 @@ const missingRouter = makeUnavailableRouter(
   new ProxyError({
     message: "Router service missing is not installed.",
     proxyId: "missing",
-    remediation: "Install a RouterService plugin or configure `defaultRouterService` to an installed id.",
+    remediation: "Install a RouterService plugin or configure `defaultRouter` to an installed id.",
   }),
 );
 
@@ -134,7 +134,7 @@ test("#2138 a selected global start refuses when sibling reconciliation joins a 
     RuntimeProviderRegistry,
     Effect.map(RuntimeProviderRegistry, (registry) =>
       makeTestRuntimeProviderRegistry({
-        ...registry,
+        base: registry,
         select: (target) =>
           Effect.map(registry.select(target), (provider) => ({
             ...provider,
@@ -178,7 +178,6 @@ test("#2147 globalRestart and globalRebuild revalidate a router whose backing se
     ...TestRouterService,
     id: "custom",
     prepare: () => Effect.die("Explicit global lifecycle must not prepare router ports."),
-    setup: () => Effect.die("Explicit global lifecycle must not acquire router ports."),
     status: Effect.sync(() => {
       calls.push("status");
       return { state: "running" as const, authorities: [], configuredApps: [] };

@@ -1,7 +1,9 @@
 import { closeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { appRootFingerprint } from "@lando/paths";
 import { createStandaloneRedactor } from "@lando/redaction/service";
+import type { AppRef } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Schema } from "effect";
@@ -19,6 +21,8 @@ export interface DetachedWorkerProcess<Ready> {
 export interface DetachedWorkerSpawnSpec {
   readonly redactor?: Redactor;
   readonly argv: ReadonlyArray<string>;
+  /** The app the worker serves; it names the log. */
+  readonly app?: Pick<AppRef, "id" | "root">;
   readonly logsDir?: string;
   readonly env?: Readonly<Record<string, string>>;
   readonly privateFileAccess?: PrivateFileAccess;
@@ -127,26 +131,22 @@ const textFromStreamUntilLine = async (
   }
 };
 
-const workerLogLabel = (argv: ReadonlyArray<string>): string => {
-  const appIdIndex = argv.indexOf("--app-id");
-  const appId = appIdIndex >= 0 ? argv[appIdIndex + 1] : undefined;
-  if (appId !== undefined && appId.length > 0) return appId;
-  return String(process.pid);
-};
+// The folder digest keeps apps that share a name apart, and lets destroy find the log.
+const workerLogLabel = (app: DetachedWorkerSpawnSpec["app"]): string =>
+  app === undefined
+    ? String(process.pid)
+    : `${app.id.replace(/[^\w.-]/g, "_")}-${appRootFingerprint(app.root)}`;
 
 export const spawnDetachedWorker = async <Ready, Encoded>(
   spec: DetachedWorkerSpawnSpec,
   options: DetachedWorkerOptions<Ready, Encoded>,
 ): Promise<DetachedWorkerProcess<Ready>> => {
-  const sourceEnv = { ...(spec.env ?? process.env) };
-  const redactor = spec.redactor ?? createStandaloneRedactor("secrets", { sourceEnv });
+  const hostEnv = { ...(spec.env ?? process.env) };
+  const redactor = spec.redactor ?? createStandaloneRedactor("secrets", { hostEnv });
   // File-backed stderr: detached workers outlive the parent, so a pipe SIGPIPEs
   // after start. Keep writing to logsDir for the worker lifetime.
   const logsDir = spec.logsDir || join(tmpdir(), `lando-${options.logLabel}-worker-logs`);
-  const logPath = join(
-    logsDir,
-    `${options.logLabel}-worker-${workerLogLabel(spec.argv).replace(/[^\w.-]/g, "_")}.log`,
-  );
+  const logPath = join(logsDir, `${options.logLabel}-worker-${workerLogLabel(spec.app)}.log`);
   const stderrFd = await openWorkerLog(logsDir, logPath, spec.privateFileAccess);
   const proc = (() => {
     try {
@@ -155,7 +155,7 @@ export const spawnDetachedWorker = async <Ready, Encoded>(
         stdout: "pipe",
         stderr: stderrFd,
         detached: true,
-        env: sourceEnv,
+        env: hostEnv,
       });
     } finally {
       closeSync(stderrFd);

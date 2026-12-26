@@ -8,7 +8,9 @@ import {
   assertDerivedCodegen,
   derivedCodegenMessage,
   isModuleResolveError,
+  isStaleGeneratedModuleError,
   missingDerivedCodegen,
+  staleGeneratedCodegenMessage,
 } from "../../bin/derived-codegen.ts";
 
 const roots: string[] = [];
@@ -57,6 +59,20 @@ describe("require-derived-codegen", () => {
     expect(isModuleResolveError(new Error(recipesMsg))).toBe(true);
     expect(isModuleResolveError(other)).toBe(false);
     expect(isModuleResolveError("Cannot find module")).toBe(false);
+  });
+
+  test("stale generated module resolve errors get codegen guidance (#2240)", () => {
+    const stale = new Error(
+      "Cannot find module './moved.ts' imported from /repo/core/src/plugins/generated/bundled.ts",
+    );
+    const windows = new Error(
+      "Cannot find module './moved.ts' imported from C:\\repo\\core\\src\\cli\\generated\\setup.ts",
+    );
+    const ordinary = new Error("Cannot find module './moved.ts' imported from /repo/core/src/cli/run.ts");
+    expect(isStaleGeneratedModuleError(stale)).toBe(true);
+    expect(isStaleGeneratedModuleError(windows)).toBe(true);
+    expect(isStaleGeneratedModuleError(ordinary)).toBe(false);
+    expect(staleGeneratedCodegenMessage()).toContain("bun run codegen");
   });
 
   test(

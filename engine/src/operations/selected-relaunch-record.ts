@@ -17,7 +17,9 @@ export const selectedAppliedRecord = (
   const { fileSyncPolicy, primaryService, ...planLevel } = desired;
   const selected = new Set(Object.keys(runtime.services));
   const routes = [
-    ...(applied?.routes ?? []).filter((route) => !selected.has(route.service)),
+    ...(applied?.routes ?? []).filter(
+      ({ service }) => !selected.has(service) && Object.hasOwn(applied?.services ?? {}, service),
+    ),
     ...desired.routes.filter((route) => selected.has(route.service)),
   ];
   const routeKeys = routes.map(canonicalJson);

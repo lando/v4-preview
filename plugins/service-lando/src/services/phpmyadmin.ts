@@ -1,5 +1,5 @@
 import { AppFeatureSelectorMatchedNothingError, type PhpMyAdminHostsCredsError } from "@lando/sdk/errors";
-import { PortNumber, type ServiceConfig, ServiceName } from "@lando/sdk/schema";
+import { PortNumber, type ServiceConfig, ServiceName, withDefaultTlsCert } from "@lando/sdk/schema";
 import { PhpMyAdminServiceConfig } from "@lando/sdk/schema/services/phpmyadmin";
 import type {
   AppFeatureContext,
@@ -33,7 +33,7 @@ export const PHPMYADMIN_LISTENER = {
   daemon: "phpMyAdmin",
   when: "All phpMyAdmin services",
 } as const;
-const DB_TYPES = ["mysql", "mysql:8.0", "mysql:8.4", "mysql:9.7", "mariadb"] as const;
+const DB_TYPES = ["mysql", "mariadb"] as const;
 const VERSIONS = ["5", "latest"] as const;
 const ARTIFACTS = {
   "5": "phpmyadmin:5",
@@ -93,10 +93,9 @@ const makePhpMyAdminServiceType = (id: string, image: string): ServiceType => ({
       return {
         base: "lando",
         normalizedConfig: {
-          ...input.service,
+          ...withDefaultTlsCert(input.service),
           type: "phpmyadmin",
           image: input.service.image ?? image,
-          certs: input.service.certs ?? true,
         },
         features: [{ id: PHPMYADMIN_FEATURE_ID }],
       };
@@ -177,8 +176,7 @@ const applyPhpMyAdminWire = (ctx: AppFeatureContext): Effect.Effect<void, PhpMyA
     }
   }
 
-  ctx.forEachSelected((mutator) => {
-    if (mutator.service.serviceType !== "phpmyadmin") return;
+  ctx.forEachMutable((mutator) => {
     const override = authored.get(mutator.service.serviceName);
     if (override !== undefined) {
       applyPmaEnv(mutator, override, override.creds);
@@ -194,6 +192,7 @@ export const phpMyAdminWireFeature: AppFeatureDefinition = {
   priority: 100,
   activatedBy: { services: { type: "phpmyadmin" } },
   selectors: { types: ["phpmyadmin", ...DB_TYPES] },
+  mutates: { types: ["phpmyadmin"] },
   apply: Effect.fn("PhpMyAdminWireFeature.apply")(function* (ctx) {
     const needsDiscovery = ctx.selected.some(
       (view) => view.serviceType === "phpmyadmin" && authoredHosts(view.normalizedConfig) === undefined,

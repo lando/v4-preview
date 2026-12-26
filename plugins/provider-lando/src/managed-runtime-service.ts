@@ -8,12 +8,18 @@ import {
   managedPodmanSocketUrl,
 } from "@lando/container-runtime/podman/managed-invocation";
 import {
-  managedRuntimeDirForTeardown,
+  type ManagedRuntimeDirSeams,
+  managedRuntimeBaseRemediation,
+} from "@lando/container-runtime/podman/managed-runtime-base";
+import {
+  assertManagedRuntimeBaseUsable,
+  resolveManagedRuntimeTeardown,
   terminateManagedPause,
 } from "@lando/container-runtime/podman/managed-runtime-dir";
+import type { HostTeardownResult } from "@lando/sdk/plugins";
 import { type RetryPolicy, runProbe } from "@lando/sdk/probe";
 import { type HostPlatform, hostPlatformFamily } from "@lando/sdk/schema";
-import { Duration, Effect, Schema } from "effect";
+import { Duration, Effect, Result, Schema } from "effect";
 import {
   type ExecConmonReaper,
   managedConmonPathForPodman,
@@ -63,11 +69,17 @@ export interface RuntimeServiceSeams {
   readonly execConmon?: ExecConmonReaper;
   readonly apiClient?: (socketPath: string) => EngineHttpApi;
   readonly terminationPolicy?: RetryPolicy;
+  /** Invocation env for the unrecorded runtime base fallback; never ambient process.env. */
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly runtimeDirSeams?: ManagedRuntimeDirSeams;
   readonly privateRuntimeDir?: (runtimeDir: string) => Effect.Effect<string | undefined>;
   readonly terminatePause?: (privateRuntimeDir: string) => Effect.Effect<boolean>;
 }
 
-type TerminationResult = { readonly terminated: boolean; readonly pid?: number; readonly quiescent?: true };
+type TerminationResult = HostTeardownResult & {
+  readonly quiescent?: true;
+  readonly warning?: string;
+};
 
 const pidPattern = /^\d+$/u;
 const emptyArgv: ReadonlyArray<string> = [];
@@ -215,8 +227,8 @@ export const terminateOwnedRuntimeService = Effect.fn("ProviderLando.terminateOw
     const pid = yield* ownedRuntimePid(spec, processSeam);
     let quiescent = false;
     let exited = false;
-    const result = yield* Effect.gen(function* () {
-      if (pid === undefined) return { terminated: false };
+    const result = yield* Effect.gen(function* (): Effect.fn.Return<HostTeardownResult> {
+      if (pid === undefined) return { state: "idle" };
 
       const api = (seams.apiClient ?? defaultApiClient)(spec.socketPath);
       quiescent = yield* Effect.gen(function* () {
@@ -252,11 +264,14 @@ export const terminateOwnedRuntimeService = Effect.fn("ProviderLando.terminateOw
           processSeam.isAlive(pid),
         ).pipe(Effect.catch(() => Effect.succeed(undefined)));
         exited = probe?.outcome === "green";
+      } else {
+        // It may have exited before the signal reached it.
+        exited = !(yield* processSeam.isAlive(pid).pipe(Effect.catch(() => Effect.succeed(true))));
       }
-      return terminated ? { terminated: true, pid } : { terminated: false, pid };
+      return exited ? { state: "stopped", pid } : { state: "running", executable: spec.command, pid };
     });
 
-    if (result.terminated && exited) {
+    if (exited) {
       yield* bestEffortUnlink(fsSeam, spec.socketPath);
       yield* bestEffortUnlink(fsSeam, spec.pidPath);
     }
@@ -268,8 +283,39 @@ export const terminateOwnedRuntimeService = Effect.fn("ProviderLando.terminateOw
 
     if (quiescent && exited) {
       const runtimeDir = dirname(dirname(spec.command));
-      const privateDir = yield* (seams.privateRuntimeDir ?? managedRuntimeDirForTeardown)(runtimeDir);
+      const runtimeDirSeams = {
+        ...(seams.runtimeDirSeams ?? {}),
+        ...(seams.env === undefined ? {} : { env: seams.env }),
+      };
+      let privateDir: string | undefined;
+      if (seams.privateRuntimeDir !== undefined) {
+        privateDir = yield* seams.privateRuntimeDir(runtimeDir);
+      } else {
+        const resolved = yield* Effect.result(resolveManagedRuntimeTeardown(runtimeDir, runtimeDirSeams));
+        if (Result.isFailure(resolved)) {
+          return {
+            ...result,
+            warning: `Skipped private pause cleanup because the selected runtime directory is not readable: ${resolved.failure.remediation}`,
+          };
+        }
+        privateDir = resolved.success.privateRuntimeDir;
+        if (privateDir === undefined) {
+          if (resolved.success.rejected.length === 0) return result;
+          return {
+            ...result,
+            warning: `Skipped private pause cleanup because no private runtime directory base is usable: ${managedRuntimeBaseRemediation(resolved.success.rejected)}`,
+          };
+        }
+      }
       if (privateDir === undefined) return result;
+      // Poweroff is a destructive cleanup: revalidate the selected base before touching its pause.
+      const base = yield* Effect.result(assertManagedRuntimeBaseUsable(privateDir, runtimeDirSeams));
+      if (Result.isFailure(base)) {
+        return {
+          ...result,
+          warning: `Skipped private pause cleanup because the selected runtime base is no longer usable: ${base.failure.remediation}`,
+        };
+      }
       const pause = yield* (seams.terminatePause ?? terminateManagedPause)(privateDir);
       if (pause === false) return result;
       return { ...result, quiescent: true };

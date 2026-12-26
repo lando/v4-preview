@@ -1,23 +1,29 @@
 import { existsSync, realpathSync } from "node:fs";
 import { chmod, lstat, readFile, readdir, readlink, rm } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import {
   managedPodmanChildEnv,
   managedPodmanGlobalArgs,
   managedPodmanOverlayEnv,
 } from "@lando/container-runtime/podman/managed-invocation";
+import type { ManagedRuntimeDirSeams } from "@lando/container-runtime/podman/managed-runtime-base";
 import {
   type ManagedPauseSeams,
-  type ManagedRuntimeDirSeams,
-  managedRuntimeDirForTeardown,
-  prepareLaunchedManagedRuntimeDir,
+  type ManagedRuntimeTeardownResolution,
+  assertManagedRuntimeBaseUsable,
+  prepareManagedRuntimeTeardown,
+  resolveManagedRuntimeTeardown,
   terminateManagedPause,
 } from "@lando/container-runtime/podman/managed-runtime-dir";
 import { isErrnoCode } from "@lando/sdk/errors";
 import { runProbe } from "@lando/sdk/probe";
 import { Duration, Effect } from "effect";
 
+import {
+  UninstallRelocatedStorageError,
+  inspectUninstallStorage,
+} from "../install/relocated-storage-refusal";
 import { inspectManagedDirState } from "../install/uninstall-runtime";
 import { leftoverUninstallRuntimeDirError } from "./uninstall-runtime-error";
 
@@ -322,6 +328,10 @@ export interface RemoveRuntimeDirDeps {
   readonly hostEnv?: Readonly<Record<string, string | undefined>>;
   readonly runtimeDirSeams?: ManagedRuntimeDirSeams;
   readonly pauseSeams?: ManagedPauseSeams;
+  /** A teardown resolution already chosen for protection; preparation and cleanup reuse it. */
+  readonly teardownResolution?: ManagedRuntimeTeardownResolution;
+  /** Data root used to report a relocated storage refusal; defaults to the runtime dir's parent. */
+  readonly userDataRoot?: string;
 }
 
 export const defaultRemoveRuntimeDir = async (
@@ -333,15 +343,32 @@ export const defaultRemoveRuntimeDir = async (
   const removeTree = deps.removeTree ?? defaultRemove;
   const terminate = deps.terminate ?? defaultTerminateRuntimeBinProcesses;
   const hostEnv = deps.hostEnv ?? process.env;
-  const defaultPrepare = (runtimeDir: string): Promise<string> =>
-    Effect.runPromise(
-      prepareLaunchedManagedRuntimeDir(runtimeDir, {
-        ...(deps.runtimeDirSeams ?? {}),
-        providerId: "lando",
-      }),
+  if (process.platform === "linux") {
+    const userDataRoot = deps.userDataRoot ?? dirname(path);
+    const placement = await inspectUninstallStorage({ runtimeDir: path, userDataRoot });
+    if (placement instanceof UninstallRelocatedStorageError) throw placement;
+  }
+  const runtimeSeams: ManagedRuntimeDirSeams = {
+    env: hostEnv,
+    ...(deps.runtimeDirSeams ?? {}),
+    providerId: "lando",
+  };
+  // One teardown resolution for this operation: the launch record when present, else one fallback
+  // resolution carried into preparation and reused by every cleanup step.
+  let teardownResolution = deps.teardownResolution;
+  const defaultPrepare = async (runtimeDir: string): Promise<string> => {
+    const prepared = await Effect.runPromise(
+      prepareManagedRuntimeTeardown(runtimeDir, runtimeSeams, teardownResolution),
     );
-  const defaultResolve = (runtimeDir: string): Promise<string | undefined> =>
-    Effect.runPromise(managedRuntimeDirForTeardown(runtimeDir, deps.runtimeDirSeams ?? {}));
+    teardownResolution = prepared.resolution;
+    return prepared.privateRuntimeDir;
+  };
+  const defaultResolve = async (runtimeDir: string): Promise<string | undefined> => {
+    if (teardownResolution === undefined) {
+      teardownResolution = await Effect.runPromise(resolveManagedRuntimeTeardown(runtimeDir, runtimeSeams));
+    }
+    return teardownResolution.privateRuntimeDir;
+  };
   const terminatePause =
     deps.terminatePause ??
     ((privateRuntimeDir: string) =>
@@ -355,8 +382,14 @@ export const defaultRemoveRuntimeDir = async (
 
   const cleanupPrivateRuntimeDirs = async (): Promise<void> => {
     // `unshare` may have started a pause in the current private dir; the service's own may differ.
-    for (const dir of new Set([launchedRuntimeDir, privateRuntimeDir])) {
-      if (dir === undefined) continue;
+    const dirs = [...new Set([launchedRuntimeDir, privateRuntimeDir])].filter(
+      (dir): dir is string => dir !== undefined,
+    );
+    // A carried resolution can carry a stale base verdict; revalidate before destructive cleanup.
+    for (const dir of dirs) {
+      await Effect.runPromise(assertManagedRuntimeBaseUsable(dir, runtimeSeams));
+    }
+    for (const dir of dirs) {
       await terminatePause(dir);
       await removePrivate(dir);
     }
@@ -365,8 +398,7 @@ export const defaultRemoveRuntimeDir = async (
   await terminate(path);
 
   if (isSymlink(await lstatEntry(path))) {
-    // Unlink only the symlink itself (including broken symlinks where existsSync is false);
-    // never follow it into external storage or run managed unshare against it.
+    // Unlink the link itself, including one that appeared after the placement check.
     let removeFailure: unknown;
     try {
       await removeTree(path);
@@ -393,7 +425,6 @@ export const defaultRemoveRuntimeDir = async (
   if (process.platform === "linux" && exists(managedPodman)) {
     const storage = join(path, "storage");
     const storageEntry = await lstatEntry(storage);
-    // Never follow a symlinked runtime/storage into external storage or unshare-remove absent storage.
     if (storageEntry.kind !== "absent" && !isSymlink(storageEntry)) {
       const storageState = await inspectManagedDirState(storage);
       if (storageState.kind === "non-empty" || storageState.kind === "uninspectable") {

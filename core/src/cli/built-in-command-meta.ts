@@ -6,6 +6,8 @@
  * MUST NOT import Effect, @lando/sdk runtime modules, @lando/engine runtime
  * modules, or command handlers (cold-start boundary).
  */
+import { COMPLETION_SHELL_ARGUMENTS } from "./completion/shells";
+import type { DestructivePolicy } from "./destructive-policy";
 import type { BundledSetupFlagContribution } from "./generated/setup-plugin-flags";
 import { BUNDLED_SETUP_FLAG_CONTRIBUTIONS } from "./generated/setup-plugin-flags";
 import { nonPromptingYesFlag, yesFlag } from "./spec/confirmation-flag";
@@ -18,7 +20,6 @@ import {
   type OptionFlag,
 } from "./spec/metadata";
 
-export type { CliFlagDefinition } from "./spec/metadata";
 export type LandoCommandNamespace = "app" | "apps" | "meta";
 export type LandoHelpGroup = "common";
 export type LandoBootstrapLevel =
@@ -63,6 +64,8 @@ export interface BuiltInCommandMeta {
   readonly bootstrap: LandoBootstrapLevel;
   readonly deprecated?: LandoDeprecationNotice;
   readonly mcpAllowed?: boolean;
+  /** The command can destroy or overwrite durable state, and this is how it gets consent. */
+  readonly destructive?: DestructivePolicy;
   readonly hostProxyAllowed?: boolean;
   readonly onlineAcquisition?: true;
   readonly appIndependent?: true;
@@ -171,9 +174,23 @@ export const SETUP_COMMAND_FLAGS: FlagDefinitions = Object.freeze({
 const indexUrlFlag = () =>
   Flags.string({ description: "Select a reviewed index at a credential-free HTTPS URL." });
 
+const templateArg = () =>
+  Args.string({
+    description:
+      "Template ID from lando templates, local directory, or Git locator with optional ref and subdirectory.",
+    ignoreStdin: true,
+  });
+
+const templateDestinationArg = () =>
+  Args.string({
+    description:
+      "Output directory. Defaults to --name or the template ID for new projects, or the project root with --add.",
+    ignoreStdin: true,
+  });
+
 const TEMPLATE_FLAGS = {
   "index-url": indexUrlFlag(),
-  add: Flags.boolean({ description: "Reserved for existing projects. Currently unsupported." }),
+  add: Flags.boolean({ description: "Apply the template to an existing project." }),
   name: Flags.string({ description: "Name the project instance." }),
   answer: Flags.string({ description: "Supply a question answer as key=value.", multiple: true }),
   answers: Flags.string({ description: "Read string answers from a JSON file." }),
@@ -182,8 +199,23 @@ const TEMPLATE_FLAGS = {
   "no-interactive": Flags.boolean({ description: "Never prompt for missing answers." }),
 };
 
+const REMOTE_SELECTOR_FLAG = Flags.string({
+  description:
+    "With several remotes, name one here or in the selector. With --remote=dev, a bare argument names the environment.",
+});
+
 const WEB_REPORT_FLAG = Flags.boolean({
   description: "Save a local HTML status report and open it in a browser when running in a desktop terminal.",
+});
+
+const PREVIEW_FLAG = Flags.boolean({
+  description: "Report what the command would change and which secrets it needs, without changing anything.",
+});
+
+const RESTORE_POINT_FLAG = Flags.string({
+  description:
+    "Database restore point id to go back to if the selected version can't open newer data (repeatable).",
+  multiple: true,
 });
 
 const RAW_BUILT_IN_COMMAND_META = [
@@ -196,6 +228,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "app:agent:skills:remove",
+    destructive: "mcp-only",
     namespace: "app",
     summary: "Delete Lando-owned agent skill files in this app. Adopted or user files stay.",
     bootstrap: "minimal",
@@ -220,7 +253,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "app:trust",
     namespace: "app",
-    summary: "Approve or revoke host access for the current project.",
+    summary: "Approve host access for the current project in place of its earlier approvals, or revoke it.",
     bootstrap: "plugins",
     topLevelAlias: false,
     flags: {
@@ -264,6 +297,9 @@ const RAW_BUILT_IN_COMMAND_META = [
       path: Flags.string({
         description: 'Key selector with dots, [0] for indices, and ["key.with.dots"] for literal keys.',
       }),
+      summary: Flags.boolean({
+        description: "Show only the full view's summary in table output. Use --path to inspect a section.",
+      }),
       source: Flags.string({
         description: "Inspect raw layers, authored composition, or resolved config.",
         options: ["raw", "merged", "resolved"],
@@ -306,12 +342,15 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "app:config:lint",
     namespace: "app",
-    summary: "Check Landofile configuration, declared listeners, routes, and event names.",
+    summary:
+      "Check the app's Landofile without starting it; report every problem and every check that was skipped.",
     bootstrap: "plugins",
     topLevelAlias: false,
+    mcpAllowed: true,
   },
   {
     id: "app:config:migrate",
+    destructive: "when-needed",
     namespace: "app",
     summary: "Migrate managed recipe configuration through satisfied recipe history.",
     bootstrap: "minimal",
@@ -401,8 +440,9 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "app:destroy",
+    destructive: "always",
     namespace: "app",
-    summary: "Destroy the current Lando app (preserves named volumes unless --purge or --volumes).",
+    summary: "Destroy the current Lando app and its data volumes, including databases.",
     bootstrap: "app",
     topLevelAlias: true,
     helpGroup: "common",
@@ -413,13 +453,16 @@ const RAW_BUILT_IN_COMMAND_META = [
       root: Flags.string({
         description: "Clean up an app whose folder no longer exists, using the path lando doctor prints.",
       }),
+      "keep-data": Flags.boolean({
+        description: "Keep named data volumes. Cannot be combined with --volumes or --purge.",
+        default: false,
+      }),
       volumes: Flags.boolean({
-        description: "Also remove app/service-scoped storage volumes.",
+        description: "Explicitly remove app and service data volumes (already the default).",
         default: false,
       }),
       purge: Flags.boolean({
-        description:
-          "Also remove app/service-scoped storage volumes and this folder's snapshots, including provider-stored data.",
+        description: "Also delete this folder's snapshots, including provider-stored data.",
         default: false,
       }),
       "purge-caches": Flags.boolean({
@@ -584,16 +627,22 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "app:pull",
+    destructive: "always",
     namespace: "app",
-    summary: "Pull remote datasets into the current app.",
+    summary:
+      "Pull remote datasets into the current app. Omit the environment only for a sole choice or unique default.",
     bootstrap: "app",
     topLevelAlias: true,
     onlineAcquisition: true,
     args: {
-      env: Args.string({ description: "Remote selector, optionally <remote>@<env>.", required: false }),
+      env: Args.string({
+        description:
+          "Remote name or remote@environment, for example dev@test. With --remote, pass the environment.",
+        required: false,
+      }),
     },
     flags: {
-      remote: Flags.string({ description: "Remote name." }),
+      remote: REMOTE_SELECTOR_FLAG,
       only: Flags.string({ description: "Comma-separated dataset kinds." }),
       "no-snapshot": Flags.boolean({
         description: "Skip the safety snapshot before applying pulled data. Has no effect on push.",
@@ -605,36 +654,45 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "app:push",
+    destructive: "always",
     namespace: "app",
-    summary: "Push local datasets to a remote.",
+    summary: "Push local datasets to an explicitly selected remote environment.",
     bootstrap: "app",
     topLevelAlias: true,
     onlineAcquisition: true,
     args: {
-      env: Args.string({ description: "Remote selector, optionally <remote>@<env>.", required: false }),
+      env: Args.string({
+        description:
+          "Specify remote@environment, for example dev@test, or pass test with --remote=dev. Even --yes requires an environment.",
+        required: false,
+      }),
     },
     flags: {
-      remote: Flags.string({ description: "Remote name." }),
+      remote: REMOTE_SELECTOR_FLAG,
       only: Flags.string({ description: "Comma-separated dataset kinds." }),
       "no-snapshot": Flags.boolean({
         description: "Skip the safety snapshot before applying pulled data. Has no effect on push.",
       }),
       force: Flags.boolean({ description: "Confirm protected remote operations." }),
-      yes: yesFlag("Answer yes to confirmation prompts."),
+      yes: yesFlag("Confirm the push. You must still specify the environment."),
       "no-interactive": Flags.boolean({ description: "Disable interactive confirmation prompts." }),
     },
   },
   {
     id: "app:rebuild",
+    destructive: "always",
     namespace: "app",
     summary: "Rebuild artifacts and restart the current app.",
     bootstrap: "app",
     topLevelAlias: true,
     helpGroup: "common",
-    usage: "[--service SERVICE] [--no-snapshot] [--yes]",
+    usage: "[--service SERVICE] [--no-snapshot] [--restore-point ID] [--dry-run] [--yes]",
     rendersNdjson: true,
     flags: {
-      "no-snapshot": Flags.boolean({ description: "Skip restore points before in-place database upgrades." }),
+      "no-snapshot": Flags.boolean({ description: "Skip restore points before databases change version." }),
+      "restore-point": RESTORE_POINT_FLAG,
+      "dry-run": PREVIEW_FLAG,
+      "no-interactive": Flags.boolean({ description: "Never prompt." }),
       yes: yesFlag("Skip the confirmation prompt."),
       service: Flags.string({
         char: "s",
@@ -662,7 +720,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     summary: "List environments for a configured remote.",
     bootstrap: "app",
     flags: {
-      remote: Flags.string({ description: "Remote name." }),
+      remote: Flags.string({ description: "Remote name. Required when several remotes are configured." }),
     },
   },
   {
@@ -676,6 +734,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "app:remote:remove",
+    destructive: "mcp-only",
     namespace: "app",
     summary: "Remove a remote from the current app Landofile.",
     bootstrap: "app",
@@ -697,7 +756,7 @@ const RAW_BUILT_IN_COMMAND_META = [
       env: Args.string({ description: "Remote selector, optionally <remote>@<env>.", required: false }),
     },
     flags: {
-      remote: Flags.string({ description: "Remote name." }),
+      remote: REMOTE_SELECTOR_FLAG,
       force: Flags.boolean({ description: "Force remote setup checks." }),
     },
   },
@@ -710,7 +769,7 @@ const RAW_BUILT_IN_COMMAND_META = [
       env: Args.string({ description: "Remote selector, optionally <remote>@<env>.", required: false }),
     },
     flags: {
-      remote: Flags.string({ description: "Remote name." }),
+      remote: REMOTE_SELECTOR_FLAG,
     },
   },
   {
@@ -721,9 +780,12 @@ const RAW_BUILT_IN_COMMAND_META = [
     topLevelAlias: true,
     mcpAllowed: true,
     helpGroup: "common",
-    usage: "[--service SERVICE]",
+    usage: "[--service SERVICE] [--no-snapshot] [--restore-point ID] [--dry-run]",
     flags: {
-      "no-snapshot": Flags.boolean({ description: "Skip restore points before in-place database upgrades." }),
+      "no-snapshot": Flags.boolean({ description: "Skip restore points before databases change version." }),
+      "restore-point": RESTORE_POINT_FLAG,
+      "dry-run": PREVIEW_FLAG,
+      "no-interactive": Flags.boolean({ description: "Never prompt." }),
       service: Flags.string({
         char: "s",
         description: "Restart a specific planned service without pulling in dependencies (repeatable).",
@@ -758,6 +820,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "app:share:stop",
+    destructive: "mcp-only",
     namespace: "app",
     summary: "Stop a public tunnel session.",
     bootstrap: "app",
@@ -770,6 +833,7 @@ const RAW_BUILT_IN_COMMAND_META = [
       session: Flags.string({ description: "Tunnel session id." }),
       provider: Flags.string({ description: "TunnelService provider id." }),
       force: Flags.boolean({ description: "Force tunnel stop when supported by the provider." }),
+      yes: nonPromptingYesFlag,
     },
   },
   {
@@ -829,10 +893,13 @@ const RAW_BUILT_IN_COMMAND_META = [
     topLevelAlias: true,
     mcpAllowed: true,
     helpGroup: "common",
-    usage: "[--service SERVICE] [--park] [--web]",
+    usage: "[--service SERVICE] [--no-snapshot] [--restore-point ID] [--park] [--dry-run] [--web]",
     rendersNdjson: true,
     flags: {
-      "no-snapshot": Flags.boolean({ description: "Skip restore points before in-place database upgrades." }),
+      "no-snapshot": Flags.boolean({ description: "Skip restore points before databases change version." }),
+      "restore-point": RESTORE_POINT_FLAG,
+      "dry-run": PREVIEW_FLAG,
+      "no-interactive": Flags.boolean({ description: "Never prompt." }),
       service: Flags.string({
         char: "s",
         description: "Service to start, with its prerequisites (repeatable).",
@@ -873,6 +940,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "app:storage:prune",
+    destructive: "when-needed",
     namespace: "app",
     summary: "Delete this app's volumes that no service in the Landofile mounts.",
     bootstrap: "app",
@@ -888,6 +956,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "app:storage:reset",
+    destructive: "always",
     namespace: "app",
     summary: "Replace selected services' data volumes and start on fresh storage.",
     bootstrap: "app",
@@ -911,13 +980,16 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "apps:gc",
+    destructive: "when-needed",
     namespace: "apps",
-    summary: "Report or clean up user apps whose folders no longer exist.",
+    summary:
+      "Report or clean up apps whose folders no longer exist and leftovers of deleted Lando data roots.",
     bootstrap: "provider",
     flags: {
       prune: Flags.boolean({
         default: false,
-        description: "Confirm once, then clean up the reported missing app roots.",
+        description:
+          "Confirm once, then clean up the reported missing app roots, orphaned data-root leftovers, and verified private runtime storage.",
       }),
       volumes: Flags.boolean({
         default: false,
@@ -932,7 +1004,14 @@ const RAW_BUILT_IN_COMMAND_META = [
         description: "Delete cache volumes and built images.",
       }),
       provider: Flags.string({ description: "Inspect and clean up only this provider." }),
-      yes: yesFlag("Skip the confirmation prompt."),
+      approve: Flags.string({
+        multiple: true,
+        description:
+          "With --prune, remove only the orphaned data roots and verified private runtime storage whose approval token from apps:gc is given (repeatable). Exit 1 if a token matches nothing.",
+      }),
+      yes: yesFlag(
+        "Skip the confirmation prompt for missing app roots. Never approves orphaned data roots or private runtime storage.",
+      ),
     },
   },
   {
@@ -950,20 +1029,25 @@ const RAW_BUILT_IN_COMMAND_META = [
       remediation: "Run `lando create` through the native CLI.",
     },
     args: {
-      template: Args.string({
-        description:
-          "Bundled template ID, local directory, or Git locator with optional ref and subdirectory.",
-        ignoreStdin: true,
-      }),
-      destination: Args.string({ description: "New or empty output directory.", ignoreStdin: true }),
+      template: templateArg(),
+      destination: templateDestinationArg(),
     },
     flags: {
-      describe: Flags.boolean({ description: "Show the template questions without applying it." }),
+      describe: Flags.boolean({
+        description: "Show the template's questions, steps, and required approval without planning files.",
+      }),
       "dry-run": Flags.boolean({ description: "Plan the output files without writing them." }),
       ...TEMPLATE_FLAGS,
-      yes: yesFlag("Use default answers and approve a Git template for this run."),
+      yes: yesFlag(
+        "Use default answers and approve a Git template for this run only (not enough with --add).",
+      ),
+      approve: Flags.string({
+        description:
+          "Apply the exact plan produced by --dry-run or templates:validate, identified by its approval.planDigest. Conflicts with --trust, --describe, and --dry-run.",
+      }),
       trust: Flags.boolean({
-        description: "Approve a Git template for this run without selecting defaults.",
+        description:
+          "Approve a Git template without selecting defaults; trusts this source revision for new projects at any destination, or this run only with --add.",
       }),
     },
   },
@@ -1055,6 +1139,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "apps:poweroff",
+    destructive: "when-needed",
     namespace: "apps",
     summary: "Stop every Lando-managed service across apps.",
     bootstrap: "scratch",
@@ -1063,11 +1148,12 @@ const RAW_BUILT_IN_COMMAND_META = [
     flags: {
       "keep-global": Flags.boolean({ description: "Do not stop the global app.", default: false }),
       "keep-scratch": Flags.boolean({ description: "Do not stop scratch apps.", default: false }),
-      yes: yesFlag("Skip confirmation prompts."),
+      yes: yesFlag("Skip the confirmation prompt for deleting scratch apps."),
     },
   },
   {
     id: "apps:scratch:destroy",
+    destructive: "mcp-only",
     namespace: "apps",
     summary: "Destroy a scratch Lando app.",
     bootstrap: "scratch",
@@ -1083,6 +1169,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "apps:scratch:gc",
+    destructive: "mcp-only",
     namespace: "apps",
     summary: "Inspect scratch Lando app orphans.",
     bootstrap: "scratch",
@@ -1252,6 +1339,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "apps:scratch:stop",
+    destructive: "mcp-only",
     namespace: "apps",
     summary: "Stop and destroy a scratch Lando app.",
     description:
@@ -1275,6 +1363,24 @@ const RAW_BUILT_IN_COMMAND_META = [
     topLevelAlias: true,
     strict: false,
     tail: "all",
+  },
+  {
+    id: "meta:completion",
+    namespace: "meta",
+    summary: "Print the tab completion script for your shell.",
+    description:
+      "Print the tab completion script for a shell. `lando setup` and `lando shellenv` already turn completion on; use this to install the script yourself.",
+    bootstrap: "none",
+    topLevelAlias: true,
+    skipBootstrapPromotion: true,
+    appIndependent: true,
+    examples: ["lando completion zsh > ~/.zfunc/_lando", "lando completion fish | source"],
+    args: {
+      shell: Args.string({
+        options: [...COMPLETION_SHELL_ARGUMENTS],
+        description: "Shell to print the script for. Defaults to your $SHELL, or PowerShell on Windows.",
+      }),
+    },
   },
   {
     id: "meta:config",
@@ -1346,7 +1452,7 @@ const RAW_BUILT_IN_COMMAND_META = [
           "accelerated-starts",
           "lando-roots",
           "state-compatibility",
-          "template-runs",
+          "template-consents",
           "missing-app-roots",
           "orphaned-volume-snapshots",
           "legacy-snapshot-catalogs",
@@ -1490,6 +1596,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:global:destroy",
+    destructive: "always",
     namespace: "meta",
     summary: "Destroy the host-level global Lando app provider resources.",
     description: "Destroy the host-level global Lando app provider resources.",
@@ -1511,6 +1618,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:global:disable",
+    destructive: { acknowledgeWith: "allow-disruption" },
     namespace: "meta",
     summary: "Disable selected global contributions or a plugin's current and future contributions.",
     description:
@@ -1617,17 +1725,19 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:global:rebuild",
+    destructive: "when-needed",
     namespace: "meta",
     summary: "Rebuild the host-level global Lando app.",
     description: "Rebuild the host-level global Lando app.",
     bootstrap: "global",
     topLevelAlias: "global:rebuild",
     flags: {
-      yes: nonPromptingYesFlag,
+      yes: yesFlag("Skip the confirmation prompt."),
     },
   },
   {
     id: "meta:global:reconcile",
+    destructive: { acknowledgeWith: "allow-disruption" },
     namespace: "meta",
     summary: "Reconcile saved global policy and retry pending cleanup without starting services.",
     description:
@@ -1743,7 +1853,6 @@ const RAW_BUILT_IN_COMMAND_META = [
         description: "Allow host code for this install. For npm only, also save that trust by package name.",
         default: false,
       }),
-      force: Flags.boolean({ description: "Re-install even if already present.", default: false }),
     },
   },
   {
@@ -1785,6 +1894,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:plugin:remove",
+    destructive: "when-needed",
     namespace: "meta",
     summary: "Remove an installed Lando plugin.",
     bootstrap: "minimal",
@@ -1793,7 +1903,11 @@ const RAW_BUILT_IN_COMMAND_META = [
       name: Args.string({ description: "Plugin name.", required: false }),
     },
     flags: {
-      yes: nonPromptingYesFlag,
+      "revoke-trust": Flags.boolean({
+        description: "Also revoke any saved trust grant for this plugin.",
+        default: false,
+      }),
+      yes: yesFlag("Skip the confirmation prompt."),
     },
   },
   {
@@ -1807,7 +1921,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "meta:plugin:trust",
     namespace: "meta",
-    summary: "Manage trusted plugin postinstall entries.",
+    summary: "Manage trusted npm plugins and authoring roots.",
     bootstrap: "minimal",
     topLevelAlias: true,
     args: {
@@ -1829,10 +1943,14 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:plugin:unlink",
+    destructive: "mcp-only",
     namespace: "meta",
     summary: "Remove a previously linked plugin (authoring command).",
     bootstrap: "minimal",
     topLevelAlias: false,
+    flags: {
+      yes: nonPromptingYesFlag,
+    },
     args: {
       name: Args.string({ description: "Plugin name.", required: true }),
     },
@@ -1871,34 +1989,44 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "meta:templates:describe",
     namespace: "meta",
-    summary: "Describe a bundled, local, or reviewed template and its questions.",
+    summary: "Describe a bundled, local, or Git template: its questions, steps, and required approval.",
     flags: { "index-url": indexUrlFlag() },
     bootstrap: "plugins",
     topLevelAlias: true,
     aliases: ["templates:describe"],
-    args: {
-      template: Args.string({
-        description: "Bundled template ID or local template directory.",
-        ignoreStdin: true,
+    args: { template: templateArg() },
+  },
+  {
+    id: "meta:templates:trust",
+    namespace: "meta",
+    summary: "List or revoke saved template source approvals.",
+    bootstrap: "minimal",
+    topLevelAlias: true,
+    aliases: ["templates:trust"],
+    embeddingExempt: {
+      reason: "Saved template approvals are managed only through the native CLI.",
+      remediation: "Run `lando templates:trust` from the CLI.",
+    },
+    flags: {
+      revoke: Flags.string({
+        description: "Revoke the saved approval matching this receipt ID or unique 8+ character hex prefix.",
+      }),
+      "revoke-all": Flags.boolean({
+        default: false,
+        description: "Revoke all saved template source approvals.",
       }),
     },
   },
   {
     id: "meta:templates:validate",
     namespace: "meta",
-    summary: "Check a bundled or local template and its planned files.",
+    summary: "Check a bundled, local, or Git template and its planned files.",
     bootstrap: "plugins",
     topLevelAlias: true,
     aliases: ["templates:validate"],
     strict: false,
     tail: "none",
-    args: {
-      template: Args.string({
-        description: "Bundled template ID or local template directory.",
-        ignoreStdin: true,
-      }),
-      destination: Args.string({ description: "Output directory.", ignoreStdin: true }),
-    },
+    args: { template: templateArg(), destination: templateDestinationArg() },
     flags: TEMPLATE_FLAGS,
   },
   {
@@ -1914,7 +2042,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "meta:recipes:validate",
     namespace: "meta",
-    summary: "Validate a recipe and lint the Landofile its default answers generate.",
+    summary: "Validate a recipe and lint generated Landofiles across answer variants.",
     bootstrap: "plugins",
     appIndependent: true,
     topLevelAlias: "recipes:validate",
@@ -1962,21 +2090,22 @@ const RAW_BUILT_IN_COMMAND_META = [
     },
     flags: {
       shell: Flags.string({
-        options: ["posix", "powershell", "pwsh", "fish", "csh", "tcsh"],
+        options: ["posix", "sh", "bash", "zsh", "ksh", "powershell", "pwsh", "fish", "csh", "tcsh"],
         description:
-          "Snippet syntax; posix covers sh, bash, zsh, and ksh. Defaults to PowerShell on Windows and to the syntax of your $SHELL on other platforms.",
+          "Your shell, or posix for the syntax sh, bash, zsh, and ksh share. Defaults to PowerShell on Windows and to the syntax of your $SHELL on other platforms.",
       }),
     },
   },
   {
     id: "meta:snapshots:gc",
+    destructive: "when-needed",
     namespace: "meta",
     summary: "Inspect orphaned native volume snapshots.",
     bootstrap: "provider",
     topLevelAlias: "snapshots:gc",
     aliases: ["snapshots:gc"],
     flags: {
-      yes: nonPromptingYesFlag,
+      yes: yesFlag("With --prune, skip the confirmation prompt."),
       prune: Flags.boolean({
         description: "Remove orphaned snapshot images after rechecking the snapshot index.",
         default: false,
@@ -1985,6 +2114,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:sources:gc",
+    destructive: "mcp-only",
     namespace: "meta",
     summary: "Inspect unused entries in the remote source cache.",
     bootstrap: "minimal",
@@ -2005,6 +2135,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:uninstall",
+    destructive: { acknowledgeWith: "yes" },
     namespace: "meta",
     summary: "Remove Lando-owned installed files after confirmation.",
     description: "Remove Lando-owned installed files after confirmation.",
@@ -2170,3 +2301,35 @@ export const APP_CONFIG_MCP_META: ReadonlyArray<BuiltInCommandMeta> = Object.fre
     },
   },
 ]);
+
+/** Read-only MCP template metadata that replaces the write-capable CLI validate flags. */
+export const TEMPLATE_MCP_META = Object.freeze([
+  {
+    id: "meta:templates:validate",
+    namespace: "meta",
+    summary: "Check a bundled or Git template and its planned files.",
+    bootstrap: "plugins",
+    mcpAllowed: true,
+    args: {
+      template: Args.string({
+        description:
+          "Template ID from meta:templates:list, or HTTPS Git locator with optional ref and subdirectory.",
+        required: true,
+        ignoreStdin: true,
+      }),
+      destination: Args.string({
+        description: "Relative destination directory inside the MCP session directory.",
+        required: true,
+        ignoreStdin: true,
+      }),
+    },
+    flags: {
+      name: { type: "string", description: "Name the project instance." },
+      answers: {
+        type: "record",
+        description:
+          "Typed answers by question address; values are strings, numbers, booleans, or arrays of those.",
+      },
+    },
+  },
+] as const);

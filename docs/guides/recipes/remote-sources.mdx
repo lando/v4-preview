@@ -30,7 +30,6 @@ title: Tool Runner
 description: One disposable BusyBox service for running one-off commands.
 version: 1.0.0
 config:
-  runtime: 4
   services:
     tools:
       type: lando
@@ -75,7 +74,9 @@ lando meta recipes validate ./tool-runner --format=json
 
 `readiness` is `ready` and `preview.landofile` shows the `.lando.yml` prepared with default option answers, an app name derived from the current directory, and the current directory as the destination. `preview.outputs` lists every prepared file's destination, mode, byte count, and digest. Inspection and init share the same preparation, but init with a different name, answers, or destination produces a different preview. Validation is read-only: it creates no directories and contacts no provider. It also lints the Landofile the default answers generate, and `lint.status` is `checked` here; [Lint the Landofile a recipe generates](./extending-recipes.mdx#lint-the-landofile-a-recipe-generates) covers what that check reports. `lando meta recipes describe ./tool-runner` reports the same preparation fields with the recipe metadata, without the lint.
 
-`historyEligible` is `true` for this YAML recipe because every resolved source is declarative and can produce inert declarative history without evaluating recipe code. It does not promise external published versions or installed migration edges. A local YAML recipe that inherits from any evaluated `recipe.ts` reports `false`; remote trees and their ancestry remain YAML-only.
+When Lando can prepare the recipe with default answers but the current directory already has a `.lando.yml` or `.lando.ts`, both commands name the conflicting files and report `readiness: conflict`. Remove the existing Landofile or choose a different directory before running init. In JSON, `conflicts` lists the paths relative to the current directory and is empty when no conflict is reported. Describe suggests a complete validate command only for a local recipe directory.
+
+In JSON, `historyEligible` is `true` for this YAML recipe because every resolved source is declarative and can produce inert declarative history without evaluating recipe code. It does not promise external published versions or installed migration edges. A local YAML recipe that inherits from any evaluated `recipe.ts` reports `false`; remote trees and their ancestry remain YAML-only.
 
 A `recipe.yml` without `config:`, or whose `config` isn't a valid Landofile shape, fails with `RecipeManifestValidationError`. In JSON output, each entry in `error.issues` identifies the field in the recipe and explains what is wrong. Once the file reads as a recipe, Lando compiles it, and each issue compilation reports also carries a `source` naming the recipe that declares the field and the `recipe.yml` Lando read it from. A problem found before compiling, such as a missing `config:` or an `id` that doesn't match the directory name, reports the field without a `source`. An undeclared option reference includes a suggestion when a nearby declared name exists. Init runs the same compilation first, so an invalid recipe fails before anything is written.
 
@@ -132,7 +133,7 @@ const dir = join(context.testDir, "scalar-recipe");
 const bs = String.fromCharCode(92);
 const write = (lines: ReadonlyArray<string>) => Effect.promise(() => Bun.write(join(dir, "recipe.yml"), [
   "id: scalar-recipe", "title: Scalar Recipe", "description: Recipe values follow the Landofile scalar rules.",
-  "version: 1.0.0", "config:", "  runtime: 4", "  services:", "    tools:", "      type: lando",
+  "version: 1.0.0", "config:", "  services:", "    tools:", "      type: lando",
   "      image: busybox:1.37", "      command: sleep infinity",
   ...lines.map((line) => "  " + line), "",
 ].join("\n")));
@@ -152,7 +153,7 @@ for (const { line, column, fix } of cases) {
   const refused = yield* context.runCli("lando meta recipes validate ./scalar-recipe --format=json");
   expect(refused.exitCode, line + refused.stdout).toBe(1);
   const error = JSON.parse(refused.stdout).error;
-  expect(error, line).toMatchObject({ _tag: "RecipeManifestParseError", line: 12, column });
+  expect(error, line).toMatchObject({ _tag: "RecipeManifestParseError", line: 11, column });
   expect(error.remediation, line).toMatch(fix);
 }
 
@@ -251,7 +252,7 @@ expect(JSON.parse(config.stdout).result.landofile).toMatchObject({
     </Step>
     <Step name="invalid-expression-scope-and-shell-text">
       <Run command="lando meta recipes validate ./wrong-scope --format=json" expectExit={1} />
-      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"path":\\s*\\["variants",0,"when"\\][^}]*Expression scope .{1,2}env.{1,2} is not available at this field[^}]*Scopes this field can read: options' }} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"path":\\s*\\["variants",0,"when"\\][^}]*Expression scope .{1,2}env.{1,2} is not available at this field[^}]*Scopes this field can read: recipe' }} />
       <Run command="lando meta recipes validate ./shell-config --format=json" expectExit={1} />
       <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"path":\\s*\\["config","services","web","command"\\][^}]*.\\$\\{HOME\\}. is shell syntax Lando does not expand' }} />
     </Step>
@@ -271,7 +272,6 @@ const recipe = (id: string, config: readonly string[]) =>
       "description: Reads a secret in a command.",
       "version: 1.0.0",
       "config:",
-      "  runtime: 4",
       ...config,
       "",
     ].join("\n"));
@@ -302,20 +302,27 @@ yield* recipe("comment-secret", ["  tooling:", "    deploy:", "      service: \"
 const comment = yield* context.runCli("lando meta recipes validate ./comment-secret --format=json");
 expect(comment.exitCode).toBe(1);
 expect(comment.stdout).toContain("Secret references are not supported at tooling.deploy.cmd in a shell comment.");
-expect(JSON.parse(comment.stdout).error.issues[0].suggestion).toBe("Set tooling.deploy.env.DEPLOY_TOKEN to the $" + "{secret:...} reference and write $DEPLOY_TOKEN in the command. The shell reads it when the task runs.");
-yield* recipe("deferred-secret", ["  tooling:", "    deploy:", "      service: \":host\"", "      cmd: \"echo {{ app.name }} # " + ref + "\""]);
+const suggestion = "Set tooling.deploy.env.DEPLOY_TOKEN to the $" + "{secret:...} reference and write $DEPLOY_TOKEN in the command. The shell reads it when the task runs.";
+expect(JSON.parse(comment.stdout).error.issues[0].suggestion).toBe(suggestion);
+yield* recipe("deferred-comment-secret", ["  tooling:", "    deploy:", "      service: \":host\"", "      cmd: \"echo {{ app.name }} # " + ref + "\""]);
+const deferredComment = yield* context.runCli("lando meta recipes validate ./deferred-comment-secret --format=json");
+expect(deferredComment.exitCode, deferredComment.stdout).toBe(1);
+const refused = JSON.parse(deferredComment.stdout);
+expect(refused).toMatchObject({ ok: true, result: { valid: false } });
+expect(refused.result.lint.result.violations).toContainEqual(expect.objectContaining({ path: ["tooling", "deploy", "cmd"], severity: "error", suggestion }));
+yield* recipe("deferred-secret", ["  tooling:", "    deploy:", "      service: \":host\"", "      cmd: \"echo {{ app.name }}-" + ref + "\""]);
 const deferred = yield* context.runCli("lando meta recipes validate ./deferred-secret --format=json");
 expect(deferred.exitCode, deferred.stdout).toBe(0);
 }`} />
     </Step>
   </Scenario>
 
-  <Scenario id="recipe-list-entry-keys" render={false} reason="A recipe list entry keeps its authored KEY= text through init and reload; only the value is an expression site.">
+  <Scenario id="recipe-list-entry-keys" render={false} reason="A recipe list entry keeps its authored key through init and reload; only the value is an expression site.">
     <Step name="init-and-reload-list-entries">
       <Run runtime="library" displayCode="lando init . --recipe=./list-entries --yes" code={`{
 const fs = yield* Effect.promise(() => import("node:fs/promises"));
 const dir = join(context.testDir, "list-entries");
-const escapedKey = "$" + "$" + "{KEY}={{ app.name }}";
+const key = "$" + "$" + "{KEY}";
 const secret = "TOKEN=$" + "{secret:A}";
 yield* Effect.promise(async () => {
   await fs.mkdir(dir, { recursive: true });
@@ -325,14 +332,13 @@ yield* Effect.promise(async () => {
     "description: Writes KEY=value list entries.",
     "version: 1.0.0",
     "config:",
-    "  runtime: 4",
     "  services:",
     "    web:",
     "      type: lando",
     "      image: busybox:1.37",
     "      command: sleep infinity",
     "      labels:",
-    "        - " + JSON.stringify(escapedKey),
+    "        - " + JSON.stringify(key + "={{ app.name }}"),
     "        - \"PLAIN={{ app.name }}\"",
     "      environment:",
     "        - " + JSON.stringify(secret),
@@ -342,13 +348,13 @@ yield* Effect.promise(async () => {
 const init = yield* context.runCli("lando init . --recipe=./list-entries --name=list-app --yes --format=json");
 expect(init.exitCode, init.stdout).toBe(0);
 const landofile = yield* Effect.promise(() => Bun.file(join(context.testDir, ".lando.yml")).text());
-expect(landofile).toContain(escapedKey);
-expect(landofile).toContain("PLAIN={{ app.name }}");
-expect(landofile).toContain(secret);
+expect(landofile).toContain(JSON.stringify(key) + ": \"{{ app.name }}\"");
+expect(landofile).toContain("PLAIN: \"{{ app.name }}\"");
+expect(landofile).toContain("TOKEN: \"$" + "{secret:A}\"");
 const config = yield* context.runCli("lando app:config --format=json");
 expect(config.exitCode, config.stdout).toBe(0);
 const web = JSON.parse(config.stdout).result.landofile.services.web;
-expect(web.labels).toEqual({ ["$" + "$" + "{KEY}"]: "{{ app.name }}", PLAIN: "{{ app.name }}" });
+expect(web.labels).toEqual({ [key]: "{{ app.name }}", PLAIN: "{{ app.name }}" });
 expect(web.environment.TOKEN).toEqual({ _tag: "SecretRef", reference: "A" });
 }`} />
     </Step>
@@ -368,7 +374,6 @@ const recipe = (id: string, config: readonly string[]) =>
       "description: Writes values the generated Landofile checks by site.",
       "version: 1.0.0",
       "config:",
-      "  runtime: 4",
       "  services:",
       "    web:",
       "      type: lando",
@@ -399,13 +404,21 @@ expect(JSON.parse(config.stdout).result.landofile.services.web.extra_hosts).toEq
     </Step>
   </Scenario>
 
-  <Scenario id="validate-reports-every-mistake" render={false} reason="One validation run reports independent mistakes together, each with its own reason.">
+  <Scenario id="validate-reports-every-mistake" render={false} reason="One validation run reports independent mistakes together, from every recipe in an extends chain, each with its own reason.">
     <Step name="two-independent-mistakes">
       <UseFixture name="invalid-field-recipe" />
       <Run command="lando meta recipes validate ./two-mistakes --format=json" expectExit={1} />
       <Verify errorTag="RecipeManifestValidationError" expect={{ regex: 'Recipe source is invalid \\(2 issues\\)' }} />
       <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"reason":\\s*"config-invalid",\\s*"path":\\s*\\["config","services","web","webroot"\\]' }} />
       <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"reason":\\s*"condition-invalid",\\s*"path":\\s*\\["variants",0,"when"\\][^}]*Did you mean' }} />
+    </Step>
+    <Step name="variant-condition-and-config-rules">
+      <Verify command={`lando meta recipes validate ./options-scope --format=json --jq '.error.issues[] | [.reason, (.path | map(tostring) | join(".")), .message]'`} expectExit={1} expect={{ stdout: "[\"condition-invalid\",\"variants.0.when\",\"A variant condition must use recipe.<option>, not options.<option>.\"]\n" }} />
+      <Verify command={`lando meta recipes validate ./optional-unguarded --format=json --jq '.error.issues[] | [.reason, .suggestion]'`} expectExit={1} expect={{ stdout: "[\"condition-invalid\",\"Declare a default or use default(recipe.mode, false).\"]\n" }} />
+      <Verify command={`lando meta recipes validate ./variant-include --format=json --jq '.error.issues[] | [.reason, (.path | map(tostring) | join(".")), .message]'`} expectExit={1} expect={{ stdout: "[\"config-invalid\",\"variants.0.config.includes\",\"A variant cannot declare includes.\"]\n" }} />
+    </Step>
+    <Step name="mistakes-across-an-extends-chain">
+      <Verify command={`lando meta recipes validate ./chain/child --format=json --jq '.error.issues[] | [.source.recipe, (.path | map(tostring) | join(".")), .reason]'`} expectExit={1} expect={{ stdout: "[\"parent\",\"variants.0.when\",\"condition-invalid\"]\n[\"parent\",\"files.0.src\",\"asset-invalid\"]\n[\"child\",\"variants.0.when\",\"condition-invalid\"]\n" }} />
     </Step>
   </Scenario>
 
@@ -431,7 +444,7 @@ expect(JSON.parse(config.stdout).result.landofile.services.web.extra_hosts).toEq
 
 ## Add a typed option
 
-Declare each option once under `options:` with a closed `type`, an optional typed `default`, and an optional `prompt`. Lando derives the init question from the type. An option without a default is required, and `lando init --no-interactive` fails for it with `InteractionRequiredError` instead of writing anything. Put conditional config under `variants:`; each `when` is an expression over `options` that Lando evaluates at init time. A `when` that reads anything else fails validation: `when: env.CI` reports `Expression scope "env" is not available at this field.` at `["variants", 0, "when"]`, and a misspelled option name suggests the declared one.
+Declare each option once under `options:` with a closed `type`, an optional typed `default`, and an optional `prompt`. Lando derives the init question from the type. An option without a default is required, and `lando init --no-interactive` fails for it with `InteractionRequiredError` instead of writing anything. Put conditional config under `variants:`; each `when` is an expression over `recipe` that Lando evaluates when it loads the Landofile. A `when` that reads anything else fails validation: `when: "{{ env.CI }}"` reports `Expression scope "env" is not available at this field.` at `["variants", 0, "when"]`, and a misspelled option name suggests the declared one.
 
 ```yaml
 id: tool-runner-worker
@@ -446,14 +459,13 @@ options:
     prompt:
       message: Add a worker service?
 config:
-  runtime: 4
   services:
     tools:
       type: lando
       image: busybox:1.37
       command: sleep infinity
 variants:
-  - when: "{{ options.worker }}"
+  - when: "{{ recipe.worker }}"
     config:
       services:
         worker:
@@ -464,9 +476,32 @@ variants:
 
 Answer it on the command line with `--answer worker=true`, or let `--yes` take the default. Option types are `string`, `number`, `boolean`, `enum`, `array`, and `optional`; reference a chosen value inside `config` as `{{ recipe.<option> }}`.
 
+### Know when each condition is decided
+
+Init doesn't pick a variant and throw the others away. It writes every variant into the app's `.lando.yml` as a `variants:` entry and records the answers under `recipe.options`. Your users can then change an answer and restart, with nothing extra from you; [Change recipe options after init](./recipe-options.mdx) is their side of it. An `enum` or `boolean` option also gets its choices written beside it as a comment.
+
+That is why the two kinds of condition read different names:
+
+| Where | Reads | Decided |
+| --- | --- | --- |
+| `variants[].when` and `{{ recipe.<option> }}` in `config` | `recipe.<option>` | Every time Lando loads the generated Landofile |
+| `files[].when`, `.tmpl` files, and `messages` | `options.<option>` | Once, at init |
+
+A variant `when` is checked when you validate the recipe:
+
+- It is one `{{ }}` expression that returns `true` or `false`. Compare a text option with `eq(...)` or `ne(...)`.
+- `and`, `or`, and `default` return one of the values you give them, so each value must be true or false too. Write `and(recipe.worker, ne(recipe.database, "sqlite"))`, not `and(recipe.worker, recipe.database)`.
+- It reads only `recipe`. `options.<option>` there fails with `A variant condition must use recipe.<option>, not options.<option>.`
+- It can't read a secret option.
+- An `optional` option with no default needs a fallback: `{{ default(recipe.<option>, false) }}`.
+
+A variant's `config` can set services, tooling, and the other keys a Landofile merges. It can't declare `name`, `lando`, `recipe`, `includes`, or `variants`. To include a file for some answers only, declare the include in the base `config` and put the condition on that entry, as in [Include a fragment only when a condition holds](../landofile/includes-and-lockfile.mdx#include-a-fragment-only-when-a-condition-holds).
+
+Lando applies the base `config` first and then each matching variant in the order you list them, so a later variant wins. Add as many variants as the recipe needs.
+
 ## Use a secret in a recipe command
 
-A recipe can write `${secret:NAME}` wherever the generated Landofile resolves it: at the [secret binding sites](../config/secret-stores.mdx#where-references-resolve), such as a service `environment` value or a tooling `env` value, and straight in the text of a tooling command, an event step, or a tooling var's `sh` command. Lando writes the reference into `.lando.yml` as is and substitutes the secret when the command runs; see [Use a secret in a command or build](../config/secret-stores.mdx#use-a-secret-in-a-command-or-build).
+A recipe can write `${secret:NAME}` wherever the generated Landofile resolves it: at the [secret binding sites](../config/secret-stores.mdx#where-references-resolve), such as a service `environment` value or a tooling `env` value, and straight in the text of a tooling command, an event step, or a tooling var's `sh` command. Lando writes the reference into `.lando.yml` as is and substitutes the secret when the command runs; see [Use a secret in a command](../config/secrets-in-commands.mdx).
 
 ```yaml
 id: deployer
@@ -474,7 +509,6 @@ title: Deployer
 description: A host task that posts a deploy hook.
 version: 1.0.0
 config:
-  runtime: 4
   tooling:
     deploy:
       service: ":host"

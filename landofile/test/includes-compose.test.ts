@@ -67,21 +67,23 @@ describe("Compose include fragments", () => {
     expect(error.remediation).toBe(remediation);
   });
 
-  test("locates an invalid service name in a top-level Compose include", async () => {
+  test("locates an invalid service name in a Compose include", async () => {
     const file = join(appRoot, "frag.yml");
     await writeFile(file, "services:\n  bad/name:\n    image: nginx\n");
-    await expect(resolve({ include: ["./frag.yml"] }, appRoot)).rejects.toMatchObject({
+    await expect(
+      resolve({ includes: [{ source: "./frag.yml", kind: "compose" }] }, appRoot),
+    ).rejects.toMatchObject({
       _tag: "LandofileValidationError",
       issues: [{ path: ["services", "bad/name"], source: { file, path: ["services", "bad/name"] } }],
     });
   });
 
-  test("merges a top-level Compose include when the fragment declares a service", async () => {
+  test("merges a Compose include when the fragment declares a service", async () => {
     // Given
     await writeFile(join(appRoot, "frag.yml"), "services:\n  cache:\n    type: redis\n", "utf8");
 
     // When
-    const result = await resolve({ include: ["./frag.yml"] }, appRoot);
+    const result = await resolve({ includes: [{ source: "./frag.yml", kind: "compose" }] }, appRoot);
 
     // Then
     expect(result).toMatchObject({ services: { cache: { type: "redis" } } });
@@ -135,19 +137,7 @@ describe("Compose include fragments", () => {
     },
   );
 
-  test("appends top-level Compose includes after authored includes", async () => {
-    // Given
-    await writeFile(join(appRoot, "authored.yml"), "services:\n  web:\n    type: node\n", "utf8");
-    await writeFile(join(appRoot, "compose.yml"), "services:\n  web:\n    type: nginx\n", "utf8");
-
-    // When
-    const result = await resolve({ includes: ["./authored.yml"], include: ["./compose.yml"] }, appRoot);
-
-    // Then
-    expect(result).toMatchObject({ services: { web: { type: "nginx" } } });
-  });
-
-  test("attributes a rejected key in a top-level Compose include to that fragment", async () => {
+  test("attributes a rejected key in a Compose include to that fragment", async () => {
     // Given
     await writeFile(
       join(appRoot, "compose.yml"),
@@ -156,7 +146,7 @@ describe("Compose include fragments", () => {
     );
 
     // When
-    const error = await reject({ include: ["./compose.yml"] }, appRoot);
+    const error = await reject({ includes: [{ source: "./compose.yml", kind: "compose" }] }, appRoot);
 
     // Then
     expect(error._tag).toBe("ComposeKeyRejectedError");

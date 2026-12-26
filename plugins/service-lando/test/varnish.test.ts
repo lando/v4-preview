@@ -94,7 +94,7 @@ describe("varnish ServiceType", () => {
       test("resolves the backend and enables certs", async () => {
         const resolution = await resolveVarnishService(serviceType, { type: id, backend: "appserver" });
 
-        expect(resolution.normalizedConfig.certs).toBe(true);
+        expect(resolution.normalizedConfig.tls?.cert).toBe(true);
         expect(resolution.normalizedConfig.backend).toBe("appserver");
       });
 
@@ -145,6 +145,47 @@ describe("varnish ServiceType", () => {
       });
     });
   }
+
+  test("runs VCL written in the Landofile", async () => {
+    const plan = await planVarnishService(varnishServiceType, {
+      type: "varnish",
+      backend: "appserver",
+      mounts: [{ type: "inline", target: VARNISH_VCL_TARGET, content: "vcl 4.1;" }],
+    });
+
+    expect(plan.environment?.VARNISH_VCL_FILE).toBeUndefined();
+    expect(plan.command?.[0]).toContain(`-f ${VARNISH_VCL_TARGET}`);
+  });
+
+  test.each([
+    ["a volumes file", { volumes: ["./custom.vcl:/etc/varnish/default.vcl:ro"] }, true],
+    [
+      "a long-form volumes file",
+      { volumes: [{ type: "bind", source: "./custom.vcl", target: VARNISH_VCL_TARGET }] },
+      true,
+    ],
+    ["a volumes file elsewhere", { volumes: ["./custom.vcl:/etc/varnish/other.vcl"] }, false],
+    [
+      "a volumes file that a tmpfs replaces",
+      { volumes: ["./custom.vcl:/etc/varnish/default.vcl"], tmpfs: [`${VARNISH_VCL_TARGET}:size=1m`] },
+      false,
+    ],
+    [
+      "a volumes file that storage replaces",
+      { volumes: ["./custom.vcl:/etc/varnish/default.vcl"], storage: [VARNISH_VCL_TARGET] },
+      false,
+    ],
+  ] as const)("%s decides whether Varnish runs that VCL", async (_label, fields, runs) => {
+    const plan = await planVarnishService(varnishServiceType, {
+      type: "varnish",
+      backend: "appserver",
+      ...fields,
+    });
+
+    expect(plan.command?.[0]?.includes(`-f ${VARNISH_VCL_TARGET}`)).toBe(runs);
+    expect(plan.environment?.VARNISH_VCL_FILE === undefined).toBe(runs);
+    expect(vclMount(plan)?.type === "bind").toBe(runs);
+  });
 
   test("resolves a short-form VCL override against the app root", async () => {
     const plan = await planVarnishService(varnishServiceType, {

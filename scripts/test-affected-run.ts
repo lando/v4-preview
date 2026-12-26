@@ -1,33 +1,16 @@
 import type { AffectedGuideRunPlan } from "./guides/affected-guide-run.ts";
 import { notExecutedReason } from "./guides/affected-guide-run.ts";
-import { withRunnerOwnedTestRoots } from "./test-preload-roots.ts";
+import { LIVE_TEST_ADMISSION_ENV, scrubLiveEnvironment } from "./test-live-environment.ts";
+import { runUnitTestFiles, spawnWithSignals } from "./test-shards.ts";
 
-export const affectedTestCommand = (selected: readonly string[]): readonly string[] => [
-  process.execPath,
-  "--no-orphans",
-  "test",
-  "--timeout=20000",
-  ...selected.map((path) => `./${path}`),
-];
-
-/**
- * Live-provider and real-root opt-ins. Unit tests are not live suites, so the
- * unit child never inherits them, matching CI's unit shard environment.
- */
-const LIVE_TEST_ENVIRONMENT = [
-  "LANDO_GUIDE_E2E",
-  "LANDO_SCENARIO_E2E_BINARY",
-  "LANDO_TEST_PODMAN_SOCKET",
-  "LANDO_TEST_DOCKER_SOCKET",
-  "LANDO_TEST_WINDOWS_DOCKER_SOCKET",
-  "LANDO_TEST_USE_REAL_ROOTS",
-] as const;
-
-/** The caller's environment without the live-test opt-ins, for the unit child. */
-export const unitTestEnvironment = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
-  Object.fromEntries(
-    Object.entries(env).filter(([name]) => !LIVE_TEST_ENVIRONMENT.some((withheld) => withheld === name)),
+export const unitTestEnvironment = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => {
+  const { env: scrubbed } = scrubLiveEnvironment(env);
+  return Object.fromEntries(
+    Object.entries(scrubbed).filter(
+      ([name]) => name !== "LANDO_TEST_USE_REAL_ROOTS" && name !== LIVE_TEST_ADMISSION_ENV,
+    ),
   );
+};
 
 /**
  * A run that executes nothing must fail; a run that executed units or guide
@@ -50,21 +33,6 @@ export const nothingExecutedReport = (plan: AffectedGuideRunPlan): readonly stri
   ];
 };
 
-const spawnWithSignals = async (
-  command: readonly string[],
-  env: NodeJS.ProcessEnv,
-  cwd: string,
-): Promise<number> => {
-  const child = Bun.spawn([...command], { cwd, env, stdout: "inherit", stderr: "inherit" });
-  const cancel = (): void => child.kill();
-  process.once("SIGINT", cancel);
-  process.once("SIGTERM", cancel);
-  const code = await child.exited;
-  process.off("SIGINT", cancel);
-  process.off("SIGTERM", cancel);
-  return code;
-};
-
 /** Runs the selected unit files, then the guide pass, and reports what did not run. */
 export const runAffectedChildren = async (input: {
   readonly root: string;
@@ -75,10 +43,10 @@ export const runAffectedChildren = async (input: {
   let executed = false;
   if (input.unitFiles.length > 0) {
     executed = true;
-    const unitCode = await withRunnerOwnedTestRoots(
-      { env: unitTestEnvironment(input.env), live: false },
-      (env) => spawnWithSignals(affectedTestCommand(input.unitFiles), env, input.root),
-    );
+    const unitCode = await runUnitTestFiles(input.unitFiles, {
+      cwd: input.root,
+      env: unitTestEnvironment(input.env),
+    });
     if (unitCode !== 0) return unitCode;
   }
   if (input.plan.command !== undefined) {

@@ -1,9 +1,11 @@
 import {
   AppId,
   type ContainerBringDownReceipt,
+  type OwnedResourcesCleanupResult,
   type ServiceShutdownObservation,
   type VolumeRemovalCounts,
   addVolumeRemovalCounts,
+  isIdleRunStatus,
   noVolumesRemoved,
   volumesRemovedAny,
 } from "@lando/sdk/schema";
@@ -19,6 +21,7 @@ type GlobalResourceReceipt = {
   readonly changed: boolean;
   readonly services: ReadonlyArray<string>;
   readonly volumesRemoved: VolumeRemovalCounts;
+  readonly skipped: NonNullable<OwnedResourcesCleanupResult["skipped"]>;
   readonly shutdownObservations?: readonly ServiceShutdownObservation[];
 };
 
@@ -47,7 +50,12 @@ export const removeGlobalResources = Effect.fn("GlobalApp.removeResources")(func
           case "stopped":
           case "no-op":
             return withShutdownObservations(
-              { changed: false, services: [] as string[], volumesRemoved: { ...noVolumesRemoved } },
+              {
+                changed: false,
+                services: [] as string[],
+                volumesRemoved: { ...noVolumesRemoved },
+                skipped: [],
+              },
               destroyed.shutdownObservations,
             );
           case "removed":
@@ -58,6 +66,7 @@ export const removeGlobalResources = Effect.fn("GlobalApp.removeResources")(func
                   .reverse()
                   .map((service) => String(service.name)),
                 volumesRemoved: destroyed.volumesRemoved,
+                skipped: destroyed.skipped ?? [],
               },
               destroyed.shutdownObservations,
             );
@@ -80,13 +89,14 @@ export const removeGlobalResources = Effect.fn("GlobalApp.removeResources")(func
               removed.ownedChanged,
             services: removed.services,
             volumesRemoved: removed.volumesRemoved,
+            skipped: removed.skipped ?? [],
           },
           removed.shutdownObservations,
         );
       }
       case "owned":
       case "absent":
-        return { changed: false, services: [], volumesRemoved: { ...noVolumesRemoved } };
+        return { changed: false, services: [], volumesRemoved: { ...noVolumesRemoved }, skipped: [] };
       default:
         return resolved.evidence satisfies never;
     }
@@ -98,6 +108,7 @@ export const removeGlobalResources = Effect.fn("GlobalApp.removeResources")(func
       changed: result.changed || ownedCleanupChanged(removed),
       services: [...new Set([...result.services, ...removed.servicesRemoved])],
       volumesRemoved: addVolumeRemovalCounts(result.volumesRemoved, removed.volumesRemoved),
+      skipped: [...result.skipped, ...(removed.skipped ?? [])],
     },
     result.shutdownObservations,
   );
@@ -165,6 +176,7 @@ export const stopGlobalResources = Effect.fn("GlobalApp.stopResources")(function
       for (const group of resolved.evidence.groups) {
         const provider = yield* registry.select(group.providerId);
         for (const service of group.services) {
+          if (isIdleRunStatus(service.status)) continue;
           const { shutdownObservations, ...receipt } = yield* provider.bringDownObserved(service, "stop");
           containers.push(receipt);
           observations.push(shutdownObservations);

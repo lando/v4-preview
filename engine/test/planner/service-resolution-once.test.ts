@@ -48,6 +48,7 @@ test("planApp resolves each service exactly once", async () => {
         const registry = yield* PluginRegistry;
         return yield* planApp(
           {
+            purpose: "create",
             landofile: yield* compileTestLandofile(landofile, root),
             providerCapabilities: TestRuntimeProvider.capabilities,
           },

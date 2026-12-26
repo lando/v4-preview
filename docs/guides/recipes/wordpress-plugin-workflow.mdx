@@ -121,7 +121,7 @@ The sync runs after every `lando start`, `lando restart`, and `lando rebuild`. T
 lando wordpress-plugin-sync
 ```
 
-When your Composer files change, the sync runs `composer install` in the checkout and activates the plugin or theme again. If you just added PHPUnit, the first sync reports `Updated WordPress site at /app.` The next reports that the site is up to date.
+When your Composer files change, the sync runs `composer install` in the checkout and activates the plugin or theme again. If you just added PHPUnit, the first sync reports `Updated WordPress site at /app.` The next reports that the site is up to date. If a package host refuses a download, the sync [waits and tries again](./drupal-workflow.mdx#when-a-composer-download-fails).
 
 If there's no lock file, `composer install` creates one. If the locked versions no longer satisfy `composer.json`, resolve the conflicting dependencies with Composer before syncing again.
 
@@ -196,6 +196,7 @@ For breakpoints, map the checkout to its own path on the `appserver` service, no
       <Run command="lando start" />
       <Verify command="lando wp plugin list" expect={{ stdout: { regex: "example\\s+active" } }} />
       <Fetch url="{{route:appserver}}/" expect={{ status: 200, body: { regex: "<!-- example-plugin-active -->" } }} />
+      <Verify command={`lando info --service appserver --format=json --jq '[.result.services[].routes[].protocol]'`} expect={{ stdout: { regex: '^\\s*\\[\\s*"https"\\s*\\]\\s*$' } }} />
     </Step>
     <Step name="phpunit">
       <Verify command="lando phpunit" expect={{ stdout: { regex: "OK \\(1 test" } }} />
@@ -291,10 +292,10 @@ For breakpoints, map the checkout to its own path on the `appserver` service, no
 
 ## Destroy the app
 
-This removes containers and networks. Add `--volumes` only if you also want to delete the WordPress site and database. The plugin checkout stays on the host.
+This removes containers and networks. Omit `--keep-data` only if you also want to delete the WordPress site and database. The plugin checkout stays on the host.
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
 ## Next

@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { createStandaloneRedactor } from "@lando/redaction/service";
-import { fullRecipeMigratability, renderRecipeSnapshot } from "@lando/sdk/recipes";
+import { fullRecipeMigratability } from "@lando/sdk/recipes";
 import type { RecipeDecomposeInput, RecipeOptionValue } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
-import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
+import { expectResolvedSnapshot } from "../_support/recipe-output.ts";
 
 const {
   decomposer: astroDecomposer,
@@ -24,10 +25,8 @@ const decomposer = astroDecomposer({ redactor: createStandaloneRedactor("secrets
 const decompose = (options: Readonly<Record<string, RecipeOptionValue>>) =>
   Effect.runSync(decomposer.decompose({ producer: astroProducer, options, secrets: {} }));
 
-const authoringOf = (options: Readonly<Record<string, RecipeOptionValue>>) => {
-  const { recipe: _recipe, ...authoring } = Schema.decodeUnknownSync(
-    Schema.Record(Schema.String, Schema.Unknown),
-  )(decompose(options).fragment);
+const authoringOf = (options: Parameters<typeof decompose>[0]) => {
+  const { recipe: _recipe, ...authoring } = selectedFragment(decompose(options).fragment);
   return authoring;
 };
 
@@ -54,13 +53,13 @@ describe("astro decomposition", () => {
       options: defaults,
     });
     expect(authoringOf(defaults)).toEqual({
-      runtime: 4,
+      lando: "^4",
       services: {
         web: {
           type: "node:{{ recipe.node }}",
           port: 4321,
           environment: { ASTRO_TELEMETRY_DISABLED: "1" },
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+          routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
         },
       },
       tooling: {
@@ -88,8 +87,8 @@ describe("astro decomposition", () => {
         },
       },
     });
-    expect<unknown>(result.fragment).toEqual({
-      runtime: 4,
+    expect<unknown>(selectedFragment(result.fragment)).toEqual({
+      lando: "^4",
       recipe: result.provenance,
       ...authoringOf(defaults),
     });
@@ -148,9 +147,7 @@ describe("astro decomposition", () => {
   });
 
   test.each([defaults, alternatives, withDatabase])(
-    "renders the same authoring data from the snapshot when options are %j",
-    (options) => {
-      expect(Result.getOrThrow(renderRecipeSnapshot(astroSnapshot, options))).toEqual(authoringOf(options));
-    },
+    "resolves the snapshot and generated app identically for %j",
+    (options) => expectResolvedSnapshot(astroSnapshot, options, decompose(options)),
   );
 });

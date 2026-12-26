@@ -4,11 +4,17 @@ import { readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { SnapshotOwnershipError } from "@lando/sdk/errors";
 import { type ArchiveFormat, ServiceName, type snapshotHandle } from "@lando/sdk/schema";
-import type { VolumeArchiveImportSpec } from "@lando/sdk/services";
+import type { VolumeImportSpec } from "@lando/sdk/services";
 import { volumeInitialization } from "@lando/state-store/volume-initialization";
 import { Effect, Stream } from "effect";
 import { run, runScoped, store, withCatalog } from "./catalog-fixture.ts";
-import { concatBytes, decompressArchive, parseTarArchive, tarArchive } from "./tar-fixture.ts";
+import {
+  concatBytes,
+  decompressArchive,
+  importedArchive,
+  parseTarArchive,
+  tarArchive,
+} from "./tar-fixture.ts";
 
 const treeTar = (): Uint8Array =>
   tarArchive([
@@ -31,10 +37,10 @@ const importRecorder = () => {
     get committed() {
       return committed;
     },
-    importVolume: <E, R>(spec: VolumeArchiveImportSpec<E, R>) =>
+    importVolume: <E, R>(spec: VolumeImportSpec<E, R>) =>
       Effect.gen(function* () {
         imports += 1;
-        const archive = yield* Stream.runCollect(spec.archive).pipe(
+        const archive = yield* Stream.runCollect(importedArchive(spec)).pipe(
           Effect.map((chunks) => concatBytes(chunks)),
         );
         yield* spec.beforeCommit;
@@ -102,7 +108,22 @@ test.each(["tar", "tar.gz", "tar.zst"] as const)(
   },
 );
 
-test.each(["tar", "tar.gz"] as const)(
+test("copy-mode snapshot without a format stores a zstd archive that restores", async () => {
+  await withCatalog(async (f) => {
+    const tree = treeTar();
+    const provider = f.provider({ exportVolume: () => Stream.make(tree) });
+
+    const handle = await runScoped(f.mover(provider).snapshot(store, { volumeSnapshot: "copy" }));
+    const stored = new Uint8Array(await readFile(snapshotArchivePath(f, handle, "tar.zst")));
+    expect(Array.from(Bun.zstdDecompressSync(stored))).toEqual(Array.from(tree));
+
+    const recorder = importRecorder();
+    await runScoped(f.mover(f.provider({ importVolume: recorder.importVolume })).restore(handle, store));
+    expect(Array.from(recorder.committed[0] ?? [])).toEqual(Array.from(tree));
+  });
+});
+
+test.each(["tar", "tar.gz", "tar.zst"] as const)(
   "copy-mode restore streams the archive straight into the provider for %s",
   async (format) => {
     await withCatalog(async (f) => {

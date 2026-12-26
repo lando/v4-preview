@@ -10,9 +10,9 @@ import {
   type VolumeRef,
   snapshotHandle,
 } from "@lando/sdk/schema";
-import { Effect, Exit } from "effect";
+import { Effect, Exit, absurd } from "effect";
 
-import { type SqlExec, runImport } from "./actions.ts";
+import { type PreparedSqlTransfer, type SqlExec, runImport } from "./actions.ts";
 import { checkedSqlExecution } from "./checked-execution.ts";
 import { parseCount } from "./command-input.ts";
 import { registerSqlCredentials, resolveSqlEnvironment } from "./environment.ts";
@@ -25,9 +25,10 @@ import type { SqlPlan } from "./views.ts";
 export const executeSeed = Effect.fn("Sql.seed")(function* (
   deps: SqlRecoveryDeps & { readonly exec: SqlExec },
   context: SqlRecoveryContext,
-  input: Omit<Parameters<typeof runImport>[2], "file" | "expectedDigest"> & {
+  input: Omit<Parameters<typeof runImport>[1], "prepared"> & {
+    readonly plan: SqlPlan;
     readonly source:
-      | { readonly kind: "dump"; readonly file: string; readonly expectedDigest: string }
+      | { readonly kind: "dump"; readonly prepared: PreparedSqlTransfer }
       | { readonly kind: "snapshot"; readonly snapshot: SnapshotInfo }
       | {
           readonly kind: "app";
@@ -102,17 +103,25 @@ export const executeSeed = Effect.fn("Sql.seed")(function* (
           });
         }
         return yield* source.kind === "dump"
-          ? runImport(deps, deps.exec, { ...input, file: source.file, expectedDigest: source.expectedDigest })
+          ? runImport(deps.exec, { ...input, prepared: source.prepared })
           : Effect.gen(function* () {
-              if (context.running) yield* context.suspend;
-              yield* context.verifyVolume;
-              yield* deps.restore(
-                snapshotHandle(source.snapshot),
-                { ...input.store, store: identity.nativeName },
-                { mode: "seed" },
-              );
-              if (context.running) yield* context.resume;
-              return undefined;
+              switch (context.runtime.kind) {
+                case "container": {
+                  if (context.runtime.running) yield* context.runtime.suspend;
+                  const quiet = yield* context.proveQuiet("replace");
+                  yield* deps.restore(
+                    snapshotHandle(source.snapshot),
+                    { ...input.store, store: identity.nativeName },
+                    { mode: "seed", beforeCommit: quiet.beforeCommit, onCommit: quiet.onCommit },
+                  );
+                  if (context.runtime.running) yield* context.runtime.resume;
+                  return undefined;
+                }
+                case "retained":
+                  return yield* Effect.fail(reject("unknown"));
+                default:
+                  return absurd<never>(context.runtime);
+              }
             });
       });
       const result = yield* restore(seeded).pipe(Effect.exit);

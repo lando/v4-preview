@@ -32,11 +32,11 @@ const recipe = async (id: string, body: string, files: Record<string, string> = 
 };
 
 const web = (extra: string) =>
-  `config:\n  runtime: 4\n  services:\n    web:\n      type: lando\n      image: busybox:1.37\n      command: sleep infinity\n${extra}`;
+  `config:\n  lando: ^4\n  services:\n    web:\n      type: lando\n      image: busybox:1.37\n      command: sleep infinity\n${extra}`;
 
-const validate = (path: string, cwd: string) =>
+const validate = (path: string, cwd: string, consent = recipeTsConsent.refuse("caller-not-authorized")) =>
   Effect.runPromise(
-    recipesValidate(path, { cwd, recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized") }).pipe(
+    recipesValidate(path, { cwd, recipeTsConsent: consent }).pipe(
       Effect.provideService(RuntimeCwd, cwd),
       Effect.provideService(
         PathsService,
@@ -53,7 +53,7 @@ const validate = (path: string, cwd: string) =>
   );
 
 const childWithVariant = (selected: boolean, webroot: string) =>
-  `extends: ../parent\nconfig:\noptions:\n  docroot:\n    type:\n      kind: boolean\n    default: ${selected}\n    prompt:\n      message: Docroot\nvariants:\n  - when: options.docroot\n    config:\n      services:\n        web:\n          webroot: ${webroot}\n`;
+  `extends: ../parent\nconfig:\noptions:\n  docroot:\n    type:\n      kind: boolean\n    default: ${selected}\n    prompt:\n      message: Docroot\nvariants:\n  - when: '{{ recipe.docroot }}'\n    config:\n      services:\n        web:\n          webroot: ${webroot}\n`;
 
 test.each([
   {
@@ -80,7 +80,7 @@ test.each([
   {
     name: "a no-op child variant's condition reads an omitted optional answer",
     child:
-      "extends: ../parent\nconfig:\noptions:\n  extra:\n    type:\n      kind: optional\n      inner:\n        kind: boolean\n    prompt:\n      message: Extra\nvariants:\n  - when: options.extra\n    config:\n      services:\n        web:\n          image: busybox:1.37\n",
+      "extends: ../parent\nconfig:\noptions:\n  extra:\n    type:\n      kind: optional\n      inner:\n        kind: boolean\n    prompt:\n      message: Extra\nvariants:\n  - when: '{{ default(recipe.extra, false) }}'\n    config:\n      services:\n        web:\n          image: busybox:1.37\n",
     declaring: "parent",
     path: ["config", "services", "web", "webroot"],
     line: 12,
@@ -113,6 +113,42 @@ test.each([
     });
   },
 );
+
+test("a child base split into a generated entry keeps its own source coordinates", async () => {
+  await recipe(
+    "parent",
+    `${web("")}variants:
+  - when: "{{ true }}"
+    config:
+      services:
+        web:
+          webroot: public
+`,
+  );
+  const path = await recipe(
+    "child",
+    `extends: ../parent
+config:
+  lando: "^4"
+  services:
+    web:
+      command: sleep 60
+      webroot: child
+`,
+  );
+  const result = await validate(path, join(root, "app"));
+  if (result.lint.status === "not-checked") throw new Error("Expected a linted candidate");
+  expect(result.lint.result.violations.find(({ path }) => path.at(-1) === "webroot")).toMatchObject({
+    source: {
+      layer: "recipe",
+      recipe: "child",
+      file: join(path, "recipe.yml"),
+      path: ["config", "services", "web", "webroot"],
+    },
+    line: 11,
+    column: 7,
+  });
+});
 
 test("an answer with no default leaves the candidate not checked, which is not a failure", async () => {
   const path = await recipe(
@@ -147,11 +183,37 @@ test.each([
   expect(await readdir(root)).toEqual(["absent"]);
 });
 
-test("a finding on a value an undecided variant also sets keeps the generated Landofile location", async () => {
+test("a materialized override keeps the generated file location when its source value differs", async () => {
+  const path = join(root, "materialized");
+  await mkdir(path);
+  await writeFile(
+    join(path, "recipe.ts"),
+    `import { override } from "@lando/sdk/landofile";
+    export default {
+      id: "materialized", title: "Materialized", description: "Fixture", version: "1.0.0",
+      config: { lando: "^4", services: { web: { type: "lando", image: "alpine:3.21" } } },
+      variants: [{ when: "{{ true }}", config: { services: {
+        web: override({ type: "lando", image: "busybox:1.37", command: "sleep infinity", webroot: "public" })
+      } } }]
+    };`,
+  );
+  const destination = join(root, "app");
+  const result = await validate(path, destination, recipeTsConsent.granted);
+  if (result.lint.status === "not-checked") throw new Error("Expected a linted candidate");
+  expect(result.lint.result.violations.find(({ path }) => path.at(-1) === "webroot")).toMatchObject({
+    source: {
+      file: join(destination, ".lando.yml"),
+      layer: "canonical",
+      path: ["variants", 0, "config", "services", "web", "webroot"],
+    },
+  });
+});
+
+test("a defaulted optional condition attributes the unchanged value to the parent", async () => {
   await recipe("parent", web("      webroot: public\n"));
   const path = await recipe(
     "child",
-    "extends: ../parent\nconfig:\noptions:\n  extra:\n    type:\n      kind: optional\n      inner:\n        kind: boolean\n    prompt:\n      message: Extra\nvariants:\n  - when: options.extra\n    config:\n      services:\n        web:\n          webroot: public\n",
+    "extends: ../parent\nconfig:\noptions:\n  extra:\n    type:\n      kind: optional\n      inner:\n        kind: boolean\n    prompt:\n      message: Extra\nvariants:\n  - when: '{{ default(recipe.extra, false) }}'\n    config:\n      services:\n        web:\n          webroot: public\n",
   );
   const destination = join(root, "app");
 
@@ -162,9 +224,10 @@ test("a finding on a value an undecided variant also sets keeps the generated La
     expect.objectContaining({
       path: ["services", "web", "webroot"],
       source: {
-        file: join(destination, ".lando.yml"),
-        layer: "canonical",
-        path: ["services", "web", "webroot"],
+        file: join(root, "parent", "recipe.yml"),
+        layer: "recipe",
+        recipe: "parent",
+        path: ["config", "services", "web", "webroot"],
       },
     }),
   );
@@ -194,18 +257,22 @@ test.each<{ name: string; files: string; findings: ValidationIssuePath[] }>([
       "files:\n  - src: my.cnf\n    dest: my.cnf\n  - src: solrconfig.xml\n    dest: config/solr/solrconfig.xml\n",
     findings: [],
   },
-  { name: "does not ship the server file", files: "", findings: [["services", "db", "config", "server"]] },
+  {
+    name: "does not ship the server file",
+    files: "",
+    findings: [["services", "db", "configFiles", "server"]],
+  },
   {
     name: "does not ship the config directory",
     files: "files:\n  - src: my.cnf\n    dest: my.cnf\n",
-    findings: [["services", "search", "config", "dir"]],
+    findings: [["services", "search", "configFiles", "dir"]],
   },
 ])(
-  "planning reads config.server and config.dir from the files: a recipe that $name",
+  "planning reads configFiles.server and configFiles.dir from the files: a recipe that $name",
   async ({ files, findings }) => {
     const path = await recipe(
       "configured",
-      `${files}config:\n  runtime: 4\n  services:\n    db:\n      type: mysql\n      config:\n        server: ./my.cnf\n    search:\n      type: solr\n      config:\n        dir: ./config/solr\n`,
+      `${files}config:\n  lando: ^4\n  services:\n    db:\n      type: mysql\n      configFiles:\n        server: ./my.cnf\n    search:\n      type: solr\n      configFiles:\n        dir: ./config/solr\n`,
       { "my.cnf": "[mysqld]\n", "solrconfig.xml": "<config/>\n" },
     );
     const destination = join(root, "app");
@@ -222,15 +289,15 @@ test.each<{ name: string; files: string; findings: ValidationIssuePath[] }>([
   },
 );
 
-test("a finding on a list entry an undecided variant also authors keeps the generated location", async () => {
+test("an unselected keyed overlay does not take ownership of a parent's route", async () => {
   await recipe(
     "parent",
-    "config:\n  runtime: 4\n  services:\n    web:\n      type: lando\n      image: busybox:1.37\n      command: sleep infinity\n      routes:\n        - hostname: a.lndo.site\n        - hostname: b.lndo.site\n          endpoint: nope\n",
+    "config:\n  lando: ^4\n  services:\n    web:\n      type: lando\n      image: busybox:1.37\n      command: sleep infinity\n      routes:\n        - hostname: a.lndo.site\n        - hostname: b.lndo.site\n          endpoint: nope\n",
   );
   // Keyed merging matches the variant's only route to the parent's second one.
   const path = await recipe(
     "child",
-    "extends: ../parent\nconfig:\noptions:\n  extra:\n    type:\n      kind: optional\n      inner:\n        kind: boolean\n    prompt:\n      message: Extra\nvariants:\n  - when: options.extra\n    config:\n      services:\n        web:\n          routes:\n            - hostname: b.lndo.site\n              endpoint: nope\n",
+    "extends: ../parent\nconfig:\noptions:\n  extra:\n    type:\n      kind: optional\n      inner:\n        kind: boolean\n    prompt:\n      message: Extra\nvariants:\n  - when: '{{ default(recipe.extra, false) }}'\n    config:\n      services:\n        web:\n          routes:\n            - hostname: b.lndo.site\n              endpoint: nope\n",
   );
   const destination = join(root, "app");
 
@@ -241,9 +308,10 @@ test("a finding on a list entry an undecided variant also authors keeps the gene
     expect.objectContaining({
       path: ["services", "web", "routes", 1],
       source: {
-        file: join(destination, ".lando.yml"),
-        layer: "canonical",
-        path: ["services", "web", "routes", 1],
+        file: join(root, "parent", "recipe.yml"),
+        layer: "recipe",
+        recipe: "parent",
+        path: ["config", "services", "web", "routes", 1],
       },
     }),
   );
@@ -309,3 +377,65 @@ test.each<{ name: string; files: string; existing?: true; findings: ConfigLintVi
     ).toEqual(findings);
   },
 );
+
+test("a nondefault child variant invalidates a clean default and names its declaration", async () => {
+  await recipe("parent", web(""));
+  const path = await recipe("child", childWithVariant(false, "docs"));
+  const result = await validate(path, join(root, "app"));
+  expect(result).toMatchObject({
+    valid: false,
+    readiness: "ready",
+    lint: { status: "checked", answers: { docroot: false }, result: { valid: true } },
+    variants: [
+      {
+        status: "partial",
+        answers: { docroot: true },
+        result: {
+          valid: false,
+          violations: expect.arrayContaining([
+            expect.objectContaining({
+              source: expect.objectContaining({
+                layer: "recipe",
+                file: join(path, "recipe.yml"),
+                path: ["variants", 0, "config", "services", "web", "webroot"],
+              }),
+              line: 19,
+            }),
+          ]),
+        },
+      },
+    ],
+  });
+});
+
+test("missing finite answers allow lint without implying readiness or inventing a default", async () => {
+  await recipe("parent", web(""));
+  const path = await recipe("child", childWithVariant(false, "docs").replace("    default: false\n", ""));
+  const result = await validate(path, root);
+  expect(result).toMatchObject({
+    valid: false,
+    readiness: "requires-input",
+    missingAnswers: ["docroot"],
+    lint: { status: "not-checked" },
+    variants: [
+      { status: "checked", answers: { docroot: false }, result: { valid: true } },
+      { status: "partial", answers: { docroot: true }, result: { valid: false } },
+    ],
+  });
+  expect(result.preview).toBeUndefined();
+});
+
+test("a variant that still sets certs or security names the settings that replaced them", async () => {
+  const path = await recipe(
+    "variant",
+    `${web("")}variants:\n  - when: '{{ true }}'\n    config:\n      services:\n        web:\n          certs: true\n          security:\n            inheritNetworkProxy: true\n`,
+  );
+
+  const at = ["variants", 0, "config", "services", "web"];
+  await expect(validate(path, join(root, "app"))).rejects.toMatchObject({
+    issues: [
+      { path: [...at, "certs"], suggestion: expect.stringContaining("tls.cert") },
+      { path: [...at, "security"], suggestion: expect.stringContaining("outboundProxy.inherit") },
+    ],
+  });
+});

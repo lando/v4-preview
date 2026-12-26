@@ -68,7 +68,7 @@ for (const operation of ["start", "restart", "rebuild", "selected-restart", "sel
           {
             name: desired.name,
             services: {},
-            sshAgent: { sidecar: false },
+            sshAgent: { mode: "host" },
             gpgAgent: { forward: gpg },
           },
           desired.root,
@@ -126,7 +126,7 @@ for (const operation of ["start", "restart", "rebuild", "selected-restart", "sel
             Effect.provideService(
               RuntimeProviderRegistry,
               makeTestRuntimeProviderRegistry({
-                ...harness.runtimeProviderRegistry,
+                base: harness.runtimeProviderRegistry,
                 select: () =>
                   Effect.succeed({
                     ...provider,

@@ -17,7 +17,7 @@ import {
   listAppsWithPrune,
 } from "@lando/engine/operations/list-apps";
 import { resolveScopedHostEnv } from "@lando/engine/services/host-execution-context";
-import { hasC0OrDel, hyperlink } from "@lando/renderer/console-layout";
+import { hasC0OrDel } from "@lando/renderer/console-layout";
 import type { AppLockTimeoutError, CacheError, LandoCommandError, StateStoreError } from "@lando/sdk/errors";
 import {
   type ConfigService,
@@ -26,10 +26,12 @@ import {
   RuntimeCwd,
   type StateStore,
 } from "@lando/sdk/services";
+import { type UiDocument, type UiTone, uiDocument, uiList, uiRows, uiSection, uiTable } from "@lando/sdk/ui";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Option } from "effect";
 import { CliInvocation, processInvocationDefaults } from "../../runtime/invocation-context";
-import { type RenderContext, contextAllowsHyperlinks } from "../renderer-boundary";
+import { type RenderContext, renderUiResult } from "../renderer-boundary";
+import { countFooter } from "./panel-counts";
 
 export type {
   AppsListEntry,
@@ -48,18 +50,116 @@ export {
   appliedPlansDirectory,
 };
 
-const linkAppRoot = (appRoot: string): string => {
-  if (appRoot.length === 0 || !isAbsolute(appRoot) || hasC0OrDel(appRoot)) return appRoot;
-  return hyperlink(appRoot, pathToFileURL(appRoot).href);
+const appRootHref = (appRoot: string): string | undefined => {
+  if (appRoot.length === 0 || !isAbsolute(appRoot) || hasC0OrDel(appRoot)) return undefined;
+  return pathToFileURL(appRoot).href;
 };
 
-export const renderAppsListResult = (
+const appStatusTone = (status: AppsListStatus, stale?: boolean): UiTone => {
+  if (stale === true) return "warn";
+  switch (status) {
+    case "active":
+      return "ok";
+    case "stopped":
+      return "skipped";
+    case "unknown":
+      return "warn";
+  }
+};
+
+export const buildAppsListDocument = (
   result: ListServicesResult,
-  _format: "json" | "table" = "table",
-  ctx?: RenderContext,
+  options?: { readonly filtered?: boolean },
+): UiDocument => {
+  const emptyText =
+    options?.filtered === true ? "No Lando apps match the filters." : "No Lando apps applied on this host.";
+  const sections = [
+    ...(result.appliedStateIssues === undefined || result.appliedStateIssues.length === 0
+      ? []
+      : [
+          uiSection("Warnings", [
+            uiRows(
+              result.appliedStateIssues.map((issue) => ({
+                label: issue.message,
+                tone: "warn",
+                remedy: issue.remediation,
+              })),
+            ),
+          ]),
+        ]),
+    ...(result.inventoryFailures === undefined || result.inventoryFailures.length === 0
+      ? []
+      : [
+          uiSection("Inventory errors", [
+            uiRows(
+              result.inventoryFailures.map((failure) => ({
+                label: `${failure.providerId}${failure.path === undefined ? "" : ` (${failure.path})`}`,
+                tone: "error",
+                detail: failure.message,
+                remedy: failure.remediation,
+              })),
+            ),
+          ]),
+        ]),
+    ...(result.pruned === undefined
+      ? []
+      : [
+          uiSection("Pruned", [
+            uiList(
+              result.pruned.map((entry) => `${entry.appId} (${entry.providerId}) ${entry.appRoot}`),
+              { style: "bullet", empty: "Pruned 0 stale inventory entries." },
+            ),
+          ]),
+        ]),
+    ...(result.pruneFailures === undefined || result.pruneFailures.length === 0
+      ? []
+      : [
+          uiSection("Protected records", [
+            uiRows(
+              result.pruneFailures.map((failure) => ({
+                label: `${failure.path}${failure.appId === undefined ? "" : ` (${failure.appId})`}`,
+                tone: "warn",
+                detail: failure.message,
+                remedy: failure.remediation,
+              })),
+            ),
+          ]),
+        ]),
+  ];
+  const hasErrors = (result.inventoryFailures?.length ?? 0) > 0 || (result.pruneFailures?.length ?? 0) > 0;
+  const hasWarnings = (result.appliedStateIssues?.length ?? 0) > 0;
+  return uiDocument({
+    title: "Apps",
+    ...(hasErrors ? { tone: "error" } : hasWarnings ? { tone: "warn" } : {}),
+    blocks: [
+      uiTable(
+        ["APP", "STATUS", "PROVIDER", "SERVICES", "ROOT"],
+        result.apps.map((app) => {
+          const href = appRootHref(app.appRoot);
+          return [
+            app.appName,
+            {
+              text: `${app.status}${app.stale === true ? " (stale)" : ""}`,
+              tone: appStatusTone(app.status, app.stale),
+              glyph: true,
+            },
+            app.providerId,
+            app.services.join(",") || "-",
+            href === undefined ? app.appRoot : { text: app.appRoot, href },
+          ];
+        }),
+        { empty: emptyText },
+      ),
+    ],
+    ...(sections.length === 0 ? {} : { sections }),
+    ...countFooter(result.apps.length, "app"),
+  });
+};
+
+export const renderPlainAppsListResult = (
+  result: ListServicesResult,
   options?: { readonly filtered?: boolean },
 ): string => {
-  const linkRoots = contextAllowsHyperlinks(ctx);
   const inventory = (() => {
     if (result.apps.length === 0) {
       return options?.filtered === true
@@ -76,12 +176,7 @@ export const renderAppsListResult = (
     ]);
     const widths = header.map((h, i) => Math.max(h.length, ...rows.map((r) => (r[i] ?? "").length)));
     const pad = (cells: ReadonlyArray<string>): string =>
-      cells
-        .map((c, i) => {
-          if (i !== cells.length - 1) return c.padEnd(widths[i] ?? 0);
-          return linkRoots ? linkAppRoot(c) : c;
-        })
-        .join("  ");
+      cells.map((c, i) => (i !== cells.length - 1 ? c.padEnd(widths[i] ?? 0) : c)).join("  ");
     return [pad(header), ...rows.map(pad)].join("\n");
   })();
   const parts = [inventory];
@@ -118,6 +213,16 @@ export const renderAppsListResult = (
   }
   return parts.join("\n");
 };
+
+export const renderAppsListResult = (
+  result: ListServicesResult,
+  _format: "json" | "table" = "table",
+  ctx?: RenderContext,
+  options?: { readonly filtered?: boolean },
+): string =>
+  renderUiResult(buildAppsListDocument(result, options), ctx, () =>
+    renderPlainAppsListResult(result, options),
+  );
 
 const withCliListContext = Effect.fnUntraced(function* <A, E, R>(
   effect: Effect.Effect<A, E, R>,

@@ -24,7 +24,8 @@ import {
   type DetachedAgentRelayWorkerOptions,
   startDetachedAgentRelayWorker,
 } from "../subsystems/ssh-agent/detached-worker.ts";
-import type { AgentRelaySession } from "../subsystems/ssh-agent/session.ts";
+import { AGENT_RELAY_KEYRING_DIRECTORY, type AgentRelaySession } from "../subsystems/ssh-agent/session.ts";
+import type { AgentRelayCleanupIntent } from "../subsystems/ssh-agent/worker-state.ts";
 import { type PublishSession, withRetainedSession } from "./retained-session.ts";
 
 type Capabilities = Pick<ProviderCapabilities, "agentSocket">;
@@ -71,6 +72,9 @@ export const validateGpgAgentSocketCapability = (capabilities: Capabilities) =>
 const gpgAgentWorkerNeeded = (plan: AppPlanBase, intent: Pick<GpgAgentIntent, "forward">): boolean =>
   intent.forward !== false && gpgAgentEligibleServices(plan).length > 0;
 
+const agentKeyringDir = (paths: typeof PathsService.Service, plan: AppPlanBase) =>
+  join(paths.agentRelayRunDir("gpg", plan.id, plan.root), AGENT_RELAY_KEYRING_DIRECTORY);
+
 export const startGpgAgentSession = Effect.fnUntraced(function* (
   plan: AppPlan,
   app: AppRef,
@@ -90,7 +94,7 @@ export const startGpgAgentSession = Effect.fnUntraced(function* (
     ...options.discovery,
   });
   const privateFileAccess = yield* PrivateFileAccessService;
-  const keyringDir = join(paths.agentRelayRunDir("gpg", plan.id, plan.root), "keyring");
+  const keyringDir = agentKeyringDir(paths, plan);
   return yield* withRetainedSession(
     (publish: PublishSession<AgentRelaySession>) =>
       startDetachedAgentRelayWorker({
@@ -133,11 +137,7 @@ const prepareGpgHome = (plan: AppPlanBase, exec: RuntimeProviderShape["exec"]) =
             "Install gpg in the service image, ensure the service user can write GNUPGHOME, and retry start.",
         });
       return exec(
-        {
-          app: plan.id,
-          service: service.name,
-          ...(service.user === undefined ? {} : { user: service.user }),
-        },
+        { app: plan.id, service: service.name },
         {
           command: ["sh", "-c", GPG_HOME_SEED_SCRIPT],
           raw: true,
@@ -164,13 +164,13 @@ export const withStartedGpgAgent = Effect.fnUntraced(function* <A, E, R>(
      */
     readonly use: (
       plan: AppPlan,
-      prepareGpgHome: Effect.Effect<void, GpgAgentTransportError>,
+      prepareGpgHome: (applied: AppPlanBase) => Effect.Effect<void, GpgAgentTransportError>,
     ) => Effect.Effect<A, E, R>;
     readonly startSession?: () => Effect.Effect<GpgAgentSession, AgentError>;
   },
 ): Effect.fn.Return<A, E | AgentError, R | PathsService | PrivateFileAccessService> {
   if (app.kind === "global" || plan.id === "global" || !gpgAgentWorkerNeeded(plan, intent)) {
-    return yield* options.use(plan, Effect.void);
+    return yield* options.use(plan, () => Effect.void);
   }
   const { startSession } = options;
   const agent = yield* startSession === undefined
@@ -185,9 +185,23 @@ export const withStartedGpgAgent = Effect.fnUntraced(function* <A, E, R>(
           ...(options.managed === undefined ? {} : { scope: options.managed.scope }),
         },
       );
-  return yield* options.use(
-    yield* withGpgAgentOverlay(plan, agent.session, agent.keyringDir),
-    prepareGpgHome(plan, options.exec),
+  return yield* options.use(yield* withGpgAgentOverlay(plan, agent.session, agent.keyringDir), (applied) =>
+    prepareGpgHome(applied, options.exec),
+  );
+});
+
+/** The plan as a start gives it, except the socket mount that only a session has. */
+export const projectGpgAgentOverlay = Effect.fnUntraced(function* <P extends AppPlanBase>(
+  plan: P,
+  app: AppRef,
+  intent: GpgAgentIntent,
+) {
+  if (app.kind === "global" || plan.id === "global" || !gpgAgentWorkerNeeded(plan, intent)) return plan;
+  const paths = yield* PathsService;
+  return yield* withGpgAgentOverlay(
+    plan,
+    { kind: "gpg", socketName: GPG_AGENT_SOCKET_NAME, mount: { _tag: "volume", volume: "unsettled" } },
+    agentKeyringDir(paths, plan),
   );
 });
 
@@ -195,9 +209,10 @@ export const withStartedGpgAgent = Effect.fnUntraced(function* <A, E, R>(
 export const retireUnusedGpgAgentWorker = Effect.fnUntraced(function* (
   plan: AppPlanBase,
   app: AppRef,
-  intent: Pick<GpgAgentIntent, "forward">,
+  forwarding: Pick<GpgAgentIntent, "forward">,
+  intent: AgentRelayCleanupIntent,
 ) {
-  if (app.kind === "global" || plan.id === "global" || gpgAgentWorkerNeeded(plan, intent)) return;
+  if (app.kind === "global" || plan.id === "global" || gpgAgentWorkerNeeded(plan, forwarding)) return;
   const paths = yield* PathsService;
-  yield* cleanupAgentRelayState(app, { ...paths.roots, platform: paths.platform }, "gpg");
+  yield* cleanupAgentRelayState(app, { ...paths.roots, platform: paths.platform }, "gpg", intent);
 });

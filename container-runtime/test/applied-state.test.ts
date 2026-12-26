@@ -14,6 +14,8 @@ import {
   AppPlan,
   AppliedAppPlan,
   MountPlan,
+  PortNumber,
+  PortablePath,
   ProviderId,
   ServiceName,
   appliedPlanRecord,
@@ -21,7 +23,7 @@ import {
 } from "@lando/sdk/schema";
 import type { StateBucket, StateWrite } from "@lando/sdk/services";
 import { AppPlanSanitizer } from "@lando/sdk/services";
-import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { DateTime, Effect, Schema } from "effect";
@@ -68,6 +70,7 @@ const currentService = {
   provider: ProviderId.make("docker"),
   artifact: { kind: "ref" as const, ref: "nginx:1.27-alpine" },
   environment: {},
+  processUser: { source: "image" as const },
   mounts: [],
   endpoints: [],
   routes: [],
@@ -645,10 +648,88 @@ describe("applied plan records", () => {
       layout === "per-app"
         ? Schema.decodeUnknownSync(AppliedPlan)(raw)
         : Schema.decodeUnknownSync(AppliedPlans)(raw)[plan.id];
-    expect(APPLIED_STATE_VERSION).toBe(21);
+    expect(APPLIED_STATE_VERSION).toBe(28);
     expect(decoded).toEqual(Schema.decodeUnknownSync(AppliedAppPlan)(historicalWriterValue));
     expect(decoded).toEqual(record);
   });
+
+  test.each(["per-app", "record"] as const)("migrates v23 %s with text data-version records", (layout) => {
+    const v23Plan = makeAppPlanFixture({
+      ...plan,
+      services: {
+        [service.name]: makeServicePlanFixture({
+          ...currentService,
+          name: service.name,
+          dataVersion: {
+            target: PortablePath.make("/var/lib/mysql"),
+            label: "MySQL",
+            series: {
+              image: "8.0",
+              depth: 2,
+              upgrade: "in-place",
+              records: [
+                {
+                  path: PortablePath.make("/var/lib/mysql/mysql_upgrade_history"),
+                  pattern: String.raw`"version"\s*:\s*"(\d+\.\d+\.\d+)"`,
+                },
+              ],
+            },
+            refusals: [],
+          },
+        }),
+      },
+      primaryService: undefined,
+    });
+    const v23Record = appliedPlanRecord(v23Plan);
+    const encoded = Schema.encodeSync(AppliedAppPlan)(v23Record);
+    const migrated =
+      layout === "per-app"
+        ? migrateAppliedPlan(encoded, 23)
+        : migrateAppliedPlansRecordWithCoordinate({ [v23Plan.id]: encoded }, 23);
+    expect(migrated).toEqual(layout === "per-app" ? v23Record : { [v23Plan.id]: v23Record });
+  });
+
+  test.each(["per-app", "record"] as const)(
+    "round-trips v24 %s with innodb-dictionary-header data-version record",
+    (layout) => {
+      const v24Plan = makeAppPlanFixture({
+        ...plan,
+        services: {
+          [service.name]: makeServicePlanFixture({
+            ...currentService,
+            name: service.name,
+            dataVersion: {
+              target: PortablePath.make("/var/lib/mysql"),
+              label: "MySQL",
+              series: {
+                image: "8.0",
+                depth: 2,
+                upgrade: "in-place",
+                records: [
+                  {
+                    path: PortablePath.make("/var/lib/mysql/mysql.ibd"),
+                    format: "innodb-dictionary-header",
+                  },
+                ],
+              },
+              refusals: [],
+            },
+          }),
+        },
+        primaryService: undefined,
+      });
+      const v24Record = appliedPlanRecord(v24Plan);
+      const encoded = Schema.encodeSync(AppliedAppPlan)(v24Record);
+      const raw: unknown = JSON.parse(
+        JSON.stringify(layout === "per-app" ? encoded : { [v24Plan.id]: encoded }),
+      );
+      const decoded =
+        layout === "per-app"
+          ? Schema.decodeUnknownSync(AppliedPlan)(raw)
+          : Schema.decodeUnknownSync(AppliedPlans)(raw)[v24Plan.id];
+      expect(decoded).toEqual(v24Record);
+    },
+  );
 
   test.each(["per-app", "record"] as const)("migrates v13 %s without a data version contract", (layout) => {
     const encoded = Schema.encodeSync(AppliedAppPlan)(record);
@@ -827,4 +908,129 @@ test("reads a historical both route and absent backend TLS intent", () => {
   expect(decoded.routes[0]).toMatchObject({ scheme: "both", backend: { port: 80 } });
   expect(decoded.routes[0]?.backend.tls).toBeUndefined();
   expect(decoded.services[ServiceName.make("web")]?.routes).toEqual([{ index: 0 }]);
+});
+
+describe("applied state v22 process user migration", () => {
+  const migratedProcessUsers = [
+    [
+      "numeric image-renumber project user",
+      {
+        user: "root",
+        projectUser: { name: "1000", uid: 1000, gid: 1000 },
+        extensions: { "@lando/core/project-user-mapping": "image-renumber" },
+      },
+      { source: "project-user", user: "1000:1000" },
+    ],
+    ["non-empty user", { user: "app" }, { source: "user", user: "app" }],
+    ["image default", {}, { source: "image" }],
+  ] as const;
+
+  test.each(migratedProcessUsers)(
+    "projects %s from the old record precedence in both layouts",
+    async (_label, fields, expected) => {
+      // Given a pre-v22 plan with no processUser field.
+      const source = makeAppliedAppPlanFixture({
+        id: AppId.make("legacy-process-user"),
+        name: "Legacy Process User",
+        slug: "legacy-process-user",
+        root: AbsolutePath.make("/tmp/legacy-process-user"),
+        provider: ProviderId.make("docker"),
+        services: {
+          [ServiceName.make("web")]: makeServicePlanFixture({
+            name: ServiceName.make("web"),
+            processUser: { source: "image" },
+            ...fields,
+          }),
+        },
+        primaryService: ServiceName.make("web"),
+      });
+      const encoded = Schema.encodeSync(AppliedAppPlan)(source) as Record<string, unknown>;
+      const rawServices = encoded.services as Record<string, Record<string, unknown>>;
+      const raw: Record<string, unknown> = {
+        ...encoded,
+        services: Object.fromEntries(
+          Object.entries(rawServices).map(([name, value]) => {
+            const { processUser: _processUser, ...rest } = value;
+            return [name, rest];
+          }),
+        ),
+      };
+      const before = JSON.stringify(raw);
+
+      // When each layout migrates its v21 record.
+      const perApp = migrateAppliedPlan(raw, 21);
+      const record = migrateAppliedPlansRecordWithCoordinate({ [source.id]: raw }, 21);
+
+      // Then the historical decision survives strict decode and the raw record is untouched.
+      expect(perApp?.services[ServiceName.make("web")]?.processUser).toEqual(expected);
+      if (typeof record === "string") throw new Error("record layout did not migrate");
+      expect(record[source.id]?.services[ServiceName.make("web")]?.processUser).toEqual(expected);
+      expect(JSON.stringify(raw)).toBe(before);
+    },
+  );
+});
+
+test("reads a v25 plan as written, with its key-value endpoint and no secrets", () => {
+  const cache = ServiceName.make("cache");
+  const source = makeAppliedAppPlanFixture({
+    id: AppId.make("before-secrets"),
+    name: "Before Secrets",
+    slug: "before-secrets",
+    root: AbsolutePath.make("/tmp/before-secrets"),
+    provider: ProviderId.make("docker"),
+    services: {
+      [cache]: makeServicePlanFixture({
+        name: cache,
+        type: "redis",
+        plannedPort: 6379,
+        keyValueEndpoint: { scheme: "redis", port: PortNumber.make(6379) },
+      }),
+    },
+    primaryService: cache,
+  });
+  const migrated = migrateAppliedPlan(Schema.encodeSync(AppliedAppPlan)(source), 25);
+  expect(migrated).toEqual(source);
+  expect(migrated?.services[cache]).toHaveProperty("keyValueEndpoint");
+  expect(migrated?.services[cache]).not.toHaveProperty("secretFiles");
+  expect(migrated?.services[cache]).not.toHaveProperty("buildSecrets");
+});
+
+test("reads a v24 plan that has no key-value endpoint", () => {
+  const source = makeAppliedAppPlanFixture({
+    id: AppId.make("before-endpoint"),
+    name: "Before Endpoint",
+    slug: "before-endpoint",
+    root: AbsolutePath.make("/tmp/before-endpoint"),
+    provider: ProviderId.make("docker"),
+    services: {
+      [ServiceName.make("cache")]: makeServicePlanFixture({
+        name: ServiceName.make("cache"),
+        type: "redis",
+        plannedPort: 6379,
+      }),
+    },
+    primaryService: ServiceName.make("cache"),
+  });
+  const migrated = migrateAppliedPlan(Schema.encodeSync(AppliedAppPlan)(source), 24);
+  expect(migrated).toEqual(source);
+  expect(migrated?.services[ServiceName.make("cache")]).not.toHaveProperty("keyValueEndpoint");
+});
+
+test("reads a v26 plan unchanged and round-trips the scratch-app reason", () => {
+  const service = ServiceName.make("web");
+  const planned = (reason: "service-opt-out" | "scratch-app") =>
+    makeAppliedAppPlanFixture({
+      id: AppId.make("before-scratch-reason"),
+      name: "Before Scratch Reason",
+      slug: "before-scratch-reason",
+      root: AbsolutePath.make("/tmp/before-scratch-reason"),
+      provider: ProviderId.make("lando"),
+      services: { [service]: makeServicePlanFixture({ name: service }) },
+      primaryService: service,
+      fileSyncPolicy: { reason, services: { [service]: { mode: "ordinary", reason } } },
+    });
+  const v26 = planned("service-opt-out");
+  expect(migrateAppliedPlan(Schema.encodeSync(AppliedAppPlan)(v26), 26)).toEqual(v26);
+  const v27 = planned("scratch-app");
+  expect(Schema.decodeUnknownSync(AppliedPlan)(Schema.encodeSync(AppliedAppPlan)(v27))).toEqual(v27);
 });

@@ -14,9 +14,8 @@ export const spec = {
       type: "boolean",
       default: false,
       description:
-        "Allow an unverified or different database series. Ownership and volume checks still apply.",
+        "Restore even when the snapshot's database version is unknown or differs from the Landofile. Ownership and volume checks still apply.",
     },
-    yes: { type: "boolean", default: false, description: "Skip confirmation prompts." },
   },
   args: {
     snapshot: { type: "string", required: true, description: "Snapshot id or label to restore." },

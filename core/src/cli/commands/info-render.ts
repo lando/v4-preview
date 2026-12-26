@@ -1,16 +1,19 @@
+import { exitedByFailure } from "@lando/container-runtime/stop-signal";
 import { linkKnownHttpUrls } from "@lando/renderer/console-layout";
-import {
-  type SummaryDocument,
-  type SummaryRow,
-  type SummaryTone,
-  formatSummary,
-  worstSummaryTone,
-} from "@lando/renderer/summary";
 import type { InfoAppResult, InfoAppService, InfoLogSource } from "@lando/sdk/app";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import type { ListenerAuthority } from "@lando/sdk/schema";
-import type { RenderContext } from "../renderer-boundary";
-import { contextAllowsHyperlinks, isDecoratedContext, summaryPaintOptions } from "../renderer-boundary";
+import {
+  type UiDocument,
+  type UiField,
+  type UiRow,
+  type UiTone,
+  uiList,
+  uiRows,
+  uiSection,
+  worstUiTone,
+} from "@lando/sdk/ui";
+import { type RenderContext, contextAllowsHyperlinks, renderUiResult } from "../renderer-boundary";
 import {
   ROUTE_PATTERN_OPEN_NOTE,
   addressFields,
@@ -25,11 +28,12 @@ import { probeFields } from "./info-probes-render.ts";
 import { restartFields } from "./info-restart-render.ts";
 import { stopFields } from "./info-stop-render.ts";
 import { homeFields, plainStorageRows, storageFields, storageRemedy } from "./info-storage-render";
+import { countFooter } from "./panel-counts";
 import { INFO_STATUS_TONES, summaryToneFromTable } from "./service-summary";
 
 const infoStatusTone = summaryToneFromTable(INFO_STATUS_TONES, "info");
 
-const logSourceFields = (sources: ReadonlyArray<InfoLogSource>): NonNullable<SummaryRow["fields"]> => {
+const logSourceFields = (sources: ReadonlyArray<InfoLogSource>): ReadonlyArray<UiField> => {
   if (sources.length === 0) return [];
   const reasons = [
     ...new Set(sources.flatMap((source) => (source.reason === undefined ? [] : [source.reason]))),
@@ -66,7 +70,7 @@ const listenerText = (authority: ListenerAuthority): string => {
     case "launcher":
       return `your command must pass \`${authority.setting}\``;
     case "image":
-      return `your image must set \`${authority.setting}\`${authority.file === undefined ? "" : ` in ${authority.file}`}`;
+      return `your configuration must set \`${authority.setting}\`${authority.file === undefined ? "" : ` in ${authority.file}`}`;
     default: {
       const unreachable: never = authority;
       return unreachable;
@@ -74,7 +78,13 @@ const listenerText = (authority: ListenerAuthority): string => {
   }
 };
 
-const planMetadataFields = (service: InfoAppService): NonNullable<SummaryRow["fields"]> =>
+const SECRET_SOURCE_TEXT = {
+  content: "content",
+  file: "a host file",
+  environment: "a host variable",
+} as const;
+
+const planMetadataFields = (service: InfoAppService): ReadonlyArray<UiField> =>
   [
     ...(service.removedFromLandofile
       ? [{ label: "Landofile", value: "Removed; next whole-app lando start removes any remaining container" }]
@@ -91,11 +101,31 @@ const planMetadataFields = (service: InfoAppService): NonNullable<SummaryRow["fi
           },
         ]),
     ...(service.user === undefined ? [] : [{ label: "user", value: service.user }]),
+    ...processUserField(service),
     ...projectUserField(service),
+    ...(service.secretFiles ?? []).map(({ target, name, source }) => ({
+      label: "secret file",
+      value: `${target} (${name}, from ${SECRET_SOURCE_TEXT[source]})`,
+    })),
     ...(service.listenerAuthority === undefined
       ? []
       : [{ label: "listener", value: listenerText(service.listenerAuthority) }]),
   ].map((field) => ({ ...field, value: escapeDiagnosticText(field.value) }));
+
+const processUserField = (service: InfoAppService): Array<{ label: string; value: string }> => {
+  const processUser = service.processUser;
+  if (processUser === undefined) return [];
+  switch (processUser.source) {
+    case "project-user":
+      return [{ label: "process user", value: `${processUser.user} (project user)` }];
+    case "user":
+      return [{ label: "process user", value: `${processUser.user} (user)` }];
+    case "image":
+      return [{ label: "process user", value: "image default" }];
+    default:
+      return processUser satisfies never;
+  }
+};
 
 /**
  * Reports a realized project user, and the reason for its absence when the
@@ -125,17 +155,21 @@ const jsonDetailsNote = (hasLogSources: boolean, hasStorage: boolean): string =>
   return `Run \`lando info --format=json\` for ${detailList.format(details)}.`;
 };
 
+const exitNote = ({ exitCode, oomKilled, stop }: InfoAppService): string =>
+  exitedByFailure({ exitCode, oomKilled, stopSignal: stop?.signal }) ? ` (exit code ${exitCode})` : "";
+
 const PARKED_NOTE = "own process not running; `lando start` runs it";
 
-export const buildInfoSummary = (result: InfoAppResult, showOpenHint = true): SummaryDocument => {
+export const buildInfoSummary = (result: InfoAppResult, showOpenHint = true): UiDocument => {
   const hostProxy = result.hostProxy;
   const projectFiles = fileSyncSection(result.fileSync);
-  const rows: SummaryRow[] = result.services.map((service) => {
+  const rows: UiRow[] = result.services.map((service) => {
     const remedy = storageRemedy(service);
     return {
       label: service.service,
       tone: service.health?.state === "unhealthy" ? "warn" : infoStatusTone(service.status),
-      value: service.parked === true ? `${service.status}, parked` : service.status,
+      value: service.parked === true ? `${service.status}, parked` : `${service.status}${exitNote(service)}`,
+      fieldLayout: "aligned",
       fields: [
         ...(service.parked === true ? [{ label: "parked", value: PARKED_NOTE }] : []),
         { label: "type", value: service.type },
@@ -144,7 +178,9 @@ export const buildInfoSummary = (result: InfoAppResult, showOpenHint = true): Su
         ...probeFields(service),
         ...stopFields(service),
         ...restartFields(service),
-        ...(service.url === undefined ? [] : [{ label: "URL", value: service.url }]),
+        ...(service.url === undefined || service.url === hostAddressValue(service)
+          ? []
+          : [{ label: "URL", value: service.url }]),
         ...addressFields(service),
         ...storageFields(service),
         ...homeFields(service),
@@ -169,13 +205,13 @@ export const buildInfoSummary = (result: InfoAppResult, showOpenHint = true): Su
     result.agentEnv === undefined
       ? []
       : [
-          {
-            title: "agent env",
-            rows: [
+          uiSection("Agent env", [
+            uiRows([
               {
                 label: "forwarding",
-                tone: (result.agentEnv.enabled ? "ok" : "skipped") as SummaryTone,
+                tone: (result.agentEnv.enabled ? "ok" : "skipped") as UiTone,
                 value: result.agentEnv.enabled ? "enabled" : "disabled",
+                fieldLayout: "aligned",
                 fields: [
                   {
                     label: "forwarded",
@@ -186,44 +222,43 @@ export const buildInfoSummary = (result: InfoAppResult, showOpenHint = true): Su
                   },
                 ],
               },
-            ],
-          },
+            ]),
+          ]),
         ];
   return {
-    title: "APP INFO",
+    title: "App info",
     subtitle:
       result.dataName === undefined
         ? result.app
         : `${result.app}\nData name: ${escapeDiagnosticText(result.dataName)}`,
-    tone: result.services.length === 0 ? "info" : worstSummaryTone(rows.map((row) => row.tone ?? "info")),
+    tone: result.services.length === 0 ? "info" : worstUiTone(rows.map((row) => row.tone ?? "info")),
     sections: [
-      {
-        title: "services",
-        rows,
-        ...(serviceNotes.length === 0 ? {} : { notes: serviceNotes }),
-      },
+      uiSection("Services", [
+        ...(rows.length === 0 ? [] : [uiRows(rows)]),
+        ...(serviceNotes.length === 0 ? [] : [uiList(serviceNotes, { style: "bullet" })]),
+      ]),
       ...(projectFiles === undefined ? [] : [projectFiles]),
       ...(hostProxy?.runLando.availability !== "unavailable"
         ? []
         : [
-            {
-              title: "host-proxy",
-              rows: [
+            uiSection("Host proxy", [
+              uiRows([
                 {
                   label: "runLando",
                   tone: "skipped" as const,
                   value: hostProxy.runLando.availability,
+                  fieldLayout: "aligned",
                   fields:
                     hostProxy.runLando.reason === undefined
                       ? []
                       : [{ label: "reason", value: hostProxy.runLando.reason }],
                 },
-              ],
-            },
+              ]),
+            ]),
           ]),
       ...agentEnvSection,
     ],
-    footer: `${result.services.length} services`,
+    ...countFooter(rows.length, "service"),
   };
 };
 
@@ -245,9 +280,9 @@ export const renderInfoAppResult = (
   ctx?: RenderContext,
   showOpenHint = true,
 ): string => {
-  const rendered = isDecoratedContext(ctx)
-    ? formatSummary(buildInfoSummary(result, showOpenHint), summaryPaintOptions(ctx))
-    : renderPlainInfoAppResult(result);
+  const rendered = renderUiResult(buildInfoSummary(result, showOpenHint), ctx, () =>
+    renderPlainInfoAppResult(result),
+  );
   const output =
     result.appliedStateIssue !== undefined
       ? `${rendered}\n\nApplied state: unknown. ${escapeDiagnosticText(result.appliedStateIssue.message)} ${escapeDiagnosticText(result.appliedStateIssue.remediation)}`
@@ -266,7 +301,7 @@ const renderPlainInfoAppResult = (result: InfoAppResult): string => {
   ];
   if (result.services.length === 0) return [`${result.app}`, "(no services)", ...extra].join("\n");
   const rows = result.services.flatMap((service) => {
-    const base = `${service.service}\t${service.status}\t${hostAddressValue(service)}\t${appNetworkText(service) || "-"}`;
+    const base = `${service.service}\t${service.status}${exitNote(service)}\t${hostAddressValue(service)}\t${appNetworkText(service) || "-"}`;
     const logRows = (service.logSources ?? []).map((source) => {
       const reason = source.reason === undefined ? "" : `\t${source.reason}`;
       const location = source.strategy === "console" ? `console/${source.stream}` : source.path;

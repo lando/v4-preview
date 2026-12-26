@@ -126,7 +126,14 @@ describe("provider-lando applied state persistence", () => {
       );
       const prepared = await prepare(dataRoot, join(dataRoot, "cache"));
       expect(prepared.apps).toEqual([]);
-      expect(await prepared.cleanup()).toContain("cleanup was skipped");
+      await prepared.cleanup();
+      expect(prepared.engines?.()).toMatchObject([
+        {
+          provider: "lando",
+          scope: "data-root",
+          inspection: { status: "skipped" },
+        },
+      ]);
     }));
   for (const damage of ["corrupt", "migration", "decode"] as const) {
     for (const operation of ["apply", "reconcile", "stop", "restart", "destroy-supplied"] as const) {

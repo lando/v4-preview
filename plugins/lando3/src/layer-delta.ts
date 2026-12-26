@@ -13,6 +13,7 @@ export interface DesiredPrefix {
   readonly layer: LandofileLayer;
   readonly sourceIds: ReadonlyArray<ConfigTranslateSourceId>;
   readonly desired: Readonly<Record<string, unknown>>;
+  readonly existing?: Readonly<Record<string, unknown>>;
 }
 
 const unchanged = Symbol("unchanged");
@@ -47,7 +48,7 @@ const delta = (left: unknown, right: unknown, path: ReadonlyArray<string | numbe
         : changes
       : override(right);
   }
-  if (!isPlainRecord(left) || !isPlainRecord(right)) return right;
+  if (rule.replacesRecord || !isPlainRecord(left) || !isPlainRecord(right)) return right;
   const fragment: Record<string, unknown> = {};
   for (const key of Object.keys(left).sort()) if (!Object.hasOwn(right, key)) fragment[key] = reset();
   for (const key of orderedKeys(right, path)) {
@@ -63,6 +64,11 @@ const delta = (left: unknown, right: unknown, path: ReadonlyArray<string | numbe
   return Object.keys(fragment).length === 0 ? unchanged : fragment;
 };
 
+export const fragmentDelta = (left: DesiredPrefix["desired"], right: DesiredPrefix["desired"]) => {
+  const fragment = delta(left, right, []);
+  return fragment === unchanged ? {} : record(sorted(fragment));
+};
+
 export const planLayerDeltas = (
   prefixes: ReadonlyArray<DesiredPrefix>,
 ): {
@@ -74,8 +80,10 @@ export const planLayerDeltas = (
   const emitted: { layer: LandofileLayer; fragment: Record<string, unknown> }[] = [];
   let accumulated: Record<string, unknown> = {};
   for (const prefix of prefixes) {
-    const fragment = delta(accumulated, prefix.desired, []);
-    const candidate = fragment === unchanged ? {} : record(sorted(fragment));
+    const candidate =
+      prefix.existing !== undefined && equal(mergeLandofiles([accumulated, prefix.existing]), prefix.desired)
+        ? prefix.existing
+        : fragmentDelta(accumulated, prefix.desired);
     accumulated = mergeLandofiles([accumulated, candidate]);
     if (!equal(accumulated, prefix.desired)) throw new Error(`Layer delta replay failed at ${prefix.layer}`);
     emitted.push({ layer: prefix.layer, fragment: candidate });

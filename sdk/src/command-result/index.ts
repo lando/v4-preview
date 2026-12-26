@@ -10,6 +10,8 @@ import { commandResultEnvelopePolicy } from "./output-policies.ts";
 import { canonicalRedactedValue } from "./redacted-json.ts";
 import { type WarningBoundaryOptions, finishCommandWarnings } from "./warnings.ts";
 
+export { SchemaDeclarationInputAnnotationId } from "../schema/map-input.ts";
+export { maskedSelections, selectedValue } from "../schema/masked-value.ts";
 export {
   type CompletedCommandResult,
   commandCompletionFromExitCode,
@@ -40,6 +42,7 @@ export {
   mapDefectCause,
   mapFailureCause,
   mapFailures,
+  mapStreamCause,
   mapStreamFailures,
   mergeFailure,
   orDieWithRole,
@@ -58,8 +61,8 @@ export {
 } from "./frames.ts";
 export { commandResultEnvelopePolicy } from "./output-policies.ts";
 export { listSelectableResultKeys, projectEncodedResult } from "./project-result.ts";
-export { redactStableString } from "./redacted-json.ts";
 export {
+  DATABASE_NEXT_STEP_CONTEXT_KEY,
   STORAGE_PRUNE_CONTEXT_KEYS,
   STORAGE_RESET_CONTEXT_KEYS,
   storagePruneRetryRemediation,

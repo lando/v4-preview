@@ -15,7 +15,7 @@ test("App handle exec passes provider stderr through the captured library Render
   const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-exec-handle-")));
   await writeFile(
     join(dir, ".lando.yml"),
-    `name: exec-handle\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nprimary: web\nservices:\n  web:\n    type: node:lts\n`,
+    `name: exec-handle\nprovider: ${TestRuntimeProvider.id}\nprimary: web\nservices:\n  web:\n    type: node:lts\n`,
   );
   const stderr: string[] = [];
   const provider = RuntimeProvider.of({
@@ -61,6 +61,7 @@ test("App handle exec passes provider stderr through the captured library Render
                 Effect.sync(
                   () => void stderr.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk)),
                 ),
+              document: () => Effect.void,
             },
           }),
         ),

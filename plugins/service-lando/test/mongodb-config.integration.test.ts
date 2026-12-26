@@ -9,7 +9,7 @@ import { acquireLiveApp, acquireTempAppRoot, execUntil, writeFixture } from "./s
 
 /** Well away from the 600000 the stock mongo:7 image reports on its own. */
 const CURSOR_TIMEOUT_MILLIS = "123456";
-const SLUG = "mongocfg638";
+const SLUG = `mongocfg638${crypto.randomUUID().slice(0, 8)}`;
 
 describe("mongodb service type — live integration: file-backed server config", () => {
   test.skipIf(resolveLiveProviderSocket() === undefined)(
@@ -35,7 +35,7 @@ describe("mongodb service type — live integration: file-backed server config",
               slug: SLUG,
               serviceName: "db",
               appRoot,
-              service: { type: "mongodb", config: { server: "config/mongod.conf" } },
+              service: { type: "mongodb", configFiles: { server: "config/mongod.conf" } },
               source: "mongodb-config.integration.test",
             });
 

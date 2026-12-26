@@ -63,7 +63,7 @@ test.skipIf(process.platform === "win32").each([
   [1, "Login failed for user 'sa'", 1],
   [1, "Login timeout expired", 1],
   [127, "sqlcmd: not found", 1],
-] as const)("classifies sqlcmd exit %s and diagnostic %s", async (status, message, expected) => {
+] as const)("classifies sqlcmd exit %p and diagnostic %s", async (status, message, expected) => {
   const root = await mkdtemp(join(tmpdir(), "lando-mssql-healthcheck-"));
   try {
     const log = join(root, "errorlog");
@@ -83,10 +83,18 @@ test.skipIf(process.platform === "win32").each([
 test.skipIf(process.platform === "win32").each([
   ["this boot never reported recovery", logText(banner, ready), false],
   ["this boot recovered after its ready line", recoveredBoot, true],
+  // A fast boot finishes recovery first and logs both lines in the same instant.
+  ["this boot recovered before its ready line", logText(banner, recovery, ready), true],
+  ["this boot recovered but never reported ready", logText(banner, recovery), false],
   ["recovery only preceded a later start banner", logText(banner, ready, recovery, banner), false],
+  [
+    "recovery preceded a later boot that is only ready",
+    logText(banner, recovery, ready, banner, ready),
+    false,
+  ],
   // A restarted server starts a fresh file, so an earlier incarnation's recovery is not this boot.
   ["recovery only in the rotated incarnation", logText(ready, recovery), false],
-  // One awk rule per marker reads a line, so markers sharing a line cannot be ordered against each other.
+  // Markers sharing the banner's line cannot be ordered against it.
   ["every marker shared one line", logText(`${banner} ${ready} ${recovery}`), false],
   ["the log is empty", "", false],
 ] as const)("classifies a refused sa login when %s", async (_case, log, recovered) => {

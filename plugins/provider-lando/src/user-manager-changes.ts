@@ -6,6 +6,10 @@
  */
 import { createHash } from "node:crypto";
 
+import {
+  type RuntimeBaseRejection,
+  managedRuntimeBaseRemediation,
+} from "@lando/container-runtime/podman/managed-runtime-base";
 import { type RetryPolicy, runProbe } from "@lando/sdk/probe";
 import type { HostChange, HostChangeRequirement } from "@lando/sdk/schema";
 import type { HostChangeProposal } from "@lando/sdk/services";
@@ -137,10 +141,26 @@ const defaultManagerWaitPolicy: RetryPolicy = {
   timeout: Duration.seconds(20),
 };
 
-const lingerReason = (account: UserAccount, requirement: HostChangeRequirement): string =>
-  requirement === "required"
-    ? `No systemd user manager runs for ${account.user} and this session has no runtime directory (/run/user/${account.uid}), so Lando's container runtime cannot start. Enabling lingering starts a manager, which creates it; logging in through a session with pam_systemd, such as a desktop or SSH login, also does.`
-    : `No systemd user manager runs for ${account.user}, so Lando's container runtime cannot give containers their own cgroups or apply deploy.resources limits. Enabling lingering starts one without a login session.`;
+const lingerReason = (
+  account: UserAccount,
+  requirement: HostChangeRequirement,
+  runtimeDirRejected: ReadonlyArray<RuntimeBaseRejection>,
+): string => {
+  if (requirement !== "required")
+    return `No systemd user manager runs for ${account.user}, so Lando's container runtime cannot give containers their own cgroups or apply deploy.resources limits. Enabling lingering starts one without a login session.`;
+  const runtimeDir =
+    runtimeDirRejected.length > 0
+      ? `this session has no usable runtime directory (${managedRuntimeBaseRemediation(runtimeDirRejected)})`
+      : `this session has no runtime directory (/run/user/${account.uid})`;
+  return `No systemd user manager runs for ${account.user} and ${runtimeDir}, so Lando's container runtime cannot start. Enabling lingering starts a manager, which creates it; logging in through a session with pam_systemd, such as a desktop or SSH login, also does.`;
+};
+
+export interface LingerChangeOptions {
+  readonly managerWaitPolicy?: RetryPolicy;
+  readonly requirement?: HostChangeRequirement;
+  /** Rejected runtime base candidates when lingering is required because none is usable. */
+  readonly runtimeDirRejected?: ReadonlyArray<RuntimeBaseRejection>;
+}
 
 /**
  * `loginctl enable-linger` asks logind to start the user's manager. Lando waits for its private
@@ -151,15 +171,19 @@ const lingerReason = (account: UserAccount, requirement: HostChangeRequirement):
 export const lingerChange = (
   account: UserAccount,
   userManager: UserManagerHost,
-  managerWaitPolicy: RetryPolicy = defaultManagerWaitPolicy,
-  requirement: HostChangeRequirement = "recommended",
+  options: LingerChangeOptions = {},
 ): HostChangeProposal => {
+  const {
+    managerWaitPolicy = defaultManagerWaitPolicy,
+    requirement = "recommended",
+    runtimeDirRejected = [],
+  } = options;
   const change: HostChange = {
     id: PREREQUISITE_CHANGES.linger,
     owner: HOST_CHANGE_OWNER,
     stage: "provider",
     summary: `Enable lingering for ${account.user}`,
-    reason: lingerReason(account, requirement),
+    reason: lingerReason(account, requirement, runtimeDirRejected),
     consent: "separate",
     optInFlag: "enable-linger",
     persistent: true,

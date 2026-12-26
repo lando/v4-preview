@@ -15,6 +15,7 @@ import {
   identityPlanner,
   identityRegistry,
   identityTarget,
+  root,
 } from "./data-identity-support.ts";
 import { makeHarness } from "./start-progress-topology-support.ts";
 
@@ -23,7 +24,7 @@ test("reconcile prefers the durable name over applied and prepared plan names", 
   const prepared = identityPlan("current", "current");
   await Effect.runPromise(recordAppDataIdentity(identity, "recorded").pipe(Effect.provide(store.layer)));
   const result = await Effect.runPromise(
-    reconcileAppDataIdentity(identityTarget(prepared), { capabilities: "available" }).pipe(
+    reconcileAppDataIdentity(identityTarget(prepared), { capabilities: "available", purpose: "create" }).pipe(
       Effect.provide(store.layer),
       Effect.provideService(RuntimeProviderRegistry, identityRegistry([identityPlan("applied", "applied")])),
       Effect.provideService(AppPlanner, identityPlanner(prepared)),
@@ -36,7 +37,7 @@ test("reconcile seeds from a legacy same-root applied plan", async () => {
   const store = makeTestStateStore();
   const prepared = identityPlan("renamed", "renamed");
   const result = await Effect.runPromise(
-    reconcileAppDataIdentity(identityTarget(prepared), { capabilities: "available" }).pipe(
+    reconcileAppDataIdentity(identityTarget(prepared), { capabilities: "available", purpose: "create" }).pipe(
       Effect.provide(store.layer),
       Effect.provideService(RuntimeProviderRegistry, identityRegistry([identityPlan("original")])),
       Effect.provideService(AppPlanner, identityPlanner(prepared)),
@@ -52,6 +53,7 @@ test.each([undefined, "renamed"])(
     const result = await Effect.runPromise(
       reconcileAppDataIdentity(identityTarget(identityPlan("renamed", stamped), false), {
         capabilities: "available",
+        purpose: "create",
       }).pipe(
         Effect.provide(store.layer),
         Effect.provideService(RuntimeProviderRegistry, identityRegistry([identityPlan("original")])),
@@ -76,12 +78,12 @@ test.each(["scratch", "global"] as const)(
       app: { ...identityTarget(identityPlan("current")).app, kind },
     };
     const result = await Effect.runPromise(
-      reconcileAppDataIdentity(target, { capabilities: "live" }).pipe(
+      reconcileAppDataIdentity(target, { capabilities: "live", purpose: "create" }).pipe(
         Effect.provide(store.layer),
         Effect.provideService(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            ...identityRegistry(),
+            base: identityRegistry(),
             appliedPlansFor: () => Effect.die("must not read applied plans"),
           }),
         ),
@@ -110,6 +112,7 @@ test("a failed first apply followed by rename keeps the first data name", async 
   expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ProviderUnavailableError" } });
   expect(await Effect.runPromise(readAppDataIdentity(identity).pipe(Effect.provide(store.layer)))).toEqual({
     name: "first",
+    appRoot: root,
   });
   const renamed = identityPlan("second", "second");
   let appliedName: string | undefined;
@@ -124,6 +127,7 @@ test("a failed first apply followed by rename keeps the first data name", async 
   expect(appliedName).toBe("first");
   expect(await Effect.runPromise(readAppDataIdentity(identity).pipe(Effect.provide(store.layer)))).toEqual({
     name: "first",
+    appRoot: root,
   });
 });
 
@@ -206,5 +210,6 @@ test("retirement failure cannot erase the only legacy data-name seed", async () 
   expect(applied).toEqual([]);
   expect(await Effect.runPromise(readAppDataIdentity(identity).pipe(Effect.provide(store.layer)))).toEqual({
     name: "original",
+    appRoot: root,
   });
 });

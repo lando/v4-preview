@@ -12,7 +12,7 @@ Your app needs a database, a mail catcher, or an API that lives in another Compo
 
 | The other stack... | Do this |
 | --- | --- |
-| Is only used by this app | Fold it in with `include:` and let Lando run it as part of the app. |
+| Is only used by this app | Fold it in with `includes:` and let Lando run it as part of the app. |
 | Runs on the same container engine as Lando's provider | Join its network with `external: true`. |
 | Runs on a different engine (every `docker compose` project when you use the default `lando` provider) | Publish its ports and reach them through `host.lando.internal`. |
 
@@ -20,12 +20,13 @@ The first row is the recommended path. The other two are below it, followed by t
 
 ## Fold the stack into your app
 
-Compose's top-level `include:` works in a Landofile. Point it at the stack's compose file and its services become services of your app:
+Add the stack's compose file to `includes:` with `kind: compose`, and its services become services of your app:
 
 ```yaml
 name: networks-include
-include:
-  - mailstack/compose.yaml
+includes:
+  - source: ./mailstack/compose.yaml
+    kind: compose
 services:
   web:
     type: compose
@@ -92,7 +93,7 @@ services:
 
 Compose names a project's default network `<project>_default`, so a stack started from `~/mailstack` is usually on `mailstack_default`. `name` is the network's real name on the engine and defaults to the key when you leave it out.
 
-To join a `docker compose` project's network, Lando must use the `docker` provider connected to that same Docker engine. For `podman compose`, use the `podman` provider connected to the same Podman engine. The default `lando` provider manages a separate runtime, so it cannot join a network on your system Docker or Podman engine. Keep the default and use `include:` or the host route unless you need to share an engine. See [Pick a container provider](../setup/provider-selection.mdx) before switching an existing app.
+To join a `docker compose` project's network, Lando must use the `docker` provider connected to that same Docker engine. For `podman compose`, use the `podman` provider connected to the same Podman engine. The default `lando` provider manages a separate runtime, so it cannot join a network on your system Docker or Podman engine. Keep the default and use `includes:` or the host route unless you need to share an engine. See [Pick a container provider](../setup/provider-selection.mdx) before switching an existing app.
 
 Lint and plan before you start anything:
 
@@ -120,9 +121,20 @@ A supported way to run `docker compose` projects on Lando's own engine is still 
 
 ## How the two spellings relate
 
-A service lists networks as a short list or as a mapping. The list form is the mapping form with no options, so `networks: [backend]` and `networks: { backend: {} }` mean the same thing. Use the mapping when you want `aliases`. `lando app:config --format=json` shows the resolved mapping either way.
+A service lists networks as a short list or as a mapping. The list form is the mapping form with no options, so these two mean the same thing:
 
-The key you list must exist under top-level `networks:`, with one exception: `default` always means the app network. `default: { aliases: [frontend] }` adds a DNS name on the app network without declaring anything at the top level. Declaring your own `networks.default` is a lint error, because Lando owns that network.
+```yaml
+services:
+  web:
+    networks: [backend]
+  worker:
+    networks:
+      backend: {}
+```
+
+Use the mapping when you want `aliases`. `lando app:config --format=json` shows the resolved mapping either way.
+
+The key you list must exist under top-level `networks:`, with one exception: `default` always means the app network. Setting `networks.default.aliases` to `[frontend]` on a service adds a DNS name on the app network without declaring anything at the top level. Declaring your own `networks.default` is a lint error, because Lando owns that network.
 
 Network keys start with a letter or digit and use only letters, digits, `_`, `.`, and `-`.
 
@@ -296,7 +308,7 @@ Lint also reports provider capability problems under `landofile.capability`, suc
 
 ## Tear down
 
-`lando destroy -y` removes the app's containers and its app-owned networks, including `lando-networks-demo_backend`. The external `mailstack_default` network and the project that owns it are untouched.
+`lando destroy --keep-data` removes the app's containers and its app-owned networks, including `lando-networks-demo_backend`. The external `mailstack_default` network and the project that owns it are untouched.
 
 ## Next
 

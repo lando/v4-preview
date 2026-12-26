@@ -118,7 +118,7 @@ export const recordedStartCommand = (record: PendingStart): string =>
     ...(record.parkedServices === undefined ? [] : ["--park"]),
   ].join(" ");
 export const journalRecovery = (path?: string) =>
-  `Run \`lando start\` (or \`lando restart\` or \`lando rebuild\`) in the app root to finish the attempt. \`lando stop\` and \`lando destroy\` also work from any phase.${path === undefined ? "" : ` Journal: \`${path}\`.`}`;
+  `Run \`lando start\` (or \`lando restart\` or \`lando rebuild\`) in the app root to finish the attempt. \`lando stop\` and \`lando destroy --keep-data\` also work from any phase.${path === undefined ? "" : ` Journal: \`${path}\`.`}`;
 
 export const sameStartIdentity = (previous: PendingStart, planned: PendingStart) =>
   previous.providerId === planned.providerId &&

@@ -14,6 +14,12 @@ import type { SqlCommandDeps } from "../../src/run.ts";
 
 export type ExtraSqlService = { readonly name: string; readonly type: string };
 export type SqlTestOptions = {
+  /** Containers that have the database volume mounted, read again at each check. */
+  readonly volumeHolders?: () => ReadonlyArray<{
+    readonly id: string;
+    readonly name: string;
+    readonly idle?: true;
+  }>;
   readonly password: string;
   readonly readPayload?: Uint8Array;
   readonly connection?: DatabaseConnection;
@@ -36,6 +42,8 @@ export type SqlTestOptions = {
   readonly runtimeExists?: boolean;
   readonly omitImageIdentity?: boolean;
   readonly observedVersion?: string;
+  /** What a MySQL or MariaDB server answers when asked for its collations; see `mysql-servers.ts`. */
+  readonly serverAnswer?: string;
   readonly containerId?: string;
   readonly extraServices?: ReadonlyArray<ExtraSqlService>;
   readonly storage?: ReadonlyArray<{ readonly store: string; readonly target?: string }>;

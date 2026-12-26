@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { CommandInputValidationError } from "@lando/sdk/errors";
-import { Cause, Effect, Exit, Option } from "effect";
+import { Cause, Effect, Exit, Option, Stream } from "effect";
 
 import { dbInputFromCommand, validateExportCompression } from "../src/command-input.ts";
 import { spec as exportSpec } from "../src/commands/export.ts";
@@ -30,7 +30,7 @@ describe("export compression level input", () => {
     ["-", 10, "gzip --compression-level must be between 0 and 9.", "gzip"],
     ["-", 0, "zstd --compression-level must be between 1 and 22.", "zstd"],
   ] as const)(
-    "rejects %s level %s before any execution",
+    "rejects %s level %p before any execution",
     async (file, compressionLevel, message, compression) => {
       // Given
       const harness = makeSqlTestDeps({ password: "secret" });
@@ -39,7 +39,6 @@ describe("export compression level input", () => {
       const exit = await Effect.runPromiseExit(
         executeDbCommand(harness.deps, {
           action: "export",
-          yes: true,
           file,
           compressionLevel,
           ...(compression === undefined ? {} : { compression }),
@@ -58,7 +57,7 @@ describe("export compression level input", () => {
         reason: "constraint",
         message,
       });
-      expect(harness.transfers()).toEqual([]);
+      expect(harness.reads()).toEqual([]);
       expect(harness.execs()).toEqual([]);
       expect(harness.published()).toEqual([]);
       expect(harness.lifecycle()).toEqual([]);
@@ -71,11 +70,10 @@ describe("export compression level input", () => {
     ["dump.sql.zst", 1, undefined],
     ["dump.sql.zst", 22, undefined],
     [undefined, 0, undefined],
-  ] as const)("accepts %s level %s at the input boundary", async (file, compressionLevel) => {
+  ] as const)("accepts %s level %p at the input boundary", async (file, compressionLevel) => {
     // Given
     const input = {
       action: "export",
-      yes: true,
       compressionLevel,
       ...(file === undefined ? {} : { file }),
     } as const;
@@ -141,12 +139,7 @@ describe("export compression level input", () => {
         executeDbCommand(
           {
             ...harness.deps,
-            transfer: (spec) =>
-              Effect.promise(async () => {
-                if (spec.to._tag !== "hostPath") throw new Error("expected a host dump destination");
-                await Bun.write(spec.to.path, payload);
-                return { accelerated: false, sizeBytes: payload.length };
-              }),
+            read: () => Stream.make(new TextEncoder().encode(payload)),
           },
           input,
         ),
@@ -175,7 +168,6 @@ describe("export --compression", () => {
       const exit = await Effect.runPromiseExit(
         executeDbCommand(harness.deps, {
           action: "export",
-          yes: true,
           compression: "gzip",
           ...(file === undefined ? {} : { file }),
         }),
@@ -197,7 +189,6 @@ describe("export --compression", () => {
     // Given
     const input = {
       action: "export",
-      yes: true,
       file: "-",
       compression: "zstd",
       compressionLevel: 19,

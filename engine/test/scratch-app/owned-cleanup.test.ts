@@ -13,7 +13,12 @@ import {
   planAppIdentity,
   planDataId,
 } from "@lando/sdk/schema";
-import { RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
+import {
+  RuntimeProviderRegistry,
+  StateStore,
+  type StateStoreShape,
+  physicalVolumeLockKey,
+} from "@lando/sdk/services";
 import {
   TestRuntimeProvider,
   makeAppPlanFixture,
@@ -75,9 +80,17 @@ test("cleanupScratchOwnedState retires only a proven-absent volume generation an
       ),
   };
   expect(planDataId(plan)).toBe(plan.id);
+  const locks: string[] = [];
+  const lockedStore: StateStoreShape = {
+    ...stateStore.service,
+    withLock: (key, body, options) =>
+      Effect.sync(() => {
+        locks.push(key);
+      }).pipe(Effect.andThen(stateStore.service.withLock(key, body, options))),
+  };
   const provide = <A, E>(effect: Effect.Effect<A, E, StateStore | RuntimeProviderRegistry>) =>
     effect.pipe(
-      Effect.provideService(StateStore, stateStore.service),
+      Effect.provideService(StateStore, lockedStore),
       Effect.provideService(
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({ select: () => Effect.succeed(provider) }),
@@ -97,6 +110,7 @@ test("cleanupScratchOwnedState retires only a proven-absent volume generation an
     provide(cleanupScratchOwnedState({ plan, provider, keepVolumes: false, explicit: true })),
   );
   expect(await Effect.runPromise(initialization.read)).toBeNull();
+  expect(locks).toContain(physicalVolumeLockKey(identity.coordinationKey));
 });
 
 test("cleanupScratchOwnedState releases a pre-#2731 cwd scratch's shared cache member from its source app's inventory (#2743)", async () => {

@@ -576,7 +576,7 @@ test("Given a cached task that declares input, when help is in its tail, then bo
       expect(result.exitCode, `${result.stderr}\n${result.stdout}`).toBe(0);
       expect(result.stdout).toContain("USAGE");
       expect(result.stdout).toContain("lando greet [flags] <TARGET>");
-      expect(result.stdout).toContain("--name=<value>, -n");
+      expect(result.stdout).toContain("--name, -n <value>");
       expect(result.stdout).toContain("[default: world]");
       expect(result.stdout).toContain("ARGUMENTS");
       expect(result.stdout).toContain("target");

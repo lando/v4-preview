@@ -56,7 +56,7 @@ describe("mongodb ServiceType", () => {
     const plan = await planMongodb({
       type: "mongodb",
       port: 47017,
-      config: { server: "config/mongod.conf" },
+      configFiles: { server: "config/mongod.conf" },
     });
     expect(plan.command).toEqual(["mongod", "--config", "/etc/lando/mongod.conf", "--port", "47017"]);
   });
@@ -66,7 +66,7 @@ describe("mongodb ServiceType", () => {
       type: "mongodb",
       port: 47017,
       entrypoint: ["custom-start"],
-      config: { server: "config/mongod.conf" },
+      configFiles: { server: "config/mongod.conf" },
     });
     expect(plan.entrypoint).toEqual(["custom-start"]);
     expect(plan.command).toBeUndefined();
@@ -193,8 +193,8 @@ describe("mongodb ServiceType", () => {
     const plan = await planMongodb({ type: "mongodb" });
 
     expect(plan.healthcheck).toMatchObject({
-      kind: "command",
-      command: expect.any(Array),
+      kind: "tcp",
+      target: { port: 27017, transport: "tcp", names: [], primary: false },
       intervalSeconds: 10,
       timeoutSeconds: 5,
       retries: 5,
@@ -301,10 +301,10 @@ describe("mongodb ServiceType", () => {
     expect(resolution.normalizedConfig.creds).toEqual(creds);
   });
 
-  test("mounts config.server read-only and sets mongod --config when no authored command", async () => {
+  test("mounts configFiles.server read-only and sets mongod --config when no authored command", async () => {
     const plan = await planMongodb({
       type: "mongodb",
-      config: { server: "config/mongod.conf" },
+      configFiles: { server: "config/mongod.conf" },
     });
 
     expect(plan.mounts).toContainEqual({
@@ -319,11 +319,11 @@ describe("mongodb ServiceType", () => {
     expect(plan.command).toEqual(["mongod", "--config", "/etc/lando/mongod.conf", "--port", "27017"]);
   });
 
-  test("mounts config.server but keeps an authored command", async () => {
+  test("mounts configFiles.server but keeps an authored command", async () => {
     const plan = await planMongodb({
       type: "mongodb",
       port: 47017,
-      config: { server: "config/mongod.conf" },
+      configFiles: { server: "config/mongod.conf" },
       command: ["mongod", "--auth", "--wiredTigerCacheSizeGB", "0.5"],
     });
 

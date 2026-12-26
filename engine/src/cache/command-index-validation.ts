@@ -1,3 +1,4 @@
+import { isVersionConstraintEntryArray } from "@lando/landofile/version-constraint";
 import type {
   NormalizedToolingArg,
   NormalizedToolingFlag,
@@ -12,6 +13,7 @@ import {
   denseArray as isDenseArray,
 } from "./command-diagnostic-validation.ts";
 import type { AppCommandIndexPayload, CommandIndexEntry } from "./command-index.ts";
+import type { CommandScriptFingerprint } from "./command-script-observations.ts";
 
 const own = (value: Readonly<Record<string, unknown>>, key: string): unknown =>
   Object.hasOwn(value, key) ? value[key] : undefined;
@@ -142,10 +144,19 @@ const isEntry = (value: unknown): value is CommandIndexEntry => {
   switch (own(value, "_tag")) {
     case "Ready":
       return (
-        exactCacheKeys(value, [...common, "input", "service", "wrapper", "runs", "readsRouteFacts"]) &&
+        exactCacheKeys(value, [
+          ...common,
+          "input",
+          "service",
+          "wrapper",
+          "runs",
+          "readsRouteFacts",
+          "destructive",
+        ]) &&
         isInput(own(value, "input")) &&
         (!Object.hasOwn(value, "service") || isString(value.service)) &&
         (!Object.hasOwn(value, "wrapper") || value.wrapper === true) &&
+        (!Object.hasOwn(value, "destructive") || value.destructive === true) &&
         (!Object.hasOwn(value, "runs") || isRuns(value.runs)) &&
         (!Object.hasOwn(value, "readsRouteFacts") ||
           (value.readsRouteFacts === true && value.sourceKind === "bun-script"))
@@ -172,7 +183,7 @@ const isAliasPolicy = (value: unknown): boolean => {
   const custom = own(value, "custom");
   return (
     (!Object.hasOwn(value, "enabled") || typeof own(value, "enabled") === "boolean") &&
-    (!Object.hasOwn(value, "disabled") || isStrings(own(value, "disabled"))) &&
+    (!Object.hasOwn(value, "excludes") || isStrings(own(value, "excludes"))) &&
     (!Object.hasOwn(value, "custom") || (isCacheMapping(custom) && Object.values(custom).every(isString)))
   );
 };
@@ -184,17 +195,30 @@ const isReferencedFile = (value: unknown): boolean =>
   isFiniteNumber(own(value, "mtimeMs")) &&
   isString(own(value, "sha256"));
 
-const isScript = (value: unknown): boolean =>
-  isCacheMapping(value) &&
-  isString(own(value, "relativePath")) &&
-  (Object.hasOwn(value, "invalid")
-    ? isString(value.invalid) && !Object.hasOwn(value, "sha256")
-    : isString(own(value, "sha256")));
+const isDigest = (value: unknown): value is string => isString(value) && /^[a-f0-9]{64}$/u.test(value);
+
+const isScript = (value: unknown): value is CommandScriptFingerprint => {
+  if (
+    !isCacheMapping(value) ||
+    !isString(own(value, "relativePath")) ||
+    !isDigest(own(value, "contentDigest"))
+  )
+    return false;
+  const fields = ["relativePath", "contentDigest", "kind"];
+  switch (own(value, "kind")) {
+    case "valid":
+      return exactCacheKeys(value, [...fields, "metadataDigest"]) && isDigest(own(value, "metadataDigest"));
+    case "invalid":
+      return exactCacheKeys(value, fields);
+    default:
+      return false;
+  }
+};
 
 const isEnvironment = (value: unknown): boolean => {
   if (!isCacheMapping(value)) return false;
   const hash = own(value, "hash");
-  if (!isString(hash) || !/^[a-f0-9]{64}$/u.test(hash)) return false;
+  if (!isDigest(hash)) return false;
   switch (own(value, "_tag")) {
     case "Complete":
       return exactCacheKeys(value, ["_tag", "hash"]);
@@ -206,28 +230,6 @@ const isEnvironment = (value: unknown): boolean => {
         names.every((name, index) => index === 0 || (names[index - 1] ?? "") < name)
       );
     }
-    default:
-      return false;
-  }
-};
-
-const isVersionConstraint = (value: unknown): boolean => {
-  if (!isCacheMapping(value) || !isString(own(value, "range")) || !isString(own(value, "source")))
-    return false;
-  const order = own(value, "order");
-  switch (own(value, "layer")) {
-    case "base":
-      return order === 0;
-    case "dist":
-      return order === 1;
-    case "upstream":
-      return order === 2;
-    case "canonical":
-      return order === 3;
-    case "local":
-      return order === 4;
-    case "user":
-      return order === 5;
     default:
       return false;
   }
@@ -268,6 +270,7 @@ export const isAppCommandIndexPayload = (value: unknown): value is AppCommandInd
   isCacheMapping(value) &&
   hasCommonFields(value) &&
   isString(own(value, "appName")) &&
+  isStrings(own(value, "services")) &&
   isString(own(value, "sourceFile")) &&
   isEnvironment(own(value, "sourceEnvironment")) &&
   isDenseArray(value.sourceProjectFiles) &&
@@ -283,5 +286,5 @@ export const isAppCommandIndexPayload = (value: unknown): value is AppCommandInd
   (!Object.hasOwn(value, "sourceScripts") ||
     (isDenseArray(value.sourceScripts) && value.sourceScripts.every(isScript))) &&
   (!Object.hasOwn(value, "versionConstraints") ||
-    (isDenseArray(value.versionConstraints) && value.versionConstraints.every(isVersionConstraint))) &&
+    (isDenseArray(value.versionConstraints) && isVersionConstraintEntryArray(value.versionConstraints))) &&
   (!Object.hasOwn(value, "aliasPolicy") || isAliasPolicy(value.aliasPolicy));

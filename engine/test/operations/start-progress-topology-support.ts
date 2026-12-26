@@ -1,5 +1,5 @@
 import { onTestFinished } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,13 +12,11 @@ import {
   AppId,
   type AppPlan,
   type AppPlanBase,
-  type AppRef,
   LoadScopedLandofile,
   type ProviderCapabilities,
   ProviderId,
   type ServicePlan,
   appIdentityKey,
-  appliedPlanRecord,
   planAppIdentity,
 } from "@lando/sdk/schema";
 import {
@@ -31,6 +29,7 @@ import {
   EventService,
   type FileSyncEngine,
   LandofileService,
+  type ProviderError,
   RouterService,
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
@@ -40,6 +39,7 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import {
+  type AppliedStateFixture,
   type AppliedStateSource,
   TestRouterService,
   TestRuntimeProvider,
@@ -50,6 +50,7 @@ import {
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Layer, Schema, Stream } from "effect";
+import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import { startApp } from "../../src/operations/start.ts";
 import { applyTreeId } from "../../src/operations/start-progress.ts";
 import * as EnvironmentValueResolverLayer from "../../src/services/environment-value-resolver.ts";
@@ -69,7 +70,7 @@ type AppliedStateOverride<K extends keyof TestRuntimeProviderRegistryOverrides> 
   TestRuntimeProviderRegistryOverrides[K]
 >;
 
-const capabilities: ProviderCapabilities = {
+export const harnessCapabilities: ProviderCapabilities = {
   ...TestRuntimeProvider.capabilities,
   fileSyncTargets: "prepared-volume",
   multiServiceApply: true,
@@ -96,8 +97,7 @@ export const web: ServicePlan = makeServicePlanFixture({
   ],
 });
 
-const testAppRoot = mkdtempSync(join(tmpdir(), "lando-test-start-"));
-process.once("exit", () => rmSync(testAppRoot, { recursive: true, force: true }));
+const testAppRoot = makeProcessTestDir("lando-test-start-");
 
 export const plan: AppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("test-start"),
@@ -123,7 +123,7 @@ export const startOwnedParentIds = (events: ReadonlyArray<LandoEvent>): Readonly
     .filter((parentId) => parentId.startsWith("start-"));
 
 export const makeHarness = (
-  options: {
+  options: AppliedStateFixture & {
     readonly plannedApp?: AppPlan;
     readonly dataMoverLayer?: Layer.Layer<DataMover>;
     readonly globalServiceIds?: ReadonlyArray<string>;
@@ -133,12 +133,10 @@ export const makeHarness = (
     readonly appliedPlans?: ReadonlyArray<AppliedStateSource>;
     readonly providerOverrides?: Partial<RuntimeProviderShape>;
     readonly selectProvider?: (target?: AppPlanBase | ProviderId) => Effect.Effect<RuntimeProviderShape>;
-    readonly resolveAppliedPlan?: AppliedStateOverride<"resolveAppliedPlan">;
-    readonly resolveTeardownEvidence?: AppliedStateOverride<"resolveTeardownEvidence">;
     readonly resourceOwnership?: RegistryMember<"resourceOwnership">;
     readonly readAppliedPlanStrict?: AppliedStateOverride<"readAppliedPlanStrict">;
     readonly stateStore?: ReturnType<typeof makeTestStateStore>;
-    readonly applyEffect?: Effect.Effect<{ readonly changed: boolean }, ProviderUnavailableError>;
+    readonly applyEffect?: Effect.Effect<{ readonly changed: boolean }, ProviderError>;
     /** Container-level outcome a fake apply reports; absent means the provider cannot report one. */
     readonly applyOutcome?: (
       plan: AppPlan,
@@ -242,7 +240,7 @@ export const makeHarness = (
       ));
   const userProvider: RuntimeProviderShape = {
     ...TestRuntimeProvider,
-    capabilities,
+    capabilities: harnessCapabilities,
     ...options.providerOverrides,
     id: "lando",
     isAvailable: Effect.succeed(true),
@@ -345,23 +343,25 @@ export const makeHarness = (
             action: containers === "stop" ? ("stopped" as const) : ("removed" as const),
           };
         })),
-    bringDown: (target, destroyOptions) =>
-      Effect.sync(() => options.onDestroy?.(target, destroyOptions)).pipe(
-        Effect.andThen(options.destroyEffect ?? Effect.void),
-        Effect.as(
-          destroyOptions.containers === "stop"
-            ? {
-                kind: "stopped" as const,
-                // Every planned service has a running container, as `list` reports, so stop stops each.
-                containers: Object.values(target.plan?.services ?? {}).map((service) => ({
-                  service: service.name,
-                  containerId: `cid-${String(service.name)}`,
-                  action: "stopped" as const,
-                })),
-              }
-            : { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } },
-        ),
-      ),
+    bringDown:
+      options.providerOverrides?.bringDown ??
+      ((target, destroyOptions) =>
+        Effect.sync(() => options.onDestroy?.(target, destroyOptions)).pipe(
+          Effect.andThen(options.destroyEffect ?? Effect.void),
+          Effect.as(
+            destroyOptions.containers === "stop"
+              ? {
+                  kind: "stopped" as const,
+                  // Every planned service has a running container, as `list` reports, so stop stops each.
+                  containers: Object.values(target.plan?.services ?? {}).map((service) => ({
+                    service: service.name,
+                    containerId: `cid-${String(service.name)}`,
+                    action: "stopped" as const,
+                  })),
+                }
+              : { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } },
+          ),
+        )),
     listVolumes: options.listVolumes ?? TestRuntimeProvider.listVolumes,
     locateVolume:
       options.locateVolume ??
@@ -383,9 +383,14 @@ export const makeHarness = (
     logs: options.logs ?? (() => Stream.empty),
   };
   const provider = globalAdmission.wrapProvider(userProvider);
-  // What a provider really hands back: a decoded record, never the planner's object, with no events.
-  const resolveUserAppliedPlan =
-    options.resolveAppliedPlan ?? (() => Effect.succeed(appliedPlanRecord(plannedApp)));
+  const evidence = options.appliedState ?? options.resolveTeardownEvidence;
+  const userRegistry = makeTestRuntimeProviderRegistry(
+    options.divergent
+      ? { divergent: options.divergent }
+      : evidence
+        ? { appliedState: evidence }
+        : { resolveAppliedPlan: options.resolveAppliedPlan ?? (() => Effect.succeed(plannedApp)) },
+  );
   const selectProvider = (target?: AppPlanBase | ProviderId) => {
     const select = options.selectProvider;
     return select === undefined
@@ -408,31 +413,22 @@ export const makeHarness = (
           return global === undefined ? [] : [global];
         }
         if (options.appliedPlans !== undefined) return [];
-        const applied = yield* resolveUserAppliedPlan(root).pipe(Effect.orDie);
+        const applied = yield* userRegistry.resolveAppliedPlan(root).pipe(Effect.orDie);
         return applied !== undefined && planAppIdentity(applied).appRoot === root ? [applied] : [];
       }),
     ...(options.resourceOwnership === undefined ? {} : { resourceOwnership: options.resourceOwnership }),
     list: Effect.succeed([providerId]),
     select: selectProvider,
-    resolveAppliedPlan: (
-      root: AbsolutePath,
-      app?: Pick<AppRef, "kind" | "id">,
-      lookup?: "ancestor" | "exact",
-    ) =>
-      root === globalAdmission.root
-        ? Effect.sync(() => globalAdmission.appliedPlan())
-        : resolveUserAppliedPlan(root, app, lookup),
-    resolveTeardownEvidence:
-      options.resolveTeardownEvidence ??
-      ((root: AbsolutePath) =>
-        resolveUserAppliedPlan(root).pipe(
-          Effect.map((plan) =>
-            plan === undefined ? { kind: "absent" as const } : { kind: "applied" as const, plan },
-          ),
-        )),
+    // Global admission is visible to plan lookup while teardown targets the user app.
+    divergent: {
+      resolveAppliedPlan: (root, app, lookup) =>
+        root === globalAdmission.root
+          ? Effect.sync(() => globalAdmission.appliedPlan())
+          : userRegistry.resolveAppliedPlan(root, app, lookup),
+      resolveTeardownEvidence: userRegistry.resolveTeardownEvidence,
+    },
   });
-  const layer = Layer.mergeAll(
-    options.dataMoverLayer ?? emptySnapshotsLayer,
+  const baseLayer = Layer.mergeAll(
     BunFileSystem.layer,
     PrivateFileAccessService.layer,
     Layer.succeed(StateStore, fixtureStore),
@@ -553,7 +549,8 @@ export const makeHarness = (
     globalAdmission.layer,
   );
   return {
-    layer,
+    baseLayer,
+    layer: Layer.mergeAll(options.dataMoverLayer ?? emptySnapshotsLayer, baseLayer),
     events,
     applyTreeStarted,
     stateStore,

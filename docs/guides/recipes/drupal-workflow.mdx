@@ -17,7 +17,7 @@ lando start
 
 Init writes `.lando.yml` in `drupal-demo/`. `--yes` keeps Drupal 11, PHP 8.4, Apache, MariaDB 11.4, Composer 2, and webroot `web`.
 
-When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
+When the router serves HTTPS on a port other than 443, `lando info` includes that port in the URL, for example `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 ## Verify the first start
 
@@ -32,6 +32,12 @@ lando mariadb -e 'SELECT 1 AS ok;'
 Scaffold installs Drupal, Drush, Drupal Coder, and PHPStan in a staging directory before publishing the project. The generated `phpcs.xml.dist` and `phpstan.neon.dist` target custom code under your webroot. To scaffold into `docroot/`, pass `--answer=webroot=docroot` at init. Use one directory name, not a nested path.
 
 If the first start is interrupted, run `lando start` again with the same Landofile. It resumes and will not replace an existing completed project. A later start with an intact site skips Composer.
+
+### When a Composer download fails
+
+GitHub and other package hosts sometimes refuse a download for a minute (HTTP 429), for example when several people share an office connection. Lando shows Composer's error, waits, and tries again up to three times: after 5, 20, and 60 seconds. Composer keeps the packages it already has and downloads only what is missing.
+
+Lando doesn't retry when waiting can't help: a file that doesn't exist, missing credentials, or an untrusted certificate. In those cases, and when the last try fails, the start stops with Composer's own error.
 
 ## Install Drupal with Drush
 
@@ -65,17 +71,17 @@ lando open --print
 | `database` | `type: mariadb:11.4` |
 | Tooling | `lando drush`, `lando dr`, `lando composer`, `lando phpcs`, `lando phpcbf`, and `lando phpstan` on `appserver`, plus `lando mariadb` from the database service |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `--answer=webserver=nginx`, `--answer=database=mysql:8.0`, or `--answer=database=postgres:16` to change the default stack.
+Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass `--answer=webserver=nginx`, `--answer=database=mysql:8.0`, or `--answer=database=postgres:18` to change the default stack. To change it after init, set the same option under `recipe.options` in `.lando.yml` and restart; see [Change a Drupal stack after init](./drupal-stack-overrides.mdx).
 
-To scaffold Drupal 12 instead of Drupal 11, pass `--answer=drupal=12 --answer=php=8.5`. Drupal 12 needs PHP 8.5 or newer. If you use PostgreSQL, choose `--answer=database=postgres:18`; the MariaDB and MySQL choices work as they are.
+To scaffold Drupal 12 instead of Drupal 11, pass `--answer=drupal=12 --answer=php=8.5`. Drupal 12 needs PHP 8.5 or newer. With PostgreSQL it needs 18 or newer, so choose `postgres:18` or `postgres:19`: Drupal 12 rejects the `postgres:16` and `postgres:17` choices, which are there for Drupal 11. All the MariaDB and MySQL choices work with both majors.
 
 Drush 13 doesn't install on Drupal 12, and Drush 15 has no `site:install`, so the scaffold installs `14.x-dev` (`drush/drush:^14@dev`). Its dependencies also need dev stability. The scaffold sets Composer's `minimum-stability` to `dev` and defaults `prefer-stable` to `true` so Composer still prefers stable releases.
 
-Nginx answers add an `edge` service in front of `appserver` (`via: fpm`). Both webserver choices set `uploadDirs: [sites/*/files]` on the service serving PHP to keep code out of Drupal's uploads. For `mysql:8.0`, use `lando mysql` instead of `lando mariadb`. For PostgreSQL, use `lando psql` instead of `lando mariadb`.
+Nginx answers add an `edge` service in front of `appserver` (`via: fpm`). Both webserver choices set `uploadDirs: ["sites/*/files"]` on the service serving PHP to keep code out of Drupal's uploads. For MySQL, use `lando mysql` instead of `lando mariadb`. For PostgreSQL, use `lando psql` instead of `lando mariadb`.
 
 ## Connect Drupal to the database
 
-`site:install` writes these into `<webroot>/sites/default/settings.php`. Use the same values when you bring an existing project's settings. They cover MariaDB and `mysql:8.0` answers:
+`site:install` writes these into `<webroot>/sites/default/settings.php`. Use the same values when you bring an existing project's settings. They cover MariaDB and MySQL answers:
 
 | Setting | Value |
 | --- | --- |
@@ -87,12 +93,12 @@ Nginx answers add an `edge` service in front of `appserver` (`via: fpm`). Both w
 
 Use the service key `database`, not `127.0.0.1` or `localhost`. Root password is generated; you don't need it for the site user.
 
-For Postgres answers, use host `database`, port `5432`, user `lando`, and database the app name. The default password is derived per app and `lando info` redacts it. For a new app initialized with `--answer=database=postgres:16`, set a local-development password in `.lando.yml` before its first `lando start`:
+For Postgres answers, use host `database`, port `5432`, user `lando`, and database the app name. The default password is derived per app and `lando info` redacts it. For a new app initialized with `--answer=database=postgres:18`, set a local-development password in `.lando.yml` before its first `lando start`:
 
 ```yaml
 services:
   database:
-    type: postgres:16
+    type: postgres:18
     creds:
       password: drupal-local
 ```
@@ -143,7 +149,15 @@ On earlier versions, `lando dr` exits with a message that `dr` needs Drupal 11.4
 
 ### Move to Drush 15
 
-Drush 15 supports Drupal 11.5 and newer, including Drupal 12. It moves its commands into `dr`; `lando drush` prints a notice and exits with status 1. The Drupal 11 scaffold requires `drush/drush:^12.5 || ^13.8`. Use `lando drush` on both the Drupal 11 and Drupal 12 scaffolds. Since Drush 15 has no `site:install`, install a site on the recipe database before upgrading an existing Drupal 11.5+ project.
+Drush 15 supports Drupal 11.5 and newer, including Drupal 12. It moves its commands into `dr`; `lando drush` prints a notice and exits with status 1. The Drupal 11 scaffold requires `drush/drush:^12.5 || ^13.8`. Use `lando drush` on both the Drupal 11 and Drupal 12 scaffolds. Since Drush 15 has no `site:install`, install a site on the recipe database before you upgrade.
+
+On a Drupal 11 project, require Drush 15 and Drupal 11.5 or newer together:
+
+```sh
+lando composer require drupal/core-recommended:^11.5 drush/drush:^15@RC --with-all-dependencies
+```
+
+`@RC` lets Composer install Drush 15's release candidate, and the stable release once it ships.
 
 After upgrading, run Drush commands with `lando dr`. Use `--url` or `DRUPAL_URI` instead of `--uri` or `-l`. The `user:login` command has no `--no-browser`, and `status` has no `--field`. Run `lando dr help <command>` to check its options.
 
@@ -153,23 +167,30 @@ lando dr updatedb
 lando dr cache:rebuild
 ```
 
-If you initialized with `--answer=cron=true`, the [`drupal-cron` job](#run-drupal-cron-on-a-schedule) runs `vendor/bin/drush cron`, which stops running commands under Drush 15. Change the job's `run` in `.lando.yml` to use `dr`, which has `cron` since Drupal 11.4, then run `lando restart`. The job calls `dr` directly rather than through `lando dr`, so pass the site URL the recipe sets for it with `--url`:
+With the `cron` option on, the [`drupal-cron` job](#run-drupal-cron-on-a-schedule) runs `vendor/bin/drush cron`, which stops running commands under Drush 15. The job lives in the `variants:` entry with `when: "{{ recipe.cron }}"` in `.lando.yml`. Change its `run` there to use `dr`, which has `cron` since Drupal 11.4, then run `lando restart`. The job calls `dr` directly rather than through `lando dr`, so pass the site URL the recipe sets for it with `--url`:
 
 ```yaml
-services:
-  appserver:
-    schedule:
-      - name: drupal-cron
-        every: "@hourly"
-        run: 'cd /app && exec vendor/bin/dr --url="$DRUSH_OPTIONS_URI" cron'
-        user: www-data
+variants:
+  - when: "{{ recipe.cron }}"
+    config:
+      services:
+        appserver:
+          schedule:
+            - name: drupal-cron
+              every: "@hourly"
+              run: 'cd /app && exec vendor/bin/dr --url="$DRUSH_OPTIONS_URI" cron'
+              user: www-data
 ```
+
+Leave the entry's `environment` key as it is.
 
 Drupal core marks `dr` as experimental, so its commands and options can still change between core releases.
 
 ## Lint PHP
 
-The first start installs Drupal Coder and PHPStan, so `lando phpcs`, `lando phpcbf`, and `lando phpstan` work as soon as start finishes. Write a custom module under `web/modules/custom`, then check and fix it:
+The first start installs Drupal Coder and PHPStan, so `lando phpcs`, `lando phpcbf`, and `lando phpstan` work as soon as start finishes. Write a custom module under `web/modules/custom`, then check and fix it. To start one, `lando create drupal-module web/modules/custom/site_news --add` [writes its info file](../../../templates/drupal-module/README.mdx#add-a-module-to-a-drupal-project).
+
+Run the three tools:
 
 ```sh
 lando phpcs
@@ -190,13 +211,14 @@ On a project without these files, such as an existing site you set up with `land
 
 ## Run Drupal cron on a schedule
 
-To enable hourly cron when you initialize a new app, add `--answer=cron=true` to the init command:
+To run Drupal cron hourly, turn on the `cron` option and restart:
 
 ```sh
-lando init --recipe drupal --name=drupal-demo --yes --answer=cron=true
+lando app:config:set recipe.options.cron true
+lando restart
 ```
 
-The recipe adds this job to `appserver` in `.lando.yml`:
+For a new app, pass `--answer=cron=true` to `lando init` instead. Set the option back to `false` and restart to remove the job. The option gives `appserver` this job:
 
 ```yaml
 services:
@@ -307,13 +329,18 @@ lando exec appserver -- php -v
       <Variable name="appName" value="drupal-demo" display="drupal-demo" />
       <Run command="lando init --recipe drupal --name={{appName}} --yes" />
     </Step>
+    <Hidden reason="Init writes short dependency lists in flow style">
+      <Step name="check-generated-list-style">
+        <Verify file="drupal-demo/.lando.yml" expect={{ regex: "    depends_on: \\[database\\]" }} />
+      </Step>
+    </Hidden>
     <Step name="confirm-defaults">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.4\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb:11\\.4\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"drush\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"dr\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"composer\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
+      <Verify command="lando help composer --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"appserver\"[\\s\\S]*\"program\":\\s*\"composer\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"phpcs\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"phpcbf\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"phpstan\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
@@ -334,18 +361,27 @@ lando exec appserver -- php -v
   <Scenario id="nginx-postgres" render>
     <Step name="init">
       <Variable name="appName" value="drupal-nginx" display="drupal-nginx" />
-      <Run command="lando init --recipe drupal --name={{appName}} --yes --answer=php=8.5 --answer=webserver=nginx --answer=database=postgres:16 --answer=composer=2 --answer=webroot=docroot" />
+      <Run command="lando init --recipe drupal --name={{appName}} --yes --answer=php=8.5 --answer=webserver=nginx --answer=database=postgres:18 --answer=composer=2 --answer=webroot=docroot" />
     </Step>
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.5\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"via\":\\s*\"fpm\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"nginx\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"postgres:16\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"postgres:18\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"backend\":\\s*\"appserver\"" } }} />
     </Step>
   </Scenario>
 
+  <Scenario id="live-options" render={false} reason="Explain inactive variant references and select them through a local override">
+    <Step name="inspect">
+      <Run command="lando init . --recipe drupal --name=drupal-options --yes" />
+      <Verify command={`lando app:config:explain --jq '.result.options[] | select(.name == "testing") | .references[].path'`} expect={{ stdout: { regex: "variants\\[[0-9]+\\]\\.when" } }} />
+      <Verify command={`lando app:config:explain --jq '.result.options[] | select(.name == "webserver") | .references[].path'`} expect={{ stdout: { regex: "variants\\[[0-9]+\\]\\.config\\.services\\.appserver\\.environment\\.SIMPLETEST_BASE_URL" } }} />
+      <Run command={`lando bun -e 'await Bun.write(".lando.local.yml", "recipe:\\n  options:\\n    testing: true\\n    webserver: nginx\\n")'`} />
+      <Verify command={`lando app:config --jq '.result.landofile.services | [has("chrome"), .edge.type, .appserver.via]'`} expect={{ stdout: "[true,\"nginx\",\"fpm\"]\n" }} />
+    </Step>
+  </Scenario>
   <Scenario id="drupal-12-scaffold" layer="e2e" timeout={1200000} render={false} reason="Verify that Drupal 12 scaffolds with Drush 14 and can install to the recipe database">
     <Step name="start">
       <Run command="lando init --recipe drupal --name=drupal-12 --yes --answer=drupal=12 --answer=php=8.5" />
@@ -418,9 +454,10 @@ lando exec appserver -- php -v
       <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
-  <Scenario id="warm-start-skips-scaffold" layer="e2e" timeout={1200000} render={false} reason="Stop then start leaves the scaffolded site and does not rerun Composer">
+  <Scenario id="warm-start-skips-scaffold" layer="e2e" timeout={1200000} render={false} reason="Composer before the first start scaffolds the site, and stop then start leaves it and does not rerun Composer">
     <Step name="first-start">
       <Run command="lando init --recipe drupal --name=drupal-warm --yes" />
+      <Verify command="lando composer show drupal/core-recommended" expect={{ stdout: { regex: "versions\\s*:\\s*\\* 11\\." } }} />
       <Run command="lando start" />
       <Verify command="lando exec appserver -- test -f /app/composer.json" />
       <Verify command="lando exec appserver -- test -x /app/vendor/bin/drush" />
@@ -458,8 +495,7 @@ lando exec appserver -- php -v
       </Step>
     </Hidden>
     <Step name="require-drush-15">
-      <Run command="lando composer config minimum-stability RC" />
-      <Run command="lando composer require drupal/core-recommended:11.5.0-rc1 drush/drush:15.x-dev#4805bf71e3a2f1d48851c5a215285fdc366329ce@dev --with-all-dependencies --no-interaction" />
+      <Run command="lando composer require drupal/core-recommended:^11.5 drush/drush:^15@RC --with-all-dependencies" />
     </Step>
     <Step name="run-drush-through-dr">
       <Verify command="lando drush status" expectExit={1} expect={{ stderr: { regex: "Run lando dr instead, with --url in place of --uri or -l\\." } }} />
@@ -479,7 +515,7 @@ lando exec appserver -- php -v
 
 ## Run tests
 
-Pass `--answer=testing=true` at init to install PHPUnit during the first start and configure the database, web server, and browser for Drupal's test suites.
+The `testing` option configures the database, web server, and browser for Drupal's test suites. Pass `--answer=testing=true` at init, or turn it on later.
 See [Run Drupal tests with PHPUnit and headless Chrome](./drupal-testing.mdx).
 
 ## Compile theme assets
@@ -492,10 +528,10 @@ with tooling `dir:`, then `lando npm install` and the theme's build script. See
 ## Destroy the app
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-That removes containers and networks. Volumes stay unless you pass `--volumes` or `--purge`.
+This removes containers and networks. Without `--keep-data`, Lando also deletes the app's named data volumes, including any databases stored there.
 
 ## Next
 

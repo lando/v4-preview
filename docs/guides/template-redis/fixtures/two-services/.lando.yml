@@ -1,0 +1,6 @@
+name: add-redis-worker
+services:
+  web:
+    type: node:22
+  worker:
+    type: node:22

@@ -33,7 +33,7 @@ config:
     web:
       image: parent:1
 variants:
-  - when: options.enabled
+  - when: '{{ recipe.enabled }}'
     config:
       services:
         web:
@@ -68,7 +68,7 @@ config:
       ports:
         - 8080
 variants:
-  - when: options.enabled
+  - when: '{{ recipe.enabled }}'
     config:
       services:
         web:
@@ -245,34 +245,171 @@ test("reports every composed mistake once, ordered by declaring recipe from the 
   });
 });
 
-test("reports a variant budget exceeded across the chain without a declaring recipe", async () => {
-  await withSources(async (root) => {
-    // Given a parent and child that are each within budget but together have nine conditional layers
-    const variant =
-      "  - when: options.enabled\n    config:\n      services:\n        web:\n          image: extra:1\n";
-    const manifest = join(root, "parent", "recipe.yml");
-    await Bun.write(
-      manifest,
-      (await Bun.file(manifest).text()).replace("variants:\n", `variants:\n${variant.repeat(7)}`),
+const recipeYaml = (id: string, body: string) =>
+  `id: ${id}\ntitle: ${id}\ndescription: Chain\nversion: 1.0.0\n${body}`;
+
+/** Compile a chain written oldest first, each recipe extending the one before it. */
+const chainFailure = async (recipes: readonly (readonly [id: string, body: string])[]) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "recipe-chain-")));
+  try {
+    for (const [index, [id, body]] of recipes.entries()) {
+      const parent = recipes[index - 1];
+      await Bun.write(
+        join(root, id, "recipe.yml"),
+        recipeYaml(id, `${parent === undefined ? "" : `extends: ../${parent[0]}\n`}${body}`),
+      );
+    }
+    const requested = recipes.at(-1)?.[0];
+    const result = await Effect.runPromise(
+      Effect.result(
+        resolveRecipeRef(`./${requested}`, { cwd: root, recipeTsConsent: recipeTsConsent.granted }).pipe(
+          Effect.flatMap((r) => resolveRecipeSource(r, { recipeTsConsent: recipeTsConsent.granted })),
+          Effect.flatMap(compileResolvedRecipe),
+        ),
+      ),
     );
-    // When
-    const result = await Effect.runPromise(Effect.result(compileResolvedRecipe(await resolveChild(root))));
-    // Then
-    expect(result).toMatchObject({
-      _tag: "Failure",
-      failure: {
-        issues: [
-          {
-            path: ["variants"],
-            reason: "variant-budget",
-            message: "Across all recipe variants, 9 conditional layers exceed the limit of 8 (256 branches).",
-          },
-        ],
-      },
+    if (result._tag !== "Failure" || result.failure._tag !== "RecipeManifestValidationError")
+      throw new Error("Expected a validation failure");
+    return result.failure;
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+};
+const summary = ({ issues }: Awaited<ReturnType<typeof chainFailure>>) =>
+  issues.map(({ path, reason, source }) => [
+    source?.layer === "recipe" ? source.recipe : undefined,
+    path.join("."),
+    reason,
+  ]);
+
+test("locates live condition and binding errors at the parent declaration", async () => {
+  const failure = await chainFailure([
+    [
+      "parent",
+      `options:
+  token:
+    type:
+      kind: secret
+    disposition:
+      kind: secret-store
+      field: services.web.environment.TOKEN
+  flag:
+    type:
+      kind: optional
+      inner:
+        kind: boolean
+  color:
+    type:
+      kind: string
+    default: blue
+config:
+variants:
+  - when: "{{ true }}"
+    config:
+      services:
+        web:
+          image: nginx
+      includes: []
+      lando: "*"
+  - when: "{{ options.flag }}"
+    config:
+  - when: recipe.flag
+    config:
+  - when: "{{ recipe.token }}"
+    config:
+  - when: "{{ recipe.flag }}"
+    config:
+  - when: "{{ recipe.color }}"
+    config:
+`,
+    ],
+    ["child", "config:\n"],
+  ]);
+  const at = (line: number, message: string, fix?: string) =>
+    expect.objectContaining({
+      source: expect.objectContaining({
+        recipe: "parent",
+        file: expect.stringContaining(join("parent", "recipe.yml")),
+      }),
+      line,
+      message: expect.stringContaining(message),
+      ...(fix ? { suggestion: expect.stringContaining(fix) } : {}),
     });
-    if (result._tag !== "Failure") throw new Error("Expected a compile failure");
-    expect(result.failure.issues[0]).not.toHaveProperty("source");
-  });
+  expect(failure.issues).toEqual(
+    expect.arrayContaining([
+      at(11, "defined only by a variant", "base config"),
+      at(28, "cannot declare includes", "when:"),
+      at(29, "cannot declare lando", "cannot be conditional"),
+      at(30, "recipe.<option>, not options.<option>"),
+      at(32, "enclosed in {{ and }}"),
+      at(34, "secret option 'token'"),
+      at(36, "optional option 'flag'", "default(recipe.flag"),
+      at(38, "cannot resolve to a boolean"),
+    ]),
+  );
+});
+
+test("reports independent failures of every recipe in the chain, ancestors first", async () => {
+  const bad = (option: string) =>
+    `options:\n  ${option}:\n    type:\n      kind: string\n    default: 5\nconfig:\n  services:\n    ${option}:\n      webroot: false\n`;
+  const failure = await chainFailure([
+    ["oldest", bad("a")],
+    ["middle", bad("b")],
+    ["newest", bad("c")],
+  ]);
+  expect(summary(failure)).toEqual([
+    ["oldest", "options.a.default", "option-default"],
+    ["oldest", "config.services.a.webroot", "config-invalid"],
+    ["middle", "options.b.default", "option-default"],
+    ["middle", "config.services.b.webroot", "config-invalid"],
+    ["newest", "options.c.default", "option-default"],
+    ["newest", "config.services.c.webroot", "config-invalid"],
+  ]);
+  expect(failure).toMatchObject({ source: "newest", message: "Recipe source is invalid (6 issues)." });
+});
+
+test("reports an unreadable parent asset once, in authored order, beside the child's own failure", async () => {
+  const failure = await chainFailure([
+    [
+      "parent",
+      "config:\nfiles:\n  - src: absent\n    dest: notice\nmessages:\n  - text: hi\n    when: options.typo\n",
+    ],
+    ["child", "config:\n  services:\n    web:\n      webroot: false\n"],
+  ]);
+  expect(summary(failure)).toEqual([
+    ["parent", "files.0.src", "asset-invalid"],
+    ["parent", "messages.0.when", "condition-invalid"],
+    ["child", "config.services.web.webroot", "config-invalid"],
+  ]);
+  expect(failure.issues[0]).toMatchObject({ line: 7, message: expect.stringContaining("absent") });
+});
+
+test("reports each ancestor's unreadable asset even though the requested recipe replaces both", async () => {
+  const file = (src: string) => `config:\nfiles:\n  - src: ${src}\n    dest: recipe.copy\n`;
+  const failure = await chainFailure([
+    ["oldest", file("absent")],
+    ["middle", file("missing")],
+    ["newest", file("recipe.yml")],
+  ]);
+  expect(summary(failure)).toEqual([
+    ["oldest", "files.0.src", "asset-invalid"],
+    ["middle", "files.0.src", "asset-invalid"],
+  ]);
+});
+
+test("reports a parent element again when the child gives it a different mistake", async () => {
+  // Given a parent condition on an undeclared option, which the child then declares as a secret
+  const failure = await chainFailure([
+    ["parent", "config:\nvariants:\n  - when: '{{ recipe.token }}'\n    config:\n"],
+    [
+      "child",
+      "options:\n  token:\n    type:\n      kind: secret\n    disposition:\n      kind: secret-store\n      field: services.web.environment.TOKEN\nconfig:\n",
+    ],
+  ]);
+  expect(failure.issues.map(({ message, path }) => [path.join("."), message])).toEqual([
+    ["variants.0.when", "Condition reads undeclared option 'token'."],
+    ["variants.0.when", "Condition reads secret option 'token'."],
+  ]);
 });
 
 test("attributes a mistake in a bundled parent to that recipe without a file", async () => {
@@ -339,9 +476,9 @@ test("keeps parent base and variants before child layers when composing override
     expect(composed.source.messages?.map(({ text }) => text)).toEqual(["parent-ready", "finished"]);
     expect(composed.configLayers.map(({ value }) => value)).toEqual([
       { config: { services: { web: { image: "parent:1" } } } },
-      { when: "options.enabled", config: { services: { web: { image: "parent:2" } } } },
+      { when: "{{ recipe.enabled }}", config: { services: { web: { image: "parent:2" } } } },
       { config: { services: { web: { ports: [8080] } } } },
-      { when: "options.enabled", config: { services: { web: { image: "child:3" } } } },
+      { when: "{{ recipe.enabled }}", config: { services: { web: { image: "child:3" } } } },
     ]);
   }, true);
 });

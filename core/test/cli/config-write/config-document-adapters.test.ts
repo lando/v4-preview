@@ -60,7 +60,7 @@ const adapters: readonly MutationAdapter[] = [
   {
     name: "app",
     filename: ".lando.yml",
-    prefix: "name: app\nruntime: 4\n",
+    prefix: "name: app\n",
     invoke: (root: string, options: Mutation) => {
       switch (options.subcommand) {
         case "set":
@@ -75,7 +75,7 @@ const adapters: readonly MutationAdapter[] = [
   {
     name: "global",
     filename: ".lando.yml",
-    prefix: "name: global\nruntime: 4\n",
+    prefix: "name: global\n",
     invoke: (root: string, options: Mutation) => {
       const path = join(root, ".lando.yml");
       switch (options.subcommand) {
@@ -151,3 +151,16 @@ for (const adapter of adapters) {
     },
   );
 }
+
+test("global saves an untyped false as a boolean", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-document-boolean-"));
+  roots.push(root);
+  const file = join(root, ".lando.yml");
+  await writeFile(file, 'name: global\nlando: "^4"\nservices:\n  web:\n    type: php:8.3\n');
+  await Effect.runPromise(
+    globalConfigSet({ subcommand: "set", key: "services.web.composer", value: "false" }, file).pipe(
+      Effect.provide(globalConfigLayer(root)),
+    ),
+  );
+  expect(await Bun.file(file).text()).toContain("    composer: false\n");
+});

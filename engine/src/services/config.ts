@@ -20,6 +20,11 @@ export class GlobalConfigSources extends Context.Service<
     readonly coldConfig?: ColdConfigSnapshot;
   }
 >()("@lando/engine/GlobalConfigSources") {}
+/** Config that setup has settled on for its later steps, which would otherwise read what it started with. */
+export const GlobalConfigOverride = Context.Reference<GlobalConfig | undefined>(
+  "@lando/engine/GlobalConfigOverride",
+  { defaultValue: () => undefined },
+);
 export class GlobalConfigSnapshot extends Context.Service<
   GlobalConfigSnapshot,
   {
@@ -52,14 +57,23 @@ export const hostConfigReadPolicy: Effect.Effect<HostConfigReadPolicy | undefine
   };
 });
 
-const snapshotContext = (snapshot: typeof GlobalConfigSnapshot.Service) =>
-  Context.make(
+/** `env` as proxy and CA resolution may read it: empty when the runtime disables environment sources. */
+export const trustEnvironment = Effect.fnUntraced(function* (
+  env: Readonly<Record<string, string | undefined>>,
+) {
+  const captured = yield* Effect.serviceOption(GlobalConfigSources);
+  return Option.isSome(captured) && !captured.value.sources.env ? {} : env;
+});
+
+const snapshotContext = (snapshot: typeof GlobalConfigSnapshot.Service) => {
+  const load = Effect.gen(function* () {
+    return (yield* GlobalConfigOverride) ?? snapshot.config;
+  });
+  return Context.make(
     ConfigService,
-    ConfigService.of({
-      load: Effect.succeed(snapshot.config),
-      get: (key) => Effect.succeed(snapshot.config[key]),
-    }),
+    ConfigService.of({ load, get: (key) => Effect.map(load, (config) => config[key]) }),
   ).pipe(Context.add(GlobalConfigSnapshot, snapshot), Context.add(PathsService, snapshot.paths));
+};
 
 export const layerFromSources = Layer.effectContext(
   Effect.gen(function* () {

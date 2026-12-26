@@ -1,10 +1,15 @@
-import { RequestPolicy, type RequestPolicyShape } from "@lando/http-client/live";
+import {
+  RequestPolicy,
+  type RequestPolicyShape,
+  httpTimeoutError,
+  resolveRequestTimeouts,
+} from "@lando/http-client/live";
 import type { ResolvedNetworkTrust } from "@lando/http-client/network-trust";
 import { fetchInitForNetwork, shouldBypassProxy } from "@lando/http-client/network-trust";
 import { PostHttpCallEvent, PreHttpCallEvent } from "@lando/sdk/events";
 import { createRedactor } from "@lando/sdk/secrets";
-import type { LandoEvent } from "@lando/sdk/services";
-import { DateTime, Effect } from "effect";
+import { HttpRequestTimeout, type LandoEvent } from "@lando/sdk/services";
+import { DateTime, Duration, Effect, Stream } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -25,6 +30,8 @@ export interface TestHttpClientHandle {
   readonly serveBodyHang: (url: string) => void;
   /** Number of hang connections still in flight (non-zero means a leaked socket). */
   readonly pendingHangs: () => number;
+  /** Number of body-hang streams still open (non-zero means a leaked body). */
+  readonly pendingBodyHangs: () => number;
   readonly events: () => ReadonlyArray<LandoEvent>;
   /** Run an effect with a resolved trust object applied to subsequent requests. */
   readonly withTrust: <A, E, R>(
@@ -55,7 +62,9 @@ const transportError = (request: Parameters<Parameters<typeof HttpClient.make>[0
  * In-memory Effect `HttpClient` double for the `runHttpClientContract` suite and
  * for tests that need a deterministic egress chokepoint. It mirrors the real
  * Lando layer event/redaction behavior (redacted `pre/post-http-call`,
- * scheme+host `urlOrigin`, `onBehalfOf` passthrough) without touching the
+ * scheme+host `urlOrigin`, `onBehalfOf` passthrough) and its stall deadlines
+ * (policy over `HttpRequestTimeout` over the 30 s/60 s defaults, `false` for
+ * none, invalid values falling back to the default) without touching the
  * network: bodies are registered with `serve(url, bytes)`. Trust is observed,
  * not applied to a socket — `withTrust` records the `fetchInitForNetwork` result
  * so trust-precedence assertions can read it via `lastInit`.
@@ -70,6 +79,7 @@ export const makeTestHttpClient = (
   const captured: LandoEvent[] = [];
   let connectCount = 0;
   let pendingHangs = 0;
+  let pendingBodyHangs = 0;
   let activeTrust: ResolvedNetworkTrust | undefined;
   let offline = false;
   let lastInit: TestHttpCapturedInit | undefined;
@@ -95,7 +105,9 @@ export const makeTestHttpClient = (
   const service = HttpClient.make((request, url, _signal, fiber) =>
     Effect.gen(function* () {
       const policy = fiber.getRef(RequestPolicy);
+      const timeouts = resolveRequestTimeouts(policy, fiber.getRef(HttpRequestTimeout));
       const protocol = url.protocol;
+      const network = protocol === "http:" || protocol === "https:";
       if (protocol !== "http:" && protocol !== "https:" && protocol !== "file:") {
         return yield* Effect.fail(transportError(request, "unsupported scheme"));
       }
@@ -132,11 +144,50 @@ export const makeTestHttpClient = (
       if (hangs.has(href) || hangs.has(request.url)) {
         recordInit(href);
         connectCount += 1;
+        const headersTimeoutMs = network ? timeouts.headersTimeoutMs : undefined;
         return yield* Effect.acquireUseRelease(
           Effect.sync(() => {
             pendingHangs += 1;
           }),
-          () => Effect.never,
+          () =>
+            headersTimeoutMs === undefined
+              ? Effect.never
+              : Effect.never.pipe(
+                  Effect.timeoutOrElse({
+                    duration: Duration.millis(headersTimeoutMs),
+                    orElse: () =>
+                      DateTime.now.pipe(
+                        Effect.tap((timestamp) =>
+                          Effect.sync(() =>
+                            captured.push(
+                              PostHttpCallEvent.make({
+                                eventName: "post-http-call",
+                                urlOrigin: origin,
+                                method: request.method,
+                                outcome: "failure",
+                                durationMs: headersTimeoutMs,
+                                failureDetail: "headers stall deadline exceeded",
+                                ...(policy.onBehalfOf === undefined ? {} : { onBehalfOf: policy.onBehalfOf }),
+                                timestamp,
+                              }),
+                            ),
+                          ),
+                        ),
+                        Effect.flatMap(() =>
+                          Effect.fail(
+                            transportError(
+                              request,
+                              httpTimeoutError({
+                                urlOrigin: redact(origin),
+                                phase: "headers",
+                                timeoutMs: headersTimeoutMs,
+                              }),
+                            ),
+                          ),
+                        ),
+                      ),
+                  }),
+                ),
           () =>
             Effect.sync(() => {
               pendingHangs -= 1;
@@ -161,18 +212,70 @@ export const makeTestHttpClient = (
         }),
       );
 
+      const bodyIdleTimeoutMs = network ? timeouts.bodyIdleTimeoutMs : undefined;
+      const boundBody = (
+        response: HttpClientResponse.HttpClientResponse,
+      ): HttpClientResponse.HttpClientResponse => {
+        if (bodyIdleTimeoutMs === undefined) return response;
+        const makeError = (buffered: boolean) =>
+          transportError(
+            request,
+            httpTimeoutError({
+              urlOrigin: redact(origin),
+              phase: "body",
+              timeoutMs: bodyIdleTimeoutMs,
+              buffered,
+            }),
+          );
+        const boundRead = <A>(read: Effect.Effect<A, HttpClientError.HttpClientError>) =>
+          read.pipe(
+            Effect.timeoutOrElse({
+              duration: Duration.millis(bodyIdleTimeoutMs),
+              orElse: () => Effect.fail(makeError(true)),
+            }),
+          );
+        return new Proxy(response, {
+          get(target, key) {
+            switch (key) {
+              case "stream":
+                return target.stream.pipe(
+                  Stream.timeoutOrElse({
+                    duration: Duration.millis(bodyIdleTimeoutMs),
+                    orElse: () => Stream.fail(makeError(false)),
+                  }),
+                );
+              case "text":
+                return boundRead(target.text);
+              case "json":
+                return boundRead(target.json);
+              case "arrayBuffer":
+                return boundRead(target.arrayBuffer);
+              case "formData":
+                return boundRead(target.formData);
+              case "urlParamsBody":
+                return boundRead(target.urlParamsBody);
+              default:
+                return Reflect.get(target, key, target);
+            }
+          },
+        });
+      };
       if (bytes === undefined) {
-        return HttpClientResponse.fromWeb(request, new Response(null, { status: 404 }));
+        return boundBody(HttpClientResponse.fromWeb(request, new Response(null, { status: 404 })));
       }
       if (bodyHangs.has(href) || bodyHangs.has(request.url)) {
         const body = new ReadableStream<Uint8Array>({
           start() {
+            pendingBodyHangs += 1;
             /* never enqueues or closes */
           },
+          cancel() {
+            pendingBodyHangs -= 1;
+          },
         });
-        return HttpClientResponse.fromWeb(request, new Response(body, { status: 200 }));
+        return boundBody(HttpClientResponse.fromWeb(request, new Response(body, { status: 200 })));
       }
-      return HttpClientResponse.fromWeb(request, new Response(bytes, { status: 200 }));
+      return boundBody(HttpClientResponse.fromWeb(request, new Response(bytes, { status: 200 })));
     }),
   );
 
@@ -182,6 +285,7 @@ export const makeTestHttpClient = (
     serveHang: (url) => void hangs.add(url),
     serveBodyHang: (url) => void bodyHangs.add(url),
     pendingHangs: () => pendingHangs,
+    pendingBodyHangs: () => pendingBodyHangs,
     events: () => [...captured],
     withTrust: (trust, effect) =>
       Effect.acquireUseRelease(

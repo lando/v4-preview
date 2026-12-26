@@ -19,6 +19,7 @@ import {
   withListenerApp,
 } from "./doctor-listeners-fixture.ts";
 import { collectRuntimeDoctor as doctorReport, renderDoctorReportAsNdjson } from "./doctor-report-fixture";
+import { allSectionRows } from "./ui-document-test-helpers.ts";
 
 const collect = () => listenerDoctorChecks({ budgetMs: 5000, redact: (value) => value });
 
@@ -106,9 +107,10 @@ test.each([
       );
     expect(renderDoctorReportAsNdjson(report)).toContain(`"listenerState":"${listenerState}"`);
     const summary = buildDoctorReportSummary(report, { all: true });
-    expect(
-      summary.sections.flatMap((section) => section.rows).find((row) => row.label === "app-listener")?.fields,
-    ).toContainEqual({ label: "service", value: "web" });
+    expect(allSectionRows(summary).find((row) => row.label === "app-listener")?.fields).toContainEqual({
+      label: "service",
+      value: "web",
+    });
   });
 });
 

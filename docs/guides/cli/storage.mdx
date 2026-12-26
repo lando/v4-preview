@@ -16,6 +16,8 @@ Run `lando storage:list` from your app directory before choosing what to reset. 
 lando storage:list
 ```
 
+`storage:list` and `storage:prune` plan the app for the containers and volumes it already has, so a setting that only a new container would be refused for, such as a supervised service's reserved `stop_signal`, doesn't block them. `storage:reset` starts the service, so it still refuses that setting.
+
 The list doesn't start the runtime. If Lando can't inspect a volume, it reports its presence as `unknown`. The **Unused volumes** section lists app-owned data volumes no longer in the plan, and says what holds each one. A stopped container can still hold a volume. An unavailable inventory isn't the same as an empty one.
 
 Use `lando storage:list --format=json` for scripts. Read the planned volumes from `result.stores`. Check `result.unused.observed` before reading `result.unused.volumes`. Each unused volume has a `usage.kind`:
@@ -64,7 +66,7 @@ services:
 
 A `kind: cache` store holds data any app can rebuild, such as downloaded packages or model weights. Every app on the same provider that declares the same `key` mounts one cache. The schema requires `store`, but it is syntax here: the `key` names the cache. Without a `key`, the name is the lowercase kebab form of the target, so unrelated targets such as `/foo/bar` and `/foo-bar` can share one cache; give each kind of data its own key.
 
-A cache survives `lando stop`, `lando destroy`, `lando destroy --volumes`, and `lando destroy --purge`. Neither `lando storage:reset` nor `lando storage:prune` removes it. **`lando destroy --purge-caches` destroys the current app and can remove other caches it declares**, including caches shared with other apps. Lando keeps a cache if a container still holds it or ownership is unverified. When `lando apps:gc` can still identify a deleted app, add `--prune --purge-caches` to request removal of the caches its plan records. There is no host-wide cache sweep.
+A cache survives `lando stop`, `lando destroy`, `lando destroy --volumes`, and `lando destroy --purge`. Neither `lando storage:reset` nor `lando storage:prune` removes it. **`lando destroy --keep-data --purge-caches` destroys the current app and can remove other caches it declares**, including caches shared with other apps. Lando keeps a cache if a container still holds it or ownership is unverified. When `lando apps:gc` can still identify a deleted app, add `--prune --purge-caches` to request removal of the caches its plan records. There is no host-wide cache sweep.
 
 A host bind keeps data that must survive and be shared. The files stay on your host, so no Lando command deletes them, and every app you start with that line sees the same files. `~` is your home directory. A bind from outside the app directory also exposes that host data to the containers, and on macOS and Windows the runtime mediates it through a VM, so it is slower than a named volume. See [Choose mount and storage keys](../landofile/your-landofile.mdx#choose-mount-and-storage-keys) and the [mount input reference](../../reference/schemas/mount-input.mdx).
 
@@ -270,7 +272,7 @@ lando storage:reset -s db
 
 Before asking for confirmation, Lando lists the volumes it will delete, the services whose containers it may remove, and the services it will start. Removing a container also removes its anonymous volumes. Start includes the selected services' prerequisites and companions. It can replace a container whose configuration has changed, just as `lando start` can. Start hooks run; rebuild hooks do not.
 
-The prompt warns that there is no snapshot and shows the export command for each database volume. It goes to stderr even with `--format=json`. If Lando can't present the prompt, it refuses with `CommandConfirmationError` and deletes nothing. Use `-y` only when you intend to skip confirmation.
+The prompt warns that there is no snapshot and shows the export command for each database volume. If Lando can't ask, which includes every run with `--format=json`, it refuses with `CommandConfirmationError` and deletes nothing. Use `-y` only when you intend to skip confirmation.
 
 With `--format=json`, read `envelope.result.storage` from the final `result` frame. A replaced volume has `previous: removed` and `fresh: created` under `reset`. `kept` lists protected or untargeted volumes of the named services; unrelated services' volumes aren't listed.
 

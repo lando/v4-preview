@@ -21,7 +21,7 @@ export const source = {
     },
   },
   config: {
-    runtime: 4,
+    lando: "^4",
     services: {
       web: {
         type: "ruby:3.3",
@@ -30,7 +30,7 @@ export const source = {
         port: 3000,
         environment: {
           RAILS_LOG_TO_STDOUT: "true",
-          REDIS_URL: "redis://cache:6379",
+          REDIS_URL: "{{ services.cache.connectionUrl }}",
         },
         build: {
           artifact: [
@@ -67,7 +67,7 @@ export const source = {
   files: [{ src: "assets/Gemfile", dest: "Gemfile" }],
   variants: [
     {
-      when: '{{ eq(options.database, "postgres") }}',
+      when: '{{ eq(recipe.database, "postgres") }}',
       config: {
         services: {
           web: {
@@ -87,7 +87,7 @@ export const source = {
       },
     },
     {
-      when: '{{ eq(options.database, "sqlite") }}',
+      when: '{{ eq(recipe.database, "sqlite") }}',
       config: {
         services: {
           web: {

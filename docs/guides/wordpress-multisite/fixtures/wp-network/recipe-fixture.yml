@@ -1,0 +1,7 @@
+recipe: wordpress
+name: wp-network
+overlay:
+  services:
+    appserver:
+      routes:
+        - hostname: "*.{{ app.name }}.{{ router.defaultDomain }}"

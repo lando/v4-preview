@@ -1,15 +1,23 @@
+import { DEPENDENCY_GATE_OPERATION } from "@lando/container-runtime/start-failure";
 import { failureOutcomeFromCause, mapFailures, normalizeDefect } from "@lando/sdk/command-result";
-import { LandofileVersionConstraintError, ScratchAppError, ServiceNotReadyError } from "@lando/sdk/errors";
+import {
+  LandofileVersionConstraintError,
+  ScratchAppError,
+  ServiceNotReadyError,
+  ServiceStartError,
+} from "@lando/sdk/errors";
 import type { AbsolutePath, AppPlanBase } from "@lando/sdk/schema";
 import type { EventService, FileSystem } from "@lando/sdk/services";
 import { type Cause, Effect } from "effect";
 import { compensateFailure } from "../lifecycle/failure-compensation.ts";
 import { HeldAppLockKeys } from "../operations/app-mutation-lock.ts";
+import { withRemediation } from "../operations/tooling-start-advice.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
-import type { makeScratchReaper } from "./destroy.ts";
+import type { ScratchReapResult, makeScratchReaper } from "./destroy.ts";
 import { ScratchForkPolicyChanged } from "./fork-policy.ts";
 import type { makeScratchLifecycleLock } from "./lifecycle-lock.ts";
 import type { ScratchRegistry, ScratchRegistryEntry } from "./registry.ts";
+import { scratchRetainedWarnings } from "./retained-resources.ts";
 
 interface AcquisitionRequest {
   readonly entry: ScratchRegistryEntry;
@@ -25,6 +33,20 @@ interface AcquisitionServices {
   readonly retainedIds: ReadonlySet<string>;
   readonly withLock: Effect.Success<typeof makeScratchLifecycleLock>;
 }
+
+const NOT_RETAINED_REMEDIATION =
+  "Correct the source Landofile and retry scratch acquisition. Use --keep-on-failure to retain a failing instance for inspection.";
+
+/**
+ * When this scratch's own service or dependency failed, the cause advises reading logs that cleanup
+ * removes, except `inspect-failed`, which names `lando doctor`. Reports print the advice of the whole
+ * cause chain, so the cause itself is corrected.
+ */
+const withoutRemovedLogs = (cause: unknown, plan: AppPlanBase | undefined): unknown =>
+  (cause instanceof ServiceNotReadyError && cause.app === plan?.name && cause.reason !== "inspect-failed") ||
+  (cause instanceof ServiceStartError && cause.operation === DEPENDENCY_GATE_OPERATION)
+    ? withRemediation(cause, NOT_RETAINED_REMEDIATION)
+    : cause;
 
 export const withScratchAcquisition = <A, E, R>(
   { entry, instanceRoot, keepOnFailure }: AcquisitionRequest,
@@ -67,19 +89,23 @@ export const withScratchAcquisition = <A, E, R>(
           mapFailures((error) => {
             if (!(error instanceof ScratchAppError)) return error;
             const readiness = error.cause instanceof ServiceNotReadyError ? error.cause : undefined;
-            if (readiness === undefined && !retain) return error;
+            const cause = retain ? error.cause : withoutRemovedLogs(error.cause, plan);
+            if (readiness === undefined && !retain && cause === error.cause) return error;
             return new ScratchAppError({
               operation: error.operation,
               message: readiness === undefined ? error.message : `${error.message} ${readiness.message}`,
-              remediation:
-                readiness !== undefined && !retain
-                  ? "Correct the source Landofile and retry scratch acquisition. Use --keep-on-failure to retain a failing instance for inspection."
-                  : error.remediation,
+              remediation: cause === error.cause ? error.remediation : NOT_RETAINED_REMEDIATION,
               ...(retain ? { scratchId: id } : {}),
-              cause: error.cause,
+              cause,
             });
           }),
         );
+        const warnRetained = (result: ScratchReapResult) =>
+          result.finalized || result.skipped.length === 0
+            ? Effect.void
+            : publishCommandWarnings(scratchRetainedWarnings(id, result.skipped), {
+                events: services.events,
+              }).pipe(Effect.catchCause(() => Effect.void));
         const reap = (reason: "acquire-failure" | "scope-close") =>
           Effect.suspend(() =>
             services.reap({
@@ -87,7 +113,7 @@ export const withScratchAcquisition = <A, E, R>(
               reason,
               ...(plan === undefined ? { materializationOnly: true } : { plan }),
             }),
-          );
+          ).pipe(Effect.tap(warnRetained), Effect.asVoid);
         const result = yield* compensateFailure(
           restore(work),
           Effect.suspend(() =>

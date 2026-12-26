@@ -13,6 +13,7 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as DiskStateStore from "@lando/state-store/service";
 import { Effect, Layer, Schema } from "effect";
 import {
@@ -82,12 +83,11 @@ test.each([
         Effect.provideService(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            ...registry,
+            base: registry,
             ...(volumes === "journal-only"
               ? {
                   appliedPlansFor: () => Effect.succeed([]),
-                  resolveAppliedPlan: () => Effect.succeed(undefined),
-                  resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
+                  appliedState: () => Effect.succeed({ kind: "absent" as const }),
                 }
               : {}),
             select: () =>
@@ -119,6 +119,7 @@ test.each([
                 removeVolume: () =>
                   Effect.sync(() => {
                     calls.push("remove-target");
+                    return { outcome: "removed" as const };
                   }),
               }),
           }),
@@ -136,8 +137,7 @@ test.each([
         failure: {
           message:
             "Lando cannot remove this provider's file-sync copies of a deleted app yet (lando). The copies are kept.",
-          remediation:
-            "Rerun without --volumes to remove everything else and keep the file-sync copies and their ownership journal.",
+          remediation: expect.stringContaining("`lando destroy --root` with --keep-data"),
         },
       });
   } else {
@@ -231,10 +231,11 @@ test.each([false, true, "unavailable"] as const)(
           session: { ...entry.session, app: ref, source: appRoot },
         })),
       };
-      const paths = makeLandoPaths({ userDataRoot: join(root, "state") });
+      const paths = makeLandoPaths({ userDataRoot: join(root, "state"), userCacheRoot: join(root, "cache") });
       const otherRoot = AbsolutePath.make(join(root, "other"));
       const layer = Layer.mergeAll(
         DiskStateStore.layerAt(paths.roots),
+        PrivateFileAccessService.layer,
         Layer.succeed(PathsService, paths),
         BunFileSystem.layer,
         Layer.succeed(

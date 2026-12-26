@@ -9,6 +9,21 @@ import { Effect, Layer } from "effect";
 import { runHostShellRepl } from "../../src/services/host-shell-repl.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
+type Chunk = string | Uint8Array;
+
+const decodeText = (chunks: ReadonlyArray<Chunk>): string => {
+  const encoded = chunks.map((chunk) =>
+    typeof chunk === "string" ? new TextEncoder().encode(chunk) : chunk,
+  );
+  const bytes = new Uint8Array(encoded.reduce((size, chunk) => size + chunk.length, 0));
+  let offset = 0;
+  for (const chunk of encoded) {
+    bytes.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return new TextDecoder().decode(bytes);
+};
+
 test.each(
   [true, false].flatMap((service) =>
     ["parent", "caller"].flatMap((source) => [true, false].map((throws) => ({ service, source, throws }))),
@@ -25,7 +40,7 @@ test.each(
     process.env[key] = "session-start-canary";
     const env: Record<string, string> = source === "caller" ? { [key]: "caller-start-canary" } : {};
     const canary = "later-line-canary";
-    const stderr: string[] = [];
+    const stderr: Chunk[] = [];
     const references: string[] = [];
     const input: AsyncIterable<ShellReplInput> = (async function* () {
       yield { _tag: "interrupt" };
@@ -64,7 +79,7 @@ test.each(
         ),
       );
       // Then
-      expect(stderr.join("")).toBe("[redacted]\n");
+      expect(decodeText(stderr)).toBe("[redacted]\n");
       expect(references).toEqual(["MISSING"]);
       expect(result).toMatchObject(
         throws
@@ -85,8 +100,8 @@ test.each(
 test("resolves ${secret:op://Vault/Item Name/field} with spaces", async () => {
   // Given
   const refs: string[] = [];
-  const stdout: string[] = [];
-  const stderr: string[] = [];
+  const stdout: Chunk[] = [];
+  const stderr: Chunk[] = [];
   const input: AsyncIterable<ShellReplInput> = (async function* () {
     yield { _tag: "line", line: "printf '%s' ${secret:op://Vault/Item Name/field}" };
     yield { _tag: "eof" };
@@ -107,8 +122,8 @@ test("resolves ${secret:op://Vault/Item Name/field} with spaces", async () => {
   );
   // Then
   expect(refs).toEqual(["op://Vault/Item Name/field"]);
-  expect(stdout.join("").trim()).toBe("[redacted]");
-  expect(stderr).toEqual([]);
+  expect(decodeText(stdout).trim()).toBe("[redacted]");
+  expect(decodeText(stderr)).toBe("");
 });
 
 test("registers shell secrets before returning to a retained redactor", async () => {

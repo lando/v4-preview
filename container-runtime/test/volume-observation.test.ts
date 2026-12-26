@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { engineIdentityFor } from "@lando/sdk/engine-placement";
 import { ProviderUnavailableError, VolumeOperationError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, PortablePath } from "@lando/sdk/schema";
 import { Effect } from "effect";
@@ -45,7 +46,7 @@ test("preserves transport failures across volume and daemon observations", async
 });
 
 test.each([200, 503])(
-  "retains decode cause or HTTP status without response body for status %i",
+  "retains decode cause or HTTP status without response body for status %d",
   async (status) => {
     // Given malformed or unsuccessful provider output containing private bytes.
     const body = "private-response-bytes";
@@ -94,6 +95,37 @@ test("retains decode causes at daemon namespace and witness boundaries", async (
     expect(result.failure).toMatchObject({ _tag: "VolumeOperationError", cause: { _tag: "SchemaError" } });
     expect(result.failure.message).not.toContain("private-invalid-json");
   }
+});
+
+test("keys a volume by its engine store, not Podman's per-request compatibility ID", async () => {
+  // Given a Podman compatibility endpoint that answers /info with a new random ID each time.
+  let requests = 0;
+  const podman = (graphRoot: string) => ({
+    providerId: "lando",
+    api: {
+      request: () =>
+        Effect.sync(() => {
+          requests += 1;
+          return {
+            status: 200,
+            body: JSON.stringify({
+              ID: `random-${requests}`,
+              BuildahVersion: "1.40.0",
+              Name: "host",
+              DockerRootDir: graphRoot,
+            }),
+          };
+        }),
+    },
+  });
+  // When the same volume's coordination key is read twice, and once on another store.
+  const first = await Effect.runPromise(volumeCoordinationKey(podman("/store"), "data"));
+  const second = await Effect.runPromise(volumeCoordinationKey(podman("/store"), "data"));
+  const elsewhere = await Effect.runPromise(volumeCoordinationKey(podman("/other-store"), "data"));
+  // Then one engine store yields one key, and another store a different one.
+  expect(first).toBeDefined();
+  expect(second).toBe(first);
+  expect(elsewhere).not.toBe(first);
 });
 
 test("reports an unexpected daemon namespace HTTP status without its body", async () => {
@@ -239,7 +271,7 @@ test("returns owner-bound generation only with an observed daemon namespace", as
     ),
   );
   expect(result.identity).toEqual({
-    coordinationKey: JSON.stringify(["daemon-one", "native"]),
+    coordinationKey: JSON.stringify([engineIdentityFor(["docker", "daemon-one"], "").fingerprint, "native"]),
     nativeName: "native",
     generation: "creation-token",
     ownerRoot: AbsolutePath.make("/canonical/root"),

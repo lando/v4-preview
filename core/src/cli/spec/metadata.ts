@@ -16,6 +16,8 @@ export type FlagConfig<T> = {
   readonly options?: readonly string[];
   readonly parse?: (input: string) => T | Promise<T>;
   readonly required?: boolean;
+  /** True when the flag carries secret material that must stay masked in events, JSON, and MCP. */
+  readonly sensitive?: boolean;
   readonly valueType?: "string" | "integer";
 };
 
@@ -47,12 +49,14 @@ export interface CliFlagDefinition {
   readonly aliases?: ReadonlyArray<string>;
   readonly multiple?: boolean;
   readonly options?: ReadonlyArray<string>;
+  readonly sensitive?: boolean;
 }
 
 /** Structural shape of a CLI positional arg definition consumed by parsers and help. */
 export interface CliArgDefinition {
   readonly required?: boolean;
   readonly multiple?: boolean;
+  readonly sensitive?: boolean;
 }
 
 export type ArgConfig = {
@@ -62,6 +66,7 @@ export type ArgConfig = {
   readonly multiple?: boolean;
   readonly name?: string;
   readonly required?: boolean;
+  readonly sensitive?: boolean;
 };
 
 export type ArgDefinition = ArgConfig & {

@@ -7,10 +7,28 @@ import {
   RoutePlan,
   ServiceName,
   appliedPlanRecord,
+  landoNetworkingPlan,
 } from "@lando/sdk/schema";
 import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Schema } from "effect";
 import { plan, service } from "./fixtures/environment-values.ts";
+
+test("a partial apply keeps the old private network until its last container is replaced", () => {
+  const worker = ServiceName.make("worker");
+  const previous = {
+    ...plan,
+    services: { ...plan.services, worker: { ...service, name: worker } },
+    networking: landoNetworkingPlan({
+      slug: plan.slug,
+      serviceNames: [service.name, worker],
+      sharedCrossAppNetwork: true,
+      authoredNetworks: [{ key: "old", external: false, members: { worker: [] } }],
+    }),
+  };
+  const partial = mergeAppliedPlan(previous, plan);
+  expect(partial.networking?.authoredNetworks?.map((n) => n.key)).toEqual(["old"]);
+  expect(mergeAppliedPlan(partial, plan, { complete: true }).networking).toEqual(plan.networking);
+});
 
 test("projects hooks out of both complete and partial applied merges", () => {
   expectTypeOf<AppPlan>().not.toExtend<AppliedAppPlan>();
@@ -163,4 +181,62 @@ test("keeps an untouched container's historical both route beside new per-scheme
   expect(merged.services[ServiceName.make("db")]?.routes).toEqual([{ index: 2 }]);
   expect(merged.routes[2]).toEqual(bothRoute);
   expect(merged.services[ServiceName.make("web")]?.routes).toEqual([{ index: 0 }, { index: 1 }]);
+});
+
+test("selected apply keeps previous service order and appends new services (#3139)", () => {
+  const app = ServiceName.make("app");
+  const cache = ServiceName.make("cache");
+  const previous = {
+    ...plan,
+    services: {
+      web: { ...service, routes: [] },
+      [app]: { ...service, name: app, routes: [] },
+    },
+  };
+  const incoming = {
+    ...plan,
+    services: {
+      web: { ...service, routes: [] },
+      [cache]: { ...service, name: cache, routes: [] },
+    },
+  };
+  expect(Object.keys(mergeAppliedPlan(previous, incoming).services)).toEqual(["web", "app", "cache"]);
+});
+
+test("a selected apply keeps untouched siblings and their historical process identities", () => {
+  // Given an applied record with two services and a desired plan naming only web.
+  const db = ServiceName.make("db");
+  const previous = {
+    ...plan,
+    services: {
+      web: {
+        ...service,
+        user: "root",
+        processUser: { source: "user" as const, user: "root" },
+      },
+      db: {
+        ...service,
+        name: db,
+        user: "120:121",
+        processUser: { source: "project-user" as const, user: "1000:1000" },
+      },
+    },
+  };
+  const incoming = {
+    ...plan,
+    services: {
+      web: {
+        ...service,
+        user: "app",
+        processUser: { source: "user" as const, user: "app" },
+      },
+    },
+  };
+
+  // When the provider merges the selected service into the applied record.
+  const merged = mergeAppliedPlan(previous, incoming);
+
+  // Then web takes the new identity while db keeps what its container runs.
+  expect(merged.services[ServiceName.make("web")]?.processUser).toEqual({ source: "user", user: "app" });
+  expect(merged.services[db]?.processUser).toEqual({ source: "project-user", user: "1000:1000" });
 });

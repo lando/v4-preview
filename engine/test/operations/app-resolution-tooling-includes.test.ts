@@ -11,8 +11,8 @@ import { loadUserLandofile } from "../../src/landofile/app-resolution.ts";
 import { scopedLandofileRuntimeInputs } from "../../src/services/landofile-live.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 
-test("loadUserLandofile resolves toolingIncludes-only injected services", async () => {
-  // Given an injected Landofile service whose only include surface is toolingIncludes
+test("loadUserLandofile resolves tooling-include-only injected services", async () => {
+  // Given an injected Landofile service that declares only a tooling include
   const appRoot = await mkdtemp(join(tmpdir(), "lando-app-resolution-tooling-"));
   const previous = process.cwd();
   try {
@@ -21,7 +21,7 @@ test("loadUserLandofile resolves toolingIncludes-only injected services", async 
     process.chdir(appRoot);
     const shape: LandofileShape = {
       name: "injected",
-      toolingIncludes: { docs: { file: "./tasks.yml" } },
+      includes: [{ kind: "tooling", namespace: "docs", source: "./tasks.yml" }],
     };
     const service = {
       discover: Effect.flatMap(scopedLandofileRuntimeInputs, (inputs) =>
@@ -40,7 +40,7 @@ test("loadUserLandofile resolves toolingIncludes-only injected services", async 
 
     // Then the tooling include is resolved instead of returning the injected shape untouched
     expect(resolved.document.tooling?.["docs:build"]?.cmd).toBe("make");
-    expect(resolved.document.toolingIncludes).toBeUndefined();
+    expect(resolved.document.includes).toBeUndefined();
   } finally {
     process.chdir(previous);
     await rm(appRoot, { recursive: true, force: true });

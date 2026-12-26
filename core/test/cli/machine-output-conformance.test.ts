@@ -3,12 +3,19 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { makeTestRuntime } from "@lando/core/testing";
 import type { AppConfigResult } from "@lando/engine/operations/app-config-result";
+import type { AppsGcReport } from "@lando/engine/operations/apps-gc";
 import type { GlobalPolicyChangeResult } from "@lando/engine/operations/global-policy";
 import type { LogsAppResult } from "@lando/engine/operations/logs";
 import { RedactionService } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { ScratchRunTargetError } from "@lando/sdk/errors";
-import { CommandResultEnvelope, LandofileShape, StreamFrame, TunnelSession } from "@lando/sdk/schema";
+import {
+  CommandResultEnvelope,
+  LandofileShape,
+  StreamFrame,
+  TemplateDescription,
+  TunnelSession,
+} from "@lando/sdk/schema";
 import { StreamFrameSink } from "@lando/sdk/services";
 import { Arbitrary, Effect, Option, Schema } from "effect";
 import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
@@ -47,6 +54,18 @@ const deferredFixturePath = resolve(import.meta.dirname, "fixtures/deferred-comm
 const deferredCommandIds = (
   JSON.parse(readFileSync(deferredFixturePath, "utf-8")) as DeferredCommandsFixture
 ).commands.map((command) => command.id);
+
+// Template question names carry a lookahead pattern the schema arbitrary cannot generate.
+const templateDescriptionSample = Schema.decodeUnknownSync(TemplateDescription)({
+  status: "described",
+  template: { id: "starter", version: "1.0.0", title: "Starter", description: "Create a site" },
+  source: { kind: "local" },
+  target: "new",
+  questions: [{ name: "title", type: "text", message: "Page title", flag: "title", address: "title" }],
+  values: {},
+  steps: [{ files: { directory: "files" } }],
+  approval: { requirement: "exempt", trustReasons: [], items: [] },
+});
 
 const tunnelSessionSample = Schema.decodeUnknownSync(TunnelSession)({
   id: "demo",
@@ -179,6 +198,25 @@ const globalPolicySuccessValues = new Map<string, GlobalPolicyChangeResult>(
   ]),
 );
 
+// The added private runtime storage arrays make arbitrary sampling hit lone surrogates repeatedly.
+const emptyAppsGcReport: AppsGcReport = {
+  prune: false,
+  candidates: [],
+  scans: [],
+  roots: [],
+  completedJournalsRemoved: 0,
+  unreadableJournals: [],
+  unreadableRecords: [],
+  unattributableRecords: 0,
+  orphanedDataRoots: [],
+  orphanScans: [],
+  orphans: [],
+  runtimeStorage: [],
+  runtimeStorageScans: [],
+  runtimeStorageOutcomes: [],
+  unmatchedApprovals: [],
+};
+
 // Effect 4's string arbitrary can emit lone surrogates, which no YAML document can carry.
 const isWellFormedDeep = (value: unknown): boolean => {
   if (typeof value === "string") return value.isWellFormed();
@@ -196,6 +234,8 @@ const successValueFor = (spec: LandoCommandSpec): unknown => {
   if (globalConfigValue !== undefined) return globalConfigValue;
   const globalPolicyValue = globalPolicySuccessValues.get(spec.id);
   if (globalPolicyValue !== undefined) return globalPolicyValue;
+  if (spec.id === "apps:create" || spec.id === "meta:templates:describe") return templateDescriptionSample;
+  if (spec.id === "apps:gc") return emptyAppsGcReport;
   if (spec.id === "app:share") return tunnelSessionSample;
   if (spec.id === "app:share:list") return [tunnelSessionSample];
   if (spec.id === "app:logs" || spec.id === "meta:global:logs") {

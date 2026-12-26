@@ -192,8 +192,7 @@ describe("php:8.2 ServiceType", () => {
     ]);
 
     expect(plan.healthcheck).toEqual({
-      kind: "command",
-      command: tcpProbe(80, 10).command,
+      kind: "tcp",
       target: { port: 80, transport: "tcp", names: [], primary: false },
       intervalSeconds: 10,
       timeoutSeconds: 5,
@@ -254,6 +253,9 @@ describe("php:8.2 ServiceType", () => {
       await expect(composePhpPlan(php82ServiceType, { type: "php:8.2", framework })).rejects.toThrow(
         new RegExp(`Unsupported PHP framework "${framework}"\\.`),
       );
+      await expect(composePhpPlan(php82ServiceType, { type: "php:8.2", framework })).rejects.toMatchObject({
+        remediation: expect.stringContaining("wordpress, symfony, none"),
+      });
     },
   );
 
@@ -272,7 +274,7 @@ describe("php:8.2 ServiceType", () => {
       webroot: "/app/public",
     });
 
-    expect(String(plan.workingDirectory)).toBe("/app/public");
+    expect(String(plan.workingDirectory)).toBe("/app");
     expect(plan.environment.APACHE_DOCUMENT_ROOT).toBe("/app/public");
     expect(apacheLauncherDirectives(plan.command, "apache2-foreground")).not.toContain("AllowOverride All");
   });
@@ -284,7 +286,7 @@ describe("php:8.2 ServiceType", () => {
       allowOverride: true,
     });
 
-    expect(String(plan.workingDirectory)).toBe("/app/web");
+    expect(String(plan.workingDirectory)).toBe("/app");
     expect(plan.environment.APACHE_DOCUMENT_ROOT).toBe("/app/web");
     expect(apacheLauncherDirectives(plan.command, "apache2-foreground")).toContain("AllowOverride All");
   });
@@ -312,7 +314,7 @@ describe("php:8.2 ServiceType", () => {
     expect(plan.endpoints).toEqual([
       { kind: "internal", port: 8080, protocol: "http", name: "web", primary: true },
     ]);
-    expect(plan.healthcheck?.kind).toBe("command");
+    expect(plan.healthcheck?.kind).toBe("tcp");
     expect(plan.healthcheck).toEqual(tcpProbe(8080, 10));
   });
 });
@@ -676,14 +678,14 @@ describe("php serving modes (via:)", () => {
     expect(plan.command?.[2]).toContain("exec php-fpm");
   });
 
-  test("via fpm applies webroot as the working directory", async () => {
+  test("via fpm keeps the working directory separate from the webroot", async () => {
     const plan = await composePhpPlan(php82ServiceType, {
       type: "php:8.2",
       via: "fpm",
       webroot: "/app/web",
     });
 
-    expect(String(plan.workingDirectory)).toBe("/app/web");
+    expect(String(plan.workingDirectory)).toBe("/app");
     expect(plan.environment.LANDO_WEBROOT).toBe("/app/web");
   });
 

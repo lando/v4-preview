@@ -7,6 +7,8 @@ tags: [docs, landofile, config]
 
 # Inspect each stage of your Landofile
 
+`lando app:config` shows the active Landofile layers in load order so you can see what overrides the base file. Use `lando app:config --summary` for a short overview or `lando app:config --path services.web` to inspect one part of a large config.
+
 Run `lando app:config --source raw --format=json` from your app directory to see what each layer authored.
 
 ## Compare raw, merged, and resolved values
@@ -100,6 +102,163 @@ expect(JSON.parse(reread.stdout).result.landofile).toEqual(envelope.result.lando
       <Verify command="lando app:config set services.web.image alpine --format=json" expect={{ stdout: { regex: "\"issues\":\\s*\\[\\{[^}]*\"path\":\\s*\\[\"services\",\"web\",\"environment\",\"API_TOKEN\"\\][^}]*\"message\":\\s*\"For environment key" } }} />
     </Step>
   </Scenario>
+  <Scenario id="colliding-redacted-keys" render={false} reason="Regression for #3016: colliding redacted label keys preserve every entry under disambiguated keys">
+    <Step name="inspect-colliding-labels">
+      <Run runtime="library" displayCode="lando app:config --format=json" code={`const file = context.testDir + "/.lando.yml";
+yield* Effect.promise(() => Bun.write(file, [
+  "name: colliding-redacted-keys",
+  "services:",
+  "  web:",
+  "    type: node:22",
+  "    labels:",
+  "      app.first-canary-val: alpha",
+  "      app.second-canary-val: beta",
+  "",
+].join(String.fromCharCode(10))));
+const run = yield* context.runCli(["app:config", "--format=json"], {
+  env: { FIRST_API_TOKEN: "first-canary-val", SECOND_API_TOKEN: "second-canary-val" },
+});
+expect(run.exitCode).toBe(0);
+const labels = JSON.parse(run.stdout).result.landofile.services.web.labels;
+expect(labels).toEqual({
+  "app.[redacted]": "alpha",
+  "app.[redacted] (2)": "beta",
+});`} />
+    </Step>
+  </Scenario>
+  <Scenario id="masked-value-keeps-following-lines" render={false} reason="A multi-line value keeps the lines after a masked secret in JSON and YAML, and the resolved YAML prints it as a block">
+    <Step name="inspect-multi-line-value">
+      <Run runtime="library" displayCode="lando app:config --format=json" code={`const { parse } = yield* Effect.promise(() => import("yaml"));
+const newline = String.fromCharCode(10);
+yield* Effect.promise(() => Bun.write(context.testDir + "/.lando.yml", [
+  "name: masked-lines",
+  "services:",
+  "  web:",
+  "    type: node:22",
+  "tooling:",
+  "  seed:",
+  "    service: web",
+  "    cmd: |",
+  "      export API_TOKEN=abc123",
+  "      npm run seed",
+  "      echo done",
+  "",
+].join(newline)));
+const masked = ["export API_TOKEN=[redacted]", "npm run seed", "echo done", ""].join(newline);
+const json = yield* context.runCli(["app:config", "--format=json"]);
+expect(json.exitCode).toBe(0);
+expect(JSON.parse(json.stdout).result.landofile.tooling.seed.cmd).toBe(masked);
+const yaml = yield* context.runCli(["app:config", "--format=yaml"]);
+expect(yaml.exitCode).toBe(0);
+expect(parse(yaml.stdout, { version: "1.1" }).tooling.seed.cmd).toBe(masked);
+expect(yaml.stdout).toContain(["    cmd: |", "      export API_TOKEN=[redacted]", "      npm run seed"].join(newline));
+for (const args of [["--path", "tooling.seed.cmd"], ["--source", "merged"], ["--source", "raw"]]) {
+  for (const format of ["json", "yaml"]) {
+    const view = yield* context.runCli(["app:config", ...args, "--format=" + format]);
+    expect(view.exitCode).toBe(0);
+    const text = JSON.stringify(format === "json" ? JSON.parse(view.stdout) : parse(view.stdout, { version: "1.1" }));
+    expect(text).toContain(JSON.stringify(masked).slice(1, -1));
+    expect(text).not.toContain("abc123");
+  }
+}`} />
+    </Step>
+  </Scenario>
+  <Scenario id="selected-value-matches-view" render={false} reason="A value selected from below a secret name is masked as the full view masks it">
+    <Step name="select-below-secret-name">
+      <Run runtime="library" displayCode="lando app:config get x-deploy.credentials.github --format=json" code={`yield* Effect.promise(() => Bun.write(context.testDir + "/.lando.yml", [
+  "name: selected-secret",
+  "services:",
+  "  web:",
+  "    type: node:22",
+  "x-deploy:",
+  "  region: us-east",
+  "  credentials:",
+  "    github: canary-value-9",
+  "    pins: [4821]",
+  "",
+].join(String.fromCharCode(10))));
+for (const source of ["resolved", "merged", "raw"]) {
+  for (const [key, shown] of Object.entries({
+    "x-deploy.region": "us-east",
+    "x-deploy.credentials.github": "[redacted]",
+    "x-deploy.credentials.pins[0]": "[redacted]",
+    "x-deploy.credentials.pins.0": "[redacted]",
+  })) {
+    const run = yield* context.runCli(["app:config", "get", key, "--source", source, "--format=json"]);
+    expect(run.exitCode).toBe(0);
+    const { value } = JSON.parse(run.stdout).result;
+    expect(source === "raw" ? value[0].document : value).toBe(shown);
+  }
+}`} />
+    </Step>
+  </Scenario>
+  <Scenario id="secret-named-definitions" render={false} reason="A service, task, or Compose secret with a secret-looking name stays readable beside masked literals">
+    <Step name="read-every-stage">
+      <Run runtime="library" displayCode="lando app:config --source raw --format=json" code={`yield* Effect.promise(() => Bun.write(context.testDir + "/.lando.yml", [
+  "name: secret-named-definitions",
+  "services:",
+  "  web:",
+  "    type: node:22",
+  "    secrets: [db_password]",
+  "    environment:",
+  '      STORE_TOKEN: "$' + '{secret:EXISTING}"',
+  "      DB_PASSWORD: canary-web-1",
+  "  auth-token:",
+  "    type: node:22",
+  "    command: sleep infinity",
+  "    environment:",
+  "      API_TOKEN: canary-service-2",
+  "secrets:",
+  "  db_password:",
+  "    file: ./db.txt",
+  "tooling:",
+  "  login-token: sleep",
+  "  reset-password:",
+  "    service: web",
+  "    description: Reset it",
+  "    cmd: npm run reset",
+  "    env:",
+  "      ADMIN_PASSWORD: canary-task-3",
+  "",
+].join(String.fromCharCode(10))));
+const reference = "$" + "{secret:EXISTING}";
+for (const source of ["raw", "merged", "resolved"]) {
+  const run = yield* context.runCli(["app:config", "--source", source, "--format=json"]);
+  expect(run.exitCode, run.stdout + run.stderr).toBe(0);
+  expect(run.stdout).not.toContain("canary-");
+  const { result } = JSON.parse(run.stdout);
+  const view = source === "raw" ? result.layers[0].document : result.landofile;
+  const resolved = source === "resolved";
+  expect(view.services.web.secrets).toMatchObject([resolved ? { source: "db_password" } : "db_password"]);
+  expect(view.services.web.environment).toEqual({
+    STORE_TOKEN: resolved ? { _tag: "SecretRef", reference: "EXISTING" } : reference,
+    DB_PASSWORD: "[redacted]",
+  });
+  expect(view.services["auth-token"]).toMatchObject({
+    type: "node:22",
+    command: "sleep infinity",
+    environment: { API_TOKEN: "[redacted]" },
+  });
+  expect(view.secrets).toEqual({ db_password: { file: "./db.txt" } });
+  expect(view.tooling).toMatchObject({
+    "login-token": resolved ? { cmd: "sleep" } : "sleep",
+    "reset-password": {
+      service: "web",
+      description: "Reset it",
+      cmd: "npm run reset",
+      env: { ADMIN_PASSWORD: "[redacted]" },
+    },
+  });
+  for (const key of ["services.auth-token", "tooling", "secrets"]) {
+    const get = yield* context.runCli(["app:config", "get", key, "--source", source, "--format=json"]);
+    expect(get.exitCode, get.stdout + get.stderr).toBe(0);
+    const { value } = JSON.parse(get.stdout).result;
+    const shown = key === "services.auth-token" ? view.services["auth-token"] : view[key];
+    expect(source === "raw" ? value[0].document : value).toEqual(shown);
+  }
+}`} />
+    </Step>
+  </Scenario>
 </Guide>
 
 ## Select inside a document
@@ -125,7 +284,7 @@ lando app:config --format=yaml
 lando app:config --source merged --format=yaml
 ```
 
-Only the full resolved view emits a bare Landofile. Raw, merged, selected values, and get use normal YAML result envelopes. Literal secrets are redacted before emission, including values in shadowed layers. Inspection doesn't read secret stores or env files to discover more secrets.
+Only the full resolved view emits a bare Landofile. Raw, merged, selected values, and get use normal YAML result envelopes. Literal secrets are redacted before emission, including values in shadowed layers. A selected value shows what the full view shows at that path. Lando masks each value on its own, so a multi-line string keeps the lines after a masked secret, and the resolved Landofile prints it as a `|` block. When redacting dynamic keys such as labels produces the same text for two keys, Lando preserves every entry under distinct suffixed keys (`[redacted]`, `[redacted] (2)`, and so on) instead of dropping an entry. Inspection doesn't read secret stores or env files to discover more secrets.
 
 The read-only MCP `app:config:view` and `app:config:get` tools accept `source` and `path`; get also accepts an optional `key`. The fixed `lando://app/config` resource remains resolved. To learn what a key accepts rather than what it holds, use `lando app:config describe <key>` or the `app:config:describe` MCP tool.
 
@@ -149,7 +308,8 @@ once, as a text warning or a `LANDO_CONFIG_PREEXISTING_ISSUES` warning in the
 JSON envelope, with the individual paths, messages and suggestions in its
 `issues` array. Comments stay in the file. Inferred values use the first
 interpretation that meets this rule. `edit` still validates the whole edited
-configuration before saving. Add `--dry-run` to any of the three to run that
+configuration before saving. After saving, all three
+[warn about anything the app would refuse](./your-landofile.mdx#fix-what-a-saved-change-breaks). Add `--dry-run` to any of the three to run that
 validation without writing; a change the file already holds reports
 `(no change)`. For the preview, no-op, and lockfile rules, see
 [Set, unset, and edit from the CLI](./your-landofile.mdx#set-unset-and-edit-from-the-cli).

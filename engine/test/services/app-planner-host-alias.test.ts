@@ -15,13 +15,12 @@ const APP_ROOT = process.cwd();
 const planWithFeature = (feature: ServiceFeatureDefinition) => {
   const landofile = Schema.decodeUnknownSync(LandofileShape)({
     name: "host-alias-contract",
-    runtime: 4,
     services: {
       web: {
         type: "alias-type",
         image: "busybox",
         home: false,
-        certs: false,
+        tls: { cert: false },
         routes: [],
       } satisfies typeof ServiceConfig.Encoded,
     },
@@ -49,8 +48,10 @@ const planWithFeature = (feature: ServiceFeatureDefinition) => {
         ...registry,
         loadServiceType: (id) =>
           id === serviceType.id ? Effect.succeed(serviceType) : registry.loadServiceType(id),
-        loadServiceFeature: (id) =>
-          id === feature.id ? Effect.succeed(feature) : registry.loadServiceFeature(id),
+        loadServiceFeature: (id, requestedBy) =>
+          id === feature.id
+            ? Effect.succeed({ definition: feature, pluginId: "test" })
+            : registry.loadServiceFeature(id, requestedBy),
       }),
     );
   }).pipe(Effect.provide(PluginRegistryLayer.layer));

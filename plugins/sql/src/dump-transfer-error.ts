@@ -10,7 +10,7 @@ export const dumpTransferError = (
   if (error instanceof VerifiedStreamError) {
     const cause = error.cause instanceof FileIoError ? error.cause : error;
     return new DataTransferError({
-      message: error.message,
+      message: cause.message,
       toEndpoint: cause instanceof FileIoError ? "hostPath" : `hostPath:${path}`,
       operation,
       remediation:

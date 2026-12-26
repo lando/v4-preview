@@ -3,7 +3,7 @@ import { CertificateAuthorityContribution } from "./certificate-authority-contri
 import { CommandContribution } from "./command-contribution.ts";
 import { withDefaultKey } from "./default-key.ts";
 
-export { CommandContribution } from "./command-contribution.ts";
+export { CommandContribution, DestructivePolicy } from "./command-contribution.ts";
 
 import { DeprecationNotice } from "./deprecation.ts";
 import { DownloaderCapabilities } from "./downloader.ts";
@@ -244,21 +244,24 @@ export const SshServiceContribution = Schema.Struct({
 export type SshServiceContribution = typeof SshServiceContribution.Type;
 
 export const SecretStoreContribution = Schema.Struct({
-  id: Schema.String.annotate({ description: "Unique SecretStore implementation id across plugins." }),
+  id: Schema.String.annotate({
+    description: "Unique SecretStore implementation id across plugins.",
+    [SchemaNotCredentialAnnotationId]: true,
+  }),
   module: Schema.String.annotate({
     description: "Contained plugin module exporting the SecretStore Layer.",
+    [SchemaNotCredentialAnnotationId]: true,
   }),
-  schemes: Schema.Array(Schema.String).annotate({
+  schemes: Schema.Array(Schema.String.annotate({ [SchemaNotCredentialAnnotationId]: true })).annotate({
     description: "Secret-reference schemes owned by this store, without the :// separator.",
   }),
   summary: Schema.optionalKey(Schema.String).annotate({
     description: "One-line implementation description for listings and diagnostics.",
+    [SchemaNotCredentialAnnotationId]: true,
   }),
   deprecated: Schema.optionalKey(DeprecationNotice).annotate({
     description: "Optional lifecycle notice for this contribution.",
   }),
-}).annotate({
-  [SchemaNotCredentialAnnotationId]: true,
 });
 export type SecretStoreContribution = typeof SecretStoreContribution.Type;
 

@@ -57,7 +57,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -136,8 +135,10 @@ test("attaches effective tooling on fresh and cache-hit plans and keys service t
                   remediation: "Install or register the plugin, then retry.",
                 }),
               ),
-        loadServiceFeature: (id: string) =>
-          id === feature.id ? Effect.succeed(feature) : registry.loadServiceFeature(id),
+        loadServiceFeature: (id, requestedBy) =>
+          id === feature.id
+            ? Effect.succeed({ definition: feature, pluginId: "test" })
+            : registry.loadServiceFeature(id, requestedBy),
       }),
     ),
   ).pipe(Layer.provide(PluginRegistryLayer.layer));
@@ -226,7 +227,7 @@ test("attaches effective tooling on fresh and cache-hit plans and keys service t
     expect(registryIds).toEqual([]);
 
     await Effect.runPromise(runTooling({ name: "inspect" }).pipe(Effect.provide(toolingLayer)));
-    expect(invocation?.commands).toEqual([["sh", "-c", 'second "$@"', "lando-tooling"]]);
+    expect(invocation?.commands).toEqual([["sh", "-c", "second", "lando-tooling"]]);
   } finally {
     process.chdir(previousCwd);
     if (previousCacheRoot === undefined) Reflect.deleteProperty(process.env, "LANDO_USER_CACHE_ROOT");
@@ -265,8 +266,10 @@ const phpPlannerLayer = (serviceType: ServiceType, feature?: ServiceFeatureDefin
       PluginRegistry.of({
         ...registry,
         list: Effect.succeed([manifest]),
-        loadServiceFeature: (id) =>
-          id === feature?.id ? Effect.succeed(feature) : registry.loadServiceFeature(id),
+        loadServiceFeature: (id, requestedBy) =>
+          id === feature?.id
+            ? Effect.succeed({ definition: feature, pluginId: "test" })
+            : registry.loadServiceFeature(id, requestedBy),
         loadServiceType: (id: string) =>
           id === serviceType.id
             ? Effect.succeed(serviceType)

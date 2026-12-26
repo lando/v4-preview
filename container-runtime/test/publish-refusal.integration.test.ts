@@ -5,13 +5,19 @@ import type { PublishRefusal } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, type AppPlan, ProviderId, type ServicePlan } from "@lando/sdk/schema";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Stream } from "effect";
-import { dockerLifecycleDialect, libpodLifecycleDialect } from "../src/dialect.ts";
+import {
+  dockerLifecycleDialect,
+  dockerPullDialect,
+  libpodLifecycleDialect,
+  libpodPullDialect,
+} from "../src/dialect.ts";
 import { makeDockerApiClient } from "../src/docker/api-client.ts";
 import { buildContainerRemoveRequest } from "../src/engine-api.ts";
 import { serviceContainerName } from "../src/plan.ts";
 import { makePodmanApiClient } from "../src/podman/api-client.ts";
 import { bringUp } from "../src/podman/bring-up.ts";
 import { containerHelperTestOptions } from "./support/exec-supervision.ts";
+import { acquirePlanImages } from "./support/live-images.ts";
 
 const podmanSocket = process.env.LANDO_TEST_PODMAN_SOCKET;
 const dockerSocket = process.env.LANDO_TEST_DOCKER_SOCKET ?? process.env.DOCKER_HOST;
@@ -33,7 +39,10 @@ const observeRefusal = (input: {
     Effect.gen(function* () {
       const { socket, provider, hostPort } = input;
       const ctx = { providerId: provider, remediation: "Check the live container engine.", env: {} };
-      const api = provider === "podman" ? makePodmanApiClient(socket, ctx) : makeDockerApiClient(socket, ctx);
+      const api =
+        provider === "podman"
+          ? makePodmanApiClient(socket, ctx)
+          : makeDockerApiClient({ host: socket, transport: { kind: "socket" } }, ctx);
       const dialect = provider === "podman" ? libpodLifecycleDialect : dockerLifecycleDialect;
       const { request, stream } = api;
       if (request === undefined || stream === undefined) throw new TypeError("Missing engine API");
@@ -78,6 +87,10 @@ const observeRefusal = (input: {
           if (networkRemoved !== undefined) expect([200, 204, 404]).toContain(networkRemoved.status);
         }).pipe(Effect.orDie),
       );
+      yield* acquirePlanImages(plan, api, {
+        ctx,
+        dialect: provider === "podman" ? libpodPullDialect : dockerPullDialect,
+      });
       return yield* Effect.flip(bringUp(plan, { api, ctx, dialect, ...helper }));
     }),
   );

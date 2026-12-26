@@ -70,22 +70,24 @@ const plan = async (
                 features: options.featureArtifact ? [{ id: "bare.artifact" }] : [],
               }),
           }),
-        loadServiceFeature: (id: string) =>
+        loadServiceFeature: (id: string, requestedBy: string) =>
           id === "bare.artifact"
             ? Effect.succeed({
-                id,
-                priority: 100,
-                apply: (
-                  ctx: Parameters<import("@lando/sdk/services").ServiceFeatureDefinition["apply"]>[0],
-                ) => Effect.sync(() => ctx.setArtifact({ kind: "ref", ref: "alpine:3.22" })),
+                pluginId: "@example/bare",
+                definition: {
+                  id,
+                  priority: 100,
+                  apply: (
+                    ctx: Parameters<import("@lando/sdk/services").ServiceFeatureDefinition["apply"]>[0],
+                  ) => Effect.sync(() => ctx.setArtifact({ kind: "ref", ref: "alpine:3.22" })),
+                },
               })
-            : registry.loadServiceFeature(id),
+            : registry.loadServiceFeature(id, requestedBy),
       };
       return yield* planWithCapabilities(
         literalTestLandofile(
           {
             name: "artifact-repro",
-            runtime: 4,
             services: { [ServiceName.make("web")]: { type: "bare", home: false, ...service } },
           },
           root,

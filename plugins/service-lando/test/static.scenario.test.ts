@@ -51,7 +51,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -220,7 +219,7 @@ describe("static service type — scenario: nginx-backed dist/ serve + lando cur
       },
     ]);
     expect(serviceAppMount(web)?.readOnly).toBe(true);
-    expect(web.healthcheck?.kind).toBe("command");
+    expect(web.healthcheck?.kind).toBe("tcp");
     expect(web.healthcheck).toEqual(tcpProbe(80, 10));
     expect(web.environment.LANDO_SERVICE_TYPE).toBe("static:nginx");
     expect(web.environment.LANDO_WEBROOT).toBe("/app");

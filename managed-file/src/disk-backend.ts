@@ -1,4 +1,4 @@
-import { readFile, stat, unlink } from "node:fs/promises";
+import { readFile, unlink } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
@@ -116,19 +116,6 @@ export const makeDiskBackend = Effect.fnUntraced(function* (
           }
         }),
       ),
-
-    modeOf: (abs, operation) =>
-      Effect.tryPromise({
-        try: async () => {
-          try {
-            return (await stat(abs)).mode & 0o777;
-          } catch (cause) {
-            if (isErrnoCode(cause, "ENOENT")) return undefined;
-            throw cause;
-          }
-        },
-        catch: (cause) => mapIoError(operation, abs, cause),
-      }),
 
     writeAtomic: ({ abs, content, operation, mode, guard }) =>
       (options.atomicWrite ?? writeFileAtomicScoped)(abs, content, {

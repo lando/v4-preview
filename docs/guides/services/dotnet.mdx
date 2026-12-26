@@ -33,6 +33,20 @@ services:
       <Cleanup />
     </Step>
   </Scenario>
+
+  <Scenario id="idle-without-command" render={false} reason="Without command, the keep-alive runs directly instead of through the image entrypoint">
+    <Step name="scaffold">
+      <UseFixture name="dotnet-demo" />
+      <Run command="lando app:config:unset services.appserver.command" />
+    </Step>
+    <Step name="keep-alive-runs-directly">
+      <Verify command={`lando info --create-config --jq '.result.services[] | select(.service == "appserver") | .createConfig | [.entrypointSource, (.entrypoint | tojson), (.command | join(" "))] | join(" ")'`} expect={{ stdout: { regex: "^\\s*plan \\[\\] tail -f /dev/null\\s*$" } }} />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "appserver") | .listenerAuthority.keepAlive'`} expect={{ stdout: { regex: "^\\s*true\\s*$" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
 </Guide>
 
 ## Pick a version
@@ -49,6 +63,8 @@ services:
 ## Run the app
 
 Set `command:` to your project's development-server command. The example uses `dotnet run --no-launch-profile`, which lets ASP.NET Core use the port Lando supplies. Run `lando start` after saving the Landofile, then `lando info --format=json` to find the app route.
+
+Without `command:`, Lando runs its idle process in place of the image's entrypoint, so the container stays up for `lando exec` and tooling even with a custom `image:` whose entrypoint starts something else.
 
 If ASP.NET Core needs more time to shut down, [set the stop grace period](./stop-cleanly.mdx#set-the-signal-and-grace-period).
 
@@ -68,7 +84,7 @@ Projecting a port does not infer a healthcheck.
 
 NuGet packages land in a shared cache at `/root/.nuget/packages`. The
 service declares an HTTP endpoint at `5000`, gets a default hostname route, and turns on
-`lando.certs`. Set `certs: false` if you do not want a leaf certificate.
+`lando.certs`. Set `tls.cert: false` if you do not want a leaf certificate.
 
 ```sh
 lando info --format=json

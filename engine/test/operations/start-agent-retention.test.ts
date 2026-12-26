@@ -213,7 +213,7 @@ test("a whole-app start keeps the SSH agent relay a needed service still uses", 
           landofile: literalTestLandofile({
             name: plan.name,
             services: {},
-            sshAgent: { sidecar: true },
+            sshAgent: { mode: "managed" },
           }),
         },
       ).pipe(Effect.provide(harness.layer)),
@@ -277,7 +277,7 @@ test("a whole-app start keeps the GPG agent relay a needed service still uses", 
         Effect.provideService(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            ...harness.runtimeProviderRegistry,
+            base: harness.runtimeProviderRegistry,
             select: () =>
               Effect.succeed({
                 ...provider,

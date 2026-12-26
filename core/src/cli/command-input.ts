@@ -1,10 +1,10 @@
+import { commandInputOptionError } from "@lando/engine/commands/event-command-input";
 import {
-  CommandInputValidationError,
+  type CommandInputValidationError,
   MalformedCliFlagValueError,
   UnknownCliFlagError,
 } from "@lando/sdk/errors";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
-import { suggestionForUnknownKey } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import type { CliInvocationContext } from "../runtime/invocation-context";
 import {
@@ -260,21 +260,6 @@ export class InvalidCliInvocationError extends Schema.TaggedError<InvalidCliInvo
   },
 ) {}
 
-export const commandInputOptionError = (
-  input: { readonly target: string; readonly kind: "flag" | "arg"; readonly field: string },
-  value: unknown,
-  options: readonly string[] | undefined,
-): CommandInputValidationError | undefined => {
-  if (options === undefined || (typeof value === "string" && options.includes(value))) return undefined;
-  const suggestion = typeof value === "string" ? suggestionForUnknownKey(value, options) : undefined;
-  return new CommandInputValidationError({
-    ...input,
-    reason: "option",
-    message: `${input.target} does not accept that ${input.field}.`,
-    remediation: `${suggestion === undefined ? "" : `${suggestion} `}${input.field} takes one of: ${options.join(", ")}.`,
-  });
-};
-
 type FlagValueIssue = MalformedCliFlagValueError["issue"];
 
 const flagToken = (arg: string): string => {
@@ -438,12 +423,19 @@ export const createInvocationSnapshot = (
   commandId: string,
   input: Pick<CompiledCommandInput, "argv" | "args" | "flags">,
   context?: CliInvocationContext,
-  options: { readonly invocationId?: string; readonly parentInvocationId?: string } = {},
+  options: {
+    readonly invocationId?: string;
+    readonly parentInvocationId?: string;
+    readonly flagDefinitions?: Readonly<Record<string, unknown>>;
+    readonly argDefinitions?: Readonly<Record<string, unknown>>;
+  } = {},
 ): CliInvocationSnapshot => ({
   commandId,
   argv: input.argv,
   args: input.args,
   flags: input.flags,
+  ...(options.flagDefinitions === undefined ? {} : { flagDefinitions: options.flagDefinitions }),
+  ...(options.argDefinitions === undefined ? {} : { argDefinitions: options.argDefinitions }),
   cwd: context?.cwd ?? process.cwd(),
   invocationId: options.invocationId ?? newInvocationId(),
   ...(options.parentInvocationId === undefined ? {} : { parentInvocationId: options.parentInvocationId }),
@@ -481,7 +473,10 @@ export const parseBuiltInCommandInput = (params: {
       ...(context === undefined ? {} : { context }),
       ...(signal === undefined ? {} : { signal }),
     };
-    return Result.succeed({ input, snapshot: createInvocationSnapshot(commandId, input, context) });
+    return Result.succeed({
+      input,
+      snapshot: createInvocationSnapshot(commandId, input, context, { flagDefinitions }),
+    });
   }
 
   const flagError = validateCommandCliFlags({
@@ -552,7 +547,13 @@ export const parseBuiltInCommandInput = (params: {
     ...(context === undefined ? {} : { context }),
     ...(signal === undefined ? {} : { signal }),
   };
-  return Result.succeed({ input, snapshot: createInvocationSnapshot(commandId, input, context) });
+  return Result.succeed({
+    input,
+    snapshot: createInvocationSnapshot(commandId, input, context, {
+      flagDefinitions,
+      ...(meta.args === undefined ? {} : { argDefinitions: meta.args }),
+    }),
+  });
 };
 
 /**

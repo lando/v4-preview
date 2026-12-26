@@ -1,104 +1,258 @@
-import { isProviderError } from "@lando/redaction/provider-error";
-import { mapFailures } from "@lando/sdk/command-result";
-import { DataTransferError, SqlCommandFailedError, SqlRecoveryOperationError } from "@lando/sdk/errors";
+import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
+import {
+  DataTransferError,
+  SqlCommandFailedError,
+  SqlDumpIncompatibleError,
+  SqlRecoveryOperationError,
+  type SqlRecoveryUnavailableError,
+} from "@lando/sdk/errors";
 import { commandWarningEvent } from "@lando/sdk/events";
 import { SnapshotId, type SnapshotMetadata } from "@lando/sdk/schema";
-import { DateTime, Effect, Exit, Option, absurd } from "effect";
+import { DateTime, Effect, Option, absurd } from "effect";
 
 import { normalizeCommandFailure } from "./command-failure.ts";
-import { SqlEnvironmentSession } from "./environment.ts";
+import { finishInterruptedRestore, settleOwnRestore } from "./interrupted-restore.ts";
 import type { SqlPublisher } from "./progress.ts";
 import { resolveLockedPhysicalTarget } from "./recovery-adoption.ts";
 import {
+  type QuietDatabaseVolume,
   type SqlPhysicalContextInput,
   type SqlRecoveryContext,
   resolvePhysicalContext,
   resolvePhysicalTarget,
 } from "./recovery-target.ts";
+import { containerOpens } from "./restore-data-series.ts";
 import { DEFAULT_SNAPSHOT_KEEP_LATEST } from "./snapshot-retention.ts";
+import { restartOnFailure } from "./stopped-database.ts";
+import { volumeRefForMount } from "./volume-target.ts";
 
 export type { SqlRecoveryContext, SqlRecoveryDeps } from "./recovery-target.ts";
 
 type SqlPhysicalOperation<A, E> = SqlPhysicalContextInput & {
   readonly reason: Exclude<SnapshotMetadata["recoveryReason"], "seed" | "upgrade">;
   readonly resumeAfterSnapshot: boolean;
+  readonly prepareResume?: Effect.Effect<void, unknown>;
   readonly publish: SqlPublisher;
   /** Snapshots retention must keep besides the one this operation takes, such as a restore source. */
   readonly retainSnapshotIds?: ReadonlyArray<string>;
-  readonly body: (context: SqlRecoveryContext, recoveryId: string) => Effect.Effect<A, E>;
+  readonly body: (
+    context: SqlRecoveryContext,
+    recoveryId: string,
+    quiet: QuietDatabaseVolume,
+  ) => Effect.Effect<A, E>;
 };
 
-export const withPhysicalVolumeLock = Effect.fnUntraced(function* <A, E>(
+export const withPhysicalVolumeLock = <A, E>(
   input: SqlPhysicalContextInput & {
-    readonly body: (context: SqlRecoveryContext) => Effect.Effect<A, E>;
+    readonly publish: SqlPublisher;
+    /**
+     * `finishInterrupted` completes an earlier restore that had to wait for the database to stop, and
+     * reports whether it changed the data. Only a restore defers it; run it before reading the volume.
+     */
+    readonly body: (
+      context: SqlRecoveryContext,
+      finishInterrupted: Effect.Effect<boolean, SqlRecoveryUnavailableError>,
+    ) => Effect.Effect<A, E>;
   },
-) {
-  const session = yield* SqlEnvironmentSession;
-  return yield* resolvePhysicalTarget(input).pipe(
+): Effect.Effect<A, E | unknown> =>
+  resolvePhysicalTarget(input).pipe(
     Effect.flatMap((target) =>
       input.deps.withVolumeLock(
         {
           key: target.coordinationKey,
-          name: target._tag === "identified" ? target.identity.nativeName : target.volume.ref.store,
+          name: target._tag === "legacy" ? target.volume.ref.store : target.identity.nativeName,
         },
-        resolvePhysicalTarget(input)
-          .pipe(
-            Effect.flatMap((lockedTarget) => resolveLockedPhysicalTarget(input, target, lockedTarget)),
-            Effect.flatMap((identifiedTarget) =>
-              resolvePhysicalContext(input, identifiedTarget).pipe(
-                Effect.flatMap((context) => Effect.suspend(() => input.body(context))),
-              ),
-            ),
-          )
-          .pipe(Effect.provideService(SqlEnvironmentSession, session)),
+        Effect.gen(function* () {
+          const finishInterrupted = Effect.suspend(() =>
+            input.deps.finishInterrupted({
+              ref: volumeRefForMount(input.plan, target.mountStore),
+              coordinationKey: target.coordinationKey,
+            }),
+          );
+          const finish = (mayDefer: boolean) =>
+            finishInterruptedRestore({
+              finishInterrupted,
+              serviceName: input.serviceName,
+              publish: input.publish,
+              mayDefer,
+            });
+          const finished = yield* finish(input.restore !== undefined);
+          const context = yield* resolvePhysicalContext(
+            input,
+            yield* resolveLockedPhysicalTarget(input, target),
+          );
+          const { runtime } = context;
+          // Half-replaced data must not be opened, so only a settled volume allows a restart.
+          const finishDeferred =
+            finished !== "deferred" || runtime.kind !== "container"
+              ? Effect.succeed(false)
+              : Effect.gen(function* () {
+                  yield* runtime.recordEarlierRestore("unproven");
+                  const outcome = yield* finish(false);
+                  if (outcome === "unchanged") yield* runtime.recordEarlierRestore("unchanged");
+                  return outcome === "changed";
+                });
+          return yield* input.body(context, finishDeferred).pipe(
+            restartOnFailure({
+              service: input.serviceName,
+              context,
+              restore: input.restore,
+              settle: settleOwnRestore(finishInterrupted),
+              publish: input.publish,
+            }),
+          );
+        }),
       ),
     ),
   );
+
+/** The version the stopped database's own files record, when they can be read. */
+const readVersionOnDisk = Effect.fnUntraced(function* (
+  input: SqlPhysicalContextInput,
+  context: SqlRecoveryContext,
+): Effect.fn.Return<string | undefined> {
+  const contract = input.restore?.kind === "series" ? input.restore.plan.contract : input.service.dataVersion;
+  if (contract === undefined || input.deps.readOfflineSeries === undefined) return undefined;
+  const read = yield* input.deps.readOfflineSeries({
+    service: input.serviceName,
+    store: context.volume.store,
+    target: context.mountTarget,
+    contract,
+  });
+  return read.kind === "verified" ? read.version : undefined;
 });
 
-export const runPhysicalOperation = <A, E>(input: SqlPhysicalOperation<A, E>) =>
+const undoSeries = (
+  input: SqlPhysicalContextInput,
+  context: SqlRecoveryContext,
+  observed: { readonly onDisk: string | undefined; readonly serverVersion: string | undefined },
+): SnapshotMetadata["dataVersion"] => {
+  if (input.restore?.kind !== "series") return context.metadata.dataVersion;
+  const { contract, appliedDataVersion } = input.restore.plan;
+  if (observed.onDisk !== undefined)
+    return { label: contract.label, series: observed.onDisk, source: "record" };
+  // The version the running server reported is better evidence than the plan it was started from.
+  return observed.serverVersion === undefined ? appliedDataVersion : undefined;
+};
+
+const undoSnapshotMetadata = (input: {
+  readonly context: SqlRecoveryContext;
+  readonly reason: Exclude<SnapshotMetadata["recoveryReason"], "seed" | "upgrade">;
+  readonly undoDataVersion: SnapshotMetadata["dataVersion"];
+  readonly serverVersion: string | undefined;
+}): SnapshotMetadata => {
+  const { context, reason, undoDataVersion, serverVersion } = input;
+  if (context.metadata.capture === "offline-volume") {
+    return {
+      capture: "offline-volume",
+      service: context.metadata.service,
+      volumeInstanceId: context.metadata.volumeInstanceId,
+      family: context.metadata.family,
+      ...(undoDataVersion === undefined ? {} : { dataVersion: undoDataVersion }),
+      recoveryReason: "restore",
+    };
+  }
+  if (context.metadata.imageIdentity !== undefined) {
+    return {
+      service: context.metadata.service,
+      volumeInstanceId: context.metadata.volumeInstanceId,
+      family: context.metadata.family,
+      imageIdentity: context.metadata.imageIdentity,
+      ...(serverVersion === undefined ? {} : { version: serverVersion }),
+      ...(undoDataVersion === undefined ? {} : { dataVersion: undoDataVersion }),
+      recoveryReason: reason,
+    };
+  }
+  return { ...context.metadata, recoveryReason: reason };
+};
+
+export const runPhysicalOperation = <A, E>(
+  input: SqlPhysicalOperation<A, E>,
+): Effect.Effect<
+  {
+    readonly result: A;
+    readonly recoverySnapshotId: string;
+    readonly undoMetadata: SnapshotMetadata;
+  },
+  unknown
+> =>
   withPhysicalVolumeLock({
     deps: input.deps,
     plan: input.plan,
+    planSource: input.planSource,
+    providerId: input.providerId,
     service: input.service,
     serviceName: input.serviceName,
     family: input.family,
-    creds: input.creds,
-    env: input.env,
+    ...(input.observeVersion === undefined ? {} : { observeVersion: input.observeVersion }),
     ...(input.label === undefined ? {} : { label: input.label }),
     ...(input.format === undefined ? {} : { format: input.format }),
     ...(input.preflight === undefined ? {} : { preflight: input.preflight }),
-    ...(input.offlineDataVersion === undefined ? {} : { offlineDataVersion: input.offlineDataVersion }),
+    ...(input.restore === undefined ? {} : { restore: input.restore }),
     adoptLegacy: true,
-    body: Effect.fn("Sql.snapshot")(function* (context: SqlRecoveryContext) {
+    publish: input.publish,
+    body: Effect.fn("Sql.snapshot")(function* (
+      context: SqlRecoveryContext,
+      finishInterrupted: Effect.Effect<boolean, SqlRecoveryUnavailableError>,
+    ) {
+      const isSeries = input.restore?.kind === "series";
       if (input.preflight !== undefined) yield* input.preflight(context);
-      if (context.running) yield* context.suspend;
-      else if (input.offlineDataVersion !== undefined) yield* context.verifyStopped;
-      yield* context.verifyVolume;
-      const recovery = yield* Effect.uninterruptibleMask((restore) =>
-        Effect.gen(function* () {
-          const captured = yield* restore(
-            input.deps.snapshot(context.volume, {
-              format: input.format ?? "tar.gz",
-              ...(input.label === undefined ? {} : { label: input.label }),
-              ...(context.owner.repoGroupKey === undefined
-                ? {}
-                : { repoGroupKey: context.owner.repoGroupKey }),
-              metadata: { ...context.metadata, recoveryReason: input.reason },
-            }),
-          ).pipe(Effect.exit);
-          if (Exit.isFailure(captured)) {
-            if (context.running) yield* context.resume;
-            return yield* Effect.failCause(captured.cause);
-          }
-          return captured.value;
-        }),
-      );
+      if (context.runtime.kind === "container" && context.runtime.running) {
+        if (input.prepareResume !== undefined) yield* input.prepareResume;
+        yield* context.runtime.suspend;
+      }
+      // A version read while the server ran on data that was then replaced says nothing about that data.
+      const replaced = yield* finishInterrupted;
+      const serverVersion = replaced ? undefined : context.metadata.version;
+      // Read before the next check, so that its refusal can start the database again.
+      const settledVersion = replaced ? yield* readVersionOnDisk(input, context) : undefined;
+      const depth = input.service.dataVersion?.series?.depth;
+      if (
+        settledVersion !== undefined &&
+        depth !== undefined &&
+        context.runtime.kind === "container" &&
+        containerOpens({
+          onDisk: settledVersion,
+          service: input.service,
+          family: input.family,
+          depth,
+          runningVersion: context.metadata.version,
+        })
+      )
+        yield* context.runtime.recordEarlierRestore("usable");
+      const quiet = yield* context.proveQuiet(input.restore === undefined ? "read" : "replace");
+      const onDisk = replaced
+        ? settledVersion
+        : isSeries
+          ? yield* readVersionOnDisk(input, context)
+          : undefined;
+      const undoDataVersion = undoSeries(input, context, { onDisk, serverVersion });
+      yield* quiet.confirm;
+      const metadata = undoSnapshotMetadata({
+        context,
+        reason: input.reason,
+        undoDataVersion,
+        serverVersion,
+      });
+      const recovery = yield* input.deps.snapshot(context.volume, {
+        ...(input.format === undefined ? {} : { format: input.format }),
+        ...(input.label === undefined ? {} : { label: input.label }),
+        ...(context.owner.repoGroupKey === undefined ? {} : { repoGroupKey: context.owner.repoGroupKey }),
+        metadata,
+      });
       const result = yield* Effect.gen(function* () {
-        if (input.resumeAfterSnapshot && context.running) yield* context.resume;
-        return yield* input.body(context, recovery.id);
+        if (input.resumeAfterSnapshot && context.runtime.kind === "container" && context.runtime.running) {
+          yield* context.runtime.resume;
+        }
+        return yield* input.body(context, recovery.id, quiet);
       }).pipe(
         mapFailures((cause) => {
+          // A restore replaces the data in one step, and what became of it isn't known yet.
+          // `restartOnFailure` finds out and adds the next step.
+          const withRecovery = (advice: string) =>
+            input.reason === "restore"
+              ? advice
+              : `${advice} Use lando db:restore ${recovery.id} after resolving the failure if recovery is needed.`;
           const normalized = normalizeCommandFailure(cause);
           if (Option.isSome(normalized)) {
             const failure = normalized.value;
@@ -113,7 +267,7 @@ export const runPhysicalOperation = <A, E>(input: SqlPhysicalOperation<A, E>) =>
                   stderrTail: failure.stderrTail,
                   ...(failure.cause === undefined ? {} : { cause: failure.cause }),
                   recoverySnapshotId: recovery.id,
-                  remediation: `${failure.remediation} Use lando db:restore ${recovery.id} after resolving the failure if recovery is needed.`,
+                  remediation: withRecovery(failure.remediation),
                 });
               case "DataTransferError":
                 return new DataTransferError({
@@ -125,13 +279,26 @@ export const runPhysicalOperation = <A, E>(input: SqlPhysicalOperation<A, E>) =>
                   reason: failure.reason,
                   stderrTail: failure.stderrTail,
                   recoverySnapshotId: recovery.id,
-                  remediation: `${failure.remediation ?? "Resolve the command failure."} Use lando db:restore ${recovery.id} after resolving the failure if recovery is needed.`,
+                  remediation: withRecovery(failure.remediation ?? "Resolve the command failure."),
                   ...(failure.cause === undefined ? {} : { cause: failure.cause }),
+                });
+              case "SqlDumpIncompatibleError":
+                return new SqlDumpIncompatibleError({
+                  message: failure.message,
+                  service: failure.service,
+                  feature: failure.feature,
+                  missing: failure.missing,
+                  reason: failure.reason,
+                  exitCode: failure.exitCode,
+                  stderrTail: failure.stderrTail,
+                  recoverySnapshotId: recovery.id,
+                  remediation: `First run \`lando db:restore ${recovery.id} --service ${input.serviceName}\` to return to the data from before the import. ${failure.remediation}`,
                 });
               default:
                 return absurd(failure);
             }
           }
+          const advice = causeRemediation(cause);
           return new SqlRecoveryOperationError({
             message:
               input.reason === "manual"
@@ -141,11 +308,14 @@ export const runPhysicalOperation = <A, E>(input: SqlPhysicalOperation<A, E>) =>
             operation: input.reason === "manual" ? "snapshot" : input.reason,
             recoverySnapshotId: recovery.id,
             cause,
-            remediation: isProviderError(cause)
-              ? `${cause.remediation} Use lando db:restore ${recovery.id} after resolving the failure if recovery is needed.`
-              : input.reason === "manual"
-                ? `Snapshot ${recovery.id} remains available. Resolve the database restart failure and start the service again.`
-                : `Resolve the failure, then retry or restore recovery snapshot ${recovery.id} if needed.`,
+            remediation:
+              advice !== undefined
+                ? withRecovery(advice)
+                : input.reason === "manual"
+                  ? `Snapshot ${recovery.id} remains available. Resolve the database restart failure and start the service again.`
+                  : input.reason === "restore"
+                    ? "Resolve the failure, then retry."
+                    : `Resolve the failure, then retry or restore recovery snapshot ${recovery.id} if needed.`,
           });
         }),
       );
@@ -188,6 +358,6 @@ export const runPhysicalOperation = <A, E>(input: SqlPhysicalOperation<A, E>) =>
             ),
           );
       }
-      return { result, recoverySnapshotId: recovery.id };
+      return { result, recoverySnapshotId: recovery.id, undoMetadata: metadata };
     }),
   });

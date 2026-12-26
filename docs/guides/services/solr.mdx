@@ -76,7 +76,7 @@ services:
 
 Two things to know:
 
-- It only applies to a **new** volume. A volume created by an earlier start keeps the ownership it already has. Purging that volume deletes its Solr data. Back up anything you need before using `lando destroy` with volume purge to create a fresh volume with the new ownership.
+- It only applies to a **new** volume. A volume created by an earlier start keeps the ownership it already has. Purging that volume deletes its Solr data. Back up anything you need before using `lando destroy` to create a fresh volume with the new ownership.
 - Lando has to know your user exists in the image. A numeric uid always works, because a uid can always be given ownership, even when you supply your own `image:` or `build:`. A name the `solr` type doesn't declare (`solr` and `root` are the only two) is refused. A named `user:` on a service that supplies its own `image:` or `build:` is refused too, because that image is no longer the one the type described. The refusal is a `DataTreeOwnershipCapabilityError` that names the service, the data tree (`/var/solr`), and the Landofile option to change. Fix it with a numeric uid, or use `root`.
 
 ## Hit the admin API
@@ -91,14 +91,14 @@ That's the same endpoint the built-in healthcheck curls (`curl -sf http://localh
 
 ## Ship your own core config
 
-Set `config.dir` to an app-relative directory that holds your `solrconfig.xml`, `managed-schema`, and friends:
+Set `configFiles.dir` to an app-relative directory that holds your `solrconfig.xml`, `managed-schema`, and friends:
 
 ```yaml
 services:
   search:
     type: solr
     cores: [default, products]
-    config:
+    configFiles:
       dir: ./config/solr
 ```
 
@@ -215,7 +215,7 @@ services:
     image: solr:9.6
 ```
 
-Because you supply the image, Lando plans no home store for the service. See [home and host mounts](./home-and-host.mdx) if you want to keep one with `home.path`.
+Because the `solr` account's home isn't guaranteed at another tag, Lando plans no home store for the service. See [home and host mounts](./home-and-host.mdx) if you want to keep one with `home.path`.
 
 For Solr 10 with standalone cores, declare the cores directly:
 
@@ -234,7 +234,7 @@ lando start
 lando exec search -- curl -sf 'http://localhost:8983/solr/admin/cores?action=STATUS&wt=json'
 ```
 
-The response's `status` object should contain `default` and `products`, with an empty `initFailures` object. No custom startup command is needed. `config.dir` works with this configuration too.
+The response's `status` object should contain `default` and `products`, with an empty `initFailures` object. No custom startup command is needed. `configFiles.dir` works with this configuration too.
 
 Without a `cores:` list, Lando keeps the image's default startup mode. Solr 10 starts in SolrCloud mode; use collections rather than standalone cores in that mode. See [Add Solr 10](./solr10.mdx).
 

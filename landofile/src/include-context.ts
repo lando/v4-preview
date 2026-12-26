@@ -97,6 +97,7 @@ export interface RemoteIncludeOrigin {
 
 export interface ResolveContext {
   readonly projectFiles?: ProjectIncludeReader;
+  readonly onSkipNonLocalInclude?: () => void;
   readonly observeInclude?: (
     request: { readonly entry: IncludeEntry; readonly origin: AuthoredOrigin; readonly source: string },
     acquired: { readonly fragment: FragmentResult; readonly parsed: AuthoredDocument } | undefined,
@@ -135,10 +136,12 @@ export interface ResolveContext {
   readonly onRelaxedRead?: ResolveLandofileIncludesOptions["onRelaxedRead"];
 }
 
+type ProjectIncludeFile = SourceFileSnapshot & { readonly filePath: string };
+
 export type ProjectIncludeReader = (
   sourceRoot: string,
   source: string,
-) => SourceFileSnapshot & { readonly filePath: string };
+) => ProjectIncludeFile | Effect.Effect<ProjectIncludeFile, unknown>;
 
 export interface FragmentResult {
   readonly remoteOrigin?: RemoteIncludeOrigin;

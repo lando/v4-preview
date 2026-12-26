@@ -75,7 +75,7 @@ const buildRegistry = (provider: typeof testProvider) =>
 
 const buildConfigService = (userDataRoot: string): Context.Service.Shape<typeof ConfigService> => {
   const config = Schema.decodeUnknownSync(GlobalConfig)({
-    defaultProviderId: ProviderId.make("lando"),
+    defaultProvider: ProviderId.make("lando"),
     telemetry: { enabled: false },
     userDataRoot: AbsolutePath.make(userDataRoot),
   });
@@ -1056,6 +1056,7 @@ describe("meta:doctor host-proxy transport reachability", () => {
     const appId = "legacy-tcp";
     const runDir = join(makeLandoPaths({ userDataRoot: root }).hostProxyRunRoot, sanitizeAppName(appId));
     await mkdir(runDir, { recursive: true });
+    await chmod(runDir, 0o700);
     await writeFile(
       join(runDir, "worker.json"),
       `${JSON.stringify({

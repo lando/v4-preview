@@ -15,8 +15,8 @@ import {
   readProviderEnvVar,
   resolveProviderSelection,
 } from "@lando/engine/providers/precedence";
-import { GlobalConfigSources } from "@lando/engine/services/config";
-import { planGitGlobalIgnore } from "@lando/engine/services/git-global-ignore";
+import { GlobalConfigOverride, GlobalConfigSources } from "@lando/engine/services/config";
+import { resolveServiceInherit } from "@lando/http-client/network-trust";
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
 import { AppPlacementError } from "@lando/sdk/errors";
@@ -36,6 +36,7 @@ import { CliInvocation } from "../../../runtime/invocation-context";
 import { validateSetupNetworkTrust } from "../setup-network-trust";
 import { runCaSetupStep } from "./setup-ca-step";
 import { planSetupDryRun } from "./setup-dry-run";
+import { runGitIgnoreSetupStep } from "./setup-git-ignore-step";
 import { approveSetupHostChanges, planSetupHostChanges } from "./setup-host-changes";
 import {
   type SetupResult,
@@ -45,7 +46,13 @@ import {
   inputProviderFlag,
   sourceInstallDir,
 } from "./setup-inputs";
-import { applyLandoRootsRepair, planLandoRootsRepair } from "./setup-lando-roots";
+import {
+  applyLandoRootsPrivacy,
+  applyLandoRootsRepair,
+  planLandoRootsPrivacy,
+  planLandoRootsRepair,
+} from "./setup-lando-roots";
+import { offerNetworkToContainers } from "./setup-network-offer";
 import { makeRunPrivilege } from "./setup-privilege";
 import {
   SYSTEM_RUNTIME_PROVIDERS,
@@ -83,7 +90,7 @@ export const runSetupOperation: (
         ? captured.value.env
         : {},
   );
-  const configRaw = globalConfig.defaultProviderId;
+  const configRaw = globalConfig.defaultProvider;
   const config = configRaw ?? undefined;
 
   const resolution = resolveProviderSelection({
@@ -99,6 +106,7 @@ export const runSetupOperation: (
   // A dry run writes nothing, not even the readiness record.
   const dryRun = inputBooleanFlag(input, "dry-run");
   const rootRepair = yield* planLandoRootsRepair();
+  const rootPrivacy = yield* planLandoRootsPrivacy(rootRepair);
   const redaction = yield* Effect.serviceOption(RedactionService);
   const recorder = makeSetupReadinessRecorder(
     dryRun ? undefined : userDataRoot,
@@ -146,8 +154,7 @@ export const runSetupOperation: (
       );
     }
   }
-  const withHostProvider = Effect.provideService(HostProviderOverride, selectedProvider);
-  const provider = yield* registry.select(setupProviderPlan(selectedProvider));
+  const selectProvider = registry.select(setupProviderPlan(selectedProvider));
   const hostPrivilege = yield* Effect.serviceOption(PrivilegeService);
   const selectedProviderId = String(selectedProvider);
 
@@ -155,12 +162,13 @@ export const runSetupOperation: (
     return yield* planSetupDryRun({
       input,
       globalConfig,
-      provider,
+      provider: yield* selectProvider,
       selectedProvider,
       selectionSource: selection.source,
       privilege: Option.getOrUndefined(hostPrivilege),
       recorder,
       rootRepair: rootRepair?.proposal,
+      rootPrivacy: rootPrivacy?.proposal,
       interaction,
     });
   }
@@ -169,7 +177,7 @@ export const runSetupOperation: (
   const withRunPrivilege = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     privilege === undefined ? effect : Effect.provideService(effect, PrivilegeService, privilege);
 
-  const network = yield* validateSetupNetworkTrust(globalConfig, inputNetworkProbe(input)).pipe(
+  const hostNetwork = yield* validateSetupNetworkTrust(globalConfig, inputNetworkProbe(input)).pipe(
     Effect.tapError((cause) => recorder.recordFailure("network", cause)),
   );
 
@@ -179,6 +187,25 @@ export const runSetupOperation: (
     Effect.tapError((cause) => recorder.recordFailure("provider", cause)),
   );
 
+  const {
+    network,
+    globalConfig: settledConfig,
+    save: saveNetworkAnswers,
+  } = yield* offerNetworkToContainers({
+    input,
+    globalConfig,
+    network: hostNetwork,
+    interaction,
+  }).pipe(Effect.tapError((cause) => recorder.recordFailure("network", cause)));
+
+  // What this run settled on, for the steps below and for services that loaded their config before it.
+  const withSetupChoices = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(
+      Effect.provideService(HostProviderOverride, selectedProvider),
+      Effect.provideService(GlobalConfigOverride, settledConfig),
+    );
+  const provider = yield* selectProvider.pipe(withSetupChoices);
+
   const plan = yield* planSetupHostChanges({
     input,
     provider,
@@ -187,12 +214,20 @@ export const runSetupOperation: (
     privilege,
     recorder,
     rootRepair: rootRepair?.proposal,
-  }).pipe(withHostProvider);
+    rootPrivacy: rootPrivacy?.proposal,
+  }).pipe(withSetupChoices);
   const hostChanges = yield* approveSetupHostChanges({ plan, input, interaction, privilege, recorder });
   if (rootRepair !== undefined) {
     yield* applyLandoRootsRepair(hostChanges.applier, rootRepair);
     yield* startRecorder;
   }
+  if (rootPrivacy !== undefined) {
+    yield* applyLandoRootsPrivacy(hostChanges.applier, rootPrivacy, recorder);
+  }
+
+  const savedNetwork = yield* saveNetworkAnswers.pipe(
+    Effect.tapError((cause) => recorder.recordFailure("network", cause)),
+  );
 
   yield* runProviderSetupStep({
     input,
@@ -202,13 +237,16 @@ export const runSetupOperation: (
     inspectOptions: plan.inspectOptions,
     hostChanges: hostChanges.applier,
     recorder,
-  });
+  }).pipe(withSetupChoices);
 
   const providerSwitch = yield* switchGlobalProviderForSetup(selectedProvider, {
     checked: checkedSwitch,
-  }).pipe(Effect.tapError((cause) => recorder.recordFailure("provider", cause)));
+  }).pipe(
+    withSetupChoices,
+    Effect.tapError((cause) => recorder.recordFailure("provider", cause)),
+  );
   if (!inputBooleanFlag(input, "skip-provider") && shouldPersistProvider) {
-    yield* writeConfig({ subcommand: "set", key: "defaultProviderId", value: selectedProviderId }).pipe(
+    yield* writeConfig({ subcommand: "set", key: "defaultProvider", value: selectedProviderId }).pipe(
       Effect.tapError((cause) => recorder.recordFailure("provider", cause)),
     );
   }
@@ -219,18 +257,17 @@ export const runSetupOperation: (
     ),
   };
   const trustStores = yield* runCaSetupStep(input, caHostChanges, recorder, selectedProviderId).pipe(
-    withHostProvider,
+    withSetupChoices,
   );
   yield* runProxySetupStep(input, recorder, hostChanges.applier, selectedProviderId).pipe(
-    withHostProvider,
+    withSetupChoices,
     withRunPrivilege,
   );
-  yield* runShellServiceSetupStep(input, recorder, selectedProviderId).pipe(withHostProvider);
+  yield* runShellServiceSetupStep(input, recorder, selectedProviderId).pipe(withSetupChoices);
 
   if (userDataRoot !== undefined) {
     yield* runShellProfileSetupStep(input, userDataRoot, recorder);
-    const git = yield* planGitGlobalIgnore({ env: (yield* CliInvocation).env, userDataRoot });
-    if (git.status === "inspected" && git.install) yield* git.install;
+    yield* runGitIgnoreSetupStep((yield* CliInvocation).env, userDataRoot);
   }
 
   const fileSyncStatus = yield* runFileSyncSetupStep({
@@ -242,7 +279,7 @@ export const runSetupOperation: (
     ...(globalConfig.defaultFileSyncEngine === undefined
       ? {}
       : { defaultEngine: globalConfig.defaultFileSyncEngine }),
-  }).pipe(withHostProvider);
+  }).pipe(withSetupChoices);
 
   const failedStep = recorder.firstFailedStep();
   if (failedStep !== undefined) {
@@ -259,14 +296,15 @@ export const runSetupOperation: (
     );
   }
 
-  const networkCaInjectionConfigured = network.ca.injectIntoServices && network.ca.loadedCerts.length > 0;
+  const caInheritConfigured =
+    resolveServiceInherit(globalConfig.serviceDefaults).tlsCa && savedNetwork.tls.ca.loadedCerts.length > 0;
 
   return {
     dryRun: false,
     providerId: provider.id,
     installDir: inputInstallDir(input) ?? sourceInstallDir(),
     fileSyncStatus,
-    networkCaInjectionConfigured,
+    caInheritConfigured,
     ...(providerSwitch === undefined ? {} : { providerSwitch }),
     ...(trustStores === undefined ? {} : { trustStores }),
     hostChanges: hostChanges.outcomes(),

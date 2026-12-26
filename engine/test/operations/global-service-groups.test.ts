@@ -2,9 +2,10 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { mergeAppliedPlan } from "@lando/container-runtime/plan";
 import { makeLandoPaths } from "@lando/paths";
 import { mergeFailure } from "@lando/sdk/command-result";
-import { GlobalAppError, ServiceStartError } from "@lando/sdk/errors";
+import { GlobalAppError, ServiceStartError, StateStoreError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -14,6 +15,7 @@ import {
   DEBUGGER_HOST_ALIAS,
   GlobalConfig,
   HOST_GATEWAY_TARGET,
+  PortNumber,
   PortablePath,
   ProviderId,
   ServiceName,
@@ -26,10 +28,13 @@ import {
   EnvironmentValueResolver,
   GlobalAppService,
   PathsService,
+  PluginRegistry,
   type RuntimeProviderShape,
+  StateStore,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { readVolumePublication } from "@lando/state-store/volume-publication";
 import { Cause, DateTime, Effect, Exit, Layer, Schema } from "effect";
 import { withGlobalMutation } from "../../src/global-app/placement.ts";
 import {
@@ -44,7 +49,7 @@ import { prepareProvider } from "../../src/providers/prepared.ts";
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import * as EventServiceLayer from "../../src/services/event-service.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
-import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { makeTestStateStore, recordInterruptedPublication } from "../../src/testing/state-store.ts";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
 
 const directory = mkdtempSync(join(tmpdir(), "lando-global-groups-"));
@@ -66,6 +71,16 @@ const leaseLayer = Layer.mergeAll(
       systemPluginRoot: join(directory, "plugins"),
       env: {},
       platform: "linux",
+    }),
+  ),
+  Layer.succeed(
+    PluginRegistry,
+    PluginRegistry.of({
+      list: Effect.succeed([]),
+      load: () => Effect.die("unused"),
+      loadServiceType: () => Effect.die("unused"),
+      loadServiceFeature: () => Effect.die("unused"),
+      loadAppFeature: () => Effect.die("unused"),
     }),
   ),
   Layer.succeed(
@@ -95,13 +110,14 @@ const applyGlobalServiceGroups = <E, R, AdmissionE = never, AdmissionR = never>(
     readonly provider: RuntimeProviderShape;
   },
   build: Parameters<typeof applyGlobalServiceGroupsEffect<E, R, AdmissionE, AdmissionR>>[2],
+  stateStore = makeTestStateStore().service,
 ) =>
   withGlobalMutation(
     Effect.gen(function* () {
       const provider = yield* prepareProvider(apply.provider);
       return yield* applyGlobalServiceGroupsEffect(plan, { ...apply, provider }, build);
     }),
-  ).pipe(Effect.provide(leaseLayer));
+  ).pipe(Effect.provideService(StateStore, stateStore), Effect.provide(leaseLayer));
 
 const globalPlan: AppPlan = makeAppPlanFixture({
   id: AppId.make("global"),
@@ -145,6 +161,93 @@ const build = (plan: AppPlan) =>
     },
     artifacts: new Map(),
   });
+
+test.each([
+  ["absent", "mail"],
+  ["running", "mail"],
+  ["running", "search"],
+] as const)(
+  "a global apply settles an interrupted restore before its create (container %s of %s)",
+  async (initial, user) => {
+    const store = { name: "mail-data", scope: "app" as const, kind: "data" as const };
+    const mail = {
+      ...service("mail"),
+      mounts: [
+        {
+          type: "volume" as const,
+          store: store.name,
+          target: PortablePath.make("/var/lib/mail"),
+          readOnly: false,
+        },
+      ],
+    };
+    // Both share the volume, and each is applied in a group of its own.
+    const search = { ...service("search"), mounts: mail.mounts };
+    const plan = { ...planWith([mail, search]), stores: [store] };
+    let status: "absent" | "running" | "exited" = initial;
+    const row = (name: ServiceName) => ({
+      app: globalPlan.id,
+      appRoot: globalPlan.root,
+      service: name,
+      providerId: globalPlan.provider,
+      status: name === user ? status : ("absent" as const),
+      ...(name === user && status !== "absent" ? { containerId: `${user}-id` } : {}),
+      publications: { status: "missing" as const },
+    });
+    const state = makeTestStateStore().service;
+    const key = "global:mail-data";
+    const location = { coordinationKey: key, nativeName: store.name };
+    const steps: string[] = [];
+    await Effect.runPromise(recordInterruptedPublication(state, { key, nativeName: store.name }));
+    await Effect.runPromise(
+      applyGlobalServiceGroups(
+        plan,
+        {
+          services: [mail, search],
+          options: { reconcile: false },
+          provider: {
+            ...TestRuntimeProvider,
+            capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: true },
+            pullArtifact: ({ ref }) =>
+              Effect.succeed({
+                ref,
+                providerId: globalPlan.provider,
+                digest: ref.slice(ref.indexOf("@") + 1),
+              }),
+            locateVolume: () => Effect.succeed({ ...location, presence: "present" }),
+            volumeHolders: () =>
+              Effect.sync(() =>
+                status === "running" ? [{ id: `${user}-id`, name: `global-${user}-1` }] : [],
+              ),
+            inspect: (target) => Effect.sync(() => row(target.service)),
+            list: () => Effect.sync(() => [row(ServiceName.make(user))]),
+            bringDownObserved: ({ service: stopped }) =>
+              Effect.sync(() => {
+                status = "exited";
+                steps.push(`stop ${stopped}`);
+                return { service: stopped, containerId: `${stopped}-id`, action: "stopped" as const };
+              }),
+            run: () =>
+              Effect.sync(() => {
+                steps.push("finish");
+                return { exitCode: 0, stdout: "lando-volume-reconcile:finished-swap\n", stderr: "" };
+              }),
+            apply: () =>
+              Effect.sync(() => {
+                steps.push("apply");
+                return { changed: true };
+              }),
+          },
+        },
+        build,
+        state,
+      ),
+    );
+    const record = await Effect.runPromise(readVolumePublication(state, key));
+    expect(steps).toEqual([...(initial === "running" ? [`stop ${user}`] : []), "finish", "apply", "apply"]);
+    expect(record).toBeNull();
+  },
+);
 
 test("a recreated global data volume warns against the unfiltered record", async () => {
   const mount = {
@@ -353,6 +456,139 @@ describe("global service groups", () => {
     expect(outcome.services.map((service) => String(service.name))).toEqual(["working", "later"]);
     expect(outcome.failures).toEqual([{ names: [ServiceName.make("broken")], error }]);
   });
+  describe("#2312 the record after a failed group", () => {
+    const store = { name: "first-data", scope: "service" as const, kind: "data" as const };
+    const first: ServicePlan = {
+      ...service("first"),
+      artifact: { kind: "ref", ref: "built:first" },
+      mounts: [
+        {
+          type: "volume",
+          store: store.name,
+          target: PortablePath.make("/data"),
+          origin: "service",
+          readOnly: false,
+        },
+      ],
+    };
+    const second = service("second");
+    const routed = (
+      services: ReadonlyArray<ServicePlan>,
+      routes: Readonly<Record<string, string>>,
+    ): AppPlan => {
+      const owners = Object.keys(routes);
+      return {
+        ...planWith(
+          services.map((entry) =>
+            owners.includes(entry.name)
+              ? { ...entry, routes: [{ index: owners.indexOf(entry.name) }] }
+              : entry,
+          ),
+        ),
+        stores: [store],
+        routes: Object.entries(routes).map(([name, hostname]) => ({
+          priority: 2,
+          hostname,
+          scheme: "http",
+          service: ServiceName.make(name),
+          backend: { service: ServiceName.make(name), protocol: "http", port: PortNumber.make(80) },
+        })),
+      };
+    };
+    /** Applies both services, failing `first` in or just after its provider apply. */
+    const run = async (input: {
+      readonly plan: AppPlan;
+      readonly recorded: AppPlan;
+      readonly recordedPlan: AppPlan;
+      readonly complete: boolean;
+      readonly fails: "in the apply" | "after the apply";
+    }) => {
+      let saved: AppliedAppPlan = appliedPlanRecord(input.recorded);
+      const memory = makeTestStateStore().service;
+      let releases = 0;
+      const outcome = await Effect.runPromise(
+        applyGlobalServiceGroups(
+          input.plan,
+          {
+            services: Object.values(input.plan.services),
+            recordedPlan: input.recordedPlan,
+            options: { reconcile: input.complete, complete: input.complete },
+            provider: {
+              ...TestRuntimeProvider,
+              locateVolume: () => Effect.succeed({ coordinationKey: store.name, nativeName: store.name }),
+              apply: (group, options) =>
+                Effect.gen(function* () {
+                  if (input.fails === "in the apply" && Object.hasOwn(group.services, "first"))
+                    return yield* Effect.fail(failure("first"));
+                  saved = mergeAppliedPlan(saved, options.recordedPlan ?? group, options);
+                  return { changed: true };
+                }),
+            },
+          },
+          build,
+          {
+            ...memory,
+            // Each group holds the volume lock around its provider apply; `first` releases it first.
+            withLock: (key, body, options) =>
+              memory.withLock(key, body, options).pipe(
+                Effect.flatMap((value) =>
+                  input.fails === "after the apply" &&
+                  options?.resource === `volume ${store.name}` &&
+                  releases++ === 0
+                    ? Effect.fail(
+                        new StateStoreError({
+                          reason: "lock",
+                          operation: "withLock",
+                          remediation: "Retry the command.",
+                        }),
+                      )
+                    : Effect.succeed(value),
+                ),
+              ),
+          },
+        ),
+      );
+      expect(outcome.failures.map(({ names }) => names)).toEqual([["first"]]);
+      expect(outcome.services.map(({ name }) => String(name))).toEqual(["second"]);
+      expect(saved.services[second.name]?.artifact).toEqual({ kind: "ref", ref: "built:second" });
+      return saved.routes.map(({ hostname, service: owner }) => [String(owner), String(hostname)]);
+    };
+
+    // A rebuild asks for `complete`; a selected start merges into the record instead.
+    test.each([
+      { complete: true, fails: "after the apply", hostname: "new.lndo.site" },
+      { complete: true, fails: "in the apply", hostname: "old.lndo.site" },
+      { complete: false, fails: "after the apply", hostname: "new.lndo.site" },
+      { complete: false, fails: "in the apply", hostname: "old.lndo.site" },
+    ] as const)(
+      "keeps the metadata its failed service was applied with (complete $complete, fails $fails)",
+      async ({ complete, fails, hostname }) => {
+        const recorded = routed([first, second], { first: "old.lndo.site" });
+        const plan = routed([first, second], { first: "new.lndo.site" });
+
+        expect(await run({ plan, recorded, recordedPlan: recorded, complete, fails })).toEqual([
+          ["first", hostname],
+        ]);
+      },
+    );
+
+    test("lets a selected start give a stopped service's hostname to a later group", async () => {
+      const recorded = routed([first, second], { first: "shared.lndo.site" });
+      const plan = routed([first, second], { second: "shared.lndo.site" });
+
+      const routes = await run({
+        plan,
+        recorded,
+        // A stopped service is observed without its routes.
+        recordedPlan: routed([first, second], {}),
+        complete: false,
+        fails: "in the apply",
+      });
+
+      expect(routes).toContainEqual(["second", "shared.lndo.site"]);
+    });
+  });
+
   test("an empty selection leaves the plan unchanged without building or applying", async () => {
     // Given a plan with no selected services and callbacks that must not run.
     const plan = planWith([service("unselected")]);
@@ -445,6 +681,7 @@ describe("global service groups", () => {
       makeServicePlanFixture({
         ...service(name),
         user: "nobody",
+        processUser: { source: "user", user: "nobody" },
         endpoints: [{ kind: "internal", protocol: "http", port: 80 }],
       });
     const plan = planWith([lowPort("first"), lowPort("second")]);
@@ -634,8 +871,8 @@ describe("global service groups", () => {
     ]);
   });
 
-  test("reconcile applies cumulative built plans when each apply replaces the record", async () => {
-    // Given independent services whose recorded plan is replaced on each apply.
+  test("a complete apply records only the groups applied so far, then the whole plan", async () => {
+    // Given independent services without an earlier record.
     const plan = planWith([service("mailpit"), service("traefik")]);
     const records: AppliedAppPlan[] = [];
     const provider: RuntimeProviderShape = {
@@ -646,24 +883,22 @@ describe("global service groups", () => {
           return { changed: true };
         }),
     };
-    // When reconciliation applies both groups.
+    // When a whole-app operation applies both groups.
     await Effect.runPromise(
       applyGlobalServiceGroups(
         plan,
         {
           provider,
           services: Object.values(plan.services),
-          options: { reconcile: true },
+          recordedPlan: planWith([]),
+          options: { reconcile: true, complete: true },
         },
         build,
       ),
     );
-    // Then the later record retains earlier built entries and the full service set.
+    // Then no record claims a service before its own group applies.
     expect(records.map(refs)).toEqual([
-      [
-        { kind: "ref", ref: "built:mailpit" },
-        { kind: "ref", ref: "unbuilt:traefik" },
-      ],
+      [{ kind: "ref", ref: "built:mailpit" }],
       [
         { kind: "ref", ref: "built:mailpit" },
         { kind: "ref", ref: "built:traefik" },
@@ -709,7 +944,12 @@ describe("global service groups", () => {
     const outcome = await Effect.runPromise(
       applyGlobalServiceGroups(
         plan,
-        { provider, services: Object.values(plan.services), options: { reconcile: true } },
+        {
+          provider,
+          services: Object.values(plan.services),
+          recordedPlan: planWith([]),
+          options: { reconcile: true },
+        },
         (value) => {
           built.push(value);
           return build(value);
@@ -835,7 +1075,11 @@ test("each global group reserves its selected IDs inside provider apply while sh
     openSession: () =>
       Effect.sync(() => {
         sessions++;
-        return { resolveEnvironment: () => Effect.succeed({}) };
+        return {
+          resolveEnvironment: () => Effect.succeed({}),
+          resolveSecretFiles: () => Effect.succeed([]),
+          resolveBuildSecrets: () => Effect.succeed([]),
+        };
       }),
   });
   const provider: RuntimeProviderShape = {
@@ -866,4 +1110,140 @@ test("each global group reserves its selected IDs inside provider apply while sh
   );
   expect(sessions).toBe(1);
   expect(observed).toEqual([["first"], ["second"]]);
+});
+
+describe("the volumes of a global group", () => {
+  const withVolumes = (name: string, ...stores: ReadonlyArray<string>): ServicePlan => ({
+    ...service(name),
+    mounts: stores.map((store) => ({
+      type: "volume",
+      store,
+      target: PortablePath.make(`/data/${store}`),
+      readOnly: false,
+    })),
+  });
+  const services = [
+    withVolumes("first", "first-data", "shared-data"),
+    withVolumes("second", "second-data", "shared-data"),
+    withVolumes("idle", "idle-data"),
+  ];
+  const plan: AppPlan = {
+    ...planWith(services),
+    stores: ["first-data", "second-data", "shared-data", "idle-data"].map((name) => ({
+      name,
+      scope: "app",
+      kind: "data",
+    })),
+    networking: {
+      perAppBridge: { name: "global-bridge", driver: "bridge", aliases: {} },
+      authoredNetworks: [
+        {
+          name: "second-net",
+          key: "second-net",
+          external: false,
+          members: { [ServiceName.make("second")]: { aliases: [] } },
+        },
+      ],
+    },
+  };
+  const names = (applied: AppPlanBase | undefined) => applied?.stores.map(({ name }) => name);
+
+  /** Applies `first` and `second`, each in its own group, against a provider that keeps its record. */
+  const run = async (input: Pick<ApplyOptions, "complete"> & { readonly recordedPlan?: AppPlanBase }) => {
+    const groups: AppPlan[] = [];
+    const completions: Array<AppPlanBase | undefined> = [];
+    const built: AppPlan[] = [];
+    let saved: AppliedAppPlan | undefined;
+    const outcome = await Effect.runPromise(
+      applyGlobalServiceGroups(
+        plan,
+        {
+          services: services.slice(0, 2),
+          ...(input.recordedPlan === undefined ? {} : { recordedPlan: input.recordedPlan }),
+          options: {
+            reconcile: false,
+            ...(input.complete === undefined ? {} : { complete: input.complete }),
+          },
+          provider: {
+            ...TestRuntimeProvider,
+            locateVolume: ({ store }) => Effect.succeed({ coordinationKey: store, nativeName: store }),
+            apply: (group, options) =>
+              Effect.sync(() => {
+                groups.push(group);
+                completions.push(options.completionPlan);
+                saved = mergeAppliedPlan(saved, options.recordedPlan ?? group, options);
+                return { changed: true };
+              }),
+          },
+        },
+        (group) => {
+          built.push(group);
+          return build(group);
+        },
+      ),
+    );
+    return { groups, completions, built, saved, outcome };
+  };
+
+  test("reach the provider only with the group that mounts them", async () => {
+    const { groups, built } = await run({});
+
+    const expected = [
+      ["first-data", "shared-data"],
+      ["second-data", "shared-data"],
+    ];
+    expect(groups.map(names)).toEqual(expected);
+    expect(built.map(names)).toEqual(expected);
+  });
+
+  test("stay known to the plan a group completes against", async () => {
+    const { completions, outcome } = await run({});
+
+    for (const completion of completions) {
+      expect(names(completion)).toEqual(names(plan));
+      expect(Object.keys(completion?.services ?? {})).toEqual(["first", "second", "idle"]);
+    }
+    expect(names(outcome.builtPlan)).toEqual(names(plan));
+  });
+
+  test("and every started service and network end up in the saved record", async () => {
+    const fresh = await run({});
+    const recorded = await run({ recordedPlan: planWith([]) });
+
+    for (const { saved } of [fresh, recorded]) {
+      expect(Object.keys(saved?.services ?? {})).toEqual(["first", "second"]);
+      expect([...(names(saved) ?? [])].sort()).toEqual(["first-data", "second-data", "shared-data"]);
+      expect(saved?.networking?.authoredNetworks?.map(({ name }) => name)).toEqual(["second-net"]);
+    }
+  });
+
+  test("of a service that is not started do not count as left behind by a replaced app", async () => {
+    const warnings = makeCommandWarnings();
+    const start = (replacement: AppPlan) =>
+      Effect.runPromise(
+        applyGlobalServiceGroups(
+          plan,
+          {
+            services: services.slice(0, 1),
+            replacement,
+            options: { reconcile: false },
+            provider: {
+              ...TestRuntimeProvider,
+              locateVolume: ({ store }) => Effect.succeed({ coordinationKey: store, nativeName: store }),
+              bringDown: () =>
+                Effect.succeed({ kind: "removed", containers: [], volumesRemoved: { data: 0, cache: 0 } }),
+              apply: () => Effect.succeed({ changed: true }),
+            },
+          },
+          build,
+        ).pipe(Effect.provideService(CommandWarnings, CommandWarnings.of(warnings))),
+      );
+
+    const outcome = await start(plan);
+
+    expect(outcome.failures).toEqual([]);
+    expect((await Effect.runPromise(warnings.list)).map(({ code }) => code)).not.toContain(
+      "LANDO_GLOBAL_VOLUMES_RETAINED",
+    );
+  });
 });

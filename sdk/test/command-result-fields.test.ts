@@ -18,10 +18,11 @@ import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Option, Redacted, Schema } from "effect";
 
 const expressionError = new ConfigExpressionError({
-  message: "Expression resolved to a missing value.",
+  message: "app.nope is not available.",
   path: ["services", "appserver", "environment", "GREETING"],
   expression: "hi-{{ app.nope }}",
   filePath: "/app/.lando.yml",
+  missingValue: "app.nope",
   remediation: "Fix the expression.",
 });
 const options = (error: unknown) => ({
@@ -39,9 +40,11 @@ for (const format of ["json", "yaml"] as const) {
       format === "json" ? JSON.parse(line) : Bun.YAML.parse(line),
     );
     expect(envelope.error).toMatchObject({
+      _tag: "ConfigExpressionError",
       path: ["services", "appserver", "environment", "GREETING"],
       expression: "hi-{{ app.nope }}",
       filePath: "/app/.lando.yml",
+      missingValue: "app.nope",
     });
   });
 }

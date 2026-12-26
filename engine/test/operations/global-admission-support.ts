@@ -79,6 +79,7 @@ export const makeGlobalAdmissionFixture = (options: {
           provider: template.provider,
           artifact: { kind: "ref" as const, ref: "alpine:3.22" },
           environment: {},
+          processUser: { source: "image" as const },
           mounts: [],
           endpoints: [],
           routes: [],
@@ -94,7 +95,7 @@ export const makeGlobalAdmissionFixture = (options: {
     fileSync: [],
     extensions: {},
   };
-  const config = Schema.decodeSync(GlobalConfig)({ ...paths.roots, defaultProviderId: template.provider });
+  const config = Schema.decodeSync(GlobalConfig)({ ...paths.roots, defaultProvider: template.provider });
   const dependencies = Layer.mergeAll(
     FileSystem.layer,
     PrivateFileAccessService.layer,

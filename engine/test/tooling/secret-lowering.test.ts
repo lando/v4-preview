@@ -8,13 +8,13 @@ import {
   authoredInvocationSites,
   bindToolingShellSite,
   compileInvocationSites,
+  sitesUnder,
 } from "@lando/landofile/compiled-sites";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import type { ExpressionContext, ExpressionSegment } from "@lando/sdk/expressions";
-import type { SecretRef, ToolingTaskShape } from "@lando/sdk/schema";
+import type { ToolingTaskShape } from "@lando/sdk/schema";
 import { $, spawn } from "bun";
 import { Effect } from "effect";
-import { sitesUnder } from "../../src/planner/invocation-authority.ts";
 import { resolveToolingTaskShape } from "../../src/tooling/step-runner.ts";
 
 const POSIX = process.platform !== "win32";
@@ -35,9 +35,19 @@ const resolveCmd = (cmd: string, context: ExpressionContext = {}, vars?: Tooling
 };
 
 const OTHER = "other value";
-const boundEnv = (bindings: Readonly<Record<string, SecretRef>>, value: string) =>
+const boundEnv = (
+  bindings: Readonly<Record<string, import("@lando/sdk/schema").EnvironmentValue>>,
+  value: string,
+) =>
   Object.fromEntries(
-    Object.entries(bindings).map(([name, ref]) => [name, ref.reference === "B" ? OTHER : value]),
+    Object.entries(bindings).map(([name, binding]) => [
+      name,
+      typeof binding === "string"
+        ? binding
+        : binding._tag === "SecretRef" && binding.reference === "B"
+          ? OTHER
+          : value,
+    ]),
   );
 
 const commandText = (task: ToolingTaskShape): string => {

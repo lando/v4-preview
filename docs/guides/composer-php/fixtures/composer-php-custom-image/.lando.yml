@@ -1,0 +1,10 @@
+name: composer-php-custom-image
+services:
+  appserver:
+    type: php:8.3
+    image: registry.example/team/php:8.3
+tooling:
+  composer:
+    service: appserver
+    cmd: [composer]
+    wrapper: true

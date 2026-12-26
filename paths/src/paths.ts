@@ -60,6 +60,15 @@ export {
 } from "./config-acquisition.ts";
 export { isPathWithin } from "./containment.ts";
 export { expandHostHomePath, normalizeHostPlatform, resolveHostHome } from "./paths-platform.ts";
+export {
+  PRIVATE_MOUNTS_DIR_NAME,
+  privateMountContainerSegment,
+  privateMountsContainerDir,
+  privateMountsDir,
+  privateMountsEphemeralDir,
+  privateMountsOwnerDir,
+  privateMountsProviderDir,
+} from "./private-mounts.ts";
 export { sameRealpath } from "./realpath-equivalence.ts";
 
 // --- root resolution ---------------------------------------------------------
@@ -149,7 +158,7 @@ export const sanitizeAppName = (appName: string): string => {
 // `name:` but live in different directories must not overwrite each other's
 // app-scoped caches; 12 hex chars (48 bits) avoids collisions across one user's
 // filesystem while keeping the dir name grep-friendly.
-const appRootFingerprint = (appRoot: string): string =>
+export const appRootFingerprint = (appRoot: string): string =>
   createHash("sha256").update(appRoot).digest("hex").slice(0, 12);
 
 // --- derived path factory ----------------------------------------------------
@@ -218,6 +227,13 @@ export const networkTrustCaBundlePath = (
   digest: string,
   platform = normalizeHostPlatform(),
 ): string => joinFor(platform)(networkTrustCaBundlesDir(userCacheRoot, platform), `${digest}.pem`);
+
+/** The root of a network that re-signs HTTPS, saved by `lando setup`; one file per certificate fingerprint. */
+export const networkCaCertificatePath = (
+  userConfRoot: string,
+  fingerprint: string,
+  platform = normalizeHostPlatform(),
+): string => joinFor(platform)(userConfRoot, "certs", `network-ca-${fingerprint}.pem`);
 
 /**
  * Resolve every root and return builders for every derived path in the catalog.

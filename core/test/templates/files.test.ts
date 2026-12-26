@@ -12,10 +12,11 @@ import { publish } from "../../src/cli/templates/files.ts";
 async function fixture() {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "lando-template-publish-")));
   const root = join(directory, "site");
-  const outputs = ["first", "second"].map((path) => ({
+  const outputs = ["apps/first", "second"].map((path) => ({
     path,
     content: new TextEncoder().encode(path),
     action: "copy" as const,
+    mode: 0o600,
   }));
   const paths = makeLandoPaths({ userDataRoot: join(directory, "data") });
   return {
@@ -24,10 +25,9 @@ async function fixture() {
     run: (onFailure: () => Promise<void>) => {
       const access = {
         enforce: async (path: string) => {
-          if (basename(path).startsWith(".tmp-1.")) {
-            await onFailure();
-            throw new PrivateFileAccessError(path);
-          }
+          if (basename(path) !== "second") return;
+          await onFailure();
+          throw new PrivateFileAccessError(path);
         },
         verify: async () => undefined,
       };
@@ -77,6 +77,6 @@ test("a staging failure preserves a replacement directory", async () => {
     await rename(site.root, moved);
     await mkdir(site.root);
   });
-  expect(failure).toMatchObject({ _tag: "ManagedFileTransactionError", phase: "prepare" });
+  expect(failure).toMatchObject({ _tag: "TemplateConflictError", path: site.root });
   expect(await readdir(site.root)).toEqual([]);
 });

@@ -57,7 +57,6 @@ test.skipIf(process.platform !== "linux" || !isScannerLiveEligible())(
               Bun.write(
                 join(context.testDir, ".lando.yml"),
                 `name: ${name}
-runtime: 4
 provider: lando
 router:
   enabled: false

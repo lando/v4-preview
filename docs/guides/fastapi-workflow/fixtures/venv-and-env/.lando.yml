@@ -1,5 +1,4 @@
 name: fastapi-demo
-runtime: 4
 services:
   cache:
     type: redis
@@ -10,15 +9,14 @@ services:
     port: 8000
     framework: fastapi
     routes:
-      - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
-        scheme: both
+      - hostname: "{{ app.name }}.{{ router.defaultDomain }}"
     depends_on:
       - database
       - cache
     command: [uvicorn, app.main:app, --host, 0.0.0.0, --port, "8000", --reload]
     environment:
-      DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ services.database.creds.database }}"
-      REDIS_URL: redis://cache:6379/0
+      DATABASE_URL: "{{ services.database.connectionUrl }}"
+      REDIS_URL: "{{ services.cache.connectionUrl }}/0"
 tooling:
   pip:
     service: web

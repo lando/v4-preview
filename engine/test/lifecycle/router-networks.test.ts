@@ -1,13 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ProxyError } from "@lando/sdk/errors";
-import {
-  AbsolutePath,
-  AppId,
-  ProviderId,
-  type RoutePlan,
-  ServiceName,
-  appIdentityKey,
-} from "@lando/sdk/schema";
+import { AbsolutePath, AppId, ProviderId, type RoutePlan, appIdentityKey } from "@lando/sdk/schema";
 import {
   type AppNetworkReconcile,
   EventService,
@@ -16,28 +9,15 @@ import {
   RouterService,
   type RouterServiceShape,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRouterService } from "@lando/sdk/test";
-import { DateTime, Effect, Stream } from "effect";
+import { makeTestRouterService } from "@lando/sdk/test";
+import { Effect, Stream } from "effect";
 
-import { withGlobalActivationScope } from "../../src/global-app/activation-scope.ts";
 import { republishRetainedRoutes, withdrawOwnerRoutes } from "../../src/lifecycle/route-withdrawal.ts";
 import { reconcileRouterAppNetworks } from "../../src/lifecycle/router-networks.ts";
-import { completeStartup } from "../../src/lifecycle/startup-completion.ts";
 import { makeUnavailableRouter } from "../../src/subsystems/proxy/api.ts";
-import { plan, web } from "../operations/start-progress-topology-support.ts";
+import { web } from "../operations/start-progress-topology-support.ts";
 
 const lando = ProviderId.make("lando");
-const traefik = ServiceName.make("traefik");
-const routerService = { ...web, name: traefik };
-const running = (service: ServiceName) => ({
-  app: plan.id,
-  service,
-  providerId: plan.provider,
-  status: "running" as const,
-  publications: { status: "unknown" as const },
-  lastStartedAt: DateTime.toDate(DateTime.makeUnsafe(0)),
-  containerId: String(service),
-});
 const shopOwner = {
   id: AppId.make("shop"),
   ownerKey: appIdentityKey("owner", AbsolutePath.make("/srv/shop")),
@@ -156,8 +136,8 @@ describe("router app network reconcile", () => {
       code: "LANDO_ROUTER_APP_NETWORK_FAILED",
       context: { owner: "shop", networks: "lando-blog,lando-cart" },
     });
-    expect(warnings[0]?.remediation).toContain("`lando destroy`");
-    expect(warnings[0]?.remediation).toContain("`lando destroy --root <path>`");
+    expect(warnings[0]?.remediation).toContain("`lando destroy --keep-data`");
+    expect(warnings[0]?.remediation).toContain("`lando destroy --root <path> --keep-data`");
     expect(warnings[0]?.body).toContain("lando-blog: connect refused.");
     expect(warnings[0]?.body).toContain("lando-cart: not owned.");
   });
@@ -206,35 +186,4 @@ describe("router app network reconcile", () => {
     );
     expect(calls).toEqual(["apply routes", "reconcile"]);
   });
-
-  test.each([
-    { services: [routerService], failed: false, reconciles: true },
-    { services: [routerService], failed: true, reconciles: true },
-    { services: [web], failed: false, reconciles: false },
-  ])(
-    "a global start or rebuild that applied the router reconciles as the global app (failed=$failed)",
-    async ({ services, failed, reconciles }) => {
-      const { router, calls } = recordingRouter(
-        Effect.succeed({ failed: [{ network: "lando-shop", reason: "refused." }] }),
-      );
-      const completion = completeStartup({
-        policy: "global-groups",
-        operation: "rebuild",
-        provider: { ...TestRuntimeProvider, inspect: (target) => Effect.succeed(running(target.service)) },
-        router,
-        outcome: {
-          builtPlan: { ...plan, services: Object.fromEntries(services.map((s) => [s.name, s])) },
-          services,
-          failures: failed ? [{ names: ["mailpit"], error: new Error("apply failed") }] : [],
-        },
-      });
-      const warnings = await run(Effect.exit(completion).pipe(withGlobalActivationScope));
-      expect(calls).toEqual([...(failed ? [] : ["remove routes"]), ...(reconciles ? ["reconcile"] : [])]);
-      expect(warnings).toEqual(
-        reconciles
-          ? [expect.objectContaining({ context: expect.objectContaining({ owner: "global" }) })]
-          : [],
-      );
-    },
-  );
 });

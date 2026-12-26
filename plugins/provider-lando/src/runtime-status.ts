@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 
 import type { PodmanApiClient } from "@lando/container-runtime/engine-api";
+import type { HostTeardownResult } from "@lando/sdk/plugins";
 import { Effect } from "effect";
 import {
   type ManagedRuntimeServicePaths,
@@ -102,5 +103,9 @@ export const probeRuntimeServiceStatus = Effect.fn("ProviderLando.probeRuntimeSe
 
 export const teardownRuntimeService = (params: {
   readonly paths: ManagedRuntimeServicePaths;
-}): Effect.Effect<{ readonly terminated: boolean; readonly pid?: number }> =>
-  terminateOwnedRuntimeService(buildManagedRuntimeServiceSpec(params.paths));
+  readonly env?: Readonly<Record<string, string | undefined>>;
+}): Effect.Effect<HostTeardownResult> =>
+  terminateOwnedRuntimeService(
+    buildManagedRuntimeServiceSpec(params.paths),
+    params.env === undefined ? {} : { env: params.env },
+  );

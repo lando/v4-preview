@@ -1,5 +1,5 @@
 import type { RecipeSource } from "@lando/sdk/schema";
-import { composerTool, createProjectTool, phpOption, phpTool } from "../source-php.ts";
+import { createProjectTool, phpOption, phpTool } from "../source-php.ts";
 import { defaultRoutes } from "../source-web.ts";
 
 export const source = {
@@ -11,7 +11,7 @@ export const source = {
   tags: ["lemp", "php", "nginx", "mariadb"],
   options: { php: phpOption },
   config: {
-    runtime: 4,
+    lando: "^4",
     primary: "appserver",
     services: {
       web: { type: "nginx", backend: "appserver", webroot: ".", routes: defaultRoutes },
@@ -23,7 +23,7 @@ export const source = {
       },
       database: { type: "mariadb" },
     },
-    tooling: { composer: composerTool, "create-project": createProjectTool, php: phpTool },
+    tooling: { "create-project": createProjectTool, php: phpTool },
   },
   messages: [{ text: "Run 'lando start' inside the new app directory to bring the LEMP stack up." }],
 } as const satisfies RecipeSource;

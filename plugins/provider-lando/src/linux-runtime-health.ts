@@ -1,5 +1,6 @@
 import { rm } from "node:fs/promises";
 import type { PodmanApiClient } from "@lando/container-runtime/engine-api";
+import type { ManagedPodmanNetwork } from "@lando/container-runtime/podman/managed-invocation";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { Effect, Schema } from "effect";
 import type { LinuxRuntimeFilesystem, RuntimeGenerationStore } from "./linux-runtime-generation.ts";
@@ -17,8 +18,14 @@ export interface LinuxRuntimeHealthDeps {
   readonly socketPath: string;
   readonly pidPath: string;
   readonly runtimeBundleVersion?: string;
+  /** Invocation environment used for the managed service spec and launch identity. */
+  readonly env?: Readonly<Record<string, string | undefined>>;
   /** The installed runtime schedules healthchecks in the service, so its launch opts in. */
   readonly serviceHealthchecks?: boolean;
+  /** The configured network settings the running service must have been launched with. */
+  readonly network?: ManagedPodmanNetwork;
+  /** When this process read its config; it keeps network settings that come from a later read. */
+  readonly configReadAt?: number;
   readonly generationStore?: RuntimeGenerationStore;
   readonly bootIdReader?: () => Effect.Effect<string, unknown>;
   readonly pidNamespaceReader?: () => Effect.Effect<string, unknown>;
@@ -95,7 +102,8 @@ const currentRuntimeIsOwned = Effect.fnUntraced(function* (
   const serviceProcess = yield* deps.serviceRunner.isServiceProcess?.(pid, spec) ?? Effect.succeed(false);
   if (serviceProcess) yield* verifyRuntimeDirectoryTransition(deps);
   return (
-    serviceProcess && (yield* recordedLaunchMatchesSpec(deps.pidPath, pid, spec, deps.runtimeBundleVersion))
+    serviceProcess &&
+    (yield* recordedLaunchMatchesSpec(deps.pidPath, pid, spec, deps.runtimeBundleVersion, deps.configReadAt))
   );
 });
 

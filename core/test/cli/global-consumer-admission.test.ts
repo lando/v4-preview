@@ -46,6 +46,10 @@ import { makeStateStore } from "@lando/state-store/service";
 import { DateTime, Deferred, Effect, Exit, Fiber, Layer, Stream } from "effect";
 import { makeHarness } from "../_support/ensure-global-harness.ts";
 
+// Catches a hang in the lock interleavings, never a slow runner: the OS-backed lock waits on the
+// real clock. These tests end their own 70 s limit later, so cleanup still runs.
+const hangDeadlineMs = 60_000;
+
 const setEnabled = (enabled: boolean) =>
   Effect.gen(function* () {
     const bucket = yield* globalPolicyBucket();
@@ -63,10 +67,12 @@ const emptySnapshotsLayer = Layer.succeed(
   DataMover,
   DataMover.of({
     transfer: () => Effect.die("unexpected transfer"),
-    transferStream: () => Stream.die("unexpected transferStream"),
+    prepareServiceTransfer: () => Effect.die("unexpected prepareServiceTransfer"),
+    transferWithProgress: () => Stream.die("unexpected transferWithProgress"),
     read: () => Stream.die("unexpected read"),
     snapshot: () => Effect.die("unexpected snapshot"),
     restore: () => Effect.die("unexpected restore"),
+    upgradeVolume: () => Effect.die("unexpected upgrade"),
     listSnapshots: () => Effect.succeed([]),
     resolveSnapshot: () => Effect.die("unexpected resolveSnapshot"),
     removeSnapshot: () => Effect.die("unexpected removeSnapshot"),
@@ -92,10 +98,7 @@ const withFixture = async (
   process.env.LANDO_USER_CACHE_ROOT = join(root, "cache");
   try {
     await mkdir(join(root, "conf"), { recursive: true });
-    await writeFile(
-      join(root, "conf", "config.yml"),
-      "defaultProviderId: docker\nrouter:\n  enabled: false\n",
-    );
+    await writeFile(join(root, "conf", "config.yml"), "defaultProvider: docker\nrouter:\n  enabled: false\n");
     await body(await fixtureAt(root, modules, services));
   } finally {
     if (before.data === undefined) Reflect.deleteProperty(process.env, "LANDO_USER_DATA_ROOT");
@@ -165,7 +168,7 @@ const scratchLayerFor = async (
     readonly order: string[];
   },
 ) => {
-  await writeFile(join(f.plan.root, ".lando.yml"), "name: source\nruntime: 4\nservices: {}\n");
+  await writeFile(join(f.plan.root, ".lando.yml"), "name: source\nservices: {}\n");
   const planner = await Effect.runPromise(AppPlanner.pipe(Effect.provide(f.layer)));
   const registry = await Effect.runPromise(RuntimeProviderRegistry.pipe(Effect.provide(f.layer)));
   const events = await Effect.runPromise(EventService.pipe(Effect.provide(f.layer)));
@@ -190,7 +193,7 @@ const scratchLayerFor = async (
     Layer.succeed(
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
-        ...registry,
+        base: registry,
         select: (target) =>
           registry.select(target).pipe(
             Effect.map((provider) => ({
@@ -281,12 +284,12 @@ test("start-first admission holds policy exclusion through consumer readiness", 
               : events.publish(event),
         }),
         Effect.provide(f.layer),
-        Effect.timeout("3 seconds"),
+        Effect.timeout(hangDeadlineMs),
       ),
     );
     expect(order).toEqual(["apply", "ready", "disabled"]);
   });
-});
+}, 70_000);
 
 test("disable-first admission rejects user activation without provider apply", async () => {
   await withFixture(async (f) => {
@@ -351,7 +354,7 @@ test("selected restart rechecks policy after its pre-restart hook before stoppin
         Effect.provideService(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            ...registry,
+            base: registry,
             resolveAppliedPlan: (root) =>
               root === f.plan.root ? Effect.succeed(f.plan) : registry.resolveAppliedPlan(root),
             appliedPlansFor: (root, options) =>
@@ -466,10 +469,10 @@ test("aborting an admitted consumer releases the global guard and joins body fin
           yield* Deferred.await(finalized);
           yield* withGlobalMutation(Effect.void);
         }),
-      ).pipe(Effect.provide(f.layer), Effect.timeout("3 seconds")),
+      ).pipe(Effect.provide(f.layer), Effect.timeout(hangDeadlineMs)),
     );
   });
-});
+}, 70_000);
 
 test("nonconsumers bypass global admission entirely", async () => {
   await withFixture(async (f) => {
@@ -648,7 +651,7 @@ test("descendant policy operation without inherited holder environment refuses t
               stdout: "pipe",
               stderr: "pipe",
             });
-            const deadline = setTimeout(() => child.kill(), 5000);
+            const deadline = setTimeout(() => child.kill(), hangDeadlineMs / 2);
             const [code, output, error] = await Promise.all([
               child.exited,
               new Response(child.stdout).text(),
@@ -670,13 +673,13 @@ test("descendant policy operation without inherited holder environment refuses t
             });
             expect(result.applies).toBe(0);
           }),
-        ).pipe(Effect.provide(f.layer), Effect.timeout("7 seconds")),
+        ).pipe(Effect.provide(f.layer), Effect.timeout(hangDeadlineMs)),
       );
     } finally {
       await rm(modules, { recursive: true, force: true });
     }
   });
-});
+}, 70_000);
 
 test("unrelated nested policy changes remain allowed during activation", async () => {
   await withFixture(
@@ -798,13 +801,13 @@ test("bound scratch SDK admission reenters the caller guard and excludes disable
           expect(handle.app.root).toBe(f.plan.root);
           expect(handle.id).not.toBe(f.plan.id);
         }),
-      ).pipe(Effect.provide(layer), Effect.timeout("4 seconds")),
+      ).pipe(Effect.provide(layer), Effect.timeout(hangDeadlineMs)),
     );
     expect(gates.order[0]).toBe("scratch-apply");
     expect(gates.order).toContain("scratch-ready");
     expect(gates.order.at(-1)).toBe("disabled");
   });
-});
+}, 70_000);
 
 test("bound scratch SDK refuses disabled globals before direct provider activation", async () => {
   await withFixture(async (f) => {
@@ -818,7 +821,7 @@ test("bound scratch SDK refuses disabled globals before direct provider activati
             .acquire({ source: { kind: "fork" }, isolate: "cwd", detached: true, keepOnFailure: true })
             .pipe(Effect.result);
         }),
-      ).pipe(Effect.provide(layer), Effect.timeout("4 seconds")),
+      ).pipe(Effect.provide(layer), Effect.timeout(hangDeadlineMs)),
     );
     expect(result).toMatchObject({
       _tag: "Failure",
@@ -826,7 +829,7 @@ test("bound scratch SDK refuses disabled globals before direct provider activati
     });
     expect(f.harness.applyCalls).toEqual([]);
   });
-});
+}, 70_000);
 
 test("sibling callbacks sharing a held coordinator observe activation reservations and their cleanup", async () => {
   await withFixture(async (f) => {
@@ -870,10 +873,10 @@ test("sibling callbacks sharing a held coordinator observe activation reservatio
             ).toBe(true);
           }),
         ),
-      ).pipe(Effect.provide(f.layer), Effect.timeout("5 seconds")),
+      ).pipe(Effect.provide(f.layer), Effect.timeout(hangDeadlineMs)),
     );
   });
-});
+}, 70_000);
 
 test("a completed sibling activation invalidates the earlier consumer scan before policy commit", async () => {
   await withFixture(async (f) => {
@@ -888,7 +891,9 @@ test("a completed sibling activation invalidates the earlier consumer scan befor
     const releaseActivation = Deferred.makeUnsafe<void>();
     let pause = true;
     const guarded = makeTestRuntimeProviderRegistry({
-      ...registry,
+      base: registry,
+      // Pause only the policy scan. Activation must still be able to read its own receipt.
+      readAppliedPlanStrict: registry.readAppliedPlanStrict,
       appliedStateInventory: () =>
         Effect.suspend(() => {
           const plans = [...new Map(f.harness.applyCalls.map((call) => [call.plan.id, call.plan])).values()];
@@ -941,11 +946,11 @@ test("a completed sibling activation invalidates the earlier consumer scan befor
       ).pipe(
         Effect.provideService(RuntimeProviderRegistry, guarded),
         Effect.provide(f.layer),
-        Effect.timeout("5 seconds"),
+        Effect.timeout(hangDeadlineMs),
       ),
     );
   });
-});
+}, 70_000);
 
 test("policy cleanup keeps its claim until completion and refuses sibling enable or activation", async () => {
   await withFixture(async (f) => {
@@ -957,7 +962,7 @@ test("policy cleanup keeps its claim until completion and refuses sibling enable
     const resume = Deferred.makeUnsafe<void>();
     let intercept = true;
     const guarded = makeTestRuntimeProviderRegistry({
-      ...registry,
+      base: registry,
       select: (target) =>
         registry.select(target).pipe(
           Effect.map((provider) => ({
@@ -1015,8 +1020,8 @@ test("policy cleanup keeps its claim until completion and refuses sibling enable
       ).pipe(
         Effect.provideService(RuntimeProviderRegistry, guarded),
         Effect.provide(f.layer),
-        Effect.timeout("5 seconds"),
+        Effect.timeout(hangDeadlineMs),
       ),
     );
   });
-});
+}, 70_000);

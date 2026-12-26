@@ -23,13 +23,16 @@ export interface ExecutableCommandFlagSpec {
   readonly default?: ExecutableCommandValue | undefined;
   readonly multiple?: boolean;
   readonly options?: ReadonlyArray<string>;
+  /** True when the flag carries secret material that must stay masked in lifecycle events, logs, and MCP. */
+  readonly sensitive?: boolean;
   /**
    * Optional per-value parser.
    *
    * Invoked once per supplied scalar occurrence after primitive conversion
    * (string / number / boolean) and before options validation. May return a
    * value synchronously or via `Promise`. A throw or rejection surfaces as
-   * `CommandInputValidationError`.
+   * `CommandInputValidationError`. The message of a thrown `Error` is shown to
+   * the user, except for a `sensitive` flag.
    */
   readonly parse?: (input: string) => unknown | Promise<unknown>;
 }
@@ -42,6 +45,8 @@ export interface ExecutableCommandArgSpec {
   readonly default?: ExecutableCommandValue | undefined;
   readonly options?: ReadonlyArray<string>;
   readonly multiple?: boolean;
+  /** True when the positional arg carries secret material that must stay masked in logs, events, and MCP. */
+  readonly sensitive?: boolean;
   /**
    * The bare value `-` selects the CLI process stream as the command's data payload.
    * Only non-multiple string/option args may declare this, once per stream per command.
@@ -97,7 +102,12 @@ export interface ExecutableCommandSpec<
   readonly summary?: string;
   readonly namespace: ExecutableCommandNamespace;
   readonly bootstrap: BootstrapLevel;
-  /** The CLI owns `yes` (`--yes`/`-y`). Declare it as a plain `type: "boolean"` flag defaulting to false; any other `yes` declaration fails to load. */
+  /**
+   * The CLI owns `yes` (`--yes`/`-y`) and adds it to a command whose manifest declares
+   * `destructive: true` or `destructive: when-needed`. Declare it only to describe it or to use it
+   * for something else, as a plain `type: "boolean"` flag defaulting to false; any other `yes`
+   * declaration fails to load.
+   */
   readonly flags?: Readonly<Record<string, ExecutableCommandFlagSpec>>;
   readonly args?: Readonly<Record<string, ExecutableCommandArgSpec>>;
   readonly strict?: boolean;

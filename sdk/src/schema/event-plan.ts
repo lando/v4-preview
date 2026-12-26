@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import { Environment } from "./environment-value.ts";
 import { PortablePath, ToolingVarLiteral } from "./primitives.ts";
+import { userNamedKeys } from "./user-named-keys.ts";
 
 const forbidden = Schema.optionalKey(Schema.Never);
 export const EventCommandInputValue = Schema.Union([
@@ -66,24 +67,25 @@ const target = {
   user: Schema.optionalKey(Schema.String),
   ephemeral: Schema.optionalKey(Schema.Boolean),
 };
-const cmd = { ...target, cmd: Schema.String, task: forbidden, command: forbidden };
+const cmd = { ...target, cmd: Schema.String, task: forbidden, lando: forbidden };
 const task = {
   ...tail,
   cmd: forbidden,
   task: Schema.String,
-  command: forbidden,
+  lando: forbidden,
   vars: Schema.optionalKey(Schema.Record(Schema.String, ToolingVarLiteral)),
+  flags: Schema.optionalKey(Schema.Struct({ yes: Schema.optionalKey(Schema.Boolean) })),
 };
 const command = {
   ...tail,
   cmd: forbidden,
   task: forbidden,
-  command: Schema.String,
+  lando: Schema.String,
   flags: Schema.optionalKey(Schema.Record(Schema.String, EventCommandInputValue)),
   args: Schema.optionalKey(Schema.Record(Schema.String, EventCommandInputValue)),
   raw: Schema.optionalKey(Schema.Array(Schema.String)),
 };
-const deferredCmd = { ...target, cmd: forbidden, task: forbidden, command: forbidden, defer: Schema.String };
+const deferredCmd = { ...target, cmd: forbidden, task: forbidden, lando: forbidden, defer: Schema.String };
 
 export const CompiledEventStep = Schema.Union([
   Schema.String,
@@ -136,6 +138,7 @@ export const EventStepPlan = Schema.Struct({
 export type EventStepPlan = typeof EventStepPlan.Type;
 
 export const EventsPlan = Schema.Record(Schema.String, Schema.Array(EventStepPlan)).annotate({
+  ...userNamedKeys,
   identifier: "EventsPlan",
   title: "Events Plan",
   description:

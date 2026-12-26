@@ -13,7 +13,7 @@
   "type": "module",
   "private": true,
   "engines": {
-    "bun": ">=1.4.5"
+    "bun": ">=1.5.0"
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -23,6 +23,9 @@
     "./local-ca-trust": "./src/local-ca-trust.ts",
     "./network-trust": "./src/network-trust.ts",
     "./downloader": "./src/downloader.ts",
+    "./downloader-errors": "./src/downloader-errors.ts",
+    "./downloader-failure": "./src/downloader-failure.ts",
+    "./downloader-transient": "./src/downloader-transient.ts",
     "./tls-peer": "./src/tls-peer.ts",
     "./transport-failure": "./src/transport-failure.ts"
   },
@@ -37,6 +40,6 @@
     "build": "tsc -b",
     "clean": "rm -rf dist .tsbuildinfo",
     "test": "bun --cwd=.. test ./http-client/test",
-    "typecheck": "tsc -b"
+    "typecheck": "bun check --no-script -b -i"
   }
 }

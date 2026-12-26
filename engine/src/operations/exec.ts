@@ -17,6 +17,7 @@ import {
   StreamFrameSink,
   type StreamFrameSinkShape,
   collectExecStream,
+  execContainerEndedWarning,
 } from "@lando/sdk/services";
 import { Effect, type Option, type Stream } from "effect";
 import { withAgentContextEnv } from "../config/agent-env.ts";
@@ -24,6 +25,7 @@ import { resolveAgentEnvForwardAllowlist } from "../config/agent-env-policy.ts";
 import { withTerminalEnv } from "../config/terminal-env.ts";
 import { type ResolvedAppTarget, loadUserLandofileAt, planExistingApp } from "../landofile/app-resolution.ts";
 import { requireOwningEngine } from "../providers/app-placement.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { appliedAppPlan, selectCommandIdentity } from "../services/execution-identity.ts";
 import { HostExecutionDefaults, resolveScopedInvocationCwd } from "../services/host-execution-context.ts";
 import { registerPlanRedaction } from "../services/plan-redaction.ts";
@@ -165,10 +167,13 @@ export const execServiceCommand = Effect.fn("AppOperation.execServiceCommand")(f
     ...(inheritStdin(options) ? { stdin: "inherit", stdinStream: options.stdinStream } : {}),
     ...(options.signal === undefined ? {} : { signal: options.signal }),
   };
-  return yield* collectExecStream(provider.execStream(target, spec), sink, {
+  const { containerEnded, ...result } = yield* collectExecStream(provider.execStream(target, spec), sink, {
     signal: options.signal,
     failure: () => execExitUnobserved(provider.id, target.service),
   });
+  if (containerEnded !== undefined)
+    yield* publishCommandWarnings([execContainerEndedWarning(String(service.name), containerEnded)]);
+  return result;
 }, Effect.scoped);
 
 export const execApp = Effect.fn("AppOperation.exec")(function* (

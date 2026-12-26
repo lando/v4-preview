@@ -9,7 +9,12 @@ import { type ImagePullProgressEvent, LandoEvent as LandoEventSchema } from "@la
 import { DateTime, Effect, Exit, Schema, Stream } from "effect";
 import type { PullDialect } from "../src/dialect.ts";
 import { dockerPullDialect, libpodPullDialect, parseImageReference } from "../src/dialect.ts";
-import type { EngineHttpApi, EngineHttpRequest, EngineHttpResponse } from "../src/engine-api.ts";
+import type {
+  EngineHttpApi,
+  EngineHttpRequest,
+  EngineHttpResponse,
+  ProviderErrorContext,
+} from "../src/engine-api.ts";
 import type { PullFailureKind } from "../src/image-pull.ts";
 import {
   buildImagePullRequest,
@@ -642,6 +647,8 @@ describe("pull failure handling", () => {
     ["requested access to the resource is denied", "denied"],
     ["MANIFEST_UNKNOWN: manifest missing", "manifest-unknown"],
     ["NAME_UNKNOWN: repository missing", "name-unknown"],
+    ["proxyconnect tcp: dial tcp 10.0.0.1:3128: connect: connection refused", "proxy"],
+    ['pinging registry: Get "https://registry/v2/": Proxy Authentication Required', "proxy"],
     ["lookup registry.invalid: no such host", "no-such-host"],
     ["dial tcp 127.0.0.1:443: connection refused", "connection-refused"],
     ["request timed out", "timeout"],
@@ -668,6 +675,7 @@ describe("pull failure handling", () => {
     },
     { message: "repository name must be lowercase", expected: "invalid-reference" },
     { message: "invalid image reference", expected: "invalid-reference" },
+    { message: "Proxy Authentication Required", expected: "generic" },
     { message: "manifest unknown", expected: "generic" },
     { message: "no such host", expected: "generic" },
     { message: "connection refused", expected: "generic" },
@@ -679,6 +687,28 @@ describe("pull failure handling", () => {
       expect(classifyPullFailure(message)).toBe(expected);
     });
   }
+
+  test.each([
+    ["tls: failed to verify certificate: x509: certificate signed by unknown authority", true],
+    ["proxyconnect tcp: dial tcp: lookup proxy.corp: no such host", true],
+    ["Proxy Authentication Required", true],
+    ["dial tcp 10.0.0.1:443: i/o timeout", true],
+    ["manifest unknown", false],
+    ["unauthorized: authentication required", false],
+  ])("a pull that fails with %s gets the engine's own network advice: %p", async (error, expected) => {
+    const pullNetworkRemediation = "Change this engine's network settings.";
+    const pull = (ctx: ProviderErrorContext) =>
+      Effect.runPromise(
+        pullImage(
+          { stream: () => Stream.fromIterable([bytes(`${JSON.stringify({ error })}\n`)]) },
+          "registry.internal/team/img:1.0",
+          { ctx, dialect: libpodPullDialect },
+        ).pipe(Effect.flip),
+      );
+    const advised = await pull({ ...landoCtx, pullNetworkRemediation });
+    expect(advised.remediation === pullNetworkRemediation).toBe(expected);
+    if (!expected) expect(advised.remediation).toBe((await pull(landoCtx)).remediation);
+  });
 
   test("uses registry-auth remediation and redacts an in-stream failure", async () => {
     // Given
@@ -784,7 +814,7 @@ describe("pull failure handling", () => {
     );
 
     // Then
-    expect(failure).toBeInstanceOf(ProviderInternalError);
+    expect(failure).toBeInstanceOf(ProviderUnavailableError);
     const serialized = JSON.stringify({ message: failure.message, details: failure.details });
     const inspected = inspect({ message: failure.message, details: failure.details });
     for (const text of [serialized, inspected]) {

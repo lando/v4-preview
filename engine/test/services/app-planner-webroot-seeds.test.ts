@@ -15,7 +15,6 @@ test.each([false, true])(
     // Given a resolver with an implicit normalized root and a declaration replaced by planner seeding.
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "webroot-seeds",
-      runtime: 4,
       services: {
         web: {
           type: "seed-context",
@@ -49,16 +48,19 @@ test.each([false, true])(
           Effect.provideService(PluginRegistry, {
             ...registry,
             loadServiceType: () => Effect.succeed(type),
-            loadServiceFeature: (id) =>
+            loadServiceFeature: (id, requestedBy) =>
               id === "lando.ssh-agent"
                 ? Effect.succeed({
-                    id,
-                    priority: 100,
-                    schema: Schema.Unknown,
-                    validateEffective: () => Effect.succeed({ handledServiceFields: ["webroot"] }),
-                    apply: () => Effect.void,
+                    pluginId: "test",
+                    definition: {
+                      id,
+                      priority: 100,
+                      schema: Schema.Unknown,
+                      validateEffective: () => Effect.succeed({ handledServiceFields: ["webroot"] }),
+                      apply: () => Effect.void,
+                    },
                   })
-                : registry.loadServiceFeature(id),
+                : registry.loadServiceFeature(id, requestedBy),
           }),
         );
       }).pipe(Effect.provide(PluginRegistryLayer.layer)),

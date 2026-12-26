@@ -1,4 +1,4 @@
-import { appendFile, lstat as nodeLstat, rename } from "node:fs/promises";
+import { appendFile, lstat as nodeLstat, mkdir as nodeMkdir, rename } from "node:fs/promises";
 import { FileIoError, FileNotFoundError, FilePermissionError } from "@lando/sdk/errors";
 import { type FileStat, FileSystem, type FileSystemError } from "@lando/sdk/services";
 import { writeFileAtomic } from "@lando/state-store/atomic";
@@ -87,7 +87,8 @@ export const writeAtomicFile = async (
   path: string,
   content: string | Uint8Array,
   replace: AtomicReplace = rename,
-): Promise<void> => writeFileAtomic(path, content, { renameFile: replace });
+  options: { readonly mode?: 0o644 | 0o755 } = {},
+): Promise<void> => writeFileAtomic(path, content, { ...options, renameFile: replace });
 
 const stat = async (path: string): Promise<FileStat> => {
   // Bun.file(path).exists() returns false for directories, so stat directly.
@@ -138,9 +139,7 @@ const lstat = async (path: string): Promise<FileStat> => {
 };
 
 const mkdir = async (path: string): Promise<void> => {
-  const marker = joinPath(path, `.lando-mkdir-${crypto.randomUUID()}`);
-  await Bun.write(marker, "");
-  await Bun.file(marker).delete();
+  await nodeMkdir(path, { recursive: true, mode: 0o755 });
 };
 
 const readDir = async (path: string): Promise<ReadonlyArray<string>> => {
@@ -186,10 +185,10 @@ const fileSystemService: Context.Service.Shape<typeof FileSystem> = FileSystem.o
       try: () => appendFile(path, content),
       catch: mapFileError(path, `Failed to append to ${path}`),
     }),
-  writeAtomic: (path, content) =>
+  writeAtomic: (path, content, options) =>
     Effect.uninterruptible(
       Effect.tryPromise({
-        try: () => writeAtomicFile(path, content),
+        try: () => writeAtomicFile(path, content, rename, options),
         catch: mapFileError(path, `Failed to write ${path}`),
       }),
     ),

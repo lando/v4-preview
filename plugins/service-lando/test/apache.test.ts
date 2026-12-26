@@ -111,8 +111,7 @@ describe("apache ServiceType", () => {
       { kind: "internal", port: 80, protocol: "http", name: "web", primary: true },
     ]);
     expect(plan.healthcheck).toEqual({
-      kind: "command",
-      command: tcpProbe(80, 10).command,
+      kind: "tcp",
       target: { port: 80, transport: "tcp", names: [], primary: false },
       intervalSeconds: 10,
       timeoutSeconds: 5,
@@ -127,7 +126,7 @@ describe("apache ServiceType", () => {
     expect(plan.endpoints).toEqual([
       { kind: "internal", port: 8080, protocol: "http", name: "backend", primary: true },
     ]);
-    expect(plan.healthcheck?.kind).toBe("command");
+    expect(plan.healthcheck?.kind).toBe("tcp");
     expect(plan.healthcheck).toEqual(tcpProbe(8080, 10));
     expect(apacheDirectives(plan.command)).toContain("Listen 8080");
     expect(plan.environment).toMatchObject({
@@ -226,7 +225,7 @@ describe("apache ServiceType", () => {
 
   test("applies AllowOverride All to both plain and TLS virtual hosts when certs is true", async () => {
     // Given / When
-    const plan = await composeApachePlan({ type: "apache", allowOverride: true, certs: true });
+    const plan = await composeApachePlan({ type: "apache", allowOverride: true, tls: { cert: true } });
 
     // Then
     const directives = apacheDirectives(plan.command);
@@ -310,9 +309,9 @@ describe("apache ServiceType", () => {
 
   test("rejects line breaks in an authored webroot before generating Apache config", async () => {
     // Given / When / Then
-    expect(composeApachePlan({ type: "apache", webroot: "/app/public\nRequire all denied" })).rejects.toThrow(
-      /Apache webroot must be a path relative to the app mount/,
-    );
+    await expect(
+      composeApachePlan({ type: "apache", webroot: "/app/public\nRequire all denied" }),
+    ).rejects.toThrow(/Apache webroot must be a path relative to the app mount/);
   });
 
   test("user environment overrides Apache feature defaults after lando.env applies", async () => {

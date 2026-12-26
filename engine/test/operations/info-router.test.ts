@@ -158,6 +158,7 @@ test("round trips actual info without redundant fields or runtime leakage", asyn
     "health",
     "hostnames",
     "primary",
+    "processUser",
     "provider",
     "readiness",
     "routes",

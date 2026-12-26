@@ -102,7 +102,6 @@ const providerLandoCapabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -137,7 +136,6 @@ const slowBindMountCapabilities: ProviderCapabilities = {
 
 const landofileFixture: LandofileShape = {
   name: "myapp",
-  runtime: 4,
   services: {
     [ServiceName.make("web")]: {
       home: false,
@@ -314,7 +312,10 @@ test("gpg opt-in fails planning without agentSocket", async () => {
 
 test("seeds lando.ssh-agent with the resolved mode and records it in the plan extension", async () => {
   // Given
-  const landofile = { ...landofileFixture, sshAgent: { sidecar: false, socket: "/private/agent.sock" } };
+  const landofile = {
+    ...landofileFixture,
+    sshAgent: { mode: "host" as const, socket: "/private/agent.sock" },
+  };
   // When
   const result = await plan(landofile, {
     ...providerLandoCapabilities,
@@ -331,7 +332,7 @@ test("seeds lando.ssh-agent with the resolved mode and records it in the plan ex
 
 test("fails CapabilityError when host mode provider lacks agentSocket", async () => {
   // Given / When
-  const exit = await planExit({ ...landofileFixture, sshAgent: { sidecar: false } });
+  const exit = await planExit({ ...landofileFixture, sshAgent: { mode: "host" } });
   // Then
   expect(Exit.isFailure(exit)).toBe(true);
   if (Exit.isFailure(exit)) {
@@ -340,12 +341,12 @@ test("fails CapabilityError when host mode provider lacks agentSocket", async ()
       feature: "lando.ssh-agent",
       capability: "agentSocket",
       service: "web",
-      remediation: expect.stringContaining("sshAgent.sidecar"),
+      remediation: expect.stringContaining("sshAgent.mode"),
     });
   }
 });
 
-test("sidecar mode plans without agentSocket and retains intent", async () => {
+test("managed mode plans without agentSocket and keeps its recorded plan value", async () => {
   // Given / When
   const result = await plan(landofileFixture);
   // Then
@@ -366,8 +367,8 @@ const planWithFileSystem = (landofile: LandofileShape) =>
     ),
   );
 
-const configLayer = (defaultProviderId: ProviderId | null) => {
-  const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProviderId, telemetry: { enabled: false } });
+const configLayer = (defaultProvider: ProviderId | null) => {
+  const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProvider, telemetry: { enabled: false } });
   const load = Effect.succeed(config);
   return Layer.succeed(
     ConfigService,
@@ -381,7 +382,7 @@ const configLayer = (defaultProviderId: ProviderId | null) => {
 
 const planWithConfig = (
   landofile: LandofileShape,
-  defaultProviderId: ProviderId | null,
+  defaultProvider: ProviderId | null,
   providerCapabilities = providerLandoCapabilities,
 ) =>
   Effect.runPromise(
@@ -390,7 +391,7 @@ const planWithConfig = (
     ).pipe(
       Effect.provide(AppPlannerLayer.layer.pipe(Layer.provide(pathsServiceLayer()))),
       Effect.provide(PluginRegistryLayer.layer),
-      Effect.provide(configLayer(defaultProviderId)),
+      Effect.provide(configLayer(defaultProvider)),
     ),
   );
 
@@ -493,7 +494,7 @@ const customPluginRegistry = {
       }),
     );
   },
-  loadServiceFeature: (id: string) => {
+  loadServiceFeature: (id: string, requestedBy: string) => {
     const feature = [
       appMountOnlyServiceType.testFeature,
       socketOnlyServiceType.testFeature,
@@ -502,12 +503,12 @@ const customPluginRegistry = {
     return feature === undefined
       ? Effect.fail(
           new PluginLoadError({
-            message: `Service feature ${id} is not registered.`,
+            message: `Service feature ${id} requested by ${requestedBy} is not registered.`,
             pluginName: id,
             remediation: "Install or register the plugin, then retry.",
           }),
         )
-      : Effect.succeed(feature);
+      : Effect.succeed({ definition: feature, pluginId: "test" });
   },
   loadAppFeature: (id: string) =>
     Effect.fail(
@@ -638,7 +639,6 @@ describe("AppPlannerLayer.layer", () => {
         );
         let landofile = Schema.decodeUnknownSync(LandofileShape)({
           name: "global-plan-cache",
-          runtime: 4,
           services: { web: { type: "nginx", home: false } },
         });
         const execute = () =>
@@ -664,7 +664,7 @@ describe("AppPlannerLayer.layer", () => {
               : setting === "scanner"
                 ? { scanner: { path: "/global-ready" } }
                 : setting === "sshAgent"
-                  ? { sshAgent: { sidecar: false } }
+                  ? { sshAgent: { mode: "host" } }
                   : setting === "globalSocket"
                     ? { sshAgent: { socket: "/private/global.sock" } }
                     : {}),
@@ -710,7 +710,6 @@ describe("AppPlannerLayer.layer", () => {
       // Given
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "router-plan",
-        runtime: 4,
         ...(enabled ? {} : { router: { enabled: false } }),
         services: { web: { type: "nginx", home: false } },
       });
@@ -728,7 +727,6 @@ describe("AppPlannerLayer.layer", () => {
       // Given
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "scanner-plan",
-        runtime: 4,
         services: { web: { type: "nginx", home: false, scanner } },
       });
       // When
@@ -758,7 +756,6 @@ describe("AppPlannerLayer.layer", () => {
     };
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "scanner-type-plan",
-      runtime: 4,
       services: { worker: { type: serviceType.id, image: "alpine:3.22", home: false } },
     });
     // When
@@ -797,7 +794,6 @@ describe("AppPlannerLayer.layer", () => {
       const appPlan = await plan(
         Schema.decodeUnknownSync(LandofileShape)({
           name: "logs-app",
-          runtime: 4,
           services: { web: { type: "apache" } },
         }),
       );
@@ -813,7 +809,6 @@ describe("AppPlannerLayer.layer", () => {
       const appPlan = await plan(
         Schema.decodeUnknownSync(LandofileShape)({
           name: "logs-app",
-          runtime: 4,
           services: {
             web: {
               type: "apache",
@@ -844,7 +839,6 @@ describe("AppPlannerLayer.layer", () => {
       const appPlan = await plan(
         Schema.decodeUnknownSync(LandofileShape)({
           name: "logs-app",
-          runtime: 4,
           services: { web: { type: "apache" } },
         }),
       );
@@ -897,7 +891,6 @@ describe("AppPlannerLayer.layer", () => {
       // Given
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "php-logs-app",
-        runtime: 4,
         services: { appserver: { type: "php:8.2", via: "fpm" } },
       });
       // When
@@ -931,7 +924,6 @@ describe("AppPlannerLayer.layer", () => {
       // Given
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "compose-build",
-        runtime: 4,
         services: {
           worker: {
             type: "socket-only",
@@ -966,7 +958,6 @@ describe("AppPlannerLayer.layer", () => {
       const specInline = "FROM scratch\nLABEL purpose=test\n";
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "inline-compose-build",
-        runtime: 4,
         services: {
           worker: {
             type: "socket-only",
@@ -991,7 +982,6 @@ describe("AppPlannerLayer.layer", () => {
       // Given
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "artifact-build-scripts",
-        runtime: 4,
         services: {
           worker: { type: "socket-only", home: false, build: { artifact: "install-dependencies" } },
         },
@@ -1020,7 +1010,6 @@ describe("AppPlannerLayer.layer", () => {
       // Given
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "artifact-git-sources",
-        runtime: 4,
         services: {
           worker: {
             type: "socket-only",
@@ -1083,7 +1072,6 @@ describe("AppPlannerLayer.layer", () => {
       // Given
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "overlapping-git-sources",
-        runtime: 4,
         services: {
           worker: {
             type: "socket-only",
@@ -1146,7 +1134,6 @@ describe("AppPlannerLayer.layer", () => {
           // Given
           const landofile = Schema.decodeUnknownSync(LandofileShape)({
             name: "build-step-users",
-            runtime: 4,
             services: {
               worker: {
                 type: "socket-only",
@@ -1202,12 +1189,13 @@ describe("AppPlannerLayer.layer", () => {
       };
       const registry = {
         ...customPluginRegistry,
-        loadServiceFeature: (id: string) =>
-          id === feature.id ? Effect.succeed(feature) : customPluginRegistry.loadServiceFeature(id),
+        loadServiceFeature: (id: string, requestedBy: string) =>
+          id === feature.id
+            ? Effect.succeed({ definition: feature, pluginId: "test" })
+            : customPluginRegistry.loadServiceFeature(id, requestedBy),
       };
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "feature-git-credentials",
-        runtime: 4,
         services: { worker: { type: "socket-only", home: false } },
       });
 
@@ -1242,12 +1230,13 @@ describe("AppPlannerLayer.layer", () => {
       };
       const registry = {
         ...customPluginRegistry,
-        loadServiceFeature: (id: string) =>
-          id === feature.id ? Effect.succeed(feature) : customPluginRegistry.loadServiceFeature(id),
+        loadServiceFeature: (id: string, requestedBy: string) =>
+          id === feature.id
+            ? Effect.succeed({ definition: feature, pluginId: "test" })
+            : customPluginRegistry.loadServiceFeature(id, requestedBy),
       };
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "feature-build-user",
-        runtime: 4,
         services: { worker: { type: "socket-only", home: false, build: { artifact: "authored" } } },
       });
 
@@ -1279,7 +1268,6 @@ describe("AppPlannerLayer.layer", () => {
       // Given
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "app-build",
-        runtime: 4,
         services: {
           web: { type: "node:lts", build: { app: ["npm ci", "npm run build"] } },
         },
@@ -1307,7 +1295,6 @@ describe("AppPlannerLayer.layer", () => {
       // Given
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "ordered-build-scripts",
-        runtime: 4,
         services: {
           worker: {
             type: "socket-only",
@@ -1359,7 +1346,6 @@ describe("AppPlannerLayer.layer", () => {
       // Given
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "plugin-artifact",
-        runtime: 4,
         services: { worker: { type: "appmount-only", home: false, build: "." } },
       });
 
@@ -1379,7 +1365,6 @@ describe("AppPlannerLayer.layer", () => {
       // Given
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "typed-compose-build",
-        runtime: 4,
         services: { worker: { type: "appmount-only", home: false, build: "." } },
       });
 
@@ -1404,7 +1389,6 @@ describe("AppPlannerLayer.layer", () => {
       // Given
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "conflicting-artifact-sources",
-        runtime: 4,
         services: {
           worker: { type: "appmount-only", image: "alpine:3", build: { context: "." } },
         },
@@ -1430,7 +1414,6 @@ describe("AppPlannerLayer.layer", () => {
       // Given
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "raw-lando-compose-build",
-        runtime: 4,
         services: { worker: { type: "lando", home: false, build: { context: "." } } },
       });
 
@@ -1450,7 +1433,6 @@ describe("AppPlannerLayer.layer", () => {
       // Given
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "dockerfile-build-steps",
-        runtime: 4,
         services: {
           worker: {
             type: "lando",
@@ -1501,7 +1483,6 @@ describe("AppPlannerLayer.layer", () => {
       // Given
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "prepare-steps",
-        runtime: 4,
         services: {
           web: {
             type: "lando",
@@ -1553,7 +1534,6 @@ describe("AppPlannerLayer.layer", () => {
       // Given
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "global",
-        runtime: 4,
         services: { web: { type: "lando", image: "node:22", build: { prepare: "npm ci" } } },
       });
 
@@ -1582,7 +1562,6 @@ describe("AppPlannerLayer.layer", () => {
       const landofile = (step: string) =>
         Schema.decodeUnknownSync(LandofileShape)({
           name: "prepare-steps",
-          runtime: 4,
           services: { web: { type: "lando", image: "node:22", build: { prepare: step } } },
         });
       const stamp = async (step: string) =>
@@ -1609,7 +1588,6 @@ describe("AppPlannerLayer.layer", () => {
         plan(
           Schema.decodeUnknownSync(LandofileShape)({
             name: "prepare-steps",
-            runtime: 4,
             services: {
               web: {
                 type: "lando",
@@ -1636,7 +1614,6 @@ describe("AppPlannerLayer.layer", () => {
       // Given
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "prepare-steps",
-        runtime: 4,
         services: { web: { type: "lando", image: "node:22", build: { prepare: "npm ci" } } },
       });
 
@@ -1673,7 +1650,6 @@ describe("AppPlannerLayer.layer", () => {
         plan(
           Schema.decodeUnknownSync(LandofileShape)({
             name: "prepare-steps",
-            runtime: 4,
             services: {
               web: { type: "lando", image: "node:22", build: { prepare: "npm ci" } },
               "web-prepare": { type: "lando", image: "alpine:3.20" },
@@ -1697,7 +1673,6 @@ describe("AppPlannerLayer.layer", () => {
       // Given
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "lando-build-scripts",
-        runtime: 4,
         services: {
           worker: { type: "lando", home: false, image: "alpine:3", build: { app: "echo ready" } },
         },
@@ -1726,7 +1701,6 @@ describe("AppPlannerLayer.layer", () => {
       const appPlan = await plan(
         Schema.decodeUnknownSync(LandofileShape)({
           name: "logs-app",
-          runtime: 4,
           services: { web: { type: "apache", user: "www-data", home: false } },
         }),
       );
@@ -1748,13 +1722,29 @@ describe("AppPlannerLayer.layer", () => {
     });
   });
 
-  test("emits redirect build steps for nginx bundled log sources", async () => {
+  test("an authored access file overrides only the nginx access alias", async () => {
     await withTempCwd(async () => {
       const appPlan = await plan(
         Schema.decodeUnknownSync(LandofileShape)({
           name: "logs-app",
-          runtime: 4,
-          services: { web: { type: "nginx" } },
+          services: { web: { type: "nginx", logs: [{ id: "access", path: "/tmp/team-access.log" }] } },
+        }),
+      );
+
+      const web = appPlan.services[ServiceName.make("web")];
+      expect(web?.logSources).toMatchObject([
+        { id: "access", strategy: "follow", path: "/tmp/team-access.log" },
+        { id: "error", strategy: "console", stream: "stderr" },
+      ]);
+    });
+  });
+
+  test("keeps nginx log redirects for an authored entrypoint", async () => {
+    await withTempCwd(async () => {
+      const appPlan = await plan(
+        Schema.decodeUnknownSync(LandofileShape)({
+          name: "logs-app",
+          services: { web: { type: "nginx", entrypoint: ["nginx", "-g", "daemon off;"] } },
         }),
       );
       const web = appPlan.services[ServiceName.make("web")];
@@ -1777,7 +1767,6 @@ describe("AppPlannerLayer.layer", () => {
       const appPlan = await plan(
         Schema.decodeUnknownSync(LandofileShape)({
           name: "logs-app",
-          runtime: 4,
           services: {
             web: {
               type: "compose",
@@ -1806,7 +1795,6 @@ describe("AppPlannerLayer.layer", () => {
             appPlanner,
             Schema.decodeUnknownSync(LandofileShape)({
               name: "logs-app",
-              runtime: 4,
               services: { worker: { type: serviceType.id, image: "alpine:3.22", home: false } },
             }),
             { ...providerLandoCapabilities, serviceLogSources: false },
@@ -1837,7 +1825,6 @@ describe("AppPlannerLayer.layer", () => {
       const serviceType = followLogSourceServiceType(true);
       const document = Schema.decodeUnknownSync(LandofileShape)({
         name: "logs-app",
-        runtime: 4,
         services: { worker: { type: serviceType.id, image: "alpine:3.22", home: false } },
       });
       // When the app is planned for containers that already exist
@@ -1855,7 +1842,7 @@ describe("AppPlannerLayer.layer", () => {
           Effect.provide(Layer.succeed(PluginRegistry, registryWithServiceType(serviceType))),
         ),
       );
-      // Then the log-source refusal stands, because a plan field depends on it
+      // Then the log-source refusal stands, because planning refuses it for every purpose
       const failure = expectSomeFailure(exit);
       expect(failure).toBeInstanceOf(CapabilityError);
       if (failure instanceof CapabilityError)
@@ -1868,7 +1855,7 @@ describe("AppPlannerLayer.layer", () => {
     });
   });
 
-  test("records unavailable non-required follow log sources without mutating resolved sources", async () => {
+  test("plans an optional follow log source on a provider that cannot read log files", async () => {
     await withTempCwd(async () => {
       const serviceType = followLogSourceServiceType(false);
       const appPlan = await Effect.runPromise(
@@ -1877,7 +1864,6 @@ describe("AppPlannerLayer.layer", () => {
             appPlanner,
             Schema.decodeUnknownSync(LandofileShape)({
               name: "logs-app",
-              runtime: 4,
               services: { worker: { type: serviceType.id, image: "alpine:3.22", home: false } },
             }),
             { ...providerLandoCapabilities, serviceLogSources: false },
@@ -1892,16 +1878,6 @@ describe("AppPlannerLayer.layer", () => {
       expect(
         worker?.logSources?.map((source) => ({ id: String(source.id), strategy: source.strategy })),
       ).toEqual([{ id: "worker-file", strategy: "follow" }]);
-      expect(worker?.extensions["@lando/core/log-sources"]).toEqual({
-        unavailableFollow: [
-          {
-            id: "worker-file",
-            path: "/var/log/worker.log",
-            reason:
-              "This provider cannot follow log files. Set `strategy: redirect` on this source to view it with `lando logs`.",
-          },
-        ],
-      });
     });
   });
 
@@ -1923,7 +1899,6 @@ describe("AppPlannerLayer.layer", () => {
         const appPlan = await plan(
           Schema.decodeUnknownSync(LandofileShape)({
             name: "host-proxy-info",
-            runtime: 4,
             services: {
               ...(eligible ? { web: { type: "node:lts", base: "lando", home: false } } : {}),
               worker: { type: "compose", image: "docker.io/library/node:22", home: false },
@@ -1971,7 +1946,6 @@ describe("AppPlannerLayer.layer", () => {
       const appPlan = await plan(
         Schema.decodeUnknownSync(LandofileShape)({
           name: "host-proxy-none",
-          runtime: 4,
           services: { web: { type: "node:lts" } },
         }),
         { ...providerLandoCapabilities, hostReachability: "none" },
@@ -1997,7 +1971,6 @@ describe("AppPlannerLayer.layer", () => {
       const appPlan = await plan(
         Schema.decodeUnknownSync(LandofileShape)({
           name: "host-proxy-no-target",
-          runtime: 4,
           services: { web: { type: "node:lts" } },
         }),
         { ...providerLandoCapabilities, hostProxy: { containerTargets: [] } },
@@ -2012,7 +1985,7 @@ describe("AppPlannerLayer.layer", () => {
     });
   });
 
-  test("uses config defaultProviderId when no Landofile or env provider is set", async () => {
+  test("uses config defaultProvider when no Landofile or env provider is set", async () => {
     const previous = process.env.LANDO_PROVIDER;
     Reflect.deleteProperty(process.env, "LANDO_PROVIDER");
     try {
@@ -2061,7 +2034,6 @@ describe("AppPlannerLayer.layer", () => {
   test("compose-based global service injects no LANDO_* env layer", async () => {
     const appPlan = await plan({
       name: "global",
-      runtime: 4,
       services: {
         [ServiceName.make("mailpit")]: {
           type: "compose",
@@ -2092,7 +2064,6 @@ describe("AppPlannerLayer.layer", () => {
       await writeFile(join(appRoot, "override.env"), "SHARED=override\nLIST_ONLY=yes\n");
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "env-files",
-        runtime: 4,
         services: {
           scalar: { image: "node:lts", home: false, env_file: "base.env" },
           list: {
@@ -2175,7 +2146,6 @@ describe("AppPlannerLayer.layer", () => {
       // Given
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "missing-env-file",
-        runtime: 4,
         services: { web: { image: "node:lts", env_file: "missing.env" } },
       });
 
@@ -2203,7 +2173,6 @@ describe("AppPlannerLayer.layer", () => {
     // Given
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "env-file-without-filesystem",
-      runtime: 4,
       services: { web: { image: "node:lts", env_file: "declared.env" } },
     });
 
@@ -2227,7 +2196,6 @@ describe("AppPlannerLayer.layer", () => {
       await writeFile(join(appRoot, ".env"), `DATABASE_URL=${databaseUrl}\n`);
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "service-scoped-env-file",
-        runtime: 4,
         services: {
           app: { image: "node:lts", home: false, env_file: ".env" },
           db: { image: "mysql:8.4", home: false },
@@ -2249,7 +2217,6 @@ describe("AppPlannerLayer.layer", () => {
       await writeFile(join(appRoot, "broken.env"), "VALID=yes\nBROKEN\n");
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "malformed-env-file",
-        runtime: 4,
         services: { web: { image: "node:lts", env_file: "broken.env" } },
       });
 
@@ -2281,7 +2248,6 @@ describe("AppPlannerLayer.layer", () => {
       await writeFile(join(appRoot, "service.env"), "SHARED=service\nSERVICE_ONLY=yes\n");
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "top-level-env-file",
-        runtime: 4,
         serviceDefaults: { env_file: ["shared.env", "shared.local.env"] },
         services: {
           inherited: { image: "node:lts", home: false },
@@ -2330,7 +2296,6 @@ describe("AppPlannerLayer.layer", () => {
       // Given
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "missing-top-level-env-file",
-        runtime: 4,
         serviceDefaults: { env_file: "missing.env" },
       });
 
@@ -2358,7 +2323,6 @@ describe("AppPlannerLayer.layer", () => {
     // Given
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "service-labels",
-      runtime: 4,
       services: {
         mapped: { image: "node:lts", home: false, labels: { "io.lando.map": "mapped" } },
         listed: { image: "node:lts", home: false, labels: ["io.lando.list=listed", "io.lando.bare"] },
@@ -2449,7 +2413,7 @@ describe("AppPlannerLayer.layer", () => {
                 loadServiceType: () => Effect.succeed(cachedType),
                 loadServiceFeature: (id: string) =>
                   id === cachedType.testFeature.id
-                    ? Effect.succeed(cachedFeature)
+                    ? Effect.succeed({ definition: cachedFeature, pluginId: "test" })
                     : Effect.fail(
                         new PluginLoadError({
                           message: `Service feature ${id} is not registered.`,
@@ -2582,7 +2546,7 @@ describe("AppPlannerLayer.layer", () => {
                 loadServiceType: () => Effect.succeed(cachedType),
                 loadServiceFeature: (id: string) =>
                   id === cachedType.testFeature.id
-                    ? Effect.succeed(cachedFeature)
+                    ? Effect.succeed({ definition: cachedFeature, pluginId: "test" })
                     : Effect.fail(
                         new PluginLoadError({
                           message: `Service feature ${id} is not registered.`,
@@ -2656,7 +2620,6 @@ describe("AppPlannerLayer.layer", () => {
       const appPlan = await plan(
         Schema.decodeUnknownSync(LandofileShape)({
           name: "myapp",
-          runtime: 4,
           services: {
             web: {
               type: "node:lts",
@@ -2689,7 +2652,6 @@ describe("AppPlannerLayer.layer", () => {
       const appPlan = await plan(
         Schema.decodeUnknownSync(LandofileShape)({
           name: "myapp",
-          runtime: 4,
           services: {
             web: {
               type: "compose",
@@ -2719,7 +2681,6 @@ describe("AppPlannerLayer.layer", () => {
       const exit = await planExit(
         Schema.decodeUnknownSync(LandofileShape)({
           name: "myapp",
-          runtime: 4,
           services: {
             web: {
               type: "compose",
@@ -2776,7 +2737,6 @@ describe("AppPlannerLayer.layer", () => {
     await withTempCwd(async () => {
       const appPlan = await plan({
         name: "myapp",
-        runtime: 4,
         services: {
           [ServiceName.make("worker")]: {
             image: "node:lts",
@@ -2802,7 +2762,7 @@ describe("AppPlannerLayer.layer", () => {
         requires: { globalServices: ["mailpit"] },
         apply: (ctx) =>
           Effect.sync(() => {
-            ctx.forEachSelected((service) => service.addEnv("MAIL_HOST", "mailpit.global.internal"));
+            ctx.forEachMutable((service) => service.addEnv("MAIL_HOST", "mailpit.global.internal"));
           }),
       };
       const registry = {
@@ -2817,7 +2777,7 @@ describe("AppPlannerLayer.layer", () => {
         ]),
         loadAppFeature: (id: string) =>
           id === "test.smtp"
-            ? Effect.succeed(featureDefinition)
+            ? Effect.succeed({ definition: featureDefinition, pluginId: "test" })
             : Effect.fail(
                 new PluginLoadError({
                   message: `App feature ${id} is not registered.`,
@@ -2833,7 +2793,6 @@ describe("AppPlannerLayer.layer", () => {
             appPlanner,
             {
               name: "myapp",
-              runtime: 4,
               services: { [ServiceName.make("web")]: { type: "appmount-only", home: false } },
             },
             providerLandoCapabilities,
@@ -2861,7 +2820,7 @@ describe("AppPlannerLayer.layer", () => {
         requires: { providerCapabilities: ["sharedCrossAppNetwork"] },
         apply: (ctx) =>
           Effect.sync(() => {
-            ctx.forEachSelected((service) => service.addEnv("NEEDS_SHARED", "1"));
+            ctx.forEachMutable((service) => service.addEnv("NEEDS_SHARED", "1"));
           }),
       };
       const registry = {
@@ -2876,7 +2835,7 @@ describe("AppPlannerLayer.layer", () => {
         ]),
         loadAppFeature: (id: string) =>
           id === featureDefinition.id
-            ? Effect.succeed(featureDefinition)
+            ? Effect.succeed({ definition: featureDefinition, pluginId: "test" })
             : Effect.fail(
                 new PluginLoadError({
                   message: `App feature ${id} is not registered.`,
@@ -2892,7 +2851,6 @@ describe("AppPlannerLayer.layer", () => {
             appPlanner,
             {
               name: "myapp",
-              runtime: 4,
               services: { [ServiceName.make("web")]: { type: "appmount-only", home: false } },
             },
             { ...providerLandoCapabilities, sharedCrossAppNetwork: false },
@@ -2942,7 +2900,7 @@ describe("AppPlannerLayer.layer", () => {
         selectors: { hasFeature: ["test.service-feature"] },
         apply: (ctx) =>
           Effect.sync(() => {
-            ctx.forEachSelected((service) => service.addEnv("FEATURE_AWARE", "1"));
+            ctx.forEachMutable((service) => service.addEnv("FEATURE_AWARE", "1"));
           }),
       };
       const registry = {
@@ -2967,7 +2925,7 @@ describe("AppPlannerLayer.layer", () => {
               ),
         loadServiceFeature: (id: string) =>
           id === serviceFeature.id
-            ? Effect.succeed(serviceFeature)
+            ? Effect.succeed({ definition: serviceFeature, pluginId: "test" })
             : Effect.fail(
                 new PluginLoadError({
                   message: `Service feature ${id} is not registered.`,
@@ -2977,7 +2935,7 @@ describe("AppPlannerLayer.layer", () => {
               ),
         loadAppFeature: (id: string) =>
           id === featureDefinition.id
-            ? Effect.succeed(featureDefinition)
+            ? Effect.succeed({ definition: featureDefinition, pluginId: "test" })
             : Effect.fail(
                 new PluginLoadError({
                   message: `App feature ${id} is not registered.`,
@@ -2993,7 +2951,6 @@ describe("AppPlannerLayer.layer", () => {
             appPlanner,
             {
               name: "myapp",
-              runtime: 4,
               services: { [ServiceName.make("web")]: { type: serviceType.id, home: false } },
             },
             providerLandoCapabilities,
@@ -3040,7 +2997,7 @@ describe("AppPlannerLayer.layer", () => {
         selectors: { types: [buildStepServiceType.id] },
         apply: (ctx) =>
           Effect.sync(() => {
-            ctx.forEachSelected((service) =>
+            ctx.forEachMutable((service) =>
               service.addBuildStep({
                 id: "app-feature-build",
                 phase: "postbuild",
@@ -3072,7 +3029,7 @@ describe("AppPlannerLayer.layer", () => {
               ),
         loadServiceFeature: (id: string) =>
           id === buildStepServiceType.testFeature.id
-            ? Effect.succeed(buildStepServiceType.testFeature)
+            ? Effect.succeed({ definition: buildStepServiceType.testFeature, pluginId: "test" })
             : Effect.fail(
                 new PluginLoadError({
                   message: `Service feature ${id} is not registered.`,
@@ -3082,7 +3039,7 @@ describe("AppPlannerLayer.layer", () => {
               ),
         loadAppFeature: (id: string) =>
           id === featureDefinition.id
-            ? Effect.succeed(featureDefinition)
+            ? Effect.succeed({ definition: featureDefinition, pluginId: "test" })
             : Effect.fail(
                 new PluginLoadError({
                   message: `App feature ${id} is not registered.`,
@@ -3098,7 +3055,6 @@ describe("AppPlannerLayer.layer", () => {
             appPlanner,
             {
               name: "myapp",
-              runtime: 4,
               services: { [ServiceName.make("web")]: { type: buildStepServiceType.id, home: false } },
             },
             providerLandoCapabilities,
@@ -3136,7 +3092,7 @@ describe("AppPlannerLayer.layer", () => {
         apply: (ctx) =>
           Effect.sync(() => {
             applyCalls += 1;
-            ctx.forEachSelected((service) => service.addEnv("ONCE", "1"));
+            ctx.forEachMutable((service) => service.addEnv("ONCE", "1"));
           }),
       };
       const registry = {
@@ -3157,7 +3113,7 @@ describe("AppPlannerLayer.layer", () => {
         ]),
         loadAppFeature: (id: string) =>
           id === featureDefinition.id
-            ? Effect.succeed(featureDefinition)
+            ? Effect.succeed({ definition: featureDefinition, pluginId: "test" })
             : Effect.fail(
                 new PluginLoadError({
                   message: `App feature ${id} is not registered.`,
@@ -3173,7 +3129,6 @@ describe("AppPlannerLayer.layer", () => {
             appPlanner,
             {
               name: "myapp",
-              runtime: 4,
               services: { [ServiceName.make("web")]: { type: "appmount-only", home: false } },
             },
             providerLandoCapabilities,
@@ -3199,7 +3154,7 @@ describe("AppPlannerLayer.layer", () => {
         requires: { globalServices: ["mailpit"] },
         apply: (ctx) =>
           Effect.sync(() => {
-            ctx.forEachSelected((service) => service.addEnv("MAIL_HOST", "mailpit.global.internal"));
+            ctx.forEachMutable((service) => service.addEnv("MAIL_HOST", "mailpit.global.internal"));
           }),
       };
       const registry = {
@@ -3214,7 +3169,7 @@ describe("AppPlannerLayer.layer", () => {
         ]),
         loadAppFeature: (id: string) =>
           id === "test.php-only"
-            ? Effect.succeed(featureDefinition)
+            ? Effect.succeed({ definition: featureDefinition, pluginId: "test" })
             : Effect.fail(
                 new PluginLoadError({
                   message: `App feature ${id} is not registered.`,
@@ -3230,7 +3185,6 @@ describe("AppPlannerLayer.layer", () => {
             appPlanner,
             {
               name: "myapp",
-              runtime: 4,
               services: { [ServiceName.make("web")]: { type: "appmount-only", home: false } },
             },
             providerLandoCapabilities,
@@ -3250,7 +3204,6 @@ describe("AppPlannerLayer.layer", () => {
     // Given
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "authored-dependencies",
-      runtime: 4,
       services: {
         web: { type: "appmount-only", home: false, depends_on: ["db"] },
         db: { type: "appmount-only", home: false },
@@ -3270,7 +3223,6 @@ describe("AppPlannerLayer.layer", () => {
     // Given
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "authored-dependency-restart",
-      runtime: 4,
       services: {
         web: {
           type: "appmount-only",
@@ -3375,7 +3327,6 @@ describe("AppPlannerLayer.layer", () => {
     await withTempCwd(async () => {
       const appPlan = await plan({
         name: "myapp",
-        runtime: 4,
         services: {
           [ServiceName.make("proxy")]: {
             type: "compose",
@@ -3403,7 +3354,6 @@ describe("AppPlannerLayer.layer", () => {
     await withTempCwd(async (appRoot) => {
       const appPlan = await plan({
         name: "myapp",
-        runtime: 4,
         services: {
           [ServiceName.make("web")]: { type: "node:22" },
           [ServiceName.make("worker")]: { image: "node:22-alpine", home: false },
@@ -3457,7 +3407,6 @@ describe("AppPlannerLayer.layer", () => {
 
       const appPlan = await planWithFileSystem({
         name: "node-inference",
-        runtime: 4,
         services: {
           [ServiceName.make("web")]: { type: "node", packageRoot: "apps/web" },
         },
@@ -3483,7 +3432,6 @@ describe("AppPlannerLayer.layer", () => {
 
       const plan = await planWithFileSystem({
         name: "node-root-alias",
-        runtime: 4,
         services: { [ServiceName.make("web")]: { type: "node", packageRoot: "./" } },
       });
 
@@ -3501,7 +3449,6 @@ describe("AppPlannerLayer.layer", () => {
 
       const appPlan = await planWithFileSystem({
         name: "node-custom-image",
-        runtime: 4,
         services: {
           [ServiceName.make("web")]: { type: "node:22", image: "node:22-alpine" },
         },
@@ -3525,7 +3472,6 @@ describe("AppPlannerLayer.layer", () => {
 
       const appPlan = await planWithFileSystem({
         name: "node-explicit-manifest",
-        runtime: 4,
         services: {
           [ServiceName.make("web")]: { type: "node:22", packageRoot: "apps/web" },
         },
@@ -3561,7 +3507,6 @@ describe("AppPlannerLayer.layer", () => {
       await writeFile(nvmrcPath, "22.11.0\n");
       const landofile: LandofileShape = {
         name: "node-inference-cache",
-        runtime: 4,
         services: { [ServiceName.make("web")]: { type: "node", packageRoot: "apps/web" } },
       };
       const layer = AppPlannerLayer.layer.pipe(
@@ -3636,7 +3581,6 @@ describe("AppPlannerLayer.layer", () => {
       await withTempCwd(async () => {
         const failure = await planWithFileSystem({
           name: "node-invalid",
-          runtime: 4,
           services: { [ServiceName.make("web")]: service },
         }).then(
           () => undefined,
@@ -3657,7 +3601,6 @@ describe("AppPlannerLayer.layer", () => {
       await writeFile(join(appRoot, ".nvmrc"), "2".repeat(1_048_577));
       const failure = await planWithFileSystem({
         name: "node-oversized",
-        runtime: 4,
         services: { [ServiceName.make("web")]: { type: "node" } },
       }).then(
         () => undefined,
@@ -3679,7 +3622,6 @@ describe("AppPlannerLayer.layer", () => {
       await symlink(join(appRoot, "node-version"), join(appRoot, ".nvmrc"));
       const failure = await planWithFileSystem({
         name: "node-symlink",
-        runtime: 4,
         services: { [ServiceName.make("web")]: { type: "node" } },
       }).then(
         () => undefined,
@@ -3845,7 +3787,7 @@ describe("AppPlannerLayer.layer", () => {
         loadServiceType: () => Effect.succeed(serviceType),
         loadServiceFeature: (id: string) =>
           id === serviceType.testFeature.id
-            ? Effect.succeed(serviceType.testFeature)
+            ? Effect.succeed({ definition: serviceType.testFeature, pluginId: "test" })
             : Effect.fail(
                 new PluginLoadError({
                   message: `Service feature ${id} is not registered.`,
@@ -3861,7 +3803,6 @@ describe("AppPlannerLayer.layer", () => {
             appPlanner,
             {
               name: "slow-sync-app",
-              runtime: 4,
               services: {
                 [ServiceName.make("web")]: { type: "accelerated-appmount", home: false },
                 [ServiceName.make("api")]: { type: "accelerated-appmount", home: false },
@@ -3878,7 +3819,7 @@ describe("AppPlannerLayer.layer", () => {
         ),
       );
 
-      expect(fileSyncEngineIdReads).toBe(2);
+      expect(fileSyncEngineIdReads).toBe(1);
       expect(appPlan.fileSync).toHaveLength(2);
     });
   });
@@ -3887,7 +3828,6 @@ describe("AppPlannerLayer.layer", () => {
     await withTempCwd(async () => {
       const exit = await planExit({
         name: "myapp",
-        runtime: 4,
         services: {
           [ServiceName.make("cache")]: {
             type: "totally-not-a-service",
@@ -3911,7 +3851,6 @@ describe("AppPlannerLayer.layer", () => {
     await withTempCwd(async () => {
       const exit = await planExit({
         name: "myapp",
-        runtime: 4,
         services: {
           [ServiceName.make("worker")]: { type: "compose" },
         },
@@ -3934,7 +3873,6 @@ describe("AppPlannerLayer.layer", () => {
       const exit = await planExit(
         {
           name: "myapp",
-          runtime: 4,
           services: {
             [ServiceName.make("worker")]: {
               type: "compose",
@@ -3987,7 +3925,6 @@ describe("AppPlannerLayer.layer", () => {
       const exit = await planExitWithCustomRegistry(
         {
           name: "published-app",
-          runtime: 4,
           services: { [ServiceName.make("web")]: { type: "published-endpoint", home: false } },
         },
         { ...providerLandoCapabilities, hostPortPublish: "none" },
@@ -4010,7 +3947,6 @@ describe("AppPlannerLayer.layer", () => {
     await withTempCwd(async () => {
       const landofile: LandofileShape = {
         name: "myapp",
-        runtime: 4,
         services: {
           [ServiceName.make("web")]: {
             type: "compose",
@@ -4055,7 +3991,6 @@ describe("AppPlannerLayer.layer", () => {
       const appPlan = await planWithCustomRegistry(
         {
           name: "socketapp",
-          runtime: 4,
           services: {
             [ServiceName.make("socket")]: { type: "socket-only", home: false },
           },
@@ -4080,7 +4015,6 @@ describe("AppPlannerLayer.layer", () => {
       const exit = await planExitWithCustomRegistry(
         {
           name: "appmountapp",
-          runtime: 4,
           services: {
             [ServiceName.make("web")]: { type: "appmount-only", home: false },
           },
@@ -4111,7 +4045,6 @@ describe("AppPlannerLayer.layer", () => {
     await withTempCwd(async () => {
       const appPlan = await plan({
         name: "stockapp",
-        runtime: 4,
         services: {
           [ServiceName.make("db")]: { type: "postgres", home: false },
           [ServiceName.make("cache")]: { type: "redis", home: false },
@@ -4137,7 +4070,6 @@ describe("AppPlannerLayer.layer", () => {
     await withTempCwd(async () => {
       const appPlan = await plan({
         name: "composeapp",
-        runtime: 4,
         services: {
           [ServiceName.make("worker")]: {
             type: "compose",
@@ -4165,7 +4097,6 @@ describe("AppPlannerLayer.layer", () => {
     await withTempCwd(async () => {
       const appPlan = await plan({
         name: "cacheapp",
-        runtime: 4,
         services: {
           [ServiceName.make("web")]: {
             type: "compose",
@@ -4204,7 +4135,6 @@ describe("AppPlannerLayer.layer", () => {
     await withTempCwd(async () => {
       const appPlan = await plan({
         name: "overlapapp",
-        runtime: 4,
         services: {
           [ServiceName.make("web")]: {
             type: "compose",
@@ -4251,7 +4181,6 @@ describe("AppPlannerLayer.layer", () => {
     await withTempCwd(async () => {
       const exit = await planExit({
         name: "badcache",
-        runtime: 4,
         services: {
           [ServiceName.make("web")]: {
             type: "compose",
@@ -4285,7 +4214,6 @@ describe("AppPlannerLayer.layer", () => {
       const exit = await planExit(
         {
           name: "myapp",
-          runtime: 4,
           services: {
             [ServiceName.make("db")]: {
               image: "postgres:16",
@@ -4316,7 +4244,6 @@ describe("AppPlannerLayer.layer", () => {
     await withTempCwd(async () => {
       const exit = await planExit({
         name: "globalapp",
-        runtime: 4,
         services: {
           [ServiceName.make("worker")]: {
             type: "compose",
@@ -4355,7 +4282,6 @@ describe("AppPlannerLayer.layer", () => {
     await withTempCwd(async () => {
       const appPlan = await planWithCustomRegistry({
         name: "defapp",
-        runtime: 4,
         services: {
           [ServiceName.make("web")]: { type: "appmount-only", home: false },
         },
@@ -4372,7 +4298,6 @@ describe("AppPlannerLayer.layer", () => {
     await withTempCwd(async () => {
       const appPlan = await plan({
         name: "extapp",
-        runtime: 4,
         services: {
           [ServiceName.make("web")]: {
             type: "compose",
@@ -4392,7 +4317,6 @@ describe("AppPlannerLayer.layer", () => {
       const appPlan = await plan(
         {
           name: "pyapp",
-          runtime: 4,
           services: {
             [ServiceName.make("web")]: {
               image: "python:3.12",
@@ -4429,7 +4353,6 @@ describe("AppPlannerLayer.layer", () => {
         const appPlan = await plan(
           {
             name: "pyapp",
-            runtime: 4,
             services: { [ServiceName.make("web")]: { type: "python:3.12", home: false } },
           },
           row.capabilities,
@@ -4453,7 +4376,6 @@ describe("AppPlannerLayer.layer", () => {
       const appPlan = await plan(
         {
           name: "pyapp",
-          runtime: 4,
           services: {
             [ServiceName.make("web")]: {
               type: "python:3.12",
@@ -4508,7 +4430,6 @@ describe("AppPlannerLayer.layer", () => {
     await withTempCwd(async () => {
       const appPlan = await plan({
         name: "pyapp",
-        runtime: 4,
         services: {
           [ServiceName.make("web")]: {
             type: "python:3.12",
@@ -4533,7 +4454,6 @@ describe("AppPlannerLayer.layer", () => {
       await expect(
         plan({
           name: "pyapp",
-          runtime: 4,
           services: {
             [ServiceName.make("web")]: {
               type: "python:3.12",
@@ -4558,7 +4478,6 @@ describe("AppPlannerLayer.layer", () => {
       const appPlan = await plan(
         {
           name: "myapp",
-          runtime: 4,
           services: {
             [ServiceName.make("web")]: { type: "compose", image: "alpine", home: false },
           },
@@ -4575,7 +4494,6 @@ describe("AppPlannerLayer.layer", () => {
     await withTempCwd(async () => {
       const appPlan = await plan({
         name: "shadowapp",
-        runtime: 4,
         services: {
           [ServiceName.make("web")]: {
             type: "compose",
@@ -4615,7 +4533,6 @@ describe("AppPlannerLayer.layer", () => {
       const makeApp = (exclude: string) =>
         plan({
           name: "shadowapp",
-          runtime: 4,
           services: {
             [ServiceName.make("web")]: {
               type: "compose",
@@ -4641,14 +4558,12 @@ describe("AppPlannerLayer.layer", () => {
     await withTempCwd(async () => {
       const bareApp = await plan({
         name: "myapp",
-        runtime: 4,
         services: { [ServiceName.make("db")]: { image: "postgres", home: false } },
       });
       expect(bareApp.services[ServiceName.make("db")]?.type).toBe("postgres");
 
       const taggedApp = await plan({
         name: "myapp",
-        runtime: 4,
         services: { [ServiceName.make("db")]: { image: "postgres:16", home: false } },
       });
       expect(taggedApp.services[ServiceName.make("db")]?.type).toBe("postgres");
@@ -4660,7 +4575,6 @@ describe("AppPlannerLayer.layer", () => {
       for (const image of ["postgrest:latest", "postgresml:latest"]) {
         const app = await plan({
           name: "myapp",
-          runtime: 4,
           services: { [ServiceName.make("db")]: { image } },
         });
 
@@ -4681,7 +4595,6 @@ describe("AppPlannerLayer.layer", () => {
     await withTempCwd(async () => {
       const appPlan = await plan({
         name: "my app",
-        runtime: 4,
         services: {
           [ServiceName.make("web")]: { type: "node:22" },
         },
@@ -4704,7 +4617,6 @@ describe("AppPlannerLayer.layer", () => {
       // Given
       const landofile: LandofileShape = {
         name,
-        runtime: 4,
         services: { [ServiceName.make("web")]: { type: "node:22" } },
       };
 
@@ -4727,7 +4639,6 @@ describe("AppPlannerLayer.layer", () => {
     await withTempCwd(async () => {
       const appPlan = await plan({
         name: "emptyapp",
-        runtime: 4,
         services: {},
       });
 
@@ -4772,11 +4683,10 @@ describe("AppPlannerLayer.layer", () => {
     });
   });
 
-  test.each([undefined, 0, 65536, 3.5])("rejects invalid authored TCP port %s", async (port) => {
+  test.each([undefined, 0, 65536, 3.5])("rejects invalid authored TCP port %p", async (port) => {
     await withTempCwd(async () => {
       const exit = await compiledPlanExit({
         name: "myapp",
-        runtime: 4,
         services: {
           [ServiceName.make("web")]: {
             image: "node:lts",
@@ -4806,7 +4716,6 @@ describe("AppPlannerLayer.layer", () => {
       await withTempCwd(async () => {
         const exit = await compiledPlanExit({
           name: "myapp",
-          runtime: 4,
           services: {
             [ServiceName.make("web")]: {
               image: "node:lts",
@@ -4835,7 +4744,6 @@ describe("AppPlannerLayer.layer", () => {
     await withTempCwd(async () => {
       const exit = await planExit({
         name: "myapp",
-        runtime: 4,
         services: {
           [ServiceName.make("db")]: {
             image: "node:lts",
@@ -4858,7 +4766,6 @@ describe("AppPlannerLayer.layer", () => {
     // Given
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "compose-healthcheck",
-      runtime: 4,
       services: {
         web: {
           image: "node:lts",
@@ -4892,7 +4799,6 @@ describe("AppPlannerLayer.layer", () => {
     // Given
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "compose-shell-healthcheck",
-      runtime: 4,
       services: {
         web: {
           image: "node:lts",
@@ -4915,7 +4821,6 @@ describe("AppPlannerLayer.layer", () => {
     // Given
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "compose-disabled-healthcheck",
-      runtime: 4,
       services: {
         web: {
           image: "node:lts",
@@ -4941,7 +4846,6 @@ describe("AppPlannerLayer.layer", () => {
     // Given
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "compose-start-interval",
-      runtime: 4,
       services: {
         web: {
           image: "node:lts",
@@ -4972,7 +4876,6 @@ describe("AppPlannerLayer.layer", () => {
       // Given
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "lando-start-interval-seconds",
-        runtime: 4,
         services: {
           web: {
             image: "node:lts",
@@ -5009,7 +4912,6 @@ describe("AppPlannerLayer.layer", () => {
     // Given readiness is Lando-run, not a container healthcheck.
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "readiness-start-interval-seconds",
-      runtime: 4,
       services: {
         web: {
           image: "node:lts",
@@ -5039,7 +4941,6 @@ describe("AppPlannerLayer.layer", () => {
     // Given
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "compose-healthcheck-and-labels",
-      runtime: 4,
       services: {
         web: {
           image: "node:lts",
@@ -5069,7 +4970,6 @@ describe("AppPlannerLayer.layer", () => {
     // Given
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "compose-healthcheck-defaults",
-      runtime: 4,
       services: {
         web: {
           image: "node:lts",
@@ -5140,7 +5040,7 @@ describe("AppPlannerLayer.layer", () => {
         selectors: { types: [serviceType.id] },
         apply: (ctx) =>
           Effect.sync(() => {
-            ctx.forEachSelected((service) => service.addEnv("APP_FEATURE_APPLIED", "1"));
+            ctx.forEachMutable((service) => service.addEnv("APP_FEATURE_APPLIED", "1"));
           }),
       };
       const features = new Map<string, ServiceFeatureDefinition>([
@@ -5177,11 +5077,11 @@ describe("AppPlannerLayer.layer", () => {
                   remediation: "Install or register the plugin, then retry.",
                 }),
               )
-            : Effect.succeed(definition);
+            : Effect.succeed({ definition, pluginId: "test" });
         },
         loadAppFeature: (id: string) =>
           id === appFeature.id
-            ? Effect.succeed(appFeature)
+            ? Effect.succeed({ definition: appFeature, pluginId: "test" })
             : Effect.fail(
                 new PluginLoadError({
                   message: `App feature ${id} is not registered.`,
@@ -5197,7 +5097,6 @@ describe("AppPlannerLayer.layer", () => {
             appPlanner,
             {
               name: "myapp",
-              runtime: 4,
               services: { [ServiceName.make("web")]: { type: serviceType.id, home: false } },
             },
             providerLandoCapabilities,
@@ -5278,7 +5177,7 @@ describe("AppPlannerLayer.layer", () => {
                   remediation: "Install or register the plugin, then retry.",
                 }),
               )
-            : Effect.succeed(definition);
+            : Effect.succeed({ definition, pluginId: "test" });
         },
       };
 
@@ -5288,7 +5187,6 @@ describe("AppPlannerLayer.layer", () => {
             appPlanner,
             {
               name: "myapp",
-              runtime: 4,
               primary: ServiceName.make("api"),
               services: {
                 [ServiceName.make("api")]: {
@@ -5358,7 +5256,7 @@ describe("AppPlannerLayer.layer", () => {
         selectors: { hasFeature: [baseOnlyFeatureId] },
         apply: (ctx) =>
           Effect.sync(() => {
-            ctx.forEachSelected((service) => service.addEnv("ACTIVATED_BY_BASE_DEFAULT", "1"));
+            ctx.forEachMutable((service) => service.addEnv("ACTIVATED_BY_BASE_DEFAULT", "1"));
           }),
       };
       const features = new Map<string, ServiceFeatureDefinition>([
@@ -5395,11 +5293,11 @@ describe("AppPlannerLayer.layer", () => {
                   remediation: "Install or register the plugin, then retry.",
                 }),
               )
-            : Effect.succeed(definition);
+            : Effect.succeed({ definition, pluginId: "test" });
         },
         loadAppFeature: (id: string) =>
           id === appFeature.id
-            ? Effect.succeed(appFeature)
+            ? Effect.succeed({ definition: appFeature, pluginId: "test" })
             : Effect.fail(
                 new PluginLoadError({
                   message: `App feature ${id} is not registered.`,
@@ -5415,7 +5313,6 @@ describe("AppPlannerLayer.layer", () => {
             appPlanner,
             {
               name: "myapp",
-              runtime: 4,
               services: { [ServiceName.make("web")]: { type: serviceType.id, home: false } },
             },
             providerLandoCapabilities,
@@ -5501,7 +5398,7 @@ describe("AppPlannerLayer.layer", () => {
                   remediation: "Install or register the plugin, then retry.",
                 }),
               )
-            : Effect.succeed(definition);
+            : Effect.succeed({ definition, pluginId: "test" });
         },
       };
       const layer = AppPlannerLayer.layer.pipe(
@@ -5511,7 +5408,6 @@ describe("AppPlannerLayer.layer", () => {
       );
       const landofile: LandofileShape = {
         name: "feature-flip-app",
-        runtime: 4,
         services: { [ServiceName.make("web")]: { type: serviceType.id, image: "alpine:3.22", home: false } },
       };
 
@@ -5564,7 +5460,6 @@ describe("AppPlannerLayer.layer", () => {
       await withTempCwd(async () => {
         const exit = await planExit({
           name: "myapp",
-          runtime: 4,
           services: { [ServiceName.make("db")]: { type: "mariadb:10.6", home: false } },
         });
         const failure = expectSomeFailure(exit);
@@ -5583,7 +5478,6 @@ describe("AppPlannerLayer.layer", () => {
       await withTempCwd(async () => {
         const appPlan = await plan({
           name: "myapp",
-          runtime: 4,
           services: { [ServiceName.make("db")]: { type: "mongodb:7", home: false } },
         });
 
@@ -5631,7 +5525,6 @@ describe("AppPlannerLayer.layer", () => {
       await withTempCwd(async () => {
         const appPlan = await plan({
           name: "myapp",
-          runtime: 4,
           services: {
             [ServiceName.make("web")]: { type: "php:8.2" },
           },
@@ -5655,7 +5548,6 @@ describe("AppPlannerLayer.layer", () => {
                   appPlanner,
                   {
                     name: "myapp",
-                    runtime: 4,
                     services: { [ServiceName.make("db")]: { type: `mssql:${version}`, home: false } },
                   },
                   providerLandoCapabilities,
@@ -5699,7 +5591,6 @@ describe("AppPlannerLayer.layer", () => {
                 appPlanner,
                 {
                   name: appName,
-                  runtime: 4,
                   lando: ">=99",
                   services: { [ServiceName.make("web")]: { type: "node:lts" } },
                 },
@@ -5763,7 +5654,7 @@ describe("AppPlannerLayer.layer", () => {
               ),
         loadServiceFeature: (id: string) =>
           id === basePinnedType.testFeature.id
-            ? Effect.succeed(basePinnedType.testFeature)
+            ? Effect.succeed({ definition: basePinnedType.testFeature, pluginId: "test" })
             : Effect.fail(
                 new PluginLoadError({
                   message: `Service feature ${id} is not registered.`,
@@ -5780,7 +5671,6 @@ describe("AppPlannerLayer.layer", () => {
               appPlanner,
               {
                 name: "myapp",
-                runtime: 4,
                 services: { [ServiceName.make("db")]: { type: "fake-db:1.0", home: false } },
               },
               providerLandoCapabilities,
@@ -5801,7 +5691,6 @@ describe("AppPlannerLayer.layer", () => {
               appPlanner,
               {
                 name: "myapp",
-                runtime: 4,
                 services: {
                   [ServiceName.make("db")]: {
                     type: "fake-db:1.0",
@@ -5828,7 +5717,6 @@ describe("AppPlannerLayer.layer", () => {
               appPlanner,
               {
                 name: "myapp",
-                runtime: 4,
                 services: { [ServiceName.make("db")]: { type: "fake-db:2.0", home: false } },
               },
               providerLandoCapabilities,
@@ -5851,7 +5739,6 @@ describe("AppPlannerLayer.layer", () => {
               appPlanner,
               {
                 name: "myapp",
-                runtime: 4,
                 services: { [ServiceName.make("db")]: { type: "fake-db:9.9" } },
               },
               providerLandoCapabilities,
@@ -5873,7 +5760,6 @@ describe("AppPlannerLayer.layer", () => {
     // Given
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "missing-required-dependency",
-      runtime: 4,
       services: {
         web: {
           type: "appmount-only",
@@ -5905,7 +5791,6 @@ describe("AppPlannerLayer.layer", () => {
     // Given
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "missing-optional-dependency",
-      runtime: 4,
       services: {
         web: {
           type: "appmount-only",
@@ -5932,7 +5817,6 @@ describe("AppPlannerLayer.layer", () => {
     // Given
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "required-unhealthy-dependency",
-      runtime: 4,
       services: {
         web: {
           type: "appmount-only",
@@ -5964,7 +5848,6 @@ describe("AppPlannerLayer.layer", () => {
     // Given
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "optional-disabled-healthcheck-dependency",
-      runtime: 4,
       services: {
         web: {
           type: "appmount-only",
@@ -5999,7 +5882,6 @@ describe("AppPlannerLayer.layer", () => {
     // Given
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "optional-dependency-cycle",
-      runtime: 4,
       services: {
         web: {
           type: "appmount-only",
@@ -6038,7 +5920,6 @@ describe("AppPlannerLayer.layer", () => {
     // Given
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "self-dependency-cycle",
-      runtime: 4,
       services: {
         web: {
           type: "appmount-only",
@@ -6075,7 +5956,6 @@ describe("AppPlannerLayer.layer", () => {
       const appName = "cached-invalid-dependency";
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: appName,
-        runtime: 4,
         services: { web: { type: "appmount-only", home: false } },
       });
       const plannerLayer = AppPlannerLayer.layer.pipe(
@@ -6180,7 +6060,6 @@ const allKnobEncodedService = {
 
 const allKnobLandofile = Schema.decodeUnknownSync(LandofileShape)({
   name: "allknobs",
-  runtime: 4,
   services: { web: { ...allKnobEncodedService, home: false } },
 });
 
@@ -6225,7 +6104,6 @@ describe("Compose runtime knobs", () => {
     // Given
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "knobapp",
-      runtime: 4,
       services: { web: { image: "node:lts", home: false, restart: "unless-stopped", shm_size: "64m" } },
     });
 
@@ -6265,7 +6143,6 @@ describe("Compose runtime knobs", () => {
 
   const knobLandofile = Schema.decodeUnknownSync(LandofileShape)({
     name: "knobapp",
-    runtime: 4,
     services: { web: { image: "node:lts", home: false, restart: "unless-stopped", shm_size: "64m" } },
   });
 
@@ -6285,7 +6162,6 @@ describe("Compose runtime knobs", () => {
   test("Given a provider that omits a used knob, when the app is planned, then planning fails naming the service and knob", async () => {
     const unsupportedKnobLandofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "knobapp",
-      runtime: 4,
       services: { web: { image: "node:lts", home: false, restart: "unless-stopped", read_only: true } },
     });
 
@@ -6362,16 +6238,15 @@ describe("Compose runtime knobs", () => {
 
   const injectedLandofile: LandofileShape = {
     name: "injected-knobs",
-    runtime: 4,
     services: { [ServiceName.make("web")]: { type: "knob-injecting", home: false } },
   };
 
   const knobInjectingRegistry = {
     ...registryWithServiceType(knobInjectingServiceType),
-    loadServiceFeature: (id: string) =>
+    loadServiceFeature: (id: string, requestedBy: string) =>
       id === knobInjectingServiceType.testFeature.id
-        ? Effect.succeed(knobInjectingServiceType.testFeature)
-        : customPluginRegistry.loadServiceFeature(id),
+        ? Effect.succeed({ definition: knobInjectingServiceType.testFeature, pluginId: "test" })
+        : customPluginRegistry.loadServiceFeature(id, requestedBy),
   };
 
   const planInjectedExit = (providerCapabilities: ProviderCapabilities) =>

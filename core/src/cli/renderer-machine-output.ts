@@ -78,7 +78,7 @@ export interface MachineResultEmitterDeps<A> {
   /** Envelope serialization for this run. Frames are always JSON. */
   readonly resultFormat?: CommandResultEnvelopeFormat;
   readonly trace?: Effect.Effect<CommandTrace | undefined>;
-  readonly sourceEnv?: Readonly<Record<string, string | undefined>>;
+  readonly hostEnv?: Readonly<Record<string, string | undefined>>;
   readonly extraRedactionTokens?: ReadonlyArray<string>;
   readonly onRedactor?: (redactor: Redactor) => void;
   readonly output?: () => import("@lando/sdk/schema").CommandOutput | undefined;
@@ -154,7 +154,7 @@ export const makeMachineResultEmitters = <A>(deps: MachineResultEmitterDeps<A>) 
   const jsonRedactor = Effect.fnUntraced(function* (redactionTokens: ReadonlyArray<string> = []) {
     const redaction = yield* RedactionService;
     const redactor = yield* redaction.forProfile("secrets", {
-      sourceEnv: deps.sourceEnv ?? process.env,
+      hostEnv: deps.hostEnv ?? process.env,
       redactionTokens: [...(deps.extraRedactionTokens ?? []), ...redactionTokens],
     });
     deps.onRedactor?.(redactor);
@@ -225,7 +225,13 @@ export const makeMachineResultEmitters = <A>(deps: MachineResultEmitterDeps<A>) 
           terminal.buffered && outcome.value !== undefined
             ? yield* encodeDataFrames(outcome.value, redactor)
             : [];
-        const result = yield* encodeStreamResultFrame({ ...envelope, resultSchema, outcome });
+        const output = deps.output?.();
+        const result = yield* encodeStreamResultFrame({
+          ...envelope,
+          resultSchema,
+          outcome,
+          ...(output === undefined ? {} : { output }),
+        });
         return [...data, result];
       }
       case "report": {

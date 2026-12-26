@@ -87,6 +87,19 @@ export const dnsNameClaims = (input: {
   return claims;
 };
 
+/** The names the planned services claim, app-feature clones included. */
+export const plannedDnsNameClaims = (
+  drafts: ReadonlyArray<{
+    readonly name: string;
+    readonly draft: { readonly normalizedConfig: ServiceConfig };
+  }>,
+  appSlug: string,
+): ReadonlyArray<DnsNameClaim> =>
+  dnsNameClaims({
+    services: Object.fromEntries(drafts.map((entry) => [entry.name, entry.draft.normalizedConfig])),
+    appSlug,
+  });
+
 /**
  * Every DNS name a service answers to must be its own: service keys, `hostnames:`, network aliases,
  * and the derived `<service>.<slug>.internal` and container names share one namespace per network,

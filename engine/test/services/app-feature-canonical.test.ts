@@ -35,7 +35,7 @@ const environmentFeature = (
     definition: {
       id,
       priority: index,
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((service) => service.addEnv("SHARED", value))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((service) => service.addEnv("SHARED", value))),
     },
   };
 };
@@ -56,7 +56,7 @@ for (const [first, second, conflict] of [
         priority: index,
         apply: (ctx) =>
           Effect.sync(() =>
-            ctx.forEachSelected((service) => {
+            ctx.forEachMutable((service) => {
               Reflect.apply(service.setCommand, service, [value]);
             }),
           ),
@@ -64,7 +64,7 @@ for (const [first, second, conflict] of [
       return { id, definition };
     });
     const exit = await Effect.runPromiseExit(
-      composeAppFeatures({ appRoot: "/app", services: [makeDraft()], features }),
+      composeAppFeatures({ appName: "myapp", appRoot: "/app", services: [makeDraft()], features }),
     );
     expect(Exit.isFailure(exit)).toBe(conflict);
     if (Exit.isFailure(exit)) {
@@ -78,7 +78,7 @@ test("re-applying a structurally equal environment descriptor is not a conflict"
   const features = [0, 1].map((index) => environmentFeature(index, boundText("value")));
   // When
   const exit = await Effect.runPromiseExit(
-    composeAppFeatures({ appRoot: "/app", services: [makeDraft()], features }),
+    composeAppFeatures({ appName: "myapp", appRoot: "/app", services: [makeDraft()], features }),
   );
   // Then
   expect(Exit.isSuccess(exit)).toBe(true);
@@ -89,7 +89,7 @@ test("divergent environment descriptors are a conflict", async () => {
   const features = [environmentFeature(0, boundText("one")), environmentFeature(1, boundText("two"))];
   // When
   const exit = await Effect.runPromiseExit(
-    composeAppFeatures({ appRoot: "/app", services: [makeDraft()], features }),
+    composeAppFeatures({ appName: "myapp", appRoot: "/app", services: [makeDraft()], features }),
   );
   // Then
   expect(Exit.isFailure(exit)).toBe(true);

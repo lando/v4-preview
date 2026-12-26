@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { dirname } from "node:path";
 
 import { ServiceTypeError } from "@lando/sdk/errors";
 import { LandofileShape, type ServiceConfig, ServiceName, type ServicePlan } from "@lando/sdk/schema";
@@ -143,7 +144,7 @@ describe("static ServiceType", () => {
       "-c",
       expect.stringContaining("exec nginx -c /tmp/lando-nginx.conf -g 'daemon off;'"),
     ]);
-    expect(plan.healthcheck?.kind).toBe("command");
+    expect(plan.healthcheck?.kind).toBe("tcp");
     expect(plan.healthcheck).toEqual(tcpProbe(80, 10));
     expect(plan.extensions["lando-service-static"]).toEqual({ server: "nginx", webroot: "/app" });
   });
@@ -263,7 +264,7 @@ describe("static ServiceType", () => {
     expect(plan.endpoints).toEqual([
       { kind: "internal", port: 80, protocol: "http", name: "web", primary: true },
     ]);
-    expect(plan.healthcheck?.kind).toBe("command");
+    expect(plan.healthcheck?.kind).toBe("tcp");
     expect(plan.healthcheck).toEqual(tcpProbe(80, 10));
     expect(plan.extensions["lando-service-static"]).toEqual({ server: "caddy", webroot: "/app" });
   });
@@ -321,6 +322,25 @@ describe("static ServiceType", () => {
 
     expect(caddyConfigFrom(plan)).toContain("http://:80 {");
     expect(plan.command).toEqual(caddyLauncherCommand());
+  });
+
+  test.each([
+    ["the Caddyfile", `./Caddyfile:${CADDY_CONFIG_PATH}`],
+    ["its directory", `./caddy:${dirname(CADDY_CONFIG_PATH)}`],
+  ])("caddy names the site address an authored mount over %s must set", async (_label, volume) => {
+    const plan = await composeStaticPlan(
+      { type: "static:caddy", port: 8080, volumes: [volume] },
+      staticCaddyServiceType,
+    );
+
+    expect(inlineMountFrom(plan, CADDY_CONFIG_PATH)).toBeUndefined();
+    expect(plan.listenerAuthority).toMatchObject({
+      owner: "image",
+      daemon: "caddy",
+      port: 8080,
+      setting: "Caddyfile site address http://:8080",
+      file: CADDY_CONFIG_PATH,
+    });
   });
 
   test("caddy starts non-root from the read-only configuration", async () => {

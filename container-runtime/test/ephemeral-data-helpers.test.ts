@@ -10,7 +10,7 @@ import {
 
 const redactor = {
   redactString: (value: string) => value.replaceAll("SENSITIVE", "[REDACTED]"),
-  redactPrefix: (value: string) => value.replaceAll("SENSITIVE", "[REDACTED]"),
+  redactPrefix: (value: string) => ({ text: value.replaceAll("SENSITIVE", "[REDACTED]"), open: undefined }),
   redactValue: (value: unknown) => value,
 } satisfies Redactor;
 
@@ -32,6 +32,25 @@ describe("data helper diagnostics", () => {
       listVolumeHolders(() => Effect.succeed({ status: 200, body }), "data", "test"),
     );
     expect(rows.map(({ helper }) => helper === true)).toEqual([false, false, true]);
+  });
+  test.each([
+    { State: "created", idle: true },
+    { State: "exited", idle: true },
+    { State: "dead", idle: true },
+    { State: "running", idle: undefined },
+    { State: "paused", idle: undefined },
+    { State: "restarting", idle: undefined },
+    { State: "removing", idle: undefined },
+    { State: "stopped", idle: undefined },
+    { State: 7, idle: undefined },
+    { State: undefined, idle: undefined },
+  ])("a holder listed as $State reports idle=$idle and stays listed", async ({ State, idle }) => {
+    const body = JSON.stringify([{ ...holder, State }]);
+    const [row] = await Effect.runPromise(
+      listVolumeHolders(() => Effect.succeed({ status: 200, body }), "data", "test"),
+    );
+    expect(row?.id).toBe("exact-id");
+    expect(row?.idle).toBe(idle);
   });
   test("labels helpers without treating the labels as a reclamation lease", () => {
     expect(
@@ -129,7 +148,7 @@ describe("data helper diagnostics", () => {
       const remediation = volumeInUseRemediation({
         ...redactor,
         redactString: (value) => value.replaceAll("lando doctor", "[REDACTED]"),
-        redactPrefix: (value) => value.replaceAll("lando doctor", "[REDACTED]"),
+        redactPrefix: (value) => ({ text: value.replaceAll("lando doctor", "[REDACTED]"), open: undefined }),
       });
       expect(remediation).toContain("[REDACTED]");
       expect(remediation).not.toContain("lando doctor");

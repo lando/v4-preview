@@ -1,61 +1,75 @@
+# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json
+lando: "^4"
 name: laravel-vite
 primary: appserver
+recipe:
+  id: laravel
+  options:
+    composer: "2"
+    database: mariadb:11.4
+    php: "8.4"
+    redis: false
+    scheduler: false
+    webroot: public
+    worker: false
+  producer:
+    contentDigest: sha256:1c9d46c473398043ffcdef26f6f537771e0a81f8b0fc20c25c19484637e25add
+    manifestVersion: 0.1.0
+    packageName: "@lando/recipe-laravel"
+    recipeId: laravel
+    sourceKind: bundled
+  version: 0.1.0
 services:
   appserver:
-    type: "php:8.4"
-    webroot: public
-    composer: "2"
     allowOverride: true
-    port: 80
-    environment:
-      APP_URL: "{{ services.appserver.url }}"
-      DB_PASSWORD: "{{ services.database.creds.password }}"
+    composer: "{{ recipe.composer }}"
+    depends_on: [database]
     dotenv:
       seed: .env.example
       values:
-        DB_CONNECTION: mysql
+        DB_CONNECTION: '{{ startsWith(recipe.database, "postgres:") ? "pgsql" : "mysql" }}'
+        DB_DATABASE: "{{ services.database.creds.database }}"
         DB_HOST: database
         DB_PORT: "{{ services.database.port }}"
-        DB_DATABASE: "{{ services.database.creds.database }}"
         DB_USERNAME: "{{ services.database.creds.user }}"
-    depends_on:
-      - database
-      - cache
+    environment:
+      APP_URL: "{{ services.appserver.url }}"
+      DB_PASSWORD: "{{ services.database.creds.password }}"
+    port: 80
     routes:
-      - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
-        scheme: both
+      - hostname: "{{ app.name }}.{{ router.defaultDomain }}"
+    type: "php:{{ recipe.php }}"
+    uploadDirs: [storage]
+    webroot: "{{ recipe.webroot }}"
   database:
-    type: mariadb:11.4
-  cache:
-    type: redis
+    type: "{{ recipe.database }}"
   node:
-    type: node:22
-    port: 5173
     environment:
       APP_URL: "{{ services.appserver.url }}"
       DEV_SERVER_HOST: "{{ service.hostname }}"
       DEV_SERVER_PORT: "{{ service.publicPort }}"
       DEV_SERVER_SCHEME: "{{ service.scheme }}"
+    port: 5173
     routes:
-      - hostname: "vite.{{ app.name }}.{{ proxy.defaultDomain }}"
-        scheme: both
+      - hostname: "vite.{{ app.name }}.{{ router.defaultDomain }}"
+    type: node:22
 tooling:
   artisan:
-    cmd:
-      - :php-local
-      - artisan
+    cmd: [":php-local", artisan]
     description: "Run a Laravel Artisan command inside the appserver service."
-    wrapper: true
     service: appserver
-  composer:
-    cmds:
-      - composer
-    description: "Run Composer inside the appserver service."
     wrapper: true
+  create-project:
+    args:
+      package:
+        description: "Composer package to create, for example laravel/laravel."
+        required: true
+      version:
+        description: "Optional Composer version or constraint."
+    cmd: lando-create-project
+    description: "Create a Composer project in the mounted app root."
+    flags:
+      no-scripts:
+        boolean: true
+        description: "Skip the project's Composer hooks and install scripts."
     service: appserver
-  npm:
-    cmds:
-      - npm
-    description: "Run npm inside the node service."
-    wrapper: true
-    service: node

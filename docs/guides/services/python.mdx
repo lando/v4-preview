@@ -65,6 +65,11 @@ Gunicorn reads `PORT` and binds `0.0.0.0`; Uvicorn CLI reads `UVICORN_*`, and `f
 
 Port variables are not independent overrides. If an authored value is malformed or differs from the planned port, planning fails at `services.app.environment.<VAR>`. This includes inherited `serviceDefaults.environment` and env-file values. Set `port:` instead. Host variables are ordinary defaults: your authored host value wins, but a loopback address makes the server unreachable through the proxy.
 
+Lando's proxy handles HTTPS and passes plain HTTP to your server with the public scheme in `X-Forwarded-Proto`. Python services set `FORWARDED_ALLOW_IPS=*`, so apps served by Uvicorn or Gunicorn trust that header and build `https://` URLs. The development servers in Django and Flask don't read that variable:
+
+- **Django:** [set `SECURE_PROXY_SSL_HEADER`](../recipes/django-workflow.mdx#connect-django-to-postgres-and-redis).
+- **Flask:** import `ProxyFix` from `werkzeug.middleware.proxy_fix` and add `app.wsgi_app = ProxyFix(app.wsgi_app)`.
+
 FastAPI CLI does not read `UVICORN_*`. `fastapi run main.py` binds all interfaces and reads `PORT`; `fastapi dev main.py --host 0.0.0.0` still needs its host argument. Django reads neither the port nor the host from these variables, and Python's built-in `http.server` also needs its port argument. In an authored launcher, use the [port expression](../landofile/expressions.mdx#your-services-own-port) for the value, as in the `http.server` example above.
 
 Python does not interpret `webroot:`. An explicit root fails planning unless
@@ -173,7 +178,7 @@ On a fresh clone, run `lando start` from the app directory. Stock Python prepare
 
 Run `lando restart` after changing dependencies while the app is running. A `lando start` that keeps every consumer running leaves the environment alone. Unchanged inputs need no package index access. Local `-r` and `-c` files inside the app are tracked, but changes to the contents of editable or local packages aren't. Installation is additive; removing a line doesn't uninstall the package. Use `pip freeze --local` to record only project-installed packages.
 
-Services such as `web` and `worker` share one environment when their Python toolchain and image build, app mount source and target, user, and platform match. A change to those inputs can select a fresh store. Ad-hoc installs survive restarts, rebuilds, and a plain `lando destroy` as long as the environment stays compatible. Lando repairs an invalid venv before installing requirements again; ad-hoc packages aren't restored in that case.
+Services such as `web` and `worker` share one environment when their Python toolchain and image build, app mount source and target, user, and platform match. A change to those inputs can select a fresh store. Ad-hoc installs survive restarts, rebuilds, and `lando destroy --keep-data` as long as the environment stays compatible. Lando repairs an invalid venv before installing requirements again; ad-hoc packages aren't restored in that case.
 
 `lando start` and `lando info` show `python-env` as a completed job, with a suffix on each job name if the app has multiple Python environments. If installation fails, the services that use it cannot start. Run `lando logs -s python-env` (or use the suffixed job name), fix `requirements.txt`, and retry `lando start`.
 
@@ -192,6 +197,30 @@ lando storage:reset -s app --path /app/.venv
 Lando lists the volume before asking for confirmation. It recreates each service that mounts the volume and reruns `python-env` to install `requirements.txt`. The reset keeps other named volumes, including database volumes.
 
 If only the named service uses the environment, `lando storage:reset -s app` resets it along with that service's other resettable volumes. To reset only the environment, or to reset a shared environment, name the path. See [Reset the volume at one path](../cli/storage.mdx#reset-the-volume-at-one-path).
+
+### Install from a private index
+
+Stock Python installs `requirements.txt` with uv, which reads its index settings from the file that `UV_CONFIG_FILE` names. Give the service that file as a [secret file](../config/secret-files.mdx). Add these two blocks to your Landofile, with your own index in place of `pypi.example.com`:
+
+```yaml
+secrets:
+  uv_toml:
+    content: |
+      [[index]]
+      url = "https://ci:${secret:PYPI_TOKEN}@pypi.example.com/simple"
+      default = true
+services:
+  app:
+    type: python:3.12
+    environment:
+      UV_CONFIG_FILE: /run/secrets/uv_toml
+    secrets:
+      - uv_toml
+```
+
+Export `LANDO_SECRET_PYPI_TOKEN` on your host, then run `lando start`. The `python-env` job and your own `uv` commands use the index, and the token stays out of the service's environment. While the variable is set, uv uses this file in place of any other uv configuration file it would find.
+
+uv doesn't read pip's settings. If you run `pip` yourself, declare a second secret that holds a `pip.conf`, with `index-url` under `[global]`, and set `PIP_CONFIG_FILE` to its path the same way.
 
 ## Serve FastAPI
 

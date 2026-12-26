@@ -1,10 +1,23 @@
-import { socketAdvice } from "@lando/container-runtime/podman/socket-guidance";
+import {
+  isGenericDoctorOnlySentence,
+  recommendsDoctorCommand,
+  socketAdvice,
+  splitGuidanceSentences,
+} from "@lando/container-runtime/podman/socket-guidance";
+import { wasDeclined } from "@lando/engine/project-approval/declined";
 import { type ColdConfigSnapshot, resolveLandoRoots } from "@lando/paths";
 import { InvalidConfigFile, InvalidConfigRoot, RejectedEnvRoot } from "@lando/paths/config-sources";
 import { createStandaloneRedactor } from "@lando/redaction/service";
+import { wrapIndentedToWidth } from "@lando/renderer/console-layout";
+import type { RendererIO } from "@lando/renderer/io";
 import { type ProjectedFailure, projectCommandDiagnostic } from "@lando/sdk/command-result";
-import { HostApprovalRequiredError, RouterPortFailure, RouterPortHolder } from "@lando/sdk/errors";
-import { describeFailure, escapeDiagnosticText } from "@lando/sdk/renderer";
+import {
+  CommandConfirmationError,
+  HostApprovalRequiredError,
+  RouterPortFailure,
+  RouterPortHolder,
+} from "@lando/sdk/errors";
+import { describeFailure, escapeDiagnosticText, hostApprovalItemLines } from "@lando/sdk/renderer";
 import {
   type FailureRole,
   ListenerObservation,
@@ -27,6 +40,7 @@ export interface BugReportContext {
 
 // The same report can be rendered as JSON. Keep display-only text out of the wire format.
 const plainRemediation = Symbol("plainRemediation");
+const plainSteps = Symbol("plainSteps");
 
 export interface BugReportEnvelope {
   readonly code: string;
@@ -34,6 +48,8 @@ export interface BugReportEnvelope {
   readonly body: string;
   readonly remediation: string;
   readonly [plainRemediation]?: string;
+  /** What an unanswered confirmation would have done; human output only. */
+  readonly [plainSteps]?: ReadonlyArray<string>;
   readonly appId: string | undefined;
   readonly providerId: string | undefined;
   readonly logsDir: string;
@@ -63,6 +79,8 @@ export interface BugReportEnvelope {
 export interface PlainBugReportOptions {
   /** A CLI usage failure ran nothing, so the report omits the log and cache locations. */
   readonly usage?: boolean;
+  /** The width of a terminal, where long lines about what failed go on indented. */
+  readonly columns?: number | undefined;
 }
 
 const consumedFields = new Set([
@@ -175,9 +193,46 @@ const logTailField = (value: unknown): readonly [string, string] | undefined => 
   return [parts.length === 0 ? "logTail" : `logTail (${parts.join(", ")})`, expandTabs(text)];
 };
 
+// Only inventory categories and schema locations may cross the human diagnostic boundary.
+const hostExposureLocations = [
+  /^bind-mount: (?:services\.<redacted>\.(?:(?:volumes|mounts|configs)(?:\.\d+)?|(?:mounts\.\d+|appMount)\.includes(?:\.\d+)?|appMount)|configs\.<redacted>\.file)$/u,
+  /^secret-file: (?:services\.<redacted>\.(?:build\.)?secrets(?:\.\d+)?|secrets\.<redacted>\.file)$/u,
+  /^container-security: services\.<redacted>\.(?:privileged|cap_add|cap_drop|devices|security_opt|gpus|deploy(?:\.resources\.reservations\.devices)?)$/u,
+  /^agent-forwarding: (?:sshAgent(?:\.(?:socket|mode))?|gpgAgent(?:\.(?:socket|forward))?)$/u,
+  /^agent-sandbox: agent\.sandboxes\.<redacted>$/u,
+];
+
+const exposureRows = (exposures: readonly string[]): string => {
+  const rows = exposures
+    .filter((item) => item.length <= 120 && hostExposureLocations.some((pattern) => pattern.test(item)))
+    .slice(0, 6)
+    .map((item) => `  - ${item}`);
+  if (rows.length < exposures.length) rows.push("  - Additional exposure locations omitted.");
+  return `\n${rows.join("\n")}`;
+};
+
+const MAX_PLAIN_STEPS = 20;
+const MAX_PLAIN_STEP_LENGTH = 300;
+
+/** The steps a person reads when nobody could be asked; one who declined has just seen them. */
+const refusedSteps = (error: typeof TaggedErrorJson.Type, redact: RedactComponent): ReadonlyArray<string> => {
+  if (!Schema.is(CommandConfirmationError.fields.steps.schema)(error.steps)) return [];
+  if (error._tag !== "CommandConfirmationError" || error.reason !== "non-interactive") return [];
+  const shown = error.steps.slice(0, MAX_PLAIN_STEPS).map((step) => {
+    const characters = [...redact(step).replace(/\s+/gu, " ").trim()];
+    return characters.length <= MAX_PLAIN_STEP_LENGTH
+      ? characters.join("")
+      : `${characters.slice(0, MAX_PLAIN_STEP_LENGTH - 1).join("")}…`;
+  });
+  const omitted = error.steps.length - shown.length;
+  return omitted === 0 ? shown : [...shown, `and ${omitted} more`];
+};
+
 const diagnosticFields = (
   error: typeof TaggedErrorJson.Type,
   redact: RedactComponent,
+  human: boolean,
+  templateExposures?: readonly string[],
 ): ReadonlyArray<readonly [string, string]> => {
   const out: Array<readonly [string, string]> = [];
   const description = describeFailure(error, redact);
@@ -192,7 +247,9 @@ const diagnosticFields = (
       continue;
     }
     const path = key === "path" ? formatDiagnosticPath(value) : undefined;
-    if (key === "failures") {
+    if (key === "hostExposures" && templateExposures !== undefined) {
+      push("Host exposure", exposureRows(templateExposures));
+    } else if (key === "failures") {
       if (description.failureLines.length > 0) out.push([key, description.failureLines.join("\n")]);
     } else if (path !== undefined) {
       push(key, path);
@@ -204,11 +261,10 @@ const diagnosticFields = (
       error._tag === "HostApprovalRequiredError" &&
       Schema.is(HostApprovalRequiredError.fields.items)(value)
     ) {
-      const entries = value.map(({ kind, file, path }) => {
-        const location = path.length === 0 ? file : `${file}#${formatDiagnosticPath(path)}`;
-        return `  ${escapeDiagnosticText(kind)} — ${escapeDiagnosticText(location)}`;
-      });
-      push(key, `\n${entries.join("\n")}`);
+      if (human && wasDeclined(value)) continue;
+      const root = asString(error.appRoot) ?? "";
+      const items = value.map((item) => hostApprovalItemLines(item, root).map(redact).join("\n"));
+      out.push([key, `\n${items.join("\n\n")}\n`]);
     } else if (key === "listener" && Schema.is(ListenerObservation)(value)) {
       const ports = [...new Set(value.listening.map((binding) => binding.port))];
       push(
@@ -230,6 +286,18 @@ const diagnosticFields = (
   return out;
 };
 
+const contextFields = (
+  context: ProjectedFailure["failureContext"],
+  redact: RedactComponent,
+): ReadonlyArray<readonly [string, string]> =>
+  Object.entries(context ?? {}).flatMap(([key, value]) => {
+    const text = typeof value === "string" ? value : value.join(", ");
+    return text === "" ? [] : [[key, redact(text)] as const];
+  });
+
+/** What failed or needs an answer, which reads before the advice about it. */
+const LEADING_FIELDS: ReadonlySet<string> = new Set(["failures", "items"]);
+
 export const renderPlainBugReport = (
   envelope: BugReportEnvelope,
   options: PlainBugReportOptions = {},
@@ -239,25 +307,41 @@ export const renderPlainBugReport = (
     (item[plainRemediation] ?? item.remediation)
       .split("\n")
       .map((line) => `  ↳ ${escapeDiagnosticText(line)}`);
+  const { columns } = options;
+  const renderLeading = (value: string) =>
+    columns === undefined
+      ? renderText(value)
+      : renderText(value)
+          .split("\n")
+          .flatMap((line) => wrapIndentedToWidth(line, columns))
+          .join("\n");
   const lines = [renderText(envelope.body)];
-  for (const [key, value] of envelope.extra) if (key === "failures") lines.push(renderText(value));
+  for (const [key, value] of envelope.extra) if (LEADING_FIELDS.has(key)) lines.push(renderLeading(value));
+  const steps = envelope[plainSteps] ?? [];
+  if (steps.length > 0)
+    lines.push("This would:", ...steps.map((step) => `  - ${escapeDiagnosticText(step)}`));
   lines.push(...renderAdvice(envelope));
   for (const error of envelope.additionalErrors ?? []) {
     const label = { rollback: "Rollback also failed", cleanup: "Cleanup also failed", peer: "Also failed" }[
       error.role
     ];
     lines.push(`${label} (${renderText(error.code)}): ${renderText(error.body).replaceAll("\n", "\n  ")}`);
-    for (const [key, value] of error.extra) if (key === "failures") lines.push(renderText(value));
+    for (const [key, value] of error.extra) if (LEADING_FIELDS.has(key)) lines.push(renderLeading(value));
     lines.push(...renderAdvice(error));
     for (const [key, value] of error.extra)
-      if (key !== "failures")
+      if (!LEADING_FIELDS.has(key))
         lines.push(`  ${renderText(key)}: ${renderText(value).replaceAll("\n", "\n  ")}`);
   }
   const details = [`code: ${renderText(envelope.code)}`, `commandId: ${renderText(envelope.commandId)}`];
   if (envelope.appId !== undefined) details.push(`appId: ${renderText(envelope.appId)}`);
   if (envelope.providerId !== undefined) details.push(`providerId: ${renderText(envelope.providerId)}`);
   for (const [key, value] of envelope.extra)
-    if (key !== "failures" && value !== "") details.push(`${renderText(key)}: ${renderText(value)}`);
+    if (
+      !LEADING_FIELDS.has(key) &&
+      !(key === "steps" && envelope.code === "CommandConfirmationError") &&
+      value !== ""
+    )
+      details.push(`${renderText(key)}: ${renderText(value)}`);
   if (options.usage !== true)
     details.push(`logsDir: ${renderText(envelope.logsDir)}`, `cacheDir: ${renderText(envelope.cacheDir)}`);
   return [...lines, ...details].join("\n");
@@ -338,31 +422,66 @@ const redactedRouterPortFailures = (
 
 const humanAdvice = (diagnostics: readonly (typeof TaggedErrorJson.Type)[]): string => {
   const kept: string[] = [];
+  const keptSentences = new Set<string>();
+  let hasDoctorAdvice = false;
   for (const block of socketAdvice(diagnostics)) {
     const text = block.trim();
+    if (!text) continue;
+    if (text.includes("\n")) {
+      if (keptSentences.has(text) || kept.some((outer) => outer.trim() === text)) continue;
+      kept.push(block);
+      keptSentences.add(text);
+      if (recommendsDoctorCommand(text)) hasDoctorAdvice = true;
+      continue;
+    }
+    const blockSentences = splitGuidanceSentences(text);
+    const trimmed = hasDoctorAdvice
+      ? blockSentences.filter((sentence) => !isGenericDoctorOnlySentence(sentence))
+      : blockSentences;
+    if (trimmed.length === 0) continue;
+    if (trimmed.every((sentence) => keptSentences.has(sentence))) continue;
+    const emitted = trimmed.length === blockSentences.length ? block : trimmed.join(" ");
     if (
-      !text ||
-      kept.some((outer) => outer.trim() === text || (text.endsWith(".") && outer.startsWith(`${text} `)))
+      kept.some((outer) => {
+        const candidate = outer.trim();
+        return candidate === emitted.trim() || (emitted.endsWith(".") && candidate.startsWith(`${emitted} `));
+      })
     )
       continue;
-    kept.push(block);
+    kept.push(emitted);
+    for (const sentence of trimmed) {
+      keptSentences.add(sentence);
+      if (recommendsDoctorCommand(sentence)) hasDoctorAdvice = true;
+    }
   }
   return kept.join(kept.some((block) => block.includes("\n")) ? "\n" : " ");
 };
 
-export const buildBugReport = (input: {
-  readonly error: unknown;
-  readonly additionalErrors?: ProjectedFailure["additionalErrors"];
-  readonly context: BugReportContext;
-  readonly redactor?: Redactor;
-  readonly sourceEnv?: Readonly<Record<string, string | undefined>>;
-}): BugReportEnvelope => {
+export const buildBugReport = (
+  input: {
+    readonly error: unknown;
+    readonly additionalErrors?: ProjectedFailure["additionalErrors"];
+    readonly failureContext?: ProjectedFailure["failureContext"];
+    readonly context: BugReportContext;
+    readonly redactor?: Redactor;
+    readonly hostEnv?: Readonly<Record<string, string | undefined>>;
+  },
+  human = false,
+): BugReportEnvelope => {
   const redactor =
     input.redactor ??
     createStandaloneRedactor("secrets", {
-      sourceEnv: { ...(input.sourceEnv ?? process.env) },
+      hostEnv: { ...(input.hostEnv ?? process.env) },
     });
   const error = projectCommandDiagnostic(input.error, redactor);
+  const templateExposures =
+    human &&
+    input.context.commandId === "apps:create" &&
+    error._tag === "TemplatePolicyError" &&
+    Schema.is(Schema.Array(Schema.String))(error.hostExposures) &&
+    error.hostExposures.length > 0
+      ? error.hostExposures
+      : undefined;
   const causes: Array<typeof error> = [];
   let current = error.cause;
   for (let depth = 0; depth < 4 && current !== undefined; depth++) {
@@ -374,7 +493,7 @@ export const buildBugReport = (input: {
   let cacheDir = ctx.cacheRoot;
   if (cacheDir === undefined) {
     try {
-      cacheDir = resolveLandoRoots({ env: input.sourceEnv ?? process.env, coldConfig: ctx.coldConfig }, [
+      cacheDir = resolveLandoRoots({ env: input.hostEnv ?? process.env, coldConfig: ctx.coldConfig }, [
         "userCacheRoot",
       ]).userCacheRoot;
     } catch (error) {
@@ -416,7 +535,7 @@ export const buildBugReport = (input: {
   const causeFields = causes
     .toReversed()
     .reduce<ReadonlyArray<readonly [string, string]>>(
-      (fields, cause) => mergeExtraFields(fields, diagnosticFields(cause, redactor.redactString)),
+      (fields, cause) => mergeExtraFields(fields, diagnosticFields(cause, redactor.redactString, human)),
       [],
     );
   const deepest = causes.at(-1);
@@ -425,7 +544,10 @@ export const buildBugReport = (input: {
       ...(deepest === undefined ? [] : [["cause", redactor.redactString(deepest._tag)] as const]),
       ...causeFields,
     ],
-    diagnosticFields(error, redactor.redactString),
+    [
+      ...diagnosticFields(error, redactor.redactString, human, templateExposures),
+      ...contextFields(input.failureContext, redactor.redactString),
+    ],
   );
   const issues = diagnostics.flatMap((item) => item.issues ?? []);
   const failures = Array.isArray(error.failures) ? redactor.redactValue(error.failures) : undefined;
@@ -445,9 +567,15 @@ export const buildBugReport = (input: {
   return {
     code: redactor.redactString(error._tag),
     commandId: redactor.redactString(ctx.commandId),
-    body: redactor.redactString(text.message.join("\n")),
+    body:
+      templateExposures === undefined
+        ? redactor.redactString(text.message.join("\n"))
+        : "The template declares host exposure. Nothing was written.",
     remediation: redactor.redactString(text.remediation.join(" ")),
-    [plainRemediation]: redactor.redactString(humanAdvice(diagnostics)),
+    [plainRemediation]:
+      templateExposures === undefined
+        ? redactor.redactString(humanAdvice(diagnostics))
+        : "Remove the exposure from the template before applying it.",
     appId: appId === undefined ? undefined : redactor.redactString(appId),
     providerId: providerId === undefined ? undefined : redactor.redactString(providerId),
     logsDir:
@@ -460,17 +588,22 @@ export const buildBugReport = (input: {
     ...(items === undefined ? {} : { items }),
     ...(holders === undefined ? {} : { holders }),
     ...(portReasons === undefined ? {} : { portReasons }),
+    [plainSteps]: refusedSteps(error, redactor.redactString),
     extra,
     ...(input.additionalErrors === undefined || input.additionalErrors.length === 0
       ? {}
       : {
           additionalErrors: input.additionalErrors.map(({ role, error: additionalError }) => {
-            const additional = buildBugReport({
-              ...input,
-              redactor,
-              error: additionalError,
-              additionalErrors: [],
-            });
+            const additional = buildBugReport(
+              {
+                ...input,
+                redactor,
+                error: additionalError,
+                additionalErrors: [],
+                failureContext: undefined,
+              },
+              human,
+            );
             const identity = [
               ["appId", additional.appId, appId],
               ["providerId", additional.providerId, providerId],
@@ -504,12 +637,17 @@ export const formatBugReport = (
     readonly context: BugReportContext;
     readonly rendererMode: RendererMode;
     readonly redactor?: Redactor;
-    readonly sourceEnv?: Readonly<Record<string, string | undefined>>;
+    readonly hostEnv?: Readonly<Record<string, string | undefined>>;
     readonly usage?: boolean;
+    /** Where the report goes, when that can be a terminal. */
+    readonly io?: Pick<RendererIO, "isTTY" | "terminalColumns"> | undefined;
   },
 ): string => {
-  const envelope = buildBugReport(input);
+  const envelope = buildBugReport(input, input.rendererMode !== "json");
   return input.rendererMode === "json"
     ? renderJsonBugReport(envelope)
-    : renderPlainBugReport(envelope, { usage: input.usage === true });
+    : renderPlainBugReport(envelope, {
+        usage: input.usage === true,
+        columns: input.io?.isTTY === true ? input.io.terminalColumns : undefined,
+      });
 };

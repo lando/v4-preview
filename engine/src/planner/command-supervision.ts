@@ -2,17 +2,18 @@ import {
   COMMAND_SUPERVISION_EXTENSION_KEY,
   COMMAND_SUPERVISION_MODE,
   type ServiceSupervisionMode,
+  commandSupervisionMode,
   commandSupervisionStopIssue,
   sameServiceCommand,
 } from "@lando/container-runtime/command-supervision";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import { type ServicePlan, validationIssue } from "@lando/sdk/schema";
+import { Effect } from "effect";
 import type { AppFeatureServiceDraft } from "../services/app-feature-types.ts";
-import { derivedServiceSource } from "./derived-source.ts";
+import { derivedStopFieldOwner } from "./derived-source.ts";
 import type { PlannedServiceDraft } from "./service-types.ts";
 
 interface StampCommandSupervisionInput {
-  readonly appRoot: string;
   /** The composed service; its `command` and `entrypoint` are what the service will actually run. */
   readonly draft: Pick<
     AppFeatureServiceDraft,
@@ -22,7 +23,7 @@ interface StampCommandSupervisionInput {
   readonly extensions: ServicePlan["extensions"];
 }
 
-const commandSupervisionMode = ({
+const authoredSupervisionMode = ({
   draft,
   authoredCommand,
 }: StampCommandSupervisionInput): ServiceSupervisionMode | undefined => {
@@ -32,26 +33,33 @@ const commandSupervisionMode = ({
   return sameServiceCommand(authoredCommand.argv, planned) ? COMMAND_SUPERVISION_MODE : undefined;
 };
 
-// Reject invalid stop settings during planning, before a restart can stop the service.
-export const stampCommandSupervision = (
-  input: StampCommandSupervisionInput,
-): ServicePlan["extensions"] | LandofileValidationError => {
-  const mode = commandSupervisionMode(input);
-  if (mode !== undefined) {
-    const issue = commandSupervisionStopIssue({ name: input.draft.name, extensions: input.extensions });
-    if (issue !== undefined) {
-      // A derived service inherits its stop settings, so the source owns the field to correct.
-      const owner = derivedServiceSource(input.draft) ?? String(input.draft.name);
-      const path = ["services", owner, issue.field];
-      return new LandofileValidationError({
-        file: input.appRoot,
-        message: issue.message,
-        remediation: issue.remediation,
-        issues: [{ ...validationIssue(path, issue.message), suggestion: issue.remediation }],
-      });
-    }
-  }
+export const stampCommandSupervision = (input: StampCommandSupervisionInput): ServicePlan["extensions"] => {
+  const mode = authoredSupervisionMode(input);
   return mode === undefined
     ? input.extensions
     : { ...input.extensions, [COMMAND_SUPERVISION_EXTENSION_KEY]: mode };
 };
+
+export const assertSupervisedStopSettings = (
+  appRoot: string,
+  services: Readonly<Record<string, ServicePlan>>,
+): Effect.Effect<void, LandofileValidationError> =>
+  Effect.forEach(
+    Object.values(services),
+    (service) => {
+      if (commandSupervisionMode(service) === undefined) return Effect.void;
+      const issue = commandSupervisionStopIssue(service);
+      if (issue === undefined) return Effect.void;
+      const owner = derivedStopFieldOwner(service, issue.field);
+      const path = ["services", owner, issue.field];
+      return Effect.fail(
+        new LandofileValidationError({
+          file: appRoot,
+          message: issue.message,
+          remediation: issue.remediation,
+          issues: [{ ...validationIssue(path, issue.message), suggestion: issue.remediation }],
+        }),
+      );
+    },
+    { discard: true },
+  );

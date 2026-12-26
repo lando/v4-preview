@@ -19,7 +19,7 @@ import { provenanceOf } from "@lando/landofile/provenance";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import type { App, AppSelector } from "@lando/sdk/app";
 import { mapFailures } from "@lando/sdk/command-result";
-import { AppResolveError } from "@lando/sdk/errors";
+import { AppIdReservedError, AppResolveError } from "@lando/sdk/errors";
 import { type AppPlan, LandofileShape, type LoadScopedLandofile } from "@lando/sdk/schema";
 import {
   AppPlanner,
@@ -42,13 +42,13 @@ interface ResolvedLandofilePlan {
 const toAppResolveError = (cause: unknown): AppResolveError => {
   const tag = typeof cause === "object" && cause !== null ? (cause as { _tag?: string })._tag : undefined;
   if (tag === "AppResolveError") return cause as AppResolveError;
-  if (tag === "AppIdReservedError") {
+  if (cause instanceof AppIdReservedError) {
     return new AppResolveError({
-      message: "The resolved app uses the reserved `global` id and cannot be opened as a user app.",
+      message: cause.message,
       reason: "not-found",
       detail: "reserved-id",
       cause,
-      remediation: "Change the Landofile name: to a value other than global.",
+      remediation: cause.remediation,
     });
   }
   return new AppResolveError({
@@ -83,7 +83,9 @@ const planResolvedLandofile = Effect.fnUntraced(function* (
   const plan = yield* withResolvedCwd(
     root,
     // A handle plans with what its provider can answer now; activation replans against it live.
-    AppPlanner.use((planner) => planner.plan(landofile)).pipe(mapFailures(planFailure)),
+    AppPlanner.use((planner) => planner.plan(landofile, { purpose: "existing" })).pipe(
+      mapFailures(planFailure),
+    ),
   );
   return { plan, landofile };
 }, mapFailures(toAppResolveError));
@@ -109,7 +111,7 @@ const planFromShape = Effect.fnUntraced(function* (
     { appRoot, file: sourcePath },
     yield* scopedLandofileRuntimeInputs,
   );
-  yield* assertUserAppIdNotReserved(landofile.document);
+  yield* assertUserAppIdNotReserved(landofile);
   yield* assertLandoVersionConstraint(landofile.document, provenanceOf(landofile), { sourcePath });
   return yield* planResolvedLandofile(landofile, appRoot);
 }, mapFailures(toAppResolveError));
@@ -308,7 +310,7 @@ export const buildAppHandle = Effect.fnUntraced(function* (
  * re-discovering from the host's working directory. Selector precedence is
  * `id > landofile > root > cwd`.
  * Storage list and prune revalidate the selected source before acting. Other
- * file edits, including app agentEnv:false, require re-resolution with the
+ * file edits, including app agentEnv.enabled:false, require re-resolution with the
  * original selector (and an updated shape for object selectors). Exec, deep
  * info, and tooling reuse the captured object even when agentEnv is omitted.
  * Global ConfigService policy and the process emergency veto remain live at

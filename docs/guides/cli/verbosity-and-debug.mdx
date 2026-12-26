@@ -32,7 +32,7 @@ Set the mode three ways. First match wins:
 
 - `--renderer=verbose`
 - `LANDO_RENDERER=verbose`
-- `renderer: verbose` in global config
+- `defaultRenderer: verbose` in global config
 
 The default is `lando`.
 
@@ -49,10 +49,10 @@ An unknown mode fails with `RendererSelectionError`.
 
 The default renderer keeps two kinds of step out of your progress when they finish in under a second with nothing to report:
 
-- A build in which every step was cached.
+- A build in which every step was cached or skipped.
 - The checks that the global services your app needs, such as the router, are running. The phase around those checks keeps one row per global service in a terminal. Piped, it keeps one line, such as `▶ quiet-progress-demo global services ready (1 ✓ · 0 ✗) (24ms)`.
 
-Every other step is shown in full. A step of either kind is shown in full too when it warns, fails, prints output, or takes a second or longer, or when a warning appears while it runs. A build in which any step ran lists all of its steps and marks the cached ones.
+Every other step is shown in full. A step of either kind is shown in full too when it warns, fails, reports a neutral result, prints output, or takes a second or longer, or when a warning appears while it runs. A build in which any step ran lists all of its steps and marks the cached and skipped ones.
 
 `--renderer=plain` narrates every step:
 
@@ -64,7 +64,7 @@ lando start --renderer=plain
 
 ## Turn on more output
 
-`--verbose` flips the default renderer to `verbose`. An explicit `--renderer`, `LANDO_RENDERER`, or `renderer:` config value stays put.
+`--verbose` flips the default renderer to `verbose`. An explicit `--renderer`, `LANDO_RENDERER`, or `defaultRenderer:` config value stays put.
 
 `--debug` also sets the log level to `debug`. Effect logs go to stderr. They are not command output. `meta:mcp` (except `--list`) and the host-proxy worker stay silent.
 
@@ -136,7 +136,7 @@ With `always`, a pipe or file gets what a terminal gets from the default `lando`
 - decorated result summaries on stdout (`lando info`, `lando doctor`, `lando start`)
 - dimmed failure details
 
-A pipe has no width, so Lando lays that output out at 80 columns. Set `COLUMNS` to a positive whole number to pick another width, as in `COLUMNS=120 lando info --color=always | less -R`.
+A pipe has no width, so Lando lays that output out at 80 columns. Set `COLUMNS` to a positive whole number to pick another width, as in `COLUMNS=120 lando info --color=always | less -R`. Help is the exception: in a pipe or a file it never wraps, so each command or flag stays on one line.
 
 Progress stays one line per event. The redrawing task tree needs a real terminal, and so do interactive prompts, desktop notifications, clickable links, and QR codes.
 
@@ -206,8 +206,8 @@ Lando doesn't pass `always`, `FORCE_COLOR`, or `CLICOLOR_FORCE` into a container
     <Step name="color-always-and-never">
       <Run command="lando --color=never --help" expectExit={0} />
       <Verify command="lando --color=never --help" expect={{ stdout: { not: { regex: "\\u001b\\[" } } }} />
-      <Verify command="lando --color=always --help" expect={{ stdout: { regex: "\\u001b\\[" } }} />
-      <Verify command="lando version --color=always --help" expect={{ stdout: { regex: "\\u001b\\[" } }} />
+      <Verify command="lando --color=always --help" expect={{ stdout: { regex: "\\u001b\\[2mCOMMON[\\s\\S]*\\u001b\\[36mstart\\u001b\\[0m +Start [^\\n]*\\u001b\\[2m\\(app:start\\)" } }} />
+      <Verify command="lando start --color=always --help" expect={{ stdout: { regex: "\\u001b\\[2mFLAGS[\\s\\S]*\\u001b\\[36m--web\\u001b\\[0m +Save " } }} />
     </Step>
     <Hidden reason="The flag outranks NO_COLOR and FORCE_COLOR from the environment">
       <Step name="flag-beats-host-conventions">

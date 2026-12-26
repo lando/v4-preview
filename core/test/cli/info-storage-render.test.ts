@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-
 import { stripAnsi } from "@lando/renderer/console-layout";
+import type { ServiceInfoMount } from "@lando/sdk/schema";
 
 import { buildInfoSummary, renderInfoAppResult } from "../../src/cli/commands/info-render.ts";
 import {
@@ -13,10 +13,11 @@ import {
   runtimeVolume,
   service,
 } from "./info-storage-fixtures";
+import { docSections, sectionNotes, sectionRows } from "./ui-document-test-helpers.ts";
 
 const storageFieldsOf = (summary: ReturnType<typeof buildInfoSummary>, index = 0) =>
-  summary.sections[0]?.rows[index]?.fields
-    ?.filter((field) => ["retained", "temporary", "unverified"].includes(field.label))
+  sectionRows(docSections(summary)[0])
+    [index]?.fields?.filter((field) => ["retained", "temporary", "unverified"].includes(field.label))
     .map((field) => `${field.label}=${field.value}`);
 
 describe("storage fields in the info summary", () => {
@@ -62,10 +63,10 @@ describe("storage fields in the info summary", () => {
         ],
       },
     );
-    const labels = buildInfoSummary(result(withLogs)).sections[0]?.rows[0]?.fields?.map(
+    const labels = sectionRows(docSections(buildInfoSummary(result(withLogs)))[0])[0]?.fields?.map(
       (field) => field.label,
     );
-    expect(labels).toEqual(["type", "provider", "Host", "App Network", "retained", "log sources"]);
+    expect(labels).toEqual(["type", "provider", "Host", "retained", "log sources"]);
   });
 
   test("keeps host paths and volume names out of the default summary", () => {
@@ -78,12 +79,12 @@ describe("storage fields in the info summary", () => {
   test("never calls an unmatched runtime volume anonymous", () => {
     const visible = stripAnsi(renderInfoAppResult(result(node), decorated(100)));
     expect(visible).not.toMatch(/anonymous/iu);
-    expect(visible).toContain("unverified  : /meili_data (runtime volume)");
+    expect(visible).toContain("unverified : /meili_data (runtime volume)");
   });
 
   test("leaves the health tone alone when a lifetime is unverified", () => {
     const summary = buildInfoSummary(result(node));
-    expect(summary.sections[0]?.rows[0]?.tone).toBe("ok");
+    expect(sectionRows(docSections(summary)[0])[0]?.tone).toBe("ok");
     expect(summary.tone).toBe("ok");
     expect(stripAnsi(renderInfoAppResult(result(node), decorated(100)))).not.toContain("[WARN]");
   });
@@ -98,7 +99,7 @@ describe("storage fields in the info summary", () => {
         ],
       },
     );
-    expect(buildInfoSummary(result(withLogs)).sections[0]?.notes).toEqual([
+    expect(sectionNotes(docSections(buildInfoSummary(result(withLogs)))[0])).toEqual([
       "Run `lando info --format=json` for log paths, strategies, and mount sources.",
     ]);
   });
@@ -118,7 +119,7 @@ describe("storage remediation", () => {
       ),
       decorated(100),
     );
-    const remedy = buildInfoSummary(result(search)).sections[0]?.rows[0]?.remedy;
+    const remedy = sectionRows(docSections(buildInfoSummary(result(search)))[0])[0]?.remedy;
     expect(remedyLines(out)).toHaveLength(1);
     expect(remedy).toContain("/meili_data and /cache");
     expect(remedy).toContain("`storage:`");
@@ -132,11 +133,53 @@ describe("storage remediation", () => {
       planned({ type: "tmpfs", target: "/tmp", lifetime: "container" }),
     ]);
     const summary = buildInfoSummary(result(service("empty", []), service("unavailable", undefined), known));
-    for (const row of summary.sections[0]?.rows ?? []) expect(row.remedy).toBeUndefined();
+    for (const row of sectionRows(docSections(summary)[0])) expect(row.remedy).toBeUndefined();
     expect(storageFieldsOf(summary, 0)).toEqual([]);
     expect(storageFieldsOf(summary, 1)).toEqual([]);
     expect(storageFieldsOf(summary, 2)).toEqual(["retained=/app (host files)", "temporary=/tmp (memory)"]);
-    expect(summary.sections[0]?.notes).toEqual(["Run `lando info --format=json` for mount sources."]);
+    expect(sectionNotes(docSections(summary)[0])).toEqual([
+      "Run `lando info --format=json` for mount sources.",
+    ]);
+  });
+
+  const remedyFor = (mounts: ReadonlyArray<ServiceInfoMount>): string =>
+    sectionRows(docSections(buildInfoSummary(result(service("db", mounts))))[0])[0]?.remedy ?? "";
+  const store = (
+    provenance: "authored" | "service",
+    observation: "present" | "missing" | "unknown" = "present",
+  ) =>
+    planned({
+      type: "volume",
+      target: "/data/db",
+      source: "data",
+      lifetime: "retained",
+      observation,
+      provenance,
+    });
+
+  test.each(["present", "missing", "unknown"] as const)(
+    "gives no storage advice when the service type added a store that is %s",
+    (observation) => {
+      const remedy = remedyFor([
+        store("service", observation),
+        runtimeVolume("/data/configdb", HEX_VOLUME),
+        runtimeVolume("/data", HEX_VOLUME),
+      ]);
+      expect(remedy).not.toContain("storage:");
+      for (const path of ["/data/db", "/data/configdb"])
+        expect(remedy.includes(path)).toBe(observation === "present");
+    },
+  );
+
+  test("asks to declare the parent of a store the author nested below it", () => {
+    const remedy = remedyFor([store("authored"), runtimeVolume("/data", HEX_VOLUME)]);
+    expect(remedy).toContain("/data ");
+    expect(remedy).toContain("storage:");
+    expect(remedy).not.toContain("/data/db");
+  });
+
+  test("says nothing about a type's store when no other volume exists", () => {
+    expect(remedyFor([store("service")])).toBe("");
   });
 
   test("points at `lando start` when an unplanned volume sits where a declared mount is missing", () => {
@@ -155,7 +198,7 @@ describe("storage remediation", () => {
       "retained=/meili_data (store, not mounted)",
       "unverified=/meili_data (runtime volume)",
     ]);
-    const remedy = summary.sections[0]?.rows[0]?.remedy;
+    const remedy = sectionRows(docSections(summary)[0])[0]?.remedy;
     expect(remedy).toContain("`lando start`");
     expect(remedy).toContain("/meili_data");
     expect(remedy).toMatch(/is not moved/u);
@@ -178,7 +221,7 @@ describe("storage remediation", () => {
       "retained=/data (store, unconfirmed)",
       "unverified=/data (runtime volume)",
     ]);
-    expect(summary.sections[0]?.rows[0]?.remedy).toBeUndefined();
+    expect(sectionRows(docSections(summary)[0])[0]?.remedy).toBeUndefined();
   });
 
   test("keeps both situations inside one remediation block", () => {
@@ -194,7 +237,7 @@ describe("storage remediation", () => {
       runtimeVolume("/dumps", "dumps"),
     ]);
     const out = renderInfoAppResult(result(mixed), decorated(100));
-    const remedy = buildInfoSummary(result(mixed)).sections[0]?.rows[0]?.remedy;
+    const remedy = sectionRows(docSections(buildInfoSummary(result(mixed)))[0])[0]?.remedy;
     expect(remedyLines(out)).toHaveLength(1);
     expect(remedy).toContain("To keep /dumps across container replacement");
     expect(remedy).toContain("`lando start` recreates this container with the declared mount at /meili_data");
@@ -211,12 +254,12 @@ describe("storage remediation", () => {
     ]);
     const summary = buildInfoSummary(result(odd));
     expect(storageFieldsOf(summary)).toEqual(["unverified=/mystery (unknown mount)"]);
-    expect(summary.sections[0]?.rows[0]?.remedy).toBeUndefined();
+    expect(sectionRows(docSections(summary)[0])[0]?.remedy).toBeUndefined();
   });
 
   test("omits the storage note when no service reports mounts", () => {
     const summary = buildInfoSummary(result(service("web", undefined)));
-    expect(summary.sections[0]?.notes).toBeUndefined();
+    expect(sectionNotes(docSections(summary)[0])).toEqual([]);
   });
 });
 

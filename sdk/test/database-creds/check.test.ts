@@ -41,7 +41,7 @@ describe("database client result classification", () => {
     ["mssql", "wrong-password", 1, "rejected"],
     ["mssql", "missing-database", 1, "database-missing"],
     ["mssql", "dead-port", 1, "unverified"],
-  ] as const)("classifies %s %s (exit %i) as %s", (family, name, exitCode, expected) => {
+  ] as const)("classifies %s %s (exit %d) as %s", (family, name, exitCode, expected) => {
     // Given the exact stderr captured from the official image.
     const stderr = fixture(family, name);
     // When
@@ -247,6 +247,7 @@ describe("local connection check shape", () => {
         "-u",
         "lando",
         "--skip-ssl-verify-server-cert",
+        "--default-character-set=utf8mb4",
         "--connect-timeout=3",
         "-D",
         "appdb",

@@ -1,9 +1,7 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
-  AbsolutePath,
   AppId,
   type AppPlan,
   HealthcheckInput,
@@ -19,15 +17,21 @@ import { Effect, Schema, Stream } from "effect";
 import { COMMAND_SUPERVISION_EXTENSION_KEY } from "../src/command-supervision.ts";
 import { CONTAINER_HELPER_SERVICE_RUN_EXECUTABLE } from "../src/container-helper.ts";
 import { CREATE_CONFIG_LABEL } from "../src/create-fingerprint.ts";
-import { dockerLifecycleDialect, libpodLifecycleDialect } from "../src/dialect.ts";
+import {
+  dockerLifecycleDialect,
+  dockerPullDialect,
+  libpodLifecycleDialect,
+  libpodPullDialect,
+} from "../src/dialect.ts";
 import { makeDockerApiClient } from "../src/docker/api-client.ts";
-import { buildContainerRemoveRequest } from "../src/engine-api.ts";
 import { serviceContainerName } from "../src/plan.ts";
 import { makePodmanApiClient } from "../src/podman/api-client.ts";
 import { bringUp } from "../src/podman/bring-up.ts";
 import { describeServiceCreate } from "../src/service-create-description.ts";
 import { parseStopSignal } from "../src/stop-signal.ts";
 import { containerHelperTestOptions } from "./support/exec-supervision.ts";
+import { withLiveDataRoot } from "./support/live-data-root.ts";
+import { acquirePlanImages } from "./support/live-images.ts";
 
 const image = "docker.io/library/alpine:3.22";
 const NS_1001_MS = 1_001_000_000;
@@ -369,143 +373,137 @@ for (const target of [
       const api =
         target.kind === "lando"
           ? makePodmanApiClient(target.socket, ctx)
-          : makeDockerApiClient(target.socket, ctx);
+          : makeDockerApiClient({ host: target.socket, transport: { kind: "socket" } }, ctx);
       const { request, stream } = api;
       if (request === undefined || stream === undefined) throw new TypeError("Missing engine API");
       const dialect = target.kind === "lando" ? libpodLifecycleDialect : dockerLifecycleDialect;
-      const slug = `roundtrip-${crypto.randomUUID().slice(0, 12)}`;
-      const service = (name: string, overrides: CaseFields): ServicePlan =>
-        makeServicePlanFixture({
-          name: ServiceName.make(name),
-          type: "compose",
-          provider,
-          artifact: { kind: "ref", ref: image },
-          command: ["tail", "-f", "/dev/null"],
-          init: true,
-          ...overrides,
-        });
-      const hostPort = hostPortBase + (target.kind === "docker" ? 1 : 0);
-      const root = await mkdtemp(join(tmpdir(), "lando-create-roundtrip-"));
-      await writeFile(join(root, "app.ini"), "mode=roundtrip\n");
-      const store = `${slug}-data`;
-      const corpus: Record<Case, CaseFields> = {
-        ipv6: ipv6("0:0:0:0:0:0:0:1", hostPort),
-        storage: storage(root, store),
-        ...cases,
-        ...(target.kind === "docker"
-          ? {
-              health: {
-                ...cases.health,
-                extensions: { compose: { healthcheck: { start_interval: "1.001s" } } },
-              },
-            }
-          : {}),
-      };
-      const created: AppPlan = makeExecutableAppPlanFixture({
-        id: AppId.make(slug),
-        slug,
-        name: slug,
-        root: AbsolutePath.make(`/tmp/${slug}`),
-        provider,
-        services: Object.fromEntries(
-          Object.entries(corpus).map(([name, fields]) => [name, service(name, fields)]),
-        ),
-        stores: [{ name: store, scope: "app", kind: "data" }],
-      });
-      const apply = { api, ctx, dialect, userDataRoot: join(root, "data") };
-      const names = Object.keys(corpus) as Case[];
-      const inspectAll = Effect.forEach(names, (name) =>
-        request({ method: "GET", path: `/containers/${serviceContainerName(created, name)}/json` }).pipe(
-          Effect.map((response) => {
-            expect(response.status).toBe(200);
-            return [name, JSON.parse(response.body)] as const;
-          }),
-        ),
-      );
-      await Effect.runPromise(
-        Effect.scoped(
-          Effect.gen(function* () {
-            const helper = yield* containerHelperTestOptions(api);
-            const local = yield* request({
-              method: "GET",
-              path: `/images/${encodeURIComponent(image)}/json`,
+      await withLiveDataRoot(
+        { api, prefix: "lando-create-roundtrip-", providerId: provider },
+        async (liveRoot) => {
+          const root = liveRoot.directory;
+          const slug = `roundtrip-${crypto.randomUUID().slice(0, 12)}`;
+          const service = (name: string, overrides: CaseFields): ServicePlan =>
+            makeServicePlanFixture({
+              name: ServiceName.make(name),
+              type: "compose",
+              provider,
+              artifact: { kind: "ref", ref: image },
+              command: ["tail", "-f", "/dev/null"],
+              init: true,
+              ...overrides,
             });
-            if (local.status === 404)
-              yield* Stream.runDrain(
-                stream({ method: "POST", path: `/images/create?fromImage=${encodeURIComponent(image)}` }),
-              );
-            yield* Effect.addFinalizer(() =>
-              Effect.forEach(
-                names,
-                (name) =>
-                  request(buildContainerRemoveRequest(serviceContainerName(created, name))).pipe(
-                    Effect.orDie,
+          const hostPort = hostPortBase + (target.kind === "docker" ? 1 : 0);
+          await writeFile(join(root, "app.ini"), "mode=roundtrip\n");
+          const store = `${slug}-data`;
+          const corpus: Record<Case, CaseFields> = {
+            ipv6: ipv6("0:0:0:0:0:0:0:1", hostPort),
+            storage: storage(root, store),
+            ...cases,
+            ...(target.kind === "docker"
+              ? {
+                  health: {
+                    ...cases.health,
+                    extensions: { compose: { healthcheck: { start_interval: "1.001s" } } },
+                  },
+                }
+              : {}),
+          };
+          const created: AppPlan = makeExecutableAppPlanFixture({
+            id: AppId.make(slug),
+            slug,
+            name: slug,
+            root: liveRoot.appRoot,
+            identity: liveRoot.identityFor(),
+            networking: liveRoot.networkingFor(slug, Object.keys(corpus), false),
+            provider,
+            services: Object.fromEntries(
+              Object.entries(corpus).map(([name, fields]) => [name, service(name, fields)]),
+            ),
+            stores: [{ name: store, scope: "app", kind: "data" }],
+          });
+          const apply = { api, ctx, dialect, userDataRoot: join(root, "data") };
+          const names = Object.keys(corpus) as Case[];
+          const inspectAll = Effect.forEach(names, (name) =>
+            request({ method: "GET", path: `/containers/${serviceContainerName(created, name)}/json` }).pipe(
+              Effect.map((response) => {
+                expect(response.status).toBe(200);
+                return [name, JSON.parse(response.body)] as const;
+              }),
+            ),
+          );
+          await Effect.runPromise(
+            Effect.scoped(
+              Effect.gen(function* () {
+                const helper = yield* containerHelperTestOptions(api);
+                const local = yield* request({
+                  method: "GET",
+                  path: `/images/${encodeURIComponent(image)}/json`,
+                });
+                if (local.status === 404)
+                  yield* Stream.runDrain(
+                    stream({ method: "POST", path: `/images/create?fromImage=${encodeURIComponent(image)}` }),
+                  );
+                yield* acquirePlanImages(created, api, {
+                  ctx,
+                  dialect: target.kind === "lando" ? libpodPullDialect : dockerPullDialect,
+                });
+                const first = yield* bringUp(created, { ...apply, ...helper });
+                expect(first.services).toEqual(
+                  Object.fromEntries(names.map((name) => [name, { action: "created" }])),
+                );
+                const before = yield* inspectAll;
+                for (const [name, inspect] of before) evidence[name](inspect, target.kind, hostPort);
+
+                // Each description reports what the engine created from the request apply sent.
+                const imageConfig = field(
+                  JSON.parse(
+                    (yield* request({ method: "GET", path: `/images/${encodeURIComponent(image)}/json` }))
+                      .body,
                   ),
-                { discard: true, concurrency: "unbounded" },
-              ).pipe(
-                Effect.andThen(
-                  request({ method: "DELETE", path: `/volumes/${encodeURIComponent(store)}` }).pipe(
-                    Effect.orDie,
-                  ),
-                ),
-                Effect.andThen(Effect.promise(() => rm(root, { recursive: true, force: true }))),
-              ),
-            );
+                  "Config",
+                );
+                const imageFacts = {
+                  entrypoint: argv(field(imageConfig, "Entrypoint")),
+                  cmd: argv(field(imageConfig, "Cmd")),
+                  env: argv(field(imageConfig, "Env")),
+                  pinnedHostPorts: new Set([hostPort]),
+                };
+                for (const [name, inspect] of before) {
+                  const service = created.services[ServiceName.make(name)];
+                  if (service === undefined) throw new TypeError(`Missing corpus service ${name}`);
+                  const described = describeServiceCreate(created, service, dialect);
+                  if (described.status !== "described") throw new TypeError(`${name} was not described`);
+                  const shape = describedAsInspected(described, imageFacts);
+                  expect({
+                    service: name,
+                    ...inspectedAsDescribed(inspect, imageFacts, target.kind, shape),
+                  }).toEqual({
+                    service: name,
+                    ...shape,
+                  });
+                }
 
-            const first = yield* bringUp(created, { ...apply, ...helper });
-            expect(first.services).toEqual(
-              Object.fromEntries(names.map((name) => [name, { action: "created" }])),
-            );
-            const before = yield* inspectAll;
-            for (const [name, inspect] of before) evidence[name](inspect, target.kind, hostPort);
-
-            // Each description reports what the engine created from the request apply sent.
-            const imageConfig = field(
-              JSON.parse(
-                (yield* request({ method: "GET", path: `/images/${encodeURIComponent(image)}/json` })).body,
-              ),
-              "Config",
-            );
-            const imageFacts = {
-              entrypoint: argv(field(imageConfig, "Entrypoint")),
-              cmd: argv(field(imageConfig, "Cmd")),
-              env: argv(field(imageConfig, "Env")),
-              pinnedHostPorts: new Set([hostPort]),
-            };
-            for (const [name, inspect] of before) {
-              const service = created.services[ServiceName.make(name)];
-              if (service === undefined) throw new TypeError(`Missing corpus service ${name}`);
-              const described = describeServiceCreate(created, service, dialect);
-              if (described.status !== "described") throw new TypeError(`${name} was not described`);
-              const shape = describedAsInspected(described, imageFacts);
-              expect({
-                service: name,
-                ...inspectedAsDescribed(inspect, imageFacts, target.kind, shape),
-              }).toEqual({
-                service: name,
-                ...shape,
-              });
-            }
-
-            const identity = (inspect: unknown) => ({
-              id: field(inspect, "Id"),
-              createConfig: field(inspect, "Config", "Labels", CREATE_CONFIG_LABEL),
-            });
-            const compressed = {
-              ...created,
-              services: { ...created.services, ipv6: service("ipv6", ipv6("::1", hostPort)) },
-            };
-            for (const replan of [created, compressed]) {
-              const again = yield* bringUp(replan, { ...apply, ...helper });
-              expect(again.services).toEqual(
-                Object.fromEntries(names.map((name) => [name, { action: "kept" }])),
-              );
-              expect((yield* inspectAll).map(([name, inspect]) => [name, identity(inspect)])).toEqual(
-                before.map(([name, inspect]) => [name, identity(inspect)]),
-              );
-            }
-          }),
-        ),
+                const identity = (inspect: unknown) => ({
+                  id: field(inspect, "Id"),
+                  createConfig: field(inspect, "Config", "Labels", CREATE_CONFIG_LABEL),
+                });
+                const compressed = {
+                  ...created,
+                  services: { ...created.services, ipv6: service("ipv6", ipv6("::1", hostPort)) },
+                };
+                for (const replan of [created, compressed]) {
+                  const again = yield* bringUp(replan, { ...apply, ...helper });
+                  expect(again.services).toEqual(
+                    Object.fromEntries(names.map((name) => [name, { action: "kept" }])),
+                  );
+                  expect((yield* inspectAll).map(([name, inspect]) => [name, identity(inspect)])).toEqual(
+                    before.map(([name, inspect]) => [name, identity(inspect)]),
+                  );
+                }
+              }),
+            ),
+          );
+        },
       );
     },
     120_000,

@@ -1,5 +1,8 @@
 /** `lando destroy` result rendering. */
 import type { DestroyAppResult } from "@lando/sdk/app";
+import { type UiDocument, uiVerdict } from "@lando/sdk/ui";
+import { type RenderContext, renderUiResult } from "../renderer-boundary";
+import { countFooter } from "./panel-counts";
 import { builtImageCleanupLines, teardownLine, unchangedLine, volumesTrailer } from "./service-summary";
 import { shutdownServiceRows } from "./shutdown-summary";
 
@@ -20,9 +23,34 @@ const destroyLine = (result: DestroyAppResult): string => {
   );
 };
 
-export const renderDestroyAppResult = (result: DestroyAppResult): string =>
-  [
-    destroyLine(result),
-    ...builtImageCleanupLines(result.builtImages),
-    ...(result.skipped ?? []).map(({ resource, reason }) => `Kept ${resource}: ${reason}.`),
-  ].join("\n");
+export const buildDestroyAppDocument = (result: DestroyAppResult): UiDocument => {
+  const imageNotes = builtImageCleanupLines(result.builtImages);
+  const skippedNotes = (result.skipped ?? []).map(({ resource, reason }) => `Kept ${resource}: ${reason}.`);
+  const trailer = volumesTrailer(
+    result.dataVolumesRemoved,
+    result.cacheVolumesRemoved,
+    result.snapshotsRemoved,
+  );
+  const rows = shutdownServiceRows(result.servicesDestroyed, result.shutdownObservations, result.containers);
+  const unchanged = result.outcome === "unchanged";
+  return uiVerdict({
+    title: unchanged ? `Unchanged · ${result.app}` : `Destroyed ${result.app}`,
+    tone: unchanged ? "info" : skippedNotes.length > 0 ? "warn" : "ok",
+    ...(unchanged && imageNotes.length === 0 && skippedNotes.length === 0
+      ? { variant: "compact" as const }
+      : {}),
+    ...(unchanged ? { subtitle: "nothing to destroy" } : { subtitle: trailer }),
+    rows: rows.map((label) => ({ label, tone: "ok" as const, value: "removed" })),
+    notes: [...imageNotes, ...skippedNotes.map((text) => ({ text, tone: "warn" as const }))],
+    ...countFooter(result.servicesDestroyed.length, "service", " destroyed"),
+  });
+};
+
+export const renderPlainDestroyAppResult = (result: DestroyAppResult): string => {
+  const imageNotes = builtImageCleanupLines(result.builtImages);
+  const skippedNotes = (result.skipped ?? []).map(({ resource, reason }) => `Kept ${resource}: ${reason}.`);
+  return [destroyLine(result), ...imageNotes, ...skippedNotes].join("\n");
+};
+
+export const renderDestroyAppResult = (result: DestroyAppResult, ctx?: RenderContext): string =>
+  renderUiResult(buildDestroyAppDocument(result), ctx, () => renderPlainDestroyAppResult(result));

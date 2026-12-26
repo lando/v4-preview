@@ -23,7 +23,7 @@
  *    followed by a colon, at least one space or tab, and a quoted value anywhere
  *    in a line, a quoted-key member in JSON/Python/escaped-JSON spelling, and a
  *    block-mapping key at line start (whose bare value is the rest of the line).
- *    A quoted value may span newlines; an escaped opener closes at the next quote.
+ *    A quoted value may span newlines; an escaped opener is read as its decoded text.
  *    `redactString` treats its input as complete text and masks an
  *    unterminated quoted value to the end, while `redactPrefix` leaves it as
  *    written for a stream holder.
@@ -50,7 +50,13 @@ import { redactedInspection } from "./inspection.ts";
 import { type LineMergeObserver, observeLineMerge } from "./line-merges.ts";
 import { REDACTED, createSecretRedactor } from "./redactor.ts";
 import { SECRET_FIELD_PATTERN, isSecretFieldName } from "./secret-names.ts";
-import { redactSecrets, redactSecretsBounded } from "./secret-scanner.ts";
+import {
+  type RedactedPrefix,
+  redactSecrets,
+  redactSecretsBounded,
+  redactSecretsPrefix,
+} from "./secret-readings.ts";
+import { findOpenSecretConstruct } from "./secret-scanner.ts";
 import {
   TRANSCRIPT_PATTERN_CLASSES,
   type TranscriptRedactionEnv,
@@ -87,10 +93,11 @@ export interface Redactor {
   readonly redactString: (text: string) => string;
   /**
    * The same layers without closing an unterminated construct, for a caller
-   * holding a stream until its closer arrives. The optional merge observer
-   * tracks numeric line positions through the secrets profile.
+   * holding a stream until its closer arrives: the masked text and the construct
+   * it leaves open. The optional merge observer tracks numeric line positions
+   * through the secrets profile.
    */
-  readonly redactPrefix: (text: string, onLineMerge?: LineMergeObserver) => string;
+  readonly redactPrefix: (text: string, onLineMerge?: LineMergeObserver) => RedactedPrefix;
   readonly redactStringBounded?: (text: string, maxBytes: number) => string | undefined;
   /**
    * Redact an arbitrary value, preserving array/object/`Error` shape, masking
@@ -170,16 +177,20 @@ const MAX_CONVERGENCE_PASSES = 8;
 
 const convergeLayers =
   (redact: Redactor["redactPrefix"]) =>
-  (text: string, onLineMerge?: LineMergeObserver): string => {
+  (text: string, onLineMerge?: LineMergeObserver): RedactedPrefix => {
     let output = redact(text, onLineMerge);
     for (let pass = 1; pass < MAX_CONVERGENCE_PASSES; pass += 1) {
-      const next = redact(output, onLineMerge);
-      if (next === output) return output;
+      const next = redact(output.text, onLineMerge);
+      if (next.text === output.text) return output;
       output = next;
     }
     if (onLineMerge !== undefined)
-      observeLineMerge(output, { start: 0, end: output.length, replacement: REDACTED }, onLineMerge);
-    return REDACTED;
+      observeLineMerge(
+        output.text,
+        { start: 0, end: output.text.length, replacement: REDACTED },
+        onLineMerge,
+      );
+    return { text: REDACTED, open: undefined };
   };
 
 const convergeBoundedLayers =
@@ -224,11 +235,17 @@ export const createRedactor = (
   };
 
   const converge = valueLayer.crossesSentinel ? convergeLayers : (redact: Redactor["redactPrefix"]) => redact;
-  const redactPrefix = converge((text, onLineMerge) =>
-    normalize(redactSecrets(valueLayer.redact(text, onLineMerge), false, onLineMerge)),
-  );
-  const redactComplete = converge((text) => normalize(redactSecrets(valueLayer.redact(text), true)));
-  const redactString = (text: string): string => redactComplete(text);
+  const redactPrefix = converge((text, onLineMerge) => {
+    const prefix = redactSecretsPrefix(valueLayer.redact(text, onLineMerge), onLineMerge);
+    const normalized = normalize(prefix.text);
+    if (normalized === prefix.text) return prefix;
+    return { text: normalized, open: findOpenSecretConstruct(normalized) };
+  });
+  const redactComplete = converge((text) => ({
+    text: normalize(redactSecrets(valueLayer.redact(text))),
+    open: undefined,
+  }));
+  const redactString = (text: string): string => redactComplete(text).text;
 
   const boundedValueLayer = valueLayer.redactBounded;
   const boundedOnce =

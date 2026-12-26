@@ -141,7 +141,7 @@ test.skipIf(process.platform === "win32")("launcher preparation fails with FileI
 });
 
 test.skipIf(process.platform === "win32").each([0, 1, 7, 42])(
-  "package child lando uses its launcher and cleans up after exit %i",
+  "package child lando uses its launcher and cleans up after exit %d",
   async (exitCode) => {
     const root = await mkdtemp(join(tmpdir(), "lando-package-env-"));
     let launcher = "";
@@ -187,7 +187,7 @@ test.skipIf(process.platform === "win32").each([0, 1, 7, 42])(
 );
 
 test.each([0, 1, 7, 42])(
-  "completed exit %i returns data and publishes one pre/post pair",
+  "completed exit %d returns data and publishes one pre/post pair",
   async (exitCode) => {
     const events: LandoEvent[] = [];
     const result = await Effect.runPromise(

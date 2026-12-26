@@ -87,7 +87,10 @@ affected-test selection, and a row needs a scenario that exercises its sources.
 | PRD-08 | US-142 | configuration expressions (parser + evaluator) | `docs/guides/landofile/expressions.mdx` | Shipped |
 | PRD-08 | US-144 | whole-file template engines: Lando + Mustache | `docs/guides/landofile/template-engines.mdx` | Shipped |
 | Templates | #2507 | Create project files from a bundled, local or files-only Git template | `docs/guides/cli/create-project.mdx` | Shipped |
+| Templates | #2510 | [Add a template to an existing project](./cli/create-project.mdx#add-a-template-to-an-existing-project) | `docs/guides/cli/create-project.mdx` | Shipped |
 | Templates | #2512 | [Create a Hugo site and add the Hugo recipe](../../templates/hugo/README.mdx) | `docs/guides/cli/create-project.mdx` | Shipped |
+| Templates | #2512 | [Add Redis to your app](../../templates/redis/README.mdx) | `docs/guides/cli/create-project.mdx` | Shipped |
+| Templates | #2512 | [Catch your app's mail with Mailpit](../../templates/mailpit/README.mdx) | `docs/guides/cli/create-project.mdx` | Shipped |
 | PRD-08 | US-145 | env overrides | `docs/guides/landofile/env-overrides.mdx` | Shipped |
 | PRD-08 | US-148 | `app:config:translate` command | `docs/guides/landofile/config-translate.mdx` | Shipped |
 | PRD-08 | US-195 | `app:config:lint` command, including numeric route HTTP binding | `docs/guides/landofile/config-lint.mdx` | Shipped |
@@ -125,7 +128,7 @@ affected-test selection, and a row needs a scenario that exercises its sources.
 | BETA1-PRD-15 | US-457 | Prompt chrome polish and the frame-snapshot harness | `docs/guides/cli/interactive-prompts.mdx` | Shipped |
 | BETA1-PRD-15 | US-457 | Frame-snapshot / visual-QA coverage for the renderer substrate | `docs/guides/contributing/terminal-renderer-visual-qa.mdx` | Shipped |
 | ST-PRD-01 | US-483, US-484, US-485, US-486, US-487, US-488, US-489, US-499 | host-global corporate CA / proxy inject into `type: lando` services | `docs/guides/config/corporate-network-trust.mdx` | Shipped |
-| ST-PRD-02 | US-490, US-491, US-492, US-500 | `certs:` authoring, mkcert Live, active CA selection, and `lando.certs` leaf issuance | `docs/guides/subsystems/certificates-mkcert.mdx` | Shipped |
+| ST-PRD-02 | US-490, US-491, US-492, US-500 | `tls.cert` authoring, mkcert Live, active CA selection, and `lando.certs` leaf issuance | `docs/guides/subsystems/certificates-mkcert.mdx` | Shipped |
 | ST-PRD-02 | US-494, US-496 | language-runtime CA env table and guide-pack closure | `docs/guides/config/corporate-network-trust.mdx` | Shipped |
 | ST-PRD-02 | US-495, US-498 | doctor CA, network-trust, and proxy TLS readiness checks | `docs/guides/subsystems/doctor-walkthrough.mdx` | Shipped |
 | ST-PRD-02 | US-495 | global-app doctor certs surface | `docs/guides/global/doctor-walkthrough.mdx` | Shipped |
@@ -148,6 +151,7 @@ the PRD-owned guides above.
 | - | - | Nuxt on Node with Nitro routes and Vitest | `docs/guides/services/node-nuxt.mdx` | Shipped |
 | - | - | compile PHP CMS theme assets with a Node sidecar | `docs/guides/services/node-theme-assets.mdx` | Shipped |
 | - | - | run Playwright end-to-end tests from an e2e service, browse the report and UI mode through routes, and watch headed runs and the test generator on a desktop service | `docs/guides/services/node-playwright.mdx` | Shipped |
+| - | - | run Cypress end-to-end tests headless from an e2e service and open interactive Cypress on a desktop service | `docs/guides/services/node-cypress.mdx` | Shipped |
 | - | - | python service type | `docs/guides/services/python.mdx` | Shipped |
 | - | - | ruby service type | `docs/guides/services/ruby.mdx` | Shipped |
 | - | - | mysql service type | `docs/guides/services/mysql.mdx` | Shipped |
@@ -182,6 +186,7 @@ outside `docs/guides/` so they are not gate-validated here.
 | `lamp` | Apache + PHP + MariaDB | `recipes/lamp/README.mdx` | Shipped |
 | `lemp` | Nginx + PHP + MariaDB | `recipes/lemp/README.mdx` | Shipped |
 | `wordpress` | WordPress (PHP + MariaDB, WP-CLI) | `recipes/wordpress/README.mdx` | Shipped |
+| `bedrock` | Bedrock WordPress (PHP + MariaDB, Composer, WP-CLI) | `recipes/bedrock/README.mdx` | Shipped |
 | `wordpress-plugin` | WordPress plugin or theme (nested mount, volume WordPress site, PHPUnit) | `recipes/wordpress-plugin/README.mdx` | Shipped |
 | `drupal` | Drupal (PHP + MariaDB/Postgres, Drush; default 11) | `recipes/drupal/README.mdx` | Shipped |
 | `drupal-cms` | Drupal CMS 2 (PHP + MariaDB/Postgres, Drush) | `recipes/drupal-cms/README.mdx` | Shipped |
@@ -196,7 +201,7 @@ outside `docs/guides/` so they are not gate-validated here.
 | `node-api` | Node API (Express, Fastify, or Hono; optional Postgres) | `recipes/node-api/README.mdx` | Shipped |
 | `node-ts` | Node with an environment-adaptive programmatic Landofile | `recipes/node-ts/README.mdx` | Shipped |
 | `rails` | Rails (Ruby 3.3 + PostgreSQL + Redis; rails, bundle, and rake tooling) | `recipes/rails/README.mdx` | Shipped |
-| `symfony` | Symfony (PHP + PostgreSQL/MariaDB, Redis, console and Composer) | `recipes/symfony/README.mdx` | Shipped |
+| `symfony` | Symfony (PHP + PostgreSQL/MariaDB, optional Redis, console and Composer) | `recipes/symfony/README.mdx` | Shipped |
 | `astro` | Astro (Node; optional Postgres or MariaDB content source) | `recipes/astro/README.mdx` | Shipped |
 | `sveltekit` | SvelteKit (Node, adapter picker; optional Postgres or MariaDB) | `recipes/sveltekit/README.mdx` | Shipped |
 | `nextjs` | Next.js (Node + Postgres by default; optional auth helper) | `recipes/nextjs/README.mdx` | Shipped |
@@ -228,6 +233,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 |---|---|---|---|---|
 | - | - | Landofile intro: services, primary service, tooling, and proxy | `docs/guides/landofile/your-landofile.mdx` | Shipped |
 | - | - | everyday CLI loop map | `docs/guides/cli/everyday-commands.mdx` | Shipped |
+| - | - | shell Tab completion | `docs/guides/cli/shell-completion.mdx` | Shipped |
 | - | - | list app storage, reset selected service volumes, and prune unused volumes | `docs/guides/cli/storage.mdx` | Shipped |
 | - | - | import a SQL dump with exec plus client | `docs/guides/tooling/import-a-database.mdx` | Shipped |
 | - | - | develop against PlanetScale with local MySQL and DATABASE_URL | `docs/guides/tooling/planetscale.mdx` | Shipped |
@@ -256,18 +262,19 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | Traefik host-port fallback when 80/443 are unavailable | `docs/guides/subsystems/proxy-traefik.mdx` | Shipped |
 | - | - | how services find each other (service keys, .internal, *.lndo.site) | `docs/guides/subsystems/service-dns.mdx` | Shipped |
 | - | - | reach host services and sibling Compose stacks from containers | `docs/guides/subsystems/host-services.mdx` | Shipped |
-| - | - | reach another project's services: fold a compose file in with `include:`, join external and app-owned networks with `networks:` | `docs/guides/config/networks.mdx` | Shipped |
+| - | - | reach another project's services: fold a compose file in with `includes:`, join external and app-owned networks with `networks:` | `docs/guides/config/networks.mdx` | Shipped |
 | - | - | in-container agent context markers | `docs/guides/agent-native/in-container-context.mdx` | Shipped |
 | - | - | opt-in project-local agent skill pack | `docs/guides/agent-native/project-skills.mdx` | Shipped |
 | - | - | app name edge cases and validation | `docs/guides/landofile/app-name-edge-cases.mdx` | Shipped |
 | - | - | Landofile with zero services | `docs/guides/landofile/zero-services.mdx` | Shipped |
+| - | - | Change recipe options after init: live options, per-machine overrides, and the generated `variants:` block | `docs/guides/recipes/recipe-options.mdx` | Shipped |
 | - | - | Drupal stack service and tooling overrides | `docs/guides/recipes/drupal-stack-overrides.mdx` | Shipped |
 | - | - | Drupal multisite configuration | `docs/guides/recipes/drupal-multisite.mdx` | Shipped |
 | - | - | Run Drupal 11 PHPUnit suites with headless Chrome and check the Drupal 12 limitation | `docs/guides/recipes/drupal-testing.mdx` | Shipped |
 | - | - | `app:config:migrate` recipe migration edges | `docs/guides/recipes/migrating-recipes.mdx` | Shipped |
 | - | - | PHP version selection matrix | `docs/guides/services/php-version-matrix.mdx` | Shipped |
 | - | - | Composer workflows in PHP services | `docs/guides/tooling/php-composer-workflows.mdx` | Shipped |
-| - | - | PHP service customization | `docs/guides/services/php-customization.mdx` | Shipped |
+| - | - | PHP service customization: `extensions:`, extensions outside the catalog, database clients, the baseline, and custom images | `docs/guides/services/php-customization.mdx` | Shipped |
 | - | - | PHP tooling command resolution | `docs/guides/tooling/php-command-resolution.mdx` | Shipped |
 | L3-PARITY-02 | US-563, US-564 | app-wide tooling defaults, task overrides, and per-app command aliases | `docs/guides/tooling/defaults-and-aliases.mdx` | Shipped |
 | L3-PARITY-02 | US-565 | Landofile events-as-tasks at lifecycle points | `docs/guides/landofile/events.mdx` | Shipped |
@@ -275,6 +282,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | build step failure recovery: image and app phases, `lando logs --build`, saved build output cleanup | `docs/guides/services/php-build-failures.mdx` | Shipped |
 | - | - | PHP security release pickup | `docs/guides/services/php-security-updates.mdx` | Shipped |
 | - | - | PHP upload size limits: 100 MB baseline, `ini:` overrides, no web server cap | `docs/guides/services/php-upload-limits.mdx` | Shipped |
+| - | - | video uploads in a Symfony app with FFmpeg, raised PHP upload limits, and a derived `from: appserver` transcode worker on a Messenger queue in Postgres | `docs/guides/services/php-ffmpeg-worker.mdx` | Shipped |
 | - | - | PHP `ini:` settings: flat php.ini directives, `zzz-landofile.ini` load order, restart without rebuild, refused settings | `docs/guides/services/php-settings.mdx` | Shipped |
 | - | - | LAMP stack service variants | `docs/guides/recipes/lamp-stack-variants.mdx` | Shipped |
 | - | - | LAMP recipe day-to-day workflow | `docs/guides/recipes/lamp-workflow.mdx` | Shipped |
@@ -304,6 +312,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | WordPress recipe day-to-day workflow | `docs/guides/recipes/wordpress-workflow.mdx` | Shipped |
 | - | - | WordPress Vite HMR with a Node service | `docs/guides/recipes/wordpress-vite.mdx` | Shipped |
 | - | - | WordPress multisite network on subdomains | `docs/guides/recipes/wordpress-multisite.mdx` | Shipped |
+| - | - | Bedrock WordPress site with Composer, wp-packages, Pest, and Pint | `docs/guides/recipes/wordpress-bedrock.mdx` | Shipped |
 | - | - | WordPress plugin or theme checkout: site in a volume, plugin PHPUnit | `docs/guides/recipes/wordpress-plugin-workflow.mdx` | Shipped |
 | - | - | Scaffold Drupal 11 or 12 and install a site with Drush | `docs/guides/recipes/drupal-workflow.mdx` | Shipped |
 | - | - | Drupal CMS recipe day-to-day workflow | `docs/guides/recipes/drupal-cms-workflow.mdx` | Shipped |
@@ -341,7 +350,10 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | router enablement, endpoint-aware URL scans, scanner overrides, and `lando check` | `docs/guides/services/router-and-scanner.mdx` | Shipped |
 | - | - | unmatched proxy host diagnostic pages | `docs/guides/subsystems/proxy-traefik.mdx` | Shipped |
 | - | - | host SSH agent forwarding for 1Password and YubiKey keys | `docs/guides/subsystems/ssh-host-agent.mdx` | Shipped |
-| - | - | secret stores: env and 1Password `${secret:...}` references | `docs/guides/config/secret-stores.mdx` | Shipped |
+| - | - | secret stores: env and 1Password `${secret:...}` references, masking, and credentials in git | `docs/guides/config/secret-stores.mdx` | Shipped |
+| - | - | secret files: give a service a secret as a file | `docs/guides/config/secret-files.mdx` | Shipped |
+| - | - | build secrets: use a secret in an image build | `docs/guides/config/build-secrets.mdx` | Shipped |
+| - | - | secrets in tooling commands, event steps, and var commands | `docs/guides/config/secrets-in-commands.mdx` | Shipped |
 | n/a | n/a | sign commits with the host gpg-agent | `docs/guides/subsystems/gpg-agent.mdx` | Shipped |
 | - | - | Typesense via Compose passthrough | `docs/guides/services/typesense.mdx` | Shipped |
 | - | - | FrankenPHP via Compose passthrough | `docs/guides/services/frankenphp.mdx` | Shipped |
@@ -351,10 +363,11 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | independent health/readiness authoring, host/user probes, disabling, and pre-action validation | `docs/guides/services/wait-for-your-app.mdx` | Shipped |
 | - | - | park a service: `lando start --park` and tooling `whenStopped: park` | `docs/guides/services/park-a-service.mdx` | Shipped |
 | - | - | local LLM with Ollama via Compose passthrough | `docs/guides/services/ollama.mdx` | Shipped |
-| - | - | profile PHP requests with XHProf and XHGui | `docs/guides/tooling/xhprof-xhgui.mdx` | Shipped |
+| - | - | profile PHP requests and scripts with `xhprof:`, an `xhgui` service, and `lando xhprof` | `docs/guides/tooling/xhprof-xhgui.mdx` | Shipped |
 | - | - | SSH server service for IDEs, rsync, and sftp | `docs/guides/tooling/ssh-server.mdx` | Shipped |
 | - | - | Adminer service for Postgres, MySQL, MariaDB, and SQLite | `docs/guides/services/adminer.mdx` | Shipped |
 | - | - | Virtual X display in a browser tab | `docs/guides/services/desktop.mdx` | Shipped |
 | - | - | Keycloak OpenID Connect login server via Compose passthrough | `docs/guides/services/keycloak.mdx` | Shipped |
 | - | - | stream a production Drupal database into Lando, sanitize it, check custom tables and mail, log in with a one-time link, and repeat it with a tooling task | `docs/guides/recipes/drupal-production-copy.mdx` | Shipped |
 | - | - | tooling flags and args that ask for a missing value on a terminal | `docs/guides/tooling/flags-and-args.mdx` | Shipped |
+| - | - | deploy PHP apps with Deployer v8, local sshd rehearsal, atomic releases, and rollback | `docs/guides/tooling/php-deployer.mdx` | Shipped |

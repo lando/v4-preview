@@ -50,9 +50,14 @@ result rather than parse human-readable tables. Universal `--format` and
 
 ## Confirmation
 
-Commands that ask for confirmation or destroy state accept `--yes`/`-y`. A
-destructive command that never prompts accepts it and ignores it, so scripts
-and agents can pass it to every destructive command.
+A command that can delete or overwrite something says so below, and says when it
+asks. Pass `--yes` (`-y`) to answer in advance. Lando cannot ask when there is no
+terminal, in CI, or with `--format=json`, so there the command fails with
+`CommandConfirmationError` and changes nothing until you add `--yes`. The error
+names the command and the flag to add.
+
+Some commands remove only what you can easily recreate and run without asking.
+They accept `--yes` too. An MCP client is asked before every one of them.
 
 ## Default service
 
@@ -72,6 +77,8 @@ Aliases: `lando agent:skills:install`
 ## `lando app:agent:skills:remove`
 
 Delete Lando-owned agent skill files in this app. Adopted or user files stay.
+
+Destructive. Runs without asking.
 
 Aliases: `lando agent:skills:remove`
 
@@ -124,6 +131,7 @@ Flags:
 | `--editor` | Editor binary for edit. |
 | `--path` | Key selector with dots, [0] for indices, and ["key.with.dots"] for literal keys. |
 | `--source` | Inspect raw layers, authored composition, or resolved config. (one of `raw`, `merged`, `resolved`) |
+| `--summary` | Show only the full view's summary in table output. Use --path to inspect a section. |
 | `--type` | Value type for set; inferred from the config schema when omitted. (one of `string`, `number`, `boolean`, `json`, `yaml`) |
 
 ## `lando app:config:describe`
@@ -155,11 +163,13 @@ Report recipe provenance and which generated value sites are still managed.
 
 ## `lando app:config:lint`
 
-Check Landofile configuration, declared listeners, routes, and event names.
+Check the app's Landofile without starting it; report every problem and every check that was skipped.
 
 ## `lando app:config:migrate`
 
 Migrate managed recipe configuration through satisfied recipe history.
+
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
 
 
 Flags:
@@ -228,7 +238,9 @@ Validate the app's Landofile against the schema.
 
 ## `lando app:destroy`
 
-Destroy the current Lando app (preserves named volumes unless --purge or --volumes).
+Destroy the current Lando app and its data volumes, including databases.
+
+Destructive. Asks before it runs; pass --yes to skip the question.
 
 Aliases: `lando destroy`
 
@@ -236,11 +248,12 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
+| `--keep-data` | Keep named data volumes. Cannot be combined with --volumes or --purge. |
 | `--provider` | Destroy only this provider's applied app and owned resources. |
-| `--purge` | Also remove app/service-scoped storage volumes and this folder's snapshots, including provider-stored data. |
+| `--purge` | Also delete this folder's snapshots, including provider-stored data. |
 | `--purge-caches` | Remove cache storage volumes and built images. |
 | `--root` | Clean up an app whose folder no longer exists, using the path lando doctor prints. |
-| `--volumes` | Also remove app/service-scoped storage volumes. |
+| `--volumes` | Explicitly remove app and service data volumes (already the default). |
 | `--yes, -y` | Skip the confirmation prompt. |
 
 ## `lando app:exec`
@@ -350,7 +363,9 @@ Flags:
 
 ## `lando app:pull`
 
-Pull remote datasets into the current app.
+Pull remote datasets into the current app. Omit the environment only for a sole choice or unique default.
+
+Destructive. Asks before it runs; pass --yes to skip the question.
 
 Aliases: `lando pull`
 
@@ -358,7 +373,7 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `env` | Remote selector, optionally <remote>@<env>. |
+| `env` | Remote name or remote@environment, for example dev@test. With --remote, pass the environment. |
 
 Flags:
 
@@ -368,12 +383,14 @@ Flags:
 | `--no-interactive` | Disable interactive confirmation prompts. |
 | `--no-snapshot` | Skip the safety snapshot before applying pulled data. Has no effect on push. |
 | `--only` | Comma-separated dataset kinds. |
-| `--remote` | Remote name. |
+| `--remote` | With several remotes, name one here or in the selector. With --remote=dev, a bare argument names the environment. |
 | `--yes, -y` | Answer yes to confirmation prompts. |
 
 ## `lando app:push`
 
-Push local datasets to a remote.
+Push local datasets to an explicitly selected remote environment.
+
+Destructive. Asks before it runs; pass --yes to skip the question.
 
 Aliases: `lando push`
 
@@ -381,7 +398,7 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `env` | Remote selector, optionally <remote>@<env>. |
+| `env` | Specify remote@environment, for example dev@test, or pass test with --remote=dev. Even --yes requires an environment. |
 
 Flags:
 
@@ -391,12 +408,14 @@ Flags:
 | `--no-interactive` | Disable interactive confirmation prompts. |
 | `--no-snapshot` | Skip the safety snapshot before applying pulled data. Has no effect on push. |
 | `--only` | Comma-separated dataset kinds. |
-| `--remote` | Remote name. |
-| `--yes, -y` | Answer yes to confirmation prompts. |
+| `--remote` | With several remotes, name one here or in the selector. With --remote=dev, a bare argument names the environment. |
+| `--yes, -y` | Confirm the push. You must still specify the environment. |
 
 ## `lando app:rebuild`
 
 Rebuild artifacts and restart the current app.
+
+Destructive. Asks before it runs; pass --yes to skip the question.
 
 Aliases: `lando rebuild`
 
@@ -404,7 +423,10 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--no-snapshot` | Skip restore points before in-place database upgrades. |
+| `--dry-run` | Report what the command would change and which secrets it needs, without changing anything. |
+| `--no-interactive` | Never prompt. |
+| `--no-snapshot` | Skip restore points before databases change version. |
+| `--restore-point` | Database restore point id to go back to if the selected version can't open newer data (repeatable). |
 | `--service, -s` | Rebuild a specific planned service and its prerequisites (repeatable). |
 | `--yes, -y` | Skip the confirmation prompt. |
 
@@ -435,7 +457,7 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--remote` | Remote name. |
+| `--remote` | Remote name. Required when several remotes are configured. |
 
 ## `lando app:remote:list`
 
@@ -451,6 +473,8 @@ Flags:
 ## `lando app:remote:remove`
 
 Remove a remote from the current app Landofile.
+
+Destructive. Runs without asking.
 
 
 Arguments:
@@ -482,7 +506,7 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--force` | Force remote setup checks. |
-| `--remote` | Remote name. |
+| `--remote` | With several remotes, name one here or in the selector. With --remote=dev, a bare argument names the environment. |
 
 ## `lando app:remote:test`
 
@@ -499,7 +523,7 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--remote` | Remote name. |
+| `--remote` | With several remotes, name one here or in the selector. With --remote=dev, a bare argument names the environment. |
 
 ## `lando app:restart`
 
@@ -511,7 +535,10 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--no-snapshot` | Skip restore points before in-place database upgrades. |
+| `--dry-run` | Report what the command would change and which secrets it needs, without changing anything. |
+| `--no-interactive` | Never prompt. |
+| `--no-snapshot` | Skip restore points before databases change version. |
+| `--restore-point` | Database restore point id to go back to if the selected version can't open newer data (repeatable). |
 | `--service, -s` | Restart a specific planned service without pulling in dependencies (repeatable). |
 
 ## `lando app:share`
@@ -545,6 +572,8 @@ Flags:
 
 Stop a public tunnel session.
 
+Destructive. Runs without asking.
+
 Aliases: `lando share:stop`
 
 Arguments:
@@ -560,6 +589,7 @@ Flags:
 | `--force` | Force tunnel stop when supported by the provider. |
 | `--provider` | TunnelService provider id. |
 | `--session` | Tunnel session id. |
+| `--yes, -y` | Accepted so scripts can confirm every destructive command the same way. This command does not prompt. |
 
 ## `lando app:shell`
 
@@ -608,8 +638,11 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--no-snapshot` | Skip restore points before in-place database upgrades. |
+| `--dry-run` | Report what the command would change and which secrets it needs, without changing anything. |
+| `--no-interactive` | Never prompt. |
+| `--no-snapshot` | Skip restore points before databases change version. |
 | `--park` | Park the named services: run Lando's holding process instead of each service's own, so you can work in it before its command works. Prerequisites start normally; `lando start` runs the service's own process again. |
+| `--restore-point` | Database restore point id to go back to if the selected version can't open newer data (repeatable). |
 | `--service, -s` | Service to start, with its prerequisites (repeatable). |
 | `--web` | Save a local HTML status report and open it in a browser when running in a desktop terminal. |
 
@@ -635,6 +668,8 @@ Aliases: `lando storage:list`
 
 Delete this app's volumes that no service in the Landofile mounts.
 
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
+
 Aliases: `lando storage:prune`
 
 Flags:
@@ -648,6 +683,8 @@ Flags:
 
 Replace selected services' data volumes and start on fresh storage.
 
+Destructive. Asks before it runs; pass --yes to skip the question.
+
 Aliases: `lando storage:reset`
 
 Flags:
@@ -660,7 +697,7 @@ Flags:
 
 ## `lando app:trust`
 
-Approve or revoke host access for the current project.
+Approve host access for the current project in place of its earlier approvals, or revoke it.
 
 
 Flags:
@@ -679,40 +716,44 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `destination` | New or empty output directory. |
-| `template` | Bundled template ID, local directory, or Git locator with optional ref and subdirectory. |
+| `destination` | Output directory. Defaults to --name or the template ID for new projects, or the project root with --add. |
+| `template` | Template ID from lando templates, local directory, or Git locator with optional ref and subdirectory. |
 
 Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--add` | Reserved for existing projects. Currently unsupported. |
+| `--add` | Apply the template to an existing project. |
 | `--answer` | Supply a question answer as key=value. |
 | `--answers` | Read string answers from a JSON file. |
-| `--describe` | Show the template questions without applying it. |
+| `--approve` | Apply the exact plan produced by --dry-run or templates:validate, identified by its approval.planDigest. Conflicts with --trust, --describe, and --dry-run. |
+| `--describe` | Show the template's questions, steps, and required approval without planning files. |
 | `--dry-run` | Plan the output files without writing them. |
 | `--index-url` | Select a reviewed index at a credential-free HTTPS URL. |
 | `--interactive` | Prompt for missing answers. |
 | `--name` | Name the project instance. |
 | `--no-interactive` | Never prompt for missing answers. |
-| `--trust` | Approve a Git template for this run without selecting defaults. |
-| `--yes, -y` | Use default answers and approve a Git template for this run. |
+| `--trust` | Approve a Git template without selecting defaults; trusts this source revision for new projects at any destination, or this run only with --add. |
+| `--yes, -y` | Use default answers and approve a Git template for this run only (not enough with --add). |
 
 ## `lando apps:gc`
 
-Report or clean up user apps whose folders no longer exist.
+Report or clean up apps whose folders no longer exist and leftovers of deleted Lando data roots.
+
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
 
 
 Flags:
 
 | Flag | Description |
 | --- | --- |
+| `--approve` | With --prune, remove only the orphaned data roots and verified private runtime storage whose approval token from apps:gc is given (repeatable). Exit 1 if a token matches nothing. |
 | `--provider` | Inspect and clean up only this provider. |
-| `--prune` | Confirm once, then clean up the reported missing app roots. |
+| `--prune` | Confirm once, then clean up the reported missing app roots, orphaned data-root leftovers, and verified private runtime storage. |
 | `--purge` | Delete data volumes, file-sync copies of app files, and snapshots. |
 | `--purge-caches` | Delete cache volumes and built images. |
 | `--volumes` | Delete data volumes and file-sync copies of app files. |
-| `--yes, -y` | Skip the confirmation prompt. |
+| `--yes, -y` | Skip the confirmation prompt for missing app roots. Never approves orphaned data roots or private runtime storage. |
 
 ## `lando apps:init`
 
@@ -768,6 +809,8 @@ Flags:
 
 Stop every Lando-managed service across apps.
 
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
+
 Aliases: `lando poweroff`
 
 Flags:
@@ -776,11 +819,13 @@ Flags:
 | --- | --- |
 | `--keep-global` | Do not stop the global app. |
 | `--keep-scratch` | Do not stop scratch apps. |
-| `--yes, -y` | Skip confirmation prompts. |
+| `--yes, -y` | Skip the confirmation prompt for deleting scratch apps. |
 
 ## `lando apps:scratch:destroy`
 
 Destroy a scratch Lando app.
+
+Destructive. Runs without asking.
 
 Aliases: `lando scratch:destroy`
 
@@ -800,6 +845,8 @@ Flags:
 ## `lando apps:scratch:gc`
 
 Inspect scratch Lando app orphans.
+
+Destructive. Runs without asking.
 
 Aliases: `lando scratch:gc`
 
@@ -913,6 +960,8 @@ Examples:
 
 Stop and destroy a scratch Lando app.
 
+Destructive. Runs without asking.
+
 Aliases: `lando scratch:stop`
 
 Arguments:
@@ -930,6 +979,8 @@ Flags:
 ## `lando db:creds:apply`
 
 Preview or repair credentials for a running database service.
+
+Destructive. Never asks; pass --yes to approve what it would otherwise refuse or only report.
 
 Provided by `@lando/sql`.
 
@@ -951,6 +1002,8 @@ Flags:
 
 Export a database dump from a service.
 
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
+
 Provided by `@lando/sql`.
 
 Arguments:
@@ -966,11 +1019,13 @@ Flags:
 | `--compression` | Compress a dump written to stdout (-). File exports use the .gz or .zst suffix instead. (one of `gzip`, `zstd`) |
 | `--compression-level` | Host compression level: gzip 0-9 or zstd 1-22, chosen by the .gz or .zst suffix, or by --compression with -. |
 | `--service` | Source database service. |
-| `--yes, -y` | Skip confirmation prompts. |
+| `--yes, -y` | Skip the confirmation prompt. |
 
 ## `lando db:import`
 
 Import a database dump into a service.
+
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
 
 Provided by `@lando/sql`.
 
@@ -985,11 +1040,13 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--service` | Target database service. |
-| `--yes, -y` | Skip confirmation prompts. |
+| `--yes, -y` | Skip the confirmation prompt. |
 
 ## `lando db:reset`
 
 Reset a database service to an empty state.
+
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
 
 Provided by `@lando/sql`.
 
@@ -998,11 +1055,13 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--service` | Target database service. |
-| `--yes, -y` | Skip confirmation prompts. |
+| `--yes, -y` | Skip the confirmation prompt. |
 
 ## `lando db:restore`
 
 Restore a database service from a snapshot.
+
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
 
 Provided by `@lando/sql`.
 
@@ -1016,9 +1075,9 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--any-series` | Allow an unverified or different database series. Ownership and volume checks still apply. |
+| `--any-series` | Restore even when the snapshot's database version is unknown or differs from the Landofile. Ownership and volume checks still apply. |
 | `--service` | Target database service. |
-| `--yes, -y` | Skip confirmation prompts. |
+| `--yes, -y` | Skip the confirmation prompt. |
 
 ## `lando db:seed`
 
@@ -1052,10 +1111,9 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--compression` | Snapshot compression format. (one of `gzip`, `zstd`, `none`) |
+| `--compression` | Store the snapshot as an archive with this compression. Archives use zstd by default. (one of `gzip`, `zstd`, `none`) |
 | `--label` | Optional snapshot label. |
 | `--service` | Source database service. |
-| `--yes, -y` | Skip confirmation prompts. |
 
 ## `lando db:snapshots`
 
@@ -1075,6 +1133,8 @@ Flags:
 
 Preview or apply database snapshot retention.
 
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
+
 Provided by `@lando/sql`.
 
 Flags:
@@ -1087,7 +1147,7 @@ Flags:
 | `--preview` | Show deletions without removing snapshots. |
 | `--recovery` | Select recovery snapshots, including upgrade restore points, instead of manual snapshots. |
 | `--service` | Database service to prune. |
-| `--yes, -y` | Confirm snapshot deletion. |
+| `--yes, -y` | Skip the confirmation prompt. |
 
 ## `lando github-actions:list`
 
@@ -1135,6 +1195,23 @@ Proxy to the embedded Bun CLI using the current executable.
 
 Aliases: `lando bun`
 
+## `lando meta:completion`
+
+Print the tab completion script for your shell.
+
+Aliases: `lando completion`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `shell` | Shell to print the script for. Defaults to your $SHELL, or PowerShell on Windows. (one of `bash`, `zsh`, `fish`, `powershell`, `pwsh`) |
+
+Examples:
+
+- `lando completion zsh > ~/.zfunc/_lando`
+- `lando completion fish | source`
+
 ## `lando meta:config`
 
 Read or write the global Lando config.
@@ -1176,7 +1253,7 @@ Flags:
 | `--fix` | Re-run the setup step of each degraded subsystem whose recovery is safe to automate. |
 | `--limit` | Return at most this many checks (1 to 1000). |
 | `--provider` | Report what would be selected if `--provider=…` were used (e.g. lando, docker, podman). |
-| `--section` | Run only the selected diagnostic sections (repeatable); always report global config. (one of `global-config`, `provider`, `app-listeners`, `database-credentials`, `unused-volumes`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `template-runs`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, `debugger-host`, `app-version-constraints`, `deprecations`, `app-config`) |
+| `--section` | Run only the selected diagnostic sections (repeatable); always report global config. (one of `global-config`, `provider`, `app-listeners`, `database-credentials`, `unused-volumes`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `template-consents`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, `debugger-host`, `app-version-constraints`, `deprecations`, `app-config`) |
 | `--status` | Include checks with this status (repeatable). (one of `pass`, `warn`, `fail`) |
 
 ## `lando meta:events:follow`
@@ -1281,6 +1358,8 @@ Aliases: `lando global:config:validate`
 
 Destroy the host-level global Lando app provider resources.
 
+Destructive. Asks before it runs; pass --yes to skip the question.
+
 Aliases: `lando global:destroy`
 
 Flags:
@@ -1295,6 +1374,8 @@ Flags:
 ## `lando meta:global:disable`
 
 Disable selected global contributions or a plugin's current and future contributions.
+
+Destructive. Never asks; pass --allow-disruption to approve what it would otherwise refuse or only report.
 
 Aliases: `lando global:disable`
 
@@ -1369,17 +1450,21 @@ Flags:
 
 Rebuild the host-level global Lando app.
 
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
+
 Aliases: `lando global:rebuild`
 
 Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--yes, -y` | Accepted so scripts can confirm every destructive command the same way. This command does not prompt. |
+| `--yes, -y` | Skip the confirmation prompt. |
 
 ## `lando meta:global:reconcile`
 
 Reconcile saved global policy and retry pending cleanup without starting services.
+
+Destructive. Never asks; pass --allow-disruption to approve what it would otherwise refuse or only report.
 
 Aliases: `lando global:reconcile`
 
@@ -1463,7 +1548,6 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--force` | Re-install even if already present. |
 | `--trust` | Allow host code for this install. For npm only, also save that trust by package name. |
 
 ## `lando meta:plugin:build`
@@ -1500,6 +1584,8 @@ Flags:
 
 Remove an installed Lando plugin.
 
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
+
 Aliases: `lando plugin:remove`
 
 Arguments:
@@ -1512,7 +1598,8 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--yes, -y` | Accepted so scripts can confirm every destructive command the same way. This command does not prompt. |
+| `--revoke-trust` | Also revoke any saved trust grant for this plugin. |
+| `--yes, -y` | Skip the confirmation prompt. |
 
 ## `lando meta:plugin:test`
 
@@ -1520,7 +1607,7 @@ Run the current plugin's Bun test suite (authoring command).
 
 ## `lando meta:plugin:trust`
 
-Manage trusted plugin postinstall entries.
+Manage trusted npm plugins and authoring roots.
 
 Aliases: `lando plugin:trust`
 
@@ -1546,12 +1633,20 @@ Arguments:
 
 Remove a previously linked plugin (authoring command).
 
+Destructive. Runs without asking.
+
 
 Arguments:
 
 | Argument | Description |
 | --- | --- |
 | `name` | Plugin name. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--yes, -y` | Accepted so scripts can confirm every destructive command the same way. This command does not prompt. |
 
 ## `lando meta:recipes:describe`
 
@@ -1580,7 +1675,7 @@ Aliases: `lando recipes:list`, `lando recipes`
 
 ## `lando meta:recipes:validate`
 
-Validate a recipe and lint the Landofile its default answers generate.
+Validate a recipe and lint generated Landofiles across answer variants.
 
 Aliases: `lando recipes:validate`
 
@@ -1631,11 +1726,13 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--shell` | Snippet syntax; posix covers sh, bash, zsh, and ksh. Defaults to PowerShell on Windows and to the syntax of your $SHELL on other platforms. (one of `posix`, `powershell`, `pwsh`, `fish`, `csh`, `tcsh`) |
+| `--shell` | Your shell, or posix for the syntax sh, bash, zsh, and ksh share. Defaults to PowerShell on Windows and to the syntax of your $SHELL on other platforms. (one of `posix`, `sh`, `bash`, `zsh`, `ksh`, `powershell`, `pwsh`, `fish`, `csh`, `tcsh`) |
 
 ## `lando meta:snapshots:gc`
 
 Inspect orphaned native volume snapshots.
+
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
 
 Aliases: `lando snapshots:gc`
 
@@ -1644,11 +1741,13 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--prune` | Remove orphaned snapshot images after rechecking the snapshot index. |
-| `--yes, -y` | Accepted so scripts can confirm every destructive command the same way. This command does not prompt. |
+| `--yes, -y` | With --prune, skip the confirmation prompt. |
 
 ## `lando meta:sources:gc`
 
 Inspect unused entries in the remote source cache.
+
+Destructive. Runs without asking.
 
 Aliases: `lando sources:gc`
 
@@ -1662,7 +1761,7 @@ Flags:
 
 ## `lando meta:templates:describe`
 
-Describe a bundled, local, or reviewed template and its questions.
+Describe a bundled, local, or Git template: its questions, steps, and required approval.
 
 Aliases: `lando templates:describe`
 
@@ -1670,7 +1769,7 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `template` | Bundled template ID or local template directory. |
+| `template` | Template ID from lando templates, local directory, or Git locator with optional ref and subdirectory. |
 
 Flags:
 
@@ -1690,9 +1789,22 @@ Flags:
 | --- | --- |
 | `--index-url` | Select a reviewed index at a credential-free HTTPS URL. |
 
+## `lando meta:templates:trust`
+
+List or revoke saved template source approvals.
+
+Aliases: `lando templates:trust`
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--revoke` | Revoke the saved approval matching this receipt ID or unique 8+ character hex prefix. |
+| `--revoke-all` | Revoke all saved template source approvals. |
+
 ## `lando meta:templates:validate`
 
-Check a bundled or local template and its planned files.
+Check a bundled, local, or Git template and its planned files.
 
 Aliases: `lando templates:validate`
 
@@ -1700,14 +1812,14 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `destination` | Output directory. |
-| `template` | Bundled template ID or local template directory. |
+| `destination` | Output directory. Defaults to --name or the template ID for new projects, or the project root with --add. |
+| `template` | Template ID from lando templates, local directory, or Git locator with optional ref and subdirectory. |
 
 Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--add` | Reserved for existing projects. Currently unsupported. |
+| `--add` | Apply the template to an existing project. |
 | `--answer` | Supply a question answer as key=value. |
 | `--answers` | Read string answers from a JSON file. |
 | `--index-url` | Select a reviewed index at a credential-free HTTPS URL. |
@@ -1719,6 +1831,8 @@ Flags:
 ## `lando meta:uninstall`
 
 Remove Lando-owned installed files after confirmation.
+
+Destructive. Never asks; pass --yes to approve what it would otherwise refuse or only report.
 
 Aliases: `lando uninstall`
 
@@ -1765,6 +1879,38 @@ Arguments:
 | Argument | Description |
 | --- | --- |
 | `spec` | Package spec (e.g. prettier@latest, @astrojs/cli) |
+
+## `lando profile:list`
+
+List the PHP requests and scripts XHProf profiled, newest first.
+
+Provided by `@lando/service-lando`.
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--limit` | Number of runs to show, 1 to 1000. |
+
+## `lando profile:show`
+
+Show which functions took the time in a PHP profile, and what called them.
+
+Provided by `@lando/service-lando`.
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `id` | Run id from `lando profile:list`. The newest run when omitted. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--function` | Show only this function, with the functions that call it and the functions it calls. |
+| `--limit` | Number of functions, callers, or callees to show, 1 to 1000. |
+| `--sort` | Order of the functions: self wall time (the default), wall time including called functions, self cpu time, self memory, or calls. (one of `self`, `wall`, `cpu`, `memory`, `calls`) |
 
 ## `lando schedule:list`
 

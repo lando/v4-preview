@@ -14,12 +14,12 @@ import { TEST_BUILT_IN_COMMANDS } from "@lando/mcp/testing";
 import { Effect, Schema } from "effect";
 
 test.each([
-  { id: "app:destroy" },
-  { id: "meta:global:disable" },
-  { id: "meta:global:reconcile" },
-  { id: "fixture:restore" },
-  { id: "fixture:inspect", flags: { yes: { type: "boolean" } } },
-])("one classifier excludes destructive defaults and marks explicitly allowed $id", (surface) => {
+  { id: "app:destroy", destructive: "always" as const },
+  { id: "meta:global:disable", destructive: "always" as const },
+  { id: "meta:global:reconcile", destructive: "always" as const },
+  { id: "fixture:restore", destructive: "always" as const },
+  { id: "fixture:inspect", destructive: "always" as const, flags: { yes: { type: "boolean" } } },
+])("the declaration excludes destructive defaults and marks explicitly allowed $id", (surface) => {
   const spec = {
     ...surface,
     summary: "Fixture",
@@ -39,6 +39,29 @@ test.each([
     effective: computeEffectiveAllowlist({ defaults: [], allow: [spec.id] }),
   });
   expect(catalog.tools[0]?.destructive).toBe(true);
+});
+
+test.each([
+  { id: "fixture:restore" },
+  { id: "fixture:inspect", flags: { yes: { type: "boolean" } } },
+  { id: "app:destroy" },
+])("an undeclared $id is not destructive by verb, yes flag, or forbidden id", (surface) => {
+  // Given: the same shapes that used to be guessed destructive
+  const spec = {
+    ...surface,
+    summary: "Fixture",
+    resultSchema: Schema.Unknown,
+    run: () => Effect.succeed({}),
+  };
+  // Then: only the spec declaration classifies; the forbidden list still
+  // refuses self-allowance for app:destroy through the policy layer.
+  expect(isMcpDestructiveCommand(spec)).toBe(false);
+  const catalog = buildCatalog({
+    builtInCommands: TEST_BUILT_IN_COMMANDS,
+    commandEntries: [{ kind: "command" as const, spec }],
+    effective: computeEffectiveAllowlist({ defaults: [], allow: [spec.id] }),
+  });
+  expect(catalog.tools[0]?.destructive).toBe(false);
 });
 
 test("external replacement of a bundled id never inherits a default", () => {
@@ -61,6 +84,7 @@ test("db:creds:apply is forbidden, never-allowed, and stays out of MCP even with
     summary: "Apply Landofile credentials to a running database service.",
     // Deliberate self-allow attempt must still be excluded from defaults and catalog.
     mcpAllowed: true,
+    destructive: "always" as const,
     flags: { yes: { type: "boolean", default: false } },
     resultSchema: Schema.Unknown,
     run: () => Effect.succeed({}),

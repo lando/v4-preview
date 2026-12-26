@@ -8,7 +8,7 @@ import {
   type ResolvedPluginManifests,
   resolvePluginManifests,
 } from "@lando/engine/plugins/manifest-resolution";
-import { cliRuntimeOptions } from "@lando/engine/runtime/cli-options";
+import { cliRuntimeOptions, disablePluginsFromSources } from "@lando/engine/runtime/cli-options";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import { makeLandoPaths } from "@lando/paths";
 import { type ConfigError, PluginDescriptorMismatchError } from "@lando/sdk/errors";
@@ -60,8 +60,14 @@ export const acquirePluginCommandMetadata = Effect.fnUntraced(function* (): Effe
       { source: "user", path: paths.pluginsDir },
     ],
     cwd,
+    disable: disablePluginsFromSources({ env: invocation.env, coldConfig: invocation.coldConfig }),
   });
   let graph: Promise<PluginContributionGraphShape> | undefined;
+  const loadedCandidate = async (command: (typeof selected.commands)[number]) =>
+    (await graph)?.commands.find(
+      (entry) =>
+        entry.id === command.id && entry.pluginName === command.pluginName && entry.source === command.source,
+    );
   return {
     plugins: selected.plugins,
     globalPlugins: selected.globalPlugins,
@@ -74,12 +80,7 @@ export const acquirePluginCommandMetadata = Effect.fnUntraced(function* (): Effe
         graph ??= Effect.runPromise(
           acquirePluginCommandGraph(selected).pipe(Effect.provideService(CliInvocation, invocation)),
         );
-        const candidate = (await graph).commands.find(
-          (entry) =>
-            entry.id === command.id &&
-            entry.pluginName === command.pluginName &&
-            entry.source === command.source,
-        );
+        const candidate = await loadedCandidate(command);
         if (candidate === undefined)
           throw new PluginDescriptorMismatchError({
             pluginName: command.pluginName,
@@ -91,6 +92,7 @@ export const acquirePluginCommandMetadata = Effect.fnUntraced(function* (): Effe
           });
         return candidate.load();
       },
+      loadedImplementation: async () => (await loadedCandidate(command))?.loadedImplementation?.(),
     })),
   };
 });

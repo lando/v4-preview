@@ -5,6 +5,7 @@ import {
   AbsolutePath,
   AppId,
   type ContainerBringDownReceipt,
+  type DestroyAppOutcome,
   type ServiceShutdownObservation,
   isActiveRunStatus,
   noVolumesRemoved,
@@ -28,9 +29,9 @@ import { missingRootAppliedTarget } from "./applied-state-target.ts";
 import { currentDataRoot, serviceInDataRoot } from "./data-root-scope.ts";
 import { withDestroyProgress } from "./destroy-progress.ts";
 import { removeGlobalResources, stopGlobalResources } from "./global-teardown-resources.ts";
+import { listLeftovers } from "./owned-containers.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
-import { stopIdleApp } from "./stop-idle.ts";
-import { preflightStopApp } from "./stop-internal.ts";
+import { preflightStopApp, runStopPlan } from "./stop-internal.ts";
 import { unknownPlanServiceError } from "./unknown-service.ts";
 
 export const resolveGlobalTeardown = Effect.fn("GlobalApp.resolveTeardown")(function* (
@@ -106,7 +107,19 @@ export const resolveGlobalStopSelection = Effect.fn("GlobalApp.resolveStopSelect
       return unreachable;
     }
   }
-  const available = Object.fromEntries(services.map((service) => [String(service.name), service]));
+  const recorded = new Set(services.map((service) => service.name));
+  const leftovers =
+    evidence.kind === "applied" &&
+    requested.some((name) => !recorded.has(name)) &&
+    (yield* runtimeOnline(resolved.provider))
+      ? yield* listLeftovers(evidence.plan, resolved.provider)
+      : [];
+  const available = Object.fromEntries(
+    [...services, ...leftovers.map(({ service }) => ({ name: service }))].map((service) => [
+      service.name,
+      service,
+    ]),
+  );
   const missing = requested.find((name) => !Object.hasOwn(available, name));
   if (missing !== undefined)
     return yield* Effect.fail(
@@ -183,13 +196,16 @@ export const resolveGlobalStopSelection = Effect.fn("GlobalApp.resolveStopSelect
   );
   return {
     plan: evidence.plan,
-    services: Object.values(evidence.plan.services)
-      .reverse()
-      .flatMap((service) =>
-        selected.has(String(service.name))
-          ? owned.filter((observation) => observation.service === service.name)
-          : [],
-      ),
+    services: [
+      ...leftovers.filter(({ service }) => selected.has(service)),
+      ...Object.values(evidence.plan.services)
+        .reverse()
+        .flatMap((service) =>
+          selected.has(String(service.name))
+            ? owned.filter((observation) => observation.service === service.name)
+            : [],
+        ),
+    ],
     routes: updateRoutes ? retainedRoutes.filter((route) => !disabled.has(String(route.service))) : undefined,
     routePolicyError: routePolicy?._tag === "Failure" ? routePolicy.failure : undefined,
   };
@@ -277,18 +293,25 @@ export const executeGlobalTeardown = Effect.fn("GlobalApp.teardown")(function* (
       root: resolved.paths.root,
       app: globalTeardownAppRef(resolved),
     };
-    yield* stopIdleApp(target, yield* preflightStopApp(target, "idle"));
+    const plan = yield* preflightStopApp(target, {
+      evidence: options.intent === "halt" ? "applied" : "teardown",
+      observedState: "idle",
+    });
+    const stopped = yield* runStopPlan(target, plan, { foreignRoot: resolved.paths.root });
     const routes =
       options.intent === "stop"
         ? (yield* withdrawOwnerRoutes(routeOwnerFromPlan(resolved.evidence.plan))).kind
         : undefined;
-    return withShutdownObservations({
-      changed: true,
-      services: [],
-      volumesRemoved: { ...noVolumesRemoved },
-      containers: [],
-      ...(routes === undefined ? {} : { routes }),
-    });
+    return withShutdownObservations(
+      {
+        changed: (stopped.foreignStopped?.servicesStopped.length ?? 0) > 0,
+        services: stopped.foreignStopped?.servicesStopped ?? [],
+        volumesRemoved: { ...noVolumesRemoved },
+        containers: stopped.foreignStopped?.containers ?? [],
+        ...(routes === undefined ? {} : { routes }),
+      },
+      stopped.foreignStopped?.shutdownObservations,
+    );
   }
   switch (options.intent) {
     case "halt":
@@ -317,6 +340,7 @@ export const executeGlobalTeardown = Effect.fn("GlobalApp.teardown")(function* (
     events,
     plan: { id: app.id, name: "global" },
     children: { fileSync: false, snapshots: false, provider: true, hostProxy: false, proxy: true },
+    outcome: (mapped: { readonly outcome: DestroyAppOutcome }) => mapped.outcome,
     work: Effect.fnUntraced(function* (tree) {
       yield* tree.startTask("provider");
       const result = yield* work.pipe(Effect.tapError(() => tree.failTask("provider")));
@@ -326,15 +350,19 @@ export const executeGlobalTeardown = Effect.fn("GlobalApp.teardown")(function* (
         Effect.tapError(() => tree.failTask("routes")),
       );
       yield* settleRoutesTask(tree, withdrawal);
-      return { ...result, routes: withdrawal.kind };
+      const receipt = { ...result, routes: withdrawal.kind };
+      return {
+        receipt,
+        outcome: receipt.changed ? ("destroyed" as const) : ("unchanged" as const),
+      };
     }),
   });
   yield* events.publish(
     PostGlobalDestroyEvent.make({
       ...payload,
-      outcome: result.changed ? "destroyed" : "unchanged",
+      outcome: result.outcome,
       timestamp: DateTime.nowUnsafe(),
     }),
   );
-  return result;
+  return result.receipt;
 });

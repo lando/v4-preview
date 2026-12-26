@@ -11,10 +11,22 @@
  * use.
  */
 import "./require-derived-codegen-preload.ts";
+import { LIVE_TEST_ADMISSION_ENV, scrubLiveEnvironment } from "./test-live-environment.ts";
 import { installProcessTestRoots } from "./test-preload-roots.ts";
 import { TEST_RESULTS_DIR_ENV } from "./test-results.ts";
 
+// The umask clears bits from every mode a fixture passes to writeFile or mkdir. Use the CI
+// runners' value so those modes do not depend on the developer's shell.
+process.umask(0o022);
 installProcessTestRoots();
+if (process.env[LIVE_TEST_ADMISSION_ENV] !== "1") {
+  const { removed } = scrubLiveEnvironment(process.env);
+  for (const name of removed) delete process.env[name];
+  if (removed.length > 0)
+    console.error(
+      `[test-preload] ignored ${removed.join(", ")}; set ${LIVE_TEST_ADMISSION_ENV}=1 to admit live provider tests`,
+    );
+}
 // Runners that tests start must not write fixture results into CI's results directory.
 delete process.env[TEST_RESULTS_DIR_ENV];
 

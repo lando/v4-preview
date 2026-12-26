@@ -32,6 +32,7 @@ import { byTag, makeHarness, plan, web } from "./start-progress-topology-support
 const lowPortWeb: ServicePlan = makeServicePlanFixture({
   ...web,
   user: "www-data",
+  processUser: { source: "user", user: "www-data" },
   endpoints: [{ kind: "internal", protocol: "http", port: 80 }],
 });
 const worker: ServicePlan = makeServicePlanFixture({
@@ -116,6 +117,33 @@ test("a whole restart reports the warning once although its relaunch announces i
   expect(await Effect.runPromise(run.warnings.list)).toHaveLength(1);
   expect(byTag(run.harness.events, "message.warn")).toHaveLength(1);
   expect(run.trace[0]).toBe("message.warn");
+});
+
+test("a restart warns about tied wildcard routes once and still runs", async () => {
+  // Given two services whose wildcard hostnames match some of the same hosts.
+  const route = (hostname: string, service: ServiceName) => ({
+    hostname,
+    scheme: "https" as const,
+    priority: 3,
+    service,
+    backend: { service, protocol: "http" as const, port: 80 },
+  });
+  const run = relaunch({
+    operation: "restart",
+    plannedApp: makeAppPlanFixture({
+      ...plan,
+      services: { [web.name]: web, [worker.name]: worker },
+      routes: [route("*.app.lndo.site", web.name), route("w*.app.lndo.site", worker.name)],
+    }),
+  });
+  // When the app restarts.
+  await Effect.runPromise(run.operation);
+  // Then the warning names both routes and nothing is refused.
+  const recorded = await Effect.runPromise(run.warnings.list);
+  expect(recorded.map(({ code }) => code)).toEqual(["LANDO_ROUTE_WILDCARD_TIE"]);
+  expect(recorded[0]?.message).toContain("*.app.lndo.site");
+  expect(recorded[0]?.message).toContain("w*.app.lndo.site");
+  expect(run.trace).toContain("apply");
 });
 
 test("a selected rebuild whose build fails still reports the warning first", async () => {

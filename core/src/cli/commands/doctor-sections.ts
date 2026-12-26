@@ -6,12 +6,14 @@ import type {
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
+import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { type Context, Effect } from "effect";
 import { type DoctorOptions, doctor } from "./doctor";
 import { acceleratedStartsDoctor } from "./doctor-accelerated-starts";
 import { appConfigForReport, appConfigSection } from "./doctor-app-config";
 import { certsDoctorStatus, certsSubsystemCheck } from "./doctor-certs-status";
 import type { DoctorSectionId, DoctorSectionResult } from "./doctor-contract";
+import { databaseAdminSeedRootDoctor } from "./doctor-database-admin-seed";
 import { databaseCredentialsDoctorChecks } from "./doctor-database-credentials";
 import { debuggerHostDoctor } from "./doctor-debugger";
 import { deprecationFindings, doctorDeprecations } from "./doctor-deprecations";
@@ -29,12 +31,17 @@ import { orphanedSnapshotsDoctor } from "./doctor-orphaned-snapshots";
 import { rootOwnershipDoctor } from "./doctor-root-ownership";
 import { stateCompatibilityDoctor } from "./doctor-state-compatibility";
 import { subsystemDoctor } from "./doctor-subsystems";
-import { templateRunsDoctor } from "./doctor-template-runs";
+import { templateConsentsDoctor } from "./doctor-template-consents";
 import { unusedVolumesDoctorChecks } from "./doctor-unused-volumes";
 import { appVersionConstraintsForReport } from "./doctor-version-constraint";
+import { webReportStorageDoctor } from "./doctor-web-report-storage";
 
 export type DoctorConfigServices = ConfigService | PathsService | StateStore | HostDnsResolver;
-export type DoctorRuntimeServices = DoctorConfigServices | RuntimeProviderRegistry | PluginRegistry;
+export type DoctorRuntimeServices =
+  | DoctorConfigServices
+  | RuntimeProviderRegistry
+  | PluginRegistry
+  | PrivateFileAccessService;
 
 export interface DoctorContexts {
   readonly config?: Context.Context<DoctorConfigServices>;
@@ -85,11 +92,11 @@ export const selectedDoctorSections = (table: ReadonlyArray<DoctorSection>, opti
 
 export const doctorSections = (input: {
   readonly options: DoctorOptions;
-  readonly sourceEnv: Readonly<Record<string, string | undefined>>;
+  readonly hostEnv: Readonly<Record<string, string | undefined>>;
   readonly budgetMs: number;
   readonly redact: (value: string) => string;
 }): ReadonlyArray<DoctorSection> => {
-  const { options, sourceEnv, budgetMs, redact } = input;
+  const { options, hostEnv, budgetMs, redact } = input;
   return [
     runtimeSection({ id: "provider", run: doctor(options) }),
     runtimeSection({
@@ -119,7 +126,7 @@ export const doctorSections = (input: {
     }),
     configSection({
       id: "network-trust",
-      run: networkTrustDoctorStatus(sourceEnv).pipe(
+      run: networkTrustDoctorStatus(hostEnv).pipe(
         Effect.map((status): DoctorSectionResult => ({ checks: [status] })),
       ),
     }),
@@ -143,9 +150,22 @@ export const doctorSections = (input: {
       run: rootOwnershipDoctor(redact, { fix: options.fix === true }).pipe(
         Effect.provide(BunFileSystem.layer),
         Effect.flatMap((roots) =>
-          gitGlobalIgnoreDoctor(sourceEnv, redact).pipe(
-            Effect.map((git) => ({ ...roots, checks: [...roots.checks, ...git] })),
-          ),
+          Effect.gen(function* () {
+            const git = yield* gitGlobalIgnoreDoctor(hostEnv, redact);
+            const seed = yield* databaseAdminSeedRootDoctor(redact, {
+              fix: options.fix === true,
+              env: hostEnv,
+            });
+            const web = yield* webReportStorageDoctor(redact, {
+              fix: options.fix === true,
+              env: hostEnv,
+            });
+            const fixes = [...(roots.fixes ?? []), ...(seed.fixes ?? []), ...(web.fixes ?? [])];
+            return {
+              checks: [...roots.checks, ...git, ...seed.checks, ...web.checks],
+              ...(fixes.length === 0 ? {} : { fixes }),
+            };
+          }),
         ),
       ),
     }),
@@ -154,13 +174,10 @@ export const doctorSections = (input: {
       run: stateCompatibilityDoctor(redact).pipe(Effect.map((checks): DoctorSectionResult => ({ checks }))),
     }),
     configSection({
-      id: "template-runs",
+      id: "template-consents",
       // Owner-local paths are available only from the explicit CLI selector.
       when: () => false,
-      run: templateRunsDoctor(redact).pipe(
-        Effect.provide(BunFileSystem.layer),
-        Effect.map((checks): DoctorSectionResult => ({ checks })),
-      ),
+      run: templateConsentsDoctor(redact).pipe(Effect.map((checks): DoctorSectionResult => ({ checks }))),
     }),
     runtimeSection({
       id: "missing-app-roots",

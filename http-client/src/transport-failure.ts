@@ -1,5 +1,6 @@
 import {
   type DownloadFetchError,
+  HttpTimeoutError,
   HttpTrustError,
   type HttpTrustErrorKind,
   RedirectError,
@@ -22,6 +23,7 @@ export const transportReason = (
   readonly reason: Exclude<TransportFailureReason, "trust" | "redirect">;
   readonly transportCode: string | undefined;
 } => {
+  if (Schema.is(HttpTimeoutError)(cause)) return { reason: "timeout", transportCode: undefined };
   const code =
     cause instanceof Error && "code" in cause && typeof cause.code === "string" ? cause.code : undefined;
   switch (code) {
@@ -69,16 +71,16 @@ export const transportFailure = (cause: unknown): TransportFailure => {
 export const trustRemediation = (kind: HttpTrustErrorKind): string => {
   switch (kind) {
     case "missing-custom-ca":
-      return "Supply the issuer CA through network.ca.certs or LANDO_NETWORK_CA_CERTS.";
+      return "Supply the issuer CA through tls.ca.certs or LANDO_TLS_CA_CERTS.";
     case "certificate-invalid":
       return "The server certificate failed verification (expired, not yet valid, wrong host, or revoked); adding a CA does not fix it. Check the host clock, whether a captive portal or proxy is rewriting TLS, or the server's certificate.";
     case "tls-interception":
-      return "A proxy or security tool is intercepting TLS. Trust its root through network.ca.certs or LANDO_NETWORK_CA_CERTS, or stop intercepting this host.";
+      return "A proxy or security tool is intercepting TLS. Trust its root through tls.ca.certs or LANDO_TLS_CA_CERTS, or stop intercepting this host.";
     case "proxy-authentication":
-      return "The outbound proxy requires authentication. Update network.proxy or HTTP_PROXY/HTTPS_PROXY with valid credentials.";
+      return "The outbound proxy requires authentication. Update outboundProxy or HTTP_PROXY/HTTPS_PROXY with valid credentials.";
     case "proxy-tunnel-refused":
-      return "The outbound proxy refused the connection. Check proxy credentials, or add the host to network.proxy.noProxy / NO_PROXY.";
+      return "The outbound proxy refused the connection. Check proxy credentials, or add the host to outboundProxy.noProxy / NO_PROXY.";
     case "blocked-endpoint":
-      return "The network path to this endpoint is blocked. Allow it through your proxy or firewall, or add the host to network.proxy.noProxy / NO_PROXY.";
+      return "The network path to this endpoint is blocked. Allow it through your proxy or firewall, or add the host to outboundProxy.noProxy / NO_PROXY.";
   }
 };

@@ -32,7 +32,7 @@ export class WorkerClaimError extends Schema.TaggedError<WorkerClaimError>()("Wo
 
 export interface WorkerLockOptions {
   readonly path: string;
-  readonly label: string;
+  readonly label: "host-proxy-worker" | "agent-relay-worker";
   readonly paths: RootOverrides | undefined;
   readonly privateFileAccess: PrivateFileAccess;
 }
@@ -130,3 +130,16 @@ export const withDetachedWorkerLock = WorkerClaim.hold;
 
 /** Checks and mutates inside the locked critical section that `claim` proves. */
 export const changeWorkerClaim = WorkerClaim.change;
+
+/** Removes the run directory around a worker record; fails while the record is still there. */
+export const removeUnclaimedRunDirectory = (
+  options: WorkerLockOptions,
+  remove: (runDir: string, access: PrivateFileAccess) => Promise<void>,
+) =>
+  withDetachedWorkerLock(options, (claim) =>
+    changeWorkerClaim(
+      claim,
+      "remove",
+      Effect.tryPromise(() => remove(dirname(options.path), options.privateFileAccess)),
+    ),
+  );

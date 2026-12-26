@@ -4,6 +4,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   readlink,
   realpath,
   rename,
@@ -130,7 +131,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -152,7 +152,6 @@ const capabilities: ProviderCapabilities = {
 
 const forkLandofile = [
   "name: forkme",
-  "runtime: 4",
   "provider: lando",
   "primary: appserver",
   "services:",
@@ -172,7 +171,6 @@ const forkLandofile = [
 
 const routedForkLandofile = [
   "name: forkme",
-  "runtime: 4",
   "provider: lando",
   "primary: appserver",
   "services:",
@@ -186,7 +184,6 @@ const routedForkLandofile = [
 
 const unroutedForkLandofile = [
   "name: forkme",
-  "runtime: 4",
   "provider: lando",
   "router:",
   "  enabled: false",
@@ -703,6 +700,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
     async (excluded) => {
       await withTempProject(forkLandofile, async (dir) => {
         if (excluded) await writeForkIgnore(dir, "private/\n");
+        await chmod(dir, 0o755);
         const locked = join(dir, "private");
         await mkdir(locked);
         await writeFile(join(locked, "marker"), "untouched");
@@ -710,8 +708,19 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
         try {
           const outcome = await Effect.runPromise(
             Effect.flatMap(ScratchAppService, (scratch) =>
-              scratch.acquire({ source: { kind: "fork" }, name: "descent", detached: true }),
+              scratch.acquire({
+                source: { kind: "fork" },
+                name: "descent",
+                detached: true,
+                keepOnFailure: true,
+              }),
             ).pipe(Effect.scoped, Effect.result, Effect.provide(makeScratchForkLayer(dir, []))),
+          );
+          const id = (await readdir(makeLandoPaths().scratchDir)).find((name) => name.startsWith("scratch-"));
+          if (id === undefined) throw new Error("scratch fork left no instance");
+          // The copy stays private until it finishes with its source's mode.
+          expect((await stat(join(makeLandoPaths().scratchDir, id, "root"))).mode & 0o777).toBe(
+            excluded ? 0o755 : 0o700,
           );
           if (excluded) {
             const { app } = Result.getOrThrow(outcome);
@@ -814,7 +823,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
           const planner = yield* AppPlanner;
           const service = yield* ScratchAppService;
           const landofile = yield* withDiscoveryCwd(dir, landofileService.discover);
-          const sourcePlan = yield* planner.plan(landofile);
+          const sourcePlan = yield* planner.plan(landofile, { purpose: "create" });
           const sourceSnapshot = JSON.stringify(sourcePlan);
           const handle = yield* Effect.scoped(service.acquire({ source: { kind: "fork" }, detached: true }));
           return { handle, sourcePlan, sourceSnapshot };
@@ -843,6 +852,30 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
     });
   });
 
+  test.each(["full", "baked"] as const)(
+    "a %s fork of an unnamed app is named after the source folder",
+    async (isolate) => {
+      await withTempProject(undefined, async (parent) => {
+        const dir = join(parent, "shop");
+        await mkdir(dir);
+        await writeFile(join(dir, ".lando.yml"), forkLandofile.replace("name: forkme\n", ""));
+        const { id, listed, info } = await Effect.runPromise(
+          Effect.gen(function* () {
+            const service = yield* ScratchAppService;
+            const { id } = yield* Effect.scoped(
+              service.acquire({ source: { kind: "fork" }, detached: true, isolate }),
+            );
+            return { id, listed: yield* service.list(), info: yield* service.info(id) };
+          }).pipe(Effect.provide(makeScratchForkLayer(dir, []))),
+        );
+
+        expect(id).toMatch(/^scratch-shop-[0-9a-f]{6}$/u);
+        expect(listed.map(({ app }) => app.id)).toEqual([id]);
+        expect(info.app.id).toBe(id);
+      });
+    },
+  );
+
   test("plans and starts a fork on the provider it names", async () => {
     await withTempProject(forkLandofile, async (dir) => {
       const appliedPlans: AppPlan[] = [];
@@ -868,7 +901,6 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
   test("two cwd forks from a subdirectory get distinct owner roots and keep source-relative inputs", async () => {
     const yaml = [
       "name: forkme",
-      "runtime: 4",
       "provider: lando",
       "primary: appserver",
       "services:",
@@ -925,7 +957,6 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
     async (isolate) => {
       const yaml = [
         "name: forkme",
-        "runtime: 4",
         "provider: lando",
         "router:",
         "  enabled: false",
@@ -1369,6 +1400,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
       await writeFile(join(dir, ".lando.local.yml"), local);
       await writeFile(join(dir, ".lando.local.ts"), conflictingLocal);
       await writeFile(join(dir, ".lando.user.ts"), user);
+      await chmod(dir, 0o700);
       const appliedPlans: AppPlan[] = [];
       const { handle, listing } = await Effect.runPromise(
         Effect.gen(function* () {
@@ -1397,6 +1429,8 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
       expect(String(appliedPlan.root)).toContain(join("scratch", handle.id, "root"));
       expect(handle.id).toMatch(/^scratch-forkme-/u);
       expect(listing.map(({ source }) => source)).toEqual([{ kind: "fork" }]);
+      if (process.platform !== "win32")
+        expect((await stat(String(appliedPlan.root))).mode & 0o777).toBe(0o700);
       expect(await readFile(join(String(appliedPlan.root), "marker.txt"), "utf8")).toBe("source-content");
       expect(await readFile(join(String(appliedPlan.root), ".lando.yml"), "utf8")).toContain("forkme");
       expect(await readFile(join(dir, "marker.txt"), "utf8")).toBe("source-content");
@@ -1428,7 +1462,6 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
       await withTempProject(undefined, async (dir) => {
         const source = `import marker from "./marker";
         export default (ctx) => ({
-          runtime: 4,
           router: { enabled: false },
           includes: ["./local.yml", { source: "github:acme/shared", path: "fragment.yml" }],
           primary: "appserver",
@@ -1870,7 +1903,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
       expect(listing).toHaveLength(1);
       const retained = listing[0];
       if (retained === undefined) throw new Error("Expected a retained fork");
-      expect(retained.id).toMatch(/^scratch-app-/u);
+      expect(retained.id).toMatch(/^scratch-lando-scratch-fork-app-/u);
       expect(outcome).toMatchObject({
         _tag: "Failure",
         failure: {

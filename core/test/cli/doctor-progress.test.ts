@@ -41,7 +41,7 @@ const recordingEvents = () => {
 };
 
 const globalConfig = {
-  defaultProviderId: ProviderId.make("lando"),
+  defaultProvider: ProviderId.make("lando"),
   telemetry: { enabled: false },
 } as GlobalConfig;
 const configService = Layer.succeed(
@@ -257,7 +257,7 @@ describe("doctor progress events", () => {
     ]);
     expect(
       recorder.events.find((event) => event._tag === "task.complete" && event.taskId === "provider"),
-    ).toMatchObject({ outcome: "info", summary: "Provider · skipped" });
+    ).toMatchObject({ outcome: "info", disposition: "skipped", summary: "Provider · skipped" });
   });
 
   test("publishes one task per section between tree start and tree complete", async () => {

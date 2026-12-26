@@ -13,6 +13,7 @@ import type { Effect, Scope, Stream } from "effect";
 
 import type {
   AppDataIdentityError,
+  AppIdCollisionError,
   AppIdReservedError,
   AppLockTimeoutError,
   AppPlacementError,
@@ -23,6 +24,9 @@ import type {
   CaError,
   CacheError,
   CommandAliasConflictError,
+  CommandConfirmationError,
+  ConfigError,
+  ConfigWriteConflictError,
   DebuggerHostUnavailableError,
   EventError,
   FileSyncDriftError,
@@ -51,6 +55,7 @@ import type {
   LandofileTimeoutError,
   LandofileValidationError,
   LandofileVersionConstraintError,
+  LandofileWriteValidationError,
   ManagedFileError,
   ManagedFileTransactionError,
   NoProviderInstalledError,
@@ -64,7 +69,6 @@ import type {
   RemoteError,
   RemoteProtectedEnvError,
   RemoteProviderUnavailableError,
-  RouteInputError,
   RouteUrlBindingError,
   RouterPortPinMismatch,
   RouterPortsExhausted,
@@ -74,6 +78,7 @@ import type {
   SecretNotFoundError,
   SecretReferenceInvalidError,
   SecretStoreUnavailableError,
+  ServiceDataMigrationError,
   ServiceDataVersionError,
   ServiceNotFoundError,
   ServiceNotReadyError,
@@ -109,6 +114,7 @@ import type {
   ExecAppResult,
   InfoAppResult,
   LandofileShape,
+  PreviewAppResult,
   ProviderId,
   RebuildAppResult,
   RemoteConfig,
@@ -136,6 +142,7 @@ export type {
   AppRemoteEntry,
   AppRemoteMutationResult,
   BuiltImageCleanup,
+  ConfigLintResult,
   DestroyAppResult,
   EndpointRef,
   ExecAppResult,
@@ -144,7 +151,10 @@ export type {
   InfoAppResult,
   InfoAppliedStateIssue,
   LandofileEventsOutcome,
+  PreviewAppResult,
   RebuildAppResult,
+  RemoteEnvironment,
+  RemoteTestResult,
   RestartAppResult,
   ServiceConnection,
   ServiceRoute,
@@ -159,7 +169,9 @@ export type {
   StorageResetApproval,
   StorageResetRequest,
   StorageResetScope,
+  SyncResult,
   ToolingResult,
+  TunnelSession,
 } from "../schema/index.ts";
 
 import type {
@@ -175,7 +187,6 @@ import type {
   FileSystem,
   FileSystemError,
   GlobalAppService,
-  InteractionError,
   LandofileService,
   Logger,
   ManagedFileService,
@@ -193,7 +204,7 @@ import type {
   ToolingEngine,
   TunnelError,
 } from "../services/index.ts";
-import type { UserLandofileError } from "../services/landofile.ts";
+import type { LandofileServiceError, UserLandofileError } from "../services/landofile.ts";
 import type { AppPlannerError, BuildAppError, BuildError } from "../services/planner.ts";
 import type { LogChunk, ProviderError, ProviderSelectionError } from "../services/provider.ts";
 import type { ScratchAcquireInput, ScratchAppService, ScratchHandle } from "../services/scratch.ts";
@@ -277,6 +288,7 @@ export interface StartAppOptions {
 export type AppPlanResolutionError = UserLandofileError | ProviderSelectionError | AppPlannerError;
 
 export type StartAppError =
+  | AppIdCollisionError
   | AppPlacementError
   | AppResolveError
   | CaError
@@ -284,6 +296,7 @@ export type StartAppError =
   | ServiceNotReadyError
   | ServiceParkError
   | ServiceDataVersionError
+  | ServiceDataMigrationError
   | ServiceRestorePointError
   | UserLandofileError
   | AppPlannerError
@@ -376,6 +389,19 @@ export interface RestartAppOptions {
 }
 
 export type RestartAppError = StartAppError | AppResolveError | ProviderError;
+
+/** The start, restart, or rebuild to preview, with the options that change what it does. */
+export interface PreviewAppOptions {
+  readonly operation: PreviewAppResult["operation"];
+  /** The same selection the real operation takes; omitted or empty covers the whole app. */
+  readonly services?: ReadonlyArray<ServiceName>;
+  /** Preview a parked start. Only for `start`. */
+  readonly park?: boolean;
+  /** Preview a start or restart that replaces every container. A rebuild always does. */
+  readonly reconcile?: boolean;
+}
+
+export type PreviewAppError = RestartAppError;
 
 export interface RebuildAppOptions {
   /** Skip physical database restore points before in-place upgrades. */
@@ -502,11 +528,17 @@ export interface ToolingOptions {
   readonly cacheRoot?: string;
   /** Explicitly request a provider PTY. Omission remains noninteractive. */
   readonly tty?: boolean;
+  /**
+   * Approves a task or script declared `destructive: true`, which otherwise fails with
+   * `CommandConfirmationError` before it runs. The library never asks. Other tasks ignore it.
+   */
+  readonly yes?: boolean;
 }
 
 export type ToolingError =
   | StartAppError
   | CommandAliasConflictError
+  | CommandConfirmationError
   | ProviderError
   | BunShellScriptEmptyError
   | BunShellScriptFrontMatterError
@@ -559,7 +591,9 @@ export interface RemoteSyncOptions {
   readonly only?: ReadonlyArray<DatasetKind>;
   readonly noSnapshot?: boolean;
   readonly force?: boolean;
+  /** Approve the overwrite. Without it the host's InteractionService is asked, or the call fails. */
   readonly yes?: boolean;
+  /** Never ask. It is not consent: without `yes` the call fails. */
   readonly noInteractive?: boolean;
 }
 
@@ -586,26 +620,15 @@ export type ShareAppError =
   | StateStoreError
   | Schema.SchemaError;
 
-export type RemoteSyncError =
-  | AppIdReservedError
-  | LandofileNotFoundError
-  | LandofileParseError
-  | LandofileSandboxError
-  | LandofileTimeoutError
-  | HostApprovalRequiredError
-  | LandofileValidationError
-  | RouteInputError
-  | LandofileIncludeError
-  | LandofileLoadError
-  | LandofileLockMismatchError
-  | LandofileVersionConstraintError
-  | RemoteSourceError
-  | DatasetServiceError
-  | DataMoverError
-  | InteractionError;
+export type RemoteSyncError = UserLandofileError | RemoteSourceError | DatasetServiceError | DataMoverError;
 
-export type PullAppError = RemoteSyncError;
-export type PushAppError = RemoteSyncError | RemoteProtectedEnvError | RemoteProviderUnavailableError;
+export type PullAppError =
+  | RemoteSyncError
+  | CommandConfirmationError
+  | AppPlanResolutionError
+  | AppResolveError
+  | StateStoreError;
+export type PushAppError = PullAppError | RemoteProtectedEnvError | RemoteProviderUnavailableError;
 
 export interface AppRemoteMutationOptions {
   readonly name: string;
@@ -625,20 +648,23 @@ export interface AppRemoteSetupOptions extends AppRemoteTestOptions {
   readonly force?: boolean;
 }
 
+type RemoteMutationError =
+  | LandofileServiceError
+  | AppLockTimeoutError
+  | StateStoreError
+  | ConfigError
+  | ConfigWriteConflictError
+  | LandofileWriteValidationError
+  | RemoteError;
+
 export interface AppRemoteApi {
-  readonly list: () => Effect.Effect<
-    ReadonlyArray<AppRemoteEntry>,
-    LandofileNotFoundError | LandofileParseError
-  >;
+  readonly list: () => Effect.Effect<ReadonlyArray<AppRemoteEntry>, UserLandofileError>;
   readonly add: (
     options: AppRemoteMutationOptions,
-  ) => Effect.Effect<AppRemoteMutationResult, LandofileNotFoundError | LandofileParseError>;
+  ) => Effect.Effect<AppRemoteMutationResult, RemoteMutationError>;
   readonly remove: (
     options: AppRemoteRemoveOptions,
-  ) => Effect.Effect<
-    AppRemoteMutationResult,
-    LandofileNotFoundError | LandofileParseError | RemoteError | RemoteProviderUnavailableError
-  >;
+  ) => Effect.Effect<AppRemoteMutationResult, RemoteMutationError>;
   readonly test: (options?: AppRemoteTestOptions) => Effect.Effect<RemoteTestResult, RemoteSyncError>;
   readonly setup: (options?: AppRemoteSetupOptions) => Effect.Effect<RemoteTestResult, RemoteSyncError>;
   readonly env: {
@@ -702,6 +728,11 @@ export interface App {
   readonly plan: Effect.Effect<AppPlan | AppliedAppPlan, AppResolveError>;
   readonly start: (options?: StartAppOptions) => Effect.Effect<StartAppResult, StartAppError>;
   readonly stop: (options?: StopAppOptions) => Effect.Effect<StopAppResult, StopAppError>;
+  /**
+   * What `start`, `restart`, or `rebuild` would change, by the decisions the real operation makes.
+   * Starts, builds, pulls, writes, and asks nothing; what cannot be known ahead is reported as open.
+   */
+  readonly previewChanges: (options: PreviewAppOptions) => Effect.Effect<PreviewAppResult, PreviewAppError>;
   readonly restart: (options?: RestartAppOptions) => Effect.Effect<RestartAppResult, RestartAppError>;
   readonly rebuild: (options?: RebuildAppOptions) => Effect.Effect<RebuildAppResult, RebuildAppError>;
   readonly destroy: (options?: DestroyAppOptions) => Effect.Effect<DestroyAppResult, DestroyAppError>;

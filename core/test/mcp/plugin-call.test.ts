@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import * as DeprecationServiceLayer from "@lando/engine/deprecation/service";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
 import * as LandoEventService from "@lando/engine/services/event-service";
+import { makeMcpAllowPolicy } from "@lando/mcp/catalog";
 import { McpRuntimeConfig, McpService } from "@lando/mcp/service";
 import { startStdioClient, testAppGenerations } from "@lando/mcp/testing";
 import { RedactionService } from "@lando/redaction/service";
@@ -16,7 +17,10 @@ import { pluginFixtureGraph } from "./plugin-fixture";
 
 const fixture = (spec: ExecutableCommandSpec, options: Parameters<typeof pluginFixtureGraph>[1] = {}) =>
   Layer.unwrap(
-    mcpRegistryWithPlugins({ commandEntries: [] }).pipe(
+    mcpRegistryWithPlugins(
+      { commandEntries: [] },
+      makeMcpAllowPolicy({ defaults: [], allow: [spec.id] }),
+    ).pipe(
       Effect.provideService(PluginContributionGraph, pluginFixtureGraph(spec, options)),
       Effect.map((registry) =>
         serviceLayer.pipe(
@@ -106,7 +110,6 @@ test.each([false, true])("plugin confirmation without elicitation refuses unless
   let executions = 0;
   const spec: ExecutableCommandSpec = {
     ...base,
-    flags: { yes: { type: "boolean" } },
     run: () => Effect.sync(() => ({ executions: ++executions })),
   };
   const response = await Effect.runPromise(
@@ -119,7 +122,7 @@ test.each([false, true])("plugin confirmation without elicitation refuses unless
           arguments: { flags: yes ? { yes } : {} },
         });
       }),
-    ).pipe(Effect.provide(fixture(spec))),
+    ).pipe(Effect.provide(fixture(spec, { destructive: true }))),
   );
   expect(response).toMatchObject({
     result: {
@@ -185,7 +188,7 @@ test("a live plugin command delivers its output as progress before the final env
 });
 
 test("plugin tools/call accepts elicitation confirmation", async () => {
-  const spec: ExecutableCommandSpec = { ...base, flags: { yes: { type: "boolean" } } };
+  const spec: ExecutableCommandSpec = { ...base };
   const response = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -205,7 +208,7 @@ test("plugin tools/call accepts elicitation confirmation", async () => {
         });
         return yield* call.response;
       }),
-    ).pipe(Effect.provide(fixture(spec))),
+    ).pipe(Effect.provide(fixture(spec, { destructive: true }))),
   );
   expect(response).toMatchObject({ result: { structuredContent: { ok: true } } });
 });

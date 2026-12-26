@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { stripAnsi } from "@lando/renderer/console-layout";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { Effect, Layer } from "effect";
 import { metaDoctorSpec } from "../../src/cli/command-specs/meta-doctor";
@@ -13,6 +14,7 @@ import { makeDoctorReport } from "../../src/cli/commands/doctor-report";
 import { type RenderContext, runWithRendererHandling } from "../../src/cli/renderer-boundary";
 import { renderedText } from "../_support/rendered-text.ts";
 import { renderDoctorReportAsNdjson } from "./doctor-report-fixture";
+import { findSection, sectionRows } from "./ui-document-test-helpers.ts";
 
 const tty: RenderContext = { mode: "lando", format: "text", isTTY: true, columns: 80, colorMode: "never" };
 const check = (overrides: Partial<DoctorSectionFinding> = {}): DoctorSectionFinding => ({
@@ -112,7 +114,7 @@ describe("bounded doctor text", () => {
       expect(bounded).not.toContain("accelerated-364");
       expect(bounded).not.toContain("buildSecrets");
       const all = buildDoctorReportSummary(leftovers, { all: true });
-      expect(all.sections.find((section) => section.title === "provider")?.rows).toHaveLength(1);
+      expect(sectionRows(findSection(all, "provider"))).toHaveLength(1);
       for (let index = 0; index < 365; index++) expect(full).toContain(`/apps/accelerated-${index}`);
       for (let index = 0; index < 24; index++) expect(full).toContain(`/apps/missing-${index}`);
       expect(full).toContain("volume-39");
@@ -171,7 +173,7 @@ describe("bounded doctor text", () => {
         check({ name: "cleanup", status: "fail", severity: "error", context: { pluginId: "one" } }),
       ]),
     );
-    const rows = summary.sections.find((section) => section.title === "provider")?.rows;
+    const rows = sectionRows(findSection(summary, "provider"));
     expect(rows).toHaveLength(3);
     expect(rows?.[0]?.value).toBe("warn (2 checks)");
     expect(rows?.[0]?.remedy).toBe("2 remediation variants (lando doctor --all) Run `lando cleanup`.");
@@ -221,6 +223,25 @@ describe("bounded doctor text", () => {
     expect(text).not.toContain("/apps/accelerated-364");
   });
 
+  test("only --all repeats matching provider inputs, even when another flag expands the checks", () => {
+    const value = report([check()]);
+    const render = (flags: Record<string, unknown>) =>
+      stripAnsi(renderedText(metaDoctorSpec.render?.(value, { flags }, tty), tty) ?? "").replace(
+        /[\s│]+/gu,
+        " ",
+      );
+    for (const flags of [{}, { status: "pass" }, { limit: 1 }]) {
+      const text = render(flags);
+      expect(text).toContain("runtime 6.0.0 ready");
+      expect(text).toContain("defaultProvider");
+      expect(text).not.toContain("defaultProvider: lando");
+      expect(text).not.toContain("default: lando");
+    }
+    const full = render({ all: true });
+    expect(full).toContain("defaultProvider: lando");
+    expect(full).toContain("default: lando");
+  });
+
   test.each([undefined, tty])(
     "always shows skipped sections, each self failure, and deprecations on surface %j",
     (context) => {
@@ -253,10 +274,16 @@ describe("bounded doctor text", () => {
         ],
         { skipped: [{ section: "app-listeners", reason: "Runtime idle" }] },
       );
-      const text = renderDoctorReport(value, context);
+      const text = stripAnsi(renderDoctorReport(value, context));
       expect(text).toContain("global-config");
       expect(text).toContain("fail");
-      expect(text).toContain("SKIPPED");
+      if (context === undefined) {
+        expect(text).toContain("app-listeners: SKIPPED");
+      } else {
+        expect(text).toContain("├─ Skipped");
+        expect(text).toContain("– app-listeners");
+        expect(text).not.toContain("SKIPPED");
+      }
       expect(text).toContain("Runtime idle");
       expect(text).toContain("legacy");
       for (const message of ["first", "second", "third", "fourth"]) expect(text).toContain(message);

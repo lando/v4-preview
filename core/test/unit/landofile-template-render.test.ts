@@ -186,7 +186,7 @@ describe("LandofileService.discover renders templates before parse", () => {
       await withTempCwd(async (dir) => {
         await writeFile(
           join(dir, ".lando.yml"),
-          ["template: lando", "name: {{env.LANDO_TEMPLATE_TEST_NAME}}", "runtime: 4", ""].join("\n"),
+          ["template: lando", "name: {{env.LANDO_TEMPLATE_TEST_NAME}}", ""].join("\n"),
         );
         process.chdir(dir);
         const exit = await discoverExit();

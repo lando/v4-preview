@@ -1,5 +1,5 @@
 import { type ValueOrigins, type ValueWithOrigins, withValueOrigins } from "@lando/sdk/landofile";
-import type { LandofileLayer, ValidationIssue } from "@lando/sdk/schema";
+import type { LandofileLayer, ParsedPendingSite, ValidationIssue } from "@lando/sdk/schema";
 import {
   type EnvironmentDependencies,
   emptyEnvironmentDependencies,
@@ -20,6 +20,8 @@ export interface SourceDocument {
   readonly document: unknown;
   readonly content: string;
   readonly digest: LandofileSourceDigest;
+  /** A false condition left part of this document's include tree unread. */
+  readonly hasSkippedInclude?: true;
   /** Set on a fragment an `includes:` entry acquired. */
   readonly include?: {
     readonly kind: "landofile" | "compose" | "tooling";
@@ -40,18 +42,38 @@ export interface LandofileReferencedFile {
   readonly sha256: LandofileSourceDigest;
 }
 
+/** One layer's authored value on its way into the fold. */
+export interface AuthoredOverlay extends ValueWithOrigins<AuthoredOrigin> {
+  /** Tooling includes this layer turns off; see `toolingIncludeIdentity`. */
+  readonly disabledTooling?: ReadonlySet<string> | undefined;
+}
+
 export interface LandofileProvenance {
+  /** Tooling includes a false `when` turned off in this document. */
+  readonly disabledTooling?: ReadonlySet<string> | undefined;
+  /** Definitions unavailable to a partial service, without evaluating the skipped config. */
+  readonly skippedServices?: readonly { readonly source: AuthoredOrigin; readonly when: string | false }[];
+  readonly skippedTooling?: readonly string[];
+  /** Top-level keys that variants whose `when` is not true would set. */
+  readonly skippedVariantKeys?: readonly string[];
   /** Entry path selected by the loader, independently of which layer owns a value. */
   readonly landofilePath?: string;
   readonly origins: ValueOrigins<AuthoredOrigin>;
   /** Authored overlays retained for a resolved include tree, in composition order. */
-  readonly overlays: readonly ValueWithOrigins<AuthoredOrigin>[];
+  readonly overlays: readonly AuthoredOverlay[];
   readonly documents: readonly SourceDocument[];
   readonly appRoot: string | undefined;
   readonly localIncludePaths: readonly string[];
   readonly includeSources: readonly LandofileIncludeSource[];
   readonly referencedFiles: readonly LandofileReferencedFile[];
   readonly environmentDependencies: EnvironmentDependencies;
+  /**
+   * Where the finished document holds a value from the user's environment, and the expression it came from.
+   * With `serviceValues`, also every site that reads a service, which can pass such a value on.
+   */
+  readonly environmentSites?: readonly ParsedPendingSite[];
+  /** From `writtenServiceValues`: set when a service holds a value from the user's environment. */
+  readonly serviceValues?: readonly string[] | undefined;
   /** Tooling task ids Lando generated rather than the author declaring them. */
   readonly internalToolingTasks: readonly string[];
   readonly versionConstraints: readonly VersionConstraintEntry[];
@@ -126,8 +148,14 @@ export const combineProvenance = (
   origins: ValueOrigins<AuthoredOrigin>,
 ): LandofileProvenance => {
   const appRoot = [...parts].reverse().find((part) => part.appRoot !== undefined)?.appRoot;
+  const skippedServices = parts.flatMap((part) => part.skippedServices ?? []);
+  const skippedTooling = [...new Set(parts.flatMap((part) => part.skippedTooling ?? []))];
+  const skippedVariantKeys = [...new Set(parts.flatMap((part) => part.skippedVariantKeys ?? []))];
   return {
     origins,
+    ...(skippedServices.length === 0 ? {} : { skippedServices }),
+    ...(skippedTooling.length === 0 ? {} : { skippedTooling }),
+    ...(skippedVariantKeys.length === 0 ? {} : { skippedVariantKeys }),
     overlays: parts.flatMap((part) => part.overlays),
     documents: parts.flatMap((part) => part.documents),
     appRoot,

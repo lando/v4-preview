@@ -47,7 +47,6 @@ const providerCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -112,9 +111,6 @@ describe("@lando/service-lando registration", () => {
       "mssql:2019",
       "mssql:2022",
       "mysql",
-      "mysql:8.0",
-      "mysql:8.4",
-      "mysql:9.7",
       "nginx",
       "node",
       "node:lts",
@@ -154,13 +150,13 @@ describe("@lando/service-lando registration", () => {
       "varnish",
       "varnish:6",
       "varnish:7",
+      "xhgui",
     ]);
   });
 
   test("AppPlanner resolves both service types through PluginRegistry", async () => {
     const appPlan = await plan({
       name: "registry-app",
-      runtime: 4,
       services: {
         [ServiceName.make("web")]: { type: "node:lts" },
         [ServiceName.make("db")]: { type: "postgres" },
@@ -187,7 +183,6 @@ describe("@lando/service-lando registration", () => {
     // Given
     const landofile: LandofileShape = {
       name: "catalog-app",
-      runtime: 4,
       services: {
         [ServiceName.make("queue")]: { type: "rabbitmq" },
         [ServiceName.make("object-store")]: {
@@ -276,7 +271,6 @@ describe("@lando/service-lando registration", () => {
     // Given
     const landofile: LandofileShape = {
       name: "mail-app",
-      runtime: 4,
       services: {
         [ServiceName.make("inbox")]: { type: "mailpit" },
         [ServiceName.make("legacy")]: { type: "mailhog" },
@@ -321,7 +315,6 @@ describe("@lando/service-lando registration", () => {
     for (const [id, expectedTooling] of cases) {
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "tooling-app",
-        runtime: 4,
         services: { service: { type: id } },
       });
       const service = landofile.services?.[ServiceName.make("service")];
@@ -356,8 +349,7 @@ describe("@lando/service-lando registration", () => {
     // Given
     const landofile: LandofileShape = {
       name: "dotnet-app",
-      runtime: 4,
-      services: { [ServiceName.make("api")]: { type: "dotnet", certs: false } },
+      services: { [ServiceName.make("api")]: { type: "dotnet", tls: { cert: false } } },
     };
 
     // When
@@ -390,7 +382,6 @@ describe("@lando/service-lando registration", () => {
     // Given
     const landofile: LandofileShape = {
       name: "sql-app",
-      runtime: 4,
       services: { [ServiceName.make("database")]: { type: "mssql" } },
     };
 
@@ -422,9 +413,8 @@ describe("@lando/service-lando registration", () => {
       // Given
       const landofile: LandofileShape = {
         name: "pma-app",
-        runtime: 4,
         services: {
-          [ServiceName.make("pma")]: { type: phpmyadminType, certs: false },
+          [ServiceName.make("pma")]: { type: phpmyadminType, tls: { cert: false } },
           [ServiceName.make("database")]: {
             type: "mysql",
             healthcheck: { kind: "command", command: ["mysqladmin", "ping"] },
@@ -455,13 +445,12 @@ describe("@lando/service-lando registration", () => {
     // Given
     const landofile: LandofileShape = {
       name: "pma-remote-app",
-      runtime: 4,
       services: {
         [ServiceName.make("pma")]: {
           type: "phpmyadmin",
           hosts: ["db-a", "db-b"],
           creds: { user: "pmauser", password: "pmapass" },
-          certs: false,
+          tls: { cert: false },
         },
       },
     };
@@ -484,8 +473,7 @@ describe("@lando/service-lando registration", () => {
     // Given
     const landofile: LandofileShape = {
       name: "pma-bad-app",
-      runtime: 4,
-      services: { [ServiceName.make("pma")]: { type: "phpmyadmin", certs: false } },
+      services: { [ServiceName.make("pma")]: { type: "phpmyadmin", tls: { cert: false } } },
     };
 
     // When / Then
@@ -495,7 +483,6 @@ describe("@lando/service-lando registration", () => {
   test("AppPlanner resolves php:8.2 and php:8.3 through PluginRegistry with explicit webroots", async () => {
     const appPlan = await plan({
       name: "php-app",
-      runtime: 4,
       services: {
         [ServiceName.make("web")]: { type: "php:8.2", webroot: PortablePath.make("/app/web") },
         [ServiceName.make("api")]: { type: "php:8.3", webroot: PortablePath.make("/app/public") },
@@ -507,15 +494,15 @@ describe("@lando/service-lando registration", () => {
     if (web === undefined || api === undefined) throw new Error("php services missing");
 
     expect(web.type).toBe("php:8.2");
-    expect(String(web.workingDirectory)).toBe("/app/web");
+    expect(String(web.workingDirectory)).toBe("/app");
     expect(web.environment.LANDO_APP_NAME).toBe("php-app");
     expect(web.environment.LANDO_SERVICE_TYPE).toBe("php:8.2");
     expect(web.environment.LANDO_WEBROOT).toBe("/app/web");
-    expect(web.healthcheck?.kind).toBe("command");
+    expect(web.healthcheck?.kind).toBe("tcp");
     expect(web.healthcheck).toEqual(tcpProbe(80, 10));
 
     expect(api.type).toBe("php:8.3");
-    expect(String(api.workingDirectory)).toBe("/app/public");
+    expect(String(api.workingDirectory)).toBe("/app");
     expect(api.environment.LANDO_SERVICE_TYPE).toBe("php:8.3");
     expect(api.environment.LANDO_WEBROOT).toBe("/app/public");
   });
@@ -523,7 +510,6 @@ describe("@lando/service-lando registration", () => {
   test("AppPlanner resolves python:3.12 through PluginRegistry with framework presets", async () => {
     const appPlan = await plan({
       name: "py-app",
-      runtime: 4,
       services: {
         [ServiceName.make("web")]: { type: "python:3.12", framework: "django" },
         [ServiceName.make("api")]: { type: "python:3.12", framework: "flask" },
@@ -550,7 +536,6 @@ describe("@lando/service-lando registration", () => {
   test("AppPlanner rejects unsupported python versions with Python-family remediation", async () => {
     const pending = plan({
       name: "py-bad",
-      runtime: 4,
       services: { [ServiceName.make("web")]: { type: "python:3.11" } },
     });
     const failure = await pending.catch((error: unknown) => {
@@ -573,7 +558,6 @@ describe("@lando/service-lando registration", () => {
       await expect(
         plan({
           name: "php-bad",
-          runtime: 4,
           services: { [ServiceName.make("web")]: { type: `php:${version}` } },
         }),
       ).rejects.toMatchObject({
@@ -595,7 +579,6 @@ describe("@lando/service-lando registration", () => {
   test("AppPlanner resolves ruby:3.3 through PluginRegistry with rails framework preset", async () => {
     const appPlan = await plan({
       name: "rb-app",
-      runtime: 4,
       services: {
         [ServiceName.make("web")]: { type: "ruby:3.3", framework: "rails" },
         [ServiceName.make("api")]: { type: "ruby:3.3" },
@@ -624,7 +607,6 @@ describe("@lando/service-lando registration", () => {
     await expect(
       plan({
         name: "rb-bad",
-        runtime: 4,
         services: { [ServiceName.make("web")]: { type: "ruby:3.2" } },
       }),
     ).rejects.toMatchObject({
@@ -643,7 +625,6 @@ describe("@lando/service-lando registration", () => {
   test("AppPlanner resolves go:1.22 and go:1.23 through PluginRegistry with framework=none defaults", async () => {
     const appPlan = await plan({
       name: "go-app",
-      runtime: 4,
       services: {
         [ServiceName.make("web")]: { type: "go:1.22" },
         [ServiceName.make("api")]: { type: "go:1.23" },
@@ -672,7 +653,6 @@ describe("@lando/service-lando registration", () => {
     await expect(
       plan({
         name: "go-bad",
-        runtime: 4,
         services: { [ServiceName.make("web")]: { type: "go:1.21" } },
       }),
     ).rejects.toMatchObject({
@@ -691,7 +671,6 @@ describe("@lando/service-lando registration", () => {
   test("AppPlanner resolves explicit static:nginx through PluginRegistry as static:nginx alias", async () => {
     const appPlan = await plan({
       name: "static-app",
-      runtime: 4,
       services: { [ServiceName.make("web")]: { type: "static:nginx" } },
     });
 
@@ -705,7 +684,6 @@ describe("@lando/service-lando registration", () => {
     await expect(
       plan({
         name: "weird-app",
-        runtime: 4,
         services: { [ServiceName.make("web")]: { type: "totally-fake-type" } },
       }),
     ).rejects.toMatchObject({
@@ -721,14 +699,33 @@ describe("@lando/service-lando registration", () => {
     });
   });
 
+  test("AppPlanner keeps a catalog listener for an authored TCP follow-up command", async () => {
+    const appPlan = await plan(
+      Schema.decodeUnknownSync(LandofileShape)({
+        name: "tcp-follow-up",
+        services: {
+          [ServiceName.make("queue")]: {
+            type: "rabbitmq",
+            readiness: { kind: "tcp", command: ["rabbitmq-diagnostics", "-q", "ping"] },
+          },
+        },
+      }),
+    );
+    const queue = appPlan.services[ServiceName.make("queue")];
+    expect(queue?.readiness).toMatchObject({
+      kind: "tcp",
+      target: { port: 5672, transport: "tcp", names: [], primary: false },
+      command: ["rabbitmq-diagnostics", "-q", "ping"],
+    });
+  });
+
   test("AppPlanner composes Tomcat and Varnish through PluginRegistry", async () => {
     const landofile: LandofileShape = {
       name: "catalog-app",
-      runtime: 4,
       services: {
         [ServiceName.make("appserver")]: { type: "nginx" },
-        [ServiceName.make("java")]: { type: "tomcat", certs: false },
-        [ServiceName.make("cache")]: { type: "varnish", backend: "appserver", certs: false },
+        [ServiceName.make("java")]: { type: "tomcat", tls: { cert: false } },
+        [ServiceName.make("cache")]: { type: "varnish", backend: "appserver", tls: { cert: false } },
       },
     };
 
@@ -751,7 +748,6 @@ describe("@lando/service-lando registration", () => {
   test("AppPlanner wires nginx FastCGI to the PHP FPM service's authored port", async () => {
     const landofile: LandofileShape = {
       name: "php-fpm-nginx",
-      runtime: 4,
       services: {
         [ServiceName.make("appserver")]: { type: "php:8.3", via: "fpm", port: 9070 },
         [ServiceName.make("edge")]: { type: "nginx", backend: "appserver" },
@@ -779,7 +775,6 @@ describe("@lando/service-lando registration", () => {
   test("AppPlanner denies PHP under nginx uploadDirs inside FastCGI", async () => {
     const landofile: LandofileShape = {
       name: "php-fpm-nginx-upload-dirs",
-      runtime: 4,
       services: {
         [ServiceName.make("appserver")]: { type: "php:8.3", via: "fpm", port: 9070 },
         [ServiceName.make("edge")]: {
@@ -809,7 +804,6 @@ describe("@lando/service-lando registration", () => {
   test("AppPlanner installs PHP db clients from sibling database types", async () => {
     const landofile: LandofileShape = {
       name: "php-db-app",
-      runtime: 4,
       services: {
         [ServiceName.make("web")]: { type: "php:8.2" },
         [ServiceName.make("api")]: { type: "php:8.3", dbClient: "postgres:16" },
@@ -847,9 +841,8 @@ describe("@lando/service-lando registration", () => {
   test("AppPlanner fails closed when Varnish backend is unknown", async () => {
     const landofile: LandofileShape = {
       name: "catalog-app",
-      runtime: 4,
       services: {
-        [ServiceName.make("cache")]: { type: "varnish", backend: "missing", certs: false },
+        [ServiceName.make("cache")]: { type: "varnish", backend: "missing", tls: { cert: false } },
       },
     };
 
@@ -885,7 +878,6 @@ describe("@lando/service-lando registration", () => {
 
     const appPlan = await plan({
       name: "selector-env-check",
-      runtime: 4,
       services: servicesToCheck,
     });
 

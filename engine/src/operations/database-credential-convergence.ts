@@ -70,6 +70,7 @@ const resolveTarget = Effect.fn("DatabaseConvergence.resolveTarget")(function* (
   const desiredPlan = yield* planner
     .plan(landofile, {
       kind: "user",
+      purpose: "existing",
       // A Landofile that now plans on another provider than the applied plan is refused.
       capabilities: { placed: { provider: plan.provider, capabilities: provider.capabilities } },
       ...(identity.dataName === undefined ? {} : { dataName: identity.dataName }),

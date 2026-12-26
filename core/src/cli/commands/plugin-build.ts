@@ -10,9 +10,12 @@ import {
   resolveCommandCompletion,
 } from "@lando/sdk/command-result";
 import { FileIoError, PluginManifestError } from "@lando/sdk/errors";
+import { uiVerdict } from "@lando/sdk/ui";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, DateTime, Effect, Exit, Schema } from "effect";
 import { preparePluginAuthoring } from "../../plugins/authoring-kit";
+import { warnAboutUndeclaredDestructiveCommands } from "../../plugins/authoring-kit/command-warnings";
+import { type RenderContext, renderUiResult } from "../ui-render";
 import { bunSelfRun } from "./bun-self-runner";
 import { publishOptionalEvent } from "./optional-event-publish";
 import { PluginBuildMixedTreeError, assertNoMixedTrees } from "./plugin-build-files";
@@ -81,6 +84,7 @@ const buildPlugin = Effect.fn("PluginBuild.build")(function* (options: PluginBui
             remediation: `Check package.json in ${pluginRoot} and correct the reported manifest issues.`,
           }),
   });
+  yield* warnAboutUndeclaredDestructiveCommands(manifest);
   const pkg = yield* Effect.tryPromise({
     try: () => readPackageJson(pluginRoot),
     catch: (cause) =>
@@ -262,10 +266,23 @@ const buildPlugin = Effect.fn("PluginBuild.build")(function* (options: PluginBui
 export const pluginBuild = (options: PluginBuildOptions = {}) =>
   buildPlugin(options).pipe(Effect.scoped, Effect.provide(PrivateFileAccessService.layer));
 
-export const renderPluginBuildResult = (result: PluginBuildResult): string =>
-  [
-    `plugin-build: ${result.pluginName}`,
-    `entrypoints: ${result.entrypoints.join(", ")}`,
-    `outputs: ${result.outputs.join(", ")}`,
-    `result: ${result.exitCode === 0 ? "built" : `failed (exit ${result.exitCode})`}`,
-  ].join("\n");
+export const renderPluginBuildResult = (result: PluginBuildResult, ctx?: RenderContext): string =>
+  renderUiResult(
+    uiVerdict({
+      title: result.exitCode === 0 ? `Built ${result.pluginName}` : `Build failed · ${result.pluginName}`,
+      tone: result.exitCode === 0 ? "ok" : "error",
+      ...(result.exitCode === 0 ? {} : { subtitle: `exit ${result.exitCode}` }),
+      kv: [
+        { label: "Entrypoints", value: result.entrypoints.join(", ") || "—" },
+        { label: "Outputs", value: result.outputs.join(", ") || "—" },
+      ],
+    }),
+    ctx,
+    () =>
+      [
+        `plugin-build: ${result.pluginName}`,
+        `entrypoints: ${result.entrypoints.join(", ")}`,
+        `outputs: ${result.outputs.join(", ")}`,
+        `result: ${result.exitCode === 0 ? "built" : `failed (exit ${result.exitCode})`}`,
+      ].join("\n"),
+  );

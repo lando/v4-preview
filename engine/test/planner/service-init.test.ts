@@ -21,7 +21,6 @@ const capabilities = TestRuntimeProvider.capabilities;
 const withoutNativeInit = { ...capabilities, serviceInit: false };
 const document = (type: string, init?: boolean) => ({
   name: "service-init",
-  runtime: 4,
   services: {
     web: {
       type: type === "node" ? "node:22" : type,
@@ -68,6 +67,7 @@ test.each([true, false])("authored init %s wins over an opposing service feature
   // When
   const result = await Effect.runPromise(
     composeService({
+      appName: "myapp",
       base: { name, type: "node", provider: ProviderId.make("test"), primary: true, defaultFeatures: [] },
       baseKind: "lando",
       appRoot: "/tmp/init",
@@ -86,11 +86,15 @@ test.each([true, false])("retains service-feature init %s through the full plann
     PluginRegistry,
     Effect.map(PluginRegistry, (original) => ({
       ...original,
-      loadServiceFeature: (id: string) =>
-        original.loadServiceFeature(id).pipe(
-          Effect.map((feature) => ({
-            ...feature,
-            apply: (ctx) => feature.apply(ctx).pipe(Effect.andThen(Effect.sync(() => ctx.setInit(init)))),
+      loadServiceFeature: (id, requestedBy) =>
+        original.loadServiceFeature(id, requestedBy).pipe(
+          Effect.map(({ definition, pluginId }) => ({
+            pluginId,
+            definition: {
+              ...definition,
+              apply: (ctx) =>
+                definition.apply(ctx).pipe(Effect.andThen(Effect.sync(() => ctx.setInit(init)))),
+            },
           })),
         ),
     })),

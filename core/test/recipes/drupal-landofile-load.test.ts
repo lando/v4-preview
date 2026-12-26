@@ -11,6 +11,7 @@ import { PortablePath, ServiceName } from "@lando/sdk/schema";
 import type { ConfigTranslatorShape } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { bundledRecipe } from "../_support/bundled-recipe.ts";
+import { simpletestBaseUrl } from "../_support/drupal-testing.ts";
 
 const {
   decomposer: drupalDecomposer,
@@ -98,7 +99,7 @@ describe("the decomposed drupal Landofile on the native load path", () => {
       expect(services.appserver?.type).toBe(`php:${drupalDefaults.php}`);
       expect(services.appserver?.webroot).toBe(drupalDefaults.webroot);
       expect(services.database?.type).toBe(drupalDefaults.database);
-      expect(routes[0]?.hostname).toBe("{{ app.name }}.{{ proxy.defaultDomain }}");
+      expect(routes[0]?.hostname).toBe("{{ app.name }}.{{ router.defaultDomain }}");
     });
   });
 
@@ -126,7 +127,7 @@ describe("the decomposed drupal Landofile on the native load path", () => {
     });
   });
 
-  test("keeps the testing scaffold flag from init when local recipe options change", async () => {
+  test("updates the scaffold, service and tooling when local recipe options change", async () => {
     await withEncodedApp({ ...drupalDefaults, drupal: "12", php: "8.5" }, async (appRoot) => {
       await writeFile(
         join(appRoot, ".lando.local.yml"),
@@ -142,10 +143,11 @@ describe("the decomposed drupal Landofile on the native load path", () => {
         app?: ReadonlyArray<{ run?: string; user?: string }>;
       };
       expect(appserverBuild?.app).toEqual([
-        { run: 'lando-drupal-scaffold 11 "$LANDO_WEBROOT" --testing=false' },
+        { run: 'lando-drupal-scaffold 11 "$LANDO_WEBROOT" --testing=true' },
       ]);
       expect(tooling["drupal-scaffold"]).toBeUndefined();
-      expect(tooling.phpunit).toBeUndefined();
+      expect(tooling.phpunit?.service).toBe("appserver");
+      expect(services.chrome?.type).toBe("compose");
       expect(services.appserver?.type).toBe("php:8.5");
     });
   });
@@ -159,13 +161,13 @@ describe("the decomposed Drupal CMS Landofile on the native load path", () => {
         webroot: "docroot",
         webserver: "nginx",
         database: "postgres:16",
-        testing: true,
+        testing: false,
       },
       async (appRoot) => {
-        await writeFile(join(appRoot, ".lando.local.yml"), "recipe:\n  options:\n    testing: false\n");
-        const { document } = await Effect.runPromise(
-          loadLandofileLayers(appRoot, join(appRoot, ".lando.yml")),
-        );
+        await writeFile(join(appRoot, ".lando.local.yml"), "recipe:\n  options:\n    testing: true\n");
+        const loaded = await Effect.runPromise(loadLandofileLayers(appRoot, join(appRoot, ".lando.yml")));
+        const { document } = loaded;
+        expect(await simpletestBaseUrl(loaded)).toBe("http://edge:80");
         const appserverBuild = document.services?.[ServiceName.make("appserver")]?.build as {
           app?: ReadonlyArray<{ run?: string; user?: string }>;
           artifact?: ReadonlyArray<unknown>;
@@ -187,9 +189,18 @@ describe("the decomposed Drupal CMS Landofile on the native load path", () => {
           "selenium/standalone-chromium:",
         );
         expect(document.services?.[ServiceName.make("appserver")]?.environment).toMatchObject({
-          SIMPLETEST_BASE_URL: "http://edge:{{ services.edge.port }}",
           BROWSERTEST_OUTPUT_DIRECTORY: "/app/docroot/sites/simpletest/browser_output",
         });
+      },
+      true,
+    );
+  });
+  test("connects PHPUnit directly to Apache without an edge", async () => {
+    await withEncodedApp(
+      { ...drupalCmsDefaults, webserver: "apache", testing: true },
+      async (appRoot) => {
+        const loaded = await Effect.runPromise(loadLandofileLayers(appRoot, join(appRoot, ".lando.yml")));
+        expect(await simpletestBaseUrl(loaded)).toBe("http://appserver:80");
       },
       true,
     );

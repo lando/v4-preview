@@ -38,6 +38,7 @@ export interface ResolveLandofileLayersOptions
   readonly stateStore?: StateStoreShape;
   readonly lockfilePath?: string;
   readonly projectFiles?: ProjectIncludeReader;
+  readonly onSkipNonLocalInclude?: () => void;
 }
 
 const resolveIncludes: (
@@ -61,7 +62,8 @@ const resolveIncludes: (
       catch: (cause) =>
         validationErrorFromCause(file, landofile.value, cause, { provenance: landofile.provenance }),
     });
-    if (!hasResolvableIncludes(acquisition))
+    const includes = hasResolvableIncludes(acquisition);
+    if (!includes && !Object.hasOwn(landofile.value, "variants"))
       return {
         document: {
           value: landofile.value,
@@ -74,7 +76,7 @@ const resolveIncludes: (
         overlays: [asOverlay(landofile)],
       };
     const pins =
-      options.projectFiles === undefined
+      includes && options.projectFiles === undefined
         ? yield* loadIncludePins({
             pins: session.existingPins,
             lockfile: session.lockfilePath,
@@ -89,7 +91,7 @@ const resolveIncludes: (
       sourceRoot: options.appRoot,
       userOwned: false,
       cacheRoot:
-        options.projectFiles === undefined
+        includes && options.projectFiles === undefined
           ? yield* resolveCacheRoot(options.cacheRoot, options.ports)
           : options.appRoot,
       lockfilePath: session.lockfilePath,
@@ -103,6 +105,9 @@ const resolveIncludes: (
       networkPolicy: session.readOnly ? "read-only" : "online",
       loadPolicy: options.loadPolicy ?? DEFAULT_LANDOFILE_LOAD_POLICY,
       ...(options.projectFiles === undefined ? {} : { projectFiles: options.projectFiles }),
+      ...(options.onSkipNonLocalInclude === undefined
+        ? {}
+        : { onSkipNonLocalInclude: options.onSkipNonLocalInclude }),
       ...(options.ports === undefined ? {} : { ports: options.ports }),
       ...(sourceSession === undefined ? {} : { sourceSession }),
       ...(session.readOnly && options.stateStore !== undefined
@@ -188,11 +193,11 @@ export const resolveLandofileIncludes = Effect.fnUntraced(function* (
     { ...options, recorder, pendingSites, loadScope: scope, landofile: prepared.value },
     session,
   );
-  const folded = foldAuthoredOverlays(resolved.overlays, {
-    file,
-    layer: options.layer ?? "canonical",
-    path: [],
-  });
+  const folded = foldAuthoredOverlays(
+    resolved.overlays,
+    { file, layer: options.layer ?? "canonical", path: [] },
+    options.appRoot,
+  );
   const provenance: LandofileProvenance = { ...resolved.document.provenance, origins: folded.origins };
   const compiled = yield* finalizeLandofile(
     file,

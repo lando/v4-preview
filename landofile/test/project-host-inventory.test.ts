@@ -21,6 +21,7 @@ const inventory = (
     evidence: { identity: "fixture-snapshot", acquisition: "complete", validation: "complete" },
     layers: [],
     scripts: [],
+    outsideFiles: new Map(),
     unavailable: [],
     ...input,
   });
@@ -85,6 +86,116 @@ describe("project host inventory", () => {
     ]);
     expect(items[0]?.related?.[0]?.source.path).toEqual(["toolingDefaults", "service"]);
     expect(JSON.stringify(items)).not.toContain(sentinel);
+  });
+
+  describe("event steps", () => {
+    const declared = {
+      toolingDefaults: { service: "web" },
+      tooling: {
+        contained: "fixture-data",
+        host: { service: ":host", cmd: "fixture-data" },
+        mixed: { cmds: ["fixture-data", { cmd: "fixture-data", service: ":host" }] },
+        computed: { cmd: "fixture-data", vars: { value: { sh: "fixture-data", service: ":host" } } },
+        disabled: { service: ":host", cmd: "fixture-data", disabled: true },
+        hooked: "fixture-data",
+        relayed: "fixture-data",
+        looped: "fixture-data",
+        selected: { service: "{{ flags.target }}", cmd: "fixture-data" },
+        prefixed: { service: "web-{{ flags.id }}", cmd: "fixture-data" },
+      },
+      events: {
+        "pre-hooked": [{ cmd: "fixture-data", service: ":host" }],
+        "post-relayed": [{ lando: "app:hooked" }],
+        "pre-looped": [{ lando: "app:looped" }],
+        "pre-from-a-service-type": [{ cmd: "fixture-data", service: ":host" }],
+        "post-contained": [{ cmd: "fixture-data", service: ":host", if: false }],
+      },
+    };
+    const step = (entry: unknown) =>
+      inspect({
+        document: authored({
+          ...declared,
+          events: { ...declared.events, "post-start": [entry] },
+        }),
+        scripts: [{ path: "/fixture/project/.lando/scripts/db/reset.bun.sh" }],
+      })
+        .filter(({ path }) => path[1] === "post-start")
+        .map(({ kind, status, path }) => [kind, status, path.at(-1)]);
+
+    test.each([
+      [{ cmd: "fixture-data", service: ":host" }, "effective", "cmd"],
+      [{ task: "host" }, "effective", "task"],
+      [{ task: "mixed" }, "effective", "task"],
+      [{ task: "computed" }, "effective", "task"],
+      [{ task: "db:reset" }, "effective", "task"],
+      [{ task: "app:db:reset" }, "effective", "task"],
+      [{ task: "host", defer: true }, "effective", "task"],
+      [{ task: "host", for: ["a"] }, "effective", "task"],
+      [{ task: "host", if: "{{ event.ready }}" }, "effective", "task"],
+      [{ task: "host", if: false }, "declared", "task"],
+      [{ task: "host", for: [] }, "declared", "task"],
+      [{ lando: "app:host" }, "effective", "lando"],
+      [{ lando: "app:db:reset" }, "effective", "lando"],
+      [{ lando: "app:hooked" }, "effective", "lando"],
+      [{ lando: "app:relayed" }, "effective", "lando"],
+      [{ lando: "meta:bun", raw: ["fixture-data"] }, "effective", "lando"],
+      [{ lando: "meta:x", args: { spec: "fixture-data" } }, "effective", "lando"],
+      [{ lando: "app:trust" }, "effective", "lando"],
+      [{ lando: "app:from-a-service-type" }, "effective", "lando"],
+      [{ lando: "meta:plugin:test" }, "effective", "lando"],
+      [{ lando: "meta:plugin:link", args: { path: "/fixture" } }, "effective", "lando"],
+      [{ lando: "meta:plugin:trust-authoring-root", args: { path: "/fixture" } }, "effective", "lando"],
+      [{ lando: "app:config:edit", flags: { editor: "./fixture" } }, "effective", "lando"],
+      [{ lando: "app:config", args: { subcommand: "edit" } }, "effective", "lando"],
+      [{ lando: "app:config", raw: ["edit"] }, "effective", "lando"],
+      [{ lando: "meta:config", args: { subcommand: "set" } }, "effective", "lando"],
+      [{ lando: "app:share", flags: { target: "http://127.0.0.1:9000" } }, "effective", "lando"],
+      [{ lando: "apps:scratch:run", flags: { trust: true } }, "effective", "lando"],
+      [{ lando: "meta:doctor", flags: { fix: "{{ event.fix }}" } }, "effective", "lando"],
+      [{ lando: "third-party:deploy" }, "effective", "lando"],
+    ] as const)("%j reaches the host", (entry, status, field) => {
+      expect(step(entry)).toEqual([["event-command", status, field]]);
+    });
+
+    test.each([
+      "fixture-data",
+      { cmd: "fixture-data", service: "web" },
+      { task: "contained" },
+      { task: "disabled" },
+      { task: "prefixed" },
+      { task: "hooked" },
+      { task: "app:host" },
+      { task: "from-a-service-type" },
+      { lando: "app:another-service-type-task" },
+      { lando: "app:exec", raw: ["fixture-data"] },
+      { lando: "app:rebuild" },
+      { lando: "app:share" },
+      { lando: "apps:scratch:run", flags: { trust: false } },
+      { lando: "meta:config", args: { subcommand: "get" } },
+      { lando: "db:snapshot" },
+      { lando: "not-a-command" },
+      { lando: "app:contained" },
+      { lando: "app:disabled" },
+      { lando: "app:looped" },
+      { lando: "app:config" },
+      { cmd: "fixture-data", service: "{{ event.name }}" },
+      { defer: "fixture-data", service: "{{ item }}", for: ["web", "db"] },
+      { cmd: "fixture-data", service: "{{ item == 'a' ? env.TARGET : 'web' }}", for: ["a"] },
+    ])("%j stays off the host", (entry) => {
+      expect(step(entry)).toEqual([]);
+    });
+
+    test.each([
+      [{ task: "selected" }, "task"],
+      [{ task: "{{ event.name }}" }, "task"],
+      [{ lando: "app:{{ event.name }}" }, "lando"],
+      [{ cmd: "fixture-data", service: "{{ ':host' }}" }, "service"],
+      [{ defer: "fixture-data", service: "{{ env.TARGET }}" }, "service"],
+      [{ cmd: "fixture-data", service: "${TARGET}" }, "service"],
+      [{ cmd: "fixture-data", service: ":{{ app.name }}" }, "service"],
+    ])("%j is unresolved", (entry, field) => {
+      expect(step(entry)).toEqual([["unavailable-authority", "unresolved", field]]);
+    });
   });
 
   test("keeps both sources when an overlay supplies the host selector for a retained command", () => {
@@ -173,6 +284,85 @@ describe("project host inventory", () => {
     expect(inspect({ document }).every((item) => item.status === "unresolved")).toBe(true);
   });
 
+  test("reports secrets read from host files outside the project, and none that read no file", () => {
+    const document = authored({
+      secrets: {
+        inside: { file: "./token" },
+        outside: { file: "~/token" },
+        content: { content: "${secret:TOKEN}" },
+        variable: { environment: "TOKEN" },
+        unused: { file: "/other/unused" },
+      },
+      services: {
+        app: {
+          secrets: [
+            "inside",
+            { source: "outside" },
+            "content",
+            "variable",
+            "undeclared",
+            "${secret:outside}",
+            "{{ secrets.outside }}",
+            "{{ env.SECRET_NAME }}",
+          ],
+        },
+        builder: {
+          build: {
+            secrets: [
+              "inside",
+              "outside",
+              "content",
+              { source: "${secret:op://team/npm/token}", target: "npm" },
+              { source: "{{ secrets['op://team/npm/token'] }}", target: "other" },
+            ],
+            artifact: "true",
+          },
+        },
+      },
+    });
+    const items = inspect({
+      document,
+      evidence: {
+        identity: "fixture-snapshot",
+        acquisition: "complete",
+        validation: "complete",
+        binds: {
+          canonicalAppRoot,
+          observations: new Map([
+            observation(["services", "app", "secrets", 0], "/fixture/project/token"),
+            observation(["services", "app", "secrets", 1], "/fixture/home/token"),
+            observation(["services", "builder", "build", "secrets", 0], "/fixture/project/token"),
+            observation(["services", "builder", "build", "secrets", 1], "/fixture/home/token"),
+          ]),
+        },
+      },
+    });
+    expect(items.map(({ kind, status, path }) => [kind, status, path])).toEqual([
+      ["secret-file", "effective", ["services", "app", "secrets", 1]],
+      ["secret-file", "unresolved", ["services", "app", "secrets", 4]],
+      ["secret-file", "unresolved", ["services", "app", "secrets", 7]],
+      ["secret-file", "effective", ["services", "builder", "build", "secrets", 1]],
+    ]);
+    expect(items[0]?.related?.[0]?.source.path).toEqual(["secrets", "outside", "file"]);
+  });
+
+  test("text written in the Landofile exposes no host item", () => {
+    const items = inspect({
+      document: authored({
+        configs: { text: { content: "hello" }, both: { content: "hello", file: "/host/file" } },
+        services: {
+          app: {
+            mounts: [{ type: "inline", target: "/etc/a", content: "hello" }],
+            configs: ["text", { source: "both", target: "/both" }],
+          },
+        },
+      }),
+    });
+    expect(items.map(({ kind, path }) => [kind, path])).toEqual([
+      ["bind-mount", ["services", "app", "configs", 1]],
+    ]);
+  });
+
   test("reports non-exempt authority even for a contained project and inert files", () => {
     const items = inspect({
       document: authored({
@@ -187,9 +377,8 @@ describe("project host inventory", () => {
             deploy: { resources: { reservations: { devices: [{ capabilities: ["fixture"] }] } } },
           },
         },
-        sshAgent: { sidecar: false, socket: "fixture-agent-address" },
+        sshAgent: { mode: "host", socket: "fixture-agent-address" },
         gpgAgent: { forward: true },
-        router: { bindAddress: "0.0.0.0" },
         agent: {
           sandboxes: { example: { mount: "ro", egress: { credentials: [{ secret: "fixture-reference" }] } } },
         },
@@ -210,7 +399,6 @@ describe("project host inventory", () => {
       "container-security",
       "agent-forwarding",
       "agent-forwarding",
-      "router-bind",
       "agent-sandbox",
       "typescript",
       "script",
@@ -491,19 +679,17 @@ describe("project host inventory", () => {
   });
 
   test("ordinary container configuration and explicit managed or disabled agent modes stay quiet", () => {
-    for (const bindAddress of ["localhost", "127.12.34.56", "[0:0:0:0:0:0:0:1]", "::ffff:127.0.0.1"]) {
-      expect(
-        inspect({
-          document: authored({
-            tooling: { task: { service: "app", cmd: "fixture-data" } },
-            services: { app: { privileged: false, cap_add: [], devices: [], volumes: ["appdata:/data"] } },
-            router: { bindAddress },
-            sshAgent: { sidecar: true, socket: "unused" },
-            gpgAgent: { forward: false, socket: "unused" },
-          }),
+    expect(
+      inspect({
+        document: authored({
+          tooling: { task: { service: "app", cmd: "fixture-data" } },
+          services: { app: { privileged: false, cap_add: [], devices: [], volumes: ["appdata:/data"] } },
+          router: { enabled: false, httpPort: 8080 },
+          sshAgent: { mode: "managed", socket: "unused" },
+          gpgAgent: { forward: false, socket: "unused" },
         }),
-      ).toEqual([]);
-    }
+      }),
+    ).toEqual([]);
     expect(
       inspect({
         document: authored({ sshAgent: { socket: "fixture-address" } }),

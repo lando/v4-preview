@@ -36,7 +36,7 @@ lando app:config:lint
 lando start
 ```
 
-When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens. `TYPO3_SETUP_CREATE_SITE` carries that port too:
+When the router serves HTTPS on a port other than 443, `lando info` includes that port in the URL, for example `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens. `TYPO3_SETUP_CREATE_SITE` carries that port too:
 
 ```sh
 lando exec appserver -- printenv TYPO3_SETUP_CREATE_SITE
@@ -107,7 +107,7 @@ lando composer --version
 lando mariadb -e 'SELECT username FROM be_users;'
 ```
 
-Open the HTTPS URL `lando info` prints. A fresh install serves the `Home` page that setup created, with the text "Welcome to your default website". The HTTP URL returns TYPO3's 404 because the site base is `https://`.
+Open the HTTPS URL `lando info` prints. A fresh install serves the `Home` page that setup created, with the text "Welcome to your default website". HTTP requests redirect to HTTPS.
 
 ## Open the backend
 
@@ -125,7 +125,7 @@ Add `/typo3/` to the URL it prints and sign in as `admin` with the password you 
 | `database` | `type: mariadb:11.4` |
 | Tooling | `lando typo3`, `lando composer`, `lando create-project`, and `lando php` on `appserver`, plus `lando mariadb` from the database service |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. On the `--answer=database=mysql:8.0` path, use `lando mysql` instead of `lando mariadb`.
+Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. On the `--answer=database=mysql:8.0` path, use `lando mysql` instead of `lando mariadb`. To change an answer after init, set it under `recipe.options` in `.lando.yml` and run `lando restart`; see [Change a LAMP stack after init](./lamp-stack-variants.mdx).
 
 ## Add an extension
 
@@ -153,7 +153,7 @@ services:
         user: www-data
 ```
 
-The job runs as `www-data`, like `lando typo3`. A scheduled job without `user:` keeps the service's process identity, which is root for the Apache service. `lando schedule:run typo3-scheduler` runs it once right away. Timed runs write their output to the job's sidecar, which you read with `lando logs --service appserver-schedule-www-data`. See [Run scheduled jobs](../services/schedule.mdx).
+The job runs as `www-data`, like `lando typo3`. Run it once with `lando schedule:run typo3-scheduler`. For timed runs, read its output with `lando logs --service appserver-schedule-www-data`. See [Run scheduled jobs](../services/schedule.mdx#choose-the-user) for how to choose a different account.
 
 ## Connect TYPO3 to MariaDB
 
@@ -272,10 +272,10 @@ lando db:restore before-update --yes
 ## Destroy the app
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-That removes containers and networks. Volumes stay unless you pass `--volumes` or `--purge`.
+This removes containers and networks. Without `--keep-data`, Lando also deletes the app's named data volumes, including any databases stored there.
 
 ## Next
 

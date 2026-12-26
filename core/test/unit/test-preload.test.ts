@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { realpath, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -220,6 +220,35 @@ describe("test preload roots", () => {
   });
 });
 
+describe.skipIf(process.platform === "win32")("test preload umask", () => {
+  test.each(["0002", "0077"])("fixtures and CLI children ignore a %s shell umask", (shellUmask) => {
+    const dir = mkdtempSync(join(tmpdir(), "lando-preload-umask-"));
+    tempRoots.add(dir);
+    const smokeTest = join(dir, "smoke.test.ts");
+    writeFileSync(
+      smokeTest,
+      `import { test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+test("smoke", () => {
+  mkdirSync(${JSON.stringify(join(dir, "directory"))});
+  writeFileSync(${JSON.stringify(join(dir, "executable"))}, "", { mode: 0o755 });
+  Bun.spawnSync(["touch", ${JSON.stringify(join(dir, "child"))}]);
+});`,
+    );
+    const child = Bun.spawnSync(
+      ["sh", "-c", `umask ${shellUmask}; exec "$@"`, "sh", process.execPath, "test", smokeTest],
+      { cwd: repoRoot, env: { ...process.env }, stdout: "pipe", stderr: "pipe" },
+    );
+    expect(child.exitCode, child.stderr.toString()).toBe(0);
+    const modeOf = (name: string) => statSync(join(dir, name)).mode & 0o777;
+    expect({
+      directory: modeOf("directory"),
+      executable: modeOf("executable"),
+      child: modeOf("child"),
+    }).toEqual({ directory: 0o755, executable: 0o755, child: 0o644 });
+  });
+});
+
 describe("test preload Git isolation", () => {
   const dumpGit =
     "console.log(JSON.stringify([process.env.GIT_CONFIG_GLOBAL, process.env.XDG_CONFIG_HOME]));";
@@ -260,7 +289,7 @@ const plan = await Effect.runPromise(planGitGlobalIgnore({
   env: process.env, userDataRoot: process.env.LANDO_USER_DATA_ROOT,
 }));
 console.log(JSON.stringify(plan.status === "inspected" && plan.install
-  ? await Effect.runPromise(plan.install) : false));`;
+  ? (await Effect.runPromise(plan.install)).status === "published" : false));`;
 
   test.skipIf(Bun.which("git") === null)(
     "ordinary setup cannot change runner-shared Git ignores",
@@ -293,6 +322,58 @@ console.log(JSON.stringify(plan.status === "inspected" && plan.install
     expect(xdg).not.toBe(env.XDG_CONFIG_HOME);
     if (Bun.which("git") !== null) expect(runPreloadScript(attemptSetupGitIgnore, env)).toBe("false");
     expect(readFileSync(excludes, "utf8")).toBe("host-only\n");
+  });
+});
+
+describe("test preload live environment admission", () => {
+  const liveVariables = {
+    LANDO_GUIDE_E2E: "1",
+    LANDO_SCENARIO_E2E_BINARY: "/tmp/lando-live",
+    LANDO_TEST_PODMAN_SOCKET: "/tmp/podman-live.sock",
+    LANDO_TEST_DOCKER_SOCKET: "/tmp/docker-live.sock",
+    LANDO_TEST_WINDOWS_DOCKER_SOCKET: "//./pipe/docker_engine",
+  } as const;
+  const liveKeys = Object.keys(liveVariables);
+  const dump = `console.log(JSON.stringify(Object.fromEntries(${JSON.stringify(liveKeys)}.map((key) => [key, process.env[key] ?? null]))));`;
+  const run = (overrides: NodeJS.ProcessEnv) => {
+    const env = { ...process.env };
+    for (const key of [...liveKeys, "LANDO_TEST_LIVE", "LANDO_TEST_USE_REAL_ROOTS"]) delete env[key];
+    const child = Bun.spawnSync({
+      cmd: [
+        process.execPath,
+        "-e",
+        `await import(${JSON.stringify(preload)}); ${dump}
+const child = Bun.spawnSync({ cmd: [process.execPath, "-e", ${JSON.stringify(dump)}], env: { ...process.env }, stdout: "pipe" });
+process.stdout.write(child.stdout);`,
+      ],
+      cwd: repoRoot,
+      env: { ...env, ...overrides },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(child.exitCode, child.stderr.toString()).toBe(0);
+    const parsed = child.stdout
+      .toString()
+      .trim()
+      .split("\n")
+      .map((line): unknown => JSON.parse(line));
+    return { parsed, stderr: child.stderr.toString() };
+  };
+  const absent = Object.fromEntries(liveKeys.map((key) => [key, null]));
+
+  test("removes live provider opt-ins from the process and a child without the marker", () => {
+    const { parsed, stderr } = run(liveVariables);
+    expect(parsed).toEqual([absent, absent]);
+    const lines = stderr.trim().split("\n").filter(Boolean);
+    expect(lines).toHaveLength(1);
+    for (const key of liveKeys) expect(lines[0]).toContain(key);
+    expect(lines[0]).toContain("LANDO_TEST_LIVE=1");
+  });
+
+  test("keeps live provider opt-ins with the marker", () => {
+    const { parsed, stderr } = run({ ...liveVariables, LANDO_TEST_LIVE: "1" });
+    expect(parsed).toEqual([liveVariables, liveVariables]);
+    expect(stderr).not.toContain("ignored");
   });
 });
 

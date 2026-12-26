@@ -14,36 +14,39 @@ This builds on [Run the Laravel recipe](./laravel-workflow.mdx). The app name be
 ## Scaffold Laravel with a worker
 
 ```sh
-lando init --recipe laravel --name=horizon-demo --yes --answer=worker=true
+lando init --recipe laravel --name=horizon-demo --yes --answer=worker=true --answer=redis=true
 cd horizon-demo
 ```
 
-`--answer=worker=true` adds a `worker` service that mounts the same project directory as `appserver`, `vendor` included. Before the first start, merge these changes into their existing blocks in `.lando.yml`:
+`--answer=worker=true` adds a `worker` service that mounts the same project directory as `appserver`, `vendor` included. `--answer=redis=true` adds the `cache` service, gives both PHP services the phpredis extension, and sets `REDIS_HOST` in `.env`. In an app you already initialized, set `recipe.options.worker` and `recipe.options.redis` to `true` instead, as [Change recipe options after init](./recipe-options.mdx) shows.
 
-```yaml
-services:
-  worker:
-    command: "php artisan horizon"
-    restart: unless-stopped
-    environment:
-      APP_URL: "{{ services.appserver.url }}"
-    depends_on:
-      database:
-        condition: service_healthy
-      cache:
-        condition: service_healthy
-  appserver:
-    environment:
-      APP_URL: "{{ services.appserver.url }}"
-    build:
-      artifact:
-        - run: a2enmod rewrite
-          user: root
+Before the first start, give both services the app's URL and run Horizon in the worker:
+
+```sh
+lando app:config:set services.appserver.environment.APP_URL '{{ services.appserver.url }}'
+lando app:config:set services.worker.environment.APP_URL '{{ services.appserver.url }}'
+lando app:config:set services.worker.command "php artisan horizon"
 ```
 
-Keep any `environment` keys those services already have. `{{ services.appserver.url }}` is the URL the router publishes for `appserver`, the same one `lando info` prints, port included when the router isn't on 443. Lando fills it in when it creates the container, so `APP_URL` never needs editing by hand.
+Then make the worker wait until Redis and MariaDB are healthy. The recipe sets the worker's `depends_on` in two `variants:` entries, so this command adds an entry at the end of the list, where it wins over both:
 
-Horizon supervises its own queue workers; don't run a second `queue:work` process. When `lando stop` signals Horizon, Horizon can finish in-flight jobs within the [stop grace period](../services/stop-cleanly.mdx#set-the-signal-and-grace-period). `unless-stopped` restarts it after `horizon:terminate`, and the health gates wait for Redis and MariaDB on cold starts. Apache needs `mod_rewrite` for Laravel's front controller, including `/horizon`.
+```sh
+lando app:config:set 'variants[+]' '
+when: "{{ recipe.worker }}"
+config:
+  services:
+    worker:
+      depends_on:
+        database:
+          condition: service_healthy
+        cache:
+          condition: service_healthy
+' --type yaml
+```
+
+The worker keeps the recipe's `restart: unless-stopped`. `{{ services.appserver.url }}` is the URL the router publishes for `appserver`, the same one `lando info` prints, port included when the router isn't on 443. Lando fills it in when it creates the container, so `APP_URL` never needs editing by hand.
+
+Horizon supervises its own queue workers; don't run a second `queue:work` process. When `lando stop` signals Horizon, Horizon can finish in-flight jobs within the [stop grace period](../services/stop-cleanly.mdx#set-the-signal-and-grace-period). `unless-stopped` restarts it after `horizon:terminate`, and the health gates wait for Redis and MariaDB on cold starts.
 
 Check the config:
 
@@ -53,35 +56,32 @@ lando app:config:lint
 
 Don't run `lando start` yet. The worker's command needs Laravel and Horizon, so install them first.
 
-## Install Laravel, Horizon, and Predis
+## Install Laravel and Horizon
 
-From the app directory on your host, scaffold Laravel and install the queue packages. The app is stopped, so the first command starts `appserver` and the services it depends on, `database` and `cache`, then runs. The worker stays down:
+From the app directory on your host, scaffold Laravel and install Horizon. The app is stopped, so the first command builds the PHP image with phpredis, starts `appserver` and the services it depends on, `database` and `cache`, then runs. The worker stays down:
 
 ```sh
 lando create-project laravel/laravel
 lando artisan --version
-lando composer require laravel/horizon predis/predis --no-interaction
+lando composer require laravel/horizon --no-interaction
 lando artisan horizon:install
 ```
 
-`horizon:install` writes `config/horizon.php` and registers its service provider. Stock PHP includes Horizon's required `pcntl` and `posix` extensions, but not `phpredis`; use the Composer-installed Predis client.
+`horizon:install` writes `config/horizon.php` and registers its service provider. Stock PHP already loads Horizon's required `pcntl` and `posix` extensions, and the recipe's `redis` option added phpredis, so you don't need the Predis package.
 
-On Linux with the default managed provider, Composer, Artisan tooling, and PHP web workers use `www-data`, mapped to your host user. For a directory Laravel cannot write on another platform or provider, see [Who owns your app files](../services/file-ownership.mdx). A service's main process keeps its own identity; the project user sets the default for commands you run through Lando.
+On Linux with the default provider, Composer, Artisan, PHP web workers, and the Horizon worker run as `www-data`. Files they write to the app mount belong to you on the host. If Laravel can't write to a directory on another platform or provider, see [Who owns your app files](../services/file-ownership.mdx).
 
 ## Point Laravel at Redis
 
-The MariaDB settings are already in `.env`, in a block Lando keeps there, and `create-project` ran the first migration with them. Each start, including the one `create-project` triggered, appends that block if `.env` has none, updates it in place if its values changed, and leaves the file untouched otherwise. The password isn't in that block: Lando sets `DB_PASSWORD` in the service's environment. See [Write service settings to a dotenv file](../services/dotenv-files.mdx). Set the rest yourself, replacing the lines `.env` already has for these names:
+The MariaDB settings and `REDIS_HOST=cache` are already in `.env`, in a block Lando keeps there, and `create-project` ran the first migration with them. Each start, including the one `create-project` triggered, appends that block if `.env` has none, updates it in place if its values changed, and leaves the file untouched otherwise. The password isn't in that block: Lando sets `DB_PASSWORD` in the service's environment. See [Write service settings to a dotenv file](../services/dotenv-files.mdx). Set the rest yourself, replacing the lines `.env` already has for these names:
 
 ```dotenv
 APP_ENV=local
 LOG_CHANNEL=stderr
 QUEUE_CONNECTION=redis
-REDIS_CLIENT=predis
-REDIS_HOST=cache
-REDIS_PORT=6379
 ```
 
-Leave the `APP_URL` line `.env` ships with. Laravel never lets `.env` replace a variable the container already has, so the value from `.lando.yml` wins. Use the service key `cache`, not `127.0.0.1`. Horizon only drives the `redis` queue connection, so `QUEUE_CONNECTION=redis` is the switch that matters. `LOG_CHANNEL=stderr` puts job logs in `lando logs`.
+Leave the `APP_URL` line `.env` ships with. Laravel never lets `.env` replace a variable the container already has, so the value from `.lando.yml` wins. Leave the `REDIS_` lines as Laravel ships them; the `REDIS_HOST` in Lando's block comes later in the file and wins. Horizon only drives the `redis` queue connection, so `QUEUE_CONNECTION=redis` is the switch that matters. `LOG_CHANNEL=stderr` puts job logs in `lando logs`.
 
 ## Start Horizon
 
@@ -191,33 +191,41 @@ lando artisan horizon:forget JOB_UUID
 
 | You see | Fix |
 | --- | --- |
-| `/horizon` and every route but `/` return 404 | `mod_rewrite` is off. Add the `a2enmod rewrite` build step and run `lando start`. |
 | `worker` stays `stopped` after `horizon:terminate` | The service has no `restart: unless-stopped`. Add it and run `lando start`. |
 | `No processes to terminate.` | You ran it on `appserver`. Use `lando exec worker -- php artisan horizon:terminate`. |
 | `horizon:status` says `Horizon is inactive.` | Run `lando start` if you haven't since installing Horizon. Otherwise check `lando logs -s worker` for the error Horizon exited with. |
 
 ## Tear down
 
-This removes containers and networks. Volumes stay unless you pass `--volumes` or `--purge`; those flags delete data.
+Use `--keep-data` to remove containers and networks without deleting the app's named data volumes.
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
 <Guide>
   <Scenario id="reader-path" render>
-    <Step name="scaffold">
-      <UseFixture name="laravel-horizon" />
-    </Step>
+    <Hidden reason="The reader already ran init and the edits above">
+      <Step name="scaffold">
+        <Run command="lando init . --recipe laravel --name=laravel-horizon --yes --answer=worker=true --answer=redis=true" />
+        <Verify command="lando app:config --jq .result.landofile.services.worker.command" expect={{ stdout: "php artisan queue:work\n" }} />
+      </Step>
+      <Step name="run-horizon">
+        <Run command={`lando app:config:set services.appserver.environment.APP_URL '{{ services.appserver.url }}'`} />
+        <Run command={`lando app:config:set services.worker.environment.APP_URL '{{ services.appserver.url }}'`} />
+        <Run command={`lando app:config:set services.worker.command "php artisan horizon"`} />
+        <Run command={`lando app:config:set 'variants[+]' '\nwhen: "{{ recipe.worker }}"\nconfig:\n  services:\n    worker:\n      depends_on:\n        database:\n          condition: service_healthy\n        cache:\n          condition: service_healthy\n' --type yaml`} />
+      </Step>
+    </Hidden>
     <Step name="check-config">
       <Run command="lando app:config:lint" />
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"php artisan horizon\"" } }} />
+      <Verify command="lando app:config --jq .result.landofile.services.worker.command" expect={{ stdout: "php artisan horizon\n" }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"restart\":\\s*\"unless-stopped\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"APP_URL\":\\s*\"\\{\\{ services\\.appserver\\.url \\}\\}\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"run\":\\s*\"a2enmod rewrite\",\\s*\"user\":\\s*\"root\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"cache\":\\s*\\{[^}]*\"type\":\\s*\"redis\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"worker\":\\s*\\{[\\s\\S]*?\"depends_on\":\\s*\\{\\s*\"database\":\\s*\\{\\s*\"condition\":\\s*\"service_healthy\"\\s*\\},\\s*\"cache\":\\s*\\{\\s*\"condition\":\\s*\"service_healthy\"" } }} />
+      <Verify command={`lando app:config --jq '[.result.landofile.services.appserver.extensions, .result.landofile.services.worker.extensions] | flatten | join(",")'`} expect={{ stdout: "redis,redis\n" }} />
+      <Verify command={`lando app:config --jq '.result.landofile.services.worker.depends_on | [.cache.condition, .database.condition] | join(",")'`} expect={{ stdout: "service_healthy,service_healthy\n" }} />
     </Step>
     <Step name="start">
       <Run command="lando start" />
@@ -226,6 +234,33 @@ lando destroy -y
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+  <Scenario id="runtime-horizon" layer="e2e" timeout={900000} render={false} reason="Check that the edited worker starts Horizon on Redis and Apache routes to its dashboard">
+    <Step name="install-horizon">
+      <Run command="lando init . --recipe laravel --name=laravel-horizon --yes --answer=worker=true --answer=redis=true" />
+      <Run command={`lando app:config:set services.appserver.environment.APP_URL '{{ services.appserver.url }}'`} />
+      <Run command={`lando app:config:set services.worker.environment.APP_URL '{{ services.appserver.url }}'`} />
+      <Run command={`lando app:config:set services.worker.command "php artisan horizon"`} />
+      <Run command={`lando app:config:set 'variants[+]' '\nwhen: "{{ recipe.worker }}"\nconfig:\n  services:\n    worker:\n      depends_on:\n        database:\n          condition: service_healthy\n        cache:\n          condition: service_healthy\n' --type yaml`} />
+      <Verify command="lando app:config --jq .result.landofile.services.worker.command" expect={{ stdout: "php artisan horizon\n" }} />
+      <Run command={`lando create-project laravel/laravel "^13"`} />
+      <Run command="lando composer require laravel/horizon --no-interaction" />
+      <Verify command="lando exec appserver -- php -m" expect={{ stdout: { regex: "\\nredis\\r?\\n" } }} />
+      <Verify command="lando composer show --name-only" expect={{ stdout: { not: { regex: "predis" } } }} />
+      <Run command="lando exec appserver -- php artisan horizon:install" />
+      <Run command={`lando exec appserver -- sed -i 's/^QUEUE_CONNECTION=.*/QUEUE_CONNECTION=redis/' .env`} />
+      <Verify command="lando exec appserver -- grep ^REDIS_CLIENT= .env" expect={{ stdout: "REDIS_CLIENT=phpredis\n" }} />
+    </Step>
+    <Step name="check-worker">
+      <Run command="lando start --format=json" />
+      <Verify command="lando exec worker -- php artisan horizon:status" expect={{ stdout: { regex: "Horizon is running" } }} />
+      <Verify command={`lando exec worker -- php artisan tinker --execute 'echo get_class(app("redis")->connection()->client());'`} expect={{ stdout: { regex: "^Redis\\b" } }} />
+      <Verify command="lando exec appserver -- curl -s -o /dev/null -w '%{http_code}' http://localhost/horizon" expect={{ stdout: "200" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes --format=json" />
     </Step>
   </Scenario>
 </Guide>

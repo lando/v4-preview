@@ -240,7 +240,7 @@ describe("collectExecUmaskDoctorCheck", () => {
 describe("exec-umask runtime gating", () => {
   const buildConfigService = (): Context.Service.Shape<typeof ConfigService> => {
     const config: GlobalConfig = {
-      defaultProviderId: ProviderId.make("lando"),
+      defaultProvider: ProviderId.make("lando"),
       telemetry: { enabled: false },
     } as GlobalConfig;
     const load = Effect.succeed(config);

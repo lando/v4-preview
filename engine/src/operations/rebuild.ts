@@ -26,7 +26,7 @@ import type {
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect } from "effect";
 import { type ResolvedAppTarget, resolveDesiredAppTarget } from "../landofile/app-resolution.ts";
-import { withOperationBuilds } from "../services/build-orchestrator.ts";
+import { withRefreshedImages } from "../services/operation-images.ts";
 import { withAppActivation } from "./app-activation.ts";
 import { haltAndRelaunchApp } from "./app-relaunch.ts";
 import { publishAndRunAppEvent } from "./events.ts";
@@ -60,7 +60,7 @@ export const rebuildApp = Effect.fn("AppOperation.rebuild")(function* (
   target?: ResolvedAppTarget,
   managed?: StartManagedScope,
 ): Effect.fn.Return<RebuildAppResult, RebuildAppError, RebuildAppServices> {
-  const initialTarget = target ?? (yield* resolveDesiredAppTarget("live"));
+  const initialTarget = target ?? (yield* resolveDesiredAppTarget("live", "create"));
   return yield* withAppActivation(
     {
       operation: "rebuild",
@@ -89,17 +89,16 @@ export const rebuildApp = Effect.fn("AppOperation.rebuild")(function* (
         admitted.scope === "services"
           ? {
               app: plan.name,
-              ...(yield* withOperationBuilds(
+              ...(yield* withRefreshedImages(
                 relaunchSelectedServices(admitted, {
                   operation: "rebuild",
                   ...(options.signal === undefined ? {} : { signal: options.signal }),
                   ...(managed === undefined ? {} : { managed }),
                 }),
-                { refresh: true },
               )),
               ...(removedByResume.length === 0 ? {} : { servicesRemoved: removedByResume }),
             }
-          : yield* withOperationBuilds(
+          : yield* withRefreshedImages(
               haltAndRelaunchApp(
                 admitted,
                 {
@@ -107,9 +106,8 @@ export const rebuildApp = Effect.fn("AppOperation.rebuild")(function* (
                   ...(options.signal === undefined ? {} : { signal: options.signal }),
                 },
                 managed,
-                { buildOptions: { refresh: true }, forceAppBuild: true },
+                "rebuild",
               ),
-              { refresh: true },
             );
       const postRebuild = PostRebuildEvent.make({
         _tag: "post-rebuild",

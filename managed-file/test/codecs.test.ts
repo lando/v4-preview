@@ -26,7 +26,7 @@ describe("managed-file codecs", () => {
     expect(await run(encode("typescript", verbatim))).toBe(verbatim);
     expect(await run(encode("json", { value: 1 }))).toBe('{\n  "value": 1\n}\n');
     expect(await run(encode("env", { VALUE: "one" }))).toBe("VALUE=one\n");
-    expect(await run(encode("yaml", { name: "app", runtime: 4 }))).toBe("name: app\nruntime: 4\n");
+    expect(await run(encode("yaml", { name: "app" }))).toBe("name: app\n");
     expect(await run(encode("landofile", { name: "app", services: { web: { type: "php:8.3" } } }))).toBe(
       "name: app\nservices:\n  web:\n    type: php:8.3\n",
     );

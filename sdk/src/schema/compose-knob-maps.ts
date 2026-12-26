@@ -1,5 +1,6 @@
 import { Effect, Schema, SchemaIssue, SchemaTransformation } from "effect";
 import { mapInputWithPrecheck } from "./map-input.ts";
+import { userNamedKeys } from "./user-named-keys.ts";
 
 const RESERVED_KEY_PROPERTY_NAMES = { not: { const: "__proto__" } } as const;
 
@@ -9,7 +10,7 @@ export type ComposeScalarMap = typeof ComposeScalarMap.Type;
 const ExtraHostsRecord = Schema.Record(
   Schema.String,
   Schema.Union([Schema.String, Schema.Array(Schema.String)]),
-);
+).annotate(userNamedKeys);
 
 const reservedMapKeyFailure = (input: unknown) =>
   Effect.fail(

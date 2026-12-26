@@ -2,29 +2,41 @@ import { RedactionService, createStandaloneRedactor } from "@lando/redaction/ser
 import { mapFailures } from "@lando/sdk/command-result";
 import { PostHttpCallEvent, PreHttpCallEvent } from "@lando/sdk/events";
 import { REDACTED } from "@lando/sdk/secrets";
-import { EventService } from "@lando/sdk/services";
-import { Clock, Context, DateTime, Effect, Exit, Layer, Option, Scope } from "effect";
+import { EventService, HttpRequestTimeout } from "@lando/sdk/services";
+import { Clock, Context, DateTime, Duration, Effect, Exit, Layer, Option, Scope } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { acceptedAdditionalCaPems } from "./additional-ca.ts";
+import { strictDecodingFetch } from "./content-decoding.ts";
 import { type DirectHttpTransport, directHttpRequest } from "./direct-http.ts";
 import { LocalCaTrustSource } from "./local-ca-trust.ts";
 import { requestWithNetworkTrust } from "./network-request.ts";
 import {
   NetworkTrust,
   type SystemCaProvider,
+  defaultStoreOmitsHostRoots,
   defaultSystemCaPems,
   resolveTrust,
-  withWindowsHostTrust,
+  withHostTrust,
 } from "./network-trust.ts";
-import { RequestPolicy, type RequestPolicyShape } from "./policy.ts";
+import {
+  RequestPolicy,
+  type RequestPolicyShape,
+  httpTimeoutError,
+  resolveRequestTimeouts,
+} from "./policy.ts";
 import { requestBody } from "./request-body.ts";
 import { failureDetail, observeResponse } from "./response-events.ts";
 import { trustFailure } from "./trust-failure.ts";
 
-export { RequestPolicy, type RequestPolicyShape } from "./policy.ts";
+export {
+  RequestPolicy,
+  type RequestPolicyShape,
+  httpTimeoutError,
+  resolveRequestTimeouts,
+} from "./policy.ts";
 
 export interface ClientOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
@@ -62,7 +74,7 @@ export const layerWith = (options: ClientOptions = {}): Layer.Layer<HttpClient.H
         (session) => Effect.sync(() => session.close()),
       );
       const transports = {
-        fetch: options.fetch ?? session.fetch,
+        fetch: options.fetch ?? strictDecodingFetch(session.fetch),
         direct: options.direct ?? directHttpRequest,
         pinDirectRedirects: options.direct !== undefined || options.fetch === undefined,
         ...(options.lookup === undefined ? {} : { lookup: options.lookup }),
@@ -71,6 +83,8 @@ export const layerWith = (options: ClientOptions = {}): Layer.Layer<HttpClient.H
       const layerEvents = yield* Effect.serviceOption(EventService);
       const client = HttpClient.make((request, url, signal, fiber) => {
         const policy = fiber.getRef(RequestPolicy);
+        const timeouts = resolveRequestTimeouts(policy, fiber.getRef(HttpRequestTimeout));
+        const network = url.protocol === "http:" || url.protocol === "https:";
         const safeUrl = redactedUrl(url, policy);
         const safeRequest = HttpClientRequest.setUrlParams(HttpClientRequest.setUrl(request, safeUrl), []);
         const redact = createStandaloneRedactor("secrets", {
@@ -86,7 +100,7 @@ export const layerWith = (options: ClientOptions = {}): Layer.Layer<HttpClient.H
           const spanUrl = Option.isNone(canonical)
             ? safeUrl
             : (yield* canonical.value.forProfile("secrets", {
-                sourceEnv: env,
+                hostEnv: env,
                 authoritativeTokens: policy.redactionTokens,
               })).redactString(safeUrl);
           yield* Effect.annotateCurrentSpan({ "http.request.method": request.method, "url.full": spanUrl });
@@ -136,6 +150,19 @@ export const layerWith = (options: ClientOptions = {}): Layer.Layer<HttpClient.H
                 complete(exit),
               ),
             );
+          // Stall deadlines: headers covers connect plus the whole redirect
+          // chain until final headers arrive; body is an idle bound reset by
+          // each chunk. Firing aborts the fetch so the socket reaps. The
+          // origin is scheme+host only, so no credential or query can leak.
+          const stallError = (phase: "headers" | "body", timeoutMs: number, buffered = false) => {
+            controller.abort();
+            return transportError(
+              safeRequest,
+              httpTimeoutError({ urlOrigin: redact(url.origin), phase, timeoutMs, buffered }),
+            );
+          };
+          const headersTimeoutMs = network ? timeouts.headersTimeoutMs : undefined;
+          const bodyIdleTimeoutMs = network ? timeouts.bodyIdleTimeoutMs : undefined;
           const response = yield* Effect.gen(function* () {
             if (policy.offline === true)
               return yield* Effect.fail(
@@ -168,10 +195,10 @@ export const layerWith = (options: ClientOptions = {}): Layer.Layer<HttpClient.H
                 ? undefined
                 : { pem: accepted[0], isLocalHost: prepared.isLocalHost };
             const hostCaPems =
-              process.platform === "win32" || resolved !== undefined || localCa !== undefined
+              defaultStoreOmitsHostRoots() || resolved !== undefined || localCa !== undefined
                 ? systemCaPems()
                 : [];
-            const trust = resolved === undefined ? undefined : withWindowsHostTrust(resolved, hostCaPems);
+            const trust = resolved === undefined ? undefined : withHostTrust(resolved, hostCaPems);
             const body = yield* requestBody(request);
             const web = yield* Effect.tryPromise({
               try: () =>
@@ -182,6 +209,7 @@ export const layerWith = (options: ClientOptions = {}): Layer.Layer<HttpClient.H
                     headers: request.headers,
                     body,
                     redirect: policy.redirect ?? "follow",
+                    direct: policy.direct,
                     connectionTarget: policy.connectionTarget,
                   },
                   {
@@ -196,9 +224,26 @@ export const layerWith = (options: ClientOptions = {}): Layer.Layer<HttpClient.H
               catch: (cause) => transportError(safeRequest, trustFailure(url, cause, redact)),
             });
             return HttpClientResponse.fromWeb(safeRequest, web);
-          }).pipe(Effect.onExit((exit) => (Exit.isFailure(exit) ? complete(exit) : Effect.void)));
+          }).pipe(
+            headersTimeoutMs === undefined
+              ? (effect) => effect
+              : Effect.timeoutOrElse({
+                  duration: Duration.millis(headersTimeoutMs),
+                  orElse: () => Effect.fail(stallError("headers", headersTimeoutMs)),
+                }),
+            Effect.onExit((exit) => (Exit.isFailure(exit) ? complete(exit) : Effect.void)),
+          );
           status = response.status;
-          return observeResponse(response, complete);
+          return observeResponse(
+            response,
+            complete,
+            bodyIdleTimeoutMs === undefined
+              ? undefined
+              : {
+                  timeoutMs: bodyIdleTimeoutMs,
+                  makeError: (buffered) => stallError("body", bodyIdleTimeoutMs, buffered),
+                },
+          );
         });
         return execute();
       });

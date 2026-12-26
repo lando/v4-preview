@@ -1,5 +1,4 @@
-import { constants } from "node:fs";
-import { access, mkdtemp, stat } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { reapTempRoots } from "@lando/engine/testing/temp-root-reap";
@@ -7,10 +6,16 @@ import {
   type RetirementResult,
   TEMP_PODMAN_ROOT_SETUP_ARGS,
   type TempRootRetirement,
+  markTempRootDirectory,
   retireTempRoots,
   tempPodmanRootEnv,
 } from "@lando/engine/testing/temp-root-retirement";
 import { causeMessage } from "@lando/sdk/errors";
+import {
+  LiveTestBinaryError,
+  requireCurrentLiveTestBinary,
+  requireExecutableLiveTestBinary,
+} from "./live-test-binary.ts";
 import { intendedRootEnvVariables } from "./test-preload-roots.ts";
 
 type Env = TempRootRetirement["env"];
@@ -18,60 +23,33 @@ type RunnerSignal = "SIGINT" | "SIGTERM";
 const SIGNAL_EXIT_CODES = { SIGINT: 130, SIGTERM: 143 } as const satisfies Record<RunnerSignal, number>;
 type TestChild = Pick<Bun.Subprocess, "kill" | "exited" | "exitCode" | "signalCode">;
 export type TrackTestChild = (child: TestChild) => void;
-type LiveTestBinaryReason = "missing" | "directory" | "not-executable";
-
-const LIVE_TEST_BINARY_PROBLEMS = {
-  missing: "does not exist",
-  directory: "is a directory",
-  "not-executable": "is not executable",
-} as const satisfies Record<LiveTestBinaryReason, string>;
-
-export class MissingLiveTestBinaryError extends Error {
-  readonly path: string;
-  readonly reason: LiveTestBinaryReason;
-  constructor(path: string, reason: LiveTestBinaryReason, overrideSet: boolean) {
-    const source = overrideSet ? " (LANDO_SCENARIO_E2E_BINARY)" : "";
-    super(
-      `Live test CLI ${path}${source} ${LIVE_TEST_BINARY_PROBLEMS[reason]}. Run (cd core && bun run build) or set LANDO_SCENARIO_E2E_BINARY.`,
-    );
-    this.name = "MissingLiveTestBinaryError";
-    this.path = path;
-    this.reason = reason;
-  }
-}
-
-const resolveLiveTestBinaryPath = (cwd: string, env: Env): string =>
-  resolve(cwd, env.LANDO_SCENARIO_E2E_BINARY ?? "core/dist/lando");
-
-const assertLiveTestBinary = async (cwd: string, env: Env): Promise<void> => {
-  const path = resolveLiveTestBinaryPath(cwd, env);
-  let reason: LiveTestBinaryReason | undefined;
-  try {
-    if ((await stat(path)).isDirectory()) reason = "directory";
-    else await access(path, constants.X_OK);
-  } catch (cause) {
-    reason =
-      cause instanceof Error && "code" in cause && cause.code === "ENOENT" ? "missing" : "not-executable";
-  }
-  if (reason !== undefined)
-    throw new MissingLiveTestBinaryError(path, reason, env.LANDO_SCENARIO_E2E_BINARY !== undefined);
-};
-
-async function allocateLiveTestRoots(env: Env, cwd: string): Promise<TempRootRetirement | undefined> {
+async function allocateLiveTestRoots(env: Env, binary: string): Promise<TempRootRetirement | undefined> {
   const endpoint = env.LANDO_TEST_PODMAN_SOCKET;
   if (!endpoint || env.LANDO_TEST_USE_REAL_ROOTS === "1" || intendedRootEnvVariables(env).length > 0) {
     return undefined;
   }
-  await assertLiveTestBinary(cwd, env);
-  return ownedLiveTestRoots(await mkdtemp(join(tmpdir(), "lando-live-test-roots-")), endpoint, env, cwd);
+  const directory = await mkdtemp(join(tmpdir(), "lando-live-test-roots-"));
+  try {
+    await markTempRootDirectory(directory);
+  } catch (cause) {
+    await rm(directory, { recursive: true, force: true });
+    throw cause;
+  }
+  return ownedLiveTestRoots(directory, endpoint, env, binary);
 }
 
 /** The roots, environment, and CLI the runner binds to one owned directory and endpoint. */
-function ownedLiveTestRoots(directory: string, endpoint: string, env: Env, cwd: string): TempRootRetirement {
-  const binary = resolveLiveTestBinaryPath(cwd, env);
+function ownedLiveTestRoots(
+  directory: string,
+  endpoint: string,
+  env: Env,
+  binary: string,
+  requireOnlyRecognizedContents = false,
+): TempRootRetirement {
   return {
     directory,
     endpoint,
+    requireOnlyRecognizedContents,
     command: [binary],
     env: Object.freeze({
       ...env,
@@ -101,7 +79,12 @@ async function prepareLiveTestRoots(owned: TempRootRetirement, track: TrackTestC
 }
 
 export async function runWithLiveTestRoots(
-  options: { readonly live: boolean; readonly cwd: string; readonly env: Env },
+  options: {
+    readonly live: boolean;
+    readonly checkBinary?: boolean;
+    readonly cwd: string;
+    readonly env: Env;
+  },
   run: (env: Env, track: TrackTestChild) => Promise<number>,
   retire: (owned: TempRootRetirement) => Promise<RetirementResult> = retireTempRoots,
   prepare: (owned: TempRootRetirement, track: TrackTestChild) => Promise<number> = prepareLiveTestRoots,
@@ -130,14 +113,21 @@ export async function runWithLiveTestRoots(
   let testExitCode: number | undefined;
   let retirementFailed = false;
   try {
-    owned = options.live ? await allocateLiveTestRoots(options.env, options.cwd) : undefined;
+    const override = options.env.LANDO_SCENARIO_E2E_BINARY;
+    const binary =
+      options.checkBinary ||
+      (options.live && (options.env.LANDO_TEST_PODMAN_SOCKET || override !== undefined))
+        ? await requireCurrentLiveTestBinary(options.cwd, override)
+        : undefined;
+    const env = binary === undefined ? options.env : { ...options.env, LANDO_SCENARIO_E2E_BINARY: binary };
+    owned = options.live && binary !== undefined ? await allocateLiveTestRoots(env, binary) : undefined;
     const track: TrackTestChild = (proc) => {
       child = proc;
       forward();
     };
     const prepared = owned === undefined || received !== undefined ? 0 : await prepare(owned, track);
     if (prepared !== 0) testExitCode = prepared;
-    else if (received === undefined) testExitCode = await run(owned?.env ?? options.env, track);
+    else if (received === undefined) testExitCode = await run(owned?.env ?? env, track);
   } catch (error) {
     if (received === undefined) throw error;
   } finally {
@@ -195,6 +185,7 @@ if (import.meta.main) {
     command === "reap" &&
     directory === "--under" &&
     under &&
+    under.trim() !== "" &&
     !under.startsWith("--") &&
     (yes === undefined || yes === "--yes") &&
     extra.length === 0 &&
@@ -227,7 +218,15 @@ if (import.meta.main) {
       process.exit(1);
     }
   }
-  if (command !== "retire" || directory === undefined || !endpoint) {
+  if (
+    command !== "retire" ||
+    directory === undefined ||
+    directory.trim() === "" ||
+    under !== undefined ||
+    yes !== undefined ||
+    extra.length > 0 ||
+    !endpoint
+  ) {
     console.error(
       "usage: LANDO_TEST_PODMAN_SOCKET=<socket> bun scripts/live-test-roots.ts retire <directory>\n" +
         "       LANDO_TEST_PODMAN_SOCKET=<socket> bun scripts/live-test-roots.ts reap --under <directory> [--yes]\n" +
@@ -236,16 +235,15 @@ if (import.meta.main) {
     );
     process.exit(2);
   }
-  try {
-    await assertLiveTestBinary(process.cwd(), process.env);
-  } catch (error) {
-    if (error instanceof MissingLiveTestBinaryError) {
-      console.error(error.message);
-      process.exit(2);
-    }
-    throw error;
-  }
-  const owned = ownedLiveTestRoots(resolve(directory), endpoint, process.env, process.cwd());
+  const binary = await requireExecutableLiveTestBinary(
+    process.cwd(),
+    process.env.LANDO_SCENARIO_E2E_BINARY,
+  ).catch((error: unknown) => {
+    if (!(error instanceof LiveTestBinaryError)) throw error;
+    console.error(error.message);
+    process.exit(2);
+  });
+  const owned = ownedLiveTestRoots(resolve(directory), endpoint, process.env, binary, true);
   const result = await retireTempRoots(owned);
   console.log(JSON.stringify(result, null, 2));
   process.exit(result.retained.length > 0 || result.failed.length > 0 ? 1 : 0);

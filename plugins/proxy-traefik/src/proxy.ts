@@ -2,6 +2,11 @@ import {
   observeAppliedGlobalService,
   resolveAppliedGlobalPlan,
 } from "@lando/container-runtime/applied-global-service";
+import {
+  type DataRootState,
+  dataRootStateOf,
+  isLocalEngineEndpoint,
+} from "@lando/container-runtime/data-root-state";
 import { redactString, standaloneSecretsRedactor } from "@lando/container-runtime/redact";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
@@ -31,18 +36,14 @@ import * as HttpClient from "effect/http/HttpClient";
 import { makeRouteApplication } from "./apply-routes.ts";
 import { ensureDashboardFile } from "./dashboard.ts";
 import { deferredRouter } from "./deferred-router.ts";
-import { renderTraefikFallbackConfig } from "./diagnostics.ts";
+import { ensureFallbackFile } from "./diagnostics.ts";
 import { migrateLegacyRoutes } from "./legacy-routes.ts";
 import { stopLoopbackForwarder, userForwarderHost } from "./loopback-forwarder-host.ts";
 import { planLoopbackForwarder } from "./loopback-forwarder-plan.ts";
 import { FORWARDER_PORTS } from "./loopback-forwarder-plist.ts";
 import { makeRouteObserver } from "./observe-routes.ts";
 import { fingerprintsEqual } from "./port-acquisition-helpers.ts";
-import {
-  bestEffortInspection,
-  containerPublishCandidates,
-  dataRootStateOf,
-} from "./port-acquisition-holders.ts";
+import { bestEffortInspection, containerPublishCandidates } from "./port-acquisition-holders.ts";
 import { readAcquisitionState, writeAcquisitionState } from "./port-acquisition-state.ts";
 import {
   approvedPortHelperRemoval,
@@ -73,7 +74,6 @@ import {
 } from "./proxy-setup.ts";
 import type {
   ContainerPortHolder,
-  DataRootState,
   PublishPortHolderReadInput,
   TraefikProxyDependencies,
   TraefikRouterLists,
@@ -209,10 +209,7 @@ const finalizeRouterStartup = Effect.fn("TraefikRouter.finalizeRouterStartup")(f
   const ready = yield* assertAdvertisedForward(dependencies, advertised, context);
   yield* observeWatcherStartup(dependencies);
   if (ready) yield* confirmRouterAcquisition(dependencies);
-  yield* dependencies.fileSystem.writeAtomic(
-    fallbackConfigFile(dependencies.paths),
-    renderTraefikFallbackConfig(),
-  );
+  yield* ensureFallbackFile(dependencies);
   if (!ready) return;
   yield* dependencies.fileSystem.writeAtomic(
     routingStateFile(dependencies.paths),
@@ -636,12 +633,7 @@ export const layer = (stateStore: PluginStateStore) =>
                       bindAddress: input.bindAddress,
                     });
                     const endpoint = provider.engineIdentity?.endpoint;
-                    const localFilesystemEngine =
-                      endpoint !== undefined &&
-                      (endpoint.startsWith("/") ||
-                        endpoint.startsWith("unix:///") ||
-                        endpoint.startsWith("\\\\.\\pipe\\") ||
-                        /^npipe:\/\/\/{0,2}\.\/pipe\//u.test(endpoint));
+                    const localFilesystemEngine = isLocalEngineEndpoint(endpoint);
                     const states = new Map<string, DataRootState>();
                     const holders: Array<ContainerPortHolder> = [];
                     for (const candidate of candidates) {

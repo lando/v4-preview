@@ -42,12 +42,14 @@ const serviceType: ServiceType = {
 const plan = Effect.fnUntraced(function* (landofile: LoadScopedLandofile) {
   const registry = yield* PluginRegistry;
   return yield* planApp(
-    { landofile, providerCapabilities: TestRuntimeProvider.capabilities },
+    { purpose: "create", landofile, providerCapabilities: TestRuntimeProvider.capabilities },
     Layer.succeed(PluginRegistry, {
       ...registry,
       loadServiceType: () => Effect.succeed(serviceType),
-      loadServiceFeature: (id) =>
-        id === frameworkFeature.id ? Effect.succeed(frameworkFeature) : registry.loadServiceFeature(id),
+      loadServiceFeature: (id, requestedBy) =>
+        id === frameworkFeature.id
+          ? Effect.succeed({ definition: frameworkFeature, pluginId: "test" })
+          : registry.loadServiceFeature(id, requestedBy),
     }),
   );
 }, Effect.provide(PluginRegistryLayer.layer));
@@ -151,9 +153,9 @@ test("materializes app and proxy expressions before service resolution and tooli
             },
           },
           tooling: {
-            install: { service: "database", cmd: "install {{ app.name }}.{{ proxy.defaultDomain }}" },
+            install: { service: "database", cmd: "install {{ app.name }}.{{ router.defaultDomain }}" },
           },
-          "x-expression": "{{ app.slug }}.{{ proxy.defaultDomain }}",
+          "x-expression": "{{ app.slug }}.{{ router.defaultDomain }}",
         },
         root,
       ),

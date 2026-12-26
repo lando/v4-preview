@@ -5,6 +5,51 @@ import { compileRecipeSource } from "@lando/sdk/recipes";
 const context = { sourceKind: "local", packageName: "example", assets: [] } as const;
 const base = { id: "example", title: "Example", description: "Example", version: "1.0.0", config: {} };
 
+const condition = (expression: string) =>
+  compileRecipeSource(
+    {
+      ...base,
+      options: {
+        first: { type: { kind: "string" } },
+        second: { type: { kind: "string" } },
+        flag: { type: { kind: "boolean" } },
+      },
+      variants: [{ when: `{{ ${expression} }}`, config: {} }],
+    },
+    context,
+  );
+
+test.each([
+  'and(recipe.flag, eq(recipe.first, "x"))',
+  'or(recipe.flag, ne(recipe.first, "x"))',
+  "not(recipe.first)",
+  "default(fromJson(recipe.first), false)",
+])("admits logical conditions and unknown results: %s", (expression) => {
+  expect(condition(expression)._tag).toBe("Success");
+});
+
+test.each([
+  ["and(recipe.first, recipe.flag)", "recipe.first"],
+  ["or(recipe.flag, recipe.second)", "recipe.second"],
+  ["default(recipe.first, false)", "recipe.first"],
+  ["default(recipe.flag, recipe.second)", "recipe.second"],
+  ["recipe.flag ? recipe.first : false", "recipe.first"],
+  ["recipe.flag ? true : default(recipe.flag, recipe.second)", "recipe.second"],
+])("names the non-boolean result in %s", (expression, operand) => {
+  expect(condition(expression)).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      issues: [
+        {
+          path: ["variants", 0, "when"],
+          reason: "condition-invalid",
+          message: expect.stringContaining(operand),
+        },
+      ],
+    },
+  });
+});
+
 test("keeps the authored list index when materialization consumes an earlier reset", () => {
   const config = encodeLandofileSourceValue({ "x-values": [reset(), "{{ args.name }}"] });
   expect(compileRecipeSource({ ...base, config }, context)).toMatchObject({
@@ -14,7 +59,7 @@ test("keeps the authored list index when materialization consumes an earlier res
         {
           path: ["config", "x-values", 1],
           message: 'Expression scope "args" is not available at this field.',
-          suggestion: "Scopes this field can read: app, proxy, recipe, env, services.",
+          suggestion: "Scopes this field can read: app, router, recipe, env, services.",
         },
       ],
     },
@@ -27,15 +72,15 @@ test.each([
     { path: ["config", "services", "web", "webroot"], message: "Expected string" },
   ],
   [
-    { variants: [{ when: "true", config: { services: { web: { webroot: false } } } }] },
+    { variants: [{ when: "{{ true }}", config: { services: { web: { webroot: false } } } }] },
     { path: ["variants", 0, "config", "services", "web", "webroot"], message: "Expected string" },
   ],
   [
-    { variants: [{ when: "options.missing", config: {} }] },
+    { variants: [{ when: "{{ recipe.missing }}", config: {} }] },
     { path: ["variants", 0, "when"], message: "Condition reads undeclared option 'missing'." },
   ],
   [
-    { variants: [{ when: "{{ options.missing }} or more", config: {} }] },
+    { variants: [{ when: "{{ recipe.missing }} or more", config: {} }] },
     {
       path: ["variants", 0, "when"],
       message: "This field does not take text, but this template builds text.",
@@ -70,7 +115,7 @@ test.each([
     },
   ],
   [
-    { variants: [{ when: "optons.flavor", config: {} }] },
+    { variants: [{ when: "{{ optons.flavor }}", config: {} }] },
     { path: ["variants", 0, "when"], message: 'Expression references unknown scope "optons".' },
   ],
 ])("reports the authored path and diagnostic for a rejected declaration %#", (extra, issue) => {
@@ -118,7 +163,7 @@ test("reports the authored secret declaration a disposition failure names", () =
 
 test.each([
   [
-    { variants: [{ when: "options.flavr", config: {} }] },
+    { variants: [{ when: "{{ recipe.flavr }}", config: {} }] },
     ["variants", 0, "when"],
     "Condition reads undeclared option 'flavr'.",
   ],
@@ -159,7 +204,7 @@ test("reports every independent mistake in one compile, each with its reason, in
     ...base,
     messages: [{ text: "Done", when: "options.nope" }],
     files: [{ src: "a.txt", dest: "a.txt", when: "env.HOME" }],
-    variants: [{ when: "options.missing", config: { "x-a": "{{ args.name }}" } }],
+    variants: [{ when: "{{ recipe.missing }}", config: { "x-a": "{{ args.name }}" } }],
     config: { services: { web: { webroot: false } } },
     options: {
       flavor: { type: { kind: "string" }, default: 5 },
@@ -188,7 +233,7 @@ test("keeps the shared reason when every issue has the same reason", () => {
     issueCoordinates({
       ...base,
       config: { services: { web: { webroot: false } } },
-      variants: [{ when: "true", config: { "x-a": "{{ args.name }}" } }],
+      variants: [{ when: "{{ true }}", config: { "x-a": "{{ args.name }}" } }],
     }),
   ).toEqual({
     reason: "config-invalid",
@@ -234,23 +279,18 @@ test.each([
   expect(issueCoordinates(source).issues).toEqual([...issues]);
 });
 
-test("reports an exceeded variant budget alongside a layer mistake without expanding branches", () => {
+test("reports a layer mistake beyond the eighth condition", () => {
   // Given nine conditional layers, one of them invalid
-  const variants = Array.from({ length: 9 }, () => ({ when: "options.enabled", config: {} }));
+  const variants = Array.from({ length: 9 }, () => ({ when: "{{ recipe.enabled }}", config: {} }));
   const source = {
     ...base,
     options: { enabled: { type: { kind: "boolean" } } },
-    variants: [...variants.slice(0, 8), { when: "options.enabld", config: {} }],
+    variants: [...variants.slice(0, 8), { when: "{{ recipe.enabld }}", config: {} }],
   };
   // When / Then
-  expect(issueCoordinates(source)).toEqual({
-    reason: "multiple",
-    message: "Recipe source is invalid (2 issues).",
-    issues: [
-      { path: ["variants"], reason: "variant-budget" },
-      { path: ["variants", 8, "when"], reason: "condition-invalid" },
-    ],
-  });
+  expect(issueCoordinates(source).issues).toEqual([
+    { path: ["variants", 8, "when"], reason: "condition-invalid" },
+  ]);
 });
 
 test("reports every independent secret declaration failure at its authored path", () => {

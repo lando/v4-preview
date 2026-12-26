@@ -1,26 +1,26 @@
 import { describe, expect, test } from "bun:test";
 
 import { type LandofileShape, PortablePath, ToolingInputRevision } from "@lando/sdk/schema";
-
 import {
   APP_COMMAND_MAGIC,
   type AppCommandIndexPayload,
   COMMAND_INDEX_SCHEMA_VERSION,
   commandEnvironmentHash,
   decodeAppCommandIndex,
-  deriveAppCommandToolingFingerprint,
   encodeAppCommandIndex,
 } from "../../src/cache/command-index.ts";
+import { deriveAppCommandToolingFingerprint } from "../../src/cache/command-index-derive.ts";
 
 describe("encodeAppCommandIndex / decodeAppCommandIndex", () => {
-  test.each([2n, 3n, 4n, 5n, 6n, 16n])(
-    "returns a cache miss for an old payload with header %s",
+  test.each([2n, 3n, 4n, 5n, 6n, 16n, 22n])(
+    "returns a cache miss for an old payload with header %p",
     (headerVersion) => {
       // Given
       const bytes = encodeAppCommandIndex({
         schemaVersion: Number(headerVersion),
         landoVersion: "0.0.0",
         appName: "old",
+        services: [],
         sourceFile: "/app/.lando.yml",
         sourceProjectFiles: [],
         sourceEnvironment: {
@@ -47,6 +47,7 @@ describe("encodeAppCommandIndex / decodeAppCommandIndex", () => {
       schemaVersion: Number(COMMAND_INDEX_SCHEMA_VERSION),
       landoVersion: "0.0.0",
       appName: "myapp",
+      services: ["app"],
       sourceFile: "/tmp/test/.lando.yml",
       sourceProjectFiles: [],
       sourceEnvironment: {
@@ -103,6 +104,7 @@ describe("encodeAppCommandIndex / decodeAppCommandIndex", () => {
       schemaVersion: Number(COMMAND_INDEX_SCHEMA_VERSION),
       landoVersion: "0.0.0",
       appName: "n",
+      services: [],
       sourceFile: "/x/.lando.yml",
       sourceProjectFiles: [],
       sourceEnvironment: {
@@ -131,6 +133,7 @@ describe("encodeAppCommandIndex / decodeAppCommandIndex", () => {
       schemaVersion: Number(COMMAND_INDEX_SCHEMA_VERSION),
       landoVersion: "0.0.0",
       appName: "n",
+      services: [],
       sourceFile: "/x/.lando.yml",
       sourceProjectFiles: [],
       sourceEnvironment: {
@@ -161,6 +164,7 @@ describe("encodeAppCommandIndex / decodeAppCommandIndex", () => {
       schemaVersion: Number(COMMAND_INDEX_SCHEMA_VERSION),
       landoVersion: "0.0.0",
       appName: "n",
+      services: [],
       sourceFile: "/x/.lando.yml",
       sourceProjectFiles: [],
       sourceEnvironment: {

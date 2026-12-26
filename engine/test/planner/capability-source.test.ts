@@ -29,7 +29,6 @@ const refusesPull: ProviderCapabilities = { ...TestRuntimeProvider.capabilities,
 /** `pull_policy: always` plans only against a provider that pulls images. */
 const document = (provider?: ProviderId): LandofileShape => ({
   name: "capability-source",
-  runtime: 4,
   ...(provider === undefined ? {} : { provider }),
   services: {
     [ServiceName.make("web")]: {
@@ -89,10 +88,10 @@ const plan = async (scenario: Scenario) => {
   ).pipe(Layer.provide(PluginRegistryLayer.layer));
   const result = await Effect.runPromise(
     AppPlanner.use((planner) =>
-      planner.plan(
-        literalTestLandofile(document(scenario.provider)),
-        scenario.source === undefined ? undefined : { capabilities: scenario.source },
-      ),
+      planner.plan(literalTestLandofile(document(scenario.provider)), {
+        purpose: "create",
+        ...(scenario.source === undefined ? {} : { capabilities: scenario.source }),
+      }),
     ).pipe(
       Effect.provide(
         AppPlannerLayer.layer.pipe(

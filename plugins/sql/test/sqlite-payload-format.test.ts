@@ -27,7 +27,7 @@ test.each(["copy.sqlite", "copy.db", "copy.db.gz", "copy.sqlite3.zst", "binary-w
             : f.bytes,
     );
     const result = await Effect.runPromise(
-      executeSqliteCommand(f.deps, { action: "import", file, yes: true }, f.target),
+      executeSqliteCommand(f.deps, { action: "import", file }, f.target),
     );
     const encoded = await Effect.runPromise(
       encodeCommandResult({
@@ -53,7 +53,7 @@ test.each(["copy.sqlite", "dump.sql", "-"])(
     const result = await Effect.runPromise(
       executeSqliteCommand(
         f.deps,
-        { action: "export", file, yes: false, stdio: { stdout: () => Effect.void } },
+        { action: "export", file, stdio: { stdout: () => Effect.void } },
         f.target,
       ),
     );
@@ -75,8 +75,8 @@ test.each(["copy.sqlite", "dump.sql", "-"])(
 test("server export keeps SQL behavior and omits payload format for a database suffix", async () => {
   const f = makeSqlTestDeps({ password: "secret" });
   const result = await Effect.runPromise(
-    Effect.scoped(executeDbCommand(f.deps, { action: "export", file: "copy.sqlite", yes: false })),
+    Effect.scoped(executeDbCommand(f.deps, { action: "export", file: "copy.sqlite" })),
   );
   expect(result).not.toHaveProperty("format");
-  expect(f.transfers()).toHaveLength(1);
+  expect(f.reads()).toHaveLength(1);
 });

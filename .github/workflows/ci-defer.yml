@@ -129,7 +129,7 @@ jobs:
         runs-on: [ubuntu-26.04]
         shard: [1, 2, 3]
     runs-on: ${{ matrix.runs-on }}
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -183,18 +183,18 @@ jobs:
           configure-docker-socket: 'true'
           prepull-mode: standard
 
-      - name: Run smoke and eligible changed guides
+      - name: Run smoke, changed, and PR-deferred guides
         env:
           LANDO_GUIDE_E2E: "1"
           LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           CI_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --include-changed --shard=${{ matrix.shard }}/3
+        run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --include-changed --include-deferred --shard=${{ matrix.shard }}/3
 
       - name: Teardown guide e2e provider
         if: always()
         run: |
-          dist/lando poweroff || true
+          dist/lando poweroff --yes || true
           LANDO_LAUNCH_STATE="$LANDO_USER_DATA_ROOT/runtime/run/podman.pid.launch.json"
           if test -f "$LANDO_LAUNCH_STATE"; then
             LANDO_XDG_FROM_LAUNCH="$(jq -r '.env.XDG_RUNTIME_DIR // empty' "$LANDO_LAUNCH_STATE" 2>/dev/null || true)"
@@ -235,4 +235,10 @@ jobs:
       - name: Report job timing
         if: always()
         run: |
-          echo "::notice title=ci-timing::guide-e2e-linux-x64/${{ matrix.runs-on }}/shard ${{ matrix.shard }} completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
+          echo "::notice title=ci-timing::guide-e2e-linux-x64/${{ matrix.runs-on }}/shard ${{ matrix.shard }} completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 90m)"
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}

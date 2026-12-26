@@ -10,7 +10,7 @@ export const source = {
   tags: ["mean", "node", "mongodb"],
   options: { node: nodeOption, redis: redisOption },
   config: {
-    runtime: 4,
+    lando: "^4",
     primary: "api",
     services: {
       api: {
@@ -18,8 +18,7 @@ export const source = {
         port: 3000,
         command: [":node-install-run", "start"],
         environment: {
-          MONGO_URL:
-            "mongodb://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?authSource=admin",
+          MONGO_URL: "{{ services.database.connectionUrl }}",
         },
         depends_on: ["database"],
         routes: defaultRoutes,
@@ -37,10 +36,10 @@ export const source = {
   },
   variants: [
     {
-      when: "{{ options.redis }}",
+      when: "{{ recipe.redis }}",
       config: {
         services: {
-          api: { environment: { REDIS_URL: "redis://cache:6379" }, depends_on: ["cache"] },
+          api: { environment: { REDIS_URL: "{{ services.cache.connectionUrl }}" }, depends_on: ["cache"] },
           cache: { type: "redis" },
         },
       },

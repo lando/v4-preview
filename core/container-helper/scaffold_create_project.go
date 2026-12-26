@@ -103,12 +103,12 @@ func parseCreateProjectArgs(args []string) (createProjectOptions, error) {
 }
 
 func stageCreateProject(s *scaffold, stage string, options createProjectOptions) error {
-	arguments := []string{"create-project", options.packageName, stage}
+	arguments := []string{options.packageName, stage}
 	if options.version != "" {
 		arguments = append(arguments, options.version)
 	}
 	arguments = append(arguments, "--no-install", "--no-scripts", "--no-interaction")
-	if err := s.runCommand(s.appRoot, "composer", arguments...); err != nil {
+	if err := s.createComposerProject(arguments...); err != nil {
 		return fmt.Errorf("create-project could not stage %s with Composer: %w", options.packageName, err)
 	}
 	if !isRegularFile(filepath.Join(stage, "composer.json")) {
@@ -148,9 +148,11 @@ func runCreateProjectHooks(s *scaffold, manifest *scaffoldManifest, options crea
 		if options.noScripts {
 			arguments = append(arguments, "--no-scripts")
 		}
-		if err := s.runCommand(s.appRoot, "composer", arguments...); err != nil {
-			return errors.New(
-				"create-project could not install dependencies; fix the Composer error and rerun lando composer install.",
+		if err := s.composerDownload(s.appRoot, arguments...); err != nil {
+			return fmt.Errorf(
+				"create-project could not install dependencies: %w. Resolve the Composer error, then rerun the same lando create-project command to resume. "+
+					"If Composer blocked a dependency because of a security advisory, keep the checks enabled and use a compatible fixed release.",
+				err,
 			)
 		}
 		manifest.Hooks["composer-install"] = true

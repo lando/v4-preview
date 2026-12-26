@@ -220,7 +220,7 @@ export const makeHostGitTransport = (
         input.credentialHelper !== true ? ["-C", dest] : ["--git-dir", gitdir, "--work-tree", dest];
       if (input.credentialHelper !== true) await run(["init", "-q", "--template=", dest]);
       else {
-        await mkdir(dest, { recursive: true });
+        await mkdir(dest, { recursive: true, mode: 0o755 });
         await run([...location, "init", "-q", "--template="]);
       }
       const local = [...location, "-c", `core.hooksPath=${join(gitdir, "lando-no-hooks")}`];

@@ -71,11 +71,15 @@ export const loadUserLandofileFile = (filePath: string) =>
   Effect.flatMap(scopedLandofileRuntimeInputs, (inputs) =>
     makeEngineUserAppResolution(inputs).loadUserLandofileFile(filePath),
   );
+export const loadScratchLandofileFile: UserAppResolution["loadScratchLandofileFile"] = (...args) =>
+  Effect.flatMap(scopedLandofileRuntimeInputs, (inputs) =>
+    makeEngineUserAppResolution(inputs).loadScratchLandofileFile(...args),
+  );
 
 interface PlanLoadedOptions {
   readonly capabilities: PlanCapabilitySource;
   readonly readOnly?: boolean;
-  readonly purpose?: AppPlanPurpose;
+  readonly purpose: AppPlanPurpose;
 }
 
 export const planLoadedApp = Effect.fnUntraced(function* (
@@ -85,7 +89,7 @@ export const planLoadedApp = Effect.fnUntraced(function* (
   const planner = yield* AppPlanner;
   return yield* planner.plan(landofile, {
     capabilities: options.capabilities,
-    ...(options.purpose === undefined ? {} : { purpose: options.purpose }),
+    purpose: options.purpose,
     ...(options.readOnly === true ? { readOnly: true } : {}),
   });
 });
@@ -115,9 +119,6 @@ const planDesired = Effect.fnUntraced(function* (options: PlanLoadedOptions) {
   return { plan, landofile };
 });
 
-/** The current folder's app planned against whatever its provider can answer now. */
-export const planDesiredApp = planDesired({ capabilities: "available" });
-
 /**
  * The current folder's app planned for a command that acts on its existing service containers,
  * such as `exec` or a tooling task: the same plan fields, without the capability refusals that only
@@ -126,15 +127,16 @@ export const planDesiredApp = planDesired({ capabilities: "available" });
  */
 export const planExistingApp = planDesired({ capabilities: "available", purpose: "existing" });
 
-export const resolveDesiredAppTarget = (capabilities: PlanCapabilitySource) =>
-  Effect.map(planDesired({ capabilities }), ({ plan, landofile }) =>
-    plannedAppTarget(plan, landofile, { capabilities, purpose: "create" }),
+export const resolveDesiredAppTarget = (capabilities: PlanCapabilitySource, purpose: AppPlanPurpose) =>
+  Effect.map(planDesired({ capabilities, purpose }), ({ plan, landofile }) =>
+    plannedAppTarget(plan, landofile, { capabilities, purpose }),
   );
-export const resolveDesiredAppTargetReadOnly = withReadOnlyLandofile(
-  Effect.map(planDesired({ capabilities: "available", readOnly: true }), ({ plan, landofile }) =>
-    plannedAppTarget(plan, landofile, { capabilities: "available", purpose: "create" }),
-  ),
-);
+export const resolveDesiredAppTargetReadOnly = (purpose: AppPlanPurpose) =>
+  withReadOnlyLandofile(
+    Effect.map(planDesired({ capabilities: "available", readOnly: true, purpose }), ({ plan, landofile }) =>
+      plannedAppTarget(plan, landofile, { capabilities: "available", purpose }),
+    ),
+  );
 
 /**
  * Loads the Landofile at exactly `root` and plans it. A Landofile in a parent folder
@@ -186,14 +188,17 @@ const desiredTargetAtRoot = Effect.fn("AppPlanner.resolveDesiredTargetAtRoot")(f
   return {
     ...plannedAppTarget(plan, landofile, {
       capabilities: options.capabilities,
-      purpose: options.purpose ?? "create",
+      purpose: options.purpose,
     }),
     ...(source === undefined ? {} : { source }),
   } satisfies DesiredAppTarget;
 });
 
-export const resolveDesiredAppTargetAtRoot = (root: AbsolutePath, capabilities: PlanCapabilitySource) =>
-  desiredTargetAtRoot(root, { capabilities, readOnly: false });
+export const resolveDesiredAppTargetAtRoot = (
+  root: AbsolutePath,
+  capabilities: PlanCapabilitySource,
+  purpose: AppPlanPurpose,
+) => desiredTargetAtRoot(root, { capabilities, readOnly: false, purpose });
 /**
  * Reloads the target's own Landofile at its pinned root, never falling back from an explicit source
  * to directory discovery. `readOnly` refuses an unfinished transaction instead of repairing it.
@@ -220,34 +225,27 @@ export const reloadAppTarget = (
  * `capabilities` selects what the replan may consult: activation runs live, while tooling uses
  * the same offline mode ordinary tooling planning uses so a host-only task needs no provider.
  */
-export const reloadAppliedTargetAsDesired = (
+export const reloadAppliedTargetAsDesired = Effect.fnUntraced(function* (
   target: Extract<ResolvedAppTarget, { readonly phase: "applied" }>,
-  options: { readonly capabilities: PlanCapabilitySource; readonly purpose: AppPlanPurpose },
-) =>
-  reloadAppTarget(target, { readOnly: false, ...options }).pipe(
-    Effect.flatMap((reloaded) => {
-      if (reloaded.plan.id !== target.plan.id) {
-        return Effect.fail(
-          new AppResolveError({
-            reason: "mismatch",
-            detail: "app-identity",
-            message: `The Landofile at ${target.root} describes app ${reloaded.plan.id} but ${target.plan.id} is applied.`,
-            remediation:
-              "Restore the Landofile that describes the applied app, or destroy it and open the renamed app explicitly.",
-          }),
-        );
-      }
-      if (reloaded.plan.root !== target.plan.root) {
-        return Effect.fail(
-          new AppResolveError({
-            reason: "mismatch",
-            detail: "canonical-root",
-            message: `The recorded app root ${target.plan.root} now resolves to ${reloaded.plan.root}.`,
-            remediation:
-              "Restore the recorded path, or destroy the applied app and open the moved app explicitly.",
-          }),
-        );
-      }
-      return Effect.succeed(reloaded);
-    }),
-  );
+  options: PlanLoadedOptions,
+) {
+  // Planning can ask for approval, which must not be about the project in another directory.
+  const root = yield* canonicalAppRoot(planAppIdentity(target.plan).appRoot);
+  if (root !== target.plan.root)
+    return yield* new AppResolveError({
+      reason: "mismatch",
+      detail: "canonical-root",
+      message: `The recorded app root ${target.plan.root} now resolves to ${root}.`,
+      remediation: "Restore the recorded path, or destroy the applied app and open the moved app explicitly.",
+    });
+  const reloaded = yield* reloadAppTarget(target, { readOnly: false, ...options });
+  if (reloaded.plan.id !== target.plan.id)
+    return yield* new AppResolveError({
+      reason: "mismatch",
+      detail: "app-identity",
+      message: `The Landofile at ${target.root} describes app ${reloaded.plan.id} but ${target.plan.id} is applied.`,
+      remediation:
+        "Restore the Landofile that describes the applied app, or destroy it and open the renamed app explicitly.",
+    });
+  return reloaded;
+});

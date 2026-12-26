@@ -39,6 +39,58 @@ const createFakeDriver = (script: FakeDriverScript): FakeDriver => {
   };
 };
 
+describe("collectPrompts — choice preselection on the driver request", () => {
+  const flavors = [
+    { value: "vanilla", label: "Vanilla" },
+    { value: "chocolate", label: "Chocolate" },
+    { value: "strawberry", label: "Strawberry" },
+  ];
+  // Value 1 sits at index 1, so a literal-value match differs from the 1-based index.
+  const ports = [
+    { value: 3, label: "c" },
+    { value: 1, label: "a" },
+    { value: 2, label: "b" },
+  ];
+
+  test.each([
+    { type: "select", choices: flavors, default: "Chocolate", selected: [1] },
+    { type: "select", choices: flavors, default: "strawberry", selected: [2] },
+    { type: "select", choices: flavors, default: "2", selected: [1] },
+    { type: "select", choices: ports, default: 1, selected: [1] },
+    { type: "select", choices: flavors, default: "mint", selected: [] },
+    { type: "multiselect", choices: flavors, default: "vanilla,Strawberry", selected: [0, 2] },
+    { type: "multiselect", choices: flavors, default: "1,3", selected: [0, 2] },
+  ])("a $type default $default selects $selected the way a typed answer resolves", async (row) => {
+    const driver = createFakeDriver({ answers: [""] });
+
+    await collectPrompts({
+      prompts: [
+        prompt({ name: "pick", type: row.type, message: "Pick", choices: row.choices, default: row.default }),
+      ],
+      io: createBufferedPromptIO({ inputs: [], isTTY: true }),
+      interactiveDriver: driver,
+    }).catch(() => undefined);
+
+    expect(driver.requests[0]?.selected).toEqual(row.selected);
+  });
+
+  test("a select without a default selects nothing, and a text prompt carries no selection", async () => {
+    const driver = createFakeDriver({ answers: ["2", "typed"] });
+
+    await collectPrompts({
+      prompts: [
+        prompt({ name: "pick", type: "select", message: "Pick", choices: flavors }),
+        prompt({ name: "name", type: "text", message: "Name", default: "Chocolate" }),
+      ],
+      io: createBufferedPromptIO({ inputs: [], isTTY: true }),
+      interactiveDriver: driver,
+    });
+
+    expect(driver.requests[0]?.selected).toEqual([]);
+    expect(driver.requests[1]?.selected).toBeUndefined();
+  });
+});
+
 describe("collectPrompts — interactiveDriver delegation (S1)", () => {
   test("uses the driver and bypasses io.readLine when io is a TTY", async () => {
     const io = createBufferedPromptIO({ inputs: [], isTTY: true });
@@ -259,6 +311,7 @@ describe("collectPrompts — wizard session, breadcrumbs, omission, and Back (S5
       header: "Drupal CMS",
       io,
       interactiveDriver: driver,
+      phpComposerCompat: true,
     });
 
     expect(answers).toEqual({ name: "my-site", php: "8.5", composer: "2", testing: true });
@@ -287,6 +340,7 @@ describe("collectPrompts — wizard session, breadcrumbs, omission, and Back (S5
     expect(requests[5]?.prompt.name).toBe("php");
     expect(requests[5]?.initialRaw).toBe("8.4");
     expect(requests[5]?.defaultRaw).toBeUndefined();
+    expect(requests[5]?.selected).toEqual([0]);
     // After switching PHP to 8.5, composer choices drop 2.7.7 and drop stale seed "2.7.7"
     expect(requests[6]?.prompt.name).toBe("composer");
     expect(requests[6]?.choices).toEqual(["2"]);

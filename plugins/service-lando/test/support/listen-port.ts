@@ -9,7 +9,8 @@ export const nativeListenPortSuite = (input: {
   readonly serviceType: ServiceType;
   readonly variable: string;
   readonly defaultPort: number;
-  readonly serverCommand?: string;
+  /** Launcher that runs the daemon beside an authored option file, without its flags. */
+  readonly optionFileLauncher?: readonly string[];
   readonly startupCommand?: string;
   /** Command a catalog image gets with no authored port, server file, or extraArgs. */
   readonly idleCommand?: readonly string[];
@@ -87,6 +88,7 @@ export const nativeListenPortSuite = (input: {
       const result = await Effect.runPromise(
         Effect.result(
           input.serviceType.resolve({
+            appName: "myapp",
             name: "db",
             service: Schema.decodeUnknownSync(ServiceConfig)({
               type,
@@ -139,6 +141,7 @@ export const nativeListenPortSuite = (input: {
       test("routes generated tooling to the planned port", async () => {
         const resolution = await Effect.runPromise(
           input.serviceType.resolve({
+            appName: "myapp",
             name: "db",
             service: Schema.decodeUnknownSync(ServiceConfig)({
               type,
@@ -173,25 +176,25 @@ export const nativeListenPortSuite = (input: {
       expect(result.entrypoint).toEqual(["custom-entrypoint"]);
       expect(result.command).toBeUndefined();
     });
-    if (input.serverCommand !== undefined) {
-      const serverCommand = input.serverCommand;
+    if (input.optionFileLauncher !== undefined) {
+      const launcher = input.optionFileLauncher;
       test.each([{ port }, { port, environment: { [input.variable]: String(port) } }])(
         "makes the authored port beat an option file for %j",
         async (definition) => {
-          const result = await plan({ ...definition, config: { server: "config/my.cnf" } });
-          expect(result.command).toEqual([serverCommand, `--port=${port}`]);
+          const result = await plan({ ...definition, configFiles: { server: "config/my.cnf" } });
+          expect(result.command).toEqual([...launcher, `--port=${port}`]);
         },
       );
       test("pins the default port when mounting an option file without port:", async () => {
-        const result = await plan({ config: { server: "config/my.cnf" } });
-        expect(result.command).toEqual([serverCommand, `--port=${input.defaultPort}`]);
+        const result = await plan({ configFiles: { server: "config/my.cnf" } });
+        expect(result.command).toEqual([...launcher, `--port=${input.defaultPort}`]);
       });
       test.each(["command", "entrypoint"])(
         "does not append option-file port flags to authored %s",
         async (field) => {
           const result = await plan({
             port,
-            config: { server: "config/my.cnf" },
+            configFiles: { server: "config/my.cnf" },
             [field]: ["custom-server"],
           });
           expect(result[field]).toEqual(["custom-server"]);

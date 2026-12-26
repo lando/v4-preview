@@ -5,7 +5,7 @@ import { loadServiceTypeProjectFiles } from "../../src/planner/project-files.ts"
 import * as BunFileSystem from "../../src/services/file-system.ts";
 
 test.each([undefined, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 0, -1, 1.5])(
-  "rejects maxBytes %s before filesystem access",
+  "rejects maxBytes %p before filesystem access",
   async (maxBytes) => {
     // Given a malformed SDK declaration, including an omitted required property.
     const declaration = { path: ".nvmrc", maxBytes: 64 };

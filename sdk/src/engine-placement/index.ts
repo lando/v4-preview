@@ -79,7 +79,7 @@ export const destroyCommand = (app: Pick<AppRef, "kind" | "id">, provider: Provi
     case "scratch":
       return `lando scratch:destroy ${app.id} --keep-volumes --yes`;
     case "user":
-      return `lando destroy --provider=${provider} --yes`;
+      return `lando destroy --provider=${provider} --keep-data --yes`;
   }
 };
 

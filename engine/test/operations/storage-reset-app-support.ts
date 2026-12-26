@@ -10,7 +10,12 @@ import {
   appliedPlanRecord,
   planDataId,
 } from "@lando/sdk/schema";
-import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProvider } from "@lando/sdk/test";
+import {
+  type AppliedStateFixture,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProvider,
+} from "@lando/sdk/test";
 import { Effect } from "effect";
 import { previewAppStorageReset, resetAppStorage } from "../../src/operations/storage-reset-app.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
@@ -71,7 +76,7 @@ export const fixture = (
     readonly wanted?: AppPlan;
     readonly prior?: AppPlan | null;
     readonly provider?: ReturnType<typeof resetProvider>;
-    readonly harness?: Parameters<typeof makeHarness>[0];
+    readonly harness?: Omit<NonNullable<Parameters<typeof makeHarness>[0]>, keyof AppliedStateFixture>;
   } = {},
 ) => {
   const wanted = options.wanted ?? desired;

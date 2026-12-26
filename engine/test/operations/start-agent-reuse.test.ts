@@ -85,7 +85,7 @@ for (const failFirst of [false, true]) {
           {
             name: selected.name,
             services: {},
-            sshAgent: { sidecar: false, socket: socketPath },
+            sshAgent: { mode: "host", socket: socketPath },
             gpgAgent: { forward: kind === "gpg", socket: socketPath },
           },
           selected.root,
@@ -96,7 +96,7 @@ for (const failFirst of [false, true]) {
           Effect.provideService(
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
-              ...harness.runtimeProviderRegistry,
+              base: harness.runtimeProviderRegistry,
               select: () =>
                 Effect.succeed({
                   ...provider,

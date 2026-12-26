@@ -6,11 +6,3 @@ services:
     build:
       app:
         - "composer install --no-interaction --no-progress --no-dev"
-tooling:
-  composer:
-    service: appserver
-    cmd:
-      - sh
-      - -c
-      - composer "$@"
-      - composer

@@ -289,7 +289,14 @@ describe("pruneOrphanGeneratedGuides", () => {
 });
 
 describe.serial("dev:guides one-shot pipeline", () => {
-  beforeAll(prepareFixtureWorkspace, 60_000);
+  beforeAll(async () => {
+    // Exercise the real nested runner without per-test success lines, even on verbose hosts.
+    const { root } = await fixtureWorkspace();
+    const bunfig = Bun.file(resolve(root, "bunfig.toml"));
+    const quiet = (await bunfig.text()).replace(/^\[test\]$/m, "[test]\nonlyFailures = true");
+    expect(Bun.TOML.parse(quiet)).toMatchObject({ test: { onlyFailures: true } });
+    await Bun.write(bunfig, quiet);
+  }, 60_000);
 
   test("fixture guides are outside source discovery and Git's tracked tree", async () => {
     const guideId = "dev-guides-isolation";
@@ -330,7 +337,8 @@ describe.serial("dev:guides one-shot pipeline", () => {
       const output = result.stdout + result.stderr;
       expect(result.exitCode, output).toBe(0);
       expect(output).toContain("4 pass");
-      expect(output).toContain(`${guideId}:compare`);
+      const mdx = Bun.file(resolve(root, "dist/transcripts/guides", guideId, "runs.json"));
+      expect(await mdx.json()).toMatchObject({ guideId, scenarioId: "runs", exitStatus: "pass" });
       for (const mode of ["first", "second"]) {
         const transcript = `guides/${guideId}/compare.mode=${mode}.json`;
         expect(await Bun.file(resolve(root, "dist/transcripts", transcript)).json()).toMatchObject({
@@ -355,11 +363,16 @@ describe.serial("dev:guides one-shot pipeline", () => {
       await Bun.write(resolve(root, source), versionCase(1));
       const result = await runDevGuides(["--once", page]);
       const output = result.stdout + result.stderr;
-      expect(result.exitCode).toBe(1);
+      expect(result.exitCode, output).toBe(1);
       expect(output).toContain(`at ${source}:9`);
       expect(output).toContain("Generated: ");
       const rerun = output.match(/^Re-run: bun (.+)$/m)?.[1];
       expect(rerun).toBe(`run docs:scenario ${id} --scenario compare`);
+      const transcripts = resolve(root, "dist/transcripts/guides", id);
+      const companion = resolve(transcripts, "compare.json");
+      expect(await Bun.file(companion).json()).toMatchObject({ scenarioId: "compare", exitStatus: "fail" });
+      // Only transcripts written by the suggested rerun can prove which scenarios it selected.
+      await rm(transcripts, { recursive: true });
       await Bun.write(resolve(root, source), versionCase(0));
       const fixed = Bun.spawnSync([process.execPath, ...(rerun ?? "").split(" ")], {
         cwd: root,
@@ -367,9 +380,13 @@ describe.serial("dev:guides one-shot pipeline", () => {
       });
       const report = fixed.stdout.toString() + fixed.stderr.toString();
       expect(fixed.exitCode, report).toBe(0);
-      expect(report).toContain(`${id}:compare`);
       expect(report).toContain("1 pass");
-      expect(report).not.toContain(`${id}:runs`);
+      expect(await readdir(transcripts)).toEqual(["compare.json"]);
+      expect(await Bun.file(companion).json()).toMatchObject({
+        guideId: id,
+        scenarioId: "compare",
+        exitStatus: "pass",
+      });
     } finally {
       await rm(resolve(root, source), { force: true });
       await removeGuide(id);

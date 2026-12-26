@@ -7,6 +7,8 @@ tags: [docs, mailpit, mailhog, service]
 
 # Add Mailpit
 
+To add an inbox to an existing app in one command, run [`lando create mailpit --add`](../../../templates/mailpit/README.mdx). This page covers the service itself.
+
 Add `type: mailpit` under `services` in `.lando.yml` to capture this app's outgoing mail. Lando gives the inbox a web URL:
 
 ```yaml
@@ -28,7 +30,7 @@ inbox URL from `lando info` and check that the inbox loads.
 
 This is separate from the **global** Mailpit that lives in the host-level
 Lando app at `https://mailpit.lndo.site`. Its hostname follows global
-`proxy.defaultDomain`; see [Change the default domain](../subsystems/proxy-traefik.mdx#change-the-default-domain).
+`router.defaultDomain`; see [Change the default domain](../subsystems/proxy-traefik.mdx#change-the-default-domain).
 
 Global startup waits for Mailpit's own readiness check. This confirms Mailpit answers inside its service. Use the global URL to check routing, or send a message from your app to check SMTP delivery.
 Keep the global one when every app on the machine should share one inbox.

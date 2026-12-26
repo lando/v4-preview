@@ -1,4 +1,5 @@
 import type { RecipeConfigLayer, RecipeSourceOption } from "@lando/sdk/schema";
+import { drupalDatabases } from "./drupal-majors.ts";
 import { defaultRoutes } from "./source-web.ts";
 
 export const phpOption = {
@@ -23,13 +24,6 @@ export const webrootOption = (webroot: string) =>
         "Webroot must be a path relative to the app root, such as web, or an absolute container path.",
     },
   }) as const satisfies RecipeSourceOption;
-
-export const composerTool = {
-  service: "appserver",
-  description: "Run Composer inside the appserver service.",
-  cmds: ["composer"],
-  wrapper: true,
-} as const;
 
 /**
  * Creates a Composer project in the mounted app root. The PHP image installs
@@ -59,13 +53,16 @@ export const phpTool = {
   wrapper: true,
 } as const;
 
-export const phpAppserver = (framework?: "wordpress") => ({
+export const phpAppserver = (framework?: "wordpress" | "symfony") => ({
   type: "php:{{ recipe.php }}",
   ...(framework === undefined ? {} : { framework }),
   webroot: "{{ recipe.webroot }}",
   composer: "{{ recipe.composer }}",
   depends_on: ["database"],
 });
+
+/** What a PHP service needs to use the `cache` service `redisOption` adds. */
+export const phpRedisClient = { extensions: ["redis"], depends_on: ["cache"] } as const;
 
 export const drupalOptions = {
   php: phpOption,
@@ -75,7 +72,7 @@ export const drupalOptions = {
     prompt: { message: "Web server" },
   },
   database: {
-    type: { kind: "enum", values: ["mariadb:11.4", "mysql:8.0", "postgres:16", "postgres:18"] },
+    type: { kind: "enum", values: drupalDatabases },
     default: "mariadb:11.4",
     prompt: { message: "Database" },
   },
@@ -107,7 +104,7 @@ export const drupalSiteOptions = {
 } as const satisfies Readonly<Record<string, RecipeSourceOption>>;
 
 export const drupalCronVariant = {
-  when: "{{ options.cron }}",
+  when: "{{ recipe.cron }}",
   config: {
     services: {
       appserver: {
@@ -137,7 +134,7 @@ export const phpWebVariantsFor = (options: {
 }) =>
   [
     {
-      when: '{{ eq(options.webserver, "apache") }}',
+      when: '{{ eq(recipe.webserver, "apache") }}',
       config: {
         services: {
           appserver: { allowOverride: true, port: 80, routes: defaultRoutes, uploadDirs: options.uploadDirs },
@@ -145,7 +142,7 @@ export const phpWebVariantsFor = (options: {
       },
     },
     {
-      when: '{{ eq(options.webserver, "nginx") }}',
+      when: '{{ eq(recipe.webserver, "nginx") }}',
       config: {
         services: {
           appserver: { via: "fpm", ...options.fpmAppserver },
@@ -162,7 +159,7 @@ export const phpWebVariantsFor = (options: {
     },
   ] as const satisfies readonly RecipeConfigLayer[];
 
-export const drupalWebVariantsFor = (webroot: string) =>
-  phpWebVariantsFor({ webroot, uploadDirs: ["sites/*/files"] });
+export const drupalWebVariantsFor = (webroot: string, edge: Readonly<Record<string, unknown>> = {}) =>
+  phpWebVariantsFor({ webroot, uploadDirs: ["sites/*/files"], edge });
 
 export const drupalWebVariants = drupalWebVariantsFor("{{ recipe.webroot }}");

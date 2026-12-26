@@ -1,9 +1,17 @@
+import { AUTHORED_BUILD_STEP_PREFIX } from "@lando/container-runtime/authored-build-step";
+import { environmentSettingsExtension } from "@lando/container-runtime/create-fingerprint";
+import {
+  dockerfileBody,
+  isDockerFrontend,
+  syntaxFrontend,
+} from "@lando/container-runtime/dockerfile-frontend";
 import { mapFailures } from "@lando/sdk/command-result";
 import { LandofileValidationError, ServiceFeatureError } from "@lando/sdk/errors";
 import {
+  type LandofileShape,
   type ServiceConfig,
-  type ServicePlan,
   canonicalSqlitePath,
+  isValidImageReference,
   sameImageReference,
   serviceAppMount,
   validationIssue,
@@ -13,13 +21,14 @@ import { catalogDatabaseKey } from "../operations/database-convergence/catalog.t
 import { applyAuthoredDependencies } from "../services/authored-dependencies.ts";
 import { composeBuildToArtifact, isComposeBuild } from "../services/compose-build-artifact.ts";
 import { mergeComposeKnobs } from "../services/compose-knobs.ts";
-import { dataVersionProcessWithExtraArgs } from "../services/data-version.ts";
+import type { PreFinalizationServicePlan } from "../services/draft.ts";
 import { applyPreparedService } from "../services/feature.ts";
+import { compileBuildSecrets } from "./authored-build-secrets.ts";
 import { authoredGitAcquisitions, authoredSourceConflict } from "./authored-build-sources.ts";
-import { AUTHORED_BUILD_STEP_PREFIX } from "./authored-build-step.ts";
 import type { MountAuthoringContext } from "./authored-mount-entry.ts";
 import { compileAuthoredMounts } from "./authored-mounts.ts";
 import { applyAuthoredHealthcheck } from "./authored-probes.ts";
+import { compileSecretFiles } from "./authored-secret-files.ts";
 import { resolveServiceDotenv } from "./dotenv.ts";
 import {
   SERVICE_FEATURES_EXTENSION_KEY,
@@ -33,6 +42,7 @@ import { appendExtraArgs } from "./extra-args.ts";
 import { serviceHomeIntent } from "./home.ts";
 import { servicePullPolicy } from "./pull-policy.ts";
 import { validateAuthoredProviderExtensions } from "./reserved-extensions.ts";
+import { withPhpConfigIdentity } from "./service-config-files.ts";
 import { type PlannedServiceDraft, type ResolvedService, servicePlanError } from "./service-types.ts";
 import { plannedContainerDestination } from "./storage.ts";
 
@@ -66,10 +76,10 @@ export const validateAuthoredAppMount = (
 };
 
 export const applyAuthoredSqlite = Effect.fnUntraced(function* (
-  servicePlan: ServicePlan,
+  servicePlan: PreFinalizationServicePlan,
   service: ServiceConfig,
   appRoot: string,
-): Effect.fn.Return<ServicePlan, LandofileValidationError> {
+): Effect.fn.Return<PreFinalizationServicePlan, LandofileValidationError> {
   if (service.sqlite === undefined) return servicePlan;
   const conflict = servicePlan.connection !== undefined || servicePlan.nonSqlCreds !== undefined;
   if (conflict || serviceAppMount(servicePlan) === undefined) {
@@ -94,8 +104,65 @@ export const applyAuthoredSqlite = Effect.fnUntraced(function* (
 
 export { applyAuthoredDependencies } from "../services/authored-dependencies.ts";
 
+const hasDockerfileFrom = (inline: string): boolean => {
+  const source = dockerfileBody(inline);
+  // Another syntax frontend defines its own grammar, which may not have FROM.
+  const frontend = syntaxFrontend(source);
+  if (frontend !== undefined && !isDockerFrontend(frontend)) return true;
+  const backtickEscape =
+    /^(?:#[ \t]*(?:syntax|check)[ \t]*=[^\r\n]*\r?\n)*#[ \t]*escape[ \t]*=[ \t]*`[ \t]*(?:\r?\n|$)/iu.test(
+      source,
+    );
+  const continuation = backtickEscape ? /(^|[^`\r\n])`[ \t]*\r?\n/gmu : /(^|[^\\\r\n])\\[ \t]*\r?\n/gmu;
+  const instructions = source.replace(/^[ \t]*(?:#[^\r\n]*)?\r?\n/gmu, "").replace(continuation, "$1");
+  // This is an instruction-presence check, not a parser. Ambiguous heredoc lines stay builder-owned.
+  return /^[ \t]*FROM[ \t]+\S/imu.test(instructions);
+};
+
+/** Validate materialized build text before a cached plan can bypass authored checks. */
+export const validateAuthoredInlineDockerfiles = Effect.fnUntraced(function* (
+  services: readonly ResolvedService[],
+  file: string,
+): Effect.fn.Return<void, LandofileValidationError> {
+  const missing = services.flatMap(({ name, service: { build } }) => {
+    if (build === undefined || !isComposeBuild(build) || build.dockerfileInline === undefined) return [];
+    const inline = build.dockerfileInline;
+    if (hasDockerfileFrom(inline)) return [];
+    const ref = inline.trim();
+    const image = isValidImageReference(ref) ? `image: ${ref}` : undefined;
+    const message =
+      image === undefined
+        ? "The inline Dockerfile has no FROM instruction."
+        : `The inline Dockerfile has no FROM instruction. Use ${image} to run that image directly.`;
+    const remediation =
+      image === undefined
+        ? "Add a base image to build.dockerfile_inline, for example FROM alpine:3.22 before the first build step."
+        : `Set ${image} on the service. Remove its build block, or keep only artifact, prepare, and app steps.`;
+    return [{ name, message, remediation }];
+  });
+  const [first, ...others] = missing;
+  if (first === undefined) return;
+  return yield* new LandofileValidationError({
+    message:
+      others.length === 0
+        ? first.message
+        : `The inline Dockerfiles of these services have no FROM instruction: ${missing.map(({ name }) => name).join(", ")}.`,
+    file,
+    remediation:
+      others.length === 0
+        ? first.remediation
+        : "Fix each listed service: name a base image with FROM, or use image.",
+    issues: missing.map(({ name, message, remediation }) => ({
+      ...validationIssue(["services", name, "build", "dockerfile_inline"], message, remediation),
+      rule: "landofile.validation",
+      reason: "build.dockerfile-missing-from",
+    })),
+  });
+});
+
 export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* (input: {
   readonly landofilePath?: string;
+  readonly landofile: Pick<LandofileShape, "secrets">;
   readonly resolvedServices: ReadonlyArray<ResolvedService>;
   readonly mountContext: Omit<MountAuthoringContext, "serviceName">;
 }): Effect.fn.Return<ReadonlyArray<PlannedServiceDraft>, LandofileValidationError> {
@@ -152,15 +219,11 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
       process: composition.plan,
       launcher: composition.extraArgsLauncher,
     });
-    const processPlan =
-      extraArgsProcess === undefined
-        ? composition.plan
-        : { ...composition.plan, command: extraArgsProcess.command };
-    const dataVersionProcess = dataVersionProcessWithExtraArgs(
-      composition.dataVersionProcess,
-      composition.plan,
-      extraArgsProcess,
-    );
+    const processPlan = {
+      ...composition.plan,
+      ...(extraArgsProcess === undefined ? {} : { command: extraArgsProcess.command }),
+      mounts: withPhpConfigIdentity(composition.plan.mounts, configSourceInputs, appRoot),
+    };
     const authoredServicePlanWithoutLabels = applyAuthoredDependencies(
       yield* applyAuthoredSqlite(applyAuthoredHealthcheck(processPlan, service), service, appRoot),
       service,
@@ -185,7 +248,7 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
       ) &&
       service.command === undefined &&
       service.entrypoint === undefined &&
-      service.config === undefined &&
+      service.configFiles === undefined &&
       service.build === undefined &&
       extraArgsProcess === undefined &&
       !service.storage?.length &&
@@ -208,7 +271,15 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
             name,
             config: service.dotenv,
           });
+    const secretFiles = compileSecretFiles(
+      { appRoot, serviceName: name },
+      input.landofile.secrets,
+      service.secrets,
+    );
+    if (secretFiles instanceof LandofileValidationError) return yield* secretFiles;
     const build = service.build;
+    const buildSecrets = compileBuildSecrets({ appRoot, serviceName: name }, input.landofile.secrets, build);
+    if (buildSecrets instanceof LandofileValidationError) return yield* buildSecrets;
     const sourceConflict = authoredSourceConflict({
       file: input.landofilePath ?? appRoot,
       serviceName: name,
@@ -223,7 +294,7 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
     const artifactScripts = normalizeBuildScripts(build?.artifact);
     const appScripts = normalizeBuildScripts(build?.app);
     const prepareScripts = normalizeBuildScripts(build?.prepare);
-    const servicePlan: ServicePlan =
+    const servicePlan: PreFinalizationServicePlan =
       artifactScripts.length === 0 && appScripts.length === 0
         ? authoredServicePlan
         : {
@@ -263,10 +334,10 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
     });
     if (draft instanceof ServiceFeatureError)
       return yield* servicePlanError({ appRoot, serviceName: name, cause: draft });
+    const buildConfigSources = configSourceInputs.filter(({ key }) => key !== "php");
     plannedServiceDrafts.push({
       name,
       ...(extraArgsProcess === undefined ? {} : { extraArgsProcess }),
-      ...(dataVersionProcess === undefined ? {} : { dataVersionProcess }),
       // Recorded before composition is finalized: the author's command, not a
       // catalog default, and not whatever a feature writes afterwards.
       ...(service.command === undefined
@@ -291,25 +362,31 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
         },
         serviceTypeId: serviceType.id,
         identity: serviceType.identity,
+        artifacts: serviceType.artifacts,
         pinnedArtifactTag: resolvedArtifactTag,
       }),
       draft: { ...draft, launcherProjectUser: composition.launcherProjectUser },
       logSources,
       plannedPort,
+      keyValueEndpoint: resolution.keyValueEndpoint,
       ...(dotenv === undefined ? {} : { dotenv }),
+      ...(secretFiles.length === 0 ? {} : { secretFiles }),
+      ...(buildSecrets.length === 0 ? {} : { buildSecrets }),
       routes,
-      extensions:
-        configSourceInputs.length === 0
-          ? servicePlan.extensions
+      extensions: {
+        ...servicePlan.extensions,
+        ...environmentSettingsExtension(Object.keys(service.environment ?? {})),
+        ...(buildConfigSources.length === 0
+          ? {}
           : {
-              ...servicePlan.extensions,
               [SERVICE_FEATURES_EXTENSION_KEY]: {
                 ...serviceFeatureExtension(servicePlan.extensions),
-                configSources: [...configSourceInputs].sort((left, right) =>
+                configSources: [...buildConfigSources].sort((left, right) =>
                   left.key.localeCompare(right.key),
                 ),
               },
-            },
+            }),
+      },
     });
   }
   return plannedServiceDrafts;

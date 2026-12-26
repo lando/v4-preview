@@ -1,23 +1,34 @@
-import { serviceImagePlatform } from "@lando/container-runtime/image-ensure";
-import type { ServicePlan } from "@lando/sdk/schema";
+import { imageLookup, serviceImagePlatform, sourceImagePull } from "@lando/container-runtime/image-ensure";
+import { sameImageId } from "@lando/container-runtime/image-pull";
+import type { StateStoreError } from "@lando/sdk/errors";
+import { MessageInfoEvent } from "@lando/sdk/events";
+import {
+  type ServiceDataVersion,
+  type ServiceName,
+  type ServicePlan,
+  stampDataVersionImage,
+} from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import type {
   ArtifactPullPolicy,
   EventService,
   ProviderArtifactRef,
   ProviderError,
+  PulledArtifact,
   RuntimeProviderShape,
   StateStore,
 } from "@lando/sdk/services";
-import { Context, DateTime, Effect } from "effect";
+import { type Context, DateTime, Effect, Result } from "effect";
 import {
   acquireReferencedArtifact,
+  decideArtifactPull,
   openPullChecks,
   pullCheckKey,
   readArtifactRefreshAfterMs,
   recordPullCheck,
 } from "./artifact-refresh.ts";
 import { publishCommandWarnings } from "./command-warnings.ts";
+import { OperationImagesRef } from "./operation-images.ts";
 
 interface SourceArtifactOptions {
   readonly refresh: boolean;
@@ -28,40 +39,97 @@ interface SourceArtifactOptions {
 
 type SourceRef = Extract<NonNullable<ServicePlan["artifact"]>, { readonly kind: "ref" }>;
 
-const sourceKey = (service: ServicePlan, refresh: boolean) =>
+const runtimeIdOf = (provider: Pick<RuntimeProviderShape, "id" | "platform" | "runtimeIdentity">) =>
+  provider.runtimeIdentity ?? `${provider.id}:${provider.platform}`;
+
+/** What decides which image an acquisition gives. A policy that ignores `refresh` gives the same one either way. */
+const sourceKey = (provider: RuntimeProviderShape, service: ServicePlan, refresh: boolean) =>
   JSON.stringify([
+    runtimeIdOf(provider),
     service.name,
     service.artifact,
     serviceImagePlatform(service),
     service.pullPolicy,
     readArtifactRefreshAfterMs(service.extensions),
-    refresh,
+    acquisitionPolicy(service, refresh),
   ]);
 
-const PrefetchedSourceArtifacts = Context.Reference<
-  | {
-      readonly provider: RuntimeProviderShape;
-      readonly artifacts: ReadonlyMap<string, ProviderArtifactRef>;
-    }
-  | undefined
->("@lando/engine/PrefetchedSourceArtifacts", { defaultValue: () => undefined });
+export const artifactRef = ({ providerId, ref, digest }: PulledArtifact): ProviderArtifactRef => ({
+  providerId,
+  ref,
+  ...(digest === undefined ? {} : { digest }),
+});
 
-export const withPrefetchedSourceArtifacts = Effect.fnUntraced(function* <A, E, R>(
-  input: {
-    readonly provider: RuntimeProviderShape;
-    readonly services: readonly ServicePlan[];
-    readonly options: SourceArtifactOptions;
-  },
-  body: Effect.Effect<A, E, R>,
-) {
+export interface AcquiredDatabaseImages {
+  /** Each service's version contract, stamped with the image acquired for it. */
+  readonly contracts: ReadonlyMap<ServiceName, ServiceDataVersion>;
+  /** Services whose image could not be acquired. The build phase tries again and reports the failure. */
+  readonly failed: readonly ServicePlan[];
+}
+
+/** Says what a long pull is for: it runs before the build phase that shows progress. */
+const announceSlowAcquisition =
+  (service: ServicePlan, ref: string, options: SourceArtifactOptions) =>
+  <A, E>(acquire: Effect.Effect<A, E>): Effect.Effect<A, E> =>
+    Effect.scoped(
+      DateTime.now.pipe(
+        Effect.flatMap((timestamp) =>
+          options.events.publish(
+            MessageInfoEvent.make({
+              body: options.redactor.redactString(`Getting ${ref} for ${service.name}…`),
+              timestamp,
+            }),
+          ),
+        ),
+        Effect.delay("2 seconds"),
+        Effect.forkScoped,
+        Effect.andThen(acquire),
+      ),
+    );
+
+/**
+ * Acquires the image of every service that states how to read its server version, so the version comes
+ * from the image the service will run rather than from its tag.
+ */
+export const acquireDatabaseImages = Effect.fnUntraced(function* (input: {
+  readonly provider: RuntimeProviderShape;
+  readonly services: readonly ServicePlan[];
+  readonly options: SourceArtifactOptions;
+}): Effect.fn.Return<AcquiredDatabaseImages> {
   const { provider, services, options } = input;
-  if (!provider.capabilities.artifactPull) return yield* body;
-  const artifacts = new Map<string, ProviderArtifactRef>();
-  for (const service of services) {
-    const acquired = yield* acquireSourceArtifact(provider, service, options);
-    if (acquired !== undefined) artifacts.set(sourceKey(service, options.refresh), acquired);
+  const contracts = new Map<ServiceName, ServiceDataVersion>();
+  const failed: ServicePlan[] = [];
+  for (const service of provider.capabilities.artifactPull ? services : []) {
+    const contract = service.dataVersion;
+    if (service.artifact?.kind !== "ref" || contract?.series?.imageVersion === undefined) continue;
+    const pulled = yield* Effect.result(
+      acquireSourceArtifact(provider, service, options).pipe(
+        announceSlowAcquisition(service, service.artifact.ref, options),
+      ),
+    );
+    if (Result.isFailure(pulled)) {
+      failed.push(service);
+      continue;
+    }
+    if (pulled.success === undefined) continue;
+    contracts.set(service.name, stampDataVersionImage(contract, pulled.success));
   }
-  return yield* body.pipe(Effect.provideService(PrefetchedSourceArtifacts, { provider, artifacts }));
+  return { contracts, failed };
+});
+
+/** Tries again to acquire images that failed before, and stamps their contracts. A second failure is final. */
+export const retryDatabaseImages = Effect.fnUntraced(function* (input: {
+  readonly provider: RuntimeProviderShape;
+  readonly services: readonly ServicePlan[];
+  readonly options: SourceArtifactOptions;
+}): Effect.fn.Return<ReadonlyMap<ServiceName, ServiceDataVersion>, ProviderError> {
+  const contracts = new Map<ServiceName, ServiceDataVersion>();
+  for (const service of input.services) {
+    const pulled = yield* acquireSourceArtifact(input.provider, service, input.options);
+    if (pulled !== undefined && service.dataVersion !== undefined)
+      contracts.set(service.name, stampDataVersionImage(service.dataVersion, pulled));
+  }
+  return contracts;
 });
 
 /**
@@ -113,37 +181,139 @@ const warnRefreshFallback = Effect.fnUntraced(function* (
   );
 });
 
-/** Acquires a service's source image ref according to its pull policy before any build runs. */
-export const resolveSourceArtifact = Effect.fnUntraced(function* (
-  provider: RuntimeProviderShape,
+const declaredArtifact = (
   service: ServicePlan,
-  options: SourceArtifactOptions,
-): Effect.fn.Return<ProviderArtifactRef | undefined, ProviderError> {
-  const prefetched = yield* PrefetchedSourceArtifacts;
-  const acquired =
-    prefetched?.provider === provider
-      ? prefetched.artifacts.get(sourceKey(service, options.refresh))
-      : undefined;
-  return acquired ?? (yield* acquireSourceArtifact(provider, service, options));
+  { ref, digest }: SourceRef,
+): ProviderArtifactRef | undefined =>
+  digest === undefined ? undefined : { providerId: service.provider, ref, digest };
+
+/** What a projection may use of a provider: it looks images up and never acquires one. */
+export type ImageLookupProvider = Pick<
+  RuntimeProviderShape,
+  "id" | "version" | "platform" | "runtimeIdentity" | "capabilities" | "findArtifact"
+>;
+
+/** The image the runtime now has under a service's reference, if any. Never contacts a registry. */
+export const findSourceImage = (
+  provider: ImageLookupProvider,
+  service: ServicePlan,
+  { ref }: Pick<SourceRef, "ref">,
+) => {
+  const lookup = imageLookup(service, ref);
+  const { platform: _platform, ...anyPlatform } = lookup;
+  return provider.findArtifact(service.pullPolicy === "never" ? anyPlatform : lookup);
+};
+
+/**
+ * The source image an acquisition without `refresh` would give, read from the runtime only. `undefined`
+ * when a registry could still answer with another image, or the runtime does not have one.
+ */
+export const localSourceArtifact = Effect.fnUntraced(function* (
+  provider: ImageLookupProvider,
+  service: ServicePlan,
+  stateStore: Context.Service.Shape<typeof StateStore>,
+): Effect.fn.Return<
+  { readonly source: ProviderArtifactRef | undefined } | undefined,
+  ProviderError | StateStoreError
+> {
+  const artifact = service.artifact;
+  if (artifact?.kind !== "ref") return { source: undefined };
+  if (!provider.capabilities.artifactPull) return { source: declaredArtifact(service, artifact) };
+  if (service.pullPolicy === "always") return undefined;
+  const refreshAfterMs =
+    service.pullPolicy === undefined ? readArtifactRefreshAfterMs(service.extensions) : undefined;
+  if (refreshAfterMs !== undefined) {
+    const checks = yield* (yield* openPullChecks(stateStore)).get;
+    const action = decideArtifactPull({
+      forced: false,
+      refreshAfterMs,
+      localPresent: true,
+      checkedAt: checks?.[sourcePullCheckKey(provider, artifact.ref)]?.checkedAt,
+      now: DateTime.toEpochMillis(yield* DateTime.now),
+    });
+    if (action !== "reuse-local") return undefined;
+  }
+  const found = yield* findSourceImage(provider, service, artifact);
+  return found === undefined ? undefined : { source: artifactRef(found) };
 });
 
-const acquireSourceArtifact = (
+const sourcePullCheckKey = (
+  provider: Pick<RuntimeProviderShape, "id" | "platform" | "runtimeIdentity">,
+  ref: string,
+) =>
+  pullCheckKey({
+    runtimeId: runtimeIdOf(provider),
+    platform: provider.platform,
+    ref,
+  });
+
+/** Whether a service names its image by content, so the name can never mean another one. */
+export const isPinned = ({ artifact }: ServicePlan): boolean =>
+  artifact?.kind === "ref" && artifact.ref.includes("@");
+
+const sameImage = (left: PulledArtifact, right: PulledArtifact): boolean =>
+  left.imageId !== undefined && right.imageId !== undefined
+    ? sameImageId(left.imageId, right.imageId)
+    : left.digest === right.digest;
+
+/**
+ * The source image this operation acquired for a service, or the one that an event step has put under
+ * its name since. Only looks at the runtime, and only after such a step.
+ */
+export const knownSourceArtifact = Effect.fnUntraced(function* (
+  provider: RuntimeProviderShape,
+  service: ServicePlan,
+  refresh: boolean,
+): Effect.fn.Return<PulledArtifact | undefined, ProviderError> {
+  const operation = yield* OperationImagesRef;
+  const key = sourceKey(provider, service, refresh);
+  const known = operation?.sources.get(key);
+  if (operation === undefined || known === undefined) return undefined;
+  const { artifact } = service;
+  const seenAt = operation.eventSteps.ran;
+  if (
+    known.seenAt === seenAt ||
+    artifact?.kind !== "ref" ||
+    isPinned(service) ||
+    !provider.capabilities.artifactPull
+  )
+    return known.image;
+  const found = yield* findSourceImage(provider, service, artifact);
+  const image = found === undefined || sameImage(known.image, found) ? known.image : found;
+  operation.sources.set(key, { image, seenAt });
+  return image;
+});
+
+/** Acquires a service's source image according to its pull policy, once in an operation. */
+export const acquireSourceArtifact = Effect.fnUntraced(function* (
   provider: RuntimeProviderShape,
   service: ServicePlan,
   options: SourceArtifactOptions,
-): Effect.Effect<ProviderArtifactRef | undefined, ProviderError> => {
+): Effect.fn.Return<PulledArtifact | undefined, ProviderError> {
+  const known = yield* knownSourceArtifact(provider, service, options.refresh);
+  if (known !== undefined) return known;
+  const acquired = yield* pullSourceArtifact(provider, service, options);
+  const operation = yield* OperationImagesRef;
+  if (acquired !== undefined)
+    operation?.sources.set(sourceKey(provider, service, options.refresh), {
+      image: acquired,
+      seenAt: operation.eventSteps.ran,
+    });
+  return acquired;
+});
+
+const pullSourceArtifact = (
+  provider: RuntimeProviderShape,
+  service: ServicePlan,
+  options: SourceArtifactOptions,
+): Effect.Effect<PulledArtifact | undefined, ProviderError> => {
   const artifact = service.artifact;
   if (artifact?.kind !== "ref") return Effect.succeed(undefined);
   if (!provider.capabilities.artifactPull) {
-    return Effect.succeed(
-      artifact.digest === undefined
-        ? undefined
-        : { providerId: service.provider, ref: artifact.ref, digest: artifact.digest },
-    );
+    return Effect.succeed(declaredArtifact(service, artifact));
   }
-  const platform = serviceImagePlatform(service);
   const pull = (policy: ArtifactPullPolicy) =>
-    provider.pullArtifact({ ref: artifact.ref, policy, ...(platform === undefined ? {} : { platform }) });
+    provider.pullArtifact(sourceImagePull(service, artifact.ref, policy));
   if (service.pullPolicy !== undefined) {
     const { policy, localFallback } = acquisitionPolicy(service, options.refresh);
     if (!localFallback) return pull(policy);
@@ -158,8 +328,7 @@ const acquireSourceArtifact = (
   }
   const refreshAfterMs = readArtifactRefreshAfterMs(service.extensions);
   return Effect.gen(function* () {
-    const runtimeId = provider.runtimeIdentity ?? `${provider.id}:${provider.platform}`;
-    const key = pullCheckKey({ runtimeId, platform: provider.platform, ref: artifact.ref });
+    const key = sourcePullCheckKey(provider, artifact.ref);
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     const checks = yield* openPullChecks(options.stateStore).pipe(
       Effect.flatMap((bucket) => bucket.get),
@@ -174,7 +343,7 @@ const acquireSourceArtifact = (
             yield* recordPullCheck(bucket, key, {
               ref: artifact.ref,
               platform: provider.platform,
-              runtimeId,
+              runtimeId: runtimeIdOf(provider),
               checkedAt,
               afterMs: refreshAfterMs,
             });

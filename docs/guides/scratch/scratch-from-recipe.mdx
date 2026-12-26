@@ -47,6 +47,8 @@ From the directory that holds `tool-runner/`, run:
 lando scratch:start --from ./tool-runner --yes --detach
 ```
 
+If Lando finds the recipe but its manifest has a mistake, the start fails with `ScratchAppError`. The output names the manifest file, the problem, and the fix. With `--format=json`, the recipe's own error is the `cause`. `ScratchSourceUnresolvedError` means Lando didn't find the recipe, so check the reference you passed to `--from`.
+
 A local `recipe.ts` runs TypeScript on your host, so Lando asks before it evaluates one when you start from a terminal. The question lists the modules the recipe imports. `--yes` accepts recipe defaults but doesn't answer that question. For an unattended start, review the recipe and its imports, then pass `--trust`:
 
 ```sh
@@ -54,6 +56,20 @@ lando scratch:start --from ./tool-runner-ts --yes --detach --trust
 ```
 
 Without `--trust`, a start that can't ask (no terminal, `--yes`, or `--no-interactive`) fails with `ScratchAppError` before it creates a scratch. Its `cause` is a `RecipeTrustRequiredError` with `reason: "non-interactive"`, or `reason: "declined"` if you answered no, and the remediation tells you to pass `--trust`. A scratch started by an MCP tool or a Landofile event step fails with `reason: "caller-not-authorized"` instead: it can't grant trust with `--trust`, and Lando doesn't ask anyone on its behalf. See [Consent to run recipe.ts](../recipes/programmatic-recipe.mdx#consent-to-run-recipets). `lando run --from` accepts the same `--trust` flag (see [Run a command in a disposable scratch](./disposable-tool-runner.mdx#pick-a-recipe-and-service)). See [Write a programmatic recipe](../recipes/programmatic-recipe.mdx) for what Lando checks before it evaluates `recipe.ts`.
+
+## Approve what a recipe uses on your computer
+
+A recipe can mount a folder from outside the scratch app, read a secret file, or change container security settings. Lando lists each of these and asks before it starts the scratch app. When it can't ask, such as in a script, the start fails with `ScratchAppError`, caused by a `HostApprovalRequiredError` that shows the same list.
+
+Review the list, then pass `--trust-project`. For example, if `network-tools/` holds a recipe that gives its container the `NET_ADMIN` capability, run:
+
+```sh
+lando scratch:start --from ./network-tools --yes --detach --trust-project
+```
+
+The flag approves this one scratch app and nothing in your current directory. Lando saves neither the flag nor a yes to the question, so every start needs its own approval, and `lando app:trust` doesn't apply.
+
+`--trust` is separate: it only lets a local `recipe.ts` run. A `recipe.ts` that also uses your computer in one of these ways needs both flags. Forks can use the approval of their app instead; see [Fork an app that uses files outside its folder](./fork-existing-app.mdx#fork-an-app-that-uses-files-outside-its-folder).
 
 ## Inspect and destroy
 
@@ -73,6 +89,8 @@ Destroy keeps the newest image Lando built for each of the scratch's services fo
 If a recorded data volume is missing when you restart a scratch app in place, Lando recreates it and reports one `LANDO_DATA_VOLUME_RECREATED` warning with the service, volume, and mount target. Recipe scratches have no snapshot history, so re-import the data or rebuild the scratch. See [Recover a recreated data volume](../setup/provider-selection.mdx#recover-a-recreated-data-volume).
 
 If acquisition fails or you interrupt it, Lando tries to remove anything it created for that scratch. If cleanup fails, Lando reports the scratch id alongside the original failure. An attached scratch is also removed when its session ends; if that cleanup fails, Lando warns with code `LANDO_SCRATCH_CLEANUP_FAILED`, and the warning's `context.scratch` is the scratch id. Either way, check `lando scratch:list` and, if it still lists the scratch, run `lando scratch:destroy <id>` after fixing the reported problem. Use `--keep-on-failure` to skip automatic cleanup and inspect what the failed start created. The start still reports a failure.
+
+If a service's command stops, or a service it depends on fails, a scratch kept with `--keep-on-failure` reports the `lando scratch:logs <id> -s <service>` command for the service that failed. Remove the scratch with `lando scratch:destroy <id>` when you're done.
 
 If Lando rejects your flags before starting, there's nothing for `--keep-on-failure` to retain. For example, `--exclude` requires a [full fork](./mount-and-share-flags.mdx#control-a-full-fork-copy).
 
@@ -115,6 +133,59 @@ lando start
     <Step name="start-trusted-recipe-ts">
       <Run command="lando scratch:start --from ./tool-runner-ts --yes --detach --trust --format=json" />
       <Verify command="lando scratch:list --format=json" expect={{ stdout: { regex: "\"ref\":\\s*\"\\./tool-runner-ts\"" } }} />
+    </Step>
+    <Step name="refuse-unapproved-host-access">
+      <Run command="lando scratch:start --from ./network-tools --yes --detach --format=json" expectExit={1} />
+      <Verify errorTag="ScratchAppError" expect={{ regex: "\"_tag\":\\s*\"HostApprovalRequiredError\"" }} />
+      <Verify errorTag="ScratchAppError" expect={{ regex: "NET_ADMIN" }} />
+    </Step>
+    <Step name="start-approved-host-access">
+      <Run command="lando scratch:start --from ./network-tools --yes --detach --trust-project --format=json" />
+      <Verify command="lando scratch:list --format=json" expect={{ stdout: { regex: "\"ref\":\\s*\"\\./network-tools\"" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="scratch-invalid-recipe" layer="scenario" render={false} reason="Regression for #4170: a recipe Lando found but can't use reports its own error">
+    <Step name="report-the-recipe-error">
+      <Run runtime="library" displayCode="lando scratch:start --from ./misnamed --yes --detach --format=json" code={`{
+const recipe = (id: string, title: string) => [
+  "id: " + id, "title: " + title, "description: Example.", "version: 1.0.0",
+  "config:", '  lando: "^4"', "",
+].join("\n");
+const misnamed = join(context.testDir, "misnamed", "recipe.yml");
+const malformed = join(context.testDir, "malformed", "recipe.yml");
+yield* Effect.promise(async () => {
+  await Bun.write(misnamed, recipe("other-name", "Misnamed"));
+  await Bun.write(malformed, recipe("malformed", "[unclosed"));
+});
+const start = (ref: string) => ["lando", "scratch:start", "--from", ref, "--yes", "--detach"];
+const run = (ref: string) => ["lando", "run", "--from", ref];
+const tail = (command: readonly string[]) => (command[1] === "run" ? ["--", "true"] : []);
+const wrapped = (cause: object) => ({ _tag: "ScratchAppError", operation: "materialize", cause });
+const cases = [
+  ["./misnamed", wrapped({ _tag: "RecipeManifestValidationError", source: misnamed, issues: [{ path: ["id"] }] })],
+  ["./malformed", wrapped({ _tag: "RecipeManifestParseError", source: malformed, line: 2 })],
+  ["npm:tool-runner", wrapped({ _tag: "NotImplementedError" })],
+  ["github:acme", { _tag: "ScratchAppError", operation: "acquire" }],
+  ["./missing", { _tag: "ScratchSourceUnresolvedError" }],
+] as const;
+for (const [ref, expected] of cases) {
+  for (const command of [start(ref), run(ref)]) {
+    const result = yield* context.runCli([...command, "--format=json", ...tail(command)]);
+    expect(result.exitCode, command.join(" ")).toBe(1);
+    const last = JSON.parse(result.stdout.trim().split("\n").at(-1) ?? "");
+    const error = (last.envelope ?? last).error;
+    expect(error, command.join(" ")).toMatchObject(expected);
+    if (error.cause !== undefined) expect(error.remediation).toBe(error.cause.remediation);
+  }
+}
+for (const command of [start("./misnamed"), run("./misnamed")]) {
+  const result = yield* context.runCli([...command, ...tail(command)]);
+  expect(result.exitCode).toBe(1);
+  expect(result.stderr).toContain('Recipe id "other-name" must match the directory basename "misnamed"');
+  expect(result.stderr).toContain("source: " + misnamed);
+  expect(result.stderr).toContain('id: "other-name" must equal directory basename "misnamed"');
+}
+}`} />
     </Step>
   </Scenario>
   <Scenario id="scratch-failure-policy" layer="scenario" tags={["scenario"]} faults={["router.apply-routes"]} render={false} reason="Verify the retention policy when scratch route publication fails">

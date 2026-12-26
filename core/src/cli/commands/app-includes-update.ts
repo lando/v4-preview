@@ -24,7 +24,9 @@ import type {
   NotImplementedError,
 } from "@lando/sdk/errors";
 import type { StateStore } from "@lando/sdk/services";
+import { type UiDiffEntry, uiCallout, uiDiff, uiDocument, uiKv } from "@lando/sdk/ui";
 import { Effect, Schema } from "effect";
+import { type RenderContext, renderUiResult } from "../renderer-boundary";
 
 export type {
   IncludeUpdateEntry,
@@ -92,7 +94,6 @@ export const appIncludesUpdate = Effect.fn("AppIncludesUpdate.update")(function*
   const { filePath } = yield* findDiscoveredLandofilePath(options.cwd);
   const appRoot = dirname(filePath);
   const includes = [];
-  const composeIncludes: string[] = [];
   const inputs = yield* scopedLandofileRuntimeInputs;
   const root = yield* prepareLandofileRootLayers(appRoot, inputs);
   const { prepared, runtime } = root;
@@ -109,15 +110,13 @@ export const appIncludesUpdate = Effect.fn("AppIncludesUpdate.update")(function*
     recorder: runtime.recorder,
   };
   for (const { landofile: overlay } of prepared) {
-    const landofile = includeAcquisitionView(overlay.value);
-    includes.push(...(landofile.includes ?? []));
-    composeIncludes.push(...(landofile.include ?? []));
+    includes.push(...(includeAcquisitionView(overlay.value).includes ?? []));
   }
   return yield* updateLandofileIncludes({
     validate: validatePreparedAuthoringLayers(root, "all").pipe(Effect.asVoid),
     loadScope,
     layers: prepared,
-    landofile: { includes, include: composeIncludes },
+    landofile: { includes },
     appRoot,
     ...(options.check === true ? { check: true } : {}),
     ...(options.deps === undefined ? {} : { deps: options.deps }),
@@ -146,17 +145,70 @@ const STATUS_GLYPH: Readonly<Record<IncludeUpdateReport["entries"][number]["stat
 export const renderIncludesUpdateResult = (
   report: IncludeUpdateReport,
   _format: AppIncludesUpdateFormat = "text",
+  ctx?: RenderContext,
 ): string => {
-  const lines = [summaryLine(report)];
-  for (const entry of report.entries) {
-    lines.push(`  ${STATUS_GLYPH[entry.status]} ${entry.source} -> ${entry.resolved}`);
-  }
-  for (const source of report.removed) lines.push(`  - ${source} (removed)`);
-  if (report.entries.length === 0 && report.removed.length === 0) {
-    lines.push("  (no remote includes to lock)");
-  }
-  if (report.checkMode && report.drift) {
-    lines.push("Lockfile is out of date. Run `lando app:includes:update` to refresh it.");
-  }
-  return lines.join("\n");
+  const counts = { added: 0, updated: 0, unchanged: 0 };
+  for (const entry of report.entries) counts[entry.status] += 1;
+  const countParts = Object.entries(counts).flatMap(([status, count]) =>
+    count ? [`${count} ${status}`] : [],
+  );
+  if (report.removed.length > 0) countParts.push(`${report.removed.length} removed`);
+  const diff: UiDiffEntry[] = [
+    ...report.entries.map((entry) => ({
+      kind:
+        entry.status === "added"
+          ? ("add" as const)
+          : entry.status === "updated"
+            ? ("change" as const)
+            : ("unchanged" as const),
+      path: entry.source,
+      after: entry.resolved,
+    })),
+    ...report.removed.map((source) => ({
+      kind: "remove" as const,
+      path: source,
+    })),
+  ];
+  return renderUiResult(
+    uiDocument({
+      title: report.checkMode
+        ? report.drift
+          ? "Includes lockfile out of date"
+          : "Includes lockfile current"
+        : report.wrote
+          ? "Includes updated"
+          : "Includes checked",
+      tone: report.checkMode && report.drift ? "warn" : "ok",
+      ...(report.noNetwork ? { subtitle: "offline" } : {}),
+      blocks: [
+        ...(report.checkMode && report.drift
+          ? [uiCallout("Check mode — lockfile was not modified.", { tone: "warn", title: "Preview" })]
+          : []),
+        uiKv([
+          { label: "Lockfile", value: report.lockfilePath },
+          ...(report.requestedSources.length > 0
+            ? [{ label: "Scope", value: report.requestedSources.join(", ") }]
+            : []),
+        ]),
+        uiDiff(diff, { empty: "No remote includes to lock." }),
+      ],
+      ...(report.checkMode && report.drift ? { nextSteps: ["lando app:includes:update"] } : {}),
+      ...(countParts.length === 0 ? {} : { footer: countParts.join(", ") }),
+    }),
+    ctx,
+    () => {
+      const lines = [summaryLine(report)];
+      for (const entry of report.entries) {
+        lines.push(`  ${STATUS_GLYPH[entry.status]} ${entry.source} -> ${entry.resolved}`);
+      }
+      for (const source of report.removed) lines.push(`  - ${source} (removed)`);
+      if (report.entries.length === 0 && report.removed.length === 0) {
+        lines.push("  (no remote includes to lock)");
+      }
+      if (report.checkMode && report.drift) {
+        lines.push("Lockfile is out of date. Run `lando app:includes:update` to refresh it.");
+      }
+      return lines.join("\n");
+    },
+  );
 };

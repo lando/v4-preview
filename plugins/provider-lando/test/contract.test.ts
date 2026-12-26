@@ -1,21 +1,32 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type {
   EngineHttpRequest,
   EngineHttpResponse,
   PodmanApiClient,
 } from "@lando/container-runtime/engine-api";
+import { installBuildSecretSteps } from "@lando/container-runtime/testing/build-secret-steps";
 import {
   installSupervisedExecFixture,
   profileSnapshotPutResponse,
 } from "@lando/container-runtime/testing/exec-supervision";
 import { missingContainerStream } from "@lando/container-runtime/testing/missing-container";
-import { createsParkHolder } from "@lando/container-runtime/testing/park-holder";
+import {
+  createsParkHolder,
+  createsUnavailableImage,
+  settleContainerWait,
+} from "@lando/container-runtime/testing/park-holder";
+import { installSecretFileArchives } from "@lando/container-runtime/testing/secret-file-archives";
 import {
   type VolumeArchiveSnapshot,
   inspectNamedVolumeBinds,
   makeVolumeArchiveFakeState,
+  volumeArchiveFakeFill,
   volumeArchiveFakeReadsStdin,
+  volumeArchiveFakeRefusesMount,
   volumeArchiveFakeStart,
   volumeArchiveFakeStdin,
 } from "@lando/container-runtime/testing/volume-archive-fake";
@@ -198,8 +209,13 @@ const pulledImageInspect = (
   };
 };
 
-const makeFakeApi = () => {
+const makeFakeApi = (
+  options: { readonly info?: unknown; readonly reclaimableVolumes?: ReadonlyArray<string> } = {},
+) => {
   const networks = new Map<string, object>();
+  const reclaimableVolumes = new Map(
+    (options.reclaimableVolumes ?? []).map((name) => [name, { Name: name, Anonymous: true, Labels: {} }]),
+  );
   const configs = new Map<string, unknown>();
   const containerIds = new Map<string, string>();
   let createGeneration = 0;
@@ -212,12 +228,28 @@ const makeFakeApi = () => {
   const pulledImages = new Set<string>();
 
   const api: PodmanApiClient = {
-    info: Effect.succeed({}),
+    info: Effect.succeed(options.info ?? {}),
     ping: Effect.succeed(undefined),
     request: (request) =>
       Effect.sync((): EngineHttpResponse => {
         calls.push(request);
 
+        if (request.method === "GET" && request.path.startsWith("/libpod/volumes/json?")) {
+          return { status: 200, body: JSON.stringify([...reclaimableVolumes.values()]) };
+        }
+        if (
+          request.method === "GET" &&
+          request.path.startsWith("/libpod/volumes/") &&
+          request.path.endsWith("/json")
+        ) {
+          const name = decodeURIComponent(request.path.slice("/libpod/volumes/".length, -"/json".length));
+          const volume = reclaimableVolumes.get(name);
+          return { status: volume === undefined ? 404 : 200, body: JSON.stringify(volume ?? {}) };
+        }
+        if (request.method === "DELETE" && request.path.startsWith("/libpod/volumes/")) {
+          const name = decodeURIComponent(request.path.slice("/libpod/volumes/".length));
+          return { status: reclaimableVolumes.delete(name) ? 204 : 404, body: "" };
+        }
         const image = pulledImageInspect(pulledImages, request);
         if (image !== undefined) return image;
         if (request.path === "/info" && request.method === "GET") return engineInfoResponse();
@@ -242,6 +274,8 @@ const makeFakeApi = () => {
 
         const createdNetwork = recordNetworkCreate(request, networks);
         if (createdNetwork !== undefined) return createdNetwork;
+        if (request.method === "GET" && request.path.startsWith("/networks?"))
+          return { status: 200, body: JSON.stringify([...networks.values()]) };
         if (request.method === "GET" && request.path.startsWith("/networks/")) {
           const observed = networks.get(decodeURIComponent(request.path.slice("/networks/".length)));
           return { status: observed === undefined ? 404 : 200, body: JSON.stringify(observed ?? {}) };
@@ -259,6 +293,8 @@ const makeFakeApi = () => {
         }
         if (request.path.startsWith("/containers/create")) {
           const name = new URLSearchParams(request.path.slice(request.path.indexOf("?") + 1)).get("name");
+          if (createsUnavailableImage(request.body))
+            return { status: 500, body: JSON.stringify({ message: "image is unavailable" }) };
           if (name !== null && name.length > 0) {
             existing.add(name);
             configs.set(name, request.body);
@@ -318,9 +354,14 @@ const makeFakeApi = () => {
             status: 200,
             body: JSON.stringify({
               Id: containerIds.get(name) ?? `${name}-id`,
+              HostConfig: { RestartPolicy: { Name: "no" } },
               Config: configs.get(name),
               Mounts: inspectNamedVolumeBinds(configs.get(name), createdVolumes),
-              State: { Running: running.has(name), Status: running.has(name) ? "running" : "stopped" },
+              State: {
+                Running: running.has(name),
+                Status: running.has(name) ? "running" : "stopped",
+                ExitCode: 0,
+              },
             }),
           };
         }
@@ -350,7 +391,7 @@ const makeFakeApi = () => {
           status: 500,
           body: JSON.stringify({ error: `unhandled ${request.method} ${request.path}` }),
         };
-      }),
+      }).pipe(Effect.tap(() => settleContainerWait(request.path, { configs, running }))),
     stream: (request) => {
       calls.push(request);
       const pulled = pulledImageReference(request);
@@ -361,7 +402,7 @@ const makeFakeApi = () => {
       if (request.path.includes("/logs?")) {
         const name = decodeURIComponent(
           request.path.slice("/containers/".length, request.path.indexOf("/logs?")),
-        );
+        ).replace(/-id$/u, "");
         if (!existing.has(name)) return missingContainerStream("lando", request, name);
         if (createsParkHolder(configs.get(name))) return Stream.empty;
         return Stream.fromIterable([
@@ -385,7 +426,9 @@ const makeFakeApi = () => {
   };
 
   installSupervisedExecFixture(api);
-  return { api, calls };
+  installSecretFileArchives(api);
+  installBuildSecretSteps(api);
+  return { api, calls, reclaimableVolumes };
 };
 
 const makeFakeApiWithHooks = () => {
@@ -454,6 +497,8 @@ const makeFakeApiWithHooks = () => {
         }
         const createdNetwork = recordNetworkCreate(request, networks);
         if (createdNetwork !== undefined) return createdNetwork;
+        if (request.method === "GET" && request.path.startsWith("/networks?"))
+          return { status: 200, body: JSON.stringify([...networks.values()]) };
         if (request.method === "GET" && request.path.startsWith("/networks/")) {
           const observed = networks.get(decodeURIComponent(request.path.slice("/networks/".length)));
           return { status: observed === undefined ? 404 : 200, body: JSON.stringify(observed ?? {}) };
@@ -615,6 +660,8 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
         }
         if (request.path.startsWith("/containers/create?name=")) {
           const name = decodeURIComponent(request.path.slice("/containers/create?name=".length));
+          if (volumeArchiveFakeRefusesMount(volumeArchive, request.body))
+            return { status: 500, body: JSON.stringify({ message: "no such file or directory" }) };
           const createBody = request.body as { Cmd?: ReadonlyArray<string> } | undefined;
           let resolveStdin: (() => void) | undefined;
           const stdinDone = volumeArchiveFakeReadsStdin(createBody?.Cmd ?? [])
@@ -800,6 +847,8 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
             const volume = body?.HostConfig?.Binds?.[0]?.split(":")[0];
             const stdinBytes =
               request.stdin === undefined ? undefined : await collectAsyncBytes(request.stdin);
+            if (stdinBytes !== undefined)
+              volumeArchiveFakeFill({ state: volumeArchive, create: container?.body, bytes: stdinBytes });
             if (volume !== undefined && stdinBytes !== undefined) {
               if (body?.Cmd?.join(" ") === "sh -c cat > /data/payload") {
                 volumes.set(volume, stdinBytes);
@@ -838,6 +887,7 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
   };
 
   installSupervisedExecFixture(api);
+  installSecretFileArchives(api);
   return { api, calls };
 };
 
@@ -900,7 +950,53 @@ describe("provider-lando RuntimeProvider contract", () => {
       ),
     );
     expect(fake.calls.some((call) => call.path === "/networks/create")).toBe(true);
-    expect(fake.calls.some((call) => call.path === "/networks/lando-myapp")).toBe(true);
+    expect(fake.calls.some((call) => /^\/networks\/lando-contract-[0-9a-f]{8}$/u.test(call.path))).toBe(true);
+  });
+
+  test("passes the SDK provider contract on a verified managed Linux socket", async () => {
+    const base = await mkdtemp(join(tmpdir(), "lando-contract-managed-"));
+    try {
+      const storageDir = join(base, "runtime", "storage");
+      await mkdir(storageDir, { recursive: true });
+      const graphRoot = await realpath(storageDir);
+      const fake = makeFakeApi({
+        info: { host: { hostname: "linux-host" }, store: { graphRoot } },
+        reclaimableVolumes: ["contract-reclaim-approved", "contract-reclaim-retained"],
+      });
+      const provider = await Effect.runPromise(
+        RuntimeProvider.pipe(
+          Effect.provide(
+            makeProviderLayer({
+              sanitizeAppliedPlan: stripHostProxyRunLando,
+              platform: "linux",
+              // The contract models a set-up Linux host whatever OS runs the test.
+              providerSocketPath: "/unused/podman.sock",
+              rootlessProbes: {
+                probe: () => ({
+                  subidConfigured: true,
+                  subidRangeSufficient: true,
+                  subidRangesDisjoint: true,
+                  hasUidmapTools: true,
+                  cgroupsV2Delegated: true,
+                  xdgRuntimeDir: { base: "/unused", privateRuntimeDir: "/unused/lando", rejected: [] },
+                }),
+              },
+              runtimeStorageDir: storageDir,
+              podmanApi: fake.api,
+            }),
+          ),
+        ),
+      );
+      expect(provider.capabilities.privateStorageReclaim).toBe(true);
+      expect(provider.inspectReclaimableStorage).toBeDefined();
+      expect(provider.removeReclaimableStorage).toBeDefined();
+      await Effect.runPromise(
+        runProviderContract(provider, undefined, { privateStorageReclaim: "verified" }),
+      );
+      expect([...fake.reclaimableVolumes.keys()]).toEqual(["contract-reclaim-retained"]);
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
   });
 
   test("runs the provider start-retention contract through the managed Podman API", async () => {

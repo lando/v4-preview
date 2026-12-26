@@ -7,7 +7,7 @@ import { withProcess } from "../_support/process-runner";
 import { withEnvVar } from "../_support/temp-cwd";
 
 test.each([0, 1])(
-  "Basic config is private, secret-free and finalized after child exit %i",
+  "Basic config is private, secret-free and finalized after child exit %d",
   async (exitCode) => {
     const password = 'literal:@\\$"canary';
     const config = parseNpmRegistryConfig(

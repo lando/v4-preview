@@ -9,7 +9,7 @@ export const source = {
   authors: ["Lando Core Team"],
   tags: ["jekyll", "ruby", "static"],
   config: {
-    runtime: 4,
+    lando: "^4",
     primary: "builder",
     services: {
       builder: {

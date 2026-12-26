@@ -1,3 +1,4 @@
+import { withFreshProviderSelectionScope } from "@lando/engine/providers/selection-cache";
 import * as LandoEventService from "@lando/engine/services/event-service";
 import { RedactionService } from "@lando/redaction/service";
 import {
@@ -11,17 +12,30 @@ import {
 } from "@lando/sdk/command-result";
 import { CliCommandErrorEvent, CliCommandInitEvent, CliCommandRunEvent } from "@lando/sdk/events";
 import type { CommandCompletion } from "@lando/sdk/schema";
+import { collectSensitiveInputTokens } from "@lando/sdk/secrets";
 import { EventService, type LandoEvent, Logger, OnlineAcquisition } from "@lando/sdk/services";
 import { Cause, Clock, Context, DateTime, Effect, Exit, Option, Schema } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
 import { BUILT_IN_COMMAND_META_BY_ID } from "./built-in-command-meta";
-import { summarizeInvocationArgv, summarizeInvocationRecord } from "./invocation-summary";
+import {
+  summarizeInvocationArgv,
+  summarizeInvocationFlags,
+  summarizeInvocationRecord,
+} from "./invocation-summary";
+import { isLifecyclePreview } from "./lifecycle-preview";
+import { formatFlagDefsForCommand } from "./spec/format-capabilities";
 
 export interface CliInvocationSnapshot {
   readonly commandId: string;
   readonly argv: ReadonlyArray<string>;
   readonly args: Readonly<Record<string, unknown>>;
   readonly flags: Readonly<Record<string, unknown>>;
+  /** Resolved CLI dispatcher selections (format, renderer, color, log-level); kept separate from command flags. */
+  readonly dispatcherFlags?: Readonly<Record<string, unknown>>;
+  /** Command-declared flag specs used to prove safe non-secret lifecycle flag values; never serialized. */
+  readonly flagDefinitions?: Readonly<Record<string, unknown>>;
+  /** Command-declared arg specs used for pre-execution sensitive value registration; never serialized. */
+  readonly argDefinitions?: Readonly<Record<string, unknown>>;
   readonly cwd: string;
   readonly app?: {
     readonly kind: "user" | "global" | "scratch";
@@ -52,6 +66,8 @@ export interface NestedCommandInvocationInput {
   readonly argv: ReadonlyArray<string>;
   readonly args: Readonly<Record<string, unknown>>;
   readonly flags: Readonly<Record<string, unknown>>;
+  readonly flagDefinitions?: Readonly<Record<string, unknown>>;
+  readonly argDefinitions?: Readonly<Record<string, unknown>>;
   readonly cwd?: string;
 }
 
@@ -66,6 +82,8 @@ export const makeNestedCommandInvocation = (
         argv: input.argv,
         args: input.args,
         flags: input.flags,
+        ...(input.flagDefinitions === undefined ? {} : { flagDefinitions: input.flagDefinitions }),
+        ...(input.argDefinitions === undefined ? {} : { argDefinitions: input.argDefinitions }),
         cwd: input.cwd ?? parent?.cwd ?? invocation.cwd,
         invocationId: newInvocationId(),
         ...(parent?.invocationId === undefined ? {} : { parentInvocationId: parent.invocationId }),
@@ -113,7 +131,7 @@ const publishRedacted = Effect.fnUntraced(
   function* <A extends LandoEvent, I>(schema: Schema.Codec<A, I>, event: I) {
     const redaction = yield* RedactionService;
     const events = yield* EventService;
-    const redactor = yield* redaction.forProfile("secrets", { sourceEnv: (yield* CliInvocation).env });
+    const redactor = yield* redaction.forProfile("secrets", { hostEnv: (yield* CliInvocation).env });
     const decoded = yield* Schema.decodeUnknownEffect(schema)(
       redactValueWithPolicy(redactor, structuralRedaction(schema), event),
     );
@@ -146,24 +164,42 @@ export const runCommandLifecycle: <A, E, R>(
       ...options.invocation,
       invocationId,
     };
+    const meta = BUILT_IN_COMMAND_META_BY_ID[options.invocation.commandId];
+    const flagDefinitions =
+      options.invocation.flagDefinitions ?? (meta === undefined ? undefined : formatFlagDefsForCommand(meta));
+    const argDefinitions = options.invocation.argDefinitions ?? meta?.args;
+    const sensitiveTokens = [
+      ...collectSensitiveInputTokens(options.invocation.flags, flagDefinitions),
+      ...collectSensitiveInputTokens(options.invocation.args, argDefinitions),
+    ];
+    if (sensitiveTokens.length > 0) {
+      yield* (yield* RedactionService).registerValues(sensitiveTokens);
+    }
     const invocation = {
       commandId: options.invocation.commandId,
       argv: summarizeInvocationArgv(options.invocation.argv),
       args: summarizeInvocationRecord(options.invocation.args),
-      flags: summarizeInvocationRecord(options.invocation.flags),
+      flags: summarizeInvocationFlags(
+        options.invocation.flags,
+        flagDefinitions,
+        options.invocation.dispatcherFlags,
+      ),
       cwd: options.invocation.cwd,
       ...(options.invocation.app === undefined ? {} : { app: options.invocation.app }),
       invocationId,
       ...(parentInvocationId === undefined ? {} : { parentInvocationId }),
       timestamp: DateTime.formatIso(DateTime.makeUnsafe(startedAt)),
     };
-    yield* publishRedacted(CliCommandInitEvent, {
+    const publish = isLifecyclePreview(options.invocation.commandId, options.invocation.flags)
+      ? () => Effect.void
+      : publishRedacted;
+    yield* publish(CliCommandInitEvent, {
       _tag: `cli-${options.invocation.commandId}-init`,
       ...invocation,
     });
     if (options.onInitialized !== undefined) yield* options.onInitialized;
     const outcome = yield* Effect.exit(
-      command.pipe(
+      withFreshProviderSelectionScope(command).pipe(
         Effect.scoped,
         Effect.map((value) =>
           resolveCommandCompletion(options.invocation.commandId, value, options.completion),
@@ -178,7 +214,7 @@ export const runCommandLifecycle: <A, E, R>(
     };
     if (Exit.isSuccess(outcome)) {
       if (outcome.value._tag === "failure") {
-        yield* publishRedacted(CliCommandErrorEvent, {
+        yield* publish(CliCommandErrorEvent, {
           _tag: `cli-${options.invocation.commandId}-error`,
           ...terminal,
           exitCode: outcome.value.exitCode,
@@ -186,7 +222,7 @@ export const runCommandLifecycle: <A, E, R>(
         });
         return outcome;
       }
-      yield* publishRedacted(CliCommandRunEvent, {
+      yield* publish(CliCommandRunEvent, {
         _tag: `cli-${options.invocation.commandId}-run`,
         ...terminal,
         exitCode: outcome.value.exitCode,
@@ -197,7 +233,7 @@ export const runCommandLifecycle: <A, E, R>(
       let exitCode = 1;
       if (interrupted) exitCode = options.interruptionExitCode?.() ?? 1;
       else if (failure.kind === "typed") exitCode = options.failureExitCode?.(failure.error) ?? 1;
-      yield* publishRedacted(CliCommandErrorEvent, {
+      yield* publish(CliCommandErrorEvent, {
         _tag: `cli-${options.invocation.commandId}-error`,
         ...terminal,
         exitCode,

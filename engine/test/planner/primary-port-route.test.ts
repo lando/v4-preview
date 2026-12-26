@@ -35,6 +35,7 @@ for (const type of ["nginx", "node:22"]) {
           const registry = yield* PluginRegistry;
           return yield* planApp(
             {
+              purpose: "create",
               landofile,
               providerCapabilities: TestRuntimeProvider.capabilities,
               appRoot,

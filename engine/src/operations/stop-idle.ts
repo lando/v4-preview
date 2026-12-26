@@ -1,3 +1,4 @@
+import { stepNamesHost } from "@lando/landofile/host-code";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import type { AppPlan, EventStepPlan } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
@@ -7,7 +8,7 @@ import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
 import { acceleratedStartStopError } from "./accelerated-start-disposal.ts";
 import { cleanupAppWorkers } from "./destroy-provider.ts";
 import { eventStepLabel } from "./event-step-identity.ts";
-import type { StopAppPreflight } from "./stop-internal.ts";
+import type { StopPlan } from "./stop-internal.ts";
 
 export const idleStopEventPlan = Effect.fnUntraced(function* (
   plan: AppPlan,
@@ -26,11 +27,7 @@ export const idleStopEventPlan = Effect.fnUntraced(function* (
     }
     const runnable: EventStepPlan[] = [];
     for (const entry of entries) {
-      const step = entry.step;
-      if (
-        entry.status !== "active" ||
-        (typeof step !== "string" && "service" in step && step.service === ":host")
-      ) {
+      if (entry.status !== "active" || stepNamesHost(entry.step)) {
         runnable.push(entry);
         continue;
       }
@@ -48,10 +45,7 @@ export const idleStopEventPlan = Effect.fnUntraced(function* (
   return { ...plan, events: Object.fromEntries(filtered) };
 });
 
-export const stopIdleApp = Effect.fnUntraced(function* (
-  target: ResolvedAppTarget,
-  preflight: StopAppPreflight,
-) {
+export const stopIdleApp = Effect.fnUntraced(function* (target: ResolvedAppTarget, preflight: StopPlan) {
   // Route withdrawal belongs to the public stop and teardown callers; restart and rebuild retain routes.
   yield* cleanupAppWorkers(target.app, "stop");
   if (Option.isSome(preflight.maybeFileSync) && preflight.maybeFileSync.value.appLifecycle === undefined) {
@@ -60,5 +54,4 @@ export const stopIdleApp = Effect.fnUntraced(function* (
       discard: true,
     }).pipe(mapFailureErrors((cause) => acceleratedStartStopError(target.app, cause)));
   }
-  return { kind: "unchanged" as const };
 });

@@ -15,7 +15,7 @@ cd eleventy-demo
 lando start
 ```
 
-`--yes` skips prompts. Eleventy declares no recipe options, so the only prompt is the app name. First start builds `builder` and `web`. When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
+`--yes` skips prompts. Eleventy declares no recipe options, so the only prompt is the app name. First start builds `builder` and `web`. When the router serves HTTPS on a port other than 443, `lando info` includes that port in the URL, for example `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 Init writes a `package.json` that lists `@11ty/eleventy` as a dev dependency. When `builder` starts, it installs the project's dependencies and then runs the `start` script, `eleventy --serve --port 8080`. You don't install Eleventy yourself, and nothing is fetched through `npx`. The `builder` URL answers once that install finishes. Follow it with `lando logs --service builder`.
 
@@ -57,11 +57,11 @@ Init writes `.lando.yml` and `package.json`. Add your templates beside them.
 | Piece | What you get |
 | --- | --- |
 | `builder` | `node:lts`, port `8080`, command `[":node-install-run", "start"]`, which installs dependencies and then runs the `start` script |
-| `web` | `static:nginx` serving `_site/` from the app mounted at `/app`, one route on both schemes |
+| `web` | `static:nginx` serving `_site/` from the app mounted at `/app`, one HTTPS route |
 | Tooling | `lando eleventy` on `builder`, which runs your project's installed `eleventy` binary. The `builder` service adds `lando npm` and `lando npx` |
 | `package.json` | Private package with `@11ty/eleventy` as a dev dependency, `start` set to `eleventy --serve --port 8080`, and `build` set to `eleventy` |
 
-`builder` is the day-to-day browse target while Eleventy serves. `web` is the nginx sidecar on the app hostname. Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS.
+`builder` is the day-to-day browse target while Eleventy serves. `web` is the nginx sidecar on the app hostname. Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too.
 
 ## Init, start, and tear down
 
@@ -107,10 +107,10 @@ Init writes `.lando.yml` and `package.json`. Add your templates beside them.
 ## Destroy without surprises
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-That removes containers and networks. Volumes stay unless you pass `--volumes` or `--purge`.
+This removes containers and networks. Without `--keep-data`, Lando also deletes the app's named data volumes, including any databases stored there.
 
 ## Next
 

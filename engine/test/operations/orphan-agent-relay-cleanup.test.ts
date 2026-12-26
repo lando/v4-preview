@@ -69,7 +69,7 @@ const layerFor = (root: string) => {
     id: "lando",
     bringDownObserved: (observed: ServiceRuntimeInfo) =>
       Effect.succeed({ service: observed.service, action: "removed" as const }),
-    removeVolume: () => Effect.void,
+    removeVolume: () => Effect.succeed({ outcome: "removed" as const }),
   };
   return {
     paths,
@@ -163,5 +163,45 @@ test("orphan destroy removes agent relay and host-proxy worker state", async () 
     expect(await Bun.file(markers.ssh).exists()).toBe(false);
     expect(await Bun.file(markers.gpg).exists()).toBe(false);
     await expect(stat(join(markers.hostProxy, ".."))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+});
+
+test("a scoped orphan destroy keeps the host proxy that serves the app on another provider", async () => {
+  await withTempRoot(async (root) => {
+    // Given
+    const harness = layerFor(root);
+    await writeMarkers(root);
+    const markers = markerPaths(root);
+    const record = join(markers.hostProxy, "..", "worker.json");
+    await writeFile(
+      record,
+      JSON.stringify({
+        appId,
+        appRoot: root,
+        providerId: "docker",
+        protocolVersion: 4,
+        transport: "unix-socket",
+        socketPath: "unused-test-socket",
+        pid: 2_147_483_647,
+        controlToken: "test-control",
+        shimPath: "unused-test-shim",
+        startedAt: "2026-01-01T00:00:00Z",
+        sessionId: "test-session",
+        token: "test-token",
+        configDigest: "test-digest",
+      }),
+      { mode: 0o600 },
+    );
+
+    // When
+    const result = await Effect.runPromise(
+      withResolvedCwd(root, destroyApp({ providerId, yes: true })).pipe(Effect.provide(harness.layer)),
+    );
+
+    // Then
+    expect(result.servicesDestroyed).toEqual(["web"]);
+    expect(await Bun.file(markers.ssh).exists()).toBe(false);
+    expect(await Bun.file(markers.gpg).exists()).toBe(false);
+    expect(await Bun.file(record).exists()).toBe(true);
   });
 });

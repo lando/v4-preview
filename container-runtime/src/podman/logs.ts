@@ -129,8 +129,10 @@ export const logs = (
               Effect.map((observed) => {
                 switch (observed._tag) {
                   case "not-running":
-                    return observed.containerState !== "absent" && selected?.strategy === "follow"
-                      ? Stream.fail(serviceNotRunning(ctx, service.name, observed.containerState))
+                    return observed.container.containerState !== "absent" && selected?.strategy === "follow"
+                      ? Stream.fail(
+                          serviceNotRunning(ctx, { plan, service: service.name }, observed.container),
+                        )
                       : Stream.empty;
                   case "inconclusive":
                     return Stream.failCause(cause);

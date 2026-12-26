@@ -1,18 +1,23 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { ServiceExecError } from "@lando/sdk/errors";
 import type { AppPlanBase, ContainerHelperTarget } from "@lando/sdk/schema";
-import type { ExecTarget, ProviderError } from "@lando/sdk/services";
-import { Effect, Schema } from "effect";
+import type { ExecContainerEnded, ExecTarget, ProviderError } from "@lando/sdk/services";
+import { Effect, Option, Schema } from "effect";
 import { containerHelperDelivery } from "./container-helper.ts";
 import { hasContainerHelperMount } from "./container-helper-mount-proof.ts";
-import type { EngineHttpApi, ProviderErrorContext } from "./engine-api.ts";
+import { type EngineHttpApi, type ProviderErrorContext, isSuccessStatus } from "./engine-api.ts";
 import { serviceNotRunning } from "./engine-errors.ts";
 import { terminalSizeArgument } from "./exec-control.ts";
-import { InspectMounts, InspectState, type NotRunningState, notRunningState } from "./exec-refusal.ts";
+import {
+  InspectMounts,
+  InspectState,
+  type NotRunningContainer,
+  notRunningContainer,
+} from "./exec-refusal.ts";
 import type { ResolveContainerHelper } from "./log-source-binding.ts";
 import { serviceContainerName } from "./plan.ts";
 import { EXEC_UMASK_COMPENSATION, EXEC_UMASK_IF_ZERO_FLAG } from "./podman/exec-umask.ts";
-import { runObservationFromInspectState } from "./run-observation.ts";
+import { restartCountFromInspect, runObservationFromInspectState } from "./run-observation.ts";
 
 /** The helper options every supervised exec needs from its provider assembly. */
 export interface SupervisedTargetOptions {
@@ -50,8 +55,24 @@ const Container = Schema.Struct({
   Mounts: Schema.optionalKey(InspectMounts),
   // A proxy can rewrite the bind source it reports, so the create-time label proves the delivery.
   Config: Schema.optionalKey(
-    Schema.Struct({ Labels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) }),
+    Schema.Struct({
+      Labels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+      StopSignal: Schema.optionalKey(Schema.Unknown),
+    }),
   ),
+  RestartCount: Schema.optionalKey(Schema.Unknown),
+});
+const decodeContainer = Schema.decodeUnknownOption(Schema.fromJsonString(Container));
+
+/** One run of a container: a restart keeps the container id but starts a new run. */
+interface ContainerInstance {
+  readonly startedAt: string | undefined;
+  readonly restartCount: number | undefined;
+}
+
+const containerInstance = (container: typeof Container.Type): ContainerInstance => ({
+  startedAt: container.State?.StartedAt,
+  restartCount: restartCountFromInspect(container),
 });
 
 export interface SupervisedTarget {
@@ -59,6 +80,7 @@ export interface SupervisedTarget {
   readonly containerId: string;
   /** The container path of the helper this CLI delivered. */
   readonly helper: string;
+  readonly instance: ContainerInstance;
 }
 
 /**
@@ -73,8 +95,8 @@ export const inspectSupervisedTarget = (
 ): Effect.Effect<SupervisedTarget, ProviderError> =>
   Effect.gen(function* () {
     const { api, resolveContainerHelper, helperTarget } = options;
-    const notRunning = (containerState: "absent" | NotRunningState) =>
-      serviceNotRunning(scope.ctx, scope.target.service, containerState);
+    const notRunning = (container: NotRunningContainer) =>
+      serviceNotRunning(scope.ctx, { plan, service: scope.target.service }, container);
     if (
       api?.request === undefined ||
       api.stream === undefined ||
@@ -86,7 +108,7 @@ export const inspectSupervisedTarget = (
       method: "GET",
       path: `/containers/${encodeURIComponent(serviceContainerName(plan, scope.target.service))}/json`,
     });
-    if (response.status === 404) return yield* Effect.fail(notRunning("absent"));
+    if (response.status === 404) return yield* Effect.fail(notRunning({ containerState: "absent" }));
     if (response.status < 200 || response.status >= 300)
       return yield* Effect.fail(supervisionFailure(scope, "container-inspect"));
     const container = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Container))(response.body).pipe(
@@ -94,7 +116,7 @@ export const inspectSupervisedTarget = (
     );
     if (scope.target.expectedContainerId !== undefined && container.Id !== scope.target.expectedContainerId)
       return yield* Effect.fail(supervisionFailure(scope, "container-identity-changed"));
-    const stopped = notRunningState(runObservationFromInspectState(container.State).status);
+    const stopped = notRunningContainer(container);
     if (stopped !== undefined) return yield* Effect.fail(notRunning(stopped));
     const helper = yield* resolveContainerHelper(helperTarget).pipe(
       mapFailures(
@@ -117,7 +139,61 @@ export const inspectSupervisedTarget = (
       )
     )
       return yield* Effect.fail(supervisionFailure(scope, "helper-mount-missing"));
-    return { api, containerId: container.Id, helper: delivery.executable };
+    return {
+      api,
+      containerId: container.Id,
+      helper: delivery.executable,
+      instance: containerInstance(container),
+    };
+  });
+
+const instanceEnded = (
+  preflight: ContainerInstance,
+  container: typeof Container.Type,
+): ExecContainerEnded | undefined => {
+  const status = runObservationFromInspectState(container.State).status;
+  switch (status) {
+    case "running":
+    case "paused":
+    case "unknown": {
+      const current = containerInstance(container);
+      return current.startedAt !== preflight.startedAt || current.restartCount !== preflight.restartCount
+        ? { state: status }
+        : undefined;
+    }
+    case "absent":
+    case "created":
+    case "restarting":
+    case "removing":
+    case "exited":
+    case "dead":
+      return { state: status };
+    default:
+      return status satisfies never;
+  }
+};
+
+/**
+ * A failed or undecodable inspection does not prove the run ended.
+ */
+export const supervisedInstanceEnded = (
+  target: SupervisedTarget,
+): Effect.Effect<ExecContainerEnded | undefined> =>
+  Effect.suspend(() => {
+    const request = target.api.request;
+    if (request === undefined) return Effect.succeed(undefined);
+    return request({
+      method: "GET",
+      path: `/containers/${encodeURIComponent(target.containerId)}/json`,
+    }).pipe(
+      Effect.map((response): ExecContainerEnded | undefined => {
+        if (response.status === 404) return { state: "absent" };
+        if (!isSuccessStatus(response.status)) return undefined;
+        const container = decodeContainer(response.body);
+        return Option.isSome(container) ? instanceEnded(target.instance, container.value) : undefined;
+      }),
+      Effect.catch(() => Effect.succeed(undefined)),
+    );
   });
 
 /**

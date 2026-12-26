@@ -1,3 +1,4 @@
+import { commandText, folderLine } from "@lando/landofile/host-code-text";
 import { resolveServiceRef } from "@lando/landofile/tooling-input";
 import {
   type NormalizedToolingStep,
@@ -40,13 +41,16 @@ import { Effect, Option, Result, Schema, type Scope } from "effect";
 import { launcherServicesForPlan } from "../planner/effective-tooling.ts";
 import { isLauncherMarker } from "../planner/launchers.ts";
 import { missingProjectApproval } from "../project-approval/authorize.ts";
+import { reportApprovals } from "../project-approval/masking.ts";
 import { admitRecordedApp, planAppKind } from "../providers/app-placement.ts";
 import { runtimeProviderService } from "../runtime/bootstrap-layer-support.ts";
 import { appliedAppPlan, selectCommandIdentity } from "../services/execution-identity.ts";
 import { validateHostShellSteps } from "../services/host-shell-validation.ts";
-import { runHostToolingWith } from "../services/host-tooling-engine.ts";
+import { resolveHostSteps, runHostToolingWith } from "../services/host-tooling-engine.ts";
 import { withShellRedactionTokens } from "../services/shell-runner.ts";
+import { commandTakingArguments } from "../tooling/argument-placement.ts";
 import { compileToolingLauncher } from "../tooling/launchers.ts";
+import { checkToolingService, toolingServiceSelection } from "../tooling/service-target.ts";
 import type { ToolingShellBindings } from "../tooling/task-shape.ts";
 import { idleContainerState } from "./event-step-availability.ts";
 import { publishNodePackageManagerWarning } from "./node-package-manager-warning.ts";
@@ -58,7 +62,7 @@ const POSITIONAL_PARAMETER = /\$(?:@|[1-9]|\{(?:@|[1-9]))/u;
 const shellCommand = (command: string, args: ReadonlyArray<string>): ReadonlyArray<string> => [
   "sh",
   "-c",
-  POSITIONAL_PARAMETER.test(command) ? command : `${command} "$@"`,
+  args.length === 0 || POSITIONAL_PARAMETER.test(command) ? command : `${command} "$@"`,
   "lando-tooling",
   ...args,
 ];
@@ -72,7 +76,7 @@ interface InvocationOptions {
   readonly user?: string;
   readonly cwd?: string;
   readonly env?: import("@lando/sdk/schema").Environment;
-  readonly agentEnvAllowlist?: ReadonlyArray<string>;
+  readonly agentEnvAllowlist: ReadonlyArray<string>;
   readonly tty?: boolean;
   readonly hostTerminal?: HostTerminal;
   readonly stdinStream?: ToolingInvocation["stdinStream"];
@@ -101,7 +105,7 @@ export const stepInvocation = (
     ...(Object.keys(step.env).length === 0 && options.env === undefined
       ? {}
       : { env: { ...step.env, ...options.env } }),
-    ...(options.agentEnvAllowlist === undefined ? {} : { agentEnvAllowlist: options.agentEnvAllowlist }),
+    agentEnvAllowlist: options.agentEnvAllowlist,
     ...(options.tty === undefined ? {} : { tty: options.tty }),
     ...(options.hostTerminal === undefined ? {} : { hostTerminal: options.hostTerminal }),
     ...(options.stdinStream === undefined ? {} : { stdinStream: options.stdinStream }),
@@ -123,7 +127,7 @@ export interface CompiledTooling {
    * Service a bare `pre-`/`post-` bracket step inherits, forced only when such a step runs.
    * Undefined keeps the primary-service default.
    */
-  readonly bracketService: Result.Result<string | undefined, ToolingInputError>;
+  readonly bracketService: Result.Result<string | undefined, ToolingInputError | ToolingExecError>;
   readonly invocations: ReadonlyArray<CompiledToolingInvocation>;
   readonly redactionTokens: readonly string[];
 }
@@ -156,8 +160,8 @@ export interface CompileToolingInput extends Omit<InvocationOptions, "args"> {
   readonly lookupKey: string;
   readonly task: ToolingTaskShape;
   readonly source: ToolingSource;
-  /** Generated execution-scoped secret bindings from the resolved task shape. */
   readonly bindings?: ToolingShellBindings;
+  readonly serviceExpressions?: Parameters<typeof toolingServiceSelection>[0]["serviceExpressions"];
 }
 
 /**
@@ -167,7 +171,7 @@ export interface CompileToolingInput extends Omit<InvocationOptions, "args"> {
 export const compileToolingInvocations = Effect.fnUntraced(function* (
   input: CompileToolingInput,
   plan?: AppPlanBase,
-): Effect.fn.Return<CompiledTooling, ToolingCompileError | ToolingInputError> {
+): Effect.fn.Return<CompiledTooling, ToolingCompileError | ToolingInputError | ToolingExecError> {
   const normalized = yield* Effect.fromResult(
     normalizeToolingTask(input.lookupKey, input.task, input.source),
   );
@@ -181,11 +185,32 @@ export const compileToolingInvocations = Effect.fnUntraced(function* (
     );
   }
   const { values, argv } = admitted;
+  const check = (
+    service: string | undefined,
+    path: readonly (string | number)[],
+    ref: NormalizedToolingStep["service"],
+  ) =>
+    plan === undefined
+      ? Result.succeed(service)
+      : checkToolingService(plan, {
+          tool: input.name,
+          service,
+          selection: toolingServiceSelection(input, path, ref),
+        });
   const invocations = yield* Effect.forEach(
     normalized.steps,
-    (step, index): Effect.Effect<CompiledToolingInvocation, ToolingInputError | ToolingCompileError> =>
+    (
+      step,
+      index,
+    ): Effect.Effect<CompiledToolingInvocation, ToolingInputError | ToolingCompileError | ToolingExecError> =>
       Effect.gen(function* () {
         const service = yield* Effect.fromResult(resolveServiceRef(step.service, values, normalized));
+        const authoredStep = input.task.cmds?.[index];
+        const path =
+          typeof authoredStep === "object" && authoredStep.service !== undefined
+            ? ["cmds", index, "service"]
+            : ["service"];
+        yield* Effect.fromResult(check(service, path, step.service));
         const loweredArgv =
           plan === undefined ||
           step.argv === undefined ||
@@ -203,32 +228,53 @@ export const compileToolingInvocations = Effect.fnUntraced(function* (
                 ),
               );
         const bound = input.bindings?.commands.get(input.task.cmd !== undefined ? "cmd" : `cmds.${index}`);
-        const clash = Object.entries(bound ?? {}).find(([name, ref]) => {
+        const clash = Object.entries(bound ?? {}).find(([name, binding]) => {
           const existing =
             input.env !== undefined && Object.hasOwn(input.env, name) ? input.env[name] : undefined;
-          return (
-            existing !== undefined &&
-            !(Schema.is(SecretRef)(existing) && existing.reference === ref.reference)
+          if (existing === undefined) return false;
+          if (typeof binding === "string") return true;
+          return !(
+            binding._tag === "SecretRef" &&
+            Schema.is(SecretRef)(existing) &&
+            existing.reference === binding.reference
           );
         });
         if (clash !== undefined)
           return yield* Effect.fail(
             new ToolingCompileError({
               tool: input.name,
-              message: `Cannot lower the secret reference in ${input.name}: the generated binding ${clash[0]} is already set in the invocation environment.`,
+              message: `Cannot bind tooling data in ${input.name}: the generated binding ${clash[0]} is already set in the invocation environment.`,
               remediation: `Remove ${clash[0]} from the environment passed to ${input.name}; Lando owns that generated name.`,
             }),
           );
+        const args = index === normalized.steps.length - 1 ? argv : [];
+        const onHost = service === ":host";
+        const cmd =
+          args.length === 0 || step.argv !== undefined || (!onHost && POSITIONAL_PARAMETER.test(step.cmd))
+            ? step.cmd
+            : yield* Effect.fromResult(
+                Result.mapError(
+                  commandTakingArguments(step.cmd, onHost ? "bun" : "posix"),
+                  (ending) =>
+                    new ToolingCompileError({
+                      tool: input.name,
+                      message: `Cannot pass arguments to ${input.name}: Lando adds the flags and args a task doesn't read to its last command, but this one ends with ${ending}.`,
+                      remediation:
+                        "Say where they go with {{ flags.<name> }} or {{ args.<name> }}, or with {{ raw }} when the task declares neither. Or end the task with the command that takes them.",
+                    }),
+                ),
+              );
         return stepInvocation(
           input.name,
           {
             ...step,
+            cmd,
             ...(loweredArgv === undefined ? {} : { argv: loweredArgv }),
             ...(service === undefined ? {} : { resolvedService: service }),
           },
           {
             ...input,
-            args: index === normalized.steps.length - 1 ? argv : [],
+            args,
             ...(bound === undefined ? {} : { env: { ...input.env, ...bound } }),
           },
         );
@@ -241,7 +287,9 @@ export const compileToolingInvocations = Effect.fnUntraced(function* (
   }
   return {
     normalized,
-    bracketService: bracketServiceFor(normalized, values),
+    bracketService: Result.flatMap(bracketServiceFor(normalized, values), (service) =>
+      check(service, ["service"], normalized.service),
+    ),
     invocations,
     redactionTokens: admitted.redactionTokens,
   };
@@ -297,6 +345,36 @@ export interface ExecuteToolingInput<E = never> {
   readonly prepareContainerStep?: PrepareContainerStep<E>;
 }
 
+/** Nobody can approve these commands here, so say what each one would have run. */
+const unapprovedTooling = Effect.fnUntraced(function* ({
+  plan,
+  tool,
+  invocations,
+}: Pick<ExecuteToolingInput, "plan" | "tool" | "invocations">) {
+  const report = yield* reportApprovals;
+  const hosted = invocations.filter(({ service }) => service === ":host");
+  return yield* missingProjectApproval(
+    plan.root,
+    report([
+      {
+        kind: "tooling-command",
+        file: plan.metadata.source,
+        path: ["tooling", tool],
+        describe: (text) => [
+          `Run when you use \`lando ${text.quoted(tool)}\``,
+          ...hosted.flatMap((invocation) => [
+            ...resolveHostSteps(invocation).flatMap((step) => {
+              const words = step.argv.length === 0 ? "" : commandText(step.argv);
+              return text.lines(step.kind === "shell" ? `${step.source} ${words}`.trimEnd() : words);
+            }),
+            folderLine(text, invocation.cwd, "caller"),
+          ]),
+        ],
+      },
+    ]),
+  );
+});
+
 /**
  * Runs compiled invocations in authored order, stopping at the first non-zero exit. A
  * non-zero exit is the task's result, not a failure, so the accumulated streams travel
@@ -309,17 +387,7 @@ export const executeToolingInvocations = Effect.fnUntraced(function* <E = never>
   ToolingExecutionError | E,
   ToolingEngine | RuntimeProviderRegistry | EnvironmentValueResolver | Scope.Scope
 > {
-  const authorizeHost =
-    input.authorizeHost ??
-    Effect.fail(
-      missingProjectApproval(input.plan.root, [
-        {
-          kind: "tooling-command",
-          file: input.plan.metadata.source,
-          path: ["tooling", input.tool],
-        },
-      ]),
-    );
+  const authorizeHost = input.authorizeHost ?? unapprovedTooling(input);
   if (input.invocations.some(({ service }) => service === ":host")) yield* authorizeHost;
   const session = yield* (yield* EnvironmentValueResolver).openSession();
   // Running-command defaults come from the applied plan: a container created

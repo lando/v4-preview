@@ -15,7 +15,7 @@ import { withCwd } from "../_support/temp-cwd.ts";
 
 const buildConfigService = (): Context.Service.Shape<typeof ConfigService> => {
   const config: GlobalConfig = {
-    defaultProviderId: ProviderId.make("lando"),
+    defaultProvider: ProviderId.make("lando"),
     telemetry: { enabled: false },
   } as GlobalConfig;
   const load = Effect.succeed(config);
@@ -153,7 +153,7 @@ describe("doctor() contributed checks", () => {
         ]),
     });
     const registryThatMustNotConstruct = makeTestRuntimeProviderRegistry({
-      ...buildRegistry(),
+      base: buildRegistry(),
       select: () => Effect.die("registry.select() must not run after a preemptive plugin report"),
     });
 

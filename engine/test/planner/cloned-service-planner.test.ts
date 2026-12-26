@@ -21,7 +21,7 @@ import type {
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Cause, Effect, Option, Predicate, Schema } from "effect";
 
-import { LOG_SOURCES_EXTENSION_KEY, SERVICE_FEATURES_EXTENSION_KEY } from "../../src/planner/extensions.ts";
+import { SERVICE_FEATURES_EXTENSION_KEY } from "../../src/planner/extensions.ts";
 import * as Registry from "../../src/plugins/registry.ts";
 import { LANDO_BASE_DEFAULT_FEATURE_IDS } from "../../src/services/base/lando.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
@@ -189,7 +189,7 @@ const planWithClone = (
   Effect.gen(function* () {
     const landofile = yield* compileTestLandofile(document, "/srv/clones");
     return yield* planApp(
-      { landofile, providerCapabilities },
+      { purpose: "create", landofile, providerCapabilities },
       Registry.layerWith({ app: false, user: false }, [pluginFor(feature)]),
     );
   });
@@ -514,7 +514,7 @@ describe("cloned services in a planned app", () => {
         selectors: { names: ["web"] },
         apply: (ctx) =>
           Effect.sync(() => {
-            ctx.forEachSelected((service) => service.addBuildStep(credentialedStep));
+            ctx.forEachMutable((service) => service.addBuildStep(credentialedStep));
           }),
       } satisfies AppFeatureDefinition,
     ],
@@ -542,6 +542,32 @@ describe("cloned services in a planned app", () => {
     },
   );
 
+  const claimedStep: ServiceBuildStepIntent = { id: "authored-artifact:9", phase: "build", command: "env" };
+  test.each([
+    [
+      "addBuildStep",
+      {
+        id: "test.step",
+        priority: 500,
+        selectors: { names: ["web"] },
+        apply: (ctx) =>
+          Effect.sync(() => {
+            ctx.forEachMutable((service) => service.addBuildStep(claimedStep));
+          }),
+      } satisfies AppFeatureDefinition,
+    ],
+    ["addClonedService", cloneFeature({ ...cloneRequest, extraBuildSteps: [claimedStep] })],
+  ] as const)("an app feature's %s cannot claim an authored step's build secrets", async (_path, feature) => {
+    const exit = await Effect.runPromiseExit(
+      planWithClone({ name: "clones", services: { web: { type: "cloned:3.22" } } }, feature, {
+        ...TestRuntimeProvider.capabilities,
+        artifactBuild: true,
+      }),
+    );
+    if (exit._tag !== "Failure") throw new Error("expected planning to fail");
+    expect(Cause.pretty(exit.cause)).toContain("authored-artifact:9");
+  });
+
   test("clones carry no log sources and keep their own extra build steps last", async () => {
     const extraStep: ServiceBuildStepIntent = {
       id: "clone.extra",
@@ -566,7 +592,6 @@ describe("cloned services in a planned app", () => {
     expect(buildSteps(parent).some((step) => (step.id ?? "").startsWith("lando-log-redirect"))).toBe(true);
 
     expect(clone.logSources).toBeUndefined();
-    expect(clone.extensions).not.toHaveProperty(LOG_SOURCES_EXTENSION_KEY);
     const inheritedIds = buildSteps(parent)
       .filter((step) => !(step.id ?? "").startsWith("lando-log-redirect"))
       .map((step) => step.id);

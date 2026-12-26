@@ -32,7 +32,7 @@ const planned = (options: {
   readonly feature?: boolean;
 }) => {
   const config = Schema.decodeUnknownSync(GlobalConfig)(
-    options.selected === undefined ? {} : { defaultRouterService: options.selected },
+    options.selected === undefined ? {} : { defaultRouter: options.selected },
   );
   const registry = Layer.effect(
     PluginRegistry,
@@ -54,11 +54,14 @@ const planned = (options: {
         loadAppFeature: (id) =>
           id === "mail"
             ? Effect.succeed({
-                id: "mail",
-                priority: 100,
-                selectors: { names: ["web"] },
-                requires: { globalServices: ["mail-service"] },
-                apply: () => Effect.void,
+                pluginId: "test",
+                definition: {
+                  id: "mail",
+                  priority: 100,
+                  selectors: { names: ["web"] },
+                  requires: { globalServices: ["mail-service"] },
+                  apply: () => Effect.void,
+                },
               })
             : original.loadAppFeature(id),
       }),
@@ -223,7 +226,7 @@ test("#1941 restart/rebuild admission prepares a router without globals before s
 const selectionReason = new ProxyError({
   message: "Router service missing is not installed.",
   proxyId: "missing",
-  remediation: "Install a RouterService plugin or configure `defaultRouterService` to an installed id.",
+  remediation: "Install a RouterService plugin or configure `defaultRouter` to an installed id.",
 });
 const missingRouter = makeUnavailableRouter(selectionReason);
 

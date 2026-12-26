@@ -10,6 +10,7 @@ import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-s
 import {
   TEMP_PODMAN_ROOT_SETUP_ARGS,
   bindTempRootObservation,
+  markTempRootDirectory,
   retireTempRoots,
   tempPodmanRootEnv,
 } from "@lando/engine/testing/temp-root-retirement";
@@ -102,6 +103,7 @@ async function startIdentityProxy(target: string, hostname: string) {
 
 async function allocateWorkspace(realSocket: string) {
   const directory = await mkdtemp(join(tmpdir(), "ldr-engine-identity-"));
+  await markTempRootDirectory(directory);
   const endpoint = join(directory, "engine.sock");
   await symlink(realSocket, endpoint);
   const env = {
@@ -142,7 +144,6 @@ async function allocateWorkspace(realSocket: string) {
 const app = (name: string) =>
   [
     `name: ${name}`,
-    "runtime: 4",
     "provider: podman",
     "router:",
     "  enabled: false",
@@ -330,7 +331,11 @@ test.skipIf(socket === undefined && process.env.LANDO_GUIDE_E2E !== "1")(
             yield* startApp(scenario, name);
             const read = yield* bindTempRootObservation(workspace.real);
             const before = yield* read;
-            const envelope = yield* accepted(scenario, ["poweroff"], workspace.proxyEnv(proxy.socketPath));
+            const envelope = yield* accepted(
+              scenario,
+              ["poweroff", "--yes"],
+              workspace.proxyEnv(proxy.socketPath),
+            );
             const result = Schema.decodeUnknownSync(
               Schema.Struct({
                 apps: Schema.Array(

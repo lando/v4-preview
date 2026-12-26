@@ -1,5 +1,4 @@
-import { isMcpEntryAuthorized, isMcpToolingAuthorized, makeMcpAllowPolicy } from "@lando/mcp/catalog";
-import { MCP_DEFAULT_ALLOWLIST } from "@lando/mcp/generated-allowlist";
+import { isMcpEntryAuthorized, isMcpToolingAuthorized } from "@lando/mcp/catalog";
 import { boundDiagnostics, pluginDiagnostics } from "@lando/mcp/service";
 import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
 import { Effect, Option } from "effect";
@@ -11,6 +10,7 @@ import {
   type McpCommandRegistry,
   type ResolvedMcpOptions,
   defaultIdsOf,
+  mcpAllowPolicyOf,
   pendingAllowanceDiagnostics,
 } from "./mcp-registry";
 
@@ -20,15 +20,11 @@ export const listMcpCatalog = Effect.fnUntraced(function* (
   pending: readonly string[],
 ) {
   const redaction = yield* Effect.serviceOption(RedactionService);
-  const sourceEnv = (yield* CliInvocation).env;
+  const hostEnv = (yield* CliInvocation).env;
   const redactor = Option.isSome(redaction)
-    ? yield* redaction.value.forProfile("secrets", { sourceEnv })
-    : createStandaloneRedactor("secrets", { sourceEnv });
-  const policy = makeMcpAllowPolicy({
-    defaults: MCP_DEFAULT_ALLOWLIST,
-    allow: options.allow,
-    deny: options.deny,
-  });
+    ? yield* redaction.value.forProfile("secrets", { hostEnv })
+    : createStandaloneRedactor("secrets", { hostEnv });
+  const policy = mcpAllowPolicyOf(options);
   const toolingIds = new Set(
     options.tooling
       ? [

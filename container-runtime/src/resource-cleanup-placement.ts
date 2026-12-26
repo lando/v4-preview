@@ -21,7 +21,7 @@ export const checkCleanupPlacement = (input: {
   const [first] = holdings;
   // No owner kind reaches the provider layer and `--root` refuses an existing folder, so name both
   // forms: either forgets this root's records for that provider and removes nothing there.
-  const forgetCommand = `Run \`lando destroy --provider=${providerId} --yes\` from ${root}, or \`lando destroy --root ${root} --provider=${providerId} --yes\` if that folder is gone, to forget Lando's records`;
+  const forgetCommand = `Run \`lando destroy --provider=${providerId} --keep-data --yes\` from ${root}, or \`lando destroy --root ${root} --provider=${providerId} --keep-data --yes\` if that folder is gone, to forget Lando's records`;
   if (first !== undefined && !owned.some(requested)) {
     const { engine: recorded } = first;
     const diagnosis = foreignEngineDiagnosis({
@@ -55,6 +55,7 @@ export const checkCleanupPlacement = (input: {
     });
     return {
       appId: resource.appId,
+      kind: resource.kind,
       resource: resource.nativeName,
       reason: diagnosis.message,
       remediation: diagnosis.remediation,

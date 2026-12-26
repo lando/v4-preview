@@ -380,7 +380,18 @@
           "service-lando.php.db-client",
           "service-lando.adminer.wire",
           "service-lando.phpmyadmin.wire",
-          "service-lando.nginx.php-fpm.wire"
+          "service-lando.nginx.php-fpm.wire",
+          "service-lando.xhgui.wire"
+        ],
+        "commands": [
+          {
+            "id": "profile:list",
+            "summary": "List the PHP requests and scripts XHProf profiled, newest first."
+          },
+          {
+            "id": "profile:show",
+            "summary": "Show which functions took the time in a PHP profile, and what called them."
+          }
         ],
         "globalServices": [
           {
@@ -438,7 +449,8 @@
           "service-lando.static",
           "service-lando.tomcat",
           "service-lando.valkey",
-          "service-lando.varnish"
+          "service-lando.varnish",
+          "service-lando.xhgui"
         ],
         "serviceTypes": [
           "apache",
@@ -465,9 +477,6 @@
           "mssql:2019",
           "mssql:2022",
           "mysql",
-          "mysql:8.0",
-          "mysql:8.4",
-          "mysql:9.7",
           "nginx",
           "node",
           "node:lts",
@@ -506,7 +515,8 @@
           "valkey",
           "varnish",
           "varnish:6",
-          "varnish:7"
+          "varnish:7",
+          "xhgui"
         ]
       },
       "description": "The opinionated `lando` service base.",
@@ -527,10 +537,12 @@
       "contributes": {
         "commands": [
           {
+            "destructive": "when-needed",
             "id": "db:import",
             "summary": "Import a database dump into a service."
           },
           {
+            "destructive": "when-needed",
             "id": "db:export",
             "summary": "Export a database dump from a service."
           },
@@ -544,18 +556,24 @@
             "summary": "List database snapshots and recovery points."
           },
           {
+            "destructive": "when-needed",
             "id": "db:snapshots:prune",
             "summary": "Preview or apply database snapshot retention."
           },
           {
+            "destructive": "when-needed",
             "id": "db:restore",
             "summary": "Restore a database service from a snapshot."
           },
           {
+            "destructive": "when-needed",
             "id": "db:reset",
             "summary": "Reset a database service to an empty state."
           },
           {
+            "destructive": {
+              "acknowledgeWith": "yes"
+            },
             "id": "db:creds:apply",
             "summary": "Preview or repair credentials for a running database service."
           },

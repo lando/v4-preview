@@ -14,10 +14,10 @@ const newerCause = new StateStoreError({
   reason: "newer-version",
   operation: "get",
   path: "/data/app-data-identity/owner-demo.json",
-  storedVersion: 2,
-  supportedVersion: 1,
+  storedVersion: 3,
+  supportedVersion: 2,
   remediation:
-    "State at /data/app-data-identity/owner-demo.json was written by a newer Lando (envelope version 2; this Lando supports 1). Run that newer Lando or upgrade. Leave the file in place.",
+    "State at /data/app-data-identity/owner-demo.json was written by a newer Lando (envelope version 3; this Lando supports 2). Run that newer Lando or upgrade. Leave the file in place.",
 });
 
 const failingStore = Layer.succeed(

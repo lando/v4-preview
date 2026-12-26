@@ -1,17 +1,25 @@
+import { basename } from "node:path";
+import { folderAppName } from "@lando/landofile/app-name";
 import { authoredSourceDocument } from "@lando/landofile/authored-literal";
+import { landofileLayerPaths } from "@lando/landofile/layers";
 import { provenanceOf } from "@lando/landofile/provenance";
 import {
   acquireLandofileRootLayers,
   composeLandofileRootLayers,
   finishLoadStage,
 } from "@lando/landofile/service";
-import { mapFailures } from "@lando/sdk/command-result";
+import { mapFailures, structuralRedaction } from "@lando/sdk/command-result";
 import { ConfigError, LandofileWriteValidationError } from "@lando/sdk/errors";
 import { encodeLandofileSourceValue } from "@lando/sdk/landofile";
-import { LandofileShape, LandofileSourceValue, validationIssue } from "@lando/sdk/schema";
+import {
+  LandofileShape,
+  LandofileSourceValue,
+  parseConfigSelector,
+  validationIssue,
+} from "@lando/sdk/schema";
 import { LandofileService } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
-import { selectConfigValue } from "../config-write/selector.ts";
+import { authoredMasking, readConfigValue } from "../config-write/selector.ts";
 import { loadUserLandofile } from "../landofile/app-resolution.ts";
 import {
   type LandofileRedactionValues,
@@ -72,8 +80,10 @@ const attachRedaction = Effect.fnUntraced(function* (...parts: LandofileRedactio
 });
 
 export const appConfigView = Effect.fn("AppOperation.configView")(function* (options: AppConfigViewOptions) {
-  const source = options.source ?? "resolved";
   const selector = options.subcommand === "get" ? (options.key ?? options.path) : options.path;
+  const first = selector ? parseConfigSelector(selector)?.[0] : undefined;
+  const variant = first?._tag === "Key" && first.key === "variants";
+  const source = options.source ?? (options.subcommand === "get" && variant ? "raw" : "resolved");
   if (options.subcommand === "get" && selector === undefined)
     return yield* Effect.fail(
       new LandofileWriteValidationError({
@@ -98,15 +108,21 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
         const acquired = yield* acquireLandofileRootLayers(appRoot, inputs);
         const layers = yield* Effect.forEach(acquired.sources, ({ source, layer }) =>
           Effect.gen(function* () {
-            const encoded = yield* sourceValue(source.value);
+            // Variant paths address authored fields, not the transport envelope around !override.
+            const tree = variant ? source.value : yield* sourceValue(source.value);
             const selected =
               selector === undefined
-                ? encoded
-                : yield* Effect.fromResult(selectConfigValue(encoded, selector, source.file));
+                ? tree
+                : yield* readConfigValue(tree, selector, source.file, {
+                    ...authoredMasking,
+                    native: variant,
+                  });
             const document =
               selected === undefined
                 ? undefined
-                : yield* Schema.decodeUnknownEffect(LandofileSourceValue)(selected).pipe(Effect.orDie);
+                : yield* Schema.decodeUnknownEffect(LandofileSourceValue)(
+                    variant ? yield* sourceValue(selected) : selected,
+                  ).pipe(Effect.orDie);
             return {
               layer: layer.layer,
               file: source.file,
@@ -152,8 +168,21 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
       );
       const redactionTokens = yield* attachRedaction(...sourceValues);
       const landofile = yield* sourceValue(composed.merged.value);
-      if (selector === undefined) return { source, landofile, redactionTokens };
-      const selected = yield* Effect.fromResult(selectConfigValue(landofile, selector, canonicalFile));
+      if (selector === undefined)
+        return {
+          source,
+          app:
+            typeof composed.merged.value.name === "string"
+              ? composed.merged.value.name
+              : yield* folderAppName(appRoot),
+          landofile,
+          redactionTokens,
+          layerFiles: composed.sources.map(({ source }) => basename(source.file)),
+        };
+      const selected = yield* readConfigValue(landofile, selector, canonicalFile, {
+        ...authoredMasking,
+        native: false,
+      });
       return {
         source,
         ...projection,
@@ -168,13 +197,21 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
       const provenance = provenanceOf(loadedLandofile);
       const { substring: redactionTokens } = yield* registerResolvedLandofileRedaction(loadedLandofile);
       const metadata = {
-        app: landofile.name ?? "",
+        app: landofile.name,
         sources: provenance?.includeSources ?? [],
         redactionTokens,
       };
       if (selector === undefined) {
+        // Provenance also contains includes and tooling fragments. Match only
+        // loaded root files, in precedence order, without rediscovering them.
+        const files = new Set(provenance?.documents.filter((doc) => !doc.include).map((doc) => doc.file));
+        const layerFiles = landofileLayerPaths(loadedLandofile.context.appRoot)
+          .flatMap(({ yamlPath, typescriptPath }) => [yamlPath, typescriptPath])
+          .filter((file) => files.has(file))
+          .map((file) => basename(file));
         return {
           source,
+          layerFiles,
           ...metadata,
           landofile,
           pendingPaths: loadedLandofile.pendingSites.map(({ path }) => path),
@@ -192,9 +229,9 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
             }),
         ),
       );
-      const selected = yield* Effect.fromResult(
-        selectConfigValue(encoded, selector, provenance?.landofilePath ?? ""),
-      );
+      const selected = yield* readConfigValue(encoded, selector, provenance?.landofilePath ?? "", {
+        policy: structuralRedaction(LandofileShape),
+      });
       return {
         source,
         ...metadata,

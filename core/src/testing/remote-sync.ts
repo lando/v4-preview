@@ -468,7 +468,8 @@ export const makeTestDataset = () =>
           });
           return { accelerated: false, sizeBytes: expectedBytes.byteLength };
         }),
-      transferStream: (spec) => {
+      prepareServiceTransfer: () => Effect.die("remote sync contracts never prepare a service transfer"),
+      transferWithProgress: (spec) => {
         const progress: DataTransferProgress = {
           phase: "completed",
           transferredBytes: expectedBytes.byteLength,
@@ -490,6 +491,7 @@ export const makeTestDataset = () =>
           ownerKey: planAppIdentity(plan).ownerKey,
         }),
       restore: () => Effect.void,
+      upgradeVolume: () => Effect.void,
       listSnapshots: () => Effect.succeed([]),
       resolveSnapshot: (reference, _scope) =>
         Effect.fail(
@@ -552,7 +554,7 @@ export const makeTestDataset = () =>
               ),
             );
           yield* dataMover
-            .transferStream({
+            .transferWithProgress({
               from: { _tag: "serviceCmd", app, service, command: ["dump"] },
               to: artifact,
             })

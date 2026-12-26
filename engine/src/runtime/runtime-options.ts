@@ -85,7 +85,7 @@ export const resolveRuntimeLogging = (
 ): RuntimeLogging => {
   const raw = options.logLevel ?? options.config?.logLevel;
   const logLevel = raw === undefined || !isLogLevel(raw) ? undefined : raw;
-  const rendererMode = normalizeLibraryRendererMode(options.renderer ?? options.config?.renderer);
+  const rendererMode = normalizeLibraryRendererMode(options.renderer ?? options.config?.defaultRenderer);
   const structured = rendererMode === "json" && logLevel !== undefined && logLevel !== "none";
   if (options.logger === "pretty" && (logLevel === undefined || logLevel === "none")) {
     return { loggerMode: "pretty", logLevel: undefined, structured: false };
@@ -96,7 +96,11 @@ export const resolveRuntimeLogging = (
   return { loggerMode: "pretty", logLevel, structured };
 };
 
-/** The host receives verified source locations, with no authored command text or secrets. */
+/**
+ * Decides on what a project asks to use. Each item's `detail` is ready to show: control characters are
+ * written out, and only the secret values of the user's own environment are masked. It can still hold a
+ * secret that the project itself contains, so don't log it.
+ */
 export type HostProjectApproval = (
   request: Pick<HostApprovalRequiredError, "appRoot" | "items">,
 ) => boolean | Promise<boolean>;
@@ -173,7 +177,10 @@ export interface NormalizedPluginPolicy {
   readonly externalImports: boolean;
 }
 
-export const normalizePluginPolicy = (plugins: RuntimePluginOptions | undefined): NormalizedPluginPolicy => {
+export const normalizePluginPolicy = (
+  plugins: RuntimePluginOptions | undefined,
+  configDisables: readonly string[] = [],
+): NormalizedPluginPolicy => {
   const rawPolicy = plugins?.policy;
   const policy =
     rawPolicy === undefined ? undefined : typeof rawPolicy === "string" ? { mode: rawPolicy } : rawPolicy;
@@ -181,7 +188,7 @@ export const normalizePluginPolicy = (plugins: RuntimePluginOptions | undefined)
     policy?.mode ??
     (policy?.discovery === undefined && plugins?.discovery === undefined ? "explicit" : "discovery");
   const discovery = policy?.discovery ?? plugins?.discovery;
-  const disables = [...(plugins?.disable ?? []), ...(policy?.disable ?? [])];
+  const disables = [...configDisables, ...(plugins?.disable ?? []), ...(policy?.disable ?? [])];
   const system = mode === "discovery" ? (discovery?.system ?? true) : false;
   const user = mode === "discovery" ? (discovery?.user ?? true) : false;
   const app = mode === "discovery" ? (discovery?.app ?? true) : false;

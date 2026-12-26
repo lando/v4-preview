@@ -17,6 +17,7 @@ export const providerFaults = {
     remediation: fields.remediation,
     service: "web",
     target: "host",
+    probeRole: "readiness",
   }),
   PlanReplanRequiredError: new Errors.PlanReplanRequiredError({ ...fields, app: "test-start" }),
   EnvironmentValueResolutionError: new Errors.EnvironmentValueResolutionError({
@@ -28,6 +29,10 @@ export const providerFaults = {
     ...fields,
     storeId: "test-store",
     reason: "locked",
+  }),
+  SecretsUnavailableError: new Errors.SecretsUnavailableError({
+    ...fields,
+    failures: [{ ...fields, _tag: "SecretNotFoundError", id: "database-password", services: ["web"] }],
   }),
   SecretReferenceInvalidError: new Errors.SecretReferenceInvalidError({ ...fields, reference: "secret:" }),
   ArtifactBuildError: new Errors.ArtifactBuildError(fields),

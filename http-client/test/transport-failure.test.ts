@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { HttpTrustError, type HttpTrustErrorKind, RedirectError } from "@lando/sdk/errors";
+import { HttpTimeoutError, HttpTrustError, type HttpTrustErrorKind, RedirectError } from "@lando/sdk/errors";
 import { transportFailure, transportReason, trustRemediation } from "../src/transport-failure.ts";
 
 const errno = (code: string): Error => Object.assign(new Error(`connect ${code}`), { code });
@@ -54,7 +54,7 @@ test("classifies a RedirectError cause as the redirect reason", () => {
     urlOrigin: "https://origin.test",
     reason: "private",
     targetHost: "mirror.internal",
-    remediation: "Set network.redirects.allowPrivateHosts.",
+    remediation: "Set outboundRedirects.allowPrivateHosts.",
   });
   // When / Then it keeps its own category instead of becoming an unclassified transport failure.
   expect(transportFailure(cause)).toEqual({ reason: "redirect" });
@@ -79,10 +79,22 @@ test.each([
   // When / Then the shared remedy is usable text that does not send every kind to a CA.
   const remedy = trustRemediation(kind);
   expect(remedy.trim().length).toBeGreaterThan(0);
-  if (kind === "missing-custom-ca") expect(remedy).toContain("network.ca.certs");
-  if (kind === "certificate-invalid") expect(remedy).not.toContain("network.ca.certs");
+  if (kind === "missing-custom-ca") expect(remedy).toContain("tls.ca.certs");
+  if (kind === "certificate-invalid") expect(remedy).not.toContain("tls.ca.certs");
   if (kind === "blocked-endpoint") {
     expect(remedy).toContain("blocked");
     expect(remedy).not.toContain("refused the request");
   }
+});
+
+test("classifies an HttpTimeoutError cause as the timeout reason", () => {
+  const cause = new HttpTimeoutError({
+    message: "Request to https://stall.test timed out.",
+    urlOrigin: "https://stall.test",
+    phase: "headers",
+    timeoutMs: 30_000,
+    remediation: "Check that https://stall.test is reachable, then retry.",
+  });
+  expect(transportReason(cause)).toEqual({ reason: "timeout", transportCode: undefined });
+  expect(transportFailure(cause)).toEqual({ reason: "timeout" });
 });

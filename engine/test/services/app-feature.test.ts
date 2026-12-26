@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { AppFeatureContext, AppFeatureDefinition, ServiceAppMountIntent } from "@lando/sdk/services";
-import { Cause, Effect, Exit, Option } from "effect";
+import { Cause, Duration, Effect, Exit, Option, Schema } from "effect";
 import {
   type AppFeatureServiceDraft,
   type ComposeAppFeature,
@@ -16,6 +16,8 @@ const draft = (over: Partial<AppFeatureServiceDraft> & { serviceName: string }):
   ...(over.framework === undefined ? {} : { framework: over.framework }),
   featureIds: over.featureIds ?? [],
   normalizedConfig: over.normalizedConfig ?? {},
+  ...(over.resolutionMetadata === undefined ? {} : { resolutionMetadata: over.resolutionMetadata }),
+  ...(over.connection === undefined ? {} : { connection: over.connection }),
   name: over.serviceName as AppFeatureServiceDraft["name"],
   type: over.serviceType ?? "node",
   provider: (over.provider ?? "test") as AppFeatureServiceDraft["provider"],
@@ -65,7 +67,7 @@ describe("composeAppFeatures activation gating", () => {
       id: "app.init",
       priority: 100,
       selectors: { names: ["web"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.setInit(!init))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.setInit(!init))),
     };
     // When
     await run(inputFor([service], [feature(initFeature)]));
@@ -80,7 +82,7 @@ describe("composeAppFeatures activation gating", () => {
       id: "app.init",
       priority: 100,
       selectors: { names: ["web"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.setInit(init))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.setInit(init))),
     };
     // When
     await run(inputFor([service], [feature(initFeature)]));
@@ -96,7 +98,7 @@ describe("composeAppFeatures activation gating", () => {
         id: `app.init.${init}`,
         priority: 100,
         selectors: { names: ["web"] },
-        apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.setInit(init))),
+        apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.setInit(init))),
       }),
     );
     // When
@@ -127,7 +129,7 @@ describe("composeAppFeatures activation gating", () => {
       selectors: { types: ["php"] },
       apply: (ctx) =>
         Effect.sync(() => {
-          ctx.forEachSelected((service) => service.addEnv("MAIL_HOST", "mailpit.global.internal"));
+          ctx.forEachMutable((service) => service.addEnv("MAIL_HOST", "mailpit.global.internal"));
         }),
     };
 
@@ -150,7 +152,7 @@ describe("composeAppFeatures activation gating", () => {
       apply: (ctx) =>
         Effect.sync(() => {
           calls.push("applied");
-          ctx.forEachSelected((service) => service.addEnv("X", "1"));
+          ctx.forEachMutable((service) => service.addEnv("X", "1"));
         }),
     };
 
@@ -173,7 +175,7 @@ describe("composeAppFeatures activation gating", () => {
       selectors: { names: ["php", "php2"] },
       apply: (ctx) =>
         Effect.sync(() => {
-          ctx.forEachSelected((service) => service.addEnv("BOTH", "1"));
+          ctx.forEachMutable((service) => service.addEnv("BOTH", "1"));
         }),
     };
 
@@ -191,7 +193,7 @@ describe("composeAppFeatures selectors", () => {
     const all: AppFeatureDefinition = {
       id: "all",
       priority: 100,
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("ALL", "1"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("ALL", "1"))),
     };
 
     const result = await run(inputFor(services, [feature(all)]));
@@ -210,7 +212,7 @@ describe("composeAppFeatures selectors", () => {
       id: "union",
       priority: 100,
       selectors: { types: ["php"], framework: ["drupal"], names: ["php"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("U", "1"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("U", "1"))),
     };
 
     const result = await run(inputFor(services, [feature(f)]));
@@ -227,7 +229,7 @@ describe("composeAppFeatures selectors", () => {
       id: "by-feature",
       priority: 100,
       selectors: { hasFeature: ["lando.app-mount"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("HF", "1"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("HF", "1"))),
     };
 
     const result = await run(inputFor(services, [feature(f)]));
@@ -241,7 +243,7 @@ describe("composeAppFeatures selectors", () => {
       id: "empty",
       priority: 100,
       selectors: { types: ["php"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("E", "1"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("E", "1"))),
     };
 
     const exit = await runExit(inputFor(services, [feature(f)]));
@@ -265,7 +267,7 @@ describe("composeAppFeatures selectors", () => {
       id: "from-config",
       priority: 100,
       selectors: { fromConfig: "{{ services.smtp.config.targets }}" },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("FC", "1"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("FC", "1"))),
     };
     const resolveFromConfig: ComposeAppFeaturesInput["resolveFromConfig"] = () => Effect.succeed(["php"]);
 
@@ -290,7 +292,7 @@ describe("composeAppFeatures selectors", () => {
           fromConfig:
             '{{ app.name == "myapp" && env.LANDO_TEST_SELECTOR_TARGET == "php" ? vars.targets : [] }}',
         },
-        apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("FC_CONTEXT", "1"))),
+        apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("FC_CONTEXT", "1"))),
       };
 
       const result = await run(inputFor(services, [feature(f, { targets: ["php"] })]));
@@ -314,7 +316,7 @@ describe("composeAppFeatures idempotency and conflicts", () => {
       selectors: { types: ["php"] },
       apply: (ctx) =>
         Effect.sync(() => {
-          ctx.forEachSelected((s) => {
+          ctx.forEachMutable((s) => {
             s.addEnv("K", "v");
             s.addEnv("K", "v");
           });
@@ -333,13 +335,13 @@ describe("composeAppFeatures idempotency and conflicts", () => {
       id: "a",
       priority: 100,
       selectors: { types: ["php"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("K", "one"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("K", "one"))),
     };
     const b: AppFeatureDefinition = {
       id: "b",
       priority: 200,
       selectors: { types: ["php"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("K", "two"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("K", "two"))),
     };
 
     const exit = await runExit(inputFor(services, [feature(a), feature(b)]));
@@ -356,7 +358,7 @@ describe("composeAppFeatures idempotency and conflicts", () => {
       id: "overwrite",
       priority: 100,
       selectors: { types: ["php"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("K", "feature"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("K", "feature"))),
     };
 
     const exit = await runExit(inputFor(services, [feature(f)]));
@@ -371,13 +373,13 @@ describe("composeAppFeatures idempotency and conflicts", () => {
       id: "a",
       priority: 100,
       selectors: { types: ["php"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.setCommand(["one"]))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.setCommand(["one"]))),
     };
     const b: AppFeatureDefinition = {
       id: "b",
       priority: 200,
       selectors: { types: ["php"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.setCommand(["two"]))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.setCommand(["two"]))),
     };
 
     const exit = await runExit(inputFor(services, [feature(a), feature(b)]));
@@ -390,6 +392,64 @@ describe("composeAppFeatures idempotency and conflicts", () => {
         expect(error.field).toBe("command");
       }
     }
+  });
+
+  test("setCommand with differing projectUser options raises MutationConflict", async () => {
+    const services = [draft({ serviceName: "php", serviceType: "php" })];
+    const a: AppFeatureDefinition = {
+      id: "a",
+      priority: 100,
+      selectors: { types: ["php"] },
+      apply: (ctx) =>
+        Effect.sync(() => ctx.forEachMutable((s) => s.setCommand(["serve"], { projectUser: true }))),
+    };
+    const b: AppFeatureDefinition = {
+      id: "b",
+      priority: 200,
+      selectors: { types: ["php"] },
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.setCommand(["serve"]))),
+    };
+
+    const exit = await runExit(inputFor(services, [feature(a), feature(b)]));
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
+      expect(error._tag).toBe("MutationConflict");
+      if (error._tag === "MutationConflict") {
+        expect(error.field).toBe("command");
+      }
+    }
+  });
+
+  test("setCommand treats omitted, undefined, and runtime false projectUser as equal", async () => {
+    const services = [draft({ serviceName: "php", serviceType: "php" })];
+    const omitted: AppFeatureDefinition = {
+      id: "omitted",
+      priority: 100,
+      selectors: { types: ["php"] },
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.setCommand(["serve"]))),
+    };
+    const explicitUndefined: AppFeatureDefinition = {
+      id: "explicit-undefined",
+      priority: 200,
+      selectors: { types: ["php"] },
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.setCommand(["serve"], {}))),
+    };
+    const runtimeFalse: AppFeatureDefinition = {
+      id: "runtime-false",
+      priority: 300,
+      selectors: { types: ["php"] },
+      apply: (ctx) =>
+        Effect.sync(() =>
+          ctx.forEachMutable((s) => Reflect.apply(s.setCommand, s, [["serve"], { projectUser: false }])),
+        ),
+    };
+
+    await run(inputFor(services, [feature(omitted), feature(explicitUndefined), feature(runtimeFalse)]));
+
+    expect(services[0]?.command).toEqual(["serve"]);
+    expect(services[0]?.launcherProjectUser).not.toBe(true);
   });
 
   test("divergent setAppMount writes across features raise MutationConflict", async () => {
@@ -405,13 +465,13 @@ describe("composeAppFeatures idempotency and conflicts", () => {
       id: "a",
       priority: 100,
       selectors: { types: ["php"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.setAppMount(appMount("/a")))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.setAppMount(appMount("/a")))),
     };
     const b: AppFeatureDefinition = {
       id: "b",
       priority: 200,
       selectors: { types: ["php"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.setAppMount(appMount("/b")))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.setAppMount(appMount("/b")))),
     };
 
     const exit = await runExit(inputFor(services, [feature(a), feature(b)]));
@@ -428,13 +488,13 @@ describe("composeAppFeatures idempotency and conflicts", () => {
       id: "a",
       priority: 100,
       selectors: { types: ["php"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.setCommand(["serve"]))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.setCommand(["serve"]))),
     };
     const b: AppFeatureDefinition = {
       id: "b",
       priority: 200,
       selectors: { types: ["php"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.setCommand(["serve"]))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.setCommand(["serve"]))),
     };
 
     const exit = await runExit(inputFor(services, [feature(a), feature(b)]));
@@ -449,7 +509,7 @@ describe("composeAppFeatures idempotency and conflicts", () => {
       id: "overwrite",
       priority: 100,
       selectors: { types: ["php"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.setCommand(["feature"]))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.setCommand(["feature"]))),
     };
 
     const exit = await runExit(inputFor(services, [feature(f)]));
@@ -485,7 +545,8 @@ describe("composeAppFeatures cycle detection", () => {
       _tag: "CycleDetected",
       cycle: ["feat-a", "feat-b", "feat-c"],
       message: "App features form a mutation cycle: feat-a -> feat-b -> feat-c",
-      remediation: "Break the mutual app-feature mutation so no two features mutate each other's triggers.",
+      remediation:
+        "Declare or narrow each feature's mutates to the services it actually writes, or break the mutual mutation so no two features write each other's trigger services.",
     });
   });
 
@@ -499,14 +560,14 @@ describe("composeAppFeatures cycle detection", () => {
       priority: 100,
       activatedBy: { services: { type: "alpha" } },
       selectors: { types: ["beta"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("A", "1"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("A", "1"))),
     };
     const b: AppFeatureDefinition = {
       id: "feat-b",
       priority: 200,
       activatedBy: { services: { type: "beta" } },
       selectors: { types: ["alpha"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("B", "1"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("B", "1"))),
     };
 
     const exit = await runExit(inputFor(services, [feature(a), feature(b)]));
@@ -529,12 +590,311 @@ describe("composeAppFeatures cycle detection", () => {
       priority: 100,
       activatedBy: { services: { type: "php" } },
       selectors: { types: ["php"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("S", "1"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("S", "1"))),
     };
 
     const exit = await runExit(inputFor(services, [feature(f)]));
 
     expect(Exit.isSuccess(exit)).toBe(true);
+  });
+
+  test("two broad-read, narrow-mutate features do not form a cycle", async () => {
+    // Given: each feature selects (reads) every service but declares writes
+    // only to its own trigger type, the adminer/nginx shape from #3982.
+    const services = [
+      draft({ serviceName: "alpha", serviceType: "alpha" }),
+      draft({ serviceName: "beta", serviceType: "beta" }),
+    ];
+    const wire = (id: string, priority: number, own: string): AppFeatureDefinition => ({
+      id,
+      priority,
+      activatedBy: { services: { type: own } },
+      mutates: { types: [own] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          // Reads every selected view; writes only its own type.
+          expect(ctx.selected.map((view) => view.serviceName)).toEqual(["alpha", "beta"]);
+          ctx.forEachMutable((service) => {
+            if (service.service.serviceType === own) service.addEnv("WIRED", id);
+          });
+        }),
+    });
+
+    const result = await run(
+      inputFor(services, [feature(wire("feat-a", 100, "alpha")), feature(wire("feat-b", 200, "beta"))]),
+    );
+
+    expect(services[0]?.environment.WIRED).toBe("feat-a");
+    expect(services[1]?.environment.WIRED).toBe("feat-b");
+    expect(result.activatedFeatures.map((f) => f.id)).toEqual(["feat-a", "feat-b"]);
+    expect(result.activatedFeatures.map((f) => f.selectedServices)).toEqual([
+      ["alpha", "beta"],
+      ["alpha", "beta"],
+    ]);
+  });
+
+  test("declared mutual mutation still cycles even when selection is broader", async () => {
+    const services = [
+      draft({ serviceName: "alpha", serviceType: "alpha" }),
+      draft({ serviceName: "beta", serviceType: "beta" }),
+    ];
+    const a: AppFeatureDefinition = {
+      id: "feat-a",
+      priority: 100,
+      activatedBy: { services: { type: "alpha" } },
+      mutates: { types: ["beta"] },
+      apply: () => Effect.void,
+    };
+    const b: AppFeatureDefinition = {
+      id: "feat-b",
+      priority: 200,
+      activatedBy: { services: { type: "beta" } },
+      mutates: { types: ["alpha"] },
+      apply: () => Effect.void,
+    };
+
+    const exit = await runExit(inputFor(services, [feature(a), feature(b)]));
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      expect(Option.getOrThrow(Cause.findErrorOption(exit.cause))._tag).toBe("CycleDetected");
+    }
+  });
+});
+
+describe("composeAppFeatures mutates declaration", () => {
+  test("a write outside the declared mutates set fails with UndeclaredMutation", async () => {
+    const services = [
+      draft({ serviceName: "alpha", serviceType: "alpha" }),
+      draft({ serviceName: "beta", serviceType: "beta" }),
+    ];
+    const f: AppFeatureDefinition = {
+      id: "feat-a",
+      priority: 100,
+      activatedBy: { services: { type: "alpha" } },
+      mutates: { types: ["alpha"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          ctx.select("beta")?.addEnv("NOPE", "1");
+        }),
+    };
+
+    const exit = await runExit(inputFor(services, [feature(f)]));
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
+      expect(error).toMatchObject({
+        _tag: "UndeclaredMutation",
+        feature: "feat-a",
+        service: "beta",
+      });
+      expect(error.remediation).toContain("mutates");
+    }
+    expect(services[1]?.environment.NOPE).toBeUndefined();
+  });
+
+  test("reading a selected-but-unwritable service view is allowed", async () => {
+    const services = [
+      draft({ serviceName: "alpha", serviceType: "alpha" }),
+      draft({ serviceName: "beta", serviceType: "beta" }),
+    ];
+    const seen: string[] = [];
+    const f: AppFeatureDefinition = {
+      id: "feat-a",
+      priority: 100,
+      activatedBy: { services: { type: "alpha" } },
+      mutates: { types: ["alpha"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          const beta = ctx.select("beta")?.service;
+          if (beta !== undefined) seen.push(beta.serviceType);
+          ctx.forEachMutable((service) => {
+            seen.push(service.service.serviceType);
+            service.addEnv("OK", "1");
+          });
+        }),
+    };
+
+    const exit = await runExit(inputFor(services, [feature(f)]));
+
+    expect(Exit.isSuccess(exit)).toBe(true);
+    expect(seen).toEqual(["beta", "alpha"]);
+    expect(services[0]?.environment.OK).toBe("1");
+  });
+
+  test("mutates matching an unselected service is a typed selector error", async () => {
+    const services = [
+      draft({ serviceName: "alpha", serviceType: "alpha" }),
+      draft({ serviceName: "beta", serviceType: "beta" }),
+    ];
+    const f: AppFeatureDefinition = {
+      id: "feat-a",
+      priority: 100,
+      activatedBy: { services: { type: "alpha" } },
+      selectors: { types: ["alpha"] },
+      mutates: { types: ["alpha", "beta"] },
+      apply: () => Effect.void,
+    };
+
+    const exit = await runExit(inputFor(services, [feature(f)]));
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
+      expect(error._tag).toBe("SelectorMatchedNothing");
+      expect(error.message).toContain("beta");
+      expect(error.remediation).toContain("mutates");
+    }
+  });
+
+  test("mutates matching nothing is a read-only pass, not an error", async () => {
+    const services = [draft({ serviceName: "alpha", serviceType: "alpha" })];
+    const seen: string[] = [];
+    const f: AppFeatureDefinition = {
+      id: "reader",
+      priority: 100,
+      activatedBy: { services: { type: "alpha" } },
+      mutates: { types: ["beta"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          seen.push(...ctx.selected.map((view) => view.serviceName));
+        }),
+    };
+
+    const result = await run(inputFor(services, [feature(f)]));
+
+    expect(seen).toEqual(["alpha"]);
+    expect(result.activatedFeatures[0]?.selectedServices).toEqual(["alpha"]);
+    expect(services[0]?.environment).toEqual({});
+  });
+
+  test("omitted mutates keeps the whole selection writable", async () => {
+    const services = [
+      draft({ serviceName: "alpha", serviceType: "alpha" }),
+      draft({ serviceName: "beta", serviceType: "beta" }),
+    ];
+    const f: AppFeatureDefinition = {
+      id: "all",
+      priority: 100,
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("ALL", "1"))),
+    };
+
+    const result = await run(inputFor(services, [feature(f)]));
+
+    expect(result.activatedFeatures[0]?.selectedServices).toEqual(["alpha", "beta"]);
+    expect(services.every((s) => s.environment.ALL === "1")).toBe(true);
+  });
+
+  test("a clone parent must be selected but need not be in mutates", async () => {
+    const services = [
+      draft({ serviceName: "alpha", serviceType: "alpha" }),
+      draft({ serviceName: "beta", serviceType: "beta" }),
+    ];
+    const f: AppFeatureDefinition = {
+      id: "cloner",
+      priority: 100,
+      activatedBy: { services: { type: "alpha" } },
+      mutates: { types: ["alpha"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          ctx.addClonedService({ from: "beta", name: "beta-sidecar", command: ["run"] });
+        }),
+    };
+
+    const result = await run(inputFor(services, [feature(f)]));
+
+    expect(result.clones).toMatchObject([{ feature: "cloner", from: "beta", name: "beta-sidecar" }]);
+  });
+
+  test("cloning an unselected but existing service fails with a typed clone error", async () => {
+    const services = [
+      draft({ serviceName: "alpha", serviceType: "alpha" }),
+      draft({ serviceName: "beta", serviceType: "beta" }),
+    ];
+    const f: AppFeatureDefinition = {
+      id: "cloner",
+      priority: 100,
+      activatedBy: { services: { type: "alpha" } },
+      selectors: { types: ["alpha"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          ctx.addClonedService({ from: "beta", name: "beta-sidecar", command: ["run"] });
+        }),
+    };
+
+    const exit = await runExit(inputFor(services, [feature(f)]));
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
+      expect(error).toMatchObject({
+        _tag: "CloneError",
+        feature: "cloner",
+        service: "beta-sidecar",
+        from: "beta",
+        reason: "unselected-parent",
+      });
+      expect(error.remediation).toContain("selectors");
+    }
+  });
+
+  test("a swallowed undeclared-mutation refusal still fails planning", async () => {
+    const services = [
+      draft({ serviceName: "alpha", serviceType: "alpha" }),
+      draft({ serviceName: "beta", serviceType: "beta" }),
+    ];
+    const f: AppFeatureDefinition = {
+      id: "feat-a",
+      priority: 100,
+      activatedBy: { services: { type: "alpha" } },
+      mutates: { types: ["alpha"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          try {
+            ctx.select("beta")?.addEnv("NOPE", "1");
+          } catch {
+            // Swallowed: planning must still refuse.
+          }
+          ctx.select("alpha")?.addEnv("PARTIAL", "1");
+        }),
+    };
+
+    const exit = await runExit(inputFor(services, [feature(f)]));
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
+      expect(error).toMatchObject({ _tag: "UndeclaredMutation", feature: "feat-a", service: "beta" });
+    }
+    expect(services[1]?.environment.NOPE).toBeUndefined();
+  });
+
+  test("a swallowed mutation-conflict refusal still fails planning", async () => {
+    const services = [draft({ serviceName: "alpha", serviceType: "alpha" })];
+    const f: AppFeatureDefinition = {
+      id: "feat-a",
+      priority: 100,
+      apply: (ctx) =>
+        Effect.sync(() => {
+          ctx.forEachMutable((service) => {
+            service.setCommand(["one"]);
+            try {
+              service.setCommand(["two"]);
+            } catch {
+              // Swallowed: planning must still refuse.
+            }
+          });
+        }),
+    };
+
+    const exit = await runExit(inputFor(services, [feature(f)]));
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
+      expect(error).toMatchObject({ _tag: "MutationConflict", feature: "feat-a", service: "alpha" });
+    }
   });
 });
 
@@ -546,14 +906,14 @@ describe("composeAppFeatures requires aggregation", () => {
       priority: 100,
       selectors: { types: ["php"] },
       requires: { globalServices: ["mailpit"], providerCapabilities: ["sharedCrossAppNetwork"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("MAIL", "1"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("MAIL", "1"))),
     };
     const tracing: AppFeatureDefinition = {
       id: "tracing",
       priority: 200,
       selectors: { types: ["php"] },
       requires: { globalServices: ["mailpit", "otel"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("OTEL", "1"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("OTEL", "1"))),
     };
 
     const result = await run(inputFor(services, [feature(mailpit), feature(tracing)]));
@@ -570,7 +930,7 @@ describe("composeAppFeatures requires aggregation", () => {
       activatedBy: { services: { type: "php" } },
       selectors: { types: ["php"] },
       requires: { globalServices: ["mailpit"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("X", "1"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("X", "1"))),
     };
 
     const result = await run(inputFor(services, [feature(phpOnly)]));
@@ -590,12 +950,214 @@ describe("composeAppFeatures ordering and schema decode", () => {
       apply: (ctx: AppFeatureContext) =>
         Effect.sync(() => {
           order.push(id);
-          ctx.forEachSelected((s) => s.addEnv(id, "1"));
+          ctx.forEachMutable((s) => s.addEnv(id, "1"));
         }),
     });
 
     await run(inputFor(services, [feature(mk("late", 200)), feature(mk("early", 100))]));
 
     expect(order).toEqual(["early", "late"]);
+  });
+});
+
+describe("composeAppFeatures read-only views (#4025)", () => {
+  test("stray writes through selected, select, forEachMutable, and config throw and leave drafts untouched", async () => {
+    const sharedStorage = { store: "composer-cache", target: "/cache", readOnly: false };
+    const callerConfig = { nested: { port: 8080 } };
+    const web = draft({
+      serviceName: "web",
+      serviceType: "php",
+      featureIds: ["lando.system"],
+      normalizedConfig: { type: "php", storage: [sharedStorage] },
+      resolutionMetadata: { "example/policy": { family: "debian" } },
+      connection: {
+        family: "postgres",
+        port: 5432,
+        creds: { user: "app", password: "secret", database: "app" },
+      },
+    });
+    const db = draft({ serviceName: "db", serviceType: "postgres" });
+
+    for (const mutateView of [
+      (ctx: AppFeatureContext) => {
+        Object.assign(ctx.config, { nested: { port: 9999 } });
+      },
+      (ctx: AppFeatureContext) => {
+        Object.assign((ctx.config as { nested: { port: number } }).nested, { port: 9999 });
+      },
+      (ctx: AppFeatureContext) => {
+        const view = ctx.selected[0];
+        if (view === undefined) throw new Error("Missing selected view");
+        Object.assign(view.normalizedConfig, { port: 9000 });
+      },
+      (ctx: AppFeatureContext) => {
+        const creds = ctx.select("web")?.service.connection?.creds;
+        if (creds === undefined) throw new Error("Missing connection creds");
+        Object.assign(creds, { user: "pwned" });
+      },
+      (ctx: AppFeatureContext) => {
+        ctx.forEachMutable((mutators) => {
+          (mutators.service.featureIds as string[]).push("injected");
+        });
+      },
+      (ctx: AppFeatureContext) => {
+        const metadata = ctx.selected[0]?.resolutionMetadata;
+        if (metadata === undefined) throw new Error("Missing resolutionMetadata");
+        Object.assign(metadata, { "example/injected": true });
+      },
+      (ctx: AppFeatureContext) => {
+        const storage = ctx.selected[0]?.normalizedConfig.storage?.[0];
+        if (storage === undefined || typeof storage !== "object") throw new Error("Missing storage entry");
+        Object.assign(storage, { readOnly: true });
+      },
+    ]) {
+      const mutator: AppFeatureDefinition = {
+        id: "stray-writer",
+        priority: 100,
+        selectors: { names: ["web"] },
+        apply: (ctx) =>
+          Effect.sync(() => {
+            mutateView(ctx);
+          }),
+      };
+
+      const exit = await runExit(inputFor([web, db], [feature(mutator, callerConfig)]));
+
+      expect(Exit.isFailure(exit)).toBe(true);
+      if (Exit.isFailure(exit)) {
+        const defect = Cause.findDefect(exit.cause);
+        expect(defect._tag).toBe("Success");
+        if (defect._tag === "Success") expect(defect.success).toBeInstanceOf(TypeError);
+      }
+      expect(web.normalizedConfig).not.toHaveProperty("port");
+      expect(web.connection?.creds.user).toBe("app");
+      expect(web.featureIds).toEqual(["lando.system"]);
+      expect(web.resolutionMetadata).toEqual({ "example/policy": { family: "debian" } });
+      expect(sharedStorage.readOnly).toBe(false);
+      expect(Object.isFrozen(sharedStorage)).toBe(false);
+      expect(Object.isFrozen(web.normalizedConfig)).toBe(false);
+      expect(callerConfig).toEqual({ nested: { port: 8080 } });
+      expect(Object.isFrozen(callerConfig)).toBe(false);
+    }
+  });
+
+  test("reuses one copied, deep-frozen view per service across selected, select, forEachMutable, and features", async () => {
+    const web = draft({ serviceName: "web", serviceType: "php" });
+    const seenByFirst: unknown[] = [];
+    const seenBySecond: unknown[] = [];
+    const first: AppFeatureDefinition = {
+      id: "first",
+      priority: 100,
+      selectors: { names: ["web"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          seenByFirst.push(ctx.selected[0], ctx.select("web")?.service);
+          ctx.forEachMutable((mutators) => seenByFirst.push(mutators.service));
+        }),
+    };
+    const second: AppFeatureDefinition = {
+      id: "second",
+      priority: 200,
+      selectors: { names: ["web"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          seenBySecond.push(ctx.selected[0], ctx.select("web")?.service);
+        }),
+    };
+
+    await run(inputFor([web], [feature(first), feature(second)]));
+
+    expect(seenByFirst[0]).toBe(seenByFirst[1]);
+    expect(seenByFirst[0]).toBe(seenByFirst[2]);
+    expect(seenByFirst[0]).toBe(seenBySecond[0]);
+    expect(seenBySecond[0]).toBe(seenBySecond[1]);
+  });
+
+  test("preserves Duration decoded by a feature schema in ctx.config during apply", async () => {
+    const web = draft({ serviceName: "web", serviceType: "php" });
+    const featureWithDuration: AppFeatureDefinition = {
+      id: "duration-feature",
+      priority: 100,
+      schema: Schema.Struct({
+        timeout: Schema.DurationFromMillis,
+        nested: Schema.Struct({ retries: Schema.Finite }),
+      }),
+      selectors: { names: ["web"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          const timeout = ctx.config.timeout;
+          expect(Duration.isDuration(timeout)).toBe(true);
+          expect(Duration.toMillis(timeout as Duration.Duration)).toBe(45_000);
+          expect(Object.isFrozen(ctx.config.nested)).toBe(true);
+          ctx.select("web")?.addEnv("TIMEOUT_MS", String(Duration.toMillis(timeout as Duration.Duration)));
+        }),
+    };
+
+    await run(inputFor([web], [feature(featureWithDuration, { timeout: 45_000, nested: { retries: 3 } })]));
+
+    expect(web.environment.TIMEOUT_MS).toBe("45000");
+  });
+});
+
+describe("composeAppFeatures forEachMutable (#4024)", () => {
+  test("iterates only services matching mutates in service order, and omits forEachMutable", async () => {
+    const db = draft({ serviceName: "db", serviceType: "postgres" });
+    const webA = draft({ serviceName: "web-a", serviceType: "nginx" });
+    const cache = draft({ serviceName: "cache", serviceType: "redis" });
+    const webB = draft({ serviceName: "web-b", serviceType: "nginx" });
+    const visited: string[] = [];
+    let hasForEachSelected = true;
+    const wire: AppFeatureDefinition = {
+      id: "wire.nginx",
+      priority: 100,
+      activatedBy: { services: { type: "nginx" } },
+      mutates: { types: ["nginx"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          hasForEachSelected = "forEachSelected" in ctx;
+          ctx.forEachMutable((service) => {
+            visited.push(service.service.serviceName);
+            service.addEnv("WIRED", String(ctx.selected.length));
+          });
+        }),
+    };
+
+    await run(inputFor([db, webA, cache, webB], [feature(wire)]));
+
+    expect(hasForEachSelected).toBe(false);
+    expect(visited).toEqual(["web-a", "web-b"]);
+    expect(webA.environment.WIRED).toBe("4");
+    expect(webB.environment.WIRED).toBe("4");
+    expect(db.environment.WIRED).toBeUndefined();
+    expect(cache.environment.WIRED).toBeUndefined();
+  });
+
+  test("iterates the whole selection in service order when mutates is absent, and none when mutates is empty", async () => {
+    const a = draft({ serviceName: "a", serviceType: "php" });
+    const b = draft({ serviceName: "b", serviceType: "node" });
+    const allVisited: string[] = [];
+    const noneVisited: string[] = [];
+    const writeAll: AppFeatureDefinition = {
+      id: "write-all",
+      priority: 100,
+      apply: (ctx) =>
+        Effect.sync(() => {
+          ctx.forEachMutable((service) => allVisited.push(service.service.serviceName));
+        }),
+    };
+    const readOnly: AppFeatureDefinition = {
+      id: "read-only",
+      priority: 200,
+      mutates: {},
+      apply: (ctx) =>
+        Effect.sync(() => {
+          ctx.forEachMutable((service) => noneVisited.push(service.service.serviceName));
+        }),
+    };
+
+    await run(inputFor([a, b], [feature(writeAll), feature(readOnly)]));
+
+    expect(allVisited).toEqual(["a", "b"]);
+    expect(noneVisited).toEqual([]);
   });
 });

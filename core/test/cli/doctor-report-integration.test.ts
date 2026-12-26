@@ -150,7 +150,7 @@ describe("combined doctor certificate and network-trust wiring", () => {
     const secret = "doctor-network-secret";
     const path = `/unreadable/${secret}/corp-root.pem`;
     const redactedPath = "/unreadable/[redacted]/corp-root.pem";
-    const config = makeConfig({ network: { ca: { certs: [path] } } });
+    const config = makeConfig({ tls: { ca: { certs: [path] } } });
 
     // When
     const report = await Effect.runPromise(
@@ -246,7 +246,7 @@ describe("runtime-wired subsystem doctor", () => {
         Layer.succeed(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            ...registryService,
+            base: registryService,
             select: (target) =>
               Effect.map(registryService.select(target), (provider) => ({
                 ...provider,

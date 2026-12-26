@@ -40,6 +40,7 @@ const dispatchDeps = (entry: McpCommandEntry): McpDispatchDeps => ({
     Effect.succeed({
       _tag: "success",
       value: {
+        app: "demo",
         source: "resolved" as const,
         landofile: authoredLandofile,
       },
@@ -60,11 +61,11 @@ describe("env_file machine-output redaction", () => {
           strings: ["true", "false", "null", "12345"],
         }),
         {
-          sourceEnv: {
-            SYNTHETIC_SECRET: "true",
-            SYNTHETIC_PASSWORD: "false",
-            SYNTHETIC_TOKEN: "null",
-            SYNTHETIC_API_KEY: "12345",
+          hostEnv: {
+            LANDO_SECRET_SYNTHETIC_A: "true",
+            LANDO_SECRET_SYNTHETIC_B: "false",
+            LANDO_SECRET_SYNTHETIC_C: "null",
+            LANDO_SECRET_SYNTHETIC_D: "12345",
           },
           runtime: Layer.empty,
           rendererMode: "plain",
@@ -93,16 +94,16 @@ describe("env_file machine-output redaction", () => {
   test("retains the invocation environment snapshot when the caller mutates its environment", async () => {
     // Given: a caller-owned environment that will change during execution.
     const secret = "invocation-snapshot-canary";
-    const sourceEnv = { API_SECRET: secret };
+    const hostEnv = { API_SECRET: secret };
     const io = createBufferedRendererIO();
     // When: execution changes the caller's map before the final result is rendered.
     await runWithRendererHandling(
       Effect.sync(() => {
-        sourceEnv.API_SECRET = "replacement-environment-value";
+        hostEnv.API_SECRET = "replacement-environment-value";
         return { value: secret };
       }),
       {
-        sourceEnv,
+        hostEnv,
         runtime: Layer.empty,
         rendererMode: "plain",
         resultFormat: "json",
@@ -203,6 +204,7 @@ describe("env_file machine-output redaction", () => {
 
     // Then
     expect(JSON.stringify(result.envelope)).toContain(REDACTED);
+    expect(JSON.stringify(result.envelope)).not.toContain("layerFiles");
     expect(JSON.stringify(result.envelope)).not.toContain(CONFIG_CANARY);
   });
 });

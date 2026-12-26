@@ -10,10 +10,29 @@ import {
   ExecutionProcessResult,
   ExecutionSessionOptions,
 } from "../execution/contracts.ts";
+import { PreviewAppResult, PreviewedSecret } from "./app-change-preview.ts";
 import { AppPlan } from "./app-plan.ts";
-import { ExecAppResult, InfoAppResult, LandofileEventsOutcome } from "./app-results.ts";
+import {
+  CheckAppResult,
+  DestroyAppResult,
+  ExecAppResult,
+  InfoAppResult,
+  LandofileEventsOutcome,
+  RebuildAppResult,
+  RestartAppResult,
+  StartAppResult,
+  StopAppResult,
+  StorageListResult,
+  StoragePruneResult,
+  StorageResetAppResult,
+  StorageResetResult,
+  ToolingResult,
+} from "./app-results.ts";
 import { CommandWarningCode } from "./command-warning-codes.ts";
 import { GlobalConfig, TelemetryConfig } from "./config.ts";
+import { ConfigLintResult } from "./config-lint.ts";
+import { CreateResult } from "./create-result.ts";
+import { DataRootResource, DataRootResourceRemoval } from "./data-root-resource.ts";
 import { DeprecationNotice, DeprecationNoticeJsonShape, getSchemaDeprecation } from "./deprecation.ts";
 import { ServiceDotenvConfig } from "./dotenv.ts";
 import { getJsonSchemaWithDeprecations } from "./json-schema-deprecations.ts";
@@ -34,7 +53,6 @@ import {
   StorageInput,
   ToolingArgShape,
   ToolingFlagShape,
-  ToolingIncludeShape,
   ToolingTaskShape,
 } from "./landofile.ts";
 import {
@@ -48,6 +66,19 @@ import { CheckResult } from "./networking.ts";
 import { PluginManifest } from "./plugin.ts";
 import { RecipeManifest } from "./recipe.ts";
 import { RecipeSource } from "./recipe-source.ts";
+import {
+  ReclaimableStorageInventory,
+  ReclaimableStorageItem,
+  ReclaimableStorageItemOutcome,
+  ReclaimableStorageRemoval,
+} from "./reclaimable-storage.ts";
+import {
+  AppRemoteEntry,
+  AppRemoteMutationResult,
+  RemoteEnvironment,
+  RemoteTestResult,
+  SyncResult,
+} from "./remote-sync.ts";
 import { ScheduleJob } from "./schedule.ts";
 import { ServiceInfo, StartedService } from "./service-info.ts";
 import {
@@ -65,9 +96,11 @@ import {
   RabbitMQServiceConfig,
   TomcatServiceConfig,
   VarnishServiceConfig,
+  XhguiServiceConfig,
 } from "./services/index.ts";
+import { StorageResetApproval, StorageResetRequest, StorageResetScope } from "./storage-reset.ts";
 import { TemplateSource } from "./template-source.ts";
-import { ShareStopAppResult } from "./tunnel.ts";
+import { ShareStopAppResult, TunnelSession } from "./tunnel.ts";
 
 export {
   assertJsonSchemaDeprecationsValid,
@@ -115,6 +148,7 @@ const catalogServiceSchemaRegistry = schemaRegistry({
   RabbitMQServiceConfig,
   TomcatServiceConfig,
   VarnishServiceConfig,
+  XhguiServiceConfig,
 });
 
 const rawPublicSchemaRegistry = schemaRegistry({
@@ -128,7 +162,6 @@ const rawPublicSchemaRegistry = schemaRegistry({
   ServiceConfig,
   ServiceConfigInput,
   IncludeEntry,
-  ToolingIncludeShape,
   // Documented Landofile & tooling sub-contracts
   AppMountInput,
   MountInput,
@@ -160,12 +193,42 @@ const rawPublicSchemaRegistry = schemaRegistry({
   RecipeManifest,
   RecipeSource,
   TemplateSource,
+  CreateResult,
   ServiceInfo,
   StartedService,
   CheckResult,
+  DataRootResource,
+  DataRootResourceRemoval,
+  ReclaimableStorageItem,
+  ReclaimableStorageItemOutcome,
+  ReclaimableStorageInventory,
+  ReclaimableStorageRemoval,
+  StartAppResult,
+  StopAppResult,
+  RestartAppResult,
+  RebuildAppResult,
+  DestroyAppResult,
+  StorageListResult,
+  StoragePruneResult,
+  StorageResetScope,
+  StorageResetApproval,
+  StorageResetRequest,
+  StorageResetResult,
+  StorageResetAppResult,
   InfoAppResult,
+  CheckAppResult,
+  PreviewAppResult,
+  PreviewedSecret,
   ExecAppResult,
+  ToolingResult,
+  TunnelSession,
   ShareStopAppResult,
+  SyncResult,
+  AppRemoteEntry,
+  AppRemoteMutationResult,
+  RemoteTestResult,
+  RemoteEnvironment,
+  ConfigLintResult,
 });
 
 const titleFromSchemaName = (schemaName: string): string =>

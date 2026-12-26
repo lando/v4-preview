@@ -1,11 +1,5 @@
 import { truncateToWidth } from "../terminal-width.ts";
-import {
-  checkboxOption,
-  checkedIndicesFromDefault,
-  formatWizardBreadcrumbs,
-  isYesDefault,
-  readPromptType,
-} from "./prompt-choice.ts";
+import { checkboxOption, formatWizardBreadcrumbs, isYesDefault, readPromptType } from "./prompt-choice.ts";
 import type {
   KeyEventLike,
   PromptDriverRequestLike,
@@ -14,7 +8,13 @@ import type {
   SelectOptionLike,
 } from "./prompt-driver-types.ts";
 import { type PromptDisposer, noopDisposer, removeListener } from "./prompt-listeners.ts";
-import { TEXT_BOLD, issueChromeRows } from "./prompt-select-chrome.ts";
+import {
+  TEXT_BOLD,
+  issueChromeRows,
+  messageBodyChromeRows,
+  splitPromptMessage,
+  wrapPromptMessageBody,
+} from "./prompt-select-chrome.ts";
 import { addSelectControl, selectPanelMaxCols } from "./prompt-select-control.ts";
 import { type PromptModuleLike, promptSelectColors } from "./prompt-theme.ts";
 import { SELECT_PREVIEW_LAYOUT } from "./select-preview-layout.ts";
@@ -49,7 +49,7 @@ const controlHintText = (type: string, request: PromptDriverRequestLike): string
   return canGoBack ? `${primary} · Shift+Tab back · Esc cancel` : `${primary} · Esc cancel`;
 };
 
-const minimumControlRows = (type: string, request: PromptDriverRequestLike, innerWidth: number): number => {
+const baseControlRows = (type: string, request: PromptDriverRequestLike, innerWidth: number): number => {
   const issueRows = issueChromeRows(request, innerWidth);
   const rawChoices = request.choices ?? request.prompt.choices ?? [];
   const choiceCount = rawChoices.length + (request.omittable === true ? 1 : 0);
@@ -62,11 +62,46 @@ const minimumControlRows = (type: string, request: PromptDriverRequestLike, inne
     return 6 + issueRows + desiredListRows;
   }
   if (type === "textarea") return 6 + issueRows + 3;
-  if (type === "confirm") return 6 + issueRows + 2;
+  if (type === "confirm") return 4 + issueRows + 2;
   const helpRows = request.help !== undefined && request.help.length > 0 ? 2 : 0;
   const footerRows = (request.footer?.length ?? 0) * 2;
   return 5 + issueRows + helpRows + footerRows;
 };
+
+/** Reserve at least the control's minimum interactive rows so multi-line prompt text never pushes choices off-screen. */
+const maxBodyLinesFor = (
+  renderer: RendererLike,
+  type: string,
+  request: PromptDriverRequestLike,
+  innerWidth: number,
+): number => {
+  const issueRows = issueChromeRows(request, innerWidth);
+  const hardControlFloor =
+    type === "select"
+      ? SELECT_PREVIEW_LAYOUT.CHROME_ROWS + issueRows + 2
+      : type === "multiselect"
+        ? 6 + issueRows + 2
+        : type === "textarea"
+          ? 6 + issueRows + 3
+          : type === "confirm"
+            ? 4 + issueRows + 2
+            : baseControlRows(type, request, innerWidth);
+  // Subtract 1 for the panel gap row between body and the control below it.
+  return Math.max(0, renderer.height - hardControlFloor - 1);
+};
+
+const minimumControlRows = (
+  renderer: RendererLike,
+  type: string,
+  request: PromptDriverRequestLike,
+  innerWidth: number,
+): number =>
+  baseControlRows(type, request, innerWidth) +
+  messageBodyChromeRows(
+    request.prompt.message,
+    innerWidth,
+    maxBodyLinesFor(renderer, type, request, innerWidth),
+  );
 
 type ChromeVisibility = {
   readonly header: boolean;
@@ -87,7 +122,7 @@ const resolveChromeVisibility = (
   hintRaw: string | undefined,
   innerWidth: number,
 ): ChromeVisibility => {
-  let surplus = renderer.height - minimumControlRows(type, request, innerWidth);
+  let surplus = renderer.height - minimumControlRows(renderer, type, request, innerWidth);
   let extraRows = 0;
   const header = headerRaw !== "" && surplus >= 1;
   if (header) {
@@ -122,12 +157,14 @@ const addPromptChrome = <R extends RendererLike>(
   const maxCols = type === "select" ? selectPanelMaxCols(request) : 72;
   const currentWidth = () => panelWidth(renderer, maxCols);
   const width = currentWidth();
+  const innerWidthFor = (panelCols: number) => Math.max(10, panelCols - 4);
+  const messageParts = splitPromptMessage(request.prompt.message);
   const panel = new mod.BoxRenderable(renderer, {
     id: `lando-prompt-${request.prompt.name}`,
     border: true,
     borderStyle: "rounded",
     borderColor: mod.theme.accent,
-    title: fitTitle(request.prompt.message, width),
+    title: fitTitle(messageParts.title, width),
     titleAlignment: "left",
     backgroundColor: mod.theme.background,
     padding: 1,
@@ -135,6 +172,28 @@ const addPromptChrome = <R extends RendererLike>(
     gap: 1,
     width,
   });
+  const bodyLinesFor = (panelCols: number): readonly string[] => {
+    if (messageParts.body === undefined) return [];
+    const innerWidth = innerWidthFor(panelCols);
+    return wrapPromptMessageBody(
+      messageParts.body,
+      innerWidth,
+      maxBodyLinesFor(renderer, type, request, innerWidth),
+    );
+  };
+  let bodyNode: RenderableLike | undefined;
+  if (messageParts.body !== undefined) {
+    const bodyWidth = innerWidthFor(width);
+    const initialBodyLines = bodyLinesFor(width);
+    bodyNode = new mod.TextRenderable(renderer, {
+      id: "lando-prompt-body",
+      content: initialBodyLines.join("\n"),
+      fg: mod.theme.text,
+      width: bodyWidth,
+      visible: initialBodyLines.length > 0,
+    });
+    panel.add?.(bodyNode);
+  }
   if (request.issue !== undefined && request.issue.length > 0) {
     panel.add?.(
       new mod.TextRenderable(renderer, {
@@ -149,11 +208,11 @@ const addPromptChrome = <R extends RendererLike>(
   const headerRaw = request.step === undefined ? "" : formatStepHeader(request.step);
   const hintRaw = controlHintText(type, request);
   const visibility = () =>
-    resolveChromeVisibility(renderer, type, request, headerRaw, hintRaw, Math.max(10, currentWidth() - 4));
+    resolveChromeVisibility(renderer, type, request, headerRaw, hintRaw, innerWidthFor(currentWidth()));
   let hintNode: RenderableLike | undefined;
   const addHint = (): void => {
     if (hintRaw === undefined) return;
-    const innerWidth = Math.max(10, currentWidth() - 4);
+    const innerWidth = innerWidthFor(currentWidth());
     hintNode = new mod.TextRenderable(renderer, {
       id: "lando-prompt-hint",
       content: truncateToWidth(hintRaw, innerWidth),
@@ -165,10 +224,16 @@ const addPromptChrome = <R extends RendererLike>(
   };
 
   const resizePanel = (nextWidth: number, hintVisible: boolean): void => {
+    const innerWidth = innerWidthFor(nextWidth);
     panel.width = nextWidth;
-    panel.title = fitTitle(request.prompt.message, nextWidth);
+    panel.title = fitTitle(messageParts.title, nextWidth);
+    if (bodyNode !== undefined && messageParts.body !== undefined) {
+      const nextLines = bodyLinesFor(nextWidth);
+      bodyNode.width = innerWidth;
+      bodyNode.content = nextLines.join("\n");
+      bodyNode.visible = nextLines.length > 0;
+    }
     if (hintNode === undefined || hintRaw === undefined) return;
-    const innerWidth = Math.max(10, nextWidth - 4);
     hintNode.width = innerWidth;
     hintNode.content = truncateToWidth(hintRaw, innerWidth);
     hintNode.visible = hintVisible;
@@ -178,7 +243,18 @@ const addPromptChrome = <R extends RendererLike>(
     renderer.on?.("resize", onResize);
     return {
       panel,
-      extraChromeRows: () => visibility().extraRows,
+      extraChromeRows: () => {
+        const panelCols = currentWidth();
+        const innerWidth = innerWidthFor(panelCols);
+        return (
+          visibility().extraRows +
+          messageBodyChromeRows(
+            request.prompt.message,
+            innerWidth,
+            maxBodyLinesFor(renderer, type, request, innerWidth),
+          )
+        );
+      },
       addHint,
       disposeChrome: () => {
         renderer.off?.("resize", onResize);
@@ -353,7 +429,7 @@ const addMultiselectControl = <R extends RendererLike>(
   extraChromeRows: () => number,
 ): PromptDisposer => {
   const choices = request.choices ?? request.prompt.choices ?? [];
-  const checked = checkedIndicesFromDefault(choices, request.initialRaw ?? request.defaultRaw);
+  const checked = new Set(request.selected);
   const buildOptions = (): SelectOptionLike[] =>
     choices.map((choice, index) => checkboxOption(choice, index, checked.has(index)));
   const currentWidth = () => Math.max(10, panelWidth(renderer) - 4);

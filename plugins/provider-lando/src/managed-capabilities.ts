@@ -4,6 +4,7 @@ import { podmanEngineIdentity } from "@lando/container-runtime/engine-identity";
 import { resolveManagedRuntimeDir } from "@lando/container-runtime/podman/managed-runtime-dir";
 import type { ResolvedProviderOperation } from "@lando/container-runtime/runtime-provider";
 import type { ProviderCapabilityError, ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
+import type { HostTeardownResult } from "@lando/sdk/plugins";
 import type { RetryPolicy } from "@lando/sdk/probe";
 import {
   type AppPlanBase,
@@ -14,16 +15,18 @@ import {
 } from "@lando/sdk/schema";
 import { Effect, Semaphore } from "effect";
 import { inspectProviderEngine, mvpProviderCapabilities, withResourceControl } from "./capabilities.ts";
-import type { CatatonitPackage } from "./catatonit-provision.ts";
+import type { CatatonitPackage } from "./catatonit-pins.ts";
 import type { DelegatedScopeHost } from "./delegated-scope.ts";
 import { ensureRuntime } from "./ensure-runtime.ts";
 import type { RuntimeGenerationStore } from "./linux-runtime-generation.ts";
+import type { MachineNetworkSync } from "./machine-network.ts";
 import { managedResourceControl } from "./managed-resource-control.ts";
 import { managedNativeHealthScheduling, withNativeHealth } from "./native-health-runtime.ts";
 import { type PodmanServiceRunner, buildPodmanServiceArgs } from "./podman-service-runner.ts";
 import type { RootlessProbes } from "./rootless-preflight.ts";
 import type { ArtifactDownload } from "./runtime-bundle.ts";
 import { readInstalledVersion } from "./runtime-extract.ts";
+import type { RuntimeNetwork } from "./runtime-network.ts";
 import type { RuntimeShutdownStore } from "./runtime-shutdown.ts";
 import {
   type RuntimeServiceStatus,
@@ -36,6 +39,8 @@ export interface ManagedRuntimeLifecycleDeps {
   readonly platform: HostPlatform;
   readonly arch: string;
   readonly shouldManageRuntime: boolean;
+  /** Invocation environment used to resolve the runtime base, matching rootless preflight. */
+  readonly env?: Readonly<Record<string, string | undefined>>;
   readonly externalSocketPath?: string;
   readonly socketPath?: string;
   readonly ensureSocketPath?: string;
@@ -53,9 +58,11 @@ export interface ManagedRuntimeLifecycleDeps {
   readonly runtimeLock?: <A, E>(body: Effect.Effect<A, E>) => Effect.Effect<A, E | StateStoreError>;
   readonly runtimeShutdownStore?: RuntimeShutdownStore;
   readonly runtimeGenerationStore?: RuntimeGenerationStore;
+  readonly runtimeNetwork?: RuntimeNetwork;
+  readonly machineNetwork?: MachineNetworkSync;
+  readonly stateDir?: string;
   readonly readinessPolicy?: RetryPolicy;
   readonly artifactDownload?: ArtifactDownload;
-  readonly missingArtifactDownload: ArtifactDownload;
   readonly nftCacheDir?: string;
   readonly _catatonitPackage?: CatatonitPackage;
 }
@@ -85,6 +92,7 @@ export const makeManagedRuntimeEnsure = (deps: ManagedRuntimeLifecycleDeps): Man
     platform,
     arch,
     shouldManageRuntime,
+    env,
     ensureSocketPath,
     podmanApi,
     podmanBin,
@@ -100,9 +108,11 @@ export const makeManagedRuntimeEnsure = (deps: ManagedRuntimeLifecycleDeps): Man
     runtimeLock,
     runtimeShutdownStore,
     runtimeGenerationStore,
+    runtimeNetwork,
+    machineNetwork,
+    stateDir,
     readinessPolicy,
     artifactDownload,
-    missingArtifactDownload,
     nftCacheDir,
     _catatonitPackage,
   } = deps;
@@ -130,6 +140,7 @@ export const makeManagedRuntimeEnsure = (deps: ManagedRuntimeLifecycleDeps): Man
           platform,
           arch,
           prepareNativeInit,
+          ...(env === undefined ? {} : { env }),
           ...(runtimeBinDir === undefined ? {} : { runtimeBinDir }),
           podmanApi,
           serviceRunner,
@@ -148,6 +159,9 @@ export const makeManagedRuntimeEnsure = (deps: ManagedRuntimeLifecycleDeps): Man
           withLaunchLock: progress === undefined ? withLaunchLock : (body) => body,
           ...(runtimeShutdownStore === undefined ? {} : { admit: runtimeShutdownStore.admit }),
           ...(runtimeGenerationStore === undefined ? {} : { generationStore: runtimeGenerationStore }),
+          ...(runtimeNetwork === undefined ? {} : { runtimeNetwork }),
+          ...(machineNetwork === undefined ? {} : { machineNetwork }),
+          ...(stateDir === undefined ? {} : { stateDir }),
           ...(readinessPolicy === undefined ? {} : { readinessPolicy }),
           ...(progress === undefined
             ? {}
@@ -174,8 +188,6 @@ export const makeManagedRuntimeEnsure = (deps: ManagedRuntimeLifecycleDeps): Man
             ? {
                 catatonitProvision: {
                   runtimeBinDir,
-                  download: artifactDownload ?? missingArtifactDownload,
-                  cacheDir: nftCacheDir ?? `${runtimeBinDir}/.init-downloads`,
                   arch,
                   ...(_catatonitPackage === undefined ? {} : { package: _catatonitPackage }),
                 },
@@ -212,7 +224,7 @@ export const makeManagedRuntimeEnsure = (deps: ManagedRuntimeLifecycleDeps): Man
       case "restoreVolume":
       case "importArtifact":
         return ensureEffect;
-      case "readAppEnvironment":
+      case "readContainerSecrets":
       case "suspend":
       case "waitForExit":
       case "exec":
@@ -278,6 +290,7 @@ export const resolveManagedProviderCapabilities = Effect.fnUntraced(function* (
     runtimeRunDir,
     runtimeConfigDir,
     providerPidPath,
+    env,
   } = deps;
   const family = hostPlatformFamily(platform);
   const shouldProbeCapabilities = hasExplicitPodmanApi || externalSocketPath !== undefined;
@@ -295,6 +308,7 @@ export const resolveManagedProviderCapabilities = Effect.fnUntraced(function* (
           configDir: runtimeConfigDir,
           socketPath: ensureSocketPath,
           privateRuntimeDir: undefined,
+          ...(env === undefined ? {} : { env }),
         })
       : undefined;
   const managedCapabilities =
@@ -377,7 +391,7 @@ const probeRuntimeSocketStatus = (podmanApi?: PodmanApiClient): Effect.Effect<Ru
 
 export interface ManagedRuntimeControls {
   readonly getRuntimeServiceStatus: Effect.Effect<RuntimeServiceStatus>;
-  readonly teardownRuntimeService: Effect.Effect<{ readonly terminated: boolean; readonly pid?: number }>;
+  readonly teardownRuntimeService: Effect.Effect<HostTeardownResult>;
   readonly statusManagedPaths?: {
     readonly runtimeBinDir: string;
     readonly providerSocketPath: string;
@@ -389,6 +403,7 @@ export const resolveManagedRuntimeControls = Effect.fnUntraced(function* (input:
   readonly platform: HostPlatform;
   readonly shouldManageRuntime: boolean;
   readonly canEnsure: boolean;
+  readonly env?: Readonly<Record<string, string | undefined>>;
   readonly podmanApi?: PodmanApiClient;
   readonly podmanBin: string;
   readonly serviceRunner: PodmanServiceRunner;
@@ -403,6 +418,7 @@ export const resolveManagedRuntimeControls = Effect.fnUntraced(function* (input:
     platform,
     shouldManageRuntime,
     canEnsure,
+    env,
     podmanApi,
     podmanBin,
     serviceRunner,
@@ -416,7 +432,7 @@ export const resolveManagedRuntimeControls = Effect.fnUntraced(function* (input:
   const family = hostPlatformFamily(platform);
   const privateRuntimeDir =
     shouldManageRuntime && family === "linux" && runtimeRunDir !== undefined
-      ? yield* resolveManagedRuntimeDir(dirname(runtimeRunDir))
+      ? yield* resolveManagedRuntimeDir(dirname(runtimeRunDir), env === undefined ? {} : { env })
       : undefined;
 
   const hasManagedRuntimeLayout =
@@ -438,6 +454,7 @@ export const resolveManagedRuntimeControls = Effect.fnUntraced(function* (input:
           configDir: runtimeConfigDir,
           socketPath: managedSocketPath,
           privateRuntimeDir,
+          ...(env === undefined ? {} : { env }),
         }),
         pidPath: providerPidPath,
       })
@@ -455,8 +472,9 @@ export const resolveManagedRuntimeControls = Effect.fnUntraced(function* (input:
             providerSocketPath: managedSocketPath,
             providerPidPath,
           },
+          ...(env === undefined ? {} : { env }),
         })
-      : Effect.succeed({ terminated: false });
+      : Effect.succeed<HostTeardownResult>({ state: "idle" });
 
   const statusManagedPaths =
     canEnsure &&

@@ -4,25 +4,30 @@ import { TEST_SELECTIONS, selectionMatches } from "./test-selections.ts";
 export const PROFILES = ["docs", "guides", "runtime", "providers"] as const;
 export type CiProfile = (typeof PROFILES)[number];
 // "merge-queue" runs with the guides profile for merge groups or architecture-sensitive changes, plus broad runs.
-export type CiTier = CiProfile | "merge-queue" | "broad";
+// "windows-app" starts an app on Windows for pull requests that change what that takes, plus broad runs.
+export type CiTier = CiProfile | "merge-queue" | "windows-app" | "broad";
 export type CiPathSelection = {
   readonly profile: CiProfile;
   readonly broad: boolean;
   readonly reason: string;
   readonly providerChanges: boolean;
   readonly arm64PlanningChanges: boolean;
+  readonly windowsAppChanges: boolean;
 };
 export type CiSelection = Omit<CiPathSelection, "providerChanges"> & { readonly mergeQueue: boolean };
 export type CiRunSelection = CiPathSelection & Pick<CiSelection, "mergeQueue">;
 
-export const capMergeGroupSelection = (event: string, selection: CiPathSelection): CiPathSelection =>
-  event === "merge_group" && selection.profile === "providers" && !selection.broad
+export const capMergeGroupSelection = (event: string, selection: CiPathSelection): CiPathSelection => {
+  if (event !== "merge_group" || selection.broad) return selection;
+  const queued = { ...selection, windowsAppChanges: false };
+  return queued.profile === "providers"
     ? {
-        ...selection,
+        ...queued,
         profile: "runtime",
-        reason: `${selection.reason}; merge queue caps providers at runtime`,
+        reason: `${queued.reason}; merge queue caps providers at runtime`,
       }
-    : selection;
+    : queued;
+};
 
 // Job-level policy only. The guide tier includes the complete binary prerequisite closure.
 export const CI_JOB_TIERS: Readonly<Record<string, CiTier>> = {
@@ -41,7 +46,7 @@ export const CI_JOB_TIERS: Readonly<Record<string, CiTier>> = {
   "test-isolation-linux-x64": "runtime",
   "process-signal-tests-darwin": "runtime",
   "perf-budget-linux-x64": "runtime",
-  "runtime-bundle-win32-x64": "broad",
+  "runtime-bundle-win32-x64": "windows-app",
   "bun-install-isolated-experiment": "broad",
   ...Object.fromEntries(
     CI_PLATFORMS.filter(({ id }) => id !== "linux-x64")
@@ -51,6 +56,8 @@ export const CI_JOB_TIERS: Readonly<Record<string, CiTier>> = {
   "provider-integration-linux-x64-runner": "providers",
   "guide-scenarios-linux-arm64": "merge-queue",
   "guide-scenarios-windows-x64": "guides",
+  "build-windows-x64": "windows-app",
+  "provider-integration-windows-x64": "windows-app",
 };
 
 const affectsProviders = (path: string): boolean =>
@@ -97,7 +104,11 @@ const affectsProviders = (path: string): boolean =>
   );
 
 const platformBuildSelections = TEST_SELECTIONS.filter(
-  ({ id, jobs }) => id === "native-lock" || jobs.some(({ job }) => job.startsWith("build-")),
+  ({ id, jobs }) =>
+    id === "native-lock" ||
+    id === "windows-private-file-access" ||
+    id === "staged-create-portable" ||
+    jobs.some(({ job }) => job.startsWith("build-")),
 );
 
 export const arm64PlanningPaths: ReadonlySet<string> = new Set([
@@ -125,19 +136,53 @@ export const arm64PlanningPaths: ReadonlySet<string> = new Set([
   "docs/guides/services/mssql.mdx",
 ]);
 
+// One path per pattern, without alternation, so the selector test can prove that every one still matches a file.
+export const WINDOWS_APP_PATHS: readonly RegExp[] = [
+  /\/src\/(?:.*\/)?[^/]*windows[^/]*\.ts$/u,
+  /^container-runtime\/src\//u,
+  /^core\/container-helper\//u,
+  /^plugins\/ca-mkcert\/src\//u,
+  /^plugins\/file-sync-mutagen\/src\//u,
+  /^plugins\/provider-lando\/src\//u,
+  /^plugins\/provider-lando\/runtime-bundle-/u,
+  /^plugins\/proxy-traefik\/src\//u,
+  /^engine\/src\/subsystems\/detached-worker\//u,
+  /^engine\/src\/subsystems\/host-proxy\//u,
+  /^engine\/src\/subsystems\/proxy\//u,
+  /^engine\/src\/operations\/[^/]*file-sync[^/]*\.ts$/u,
+  /^engine\/src\/planner\/file-sync[^/]*\.ts$/u,
+  /^engine\/src\/plugins\/file-sync-[^/]+\.ts$/u,
+  /^engine\/src\/lifecycle\/service-certificate[^/]*\.ts$/u,
+  /^engine\/src\/plugins\/certificate-authority-resolver\.ts$/u,
+  /^engine\/src\/operations\/uninstall[^/]*\.ts$/u,
+  /^engine\/src\/runtime\/host-maintenance\.ts$/u,
+  /^sdk\/src\/certificates\//u,
+  /^state-store\/src\/private-file-[^/]+\.ts$/u,
+  /^scripts\/assemble-runtime-bundle\.ts$/u,
+  /^scripts\/build-runtime-bundle\.ts$/u,
+  /^scripts\/runtime-bundle-[^/.]+\.ts$/u,
+  /^core\/test\/live\/native-app-lifecycle-live\.integration\.test\.ts$/u,
+  /^core\/test\/live\/route-cli-live-support\.ts$/u,
+  /^\.github\/workflows\/ci\.yml$/u,
+  /^\.github\/actions\/setup-ci\/action\.yml$/u,
+];
+
+const affectsWindowsApp = (path: string): boolean => WINDOWS_APP_PATHS.some((pattern) => pattern.test(path));
+
 const affectsArm64Planning = (path: string): boolean =>
   arm64PlanningPaths.has(path) || path.startsWith("docs/guides/mssql/fixtures/");
 
 // The selector tests check the relative import graph and the preload passed by path.
 const platformBuildTestSupport: ReadonlySet<string> = new Set([
   "core/src/cli/commands/agent-skills.ts",
+  "core/src/cli/commands/panel-counts.ts",
   "core/src/cli/commands/recipe-init-schemas.ts",
+  "core/src/cli/ui-render.ts",
   "core/test/_support/git-http-server.ts",
   "core/test/_support/git-recipe-http.ts",
   "core/test/_support/git-repository.ts",
   "core/test/_support/temp-cwd.ts",
   "core/test/build/fixtures/host-execution-process.ts",
-  "core/test/build/fixtures/opentui-acceptance-cleanup.ts",
   "core/test/build/fixtures/opentui-acceptance.ts",
   "core/test/build/fixtures/opentui-loader-probe-preload.ts",
   "core/test/build/fixtures/opentui-prompt.ts",
@@ -145,10 +190,14 @@ const platformBuildTestSupport: ReadonlySet<string> = new Set([
   "core/test/cli/stdio-file-status-support.ts",
   "core/test/cli/subprocess-support.ts",
   "core/test/plugins/fixtures/authoring-kit-fixture.ts",
+  "managed-file/test/batch-crash-child.ts",
+  "managed-file/test/batch-fixture.ts",
+  "managed-file/test/staged-create-child.ts",
   "state-store/test/state/fixtures/advisory-lock-holder.ts",
   "state-store/test/state/lock-test-access.ts",
   "state-store/test/state/native-lock-support.ts",
   "scripts/generated/opentui-native/catalog.generated.ts",
+  "scripts/test-fixture-cleanup.ts",
 ]);
 
 // Native advisory locking binds libc or kernel32 per OS, so a change must run on every platform.
@@ -156,18 +205,21 @@ const NATIVE_LOCK_SOURCE = /^state-store\/src\/(?:native-)?lock(?:-[a-z]+)?\.ts$
 
 const affectsPlatformBuild = (path: string): boolean =>
   path === "engine/src/runtime/libc.ts" ||
+  path === "engine/src/scratch-app/backup-exclusion.ts" ||
   path === "engine/src/operations/plugin-scaffold.ts" ||
   path.startsWith("core/src/plugins/authoring-kit/") ||
-  /^core\/src\/cli\/templates\/(?:files|plan|plugin)\.ts$/u.test(path) ||
-  /^managed-file\/src\/batch(?:-plan|-recovery)?\.ts$/u.test(path) ||
+  /^core\/src\/cli\/templates\/(?:files|pipeline|plan|plugin)\.ts$/u.test(path) ||
+  /^managed-file\/src\/(?:batch(?:-plan|-recovery)?|staged-create)\.ts$/u.test(path) ||
   path === "core/src/cli/command-specs/templates.ts" ||
   path === "templates/plugin/template.yml" ||
   path.startsWith("templates/plugin/files/") ||
   /^core\/src\/cli\/commands\/plugin-(?:test|build(?:-files|-package)?|publish)\.ts$/u.test(path) ||
   NATIVE_LOCK_SOURCE.test(path) ||
+  // Windows access lists: only the Windows runners exercise them.
+  /^state-store\/src\/(?:private-file-(?:access|worker|worker-deadline)|replaced-access)\.ts$/.test(path) ||
   platformBuildSelections.some((selection) => selectionMatches(selection, path)) ||
   platformBuildTestSupport.has(path) ||
-  /^scripts\/(?:codegen|codegen-catalog|build-sdk-declarations|build-compiled-binary|smoke-windows-binary|check-compiled-binary-notices)\.ts$/.test(
+  /^scripts\/(?:codegen|codegen-catalog|build-sdk-declarations|build-compiled-binary|compiled-binary-source-receipt|smoke-windows-binary|check-compiled-binary-notices)\.ts$/.test(
     path,
   );
 
@@ -176,7 +228,8 @@ const GUIDE_FIXTURE_DIGESTS_PATH = "landofile/test/fixtures/golden-corpus-digest
 export const selectPaths = (paths: readonly string[]): CiPathSelection => {
   const providerChanges = paths.some(affectsProviders);
   const arm64PlanningChanges = paths.some(affectsArm64Planning);
-  const changes = { providerChanges, arm64PlanningChanges };
+  const windowsAppChanges = paths.some(affectsWindowsApp);
+  const changes = { providerChanges, arm64PlanningChanges, windowsAppChanges };
   if (paths.includes(".bun-version"))
     return { profile: "runtime", broad: true, reason: "Bun toolchain change", ...changes };
   if (paths.some(affectsPlatformBuild))
@@ -202,7 +255,10 @@ export const selectPaths = (paths: readonly string[]): CiPathSelection => {
   return { profile, broad: false, reason: "changed paths", ...changes };
 };
 
-type SelectionState = Pick<CiSelection, "broad" | "profile" | "mergeQueue" | "arm64PlanningChanges">;
+type SelectionState = Pick<
+  CiSelection,
+  "broad" | "profile" | "mergeQueue" | "arm64PlanningChanges" | "windowsAppChanges"
+>;
 
 const profileSelected = (tier: CiProfile, profile: CiProfile): boolean =>
   PROFILES.indexOf(profile) >= PROFILES.indexOf(tier);
@@ -212,6 +268,8 @@ export const jobSelected = (tier: CiTier, selection: SelectionState): boolean =>
   switch (tier) {
     case "broad":
       return false;
+    case "windows-app":
+      return selection.windowsAppChanges;
     case "merge-queue":
       return (
         (selection.mergeQueue || selection.arm64PlanningChanges) &&

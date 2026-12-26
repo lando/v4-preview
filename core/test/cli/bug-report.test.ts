@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import {
   CapabilityError,
+  CommandConfirmationError,
   ConfigExpressionError,
   GlobalAppError,
   GlobalAutoStartError,
@@ -10,6 +11,7 @@ import {
   ProviderUnavailableError,
   ProxySetupError,
   ServiceStartError,
+  TemplatePolicyError,
 } from "@lando/sdk/errors";
 
 import {
@@ -72,10 +74,10 @@ describe("buildBugReport: envelope extraction", () => {
       "download advice followed by the managed artifact repair command",
       "Couldn't download runtime.tar.gz from https://update.test: the connection was reset.",
       "Couldn't download runtime.tar.gz from https://update.test: the connection was reset.",
-      "Check the network, VPN, or proxy (HTTPS_PROXY or network.proxy). Then run `lando setup` to finish installing the Lando runtime.",
-      "Check the network, VPN, or proxy (HTTPS_PROXY or network.proxy).",
+      "Check the network, VPN, or proxy (HTTPS_PROXY or outboundProxy). Then run `lando setup` to finish installing the Lando runtime.",
+      "Check the network, VPN, or proxy (HTTPS_PROXY or outboundProxy).",
       "Couldn't download runtime.tar.gz from https://update.test: the connection was reset.",
-      "Check the network, VPN, or proxy (HTTPS_PROXY or network.proxy). Then run `lando setup` to finish installing the Lando runtime.",
+      "Check the network, VPN, or proxy (HTTPS_PROXY or outboundProxy). Then run `lando setup` to finish installing the Lando runtime.",
     ],
   ])(
     "keeps outer-first failure text for %s",
@@ -834,5 +836,101 @@ describe("formatBugReport: dispatches on renderer mode", () => {
     expect(plain.includes("\n")).toBe(true);
     expect(lando).toBe(plain);
     expect(plain.includes(String.fromCharCode(27))).toBe(false);
+  });
+});
+
+describe("a refused confirmation in human output", () => {
+  const refused = (
+    reason: "declined" | "non-interactive",
+    steps: ReadonlyArray<string>,
+    rendererMode: "plain" | "lando" | "json" = "plain",
+  ) =>
+    formatBugReport({
+      error: new CommandConfirmationError({
+        commandId: "db:reset",
+        flag: "yes",
+        reason,
+        message: "This command requires confirmation.",
+        remediation: "Pass --yes.",
+        steps,
+      }),
+      context: ctx({ commandId: "db:reset" }),
+      rendererMode,
+      additionalErrors: [],
+    });
+
+  test.each(["plain", "lando"] as const)(
+    "%s output lists what would have happened between the message and the fix",
+    (mode) => {
+      const report = refused("non-interactive", ["Snapshot database", "Reset\ndatabase\u001b[2J"], mode);
+      expect(report.split("\n").slice(0, 5)).toEqual([
+        "This command requires confirmation.",
+        "This would:",
+        "  - Snapshot database",
+        "  - Reset database\\u001b[2J",
+        "  ↳ Pass --yes.",
+      ]);
+      expect(report).not.toContain("steps:");
+    },
+  );
+
+  test("a person who declined just read the steps, so they are not repeated", () => {
+    const report = refused("declined", ["Reset database"]);
+    expect(report).not.toContain("This would:");
+    expect(report).not.toContain("Reset database");
+  });
+
+  test("the list stays short however many steps the command names", () => {
+    const report = refused(
+      "non-interactive",
+      Array.from({ length: 50 }, () => "x".repeat(5_000)),
+    );
+    expect(report).toContain("  - and 30 more\n");
+    expect(report.length).toBeLessThan(8_000);
+  });
+
+  test("the json renderer keeps its steps field", () => {
+    expect(JSON.parse(refused("non-interactive", ["Reset database"], "json"))).toMatchObject({
+      steps: "Reset database",
+    });
+  });
+});
+
+describe("a template's host exposure in a human report", () => {
+  const report = (location: string) =>
+    Bun.stripANSI(
+      formatBugReport({
+        error: new TemplatePolicyError({
+          message: "The Lando part requires project approval for its host exposure.",
+          remediation: "Review the listed declarations before applying the fragment.",
+          hostExposures: [location],
+        }),
+        additionalErrors: [],
+        context: ctx({ commandId: "apps:create" }),
+        rendererMode: "plain",
+      }),
+    );
+
+  test.each([
+    "secret-file: services.<redacted>.secrets",
+    "secret-file: services.<redacted>.secrets.0",
+    "secret-file: services.<redacted>.build.secrets",
+    "secret-file: services.<redacted>.build.secrets.0",
+    "secret-file: secrets.<redacted>.file",
+    "bind-mount: configs.<redacted>.file",
+  ])("names %s", (location) => {
+    expect(report(location)).toContain(`  - ${location}`);
+    expect(report(location)).not.toContain("Additional exposure locations omitted.");
+  });
+
+  test.each([
+    "secret-file: secrets.deploy-key.file",
+    "bind-mount: configs.deploy-key.file",
+    "secret-file: secrets.<redacted>.file.deploy-key",
+    "secret-file: services.<redacted>.secrets.deploy-key",
+    "secret-file: secrets.<redacted>.file: /home/me/deploy-key",
+  ])("leaves out %s, which holds a real name", (location) => {
+    expect(report(location)).not.toContain("deploy-key");
+    expect(report(location)).toContain("Additional exposure locations omitted.");
   });
 });

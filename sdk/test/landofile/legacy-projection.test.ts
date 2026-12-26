@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { parseLegacyLandofile } from "@lando/sdk/landofile";
+import { Effect } from "effect";
 import { LandofileParseError } from "../../src/errors/index.ts";
 import {
   type LegacyNode,
@@ -11,7 +13,6 @@ import {
 import { expansionBudget, resolveLegacyLimits } from "../../src/landofile/legacy/limits.ts";
 import { parseLegacyTree } from "../../src/landofile/legacy/parse.ts";
 import { projectLegacyTree } from "../../src/landofile/legacy/project.ts";
-import { resolvePlainScalar } from "../../src/landofile/legacy/scalars.ts";
 
 const span: LegacySourceSpan = {
   start: { line: 3, column: 7, offset: 12 },
@@ -25,9 +26,12 @@ const scalar = (text: string, style: LegacyScalarStyle = "plain", tag?: string):
   anchor: undefined,
   span,
 });
-const mapping = (entries: ReadonlyArray<readonly [string, LegacyNode]>, tag?: string): LegacyNode => ({
+const mapping = (
+  entries: ReadonlyArray<readonly [string | undefined, LegacyNode]>,
+  tag?: string,
+): LegacyNode => ({
   kind: "mapping",
-  entries: entries.map(([key, value]) => ({ key: scalar(key), value, span })),
+  entries: entries.map(([key, value]) => ({ key: scalar(key ?? "<<"), projectedKey: key, value, span })),
   tag,
   anchor: undefined,
   span,
@@ -35,6 +39,7 @@ const mapping = (entries: ReadonlyArray<readonly [string, LegacyNode]>, tag?: st
 const seq = (items: ReadonlyArray<LegacyNode>, tag?: string): LegacyNode => ({
   kind: "sequence",
   items,
+  markers: [],
   tag,
   anchor: undefined,
   span,
@@ -68,20 +73,30 @@ describe("legacy scalar projection", () => {
     ...["", "~", "null", "Null", "NULL"].map((text): readonly [string, null] => [text, null]),
     ...["true", "True", "TRUE"].map((text): readonly [string, boolean] => [text, true]),
     ...["false", "False", "FALSE"].map((text): readonly [string, boolean] => [text, false]),
-    ..."yes|no|on|off|y|n|YES|No|ON|Off|Y|N|007|-007|+007|1_000|0xG|0o8|0b2|Trueish|1:20|2020-01-01| 1|1\n"
+    ..."yes|no|on|off|y|n|YES|No|ON|Off|Y|N|1_000|1_0.5|0x_FF|0xG|0o8|0b2|Trueish|1:20|2020-01-01|2024-01-01T00:00:00Z|-.5|+.5|1e700|-1e700|+.NaN"
       .split("|")
       .map((text): readonly [string, string] => [text, text]),
     ["0", 0],
-    ["-0", -0],
+    ["-0", 0],
+    ["-00", -0],
+    ["-0.0", -0],
+    ["-0x0", -0],
+    ["007", 7],
+    ["08", 8],
+    ["-012", -12],
+    ["+007", 7],
     ["+12", 12],
     ["-12", -12],
     ["0x1F", 31],
+    ["-0x1F", -31],
     ["0o17", 15],
+    ["+0o17", 15],
     ["0b101", 5],
+    ["-0b01", -1],
     [".5", 0.5],
-    ["-.5", -0.5],
     ["1.", 1],
     ["1.25", 1.25],
+    ["8.10", 8.1],
     ["1e3", 1000],
     ["1E-3", 0.001],
     [".inf", Number.POSITIVE_INFINITY],
@@ -93,9 +108,29 @@ describe("legacy scalar projection", () => {
     [".nan", Number.NaN],
     [".NAN", Number.NaN],
   ];
-  test.each(cases)("types plain %j", (text, expected) => {
-    // Given / When / Then
-    expect(resolvePlainScalar(text)).toBe(expected);
+  test.each(cases)("projects plain %j using the Lando 3 scalar types (#3028)", (text, expected) => {
+    const { value } = Effect.runSync(
+      parseLegacyLandofile({ mode: "legacy", file: ".lando.yml", content: `value: ${text}\n` }),
+    );
+    if (typeof value !== "object" || value === null || !("value" in value))
+      throw new Error("Expected a mapping with a value");
+    expect(value.value).toBe(expected);
+  });
+  test("coerces implicit keys to property names without respelling quoted keys (#3028)", () => {
+    const { value } = Effect.runSync(
+      parseLegacyLandofile({
+        mode: "legacy",
+        file: ".lando.yml",
+        content: '007: x\n"007": y\nother: {TRUE: z, "TRUE": a, ~: b}\n',
+      }),
+    );
+    expect(value).toEqual({ "7": "x", "007": "y", other: { true: "z", TRUE: "a", null: "b" } });
+  });
+  test("rejects mapping keys that resolve to the same property (#3028)", () => {
+    const error = Effect.runSync(
+      Effect.flip(parseLegacyLandofile({ mode: "legacy", file: ".lando.yml", content: "007: x\n7: y\n" })),
+    );
+    expect(error).toMatchObject({ line: 2, column: 1 });
   });
   test.each(["single", "double", "literal", "folded"] as const)("preserves %s text", (style) => {
     // Given
@@ -175,6 +210,29 @@ describe("legacy references", () => {
 });
 
 describe("legacy merges and tags", () => {
+  test.each([
+    'out:\n  explicit: own\n  "<<": literal\n  <<: *a\n  <<: *b',
+    'out: {<<: *a, <<: *b, "<<": literal, explicit: own}',
+  ])("projects repeated merge keys and an ordinary quoted key in %j", (target) => {
+    const a = { shared: "first", explicit: "a", one: 1 };
+    const b = { shared: "second", explicit: "b", two: 2 };
+    const content = `a: &a {shared: first, explicit: a, one: 1}\nb: &b {shared: second, explicit: b, two: 2}\n${target}`;
+    const { value } = Effect.runSync(parseLegacyLandofile({ mode: "legacy", file: "merge.yml", content }));
+    expect(value).toEqual({
+      a,
+      b,
+      out: { shared: "first", one: 1, two: 2, explicit: "own", "<<": "literal" },
+    });
+  });
+
+  test("rejects duplicate quoted merge-looking keys", () => {
+    const content = "out:\n  \"<<\": first\n  '<<': second";
+    const failure = Effect.runSync(
+      Effect.flip(parseLegacyLandofile({ mode: "legacy", file: "merge.yml", content })),
+    );
+    expect(failure).toMatchObject({ _tag: "LandofileParseError", line: 3, column: 3 });
+  });
+
   const anchors = new Map<string, LegacyNode>([
     [
       "a",
@@ -191,37 +249,9 @@ describe("legacy merges and tags", () => {
       ]),
     ],
   ]);
-  test.each([false, true])("explicit keys beat merges regardless of position (%s)", (explicitFirst) => {
-    // Given
-    const entries: ReadonlyArray<readonly [string, LegacyNode]> = [
-      ["shared", scalar("explicit")],
-      ["<<", alias("a")],
-    ];
-    // When
-    const { value } = project(tree(mapping(explicitFirst ? entries : [...entries].reverse()), anchors));
-    // Then: exact equality also excludes the merge key.
-    expect(value).toEqual({ shared: "explicit", a: 1 });
-  });
-  test.each(["double", "single"] as const)("keeps a %s-quoted << key instead of merging", (style) => {
-    // Given: only a plain untagged << is a merge key.
-    const root: LegacyNode = {
-      kind: "mapping",
-      entries: [
-        { key: scalar("<<", style), value: alias("a"), span },
-        { key: scalar("y"), value: scalar("2"), span },
-      ],
-      tag: undefined,
-      anchor: undefined,
-      span,
-    };
-    // When
-    const { value } = project(tree(root, anchors));
-    // Then
-    expect(value).toEqual({ "<<": { shared: "first", a: 1 }, y: 2 });
-  });
   test("earlier merged sources win", () => {
     // Given / When
-    const { value } = project(tree(mapping([["<<", seq([alias("a"), alias("b")])]]), anchors));
+    const { value } = project(tree(mapping([[undefined, seq([alias("a"), alias("b")])]]), anchors));
     // Then
     expect(value).toEqual({ shared: "first", a: 1, b: 2 });
   });
@@ -230,7 +260,7 @@ describe("legacy merges and tags", () => {
     (target) => {
       // Given
       rejects(
-        () => project(tree(mapping([["<<", target]]))),
+        () => project(tree(mapping([[undefined, target]]))),
         "YAML merge target must be a mapping or a sequence of mappings.",
       );
     },

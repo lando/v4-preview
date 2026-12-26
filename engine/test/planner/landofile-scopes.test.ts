@@ -144,6 +144,10 @@ test("reconstructs trusted scope only from persisted connection facts including 
     scheme: { _tag: "RouteText", parts: [{ service: "db", member: "scheme", encoding: "raw" }] },
     creds: { user: "lando", database: "app", password: { _tag: "SecretRef", reference: "DB" } },
     port: 5544,
+    connectionUrl: {
+      _tag: "BoundText",
+      parts: ["postgresql://lando:", { reference: "DB", encoding: "uri-component" }, "@db:5544/app"],
+    },
   });
 });
 
@@ -265,4 +269,24 @@ test("locates forbidden binding helpers at the canonical destination", async () 
       path: ["services", "web", "environment", "BAD"],
       filePath: "/app/.lando.yml",
     });
+});
+
+test("service creds scope survives spreading the plan", () => {
+  const plan = makeAppPlanFixture({
+    id: AppId.make("demo"),
+    name: "demo",
+    slug: "demo",
+    root: AbsolutePath.make("/app"),
+    provider: ProviderId.make("lando"),
+    services: {
+      [ServiceName.make("db")]: makeServicePlanFixture({
+        name: ServiceName.make("db"),
+        type: "postgres",
+        provider: ProviderId.make("lando"),
+        plannedPort: 5432,
+      }),
+    },
+  });
+  // No identity-keyed side table: a spread copy derives the same scope.
+  expect(serviceCredsScopeForPlan({ ...plan })).toEqual(serviceCredsScopeForPlan(plan));
 });

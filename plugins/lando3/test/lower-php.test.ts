@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { lowerPhpOptions } from "../src/lower-php.ts";
 import type { ServiceLoweringContext } from "../src/lowering-contract.ts";
+import { serviceFacts } from "./fixtures/service-facts.ts";
 
 const ctx: ServiceLoweringContext = {
-  serviceFacts: {},
+  serviceFacts,
   serviceName: "appserver",
   keyPath: ["services", "appserver"],
   fallbackSourceId: "base",
@@ -36,7 +37,7 @@ describe("lowerPhpOptions", () => {
     expect(result.patch).toEqual({
       via: "apache",
       webroot: "web",
-      composer: { version: "2.3.10", packages: { "phpunit/phpunit": "*" } },
+      composer: { version: "2", packages: { "phpunit/phpunit": "*" } },
       xdebug: "debug",
       environment: {
         XDEBUG_CONFIG: "client_host=host.lando.internal client_port=9003",
@@ -46,7 +47,7 @@ describe("lowerPhpOptions", () => {
     expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([
       { kind: "needs-review", keyPath: [...ctx.keyPath, "type"] },
       { kind: "needs-review", keyPath: [...ctx.keyPath, "via"] },
-      { kind: "rewritten", keyPath: [...ctx.keyPath, "composer_version"] },
+      { kind: "needs-review", keyPath: [...ctx.keyPath, "composer_version"] },
       { kind: "rewritten", keyPath: [...ctx.keyPath, "xdebug"] },
       { kind: "dropped", keyPath: [...ctx.keyPath, "xdebug", "start_with_request"] },
       { kind: "rewritten", keyPath: [...ctx.keyPath, "xdebug", "client_port"] },
@@ -98,7 +99,7 @@ describe("lowerPhpOptions", () => {
     expect(result).toEqual({ patch: { via }, claims: [["via"]], diagnostics: [implicitReview] });
   });
 
-  test.each(["frankenphp", false, null, 42])("drops via when it is %s", (via) => {
+  test.each(["frankenphp", false, null, 42])("drops via when it is %p", (via) => {
     // Given
     const service = { via };
     // When

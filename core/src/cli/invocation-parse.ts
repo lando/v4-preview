@@ -140,6 +140,8 @@ export interface OwnerPolicy {
   readonly reservedOutput: ReadonlyArray<LandoFlagSpelling>;
   readonly expandShortOptions?: true;
   readonly positionalService?: true;
+  /** Lando reads `--yes`/`-y` for this owner, after the owner's own claims. */
+  readonly consent?: true;
 }
 
 /** Normalized command lead, followed by the verbatim tail, with Lando's tokens removed. */
@@ -157,6 +159,8 @@ export interface TokenSplit {
   readonly help: boolean;
   readonly version: boolean;
   readonly command: CommandTokens;
+  /** The `--yes`/`-y` tokens of a destructive task, in typed order; absent when there are none. */
+  readonly consent?: ReadonlyArray<string>;
 }
 
 export const requestsHelp = (controls: ReadonlyArray<string>): boolean =>
@@ -165,8 +169,10 @@ export const requestsHelp = (controls: ReadonlyArray<string>): boolean =>
 export const requestsVersion = (controls: ReadonlyArray<string>): boolean =>
   controls.some((control) => landoControlRole(control) === "version");
 
+const isConsentToken = (token: string): boolean => /^(?:--yes|-y)(?:=|$)/u.test(token);
+
 type Selection = {
-  readonly owner: "command" | "control" | "global";
+  readonly owner: "command" | "control" | "global" | "consent";
   readonly consumed: 0 | 1;
   readonly selectsService?: true;
 };
@@ -239,6 +245,7 @@ export const splitCommandTokens = (
         consumed: claim.takesNext ? 1 : 0,
         ...(claim.selectsService === true ? { selectsService: true } : {}),
       };
+    if (policy.consent === true && isConsentToken(token)) return { owner: "consent", consumed: 0 };
     if (scopedMatch === undefined)
       return policy.tail === "command" && match !== undefined && !bundled
         ? { owner: "command", consumed: match.consumed }
@@ -254,6 +261,8 @@ export const splitCommandTokens = (
   const globals: string[] = [];
   const controls: string[] = [];
   const argv: string[] = [];
+  const consent: string[] = [];
+  const targets = { command: argv, control: controls, global: globals, consent };
   const unknownShortOptions = new Map<number, string>();
   let tailFrom: number | undefined;
   let positionalService = policy.positionalService === true;
@@ -303,7 +312,7 @@ export const splitCommandTokens = (
         positionalService = false;
       }
       for (const option of bundle.options) {
-        const target = option.owner === "global" ? globals : option.owner === "control" ? controls : argv;
+        const target = targets[option.owner];
         target.push(option.token);
         if (option.consumed === 1 && next !== undefined) {
           target.push(next);
@@ -318,7 +327,7 @@ export const splitCommandTokens = (
       if (serviceLead !== undefined) break;
       positionalService = false;
     }
-    const target = selection?.owner === "global" ? globals : selection?.owner === "control" ? controls : argv;
+    const target = targets[selection?.owner ?? "command"];
     target.push(token);
     if (selection?.consumed === 1 && next !== undefined) {
       target.push(next);
@@ -342,6 +351,7 @@ export const splitCommandTokens = (
       tailStart: argv.length,
       ...(unknownShortOptions.size === 0 ? {} : { unknownShortOptions }),
     },
+    ...(consent.length === 0 ? {} : { consent }),
   };
 };
 
@@ -352,6 +362,14 @@ export const nonePolicy = (reservedOutput: boolean): OwnerPolicy => ({
   claims: NO_CLAIMS,
   reservedOutput: reservedOutput ? RESERVED_OUTPUT_SPELLINGS : [],
 });
+
+/** `lando help`, which reads its own help spellings and `--all`. */
+export const HELP_POLICY: OwnerPolicy = {
+  tail: "none",
+  claims: (token) =>
+    token === "--help" || token === "-h" || token === "--all" ? { takesNext: false } : undefined,
+  reservedOutput: [],
+};
 
 export interface SpecPolicyShape {
   readonly id: string;
@@ -416,10 +434,13 @@ const toolingFlagClaims = (declaration: ToolingInputDeclaration | undefined): Ow
   };
 };
 
-/** Tooling tasks and scripts: disabled owns nothing, wrapper owns everything, the rest claim declared flags. */
+/**
+ * Tooling tasks and scripts: disabled owns nothing, wrapper owns everything, the rest claim declared
+ * flags. A destructive one leaves `--yes`/`-y` to Lando up to the first `--`, unless a flag declares `y`.
+ */
 export const toolingPolicy = (
   declaration: ToolingInputDeclaration | undefined,
-  mode: { readonly disabled?: true; readonly wrapper?: true } = {},
+  mode: { readonly disabled?: true; readonly wrapper?: true; readonly destructive?: true } = {},
 ): OwnerPolicy => {
   if (mode.disabled === true) return { tail: "none", claims: NO_CLAIMS, reservedOutput: [] };
   if (mode.wrapper === true) return { tail: "all", claims: NO_CLAIMS, reservedOutput: [] };
@@ -427,6 +448,7 @@ export const toolingPolicy = (
     tail: "none",
     claims: toolingFlagClaims(declaration),
     reservedOutput: [],
+    ...(mode.destructive === true ? { consent: true as const } : {}),
     ...((declaration?.flags.length ?? 0) + (declaration?.args.length ?? 0) > 0
       ? { expandShortOptions: true as const }
       : {}),
@@ -644,5 +666,6 @@ export const splitInvocation = (
           }),
     },
     globalsAfterName: afterName.globals,
+    ...(afterName.consent === undefined ? {} : { consent: afterName.consent }),
   };
 };

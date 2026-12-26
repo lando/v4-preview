@@ -161,6 +161,8 @@ const compare = async (source: string, shell = "/bin/sh") => {
     PATTERN: "*.txt",
     QUESTION: "?.txt",
     BRACKET: "[ab].txt",
+    BUN: process.execPath,
+    BUN_BE_BUN: "1",
   };
   await Bun.write(join(root, "out"), "seed\n");
   const bun = await Bun.$`${{ raw: source }}`.cwd(root).env(fixedEnv).nothrow().quiet();
@@ -193,6 +195,17 @@ const expectedOutput = (exitCode: number, stdout: string, stderr = "") => ({
 describe.skipIf(!hasSh)("Bun Shell differential against accepted POSIX sh forms", () => {
   test.each(POSIX_CASES)("%s", async (_name, source) => {
     const { bun, reference } = await compare(source);
+    expect(bun).toEqual(reference);
+  });
+
+  // WORD is already exported, so a child that receives both values reads the wrong one, prints two
+  // lines (printenv), or keeps the override for the next command (Bun).
+  test.each([
+    ["printenv", "printenv WORD"],
+    ["a JavaScript child", `"$BUN" -e 'console.log(process.env.WORD)'`],
+  ])("an override of an exported variable reaches only its own command: %s", async (_name, child) => {
+    const { bun, reference } = await compare(`WORD=override ${child}; ${child}`);
+    expect(bun).toEqual(expectedOutput(0, "override\nhello\n"));
     expect(bun).toEqual(reference);
   });
 

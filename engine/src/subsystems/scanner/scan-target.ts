@@ -3,7 +3,7 @@ import { transportFailure } from "@lando/http-client/transport-failure";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ScannerError } from "@lando/sdk/errors";
 import { type ProbeOutcome, runProbe } from "@lando/sdk/probe";
-import type { ScanPlan, ServiceName } from "@lando/sdk/schema";
+import { type ScanPlan, type ServiceName, URL_CHECK_USER_AGENT } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import type { ScanAttempt, ScanEndpoint, ScanVerdict } from "@lando/sdk/services";
 import { Clock, Duration, Effect, Ref } from "effect";
@@ -56,6 +56,7 @@ export interface ScanTarget {
   readonly service: ServiceName;
   readonly url: string;
   readonly idlePort?: number;
+  readonly publishedOrigins?: readonly string[];
 }
 
 export const failedScanEndpoint = ({ service, url }: Pick<ScanEndpoint, "service" | "url">, detail: string) =>
@@ -95,10 +96,14 @@ const makeAttempt = Effect.fnUntraced(function* (
     Effect.map(
       Effect.result(
         Effect.scoped(
-          deps.http.get(target.url).pipe(
+          deps.http.get(target.url, { headers: { "user-agent": URL_CHECK_USER_AGENT } }).pipe(
             Effect.provideService(RequestPolicy, {
               redirect: config.maxRedirects > 0 ? "follow" : "manual",
+              direct: true,
               callerId: "url-scanner",
+              // The probe deadline owns this attempt's timing, however configured.
+              headersTimeoutMs: false,
+              bodyIdleTimeoutMs: false,
             }),
             Effect.map((response): AttemptStatus => {
               const routerMarker = response.headers["x-lando-router"];

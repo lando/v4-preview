@@ -61,6 +61,12 @@ test("locates the marker of a compact item and the key of its first field separa
   expect(sourceCoordinates(doc, ["jobs", 0, "name"])).toEqual({ line: 2, column: 7 });
 });
 
+test("locates the value of an inline list item, which has no marker", () => {
+  const doc = { form: "yaml" as const, content: "base: &base web\njobs: [one, *base]\n" };
+  expect(sourceCoordinates(doc, ["jobs", 0])).toEqual({ line: 2, column: 8 });
+  expect(sourceCoordinates(doc, ["jobs", 1])).toEqual({ line: 2, column: 13 });
+});
+
 test("does not locate mapping-like text inside a block scalar", () => {
   expect(
     sourceCoordinates({ form: "yaml", content: "notes: |\n  pretend: key\n" }, ["notes", "pretend"]),
@@ -70,11 +76,10 @@ test("does not locate mapping-like text inside a block scalar", () => {
 test.each([
   ["alias", "setting"],
   ["merged", "setting"],
-  ["flow", 0],
-] as const)("omits coordinates when %s.%s has no authored key or list marker", (key, child) => {
+] as const)("omits coordinates when %p.%p has no authored key", (key, child) => {
   const doc = {
     form: "yaml" as const,
-    content: "base: &base\n  setting: no\nalias: *base\nmerged:\n  <<: *base\nflow: [one]\n",
+    content: "base: &base\n  setting: no\nalias: *base\nmerged:\n  <<: *base\n",
   };
   expect(sourceCoordinates(doc, ["base", "setting"])).toEqual({ line: 2, column: 3 });
   expect(sourceCoordinates(doc, [key, child])).toEqual({});

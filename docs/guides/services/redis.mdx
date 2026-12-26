@@ -7,6 +7,8 @@ tags: [docs, redis, service, cache]
 
 # Add Redis
 
+To add Redis to an existing app and connect a service to it in one command, run [`lando create redis --add`](../../../templates/redis/README.mdx). This page covers the service itself.
+
 Add `type: redis` under `services` in `.lando.yml`. Lando pulls `redis:7` and listens on `6379`. The default command enables append-only persistence (`redis-server --appendonly yes`) so cached data survives a restart:
 
 ```yaml
@@ -33,13 +35,19 @@ services:
 
 ## Connect from another service
 
-Connect from another service using the service name `cache` as the hostname. Redis runs without auth unless you set `creds.password`. From inside the app network the connection URL is:
+Connect from another service using the service name `cache` as the hostname. Redis runs without auth unless you set `creds.password`. Hand the consuming service the connection URL:
 
-```
-redis://cache:6379
+```yaml
+services:
+  web:
+    type: "node:22"
+    environment:
+      REDIS_URL: "{{ services.cache.connectionUrl }}"
+  cache:
+    type: redis
 ```
 
-That URL uses the default port. Use your authored `port:` in application connection URLs.
+That's `redis://cache:6379` here. It follows `port:` and includes `creds.password` when you set them. Add `/1` after the expression to select database 1.
 
 ## Open the client
 
@@ -68,11 +76,11 @@ services:
     persist: true
 ```
 
-Run `lando start`, then `lando redis-cli ping`. The generated client and healthcheck authenticate through the container environment, without putting the password in command arguments. Other services must supply the same password to their Redis client.
+Run `lando start`, then `lando redis-cli ping`. The generated client and healthcheck authenticate through the container environment, without putting the password in command arguments. A service that reads `{{ services.cache.connectionUrl }}` gets the password in its URL.
 
 ## Discard cached data on restart
 
-`persist:` defaults to `true`. Setting it to `false` disables durable data storage, append-only files, and RDB snapshots. Don't use this for data you need to keep.
+`persist:` defaults to `true`. Setting it to `false` disables append-only files and RDB snapshots, and keeps `/data` in memory instead of a volume. Don't use this for data you need to keep.
 
 ```yaml
 services:

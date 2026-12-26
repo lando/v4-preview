@@ -1,5 +1,6 @@
 import { type SchemaAST as AST, Result, Schema } from "effect";
 import { withDefaultKey } from "./default-key.ts";
+import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { SEMVER_CORE_PATTERN, patternString } from "./string-forms.ts";
 
 type Semver = {
@@ -85,14 +86,16 @@ const DESCRIPTION = {
   ticket: "Tracker id or URL for the deprecation or removal work.",
 } as const;
 
+const helpText = (description: string) => ({ description, [SchemaNotCredentialAnnotationId]: true });
+
 export const DeprecationNoticeJsonShape = Schema.Struct({
-  since: SemverString.annotate({ description: DESCRIPTION.since }),
-  removeIn: Schema.optionalKey(SemverString.annotate({ description: DESCRIPTION.removeIn })),
+  since: SemverString.annotate(helpText(DESCRIPTION.since)),
+  removeIn: Schema.optionalKey(SemverString.annotate(helpText(DESCRIPTION.removeIn))),
   severity: DeprecationSeverity.pipe(withDefaultKey("warn", { description: DESCRIPTION.severity })),
-  replacement: Schema.optionalKey(Schema.String.annotate({ description: DESCRIPTION.replacement })),
-  note: Schema.String.annotate({ description: DESCRIPTION.note }),
-  docsUrl: Schema.optionalKey(OptionalHttpUrl.annotate({ description: DESCRIPTION.docsUrl })),
-  ticket: Schema.optionalKey(Schema.String.annotate({ description: DESCRIPTION.ticket })),
+  replacement: Schema.optionalKey(Schema.String.annotate(helpText(DESCRIPTION.replacement))),
+  note: Schema.String.annotate(helpText(DESCRIPTION.note)),
+  docsUrl: Schema.optionalKey(OptionalHttpUrl.annotate(helpText(DESCRIPTION.docsUrl))),
+  ticket: Schema.optionalKey(Schema.String.annotate(helpText(DESCRIPTION.ticket))),
 }).annotate({
   identifier: "DeprecationNotice",
   title: "Deprecation Notice",

@@ -527,11 +527,11 @@ describe("mcpFlagsFromParsed", () => {
 });
 
 describe("mcpRegistryFromBuiltIns", () => {
-  test("doctor neither advertises nor validates its CLI-only template-runs selector", () => {
+  test("doctor neither advertises nor validates its CLI-only template-consents selector", () => {
     const doctor = fullRegistry().commandEntries.find(({ spec }) => spec.id === "meta:doctor")?.spec;
     if (doctor === undefined) throw new Error("missing MCP doctor");
-    expect(JSON.stringify(deriveToolInputSchema(doctor))).not.toContain("template-runs");
-    expect(() => validateToolInput(doctor, { flags: { section: ["template-runs"] } })).toThrow(
+    expect(JSON.stringify(deriveToolInputSchema(doctor))).not.toContain("template-consents");
+    expect(() => validateToolInput(doctor, { flags: { section: ["template-consents"] } })).toThrow(
       McpToolInputError,
     );
     expect(validateToolInput(doctor, { flags: { section: ["network-trust"] } }).flags).toEqual({
@@ -569,8 +569,8 @@ describe("mcpListResult", () => {
       mcpListResult(registry, { allow: ["app:config:get"] }).pipe(Effect.provide(configLayer(undefined))),
     );
     expect(result.tools).toEqual([
-      { id: "app:config:get", summary: "App config", source: "default+allow" },
-      { id: "app:info", summary: "Show app info", source: "default" },
+      { id: "app:config:get", summary: "App config", source: "default+allow", destructive: false },
+      { id: "app:info", summary: "Show app info", source: "default", destructive: false },
     ]);
   });
 
@@ -618,7 +618,12 @@ describe("mcpListResult", () => {
       ).pipe(Effect.provide(configLayer({ tooling: true }))),
     );
 
-    expect(result.tools).toContainEqual({ id: "app:composer", summary: "Run Composer", source: "tooling" });
+    expect(result.tools).toContainEqual({
+      id: "app:composer",
+      summary: "Run Composer",
+      source: "tooling",
+      destructive: false,
+    });
   });
 
   test("reports an unresolved allowance as a pending diagnostic instead of a tool", async () => {

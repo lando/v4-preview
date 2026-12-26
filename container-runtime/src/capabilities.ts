@@ -161,9 +161,13 @@ export const withPreservedPathVerdict = (
 
 export interface ProviderCapabilityConstants {
   readonly bindMounts: ProviderCapabilitiesShape["bindMounts"];
+  readonly buildSecrets?: ProviderCapabilitiesShape["buildSecrets"];
+  readonly secretFiles?: ProviderCapabilitiesShape["secretFiles"];
   readonly bindMountPerformance: ProviderCapabilitiesShape["bindMountPerformance"];
   readonly volumeSnapshot?: ProviderCapabilitiesShape["volumeSnapshot"];
+  readonly dataRootResources?: ProviderCapabilitiesShape["dataRootResources"];
   readonly volumeArchive?: ProviderCapabilitiesShape["volumeArchive"];
+  readonly volumeSubpath?: ProviderCapabilitiesShape["volumeSubpath"];
   readonly serviceFileCopy?: ProviderCapabilitiesShape["serviceFileCopy"];
   readonly serviceHealth: ProviderCapabilitiesShape["serviceHealth"];
   readonly artifactBuild?: ProviderCapabilitiesShape["artifactBuild"];
@@ -195,7 +199,7 @@ export const buildProviderCapabilities = (
   Schema.decodeSync(ProviderCapabilities)({
     artifactBuild: constants.artifactBuild ?? false,
     artifactPull: constants.artifactPull ?? false,
-    buildSecrets: false,
+    buildSecrets: constants.buildSecrets ?? false,
     buildSsh: false,
     multiServiceApply: true,
     serviceExec: true,
@@ -211,12 +215,14 @@ export const buildProviderCapabilities = (
     ...(constants.appNetworkAttach === undefined ? {} : { appNetworkAttach: constants.appNetworkAttach }),
     persistentStorage: true,
     bindMounts: constants.bindMounts,
+    ...(constants.secretFiles === undefined ? {} : { secretFiles: constants.secretFiles }),
     bindMountPerformance: constants.bindMountPerformance,
-    copyMounts: false,
     copyOnWriteAppRoot: false,
     serializesVolumeCopyUp: constants.serializesVolumeCopyUp ?? false,
     volumeSnapshot: constants.volumeSnapshot ?? "none",
+    ...(constants.dataRootResources === undefined ? {} : { dataRootResources: constants.dataRootResources }),
     volumeArchive: constants.volumeArchive ?? true,
+    ...(constants.volumeSubpath === undefined ? {} : { volumeSubpath: constants.volumeSubpath }),
     serviceFileCopy: constants.serviceFileCopy ?? "exec",
     artifactExport: constants.artifactExport ?? false,
     artifactImport: constants.artifactImport ?? false,

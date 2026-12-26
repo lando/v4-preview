@@ -3,21 +3,22 @@ import { LandofileShape, PortablePath, ServiceName } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 
 import {
-  MYSQL_CATALOG_SOCKET,
   MYSQL_CONFIG_TARGET,
   MYSQL_FEATURE_ID,
+  MYSQL_IMAGE_SOCKET,
   mysqlServiceFeature,
   mysqlServiceType,
 } from "../src/services/mysql.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
 import { nativeListenPortSuite } from "./support/listen-port.ts";
+import { CHECKED_MYSQLD_LAUNCHER, planMysqlApp } from "./support/mysql-planner.ts";
 
 nativeListenPortSuite({
   serviceType: mysqlServiceType,
   variable: "MYSQL_TCP_PORT",
   defaultPort: 3306,
-  serverCommand: "mysqld",
-  idleCommand: ["mysqld", `--socket=${MYSQL_CATALOG_SOCKET}`],
+  optionFileLauncher: CHECKED_MYSQLD_LAUNCHER,
+  idleCommand: ["mysqld", `--socket=${MYSQL_IMAGE_SOCKET}`, "--skip-log-bin"],
   reservedPorts: [33060],
 });
 
@@ -157,7 +158,17 @@ describe("mysql ServiceType", () => {
       description: "Open the MySQL client for this service.",
       dir: PortablePath.make("/"),
       service: "db",
-      cmd: ["mysql", "-h", "127.0.0.1", "-P", "3306", "-u", "alice", "appdb"],
+      cmd: [
+        "mysql",
+        "-h",
+        "127.0.0.1",
+        "-P",
+        "3306",
+        "-u",
+        "alice",
+        "--default-character-set=utf8mb4",
+        "appdb",
+      ],
       env: { MYSQL_PWD: "s3cret" },
     });
     expect(resolution.tooling?.mysql?.cmd).not.toContain("s3cret");
@@ -171,7 +182,7 @@ describe("mysql ServiceType", () => {
       command: [
         "sh",
         "-c",
-        'MYSQL_PWD="$MYSQL_PASSWORD" exec mysqladmin ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" --silent',
+        'MYSQL_PWD="$MYSQL_PASSWORD" exec mysqladmin ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" --default-character-set=utf8mb4 --silent',
         "mysql-healthcheck",
         "3306",
       ],
@@ -182,11 +193,11 @@ describe("mysql ServiceType", () => {
     });
   });
 
-  test("mounts config.server read-only and pins the default port without changing entrypoint", async () => {
+  test("mounts configFiles.server read-only and leaves its server flags, including binary logging, to the file", async () => {
     const baseline = await planMysqlService({ type: "mysql" });
     const plan = await planMysqlService({
       type: "mysql",
-      config: { server: "config/my.cnf" },
+      configFiles: { server: "config/my.cnf" },
     });
 
     expect(plan.mounts.filter((mount) => mount.type !== "volume")).toEqual([
@@ -201,16 +212,46 @@ describe("mysql ServiceType", () => {
       },
     ]);
     expect(String(MYSQL_CONFIG_TARGET)).toBe("/etc/mysql/my.cnf");
-    expect(plan.command).toEqual(["mysqld", "--port=3306"]);
+    expect(plan.command).toEqual([...CHECKED_MYSQLD_LAUNCHER, "--port=3306"]);
     expect(plan.entrypoint).toEqual(baseline.entrypoint);
   });
 
-  test("omits the server config mount when config.server is absent", async () => {
+  test("checks configFiles.server options first on any official tag, but not on a custom image", async () => {
+    const configFiles = { server: "config/my.cnf" };
+    const pinned = await planMysqlService({ type: "mysql", image: "mysql:8.0.36", configFiles });
+    const custom = await planMysqlService({ type: "mysql", image: "example/mysql:8", configFiles });
+
+    expect(pinned.command).toEqual([...CHECKED_MYSQLD_LAUNCHER, "--port=3306"]);
+    expect(custom.command).toEqual(["mysqld", "--port=3306"]);
+  });
+
+  test("omits the server config mount when configFiles.server is absent", async () => {
     const plan = await planMysqlService({ type: "mysql" });
 
     expect(plan.mounts.filter((mount) => mount.type !== "volume")).toEqual([]);
-    expect(plan.command).toEqual(["mysqld", "--socket=/var/run/mysqld/mysqld.sock"]);
+    expect(plan.command).toEqual(["mysqld", "--socket=/var/run/mysqld/mysqld.sock", "--skip-log-bin"]);
     expect(plan.entrypoint).toBeUndefined();
+  });
+
+  test("leaves binary logging flags to configFiles.server and lets later extraArgs override the default", async () => {
+    const db = ServiceName.make("db");
+    const defaultPlan = await planMysqlApp({ [db]: { type: "mysql:8.4" } });
+    expect(defaultPlan.services[db]?.command).toEqual([
+      "mysqld",
+      `--socket=${MYSQL_IMAGE_SOCKET}`,
+      "--skip-log-bin",
+    ]);
+
+    const extraArgsPlan = await planMysqlApp({
+      [db]: { type: "mysql", extraArgs: ["--log-bin"] },
+    });
+    expect(extraArgsPlan.services[db]?.command).toEqual([
+      ...CHECKED_MYSQLD_LAUNCHER,
+      "--port=3306",
+      `--socket=${MYSQL_IMAGE_SOCKET}`,
+      "--skip-log-bin",
+      "--log-bin",
+    ]);
   });
 
   test("a password-only creds block keeps the default user and database", async () => {

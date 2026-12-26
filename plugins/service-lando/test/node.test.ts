@@ -121,6 +121,7 @@ describe("node:lts ServiceType", () => {
       ),
     ).toEqual([]);
     expect(plan.command).toEqual(idleCommand);
+    expect(plan.entrypoint).toEqual([]);
     expect(plan.listenerAuthority).toMatchObject({ owner: "application", keepAlive: true });
     expect(plan.endpoints).toEqual([
       { kind: "internal", port: 3000, protocol: "http", name: "web", primary: true },
@@ -147,6 +148,7 @@ describe("node:lts ServiceType", () => {
 
     expect(plan.artifact).toEqual({ kind: "ref", ref: "node:22" });
     expect(plan.command).toBe("npm start");
+    expect(plan.entrypoint).toBeUndefined();
     expect(plan.listenerAuthority).not.toHaveProperty("keepAlive");
     expect(plan.environment).toMatchObject({ NODE_ENV: "development" });
     expect(plan.endpoints).toEqual([
@@ -308,7 +310,28 @@ describe("node:22 ServiceType", () => {
 
     expect(plan.entrypoint).toEqual(["docker-entrypoint.sh"]);
     expect(plan.dependsOn).toEqual([]);
+    expect(plan.listenerAuthority).not.toHaveProperty("keepAlive");
   });
+
+  test.each([
+    ["no entrypoint", {}],
+    ["an authored empty entrypoint", { entrypoint: [] }],
+  ])(
+    "runs the idle command directly instead of through a custom image's entrypoint with %s",
+    async (_, process) => {
+      // Given: a tool image whose ENTRYPOINT (`cypress run`) would consume the idle command as arguments.
+      const plan = await composeNodePlan(node22ServiceType, {
+        type: "node:22",
+        image: "cypress/included:16.6.0",
+        ...process,
+      });
+
+      // Then
+      expect(plan.entrypoint).toEqual([]);
+      expect(plan.command).toEqual(idleCommand);
+      expect(plan.listenerAuthority).toMatchObject({ owner: "application", keepAlive: true });
+    },
+  );
 
   test("rejects unsupported node versions with remediation", async () => {
     await expectRejectsToThrow(

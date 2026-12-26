@@ -11,6 +11,7 @@ import {
   DeprecationUse,
   ExecAppResult,
   InfoAppResult,
+  PreviewAppResult,
   type ServiceConnection,
   ServiceInfo,
   type ServiceRoute,
@@ -257,6 +258,49 @@ test.each(fixtures)(
   },
 );
 
+test("omits shared output descriptions while preserving its shape and command annotations", () => {
+  const result = Schema.Struct({
+    output: Schema.String.annotate({ description: "Command-specific output." }),
+  });
+  const { properties } = Schema.decodeUnknownSync(Schema.Struct({ properties: Schema.JsonObject }))(
+    toolOutputSchema(result),
+  );
+  expect(properties.output).toEqual({
+    type: "object",
+    properties: {
+      chunks: { type: "array", items: { type: "object" } },
+      truncated: { type: "boolean" },
+    },
+    required: ["chunks", "truncated"],
+  });
+  expect(properties.result).toMatchObject({
+    properties: { output: { type: "string", description: "Command-specific output." } },
+  });
+});
+
+test("a preview's secrets and notes say which fields to read", () => {
+  expect(toolOutputSchema(Schema.Union([StartAppResult, PreviewAppResult]))).toMatchObject({
+    properties: {
+      result: {
+        anyOf: [
+          {},
+          {
+            properties: {
+              secrets: {
+                items: {
+                  type: "object",
+                  description: expect.stringContaining("lando://schemas/PreviewedSecret"),
+                },
+              },
+              notes: { items: { type: "object", description: expect.stringContaining("`code`") } },
+            },
+          },
+        ],
+      },
+    },
+  });
+});
+
 test("preserves result union shape and only names exact public subtrees", () => {
   // Given
   const projected = toolOutputSchema(StartAppResult);
@@ -364,4 +408,42 @@ test("widens overlapping exclusive unions without rejecting valid variants", () 
   // Then
   expect(conforms(compact, { result: { a: "a", b: "b" } })).toBe(true);
   expect(conforms(compact, { result: { a: 3 } })).toBe(false);
+});
+
+test("describes a property that union branches share once, and keeps descriptions that differ", () => {
+  // Given
+  const branch = (kind: string, detail: string) => ({
+    type: "object",
+    properties: {
+      path: { type: "string", description: "Output path." },
+      kind: { enum: [kind], description: "Entry kind." },
+      detail: { type: "string", description: detail },
+    },
+    required: ["path", "kind", "detail"],
+  });
+  // When
+  const compact = compactOutputSchema({
+    type: "object",
+    properties: { result: { anyOf: [branch("file", "File size."), branch("secret", "Why it is hidden.")] } },
+  });
+  // Then
+  expect(compact).toEqual({
+    type: "object",
+    properties: {
+      result: {
+        anyOf: [
+          branch("file", "File size."),
+          {
+            type: "object",
+            properties: {
+              path: { type: "string" },
+              kind: { enum: ["secret"], description: "Entry kind." },
+              detail: { type: "string", description: "Why it is hidden." },
+            },
+            required: ["path", "kind", "detail"],
+          },
+        ],
+      },
+    },
+  });
 });

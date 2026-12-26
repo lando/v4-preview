@@ -34,6 +34,8 @@ type ScratchTarget = {
   readonly id: string;
   readonly appRoot: AbsolutePath;
   readonly providerId: ProviderId;
+  /** When it was registered; absent for a container whose registry entry is gone. */
+  readonly created?: string;
 };
 type JournalRecord = Effect.Success<ReturnType<typeof readAcceleratedStartInventory>>["records"][number];
 
@@ -167,12 +169,14 @@ const readScratchTargets = Effect.fnUntraced(function* (scratchObserved: Readonl
   const failures: InventoryFailure[] = [];
   if (Result.isSuccess(scratchList)) {
     for (const summary of scratchList.success) {
-      if (!scratchTargets.has(summary.id))
-        scratchTargets.set(summary.id, {
+      scratchTargets.set(summary.id, {
+        ...(scratchTargets.get(summary.id) ?? {
           id: summary.id,
           appRoot: summary.app.root,
           providerId: ProviderId.make("lando"),
-        });
+        }),
+        created: summary.created,
+      });
     }
   } else {
     failures.push({
@@ -246,7 +250,7 @@ export const readRunningInventory = Effect.fnUntraced(function* () {
   for (const item of inventory.newerVersionIssues) {
     failures.push(providerInventoryFailure(String(item.providerId), item.error));
   }
-  failures.push(...inventory.unobservedHoldingsFailures);
+  failures.push(...inventory.recordedOwnershipFailures, ...inventory.unobservedHoldingsFailures);
   if (Result.isFailure(journalRead)) failures.push(providerInventoryFailure("journals", journalRead.failure));
   else {
     for (const unreadable of journalRead.success.unreadable)

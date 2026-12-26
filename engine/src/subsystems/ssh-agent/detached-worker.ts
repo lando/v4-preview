@@ -60,7 +60,7 @@ export const startDetachedAgentRelayWorker = Effect.fn("AgentRelay.startDetached
   options: DetachedAgentRelayWorkerOptions,
 ): Effect.fn.Return<AgentRelaySession, SshAgentTransportError> {
   const redaction = yield* Effect.serviceOption(RedactionService);
-  const redactorOptions = { sourceEnv: { ...process.env } };
+  const redactorOptions = { hostEnv: { ...process.env } };
   const redactor =
     redaction._tag === "Some"
       ? yield* redaction.value.forProfile("secrets", redactorOptions)
@@ -107,7 +107,7 @@ export const startDetachedAgentRelayWorker = Effect.fn("AgentRelay.startDetached
         claim,
         reuse: reuseAgentRelayWorker(options.app, options, input.configDigest),
         publish,
-        replace: replaceAgentRelayWorkerClaim(claim, options.app, options),
+        replace: replaceAgentRelayWorkerClaim(claim, options.app, options).pipe(Effect.asVoid),
         spawn: Effect.tryPromise({
           try: async () => {
             const argv = hostProxyWorkerArgv({ ...entry, appId: options.app.id }).map((arg) =>
@@ -116,6 +116,7 @@ export const startDetachedAgentRelayWorker = Effect.fn("AgentRelay.startDetached
             const spec = {
               redactor,
               argv,
+              app: options.app,
               logsDir: makeLandoPaths(options.paths).logsDir,
               env: hostProxyWorkerEnv(),
               privateFileAccess: options.privateFileAccess,
@@ -181,13 +182,19 @@ export const startDetachedAgentRelayWorker = Effect.fn("AgentRelay.startDetached
                       if (!(yield* isOwnerOnlyRecordFile(closing.path, options.privateFileAccess)))
                         return yield* Effect.fail(workerError("Worker record is not private."));
                       yield* Effect.promise(() => worker.terminate());
-                      yield* disposeAgentRelayWorker(closing, options.app, options);
+                      yield* disposeAgentRelayWorker(closing, options.app, options, "stop");
                     }),
                   ),
                 ),
               ),
             };
-            return { session, persist: publishAgentRelayWorkerRecord(claim, options, ready) };
+            return {
+              session,
+              persist: publishAgentRelayWorkerRecord(claim, options, {
+                ...ready,
+                providerId: options.plan.provider,
+              }),
+            };
           }).pipe(
             mapFailures((cause) =>
               cause instanceof SshAgentTransportError

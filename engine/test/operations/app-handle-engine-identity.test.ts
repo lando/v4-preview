@@ -76,8 +76,7 @@ const harnessFor = (current?: EngineIdentity, selected?: RuntimeProviderShape) =
     plannedApp: plan,
     appliedPlans: [recorded],
     selectProvider: () => Effect.succeed(provider),
-    resolveAppliedPlan: () => Effect.succeed(recorded),
-    resolveTeardownEvidence: () => Effect.succeed({ kind: "applied" as const, plan: recorded }),
+    appliedState: () => Effect.succeed({ kind: "applied" as const, plan: recorded }),
   });
   return { harness, calls, recorded };
 };
@@ -95,7 +94,7 @@ const operations: ReadonlyArray<Operation> = [
   { name: "destroy", run: () => destroyAppForTarget(undefined, target) },
   { name: "info", run: () => infoApp(undefined, target) },
   { name: "exec", run: () => execApp({ service: String(web.name), command: ["true"] }, target) },
-  { name: "logs", run: () => logsAppForTarget(undefined, target) },
+  { name: "logs", run: () => Stream.runDrain(logsAppForTarget(undefined, target)) },
 ];
 
 const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<Harness["layer"]>>, harness: Harness) =>
@@ -146,7 +145,7 @@ describe("App handle operations judge the applied record, not the desired plan",
     };
     const { harness, recorded } = harnessFor(identity("first"), withLogs);
     try {
-      const outcome = await run(logsAppForTarget(undefined, target), harness);
+      const outcome = await run(Stream.runDrain(logsAppForTarget(undefined, target)), harness);
       expect(outcome._tag).toBe("Success");
       // The plan handed to the provider is the applied record, not the handle's desired plan.
       expect(seen).toEqual([recorded]);

@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { ProviderInternalError } from "@lando/sdk/errors";
+import { FileSyncStopError, ProviderInternalError } from "@lando/sdk/errors";
 import type { FileSyncDisposalStep } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect, Exit } from "effect";
+import { destroyApp } from "../../src/operations/destroy.ts";
 import { prepareDestroyFileSync } from "../../src/operations/destroy-file-sync.ts";
 import { recoveryHarness, target } from "./accelerated-start-recovery-support.ts";
 import { disposalPhaseTracker } from "./file-sync-disposal-support.ts";
@@ -78,7 +79,50 @@ test.each([
   );
   expect(Exit.isFailure(result)).toBe(row.failTargets);
   expect(calls).toEqual([...row.calls]);
+  // The final flush needs running targets; a teardown past it must not prepare them again.
+  expect(harness.calls.includes("prepare")).toBe(row.calls.some((call) => call === "drain"));
   expect(disposal.phase()).toBe(
     row.failTargets ? "disposing" : row.phase === "absent" ? "absent" : "completed",
   );
 });
+
+test.each([{ failForget: false }, { failForget: true }])(
+  "a finished destroy drops the engine's completion receipt (forget failure: $failForget)",
+  async ({ failForget }) => {
+    const disposal = disposalPhaseTracker("active");
+    const harness = await Effect.runPromise(
+      recoveryHarness({
+        appliedState: "unknown",
+        engineOverrides: {
+          appLifecycle: {
+            disposalPhase: () => Effect.sync(disposal.phase),
+            invalidateDrain: () => disposal.apply("invalidateDrain"),
+            drain: () => disposal.apply("drain"),
+            dispose: () => disposal.apply("dispose"),
+            completeDisposal: () => disposal.apply("completeDisposal"),
+            forgetDisposal: () =>
+              failForget
+                ? Effect.fail(
+                    new FileSyncStopError({
+                      engineId: "mutagen",
+                      sessionRef: "app",
+                      message: "The session record is locked.",
+                      remediation: "Retry later.",
+                    }),
+                  )
+                : disposal.apply("forgetDisposal"),
+          },
+        },
+      }),
+    );
+
+    await Effect.runPromise(destroyApp({}, target).pipe(Effect.provide(harness.layer)));
+
+    expect(disposal.phase()).toBe(failForget ? "completed" : "absent");
+    expect(
+      harness.events.flatMap((event) =>
+        event._tag === "message.warn" ? [{ code: event.code, context: event.context }] : [],
+      ),
+    ).toEqual(failForget ? [{ code: "LANDO_APP_RECORD_NOT_REMOVED", context: { path: target.root } }] : []);
+  },
+);

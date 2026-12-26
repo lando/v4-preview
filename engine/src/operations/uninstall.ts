@@ -2,7 +2,12 @@ import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, writeFi
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { managedRuntimeDirForTeardown } from "@lando/container-runtime/podman/managed-runtime-dir";
+import type { ManagedRuntimeDirSeams } from "@lando/container-runtime/podman/managed-runtime-base";
+import {
+  type ManagedRuntimeTeardownResolution,
+  assertManagedRuntimeBaseUsable,
+  resolveManagedRuntimeTeardown,
+} from "@lando/container-runtime/podman/managed-runtime-dir";
 import {
   type ColdConfigSnapshot,
   type LandoPaths,
@@ -29,7 +34,7 @@ import {
   UninstallPlanStep as UninstallPlanStepSchema,
   UninstallStepResult,
 } from "@lando/sdk/schema";
-import { PrivilegeService, ProcessRunner } from "@lando/sdk/services";
+import { HostEnvironment, PrivilegeService, ProcessRunner } from "@lando/sdk/services";
 import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { type Context, DateTime, Effect, Option, Result, Schema } from "effect";
@@ -44,10 +49,20 @@ import {
   makeHostChangeReceiptStore,
 } from "../host-changes/receipts.ts";
 import { inspectOwnedExecutable } from "../install/owned-executable";
+import { PurgeEngineReport, type PurgeEngineResult } from "../install/purge-engine-report";
 import { decodeInstallRecord, withInstallRecordLock } from "../install/record";
 import {
+  UninstallRelocatedStorageError,
+  inspectUninstallStorage,
+  refuseRelocatedManagedStorage,
+  relocatedStorageRefusalDetail,
+} from "../install/relocated-storage-refusal";
+import {
+  type HostMaintainersTeardown,
   HostMaintenanceRegistry,
   type HostMaintenanceRegistryShape,
+  notStoppedMessage,
+  nothingToTearDown,
   teardownHostMaintainers,
 } from "../runtime/host-maintenance";
 import {
@@ -103,6 +118,7 @@ import {
   leftoverUninstallRuntimeDirError,
 } from "./uninstall-runtime-error";
 
+export { plural } from "../install/uninstall-cleanup-error";
 export { contributedStepId } from "./uninstall-contributions";
 export {
   type RemoveRuntimeDirDeps,
@@ -116,6 +132,7 @@ export {
   leftoverUninstallRuntimeDirError,
   uninstallRuntimeDirRemediation,
 } from "./uninstall-runtime-error";
+export { PurgeEngineReport };
 
 // allow: SIZE_OK — this behavior-preserving extraction keeps one uninstall operation on one engine seam.
 
@@ -150,11 +167,15 @@ export interface PreparedUninstallCleanup {
   readonly claims?: ReadonlyArray<PurgeEngineClaim>;
   /** Engines whose records the cleanup dropped under an explicit waiver. */
   readonly forgotten?: () => ReadonlyArray<PurgeForgottenEngine>;
+  /** One entry per engine purge inspected or cleaned, with its cleanup result once run. */
+  readonly engines?: () => ReadonlyArray<PurgeEngineReport>;
   readonly cleanup: () => Promise<string>;
 }
 
 export interface UninstallOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
+  /** Host/test override for the runtime base filesystem used by teardown resolution. */
+  readonly runtimeDirSeams?: ManagedRuntimeDirSeams;
   readonly dryRun?: boolean;
   readonly yes?: boolean;
   readonly keepData?: boolean;
@@ -166,9 +187,7 @@ export interface UninstallOptions {
   readonly userConfRoot?: string;
   readonly exists?: (path: string) => boolean;
   readonly remove?: (path: string) => Promise<void>;
-  readonly teardownRuntimeService?: (
-    userDataRoot: string,
-  ) => Promise<{ readonly terminated: boolean; readonly pid?: number }>;
+  readonly teardownRuntimeService?: (userDataRoot: string) => Promise<HostMaintainersTeardown>;
   readonly readManagedProviderMachine?: (userDataRoot: string) => ManagedProviderMachineClassification;
   readonly teardownProviderMachines?: (
     userDataRoot: string,
@@ -231,6 +250,9 @@ export const UninstallResultSchema = Schema.Struct({
   forgottenEngines: Schema.optionalKey(Schema.Array(PurgeForgottenEngineSchema)).annotate({
     description: "Engines whose records an explicit `--forget-engine` dropped; nothing was removed there.",
   }),
+  engines: Schema.optionalKey(Schema.Array(PurgeEngineReport)).annotate({
+    description: "One entry per engine purge inspected or cleaned, with its cleanup result.",
+  }),
 });
 export type UninstallResult = typeof UninstallResultSchema.Type;
 
@@ -239,6 +261,7 @@ export interface UninstallReport {
   readonly mode: UninstallMode;
   readonly updatedAt: string;
   readonly steps: ReadonlyArray<UninstallStepResult>;
+  readonly engines?: ReadonlyArray<PurgeEngineReport>;
 }
 
 const pathStatus = (path: string, exists: (path: string) => boolean): UninstallStepStatus =>
@@ -319,6 +342,12 @@ type LocatedUninstall = UninstallOptions & { readonly paths: LandoPaths };
 const uninstallPaths = (options: UninstallOptions, coldConfig?: ColdConfigSnapshot) =>
   makeLandoPaths({ ...options, coldConfig }, ["userDataRoot", "userCacheRoot"]);
 
+const runtimeBaseSeams = (options: UninstallOptions): ManagedRuntimeDirSeams => ({
+  ...(options.runtimeDirSeams ?? {}),
+  env: options.env ?? process.env,
+  providerId: "lando",
+});
+
 const uninstallShellProfiles = (options: LocatedUninstall): ReadonlyArray<string> => {
   const recordFile = options.paths.installRecordFile;
   const text = tryReadText(recordFile, defaultReadText);
@@ -364,7 +393,7 @@ const defaultRemove = (path: string): Promise<void> => rm(path, { recursive: tru
 const defaultReadText = (path: string): string => readFileSync(path, "utf8");
 
 const defaultWriteText = (path: string, content: string): void => {
-  writeFileSync(path, content, "utf8");
+  writeFileSync(path, content, { mode: 0o644 });
 };
 
 const canonicalRoot = (root: string): string => {
@@ -434,9 +463,10 @@ const defaultTeardownHostProxySessions = async (
 const defaultTeardownRuntimeService = (
   registry: Option.Option<HostMaintenanceRegistryShape>,
   paths: LandoPaths,
-): Promise<{ readonly terminated: boolean; readonly pid?: number }> => {
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Promise<HostMaintainersTeardown> => {
   return Option.match(registry, {
-    onNone: () => Promise.resolve({ terminated: false }),
+    onNone: () => Promise.resolve(nothingToTearDown),
     onSome: (service) =>
       Effect.runPromise(
         Effect.gen(function* () {
@@ -447,7 +477,7 @@ const defaultTeardownRuntimeService = (
             privateFileAccess,
             stateStore: makeStateStore({ privateFileAccess, roots: paths.roots, writer: CORE_VERSION }),
           });
-        }).pipe(Effect.provide(PrivateFileAccessService.layer)),
+        }).pipe(Effect.provide(PrivateFileAccessService.layer), Effect.provideService(HostEnvironment, env)),
       ),
   });
 };
@@ -657,6 +687,8 @@ interface UninstallPlanBuild {
   readonly steps: ReadonlyArray<UninstallPlanStep>;
   readonly contributionBindings: ReadonlyMap<string, ContributionBinding>;
   readonly resourceCleanup?: PreparedUninstallCleanup;
+  /** One teardown resolution carrying protection, preparation, and cleanup for this operation. */
+  readonly privateRuntimeResolution?: ManagedRuntimeTeardownResolution;
   readonly protection?: {
     readonly targets: ReadonlyMap<string, readonly string[]>;
     readonly read: NonNullable<ReturnType<typeof makePurgePathGuard>>;
@@ -804,12 +836,21 @@ const buildUninstallPlanWithContributions = async (
     );
     return step;
   };
-  const privateRuntimeTarget =
+  const placement =
+    mode === "purge" && process.platform === "linux"
+      ? await inspectUninstallStorage({ runtimeDir, userDataRoot })
+      : undefined;
+  const relocated = placement instanceof UninstallRelocatedStorageError ? placement : undefined;
+  const privateRuntimeResolution =
+    relocated === undefined &&
     checkProtectedPaths !== undefined &&
     process.platform === "linux" &&
-    options.remove === undefined &&
     exists(runtimeDir)
-      ? await Effect.runPromise(managedRuntimeDirForTeardown(runtimeDir))
+      ? await Effect.runPromise(resolveManagedRuntimeTeardown(runtimeDir, runtimeBaseSeams(options)))
+      : undefined;
+  const privateRuntimeTarget =
+    privateRuntimeResolution !== undefined && options.remove === undefined
+      ? privateRuntimeResolution.privateRuntimeDir
       : undefined;
 
   // keep-data never touches app state, so skip container-runtime discovery
@@ -827,13 +868,25 @@ const buildUninstallPlanWithContributions = async (
           );
           return resourceCleanup.apps;
         };
-  const discoveredStep = await buildRunningAppsStep(
-    userDataRoot,
-    userCacheRoot,
-    mode === "keep-data" ? undefined : reportApps,
-  );
-  const runningAppsStep =
-    resourceCleanup === undefined ? discoveredStep : { ...discoveredStep, detail: resourceCleanup.detail };
+  const runningAppsStep: UninstallPlanStep =
+    relocated !== undefined
+      ? {
+          id: "running-apps",
+          label: "running Lando apps and provider resources",
+          target: "Lando apps",
+          destructive: true,
+          status: "manual",
+          detail: relocatedStorageRefusalDetail(relocated),
+        }
+      : await buildRunningAppsStep(
+          userDataRoot,
+          userCacheRoot,
+          mode === "keep-data" ? undefined : reportApps,
+        ).then((discoveredStep) =>
+          resourceCleanup === undefined
+            ? discoveredStep
+            : { ...discoveredStep, detail: resourceCleanup.detail },
+        );
 
   const steps: UninstallPlanStep[] = [
     runningAppsStep,
@@ -1042,23 +1095,26 @@ const buildUninstallPlanWithContributions = async (
     steps: withMode,
     contributionBindings: bindings,
     ...(resourceCleanup === undefined ? {} : { resourceCleanup }),
+    ...(privateRuntimeResolution === undefined ? {} : { privateRuntimeResolution }),
     ...(protection === undefined ? {} : { protection }),
   };
 };
 
-const writeUninstallReport = async (
-  reportPath: string,
-  mode: UninstallMode,
-  steps: ReadonlyArray<UninstallStepResult>,
-): Promise<string> => {
+const writeUninstallReport = async (input: {
+  readonly reportPath: string;
+  readonly mode: UninstallMode;
+  readonly steps: ReadonlyArray<UninstallStepResult>;
+  readonly engines?: ReadonlyArray<PurgeEngineReport>;
+}): Promise<string> => {
   const report: UninstallReport = {
-    status: steps.some((step) => step.outcome === "failed") ? "failed" : "completed",
-    mode,
+    status: input.steps.some((step) => step.outcome === "failed") ? "failed" : "completed",
+    mode: input.mode,
     updatedAt: DateTime.formatIso(DateTime.nowUnsafe()),
-    steps,
+    steps: input.steps,
+    ...(input.engines === undefined || input.engines.length === 0 ? {} : { engines: input.engines }),
   };
-  await writeFileAtomicViaRename(reportPath, `${JSON.stringify(report, null, 2)}\n`);
-  return reportPath;
+  await writeFileAtomicViaRename(input.reportPath, `${JSON.stringify(report, null, 2)}\n`);
+  return input.reportPath;
 };
 
 // Setup writes these into bin without an install record. They are Lando's own
@@ -1111,9 +1167,23 @@ const executeUninstall = async (
   const terminateRuntimeBinProcesses =
     options.terminateRuntimeBinProcesses ?? defaultTerminateRuntimeBinProcesses;
   const teardownRuntimeService =
-    options.teardownRuntimeService ?? (() => defaultTeardownRuntimeService(hostMaintenanceRegistry, paths));
+    options.teardownRuntimeService ??
+    (() => defaultTeardownRuntimeService(hostMaintenanceRegistry, paths, options.env ?? process.env));
+  let hostProcesses: Promise<void> | undefined;
+  // Whichever of the runtime and the plugin binaries is removed first, their processes stop once, before it.
+  const stopHostProcesses = () => {
+    hostProcesses ??= teardownRuntimeService(userDataRoot).then((result) => {
+      const problem = notStoppedMessage(result, "lando uninstall --purge");
+      if (problem !== undefined) throw new Error(problem);
+    });
+    return hostProcesses;
+  };
   const teardownProviderMachines =
     options.teardownProviderMachines ?? ((root: string) => teardownManagedProviderMachine(root));
+  const failureText = (cause: unknown): string =>
+    cause instanceof UninstallRelocatedStorageError
+      ? relocatedStorageRefusalDetail(cause)
+      : causeMessage(cause);
 
   let planBuild: UninstallPlanBuild;
   try {
@@ -1135,7 +1205,11 @@ const executeUninstall = async (
         : await fallbackUninstallReportPath(options.reportFallbackDir);
       let reportPath: string | undefined;
       try {
-        reportPath = await writeUninstallReport(reportTarget, mode, executed);
+        reportPath = await writeUninstallReport({
+          reportPath: reportTarget,
+          mode,
+          steps: executed,
+        });
       } catch {
         reportPath = undefined;
       }
@@ -1151,11 +1225,12 @@ const executeUninstall = async (
     throw cause;
   }
 
-  const { steps, contributionBindings, resourceCleanup, protection } = planBuild;
+  const { steps, contributionBindings, resourceCleanup, protection, privateRuntimeResolution } = planBuild;
   const shellProfiles = uninstallShellProfiles(options);
   const recordFile = paths.installRecordFile;
   const runtimeStorage = join(paths.runtimeDir, "storage");
   const executed: UninstallStepResult[] = [];
+  let machineResult: PurgeEngineResult | undefined;
   let protectionState = protection?.state;
   let unresolvedContainment: UninstallProtectedPathError | undefined;
   // A skipped volume sweep cannot verify ownership. Keep the whole storage tree.
@@ -1298,7 +1373,7 @@ const executeUninstall = async (
         executed.push(
           cause instanceof UninstallProtectedPathError
             ? protectedFailure(step, cause)
-            : { ...step, outcome: "failed", error: causeMessage(cause) },
+            : { ...step, outcome: "failed", error: failureText(cause) },
         );
         // If cleanup fails, abort to prevent orphaning resources
         break;
@@ -1489,16 +1564,33 @@ const executeUninstall = async (
         continue;
       }
       if (step.id === "runtime-service") {
-        const result = await teardownRuntimeService(userDataRoot);
-        if (!result.terminated && result.pid !== undefined) {
-          throw new Error("managed runtime service was not terminated");
+        if (mode === "purge" && process.platform === "linux") {
+          const placement = await inspectUninstallStorage({ runtimeDir: paths.runtimeDir, userDataRoot });
+          if (placement instanceof UninstallRelocatedStorageError) throw placement;
         }
+        await stopHostProcesses();
         await terminateRuntimeBinProcesses(step.target);
       }
+      if (step.id === "mutagen-binary") await stopHostProcesses();
       if (step.id === "managed-provider-machines") {
         // The target is a machine NAME, not a filesystem path: tear it down via the
         // provider-machine seam and never fall through to remove(step.target).
-        await teardownProviderMachines(userDataRoot);
+        try {
+          const { removed, name } = await teardownProviderMachines(userDataRoot);
+          machineResult = {
+            action: removed ? "removed-with-machine" : "none",
+            removed: removed ? [`machine ${name ?? "lando"}`] : [],
+            retained: [],
+            failed: [],
+          };
+        } catch (cause) {
+          machineResult = {
+            action: "failed",
+            attempted: "machine-removal",
+            error: causeMessage(cause),
+          };
+          throw cause;
+        }
         executed.push({ ...step, outcome: "completed" });
         continue;
       }
@@ -1506,10 +1598,18 @@ const executeUninstall = async (
       if (step.id === "runtime-service") {
         const state = await refreshProtection();
         if (state?._tag === "blocked") throw state.error;
-        const privateRuntime =
+        const teardownResolution =
           state !== undefined && process.platform === "linux"
-            ? await Effect.runPromise(managedRuntimeDirForTeardown(step.target))
+            ? (privateRuntimeResolution ??
+              (await Effect.runPromise(
+                resolveManagedRuntimeTeardown(step.target, runtimeBaseSeams(options)),
+              )))
             : undefined;
+        const privateRuntime = teardownResolution?.privateRuntimeDir;
+        if (privateRuntime !== undefined) {
+          // Revalidate the selected base before any destructive cleanup, never falling through.
+          await Effect.runPromise(assertManagedRuntimeBaseUsable(privateRuntime, runtimeBaseSeams(options)));
+        }
         const keptIn = async (path: string): Promise<readonly string[]> => {
           if (state?._tag !== "open") return [];
           const canonical = await canonicalPurgeTarget(path);
@@ -1531,7 +1631,12 @@ const executeUninstall = async (
           continue;
         }
         if (options.remove === undefined) {
-          await defaultRemoveRuntimeDir(step.target);
+          await defaultRemoveRuntimeDir(step.target, {
+            userDataRoot,
+            hostEnv: options.env ?? process.env,
+            ...(options.runtimeDirSeams === undefined ? {} : { runtimeDirSeams: options.runtimeDirSeams }),
+            ...(teardownResolution === undefined ? {} : { teardownResolution }),
+          });
         } else {
           await options.remove(step.target);
         }
@@ -1603,11 +1708,16 @@ const executeUninstall = async (
       const error =
         cause instanceof UninstallRuntimeDirError
           ? formatUninstallRuntimeDirStepError(cause)
-          : cause instanceof Error
-            ? cause.message
-            : String(cause);
+          : cause instanceof UninstallRelocatedStorageError
+            ? relocatedStorageRefusalDetail(cause)
+            : step.id === "mutagen-binary" && (isErrnoCode(cause, "EBUSY") || isErrnoCode(cause, "EPERM"))
+              ? `Another process is using ${step.target}. End it, then run \`lando uninstall --purge\` again.`
+              : cause instanceof Error
+                ? cause.message
+                : String(cause);
       executed.push({ ...step, outcome: "failed", error });
-      if (step.id === "managed-provider-machines" || step.id === "runtime-service") break;
+      // The user has to run uninstall again after these, so Lando and its install record must survive.
+      if (["managed-provider-machines", "runtime-service", "mutagen-binary"].includes(step.id)) break;
     }
   }
 
@@ -1633,6 +1743,13 @@ const executeUninstall = async (
   }
 
   const failed = executed.some((step) => step.outcome === "failed");
+  const engines = (resourceCleanup?.engines?.() ?? []).map((engine) =>
+    machineResult !== undefined &&
+    engine.scope === "private-storage" &&
+    engine.placement === "created-machine"
+      ? { ...engine, result: machineResult }
+      : engine,
+  );
   // Only resolve (and possibly mkdtemp) a report location when there is actually a
   // failure report to write; a clean run must never allocate a fallback temp dir.
   // Writing the report is best-effort: if it throws (e.g. the fallback dir itself is
@@ -1644,7 +1761,12 @@ const executeUninstall = async (
       ? uninstallReportPath(userDataRoot)
       : await fallbackUninstallReportPath(options.reportFallbackDir);
     try {
-      reportPath = await writeUninstallReport(reportTarget, mode, executed);
+      reportPath = await writeUninstallReport({
+        reportPath: reportTarget,
+        mode,
+        steps: executed,
+        engines,
+      });
     } catch {
       reportPath = undefined;
     }
@@ -1657,6 +1779,7 @@ const executeUninstall = async (
     failed,
     ...(reportPath === undefined ? {} : { reportPath }),
     steps: executed,
+    ...(engines.length === 0 ? {} : { engines: [...engines] }),
     ...(forgottenEngines.length === 0 ? {} : { forgottenEngines: [...forgottenEngines] }),
   };
 };
@@ -1715,6 +1838,7 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
   | UninstallForgetEngineUnknownError
   | UninstallUnverifiedEnginesError
   | UninstallUnattributableRecordsError
+  | UninstallRelocatedStorageError
   | PrivilegeError
   | HostChangeFailedError,
   PrivateFileAccessService
@@ -1773,6 +1897,8 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
     // The engine list is unknown until the plan is built, but `--forget-engine` without `--purge`
     // can never be valid, so refuse before reading anything.
     yield* validateForgetEngines([], forgetEngines, mode);
+  if (!dryRun && yes && mode === "purge" && process.platform === "linux")
+    yield* refuseRelocatedManagedStorage(paths);
 
   if (!dryRun && yes) {
     return yield* Effect.scoped(
@@ -1790,6 +1916,7 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
             throw cause;
           }),
         );
+        if (mode === "purge" && process.platform === "linux") yield* refuseRelocatedManagedStorage(paths);
         yield* validateForgetEngines(
           planBuild?.resourceCleanup?.claims ?? [],
           forgetEngines,
@@ -1827,6 +1954,7 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
     );
     const claims = built.resourceCleanup?.claims ?? [];
     const unattributable = built.resourceCleanup?.unattributable ?? [];
+    const engines = built.resourceCleanup?.engines?.() ?? [];
     if (!dryRun) yield* validateForgetEngines(claims, forgetEngines, mode, unattributable);
     return {
       dryRun,
@@ -1836,6 +1964,7 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
       steps: presentUninstallPlan(built),
       ...(claims.length === 0 ? {} : { unverifiedEngines: [...claims] }),
       ...(unattributable.length === 0 ? {} : { unattributableRecords: [...unattributable] }),
+      ...(engines.length === 0 ? {} : { engines: [...engines] }),
     };
   } catch (cause) {
     if (cause instanceof UninstallContributionConflictError) {

@@ -46,6 +46,7 @@ export const AgentRelayWorkerIdentity = Schema.Struct({
 export type AgentRelayWorkerIdentity = typeof AgentRelayWorkerIdentity.Type;
 export const AgentRelayWorkerRecord = Schema.Struct({
   ...AgentRelayWorkerIdentity.fields,
+  providerId: Schema.optionalKey(Schema.String),
   controlToken: Schema.String,
   controlPort: PortNumber,
   socketName: Schema.String,

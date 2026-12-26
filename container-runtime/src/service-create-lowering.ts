@@ -2,7 +2,6 @@ import { ProviderConfigError } from "@lando/sdk/errors";
 import {
   type AppPlanBase,
   type EndpointPlan,
-  type EnvironmentValue,
   type ServiceNetworkAttachment,
   type ServicePlan,
   landoServiceNetworkAttachments,
@@ -18,14 +17,14 @@ import { type ContainerMountIntent, containerMountIntent } from "./container-mou
 import { serviceContainerName } from "./container-name.ts";
 import { type ContainerHealthcheck, containerHealthcheck, nativeStartIntervalNs } from "./create-values.ts";
 import type { ContainerLogConfig, LifecycleDialect } from "./dialect.ts";
+import { type CreateEnvironmentKind, environmentKind } from "./environment-values.ts";
 import { PARKED_HEALTHCHECK, PARKED_PROCESS_KNOBS, PARKED_STOP } from "./parking.ts";
 import { physicalListenerPorts, physicalPublications } from "./physical-publications.ts";
 import { type PodmanComposeKnobRealization, realizePodmanComposeKnobs } from "./podman/compose-knobs.ts";
 import { serviceProjectUserMapping } from "./project-user-realization.ts";
+import { SECRET_FILES_DIRECTORY, inSecretFilesDirectory, targetCovers } from "./secret-file-targets.ts";
 import { type ServiceCreateLabels, serviceCreateLabels } from "./service-create-labels.ts";
 import type { ServiceLoweringError } from "./service-lowering-error.ts";
-
-export type CreateEnvironmentKind = "literal" | "secret" | "secret-text" | "route";
 
 export type CreateUser =
   | { readonly source: "plan"; readonly user: string }
@@ -86,36 +85,15 @@ export interface CreateLoweringInputs {
   readonly endpoints?: ReadonlyArray<EndpointPlan>;
 }
 
-/** A renumbered numeric custom image runs as the host ids; a catalog image keeps its account name. */
-export const projectUserNumericCreateUser = (service: ServicePlan): string | undefined => {
-  const projectUser = service.projectUser;
-  return projectUser !== undefined &&
-    serviceProjectUserMapping(service) === "image-renumber" &&
-    /^[0-9]+$/u.test(projectUser.name)
-    ? `${projectUser.uid}:${projectUser.gid}`
-    : undefined;
-};
-
 export const createUser = (service: ServicePlan): CreateUser => {
-  const named =
-    projectUserNumericCreateUser(service) ??
-    (service.user !== undefined && service.user.length > 0 ? service.user : undefined);
-  return named === undefined
-    ? { source: "image", readAtStart: service.projectUser !== undefined }
-    : { source: "plan", user: named };
-};
-
-const environmentKind = (value: EnvironmentValue): CreateEnvironmentKind => {
-  if (typeof value === "string") return "literal";
-  switch (value._tag) {
-    case "SecretRef":
-      return "secret";
-    case "BoundText":
-      return "secret-text";
-    case "RouteText":
-      return "route";
+  switch (service.processUser.source) {
+    case "project-user":
+    case "user":
+      return { source: "plan", user: service.processUser.user };
+    case "image":
+      return { source: "image", readAtStart: service.projectUser !== undefined };
     default:
-      return value satisfies never;
+      return service.processUser satisfies never;
   }
 };
 
@@ -161,6 +139,24 @@ const createStop = (process: ServiceProcessIntent, knobs: PodmanComposeKnobReali
   }
 };
 
+/**
+ * Fedora and RHEL make Podman bind a directory over `/run/secrets`, which would hide the files Lando
+ * wrote there. A tmpfs of our own replaces that bind, and Podman copies the written files up into it.
+ * Docker does not copy them, so there it would hide them.
+ */
+const withSecretFilesDirectory = (
+  service: ServicePlan,
+  dialect: Pick<LifecycleDialect, "engine">,
+  mounts: ContainerMountIntent,
+): ContainerMountIntent =>
+  dialect.engine === "libpod" &&
+  service.secretFiles?.some(({ target }) => inSecretFilesDirectory(target)) === true &&
+  !service.mounts.some(
+    ({ target }) => targetCovers(target, SECRET_FILES_DIRECTORY) && inSecretFilesDirectory(target),
+  )
+    ? { ...mounts, tmpfs: { ...mounts.tmpfs, [SECRET_FILES_DIRECTORY]: "mode=755" } }
+    : mounts;
+
 export const lowerServiceCreate = (
   plan: AppPlanBase,
   service: ServicePlan,
@@ -177,7 +173,11 @@ export const lowerServiceCreate = (
       dialect.engine,
       parked ? PARKED_PROCESS_KNOBS : [],
     );
-    const mounts = yield* containerMountIntent(plan, service, inputs.stage);
+    const mounts = withSecretFilesDirectory(
+      service,
+      dialect,
+      yield* containerMountIntent(plan, service, inputs.stage),
+    );
     const healthcheck = parked
       ? PARKED_HEALTHCHECK
       : yield* containerHealthcheck(service.healthcheck, plan, service);

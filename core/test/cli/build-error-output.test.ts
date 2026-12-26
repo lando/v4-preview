@@ -39,6 +39,7 @@ test.each(["text", "json"] as const)("surfaces the failing build step in %s outp
             provider: providerId,
             artifact: { kind: "ref", ref: "alpine:3.22" },
             environment: {},
+            processUser: { source: "image" },
             mounts: [],
             endpoints: [],
             routes: [],
@@ -56,7 +57,7 @@ test.each(["text", "json"] as const)("surfaces the failing build step in %s outp
     },
     {
       providerId,
-      sourceEnv: {},
+      hostEnv: {},
       api: {
         request: () =>
           Effect.succeed({

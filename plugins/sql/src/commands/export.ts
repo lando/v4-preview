@@ -28,7 +28,6 @@ export const spec = {
       options: ["gzip", "zstd"],
       description: "Compress a dump written to stdout (-). File exports use the .gz or .zst suffix instead.",
     },
-    yes: { type: "boolean", default: false, description: "Skip confirmation prompts." },
   },
   args: {
     file: {

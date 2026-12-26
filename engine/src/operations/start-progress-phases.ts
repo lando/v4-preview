@@ -14,12 +14,13 @@ import { applyTreeId, startGlobalTreeId, startRoutesTreeId } from "./start-progr
 export const withApplyProgress = <A, E, R>(input: {
   readonly events: ProgressEmitter;
   readonly plan: { readonly id: string; readonly name: string };
+  readonly wave?: number;
   readonly services: ReadonlyArray<{ readonly name: unknown }>;
   readonly work: Effect.Effect<A, E, R>;
   readonly rows: (result: A) => ReadonlyArray<ServiceAddressObservation>;
 }): Effect.Effect<A, E, R> => {
   const tree = makeTaskTree(input.events, {
-    parentId: applyTreeId(String(input.plan.id)),
+    parentId: applyTreeId(input.wave ? `${input.plan.id}-wave-${input.wave + 1}` : input.plan.id),
     label: `Apply ${input.plan.name}`,
     children: input.services.map((service) => ({
       id: String(service.name),
@@ -41,7 +42,7 @@ export const withApplyProgress = <A, E, R>(input: {
         return result;
       }),
     {
-      success: `${input.plan.name} applied`,
+      success: () => `${input.plan.name} applied`,
       failure: `${input.plan.name} apply failed`,
       interrupt: `${input.plan.name} apply interrupted`,
     },
@@ -54,7 +55,7 @@ const runPrefixedPhase = <A, E, R>(
     readonly parentId: string;
     readonly label: string;
     readonly children: ReadonlyArray<TaskTreeChild>;
-    readonly summaries: TaskTreeSummaries;
+    readonly summaries: TaskTreeSummaries<A>;
     readonly work: (tree: TaskTreeController) => Effect.Effect<A, E, R>;
   },
 ): Effect.Effect<A, E, R> =>
@@ -80,7 +81,7 @@ export const withGlobalStartProgress = <A, E, R>(input: {
     label: `Global services ${input.plan.name}`,
     children: input.serviceIds.map((id) => ({ id, label: `Start global ${id}` })),
     summaries: {
-      success: `${input.plan.name} global services ready`,
+      success: () => `${input.plan.name} global services ready`,
       failure: `${input.plan.name} global services failed`,
       interrupt: `${input.plan.name} global services interrupted`,
     },
@@ -102,7 +103,7 @@ export const withRoutesStartProgress = <A, E, R>(input: {
     label: `Routes ${input.plan.name}`,
     children: [{ id: "apply", label: "Apply routes" }],
     summaries: {
-      success: `${input.plan.name} routes applied`,
+      success: () => `${input.plan.name} routes applied`,
       failure: `${input.plan.name} routes failed`,
       interrupt: `${input.plan.name} routes interrupted`,
     },

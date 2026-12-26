@@ -1,0 +1,53 @@
+name: deployer-demo
+primary: appserver
+services:
+  appserver:
+    type: php:8.4
+    webroot: public
+    build:
+      artifact:
+        - run: apt-get update && apt-get install -y --no-install-recommends openssh-client git && rm -rf /var/lib/apt/lists/*
+          user: root
+  sshd:
+    type: php:8.4
+    via: cli
+    entrypoint: [sh, -c, "mkdir -p /run/sshd && exec /usr/sbin/sshd -D -e"]
+    mounts:
+      - type: inline
+        target: /etc/ssh/sshd_config.d/lando.conf
+        content: |
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          PermitRootLogin no
+    build:
+      artifact:
+        - run: apt-get update && apt-get install -y --no-install-recommends openssh-server git && rm -rf /var/lib/apt/lists/*
+          user: root
+        - run: usermod --shell /bin/bash www-data
+          user: root
+events:
+  post-start:
+    - cmd: |
+        set -e
+        install -d -m 700 ~/.ssh
+        if [ ! -f ~/.ssh/deploy_key ]; then
+          ssh-keygen -q -t ed25519 -N '' -C deployer-rehearsal -f ~/.ssh/deploy_key
+        fi
+        mkdir -p /app/.lando/ssh
+        cp ~/.ssh/deploy_key.pub /app/.lando/ssh/authorized_keys
+      service: appserver
+    - cmd: install -d -m 700 ~/.ssh && install -m 600 /app/.lando/ssh/authorized_keys ~/.ssh/authorized_keys
+      service: sshd
+tooling:
+  dep:
+    service: appserver
+    cmd: vendor/bin/dep
+    wrapper: true
+  deploy:
+    service: appserver
+    cmd: vendor/bin/dep deploy
+    wrapper: true
+  rollback:
+    service: appserver
+    cmd: vendor/bin/dep rollback
+    wrapper: true

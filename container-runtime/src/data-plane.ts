@@ -9,18 +9,18 @@ import { type LifecycleDialect, libpodLifecycleDialect } from "./dialect.ts";
 import type { EngineHttpRequest } from "./engine-api.ts";
 import { tryParseJson } from "./engine-json.ts";
 import {
-  type VolumeHolder,
   ephemeralDataHelperLabels,
-  isVolumeDeleteConflict,
-  isVolumeInUse,
   leftoverHelperRemediation,
-  listVolumeHolders,
   readVolumeHolders,
-  volumeInUseMessage,
-  volumeInUseRemediation,
+  volumeUsers,
 } from "./ephemeral-data-helpers.ts";
 import { ensureEphemeral2xx, runtimeRemediation } from "./ephemeral-http-failure.ts";
-import { type PinnedHelperImage, dataHelperImage, volumeWitnessImage } from "./helper-images.ts";
+import {
+  type PinnedHelperImage,
+  dataHelperImage,
+  verifyPinnedHelperDigest,
+  volumeWitnessImage,
+} from "./helper-images.ts";
 import {
   type HelperReclaimOptions,
   helperOwnerIdentityFor,
@@ -51,25 +51,29 @@ import { extractFirstTarFile } from "./tar-file-stream.ts";
 import { ContainerTransportError } from "./transport-error.ts";
 import {
   VOLUME_ARCHIVE_MOUNT,
+  VOLUME_ARCHIVE_SWAP_HELD_EXIT,
   volumeArchiveDiscardStagingCommand,
   volumeArchiveDisposeCommand,
   volumeArchiveExportCommand,
   volumeArchiveExtractCommand,
   volumeArchivePublishCommand,
+  volumeArchiveStageCommand,
   volumeSnapshotCaptureCommand,
   volumeSnapshotExtractCommand,
+  volumeStagingDirectory,
 } from "./volume-archive.ts";
+import { VolumeArchiveCompleteness } from "./volume-archive-completeness.ts";
 import { VolumeArchiveGate } from "./volume-archive-gate.ts";
 import { VOLUME_REPLACED_PREFIX } from "./volume-archive-reserved.ts";
 import {
   type MountedVolumeTarget,
-  type NativeVolumeIdentityResolution,
   type VolumeAdoptionTarget,
   adoptMountedVolume,
   locateVolume,
   observeMountedVolume,
   resolveNativeVolumeIdentity,
 } from "./volume-observation.ts";
+import { removeExactVolume, volumeRemovalHttpFailureOf } from "./volume-removal.ts";
 import { VOLUME_WITNESS_MOUNT } from "./volume-witness-helper.ts";
 
 export {
@@ -87,7 +91,6 @@ import {
   annotateFailureRole,
   failureDefectCause,
   internalErrorRemediation,
-  mapFailureCause,
   mapFailures,
   mapStreamFailures,
   mergeFailure,
@@ -111,6 +114,7 @@ import {
   type StorageScope,
   type VolumeInfo,
   type VolumeRef,
+  type VolumeRemovalOutcome,
   type VolumeRestoreSpec,
   type VolumeSnapshotRef,
 } from "@lando/sdk/schema";
@@ -122,7 +126,8 @@ import type {
   ProviderArtifactRef,
   ProviderError,
   RuntimeProviderShape,
-  VolumeArchiveImportSpec,
+  VolumeFill,
+  VolumeImportSpec,
 } from "@lando/sdk/services";
 import {
   Cause,
@@ -140,7 +145,7 @@ import {
 } from "effect";
 
 export interface DataPlaneHttpRequest {
-  readonly method: "GET" | "POST" | "PUT" | "DELETE";
+  readonly method: "GET" | "HEAD" | "POST" | "PUT" | "DELETE";
   readonly path: `/${string}`;
   readonly body?: unknown;
   readonly minimumApiVersions?: NonNullable<EngineHttpRequest["minimumApiVersions"]>;
@@ -171,7 +176,7 @@ export interface ProviderDataPlaneOptions {
    */
   readonly pullHelperImage?: (ref: string) => Effect.Effect<PulledImage, ProviderError>;
   readonly api: DataPlaneApiClient;
-  readonly capabilities: Pick<ProviderCapabilities, "volumeSnapshot" | "volumeArchive">;
+  readonly capabilities: Pick<ProviderCapabilities, "volumeSnapshot" | "volumeArchive" | "volumeSubpath">;
   readonly redactor: Redactor;
   readonly redactorFor?: (tokens: {
     readonly authoritativeTokens: readonly string[];
@@ -604,8 +609,6 @@ const ensureHelperImage = (
   helper: PinnedHelperImage,
 ): Effect.Effect<void, ProviderError> => {
   const pull = options.pullHelperImage;
-  const remediation =
-    "Check network and registry access, then retry. Lando only runs data-plane helpers from pinned image digests; run `lando doctor` if the problem persists.";
   if (pull === undefined) {
     return Effect.fail(
       redactProviderError(
@@ -621,30 +624,15 @@ const ensureHelperImage = (
     );
   }
   return pull(helper.ref).pipe(
-    redactFailures(options.redactor),
     Effect.flatMap((pulled) =>
-      pulled.digest === helper.digest
-        ? Effect.void
-        : Effect.fail(
-            redactProviderError(
-              new ProviderInternalError({
-                providerId: options.providerId,
-                operation,
-                message:
-                  "Lando refused to run its helper because the image doesn't match its verified digest.",
-                remediation,
-                details: {
-                  reference: helper.ref,
-                  expectedDigest: helper.digest,
-                  ...(typeof pulled.digest === "string" && /^sha256:[0-9a-f]{64}$/u.test(pulled.digest)
-                    ? { actualDigest: pulled.digest }
-                    : {}),
-                },
-              }),
-              options.redactor,
-            ),
-          ),
+      verifyPinnedHelperDigest({
+        helper,
+        actualDigest: pulled.digest,
+        providerId: options.providerId,
+        operation,
+      }),
     ),
+    redactFailures(options.redactor),
   );
 };
 
@@ -735,6 +723,10 @@ export interface ServiceRunCreate {
     readonly body: Record<string, unknown>;
     readonly hostConfig: Record<string, unknown>;
   };
+  /** Labels kept beside the helper's own. */
+  readonly labels: Readonly<Record<string, string>>;
+  /** Finishes the created container by name before anything starts it; a failure removes it. */
+  readonly beforeStart?: (name: string) => Effect.Effect<void, ProviderError>;
 }
 
 const createEphemeralContainer = Effect.fn("DataPlane.createEphemeralContainer")(function* (
@@ -820,6 +812,9 @@ const createEphemeralContainer = Effect.fn("DataPlane.createEphemeralContainer")
       ? {
           method: "POST",
           path: `/containers/create?name=${encodeURIComponent(name)}`,
+          ...(spec.mounts?.some(({ subpath }) => subpath !== undefined)
+            ? { minimumApiVersions: ["1.45"] }
+            : {}),
           body: {
             Image: spec.image,
             Cmd: spec.command,
@@ -858,7 +853,7 @@ const createEphemeralContainer = Effect.fn("DataPlane.createEphemeralContainer")
           body: {
             ...serviceRequest.body,
             HostConfig: { ...logConfig, ...serviceRequest.hostConfig },
-            Labels: labels,
+            Labels: { ...serviceCreate?.labels, ...labels },
             ...stdio,
           },
         },
@@ -867,7 +862,10 @@ const createEphemeralContainer = Effect.fn("DataPlane.createEphemeralContainer")
   // 409: another container already holds this name, so it is not ours to remove.
   yield* response.status === 409
     ? accepted.pipe(Effect.onError(() => forget))
-    : accepted.pipe(Effect.catchCause(compensate));
+    : accepted.pipe(
+        Effect.andThen(serviceCreate?.beforeStart?.(name) ?? Effect.void),
+        Effect.catchCause(compensate),
+      );
   return name;
 });
 
@@ -1254,6 +1252,47 @@ const commitNativeSnapshot = (
   );
 };
 
+/**
+ * The containers that may be running on a volume, besides Lando's own helpers. `undefined` means
+ * the engine could not say, which counts as in use.
+ */
+const observeVolumeUse = (options: ProviderDataPlaneOptions, operation: string, store: string) =>
+  readVolumeHolders(
+    (input) => request(options, operation, input),
+    volumeName(store),
+    options.providerId,
+  ).pipe(
+    Effect.map((inventory) => {
+      if (inventory.kind === "unavailable") return undefined;
+      const running = inventory.holders.filter(({ helper, idle }) => helper !== true && idle !== true);
+      return running.length === 0 && inventory.kind === "incomplete" ? undefined : running;
+    }),
+    Effect.catch(() => Effect.succeed(undefined)),
+    Effect.map((holders) => ({
+      inUse: holders?.length !== 0,
+      /** The refusal behind a helper's exit code, when it left a committed swap alone. */
+      heldSwap: (exitCode: number | undefined) => {
+        if (exitCode !== VOLUME_ARCHIVE_SWAP_HELD_EXIT) return undefined;
+        const users = holders === undefined ? undefined : volumeUsers(holders);
+        return redactProviderError(
+          new VolumeOperationError({
+            providerId: options.providerId,
+            operation,
+            store,
+            message: `An earlier restore, import, or upgrade of volume ${store} was cut short, and ${users === undefined ? "Lando could not check whether a running container is using the volume" : users.using}.`,
+            remediation:
+              users === undefined
+                ? "Run `lando doctor` to check the container runtime, then retry."
+                : `Stop ${users.names}, then retry.`,
+            ...(holders === undefined ? {} : { inUseBy: holders.map(({ name }) => name) }),
+          }),
+          options.redactor,
+        );
+      },
+    })),
+  );
+type VolumeUse = Effect.Success<ReturnType<typeof observeVolumeUse>>;
+
 interface NativeSnapshotCommit {
   readonly store: string;
   readonly id: string;
@@ -1261,13 +1300,17 @@ interface NativeSnapshotCommit {
   readonly rollbackOnFailure: boolean;
 }
 
-const snapshotCommitHelper = (options: ProviderDataPlaneOptions, spec: NativeSnapshotCommit) =>
+const snapshotCommitHelper = (
+  options: ProviderDataPlaneOptions,
+  spec: NativeSnapshotCommit,
+  use: VolumeUse,
+) =>
   Effect.acquireUseRelease(
     createEphemeralContainer(
       options,
       {
         image: dataHelperImage.ref,
-        command: volumeSnapshotCaptureCommand(),
+        command: volumeSnapshotCaptureCommand(use),
         mounts: [archiveMount(volumeName(spec.store))],
         remove: true,
       },
@@ -1298,6 +1341,8 @@ const snapshotCommitHelper = (options: ProviderDataPlaneOptions, spec: NativeSna
                   spec.store,
                 ),
               ).pipe(Effect.map((value) => value as { StatusCode?: number }));
+        const held = use.heldSwap(parsed.StatusCode);
+        if (held !== undefined) return yield* Effect.fail(held);
         if (parsed.StatusCode !== undefined && parsed.StatusCode !== 0) {
           return yield* Effect.fail(
             volumeError(
@@ -1338,7 +1383,8 @@ const snapshotCommitHelper = (options: ProviderDataPlaneOptions, spec: NativeSna
 
 const snapshotVolumeWithCommit = (options: ProviderDataPlaneOptions, spec: NativeSnapshotCommit) =>
   ensureHelperImage(options, "snapshotVolume", dataHelperImage).pipe(
-    Effect.andThen(() => snapshotCommitHelper(options, spec)),
+    Effect.andThen(observeVolumeUse(options, "snapshotVolume", spec.store)),
+    Effect.flatMap((use) => snapshotCommitHelper(options, spec, use)),
   );
 
 const stderrTailLimit = 8 * 1024;
@@ -1353,8 +1399,10 @@ type ArchivePhase = "extract" | "publish" | "dispose";
 const freeSpaceRemediation =
   "Free disk space and retry: replacing a volume's contents needs room for a second copy of its data while Lando swaps the new data in.";
 
-const archiveRemediation = (stderr: string): string =>
-  /no space left on device/iu.test(stderr) ? freeSpaceRemediation : runtimeRemediation;
+const outOfSpace = (stderr: string): boolean => /no space left on device/iu.test(stderr);
+
+const outOfSpaceMessage =
+  "The disk filled up while Lando unpacked the archive, so the volume's data is unchanged.";
 
 const helperFailureMessage: Readonly<Record<ArchivePhase, string>> = {
   extract: "Lando's volume archive helper exited unsuccessfully.",
@@ -1377,6 +1425,21 @@ const unsupportedVolumeArchive = (options: ProviderDataPlaneOptions, operation: 
     options.redactor,
   );
 
+const unsupportedVolumeSubpath = (options: ProviderDataPlaneOptions, operation: string) =>
+  redactProviderError(
+    new ProviderCapabilityError({
+      providerId: options.providerId,
+      operation,
+      capability: "volumeSubpath",
+      requiredValue: "true",
+      actualValue: "unsupported",
+      message: "This provider cannot mount a directory inside a volume.",
+      remediation:
+        "With Docker, use Docker Engine 26 or newer, and unset DOCKER_API_VERSION if it selects an API below 1.45.",
+    }),
+    options.redactor,
+  );
+
 interface ArchiveFailureInput {
   readonly exitCode?: number | undefined;
   readonly stderr?: string | undefined;
@@ -1387,14 +1450,16 @@ interface ArchiveFailureInput {
 }
 
 const phaseRemediation = (phase: ArchivePhase, stderr: string, input: ArchiveFailureInput): string => {
-  const replacedIn = input.replaced === undefined ? "" : ` in ${input.replaced}`;
   switch (phase) {
     case "extract":
-      return `${input.spaceHint === true ? `${freeSpaceRemediation} ` : ""}${archiveRemediation(stderr)}`;
+      if (outOfSpace(stderr)) return freeSpaceRemediation;
+      return input.spaceHint === true
+        ? "The disk may be full. Free disk space, then retry. If it isn't full, run `lando doctor`."
+        : runtimeRemediation;
     case "publish":
-      return `${archiveRemediation(stderr)} The previous contents are retained${replacedIn}; the next import, restore, or snapshot of this volume finishes the swap.`;
+      return `${outOfSpace(stderr) ? "Free disk space, then run" : "Run"} \`lando start\` to finish the swap.`;
     case "dispose":
-      return `The new contents are installed. The previous copy${replacedIn} could not be removed; the next import, restore, or snapshot of this volume removes it. Do not repeat the restore.`;
+      return "The new contents are installed, so do not repeat the restore. The next `lando start` removes the previous copy.";
   }
 };
 
@@ -1432,6 +1497,9 @@ const archiveFailure = (
 const collectHelperOutcome = (
   options: ProviderDataPlaneOptions,
   spec: EphemeralRunSpec,
+  onZeroExit?: () => void,
+  /** Keeps what the helper said when its connection then breaks. */
+  onStderr?: (tail: string) => void,
 ): Effect.Effect<{ readonly exitCode: number | undefined; readonly stderr: string }, ProviderError> =>
   Effect.scoped(
     Stream.runFold(
@@ -1439,10 +1507,12 @@ const collectHelperOutcome = (
       () => ({ exitCode: undefined as number | undefined, stderr: "" }),
       (state, chunk) => {
         if ("kind" in chunk) {
-          return chunk.kind === "stderr"
-            ? { exitCode: state.exitCode, stderr: appendStderrTail(state.stderr, chunk.chunk) }
-            : state;
+          if (chunk.kind !== "stderr") return state;
+          const stderr = appendStderrTail(state.stderr, chunk.chunk);
+          onStderr?.(stderr);
+          return { exitCode: state.exitCode, stderr };
         }
+        if (chunk.exitCode === 0) onZeroExit?.();
         return { exitCode: chunk.exitCode, stderr: state.stderr };
       },
     ),
@@ -1454,19 +1524,30 @@ interface StagedArchive {
   readonly stagingId: string;
   readonly mount: ReturnType<typeof archiveMount>;
   readonly store: string;
+  /** Recorded when the publish helper observes exit code 0, before helper cleanup. */
+  readonly markPublished: () => void;
 }
 
 const runArchiveHelper = (
   options: ProviderDataPlaneOptions,
   staged: StagedArchive,
-  helper: { readonly phase: ArchivePhase; readonly command: readonly string[]; readonly replaced?: string },
+  helper: {
+    readonly phase: ArchivePhase;
+    readonly command: readonly string[];
+    readonly replaced?: string;
+    readonly onZeroExit?: () => void;
+  },
 ) =>
-  collectHelperOutcome(options, {
-    image: dataHelperImage.ref,
-    command: helper.command,
-    mounts: [staged.mount],
-    remove: true,
-  }).pipe(
+  collectHelperOutcome(
+    options,
+    {
+      image: dataHelperImage.ref,
+      command: helper.command,
+      mounts: [staged.mount],
+      remove: true,
+    },
+    helper.onZeroExit,
+  ).pipe(
     Effect.flatMap((outcome) =>
       outcome.exitCode === 0
         ? Effect.void
@@ -1529,23 +1610,35 @@ const extractStagedArchive = <E, R>(
         }
       });
       const stdin = yield* Stream.toAsyncIterableEffect(Stream.fromQueue(queue));
-      const outcome = yield* collectHelperOutcome(options, {
-        image: dataHelperImage.ref,
-        command: volumeArchiveExtractCommand(staged.stagingId),
-        mounts: [staged.mount],
-        remove: true,
-        stdinStream: stdin,
-      }).pipe(
+      const use = yield* observeVolumeUse(options, staged.operation, staged.store);
+      let stderr = "";
+      const outcome = yield* collectHelperOutcome(
+        options,
+        {
+          image: dataHelperImage.ref,
+          command: volumeArchiveExtractCommand(staged.stagingId, use),
+          mounts: [staged.mount],
+          remove: true,
+          stdinStream: stdin,
+        },
+        undefined,
+        (tail) => {
+          stderr = tail;
+        },
+      ).pipe(
         Effect.catch(
           (cause): Effect.Effect<never, ProviderError | E> =>
             cause instanceof ProviderUnavailableError && cause.cause instanceof ContainerTransportError
               ? stopProducer.pipe(
                   Effect.andThen(
                     Effect.fail(
-                      failure(
-                        "Lando's volume helper stopped while extracting the archive, so the volume's data is unchanged.",
-                        { cause, spaceHint: true },
-                      ),
+                      // The helper stops reading when the disk is full. The broken connection says nothing more.
+                      outOfSpace(stderr)
+                        ? failure(outOfSpaceMessage, { stderr })
+                        : failure(
+                            "Lando's volume helper stopped while extracting the archive, so the volume's data is unchanged.",
+                            { cause, stderr, spaceHint: true },
+                          ),
                     ),
                   ),
                 )
@@ -1554,11 +1647,15 @@ const extractStagedArchive = <E, R>(
       );
       if (outcome.exitCode !== 0) {
         yield* stopProducer;
+        const held = use.heldSwap(outcome.exitCode);
+        if (held !== undefined) return yield* Effect.fail(held);
         return yield* Effect.fail(
-          failure("Lando's volume helper could not extract the archive, so the volume's data is unchanged.", {
-            exitCode: outcome.exitCode,
-            stderr: outcome.stderr,
-          }),
+          failure(
+            outOfSpace(outcome.stderr)
+              ? outOfSpaceMessage
+              : "Lando's volume helper could not extract the archive, so the volume's data is unchanged.",
+            { exitCode: outcome.exitCode, stderr: outcome.stderr },
+          ),
         );
       }
       const sourceUnfinished = {
@@ -1576,22 +1673,55 @@ const extractStagedArchive = <E, R>(
     }),
   ).pipe(Effect.asVoid);
 
-/** Verify the helper image, publish staging uninterruptibly (the commit point), then dispose of the old copy. */
+const fillStaging = Effect.fnUntraced(function* <E, R>(
+  options: ProviderDataPlaneOptions,
+  staged: StagedArchive,
+  fill: VolumeFill<E, R>,
+): Effect.fn.Return<void, ProviderError | E, R> {
+  const { operation, stagingId, mount, store } = staged;
+  const use = yield* observeVolumeUse(options, operation, store);
+  const { exitCode, stderr } = yield* collectHelperOutcome(options, {
+    image: dataHelperImage.ref,
+    command: volumeArchiveStageCommand(stagingId, use),
+    mounts: [mount],
+    remove: true,
+  });
+  const held = use.heldSwap(exitCode);
+  if (held !== undefined) return yield* Effect.fail(held);
+  if (exitCode !== 0)
+    return yield* Effect.fail(
+      archiveFailure(options, operation, "extract", helperFailureMessage.extract, {
+        exitCode,
+        stderr,
+        store,
+      }),
+    );
+  yield* fill({
+    type: "volume",
+    store: mount.store,
+    subpath: volumeStagingDirectory(stagingId),
+    readOnly: false,
+  });
+});
+
+/**
+ * Publish staging uninterruptibly (the commit point), then dispose of the old copy.
+ * Callers verify `dataHelperImage` before `beforeCommit` so no image pull sits between
+ * the caller's final proof and publication.
+ */
 const commitStagedArchive = (
   options: ProviderDataPlaneOptions,
   staged: StagedArchive,
 ): Effect.Effect<void, ProviderError> => {
   const replaced = `${VOLUME_REPLACED_PREFIX}${staged.stagingId}`;
-  return ensureHelperImage(options, staged.operation, dataHelperImage).pipe(
-    Effect.andThen(
-      Effect.uninterruptible(
-        runArchiveHelper(options, staged, {
-          phase: "publish",
-          command: volumeArchivePublishCommand(staged.stagingId),
-          replaced,
-        }),
-      ),
-    ),
+  return Effect.uninterruptible(
+    runArchiveHelper(options, staged, {
+      phase: "publish",
+      command: volumeArchivePublishCommand(staged.stagingId),
+      replaced,
+      onZeroExit: staged.markPublished,
+    }),
+  ).pipe(
     Effect.andThen(
       runArchiveHelper(options, staged, {
         phase: "dispose",
@@ -1604,25 +1734,43 @@ const commitStagedArchive = (
 
 /**
  * Run one staged replacement under a fresh staging id. Discarding this transaction's
- * staging is a best-effort finalizer; reconciliation removes anything it leaves.
+ * staging is a best-effort finalizer; once publication succeeded, staging is already
+ * committed and no discard helper is needed.
  */
 const withStagedArchive = <A, E, R>(
   options: ProviderDataPlaneOptions,
-  target: Omit<StagedArchive, "stagingId">,
+  target: Omit<StagedArchive, "stagingId" | "markPublished"> & {
+    readonly onCommit: (() => void) | undefined;
+  },
   use: (staged: StagedArchive) => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
   Effect.acquireUseRelease(
-    Effect.sync((): StagedArchive => ({ ...target, stagingId: randomUUID() })),
-    use,
-    (staged) =>
-      runArchiveHelper(options, staged, {
-        phase: "extract",
-        command: volumeArchiveDiscardStagingCommand(staged.stagingId),
-      }).pipe(
-        Effect.timeoutOption(Duration.seconds(10)),
-        Effect.catchCause(() => Effect.void),
-        Effect.asVoid,
-      ),
+    Effect.sync(() => {
+      let published = false;
+      return {
+        staged: {
+          ...target,
+          stagingId: randomUUID(),
+          markPublished: () => {
+            published = true;
+            target.onCommit?.();
+          },
+        } satisfies StagedArchive,
+        isPublished: () => published,
+      };
+    }),
+    ({ staged }) => use(staged),
+    ({ staged, isPublished }) =>
+      isPublished()
+        ? Effect.void
+        : runArchiveHelper(options, staged, {
+            phase: "extract",
+            command: volumeArchiveDiscardStagingCommand(staged.stagingId),
+          }).pipe(
+            Effect.timeoutOption(Duration.seconds(10)),
+            Effect.catchCause(() => Effect.void),
+            Effect.asVoid,
+          ),
   );
 
 export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
@@ -1672,37 +1820,39 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
         remove: true,
       }),
   };
-  const verifyExpectedIdentity = (input: {
+  const observeExpectedIdentity = (input: {
     readonly ref: Parameters<RuntimeProviderShape["locateVolume"]>[0];
     readonly expectedGeneration: string;
     readonly operation: "restoreVolume" | "removeVolume";
-  }) =>
+  }): Effect.Effect<"absent" | "matches" | "differs", ProviderError> =>
     request(options, input.operation, {
       method: "GET",
       path: `/volumes/${encodeURIComponent(volumeName(input.ref.store))}`,
     }).pipe(
-      Effect.flatMap((response) =>
-        response.status === 200
-          ? tryParseJson(response.body, (cause) =>
-              volumeError(
-                options,
-                input.operation,
-                "Lando couldn't read the storage volume's identity.",
-                undefined,
-                cause,
-              ),
-            ).pipe(Effect.map((value) => value as EngineVolume))
-          : Effect.fail(
-              volumeError(
-                options,
-                input.operation,
-                `The container engine couldn't inspect the storage volume (HTTP ${response.status}).`,
-                response,
-              ),
+      Effect.flatMap((response): Effect.Effect<EngineVolume | "absent", ProviderError> => {
+        if (response.status === 404) return Effect.succeed("absent" as const);
+        if (response.status !== 200)
+          return Effect.fail(
+            volumeError(
+              options,
+              input.operation,
+              `The container engine couldn't inspect the storage volume (HTTP ${response.status}).`,
+              response,
             ),
-      ),
-      Effect.flatMap((current) =>
-        current.Name === volumeName(input.ref.store)
+          );
+        return tryParseJson(response.body, (cause) =>
+          volumeError(
+            options,
+            input.operation,
+            "Lando couldn't read the storage volume's identity.",
+            undefined,
+            cause,
+          ),
+        ).pipe(Effect.map((value) => value as EngineVolume));
+      }),
+      Effect.flatMap((current) => {
+        if (current === "absent") return Effect.succeed("absent" as const);
+        return current.Name === volumeName(input.ref.store)
           ? resolveNativeVolumeIdentity(
               observation,
               {
@@ -1712,13 +1862,38 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
                 ...(current.Labels === undefined ? {} : { Labels: current.Labels }),
               },
               { _tag: "named" },
+            ).pipe(
+              Effect.map((resolution): "matches" | "differs" =>
+                (resolution.identity?.generation ?? resolution.creationGeneration) ===
+                input.expectedGeneration
+                  ? "matches"
+                  : "differs",
+              ),
             )
-          : Effect.succeed<NativeVolumeIdentityResolution>({}),
-      ),
-      Effect.flatMap((resolution) =>
-        (resolution.identity?.generation ?? resolution.creationGeneration) === input.expectedGeneration
-          ? Effect.void
-          : Effect.fail(
+          : Effect.succeed("differs" as const);
+      }),
+    );
+  const verifyExpectedIdentity = (input: {
+    readonly ref: Parameters<RuntimeProviderShape["locateVolume"]>[0];
+    readonly expectedGeneration: string;
+    readonly operation: "restoreVolume" | "removeVolume";
+  }) =>
+    observeExpectedIdentity(input).pipe(
+      Effect.flatMap((state) => {
+        switch (state) {
+          case "matches":
+            return Effect.void;
+          case "absent":
+            return Effect.fail(
+              volumeError(
+                options,
+                input.operation,
+                "The container engine couldn't inspect the storage volume (HTTP 404).",
+                { status: 404, body: "" },
+              ),
+            );
+          case "differs":
+            return Effect.fail(
               volumeError(
                 options,
                 input.operation,
@@ -1727,8 +1902,11 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
                 undefined,
                 input.ref.store,
               ),
-            ),
-      ),
+            );
+          default:
+            return state satisfies never;
+        }
+      }),
     );
   return {
     locateVolume: (
@@ -1801,35 +1979,51 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
             }
             const nativeName = volumeName(ref.store);
             yield* ensureHelperImage(options, "exportVolume", dataHelperImage);
+            const use = yield* observeVolumeUse(options, "exportVolume", ref.store);
             const stderr = { text: "" };
+            const completeness = new VolumeArchiveCompleteness(ref.store);
             return runByteStream(options, {
               image: dataHelperImage.ref,
-              command: volumeArchiveExportCommand(),
+              command: volumeArchiveExportCommand(use),
               mounts: [archiveMount(nativeName)],
               remove: true,
             }).pipe(
               Stream.flatMap((chunk): Stream.Stream<Uint8Array, ProviderError> => {
                 if ("kind" in chunk) {
-                  if (chunk.kind === "stdout") return Stream.make(chunk.chunk);
+                  if (chunk.kind === "stdout") {
+                    completeness.push(chunk.chunk);
+                    return Stream.make(chunk.chunk);
+                  }
                   stderr.text = appendStderrTail(stderr.text, chunk.chunk);
                   return Stream.empty;
                 }
-                return chunk.exitCode === 0
-                  ? Stream.empty
-                  : Stream.fail(
-                      archiveFailure(options, "exportVolume", "extract", helperFailureMessage.extract, {
-                        exitCode: chunk.exitCode,
-                        stderr: stderr.text,
-                        store: ref.store,
-                      }),
-                    );
+                const held = use.heldSwap(chunk.exitCode);
+                if (held !== undefined) return Stream.fail(held);
+                const incomplete = chunk.exitCode === 0 ? completeness.finish() : undefined;
+                if (chunk.exitCode === 0 && incomplete === undefined) return Stream.empty;
+                return Stream.fail(
+                  archiveFailure(
+                    options,
+                    "exportVolume",
+                    "extract",
+                    incomplete === undefined
+                      ? helperFailureMessage.extract
+                      : `Lando could not read a complete copy of the volume: ${incomplete.message}`,
+                    {
+                      exitCode: chunk.exitCode,
+                      stderr: stderr.text,
+                      store: ref.store,
+                      ...(incomplete === undefined ? {} : { cause: incomplete }),
+                    },
+                  ),
+                );
               }),
             );
           }),
         ),
       )) satisfies RuntimeProviderShape["exportVolume"],
     importVolume: (<E, R>(
-      spec: VolumeArchiveImportSpec<E, R>,
+      spec: VolumeImportSpec<E, R>,
     ): Effect.Effect<void, ProviderError | E, Scope.Scope | R> =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -1837,13 +2031,24 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
           if (options.capabilities.volumeArchive !== true) {
             return yield* Effect.fail(unsupportedVolumeArchive(options, operation));
           }
+          // An engine without subpaths can ignore one and mount the volume's live root instead.
+          if (spec.fill !== undefined && options.capabilities.volumeSubpath !== true) {
+            return yield* Effect.fail(unsupportedVolumeSubpath(options, operation));
+          }
           yield* ensureHelperImage(options, operation, dataHelperImage);
           yield* withStagedArchive(
             options,
-            { operation, mount: archiveMount(volumeName(spec.target.store)), store: spec.target.store },
+            {
+              operation,
+              mount: archiveMount(volumeName(spec.target.store)),
+              store: spec.target.store,
+              onCommit: spec.onCommit,
+            },
             (staged) =>
               Effect.gen(function* () {
-                yield* extractStagedArchive(options, staged, spec.archive);
+                yield* spec.fill === undefined
+                  ? extractStagedArchive(options, staged, spec.archive)
+                  : fillStaging(options, staged, spec.fill);
                 yield* spec.beforeCommit;
                 yield* commitStagedArchive(options, staged);
               }),
@@ -1955,7 +2160,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
     }),
     restoreVolume: (<E = never>(
       spec: VolumeRestoreSpec,
-      callOptions?: { readonly beforeCommit?: Effect.Effect<void, E> },
+      callOptions?: { readonly beforeCommit?: Effect.Effect<void, E>; readonly onCommit?: () => void },
     ): Effect.Effect<void, ProviderError | E, Scope.Scope> => {
       const store = spec.target.store;
       const name = volumeName(store);
@@ -1976,12 +2181,15 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
       const mount = archiveMount(name);
       const stagedRestore = (staged: StagedArchive): Effect.Effect<void, ProviderError | E> =>
         Effect.gen(function* () {
+          const use = yield* observeVolumeUse(options, "restoreVolume", store);
           const extraction = yield* collectHelperOutcome(options, {
             image: snapshotImage,
-            command: volumeSnapshotExtractCommand(staged.stagingId),
+            command: volumeSnapshotExtractCommand(staged.stagingId, use),
             mounts: [mount],
             remove: true,
           });
+          const held = use.heldSwap(extraction.exitCode);
+          if (held !== undefined) return yield* Effect.fail(held);
           if (extraction.exitCode !== 0) {
             return yield* Effect.fail(
               archiveFailure(
@@ -2064,7 +2272,16 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
                       ),
                 ),
               )
-            : withStagedArchive(options, { operation: "restoreVolume", mount, store }, stagedRestore),
+            : // Discarding a staged copy needs this image too, so pull it before anything is staged.
+              ensureHelperImage(options, "restoreVolume", dataHelperImage).pipe(
+                Effect.andThen(
+                  withStagedArchive(
+                    options,
+                    { operation: "restoreVolume", mount, store, onCommit: callOptions?.onCommit },
+                    stagedRestore,
+                  ),
+                ),
+              ),
         ),
       );
     }) satisfies RuntimeProviderShape["restoreVolume"],
@@ -2131,77 +2348,47 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
       )) satisfies RuntimeProviderShape["listVolumes"],
     removeVolume: ((ref, expectedGeneration) => {
       const volume = volumeName(ref.store);
-      const deleteVolume = request(options, "removeVolume", {
-        method: "DELETE",
-        path: `/volumes/${encodeURIComponent(volume)}`,
-      }).pipe(
-        Effect.tap((response) => ensure2xx(options, "removeVolume", response, ref.store)),
-        Effect.asVoid,
-      );
-      const isInUseFailure = (error: ProviderError): error is VolumeOperationError =>
-        error instanceof VolumeOperationError && isVolumeInUse(error.details);
-      const hasInUseFailure = (cause: Cause.Cause<ProviderError>) =>
-        cause.reasons.some((reason) => Cause.isFailReason(reason) && isInUseFailure(reason.error));
-      const volumeInUseFailure = (cause: Cause.Cause<ProviderError>, holders: ReadonlyArray<VolumeHolder>) =>
-        Effect.failCause(
-          mapFailureCause(cause, (error) => {
-            if (!isInUseFailure(error)) return error;
-            return new VolumeOperationError({
-              providerId: options.providerId,
-              operation: "removeVolume",
-              store: ref.store,
-              message: volumeInUseMessage(
-                "The container engine couldn't remove the storage volume because it is in use.",
-                holders,
-                error.details,
-                options.redactor,
-              ),
-              remediation: volumeInUseRemediation(options.redactor),
-              ...(isVolumeDeleteConflict(error.details)
-                ? { inUseBy: holders.map(({ name }) => options.redactor.redactString(name)) }
-                : {}),
-              details: redactDetails(error.details, options.redactor),
-              cause: error,
-            });
-          }),
-        );
-      const verifyGeneration = () =>
-        verifyExpectedIdentity({ ref, expectedGeneration, operation: "removeVolume" });
-      const remove = deleteVolume.pipe(
-        Effect.catchCause(
-          Effect.fnUntraced(function* (cause) {
-            if (!hasInUseFailure(cause)) return yield* Effect.failCause(cause);
-            const holders =
-              options.api.request === undefined
-                ? []
-                : yield* listVolumeHolders(options.api.request, volume, options.providerId);
-            const recovered = yield* removeAllStaleVolumeHolders(options.api.request, {
-              providerId: options.providerId,
-              holders,
-              redactor: options.redactor,
-              ...(options.helperReclaim === undefined ? {} : { helperReclaim: options.helperReclaim }),
-            });
-            if (recovered) {
-              // Another process can replace the volume while stale holders are reclaimed.
-              const retry = deleteVolume.pipe(
-                Effect.catchCause((retryCause) => {
-                  if (!hasInUseFailure(retryCause)) return Effect.failCause(retryCause);
-                  return Effect.gen(function* () {
-                    const remaining =
-                      options.api.request === undefined
-                        ? holders
-                        : yield* listVolumeHolders(options.api.request, volume, options.providerId);
-                    return yield* volumeInUseFailure(retryCause, remaining);
-                  });
-                }),
-              );
-              return yield* verifyGeneration().pipe(Effect.andThen(retry));
-            }
-            return yield* volumeInUseFailure(cause, holders);
-          }),
+      const removalError = (error: ProviderError): ProviderError => {
+        if (!(error instanceof ProviderUnavailableError)) return error;
+        const http = volumeRemovalHttpFailureOf(error);
+        if (http === undefined) return error;
+        return new VolumeOperationError({
+          providerId: options.redactor.redactString(options.providerId),
+          operation: "removeVolume",
+          store: options.redactor.redactString(ref.store),
+          message: options.redactor.redactString(error.message),
+          remediation: options.redactor.redactString(error.remediation),
+          details: redactDetails({ name: http.name, status: http.status, body: http.body }, options.redactor),
+        });
+      };
+      return removeExactVolume(
+        {
+          request: (input) => request(options, "removeVolume", input),
+          providerId: options.providerId,
+          redactor: options.redactor,
+          ...(options.helperReclaim === undefined ? {} : { helperReclaim: options.helperReclaim }),
+        },
+        {
+          name: volume,
+          recheck: observeExpectedIdentity({ ref, expectedGeneration, operation: "removeVolume" }),
+          reclaimStaleHolders: true,
+        },
+      ).pipe(
+        mapFailures(removalError),
+        Effect.map(
+          (outcome): VolumeRemovalOutcome =>
+            outcome.outcome === "in-use"
+              ? {
+                  outcome: "in-use",
+                  holders: outcome.holders.map(({ id, name, helper }) => ({
+                    id: options.redactor.redactString(id),
+                    name: options.redactor.redactString(name),
+                    ...(helper === true ? { helper: true as const } : {}),
+                  })),
+                }
+              : outcome,
         ),
       );
-      return verifyGeneration().pipe(Effect.andThen(remove));
     }) satisfies RuntimeProviderShape["removeVolume"],
     copyToService: ((target, spec) =>
       Effect.tryPromise({

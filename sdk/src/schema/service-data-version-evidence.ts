@@ -29,24 +29,115 @@ const compilePattern = (source: string, flags: "gu" | "u") => {
   }
 };
 
-export const parseDataVersionRecords = (
+/**
+ * Records which server version an acquired image holds, read only from the variable the service type
+ * names. An image that does not state a usable version keeps its id and gets no version.
+ */
+export const stampDataVersionImage = (
+  contract: ServiceDataVersion,
+  image: { readonly imageId?: string; readonly env?: Readonly<Record<string, string>> },
+): ServiceDataVersion => {
+  if (contract.series === undefined) return contract;
+  const { image: _image, imageId: _imageId, ...series } = contract.series;
+  const rule = series.imageVersion;
+  const version =
+    rule === undefined
+      ? undefined
+      : validVersion(compilePattern(rule.pattern, "u")?.exec(image.env?.[rule.env] ?? "")?.[1]);
+  const components = version?.split(".") ?? [];
+  return {
+    ...contract,
+    series: {
+      ...series,
+      ...(components.length < series.depth ? {} : { image: components.slice(0, series.depth).join(".") }),
+      ...(image.imageId === undefined ? {} : { imageId: image.imageId }),
+    },
+  };
+};
+
+const INNODB_DICTIONARY_HEADER_BYTES = 38;
+const INNODB_VERSION_MIN = 80000;
+const INNODB_VERSION_MAX = 999999;
+
+const parseInnoDbDictionaryVersion = (raw: string): string | undefined => {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return undefined;
+  const tokens = trimmed.split(/\s+/u);
+  if (tokens.length !== INNODB_DICTIONARY_HEADER_BYTES) return undefined;
+  const bytes: number[] = [];
+  for (const token of tokens) {
+    if (!/^\d+$/u.test(token)) return undefined;
+    const value = Number(token);
+    if (!Number.isInteger(value) || value < 0 || value > 255) return undefined;
+    bytes.push(value);
+  }
+  const b8 = bytes[8];
+  const b9 = bytes[9];
+  const b10 = bytes[10];
+  const b11 = bytes[11];
+  if (
+    b8 === undefined ||
+    b9 === undefined ||
+    b10 === undefined ||
+    b11 === undefined ||
+    bytes[24] !== 0 ||
+    bytes[25] !== 8 ||
+    bytes[34] !== 255 ||
+    bytes[35] !== 255 ||
+    bytes[36] !== 255 ||
+    bytes[37] !== 254
+  )
+    return undefined;
+  const versionInt = b8 * 0x1000000 + (b9 << 16) + (b10 << 8) + b11;
+  if (versionInt < INNODB_VERSION_MIN || versionInt > INNODB_VERSION_MAX) return undefined;
+  const major = Math.floor(versionInt / 10000);
+  const minor = Math.floor((versionInt % 10000) / 100);
+  const patch = versionInt % 100;
+  return `${major}.${minor}.${patch}`;
+};
+
+export type ParsedDataVersionRecords =
+  | { readonly kind: "verified"; readonly version: string }
+  | { readonly kind: "floor"; readonly version: string };
+
+export const evaluateDataVersionRecords = (
   contents: ReadonlyMap<string, string>,
   contract: ServiceDataVersion,
-): string | undefined => {
+): ParsedDataVersionRecords | undefined => {
   const series = contract.series;
   if (series === undefined) return undefined;
-  let highest: string | undefined;
+  let textHighest: string | undefined;
+  let headerHighest: string | undefined;
   for (const record of series.records) {
-    const text = contents.get(record.path);
+    const raw = contents.get(record.path);
+    if (raw === undefined) continue;
+    if (record.format === "innodb-dictionary-header") {
+      const version = parseInnoDbDictionaryVersion(raw);
+      if (version === undefined) return undefined;
+      if (headerHighest === undefined || compareDataSeries(version, headerHighest, series.depth) === 1)
+        headerHighest = version;
+      continue;
+    }
     const pattern = compilePattern(record.pattern, "gu");
-    if (text === undefined || pattern === undefined) continue;
-    for (const match of text.matchAll(pattern)) {
+    if (pattern === undefined) continue;
+    for (const match of raw.matchAll(pattern)) {
       const version = validVersion(match[1]);
       if (version === undefined || version.split(".").length < series.depth) continue;
-      if (highest === undefined || compareDataSeries(version, highest, series.depth) === 1) highest = version;
+      if (textHighest === undefined || compareDataSeries(version, textHighest, series.depth) === 1)
+        textHighest = version;
     }
   }
-  return highest?.split(".").slice(0, series.depth).join(".");
+  const toSeries = (value: string | undefined) => value?.split(".").slice(0, series.depth).join(".");
+  const textSeries = toSeries(textHighest);
+  const headerSeries = toSeries(headerHighest);
+  if (headerSeries !== undefined && textSeries !== undefined) {
+    const cmp = compareDataSeries(headerSeries, textSeries, series.depth);
+    if (cmp === -1) return { kind: "floor", version: textSeries };
+    return { kind: "verified", version: cmp === 1 ? headerSeries : textSeries };
+  }
+  if (headerSeries !== undefined) return { kind: "verified", version: headerSeries };
+  if (textSeries !== undefined) return { kind: "verified", version: textSeries };
+  return undefined;
 };
 
 const markerPattern = new RegExp(

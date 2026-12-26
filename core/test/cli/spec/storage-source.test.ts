@@ -21,7 +21,7 @@ test("reviewed reset reopens the selected file and observational prune preview s
           f,
           Effect.gen(function* () {
             const target = {
-              ...(yield* resolveDesiredAppTarget("live")),
+              ...(yield* resolveDesiredAppTarget("live", "create")),
               source: { kind: "file", name } as const,
             };
             const handle = yield* resolveApp({ landofile: AbsolutePath.make(file) });

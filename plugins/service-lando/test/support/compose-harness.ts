@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import { compileAuthoredMounts } from "@lando/engine/planner/authored-mounts";
 import { prepareServiceMounts } from "@lando/engine/planner/mounts";
 import { normalizeAppSlug } from "@lando/engine/planner/naming";
@@ -6,6 +7,8 @@ import { LANDO_BASE_DEFAULT_FEATURE_IDS } from "@lando/engine/services/base/land
 import { type ComposeServiceFeature, composeService } from "@lando/engine/services/feature";
 import { applyAuthoredHealthcheck, validateAuthoredAppMount } from "@lando/engine/services/planner";
 import {
+  AbsolutePath,
+  type AppPlan,
   type PlanMetadata,
   ProviderId,
   type ServiceConfig,
@@ -19,8 +22,8 @@ import type {
   ServiceTypeHostFacts,
   ServiceTypeProjectFileInput,
 } from "@lando/sdk/services";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
-import { appNameFor } from "../../src/app-name.ts";
 import { serviceFeatures } from "../../src/features/index.ts";
 import { assertConnectionProjections } from "../../src/services/_connection-helpers.ts";
 
@@ -61,8 +64,18 @@ const composeFeatureFor = (
   definition: featureDefinitionFor(featureRef.id, featureOverrides),
 });
 
+/**
+ * The named volumes a service asks for have to appear on the app plan as well. Without them the
+ * engine creates each volume unlabeled, so no teardown can find it and every run leaks its data.
+ */
+export const serviceVolumeStores = (service: ServicePlan): AppPlan["stores"] =>
+  service.mounts
+    .filter((mount) => mount.type === "volume")
+    .map((mount) => ({ name: mount.store, scope: "app" as const, kind: "data" as const }));
+
 export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<ServicePlan> => {
   const serviceName = args.serviceName ?? "web";
+  const appName = args.appName ?? basename(args.appRoot);
   const provider = args.provider ?? ProviderId.make("lando");
   const resolution = await Effect.runPromise(
     args.serviceType.resolve({
@@ -70,7 +83,7 @@ export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<
       service: args.service,
       appRoot: args.appRoot,
       metadata: args.metadata,
-      ...(args.appName === undefined ? {} : { appName: args.appName }),
+      appName,
       ...(args.dataName === undefined ? {} : { dataName: args.dataName }),
       ...(args.host === undefined ? {} : { host: args.host }),
       ...(args.projectFiles === undefined ? {} : { projectFiles: args.projectFiles }),
@@ -111,9 +124,9 @@ export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<
         defaultFeatures,
       },
       baseKind: resolution.base,
-      appName: args.appName,
+      appName,
       ...(args.dataName === undefined ? {} : { dataName: args.dataName }),
-      appSlug: normalizeAppSlug(appNameFor(args), args.appRoot),
+      appSlug: normalizeAppSlug(appName, AbsolutePath.make(args.appRoot)),
       appRoot: args.appRoot,
       ...(authoredMounts === undefined ? {} : { authoredMounts: authoredMounts.mounts }),
       normalizedConfig: resolution.normalizedConfig,
@@ -125,7 +138,7 @@ export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<
 
   if (resolution.connection !== undefined)
     assertConnectionProjections(resolution.connection, rawPlan.environment);
-  if (args.applyAuthoredWrappers === false) return rawPlan;
+  if (args.applyAuthoredWrappers === false) return makeServicePlanFixture(rawPlan);
   const appMountError = validateAuthoredAppMount(args.service, args.appRoot, serviceName);
   if (appMountError !== undefined) throw appMountError;
   const planned = prepareServiceMounts({
@@ -135,8 +148,10 @@ export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<
     storage: args.service.storage,
   });
   if (planned instanceof Error) throw planned;
-  return applyAuthoredHealthcheck(
-    { ...planned.servicePlan, mounts: orderMounts(planned.servicePlan.mounts) },
-    args.service,
+  return makeServicePlanFixture(
+    applyAuthoredHealthcheck(
+      { ...planned.servicePlan, mounts: orderMounts(planned.servicePlan.mounts) },
+      args.service,
+    ),
   );
 };

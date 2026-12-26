@@ -15,7 +15,7 @@ the agent lists the keys you intend to use.
 While forwarding is enabled, every `type: lando` service in the app can ask the
 host agent to sign. On Windows, the bridge into the Podman machine uses an
 unauthenticated loopback broker that another local account could reach. On a
-shared Windows host, consider keeping the default sidecar mode instead.
+shared Windows host, consider keeping the default managed mode instead.
 
 Add this top-level `sshAgent` setting to your Landofile, then run the commands
 from the app directory:
@@ -23,7 +23,7 @@ from the app directory:
 ```yaml
 name: myapp
 sshAgent:
-  sidecar: false
+  mode: host
 primary: app
 services:
   app:
@@ -37,7 +37,9 @@ lando restart
 lando ssh -- ssh-add -l
 ```
 
-`ssh-add -l` inside the service now lists the keys your host agent holds. Private keys and hardware tokens never leave the host: the container asks, your agent signs. That is how 1Password's SSH agent, gpg-agent, yubikey-agent, and FIDO2 `sk` keys work with Lando. Touch and biometric prompts still happen on the host.
+Compare the fingerprints with the ones you saw on the host. Private keys and hardware tokens stay on the host: the container asks, your agent signs. Touch and biometric prompts for 1Password, gpg-agent, YubiKey, and FIDO2 `sk` keys still happen on the host.
+
+If `ssh-add` is missing, check the service image before changing agents. Lando provides a socket, not the SSH client. For example, on a stock PHP service, install `openssh-client` in a [build step](../services/build-steps.mdx). If `ssh-add` runs but can't reach the agent, check the `ssh` result in `lando doctor`. An empty identity list means the agent answered but has no keys loaded.
 
 ## Pick the agent
 
@@ -54,7 +56,7 @@ To select one agent, set `sshAgent.socket` in your Landofile. Replace this examp
 
 ```yaml
 sshAgent:
-  sidecar: false
+  mode: host
   socket: /home/me/.1password/agent.sock
 ```
 
@@ -69,7 +71,7 @@ If `SSH_AUTH_SOCK` is a dangling symlink, discovery tries the remaining candidat
 `sshAgent` also lives in global config, so a team Landofile can stay on the sidecar default while your machine forwards its agent. Each field resolves Landofile, then global config, then default.
 
 ```sh
-lando config set sshAgent.sidecar false
+lando config set sshAgent.mode host
 lando config set sshAgent.socket /home/me/.1password/agent.sock
 lando config get sshAgent --format=json
 ```
@@ -78,11 +80,11 @@ The equivalent `config.yml` under your Lando config root:
 
 ```yaml
 sshAgent:
-  sidecar: false
+  mode: host
   socket: /home/me/.1password/agent.sock
 ```
 
-A Landofile that sets `sshAgent.sidecar: true` explicitly wins over the global opt-in for that app.
+A Landofile that sets `sshAgent.mode: managed` explicitly wins over the global opt-in for that app.
 
 ## What the service sees
 
@@ -116,13 +118,13 @@ Host mode fails closed. If the agent cannot be reached, `lando start` stops with
 | `SshAgentUnavailableError` | `socket-not-socket` | The explicit path, or its symlink target, is not a socket. Point `sshAgent.socket` at an agent socket. |
 | `SshAgentUnavailableError` | `socket-owner-mismatch` | The explicit socket, the symlink, or the symlink target is owned by another user. Use a socket you own. |
 | `SshAgentUnavailableError` | `env-socket-dangling` | `SSH_AUTH_SOCK` is a dangling symlink and no other agent was found. Open a new terminal, check `ssh-add -l` on the host, then restart the app. |
-| `CapabilityError` | `agentSocket` | The selected provider has no `agentSocket` delivery on this host. The planner stops before anything runs and names the provider and the alternatives; switch providers or return to sidecar mode. |
+| `CapabilityError` | `agentSocket` | The selected provider has no `agentSocket` delivery on this host. The planner stops before anything runs and names the provider and the alternatives; switch providers or return to managed mode. |
 | `SshAgentUnavailableError` | `bridge-failed` | The provider bridge did not come up. Run `lando doctor`, then `lando restart`. |
 | `SshAgentTransportError` | `stage: broker`, `worker`, or `bridge` | The relay broke after it was ready. Run `lando restart`; if it repeats, `lando doctor`. |
 
 Every error carries `remediation`. Machine consumers get the same fields in `--format=json` output. Doctor preserves the discovery failure's `reason` and, when available, `socketPath`.
 
-Sidecar mode (the default) behaves differently on purpose. Start brings a stopped sidecar up itself. A missing capability, a sidecar that cannot start, or a broken relay produces a warning that names the cause and the fix, the app starts without `SSH_AUTH_SOCK`, and `lando doctor` shows the `ssh` check as degraded. Only the mode you opted into blocks the start.
+Managed mode (the default) behaves differently on purpose. Start brings a stopped sidecar up itself. A missing capability, a sidecar that cannot start, or a broken relay produces a warning that names the cause and the fix, the app starts without `SSH_AUTH_SOCK`, and `lando doctor` shows the `ssh` check as degraded. Only the mode you opted into blocks the start.
 
 ## Security
 
@@ -130,7 +132,7 @@ Host mode keeps your private keys and hardware tokens on the host. The trade is 
 
 The relay socket the container reaches is Lando's, not your agent's. On the host it is created mode `0666` inside a run directory that only your user can enter (`0700`), so other accounts on the machine cannot open it. On Windows the bridge into the Podman machine goes through a loopback TCP broker that has no token: another local account on that Windows host could connect to it while the app runs. Stop the app when you are done, or stay on the sidecar on a shared Windows box.
 
-If you want a smaller blast radius, keep `sshAgent.sidecar: false` in one app's Landofile rather than global config.
+If you want a smaller blast radius, keep `sshAgent.mode: host` in one app's Landofile rather than global config.
 
 ## Check it with lando doctor
 

@@ -1,10 +1,9 @@
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
+import { dirname } from "node:path";
+import { sha256Hex } from "@lando/sdk/digest";
 import { Schema } from "effect";
 import { batchError } from "./batch-error.ts";
 import {
   type BatchEntry,
-  type BatchJournal,
   type BatchReadCondition,
   type DirectoryPolicy,
   ExpectedBefore,
@@ -28,12 +27,15 @@ export const BatchRequest = Schema.Struct({
         path: Schema.String,
         content: Schema.Union([Schema.String, Schema.Uint8Array]),
         secret: Schema.optionalKey(Schema.Boolean),
+        /** Replaces the mode the file has. `secret` wins over it. */
+        mode: Schema.optionalKey(SafeMode),
         expectedBefore: Schema.optionalKey(ExpectedBefore),
       }),
       Schema.Struct({
         kind: Schema.Literal("create"),
         path: Schema.String,
         content: Schema.Union([Schema.String, Schema.Uint8Array]),
+        secret: Schema.optionalKey(Schema.Boolean),
         mode: Schema.optionalKey(SafeMode),
       }),
       Schema.Struct({
@@ -55,48 +57,37 @@ export interface PlannedBatchEntry {
 const toBytes = (content: string | Uint8Array): Uint8Array =>
   typeof content === "string" ? new TextEncoder().encode(content) : new Uint8Array(content);
 
-const createEntry = (
-  path: string,
-  bytes: Uint8Array,
-  mode: number | undefined,
-  index: number,
-): BatchEntry => ({
-  path,
-  kind: "create",
-  before: { present: false },
-  after: { present: true, digest: sha256Hex(bytes), mode: mode ?? 0o644 },
-  stageFile: `${index}.stage`,
-});
-
-/** Match a create-only plan for a formerly empty tree, without consulting its
- * now partially published files. Recovery still verifies the actual entries. */
-export const matchesEmptyCreateIntent = (journal: BatchJournal, request: BatchRequest): boolean => {
-  if (
-    journal.root !== request.appRoot ||
-    (request.readConditions?.length ?? 0) !== 0 ||
-    journal.readConditions.length !== 0 ||
-    journal.entries.length !== request.operations.length
-  )
-    return false;
-
-  const directories = new Set<string>();
-  for (const [index, op] of request.operations.entries()) {
-    if (op.kind !== "create" || isAbsolute(op.path)) return false;
-    const path = relative(request.appRoot, resolve(request.appRoot, op.path));
-    if (!path || path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path)) return false;
-    if (
-      canonicalJson(journal.entries[index]) !==
-      canonicalJson(createEntry(path, toBytes(op.content), op.mode, index))
-    )
-      return false;
-    for (let parent = dirname(path); parent !== "."; parent = dirname(parent)) directories.add(parent);
+/** The mode a new file is published with. A secret one must not grant anyone else access. */
+export const createFileMode = (file: {
+  readonly path: string;
+  readonly mode?: number | undefined;
+  readonly secret?: boolean | undefined;
+}): number => {
+  if (file.secret !== true) return file.mode ?? 0o644;
+  const mode = file.mode ?? 0o600;
+  if ((mode & 0o077) !== 0) {
+    throw batchError("path", "prepare", {
+      path: file.path,
+      detail: "Secret create modes must not grant group or other permissions.",
+    });
   }
+  return mode;
+};
 
-  return (
-    journal.directoryPolicy.length === directories.size &&
-    journal.directoryPolicy.every(({ path }) => directories.delete(path)) &&
-    directories.size === 0
-  );
+const createEntry = (
+  op: Extract<BatchRequest["operations"][number], { kind: "create" }>,
+  bytes: Uint8Array,
+  index: number,
+): BatchEntry => {
+  const base = {
+    path: op.path,
+    kind: "create",
+    before: { present: false },
+    stageFile: `${index}.stage`,
+  } as const;
+  const mode = createFileMode(op);
+  if (op.secret === true) return { ...base, secret: true, after: { present: true, mode } };
+  return { ...base, after: { present: true, digest: sha256Hex(bytes), mode } };
 };
 
 export const verifyReadConditions = async (input: {
@@ -159,7 +150,7 @@ export const planBatch = async (
       }
       const afterBytes = toBytes(op.content);
       planned.push({
-        entry: createEntry(resolved.normalizedRelative, afterBytes, op.mode, planned.length),
+        entry: createEntry({ ...op, path: resolved.normalizedRelative }, afterBytes, planned.length),
         beforeBytes: new Uint8Array(),
         afterBytes,
       });
@@ -198,7 +189,7 @@ export const planBatch = async (
       continue;
     }
     const afterBytes = toBytes(op.content);
-    const afterMode = op.secret || !before.present ? 0o600 : before.mode & 0o777;
+    const afterMode = op.secret ? 0o600 : (op.mode ?? (before.present ? before.mode & 0o777 : 0o600));
     const afterDigest = sha256Hex(afterBytes);
     if (before.present && before.digest === afterDigest && modesMatch(before.mode, afterMode)) continue;
     planned.push({

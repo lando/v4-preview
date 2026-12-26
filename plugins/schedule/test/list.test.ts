@@ -17,10 +17,11 @@ import {
   UserAppResolver,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { formatPlainUiDocument } from "@lando/sdk/ui";
 import { Deferred, Duration, Effect, Fiber, Layer, Stream } from "effect";
 import { TestClock } from "effect/testing";
 
-import { spec } from "../src/commands/list.ts";
+import { buildScheduleListDocument, spec } from "../src/commands/list.ts";
 import { scheduleStatePath } from "../src/scheduler-argv.ts";
 import type { ScheduleListResult } from "../src/schemas.ts";
 import { APPLIED_APP_ROOT, type AppliedJob, scheduleAppPlan } from "./applied-plan-fixture.ts";
@@ -30,7 +31,7 @@ const appliedJobs: ReadonlyArray<AppliedJob> = [
   { name: "sync", every: "@hourly", run: "true" },
   { name: "report", every: "@daily", run: "true" },
 ];
-const recordPath = `${scheduleStatePath(APPLIED_APP_ROOT, "web-schedule")}/status.json`;
+const recordPath = `${scheduleStatePath(APPLIED_APP_ROOT, "web-schedule", "default")}/status.json`;
 const PLAN_SECRET = "hunter2-plan-value";
 const SCHEDULER_NEXT_RUN = "2030-01-01T00:00:00Z";
 /** The scheduler's due time as the list spells every `nextRun`. */
@@ -215,6 +216,11 @@ const list = async (fixture: Fixture = {}) => {
             text += typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
           }),
         stderr: () => Effect.void,
+        document: (doc, options) =>
+          Effect.sync(() => {
+            const body = options?.plain ?? formatPlainUiDocument(doc);
+            text += body.endsWith("\n") ? body : `${body}\n`;
+          }),
       },
     });
     await Effect.runPromise(
@@ -421,7 +427,7 @@ describe("schedule:list", () => {
       "failed",
       "",
     ].join("\n");
-    const { job, render } = await list({ record: recordText(stderr) });
+    const { result, job, render } = await list({ record: recordText(stderr) });
 
     // When / Then: neither the JSON nor the cut human lines show either secret.
     const shown = job("sync")?.lastRun?.output?.stderr ?? "";
@@ -431,8 +437,17 @@ describe("schedule:list", () => {
       expect(text).not.toContain("second-secret-line");
       expect(text).not.toContain("third-secret-line");
     }
+    expect(human).toContain("sidecar=web-schedule");
     expect(human).toContain("    last stderr lines:\n");
-    expect(human.split("\n").filter((line) => line.startsWith("    | "))).toHaveLength(5);
-    expect(human).toContain("    | failed\n");
+    const stderrLines = human.split("\n").filter((line) => line.startsWith("    | "));
+    expect(stderrLines).toHaveLength(5);
+    expect(stderrLines.at(-1)).toBe("    | failed");
+
+    const doc = buildScheduleListDocument(result);
+    const docPlain = formatPlainUiDocument(doc);
+    expect(docPlain).toContain("SIDECAR");
+    expect(docPlain).toContain("web-schedule");
+    expect(docPlain).toContain("Last stderr · web.sync:");
+    expect(docPlain).not.toContain(PLAN_SECRET);
   });
 });

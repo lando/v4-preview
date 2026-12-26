@@ -23,5 +23,6 @@ export * from "./rich-render.ts";
 export * from "./scratch.ts";
 export * from "./sync.ts";
 export * from "./task.ts";
+export * from "./template.ts";
 export * from "./tunnel.ts";
 export * from "./union.ts";

@@ -59,7 +59,7 @@ test.each(["user", "global", "scratch"])("%s readiness includes observed listene
     kind === "global"
       ? "lando global:logs"
       : kind === "scratch"
-        ? "lando scratch logs scratch-demo"
+        ? "lando scratch:logs scratch-demo -s web"
         : `lando logs -s ${web.name}`,
   );
 });
@@ -148,7 +148,7 @@ test("collects listener evidence and logs concurrently without delaying the orig
 test.each([
   { kind: "user", logs: "lando logs -s web", retry: "lando start" },
   { kind: "global", logs: "lando global:logs -s web", retry: "lando global:start" },
-  { kind: "scratch", logs: "lando scratch logs scratch-demo", retry: undefined },
+  { kind: "scratch", logs: "lando scratch:logs scratch-demo -s web", retry: undefined },
 ])("$kind readiness remediation addresses the owning app", async ({ kind, logs, retry }) => {
   const plannedApp = {
     ...plan,
@@ -185,7 +185,11 @@ const startedAt = DateTime.toDate(DateTime.makeUnsafe(failedStart));
 test.each([
   { kind: "user", logs: "lando logs -s web", recovery: "lando db:export dump.sql.gz --service web" },
   { kind: "global", logs: "lando global:logs -s web", recovery: "lando global:destroy --volumes" },
-  { kind: "scratch", logs: "lando scratch logs scratch-demo", recovery: "scratch source configuration" },
+  {
+    kind: "scratch",
+    logs: "lando scratch:logs scratch-demo -s web",
+    recovery: "scratch source configuration",
+  },
 ])(
   "$kind readiness classifies a database refusal that the display cap drops",
   async ({ kind, logs, recovery }) => {
@@ -278,7 +282,7 @@ test("global supervised warnings use global logs", async () => {
   ]);
 });
 
-test.each(["current", "stale", "replaced"] as const)(
+test.each(["current", "stale", "replaced", "count-missing-current", "count-missing-terminal"] as const)(
   "uses only the failed incarnation's database refusal (%s)",
   async (incarnation) => {
     const plannedApp = {
@@ -317,6 +321,8 @@ test.each(["current", "stale", "replaced"] as const)(
           exitCode: 62,
           containerId: logged && incarnation === "replaced" ? "replacement" : "failed-container",
           lastStartedAt: startedAt,
+          ...(incarnation === "count-missing-current" && !logged ? { restartCount: 1 } : {}),
+          ...(incarnation === "count-missing-terminal" && logged ? { restartCount: 1 } : {}),
         }),
       logs: (
         target: Parameters<typeof TestRuntimeProvider.logs>[0],
@@ -406,5 +412,47 @@ test.each([
     expect(requested[0]?.since).toBe(since);
     expect(error.logTail?.lines.includes(refusal)).toBe(run.status === "exited");
     expect(error.logTail?.lines.at(-1)).toBe(lines.at(-1));
+  },
+);
+
+test.each(["replaced", "vanished"] as const)(
+  "a stopped container's error never shows another container's log lines (%s)",
+  async (after) => {
+    const provider = {
+      ...TestRuntimeProvider,
+      logs: (target: Parameters<typeof TestRuntimeProvider.logs>[0]) => {
+        const line =
+          target.containerId === undefined
+            ? "replacement line"
+            : target.containerId === "failed-container" && after === "replaced"
+              ? "failed line"
+              : undefined;
+        return line === undefined
+          ? Stream.empty
+          : Stream.make({ service: target.service, stream: "stderr" as const, line, timestamp: startedAt });
+      },
+    };
+    const error = await Effect.runPromise(
+      Effect.flip(
+        failReadiness(
+          { plan, service: web.name, provider },
+          {
+            reason: "not-running",
+            runtime: {
+              app: plan.id,
+              service: web.name,
+              providerId: plan.provider,
+              status: "exited",
+              exitCode: 4,
+              publications: { status: "unknown" },
+              containerId: "failed-container",
+              lastStartedAt: startedAt,
+            },
+          },
+        ),
+      ),
+    );
+    expect(error.exitCode).toBe(4);
+    expect(error.logTail?.lines).toEqual(after === "replaced" ? ["failed line"] : undefined);
   },
 );

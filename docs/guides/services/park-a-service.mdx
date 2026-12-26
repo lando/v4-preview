@@ -34,7 +34,7 @@ The project also has a `Gemfile` that asks for `webrick` and an `app.rb` that se
 
 ## Get into a service that won't start
 
-On a fresh checkout, `lando start` fails because `bundle exec` can't find the gems. The error tells you to read the service's logs. Because `web`'s command exited, the remediation also names the command that gets you in anyway: `lando start -s web --park`.
+On a fresh checkout, `lando start` fails because `bundle exec` can't find the gems. The error names `web` and the code its command exited with, and tells you to read the service's logs. Because `web`'s command exited, the remediation also names the command that gets you in anyway: `lando start -s web --park`.
 
 Park `web`, install the gems inside it, then start the app normally:
 
@@ -449,7 +449,7 @@ The error reads `Service db holds a database or versioned data, so it cannot be 
 
 ## When not to use `whenStopped: park`
 
-Declare `whenStopped: park` only on a task that has to work before the service's command does and needs nothing a normal start provides. Package managers and site generators fit: `lando bundle install`, `lando npm install`, `lando jekyll build`. The [Node service's](./node.mdx#run-your-package-manager-from-the-host) package-manager commands and the [Jekyll recipe's](../recipes/jekyll-workflow.mdx) `lando bundle` and `lando jekyll` already declare it.
+Declare `whenStopped: park` only on a task that has to work before the service's command does and needs nothing a normal start provides. Package managers and site generators fit: `lando bundle install`, `lando npm install`, `lando jekyll build`. The [Node service's](./node.mdx#run-your-package-manager-from-the-host) package-manager commands, the PHP service's [`lando composer`](../tooling/composer-php.mdx), and the [Jekyll recipe's](../recipes/jekyll-workflow.mdx) `lando bundle` and `lando jekyll` already declare it.
 
 Keep the default `start` for a task that:
 

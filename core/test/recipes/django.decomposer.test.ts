@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { createStandaloneRedactor } from "@lando/redaction/service";
-import { mergeLandofiles } from "@lando/sdk/landofile";
-import { fullRecipeMigratability, renderRecipeSnapshot } from "@lando/sdk/recipes";
+import { fullRecipeMigratability } from "@lando/sdk/recipes";
 import type { RecipeDecomposeInput, RecipeOptionValue } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
-import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
+import { expectResolvedSnapshot, loadWithLocalRecipe } from "../_support/recipe-output.ts";
 
 const {
   decomposer: djangoDecomposer,
@@ -24,26 +24,44 @@ const decomposer = djangoDecomposer({ redactor: createStandaloneRedactor("secret
 const decompose = (options: Readonly<Record<string, RecipeOptionValue>>) =>
   Effect.runSync(decomposer.decompose({ producer: djangoProducer, options, secrets: {} }));
 
-const authoringOf = (options: Readonly<Record<string, RecipeOptionValue>>) => {
-  const { recipe: _recipe, ...authoring } = Schema.decodeUnknownSync(
-    Schema.Record(Schema.String, Schema.Unknown),
-  )(decompose(options).fragment);
+const authoringOf = (options: Parameters<typeof decompose>[0]) => {
+  const { recipe: _recipe, ...authoring } = selectedFragment(decompose(options).fragment);
   return authoring;
 };
 
 describe("django decomposition", () => {
-  test("preserves authored settings on web and worker when a local layer overrides the scaffold", () => {
-    // Given a worker-enabled scaffold and distinct settings modules.
-    const local = {
+  test("preserves authored settings on web and worker when a local layer overrides the scaffold", async () => {
+    const merged = await loadWithLocalRecipe(
+      "django",
+      { ...withWorker, database: "sqlite" },
+      `services:
+  web:
+    environment:
+      DJANGO_SETTINGS_MODULE: project.web_settings
+      DATABASE_URL: sqlite:////app/web.sqlite3
+  worker:
+    environment:
+      DJANGO_SETTINGS_MODULE: project.worker_settings
+      DATABASE_URL: sqlite:////app/worker.sqlite3
+`,
+    );
+    expect(merged).toMatchObject({
       services: {
-        web: { environment: { DJANGO_SETTINGS_MODULE: "project.web_settings" } },
-        worker: { environment: { DJANGO_SETTINGS_MODULE: "project.worker_settings" } },
+        web: {
+          environment: {
+            DJANGO_SETTINGS_MODULE: "project.web_settings",
+            DATABASE_URL: "sqlite:////app/web.sqlite3",
+          },
+        },
+        worker: {
+          type: "python:3.12",
+          environment: {
+            DJANGO_SETTINGS_MODULE: "project.worker_settings",
+            DATABASE_URL: "sqlite:////app/worker.sqlite3",
+          },
+        },
       },
-    };
-    // When the local Landofile layer is applied.
-    const merged = mergeLandofiles([authoringOf(withWorker), local]);
-    // Then both services keep the authored module, not the recipe default.
-    expect(merged).toMatchObject(local);
+    });
   });
 
   test("satisfies the provider-free decomposer contract for valid and invalid inputs", async () => {
@@ -68,19 +86,18 @@ describe("django decomposition", () => {
       options: defaults,
     });
     expect(authoringOf(defaults)).toEqual({
-      runtime: 4,
+      lando: "^4",
       services: {
         web: {
           type: "python:3.12",
           framework: "django",
           port: 8000,
           environment: {
-            DATABASE_URL:
-              "postgresql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}",
-            REDIS_URL: "redis://cache:6379",
+            DATABASE_URL: "{{ services.database.connectionUrl }}",
+            REDIS_URL: "{{ services.cache.connectionUrl }}",
           },
           depends_on: ["cache", "database"],
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+          routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
         },
         database: { type: "postgres" },
         cache: { type: "redis" },
@@ -100,8 +117,8 @@ describe("django decomposition", () => {
         },
       },
     });
-    expect<unknown>(result.fragment).toEqual({
-      runtime: 4,
+    expect<unknown>(selectedFragment(result.fragment)).toEqual({
+      lando: "^4",
       recipe: result.provenance,
       ...authoringOf(defaults),
     });
@@ -119,9 +136,8 @@ describe("django decomposition", () => {
       endpoints: [],
       restart: "unless-stopped",
       environment: {
-        DATABASE_URL:
-          "postgresql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}",
-        REDIS_URL: "redis://cache:6379",
+        DATABASE_URL: "{{ services.database.connectionUrl }}",
+        REDIS_URL: "{{ services.cache.connectionUrl }}",
       },
       depends_on: ["cache", "database"],
     });
@@ -133,12 +149,11 @@ describe("django decomposition", () => {
       // Given the Celery option, when the recipe is decomposed.
       const result = decompose(options);
       const environment = {
-        DATABASE_URL:
-          "postgresql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}",
-        REDIS_URL: "redis://cache:6379",
+        DATABASE_URL: "{{ services.database.connectionUrl }}",
+        REDIS_URL: "{{ services.cache.connectionUrl }}",
       };
       // Then web and any enabled worker receive both connection URLs.
-      expect(result.fragment).toMatchObject({
+      expect(selectedFragment(result.fragment)).toMatchObject({
         services: {
           web: { environment },
           ...(options.celery ? { worker: { environment } } : {}),
@@ -181,9 +196,7 @@ describe("django decomposition", () => {
   });
 
   test.each([defaults, withWorker, { database: "sqlite" }, { database: "sqlite", celery: true }])(
-    "renders the same authoring data from the snapshot when options are %j",
-    (options) => {
-      expect(Result.getOrThrow(renderRecipeSnapshot(djangoSnapshot, options))).toEqual(authoringOf(options));
-    },
+    "resolves the snapshot and generated app identically for %j",
+    (options) => expectResolvedSnapshot(djangoSnapshot, options, decompose(options)),
   );
 });

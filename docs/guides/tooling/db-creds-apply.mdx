@@ -72,11 +72,11 @@ A system database can't be the app's database: `template0` and `template1` on Po
 
 A service that requires a Lando-managed catalog database with `condition: service_healthy` waits for two checks. The usual readiness probe runs first. Then Lando verifies or applies the database's `creds` before it starts or replaces the waiting service. Its first connection at boot can use the configured user, password, and database, as `client` does in the example above.
 
-SQL Server refuses logins for a few seconds while it finishes starting or recovering, for example when the start after `lando db:creds:apply` replaces its container. Its catalog readiness does not pass on that refusal: the healthcheck reads this boot's error log and calls the service healthy only once recovery is complete. Credential convergence treats the same refusal as that server still starting, so it keeps waiting instead of reporting a wrong password, and after a real answer it still retries its read-only checks briefly. It never repeats a change that may have reached the database.
+SQL Server refuses logins for a few seconds while it finishes starting or recovering, for example when the start after `lando db:creds:apply` replaces its container. Its catalog readiness does not pass on that refusal: the healthcheck reads this boot's error log and calls the service healthy only once recovery is complete. Credential convergence treats the same refusal as that server still starting, so it keeps waiting instead of reporting a wrong password, and after a real answer it still retries its read-only checks briefly. It never repeats a change that may have reached the database. When a database's container has exited and no restart policy brings it back, Lando stops waiting and the command fails with that service's own error.
 
 If credential preparation fails for a required dependency, the error names the database and the service that was waiting. That check stops Lando from starting or replacing the waiting service at this point. It doesn't undo any work already done by the command. With `required: false`, a credential refusal doesn't block the waiting service.
 
-If the error says a write may have taken effect, inspect the database before you try again. If the error or the `LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED` warning says the database did not accept connections in time, the database never started accepting logins while Lando was retrying. Check why in its logs, for example with `lando logs --service db`. Fix the issue named in the error, then retry the same command with the same service selection. Don't delete the database volume to retry.
+If the error says a write may have taken effect, inspect the database before you try again. If the error or the `LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED` warning says the database did not accept connections in time, Lando ran out of time waiting for the database to answer its login checks. Check why in its logs, for example with `lando logs --service db`. Fix the issue named in the error, then retry the same command with the same service selection. Don't delete the database volume to retry.
 
 Lando doesn't restart a waiting service that's already running and isn't being replaced. If no required edge blocks the command, it can finish with a warning even when Lando couldn't verify or apply the database credentials. For catalog SQL Server, the startup result also reports that database service as `unhealthy`, even if the server is running.
 
@@ -86,7 +86,11 @@ When Lando starts or replaces a typed database service it can't manage, or its c
 
 ## Preview and apply a repair if start can't authenticate
 
-If you get `LANDO_DATABASE_ADMIN_SEED_UNAVAILABLE`, Lando couldn't read or create its private administrator seed. For MySQL, MariaDB, MongoDB, and SQL Server, Lando skips adopting `lando_admin` and still tries the previous or desired administrator credentials. Check ownership and permissions on `db-admin/key.v1` in your Lando data directory, or restore the original seed from backup. Don't replace an existing seed.
+If you get `LANDO_DATABASE_ADMIN_SEED_UNAVAILABLE`, Lando couldn't read or create its private administrator seed, the file at `db-admin/key.v1` in your Lando data directory that derives the `lando_admin` password. For MySQL, MariaDB, MongoDB, and SQL Server, Lando skips adopting `lando_admin` and still tries the previous or desired administrator credentials. `lando start`, `lando restart`, `lando rebuild`, and `lando db:creds:apply` all report it.
+
+The warning's `reason` and `path` say what Lando refused, and its remediation starts with the fix. The usual cause is a data directory that another user could write to: someone who can delete the seed makes Lando create a new one, and the new seed no longer matches the `lando_admin` password in your existing databases. Lando accepts a data directory that only you can write to, or one whose group is your own private group, such as Ubuntu's default `0775 you:you`. It refuses one that a shared group or other users can write to. Before Lando creates the seed, or installs `lando_admin` from it during a start or `lando db:creds:apply`, every directory above the data directory has to pass as well. Checking a login with an existing seed only reads it, so that step looks at the data directory and the seed's own storage. Lando never creates a new seed because it refused the old one. Lando applies the same care to the seed's own storage: `db-admin` has to be a real directory you own with mode 0700, and `key.v1` a regular file you own with mode 0600. When other users can write to the data directory itself and it sits at its default location, the warning ends with "Or run `lando doctor --section lando-roots --fix`". Run that in a terminal and [Lando fixes the permissions](../subsystems/doctor-walkthrough.mdx#let-lando-fix-its-own-directories) after asking you; `lando setup` offers the same fix. For anything else, such as a data directory you moved with `LANDO_USER_DATA_ROOT` or config, a directory above it, or the seed's own `db-admin` and `key.v1`, run the command the warning gives, such as `chmod g-w '<dir>'` or `chmod 600 '<file>'`. Then start the app again. If the seed itself is damaged or missing, restore the original from backup. Don't replace an existing seed.
+
+To check before you start anything, run `lando doctor --section lando-roots` and read the [`database-admin-seed-root` check](../subsystems/doctor-walkthrough.mdx#check-that-landos-storage-is-private).
 
 If you get `LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED`, Lando couldn't verify or apply the credentials. This can happen if you restored a volume from another machine or changed the administrator password outside Lando. Lando remembers the failure: every later `lando start`, `lando restart`, or `lando rebuild` checks that database again, even if nothing changed, and warns again until the check passes. Once you fix the cause, run the same command again. A successful `lando db:creds:apply` also ends the retries. If that record is damaged, the next start checks every Lando-managed database once and rewrites it. If Lando can't read the record, it checks every Lando-managed database on each start. If it can't save it, an unchanged start can skip the retry. Either way it warns with `LANDO_DATABASE_CREDENTIAL_RETRY_NOT_RECORDED` and the command still finishes. Fix access to `credential-convergence-failures` in your Lando data directory, or restart the database service to check its credentials again.
 
@@ -97,7 +101,9 @@ lando db:creds:apply --service db --format=json
 lando db:creds:apply --service db --yes --format=json
 ```
 
-Replace `db` with your service name, or omit `--service` if there's only one database service. The first command doesn't change the database and reports `planned` or `already-matched`. An `already-matched` result also ends start's retries for that service. The second applies the changes and reports `applied` if any were needed. If the result includes `next`, run that command to refresh Lando-managed container settings, then check that your app can read its data. Applying credentials doesn't update an open client session or rewrite app-owned config files.
+Replace `db` with your service name, or omit `--service` if there's only one database service. The first command doesn't change the database and reports `planned` or `already-matched`. An `already-matched` result also ends start's retries for that service. The second applies the changes and reports `applied` if any were needed. Neither asks for confirmation: `--yes` is the approval, and without it nothing changes. If the result includes `next`, run that command to refresh Lando-managed container settings, then check that your app can read its data. Applying credentials doesn't update an open client session or rewrite app-owned config files.
+
+On MySQL and MariaDB, the app user also gets access to test databases named after its own, such as `shop_test` for `shop`. That access isn't a credential, so a new database doesn't report a changed login for it. When it's the only thing missing, the preview prints `Would add access to the test databases of db.` and `--yes` prints `Added access to the test databases of db.`
 
 If the known administrator logins fail, enter the **current** administrator password at the masked prompt. For PostgreSQL or MongoDB, pass `--admin-user <login>` if you're using a different existing administrator login. To supply the password non-interactively, pipe it to either command and add the `-` argument. Lando reads it only if its known administrator paths fail. Keep the password out of command arguments and shell history.
 
@@ -239,7 +245,7 @@ Lando uses its own `lando_admin` account for routine changes. If the warning say
     </Step>
   </Scenario>
 
-  <Scenario id="mssql-sa-and-database-name" layer="e2e" platforms={["linux"]} render={false} reason="SQL Server has the configured database before a waiting service boots, rotates sa, and leaves the original database intact">
+  <Scenario id="mssql-sa-and-database-name" layer="e2e" platforms={["linux-x64"]} render={false} reason="SQL Server has the configured database before a waiting service boots, rotates sa, and leaves the original database intact">
     <Step name="start-and-seed">
       <UseFixture name="mssql" />
       <Run command={`lando bun -e 'await Bun.write(".lando.user.yml", Bun.file("gated-client.lando.user.yml"))'`} />
@@ -265,7 +271,7 @@ Lando uses its own `lando_admin` account for routine changes. If the warning say
     </Step>
   </Scenario>
 
-  <Scenario id="fallback-admin-password" layer="e2e" platforms={["linux"]} render={false} reason="Repair after activation cannot authenticate with any known SQL Server login">
+  <Scenario id="fallback-admin-password" layer="e2e" platforms={["linux-x64"]} render={false} reason="Repair after activation cannot authenticate with any known SQL Server login">
     <Step name="start-seed-and-simulate-drift">
       <UseFixture name="mssql" />
       <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true", not: { regex: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED" } } }} />
@@ -289,6 +295,12 @@ Lando uses its own `lando_admin` account for routine changes. If the warning say
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="yes-applies-without-a-question" render={false} reason="Help publishes that db:creds:apply never asks and that --yes is what applies the preview">
+    <Step name="read-the-policy">
+      <Verify command="lando help db:creds:apply --format=json" expect={{ stdout: { regex: "\"destructive\":\\s*true[\\s\\S]*\"confirmation\":\\s*\\{\\s*\"asks\":\\s*\"never\",\\s*\"flag\":\\s*\"yes\"\\s*\\}" } }} />
+      <Verify command="lando db:creds:apply --help" expect={{ stdout: { regex: "Destructive\\. Never asks; pass --yes to approve what it would otherwise refuse or only report\\." } }} />
     </Step>
   </Scenario>
   <Scenario id="lint-system-database" render={false} reason="Config lint reports an authored system database before anything starts">

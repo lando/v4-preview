@@ -60,6 +60,7 @@ export const globalPlanAt = (root: AbsolutePath, readiness?: HealthcheckPlan): A
       artifact: { kind: "ref", ref: "ssh-agent:test" },
       ...(readiness === undefined ? {} : { readiness }),
       environment: {},
+      processUser: { source: "image" },
       mounts: [],
       endpoints: [],
       routes: [],
@@ -228,6 +229,7 @@ export const globalTeardownHarness = async (
     removeVolume: () =>
       Effect.sync(() => {
         calls.push("removeVolume");
+        return { outcome: "removed" as const };
       }),
   };
   const fileSystem = await Effect.runPromise(FileSystem.pipe(Effect.provide(BunFileSystem.layer)));
@@ -284,7 +286,7 @@ export const globalTeardownHarness = async (
               new ProxyError({
                 proxyId: "missing",
                 message: "Router service missing is not installed.",
-                remediation: "Configure `defaultRouterService` to an installed id.",
+                remediation: "Configure `defaultRouter` to an installed id.",
               }),
             )
           : Effect.succeed({ id: router.id, layer: routerLayer }),

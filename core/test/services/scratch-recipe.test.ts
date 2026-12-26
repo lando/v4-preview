@@ -33,6 +33,7 @@ const stateStoreLayer = StateStoreLayer.layer.pipe(
   Layer.provide(Layer.mergeAll(BunProcessRunner.layer, PrivateFileAccessService.layer)),
 );
 
+import { makeInteractionService } from "../../src/interaction/service.ts";
 import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
 import * as ScratchInitAppPortLayer from "../../src/runtime/scratch-init-port.ts";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
@@ -70,7 +71,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -358,7 +358,6 @@ describe("ScratchAppServiceLayer.layer recipe acquire", () => {
 });
 
 const toolsConfig = {
-  runtime: 4,
   services: { tools: { type: "lando", image: "busybox:1.37", command: "sleep infinity" } },
 };
 
@@ -372,7 +371,6 @@ const writeLocalRecipe = async (cwd: string, id: string, format: "yml" | "ts") =
       : [
           ...Object.entries(metadata).map(([key, value]) => `${key}: ${value}`),
           "config:",
-          "  runtime: 4",
           "  services:",
           "    tools:",
           "      type: lando",
@@ -385,6 +383,8 @@ const writeLocalRecipe = async (cwd: string, id: string, format: "yml" | "ts") =
 
 type TestInteraction = typeof InteractionService.Service;
 
+const nonInteractiveEngine = makeInteractionService({ defaultMode: "non-interactive" });
+
 // A terminal that records each question and answers it; `interactive: false` refuses to prompt.
 const terminal = (options: {
   readonly interactive: boolean;
@@ -395,7 +395,9 @@ const terminal = (options: {
     id: "test",
     isInteractive: Effect.succeed(options.interactive),
     prompt: () => Effect.die("unexpected prompt"),
-    promptAll: () => Effect.die("unexpected promptAll"),
+    // `initApp` validates pre-answered recipe options through `promptAll`; refuse any unanswered prompt.
+    promptAll: (specs, batchOptions) =>
+      nonInteractiveEngine.promptAll(specs, { ...batchOptions, interactive: false, mode: "non-interactive" }),
     confirm: (spec) =>
       Effect.sync(() => {
         options.asked?.push(spec.message);

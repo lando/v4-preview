@@ -87,7 +87,7 @@ describe("EventService.subscribeWithHistory", () => {
     expect(outcome.global.droppedEvents).toBe(2);
   });
 
-  test.each([undefined, 2])("bounds the live queue with capacity %s", async (capacity) => {
+  test.each([undefined, 2])("bounds the live queue with capacity %p", async (capacity) => {
     const outcome = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {

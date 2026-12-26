@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
-import { retireTempRoots } from "@lando/engine/testing/temp-root-retirement";
+import { markTempRootDirectory, retireTempRoots } from "@lando/engine/testing/temp-root-retirement";
 import { makePodmanApiClient } from "@lando/provider-podman";
 import { DestroyAppResult } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
@@ -48,6 +48,7 @@ test.skipIf(socket === undefined && !required)(
       return Schema.decodeUnknownSync(imageList)(JSON.parse(response.body));
     };
     const directory = await mkdtemp(join(tmpdir(), "lando-built-image-live-"));
+    await markTempRootDirectory(directory);
     const root = join(directory, "app");
     const dataRoot = join(directory, "data");
     const nonce = crypto.randomUUID().slice(0, 8);
@@ -69,7 +70,7 @@ test.skipIf(socket === undefined && !required)(
       DOCKER_HOST: `unix://${socket.socketPath}`,
       LANDO_TEST_DOCKER_SOCKET: undefined,
       LANDO_TEST_WINDOWS_DOCKER_SOCKET: undefined,
-      LANDO_CONFIG__default_provider_id: "podman",
+      LANDO_CONFIG__default_provider: "podman",
       LANDO_CONFIG__TELEMETRY__ENABLED: "0",
     };
     const command = binary === undefined ? ([process.execPath, cliEntry] as const) : ([binary] as const);
@@ -136,7 +137,6 @@ test.skipIf(socket === undefined && !required)(
       await Bun.write(
         join(root, ".lando.yml"),
         `name: ${name}
-runtime: 4
 provider: podman
 router:
   enabled: false

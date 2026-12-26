@@ -50,6 +50,9 @@ const IDLE_TIMEOUT = "60 seconds";
 /** Build the fiber-local egress policy for one download request. */
 const requestPolicyFor = (request: DownloadRequest): RequestPolicyShape => ({
   onBehalfOf: "downloader",
+  // Own 120s/60s stall deadlines below; plain-client defaults must not preempt them.
+  headersTimeoutMs: false,
+  bodyIdleTimeoutMs: false,
   ...(request.callerId === undefined ? {} : { callerId: request.callerId }),
   ...(request.redactionTokens === undefined ? {} : { redactionTokens: request.redactionTokens }),
   ...(request.allowFileSource === undefined ? {} : { allowFileSource: request.allowFileSource }),

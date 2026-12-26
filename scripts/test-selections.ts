@@ -6,16 +6,23 @@ interface TestSelectors {
   readonly ignore?: readonly string[];
 }
 
-export interface TestSelection extends TestSelectors {
+interface TestSelectionBase extends TestSelectors {
   readonly args?: readonly string[];
   /** Run as `bun --no-orphans test`, killing every descendant on exit; live suites keep their daemons. */
   readonly noOrphans?: true;
   readonly usesInheritedLivePodmanRoots?: true;
+  /** The suite can use the worktree CLI without requesting runner-owned Podman roots. */
+  readonly usesDefaultLiveCli?: true;
   readonly unit?: "exclude";
   readonly runner?: "go";
   readonly jobs: readonly { readonly workflow: string; readonly job: string }[];
-  readonly needs?: string;
 }
+
+type TestSelectionProvider =
+  | { readonly needs?: undefined; readonly liveProvider?: undefined }
+  | { readonly needs: string; readonly liveProvider: boolean };
+
+export type TestSelection = TestSelectionBase & TestSelectionProvider;
 
 export interface ContributorTestPreset extends TestSelectors {
   readonly kind: "preset";
@@ -29,19 +36,34 @@ const providers = CI_PLATFORMS.map(({ id }) => ({
   job: `provider-integration-${id}${id === "linux-x64" ? "-runner" : ""}`,
 }));
 const live = [{ workflow: "ci.yml", job: "provider-integration-linux-x64-runner" }] as const;
+// Compiles every extension for three PHP versions, too long for a pull request.
+const phpExtensionCatalog = "plugins/service-lando/test/php-extension-catalog.integration.test.ts";
 const servicePackageInstalls = ["plugins/service-lando/test/package-installs.integration.test.ts"] as const;
+// CI runs service-lando integration in two matrix cells. These files share the second cell with
+// the package installs; every other service-lando file, including a new one, runs in the first.
+const servicesSecondCell = [
+  "plugins/service-lando/test/http-error-pages-live.integration.test.ts",
+  "plugins/service-lando/test/php-prerequisites.integration.test.ts",
+  "plugins/service-lando/test/php-xhprof.integration.test.ts",
+  "plugins/service-lando/test/profile-commands.integration.test.ts",
+];
 const mssqlActivation = "core/test/live/mssql-activation-live.integration.test.ts";
 const setupElevationTerminal = [
   "core/test/live/setup-elevation-pty-live.integration.test.ts",
   "core/test/live/root-ownership-repair-pty-live.integration.test.ts",
 ];
 const routerEngineRefusal = "core/test/live/router-engine-refusal-live.integration.test.ts";
-const separatelySelectedLiveTests = [mssqlActivation, routerEngineRefusal, ...setupElevationTerminal];
-// CI runs `core/test/live` in two matrix cells. This half ends with the poweroff suite, so the
-// second half starts from a powered-off runtime as it did in one cell. The files keep the order
-// the Ubuntu runner's directory walk gave them, because some suites still depend on file order
-// (#2231). New files join the second half.
-const coreLiveFirstHalf = [
+const nativeAppLifecycle = "core/test/live/native-app-lifecycle-live.integration.test.ts";
+const separatelySelectedLiveTests = [
+  mssqlActivation,
+  routerEngineRefusal,
+  nativeAppLifecycle,
+  ...setupElevationTerminal,
+];
+// CI runs `core/test/live` in three matrix cells. Each cell runs a consecutive part of the order
+// the Ubuntu runner's directory walk gave the whole tree in one cell, because some suites still
+// depend on file order (#2231). The first two parts are fixed lists; new files join the third.
+const coreLiveFirstPart = [
   "core/test/live/start-scanner-live.integration.test.ts",
   "core/test/live/convergence-cli.test.ts",
   "core/test/live/dump-stdio-live.integration.test.ts",
@@ -54,11 +76,21 @@ const coreLiveFirstHalf = [
   "core/test/live/git-worktree-apps-live.integration.test.ts",
   "core/test/live/data-root-isolation-live.integration.test.ts",
   "core/test/live/global-traefik-live.integration.test.ts",
+];
+const coreLiveSecondPart = [
   "core/test/live/config-drift-live.integration.test.ts",
   "core/test/live/mariadb-snapshot-journey-live.integration.test.ts",
   "core/test/live/service-certificates-live.integration.test.ts",
   "core/test/live/built-image-reclamation-live.integration.test.ts",
   "core/test/live/poweroff-live.integration.test.ts",
+  "core/test/live/route-filters-live.integration.test.ts",
+  "core/test/live/nginx-root-home-upgrade-live.integration.test.ts",
+  "core/test/live/native-init-cli-live.integration.test.ts",
+  "core/test/live/proxy-diagnostics-live.integration.test.ts",
+  "core/test/live/postgres-transfer-gzip-live.integration.test.ts",
+  "core/test/live/mssql-transfer-roundtrip-live.integration.test.ts",
+  "core/test/live/compensation-failure-live.integration.test.ts",
+  "core/test/live/php-route-cli-live.integration.test.ts",
 ];
 const helperJobs = [
   "ci.yml",
@@ -74,7 +106,11 @@ const helperJobs = [
 export const TEST_SELECTIONS = [
   {
     id: "windows-private-file-access",
-    paths: ["state-store/test/state-store/private-file-access.test.ts"],
+    paths: [
+      "state-store/test/state-store/private-file-access.test.ts",
+      "state-store/test/state-store/replaced-access.test.ts",
+      "engine/test/subsystems/host-proxy/run-directory.test.ts",
+    ],
     jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
   },
   {
@@ -82,18 +118,26 @@ export const TEST_SELECTIONS = [
     paths: [
       "engine/test/services/bun-shell-dialect.test.ts",
       "engine/test/services/bun-shell-dialect-conformance.test.ts",
+      "landofile/test/tooling-shell-binding-differential.test.ts",
     ],
+    unit: "exclude",
     jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
   },
   {
     id: "host-tree-copy-portable",
     paths: [
+      "data-mover/test/host-file.test.ts",
       "data-mover/test/host-tree-copy.test.ts",
       "data-mover/test/host-tree-copy-files.test.ts",
       "data-mover/test/host-tree-copy-links.test.ts",
       "data-mover/test/host-tree-projection-windows.test.ts",
       "data-mover/test/local-provider-free.test.ts",
     ],
+    jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
+  },
+  {
+    id: "staged-create-portable",
+    paths: ["managed-file/test/staged-create.test.ts"],
     jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
   },
   {
@@ -117,6 +161,7 @@ export const TEST_SELECTIONS = [
     unit: "exclude",
     jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
     needs: "Kernel advisory locks across processes on every OS",
+    liveProvider: false,
   },
   {
     id: "compiled-native-lock",
@@ -124,6 +169,7 @@ export const TEST_SELECTIONS = [
     unit: "exclude",
     jobs: builds,
     needs: "Compiled advisory-lock holder fixture (bun build --compile)",
+    liveProvider: false,
   },
   {
     id: "process-signals",
@@ -136,12 +182,14 @@ export const TEST_SELECTIONS = [
     unit: "exclude",
     jobs: [{ workflow: "ci.yml", job: "process-signal-tests-darwin" }],
     needs: "Unprivileged macOS GUI launchd domain and free TCP ports 80 and 443",
+    liveProvider: false,
   },
   {
     id: "compiled-opentui",
     paths: ["core/test/build/opentui-compiled-acceptance.integration.test.ts"],
     jobs: builds,
     needs: "Native release binary and real PTY",
+    liveProvider: false,
   },
   {
     id: "compiled-host-execution",
@@ -155,6 +203,7 @@ export const TEST_SELECTIONS = [
     ],
     jobs: builds,
     needs: "LANDO_TEST_COMPILED_CLI",
+    liveProvider: false,
   },
   {
     id: "compiled-renderer-output",
@@ -164,12 +213,14 @@ export const TEST_SELECTIONS = [
     ],
     jobs: builds,
     needs: "LANDO_TEST_COMPILED_CLI and native terminal",
+    liveProvider: false,
   },
   {
     id: "compiled-git-sources",
     paths: ["core/test/build/git-sources-compiled.integration.test.ts"],
     jobs: builds,
     needs: "LANDO_TEST_COMPILED_CLI and Git only for the fixture server",
+    liveProvider: false,
   },
   {
     id: "compiled-template-rendering",
@@ -177,9 +228,11 @@ export const TEST_SELECTIONS = [
       "core/test/build/template-rendering-compiled.integration.test.ts",
       "core/test/build/template-create-compiled.integration.test.ts",
       "core/test/build/recipe-support-files-compiled.integration.test.ts",
+      "core/test/recipes/prompts/editor-command.test.ts",
     ],
     jobs: builds,
     needs: "LANDO_TEST_COMPILED_CLI",
+    liveProvider: false,
   },
   {
     id: "provider-contract-sdk",
@@ -194,6 +247,7 @@ export const TEST_SELECTIONS = [
     ],
     jobs: providers,
     needs: "LANDO_TEST_PODMAN_SOCKET for live cases",
+    liveProvider: true,
   },
   {
     id: "provider-contract-docker",
@@ -203,6 +257,7 @@ export const TEST_SELECTIONS = [
     ],
     jobs: providers,
     needs: "Docker socket for live cases",
+    liveProvider: true,
   },
   {
     id: "provider-contract-podman",
@@ -212,6 +267,7 @@ export const TEST_SELECTIONS = [
     ],
     jobs: providers,
     needs: "LANDO_TEST_PODMAN_SOCKET for live cases",
+    liveProvider: true,
   },
   {
     id: "provider-capabilities",
@@ -223,21 +279,32 @@ export const TEST_SELECTIONS = [
     paths: ["container-runtime/test/fake-engine-parity.integration.test.ts"],
     jobs: live,
     needs: "LANDO_TEST_PODMAN_SOCKET",
+    liveProvider: true,
   },
   {
     id: "providers-core-live-1",
     usesInheritedLivePodmanRoots: true,
-    paths: coreLiveFirstHalf,
+    paths: coreLiveFirstPart,
     jobs: live,
     needs: "Live provider socket and compiled CLI; shared-engine-data-roots uses the explicit Podman socket",
+    liveProvider: true,
   },
   {
     id: "providers-core-live-2",
     usesInheritedLivePodmanRoots: true,
-    paths: ["core/test/live/"],
-    ignore: [...separatelySelectedLiveTests, ...coreLiveFirstHalf],
+    paths: coreLiveSecondPart,
     jobs: live,
     needs: "Live provider socket and compiled CLI",
+    liveProvider: true,
+  },
+  {
+    id: "providers-core-live-3",
+    usesInheritedLivePodmanRoots: true,
+    paths: ["core/test/live/"],
+    ignore: [...separatelySelectedLiveTests, ...coreLiveFirstPart, ...coreLiveSecondPart],
+    jobs: live,
+    needs: "Live provider socket and compiled CLI",
+    liveProvider: true,
   },
   {
     id: "providers-mssql-activation",
@@ -245,6 +312,15 @@ export const TEST_SELECTIONS = [
     paths: [mssqlActivation],
     jobs: live,
     needs: "Linux x64, live Podman socket, and compiled CLI",
+    liveProvider: true,
+  },
+  {
+    id: "native-app-lifecycle",
+    paths: [nativeAppLifecycle],
+    jobs: [{ workflow: "ci.yml", job: "provider-integration-windows-x64" }],
+    needs:
+      "LANDO_TEST_APP_LIFECYCLE=lando or docker, a compiled CLI, and lando setup already run in the same roots",
+    liveProvider: true,
   },
   {
     id: "setup-elevation-terminal",
@@ -252,6 +328,7 @@ export const TEST_SELECTIONS = [
     jobs: live,
     needs:
       "LANDO_TEST_PODMAN_SOCKET that builds images with egress (apt, mkcert download) and a compiled CLI",
+    liveProvider: true,
   },
   {
     id: "providers-lando",
@@ -261,6 +338,7 @@ export const TEST_SELECTIONS = [
     ],
     jobs: live,
     needs: "Live managed Podman runtime; some cases require native opt-ins",
+    liveProvider: true,
   },
   {
     id: "providers-docker",
@@ -270,19 +348,30 @@ export const TEST_SELECTIONS = [
     ],
     jobs: live,
     needs: "LANDO_TEST_DOCKER_SOCKET",
+    liveProvider: true,
   },
   {
     id: "services-lando",
+    usesDefaultLiveCli: true,
     paths: ["plugins/service-lando/test/*.integration.test.ts"],
-    ignore: servicePackageInstalls,
+    ignore: [...servicePackageInstalls, ...servicesSecondCell, phpExtensionCatalog],
     jobs: live,
     needs: "LANDO_TEST_PODMAN_SOCKET; architecture and opt-in prerequisites",
+    liveProvider: true,
+  },
+  {
+    id: "services-lando-2",
+    paths: servicesSecondCell,
+    jobs: live,
+    needs: "LANDO_TEST_PODMAN_SOCKET; architecture and opt-in prerequisites",
+    liveProvider: true,
   },
   {
     id: "services-lando-package-installs",
     paths: servicePackageInstalls,
     jobs: live,
     needs: "LANDO_TEST_PODMAN_SOCKET; architecture and opt-in prerequisites",
+    liveProvider: true,
   },
   {
     id: "providers-readiness",
@@ -292,18 +381,21 @@ export const TEST_SELECTIONS = [
     ],
     jobs: live,
     needs: "LANDO_TEST_PODMAN_SOCKET",
+    liveProvider: true,
   },
   {
     id: "providers-ephemeral-data",
     paths: ["container-runtime/test/ephemeral-data-helpers.integration.test.ts"],
     jobs: live,
     needs: "LANDO_TEST_DOCKER_SOCKET",
+    liveProvider: true,
   },
   {
     id: "providers-host-reachability",
     paths: ["plugins/provider-podman/test/host-reachability.integration.test.ts"],
     jobs: live,
     needs: "LANDO_TEST_PODMAN_SOCKET",
+    liveProvider: true,
   },
   {
     id: "providers-listener-observation",
@@ -313,52 +405,63 @@ export const TEST_SELECTIONS = [
     ],
     jobs: live,
     needs: "LANDO_TEST_PODMAN_SOCKET and LANDO_TEST_DOCKER_SOCKET in Linux engine CI",
+    liveProvider: true,
   },
   {
     id: "providers-create-roundtrip",
     paths: ["container-runtime/test/create-inspect-replan.integration.test.ts"],
     jobs: live,
     needs: "LANDO_TEST_PODMAN_SOCKET and LANDO_TEST_DOCKER_SOCKET in Linux engine CI",
+    liveProvider: true,
   },
   {
     id: "proxy-traefik-certificate-live",
     paths: [
       "plugins/proxy-traefik/test/router-certificate-publication.integration.test.ts",
       "plugins/proxy-traefik/test/backend-tls-live.integration.test.ts",
+      "plugins/proxy-traefik/test/template-literals-live.integration.test.ts",
+      "plugins/proxy-traefik/test/published-listeners-live.integration.test.ts",
     ],
     jobs: live,
     needs: "LANDO_TEST_PODMAN_SOCKET",
+    liveProvider: true,
   },
   {
     id: "router-refused-ports",
+    usesDefaultLiveCli: true,
     paths: [routerEngineRefusal, "container-runtime/test/publish-refusal.integration.test.ts"],
     jobs: live,
     needs:
       "Linux with privileged low ports, rootless Podman, rootful Docker, plain and capability-enabled CLI",
+    liveProvider: true,
   },
   {
     id: "file-sync-mutagen-live",
     paths: ["plugins/file-sync-mutagen/test/process-client-live.integration.test.ts"],
     jobs: live,
     needs: "LANDO_TEST_PODMAN_SOCKET and a docker CLI",
+    liveProvider: true,
   },
   {
     id: "providers-sqlite-integrity",
     paths: ["plugins/sql/test/sqlite-integrity.integration.test.ts"],
     jobs: live,
     needs: "LANDO_TEST_DOCKER_SOCKET",
+    liveProvider: true,
   },
   {
     id: "providers-sqlite-borrowed-mounts",
     paths: ["plugins/sql/test/sqlite-borrowed-mounts.integration.test.ts"],
     jobs: live,
     needs: "LANDO_TEST_DOCKER_SOCKET",
+    liveProvider: true,
   },
   {
     id: "providers-schedule",
     paths: ["plugins/schedule/test/schedule.integration.test.ts"],
     jobs: live,
     needs: "LANDO_TEST_PODMAN_SOCKET or LANDO_TEST_DOCKER_SOCKET",
+    liveProvider: true,
   },
   {
     id: "schema-snapshot-artifacts",
@@ -366,6 +469,7 @@ export const TEST_SELECTIONS = [
     unit: "exclude",
     jobs: [{ workflow: "ci.yml", job: "schema-snapshot" }],
     needs: "Generated schema artifacts from bun run codegen",
+    liveProvider: false,
   },
   {
     id: "library",
@@ -406,6 +510,7 @@ export const TEST_SELECTIONS = [
     paths: ["core/test/container-helper/helper.integration.test.ts"],
     jobs: [...helperJobs, { workflow: "ci.yml", job: "container-helper-arm64" }],
     needs: "Real native Go container helper",
+    liveProvider: false,
   },
   {
     id: "container-helper-go",
@@ -413,6 +518,7 @@ export const TEST_SELECTIONS = [
     runner: "go",
     jobs: helperJobs,
     needs: "Containerized Go helper builder",
+    liveProvider: false,
   },
   {
     id: "nightly-file-sync",
@@ -422,19 +528,30 @@ export const TEST_SELECTIONS = [
       job: `file-sync-contract-${id}`,
     })),
     needs: "Native OS runner; fake Mutagen client",
+    liveProvider: false,
   },
   {
     id: "nightly-provider-e2e",
+    usesDefaultLiveCli: true,
     paths: ["core/test/live/", "plugins/service-lando/test/service-identity.live.integration.test.ts"],
     ignore: separatelySelectedLiveTests,
-    jobs: [{ workflow: "nightly.yml", job: "provider-lando-e2e-linux-x64" }],
+    jobs: [{ workflow: "nightly.yml", job: "provider-lando-e2e" }],
     needs: "Live managed Podman and compiled CLI",
+    liveProvider: true,
+  },
+  {
+    id: "nightly-php-extensions",
+    paths: [phpExtensionCatalog, "plugins/service-lando/test/php-extensions.integration.test.ts"],
+    jobs: [{ workflow: "nightly.yml", job: "php-extensions" }],
+    needs: "LANDO_TEST_PODMAN_SOCKET and network for Debian packages and PECL",
+    liveProvider: true,
   },
   {
     id: "ca-mkcert-homebrew-trust-live",
     paths: ["plugins/ca-mkcert/test/homebrew-trust.integration.test.ts"],
-    jobs: [{ workflow: "nightly.yml", job: "provider-lando-e2e-linux-x64" }],
+    jobs: [{ workflow: "nightly.yml", job: "provider-lando-e2e" }],
     needs: "Answering LANDO_TEST_PODMAN_SOCKET, network for the Homebrew image and bottles, compiled CLI",
+    liveProvider: true,
   },
   {
     id: "nightly-tier",
@@ -447,6 +564,7 @@ export const TEST_SELECTIONS = [
     paths: ["plugins/service-lando/test/mysql-arm-client.integration.test.ts"],
     jobs: [{ workflow: "nightly.yml", job: "mysql-arm-client-linux-arm64" }],
     needs: "LANDO_TEST_MYSQL_ARM64_PODMAN and native ARM64",
+    liveProvider: true,
   },
   {
     id: "source-store-acceptance",
@@ -456,6 +574,7 @@ export const TEST_SELECTIONS = [
       job: `source-store-acceptance-${id}`,
     })),
     needs: "LANDO_TEST_COMPILED_CLI and git",
+    liveProvider: false,
   },
   {
     id: "nightly-service-listeners",
@@ -463,6 +582,7 @@ export const TEST_SELECTIONS = [
     args: ["--max-concurrency=1"],
     jobs: [{ workflow: "nightly.yml", job: "service-listeners-linux-x64" }],
     needs: "LANDO_TEST_LISTENERS_STRICT=1 and live socket",
+    liveProvider: true,
   },
   {
     id: "nightly-listener-matrix",
@@ -470,6 +590,7 @@ export const TEST_SELECTIONS = [
     args: ["--max-concurrency=1"],
     jobs: [{ workflow: "nightly.yml", job: "service-listener-matrix-linux-x64" }],
     needs: "LANDO_TEST_LISTENER_MATRIX_STRICT=1 and live socket",
+    liveProvider: true,
   },
   {
     id: "tomcat-bump",
@@ -496,6 +617,14 @@ export const TEST_SELECTIONS = [
     id: "xdebug-bump",
     paths: ["core/test/scripts/xdebug-update.test.ts", "plugins/service-lando/test/php-xdebug.test.ts"],
     jobs: [{ workflow: "xdebug-bump.yml", job: "bump" }],
+  },
+  {
+    id: "php-extensions-bump",
+    paths: [
+      "core/test/scripts/php-extensions-update.test.ts",
+      "plugins/service-lando/test/php-extensions.test.ts",
+    ],
+    jobs: [{ workflow: "php-extensions-bump.yml", job: "bump" }],
   },
 ] as const satisfies readonly TestSelection[];
 

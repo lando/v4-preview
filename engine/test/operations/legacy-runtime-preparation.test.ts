@@ -33,7 +33,7 @@ test.each(["stop", "destroy", "restart", "rebuild"] as const)(
           Effect.provideService(
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
-              ...harness.runtimeProviderRegistry,
+              base: harness.runtimeProviderRegistry,
               select: () =>
                 command === "restart" || command === "rebuild"
                   ? Effect.die("A selected rename must be refused before contacting a provider")

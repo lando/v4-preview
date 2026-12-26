@@ -10,6 +10,7 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import type { ServiceFeatureDefinition, ServiceType, ServiceTypeHostFacts } from "@lando/sdk/services";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 
 export interface ComposeServicePlanArgs {
@@ -48,6 +49,7 @@ const composeFeatureFor = (
 
 export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<ServicePlan> => {
   const serviceName = args.serviceName ?? "web";
+  const appName = args.appName ?? "myapp";
   const provider = args.provider ?? ProviderId.make("lando");
   const resolution = await Effect.runPromise(
     args.serviceType.resolve({
@@ -55,7 +57,7 @@ export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<
       service: args.service,
       appRoot: args.appRoot,
       metadata: args.metadata,
-      ...(args.appName === undefined ? {} : { appName: args.appName }),
+      appName,
       ...(args.host === undefined ? {} : { host: args.host }),
     }),
   );
@@ -79,8 +81,8 @@ export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<
         defaultFeatures,
       },
       baseKind: resolution.base,
-      appName: args.appName,
-      appSlug: args.appName ?? "myapp",
+      appName,
+      appSlug: appName,
       appRoot: args.appRoot,
       normalizedConfig: resolution.normalizedConfig,
       features,
@@ -90,5 +92,5 @@ export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<
 
   const appMountError = validateAuthoredAppMount(args.service, args.appRoot, serviceName);
   if (appMountError !== undefined) throw appMountError;
-  return applyAuthoredHealthcheck(rawPlan, args.service);
+  return makeServicePlanFixture(applyAuthoredHealthcheck(rawPlan, args.service));
 };

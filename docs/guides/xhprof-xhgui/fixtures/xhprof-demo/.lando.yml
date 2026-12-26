@@ -1,41 +1,7 @@
 name: xhprof-demo
-primary: app
 services:
   app:
     type: "php:8.3"
-    build:
-      artifact:
-        - "pecl install xhprof"
-        - "docker-php-ext-enable xhprof"
-    ini:
-      auto_prepend_file: /app/xhgui-header.php
-  xhgui:
-    type: compose
-    image: ghcr.io/perftools/xhgui:0.26
-    appMount: false
-    mounts:
-      - source: "./xhgui-php.ini"
-        target: "/etc/php83/conf.d/zz-xhgui.ini"
-        readOnly: true
-    environment:
-      XHGUI_SAVE_HANDLER: pdo
-      XHGUI_PDO_DSN: "pgsql:host=profiles;dbname=xhgui"
-      XHGUI_PDO_USER: xhgui
-      XHGUI_PDO_PASS: xhgui
-    endpoints:
-      - ui=http:80
-    depends_on:
-      profiles:
-        condition: service_healthy
-  profiles:
-    type: postgres
-    creds:
-      user: xhgui
-      password: xhgui
-      database: xhgui
-tooling:
-  composer:
-    service: app
-    cmd: [composer]
-    dir: /app
-    wrapper: true
+    xhprof: true
+  profiler:
+    type: xhgui

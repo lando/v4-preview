@@ -76,6 +76,7 @@ describe("finalizeServices auto-generated hostnames", () => {
         metadata,
         selectFileSyncEngine: Effect.succeed(undefined),
         ordinaryFileSyncReason: "native-provider",
+        serviceNoProxy: [],
       }).pipe(Effect.result),
     );
 
@@ -104,6 +105,7 @@ describe("finalizeServices auto-generated hostnames", () => {
         metadata,
         selectFileSyncEngine: Effect.succeed(undefined),
         ordinaryFileSyncReason: "native-provider",
+        serviceNoProxy: [],
       }),
     );
     const service = Schema.decodeUnknownSync(ServicePlan)(result.services.appserver);
@@ -140,6 +142,7 @@ describe("finalizeServices auto-generated hostnames", () => {
         metadata,
         selectFileSyncEngine: Effect.succeed(undefined),
         ordinaryFileSyncReason: "native-provider",
+        serviceNoProxy: [],
       }),
     );
 
@@ -170,6 +173,7 @@ describe("finalizeServices auto-generated hostnames", () => {
         metadata,
         selectFileSyncEngine: Effect.succeed(undefined),
         ordinaryFileSyncReason: "native-provider",
+        serviceNoProxy: [],
       }),
     );
 

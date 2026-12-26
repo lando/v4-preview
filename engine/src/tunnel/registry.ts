@@ -63,9 +63,9 @@ const writeRunArtifacts = Effect.fnUntraced(function* (session: TunnelRegistryEn
   const pidPath = join(dir, `${session.id}.pid`);
   yield* Effect.tryPromise({
     try: async () => {
-      await mkdir(dir, { recursive: true });
-      await writeFile(path, `${JSON.stringify({ session, pid: process.pid })}\n`, "utf8");
-      await writeFile(pidPath, `${process.pid}\n`, "utf8");
+      await mkdir(dir, { recursive: true, mode: 0o755 });
+      await writeFile(path, `${JSON.stringify({ session, pid: process.pid })}\n`, { mode: 0o644 });
+      await writeFile(pidPath, `${process.pid}\n`, { mode: 0o644 });
     },
     catch: (cause) => stateError("write-tunnel-run-artifacts", path, cause),
   });

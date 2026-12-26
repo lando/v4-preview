@@ -3,9 +3,9 @@ import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } fro
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import * as Schema from "effect/Schema";
+import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 import { lastEnvelope } from "../cli/subprocess-support.ts";
 import { runCaptured } from "./fixtures/host-execution-process.ts";
-import { removeAcceptanceRoot } from "./fixtures/opentui-acceptance-cleanup.ts";
 import {
   buildSchema,
   copyAuthoredProject,
@@ -137,7 +137,7 @@ describe.skipIf(suppliedBinary === undefined)("compiled plugin authoring journey
 
   afterAll(async () => {
     await registry?.stop(true);
-    if (root !== "") await removeAcceptanceRoot(root);
+    if (root !== "") await removeFixtureRoot(root);
   }, 60_000); // Several full dependency trees and transient Windows file locks can outlast the default.
 
   test("scaffolds source, tests, and a local authoring kit without an install step", async () => {

@@ -5,7 +5,7 @@ import {
 } from "@lando/http-client/local-ca-trust";
 import type { LandoCommandWarning } from "@lando/sdk/schema";
 import { Cause, Duration, Effect, Layer, Option } from "effect";
-import { resolveProxyDefaultDomain } from "../config/proxy-default-domain.ts";
+import { resolveRouterDefaultDomain } from "../config/router-default-domain.ts";
 import { CertificateAuthorityResolver } from "../plugins/certificate-authority-resolver.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 
@@ -40,7 +40,7 @@ const readRoot = Effect.gen(function* () {
 export const layer = Layer.effect(
   LocalCaTrustSource,
   Effect.gen(function* () {
-    const domain = yield* Effect.cached(resolveProxyDefaultDomain);
+    const domain = yield* Effect.cached(resolveRouterDefaultDomain);
     const root = yield* Effect.cached(readRoot);
     const prepare = Effect.fnUntraced(function* (hostname: string) {
       const zone = yield* domain;

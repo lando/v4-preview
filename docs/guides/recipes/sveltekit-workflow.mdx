@@ -15,7 +15,7 @@ cd sveltekit-demo
 lando start
 ```
 
-`--yes` skips prompts. Defaults are Node lts, the `node` adapter hint, and no database. First start builds `web`. When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
+`--yes` skips prompts. Defaults are Node lts, the `node` adapter hint, and no database. First start builds `web`. When the router serves HTTPS on a port other than 443, `lando info` includes that port in the URL, for example `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 ## Scaffold SvelteKit, then run it
 
@@ -59,7 +59,7 @@ Open the URL `lando info` prints. Build when you are ready:
 lando npm run build
 ```
 
-Prefer Node 22, adapter `auto`, and Postgres at init?
+Prefer Node 22, adapter `auto`, and Postgres? Pass the answers at init, or set them under `recipe.options` in `.lando.yml` later and restart ([Change recipe options after init](./recipe-options.mdx)):
 
 ```sh
 lando init --recipe sveltekit --name=sveltekit-pg --yes \
@@ -89,11 +89,11 @@ Init writes only `.lando.yml`. Add application code with the scaffold steps belo
 
 | Piece | What you get |
 | --- | --- |
-| `web` | `node:lts` (or `node:22` with `--answer=node=22`), port `5173`, `SVELTEKIT_ADAPTER` set from the adapter answer |
+| `web` | `node:lts` by default, or the version selected by the `node` answer; port `5173`, `SVELTEKIT_ADAPTER` set from the adapter answer |
 | `database` | omitted by default; `postgres` with `--answer=database=postgres`; `mariadb` with `--answer=database=mariadb` |
 | Tooling | `lando svelte` and `lando dev` on `web`, which run your project's installed `svelte-kit` and `vite` binaries. The `web` service adds `lando npm` and `lando npx` |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pick a database and `web` waits on that service. `SVELTEKIT_ADAPTER` is an environment hint (`node` or `auto`); install and wire the matching `@sveltejs/adapter-*` package yourself.
+Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pick a database and `web` waits on that service. `SVELTEKIT_ADAPTER` is an environment hint (`node` or `auto`); install and wire the matching `@sveltejs/adapter-*` package yourself.
 
 ## Init, start, and tear down
 
@@ -162,10 +162,10 @@ The recipe doesn't set a connection URL on `web`. Add one under `web.environment
 services:
   web:
     environment:
-      DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ services.database.creds.database }}"
+      DATABASE_URL: "{{ services.database.connectionUrl }}"
 ```
 
-Run `lando start`, then read `process.env.DATABASE_URL` in your app code so you don't have to put the password in a committed file. The URL follows the database's `port:` setting. See [Plan-time service credentials](../landofile/expressions.mdx#plan-time-service-credentials) for why the URL encodes the password.
+Run `lando start`, then read `process.env.DATABASE_URL` in your app code so you don't have to put the password in a committed file. The URL follows the database's `port:` setting. See [Plan-time service credentials](../landofile/expressions.mdx#plan-time-service-credentials).
 
 Query it with the `psql` tooling. It logs in with the service credentials, so you never type the password:
 
@@ -176,10 +176,10 @@ lando psql -c 'SELECT version();'
 ## Destroy without surprises
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-That removes containers and networks. Volumes stay unless you pass `--volumes` or `--purge`.
+This removes containers and networks. Without `--keep-data`, Lando also deletes the app's named data volumes, including any databases stored there.
 
 ## Next
 

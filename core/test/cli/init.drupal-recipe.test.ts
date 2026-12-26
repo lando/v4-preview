@@ -73,9 +73,7 @@ describe("lando init Drupal recipe", () => {
       // Then
       expect(result.exitCode).toBe(0);
       const landofile = await Bun.file(join(appDir, ".lando.yml")).text();
-      expect(landofile).toContain("webroot: web");
-      expect(landofile).toContain("allowOverride: true");
-      expect(landofile).toContain("- :drupal-local\n      - drush");
+      expect(landofile).toContain('    cmd: [":drupal-local", drush]\n');
       expect(Bun.YAML.parse(landofile)).toMatchObject({
         tooling: { dr: { service: "appserver", cmd: [":drupal-local", "dr"], wrapper: true } },
       });
@@ -92,15 +90,14 @@ describe("lando init Drupal recipe", () => {
             Effect.provide(TestLandofileServiceLayer.layer),
           ),
         );
-        // App identity and proxy domain are bound later by the planner, not init.
+        // App identity and router domain are bound later by the planner, not init.
         expect(loaded.name).toBe("drupal-app");
-        expect(loaded.services?.[ServiceName.make("appserver")]?.routes).toEqual([
-          { hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" },
-        ]);
+        const appserver = loaded.services?.[ServiceName.make("appserver")];
+        expect(appserver).toMatchObject({ type: "php:8.3", webroot: "web", allowOverride: true });
+        expect(appserver?.routes).toEqual([{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }]);
       } finally {
         process.chdir(previousCwd);
       }
-      expect(landofile).toContain('hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"');
       expect(result.stdout).not.toContain("end of life");
       expect(result.stdout).not.toContain("Drupal 12 requires");
     });

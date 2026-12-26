@@ -165,20 +165,23 @@ export const createStdioRendererIO = (
 ): RendererIO => {
   const platform = options.platform ?? process.platform;
   // Snapshot the color inputs so reconstruction keeps the facts resolved at construction.
-  const sourceEnv = options.env ?? process.env;
+  const hostEnv = options.env ?? process.env;
   const env = Object.freeze({
-    NO_COLOR: sourceEnv.NO_COLOR,
-    TERM: sourceEnv.TERM,
-    CLICOLOR_FORCE: sourceEnv.CLICOLOR_FORCE,
-    FORCE_COLOR: sourceEnv.FORCE_COLOR,
-    LANDO_COLOR: sourceEnv.LANDO_COLOR,
-    COLUMNS: sourceEnv.COLUMNS,
+    NO_COLOR: hostEnv.NO_COLOR,
+    TERM: hostEnv.TERM,
+    CLICOLOR_FORCE: hostEnv.CLICOLOR_FORCE,
+    FORCE_COLOR: hostEnv.FORCE_COLOR,
+    LANDO_COLOR: hostEnv.LANDO_COLOR,
+    COLUMNS: hostEnv.COLUMNS,
   });
   const colorMode = options.colorMode ?? envColorMode(env);
   // A styled pipe has no terminal width; `COLUMNS` supplies one.
   const pipeColumns = pipeColumnsFrom(env.COLUMNS);
   const columnsOf = (stream: NodeJS.WriteStream): number | undefined => {
-    if (typeof stream.columns === "number") return stream.columns;
+    // A PTY can report 0x0 before it is sized; that is unknown width, not a
+    // one-column terminal, so fall back like a pipe instead of wrapping
+    // every character onto its own line.
+    if (typeof stream.columns === "number" && stream.columns > 0) return stream.columns;
     return streamStyle(stream.isTTY === true, colorMode).styled ? pipeColumns : undefined;
   };
   const terminalNewlines = options.terminalNewlines !== false && platform === "win32";
@@ -226,7 +229,7 @@ export const createStdioRendererIO = (
       return columnsOf(stderr);
     },
     get terminalRows() {
-      return typeof stderr.rows === "number" ? stderr.rows : undefined;
+      return typeof stderr.rows === "number" && stderr.rows > 0 ? stderr.rows : undefined;
     },
     subscribeInput: (onKey) => {
       if (stdin.isTTY !== true) return () => {};

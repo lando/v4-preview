@@ -39,7 +39,7 @@ const UNSUPPORTED_TOOLING_TASK_KEYS = [
 const SUPPORTED_STEP_OBJECT_KEYS = new Set(["cmd", "service", "dir", "user", "env", "whenStopped"]);
 
 /** Dedicated step forms that remain unimplemented (rejected even without `cmd`). */
-const UNSUPPORTED_STEP_OBJECT_KEYS = new Set(["task", "command", "defer", "for"]);
+const UNSUPPORTED_STEP_OBJECT_KEYS = new Set(["task", "lando", "defer", "for"]);
 
 const SUPPORTED_FLAG_KEYS = new Set([
   "alias",

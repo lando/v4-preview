@@ -44,8 +44,9 @@ export type AppPlannerError =
   | DataTreeOwnershipCapabilityError
   | ConfigExpressionError;
 
-export type BuildError = EventError | ProviderSelectionError | ProviderError;
-export type BuildAppError = BuildError | BuildPhaseFailedError;
+/** `HostApprovalRequiredError`: a build secret's host file changed after the project was approved. */
+export type BuildError = EventError | HostApprovalRequiredError | ProviderSelectionError | ProviderError;
+export type BuildAppError = EventError | ProviderSelectionError | ProviderError | BuildPhaseFailedError;
 
 export interface BuildOptions {
   /**
@@ -108,8 +109,7 @@ export interface AppPlanOptions {
   readonly readOnly?: boolean;
   /** Defaults to `available`. */
   readonly capabilities?: PlanCapabilitySource;
-  /** Defaults to `create`. */
-  readonly purpose?: AppPlanPurpose;
+  readonly purpose: AppPlanPurpose;
 }
 
 export class AppPlanner extends Context.Service<
@@ -117,7 +117,7 @@ export class AppPlanner extends Context.Service<
   {
     readonly plan: (
       landofile: LoadScopedLandofile,
-      options?: AppPlanOptions,
+      options: AppPlanOptions,
     ) => Effect.Effect<
       CurrentExecutableAppPlan,
       AppPlannerError | ProviderSelectionError,

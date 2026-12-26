@@ -1,9 +1,10 @@
+import { landofileNameSource } from "@lando/landofile/app-name";
 import { versionConstraintsFor } from "@lando/landofile/provenance";
 import { hasSkippedUnsatisfiedVersionConstraint } from "@lando/landofile/version-constraint";
 import { makeLandoPaths } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
-  AbsolutePath,
+  type AbsolutePath,
   AppId,
   type AppIdentity,
   type AppRef,
@@ -21,6 +22,7 @@ import {
   CacheService,
   type PluginRegistry,
   type ProviderSelectionError,
+  type ServiceTypeHostFacts,
 } from "@lando/sdk/services";
 import { DateTime, Effect, Option } from "effect";
 import { deriveAppPlanCacheKey, readAppPlanSourceFingerprint, readCachedAppPlan } from "../cache/app-plan.ts";
@@ -37,9 +39,10 @@ import { FileSyncPolicy, fileSyncOrdinaryReason } from "../plugins/file-sync-pol
 import type { ExposureInput } from "../project-approval/exposure-facts.ts";
 import { planExposureGate } from "../project-approval/plan-exposure.ts";
 import { applyPreparedAppFeatures } from "../services/app-feature.ts";
+import { appFeatureCacheInput } from "../services/app-feature-preparation.ts";
 import { validateServiceDependencies } from "../services/dependency-validation.ts";
 import type { ApplicationConfig } from "../services/feature-preparation.ts";
-import { resolveSecurityFeature } from "../services/network-inject.ts";
+import { SECURITY_FEATURE_ID, resolveSecurityFeature } from "../services/network-inject.ts";
 import { certificateLeafLocation, resolveCertsFeature } from "../services/service-certs.ts";
 import { resolveGpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
 import { SSH_AGENT_FEATURE_ID } from "../subsystems/ssh/api.ts";
@@ -48,7 +51,7 @@ import { CORE_VERSION } from "../version.ts";
 import * as AppDefaults from "./app-defaults.ts";
 import { appPlanExtensions } from "./app-extensions.ts";
 import { appFeatureError } from "./app-feature-error.ts";
-import { planServiceDrafts } from "./authored.ts";
+import { planServiceDrafts, validateAuthoredInlineDockerfiles } from "./authored.ts";
 import { withCommittedLiteralDigests } from "./authored-literals.ts";
 import type { PlacementFor } from "./capability-source.ts";
 import { materializeClonedServiceDrafts } from "./cloned-services.ts";
@@ -70,7 +73,7 @@ import {
 import { verifyComposedExtraArgs } from "./extra-args.ts";
 import { attributePlanningFailure } from "./failure-attribution.ts";
 import { fileSyncCacheInput } from "./file-sync-cache-input.ts";
-import { planGlobalNetworkTrust } from "./global-network-trust.ts";
+import { networkTrustCacheInput, planGlobalNetworkTrust } from "./global-network-trust.ts";
 import { checkHostEventsShell } from "./host-shell-issues.ts";
 import { type PlanningInputUnavailableError, PlanningInputs } from "./input-availability.ts";
 import { attachCompiledInvocationPlan, compilePlanInvocationSites } from "./invocation-authority.ts";
@@ -95,11 +98,12 @@ interface AssembleInput {
   readonly dataName?: string;
   readonly kind?: AppRef["kind"];
   readonly landofile: LoadScopedLandofile;
-  readonly appRoot: string;
+  readonly appRoot: AbsolutePath;
   readonly mode?: "validate";
   readonly readOnly?: boolean;
-  /** Defaults to `create`. */
-  readonly purpose?: AppPlanPurpose;
+  readonly purpose: AppPlanPurpose;
+  /** Host facts to plan with; defaults to the invoking host. */
+  readonly host?: ServiceTypeHostFacts | undefined;
 }
 export interface PlanAppInput extends AssembleInput {
   /** Capabilities of the provider planning settles on, asked once. */
@@ -118,8 +122,7 @@ function* assemblePlan(
   AppPlannerError | PlanningInputUnavailableError,
   PluginRegistry | FileSyncPolicy
 > {
-  const { landofile: authoredLandofile, kind, mode } = input;
-  const purpose = input.purpose ?? "create";
+  const { landofile: authoredLandofile, kind, mode, purpose } = input;
   const { pluginRegistry, fileSystem, pathsService } = yield* plannerServices;
   const contributionGraph = Option.getOrUndefined(yield* Effect.serviceOption(PluginContributionGraph));
   const plugins = loadedPluginImplementations(contributionGraph);
@@ -133,6 +136,7 @@ function* assemblePlan(
     toolingResolution,
     provenance: landofileProvenance,
     invocationSites,
+    environmentSites,
     appRoot,
     appName,
     landofilePath,
@@ -172,14 +176,10 @@ function* assemblePlan(
   const router = yield* resolvePlanRouter({
     enabled: routerEnabled,
     manifests,
-    configured: globalConfig?.defaultRouterService,
+    configured: globalConfig?.defaultRouter,
     platform: policyOwner.platform,
   });
-  const { networkPlan, globalCas } = yield* planGlobalNetworkTrust({
-    network: globalConfig?.network,
-    appRoot,
-    landofilePath,
-  });
+  const { networkPlan, globalCas } = yield* planGlobalNetworkTrust(known, authoredLandofile.context.env);
   const fileSyncPolicy = {
     platform: policyOwner.platform,
     bindMountPerformance:
@@ -226,7 +226,7 @@ function* assemblePlan(
     fileSystem,
     capabilities: providerCapabilities,
   });
-  const trust = appRouteTrust(known, routerEnabled && router.selected !== undefined);
+  const trust = appRouteTrust(known, networkPlan, routerEnabled && router.selected !== undefined);
   const resolvedServices: ResolvedService[] = [];
   for (const seed of seeds) {
     const {
@@ -246,35 +246,35 @@ function* assemblePlan(
     const configSourceInputs = yield* resolveServiceConfigSources({
       appRoot,
       serviceName: name,
-      config: service.config,
+      configFiles: service.configFiles,
     });
     const resolvedAuthored = authoredStorageScopes(appRoot, name, resolution.normalizedConfig);
     const authoredStores = new Map(authored.byStore);
     for (const [store, info] of resolvedAuthored.byStore) authoredStores.set(store, info);
     const storageAuthored = { ...authored, byStore: authoredStores };
     const seededFeatureIds = plannerSeededFeatureIds(resolution.base);
-    const securityFeature =
-      resolution.base === "lando"
-        ? yield* resolveSecurityFeature({
-            appName: appSlug,
-            appRoot,
-            serviceName: name,
-            security: pinnedService.security,
-            network: globalConfig?.network,
-            networkPlan,
-            globalCas,
-            fileSystem,
-            paths: pathsService,
-            routeTrust: trust,
-          })
-        : undefined;
+    const securityFeature = prepared.features.some((feature) => feature.id === SECURITY_FEATURE_ID)
+      ? yield* resolveSecurityFeature({
+          appName: appSlug,
+          appRoot,
+          serviceName: name,
+          service: pinnedService,
+          base: resolution.base,
+          serviceDefaults: [landofile.serviceDefaults, globalConfig?.serviceDefaults],
+          networkPlan,
+          globalCas,
+          fileSystem,
+          paths: pathsService,
+          routeTrust: trust,
+        })
+      : undefined;
     const certsFeature =
       resolution.base === "lando"
         ? yield* resolveCertsFeature({
             appName: appSlug,
             appRoot,
             serviceName: name,
-            certs: resolution.normalizedConfig.certs ?? pinnedService.certs,
+            cert: resolution.normalizedConfig.tls?.cert ?? pinnedService.tls?.cert,
             hostnames: pinnedService.hostnames ?? [],
             routes: routes ?? [],
             defaultRouteHostname:
@@ -336,56 +336,59 @@ function* assemblePlan(
     hostEvents: skipHostEvents ? undefined : hostEvents,
     env: authoredLandofile.context.env,
   });
+  const invocationAuthority = { sites: executableSites, environmentSites };
   const eventContext = { landofile, primary, hostEvents, skipHostEvents, invocationSites: executableSites };
   const { sshAgent: _sshAgent, gpgAgent: _gpgAgent, ...cacheLandofile } = landofile;
-  const host = resolveHostFacts();
-  const cacheKey = deriveAppPlanCacheKey({
-    dataRoot: input.identity?.dataRoot,
-    dataName: input.dataName ?? appName,
-    kind: input.kind ?? "user",
-    hostProvider,
-    appRoot,
-    ...(host === undefined ? {} : { host }),
-    landofile: { ...cacheLandofile, provider },
-    providerCapabilities,
-    pluginManifests: manifests,
-    pluginImplementations: plugins.coordinates,
-    appFeatureEnv: preparedApp.environment.bindings,
-    config: AppDefaults.cacheInput(routerEnabled, globalConfig?.scanner, {
-      ...appDefaults,
-      defaultDomain,
-      sshAgentMode: sshAgentIntent.mode,
-      gpgAgentForward: gpgAgentIntent.forward,
-    }),
-    ...(sourceFingerprint === undefined ? {} : { sourceFingerprint }),
-    versionConstraints,
-    serviceInputs: {
-      router: router.selected ?? null,
-      fileSyncPolicy: fileSyncCacheInput(fileSyncPolicy, providerCapabilities, policyOwner.candidates),
-      pendingSites: authoredLandofile.pendingSites,
-      environment: environmentCacheInput(authoredLandofile),
-      invocationSites: executableSites,
-      landofile: landofile.services ?? {},
-      composition: {
-        topLevelEnvFileInputs: topLevelEnvFiles.inputs,
-        composeConfigFileInputs,
-        services: resolvedServices.map(resolvedServiceCacheInput),
-        appFeatures: appFeatures.map((entry) => ({
-          id: entry.id,
-          ...(entry.pluginId === undefined ? {} : { pluginId: entry.pluginId }),
-          priority: entry.definition.priority,
-          ...(entry.definition.activatedBy === undefined
-            ? {}
-            : { activatedBy: entry.definition.activatedBy }),
-          ...(entry.definition.selectors === undefined ? {} : { selectors: entry.definition.selectors }),
-          ...(entry.definition.requires === undefined ? {} : { requires: entry.definition.requires }),
-          ...(entry.config === undefined ? {} : { config: entry.config }),
-        })),
-      },
-    },
-  });
+  const host = input.host ?? resolveHostFacts();
+  yield* validateAuthoredInlineDockerfiles(resolvedServices, landofilePath);
   // Validation, unknown plugin code, and scratches (their plan.bin is the cache) skip the app plan cache.
-  const planCache = mode !== "validate" && plugins.cacheable && kind !== "scratch" ? cacheService : undefined;
+  const cache = mode !== "validate" && plugins.cacheable && kind !== "scratch" ? cacheService : undefined;
+  const planCache =
+    cache === undefined
+      ? undefined
+      : {
+          store: cache,
+          key: deriveAppPlanCacheKey({
+            dataRoot: input.identity?.dataRoot,
+            dataName: input.dataName ?? appName,
+            kind: input.kind ?? "user",
+            hostProvider,
+            appRoot,
+            ...(host === undefined ? {} : { host }),
+            landofile: { ...cacheLandofile, provider },
+            providerCapabilities,
+            pluginManifests: manifests,
+            pluginImplementations: plugins.coordinates,
+            appFeatureEnv: preparedApp.environment.bindings,
+            config: AppDefaults.cacheInput(routerEnabled, globalConfig?.scanner, {
+              ...appDefaults,
+              defaultDomain,
+              sshAgentMode: sshAgentIntent.mode,
+              gpgAgentForward: gpgAgentIntent.forward,
+            }),
+            ...(sourceFingerprint === undefined ? {} : { sourceFingerprint }),
+            versionConstraints,
+            serviceInputs: {
+              router: router.selected ?? null,
+              fileSyncPolicy: fileSyncCacheInput(
+                fileSyncPolicy,
+                providerCapabilities,
+                policyOwner.candidates,
+              ),
+              pendingSites: authoredLandofile.pendingSites,
+              environment: environmentCacheInput(authoredLandofile),
+              networkTrust: networkTrustCacheInput(networkPlan, globalCas, landofile, globalConfig),
+              invocationSites: executableSites,
+              landofile: landofile.services ?? {},
+              composition: {
+                topLevelEnvFileInputs: topLevelEnvFiles.inputs,
+                composeConfigFileInputs,
+                services: resolvedServices.map(resolvedServiceCacheInput),
+                appFeatures: appFeatures.map(appFeatureCacheInput),
+              },
+            },
+          }),
+        };
   const routeUrlContext = { filePath: landofilePath, enabled: routerEnabled, global: kind === "global" };
   const authorizeExposure = yield* planExposureGate(input, known);
   if (planCache !== undefined) {
@@ -393,7 +396,7 @@ function* assemblePlan(
       cacheRoot,
       appName: appSlug,
       appRoot,
-      key: cacheKey,
+      key: planCache.key,
       env: authoredLandofile.context.env,
       fileSystem,
     }).pipe(Effect.catch(() => Effect.succeed(null)));
@@ -408,32 +411,27 @@ function* assemblePlan(
       const cachedEvents = compileEffectiveEvents({ ...eventContext, services: cached.services });
       yield* assertPlanCreateAdmission({
         purpose,
+        appRoot,
         capabilityContext,
         plan: { ...cached, events: cachedEvents },
         activations: preparedApp.activations,
         routerEnabled,
       });
-      yield* authorizeExposure(cached);
-      const proven = withCommittedLiteralDigests(cached, authoredLandofile);
-      return attachProjectFileSnapshot(
-        attachCompiledInvocationPlan(
-          attachResolutionTooling(proven, toolingResolution),
-          executableSites,
-          cachedEvents,
-        ),
-        resolvedServices,
+      const plan = attachCompiledInvocationPlan(
+        attachResolutionTooling(withCommittedLiteralDigests(cached, authoredLandofile), toolingResolution),
+        invocationAuthority,
+        cachedEvents,
       );
+      yield* authorizeExposure(plan);
+      return attachProjectFileSnapshot(plan, resolvedServices);
     }
   }
 
   const plannedServiceDrafts = yield* planServiceDrafts({
     landofilePath,
+    landofile,
     resolvedServices,
-    mountContext: {
-      appRoot,
-      appSlug: nativeDataSlug,
-      ...(landofile.configs === undefined ? {} : { configs: landofile.configs }),
-    },
+    mountContext: { appRoot, appSlug: nativeDataSlug, configs: landofile.configs },
   });
   const appFeatureResult = yield* applyPreparedAppFeatures(
     {
@@ -470,12 +468,13 @@ function* assemblePlan(
     providerCapabilities,
     metadata,
     selectFileSyncEngine,
-    ordinaryFileSyncReason: fileSyncOrdinaryReason({
+    ordinaryFileSyncReason: fileSyncOrdinaryReason(input.kind ?? "user", {
       capabilities: providerCapabilities,
       defaultEngine: globalConfig?.defaultFileSyncEngine,
     }),
     fileSystem,
     localCaSource: localCaSource(trust, leafLocation),
+    serviceNoProxy: trust.noProxy,
   });
   if (primary !== undefined && !Object.hasOwn(finalized.services, primary))
     return yield* Effect.die(
@@ -509,7 +508,7 @@ function* assemblePlan(
         valueModel: 1,
         name: appName,
         slug: appSlug,
-        root: input.identity?.appRoot ?? AbsolutePath.make(appRoot),
+        root: input.identity?.appRoot ?? appRoot,
         ...(input.identity === undefined ? {} : { identity: input.identity }),
         provider,
         router: router.field(finalized.routes.length),
@@ -526,6 +525,7 @@ function* assemblePlan(
           sshAgent: sshAgentExtension,
           gpgForward: gpgAgentIntent.forward,
           capabilities: providerCapabilities,
+          folderNamed: landofileNameSource(authoredLandofile).kind === "folder",
         }),
         ...(requiredGlobalServices.length === 0
           ? {}
@@ -538,11 +538,12 @@ function* assemblePlan(
       ),
       toolingResolution,
     ),
-    executableSites,
+    invocationAuthority,
     compiledEvents,
   );
   yield* assertPlanCreateAdmission({
     purpose,
+    appRoot,
     capabilityContext,
     plan,
     activations: preparedApp.activations,
@@ -557,11 +558,11 @@ function* assemblePlan(
     input.readOnly !== true &&
     !hasSkippedUnsatisfiedVersionConstraint(versionConstraints, CORE_VERSION)
   ) {
-    yield* publishAppPlanCache(planCache, {
+    yield* publishAppPlanCache(planCache.store, {
       cacheRoot,
       appName: appSlug,
       appRoot,
-      key: cacheKey,
+      key: planCache.key,
       plan,
       versionConstraints,
       shadowHostChecks: finalized.shadowHostChecks,

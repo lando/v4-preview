@@ -1,15 +1,22 @@
 import { expect } from "bun:test";
 import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { httpJsonFetch } from "@lando/engine/services/json-fetch";
+import {
+  markTempRootDirectory,
+  retireTempRoots,
+  tempPodmanRootEnv,
+} from "@lando/engine/testing/temp-root-retirement";
 import { emitLandofileYaml } from "@lando/sdk/landofile";
 import { runProbe } from "@lando/sdk/probe";
 import {
+  type GlobalConfig,
   InfoAppResult,
   type LandofileShape,
   type ServiceConnection,
   StartAppResult,
 } from "@lando/sdk/schema";
+import { emitYamlDocument } from "@lando/sdk/yaml";
 import { Duration, Effect, Option, Schema } from "effect";
 import { acquireTempAppRoot } from "./live-app-scope.ts";
 
@@ -49,8 +56,13 @@ export const listenerCli = (args: {
     catch: (cause) => cause,
   });
 
-export const acquireListenerApp = Effect.fnUntraced(function* (socketPath: string) {
+export const acquireListenerApp = Effect.fnUntraced(function* (
+  socketPath: string,
+  /** Global configuration for this app's own Lando roots. */
+  config?: typeof GlobalConfig.Encoded,
+) {
   const directory = yield* acquireTempAppRoot("lando-listener-");
+  yield* Effect.promise(() => markTempRootDirectory(directory));
   const root = join(directory, "app");
   yield* Effect.promise(() => mkdir(root));
   const name = `listener-${crypto.randomUUID().slice(0, 12)}`;
@@ -60,15 +72,32 @@ export const acquireListenerApp = Effect.fnUntraced(function* (socketPath: strin
         ([key]) => key !== "BUN_BE_BUN" && !key.startsWith("LANDO_CONFIG__"),
       ),
     ),
-    LANDO_USER_CONF_ROOT: join(directory, "config"),
-    LANDO_USER_DATA_ROOT: join(directory, "data"),
-    LANDO_USER_CACHE_ROOT: join(directory, "cache"),
-    LANDO_SYSTEM_PLUGIN_ROOT: join(directory, "system-plugins"),
-    LANDO_PROVIDER: "podman",
-    DOCKER_HOST: `unix://${socketPath}`,
-    LANDO_CONFIG__TELEMETRY__ENABLED: "0",
-    LANDO_CONFIG__default_provider_id: "podman",
+    ...tempPodmanRootEnv(directory, socketPath),
   };
+  if (config !== undefined) {
+    yield* Effect.promise(() =>
+      Bun.write(join(env.LANDO_USER_CONF_ROOT, "config.yml"), emitYamlDocument(config)),
+    );
+  }
+  const binary = process.env.LANDO_SCENARIO_E2E_BINARY;
+  const retirementCommand =
+    binary === undefined
+      ? ([process.execPath, resolve(import.meta.dir, "../../../../core/bin/lando.ts")] as const)
+      : ([binary] as const);
+  yield* Effect.addFinalizer(() =>
+    Effect.promise(async () => {
+      const retirement = await retireTempRoots({
+        directory,
+        endpoint: socketPath,
+        env,
+        command: retirementCommand,
+      });
+      expect(
+        [...retirement.retained, ...retirement.failed],
+        JSON.stringify({ directory, endpoint: socketPath, ...retirement }),
+      ).toEqual([]);
+    }),
+  );
   const cli = (argv: readonly string[], expectedExit = 0) => listenerCli({ root, env, argv, expectedExit });
   const prepare = Effect.fnUntraced(function* (config: Pick<typeof LandofileShape.Encoded, "services">) {
     yield* Effect.promise(() =>
@@ -76,7 +105,6 @@ export const acquireListenerApp = Effect.fnUntraced(function* (socketPath: strin
         join(root, ".lando.yml"),
         emitLandofileYaml({
           name,
-          runtime: 4,
           provider: "podman",
           router: { enabled: false },
           ...config,

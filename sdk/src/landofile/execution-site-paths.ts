@@ -7,6 +7,7 @@ import { ExecutionSite, getExecutionSite } from "../schema/execution-site.ts";
 import { LandofileShape } from "../schema/landofile.ts";
 import { ValidationIssuePath } from "../schema/validation-issue.ts";
 import { childAsts } from "./directive-paths.ts";
+import { landofilePolicyPath } from "./variant-path.ts";
 
 export const ExecutionSiteMatch = Schema.Struct({
   site: ExecutionSite.annotate({
@@ -44,7 +45,8 @@ const branches = (candidate: Candidate, index: number): ReadonlyArray<Candidate>
   }
 };
 
-export const executionSiteAt = (path: ReadonlyArray<string | number>): ExecutionSiteMatch | undefined => {
+export const executionSiteAt = (authored: ReadonlyArray<string | number>): ExecutionSiteMatch | undefined => {
+  const path = landofilePolicyPath(authored);
   let candidates = branches({ ast: LandofileShape.ast, match: undefined }, -1);
   for (const [index, key] of path.entries()) {
     candidates = candidates.flatMap((candidate) =>
@@ -93,7 +95,7 @@ const scalarKinds = (node: AST.AST): ReadonlyArray<ScalarKind> => {
 /** The scalar kinds the canonical Landofile accepts at `path`. */
 export const scalarKindsAt = (path: ReadonlyArray<string | number>): ReadonlySet<ScalarKind> =>
   new Set(
-    path
+    landofilePolicyPath(path)
       .reduce<ReadonlyArray<AST.AST>>(
         (candidates, key) => candidates.flatMap((candidate) => childAsts(candidate, key)),
         [LandofileShape.ast],
@@ -108,7 +110,7 @@ export const INVOCATION_SCOPES = ["event", "vars", "item", "key", "flags", "args
 export const executableExpressionPath = (path: readonly (string | number)[]): boolean => {
   const [root, name, field] = path;
   if (root === "events") return typeof name === "string" && typeof field === "number";
-  if (root === "toolingIncludes" || root === "includes") return field === "vars";
+  if (root === "includes") return field === "vars";
   if (root !== "tooling" && root !== "toolingDefaults") return false;
   const key = root === "tooling" ? field : name;
   return (
@@ -136,13 +138,18 @@ export const commandShellAt = (path: readonly (string | number)[]): CommandShell
 };
 
 /** Fields a derived service (`from`) may declare besides `x-*` metadata; everything else comes from its parent. */
-export const DERIVED_SERVICE_FIELDS: ReadonlySet<string> = new Set(["from", "command", "restart", "api"]);
+export const DERIVED_SERVICE_FIELDS: ReadonlySet<string> = new Set([
+  "from",
+  "command",
+  "restart",
+  "stop_signal",
+  "stop_grace_period",
+  "api",
+]);
 
-/** An `includes.<index>` or `toolingIncludes.<name>` entry. */
+/** An `includes.<index>` entry. */
 export const includeEntryPath = (path: readonly (string | number)[]): boolean =>
-  path.length === 2 &&
-  ((path[0] === "includes" && typeof path[1] === "number") ||
-    (path[0] === "toolingIncludes" && typeof path[1] === "string"));
+  path.length === 2 && path[0] === "includes" && typeof path[1] === "number";
 
 /** A list-form `services.<name>.extra_hosts.<index>` entry. */
 export const extraHostListPath = (path: readonly (string | number)[]): boolean =>
@@ -172,7 +179,11 @@ const SELF_ROUTE_FACTS: ReadonlySet<string> = new Set(PUBLIC_ROUTE_FACTS);
  * `supported` when it reads the direct `service.port` at a site that has one (an environment
  * value may mix it with route facts).
  */
-export const servicePortExpression = (template: ExpressionTemplate, path: ReadonlyArray<string | number>) => {
+export const servicePortExpression = (
+  template: ExpressionTemplate,
+  authored: ReadonlyArray<string | number>,
+) => {
+  const path = landofilePolicyPath(authored);
   const environment = isServiceEnvironmentValuePath(path);
   if (environment) {
     const self = expressionScopeMembers(template, "service");

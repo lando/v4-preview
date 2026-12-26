@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
+import { recordedRouteFacts } from "@lando/container-runtime/recorded-route-urls";
 import { Effect } from "effect";
 import { prepareRouteUrlBindings } from "../../src/lifecycle/route-url-bindings.ts";
-import { recordRouteUrlEvidence, recordedRouteFacts } from "../../src/lifecycle/route-url-evidence.ts";
+import { recordRouteUrlEvidence } from "../../src/lifecycle/route-url-evidence.ts";
 import { web } from "../operations/start-progress-topology-support.ts";
 import { publicUrlRouter, urlReadingPlan } from "./route-url-fixture.ts";
 
@@ -27,7 +28,7 @@ test.each([
             .map((route) => ({ ...route, scheme })),
         };
   const proof = await Effect.runPromise(prepareRouteUrlBindings({ plan, routes: plan.routes, router }));
-  const consumer = recordRouteUrlEvidence(plan, plan, proof).services[web.name];
+  const consumer = recordRouteUrlEvidence(plan, proof).services[web.name];
 
   expect(consumer?.extensions["@lando/engine/realized-route-urls"]).toEqual({
     web: `${origin}/app`,

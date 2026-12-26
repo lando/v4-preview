@@ -21,8 +21,10 @@ test("whole-app internal stop never prepares ownership cleanup", async () => {
   // Given
   let stopped = false;
   const harness = makeHarness({
-    resolveAppliedPlan: () => Effect.succeed(plan),
-    resolveTeardownEvidence: () => Effect.die("internal stop must not resolve teardown evidence"),
+    divergent: {
+      resolveAppliedPlan: () => Effect.succeed(plan),
+      resolveTeardownEvidence: () => Effect.die("internal stop must not resolve teardown evidence"),
+    },
     onDestroy: () => {
       stopped = true;
     },
@@ -56,12 +58,14 @@ test("selected internal stop preserves the non-teardown orphan refusal", async (
   };
   const harness = makeHarness({
     selectProvider: () => Effect.succeed(provider),
-    resolveAppliedPlan: () => Effect.fail(refusal),
-    resolveTeardownEvidence: () =>
-      Effect.succeed({
-        kind: "orphans",
-        groups: [{ providerId: plan.provider, appId: plan.id, services: [], volumes: [] }],
-      }),
+    divergent: {
+      resolveAppliedPlan: () => Effect.fail(refusal),
+      resolveTeardownEvidence: () =>
+        Effect.succeed({
+          kind: "orphans",
+          groups: [{ providerId: plan.provider, appId: plan.id, services: [], volumes: [] }],
+        }),
+    },
   });
   // When
   const exit = await Effect.runPromiseExit(
@@ -120,8 +124,7 @@ test("stop never touches the ownership inventory", async () => {
     providerOverrides: a,
     selectProvider: (target: AppPlanBase | ProviderId | undefined) =>
       Effect.succeed((typeof target === "string" ? target : target?.provider) === "docker" ? b : a),
-    resolveAppliedPlan: () => Effect.succeed(applied),
-    resolveTeardownEvidence: (root) => resolveTeardownEvidence(root, [a, b]),
+    appliedState: (root) => resolveTeardownEvidence(root, [a, b]),
   });
   // When
   const result = await Effect.runPromise(
@@ -149,8 +152,7 @@ test("stop at a root with only ownership records reports unchanged without clean
   const harness = makeHarness({
     selectProvider: () => Effect.succeed(provider),
     appliedPlans: [],
-    resolveAppliedPlan: () => Effect.succeed(undefined),
-    resolveTeardownEvidence: () => Effect.succeed({ kind: "owned", ownership: [hints] }),
+    appliedState: () => Effect.succeed({ kind: "owned", ownership: [hints] }),
   });
   const target = {
     plan,
@@ -226,8 +228,10 @@ for (const operation of ["destroy"] as const) {
     const harness = makeHarness({
       selectProvider: () => Effect.succeed(provider),
       appliedPlans: [],
-      resolveAppliedPlan: () => Effect.die("Non-teardown resolution must not be used for cleanup hints"),
-      resolveTeardownEvidence: () => Effect.succeed({ kind: "owned", ownership: [hints] }),
+      divergent: {
+        resolveAppliedPlan: () => Effect.die("Non-teardown resolution must not be used for cleanup hints"),
+        resolveTeardownEvidence: () => Effect.succeed({ kind: "owned", ownership: [hints] }),
+      },
     });
     const target = {
       plan,
@@ -288,8 +292,7 @@ for (const operation of ["destroy"] as const) {
       providerOverrides: a,
       selectProvider: (target: AppPlanBase | ProviderId | undefined) =>
         Effect.succeed((typeof target === "string" ? target : target?.provider) === "docker" ? b : a),
-      resolveAppliedPlan: () => Effect.succeed(applied),
-      resolveTeardownEvidence: (root) => resolveTeardownEvidence(root, [a, b]),
+      appliedState: (root) => resolveTeardownEvidence(root, [a, b]),
     });
     // When
     const outcome = await Effect.runPromise(

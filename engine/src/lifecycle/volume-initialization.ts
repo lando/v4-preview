@@ -1,14 +1,14 @@
 import { GLOBAL_CACHE_OWNER } from "@lando/container-runtime/volume-ownership";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderInternalError } from "@lando/sdk/errors";
-import type { AppPlanBase, VolumeCreationFact, VolumeIdentity } from "@lando/sdk/schema";
+import type { AppPlanBase, VolumeCreationFact } from "@lando/sdk/schema";
 import { planDataId } from "@lando/sdk/schema";
 import { type ApplyOptions, type RuntimeProvider, StateStore } from "@lando/sdk/services";
 import { storeErrorRemediation } from "@lando/state-store";
 import { volumeInitialization } from "@lando/state-store/volume-initialization";
 import { withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
 import { type Context, Effect, Option } from "effect";
-import { publishCommandWarnings } from "../services/command-warnings.ts";
+import { rememberCreatedVolume } from "./created-volumes.ts";
 import { volumeLockTierFor } from "./volume-location.ts";
 
 // A created volume that cannot be re-verified fails the apply instead of starting services on a
@@ -85,6 +85,7 @@ export const recordCreatedVolume = Effect.fn("Lifecycle.recordCreatedVolume")(
               }),
             );
           }
+          yield* rememberCreatedVolume(current);
         }),
       );
     }
@@ -106,29 +107,6 @@ export const recordCreatedVolume = Effect.fn("Lifecycle.recordCreatedVolume")(
             }),
       ),
     ),
-);
-
-export const retireCreatedVolume = Effect.fn("Lifecycle.retireCreatedVolume")(function* (
-  identity: VolumeIdentity,
-) {
-  const store = yield* Effect.serviceOption(StateStore);
-  if (Option.isNone(store)) return false;
-  const initialization = yield* volumeInitialization(store.value, identity);
-  return yield* initialization.retire;
-});
-
-export const retireDeletedVolumeInitialization = Effect.fn("Lifecycle.retireDeletedVolumeInitialization")(
-  function* (identity: VolumeIdentity) {
-    const retired = yield* retireCreatedVolume(identity).pipe(Effect.catch(() => Effect.succeed(false)));
-    if (retired) return;
-    yield* publishCommandWarnings([
-      {
-        code: "LANDO_VOLUME_INITIALIZATION_RETIRE_FAILED",
-        message: `Could not retire the initialization receipt for deleted volume ${identity.nativeName}.`,
-        context: { volume: identity.nativeName },
-      },
-    ]);
-  },
 );
 
 export const volumeCreationRecorder = Effect.fn("Lifecycle.volumeCreationRecorder")(function* (

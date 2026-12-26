@@ -36,7 +36,7 @@ The default binary uses `bun build --compile` with bytecode enabled. `--bytecode
 
 One deliberate exception to Bun-only code: the in-container helper (§10.10.2, §17.3) is a small statically linked Go program. It runs inside arbitrary user images, where neither a Bun runtime nor a particular libc can be assumed, and a Bun-compiled executable needs glibc or a musl C++ runtime that many images lack. Go is never a host prerequisite: the toolchain is a pinned builder image, and the helper is built with Lando itself (`build:container-helper`); CI builds it once that way and hands it to every compile. Go code is limited to that helper, and its forwarded-environment policy is injected at link time from the TypeScript tables so the policy keeps one source.
 
-Build-visible code and data MUST be statically imported or explicitly embedded. Bundled plugins are statically imported, external plugins load only from validated locked stores or trusted `pluginDirs:`, and the native command-registry manifest is generated and embedded (§8.4.1, §17.2–§17.3). Asset ownership remains in §17.3.
+Build-visible code and data MUST be statically imported or explicitly embedded. Bundled plugins are statically imported, external plugins load only from validated installed registries, and the native command-registry manifest is generated and embedded (§8.4.1, §17.2–§17.3). Asset ownership remains in §17.3.
 
 **Performance commitments:**
 
@@ -44,6 +44,7 @@ Build-visible code and data MUST be statically imported or explicitly embedded. 
 |---|---|---|
 | `lando --version` / `lando version` | < 50 ms | < 30 ms |
 | `lando shellenv` | < 50 ms | < 30 ms |
+| `lando completion <shell>` and one shell completion reply (§8.4.3) | < 50 ms | < 30 ms |
 | `lando recipes` | < 80 ms | < 50 ms |
 | `lando list` with no apps | < 200 ms | < 100 ms |
 | `lando <tooling-cmd>` against a running app | < 600 ms including provider exec | < 250 ms including provider exec |
@@ -117,7 +118,7 @@ Schemas that decode authored input (Landofile, global config, plugin and recipe 
 | `lodash`, `underscore`, `ramda` | Effect `Array`, `Record`, and `Match` |
 | `dockerode`, `docker-modem`, any Docker-specific library | provider abstractions |
 | `dockerfile-generator`, `mkcert`, `node-forge` | plugins |
-| `js-yaml` | Effect-Schema-aware parsing behind `LandofileParser` |
+| `js-yaml` | The shared `@lando/sdk/yaml` reader; the Lando 3 reader for translation (§7.3) |
 | `inquirer`, `prompts` | `InteractionService` |
 | `yargs`, `commander` | native command dispatcher and registry |
 | `listr2` | `Renderer`; renderer plugins may use it internally |

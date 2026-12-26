@@ -196,6 +196,68 @@ describe("persistVerifiedStream writes", () => {
     });
   }
 
+  test("an interrupt waits for temp file preparation before cleaning up", async () => {
+    await withDestination(async (target) => {
+      const order: string[] = [];
+      const preparing = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const write = yield* Effect.scoped(
+            persistVerifiedStream({
+              body: Stream.make(bytes("abcdef")),
+              destinationPath: target,
+              beforeWrite: async () => {
+                preparing.resolve();
+                await resume.promise;
+                order.push("prepared");
+              },
+            }),
+          ).pipe(Effect.ensuring(Effect.sync(() => order.push("released"))), Effect.forkChild);
+          yield* Effect.promise(() => preparing.promise);
+          const interrupt = yield* Effect.forkChild(Fiber.interrupt(write));
+          yield* Effect.sleep("50 millis");
+          resume.resolve();
+          yield* Fiber.join(interrupt);
+        }),
+      );
+      expect(order).toEqual(["prepared", "released"]);
+      expect(await fs.readdir(join(target, ".."))).toEqual(["artifact.bin"]);
+    });
+  });
+
+  test("a failed sync preserves the destination and reports the full disk", async () => {
+    await withDestination(async (target, temporary) => {
+      const originalOpen = fs.open;
+      const open = spyOn(fs, "open").mockImplementation(async (path, flags, mode) => {
+        const handle = await originalOpen(path, flags, mode);
+        if (path === temporary)
+          handle.sync = () =>
+            Promise.reject(Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" }));
+        return handle;
+      });
+      try {
+        const error = await Effect.runPromise(
+          Effect.scoped(
+            persistVerifiedStream({
+              body: Stream.make(bytes("abcdef")),
+              destinationPath: target,
+              randomId: () => "writes",
+            }),
+          ).pipe(Effect.flip),
+        );
+        expect(error).toMatchObject({
+          reason: "persist",
+          cause: { _tag: "FileIoError", operation: "persist", path: target, reason: "no-space" },
+        });
+        expect(await fs.readFile(target, "utf8")).toBe("original");
+        expect(await fs.readdir(join(target, ".."))).toEqual(["artifact.bin"]);
+      } finally {
+        open.mockRestore();
+      }
+    });
+  });
+
   for (const reason of ["checksum", "size"] as const) {
     test(`${reason} failure after drained partial writes still cleans up`, async () => {
       await withDestination(async (target, temporary) => {
@@ -356,4 +418,29 @@ describe("persistVerifiedStream writes", () => {
       }
     });
   });
+
+  test.skipIf(process.platform === "win32")(
+    "creates the destination and its directories without shared write",
+    async () => {
+      const root = await fs.mkdtemp(join(tmpdir(), "lando-verified-modes-"));
+      const umask = process.umask(0o002);
+      try {
+        const target = join(root, "cache", "downloads", "artifact.bin");
+        await Effect.runPromise(
+          Effect.scoped(
+            persistVerifiedStream({ body: Stream.fromIterable([bytes("payload")]), destinationPath: target }),
+          ),
+        );
+        const modes = await Promise.all(
+          [join(root, "cache"), join(root, "cache", "downloads"), target].map(
+            async (path) => (await fs.stat(path)).mode & 0o777,
+          ),
+        );
+        expect(modes).toEqual([0o755, 0o755, 0o644]);
+      } finally {
+        process.umask(umask);
+        await fs.rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 });

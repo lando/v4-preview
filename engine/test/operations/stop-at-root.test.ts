@@ -62,13 +62,15 @@ import { HeldAppLockKeys, withAppMutationLock } from "../../src/operations/app-m
 import { stopAppAtRoot } from "../../src/operations/stop.ts";
 import { withProjectEvents } from "../../src/planner/effective-events.ts";
 import { FileSyncResolver } from "../../src/plugins/file-sync-resolver.ts";
+import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import {
+  ProjectApprovalPrompt,
   ProjectApprovalRootPin,
-  ReserveProjectApprovalPrompt,
   pinProjectApprovalRoot,
+  projectApprovalLayer,
   verifyNativeProjectRootPin,
 } from "../../src/project-approval/authorize.ts";
-import { admitProjectEvents, projectEventApprovalLayer } from "../../src/project-approval/events.ts";
+import { admitProjectHostCode } from "../../src/project-approval/host-code.ts";
 import { TeardownProvider } from "../../src/providers/app-placement.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
@@ -208,8 +210,9 @@ const makeHarness = (input: {
       }),
     removeVolume: (ref: VolumeRef) =>
       Effect.sync(() => {
-        volumes.delete(ref.store);
+        const removed = volumes.delete(ref.store);
         removedVolumes.push(ref.store);
+        return { outcome: removed ? ("removed" as const) : ("absent" as const) };
       }),
     cleanupOwnedResources: (root: AbsolutePath, options: OwnedResourcesCleanupOptions) =>
       Effect.sync(() => {
@@ -241,25 +244,28 @@ const makeHarness = (input: {
         ...provider,
         id: typeof target === "string" ? target : (target?.provider ?? provider.id),
       }),
-    resolveAppliedPlan: readAppliedPlan,
-    resolveTeardownEvidence: (root: AbsolutePath) =>
-      Effect.gen(function* () {
-        const scope = yield* TeardownProvider;
-        evidenceScopes.push(scope);
-        if (appliedPlan !== undefined && appliedPlan.identity?.appRoot === root) {
-          return scope === undefined || scope === appliedPlan.provider
-            ? { kind: "applied" as const, plan: appliedPlan }
-            : { kind: "absent" as const };
-        }
-        const groups = (input.orphans ?? []).filter(
-          (group) =>
-            group.services.some((service) => service.appRoot === root) ||
-            group.volumes.some((volume) => volume.identity?.ownerRoot === root),
-        );
-        if (groups.length > 0) return { kind: "orphans" as const, groups };
-        if (input.ownership !== undefined) return { kind: "owned" as const, ownership: input.ownership };
-        return { kind: "absent" as const };
-      }),
+    // Only teardown scopes evidence to the selected provider.
+    divergent: {
+      resolveAppliedPlan: readAppliedPlan,
+      resolveTeardownEvidence: (root: AbsolutePath) =>
+        Effect.gen(function* () {
+          const scope = yield* TeardownProvider;
+          evidenceScopes.push(scope);
+          if (appliedPlan !== undefined && appliedPlan.identity?.appRoot === root) {
+            return scope === undefined || scope === appliedPlan.provider
+              ? { kind: "applied" as const, plan: appliedPlan }
+              : { kind: "absent" as const };
+          }
+          const groups = (input.orphans ?? []).filter(
+            (group) =>
+              group.services.some((service) => service.appRoot === root) ||
+              group.volumes.some((volume) => volume.identity?.ownerRoot === root),
+          );
+          if (groups.length > 0) return { kind: "orphans" as const, groups };
+          if (input.ownership !== undefined) return { kind: "owned" as const, ownership: input.ownership };
+          return { kind: "absent" as const };
+        }),
+    },
     resourceOwnership: () => Effect.succeed(undefined),
     observeRuntime: Effect.succeed([]),
   });
@@ -369,19 +375,18 @@ describe("stopAppAtRoot", () => {
           const pin = yield* ProjectApprovalRootPin;
           if (pin === undefined) return yield* Effect.die("Missing recorded project pin");
           const selected = yield* Effect.promise(() => verifyNativeProjectRootPin(pin));
-          const reserve = yield* ReserveProjectApprovalPrompt;
-          reads.push({ root: selected.root, mayPrompt: reserve?.() });
+          reads.push({ root: selected.root, mayPrompt: (yield* ProjectApprovalPrompt)?.allowed });
           return landofile;
         });
         const shellCalls: string[] = [];
         const invalidCall = () => Effect.die("Unexpected host dispatch");
         const stop = stopAppAtRoot(root, { providerId }, "poweroff").pipe(
-          Effect.provide(projectEventApprovalLayer()),
+          Effect.provide(projectApprovalLayer()),
           Effect.provideService(StateStore, store),
           Effect.provideService(LandofileService, LandofileService.of({ discover })),
           Effect.provideService(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(plan) })),
           Effect.provideService(ProjectApprovalRootPin, invocation),
-          Effect.provideService(ReserveProjectApprovalPrompt, () => true),
+          Effect.provideService(ProjectApprovalPrompt, { allowed: true }),
           Effect.provideService(ToolingEngine, ToolingEngine.of({ id: "sentry", run: invalidCall })),
           Effect.provideService(
             ShellRunner,
@@ -405,7 +410,12 @@ describe("stopAppAtRoot", () => {
         expect(shellCalls).toEqual([]);
         expect(harness.calls).not.toContain("stop");
 
-        await Effect.runPromise(admitProjectEvents(landofile).pipe(Effect.provideService(StateStore, store)));
+        await Effect.runPromise(
+          admitProjectHostCode(landofile).pipe(
+            Effect.provide(PluginRegistryLayer.layer),
+            Effect.provideService(StateStore, store),
+          ),
+        );
         expect((await Effect.runPromise(stop)).outcome).toBe("stopped");
         expect(shellCalls).toEqual(["echo inert"]);
         expect(reads).toEqual([
@@ -451,6 +461,34 @@ describe("stopAppAtRoot", () => {
       expect(harness.removedVolumes).toEqual([]);
       expect(harness.routeRemovals).toEqual(["orphan-app"]);
       expect(harness.statusReads).toEqual([]);
+    });
+  });
+
+  test("leaves idle orphan containers untouched while stopping an app", async () => {
+    await withTempRoot(async (parent) => {
+      const root = join(parent, "gone");
+      const base = orphanGroup(root, ["running"]);
+      const group: AppliedOrphanGroup = {
+        ...base,
+        services: [
+          ...base.services,
+          {
+            app: base.appId,
+            appRoot: AbsolutePath.make(root),
+            service: ServiceName.make("exited"),
+            providerId,
+            status: "exited",
+            containerId: "container-exited",
+            publications: { status: "unknown" },
+          },
+        ],
+      };
+      const harness = makeHarness({ orphans: [group] });
+      const result = await Effect.runPromise(stopAppAtRoot(root).pipe(Effect.provide(harness.layer)));
+      expect(result.outcome).toBe("stopped");
+      expect(result.servicesStopped).toEqual(["running"]);
+      expect(harness.removalAttempts).toEqual([{ service: "running", containerId: "container-running" }]);
+      expect(harness.routeRemovals).toEqual(["orphan-app"]);
     });
   });
 
@@ -732,9 +770,7 @@ describe("stopAppAtRoot", () => {
             failure: { _tag: "FileSyncStopError", sessionRef: app.id },
           });
           if ((kind === "unavailable-engine" || poweroff) && stopped._tag === "Failure") {
-            expect(stopped.failure.remediation).toContain(
-              poweroff ? "`lando poweroff`" : "`lando stop --root ",
-            );
+            expect(stopped.failure.remediation).toContain("run the same command again");
           }
           expect(harness.calls).toEqual([]);
           expect((await Effect.runPromise(readJournal(app).pipe(Effect.provide(layer)))).pending).toEqual(
@@ -757,7 +793,7 @@ describe("stopAppAtRoot", () => {
         expect(harness.destroyCalls).toEqual(kind === "applied" ? [appliedPlanRecord(plan)] : []);
         if (kind === "absent") expect(harness.statusReads).toEqual([]);
         for (const directory of workerDirs)
-          await expect(stat(directory)).rejects.toMatchObject({ code: "ENOENT" });
+          await expect(stat(join(directory, "credentials"))).rejects.toMatchObject({ code: "ENOENT" });
         const after = await Effect.runPromise(readJournal(app).pipe(Effect.provide(layer)));
         expect(after.pending).toEqual(before.pending);
         expect(await Effect.runPromise(harness.listVolumes())).toEqual(volumes);

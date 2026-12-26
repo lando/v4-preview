@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import { AbsolutePath, AppId, type AppPlan } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, type AppPlan, ServiceName } from "@lando/sdk/schema";
 import {
   EventService,
   RuntimeProviderRegistry,
@@ -8,7 +8,7 @@ import {
   ToolingEngine,
   createCollectingStreamFrameSink,
 } from "@lando/sdk/services";
-import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer } from "effect";
 import { withStreamedTail } from "../../src/operations/event-step-output.ts";
@@ -18,6 +18,8 @@ import { attachEffectiveTooling } from "../../src/planner/effective-tooling.ts";
 import * as EventRuntime from "../../src/services/event-service.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
+
+const web = ServiceName.make("web");
 
 for (const kind of ["cmd", "task"] as const) {
   for (const live of [false, true]) {
@@ -30,7 +32,7 @@ for (const kind of ["cmd", "task"] as const) {
         name: "event-output",
         slug: "event-output",
         root: AbsolutePath.make(process.cwd()),
-        services: {},
+        services: { [web]: makeServicePlanFixture({ name: web }) },
       });
       const plan = attachEffectiveTooling(
         withProjectEvents(basePlan, { "post-start": [kind === "cmd" ? task : { task: "named" }] }),
@@ -91,7 +93,7 @@ const eventFailurePlan = (): AppPlan => {
     name: "event-failure",
     slug: "event-failure",
     root: AbsolutePath.make(process.cwd()),
-    services: {},
+    services: { [web]: makeServicePlanFixture({ name: web }) },
   });
   return attachEffectiveTooling(withProjectEvents(basePlan, { "post-start": [task] }), {});
 };

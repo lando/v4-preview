@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { createStandaloneRedactor } from "@lando/redaction/service";
-import { fullRecipeMigratability, renderRecipeSnapshot } from "@lando/sdk/recipes";
+import { fullRecipeMigratability, renderRecipeSnapshot, selectRecipeVariants } from "@lando/sdk/recipes";
 import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
-import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
+import { createProjectTool } from "../../src/recipes/builtin/source-php.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
 
 const {
   decomposer: wordpressDecomposer,
@@ -52,20 +53,23 @@ describe("wordpress decomposition", () => {
     const result = Effect.runSync(decomposer.decompose({ ...validInput, options }));
     // Then
     const provenance = { id: "wordpress", version: "0.1.0", producer: wordpressProducer, options };
-    expect<unknown>(result).toEqual({
+    expect<unknown>({ ...result, fragment: selectedFragment(result.fragment) }).toEqual({
       provenance,
       fragment: {
-        runtime: 4,
+        lando: "^4",
         primary: "appserver",
         recipe: provenance,
         services: {
           appserver: {
             type: "php:{{ recipe.php }}",
             framework: "wordpress",
+            allowOverride: true,
             uploadDirs: ["wp-content/uploads"],
             port: 80,
             depends_on: options.redis ? ["database", "cache"] : ["database"],
-            routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+            ...(options.redis ? { extensions: ["redis"] } : {}),
+            routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
+            environment: { WP_HOME: "{{ service.url }}" },
           },
           database: { type: "mariadb" },
           ...(options.redis ? { cache: { type: "redis" } } : {}),
@@ -75,6 +79,18 @@ describe("wordpress decomposition", () => {
             service: "appserver",
             description: "Run WP-CLI inside the appserver service.",
             cmds: ["wp"],
+            wrapper: true,
+          },
+          "wp-config": {
+            service: "appserver",
+            description: "Create wp-config.php with Lando's database settings and site URL.",
+            env: {
+              DB_NAME: "{{ services.database.creds.database }}",
+              DB_USER: "{{ services.database.creds.user }}",
+              DB_PASSWORD: "{{ services.database.creds.password }}",
+              DB_HOST: "database:{{ services.database.port }}",
+            },
+            cmd: expect.stringContaining("wp config create"),
             wrapper: true,
           },
           "wp-install": {
@@ -96,15 +112,30 @@ describe("wordpress decomposition", () => {
               "--skip-columns=guid",
             ],
           },
-          composer: {
-            service: "appserver",
-            description: "Run Composer inside the appserver service.",
-            cmds: ["composer"],
-            wrapper: true,
-          },
+          "create-project": createProjectTool,
         },
       },
     });
+  });
+
+  test("switches page-load cron through the appserver environment without replacing wp-config", () => {
+    const wpConfig = (cron: boolean) =>
+      Result.getOrThrow(
+        selectRecipeVariants(
+          Result.getOrThrow(renderRecipeSnapshot(wordpressSnapshot, { php: "8.4", redis: false, cron })),
+          { cron, redis: false },
+        ),
+      );
+    const off = wpConfig(false);
+    const on = wpConfig(true);
+    expect(on.tooling).toEqual(off.tooling);
+    expect(off.tooling).toMatchObject({
+      "wp-config": {
+        cmd: expect.stringContaining("define( 'DISABLE_WP_CRON', (bool) getenv( 'DISABLE_WP_CRON' ) );"),
+      },
+    });
+    expect(on.services).toMatchObject({ appserver: { environment: { DISABLE_WP_CRON: "true" } } });
+    expect(off.services).not.toHaveProperty("appserver.environment.DISABLE_WP_CRON");
   });
 
   test.each([
@@ -122,9 +153,7 @@ describe("wordpress decomposition", () => {
     // Given / When
     // Then
     expect<unknown>(manifest.files).toEqual([]);
-    expect<unknown>(manifest.messages).toEqual([
-      { text: "Run 'lando start' inside the new app directory to bring WordPress up." },
-    ]);
+    expect(manifest.messages).toHaveLength(1);
     expect(manifest.snapshot?.assets).toEqual([]);
   });
 

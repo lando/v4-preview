@@ -1,3 +1,5 @@
+import type { InvocationProgram } from "@lando/landofile/compiled-sites";
+import type { EventData } from "@lando/landofile/event-host-data";
 import type {
   ConfigExpressionError,
   LandofileExpressionParseError,
@@ -20,6 +22,7 @@ export interface ResolvedToolingCmdStepLeaf extends ResolvedLeafBase {
   readonly kind: "cmd";
   readonly command: string;
   readonly service?: string;
+  readonly serviceSite?: InvocationProgram[number];
   readonly env?: import("@lando/sdk/schema").Environment;
   readonly user?: string;
   readonly dir?: PortablePath;
@@ -30,6 +33,9 @@ export interface ResolvedToolingTaskStepLeaf extends ResolvedLeafBase {
   readonly kind: "task";
   readonly task: string;
   readonly vars: Readonly<Record<string, unknown>>;
+  readonly flags?: { readonly yes?: boolean };
+  /** Set when any part of the task runs on the host: what only its `LANDO_EVENT_` variables may read. */
+  readonly eventData?: EventData;
 }
 
 export interface ResolvedToolingCommandStepLeaf extends ResolvedLeafBase {
@@ -58,6 +64,8 @@ export interface ToolingStepRunners<E, A> {
     leaf: ResolvedToolingCommandStepLeaf,
     context: ExpressionContext,
   ) => Effect.Effect<A, E>;
+  /** True for a run of the step already reported as skipped; `context.key` names its `for` item. */
+  readonly skips?: (leaf: ToolingStepLeaf, context: ExpressionContext) => boolean;
   readonly present: (presentation: ToolingStepPresentation<A>) => Effect.Effect<void, E>;
   readonly mapLeafError?: (leaf: ToolingStepLeaf, error: unknown) => E;
 }

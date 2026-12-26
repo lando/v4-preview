@@ -51,7 +51,7 @@ describe("provider-lando plugin descriptor", () => {
     ]);
   });
 
-  test("contributes WSL mount, managed socket path, container cgroup, and runtime currency doctor checks", () => {
+  test("contributes WSL mount, managed socket path, runtime dir base, container cgroup, and runtime currency doctor checks", () => {
     // Given: provider-lando's exported plugin descriptor.
 
     // When: doctor contributions are inspected.
@@ -60,6 +60,7 @@ describe("provider-lando plugin descriptor", () => {
     expect(doctorCheckIds).toEqual([
       "wsl-root-mount-propagation",
       "managed-runtime-socket-path",
+      "managed-runtime-dir-base",
       "managed-runtime-container-cgroups",
       "managed-runtime-current",
     ]);
@@ -89,7 +90,10 @@ describe("provider-lando plugin descriptor", () => {
       Layer.succeed(Downloader, Downloader.of(downloader)),
       Layer.succeed(
         ContainerHelperAssets,
-        ContainerHelperAssets.of({ resolve: () => Effect.die("unused helper") }),
+        ContainerHelperAssets.of({
+          locate: () => Effect.die("unused helper"),
+          resolve: () => Effect.die("unused helper"),
+        }),
       ),
       Layer.succeed(
         AppPlanSanitizer,

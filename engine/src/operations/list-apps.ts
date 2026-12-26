@@ -302,12 +302,24 @@ const listAppsInternal = Effect.fnUntraced(function* <E, R>(
         inventoryFailures.push(toInventoryFailure(String(item.providerId), item.error, item.issue));
       }
 
-      const { persisted, running, ownedResources } = projectInventoryEntries(inventory);
+      const { persisted, running, stopped, ownedResources } = projectInventoryEntries(inventory);
       const legacyPersisted = yield* Effect.promise(() => readLegacyAppliedPlans(userDataRoot));
       const confirmedProviderIds = new Set(inventory.confirmedProviderIds.map(String));
       const idleProviderIds = new Set(inventory.idleProviderIds.map(String));
-      const merged = mergeAppsListEntries([...persisted, ...legacyPersisted, ...running]);
+      const merged = mergeAppsListEntries([...persisted, ...legacyPersisted, ...running, ...stopped]);
       const runningIdentities = new Set(running.map(appsListIdentity));
+
+      const appProviderIds = new Set(merged.map((app) => app.providerId));
+      const unobservedWarnings = new Map<string, LandoCommandWarning>();
+      for (const { providerId, error } of inventory.unobservedHoldingsFailures) {
+        if (!appProviderIds.has(String(providerId))) continue;
+        unobservedWarnings.set(String(providerId), {
+          code: "LANDO_PROVIDER_NOT_OBSERVED",
+          message: `Provider ${providerId}: ${causeMessage(error)}`,
+          remediation: "Run `lando doctor` to check the provider, then rerun `lando list`.",
+          context: { providerId: String(providerId) },
+        });
+      }
 
       const apps = yield* Effect.promise(() =>
         Promise.all(
@@ -405,7 +417,7 @@ const listAppsInternal = Effect.fnUntraced(function* <E, R>(
       );
       const visible =
         pruneCandidate === undefined ? filtered : filtered.filter((entry) => !pruned.includes(entry));
-      yield* publishCommandWarnings([...ownershipWarnings.values()]);
+      yield* publishCommandWarnings([...ownershipWarnings.values(), ...unobservedWarnings.values()]);
       return {
         apps: visible,
         ...(appliedStateIssues.length === 0 ? {} : { appliedStateIssues }),

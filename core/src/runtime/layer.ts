@@ -6,6 +6,7 @@ import {
   type BootstrapLifecycleTracker,
   makeBootstrapLifecycleTracker,
 } from "@lando/engine/runtime/bootstrap-lifecycle";
+import { disablePluginsFromColdConfig, normalizeDisablePlugins } from "@lando/engine/runtime/cli-options";
 import { installSignalHandlers } from "@lando/engine/runtime/interrupt";
 import type { RuntimeLayer } from "@lando/engine/runtime/runtime-layer-factory";
 import {
@@ -131,7 +132,37 @@ export const prepareRuntime = (
     return Result.fail(bootstrapError("Invalid Lando runtime options.", decoded.failure));
   }
 
-  const pluginPolicy = normalizePluginPolicy(decoded.success.plugins);
+  const requested = runtimeConfigInputs(decoded.success, { ...invocation.env }, invocation.coldConfig);
+  let configInputs: BootstrapLayerInputs["configInputs"] =
+    snapshot === undefined
+      ? requested
+      : {
+          ...snapshot.inputs,
+          ...requested,
+          host: requested.host ?? snapshot.inputs.host,
+          sources: decoded.success.configSources === undefined ? snapshot.inputs.sources : requested.sources,
+          ...(requested.host === undefined ? {} : { rootOverrides: {} }),
+          coldConfig: snapshot.coldConfig,
+          snapshot,
+        };
+  // Global `disablePlugins` joins the policy before bootstrap, from the one
+  // config acquisition this runtime makes: the snapshot's decoded config when
+  // pinned, otherwise the cold acquisition whose handle configInputs carries
+  // so the config service reuses it instead of reading sources again. An
+  // unreadable config disables nothing here; bootstrap reports the error.
+  let configDisables: readonly string[] = [];
+  if (snapshot !== undefined) {
+    configDisables = normalizeDisablePlugins(snapshot.config.disablePlugins ?? []);
+  } else {
+    try {
+      const cold = acquireColdConfig(configInputs);
+      configInputs = { ...configInputs, coldConfig: cold.coldConfig };
+      configDisables = disablePluginsFromColdConfig(cold);
+    } catch {
+      configDisables = [];
+    }
+  }
+  const pluginPolicy = normalizePluginPolicy(decoded.success.plugins, configDisables);
   if (pluginPolicy.discovery.bundled && bundledPluginModules().length === 0) {
     return Result.fail(
       new LandoRuntimeBootstrapError({
@@ -161,7 +192,6 @@ export const prepareRuntime = (
     return Result.fail(hostLayersResult.failure);
   }
   const logging = resolveRuntimeLogging(decoded.success);
-  const requested = runtimeConfigInputs(decoded.success, { ...invocation.env }, invocation.coldConfig);
   return Result.succeed({
     options: decoded.success,
     bootstrap: decoded.success.bootstrap ?? "app",
@@ -180,7 +210,7 @@ export const prepareRuntime = (
       },
       stderrIsTTY: invocation.io.isTTY === true,
       rendererMode: normalizeLibraryRendererMode(
-        decoded.success.renderer ?? decoded.success.config?.renderer,
+        decoded.success.renderer ?? decoded.success.config?.defaultRenderer,
       ),
       telemetryEnabled: decoded.success.telemetry ?? decoded.success.config?.telemetry?.enabled ?? false,
       pluginDiscovery: pluginPolicy.discovery,
@@ -194,31 +224,17 @@ export const prepareRuntime = (
       ...(decoded.success.projectHostApproval === undefined
         ? {}
         : { projectHostApproval: decoded.success.projectHostApproval }),
-      ...(invocation.reserveProjectApprovalPrompt === undefined
+      ...(invocation.projectApprovalPrompt === undefined
         ? {}
-        : { reserveProjectApprovalPrompt: invocation.reserveProjectApprovalPrompt }),
+        : { projectApprovalPrompt: invocation.projectApprovalPrompt }),
       ...(invocation.explicitlyTrustedProjectRoot === undefined
         ? {}
         : { explicitlyTrustedProjectRoot: invocation.explicitlyTrustedProjectRoot }),
+      ...(invocation.trustScratch === undefined ? {} : { trustScratch: invocation.trustScratch }),
       ...(invocation.projectApprovalRootPin === undefined
         ? {}
         : { projectApprovalRootPin: invocation.projectApprovalRootPin }),
-      ...(invocation.observeProjectApprovalWrite === undefined
-        ? {}
-        : { observeProjectApprovalWrite: invocation.observeProjectApprovalWrite }),
-      configInputs:
-        snapshot === undefined
-          ? requested
-          : {
-              ...snapshot.inputs,
-              ...requested,
-              host: requested.host ?? snapshot.inputs.host,
-              sources:
-                decoded.success.configSources === undefined ? snapshot.inputs.sources : requested.sources,
-              ...(requested.host === undefined ? {} : { rootOverrides: {} }),
-              coldConfig: snapshot.coldConfig,
-              snapshot,
-            },
+      configInputs,
     },
   });
 };

@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { sitesUnder } from "@lando/landofile/compiled-sites";
 import { LANDOFILE_NAME, findAppRoot } from "@lando/landofile/discovery";
 import { requiresProvider } from "@lando/landofile/tooling-normalize";
 import { RedactionService } from "@lando/redaction/service";
@@ -34,7 +35,7 @@ import {
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Option, Result } from "effect";
 import { resolveAgentEnvForwardAllowlist } from "../config/agent-env-policy.ts";
-import { readProxyDefaultDomain } from "../config/proxy-default-domain.ts";
+import { readRouterDefaultDomain } from "../config/router-default-domain.ts";
 import {
   type ResolvedAppTarget,
   loadUserLandofile,
@@ -43,7 +44,7 @@ import {
   userAppRef,
 } from "../landofile/app-resolution.ts";
 import { resolveConnectionClientTask } from "../planner/connection-client-task.ts";
-import { invocationToolingForPlan, sitesUnder } from "../planner/invocation-authority.ts";
+import { invocationToolingForPlan } from "../planner/invocation-authority.ts";
 import { materializeLandofileScopesForPlan } from "../planner/landofile-scopes.ts";
 import { scratchNamedLandofile } from "../scratch-app/identity.ts";
 import { InlineScratchInvocation } from "../services/event-command-executor.ts";
@@ -53,6 +54,7 @@ import { reservedToolingNameConflict } from "./reserved-aliases.ts";
 
 import { runBracketedInvocations } from "./tooling-bracket.ts";
 import { runBunShellTooling } from "./tooling-bun-script.ts";
+import type { ToolingConsent } from "./tooling-consent.ts";
 import type { AskMissingToolingInput } from "./tooling-input-admission.ts";
 import { withToolingOutput } from "./tooling-output.ts";
 import { resolveToolingPlan } from "./tooling-plan.ts";
@@ -60,7 +62,7 @@ import { prepareToolingInvocation } from "./tooling-prepare.ts";
 import { withLiveToolingTree } from "./tooling-progress.ts";
 import { type ConfirmParkedStart, prepareToolingContainerStep } from "./tooling-selected-start.ts";
 
-export interface RunToolingOptions {
+export interface RunToolingOptions extends ToolingConsent {
   readonly name: string;
   readonly expectedInputRevision?: ToolingInputRevision;
   readonly input?: ToolingInvocationInput;
@@ -82,6 +84,7 @@ export interface RunToolingOptions {
 export type RunToolingResult = ToolingResult & {
   readonly redactionTokens?: ReadonlyArray<string>;
 };
+export type { ConfirmDestructiveTooling } from "./tooling-consent.ts";
 export { type AskMissingToolingInput, protectSuppliedValues } from "./tooling-input-admission.ts";
 export type { ToolingResult };
 
@@ -183,10 +186,10 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
     plan,
   );
   const landofile = serviceScoped.document;
-  const { tooling, sites, toolingSource } = yield* invocationToolingForPlan(
+  const { tooling, sites, environmentSites, toolingSource } = yield* invocationToolingForPlan(
     serviceScoped,
     plan,
-    readProxyDefaultDomain(globalConfig),
+    readRouterDefaultDomain(globalConfig),
   );
   const task = tooling[toolingLookupKey];
   const reservedConflict = reservedToolingNameConflict(toolingLookupKey);
@@ -244,7 +247,13 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
     source,
     agentEnvAllowlist,
   };
-  const compiled = yield* prepareToolingInvocation({ plan, options: compileOptions, sites: client.sites });
+  const compiled = yield* prepareToolingInvocation({
+    plan,
+    options: compileOptions,
+    sites: client.sites,
+    environmentSites: sitesUnder(environmentSites, ["tooling", toolingLookupKey]),
+    bracketed: true,
+  });
   const invocations = compiled.invocations;
   const planValues = yield* registerPlanRedaction(
     plan,
@@ -300,9 +309,7 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
     Option.getOrUndefined(events),
     options.name,
   );
-  const result = yield* inlineScratch
-    ? run.pipe(Effect.provideService(InlineScratchInvocation, { plan, agentEnvAllowlist }))
-    : run;
+  const result = yield* inlineScratch ? run.pipe(Effect.provideService(InlineScratchInvocation, plan)) : run;
   const inputRedactor = createRedactor("secrets", { values: compiled.redactionTokens });
 
   return {

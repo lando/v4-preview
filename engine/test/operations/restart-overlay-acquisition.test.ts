@@ -18,7 +18,7 @@ import { literalTestLandofile } from "../compiled-landofile.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 for (const outcome of ["success", "failure", "interrupted"] as const) {
-  test(`full restart acquires after stop and retains published agents through ${outcome}`, async () => {
+  test(`full restart builds before stop, acquires after it, and retains published agents through ${outcome}`, async () => {
     // Given surviving app ownership distinct from invocation lifetime.
     const calls: string[] = [];
     const closed: string[] = [];
@@ -47,7 +47,7 @@ for (const outcome of ["success", "failure", "interrupted"] as const) {
         {
           name: desired.name,
           services: {},
-          sshAgent: { sidecar: false },
+          sshAgent: { mode: "host" },
           gpgAgent: { forward: true },
         },
         desired.root,
@@ -158,7 +158,7 @@ for (const outcome of ["success", "failure", "interrupted"] as const) {
           Effect.provideService(
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
-              ...harness.runtimeProviderRegistry,
+              base: harness.runtimeProviderRegistry,
               select: () =>
                 Effect.succeed({
                   ...provider,
@@ -178,6 +178,7 @@ for (const outcome of ["success", "failure", "interrupted"] as const) {
       // Then sessions survive the invocation, and preparation only follows successful apply.
       expect(Exit.isSuccess(exit)).toBe(outcome === "success");
       expect(calls).toEqual([
+        "build",
         "stop",
         "stopped-cleanup",
         "acquire:gpg",

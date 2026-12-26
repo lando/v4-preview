@@ -101,7 +101,7 @@ test("idle stop keeps its event bracket and runs host steps while noticing skipp
       ),
     );
 
-    expect(result.outcome).toBe("stopped");
+    expect(result.outcome).toBe("unchanged");
     expect(hostCommands.map(({ command }) => command)).toEqual(["echo host", "echo pre", "echo post"]);
     expect(hostCommands.slice(1).map(({ cwd }) => cwd)).toEqual([root, root]);
     expect(

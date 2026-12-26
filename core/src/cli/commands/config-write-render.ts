@@ -1,5 +1,7 @@
-import { createStandaloneRedactor } from "@lando/redaction/service";
-import { configRedactionTokens } from "./config-redaction";
+import { type UiDiffEntry, type UiKvItem, uiCallout, uiVerdict } from "@lando/sdk/ui";
+import type { RedactComponent, ResultDocument } from "../diagnostic-report";
+import { type UiDocumentResult, uiDocumentResult } from "../renderer-boundary";
+import { resultPanel, resultValue } from "./config-text";
 
 const displayValue = (value: unknown): string => {
   const kind =
@@ -22,12 +24,7 @@ const displayValue = (value: unknown): string => {
   return `${escaped.length > 160 ? `${escaped.slice(0, 157)}...` : escaped} (${kind})`;
 };
 
-/**
- * A no-op (`changed: false`) ends with `(no change)` whether or not it was a dry run, since nothing would
- * be written either way, and never claims validity: a repair-tolerant write can leave pre-existing issues
- * elsewhere in the file.
- */
-export const renderConfigWriteResult = (input: {
+export interface ConfigWriteRenderInput {
   readonly file: string;
   readonly subcommand?: string | undefined;
   readonly key?: string | undefined;
@@ -37,7 +34,9 @@ export const renderConfigWriteResult = (input: {
   readonly dryRun?: boolean | undefined;
   readonly merged?: boolean | undefined;
   readonly editSavedLabel: string;
-}): string | undefined => {
+}
+
+const writeFacts = (input: ConfigWriteRenderInput) => {
   const { file, key } = input;
   const dryRun = input.dryRun === true;
   const paths = input.affectedPaths ?? [];
@@ -46,32 +45,142 @@ export const renderConfigWriteResult = (input: {
     paths.length > 1
       ? `\n${paths.includes(key ?? "") ? "Also changes" : "Changed paths:"} ${additionalPaths.join(", ")}.`
       : "";
-  switch (input.subcommand) {
-    case "set": {
-      const redactor = createStandaloneRedactor("secrets", { redactionTokens: configRedactionTokens(input) });
-      const value = displayValue(redactor.redactValue(input.value));
-      if (input.changed === false) return `${file}: ${key} is already set to ${value} (no change).`;
+  const extraPathKv: UiKvItem[] =
+    paths.length > 1
+      ? [
+          {
+            label: paths.includes(key ?? "") ? "Also changes" : "Changed paths",
+            value: additionalPaths.join(", "),
+          },
+        ]
+      : [];
+  const dryRunCallout = dryRun
+    ? uiCallout("Dry run — no changes were written.", { tone: "warn", title: "Preview" })
+    : undefined;
+  return { file, key, dryRun, additionalPaths, pathSummary, extraPathKv, dryRunCallout };
+};
+
+const composeSetResult = (input: ConfigWriteRenderInput): UiDocumentResult => {
+  const { file, key, dryRun, additionalPaths, pathSummary, dryRunCallout } = writeFacts(input);
+  const value = displayValue(input.value);
+  const noChange = input.changed === false;
+  const diff: UiDiffEntry[] =
+    key === undefined
+      ? []
+      : [
+          { kind: noChange ? "unchanged" : "change", path: key, after: value },
+          ...additionalPaths.map((path) => ({ kind: "change" as const, path })),
+        ];
+  return uiDocumentResult(
+    uiVerdict({
+      title: noChange ? "Config unchanged" : dryRun ? "Config set (dry run)" : "Config updated",
+      tone: noChange ? "info" : "ok",
+      ...(!dryRun ? { variant: "compact" as const } : {}),
+      ...(dryRunCallout !== undefined && !noChange ? { callout: dryRunCallout } : {}),
+      diff,
+      kv: [{ label: "File", value: file }],
+    }),
+    () => {
+      if (noChange) return `${file}: ${key} is already set to ${value} (no change).`;
       return (
         (dryRun ? `${file}: would set ${key} = ${value} (dry run).` : `${file}: set ${key} = ${value}.`) +
         pathSummary
       );
+    },
+  );
+};
+
+/**
+ * A plain no-op (`changed: false`) ends with `(no change)` whether or not it was a dry run, since nothing would
+ * be written either way, and never claims validity: a repair-tolerant write can leave pre-existing issues
+ * elsewhere in the file.
+ */
+const composeConfigWriteResult = (input: ConfigWriteRenderInput): UiDocumentResult | undefined => {
+  const { file, key, dryRun, additionalPaths, pathSummary, extraPathKv, dryRunCallout } = writeFacts(input);
+  switch (input.subcommand) {
+    case "unset": {
+      const noChange = input.changed !== true;
+      const diff: UiDiffEntry[] =
+        key === undefined
+          ? []
+          : [
+              { kind: noChange ? "unchanged" : "remove", path: key },
+              ...additionalPaths.map((path) => ({ kind: "change" as const, path })),
+            ];
+      return uiDocumentResult(
+        uiVerdict({
+          title: noChange ? "Config unchanged" : dryRun ? "Config unset (dry run)" : "Config updated",
+          tone: noChange ? "info" : "ok",
+          ...(!dryRun ? { variant: "compact" as const } : {}),
+          ...(noChange ? { subtitle: "not present" } : {}),
+          ...(dryRunCallout !== undefined && !noChange ? { callout: dryRunCallout } : {}),
+          diff,
+          kv: [{ label: "File", value: file }, ...(diff.length === 0 ? extraPathKv : [])],
+        }),
+        () => {
+          if (noChange) return `${file}: ${key} was not present (no change).`;
+          return (dryRun ? `${file}: would unset ${key} (dry run).` : `${file}: unset ${key}.`) + pathSummary;
+        },
+      );
     }
-    case "unset":
-      if (input.changed !== true) return `${file}: ${key} was not present (no change).`;
-      return (dryRun ? `${file}: would unset ${key} (dry run).` : `${file}: unset ${key}.`) + pathSummary;
     case "edit": {
-      const saved =
-        input.changed === false
-          ? `${file}: no edits made to ${input.editSavedLabel} (no change).`
-          : dryRun
-            ? `${file}: would save edited ${input.editSavedLabel} (dry run).`
-            : `${file}: saved edited ${input.editSavedLabel}.`;
-      if (input.merged !== true) return saved;
-      return `${dryRun ? "Would merge" : "Merged"} your edits with changes made to ${file} while the editor was open.\n${saved}`;
+      const noChange = input.changed === false;
+      return uiDocumentResult(
+        uiVerdict({
+          title: noChange ? "No edits made" : dryRun ? "Config edit (dry run)" : "Config saved",
+          tone: noChange ? "info" : "ok",
+          ...(!dryRun ? { variant: "compact" as const } : {}),
+          ...(dryRunCallout !== undefined && !noChange ? { callout: dryRunCallout } : {}),
+          kv: [
+            { label: "File", value: file },
+            { label: "Document", value: input.editSavedLabel },
+          ],
+          ...(input.merged === true
+            ? {
+                notes: [
+                  `${dryRun ? "Would merge" : "Merged"} your edits with changes made to ${file} while the editor was open.`,
+                ],
+              }
+            : {}),
+        }),
+        () => {
+          const saved = noChange
+            ? `${file}: no edits made to ${input.editSavedLabel} (no change).`
+            : dryRun
+              ? `${file}: would save edited ${input.editSavedLabel} (dry run).`
+              : `${file}: saved edited ${input.editSavedLabel}.`;
+          if (input.merged !== true) return saved;
+          return `${dryRun ? "Would merge" : "Merged"} your edits with changes made to ${file} while the editor was open.\n${saved}`;
+        },
+      );
     }
     case "validate":
-      return `${file}: valid.`;
+      return uiDocumentResult(
+        uiVerdict({
+          title: "Config valid",
+          tone: "ok",
+          variant: "compact",
+          subtitle: file,
+        }),
+        () => `${file}: valid.`,
+      );
     default:
       return undefined;
   }
+};
+
+/** `set` prints the value the boundary masked, so nothing rescans the JSON text it becomes. */
+export const presentConfigWriteResult = (
+  input: ConfigWriteRenderInput,
+): UiDocumentResult | ResultDocument | undefined => {
+  if (input.subcommand !== "set") return composeConfigWriteResult(input);
+  const compose = (result: unknown, redact: RedactComponent) =>
+    composeSetResult({
+      ...input,
+      file: redact(input.file),
+      key: input.key === undefined ? undefined : redact(input.key),
+      affectedPaths: input.affectedPaths?.map(redact),
+      value: resultValue(result),
+    });
+  return resultPanel(compose);
 };

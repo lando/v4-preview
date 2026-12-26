@@ -11,7 +11,7 @@ import {
 } from "@lando/container-runtime/testing/exec-supervision";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
-import { PLAIN_DOCKER_TRANSPORT, makeDockerApiClient, layer as providerLayer } from "@lando/provider-docker";
+import { makeDockerApiClient, layer as providerLayer } from "@lando/provider-docker";
 import {
   AbsolutePath,
   AppId,
@@ -24,6 +24,7 @@ import { RuntimeProvider } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
+import { liveDockerEndpoint } from "./support/live-endpoint.ts";
 
 const dockerHost = process.env.LANDO_TEST_DOCKER_SOCKET ?? process.env.DOCKER_HOST;
 const cliHost = dockerHost?.startsWith("/") ? `unix://${dockerHost}` : dockerHost;
@@ -64,7 +65,7 @@ const makeProviderLayer = () =>
     platform: "linux",
     env: {},
     resolveContainerHelper: resolveBuiltContainerHelperForTest,
-    dockerApi: makeDockerApiClient({ host: dockerHost ?? "", transport: PLAIN_DOCKER_TRANSPORT }),
+    dockerApi: makeDockerApiClient(liveDockerEndpoint(dockerHost ?? "")),
     appliedPlanState: makePluginStateStore(
       makeTestStateStore().service,
       AbsolutePath.make(join(tmpdir(), `docker-exec-umask-${crypto.randomUUID()}`)),
@@ -118,7 +119,7 @@ describe("docker exec umask mode", () => {
       });
       const masks = { [serviceName]: "0022", [loose]: "0000", [strict]: "0077" };
       const helperOptions = await Effect.runPromise(
-        containerHelperTestOptions(makeDockerApiClient({ host: cliHost, transport: PLAIN_DOCKER_TRANSPORT })),
+        containerHelperTestOptions(makeDockerApiClient(liveDockerEndpoint(cliHost))),
       );
       const helper = containerHelperDelivery(
         await Effect.runPromise(helperOptions.resolveContainerHelper(helperOptions.helperTarget)),
@@ -168,7 +169,7 @@ describe("docker exec umask mode", () => {
           [serviceName, loose, strict],
           [loose, strict, serviceName],
         ].entries()) {
-          const api = makeDockerApiClient({ host: cliHost, transport: PLAIN_DOCKER_TRANSPORT });
+          const api = makeDockerApiClient(liveDockerEndpoint(cliHost));
           for (const name of order) {
             const raw = await run(api, name, ["cat", "/proc/self/status"], true);
             expect(raw.exitCode).toBe(0);
@@ -182,7 +183,7 @@ describe("docker exec umask mode", () => {
             );
           }
         }
-        const recreatedApi = makeDockerApiClient({ host: cliHost, transport: PLAIN_DOCKER_TRANSPORT });
+        const recreatedApi = makeDockerApiClient(liveDockerEndpoint(cliHost));
         expect(
           parseProcSelfStatusUmask(
             (await run(recreatedApi, serviceName, ["cat", "/proc/self/status"])).stdout,
@@ -201,13 +202,13 @@ describe("docker exec umask mode", () => {
           ),
         ).toBe("0022");
 
-        const usersApi = makeDockerApiClient({ host: cliHost, transport: PLAIN_DOCKER_TRANSPORT });
+        const usersApi = makeDockerApiClient(liveDockerEndpoint(cliHost));
         await expect(run(usersApi, loose, ["id"], false, "invalid-lando-user")).rejects.toBeDefined();
         expect(
           parseProcSelfStatusUmask((await run(usersApi, loose, ["cat", "/proc/self/status"])).stdout),
         ).toBe("0022");
       } finally {
-        for (const container of created) await docker(["rm", "--force", container]);
+        if (created.length > 0) await docker(["rm", "--force", ...created]);
       }
     },
     120_000,
@@ -216,8 +217,8 @@ describe("docker exec umask mode", () => {
     "lando exec creates 0644 files",
     async () => {
       const provider = await Effect.runPromise(RuntimeProvider.pipe(Effect.provide(makeProviderLayer())));
-      await Effect.runPromise(Effect.scoped(provider.apply(plan, { reconcile: true })));
       try {
+        await Effect.runPromise(Effect.scoped(provider.apply(plan, { reconcile: true })));
         const target = { app: appId, service: serviceName };
         const raw = await Effect.runPromise(
           provider.exec(target, {
@@ -260,7 +261,7 @@ describe("docker exec umask mode", () => {
       } finally {
         await Effect.runPromise(
           provider
-            .bringDown({ app: appId }, { containers: "remove", volumes: true })
+            .bringDown({ app: appId, plan }, { containers: "remove", volumes: true })
             .pipe(Effect.provide(makeTestStateStore().layer)),
         );
       }

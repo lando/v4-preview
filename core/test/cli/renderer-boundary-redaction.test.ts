@@ -4,7 +4,6 @@ import { planRedactionValues } from "@lando/redaction/plan-values";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { displayWidth, stripAnsi } from "@lando/renderer/console-layout";
 import { createBufferedRendererIO } from "@lando/renderer/io";
-import { formatSummary } from "@lando/renderer/summary";
 import { sha256Hex } from "@lando/sdk/digest";
 import {
   AbsolutePath,
@@ -15,11 +14,12 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { uiRows, uiSection } from "@lando/sdk/ui";
 import { Effect, Layer, Schema } from "effect";
 import { formatBugReport } from "../../src/cli/bug-report.ts";
 import { SetupNetworkTrustError } from "../../src/cli/commands/setup-network-trust.ts";
 import { renderStartAppResult } from "../../src/cli/commands/start-result.ts";
-import { runWithRendererHandling, summaryPaintOptions } from "../../src/cli/renderer-boundary.ts";
+import { runWithRendererHandling, uiDocumentResult } from "../../src/cli/renderer-boundary.ts";
 import { connections } from "./connection-fixtures";
 
 const planService = (
@@ -223,11 +223,11 @@ describe("runWithRendererHandling redaction", () => {
   test("redacts diagnostics when the runtime layer fails before the command runs", async () => {
     const io = createBufferedRendererIO();
     const previous = process.env.BUN_AUTH_TOKEN;
-    process.env.BUN_AUTH_TOKEN = "outersecret";
+    process.env.BUN_AUTH_TOKEN = "outersecret7";
     try {
       const failingRuntime = Layer.effect(
         RedactionService,
-        Effect.fail("boot failed with outersecret"),
+        Effect.fail("boot failed with outersecret7"),
       ) as unknown as Layer.Layer<never, string>;
 
       await runWithRendererHandling(Effect.succeed("unreached"), {
@@ -343,6 +343,22 @@ describe("runWithRendererHandling redaction", () => {
     );
   });
 
+  test("masks a value that a field leaves open behind a value that spans lines", async () => {
+    // Given one field whose first mask changes how the quotes after it pair up.
+    const field = `token: "a\nb" "/secret="hunter2`;
+    const io = createBufferedRendererIO();
+    await runWithRendererHandling(Effect.succeed({ field, next: "ok" }), {
+      runtime: RedactionService.layer,
+      rendererMode: "plain",
+      io,
+      render: (result) => `log: ${result.field}\nnext: ${result.next}`,
+      formatError: ({ error }) => String(error),
+      setExitCode: () => undefined,
+    });
+    // Then no part of the open value prints, and the next field does.
+    expect(io.stdout()).toBe('log: token: "[redacted]" "/secret=[redacted]\nnext: ok\n');
+  });
+
   test("masks a result token that spans two rendered lines", async () => {
     // Given a registered value that the renderer splits across two result lines.
     const io = createBufferedRendererIO();
@@ -414,7 +430,7 @@ describe("runWithRendererHandling redaction", () => {
         forProfile: () =>
           Effect.succeed({
             redactString: (text: string) => text.split("32").join("[redacted]"),
-            redactPrefix: (text: string) => text.split("32").join("[redacted]"),
+            redactPrefix: (text: string) => ({ text: text.split("32").join("[redacted]"), open: undefined }),
             redactValue: (value: unknown) => value,
           }),
       }),
@@ -426,17 +442,14 @@ describe("runWithRendererHandling redaction", () => {
           subtitle: "complete",
           tone: "ok" as const,
           sections: [
-            {
-              title: "runtime",
-              rows: [{ label: "provider", tone: "ok" as const, value: "lando" }],
-            },
+            uiSection("runtime", [uiRows([{ label: "provider", tone: "ok" as const, value: "lando" }])]),
           ],
         }),
         {
           runtime: csiParamProbeLayer,
           rendererMode: "lando",
           io,
-          render: (doc, ctx) => formatSummary(doc, summaryPaintOptions(ctx)),
+          render: (doc) => uiDocumentResult(doc),
           formatError: ({ error }) => String(error),
           setExitCode: () => undefined,
         },

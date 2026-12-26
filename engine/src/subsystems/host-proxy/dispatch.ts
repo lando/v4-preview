@@ -94,7 +94,7 @@ export const dispatchHostOpen = Effect.fn("HostProxy.dispatchOpen")(function* <R
   const redaction = yield* RedactionService;
   const target = request._tag === "openUrl" ? request.url : request.path;
   const redactor = yield* redaction.forProfile("secrets", {
-    sourceEnv: process.env,
+    hostEnv: process.env,
     authoritativeTokens: [target],
   });
   const start = yield* Clock.currentTimeMillis;

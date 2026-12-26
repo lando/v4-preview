@@ -136,11 +136,17 @@ const applyStaticFeature = (ctx: ServiceFeatureContext): void => {
       !(service.build !== undefined && "context" in service.build) &&
       ownsImage;
     if (ownsServerConfig) {
-      addInlineFileMounts(ctx, [
+      const mounted = addInlineFileMounts(ctx, [
         { target: CADDY_CONFIG_PATH, content: renderCaddyfile({ port, docRoot }) },
         ...landoErrorPageFiles(),
       ]);
       ctx.setCommand(caddyLauncherCommand());
+      // The launcher then reads the author's file at the same path, not the image's own.
+      if (!mounted.includes(CADDY_CONFIG_PATH))
+        ctx.setListenerAuthority({
+          ...imageAuthority(STATIC_LISTENERS.caddy, port),
+          file: CADDY_CONFIG_PATH,
+        });
     } else if (service.command !== undefined) {
       ctx.setCommand(service.command);
       ctx.setListenerAuthority(launcherAuthority(STATIC_LISTENERS.caddy, port));
@@ -212,6 +218,7 @@ export const makeStaticServiceType = (server: SupportedStaticServer): ServiceTyp
       server === "caddy" ? "static:caddy" : "static",
       "Put flags in command: or configure the generated server through type settings.",
     ),
+    artifacts: { default: STATIC_SERVER_IMAGES[server] },
     // caddy:2-alpine config sha256:3067cc4e02c091399edbd5d65f85a3ff4d511574aecadb47f280c3761e68852e has only root.
     identity: server === "nginx" ? stockNginxIdentity : rootIdentity(),
     schema: Schema.Unknown,
@@ -233,7 +240,10 @@ export const makeStaticServiceType = (server: SupportedStaticServer): ServiceTyp
               id: "lando.env",
               config: { webroot: docRoot },
             },
-            { id: "lando.app-mount", config: { target: APP_MOUNT_TARGET, readOnly: true } },
+            {
+              id: "lando.app-mount",
+              config: { target: APP_MOUNT_TARGET, readOnly: true, documentRoot: docRoot },
+            },
           ],
         };
       }),

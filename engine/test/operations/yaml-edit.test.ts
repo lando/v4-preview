@@ -357,6 +357,7 @@ const appends: typeof listItemEdits = [
   { source: "a:\n  - one", key: "a[+]", value: "two", expected: "a:\n  - one\n  - two" },
   { source: "a: [one] # keep\n", key: "a[+]", value: "two", expected: "a: [one, two] # keep\n" },
   { source: "a: [one,]\n", key: "a[+]", value: "two", expected: "a: [one, two,]\n" },
+  { source: "a: [one]\n", key: "a[+]", value: "a\\b", expected: 'a: [one, "a\\\\b"]\n' },
   { source: "a: []\n", key: "a[+]", value: "two", expected: "a:\n  - two\n" },
   { source: "b: 1\n", key: "a[+]", value: "two", expected: "b: 1\na:\n  - two\n" },
   {
@@ -454,6 +455,8 @@ for (const mode of ["landofile", "config"] as const) {
       'a: # key\r\n  [one, "x,y",  three] # list\r\n',
     ],
     ["a: [one, 'two']", "a[1]", "new", "a: [one, 'new']"],
+    ['a: ["one"]', "a[0]", 'a"b', 'a: ["a\\"b"]'],
+    ["a: [one]", "a[0]", ["a\\b"], 'a:\n  - ["a\\\\b"]'],
     ["a: [ one, ]", "a[0]", "two", "a: [ two, ]"],
     ["a: [  one,  two, three, ]", "a[0]", undefined, "a: [  two, three, ]"],
     ['a: [one,  "a,b", three, ]', "a[1]", undefined, "a: [one,  three, ]"],
@@ -471,6 +474,82 @@ for (const mode of ["landofile", "config"] as const) {
     expect(await prepare(source, key, value === undefined ? "unset" : "set", value)).toEqual(
       Result.succeed(expected),
     );
+  });
+  const maps = "a: [{b: 1}, {c: 2}] # keep\n";
+  test.each([
+    [maps, "a[0].b", 9, "a: # keep\n  - b: 9\n  - {c: 2}\n"],
+    [maps, "a[0].b", undefined, "a: # keep\n  - {}\n  - {c: 2}\n"],
+    [maps, "a[1]", undefined, "a: [{b: 1}] # keep\n"],
+    [maps, "a[1]", "x", "a: [{b: 1}, x] # keep\n"],
+    [maps, "a[1]", { d: 3 }, "a: # keep\n  - {b: 1}\n  - d: 3\n"],
+    [maps, "a[+]", { d: 3, e: 4 }, "a: # keep\n  - {b: 1}\n  - {c: 2}\n  - d: 3\n    e: 4\n"],
+    [maps, "a[+]", "x", "a: [{b: 1}, {c: 2}, x] # keep\n"],
+    [maps, "a[+]", [1, { d: [3] }], "a: # keep\n  - {b: 1}\n  - {c: 2}\n  - [1, {d: [3]}]\n"],
+    ["a: # key\r\n  [{b: 1, c: 2}] # v\r\n", "a[0].b", undefined, "a: # key\r\n  - c: 2 # v\r\n"],
+    ["a: {b: [{c: 1}], d: [x]}", "a.b[0].c", 9, "a:\n  b:\n    - c: 9\n  d: [x]"],
+    ["a: [{b: [1, 2]}, 3]\n", "a[0].b[1]", 9, "a:\n  - b: [1, 9]\n  - 3\n"],
+    ["a: [[p, q], b] # keep\n", "a[0][1]", "x", "a: [[p, x], b] # keep\n"],
+    ["a: [[p, q], b] # keep\n", "a[0]", "x", "a: [x, b] # keep\n"],
+    ["a:\n  - [p, {b: 1}]\n", "a[0][0]", "x", "a:\n  - [x, {b: 1}]\n"],
+    ["a: &a one\nb: [*a, two]\n", "b[1]", { k: 1 }, "a: &a one\nb:\n  - *a\n  - k: 1\n"],
+    ["b: [&a one, {c: *a}]\n", "b[+]", { k: 1 }, "b:\n  - &a one\n  - {c: *a}\n  - k: 1\n"],
+  ] as const)(`edits below the flow list in %j at %s (${mode})`, async (source, key, value, expected) => {
+    expect(await prepare(source, key, value === undefined ? "unset" : "set", value)).toEqual(
+      Result.succeed(expected),
+    );
+  });
+  const x = "# top\ntls: {  cert: false,  'k y':  \"x # y\", p: [1, two] } # tail\nz: 1\n";
+  test.each([
+    [x, "tls.cert", true, `# top\ntls: # tail\n  cert: true\n  'k y': "x # y"\n  p: [1, two]\nz: 1\n`],
+    [x, "tls.p[1]", 2, `# top\ntls: # tail\n  cert: false\n  'k y': "x # y"\n  p: [1, 2]\nz: 1\n`],
+    [x, "tls.p[+]", 2, `# top\ntls: # tail\n  cert: false\n  'k y': "x # y"\n  p: [1, two, 2]\nz: 1\n`],
+    [x, "tls.cert", undefined, `# top\ntls: # tail\n  'k y': "x # y"\n  p: [1, two]\nz: 1\n`],
+    [x, "tls", undefined, "# top\nz: 1\n"],
+    [x, "tls", { a: 1 }, "# top\ntls: # tail\n  a: 1\nz: 1\n"],
+    ["a: {b: 1}", "a.c.d", 2, "a:\n  b: 1\n  c:\n    d: 2"],
+    ["a: {b: 1} # c\n", "a.b", undefined, "a: {} # c\n"],
+    ['a: {"b":{"c":1,"d":2}}\r\n', "a.b.c", 3, 'a:\r\n  "b":\r\n    "c": 3\r\n    "d": 2\r\n'],
+    ["a: # key\n  {b: 1, c: 2} # value\n", "a.b", 3, "a: # key\n  b: 3 # value\n  c: 2\n"],
+    [
+      "a:\n  - {b: 1, c: {d: 2}} # i\n  - e\n",
+      "a[0].c.d",
+      3,
+      "a:\n  - b: 1 # i\n    c:\n      d: 3\n  - e\n",
+    ],
+    ["a:\n  - {b: 1, c: 2}\n", "a[0].b", undefined, "a:\n  - c: 2\n"],
+    [
+      "x: &x {k: 1}\na: {<<: *x, b: &b v, c: *b}\n",
+      "a.d",
+      2,
+      "x: &x {k: 1}\na:\n  <<: *x\n  b: &b v\n  c: *b\n  d: 2\n",
+    ],
+    ["a: {b: null}\n", "a.b.c", 1, "a:\n  b:\n    c: 1\n"],
+    ["a:\n  {b: 1, c: 2} # v\n", "a.b", undefined, "a:\n  c: 2 # v\n"],
+    ["a:\n  {b: 1} # v\n", "a.b", undefined, "a:\n  {} # v\n"],
+    ["a:\n  - {b: 1, c: 2} # i\n", "a[0].b", undefined, "a:\n  - c: 2 # i\n"],
+    ["a:\n  - {b: 1} # i\n", "a[0].b", undefined, "a:\n  - {} # i\n"],
+    ["a: {b: 1} # keep\n", "a.c", undefined, "a: {b: 1} # keep\n"],
+    ["a: { } # none\n", "a.b", 1, "a: # none\n  b: 1\n"],
+  ] as const)(`edits below the flow mapping in %j at %s (${mode})`, async (source, key, value, expected) => {
+    expect(await prepare(source, key, value === undefined ? "unset" : "set", value)).toEqual(
+      Result.succeed(expected),
+    );
+  });
+  test.each([
+    ["x: &x 1\na: {b: *x}\n", "a.b", "anchor-or-alias"],
+    ["a: &a {b: 1}\n", "a.b", "anchor-or-alias"],
+    ["a: {b: {c: &c 1}} # keep\n", "a.b", "anchor-in-subtree"],
+    ["a: {b: 1} # keep\n", "a.b.c", "scalar-parent"],
+    ["x: &x {k: 1}\na: {<<: *x}\n", "a.k", "merged-key"],
+    ["a: [[{b: 1}], c] # keep\n", "a[0][0].b", "flow-collection"],
+    ["a:\n  - [b, {c: 1}] # keep\n", "a[0][1].c", "flow-collection"],
+    ["a:\n  - [] # keep\n", "a[0][+]", "flow-collection"],
+    ["a: [{b: &b 1}, *b] # keep\n", "a[0]", "anchor-in-subtree"],
+    ["a: [&b {c: 1}, d] # keep\n", "a[0].c", "anchor-or-alias"],
+    ["a: &a {c: 1}\nb: [*a]\n", "b[0].c", "anchor-or-alias"],
+  ])(`refuses an unsafe edit in the flow collection of %j at %s (${mode})`, async (source, key, reason) => {
+    const result = await prepare(source, key, reason === "merged-key" ? "unset" : "set", 9);
+    expect(Result.isFailure(result) && result.failure.issues[0]?.reason).toBe(reason);
   });
   const merged = "a: &base\n  image: ubuntu\n  env:\n    X: one\n    Y: two\nweb:\n  <<: *base # defaults\n";
   test.each([
@@ -492,13 +571,6 @@ for (const mode of ["landofile", "config"] as const) {
       message: expect.stringContaining(origin),
       suggestion: expect.stringContaining("lando config edit"),
     });
-  });
-  test.each([
-    ["a: &a one\nb: [*a, two]\n", "b[1]"],
-    ["b: [&a one, two]\n", "b[+]"],
-  ])("does not expand away references in %s", async (source, key) => {
-    const result = await prepare(source, key, "set", { k: 1 });
-    expect(Result.isFailure(result) && result.failure.issues[0]?.reason).toBe("anchor-or-alias");
   });
   describe(`${mode} verified offset edits`, () => {
     if (mode === "config") {
@@ -716,18 +788,18 @@ test.each<{
   readonly tree?: Record<string, unknown>;
 }>([
   {
-    source: "# keep\nservices:\n  web:\n    routes: [[hunter2], two] # r\n",
-    key: "services.web.routes[0]",
+    source: "# keep\nservices:\n  web:\n    routes: [[{ k: hunter2 }], two] # r\n",
+    key: "services.web.routes[0][0].k",
     reason: "flow-collection",
-    path: ["services", "web", "routes"],
-    replaces: "services.web.routes",
+    path: ["services", "web", "routes", 0],
+    replaces: "services.web.routes[0]",
   },
   {
-    source: "# keep\na:\n  - key: [[1]]\n",
-    key: "a[0].key[0]",
+    source: "# keep\na:\n  - key: [[{ k: 1 }]]\n",
+    key: "a[0].key[0][0].k",
     reason: "flow-collection",
-    path: ["a", 0, "key"],
-    replaces: "a[0].key",
+    path: ["a", 0, "key", 0],
+    replaces: "a[0].key[0]",
   },
   {
     source: "# keep\na:\n  - key: !reset\n",
@@ -753,11 +825,11 @@ test.each<{
   { source: "# keep\na:\n  b: &shared.default v\n", key: "a", reason: "anchor-in-subtree", path: ["a"] },
   // Replacing `s.a` splices cleanly, but the result lacks `extra`, so the verifier rejects the suggestion.
   {
-    source: "# keep\ns:\n  a: [[1]]\n",
-    key: "s.a[0]",
+    source: "# keep\ns:\n  a: [[{ k: 1 }]]\n",
+    key: "s.a[0][0].k",
     reason: "flow-collection",
-    path: ["s", "a"],
-    tree: { s: { a: [[1]] }, extra: 1 },
+    path: ["s", "a", 0],
+    tree: { s: { a: [[{ k: 1 }]] }, extra: 1 },
   },
   {
     source: "# keep\na:\n  b: |\n    x\n",

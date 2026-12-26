@@ -11,7 +11,6 @@ export const spec = {
   streamingMode: "live",
   flags: {
     service: { type: "string", description: "Target database service." },
-    yes: { type: "boolean", default: false, description: "Skip confirmation prompts." },
   },
   args: {
     file: { type: "string", required: true, description: "Dump file to import.", stdio: "stdin" },

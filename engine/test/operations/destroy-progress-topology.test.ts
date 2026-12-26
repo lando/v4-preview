@@ -196,6 +196,10 @@ describe("destroy progress topology", () => {
     expect(byTag(harness.events, "post-destroy")).toMatchObject([
       { evidence: "applied", outcome: "destroyed", app },
     ]);
+    expect(byTag(harness.events, "task.tree.complete")[0]).toMatchObject({
+      parentId,
+      summary: "test-destroy destroyed",
+    });
     expect(byTag(harness.events, "task.tree.start")[0]).toMatchObject({
       parentId,
       label: "Destroy test-destroy",
@@ -206,6 +210,24 @@ describe("destroy progress topology", () => {
       ],
     });
     expect(result.app).toBe("test-destroy");
+  });
+
+  test("reports an unchanged destroy tree when the provider reports no-op", async () => {
+    // Given: an applied destroy whose provider removes nothing.
+    const harness = makeHarness({
+      bringDownOutcome: { kind: "no-op", reason: "no-applied-plan" },
+    });
+
+    // When: the real destroy operation runs.
+    const result = await runDestroyTarget(harness);
+
+    // Then: the result, tree summary, and closing event agree nothing was removed.
+    const parentId = destroyTreeId(String(plan.id));
+    expect(result.outcome).toBe("unchanged");
+    expect(byTag(harness.events, "task.tree.complete")).toMatchObject([
+      { parentId, summary: "test-destroy unchanged" },
+    ]);
+    expect(byTag(harness.events, "post-destroy")).toMatchObject([{ outcome: "unchanged" }]);
   });
 
   test("omits file-sync and snapshots children on the default path", async () => {
@@ -548,7 +570,7 @@ describe("destroy progress topology", () => {
     const reason = new ProxyError({
       message: "Router service missing is not installed.",
       proxyId: "missing",
-      remediation: "Install a RouterService plugin or configure `defaultRouterService` to an installed id.",
+      remediation: "Install a RouterService plugin or configure `defaultRouter` to an installed id.",
     });
     const router = makeUnavailableRouter(reason);
     const harness = makeHarness({ router });
@@ -579,7 +601,7 @@ describe("destroy progress topology", () => {
       new ProxyError({
         message: "Router service missing is not installed.",
         proxyId: "missing",
-        remediation: "Install a RouterService plugin or configure `defaultRouterService` to an installed id.",
+        remediation: "Install a RouterService plugin or configure `defaultRouter` to an installed id.",
       }),
       (owner) => Effect.sync(() => void withdrawn.push(String(owner.id))),
     );

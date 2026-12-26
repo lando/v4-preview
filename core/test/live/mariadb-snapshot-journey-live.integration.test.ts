@@ -3,7 +3,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
-import { retireTempRoots } from "@lando/engine/testing/temp-root-retirement";
+import { markTempRootDirectory, retireTempRoots } from "@lando/engine/testing/temp-root-retirement";
 import { CommandResultEnvelope } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import { databaseTransferFixture } from "./database-transfer-fixture.ts";
@@ -47,6 +47,7 @@ for (const provider of providers) {
     async () => {
       if (provider.socketPath === undefined) throw new Error(`A live ${provider.id} socket is required.`);
       const directory = await mkdtemp(join(tmpdir(), `lando-mariadb-journey-${provider.id}-`));
+      await markTempRootDirectory(directory);
       const env = {
         ...process.env,
         LANDO_USER_CONF_ROOT: join(directory, "config"),
@@ -54,7 +55,7 @@ for (const provider of providers) {
         LANDO_USER_CACHE_ROOT: join(directory, "cache"),
         LANDO_SYSTEM_PLUGIN_ROOT: join(directory, "system-plugins"),
         LANDO_PROVIDER: provider.id,
-        LANDO_CONFIG__default_provider_id: provider.id,
+        LANDO_CONFIG__default_provider: provider.id,
         LANDO_TEST_PODMAN_SOCKET: provider.id === "podman" ? provider.socketPath : undefined,
         LANDO_TEST_DOCKER_SOCKET: provider.id === "docker" ? provider.socketPath : undefined,
         LANDO_TEST_WINDOWS_DOCKER_SOCKET: undefined,
@@ -84,11 +85,11 @@ for (const provider of providers) {
             join(root, ".lando.yml"),
             [
               `name: ${name}`,
-              "runtime: 4",
               `provider: ${provider.id}`,
-              "agentEnv: false",
+              "agentEnv:",
+              "  enabled: false",
               "sshAgent:",
-              "  sidecar: true",
+              "  mode: managed",
               "gpgAgent:",
               "  forward: false",
               "router:",

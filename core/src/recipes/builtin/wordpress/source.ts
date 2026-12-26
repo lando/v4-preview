@@ -1,6 +1,21 @@
 import type { RecipeSource } from "@lando/sdk/schema";
-import { composerTool, phpOption } from "../source-php.ts";
-import { defaultRoutes, redisOption } from "../source-web.ts";
+import { phpOption } from "../source-php.ts";
+import {
+  wordpressAppserver,
+  wordpressCronSchedule,
+  wordpressOptions,
+  wordpressRedisVariant,
+  wordpressTooling,
+} from "../source-wordpress.ts";
+
+/** WP-CLI reads `--extra-php` from standard input and copies it into wp-config.php. */
+const wpConfigCommand = [
+  "printf '%s\\n'",
+  `"define( 'WP_HOME', getenv( 'WP_HOME' ) );"`,
+  `"define( 'WP_SITEURL', getenv( 'WP_HOME' ) );"`,
+  `"define( 'DISABLE_WP_CRON', (bool) getenv( 'DISABLE_WP_CRON' ) );" |`,
+  'wp config create --dbname="$DB_NAME" --dbuser="$DB_USER" --dbpass="$DB_PASSWORD" --dbhost="$DB_HOST" --extra-php "$@"',
+].join(" ");
 
 export const source = {
   id: "wordpress",
@@ -9,80 +24,49 @@ export const source = {
   version: "0.1.0",
   authors: ["Lando Core Team"],
   tags: ["wordpress", "php", "mariadb"],
-  options: {
-    php: phpOption,
-    redis: redisOption,
-    cron: {
-      type: { kind: "boolean" },
-      default: false,
-      prompt: { message: "Run WordPress cron every five minutes?" },
-    },
-  },
+  options: { php: phpOption, ...wordpressOptions },
   config: {
-    runtime: 4,
+    lando: "^4",
     primary: "appserver",
     services: {
       appserver: {
-        type: "php:{{ recipe.php }}",
-        framework: "wordpress",
+        ...wordpressAppserver,
         uploadDirs: ["wp-content/uploads"],
-        port: 80,
-        depends_on: ["database"],
-        routes: defaultRoutes,
+        environment: { WP_HOME: "{{ service.url }}" },
       },
       database: { type: "mariadb" },
     },
     tooling: {
-      wp: {
+      ...wordpressTooling,
+      "wp-config": {
         service: "appserver",
-        description: "Run WP-CLI inside the appserver service.",
-        cmds: ["wp"],
+        description: "Create wp-config.php with Lando's database settings and site URL.",
+        // A secret-store password cannot be bound in a list command, and `env` needs no shell quoting.
+        env: {
+          DB_NAME: "{{ services.database.creds.database }}",
+          DB_USER: "{{ services.database.creds.user }}",
+          DB_PASSWORD: "{{ services.database.creds.password }}",
+          DB_HOST: "database:{{ services.database.port }}",
+        },
+        cmd: wpConfigCommand,
         wrapper: true,
       },
-      "wp-install": {
-        service: "appserver",
-        description: "Install WordPress at the URL Lando publishes.",
-        cmd: ["wp", "core", "install", "--url={{ services.appserver.url }}"],
-        wrapper: true,
-      },
-      "wp-replace-url": {
-        service: "appserver",
-        description: "Replace an imported site URL with the one Lando publishes.",
-        args: { from: { required: true, description: "URL the imported database uses." } },
-        cmd: [
-          "wp",
-          "search-replace",
-          "{{ args.from }}",
-          "{{ services.appserver.url }}",
-          "--all-tables",
-          "--skip-columns=guid",
-        ],
-      },
-      composer: composerTool,
     },
   },
   variants: [
     {
-      when: "{{ options.cron }}",
+      when: "{{ recipe.cron }}",
       config: {
         services: {
-          appserver: {
-            schedule: [
-              {
-                name: "wp-cron",
-                every: "*/5 * * * *",
-                run: ["wp", "cron", "event", "run", "--due-now"],
-                user: "www-data",
-              },
-            ],
-          },
+          appserver: { schedule: wordpressCronSchedule, environment: { DISABLE_WP_CRON: "true" } },
         },
       },
     },
+    wordpressRedisVariant,
+  ],
+  messages: [
     {
-      when: "{{ options.redis }}",
-      config: { services: { appserver: { depends_on: ["cache"] }, cache: { type: "redis" } } },
+      text: "Inside the new app directory, run 'lando start', 'lando wp core download', and 'lando wp-config'. Then run 'lando wp-install' with --title, --admin_user, and --admin_email.",
     },
   ],
-  messages: [{ text: "Run 'lando start' inside the new app directory to bring WordPress up." }],
 } as const satisfies RecipeSource;

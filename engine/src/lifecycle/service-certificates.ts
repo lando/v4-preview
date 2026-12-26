@@ -30,7 +30,7 @@ import { X509Certificate } from "node:crypto";
 import { chmod, mkdir, readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
-import { prepareCertificatePair } from "@lando/sdk/certificates";
+import { currentCertificatePair, prepareCertificatePair } from "@lando/sdk/certificates";
 import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
 import { CaError, isErrnoCode } from "@lando/sdk/errors";
@@ -229,9 +229,18 @@ export const stampPreparedCertificates = Effect.fn("ServiceCertificates.stamp")(
   return { ...plan, services };
 });
 
-export const prepareServiceCertificates = Effect.fn("ServiceCertificates.prepare")(function* <
-  P extends AppPlanBase,
->(plan: P): Effect.fn.Return<{ readonly plan: P; readonly certificates: PreparedCertificates }, CaError> {
+/** Stands in for the digest of a certificate that is still to be issued, so it matches no container. */
+const NOT_ISSUED = "not-issued";
+
+/** With `project`, nothing is issued or written, and `due` names the services that get a new certificate. */
+const prepareCertificates = Effect.fnUntraced(function* <P extends AppPlanBase>(
+  plan: P,
+  mode: "apply" | "project",
+): Effect.fn.Return<
+  { readonly plan: P; readonly certificates: PreparedCertificates; readonly due: ReadonlyArray<string> },
+  CaError
+> {
+  const due: string[] = [];
   const ownerKey = routeOwnerFromPlan(plan).ownerKey;
   const prepared = new Map<string, PreparedCertificate>();
   const withCerts = Object.values(plan.services).flatMap((service) =>
@@ -241,7 +250,7 @@ export const prepareServiceCertificates = Effect.fn("ServiceCertificates.prepare
     localRootBinds(service).map((bind) => ({ name: service.name, ...bind })),
   );
   if (withCerts.length === 0 && trusting.length === 0)
-    return { plan, certificates: certificateProof(ownerKey, prepared, undefined) };
+    return { plan, certificates: certificateProof(ownerKey, prepared, undefined), due };
   const certsDir = yield* resolveCertsDir();
   const localCaPath = localCaCertificatePath(certsDir, ownerKey);
 
@@ -298,7 +307,7 @@ export const prepareServiceCertificates = Effect.fn("ServiceCertificates.prepare
         new CaError({
           message: `Service ${name} was planned for certificate authority ${certs.caId}, but the active certificate authority is ${ca.id}.`,
           caId: ca.id,
-          remediation: `Keep exactly one certificate authority plugin enabled, then retry. Use certs: false on ${name} to run it without a generated certificate.`,
+          remediation: `Keep exactly one certificate authority plugin enabled, then retry. Set services.${name}.tls.cert to false to run it without a generated certificate.`,
         }),
       );
     }
@@ -325,16 +334,27 @@ export const prepareServiceCertificates = Effect.fn("ServiceCertificates.prepare
           }),
       ),
     );
+    const request = {
+      spec: { cn: certs.cn, sans: certs.sans },
+      root,
+      subject: `service ${name}`,
+      ...(existingCertificate !== undefined && existingKey !== undefined
+        ? { existing: { certificate: existingCertificate, privateKey: Redacted.make(existingKey) } }
+        : {}),
+    };
+    if (mode === "project") {
+      const current = yield* currentCertificatePair(request);
+      if (current === undefined) due.push(name);
+      prepared.set(service.name, {
+        certs: { ...certs, sans: [...certs.sans] },
+        ...paths,
+        identity: current === undefined ? NOT_ISSUED : sha256Hex(current.certificate),
+      });
+      continue;
+    }
     const pair = yield* prepareCertificatePair(
       { id: ca.id, issueCert: (spec) => ca.issueCert(spec).pipe(mapFailures(issueError)) },
-      {
-        spec: { cn: certs.cn, sans: certs.sans },
-        root,
-        subject: `service ${name}`,
-        ...(existingCertificate !== undefined && existingKey !== undefined
-          ? { existing: { certificate: existingCertificate, privateKey: Redacted.make(existingKey) } }
-          : {}),
-      },
+      request,
     );
     switch (pair.source) {
       case "reused":
@@ -386,16 +406,29 @@ export const prepareServiceCertificates = Effect.fn("ServiceCertificates.prepare
   const localCa =
     trusting.length === 0
       ? undefined
-      : yield* prepareLocalRootFiles(
-          authority,
-          { certsDir, localCaPath },
-          trusting,
-          root,
-          withCerts.length === 0,
-        );
+      : yield* prepareLocalRootFiles(authority, { certsDir, localCaPath }, trusting, {
+          rootRead: root,
+          optional: withCerts.length === 0,
+          mode,
+        });
   const certificates = certificateProof(ownerKey, prepared, localCa);
-  return { plan: yield* stampPreparedCertificates(plan, certificates), certificates };
+  return { plan: yield* stampPreparedCertificates(plan, certificates), certificates, due };
 });
+
+export const prepareServiceCertificates = Effect.fn("ServiceCertificates.prepare")(
+  <P extends AppPlanBase>(
+    plan: P,
+  ): Effect.Effect<{ readonly plan: P; readonly certificates: PreparedCertificates }, CaError> =>
+    Effect.map(prepareCertificates(plan, "apply"), ({ plan, certificates }) => ({ plan, certificates })),
+);
+
+/** The plan `prepareServiceCertificates` would give and the services it would issue for. Only reads. */
+export const projectServiceCertificates = Effect.fn("ServiceCertificates.project")(
+  <P extends AppPlanBase>(
+    plan: P,
+  ): Effect.Effect<{ readonly plan: P; readonly due: ReadonlyArray<string> }, CaError> =>
+    Effect.map(prepareCertificates(plan, "project"), ({ plan, due }) => ({ plan, due })),
+);
 
 /**
  * Keep each file written from the local root equal to the root the authority reports now.
@@ -413,8 +446,15 @@ const prepareLocalRootFiles = Effect.fnUntraced(function* (
     readonly source: string;
     readonly injected: ReadonlyArray<InjectedCaFile>;
   }>,
-  rootRead: string | undefined,
-  optional: boolean,
+  {
+    rootRead,
+    optional,
+    mode,
+  }: {
+    readonly rootRead: string | undefined;
+    readonly optional: boolean;
+    readonly mode: "apply" | "project";
+  },
 ): Effect.fn.Return<PreparedLocalCa | "withheld", CaError> {
   const dir = dirname(localCaPath);
   const resolved = yield* authority.pipe(
@@ -514,7 +554,7 @@ const prepareLocalRootFiles = Effect.fnUntraced(function* (
           }),
       ),
     );
-    if (existing !== content) {
+    if (existing !== content && mode === "apply") {
       yield* Effect.tryPromise(async () => {
         await mkdir(dir, { recursive: true, mode: 0o700 });
         await chmod(dir, 0o700);

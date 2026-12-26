@@ -1,7 +1,7 @@
 import { compiledValueError } from "@lando/landofile/compiled-sites";
 import { mapFailures } from "@lando/sdk/command-result";
 import type { ExpressionContext } from "@lando/sdk/expressions";
-import { LandofileShape, type ParsedPendingSite, type ValidationIssuePath } from "@lando/sdk/schema";
+import { NamedLandofile, type ParsedPendingSite, type ValidationIssuePath } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import { materializeServiceScopeSites, referencedServices } from "./landofile-scopes.ts";
 import type { PlannerIssue } from "./resolved-validation.ts";
@@ -43,7 +43,7 @@ export const pendingAfterSeeds = (
 };
 
 export const materializeWholeDocument = Effect.fnUntraced(function* (input: {
-  readonly landofile: LandofileShape;
+  readonly landofile: NamedLandofile;
   readonly landofilePath: string;
   readonly pendingSites: readonly ParsedPendingSite[];
   readonly context: ExpressionContext;
@@ -58,8 +58,10 @@ export const materializeWholeDocument = Effect.fnUntraced(function* (input: {
     deferredSites: pendingSites,
     context,
   });
-  const document = yield* Schema.decodeUnknownEffect(Schema.toType(LandofileShape))(scoped.document).pipe(
-    mapFailures((cause) => compiledValueError(cause, { filePath: landofilePath, pendingSites })),
+  const document = yield* Schema.decodeUnknownEffect(NamedLandofile)(scoped.document).pipe(
+    mapFailures((cause) =>
+      compiledValueError(cause, { filePath: landofilePath, value: scoped.document, pendingSites }),
+    ),
   );
   return { document, pendingSites: scoped.pendingSites };
 });

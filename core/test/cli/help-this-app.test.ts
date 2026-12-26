@@ -45,7 +45,7 @@ const writeFreshCache = async (
   fixture: Awaited<ReturnType<typeof makeAppFixture>>,
   commandAliases?: {
     readonly enabled?: boolean;
-    readonly disabled?: ReadonlyArray<string>;
+    readonly excludes?: ReadonlyArray<string>;
     readonly custom?: Readonly<Record<string, string>>;
   },
 ): Promise<void> => {

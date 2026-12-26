@@ -220,7 +220,7 @@ for (const phase of phases) {
               {
                 name: planned.name,
                 services: {},
-                sshAgent: { sidecar: false },
+                sshAgent: { mode: "host" },
                 gpgAgent: { forward: true },
               },
               planned.root,
@@ -231,7 +231,7 @@ for (const phase of phases) {
           Effect.provideService(
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
-              ...harness.runtimeProviderRegistry,
+              base: harness.runtimeProviderRegistry,
               select: () =>
                 Effect.succeed({
                   ...provider,

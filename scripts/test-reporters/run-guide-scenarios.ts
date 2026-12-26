@@ -1,15 +1,19 @@
 #!/usr/bin/env bun
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
-import { MissingLiveTestBinaryError, type TrackTestChild, runWithLiveTestRoots } from "../live-test-roots.ts";
+import { LiveTestBinaryError } from "../live-test-binary.ts";
+import { type TrackTestChild, runWithLiveTestRoots } from "../live-test-roots.ts";
+import { withLiveTestAdmission } from "../test-live-environment.ts";
 import { withRunnerOwnedTestRoots } from "../test-preload-roots.ts";
+import { testResultsFlags } from "../test-results.ts";
 import {
   type ExpandGuideSelectionOptions,
   INCLUDE_CHANGED_FLAG,
+  INCLUDE_DEFERRED_FLAG,
   collectChangedNonSmokeE2eFiles,
 } from "./changed-e2e-selection.ts";
+import { GENERATED_GUIDES, selectGuideE2eShard } from "./guide-e2e-shards.ts";
 import { rewriteScenarioSourceMappedOutput } from "./scenario-source-mapper.ts";
-import { GENERATED_GUIDES, selectSmokeE2eShard } from "./smoke-e2e-shards.ts";
 
 export const LIVE_OUTPUT_ENV = "LANDO_GUIDE_SCENARIO_LIVE_OUTPUT";
 export const LIVE_OUTPUT_BANNER =
@@ -21,6 +25,7 @@ export const liveOutputEnabled = (env: Readonly<Record<string, string | undefine
   env[LIVE_OUTPUT_ENV] === "1";
 
 export const SMOKE_E2E_FLAG = "--smoke-e2e";
+const E2E_FLAG = "--e2e";
 const NON_LIVE_FLAG = "--non-live";
 const SMOKE_E2E_TEST_NAME_PATTERN = "--test-name-pattern=@smoke.*\\[e2e\\]";
 const E2E_TEST_NAME_PATTERN = "--test-name-pattern=\\[e2e\\]";
@@ -52,8 +57,11 @@ const collectScenarioFiles = async (
   return files.sort();
 };
 
-export const collectSmokeE2eFiles = (root: string): Promise<readonly string[]> =>
+const collectSmokeE2eFiles = (root: string): Promise<readonly string[]> =>
   collectScenarioFiles(root, isSmokeE2eScenario);
+
+export const collectE2eFiles = (root: string): Promise<readonly string[]> =>
+  collectScenarioFiles(root, hasExplicitE2eLayer);
 
 const asPathArgs = (files: readonly string[]): readonly string[] => files.map((file) => `./${file}`);
 
@@ -77,6 +85,36 @@ const takeShard = (
   return { shard: { flag, index, count }, rest };
 };
 
+const expandE2eSelection = async (
+  args: ReadonlyArray<string>,
+  root: string,
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<ReadonlyArray<string>> => {
+  if (args.includes(NON_LIVE_FLAG) || args.includes(SMOKE_E2E_FLAG)) {
+    throw new Error(`${E2E_FLAG} cannot be combined with ${NON_LIVE_FLAG} or ${SMOKE_E2E_FLAG}.`);
+  }
+  // Without it every selected scenario skips itself and the run passes.
+  if (env.LANDO_GUIDE_E2E !== "1") throw new Error(`${E2E_FLAG} requires LANDO_GUIDE_E2E=1.`);
+  const { shard, rest: bunArgs } = takeShard(
+    args.filter((arg) => arg !== E2E_FLAG),
+    E2E_FLAG,
+  );
+  const files = await collectE2eFiles(root);
+  if (files.length === 0) {
+    throw new Error(
+      `${E2E_FLAG} found no [e2e] scenarios under ${GENERATED_GUIDES}; run \`bun run codegen\` first`,
+    );
+  }
+  if (shard === undefined) return [...asPathArgs(files), E2E_TEST_NAME_PATTERN, ...bunArgs];
+  if (files.length < shard.count) {
+    throw new Error(
+      `${E2E_FLAG} found ${files.length} [e2e] scenarios for ${shard.count} shards; lower the shard count`,
+    );
+  }
+  const selected = await selectGuideE2eShard({ root, inventory: files, files, shard });
+  return [...asPathArgs(selected), E2E_TEST_NAME_PATTERN, ...bunArgs];
+};
+
 export const expandGuideSelection = async (
   args: ReadonlyArray<string>,
   root: string,
@@ -86,9 +124,14 @@ export const expandGuideSelection = async (
   const nonLive = args.includes(NON_LIVE_FLAG);
   const smokeE2e = args.includes(SMOKE_E2E_FLAG);
   const includeChanged = args.includes(INCLUDE_CHANGED_FLAG);
+  const includeDeferred = args.includes(INCLUDE_DEFERRED_FLAG);
   if (includeChanged && (!smokeE2e || nonLive)) {
     throw new Error(`${INCLUDE_CHANGED_FLAG} can only be used with ${SMOKE_E2E_FLAG}.`);
   }
+  if (includeDeferred && !includeChanged) {
+    throw new Error(`${INCLUDE_DEFERRED_FLAG} can only be used with ${INCLUDE_CHANGED_FLAG}.`);
+  }
+  if (args.includes(E2E_FLAG)) return expandE2eSelection(args, root, env);
   if (!nonLive && !smokeE2e) return args;
   if (nonLive) {
     const { shard, rest } = takeShard(args, NON_LIVE_FLAG);
@@ -113,7 +156,9 @@ export const expandGuideSelection = async (
     return [...asPathArgs(files), shard.flag];
   }
   const { shard, rest: bunArgs } = takeShard(
-    args.filter((arg) => arg !== SMOKE_E2E_FLAG && arg !== INCLUDE_CHANGED_FLAG),
+    args.filter(
+      (arg) => arg !== SMOKE_E2E_FLAG && arg !== INCLUDE_CHANGED_FLAG && arg !== INCLUDE_DEFERRED_FLAG,
+    ),
     SMOKE_E2E_FLAG,
   );
   const smokeFiles = await collectSmokeE2eFiles(root);
@@ -124,7 +169,13 @@ export const expandGuideSelection = async (
   }
   const changedExtra = includeChanged
     ? await collectChangedNonSmokeE2eFiles(
-        { root, smokeFiles, env, reportDeferrals: shard === undefined || shard.index === 1 },
+        {
+          root,
+          smokeFiles,
+          env,
+          reportDeferrals: shard === undefined || shard.index === 1,
+          includeDeferred,
+        },
         options,
       )
     : { files: [], weights: new Map<string, number>() };
@@ -145,7 +196,13 @@ export const expandGuideSelection = async (
       `${SMOKE_E2E_FLAG} found ${smokeFiles.length} @smoke [e2e] scenarios for ${shard.count} shards; lower the shard count`,
     );
   }
-  const selected = await selectSmokeE2eShard(smokeFiles, root, shard, extraFiles, changedExtra.weights);
+  const selected = await selectGuideE2eShard({
+    root,
+    inventory: await collectE2eFiles(root),
+    files: smokeFiles,
+    shard,
+    extraWeights: changedExtra.weights,
+  });
   const smokeSet = new Set(smokeFiles);
   const shardExtra = selected.filter((file) => !smokeSet.has(file));
   if (shardExtra.length > 0) {
@@ -211,7 +268,12 @@ const runTests = async (
 ): Promise<number> => {
   const live = liveOutputEnabled(env);
   const proc = Bun.spawn({
-    cmd: [process.execPath, "test", ...guideScenarioTestArgs(args, env)],
+    cmd: [
+      process.execPath,
+      "test",
+      ...testResultsFlags("guide-scenarios", env),
+      ...guideScenarioTestArgs(args, env),
+    ],
     cwd: process.cwd(),
     env,
     stdout: "pipe",
@@ -258,13 +320,14 @@ const main = async (): Promise<never> => {
     },
   });
   const live = process.env.LANDO_GUIDE_E2E === "1";
+  const env = withLiveTestAdmission(process.env, isE2eRun(args, process.env));
   let exitCode = 1;
   try {
-    exitCode = await withRunnerOwnedTestRoots({ env: process.env, live }, (env) =>
+    exitCode = await withRunnerOwnedTestRoots({ env, live }, (env) =>
       runWithLiveTestRoots({ live, cwd, env }, (childEnv, track) => runTests(args, childEnv, track)),
     );
   } catch (error) {
-    if (!(error instanceof MissingLiveTestBinaryError)) throw error;
+    if (!(error instanceof LiveTestBinaryError)) throw error;
     console.error(error.message);
   }
   // Bun's empty-write callback can precede flushing; end both streams before exiting.

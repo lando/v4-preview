@@ -15,12 +15,14 @@ import { AbsolutePath, AppId, type AppPlan, PortablePath, ProviderId, ServiceNam
 import type { Redactor } from "@lando/sdk/secrets";
 import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Cause, Deferred, Effect, Exit, Fiber, Option, Stream } from "effect";
+import type { EngineHttpRequest } from "../src/engine-api.ts";
+import { volumeInUseRemediation } from "../src/ephemeral-data-helpers.ts";
 import { echoHelperPull } from "./helper-pull-support.ts";
 import { FakeEngine } from "./support/fake-engine.ts";
 
 const passthroughRedactor = {
   redactString: (value: string) => value,
-  redactPrefix: (value: string) => value,
+  redactPrefix: (value: string) => ({ text: value, open: undefined }),
   redactValue: (value: unknown) => value,
 } satisfies Redactor;
 
@@ -402,7 +404,7 @@ describe("provider data plane", () => {
   });
 
   test.each([204, 404, 500, "transport failure"] as const)(
-    "rolls back a committed snapshot and preserves the inspect error when deletion returns %s",
+    "rolls back a committed snapshot and preserves the inspect error when deletion returns %p",
     async (deleteResult) => {
       // Given: commit succeeds but the following image inspection fails.
       const requests: string[] = [];
@@ -703,6 +705,63 @@ describe("provider data plane", () => {
       );
     }
   }
+
+  test.each([
+    ["a volume's root", {}, undefined],
+    ["a directory in a volume", { subpath: "staged" }, ["1.45"]],
+  ] as const)("asks Docker for the API that honors the mount of %s", async (_name, part, floors) => {
+    let create: EngineHttpRequest | undefined;
+    const engine = new FakeEngine();
+    engine.observers.set("container.create", (request) => {
+      create = request;
+    });
+    const provider = makeProviderDataPlane({
+      providerId: "test",
+      api: engine.api,
+      capabilities: { volumeSnapshot: "none" },
+      redactor: passthroughRedactor,
+    });
+    const owned = makeAppPlanFixture({
+      ...plan,
+      identity: { appRoot: AbsolutePath.make("/canonical/app"), ownerKey: "canonical-app" },
+      stores: [{ name: "data", scope: "app", kind: "data" }],
+      primaryService: plan.primaryService,
+    });
+    const mount = {
+      type: "volume",
+      store: "data",
+      target: PortablePath.make("/data"),
+      readOnly: false,
+    } as const;
+    await Effect.runPromise(
+      Effect.scoped(
+        provider.run({
+          owner: { app: appId, plan: owned },
+          image: "alpine:3.20",
+          command: ["true"],
+          mounts: [{ ...mount, ...part }],
+        }),
+      ),
+    );
+    expect(create?.minimumApiVersions).toEqual(floors);
+    expect(create?.body).toMatchObject({
+      HostConfig:
+        floors === undefined
+          ? { Binds: ["data:/data"] }
+          : {
+              Binds: [],
+              Mounts: [
+                {
+                  Type: "volume",
+                  Source: "data",
+                  Target: "/data",
+                  ReadOnly: false,
+                  VolumeOptions: { Subpath: "staged" },
+                },
+              ],
+            },
+    });
+  });
 
   test("preserves colon targets in ephemeral API Mounts", async () => {
     // Given
@@ -1035,7 +1094,7 @@ describe("provider data plane", () => {
     );
 
     expect(Exit.isFailure(restore)).toBe(true);
-    expect(Exit.isFailure(remove)).toBe(true);
+    expect(Exit.isSuccess(remove) ? remove.value : undefined).toEqual({ outcome: "changed" });
     expect(mutations).toEqual([]);
   });
 
@@ -1322,19 +1381,28 @@ describe("provider data plane", () => {
       capabilities: { volumeSnapshot: "none" },
       redactor: passthroughRedactor,
     });
+    if (status === 409) {
+      expect(
+        await Effect.runPromise(provider.removeVolume({ app: appId, store: "data" }, volumeGeneration)),
+      ).toEqual({
+        outcome: "in-use",
+        holders: [],
+      });
+      return;
+    }
     const result = await Effect.runPromise(
       provider.removeVolume({ app: appId, store: "data" }, volumeGeneration).pipe(Effect.result),
     );
     expect(result._tag).toBe("Failure");
     if (result._tag !== "Failure") return;
-    expect(result.failure).toBeInstanceOf(VolumeOperationError);
-    if (!(result.failure instanceof VolumeOperationError)) throw new Error("Expected volume failure");
-    expect(result.failure.operation).toBe("removeVolume");
-    if (status === 409) expect(result.failure.inUseBy).toEqual([]);
-    else expect(result.failure).not.toHaveProperty("inUseBy");
-    if (reason === undefined) {
-      expect(result.failure.details).toMatchObject({ status: 500 });
-    } else {
+    expect(result.failure).toMatchObject({
+      _tag: "VolumeOperationError",
+      operation: "removeVolume",
+      store: "data",
+      details: { name: "data", status: 500, body },
+    });
+    expect(result.failure).not.toHaveProperty("inUseBy");
+    if (reason !== undefined) {
       expect(result.failure.message).toContain(reason);
       expect(result.failure.remediation).toContain("Wait for any running data operation to finish");
       expect(result.failure.remediation).toContain(
@@ -1342,6 +1410,34 @@ describe("provider data plane", () => {
       );
       expect(result.failure.remediation).not.toContain("cannot verify");
     }
+  });
+
+  test("removeVolume preserves holders and in-use remediation on a non-409 in-use failure", async () => {
+    const engine = new FakeEngine().fail("volume.delete", { status: 500, body: "volume is in use" });
+    engine.assets.volumes.set("data", {
+      Name: "data",
+      Labels: { "dev.lando.volume-instance": volumeGeneration },
+    });
+    engine.seedContainer("running-holder", { Image: "fixture", HostConfig: { Binds: ["data:/data"] } });
+    const provider = makeProviderDataPlane({
+      providerId: "test",
+      api: engine.api,
+      capabilities: { volumeSnapshot: "none" },
+      redactor: passthroughRedactor,
+    });
+    const result = await Effect.runPromise(
+      provider.removeVolume({ app: appId, store: "data" }, volumeGeneration).pipe(Effect.result),
+    );
+    expect(result._tag).toBe("Failure");
+    if (result._tag !== "Failure") return;
+    expect(result.failure).toMatchObject({
+      _tag: "VolumeOperationError",
+      operation: "removeVolume",
+      store: "data",
+    });
+    expect(result.failure.message).toContain("running-holder");
+    expect(result.failure.remediation).toBe(volumeInUseRemediation(passthroughRedactor));
+    expect(result.failure).not.toHaveProperty("inUseBy");
   });
 
   test("allows restore only while the elected witness generation still matches", async () => {

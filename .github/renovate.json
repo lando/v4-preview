@@ -10,7 +10,7 @@
   "minimumReleaseAge": "3 days",
   "osvVulnerabilityAlerts": true,
   "constraints": {
-    "bun": "1.4.5"
+    "bun": "1.5.0"
   },
   "customManagers": [
     {
@@ -51,6 +51,12 @@
       "description": "The root workspace catalog is the only place the Effect version is written by hand. Upgrades need codegen and review, so they wait for approval on the Dependency Dashboard.",
       "matchPackageNames": ["effect"],
       "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Review js-yaml updates by hand so the SDK parity test keeps checking Lando 3 value semantics.",
+      "matchFileNames": ["sdk/package.json"],
+      "matchPackageNames": ["js-yaml"],
+      "enabled": false
     },
     {
       "description": "@opentui/core 0.8.1+ native packages statically link LGPL FFmpeg. Stay on 0.8.0 until https://github.com/anomalyco/opentui/issues/2088 ships a video-free build.",

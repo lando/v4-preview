@@ -7,7 +7,15 @@ import {
 } from "@lando/sdk/errors";
 import { runProbe } from "@lando/sdk/probe";
 import type { AppPlanBase, ServicePlan } from "@lando/sdk/schema";
-import type { CommandSpec, ExecChunk, ExecResult, ExecTarget, ProviderError } from "@lando/sdk/services";
+import type {
+  CommandSpec,
+  ExecChunk,
+  ExecContainerEnded,
+  ExecExit,
+  ExecResult,
+  ExecTarget,
+  ProviderError,
+} from "@lando/sdk/services";
 import { Clock, Duration, Effect, Ref, type Scope, Stream } from "effect";
 import {
   type EngineHttpApi,
@@ -17,6 +25,7 @@ import {
   isSuccessStatus,
 } from "../engine-api.ts";
 import { missingApi, missingService, parseEngineJson, serviceNotRunning } from "../engine-errors.ts";
+import { isEngineSilent } from "../engine-liveness.ts";
 import { observeExecTarget } from "../exec-refusal.ts";
 import { serviceContainerName } from "../plan.ts";
 import { httpResponseDetails, redactDetails, redactorFor } from "../redact.ts";
@@ -49,6 +58,10 @@ export interface ExecOptions {
   readonly containerId?: string;
   readonly onExecCreated?: (id: string) => void;
   readonly onExecStarted?: () => void;
+  /**
+   * Check for an ended container run only when the exit is missing or is 137.
+   */
+  readonly instanceEnded?: Effect.Effect<ExecContainerEnded | undefined>;
   /** A supervisor may keep draining to join the exec after its caller has stopped reading. */
   readonly outputCancelled?: () => boolean;
 }
@@ -59,6 +72,7 @@ interface ExecSession {
   readonly service: ServicePlan;
   readonly user?: string;
   readonly containerId?: string;
+  readonly instanceEnded?: Effect.Effect<ExecContainerEnded | undefined> | undefined;
 }
 
 const containerName = (plan: AppPlanBase, service: ServicePlan) => serviceContainerName(plan, service.name);
@@ -153,7 +167,9 @@ const createExec = Effect.fnUntraced(function* (
   // A container that does not exist answers 404. A stopped one is refused with 409 by Docker and
   // 500 by Podman, so only its observed state tells it apart from any other refusal.
   if (response.status === 404)
-    return yield* Effect.fail(serviceNotRunning(session.ctx, session.service.name, "absent"));
+    return yield* Effect.fail(
+      serviceNotRunning(session.ctx, { plan, service: session.service.name }, { containerState: "absent" }),
+    );
   if (!isSuccessStatus(response.status)) {
     const observed = yield* observeExecTarget(
       session.api,
@@ -162,7 +178,7 @@ const createExec = Effect.fnUntraced(function* (
     switch (observed._tag) {
       case "not-running":
         return yield* Effect.fail(
-          serviceNotRunning(session.ctx, session.service.name, observed.containerState),
+          serviceNotRunning(session.ctx, { plan, service: session.service.name }, observed.container),
         );
       case "inconclusive":
         return yield* Effect.fail(
@@ -191,67 +207,107 @@ const createExec = Effect.fnUntraced(function* (
   return execId;
 });
 
+type ExecInspection =
+  | { readonly _tag: "exited"; readonly exitCode: number }
+  | { readonly _tag: "running" }
+  | { readonly _tag: "unanswered"; readonly error: ServiceExecError };
+
 const inspectExecState = Effect.fnUntraced(function* (
   session: ExecSession,
   execId: string,
-): Effect.fn.Return<number | undefined, ExecError> {
+): Effect.fn.Return<ExecInspection, ExecError> {
   const response = yield* request(session, {
     method: "GET",
     path: `/exec/${encodeURIComponent(execId)}/json`,
   });
   if (response.status < 200 || response.status >= 300) {
-    yield* Effect.fail(
-      execFailure(session, {
+    return {
+      _tag: "unanswered",
+      error: execFailure(session, {
         message: `provider-${session.ctx.providerId} failed to inspect an exec session.`,
         details: httpResponseDetails(response),
       }),
-    );
+    };
   }
 
   const decoded = (yield* parseEngineJson(response, session.ctx, "exec.inspect")) as ExecInspectResponse;
-  if (decoded.Running === true) return undefined;
+  if (decoded.Running === true) return { _tag: "running" };
   const exitCode = decoded.ExitCode;
   if (typeof exitCode !== "number" || !Number.isInteger(exitCode) || exitCode < 0 || exitCode > 255) {
-    yield* Effect.fail(
+    return yield* Effect.fail(
       execFailure(session, {
         message: `provider-${session.ctx.providerId} exec inspect response did not include an exit code.`,
         details: httpResponseDetails(response),
       }),
     );
-    return 1;
   }
 
-  return exitCode;
+  return { _tag: "exited", exitCode };
 });
 
-const inspectExec = (session: ExecSession, execId: string): Effect.Effect<number, ExecError> =>
+// The kernel SIGKILLs every process in a container's pid namespace when the container's run ends.
+const KILLED_WITH_INSTANCE = 137;
+
+const exitWithInstance = (
+  session: ExecSession,
+  error: ServiceExecError,
+): Effect.Effect<ExecExit, ExecError> =>
+  (session.instanceEnded ?? Effect.succeed(undefined)).pipe(
+    Effect.flatMap((ended) =>
+      ended === undefined
+        ? Effect.fail(error)
+        : Effect.succeed({ exitCode: KILLED_WITH_INSTANCE, containerEnded: ended }),
+    ),
+  );
+
+// A command can also be SIGKILLed without its container run ending.
+const reportedExit = (session: ExecSession, exitCode: number): Effect.Effect<ExecExit> =>
+  exitCode !== KILLED_WITH_INSTANCE || session.instanceEnded === undefined
+    ? Effect.succeed({ exitCode })
+    : session.instanceEnded.pipe(
+        Effect.map(
+          (ended): ExecExit =>
+            ended === undefined ? { exitCode } : { exitCode: KILLED_WITH_INSTANCE, containerEnded: ended },
+        ),
+      );
+
+const inspectExec = (session: ExecSession, execId: string): Effect.Effect<ExecExit, ExecError> =>
   inspectExecState(session, execId).pipe(
-    Effect.flatMap((exitCode) =>
-      exitCode === undefined
-        ? Effect.fail(
+    Effect.flatMap((inspection) => {
+      switch (inspection._tag) {
+        case "exited":
+          return reportedExit(session, inspection.exitCode);
+        case "running":
+          return exitWithInstance(
+            session,
             execFailure(session, {
               message: "Podman exec stream ended while the command was still running.",
               details: { execId },
             }),
-          )
-        : Effect.succeed(exitCode),
-    ),
+          );
+        case "unanswered":
+          return exitWithInstance(session, inspection.error);
+        default:
+          return inspection satisfies never;
+      }
+    }),
   );
 
-type ExecPollOutcome = "running" | { readonly exitCode: number } | { readonly error: ExecError };
+type ExecPollOutcome = "running" | ExecExit | { readonly error: ExecError };
 
 const waitForExecCompletion = Effect.fnUntraced(function* (
   session: ExecSession,
   execId: string,
   responseStarted: Promise<void>,
-  completedExitCode: Ref.Ref<number | undefined>,
+  completedExit: Ref.Ref<ExecExit | undefined>,
   completionAbort: AbortController,
   lastOutputAt: Ref.Ref<number>,
-): Effect.fn.Return<void, ExecError> {
+): Effect.fn.Return<ExecExit, ExecError> {
   // A not-yet-started Podman exec also reports Running=false, ExitCode=0.
   // Begin inspecting only after /start has returned its response headers.
   yield* Effect.promise(() => responseStarted);
   const last = yield* Ref.make<ExecPollOutcome>("running");
+  const wasSilent = yield* Ref.make(false);
   yield* runProbe(
     {
       id: "podman-exec-completion",
@@ -264,8 +320,28 @@ const waitForExecCompletion = Effect.fnUntraced(function* (
       },
     },
     inspectExecState(session, execId).pipe(
-      Effect.map((exitCode): ExecPollOutcome => (exitCode === undefined ? "running" : { exitCode })),
-      Effect.catch((error) => Effect.succeed({ error } as const)),
+      Effect.flatMap((inspection): Effect.Effect<ExecPollOutcome, ExecError> => {
+        switch (inspection._tag) {
+          case "exited":
+            return reportedExit(session, inspection.exitCode);
+          case "running":
+            return Effect.succeed("running");
+          case "unanswered":
+            return exitWithInstance(session, inspection.error);
+          default:
+            return inspection satisfies never;
+        }
+      }),
+      Effect.tap(() => Ref.set(wasSilent, false)),
+      // The attached command may still be running on an engine that is only stalled, so one silent
+      // poll is asked again and only a second in a row ends the exec.
+      Effect.catch((error) =>
+        isEngineSilent(error)
+          ? Ref.getAndSet(wasSilent, true).pipe(
+              Effect.map((again): ExecPollOutcome => (again ? { error } : "running")),
+            )
+          : Effect.succeed({ error } as const),
+      ),
       Effect.tap((outcome) => Ref.set(last, outcome)),
     ),
   ).pipe(
@@ -287,7 +363,7 @@ const waitForExecCompletion = Effect.fnUntraced(function* (
     );
   }
   if ("error" in outcome) return yield* Effect.fail(outcome.error);
-  yield* Ref.set(completedExitCode, outcome.exitCode);
+  yield* Ref.set(completedExit, outcome);
   // Podman can report the exit before its final attached output frame
   // reaches the named pipe. Close only after the attached stream is idle.
   yield* runProbe(
@@ -314,6 +390,7 @@ const waitForExecCompletion = Effect.fnUntraced(function* (
     ),
   );
   completionAbort.abort();
+  return outcome;
 });
 
 export const interruptOnSignal = (signal: AbortSignal | undefined): Effect.Effect<void> =>
@@ -351,6 +428,7 @@ export const execStream = (
       service,
       ...(target.user === undefined ? {} : { user: target.user }),
       ...(options.containerId === undefined ? {} : { containerId: options.containerId }),
+      instanceEnded: options.instanceEnded,
     };
 
     return Stream.fromEffect(
@@ -367,7 +445,7 @@ export const execStream = (
         const completionAbort = new AbortController();
         const hasStdin = command.stdin === "inherit" || command.stdinStream !== undefined;
         let responseHeadArrived = false;
-        let recoveredExitCode: number | undefined;
+        let recoveredExit: ExecExit | undefined;
         let pendingDiagnostic: { readonly kind: "stderr"; readonly chunk: Uint8Array } | undefined;
         let signalResponseStarted: () => void = () => undefined;
         const responseStarted = new Promise<void>((resolve) => {
@@ -432,10 +510,10 @@ export const execStream = (
                   (cause.kind === "read" || cause.kind === "write") &&
                   (cause.systemCode === "ECONNRESET" || cause.systemCode === "EPIPE")
                 ) {
-                  recoveredExitCode = yield* inspectExecState(session, execId).pipe(
+                  recoveredExit = yield* inspectExec(session, execId).pipe(
                     Effect.catch(() => Effect.succeed(undefined)),
                   );
-                  if (recoveredExitCode !== undefined) {
+                  if (recoveredExit !== undefined) {
                     pendingDiagnostic = undefined;
                     return Stream.empty;
                   }
@@ -452,7 +530,7 @@ export const execStream = (
 
         return Stream.fromEffect(
           Effect.gen(function* () {
-            const completedExitCode = yield* Ref.make<number | undefined>(undefined);
+            const completedExit = yield* Ref.make<ExecExit | undefined>(undefined);
             const lastOutputAt = yield* Clock.currentTimeMillis.pipe(Effect.flatMap((now) => Ref.make(now)));
             const attached =
               session.api.execAttachNeedsInspectCompletion === true
@@ -465,15 +543,15 @@ export const execStream = (
                         session,
                         execId,
                         responseStarted,
-                        completedExitCode,
+                        completedExit,
                         completionAbort,
                         lastOutputAt,
                       ),
                     ),
                     Stream.catch((error) =>
-                      Stream.fromEffect(Ref.get(completedExitCode)).pipe(
-                        Stream.flatMap((exitCode) =>
-                          exitCode !== undefined &&
+                      Stream.fromEffect(Ref.get(completedExit)).pipe(
+                        Stream.flatMap((exit) =>
+                          exit !== undefined &&
                           completionAbort.signal.aborted &&
                           error instanceof ProviderUnavailableError &&
                           error.cause instanceof DOMException &&
@@ -501,46 +579,35 @@ export const execStream = (
               ),
               Stream.concat(
                 Stream.fromEffect(
-                  Ref.get(completedExitCode).pipe(
-                    Effect.map((code) => code ?? recoveredExitCode),
-                    Effect.flatMap((code) =>
-                      code !== undefined
-                        ? Effect.succeed(code)
+                  Ref.get(completedExit).pipe(
+                    Effect.map((exit) => exit ?? recoveredExit),
+                    Effect.flatMap((exit) =>
+                      exit !== undefined
+                        ? Effect.succeed(exit)
                         : session.api.execAttachNeedsInspectCompletion === true
                           ? waitForExecCompletion(
                               session,
                               execId,
                               responseStarted,
-                              completedExitCode,
+                              completedExit,
                               completionAbort,
                               lastOutputAt,
-                            ).pipe(
-                              Effect.andThen(Ref.get(completedExitCode)),
-                              Effect.flatMap((exitCode) =>
-                                exitCode === undefined
-                                  ? Effect.fail(
-                                      execFailure(session, {
-                                        message: "Container exec completion omitted its exit status.",
-                                        details: { execId },
-                                      }),
-                                    )
-                                  : Effect.succeed(exitCode),
-                              ),
                             )
                           : inspectExec(session, execId),
                     ),
-                    Effect.tap((exitCode) =>
+                    Effect.tap((exit) =>
                       diagnostics.complete(
                         session.ctx,
-                        exitCode,
-                        recoveredExitCode !== undefined
-                          ? "reset"
-                          : session.api.execAttachNeedsInspectCompletion === true
-                            ? "inspect-poll"
-                            : "eof",
+                        exit.exitCode,
+                        exit.containerEnded !== undefined
+                          ? "instance-ended"
+                          : recoveredExit !== undefined
+                            ? "reset"
+                            : session.api.execAttachNeedsInspectCompletion === true
+                              ? "inspect-poll"
+                              : "eof",
                       ),
                     ),
-                    Effect.map((exitCode) => ({ exitCode })),
                   ),
                 ),
               ),

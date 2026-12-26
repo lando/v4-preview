@@ -1,14 +1,17 @@
 import type { Lando3TranslatorPorts } from "./contract.ts";
 
+/** A slot of a Lando 4 service's `configFiles`. */
+export type ConfigFileSlot = "server" | "dir" | "php";
+
 export interface CatalogEntry {
-  readonly configKeys?: Readonly<Record<string, "server" | "dir" | "drop">>;
+  readonly configKeys?: Readonly<Record<string, ConfigFileSlot | "drop">>;
   readonly configMounts?: Readonly<Record<string, string>>;
   /** The version the Lando 3 plugin used when the Landofile named none. */
   readonly lando3Default?: string;
 }
 
 export const CATALOG: Readonly<Record<string, CatalogEntry>> = {
-  php: { lando3Default: "7.4" },
+  php: { configKeys: { php: "php" }, lando3Default: "7.4" },
   node: { lando3Default: "14" },
   mysql: { configKeys: { database: "server" }, lando3Default: "5.7" },
   mariadb: { configKeys: { database: "server" }, lando3Default: "10.3" },
@@ -111,6 +114,7 @@ const VERSION_REQUIRED: ReadonlySet<string> = new Set(["php", "go", "python", "r
 export const resolveCatalogType = (
   legacyType: string,
   serviceFacts: Lando3TranslatorPorts["serviceFacts"],
+  source: "legacy" | "established" = "legacy",
 ): CatalogResolution => {
   const separator = legacyType.indexOf(":");
   const legacyId = separator === -1 ? legacyType : legacyType.slice(0, separator);
@@ -119,20 +123,27 @@ export const resolveCatalogType = (
   if (entry === undefined) return { _tag: "unknown-type", id };
   const authored = separator === -1 ? undefined : legacyType.slice(separator + 1);
   const lando3Default =
-    authored === undefined && entry.versions.length > 0 ? CATALOG[id]?.lando3Default : undefined;
+    source === "legacy" && authored === undefined && entry.versions.length > 0
+      ? CATALOG[id]?.lando3Default
+      : undefined;
   const requested = authored ?? lando3Default;
   // An exact Lando 3 release such as 24.7.0 maps to the longest shipped line it belongs to.
   const version =
     requested === undefined || entry.versions.includes(requested)
       ? requested
-      : entry.versions
-          .filter(
-            (line) =>
-              requested.startsWith(`${line}.`) && /^\d+(?:\.\d+)*$/.test(requested.slice(line.length + 1)),
-          )
-          .sort((left, right) => right.length - left.length)[0];
+      : source === "established"
+        ? undefined
+        : entry.versions
+            .filter(
+              (line) =>
+                requested.startsWith(`${line}.`) && /^\d+(?:\.\d+)*$/.test(requested.slice(line.length + 1)),
+            )
+            .sort((left, right) => right.length - left.length)[0];
   const defaulted = lando3Default === undefined ? {} : { lando3Default };
-  if (version === undefined && (authored !== undefined || VERSION_REQUIRED.has(id))) {
+  if (
+    version === undefined &&
+    (authored !== undefined || (source === "legacy" && VERSION_REQUIRED.has(id)))
+  ) {
     return {
       _tag: "unsupported-version",
       id,

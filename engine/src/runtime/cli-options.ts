@@ -60,6 +60,7 @@ const BOOTSTRAP_PROMOTION_EXEMPT_COMMANDS = new Set([
   "app:config:describe",
   "meta:global:config:describe",
   "meta:doctor",
+  "meta:completion",
   "meta:config",
   "meta:version",
   "meta:shellenv",
@@ -144,6 +145,34 @@ const telemetryFromSources = (flagEnabled: boolean | undefined, inputs: ConfigRe
     }
   } catch {
     return { enabled: false, source: "config" };
+  }
+};
+
+/**
+ * Plugin names the global config disables (`disablePlugins`), read cold so
+ * discovery, help, routing, and execution agree before bootstrap. An
+ * unreadable or malformed value disables nothing here; the full global
+ * config decode reports the error.
+ */
+export const normalizeDisablePlugins = (names: readonly unknown[]): readonly string[] => [
+  ...new Set(names.flatMap((name) => (typeof name === "string" && name.trim() !== "" ? [name.trim()] : []))),
+];
+
+/** `disablePlugins` from an already-acquired cold config, without reacquiring sources. */
+export const disablePluginsFromColdConfig = (
+  cold: ReturnType<typeof acquireColdConfig>,
+): readonly string[] => {
+  const setting = cold.setting(["disablePlugins"]);
+  return setting._tag === "known" && Array.isArray(setting.value)
+    ? normalizeDisablePlugins(setting.value)
+    : [];
+};
+
+export const disablePluginsFromSources = (inputs: ConfigRequest): readonly string[] => {
+  try {
+    return disablePluginsFromColdConfig(acquireColdConfig(inputs));
+  } catch {
+    return [];
   }
 };
 

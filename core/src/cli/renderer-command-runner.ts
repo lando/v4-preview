@@ -7,7 +7,8 @@
  * run with that teardown. Nothing here writes the terminal document.
  */
 
-import { resolveProxyDefaultDomain } from "@lando/engine/config/proxy-default-domain";
+import { resolveRouterDefaultDomain } from "@lando/engine/config/router-default-domain";
+import { withFreshProviderSelectionScope } from "@lando/engine/providers/selection-cache";
 import type { CommandWarningsShape } from "@lando/engine/services/command-warnings";
 import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import { GlobalConfigSnapshot } from "@lando/engine/services/config";
@@ -36,10 +37,13 @@ import { finishCommandProgress } from "./command-progress";
 import { DEFAULT_RESULT_FORMAT } from "./format-flags";
 import { interruptOnAbort } from "./interrupt-on-abort";
 import type { OutputRouting } from "./output-routing";
+import { PromptDelivery, makePromptDelivery } from "./prompt-delivery";
 import type { RunWithRendererHandlingOptions } from "./renderer-boundary";
 import { collectInvocationDeprecations, renderDeprecationDiagnostics } from "./renderer-deprecations";
 import { withEventConsumer } from "./renderer-event-consumer";
 import type { RendererMode } from "./renderer-selection";
+import { withRunOutputOwner } from "./run-output";
+import type { RunOutputRoute } from "./run-output-machine";
 import type { TerminalWrite } from "./terminal-document";
 
 /**
@@ -87,7 +91,7 @@ export type CommandRun<A> =
       readonly _tag: "completed";
       readonly completed: CompletedCommandResult<A>;
       readonly deprecations: ReadonlyArray<DeprecationUse>;
-      readonly proxyDefaultDomain?: string;
+      readonly routerDefaultDomain?: string;
       readonly rendered?: RenderedOutput;
     }
   | {
@@ -235,17 +239,15 @@ export const runCommandInScope = <A, E, R, RE>(
 ) => {
   const { options, command, invocation, output, commandWarnings, warningsCoverage, stages } = scope;
   const { routing, machineStdout } = output;
+  const gate = makePromptDelivery();
+  const sharesTerminal =
+    output.payloadStdout || (output.realIO.isTTY === true && output.realIO.stdoutIsTTY === true);
+  const gateLiveOutput = routing.stdout === "human" || sharesTerminal;
   const commandEffect = interruptOnAbort(effect, options.signal).pipe(
     Effect.provideService(ChildOutput, scope.childOutput),
     Effect.withErrorReporting({ defectsOnly: true }),
   );
   let finishStream: Effect.Effect<void> = Effect.void;
-  const runCommand = Effect.useSpan("CommandLifecycle.run", (span) =>
-    withStageParent(
-      commandEffect.pipe(Effect.scoped, Effect.ensuring(Effect.suspend(() => finishStream))),
-      span,
-    ),
-  );
   const concludeRun = Effect.fnUntraced(function* (
     commandExit: Exit.Exit<CompletedCommandResult<A>, unknown>,
   ): Effect.fn.Return<CommandRun<A>, unknown, R | Renderer | RedactionService> {
@@ -270,25 +272,47 @@ export const runCommandInScope = <A, E, R, RE>(
             output.io,
           )
         : undefined;
-    const proxyDefaultDomain = yield* resolveProxyDefaultDomain;
+    const routerDefaultDomain = yield* resolveRouterDefaultDomain;
     return {
       _tag: "completed",
       completed,
       deprecations,
-      ...(proxyDefaultDomain === undefined ? {} : { proxyDefaultDomain }),
+      ...(routerDefaultDomain === undefined ? {} : { routerDefaultDomain }),
       ...(rendered === undefined ? {} : { rendered }),
     };
   });
-  const executeCommand = Effect.fnUntraced(function* (finishFrames: Effect.Effect<void>) {
+  const executeCommand = Effect.fnUntraced(function* (
+    finishFrames: Effect.Effect<void>,
+    live?: Effect.Success<ReturnType<typeof RendererOutput.makeStreamFrameSink>>,
+  ) {
+    // A frame stream without a live sink carries run output in its result frame's envelope.
+    const route: RunOutputRoute =
+      routing.stdout === "frames" && live !== undefined
+        ? { kind: "frames", sinks: live.runOutput }
+        : routing.stdout === "envelope" || routing.stdout === "frames"
+          ? {
+              kind: "envelope",
+              collect: scope.childOutput.collect,
+              markTruncated: scope.childOutput.markTruncated,
+            }
+          : { kind: routing.stdout };
+    const run = Effect.useSpan("CommandLifecycle.run", (span) =>
+      withStageParent(
+        withRunOutputOwner(commandEffect, route, gateLiveOutput ? live : undefined).pipe(
+          Effect.ensuring(Effect.suspend(() => finishStream)),
+        ),
+        span,
+      ),
+    );
     if (invocation === undefined) yield* stages.init.end(Exit.void);
     const commandExit =
       invocation === undefined
         ? yield* Effect.exit(
-            runCommand.pipe(
+            withFreshProviderSelectionScope(run).pipe(
               Effect.map((value) => resolveCommandCompletion(command, value, options.completion)),
             ),
           )
-        : yield* runCommandLifecycle(runCommand, {
+        : yield* runCommandLifecycle(run, {
             invocation,
             onInitialized: stages.init.end(Exit.void),
             ...(options.completion === undefined ? {} : { completion: options.completion }),
@@ -316,9 +340,10 @@ export const runCommandInScope = <A, E, R, RE>(
         ? Effect.gen(function* () {
             const owner = yield* RendererOutput.makeStreamFrameSink(
               routing.stdout === "frames" ? "json" : (options.resultFormat ?? DEFAULT_RESULT_FORMAT),
+              gateLiveOutput ? gate.deliver : undefined,
             );
             finishStream = owner.finish();
-            return yield* executeCommand(finishFrames).pipe(
+            return yield* executeCommand(finishFrames, owner).pipe(
               Effect.provideService(StreamFrameSink, owner.sink),
             );
           })
@@ -342,6 +367,7 @@ export const runCommandInScope = <A, E, R, RE>(
     },
     redactor: scope.redactor,
     encodeEventFrame: scope.encodeEventFrame,
+    deliverFrame: sharesTerminal ? gate.deliver : (body) => body,
   });
   const observeScenarioEvent = options.context?.observeEvent;
   const runInScope = (runtimeScope: Scope.Scope) =>
@@ -357,6 +383,7 @@ export const runCommandInScope = <A, E, R, RE>(
       return yield* withCommandEventService(executeWithEventConsumer).pipe(Effect.provide(runtimeContext));
     }).pipe(
       Effect.provideService(EventCommitObserver, (event) => observeProgress?.(event)),
+      Effect.provideService(PromptDelivery, gate),
       Effect.provideService(EventPublicationObserver, (event) =>
         observeScenarioEvent === undefined ? Effect.void : Effect.sync(() => observeScenarioEvent(event)),
       ),

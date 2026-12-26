@@ -2,11 +2,12 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { copyFile, mkdir, mkdtemp, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { stripAnsi } from "@lando/renderer/console-layout";
 import { StreamFrame } from "@lando/sdk/schema";
 import * as Schema from "effect/Schema";
+import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 import { withFifoChild } from "../cli/stdio-file-status-support.ts";
 import { runCaptured } from "./fixtures/host-execution-process.ts";
-import { removeAcceptanceRoot } from "./fixtures/opentui-acceptance-cleanup.ts";
 
 const suppliedBinary = process.env.LANDO_TEST_COMPILED_CLI;
 const windows = process.platform === "win32";
@@ -23,16 +24,16 @@ describe.skipIf(suppliedBinary === undefined)("supplied compiled renderer output
   let app = "";
   let env: NodeJS.ProcessEnv = {};
 
-  const runPty = async (args: readonly string[], overrides: NodeJS.ProcessEnv) => {
+  const runPty = async (args: readonly string[], overrides: NodeJS.ProcessEnv, cwd = app, cols = 160) => {
     let output = "";
     const decoder = new TextDecoder();
     const child = Bun.spawn({
       cmd: [binary, ...args],
-      cwd: app,
+      cwd,
       env: { ...env, ...overrides },
       timeout: 15_000,
       terminal: {
-        cols: 160,
+        cols,
         rows: 30,
         data: (terminal, bytes) => {
           output += decoder.decode(bytes, { stream: true });
@@ -94,8 +95,42 @@ describe.skipIf(suppliedBinary === undefined)("supplied compiled renderer output
   }, 40_000);
 
   afterAll(async () => {
-    if (root !== "") await removeAcceptanceRoot(root);
+    if (root !== "") await removeFixtureRoot(root);
   });
+
+  test.skipIf(windows)(
+    "shows mixed Landofile layers and the summary hint in a narrow terminal",
+    async () => {
+      const cwd = join(root, "layers");
+      await mkdir(cwd);
+      await writeFile(join(cwd, ".lando.dist.yml"), "name: layers\n");
+      const services = Array.from({ length: 30 }, (_, i) => `  web${i}:\n    image: nginx\n`).join("");
+      await writeFile(join(cwd, ".lando.yml"), `services:\n${services}`);
+      await writeFile(
+        join(cwd, ".lando.local.ts"),
+        'export default { services: { web0: { image: "alpine" } } };',
+      );
+      const consent = await runCaptured([binary, "app:trust", "--format=json"], cwd, env);
+      expect(consent.exitCode, consent.stderr + consent.stdout).toBe(0);
+      const panel = async (...args: string[]) =>
+        stripAnsi(await runPty(["app:config", ...args], { NO_COLOR: "1" }, cwd, 40));
+      const full = await panel();
+      const summary = await panel("--summary");
+      for (const output of [full, summary]) {
+        expect(output).toMatch(
+          /Layers\s*:\s*\.lando\.dist\.yml,[\s│]*\.lando\.yml,[\s│]*\.lando\.local\.ts/u,
+        );
+        expect(output).not.toContain(cwd);
+      }
+      expect(full).toContain("image: alpine");
+      expect(full).toContain("web29:");
+      expect(full.replace(/\s+/gu, " ")).toContain("Try --summary or --path services.web");
+      expect(summary).toContain("web0, web1, web2 (+27 more)");
+      expect(summary).not.toContain("image:");
+      expect(summary.split("\n").length).toBeLessThan(12);
+    },
+    60_000,
+  );
 
   // Bun terminal spawning is POSIX-only, matching the compiled host-execution harness.
   describe.skipIf(windows)("POSIX PTY color policy", () => {
@@ -104,6 +139,23 @@ describe.skipIf(suppliedBinary === undefined)("supplied compiled renderer output
       const output = await runPty(["--help"], { TERM: "xterm-256color" });
       // Then
       expect([...output.matchAll(chromaticSgr)].length, output).toBeGreaterThan(0);
+    }, 20_000);
+
+    test("root help outside an app wraps at the terminal width and never in a pipe", async () => {
+      // Given / When: `root` has no Landofile, so this takes the cold path.
+      const terminal = await runPty(["--help"], { TERM: "xterm-256color" }, root, 60);
+      const piped = await runCaptured([binary, "--help"], root, { ...env, FORCE_COLOR: "1", COLUMNS: "60" });
+      // Then
+      const widest = (text: string) =>
+        Math.max(
+          ...stripAnsi(text)
+            .split(/\r?\n/u)
+            .map((line) => Bun.stringWidth(line)),
+        );
+      expect(widest(terminal), terminal).toBeLessThanOrEqual(60);
+      expect(widest(piped.stdout), piped.stdout).toBeGreaterThan(60);
+      const words = (text: string) => stripAnsi(text).trim().replace(/\s+/gu, " ");
+      expect(words(terminal)).toBe(words(piped.stdout));
     }, 20_000);
 
     for (const args of [["--help"], ["host-plain"]]) {

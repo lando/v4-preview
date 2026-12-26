@@ -18,10 +18,21 @@ interface Harness {
     readonly command: string;
     readonly item: unknown | undefined;
     readonly key: string | number | undefined;
+    readonly env: Readonly<Record<string, unknown>> | undefined;
   }>;
   readonly presented: string[];
   readonly runners: ToolingStepRunners<LeafFailure, string>;
 }
+
+const dataCommand = (entry: Harness["seen"][number] | undefined, ...values: string[]) => {
+  expect(entry).toBeDefined();
+  const env = entry?.env ?? {};
+  for (const value of values) {
+    const binding = Object.entries(env).find(([, candidate]) => candidate === value);
+    expect(binding).toBeDefined();
+    expect(entry?.command).toContain(binding?.[0] ?? "<missing>");
+  }
+};
 
 const commandOf = (leaf: ResolvedToolingStepLeaf): string => {
   switch (leaf.kind) {
@@ -42,7 +53,13 @@ const harness = (failures: ReadonlySet<string> = new Set()): Harness => {
     context: Parameters<ToolingStepRunners<LeafFailure, string>["runCmd"]>[1],
   ) {
     const command = commandOf(leaf);
-    seen.push({ kind: leaf.kind, command, item: context.item, key: context.key });
+    seen.push({
+      kind: leaf.kind,
+      command,
+      item: context.item,
+      key: context.key,
+      env: leaf.kind === "cmd" ? leaf.env : undefined,
+    });
     if (failures.has(command)) return yield* Effect.fail(new LeafFailure(command));
     return command;
   });
@@ -122,7 +139,7 @@ describe("runToolingStepProgram conditions and leaves", () => {
         { cmd: "event={{ event.name }}" },
         { for: { var: "records" }, cmd: "cmd={{ key }}:{{ item }}" },
         { task: "task-{{ vars.suffix }}" },
-        { command: "info-{{ vars.suffix }}" },
+        { lando: "info-{{ vars.suffix }}" },
       ],
       tools,
       { records: { z: "last", a: "first" }, suffix: "x" },
@@ -130,13 +147,27 @@ describe("runToolingStepProgram conditions and leaves", () => {
 
     // Then
     expect(exit._tag).toBe("Success");
-    expect(tools.seen).toEqual([
-      { kind: "cmd", command: "event='pre-start'", item: undefined, key: undefined },
-      { kind: "cmd", command: "cmd='a':'first'", item: "first", key: "a" },
-      { kind: "cmd", command: "cmd='z':'last'", item: "last", key: "z" },
-      { kind: "task", command: "task-x", item: undefined, key: undefined },
-      { kind: "command", command: "info-x", item: undefined, key: undefined },
-    ]);
+    expect(tools.seen).toHaveLength(5);
+    expect(tools.seen[0]).toMatchObject({ kind: "cmd", item: undefined, key: undefined });
+    dataCommand(tools.seen[0], "pre-start");
+    expect(tools.seen[1]).toMatchObject({ kind: "cmd", item: "first", key: "a" });
+    dataCommand(tools.seen[1], "a", "first");
+    expect(tools.seen[2]).toMatchObject({ kind: "cmd", item: "last", key: "z" });
+    dataCommand(tools.seen[2], "z", "last");
+    expect(tools.seen[3]).toMatchObject({
+      kind: "task",
+      command: "task-x",
+      item: undefined,
+      key: undefined,
+      env: undefined,
+    });
+    expect(tools.seen[4]).toMatchObject({
+      kind: "command",
+      command: "info-x",
+      item: undefined,
+      key: undefined,
+      env: undefined,
+    });
   });
 
   test("preserves bare shell variables while resolving expressions and braced parameters", async () => {
@@ -152,9 +183,12 @@ describe("runToolingStepProgram conditions and leaves", () => {
 
     // Then
     expect(exit._tag).toBe("Success");
-    expect(tools.seen.map(({ command }) => command)).toEqual([
-      "echo $CONTAINER_VAR 'done' fallback ${ESCAPED}",
-    ]);
+    expect(tools.seen).toHaveLength(1);
+    const [entry] = tools.seen;
+    dataCommand(entry, "done");
+    expect(entry?.command).toContain("$CONTAINER_VAR");
+    expect(entry?.command).toContain("${ESCAPED}");
+    expect(entry?.command).not.toContain("'done'");
   });
 
   test("overlays evaluated task vars at highest precedence while preserving event and loop scope", async () => {
@@ -218,7 +252,7 @@ describe("runToolingStepProgram conditions and leaves", () => {
     const program = await Effect.runPromise(
       compileEventStepProgram([
         {
-          command: "info",
+          lando: "info",
           args: { target: "{{ vars.target }}", retries: 2, enabled: true },
         },
       ]),
@@ -252,7 +286,7 @@ describe("runToolingStepProgram conditions and leaves", () => {
     const program = await Effect.runPromise(
       compileEventStepProgram([
         {
-          command: "info",
+          lando: "info",
           flags: {
             tag: ["alpha", "{{ vars.tag }}"],
             retries: [1, 2],
@@ -301,14 +335,16 @@ describe("runToolingStepProgram conditions and leaves", () => {
 
     // Then
     expect(exit._tag).toBe("Success");
-    expect(tools.seen.map(({ command }) => command)).toEqual([
-      "list='0':'b'",
-      "list='1':'a'",
-      "matrix='linux'-'x64'",
-      "matrix='linux'-'arm64'",
-      "matrix='mac'-'x64'",
-      "matrix='mac'-'arm64'",
-    ]);
+    expect(tools.seen).toHaveLength(6);
+    const expected = [
+      ["0", "b"],
+      ["1", "a"],
+      ["linux", "x64"],
+      ["linux", "arm64"],
+      ["mac", "x64"],
+      ["mac", "arm64"],
+    ] as const;
+    for (const [index, values] of expected.entries()) dataCommand(tools.seen[index], ...values);
   });
 
   test("ignoreError continues and silent skips presentation without skipping execution", async () => {
@@ -317,7 +353,7 @@ describe("runToolingStepProgram conditions and leaves", () => {
 
     // When
     const exit = await run(
-      [{ command: "ignored", ignoreError: true }, { cmd: "quiet", silent: true }, { cmd: "shown" }],
+      [{ lando: "ignored", ignoreError: true }, { cmd: "quiet", silent: true }, { cmd: "shown" }],
       tools,
     );
 

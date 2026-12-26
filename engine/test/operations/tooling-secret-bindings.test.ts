@@ -3,10 +3,16 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { compileInvocationSites } from "@lando/landofile/compiled-sites";
+import { compileInvocationSites, sitesUnder } from "@lando/landofile/compiled-sites";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import { AbsolutePath, AppId, type CurrentExecutableAppPlan, type ToolingTaskShape } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  type CurrentExecutableAppPlan,
+  ServiceName,
+  type ToolingTaskShape,
+} from "@lando/sdk/schema";
 import {
   ProcessRunner,
   RuntimeProviderRegistry,
@@ -14,7 +20,11 @@ import {
   ToolingEngine,
   type ToolingInvocation,
 } from "@lando/sdk/services";
-import { makeExecutableAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import {
   compileToolingInvocations,
@@ -22,7 +32,6 @@ import {
 } from "../../src/operations/tooling-compile.ts";
 import { admitToolingTask } from "../../src/operations/tooling-input-admission.ts";
 import { prepareToolingInvocation } from "../../src/operations/tooling-prepare.ts";
-import { sitesUnder } from "../../src/planner/invocation-authority.ts";
 import * as Resolver from "../../src/services/environment-value-resolver.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import * as EnvSecretStore from "../../src/services/secret-store.ts";
@@ -34,6 +43,7 @@ import { approvedToolingFixture } from "../_support/project-tooling-approval.ts"
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
 const ROOT = mkdtempSync(join(tmpdir(), "lando-secret-bindings-"));
+const approved = approvedToolingFixture(ROOT);
 afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
 const SOURCE = { path: `${ROOT}/.lando.yml`, task: "deploy" };
 const SECRET_A = "secret value with two  spaces *";
@@ -44,7 +54,7 @@ const plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
   name: "secret-bindings",
   slug: "secret-bindings",
   root: AbsolutePath.make(ROOT),
-  services: {},
+  services: { [ServiceName.make("app")]: makeServicePlanFixture({ name: ServiceName.make("app") }) },
 });
 
 const load = async (document: unknown) => {
@@ -138,10 +148,11 @@ const prepare = (
       lookupKey: name,
       task,
       source: { ...SOURCE, task: name },
+      agentEnvAllowlist: [],
       ...(env === undefined ? {} : { env }),
     },
     sites: sitesUnder(loaded.sites, ["tooling", name]),
-  }).pipe(Effect.provide(layers(engine, redaction)), Effect.provide(approvedToolingFixture(ROOT)));
+  }).pipe(Effect.provide(layers(engine, redaction)), Effect.provide(approved));
   return Effect.runPromise(
     Effect.result(
       varOutput === undefined
@@ -168,6 +179,7 @@ const compileResolved = async (loaded: Awaited<ReturnType<typeof load>>, name = 
       task: resolved.task,
       bindings: resolved.bindings,
       source: { ...SOURCE, task: name },
+      agentEnvAllowlist: [],
       admitted,
     }),
   );
@@ -191,6 +203,7 @@ test("a caller env that already sets the generated name to another value is refu
         task: resolved.task,
         bindings: resolved.bindings,
         source: { ...SOURCE, task: "deploy" },
+        agentEnvAllowlist: [],
         admitted,
         env: { [name]: "caller value" },
       }),
@@ -274,7 +287,7 @@ test("an event cmd leaf receives its binding and its resolution registers redact
         invocations: prepared.success.invocations,
         requiresProvider: false,
         authorizeHost: prepared.success.authorizeHost,
-      }).pipe(Effect.provide(layers(hostEngine, redaction))),
+      }).pipe(Effect.provide(layers(hostEngine, redaction)), Effect.provide(approved)),
       (_, env) => {
         expect(env[binding?.[0] ?? ""]).toBe(SECRET_A);
         return { stdout: SECRET_A };
@@ -306,7 +319,10 @@ test("a var sh with its own env reaches a host command with both bindings", asyn
   // Then
   expect(prepared).toMatchObject({ _tag: "Success" });
   if (prepared._tag === "Failure") return;
-  expect(prepared.success.normalized.steps[0]?.cmd).toContain(`${SECRET_A}-${SECRET_B}`);
+  expect(prepared.success.invocations[0]?.env).toMatchObject({
+    LANDO_BOUND_VALUE_0: `${SECRET_A}-${SECRET_B}`,
+  });
+  expect(prepared.success.invocations[0]?.commands[0]?.[2]).toContain("LANDO_BOUND_VALUE_0");
 });
 
 test("a container var command receives its authored secret env", async () => {

@@ -1,316 +1,381 @@
-import { basename, resolve } from "node:path";
-import { assertNoTemplateRun } from "@lando/engine/template-run/journal";
-import { type TemplateConsentScope, decideTemplateConsent } from "@lando/engine/templates/consent-policy";
-import { parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
-import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
-import { CommandInputValidationError } from "@lando/sdk/errors";
+import { isAbsolute, relative, sep } from "node:path";
+import { quoteShellPath } from "@lando/paths/shell-quote";
+import { templateStepId } from "@lando/scaffold/template";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
-import { InteractionService, Renderer } from "@lando/sdk/services";
-import { Effect, Schema } from "effect";
-import { retainedRecipeSourceStore } from "../../recipes/runtime-sources";
-import { CliInvocation } from "../../runtime/invocation-context";
-import { confirmThroughInteraction } from "../require-confirmation";
-import { TemplateSourceError, TemplateTargetError, checkOutput, publish } from "../templates/files";
-import { inspectDestination, verifyGitDestination } from "../templates/git-destination";
+import type {
+  CreateResult,
+  PromptAnswer,
+  TemplateDescription,
+  TemplateProvenance,
+  TemplateTarget,
+} from "@lando/sdk/schema";
 import {
-  GitTemplateQuestion,
-  acquireTemplate,
-  inspectTemplate,
-  prepareTemplateFiles,
-} from "../templates/git-source";
-import {
-  bindTemplateTokens,
-  describeQuestions,
-  projectName,
-  readTemplateAnswers,
-} from "../templates/questions";
-import { loadReviewedIndex } from "../templates/reviewed-index";
+  type UiKvItem,
+  uiCallout,
+  uiCode,
+  uiDiff,
+  uiDocument,
+  uiKv,
+  uiList,
+  uiSection,
+  uiTable,
+  uiText,
+} from "@lando/sdk/ui";
+import { secretAnswerFlag } from "../templates/questions";
+import { uiDocumentResult } from "../ui-render";
+import { countFooter } from "./panel-counts";
 
-const DescribedGitQuestion = GitTemplateQuestion.mapFields((fields) => ({
-  ...fields,
-  address: fields.name,
-}));
-const summary = {
-  template: Schema.Struct({
-    id: Schema.String,
-    version: Schema.String,
-    title: Schema.String,
-    description: Schema.String,
-  }),
-  source: Schema.Struct({
-    kind: Schema.Literals(["git", "index"]),
-    url: Schema.String,
-    commit: Schema.String,
-    subdir: Schema.optionalKey(Schema.String),
-  }),
-  mode: Schema.Literal("new"),
-  destination: Schema.String,
-  questions: Schema.Array(DescribedGitQuestion),
-};
-const file = { path: Schema.String, rendered: Schema.Boolean };
-const plan = {
-  ...summary,
-  files: Schema.Array(Schema.Struct({ ...file, digest: Schema.String, byteLength: Schema.Number })),
-};
-export const GitCreateResult = Schema.Union([
-  Schema.Struct({
-    ...summary,
-    status: Schema.Literal("described"),
-    files: Schema.Array(Schema.Struct(file)),
-  }),
-  Schema.Struct({ ...plan, status: Schema.Literal("planned") }),
-  Schema.Struct({ ...plan, status: Schema.Literal("created"), consent: Schema.String }),
-]);
+type TemplateRunResult = Exclude<CreateResult, TemplateDescription>;
 
-interface GitCreateInput {
-  readonly locator: string;
-  readonly tokens: readonly string[];
-  readonly flags: Readonly<Record<string, unknown>>;
-  readonly cli: boolean;
-  readonly picking: boolean;
-  readonly indexUrl: string | undefined;
-  readonly readOnly?: true;
-  readonly machine: boolean;
-}
-
-interface ConsentOptions {
-  readonly yes: boolean;
-  readonly trust: boolean;
-  readonly nonInteractive: boolean;
-}
-
-class TemplateConsentRequiredError extends Schema.TaggedError<TemplateConsentRequiredError>()(
-  "TemplateConsentRequiredError",
-  {
-    message: Schema.String,
-    reason: Schema.String,
-    trustReasons: Schema.Array(Schema.String),
-    remediation: Schema.NonEmptyString,
-  },
-) {}
-
-const consentRequired = (reason: string, trustReasons: readonly string[] = []) =>
-  new TemplateConsentRequiredError({
-    reason,
-    trustReasons,
-    message: "The template was not approved. No project files were written.",
-    remediation:
-      "Review with `lando create <template> [destination] --dry-run`, then run the CLI with --yes to approve.",
-  });
-
-const authorize = Effect.fnUntraced(function* (scope: TemplateConsentScope, options: ConsentOptions) {
-  const interaction = yield* InteractionService;
-  const decision = decideTemplateConsent(scope, {
-    canPrompt: !options.nonInteractive && (yield* interaction.isInteractive),
-    ...(options.trust
-      ? { request: { kind: "trust" as const } }
-      : options.yes
-        ? { request: { kind: "yes" as const } }
-        : {}),
-  });
-  switch (decision.kind) {
-    case "allow":
-      return decision.via;
-    case "deny":
-      return yield* consentRequired(decision.reason, decision.trustReasons);
-    case "prompt": {
-      const response = yield* confirmThroughInteraction(
-        interaction,
-        `Create files in ${escapeDiagnosticText(scope.target.canonicalDestination)} from ${escapeDiagnosticText(scope.source.locator)} at ${scope.source.revision}?`,
-      );
-      const review = decideTemplateConsent(scope, {
-        request: { kind: "review", binding: decision.binding, accepted: response === "accepted" },
-      });
-      if (review.kind !== "allow") return yield* consentRequired(response, review.trustReasons);
-      return review.via;
-    }
+/** How a template can be used, in the words `lando templates` shows. */
+export const templateUse = (target: TemplateTarget): string => {
+  switch (target) {
+    case "new":
+      return "new project";
+    case "existing":
+      return "add to a project";
+    case "either":
+      return "new project or add to one";
+    default:
+      return target satisfies never;
   }
-});
+};
 
-const resolveGitDestination = Effect.fnUntraced(function* (
-  cwd: string,
-  supplied: string | undefined,
-  id: string,
-  picking: boolean,
-) {
-  if (!picking || supplied !== undefined) return yield* inspectDestination(resolve(cwd, supplied ?? id));
-  const interaction = yield* InteractionService;
-  let message = "Where should Lando create the project? Enter a new or empty folder.";
-  while (true) {
-    const answer = yield* interaction.prompt({
-      name: "destination",
-      type: "text",
-      message,
-      validate: { pattern: "\\S", message: "Enter a destination directory." },
-    });
-    if (typeof answer !== "string" || !answer.trim())
-      return yield* new TemplateTargetError({
-        message: "A destination is required.",
-        remediation: "Enter a path to a missing or empty directory.",
-      });
-    const target = yield* Effect.result(inspectDestination(resolve(cwd, answer)));
-    if (target._tag === "Success") return target.success;
-    message = "Choose a missing or empty folder without symlinks.";
+const useText = ({ target, template: { id }, source }: TemplateDescription): string => {
+  const create = `lando create ${source.kind === "bundled" ? id : "<template>"}`;
+  switch (target) {
+    case "new":
+      return `new project (${create} <folder>)`;
+    case "existing":
+      return `add to a project (${create} --add)`;
+    case "either":
+      return `new project (${create} <folder>) or add to a project (${create} --add)`;
+    default:
+      return target satisfies never;
   }
-});
+};
 
-export const createGitProject = Effect.fn("Template.createGit")(function* (input: GitCreateInput) {
-  if (!input.cli && !input.readOnly) return yield* consentRequired("caller-not-authorized");
-  const { flags } = input;
-  const describe = flags.describe === true;
-  const dryRun = input.readOnly === true || flags["dry-run"] === true;
-  const { cwd } = yield* CliInvocation;
-  const answerSources = yield* readTemplateAnswers({ flags, cwd, operation: "create-git" });
-  const name = yield* projectName(flags);
-  if (input.locator.startsWith("plugin:"))
-    return yield* new TemplateSourceError({
-      kind: "plugin-template-unavailable",
-      message: "Plugin template contributions are unavailable in this release.",
-      remediation: "Choose a bundled template or a reviewed Git template.",
-    });
-  const explicitIndex = input.locator.startsWith("index:");
-  const nameInput = explicitIndex ? input.locator.slice("index:".length) : input.locator;
-  const sourceLocator = parseLocalSourceLocator(nameInput);
-  const indexName = sourceLocator?.kind === "bare" ? sourceLocator.name : undefined;
-  if (explicitIndex && indexName === undefined)
-    return yield* new TemplateSourceError({
-      kind: "index-invalid-name",
-      message: "The reviewed index template name is invalid.",
-      remediation: "Use index:<name> with lowercase letters, digits and hyphens.",
-    });
-  const { store } = yield* retainedRecipeSourceStore();
-  const session = yield* store.session;
-  const acquired =
-    indexName === undefined
-      ? yield* acquireTemplate(session, input.locator)
-      : yield* Effect.gen(function* () {
-          const index = yield* loadReviewedIndex(input.indexUrl, { optionalDefault: false });
-          const entry = index?.lookup(indexName);
-          if (
-            entry?.status !== "found" ||
-            entry.entry.kind !== "template" ||
-            entry.entry.locator.kind !== "git"
-          )
-            return yield* new TemplateSourceError({
-              kind: "index-missing",
-              message: "No reviewed Git template matches this name.",
-              remediation: "Check the reviewed index or choose an explicit Git template locator.",
-            });
-          const { locator, runnableDigest } = entry.entry;
-          const snapshot = yield* session.materializeGit(
-            { url: locator.url, commit: locator.commit },
-            { repair: true },
-          );
-          const inspected = yield* inspectTemplate(snapshot.root, locator.subdir);
-          if (
-            snapshot.pin.commit !== locator.commit ||
-            sha256Hex(canonicalJson(inspected.template)) !== runnableDigest
-          )
-            return yield* new TemplateSourceError({
-              kind: "index-mismatch",
-              message: "The acquired template does not match its reviewed pin and digest.",
-              remediation: "Check the index entry and published source.",
-            });
-          return {
-            ...inspected,
-            root: snapshot.root,
-            source: {
-              kind: "index" as const,
-              url: locator.url,
-              commit: locator.commit,
-              ...(locator.subdir === undefined ? {} : { subdir: locator.subdir }),
-            },
-          };
-        });
-  const { root, source, template, inventory } = acquired;
-  const { id, version, title, description, questions } = template;
-  const { questions: described, known } = yield* describeQuestions(questions);
-  const { destination: suppliedDestination, named } = yield* bindTemplateTokens(known, {
-    tokens: input.tokens,
-    operation: "create-git",
-  });
-  const options = { ...answerSources, explicit: { ...answerSources.explicit, ...named } };
-  const suggestedDestination = suppliedDestination ?? name;
-  const target = describe
-    ? undefined
-    : yield* resolveGitDestination(cwd, suggestedDestination, id, input.picking);
-  const destination = target?.destination ?? resolve(cwd, suggestedDestination ?? id);
-  const common = {
-    source,
-    template: { id, version, title, description },
-    questions: described,
-    destination,
-    mode: "new" as const,
-  };
-  if (target === undefined)
-    return {
-      ...common,
-      status: "described" as const,
-      files: inventory.map(({ path, rendered }) => ({ path, rendered })),
-    };
-  yield* assertNoTemplateRun(target.root);
-  if (Object.keys(options.explicit).some((key) => !questions.some(({ name }) => name === key)))
-    return yield* new CommandInputValidationError({
-      target: "apps:create",
-      kind: "flag",
-      field: "answer",
-      reason: "unknown",
-      message: "The template does not declare one of the supplied answers.",
-      remediation: "Use --describe to list question names.",
-    });
-  for (const { path } of inventory) yield* checkOutput(target.root, path);
-  const nonInteractive = input.machine || flags["no-interactive"] === true || (yield* Renderer).id === "json";
-  const interaction = yield* InteractionService;
-  const answers = yield* interaction.promptAll(questions, {
-    answers: options.explicit,
-    cwd,
-    yes: options.yes,
-    mode: nonInteractive ? "non-interactive" : options.mode,
-  });
-  const prepared = yield* prepareTemplateFiles(root, inventory, {
-    answers,
-    mode: common.mode,
-    destination: { name: basename(destination), path: destination },
-    template: { id, version },
-  });
-  const files = prepared.map(({ path, content, action }) => ({
-    path,
-    rendered: action === "render",
-    digest: sha256Hex(content),
-    byteLength: content.byteLength,
-  }));
-  if (dryRun) return { ...common, status: "planned" as const, files };
-  const consent = yield* authorize(
-    {
-      source: {
-        provenance: ["remote"],
-        locator: source.subdir ? `${source.url}#${source.subdir}` : source.url,
-        revision: source.commit,
-        runnableDigest: sha256Hex(canonicalJson(template)),
-      },
-      target: { canonicalDestination: target.root, mode: common.mode, occupancy: "missing-or-empty" },
-      actions: { steps: [{ kind: "files" }], environments: [], hostExposures: [] },
-      authority: { kind: "resolved", fingerprint: sha256Hex(canonicalJson(files)) },
-    },
-    { yes: options.yes, trust: flags.trust === true, nonInteractive },
-  );
-  yield* publish(target.root, prepared, verifyGitDestination(target));
-  return { ...common, status: "created" as const, consent, files };
-});
+const provenanceText = (source: TemplateProvenance): string => {
+  switch (source.kind) {
+    case "bundled":
+    case "local":
+      return `${source.kind} template`;
+    case "git":
+    case "index":
+      return `${source.url}${source.subdir === undefined ? "" : `#${source.subdir}`} at ${source.commit}`;
+    default:
+      return source satisfies never;
+  }
+};
 
-export const renderGitCreateResult = (result: typeof GitCreateResult.Type) =>
-  [
-    `${result.template.title} (${result.template.id}@${result.template.version})`,
-    `${result.source.url} at ${result.source.commit}`,
-    ...(result.status === "described"
-      ? result.questions.map((q) => {
-          const argument = q.flag ? `--${q.flag}` : `--answer ${q.address}=…`;
-          const initial = q.default === undefined ? "" : ` (default: ${q.default})`;
-          return `  ${argument}: ${q.message}${initial}`;
-        })
+const answerText = (value: PromptAnswer): string => (Array.isArray(value) ? value.join(", ") : String(value));
+
+const questionInput = (question: TemplateDescription["questions"][number]) => {
+  if (question.type === "secret") return secretAnswerFlag(question.address);
+  return question.flag ? `--${question.flag}` : `--answer ${question.address}=…`;
+};
+
+const fileAction = (file: TemplateRunResult["files"][number]) =>
+  "secret" in file ? `${file.action} (secret)` : file.action;
+
+const addToText = (addTo: string) =>
+  addTo.includes("{{") ? "a folder chosen when you run it (preview it with --dry-run)" : `${addTo}/<name>`;
+
+/** An expression default depends on the run; `--format=json` carries its source. */
+const defaultText = (value: PromptAnswer) =>
+  typeof value === "string" && value.includes("{{") ? "chosen when you run it" : answerText(value);
+
+const questionPrompt = (question: TemplateDescription["questions"][number]) =>
+  question.default === undefined
+    ? question.message
+    : `${question.message} (default: ${defaultText(question.default)})`;
+
+const compatibilityText = ({
+  runningVersion,
+  satisfied,
+}: NonNullable<TemplateDescription["landoCompatibility"]>) =>
+  `${runningVersion} (${satisfied ? "compatible" : "incompatible"})`;
+
+type DescribedStep = NonNullable<TemplateDescription["steps"]>[number];
+
+const stepKind = (step: DescribedStep): string => {
+  if ("files" in step) return "files";
+  if ("message" in step) return "message";
+  if ("template" in step) return `template ${step.template}`;
+  return "lando";
+};
+
+const approvalText = ({ requirement, trustReasons }: TemplateDescription["approval"]) =>
+  trustReasons.length === 0 ? requirement : `${requirement} (${trustReasons.join(", ")})`;
+
+export const renderTemplateDescription = (result: TemplateDescription) => {
+  const { template, approval, landoCompatibility, checks = [], steps = [] } = result;
+  const files = "files" in result ? result.files : [];
+  const requiresLando = result.requires?.lando;
+  const requiresPlugins = result.requires?.plugins ?? [];
+  const values = Object.entries(result.values);
+  const plain = () =>
+    [
+      `${template.title} (${template.id} ${template.version})`,
+      template.description,
+      `Source: ${provenanceText(result.source)}`,
+      `Use: ${useText(result)}`,
+      ...(result.addTo === undefined ? [] : [`Adds to: ${addToText(result.addTo)}`]),
+      ...(result.extends ? [`Extends ${result.extends.source} template: ${result.extends.id}`] : []),
+      ...(requiresLando === undefined ? [] : [`Requires Lando: ${requiresLando}`]),
+      ...(requiresPlugins.length === 0 ? [] : [`Requires plugins: ${requiresPlugins.join(", ")}`]),
+      ...(landoCompatibility === undefined
+        ? []
+        : [`Running Lando: ${compatibilityText(landoCompatibility)}`]),
+      `Approval: ${approvalText(approval)}`,
+      ...result.questions.map((q) => `${questionInput(q)} (${q.type})  ${questionPrompt(q)}`),
+      ...values.map(([name, expression]) => `Value ${name}: ${expression}`),
+      ...steps.map((step, index) => `Step ${templateStepId(step, index)}: ${stepKind(step)}`),
+      ...files.map(({ action, path }) => `${action}  ${path}`),
+      ...checks.map(({ message }) => `Check: ${message}`),
+    ]
+      .map((line) => escapeDiagnosticText(line))
+      .join("\n");
+  const kv: UiKvItem[] = [
+    { label: "source", value: escapeDiagnosticText(provenanceText(result.source)) },
+    { label: "use", value: escapeDiagnosticText(useText(result)) },
+    ...(result.addTo === undefined
+      ? []
+      : [{ label: "adds to", value: escapeDiagnosticText(addToText(result.addTo)) }]),
+    ...(result.extends
+      ? [{ label: "extends", value: escapeDiagnosticText(`${result.extends.id} (${result.extends.source})`) }]
       : []),
-    `${result.status === "created" ? "Created" : "Would create"} in ${result.destination}:`,
-    ...result.files.map((entry) => `  ${entry.path}${entry.rendered ? " (rendered)" : ""}`),
-  ]
-    .map((line) => escapeDiagnosticText(line))
-    .join("\n");
+    ...(requiresLando === undefined
+      ? []
+      : [{ label: "requires", value: escapeDiagnosticText(`Lando ${requiresLando}`) }]),
+    ...(requiresPlugins.length === 0
+      ? []
+      : [{ label: "requires plugins", value: escapeDiagnosticText(requiresPlugins.join(", ")) }]),
+    ...(landoCompatibility === undefined
+      ? []
+      : [
+          {
+            label: "running Lando",
+            value: escapeDiagnosticText(compatibilityText(landoCompatibility)),
+            tone: landoCompatibility.satisfied ? ("ok" as const) : ("error" as const),
+          },
+        ]),
+    { label: "approval", value: escapeDiagnosticText(approvalText(approval)) },
+  ];
+  const sections = [
+    ...(result.questions.length === 0
+      ? []
+      : [
+          uiSection("Questions", [
+            uiTable(
+              ["INPUT", "TYPE", "PROMPT"],
+              result.questions.map((q) => [
+                escapeDiagnosticText(questionInput(q)),
+                escapeDiagnosticText(q.type),
+                escapeDiagnosticText(questionPrompt(q)),
+              ]),
+            ),
+          ]),
+        ]),
+    ...(values.length === 0
+      ? []
+      : [
+          uiSection("Values", [
+            uiTable(
+              ["NAME", "EXPRESSION"],
+              values.map(([name, expression]) => [
+                escapeDiagnosticText(name),
+                escapeDiagnosticText(expression),
+              ]),
+            ),
+          ]),
+        ]),
+    ...(steps.length === 0
+      ? []
+      : [
+          uiSection("Steps", [
+            uiTable(
+              ["ID", "KIND"],
+              steps.map((step, index) => [
+                escapeDiagnosticText(templateStepId(step, index)),
+                escapeDiagnosticText(stepKind(step)),
+              ]),
+            ),
+          ]),
+        ]),
+    ...(files.length === 0
+      ? []
+      : [
+          uiSection("Files", [
+            uiDiff(
+              files.map(({ action, path }) => ({
+                kind: "add" as const,
+                path: escapeDiagnosticText(path),
+                after: action,
+              })),
+            ),
+          ]),
+        ]),
+    ...(checks.length === 0
+      ? []
+      : [
+          uiSection("Checks", [
+            uiList(
+              checks.map(({ message }) => escapeDiagnosticText(message)),
+              { style: "bullet" },
+            ),
+          ]),
+        ]),
+  ];
+  return uiDocumentResult(
+    uiDocument({
+      title: escapeDiagnosticText(template.title),
+      tone: landoCompatibility?.satisfied === false ? "error" : "info",
+      subtitle: escapeDiagnosticText(`${template.id} ${template.version} · ${template.description}`),
+      blocks: [uiKv(kv)],
+      ...(sections.length === 0 ? {} : { sections }),
+      ...countFooter(result.questions.length, "question"),
+    }),
+    plain,
+  );
+};
+
+const PREVIEW_LINES = 20;
+
+/** What a dry run adds to each file, cut to a readable length. Escape tabs as spaces, not as codes. */
+const additionPreviews = (result: TemplateRunResult) =>
+  result.status !== "planned"
+    ? []
+    : result.files.flatMap((file) => {
+        if ("secret" in file || file.added === undefined || file.added.length === 0) return [];
+        const { path, added } = file;
+        const rest = added.length - PREVIEW_LINES;
+        const lines = added
+          .slice(0, PREVIEW_LINES)
+          .map((line) => escapeDiagnosticText(`+ ${line.replaceAll("\t", "    ")}`));
+        const more =
+          rest > 0
+            ? `… ${rest} more ${rest === 1 ? "line" : "lines"}. Use --format=json to see them all.`
+            : undefined;
+        return [{ title: `Adds to ${escapeDiagnosticText(path)}`, lines, more }];
+      });
+
+/** Commands that start the app after a run wrote configuration the project loads. No `cwd` gives a full path. */
+const startCommands = (result: TemplateRunResult, cwd: string | undefined): string[] => {
+  const { lando } = result;
+  if (result.status !== "created" || lando === undefined) return [];
+  const loaded = new Set([
+    lando.root,
+    ...lando.fragments.flatMap(({ path, included }) => (included ? [path] : [])),
+  ]);
+  if (!result.files.some(({ path }) => loaded.has(path))) return [];
+  // Commands work from any folder inside the project, where --add always runs.
+  if (result.mode === "add" || result.project === cwd) return ["lando start"];
+  const nearby = cwd === undefined ? result.project : relative(cwd, result.project);
+  const outside = nearby === ".." || nearby.startsWith(`..${sep}`) || isAbsolute(nearby);
+  const folder = outside ? result.project : nearby;
+  return [`cd ${/^[\w./][\w./-]*$/u.test(folder) ? folder : quoteShellPath(folder)}`, "lando start"];
+};
+
+export const renderCreateResult = (result: TemplateRunResult, cwd?: string) => {
+  const planned = result.status === "planned";
+  const { unchanged } = result;
+  const inPlace = result.files.length === 0 && unchanged.length > 0;
+  const complete = inPlace && !result.lando?.fragments.some(({ included }) => !included);
+  const settled = complete
+    ? `This project already has everything ${result.template.id} adds. Nothing to write.`
+    : inPlace
+      ? "Every file is already in place. Nothing to write."
+      : undefined;
+  const heading = complete
+    ? `${result.template.id} is already added`
+    : `${planned ? "Planned" : "Applied"} ${result.template.id}`;
+  const previews = additionPreviews(result);
+  const nextSteps = startCommands(result, cwd);
+  const remote = result.source.kind === "git" || result.source.kind === "index";
+  const approval = planned ? result.approval.requirement : result.consent;
+  const planDigest =
+    planned && result.approval.requirement === "consent" ? result.approval.planDigest : undefined;
+  const kv: UiKvItem[] = [
+    ...(remote ? [{ label: "source", value: escapeDiagnosticText(provenanceText(result.source)) }] : []),
+    ...(approval === "exempt" ? [] : [{ label: planned ? "approval" : "consent", value: approval }]),
+  ];
+  const plain = () =>
+    [
+      `${heading} at ${result.project}`,
+      ...kv.map(({ label, value }) => `${label[0]?.toUpperCase()}${label.slice(1)}: ${value}`),
+      ...(settled === undefined ? [] : [settled]),
+      ...result.files.map((f) => `${fileAction(f)}  ${f.path}`),
+      ...unchanged.map((path) => `unchanged  ${path}`),
+      ...previews.flatMap(({ title, lines, more }) => [
+        `${title}:`,
+        ...lines,
+        ...(more === undefined ? [] : [more]),
+      ]),
+      ...result.messages,
+      ...(planDigest === undefined
+        ? []
+        : [`--approve ${planDigest}`, "Rerun the same command with this flag to write these files."]),
+      ...(nextSteps.length === 0 ? [] : ["Next:", ...nextSteps.map((step) => `  ${step}`)]),
+    ]
+      .map((line) => escapeDiagnosticText(line))
+      .join("\n");
+  return uiDocumentResult(
+    uiDocument({
+      title: escapeDiagnosticText(heading),
+      tone: planned ? "info" : "ok",
+      subtitle: escapeDiagnosticText(result.project),
+      blocks: [
+        ...(settled !== undefined
+          ? [uiText(escapeDiagnosticText(settled))]
+          : planned
+            ? [uiCallout("Dry run — no files were written.", { tone: "warn", title: "Preview" })]
+            : []),
+        ...(kv.length === 0 ? [] : [uiKv(kv)]),
+      ],
+      sections: [
+        uiSection("Files", [
+          uiDiff(
+            [
+              ...result.files.map((f) => ({
+                kind: f.existed ? ("change" as const) : ("add" as const),
+                path: escapeDiagnosticText(f.path),
+                after: escapeDiagnosticText(fileAction(f)),
+              })),
+              ...unchanged.map((path) => ({
+                kind: "unchanged" as const,
+                path: escapeDiagnosticText(path),
+                after: "unchanged",
+              })),
+            ],
+            { empty: "(none)" },
+          ),
+        ]),
+        ...previews.map(({ title, lines, more }) =>
+          uiSection(title, [uiCode(lines.join("\n")), ...(more === undefined ? [] : [uiText(more)])]),
+        ),
+        ...(result.messages.length === 0
+          ? []
+          : [
+              uiSection("Notes", [
+                uiList(
+                  result.messages.map((message) => escapeDiagnosticText(message)),
+                  { style: "bullet" },
+                ),
+              ]),
+            ]),
+        ...(planDigest === undefined
+          ? []
+          : [
+              uiSection("Apply this plan", [
+                uiCode(`--approve ${planDigest}`),
+                uiText("Rerun the same command with this flag to write these files."),
+              ]),
+            ]),
+      ],
+      ...(nextSteps.length === 0 ? {} : { nextSteps: nextSteps.map((step) => escapeDiagnosticText(step)) }),
+      ...countFooter(result.files.length, "file"),
+    }),
+    plain,
+  );
+};

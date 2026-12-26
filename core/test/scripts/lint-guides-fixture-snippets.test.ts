@@ -35,6 +35,18 @@ const cases: readonly SnippetCase[] = [
     files: { [local]: `${body}\n` },
   },
   {
+    name: "does not ask the page to repeat an expect-invalid marker",
+    meta: mirror,
+    files: { [local]: `# lando-lint: expect-invalid app:config:lint landofile.event@events\n${body}\n` },
+  },
+  {
+    name: "still reports drift below an expect-invalid marker",
+    meta: mirror,
+    files: { [local]: "# lando-lint: expect-invalid a reason\nexport default {\n  enabled: false,\n};\n" },
+    code: "guide.fixture.snippet-drift",
+    tokens: ["line 2", "  enabled: true,", "  enabled: false,"],
+  },
+  {
     name: "reads a shared fixture when the guide has no local fixture of that name",
     meta: mirror,
     files: { [shared]: body },

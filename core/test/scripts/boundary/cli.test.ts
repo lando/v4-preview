@@ -45,6 +45,8 @@ describe("check-boundaries CLI", () => {
       "spec-reference",
       "state-store",
       "generated-output",
+      "test-each-title",
+      "plan-weakmap",
       "cli-spawn-env",
     ];
 

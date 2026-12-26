@@ -1,5 +1,4 @@
 name: backdrop-dev
-runtime: 4
 services:
   appserver:
     type: php:8.3
@@ -12,8 +11,7 @@ services:
     depends_on:
       - database
     routes:
-      - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
-        scheme: both
+      - hostname: "{{ app.name }}.{{ router.defaultDomain }}"
     xdebug: true
     build:
       artifact:
@@ -32,12 +30,6 @@ tooling:
     wrapper: true
     cmds:
       - bee
-  composer:
-    service: appserver
-    description: Run Composer inside the appserver service.
-    wrapper: true
-    cmds:
-      - composer
   php:
     service: appserver
     description: Run the PHP CLI inside the appserver service.

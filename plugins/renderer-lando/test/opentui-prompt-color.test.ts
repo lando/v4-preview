@@ -66,7 +66,7 @@ const capture = async (kind: (typeof cases)[number], noColor: boolean) => {
           ]
         : ["Alpha", "Beta"],
   };
-  const driver = createOpenTuiPromptDriver({
+  const driver = createOpenTuiPromptDriver<openTui.CliRenderer>({
     noColor,
     stdout,
     loadModule: async () => openTui,

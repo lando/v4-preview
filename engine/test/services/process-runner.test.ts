@@ -3,10 +3,12 @@ import { createHash } from "node:crypto";
 import { mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { failureOutcomeFromCause } from "@lando/sdk/command-result";
 import { ProcessExecError, ProcessTimeoutError } from "@lando/sdk/errors";
 import type { LandoEvent, ProcessStreamChunk } from "@lando/sdk/services";
 import { EventService, ProcessRunner } from "@lando/sdk/services";
 import { Cause, type Context, Effect, Exit, Layer, Queue, Stream } from "effect";
+import * as processExecution from "../../src/services/process-execution";
 import * as BunProcessRunner from "../../src/services/process-runner";
 import { awaitSinkResult, resolveProcessCgroup } from "../../src/services/process-runner";
 
@@ -609,7 +611,7 @@ describe("BunProcessRunner.layer", () => {
   test("timeout fails with ProcessTimeoutError", async () => {
     const exit = await Effect.runPromiseExit(
       Effect.flatMap(ProcessRunner, (processRunner) =>
-        processRunner.run({ cmd: "bun", args: ["-e", "await new Promise(() => {})"], timeoutMs: 50 }),
+        processRunner.run({ cmd: "bun", args: ["-e", "await Bun.sleep(1000)"], timeoutMs: 50 }),
       ).pipe(Effect.provide(BunProcessRunner.layer)),
     );
 
@@ -634,7 +636,7 @@ describe("BunProcessRunner.layer", () => {
         Effect.flatMap(ProcessRunner, (processRunner) =>
           processRunner.run({
             cmd: bunLink,
-            args: ["-e", "await new Promise(() => {})"],
+            args: ["-e", "await Bun.sleep(1000)"],
             cwd,
             timeoutMs: 50,
           }),
@@ -771,4 +773,41 @@ describe("BunProcessRunner.layer cgroup", () => {
       }
     }
   });
+});
+
+test("stream preserves and redacts the primary process error when child cleanup also defects (#3014)", async () => {
+  const openSpy = spyOn(processExecution, "openProcessStream").mockImplementation(() => ({
+    iterable: {
+      [Symbol.asyncIterator]: () => ({
+        next: () => Promise.reject(new Error("stream failed with topsecret")),
+      }),
+    },
+    close: () => Promise.reject(new Error("close-cleanup-defect")),
+  }));
+
+  try {
+    const exit = await Effect.runPromiseExit(
+      Effect.flatMap(ProcessRunner, (runner) =>
+        runner
+          .stream({
+            cmd: process.execPath,
+            args: ["-e", "topsecret"],
+          })
+          .pipe(Stream.runDrain),
+      ).pipe(Effect.provide(Layer.mergeAll(BunProcessRunner.layer, redactionLayer))),
+    );
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (!Exit.isFailure(exit)) return;
+    const outcome = failureOutcomeFromCause(exit.cause);
+    expect(outcome).toMatchObject({
+      kind: "typed",
+      error: {
+        _tag: "ProcessExecError",
+      },
+      additionalErrors: [{ role: "cleanup" }],
+    });
+    expect(JSON.stringify(outcome.error)).not.toContain("topsecret");
+  } finally {
+    openSpy.mockRestore();
+  }
 });

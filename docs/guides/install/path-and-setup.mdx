@@ -60,7 +60,7 @@ if (($env:PATH -split [IO.Path]::PathSeparator)[0] -ne $landoBin) {
 Add-Content -LiteralPath $PROFILE -Value $landoProfilePath
 ```
 
-Run these once for each profile where you want Lando. The current session already has the PATH entry from the earlier command.
+Run these once for each profile where you want Lando. The current session already has the PATH entry from the earlier command. For Tab completion in PowerShell, see [Complete lando commands with Tab](../cli/shell-completion.mdx#turn-it-on-in-powershell).
 
 Run setup in your terminal and follow the prompts. Choose the recommended Lando-managed runtime on supported hosts; Docker is not required. On an Intel Mac (`darwin-x64`), install and start Docker Desktop first, then choose Docker when setup asks. Setup does not install Docker for you:
 
@@ -83,7 +83,11 @@ When Git is on your `PATH`, `lando setup` adds missing rules for `.lando.local.y
 
 Setup uses your global `core.excludesFile` if you set one. Otherwise it uses `$XDG_CONFIG_HOME/git/ignore`, or `~/.config/git/ignore` when `XDG_CONFIG_HOME` is unset or empty. It leaves your existing rules in place.
 
-Setup continues if Git is missing or Lando can't safely update the file. For example, Lando skips relative paths, symbolic links, and destinations outside your home or XDG config directory. If you keep your ignore file there, add the four filenames above yourself, one per line without a leading slash.
+Setup continues if Git is missing or Lando can't safely update the file. It says nothing when Git is missing or when you set `core.excludesFile` to an empty value to turn global excludes off. It also says nothing about a file it won't edit that already covers all four filenames. Otherwise it warns with `LANDO_GIT_GLOBAL_IGNORE_NOT_WRITTEN`. The warning's `reason` and `path` name the cause and the entry that stopped Lando, which can be the file, a directory above it, or one of your global Git config files. Its remediation gives the fix. Read its message too: it says whether Lando left your file unchanged or already updated it. For example, Lando won't edit a relative path, a symbolic link, a destination outside your home or XDG config directory, a file inside a Git work tree, or a file below any directory that fails the [write-privacy rule](../subsystems/doctor-walkthrough.mdx#check-that-landos-storage-is-private). Every global Git config file, including ones you `include`, has to pass that rule as well. The [warning code reference](../../reference/warning-codes.mdx) lists the warning's fields.
+
+Apply the fix and run `lando setup` again.
+
+You can also keep your ignore file where Lando won't edit it, such as a symbolic link into your dotfiles repository. A home directory that is itself a Git repository counts too: Git reports the default ignore file as inside a work tree, so Lando leaves it to you. Lando still reads a file like that and asks Git whether the four filenames are covered, as long as the file the link resolves to sits in directories that pass the write-privacy rule. When some aren't, the warning lists them in `missing` and names the resolved file to edit in `targetPath`, while `path` stays on the entry Lando won't edit through, such as the link. Add them to that file yourself, one per line without a leading slash. After that setup stays quiet, and doctor's `git-global-ignore` check passes with `managed: "no"` in its context.
 
 Run `lando doctor --section lando-roots` to [check the rules](../subsystems/doctor-walkthrough.mdx#check-your-global-git-ignore-rules). If you install Git later, run `lando setup` again.
 
@@ -166,11 +170,19 @@ sudo -v
 lando setup --yes --no-interactive
 ```
 
-`--no-interactive` on its own approves no privileged change; add `--yes` for that. Enabling lingering keeps a systemd user manager running after you log out and after a reboot, so `--yes` does not approve it either. Setup asks about it separately in a terminal; in automation, pass `--enable-linger`. When your session has a runtime directory (`/run/user/<uid>` or `XDG_RUNTIME_DIR`), lingering is recommended: without it, setup skips lingering and says how to enable it later. When your session has none, as on a host you reach only through `su` or a service account, the managed runtime cannot start without lingering, so setup requires it. In a terminal its question says so, and answering no stops setup with `HostChangeDeclinedError`. A run with `--yes` but without `--enable-linger`, or any run that cannot ask, stops with `HostChangeConsentRequiredError`. Its remediation names `--enable-linger`, the `sudo loginctl enable-linger <user>` command, and logging in through a session with pam_systemd, such as a desktop or SSH login. Either way setup stops before it downloads or changes anything, and `lando setup --dry-run --yes --no-interactive` lists lingering as `required` and `blocked`, with `--enable-linger` in its `approvedBy`.
+`--no-interactive` on its own approves no privileged change; add `--yes` for that. Enabling lingering keeps a systemd user manager running after you log out and after a reboot, so `--yes` does not approve it either. Setup asks about it separately in a terminal; in automation, pass `--enable-linger`. When your session has a [usable runtime directory](../setup/first-run-readiness.mdx#how-the-managed-runtime-stays-isolated) (`/run/user/<uid>` or `XDG_RUNTIME_DIR`), lingering is recommended: without it, setup skips lingering and says how to enable it later. When your session has none, as on a host you reach only through `su` or a service account, the managed runtime cannot start without lingering, so setup requires it. In a terminal its question says so, and answering no stops setup with `HostChangeDeclinedError`. A run with `--yes` but without `--enable-linger`, or any run that cannot ask, stops with `HostChangeConsentRequiredError`. Its remediation names `--enable-linger`, the `sudo loginctl enable-linger <user>` command, and logging in through a session with pam_systemd, such as a desktop or SSH login. Either way setup stops before it downloads or changes anything, and `lando setup --dry-run --yes --no-interactive` lists lingering as `required` and `blocked`, with `--enable-linger` in its `approvedBy`.
+
+## Let setup fix Lando's directory permissions
+
+If another user on the host could write to Lando's data, cache, or config directory, Lando refuses to keep private files there, such as its database administrator seed and `--web` reports. Setup offers to fix that as one of its host changes, named `core:repair-root-privacy`. It needs no administrator access. In a terminal, setup lists the directories and asks before it changes them. Without a terminal, `--yes` approves it. If one of those default directories belongs to root, setup's root-ownership repair gives it back first, and the same run plans and applies its permission fix after that repair, so you do not need a second setup.
+
+The change is recommended, not required. If you decline it, or a run that cannot ask has no `--yes`, setup finishes anyway and warns with `LANDO_HOST_CHANGE_SKIPPED`, naming the directories it left and the `chmod` command for each. If you approve it but the repair fails or leaves a directory eligible, setup still finishes and warns with `LANDO_HOST_CHANGE_FAILED`, naming the reason, what remains, and the commands to run yourself. `lando setup --dry-run` lists the change with the others.
+
+Setup only fixes Lando's own directories at their default locations, and only ones that fail the check. [Let Lando fix its own directories](../subsystems/doctor-walkthrough.mdx#let-lando-fix-its-own-directories) has the exact list and what Lando leaves to you.
 
 ## Keep lando on PATH in new terminals
 
-On Linux, macOS, and WSL, `lando setup` in a terminal adds a PATH block to the startup file of your login shell, in that shell's syntax. It reads the shell from `$SHELL`:
+On Linux, macOS, and WSL, `lando setup` in a terminal adds a PATH block to the startup file of your login shell, in that shell's syntax. In bash, zsh, and fish the block also turns on [Tab completion](../cli/shell-completion.mdx) for `lando`. It reads the shell from `$SHELL`:
 
 | `$SHELL` | File setup writes | Syntax |
 | --- | --- | --- |
@@ -205,8 +217,8 @@ In csh or tcsh:
 eval "`lando shellenv`"
 ```
 
-`$SHELL` names your login shell. If you started a different shell from it, pass that shell's syntax with `--shell`: `posix` (sh, bash, zsh, and ksh), `fish`, `csh` (also spelled `tcsh`), or `powershell` (also spelled `pwsh`). For example, `lando shellenv --shell=fish | source`.
+`$SHELL` names your login shell. If you started a different shell from it, name that shell with `--shell`: `sh`, `bash`, `zsh`, `ksh` (or `posix` for any of those four), `fish`, `csh`, `tcsh`, or `powershell` (also spelled `pwsh`). For example, `lando shellenv --shell=fish | source`.
 
-The POSIX, fish, and PowerShell snippets move Lando's directory to the front of PATH and drop any other copy of it, keeping your other entries in order. The csh snippet puts the directory first only when PATH does not already hold it, so it never adds a second copy and leaves your PATH alone when Lando's directory is already on it. When that directory's path holds `*`, `?`, or `[`, the csh snippet only checks whether it is already first.
+The POSIX, fish, and PowerShell snippets move Lando's directory to the front of PATH and drop any other copy of it, keeping your other entries in order. They also register Tab completion, which the csh snippet doesn't. The csh snippet puts the directory first only when PATH does not already hold it, so it never adds a second copy and leaves your PATH alone when Lando's directory is already on it. When that directory's path holds `*`, `?`, or `[`, the csh snippet only checks whether it is already first.
 
 A manually installed compiled binary adds its own directory when there is no install record. An installer-managed copy uses the verified directory from its install record. The profile commands above keep your chosen directory first on PATH.

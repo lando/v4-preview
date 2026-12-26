@@ -2,6 +2,7 @@ import {
   CheckResult,
   type JsonSchemaName,
   LandofileShape,
+  PreviewedSecret,
   ServiceInfo,
   StartedService,
   getJsonSchema,
@@ -58,9 +59,13 @@ interface ResourceCandidate {
 }
 
 // Key sets come from the schema AST so JSON Schema is generated only for a candidate whose keys match.
-const RESOURCES = { ServiceInfo, LandofileShape, StartedService, CheckResult } satisfies Partial<
-  Record<JsonSchemaName, Schema.Top>
->;
+const RESOURCES = {
+  ServiceInfo,
+  LandofileShape,
+  StartedService,
+  CheckResult,
+  PreviewedSecret,
+} satisfies Partial<Record<JsonSchemaName, Schema.Top>>;
 
 let candidates: ReadonlyArray<ResourceCandidate> | undefined;
 const resourceCandidates = (): ReadonlyArray<ResourceCandidate> => {
@@ -95,6 +100,24 @@ const resourceFor = (node: JsonRecord, definitions: JsonRecord): JsonSchemaName 
 
 const ENVELOPE_WRAPPER_KEYS = new Set(["apiVersion", "command", "ok", "error", "warnings", "deprecations"]);
 
+/** Keep a description that union branches share only on the first branch that carries it. */
+const withoutRepeatedDescriptions = (branches: readonly unknown[]): readonly unknown[] => {
+  const shown = new Set<string>();
+  return branches.map((branch) => {
+    if (!Predicate.isObject(branch) || !Predicate.isObject(branch.properties)) return branch;
+    const properties = Object.entries(branch.properties).map(([key, property]) => {
+      if (!Predicate.isObject(property) || property.description === undefined) return [key, property];
+      const identity = JSON.stringify([key, property]);
+      if (!shown.has(identity)) {
+        shown.add(identity);
+        return [key, property];
+      }
+      return [key, Object.fromEntries(Object.entries(property).filter(([field]) => field !== "description"))];
+    });
+    return { ...branch, properties: Object.fromEntries(properties) };
+  });
+};
+
 /** A widening projection: retain first-level shape, never constrain summarized contents. */
 export const compactOutputSchema = (schema: Schema.JsonObject): Schema.JsonObject => {
   const definitions = definitionsOf(schema);
@@ -117,10 +140,11 @@ export const compactOutputSchema = (schema: Schema.JsonObject): Schema.JsonObjec
       if (value[key] !== undefined) projected[key] = value[key];
     }
     // anyOf remains inclusive when its branches widen. oneOf cannot safely do so.
-    if (Array.isArray(value.anyOf))
-      projected.anyOf = value.anyOf.map((branch) => project(branch, Math.max(depth, 1), seen));
-    if (Array.isArray(value.oneOf))
-      projected.anyOf = value.oneOf.map((branch) => project(branch, Math.max(depth, 1), seen));
+    const branches = Array.isArray(value.anyOf) ? value.anyOf : value.oneOf;
+    if (Array.isArray(branches))
+      projected.anyOf = withoutRepeatedDescriptions(
+        branches.map((branch) => project(branch, Math.max(depth, 1), seen)),
+      );
     if (value.type === "array" && value.items !== undefined && !Array.isArray(value.items)) {
       projected.items = project(value.items, depth, seen);
     }
@@ -147,6 +171,29 @@ export const compactOutputSchema = (schema: Schema.JsonObject): Schema.JsonObjec
     }
     return projected;
   };
+  const projected = project(schema, 2);
+  // Every tool repeats these four capture annotations in its envelope.
+  if (Predicate.isObject(projected) && Predicate.isObject(projected.properties)) {
+    const captureNodes = [
+      [[], "output"],
+      [["output", "properties"], "chunks"],
+      [["output", "properties", "chunks"], "items"],
+      [["output", "properties"], "truncated"],
+    ] as const;
+    for (const [path, key] of captureNodes) {
+      let parent: unknown = projected.properties;
+      for (const part of path) parent = Predicate.isObject(parent) ? parent[part] : undefined;
+      if (!Predicate.isObject(parent)) continue;
+      const node = parent[key];
+      if (
+        Predicate.isObject(node) &&
+        typeof node.description === "string" &&
+        !node.description.includes("lando://schemas/")
+      ) {
+        parent[key] = Object.fromEntries(Object.entries(node).filter(([field]) => field !== "description"));
+      }
+    }
+  }
   // Dispatch constructs envelopes without trace; this only changes discovery.
-  return Schema.decodeUnknownSync(Schema.JsonObject)(project(schema, 2));
+  return Schema.decodeUnknownSync(Schema.JsonObject)(projected);
 };

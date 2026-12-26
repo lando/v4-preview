@@ -4,6 +4,7 @@ import { LANDOFILE_EDITOR_SCHEMA_URL, LandofileAuthoringFragment } from "@lando/
 import { Effect, Schema } from "effect";
 
 import { lando4ConfigTranslator } from "../src/translator.ts";
+import { makeInput } from "./lando4-translator-fixtures.ts";
 
 const encodeOf = lando4ConfigTranslator.encode;
 const modeline = `# yaml-language-server: $schema=${LANDOFILE_EDITOR_SCHEMA_URL}`;
@@ -11,7 +12,7 @@ if (encodeOf === undefined) throw new Error("The lando4 translator must ship an 
 
 const COMPLETE_CONTEXT = {
   name: "myapp",
-  runtime: 4,
+  lando: "^4",
   services: { web: { type: "lando", port: "{{ env.PORT }}" } },
 } as const;
 
@@ -22,8 +23,8 @@ describe("lando4 encoding", () => {
     expect(result.text).toBe(
       [
         modeline,
+        'lando: "^4"',
         "name: myapp",
-        "runtime: 4",
         "services:",
         "  web:",
         '    port: "{{ env.PORT }}"',
@@ -73,6 +74,54 @@ describe("lando4 encoding", () => {
     expect(JSON.stringify(actual)).toBe(JSON.stringify(expected));
   });
 
+  test("gives back inline files and secrets as they were written", async () => {
+    const body = `name: myapp
+configs:
+  vhost:
+    # served by nginx
+    content: |
+      # part of the file
+      server {
+        listen 80;
+      }
+secrets:
+  # from the store
+  token:
+    content: "\${secret:TOKEN}" # rotates
+services:
+  web:
+    type: compose
+    image: nginx
+    secrets: [token]
+    build:
+      secrets:
+        # composer
+        - token
+    mounts:
+      # hosts
+      - type: inline
+        target: /etc/hosts.extra
+        content: |
+          one
+            two
+`;
+    const { outputs } = await Effect.runPromise(
+      lando4ConfigTranslator.translate(
+        makeInput({ documents: [{ path: ".lando.yml", layerId: "canonical", content: body }] }),
+      ),
+    );
+    const [output] = outputs;
+    if (output === undefined) throw new Error("Expected one output.");
+    const { text } = await Effect.runPromise(
+      encodeOf({
+        context: { name: "myapp" },
+        fragment: output.fragment,
+        ...(output.layout === undefined ? {} : { layout: output.layout }),
+      }),
+    );
+    expect(text).toBe(`${modeline}\n${body}`);
+  });
+
   test("rejects an incomplete authoring context", async () => {
     const exit = await Effect.runPromiseExit(encodeOf({ context: { name: 4 } as never }));
     expect(exit._tag).toBe("Failure");
@@ -95,9 +144,9 @@ describe("lando4 encoding", () => {
   });
 
   test("leaves the default serializer free of editor comments", () => {
-    expect(emitLandofileYamlEither({ name: "demo", runtime: 4 })).toMatchObject({
+    expect(emitLandofileYamlEither({ name: "demo", lando: "^4" })).toMatchObject({
       _tag: "Success",
-      success: "name: demo\nruntime: 4\n",
+      success: 'name: demo\nlando: "^4"\n',
     });
   });
 });

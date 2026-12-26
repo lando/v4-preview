@@ -2,33 +2,42 @@ import {
   type InvocationProgram,
   bindToolingShellSite,
   compiledValueError,
+  dynamicToolingNames,
   dynamicToolingReferenceIssues,
   evaluateInvocationSite,
+  readsDynamicToolingVar,
   replaceSiteValue,
   toolingDataNames,
 } from "@lando/landofile/compiled-sites";
+import { type EventData, asText, firstRefusedRead, isEventVariable } from "@lando/landofile/event-host-data";
 import { normalizeToolingTask } from "@lando/landofile/tooling-normalize";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigExpressionError, ToolingCompileError, ToolingInputError } from "@lando/sdk/errors";
 import { type ExpressionContext, expressionScopeMembers } from "@lando/sdk/expressions";
-import type { Environment, SecretRef } from "@lando/sdk/schema";
+import {
+  type ShellDialect,
+  resolvedToolingShellDialect,
+  toolingShellDialect,
+} from "@lando/sdk/landofile/execution-sites";
+import type { Environment, EnvironmentValue } from "@lando/sdk/schema";
 import { ToolingTaskShape } from "@lando/sdk/schema";
 import { numberText } from "@lando/sdk/yaml";
 import { Effect, Schema } from "effect";
+import { eventDataError } from "./event-errors.ts";
 
 /** Execution-scoped bindings lowered for the shell command sites of one resolved task. */
 export interface ToolingShellBindings {
   /** Generated bindings keyed by `cmd` or `cmds.<index>`. */
-  readonly commands: ReadonlyMap<string, Readonly<Record<string, SecretRef>>>;
+  readonly commands: ReadonlyMap<string, Readonly<Record<string, EnvironmentValue>>>;
   /** Generated bindings keyed by the dynamic var whose `sh` produced them. */
-  readonly vars: Readonly<Record<string, Readonly<Record<string, SecretRef>>>>;
+  readonly vars: Readonly<Record<string, Readonly<Record<string, EnvironmentValue>>>>;
 }
 
 export type DynamicToolingVarResolver<E, R> = (input: {
   readonly name: string;
   readonly command: string;
   readonly task: ToolingTaskShape;
-  readonly bindings?: Readonly<Record<string, SecretRef>>;
+  readonly bindings?: Readonly<Record<string, EnvironmentValue>>;
 }) => Effect.Effect<string, E, R>;
 const shellSite = (path: readonly (string | number)[]) =>
   (path[0] === "cmd" && path.length === 1) ||
@@ -51,8 +60,12 @@ export const resolveToolingTaskShape = Effect.fnUntraced(function* <E = never, R
     readonly register?: (name: string, value: unknown) => Effect.Effect<void>;
     readonly validate?: (task: ToolingTaskShape) => Effect.Effect<void, E, R>;
   },
+  /** From an event step, for a task with host code. `context` has no event then. */
+  eventData?: EventData,
 ) {
   const tool = dynamic?.name ?? "<tooling-task>";
+  const refused = eventData === undefined ? undefined : firstRefusedRead(program, eventData);
+  if (refused !== undefined) return yield* eventDataError(["tooling", tool, ...refused.path]);
   const issue = dynamicToolingReferenceIssues(task, program)[0];
   if (issue !== undefined)
     return yield* Effect.fail(
@@ -64,8 +77,8 @@ export const resolveToolingTaskShape = Effect.fnUntraced(function* <E = never, R
     );
   const names = toolingDataNames(task, program, context.vars);
   const vars: Record<string, unknown> = { ...task.vars, ...context.vars };
-  const commandBindings = new Map<string, Record<string, SecretRef>>();
-  const varBindings: Record<string, Record<string, SecretRef>> = {};
+  const commandBindings = new Map<string, Record<string, EnvironmentValue>>();
+  const varBindings: Record<string, Record<string, EnvironmentValue>> = {};
   const envForSite = (path: readonly (string | number)[]): Environment | undefined => {
     if (path[0] === "vars") {
       const variable = task.vars?.[String(path[1])];
@@ -89,48 +102,44 @@ export const resolveToolingTaskShape = Effect.fnUntraced(function* <E = never, R
             ...(cause.source === undefined ? {} : { source: cause.source }),
           });
         if (cause instanceof ToolingInputError) return cause;
-        const inputs = ["flags", "args"].flatMap((scope) => {
-          const reads = expressionScopeMembers(site.template, scope);
-          if (!reads.analyzable) return [scope];
-          return [...reads.members]
-            .filter(
-              (name) =>
-                !Object.hasOwn(scope === "flags" ? (context.flags ?? {}) : (context.args ?? {}), name),
-            )
-            .map((name) => `${scope}.${name}`);
-        });
-        if (
-          cause instanceof ConfigExpressionError &&
-          cause.message.includes("missing value") &&
-          inputs.length > 0
-        )
-          return new ToolingInputError({
-            tool,
-            field: inputs[0],
-            message: `${site.source.path.join(".")}: Missing invocation input ${inputs.join(", ")}.`,
-            remediation: `Pass the input, declare a default, or wrap the reference at ${site.source.path.join(".")} with default().`,
-          });
-        return cause instanceof ConfigExpressionError
+        if (!(cause instanceof ConfigExpressionError))
+          return compiledValueError(cause, { filePath: "<tooling-task>", pendingSites: [site] });
+        const field = cause.missingInput;
+        return field === undefined
           ? cause
-          : compiledValueError(cause, { filePath: "<tooling-task>", pendingSites: [site] });
+          : new ToolingInputError({
+              tool,
+              field,
+              message: `${site.source.path.join(".")}: Missing invocation input ${field}.`,
+              remediation: `Pass the input, declare a default, or wrap the reference at ${site.source.path.join(".")} with default().`,
+            });
       },
     });
   const evaluate = (site: InvocationProgram[number], values = vars) =>
-    attempt(site, () => evaluateInvocationSite(site, { ...context, vars: values }));
-  const collect = (path: readonly (string | number)[], env: Readonly<Record<string, SecretRef>>) => {
-    if (Object.keys(env).length === 0) return;
+    attempt(site, () =>
+      isEventVariable(site.path)
+        ? evaluateInvocationSite(asText(site), { ...context, ...eventData, vars: values })
+        : evaluateInvocationSite(site, { ...context, vars: values }),
+    );
+  const collect = (path: readonly (string | number)[], env: Readonly<Record<string, EnvironmentValue>>) => {
     const key = commandKey(path);
     if (key !== undefined) {
-      commandBindings.set(key, { ...commandBindings.get(key), ...env });
+      if (Object.keys(env).length === 0) commandBindings.delete(key);
+      else commandBindings.set(key, { ...env });
       return;
     }
     if (path[0] === "vars" && typeof path[1] === "string") {
-      varBindings[path[1]] = { ...varBindings[path[1]], ...env };
+      if (Object.keys(env).length === 0) delete varBindings[path[1]];
+      else varBindings[path[1]] = { ...env };
     }
   };
-  const evaluateShell = (site: InvocationProgram[number], values = vars) =>
+  const evaluateShell = (
+    site: InvocationProgram[number],
+    values: Record<string, unknown>,
+    dialect: ShellDialect | undefined,
+  ) =>
     attempt(site, () =>
-      bindToolingShellSite(site, { ...context, vars: values }, names, envForSite(site.path)),
+      bindToolingShellSite(site, { ...context, vars: values }, names, envForSite(site.path), dialect),
     ).pipe(
       Effect.tap((bound) => Effect.sync(() => collect(site.path, bound.env))),
       Effect.map((bound) => bound.text),
@@ -180,16 +189,22 @@ export const resolveToolingTaskShape = Effect.fnUntraced(function* <E = never, R
   const targetSites = program.filter(
     (site) =>
       (site.path.length === 1 && ["service", "user", "dir"].includes(String(site.path[0]))) ||
-      (site.path[0] === "vars" && site.path[2] === "service"),
+      (site.path[0] === "vars" && site.path[2] === "service") ||
+      (site.path[0] === "cmds" && typeof site.path[1] === "number" && site.path[2] === "service"),
   );
-  for (const site of targetSites) value = replaceSiteValue(value, site.path, yield* evaluate(site));
+  const dynamicNames = dynamicToolingNames(task);
+  const deferredTargetSites = targetSites.filter((site) =>
+    readsDynamicToolingVar(site.template, dynamicNames),
+  );
+  for (const site of targetSites.filter((site) => !deferredTargetSites.includes(site)))
+    value = replaceSiteValue(value, site.path, yield* evaluate(site));
   // A var's own env is authored for it, so resolve those sites before any var command runs.
   for (const site of program.filter((site) => site.path[0] === "vars" && site.path[2] === "env"))
     value = replaceSiteValue(value, site.path, yield* evaluate(site));
   const decode = (value: unknown) =>
     Schema.decodeUnknownEffect(ToolingTaskShape)(value).pipe(
       mapFailures((cause) =>
-        compiledValueError(cause, { filePath: "<tooling-task>", pendingSites: program }),
+        compiledValueError(cause, { filePath: "<tooling-task>", value, pendingSites: program }),
       ),
     );
   const target = yield* decode(value);
@@ -234,7 +249,8 @@ export const resolveToolingTaskShape = Effect.fnUntraced(function* <E = never, R
   const placeholders = { ...vars };
   for (const [name, definition] of Object.entries(task.vars ?? {}))
     if (typeof definition === "object" && !settled.has(name)) placeholders[name] = "value";
-  for (const site of program.filter((site) => shellSite(site.path))) yield* evaluateShell(site, placeholders);
+  for (const site of program.filter((site) => shellSite(site.path)))
+    yield* evaluateShell(site, placeholders, toolingShellDialect(value, site.path));
   if (Array.isArray(task.cmd)) yield* argv(placeholders);
   for (const [name, variable] of Object.entries(target.vars ?? {})) {
     if (typeof variable !== "object" || settled.has(name)) continue;
@@ -249,7 +265,10 @@ export const resolveToolingTaskShape = Effect.fnUntraced(function* <E = never, R
     const site = program.find(
       (candidate) => candidate.path[0] === "vars" && candidate.path[1] === name && candidate.path[2] === "sh",
     );
-    const command = site === undefined ? variable.sh : yield* evaluateShell(site);
+    const command =
+      site === undefined
+        ? variable.sh
+        : yield* evaluateShell(site, vars, resolvedToolingShellDialect(value, site.path));
     if (typeof command !== "string")
       return yield* Effect.fail(
         new ToolingCompileError({
@@ -268,8 +287,13 @@ export const resolveToolingTaskShape = Effect.fnUntraced(function* <E = never, R
   }
   for (const name of Object.keys(task.vars ?? {}))
     value = replaceSiteValue(value, ["vars", name], vars[name]);
+  // A step service that reads a dynamic var resolves only after those vars run, before any
+  // shell site in the step binds with the resolved target's dialect.
+  for (const site of deferredTargetSites) value = replaceSiteValue(value, site.path, yield* evaluate(site));
   for (const site of program.filter((site) => site.path[0] !== "vars" && !targetSites.includes(site))) {
-    const result = shellSite(site.path) ? yield* evaluateShell(site) : yield* evaluate(site);
+    const result = shellSite(site.path)
+      ? yield* evaluateShell(site, vars, resolvedToolingShellDialect(value, site.path))
+      : yield* evaluate(site);
     const environment = site.path[0] === "env" || (site.path[0] === "cmds" && site.path[2] === "env");
     value = replaceSiteValue(
       value,

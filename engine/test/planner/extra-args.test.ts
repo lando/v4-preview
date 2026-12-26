@@ -14,7 +14,7 @@ const replaceLauncher: AppFeatureDefinition = {
   id: "test.replace-launcher",
   priority: 100,
   selectors: { names: ["cache"] },
-  apply: (ctx) => Effect.sync(() => ctx.forEachSelected((service) => service.setEntrypoint(["replacement"]))),
+  apply: (ctx) => Effect.sync(() => ctx.forEachMutable((service) => service.setEntrypoint(["replacement"]))),
 };
 
 const plugin = definePlugin({
@@ -41,7 +41,7 @@ const plan = (cache: Readonly<Record<string, unknown>>, replace = false) =>
       appRoot,
     );
     return yield* planApp(
-      { landofile, appRoot, providerCapabilities: TestRuntimeProvider.capabilities },
+      { purpose: "create", landofile, appRoot, providerCapabilities: TestRuntimeProvider.capabilities },
       Layer.succeed(PluginRegistry, registry),
     );
   }).pipe(
@@ -125,8 +125,9 @@ test.each([
   [{ type: "static:caddy" }, "command:"],
   [{ type: "tomcat" }, "environment"],
   [{ type: "varnish", backend: "peer" }, "command:"],
+  [{ type: "xhgui" }, "environment"],
   ...["postgres", "mysql", "mariadb", "mongodb"].map(
-    (type) => [{ type, image: "example.test/db:custom" }, "catalog image"] as const,
+    (type) => [{ type, image: "example.test/db:custom" }, "official image"] as const,
   ),
 ] as const)("fails at extraArgs for unsupported %j", async (service, advice) => {
   const error = await Effect.runPromise(Effect.flip(plan({ ...service, extraArgs: ["--flag"] })));

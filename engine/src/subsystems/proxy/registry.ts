@@ -81,7 +81,7 @@ export class RouterServiceRegistry extends Context.Service<
           ...(eventService._tag === "Some" ? { eventService: eventService.value } : {}),
           ...(redaction._tag === "Some" ? { redaction: redaction.value } : {}),
         });
-        const configured = config.get("defaultRouterService");
+        const configured = config.get("defaultRouter");
         return RouterServiceRegistry.of(
           makeRouterServiceRegistry({ registrations, configured, platform: paths.platform }),
         );

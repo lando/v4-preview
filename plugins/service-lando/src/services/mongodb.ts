@@ -1,24 +1,18 @@
-import { concatenateEnvironmentValues, encodeEnvironmentComponent } from "@lando/sdk/expressions";
-import {
-  type EnvironmentValue,
-  PortablePath,
-  type ServiceConfig,
-  type ServiceCreds,
-  ServiceName,
-} from "@lando/sdk/schema";
+import { databaseClientEnvironment } from "@lando/sdk/database-creds";
+import { PortablePath, type ServiceConfig, type ServiceCreds, ServiceName } from "@lando/sdk/schema";
 import { DEFAULT_PASSWORD } from "@lando/sdk/secrets";
 import type { ServiceFeatureContext, ServiceFeatureDefinition, ServiceType } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { dataNameFor } from "../app-name.ts";
 import { connectionFor } from "./_connection-helpers.ts";
 import { claimsCreds, familyEnvFor, landoDbEnvFor, resolveServiceCreds } from "./_creds-helpers.ts";
-import { MONGO_DATA as DATA_TARGET, applyDatabaseVersion, databaseVersionFeature } from "./_data-version.ts";
 import {
-  RESERVED_LONG_PORT,
-  catalogDbExtraArgsRemediation,
-  extraArgsCommandOptions,
-  isNonCatalogArtifact,
-} from "./_extra-args.ts";
+  MONGO_DATA as DATA_TARGET,
+  applyDatabaseVersion,
+  databaseVersionFeature,
+  hasKnownLauncher,
+} from "./_data-version.ts";
+import { RESERVED_LONG_PORT, databaseExtraArgsRemediation, extraArgsCommandOptions } from "./_extra-args.ts";
 import { addEnvRecord, rootIdentity, serviceFeatureApply, serviceTypeResolve } from "./_feature-helpers.ts";
 import {
   assertListenerConfig,
@@ -27,7 +21,7 @@ import {
   servicePortEndpoints,
 } from "./_port-helpers.ts";
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
-import { addServerConfigMount } from "./_volume-helpers.ts";
+import { addConfigFileMount } from "./_volume-helpers.ts";
 import { mongodbProbes } from "./mongodb-probes.ts";
 
 const DEFAULT_IMAGE = "mongo:7";
@@ -46,7 +40,7 @@ export const MONGODB_CONFIG_TARGET = PortablePath.make("/etc/lando/mongod.conf")
 
 const credsFor = (
   input: {
-    readonly appName?: string | undefined;
+    readonly appName: string;
     readonly dataName?: string | undefined;
     readonly appRoot: string;
   },
@@ -61,17 +55,6 @@ const credsFor = (
     defaults: { user: "lando", password: DEFAULT_PASSWORD },
   });
 };
-
-const mongoUri = (creds: ServiceCreds, port: number): EnvironmentValue =>
-  concatenateEnvironmentValues([
-    "mongodb://",
-    encodeEnvironmentComponent(creds.user),
-    ":",
-    encodeEnvironmentComponent(creds.password),
-    `@127.0.0.1:${port}/`,
-    encodeEnvironmentComponent(creds.database),
-    "?authSource=admin",
-  ]);
 
 const connectMongo =
   '(async () => { try { db=await connect(process.env.MONGO_URI); } catch (error) { if (error.code === 18 || error.codeName === "AuthenticationFailed") { error.message += " MongoDB rejected the configured credentials. Existing volumes retain their original users; restore the matching credentials or update the user with an authorized administrator. Your data has been retained."; } throw error; } })()';
@@ -91,9 +74,8 @@ const applyMongodbFeature = (ctx: ServiceFeatureContext): void => {
     readOnly: false,
   });
 
-  const catalogImages = Object.values(ARTIFACTS);
-  const custom = isNonCatalogArtifact(service, catalogImages);
-  const serverConfig = addServerConfigMount(ctx, MONGODB_CONFIG_TARGET);
+  const custom = !hasKnownLauncher(service, "mongo");
+  const serverConfig = addConfigFileMount(ctx, "server", MONGODB_CONFIG_TARGET);
   const hasExtraArgs = (service.extraArgs?.length ?? 0) > 0;
   const processOwned = service.command !== undefined || service.entrypoint !== undefined;
   const ownsLauncher =
@@ -108,13 +90,13 @@ const applyMongodbFeature = (ctx: ServiceFeatureContext): void => {
             {
               form: "long",
               name: "config",
-              remediation: "Set config.server instead of --config in extraArgs.",
+              remediation: "Set configFiles.server instead of --config in extraArgs.",
               takesValue: true,
             },
             {
               form: "short",
               name: "f",
-              remediation: "Set config.server instead of -f in extraArgs.",
+              remediation: "Set configFiles.server instead of -f in extraArgs.",
               takesValue: true,
             },
             {
@@ -140,7 +122,7 @@ export const mongodbServiceFeature: ServiceFeatureDefinition = {
   id: MONGODB_FEATURE_ID,
   schema: Schema.Unknown,
   priority: 600,
-  validateEffective: claimsCreds(MONGODB_FEATURE_ID),
+  validateEffective: claimsCreds(MONGODB_FEATURE_ID, "configFiles.server"),
   declareEndpoints: (ctx) =>
     Effect.sync(() => servicePortEndpoints(ctx, { port: connectionFor(ctx).port, protocol: "tcp" })),
   apply: serviceFeatureApply(
@@ -163,7 +145,7 @@ const mongodbToolingForConnection: NonNullable<ServiceType["toolingForConnection
             "mongosh",
           ],
           wrapper: true,
-          env: { MONGO_URI: mongoUri(connection.creds, connection.port) },
+          env: databaseClientEnvironment("mongodb", { ...connection.creds, port: connection.port }),
         },
       };
 
@@ -172,9 +154,9 @@ export const mongodbServiceType: ServiceType = {
   name: "mongodb",
   base: "lando",
   plannedPort: selectPort,
-  extraArgsRemediation: catalogDbExtraArgsRemediation(
-    Object.values(ARTIFACTS),
-    "Put MongoDB flags in command:, set config.server or port: so Lando owns the launcher, or remove extraArgs.",
+  extraArgsRemediation: databaseExtraArgsRemediation(
+    "mongo",
+    "Put MongoDB flags in command:, set configFiles.server or port: so Lando owns the launcher, or remove extraArgs.",
   ),
   versions: VERSIONS,
   artifacts: ARTIFACTS,
@@ -198,13 +180,7 @@ export const mongodbServiceType: ServiceType = {
             ...familyEnvFor(FAMILY, creds),
           },
         },
-        features: [
-          databaseVersionFeature("mongo", {
-            id: MONGODB_FEATURE_ID,
-            service: input.service,
-            image: input.service.image ?? DEFAULT_IMAGE,
-          }),
-        ],
+        features: [databaseVersionFeature("mongo", MONGODB_FEATURE_ID)],
         tooling: mongodbToolingForConnection(ServiceName.make(input.name), {
           family: "mongodb",
           creds,

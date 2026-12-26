@@ -20,14 +20,14 @@ import {
 } from "../planner/authored.ts";
 import { declaredCapabilitiesFrom, planWithCapabilitySource } from "../planner/capability-source.ts";
 import { readAppDataIdentity } from "../planner/data-identity.ts";
-import { DEFAULT_PROXY_DOMAIN } from "../planner/naming.ts";
+import { DEFAULT_ROUTER_DOMAIN } from "../planner/naming.ts";
 import { FileSyncPolicy } from "../plugins/file-sync-policy.ts";
-import { pinProjectApprovalRoot } from "../project-approval/authorize.ts";
+import { ProjectApprovalPrompt, pinProjectApprovalRoot } from "../project-approval/authorize.ts";
 import { isUnsafeScratchId, scratchPathsFor } from "../scratch-app/identity.ts";
 
 export { AppPlanner } from "@lando/sdk/services";
 export {
-  DEFAULT_PROXY_DOMAIN,
+  DEFAULT_ROUTER_DOMAIN,
   applyAuthoredDependencies,
   applyAuthoredHealthcheck,
   validateAuthoredAppMount,
@@ -44,13 +44,12 @@ export const layer = Layer.effect(
     return AppPlanner.of({
       plan: Effect.fn("AppPlanner.plan")(function* (landofile, options) {
         const registry = yield* RuntimeProviderRegistry;
-        const kind = options?.kind ?? "user";
+        // The layer's context below would replace the caller's, and with it a preview's refusal.
+        const prompt = yield* ProjectApprovalPrompt;
+        const kind = options.kind ?? "user";
         const projectRoot = landofile.context.appRoot;
         const scratchName = landofile.document.name;
-        const scratchId =
-          kind === "scratch" && scratchName !== undefined && !isUnsafeScratchId(scratchName)
-            ? scratchName
-            : undefined;
+        const scratchId = kind === "scratch" && !isUnsafeScratchId(scratchName) ? scratchName : undefined;
         if (kind === "scratch" && scratchId === undefined)
           return yield* Effect.fail(
             new LandofileValidationError({
@@ -88,7 +87,7 @@ export const layer = Layer.effect(
               });
         const record =
           kind === "user" ? yield* readAppDataIdentity(identity).pipe(Effect.provide(context)) : null;
-        const dataName = options?.dataName ?? record?.name ?? landofile.document.name ?? "app";
+        const dataName = options.dataName ?? record?.name ?? landofile.document.name;
         const dataRoot = yield* canonicalMissingAppRoot(paths.roots.userDataRoot).pipe(
           mapFailures(
             () =>
@@ -104,7 +103,7 @@ export const layer = Layer.effect(
         const plannedIdentity = { ...identity, dataName, dataRoot: AbsolutePath.make(dataRoot) };
         const plan = yield* planWithCapabilitySource(
           { registry, declared },
-          options?.capabilities ?? "available",
+          options.capabilities ?? "available",
           (placement) =>
             planApp({
               landofile,
@@ -114,9 +113,13 @@ export const layer = Layer.effect(
               kind,
               identity: plannedIdentity,
               ...(scratchOwner === undefined ? {} : { scratchOwner }),
-              ...(options?.purpose === undefined ? {} : { purpose: options.purpose }),
-              ...(options?.readOnly === true ? { readOnly: true } : {}),
-            }).pipe(Effect.provide(context), Effect.provideService(FileSyncPolicy, policy)),
+              purpose: options.purpose,
+              ...(options.readOnly === true ? { readOnly: true } : {}),
+            }).pipe(
+              Effect.provideService(ProjectApprovalPrompt, prompt),
+              Effect.provide(context),
+              Effect.provideService(FileSyncPolicy, policy),
+            ),
         );
         return { ...plan, root: identity.appRoot, identity: plannedIdentity };
       }),

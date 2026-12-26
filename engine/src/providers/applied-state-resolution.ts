@@ -163,7 +163,7 @@ const misattributedOwnershipRefusal = (providerId: string, root: AbsolutePath) =
     message: `The ${providerId} ownership record for ${root} was written for a different app root or provider.`,
     reason: "mismatch",
     detail: "provider-resources",
-    remediation: `Remove resource-ownership/${appIdentityKey("owner", root)}.json from the ${providerId} provider's state directory in Lando's data root, then retry.`,
+    remediation: `Remove resource-ownership/${appIdentityKey("owner", root)}.json from the ${providerId} provider's state directory in Lando's data root, then run the same command again.`,
   });
 
 /**
@@ -239,7 +239,7 @@ const gatherProviderInventory = (provider: AppliedStateProvider) =>
                 message: `Provider ${provider.id} supplied applied state attributed to ${plan.provider}.`,
                 reason: "mismatch",
                 detail: "applied-state-provider",
-                remediation: `Remove ${provider.id}'s applied state that names ${plan.provider}, then retry.`,
+                remediation: `Remove ${provider.id}'s applied state that names ${plan.provider}, then run the same command again.`,
               }),
             ),
       ).pipe(Effect.map((plans) => ({ ...inventory, plans }))),
@@ -311,7 +311,7 @@ const collectEvidence = Effect.fn("RuntimeProviderRegistry.collectEvidence")(fun
         message: "No runtime provider can confirm applied app state.",
         reason: "not-found",
         detail: "provider-evidence",
-        remediation: "Run lando setup to install a runtime provider, then retry.",
+        remediation: "Run lando setup to install a runtime provider, then run the same command again.",
       }),
     );
   }
@@ -352,8 +352,8 @@ const collectEvidence = Effect.fn("RuntimeProviderRegistry.collectEvidence")(fun
         reason: "ambiguous",
         detail: "applied-state",
         remediation: renamed
-          ? `Run \`lando start\`, \`lando stop\`, or \`lando destroy\` in ${selectedRoot} to reconcile the app names its Landofile no longer selects.`
-          : `From ${selectedRoot}, remove unwanted realizations with ${providerIds.map((id) => `\`lando destroy --provider=${id} --yes\``).join(" or ")}, then retry.`,
+          ? `Run \`lando start\`, \`lando stop\`, or \`lando destroy --keep-data\` in ${selectedRoot} to reconcile the app names its Landofile no longer selects.`
+          : `From ${selectedRoot}, remove unwanted realizations with ${providerIds.map((id) => `\`lando destroy --provider=${id} --keep-data --yes\``).join(" or ")}, then run the same command again.`,
       }),
     );
   });
@@ -448,7 +448,8 @@ const collectEvidence = Effect.fn("RuntimeProviderRegistry.collectEvidence")(fun
               providerId: hints.providerId,
               operation: "resource-ownership",
               message: "Owned resource cleanup requires an available, cleanup-capable provider.",
-              remediation: "Restore the provider runtime and cleanup capability, then retry teardown.",
+              remediation:
+                "Restore the provider runtime and cleanup capability, then run the same command again.",
             }),
           );
       }

@@ -57,10 +57,11 @@ test("prepared app selection and decoded declaration config survive changed sele
     apply: (ctx) =>
       Effect.sync(() => {
         appliedConfig = ctx.config;
-        ctx.forEachSelected((service) => service.addEnv("SELECTED", "true"));
+        ctx.forEachMutable((service) => service.addEnv("SELECTED", "true"));
       }),
   };
   const input = {
+    appName: "myapp",
     appRoot: "/srv/app",
     services,
     features: [{ id: definition.id, definition }],
@@ -100,10 +101,11 @@ test("direct app composer uses declarations and reuses their decoded config", as
       }),
     ),
     declareEndpoints: () => Effect.succeed({ web: [{ kind: "internal", protocol: "http", port: 8123 }] }),
-    apply: (ctx) => Effect.sync(() => ctx.forEachSelected((selected) => selected.addEnv("APPLIED", "yes"))),
+    apply: (ctx) => Effect.sync(() => ctx.forEachMutable((selected) => selected.addEnv("APPLIED", "yes"))),
   };
   await Effect.runPromise(
     composeAppFeatures({
+      appName: "myapp",
       appRoot: "/srv/app",
       services: [service],
       features: [{ id: definition.id, definition }],
@@ -127,11 +129,12 @@ test("prepared app features preserve startup readiness independently of ongoing 
   const definition: AppFeatureDefinition = {
     id: "test.readiness",
     priority: 100,
-    apply: (ctx) => Effect.sync(() => ctx.forEachSelected((selected) => selected.setReadiness(readiness))),
+    apply: (ctx) => Effect.sync(() => ctx.forEachMutable((selected) => selected.setReadiness(readiness))),
   };
   // When
   await Effect.runPromise(
     composeAppFeatures({
+      appName: "myapp",
       appRoot: "/srv/app",
       services: [service],
       features: [{ id: definition.id, definition }],
@@ -145,6 +148,7 @@ test("prepared app features preserve startup readiness independently of ongoing 
 test("prepared selected service disappearing fails instead of silently applying to a subset", async () => {
   const definition: AppFeatureDefinition = { id: "test.invariant", priority: 100, apply: () => Effect.void };
   const input = {
+    appName: "myapp",
     appRoot: "/srv/app",
     services: [draft("web")],
     features: [{ id: definition.id, definition }],
@@ -182,6 +186,7 @@ test("inactive and nondeclaring app schemas are not decoded during preparation",
     { id: "application-only", priority: 200, schema, apply: () => Effect.void },
   ];
   const input = {
+    appName: "myapp",
     appRoot: "/srv/app",
     services: [draft("web")],
     features: features.map((definition) => ({ id: definition.id, definition })),

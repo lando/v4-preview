@@ -1,37 +1,19 @@
 import type { ServicePlan } from "@lando/sdk/schema";
-import { Equal } from "effect";
-import type { DataVersionProcess } from "./draft.ts";
 
-type ProcessInvocation = {
-  readonly command?: ServicePlan["command"];
-  readonly entrypoint?: ServicePlan["entrypoint"];
-};
-
-const sameInvocation = (left: ProcessInvocation, right: ProcessInvocation) =>
-  Equal.equals(left.command, right.command) && Equal.equals(left.entrypoint, right.entrypoint);
-
-export const dataVersionProcessWithExtraArgs = (
-  captured: DataVersionProcess | undefined,
-  original: ProcessInvocation,
-  appended: ProcessInvocation | undefined,
-): DataVersionProcess | undefined =>
-  captured !== undefined && appended !== undefined && sameInvocation(captured, original)
-    ? { ...captured, command: appended.command }
-    : captured;
-
-export const finalizeDataVersion = (
-  service: ServicePlan,
-  process: DataVersionProcess | undefined,
-): ServicePlan => {
-  if (service.dataVersion?.series === undefined) return service;
+/**
+ * Drops version checks for a server whose data is not on the contract's mount. Nothing else about how
+ * the service starts matters: whatever its command or image, the server opens the data mounted there.
+ */
+export const finalizeDataVersion = <S extends Pick<ServicePlan, "dataVersion" | "environment">>(
+  service: S,
+): S => {
+  const { dataVersion, environment } = service;
   if (
-    process?.artifactRef !== undefined &&
-    service.artifact?.kind === "ref" &&
-    service.artifact.ref === process.artifactRef &&
-    sameInvocation(service, process) &&
-    Equal.equals(service.environment.PGDATA, process.pgdata)
+    dataVersion?.series === undefined ||
+    environment.PGDATA === undefined ||
+    environment.PGDATA === dataVersion.target
   )
     return service;
-  const { series: _series, ...dataVersion } = service.dataVersion;
-  return { ...service, dataVersion };
+  const { series: _series, ...contract } = dataVersion;
+  return { ...service, dataVersion: contract };
 };

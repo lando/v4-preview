@@ -61,6 +61,28 @@ test("checks each positive selector separately even when a sibling selector stil
   ]);
 });
 
+test("reports a provider matrix check whose test file or test name no longer exists", async () => {
+  await using fixture = await createTestSelectionFixture();
+  const path = "pkg/test/live.integration.test.ts";
+  await fixture.put(path, 'test("starts an app", () => {});\n');
+  const check = (id: string, file: string, ...rest: string[]) => ({
+    id,
+    command: ["bun", "test", `./${file}`, ...rest],
+  });
+  const { issues } = await checkTestOwnership({
+    ...fixture.options,
+    planChecks: [
+      check("current", path, "--test-name-pattern", "starts an app"),
+      check("moved", "pkg/test/moved.test.ts"),
+      { ...check("renamed", path, "--test-name-pattern", "boots an app"), advisory: true },
+    ],
+  });
+  expect(issues.map((issue) => [issue.code, issue.paths])).toEqual([
+    ["STALE_SELECTOR", ["moved", "pkg/test/moved.test.ts"]],
+    ["STALE_SELECTOR", ["renamed", "boots an app"]],
+  ]);
+});
+
 test("does not let a selection with no job bindings hide a test from units", async () => {
   await using fixture = await createTestSelectionFixture();
   const { entries, issues } = await checkTestOwnership({
@@ -94,6 +116,27 @@ test("reports each test job that does not upload its per-test results", async ()
     ["RESULTS_NOT_UPLOADED", ["ci.yml", "unit-tests-linux-x64-shard"]],
   ]);
   expect(issues[0]?.remediation).toContain("./.github/actions/upload-test-results");
+});
+
+test("requires a test-results upload for enabled guide runner jobs outside named selections", async () => {
+  await using fixture = await createTestSelectionFixture();
+  const guideStep = {
+    run: 'LANDO_TEST_RESULTS_DIR="$LANDO_TEST_RESULTS_DIR/bun-shell-smoke" bun run scripts/test-reporters/run-guide-scenarios.ts smoke.test.ts',
+  };
+  await fixture.put(
+    ".github/workflows/guides.yml",
+    Bun.YAML.stringify({
+      jobs: {
+        missing: { steps: [guideStep] },
+        reporting: { steps: [guideStep, { uses: "./.github/actions/upload-test-results" }] },
+        disabled: { steps: [{ ...guideStep, if: false }] },
+      },
+    }),
+  );
+  const { issues } = await checkTestOwnership(fixture.options);
+  expect(issues.map(({ code, paths }) => [code, paths])).toEqual([
+    ["RESULTS_NOT_UPLOADED", ["guides.yml", "missing"]],
+  ]);
 });
 
 test.each([
@@ -158,7 +201,7 @@ test.each(["--test-name-pattern", "--test-name-pattern=live case", "-t", "-t=liv
   async (flag) => {
     await using fixture = await createTestSelectionFixture();
     const path = "pkg/test/matrix.integration.test.ts";
-    await fixture.put(path);
+    await fixture.put(path, 'test("live case", () => {});\n');
     const planChecks = [
       {
         id: "matrix:pattern",

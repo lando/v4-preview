@@ -39,6 +39,7 @@ const runCommand = async (cmd: ReadonlyArray<string>, cwd: string): Promise<RunR
   const child = Bun.spawn({
     cmd: [...cmd],
     cwd,
+    env: process.env,
     stdout: "pipe",
     stderr: "pipe",
   });

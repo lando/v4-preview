@@ -76,7 +76,7 @@ const acquire = Effect.fnUntraced(function* (
         }
       }
       const parent = dirname(sentinel);
-      await mkdir(parent, { recursive: true });
+      await mkdir(parent, { recursive: true, mode: 0o755 });
       return join(await realpath(parent), basename(sentinel));
     },
     catch: (cause) => error(isErrnoCode(cause, "ELOOP") ? dirname(sentinel) : sentinel, cause),
@@ -239,7 +239,7 @@ const acquire = Effect.fnUntraced(function* (
     if (remaining <= 0) return yield* wait.timeout();
     if (outcome === "replaced") {
       yield* Effect.tryPromise({
-        try: () => mkdir(dirname(lockPath), { recursive: true }),
+        try: () => mkdir(dirname(lockPath), { recursive: true, mode: 0o755 }),
         catch: (cause) => error(lockPath, cause),
       });
     }

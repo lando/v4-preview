@@ -2,6 +2,7 @@ name: local-ca-joins-bundle
 services:
   appserver:
     type: python:3.12
-    security:
+    tls:
       ca:
-        - ./certs/corporate-root.pem
+        certs:
+          - ./certs/corporate-root.pem

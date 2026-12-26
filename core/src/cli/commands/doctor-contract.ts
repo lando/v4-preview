@@ -7,7 +7,12 @@
  */
 
 import { ConfigError } from "@lando/sdk/errors";
-import { AgentSocketDelivery, ConfigLintViolation, TrustStoreStatus } from "@lando/sdk/schema";
+import {
+  AgentSocketDelivery,
+  ConfigLintViolation,
+  SchemaNotCredentialAnnotationId,
+  TrustStoreStatus,
+} from "@lando/sdk/schema";
 import { Schema } from "effect";
 
 /** Report section ids in display and collection order. */
@@ -25,7 +30,7 @@ export const DOCTOR_SECTION_IDS = [
   "accelerated-starts",
   "lando-roots",
   "state-compatibility",
-  "template-runs",
+  "template-consents",
   "missing-app-roots",
   "orphaned-volume-snapshots",
   "legacy-snapshot-catalogs",
@@ -82,10 +87,10 @@ export type DoctorProviderKind = typeof DoctorProviderKind.Type;
  * `DoctorFinding.details` can reuse it without a copy or an import cycle.
  */
 export const SshAgentPostureDetails = Schema.Struct({
-  mode: Schema.Literals(["sidecar", "host"]),
+  mode: Schema.Literals(["managed", "host"]),
   upstream: Schema.Struct({
     source: Schema.Literals([
-      "sidecar",
+      "managed",
       "explicit",
       "env",
       "1password",
@@ -206,7 +211,10 @@ export const DoctorProvider = Schema.Struct({
   version: Schema.optionalKey(Schema.String),
   runtimeStatus: Schema.optionalKey(Schema.String),
   runtime: Schema.optionalKey(DoctorRuntime),
-  capabilities: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  // Provider-declared facts such as `secretFiles`, whose names only look like credentials.
+  capabilities: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.Unknown.annotate({ [SchemaNotCredentialAnnotationId]: true })),
+  ),
 });
 export type DoctorProvider = typeof DoctorProvider.Type;
 

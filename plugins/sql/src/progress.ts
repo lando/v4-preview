@@ -1,4 +1,3 @@
-import { SqlConfirmRequiredError } from "@lando/sdk/errors";
 import {
   TaskCompleteEvent,
   TaskStartEvent,
@@ -13,31 +12,6 @@ export type SqlPublisher = (event: {
   readonly _tag: string;
   readonly [key: string]: unknown;
 }) => Effect.Effect<void, unknown>;
-
-export const confirmOrFail = (
-  input: { readonly yes: boolean },
-  confirm: (message: string) => Effect.Effect<boolean, unknown>,
-  service: string,
-  steps: ReadonlyArray<DbCommandStep>,
-  message: string,
-) => {
-  if (input.yes) return Effect.void;
-  return confirm(message).pipe(
-    Effect.catch(() => Effect.succeed(false)),
-    Effect.flatMap((accepted) =>
-      accepted
-        ? Effect.void
-        : Effect.fail(
-            new SqlConfirmRequiredError({
-              message,
-              service,
-              steps,
-              remediation: "Re-run with --yes after reviewing the listed steps.",
-            }),
-          ),
-    ),
-  );
-};
 
 export type SqlProgressHandle = {
   readonly complete: Effect.Effect<void, unknown>;

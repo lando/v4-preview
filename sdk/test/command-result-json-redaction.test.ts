@@ -118,46 +118,40 @@ for (const [label, secret] of [
   });
 }
 
-test("redacts literal escape values in encoded string tokens", () => {
+test("matches a known value in decoded text, never in its JSON spelling", () => {
   const redactor = createRedactor("secrets", { values: [String.raw`\n`, String.raw`\"`] });
   const input = options({ newline: "x\ny", quote: 'x"y', literal: String.raw`x\ny` }, redactor);
   expect(envelope(Effect.runSync(encodeCommandResult(input))).result).toEqual({
-    newline: `x${REDACTED}y`,
-    quote: `x${REDACTED}y`,
+    newline: "x\ny",
+    quote: 'x"y',
     literal: `x${REDACTED}y`,
   });
 });
 
-// #2888: the escaped pass unescaped its own masked text and restored `Ax`.
-const escapeRepro = { value: "Q\\\\u0041x" };
-const escapeReproValues = ["Q\\\\\\", "Ax"];
-const DOUBLE_REDACTED = `${REDACTED}${REDACTED}`;
+// Each known value appears only in the JSON spelling of these strings: `\nightly7x`, `Q\\\\u0041x`.
+const escapeRepro = { log: "build\nightly7x done", value: "Q\\\\u0041x" };
+const escapeReproValues = ["nightly7x", "Q\\\\\\", "Ax"];
 
-test("redacts an escape-reconstructed secret in the JSON and YAML envelope", () => {
+test("keeps text whose JSON spelling contains a known value in the JSON and YAML envelope", () => {
   const redactor = createRedactor("secrets", { values: escapeReproValues });
   const input = options(escapeRepro, redactor);
   const json = envelope(Effect.runSync(encodeCommandResult(input)));
-  expect(json.result).toEqual({ value: DOUBLE_REDACTED });
+  expect(json.result).toEqual(escapeRepro);
   expect(Bun.YAML.parse(Effect.runSync(encodeCommandResult({ ...input, format: "yaml" })))).toEqual(json);
 });
 
-test("redacts an escape-reconstructed secret in an event frame", () => {
+test("keeps text whose JSON spelling contains a known value in event and result frames", () => {
   const redactor = createRedactor("secrets", { values: escapeReproValues });
   expect(
     frame(Effect.runSync(encodeStreamEventFrame({ event: "task.detail", payload: escapeRepro, redactor }))),
-  ).toEqual({ _tag: "event", event: "task.detail", payload: { value: DOUBLE_REDACTED } });
-});
-
-test("redacts an escape-reconstructed secret in a result frame", () => {
-  const redactor = createRedactor("secrets", { values: escapeReproValues });
-  const input = options(escapeRepro, redactor);
-  expect(frame(Effect.runSync(encodeStreamResultFrame(input)))).toMatchObject({
+  ).toEqual({ _tag: "event", event: "task.detail", payload: escapeRepro });
+  expect(frame(Effect.runSync(encodeStreamResultFrame(options(escapeRepro, redactor))))).toMatchObject({
     _tag: "result",
-    envelope: { result: { value: DOUBLE_REDACTED } },
+    envelope: { result: escapeRepro },
   });
 });
 
-test("redacts an escape-reconstructed secret in a failure message", () => {
+test("keeps text whose JSON spelling contains a known value in a failure message", () => {
   const redactor = createRedactor("secrets", { values: escapeReproValues });
   const line = Effect.runSync(
     encodeCommandResult({
@@ -167,7 +161,7 @@ test("redacts an escape-reconstructed secret in a failure message", () => {
         _tag: "failure" as const,
         error: {
           _tag: "UnknownCommandError",
-          message: escapeRepro.value,
+          message: escapeRepro.log,
           remediation: "Run lando help.",
         },
         additionalErrors: [],
@@ -175,14 +169,28 @@ test("redacts an escape-reconstructed secret in a failure message", () => {
       redactor,
     }),
   );
-  expect(envelope(line).error?.message).toBe(DOUBLE_REDACTED);
+  expect(envelope(line).error?.message).toBe(escapeRepro.log);
 });
 
-test("uses the last serialized property when redacted keys collide", () => {
+test("ends an unquoted secret at its own line and keeps the lines after it", () => {
+  const input = options(
+    { cmd: "export API_TOKEN=abc123\nnpm run seed\necho done\n", run: "x --password=foo\nservice: web\n" },
+    createRedactor("secrets"),
+  );
+  const json = envelope(Effect.runSync(encodeCommandResult(input)));
+  expect(json.result).toEqual({
+    cmd: `export API_TOKEN=${REDACTED}\nnpm run seed\necho done\n`,
+    run: `x --password=${REDACTED}\nservice: web\n`,
+  });
+  expect(Bun.YAML.parse(Effect.runSync(encodeCommandResult({ ...input, format: "yaml" })))).toEqual(json);
+});
+
+test("preserves all entries with disambiguated keys when redacted keys collide", () => {
   const redactor = createRedactor("secrets", { values: ["first-canary", "second-canary"] });
   const input = options({ "first-canary": "first", "second-canary": "second" }, redactor);
+  const expected = { [REDACTED]: "first", [`${REDACTED} (2)`]: "second" };
   const json = envelope(Effect.runSync(encodeCommandResult(input)));
-  expect(json.result).toEqual({ [REDACTED]: "second" });
+  expect(json.result).toEqual(expected);
   expect(Bun.YAML.parse(Effect.runSync(encodeCommandResult({ ...input, format: "yaml" })))).toEqual(json);
   expect(frame(Effect.runSync(encodeStreamResultFrame(input)))).toEqual({ _tag: "result", envelope: json });
   expect(
@@ -191,7 +199,63 @@ test("uses the last serialized property when redacted keys collide", () => {
         encodeStreamEventFrame({ event: "task.detail", payload: input.outcome.value, redactor }),
       ),
     ),
-  ).toEqual({ _tag: "event", event: "task.detail", payload: { [REDACTED]: "second" } });
+  ).toEqual({ _tag: "event", event: "task.detail", payload: expected });
+});
+
+test("redacted key disambiguation avoids colliding with existing verbatim or suffixed sibling keys (#3016)", () => {
+  const redactor = createRedactor("secrets", { values: ["canary-a", "canary-b"] });
+  const input = options(
+    {
+      "app.canary-a": "from-a",
+      "app.canary-b": "from-b",
+      [`app.${REDACTED}`]: "verbatim",
+      [`app.${REDACTED} (2)`]: "existing-2",
+    },
+    redactor,
+  );
+  const encoded = Effect.runSync(encodeCommandResult(input));
+  const json = envelope(encoded);
+  expect(json.result).toEqual({
+    [`app.${REDACTED} (3)`]: "from-a",
+    [`app.${REDACTED} (4)`]: "from-b",
+    [`app.${REDACTED}`]: "verbatim",
+    [`app.${REDACTED} (2)`]: "existing-2",
+  });
+  expect(Effect.runSync(encodeCommandResult(options(json.result, redactor)))).toBe(encoded);
+});
+
+test("redacted key disambiguation never leaks a secret that appears in the suffix syntax (#3016)", () => {
+  const redactor = createRedactor("secrets", { values: ["alpha-canary", "beta-canary", "("] });
+  const input = options({ "alpha-canary": "one", "beta-canary": "two" }, redactor);
+  const encoded = Effect.runSync(encodeCommandResult(input));
+  const json = envelope(encoded);
+  expect(encoded).not.toContain("(");
+  expect(Object.values(json.result as Record<string, unknown>)).toEqual(["one", "two"]);
+  expect(Effect.runSync(encodeCommandResult(options(json.result, redactor)))).toBe(encoded);
+});
+
+test("redacted key disambiguation uses fixpoint-stable prefix keys when tail patterns swallow suffixes (#3016)", () => {
+  const redactor = createRedactor("secrets");
+  const input = options({ "token: alpha": true, "token: beta": false }, redactor);
+  const encoded = Effect.runSync(encodeCommandResult(input));
+  const json = envelope(encoded);
+  expect(json.result).toEqual({
+    [`token: ${REDACTED}`]: true,
+    [`(2) token: ${REDACTED}`]: false,
+  });
+  expect(Effect.runSync(encodeCommandResult(options(json.result, redactor)))).toBe(encoded);
+
+  // Even when a disambiguation marker is itself a registered secret, it never leaks unredacted.
+  const markerSecretRedactor = createRedactor("secrets", { values: ["(2)"] });
+  const markerEncoded = Effect.runSync(
+    encodeCommandResult(options({ "token: alpha": true, "token: beta": false }, markerSecretRedactor)),
+  );
+  const markerJson = envelope(markerEncoded);
+  expect(markerEncoded).not.toContain("(2)");
+  expect(Object.values(markerJson.result as Record<string, unknown>)).toEqual([true, false]);
+  expect(Effect.runSync(encodeCommandResult(options(markerJson.result, markerSecretRedactor)))).toBe(
+    markerEncoded,
+  );
 });
 
 test("preserves untouched escaped strings and primitive spans with an identity redactor", () => {
@@ -207,21 +271,6 @@ test("preserves untouched escaped strings and primitive spans with an identity r
       Effect.runSync(encodeStreamEventFrame({ event: "task.detail", payload, redactor: identityRedactor })),
     ),
   ).toEqual({ _tag: "event", event: "task.detail", payload });
-});
-
-test("masks a whole string token when encoded redaction breaks an escape", () => {
-  const input = options({ leaf: "x\nx" }, createRedactor("secrets", { values: ["n"] }));
-  const parsed = JSON.parse(Effect.runSync(encodeCommandResult(input))) as { result: { leaf: unknown } };
-  expect(parsed.result.leaf).toBe(REDACTED);
-});
-
-test("masks a whole token when encoded redaction produces a non-string JSON value", () => {
-  const redactor = {
-    ...identityRedactor,
-    redactString: (text: string) => (text === '"synthetic-value"' ? "false" : text),
-  };
-  const input = options({ leaf: "synthetic-value" }, redactor);
-  expect(envelope(Effect.runSync(encodeCommandResult(input))).result).toEqual({ leaf: REDACTED });
 });
 
 test("masks a whole token when the redactor throws without returning raw detail", () => {

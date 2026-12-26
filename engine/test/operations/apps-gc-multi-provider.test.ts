@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import {
   AbsolutePath,
@@ -51,7 +52,10 @@ const at = (name: string, provider: ProviderId = dockerId): AppliedAppPlan => {
  */
 const fixture = (docker: "mixed" | "unavailable") => {
   const harness = makeHarness();
-  const paths = makeLandoPaths({ userDataRoot: harness.userDataRoot });
+  const paths = makeLandoPaths({
+    userDataRoot: harness.userDataRoot,
+    userCacheRoot: join(harness.userDataRoot, "cache"),
+  });
   const own = at("own");
   const shared = at("shared");
   const podmanOnly = at("podman-only", podmanId);
@@ -133,8 +137,7 @@ const fixture = (docker: "mixed" | "unavailable") => {
     appliedPlansFor: (root) => Effect.sync(() => plans.filter((entry) => entry.root === root)),
     appliedStateInventory: (id) =>
       Effect.succeed({ plans: plansFor(ProviderId.make(String(id))), unreadable: [] }),
-    resolveAppliedPlan: (root: AbsolutePath) => Effect.sync(() => plans.find((entry) => entry.root === root)),
-    resolveTeardownEvidence: (root: AbsolutePath) =>
+    appliedState: (root: AbsolutePath) =>
       Effect.sync(() => {
         const applied = plans.find((entry) => entry.root === root);
         return applied === undefined
@@ -174,8 +177,8 @@ test("a foreign and an observed provider on one root name a command for each", a
   const retained = pruned.roots.find((root) => root.root === f.shared.root);
   expect(retained?.outcome).toBe("retained");
   expect(printedDestroyCommands(retained?.reason ?? "")).toEqual([
-    `\`lando destroy --root ${f.shared.root} --provider=docker --yes\``,
-    `\`lando destroy --root ${f.shared.root} --provider=podman --yes\``,
+    `\`lando destroy --root ${f.shared.root} --provider=docker --keep-data --yes\``,
+    `\`lando destroy --root ${f.shared.root} --provider=podman --keep-data --yes\``,
   ]);
   expect(retained?.reason).toContain("this engine still holds leftovers");
   expect(retained?.reason).toContain("removes this engine's leftovers for docker");
@@ -184,7 +187,7 @@ test("a foreign and an observed provider on one root name a command for each", a
   expect(retained?.reason).not.toContain("recorded only on");
   const podmanOnly = pruned.roots.find((root) => root.root === f.podmanOnly.root);
   expect(printedDestroyCommands(podmanOnly?.reason ?? "")).toEqual([
-    `\`lando destroy --root ${f.podmanOnly.root} --provider=podman --yes\``,
+    `\`lando destroy --root ${f.podmanOnly.root} --provider=podman --keep-data --yes\``,
   ]);
   const ownership = [
     { providerId: "docker", roots: [String(f.own.root), String(f.shared.root)] },
@@ -205,7 +208,9 @@ test("a foreign provider and an unverified provider both appear in the reason", 
   const retained = pruned.roots.find((root) => root.root === f.shared.root);
   expect(retained?.outcome).toBe("retained");
   // The foreign engine keeps its forget-only command, and the unverified provider is not dropped.
-  expect(retained?.reason).toContain(`lando destroy --root ${f.shared.root} --provider=podman --yes`);
+  expect(retained?.reason).toContain(
+    `lando destroy --root ${f.shared.root} --provider=podman --keep-data --yes`,
+  );
   expect(retained?.reason).toContain("forgets podman's records; nothing is removed on that engine");
   expect(retained?.reason).not.toContain("recorded only on");
   expect(retained?.reason).not.toMatch(/`lando destroy[^`]*`\s*(?:or|and)\s*`lando destroy/u);

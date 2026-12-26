@@ -58,8 +58,8 @@ test("preserves noncandidate parse failures instead of relabeling the loader err
 });
 
 test("attributes candidate schema failures even when a local override masks the invalid value", async () => {
-  await writeFile(join(root, ".lando.local.yml"), "name: local\nruntime: 4\n");
-  const result = await Effect.runPromiseExit(replace("runtime: wrong\n"));
+  await writeFile(join(root, ".lando.local.yml"), "name: local\n");
+  const result = await Effect.runPromiseExit(replace("provider: 3\n"));
   expect(Exit.isFailure(result)).toBe(true);
   if (Exit.isFailure(result)) {
     const error = Cause.findErrorOption(result.cause);
@@ -67,7 +67,7 @@ test("attributes candidate schema failures even when a local override masks the 
       _tag: "LandofileWriteValidationError",
       issues: [
         expect.objectContaining({
-          source: { file: join(root, ".lando.yml"), layer: "canonical", path: ["runtime"] },
+          source: { file: join(root, ".lando.yml"), layer: "canonical", path: ["provider"] },
         }),
       ],
     });
@@ -103,7 +103,7 @@ test("validates a new dist candidate below existing authored overrides without w
       {
         appRoot: root,
         targetFile: join(root, ".lando.dist.yml"),
-        content: "name: global\nruntime: 4\nservices:\n  web:\n    type: compose\n    image: alpine:3.21\n",
+        content: "name: global\nservices:\n  web:\n    type: compose\n    image: alpine:3.21\n",
       },
       {
         ports: makeTestLandofilePorts(root),

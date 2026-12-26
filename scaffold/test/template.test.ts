@@ -1,16 +1,103 @@
 import { expect, test } from "bun:test";
-import { TemplateSource } from "@lando/sdk/schema";
+import { TemplateSource, formatValidationIssueLine } from "@lando/sdk/schema";
 import { emitYamlDocument } from "@lando/sdk/yaml";
 import { Result, Schema } from "effect";
 import {
   compileLocalTemplateChild,
+  compileTemplateDeclarations,
   compileTemplateSource,
+  manifestAt,
   parseTemplateSource,
   validateStepIds,
   validateTemplateApplication,
 } from "../src/template.ts";
 
 const base = "id: demo\ntitle: Demo\ndescription: Test files\nversion: 1.2.3";
+
+test.each(["demo", "another-bundled-id", "./local", "https://example.invalid/template"])(
+  "rejects a bundled template dependency during catalog compilation: %s",
+  (locator) => {
+    const source = `${base}\nrequires:\n  templates: [${JSON.stringify(locator)}]\n`;
+    const error = Result.getOrThrow(Result.flip(compileTemplateSource(source, false, "bundled")));
+    expect(error.message).toContain("Bundled templates cannot declare requires.templates.");
+  },
+);
+
+const conditionalMerge = (path: string) => `${base}
+questions:
+  - name: enabled
+    type: confirm
+    message: Include settings?
+    default: false
+values:
+  folder: '{{ answers.enabled ? "settings" : "" }}'
+steps:
+  - id: settings
+    when: '{{ answers.enabled }}'
+    files: {}
+merges:
+  - path: ${JSON.stringify(path)}
+    format: json
+    set:
+      enabled: true
+`;
+
+test.each(["{{ answers. }}", "{{ answers.missing }}", "{{ values.missing }}", "{{ env.HOME }}"])(
+  "rejects an invalid merge path even under a conditional files step (%s)",
+  (segment) => {
+    const error = Result.getOrThrow(
+      Result.flip(compileTemplateSource(conditionalMerge(`${segment}/config.json`), false)),
+    );
+    expect(error._tag).toBe("TemplateManifestError");
+    expect(error.message).toContain("Merge 1 path");
+    expect(error.issues.map(({ path }) => path)).toEqual([["merges", 0, "path"]]);
+  },
+);
+
+test.each([
+  ["json", "set:\n      tasks:\n        - run: '{{ answers.missing }}'", ["set", "tasks", 0, "run"]],
+  ["yaml", "set:\n      '{{ nope }}': 1", ["set", "{{ nope }}"]],
+  ["env", "set:\n      TOKEN: 'a {{ instance'", ["set", "TOKEN"]],
+  ["text", "block: '{{ env.HOME }}'", ["block"]],
+])("rejects an invalid expression in what a %s merge adds", (format, adds, at) => {
+  const merge = `merges:\n  - path: settings\n    format: ${format}\n    ${adds}\n`;
+  const error = Result.getOrThrow(Result.flip(compileTemplateSource(`${base}\n${merge}`, true)));
+  expect(error.message).toContain("Merge 1 for settings");
+  expect(error.issues.map(({ path }) => path)).toEqual([["merges", 0, ...at]]);
+});
+
+test("accepts shell and CI text around merge expressions", () => {
+  const merge = `merges:
+  - path: settings
+    format: json
+    set:
+      "{{ instance }}": "echo \${HOME} $USER {{ instance }}"
+      ci: "\${{ secrets.TOKEN }}"
+      lone: "a }} b"
+`;
+  expect(Result.isSuccess(compileTemplateSource(`${base}\n${merge}`, true))).toBe(true);
+});
+
+test("a wrapped nested-template issue keeps its own path and names where it came from", () => {
+  const child = Result.getOrThrow(
+    Result.flip(
+      compileTemplateSource(`${base}\nquestions:\n  - name: q\n    type: nope\n    message: Q\n`, false),
+    ),
+  );
+  const wrapped = manifestAt("Template child", child);
+  expect(wrapped.issues.map(({ path }) => path)).toEqual(child.issues.map(({ path }) => path));
+  expect(wrapped.issues.map(({ path }) => path)).toContainEqual(["questions", 0, "type"]);
+  expect(wrapped.issues.every(({ message }) => message.startsWith("Template child: "))).toBe(true);
+});
+
+test.each([
+  "{{ values.folder }}/config.json",
+  "{{ values[answers.enabled ? 'folder' : 'other'] }}/config.json",
+])("compiles a conditional merge path using a derived value (%s)", (path) => {
+  const compiled = Result.getOrThrow(compileTemplateSource(conditionalMerge(path), false));
+  expect(compiled.merges[0]?.path).toBe(path);
+});
+
 test("standalone compilation refuses an unresolved bundled parent", () => {
   const error = Result.getOrThrow(
     Result.flip(compileTemplateSource(`${base}\nextends: drupal-module`, false)),
@@ -19,7 +106,7 @@ test("standalone compilation refuses an unresolved bundled parent", () => {
 });
 
 test.each(["", "    step: upstream\n"])(
-  "rejects a bundled parent merge rather than reassigning or reattributing it (%j)",
+  "keeps a bundled parent merge assigned to its original files step (%j)",
   (selector) => {
     const parent = Result.getOrThrow(
       compileTemplateSource(
@@ -42,22 +129,23 @@ steps:
   - files: {}
 `),
     );
-    const error = Result.getOrThrow(Result.flip(compileLocalTemplateChild(child, parent, true)));
-    expect(error.message).toContain("cannot use parent merges");
+    const compiled = Result.getOrThrow(compileLocalTemplateChild(child, parent, true));
+    expect(compiled.source.assignments).toEqual([0]);
+    expect(compiled.source.merges).toEqual(parent.merges);
   },
 );
 
 test.each([{ requires: { lando: "^4" } }, { checks: [{ assert: "{{ false }}", message: "Stop" }] }])(
-  "refuses to inherit parent prerequisites that are not composed: %j",
+  "preserves inherited prerequisites: %j",
   (prerequisites) => {
     const parent = Result.getOrThrow(compileTemplateSource(base, true));
     const child = Result.getOrThrow(
       parseTemplateSource(`${base.replace("id: demo", "id: child")}\nextends: demo`),
     );
-    const error = Result.getOrThrow(
-      Result.flip(compileLocalTemplateChild(child, { ...parent, ...prerequisites }, false)),
+    const compiled = Result.getOrThrow(
+      compileLocalTemplateChild(child, { ...parent, ...prerequisites }, false),
     );
-    expect(error.message).toContain("requirements that inheritance does not support");
+    expect(compiled.source).toMatchObject(prerequisites);
   },
 );
 
@@ -156,15 +244,10 @@ test("admits mappings only to declared child questions", () => {
   expect(failure.message).toContain("module.typo");
 });
 
-test.each([{ requires: { lando: "^4" } }, { checks: [{ assert: "{{ false }}", message: "Stop" }] }])(
-  "refuses nested child prerequisites that are not evaluated: %j",
-  (prerequisites) => {
-    const failure = Result.getOrThrow(
-      Result.flip(validateTemplateApplication(mappedApplication, { ...mappedChild(), ...prerequisites })),
-    );
-    expect(failure.message).toContain("Step module: bundled template requirements are not supported");
-  },
-);
+test("admits nested templates whose checks are evaluated in the run", () => {
+  const child = { ...mappedChild(), checks: [{ assert: "{{ false }}", message: "Stop" }] };
+  expect(Result.isSuccess(validateTemplateApplication(mappedApplication, child))).toBe(true);
+});
 
 test.each([
   ["{{ values.machine }}", true],
@@ -188,12 +271,21 @@ test.each([
   if (Result.isFailure(compiled)) expect(compiled.failure.message).toContain("Answer module.project");
 });
 
-test("does not compose nested templates through extends", () => {
+test("retains nested template steps in a child declaration", () => {
   const parent = Result.getOrThrow(compileTemplateSource(base, true));
   const child = Result.getOrThrow(
-    parseTemplateSource(`${base}\nextends: demo\nsteps:\n  - id: module\n    template: drupal-module`),
+    parseTemplateSource(
+      `${base.replace("id: demo", "id: child")}
+extends: demo
+steps:
+  - id: module
+    template: drupal-module
+`,
+      "local",
+    ),
   );
-  expect(Result.isFailure(compileLocalTemplateChild(child, parent, false))).toBe(true);
+  const composed = Result.getOrThrow(compileLocalTemplateChild(child, parent, false));
+  expect(composed.source.steps[1]).toEqual({ id: "module", template: "drupal-module" });
 });
 
 test("inserts the implicit files step before assigning merges", () => {
@@ -219,7 +311,7 @@ test.each([
   "\nsteps:\n  - id: module\n    template: drupal-module\n    when: '{{ answers.unknown }}'",
   "\nsteps:\n  - files: {}\n    message: Two kinds",
   "\nquestions:\n  - name: owner\n    type: text\n    message: Owner\n    default: '{{ env.HOME }}'",
-  "\nquestions:\n  - name: key\n    type: secret\n    message: Key",
+  "\nquestions:\n  - name: key\n    type: secret\n    message: Key\n    default: value",
   "\nquestions:\n  - name: checked\n    type: confirm\n    message: Check\n    validate:\n      typo: true",
   "\nmerges:\n  - path: data.json\n    format: json\n    set: {}",
 ])("fails closed on unsupported or malformed input %s", (suffix) => {
@@ -330,7 +422,7 @@ test.each([
   if (Result.isSuccess(decoded) && Result.isSuccess(compiled)) {
     expect(compiled.success.questions).toEqual(decoded.success.questions ?? []);
   } else if (Result.isFailure(compiled)) {
-    expect(compiled.failure.issues).toEqual(["questions[0].choicesFrom: Use either choices or choicesFrom."]);
+    expect(compiled.failure.issues.map(({ path }) => path)).toEqual([["questions", 0, "choicesFrom"]]);
   }
 });
 
@@ -350,7 +442,7 @@ test.each([
 ] as const)("schema errors identify the rejected field without echoing values: %s", (suffix, expected) => {
   const failure = Result.getOrThrow(Result.flip(compileTemplateSource(base + suffix, false)));
   expect(failure._tag).toBe("TemplateManifestError");
-  expect(failure.issues.some((issue) => issue.includes(expected))).toBe(true);
+  expect(failure.issues.map(formatValidationIssueLine).some((line) => line.includes(expected))).toBe(true);
   expect(failure.message).toContain(expected);
   expect(failure.remediation).toContain("templates:validate");
   expect(JSON.stringify(failure)).not.toContain("serviceDefaults");
@@ -361,16 +453,16 @@ test("reports independent structural errors with their paths", () => {
   const manifest = `${base}
 questions:
   - name: q
-    type: secret
+    type: nope
     message: Question
 rules:
   - match: '*'
     rennder: private-manifest-value
 `;
   const failure = Result.getOrThrow(Result.flip(compileTemplateSource(manifest, false)));
-  expect(failure.issues).toEqual([
-    'questions[0].type: Expected "text" | "select" | "multiselect" | "confirm" | "number" | "path" | "editor"',
-    'rules[0].rennder: Expected no excess property. Did you mean "render"?',
+  expect(failure.issues.map(({ path }) => path)).toEqual([
+    ["questions", 0, "type"],
+    ["rules", 0, "rennder"],
   ]);
   expect(JSON.stringify(failure)).not.toContain("private-manifest-value");
 });
@@ -380,6 +472,31 @@ test("invalid template identity uses template diagnostics without echoing the id
   const failure = Result.getOrThrow(Result.flip(compileTemplateSource(manifest, false)));
   expect(failure.message).toContain("id: Template id must be lowercase kebab-case");
   expect(JSON.stringify(failure)).not.toContain("PRIVATE-MANIFEST-VALUE");
+});
+
+test("reports YAML syntax errors with line numbers and construct-specific fixes without echoing values", () => {
+  const flow = Result.getOrThrow(
+    Result.flip(
+      compileTemplateSource(
+        `${base}\nmerges:\n  - path: data.json\n    format: json\n    set: { a: secret-val\n`,
+        false,
+      ),
+    ),
+  );
+  expect(flow._tag).toBe("TemplateManifestError");
+  expect(flow.message).toContain("line 8");
+  expect(flow.message.toLowerCase()).toContain("inline");
+  expect(flow.message.toLowerCase()).toContain("block");
+  expect(JSON.stringify(flow)).not.toContain("secret-val");
+
+  const dup = Result.getOrThrow(
+    Result.flip(compileTemplateSource(`${base}\ntitle: secret-duplicate\n`, false)),
+  );
+  expect(dup._tag).toBe("TemplateManifestError");
+  expect(dup.message).toContain('"title"');
+  expect(dup.message).toContain("line 5");
+  expect(dup.message).toContain("line 2");
+  expect(JSON.stringify(dup)).not.toContain("secret-duplicate");
 });
 
 const templateWithCheck = (assert: string) =>
@@ -422,7 +539,27 @@ test.each([
   const result = templateWithCheck(expression);
   expect(result).toMatchObject({
     _tag: "Failure",
-    failure: { _tag: "TemplateManifestError", issues: [expect.stringContaining("checks[1].assert:")] },
+    failure: {
+      _tag: "TemplateManifestError",
+      issues: [expect.objectContaining({ path: ["checks", 1, "assert"] })],
+    },
+  });
+});
+
+test("reports an invalid detect expression at detect", () => {
+  const result = compileTemplateSource(
+    emitYamlDocument({
+      id: "demo",
+      title: "Demo",
+      description: "Test detect",
+      version: "1.2.3",
+      detect: "true",
+    }),
+    true,
+  );
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "TemplateManifestError", issues: [expect.objectContaining({ path: ["detect"] })] },
   });
 });
 
@@ -430,4 +567,61 @@ test("accepts named answers, literal member access and pure helpers in checks", 
   expect(
     Result.isSuccess(templateWithCheck('{{ and(eq(answers["choices"][0], "one"), ge(answers.index, 0)) }}')),
   ).toBe(true);
+});
+
+const withSecret = (declarations: Record<string, unknown>, questions: readonly unknown[] = []) =>
+  parseTemplateSource(
+    emitYamlDocument({
+      id: "demo",
+      title: "Demo",
+      description: "Test secrets",
+      version: "1.2.3",
+      questions: [{ name: "key", type: "secret", message: "Key" }, ...questions],
+      ...declarations,
+    }),
+  );
+
+test.each([
+  ["value", { values: { copy: "{{ answers.key }}" } }],
+  ["check", { checks: [{ assert: '{{ eq(answers["key"], "") }}', message: "No." }] }],
+  ["file rule condition", { rules: [{ match: "*", secret: true, when: "{{ answers.key }}" }] }],
+  ["step condition", { steps: [{ files: {}, when: "{{ answers.key }}" }] }],
+  ["message", { steps: [{ message: "Use {{ answers.key }}" }] }],
+  ["merge path", { merges: [{ path: "{{ answers.key }}.json", format: "json", set: {} }] }],
+  ["mapped answer", { steps: [{ id: "a", template: "x", answers: { name: "{{ answers.key }}" } }] }],
+  ["recipe option", { lando: { recipe: "node", options: { name: "{{ answers.key }}" } } }],
+  ["fragment value", { lando: { fragment: { services: { web: { image: "{{ answers.key }}" } } } } }],
+  ["fragment key", { lando: { fragment: { services: { "{{ answers.key }}": {} } } } }],
+] as const)("refuses a secret answer in a %s", (_label, declarations) => {
+  const source = Result.getOrThrow(withSecret(declarations));
+  const failure = Result.getOrThrow(Result.flip(compileTemplateDeclarations(source, true)));
+  expect(failure._tag).toBe("TemplateManifestError");
+  expect(failure.message).toContain("Question key is secret");
+});
+
+test.each([
+  ["condition", { when: "{{ answers.key }}" }],
+  ["default", { default: "{{ answers.key }}" }],
+  ["choices expression", { type: "select", choicesFrom: "{{ answers.key }}" }],
+] as const)("refuses a secret answer in a later question's %s", (_label, fields) => {
+  const source = Result.getOrThrow(withSecret({}, [{ name: "next", type: "text", message: "N", ...fields }]));
+  const failure = Result.getOrThrow(Result.flip(compileTemplateDeclarations(source, true)));
+  expect(failure.message).toContain("Question key is secret");
+});
+
+test("a parent template cannot map an answer onto a nested secret question", () => {
+  const child = Result.getOrThrow(compileTemplateDeclarations(Result.getOrThrow(withSecret({})), true));
+  const step = { id: "module", template: "module" };
+  expect(Result.isSuccess(validateTemplateApplication(step, child))).toBe(true);
+  const refused = validateTemplateApplication({ ...step, answers: { key: "literal" } }, child);
+  expect(Result.getOrThrow(Result.flip(refused)).message).toContain("module.key is secret");
+});
+
+test("a child template keeps an inherited secret question out of its own expressions", () => {
+  const parent = Result.getOrThrow(compileTemplateDeclarations(Result.getOrThrow(withSecret({})), true));
+  const child = Result.getOrThrow(
+    parseTemplateSource(`${base}\nextends: ./parent\nvalues:\n  copy: '{{ answers.key }}'\n`, "local"),
+  );
+  const failure = Result.getOrThrow(Result.flip(compileLocalTemplateChild(child, parent, false)));
+  expect(failure.message).toContain("Question key is secret");
 });

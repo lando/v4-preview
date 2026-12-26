@@ -24,7 +24,7 @@ export const resolveFetchUrl = Effect.fnUntraced(function* (
   readInfo: Effect.Effect<string, ScenarioFetchError>,
 ) {
   let target = template;
-  const service = FETCH_ROUTE_TOKEN.exec(template)?.[1];
+  const [, service, hostname] = FETCH_ROUTE_TOKEN.exec(template) ?? [];
   if (service !== undefined) {
     const { result } = yield* Schema.decodeUnknownEffect(InfoJson)(yield* readInfo).pipe(
       mapFailures(
@@ -55,6 +55,8 @@ export const resolveFetchUrl = Effect.fnUntraced(function* (
       remediation: "Use an HTTP(S) URL without user information or a `{{route:service}}` token.",
     });
   }
+  // A wildcard route has no URL of its own, but it shares the exact route's router port.
+  if (hostname !== undefined) url.hostname = hostname;
   return url;
 });
 
@@ -103,6 +105,9 @@ export const requestScenarioRoute = Effect.fn("ScenarioContext.fetch")(function*
     Effect.provideService(RequestPolicy, {
       connectionTarget: { origin: url.origin, address: "127.0.0.1" },
       redirect: "manual",
+      // The 15s overall deadline below governs.
+      headersTimeoutMs: false,
+      bodyIdleTimeoutMs: false,
     }),
     Effect.provideService(NetworkTrust, {
       proxy: { noProxy: [] },

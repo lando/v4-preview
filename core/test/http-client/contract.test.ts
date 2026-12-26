@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { makeTestHttpClient } from "@lando/core/testing";
 import { RequestPolicy, layerWith } from "@lando/http-client/live";
 import { NetworkTrust, type ResolvedNetworkTrust } from "@lando/http-client/network-trust";
 import { EventService, type LandoEvent } from "@lando/sdk/services";
@@ -104,6 +105,7 @@ describe("HttpClient contract suite", () => {
     const requests = new Map<string, number>();
     let offline = false;
     let interruptSignal: AbortSignal | undefined;
+    let interruptReceived = false;
     let interruptAborted = false;
     let timeoutSignal: AbortSignal | undefined;
     let timeoutAborted = false;
@@ -125,12 +127,18 @@ describe("HttpClient contract suite", () => {
         tls?: { ca?: ReadonlyArray<string> };
       };
       if (url === "https://contract.test/interrupt.bin") {
+        interruptReceived = true;
         interruptSignal = requestInit.signal;
         return new Promise<Response>((_resolve, reject) => {
           requestInit.signal?.addEventListener("abort", () => {
             interruptAborted = true;
             reject(new Error("aborted"));
           });
+        });
+      }
+      if (url === "https://contract.test/headers-hang.bin") {
+        return new Promise<Response>((_resolve, reject) => {
+          requestInit.signal?.addEventListener("abort", () => reject(new Error("aborted")));
         });
       }
       if (url === "https://contract.test/timeout-hang.bin") {
@@ -222,6 +230,7 @@ describe("HttpClient contract suite", () => {
           const response = yield* service.get("https://contract.test/interrupt.bin");
           return yield* Stream.runDrain(response.stream);
         }),
+        inFlight: () => Effect.sync(() => interruptReceived),
         finalized: () => Effect.sync(() => interruptSignal?.aborted === true && interruptAborted),
       },
       timeout: {
@@ -230,6 +239,66 @@ describe("HttpClient contract suite", () => {
           return yield* Stream.runDrain(response.stream).pipe(Effect.timeout(Duration.millis(timeoutMs)));
         }),
         reaped: () => Effect.sync(() => timeoutSignal?.aborted === true && timeoutAborted),
+        runStalled: (policy) =>
+          withPolicy(
+            policy,
+            policy.headersTimeoutMs === undefined
+              ? Effect.flatMap(service.get("https://contract.test/timeout-hang.bin"), (response) =>
+                  Stream.runDrain(response.stream),
+                )
+              : Effect.asVoid(service.get("https://contract.test/headers-hang.bin")),
+          ),
+      },
+    };
+    const result = await run(runHttpClientContract(harness));
+    expect(result).toBeUndefined();
+  });
+
+  test("in-memory test client satisfies the contract, stall deadlines included", async () => {
+    const handle = makeTestHttpClient({ systemCaPems: [SYSTEM_CA_SAMPLE] });
+    handle.serveHang("https://contract.test/headers-hang.bin");
+    handle.serve("https://contract.test/body-hang.bin", new Uint8Array([1]));
+    handle.serveBodyHang("https://contract.test/body-hang.bin");
+    const harness: HttpClientContractHarness<ResolvedNetworkTrust> = {
+      name: "TestHttpClient",
+      service: handle.service,
+      serveSource: (url, bytes) => Effect.sync(() => handle.serve(url, bytes)),
+      events: () => Effect.sync(() => handle.events()),
+      withPolicy: (policy, effect) => handle.withPolicy(policy, effect),
+      trust: {
+        make: (input) => ({
+          proxy: input.proxy,
+          caPems: input.caPems,
+          trustHost: input.trustHost ?? true,
+        }),
+        withTrust: (trust, effect) => handle.withTrust(trust, effect),
+        lastInit: () => Effect.sync(() => handle.lastInit()),
+        systemCaSample: SYSTEM_CA_SAMPLE,
+      },
+      offline: {
+        withOffline: (effect) => handle.withOffline(effect),
+        connectCount: () => Effect.sync(() => handle.connectCount()),
+      },
+      interruption: {
+        run: () => handle.service.get("https://contract.test/headers-hang.bin"),
+        inFlight: () => Effect.sync(() => handle.pendingHangs() > 0),
+        finalized: () => Effect.sync(() => handle.pendingHangs() === 0),
+      },
+      timeout: {
+        run: Effect.fnUntraced(function* (timeoutMs) {
+          const response = yield* handle.service.get("https://contract.test/body-hang.bin");
+          return yield* Stream.runDrain(response.stream).pipe(Effect.timeout(Duration.millis(timeoutMs)));
+        }),
+        reaped: () => Effect.sync(() => handle.pendingBodyHangs() === 0),
+        runStalled: (policy) =>
+          handle.withPolicy(
+            policy,
+            policy.headersTimeoutMs === undefined
+              ? Effect.flatMap(handle.service.get("https://contract.test/body-hang.bin"), (response) =>
+                  Stream.runDrain(response.stream),
+                )
+              : Effect.asVoid(handle.service.get("https://contract.test/headers-hang.bin")),
+          ),
       },
     };
     const result = await run(runHttpClientContract(harness));

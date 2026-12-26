@@ -1,21 +1,25 @@
+import type { PendingApprovals } from "@lando/engine/project-approval/store";
 import { withCliOutputSelections } from "@lando/engine/runtime/cli-options";
 import { HOST_PROXY_WORKER_COMMAND } from "@lando/engine/subsystems/host-proxy/worker";
 import { AGENT_RELAY_WORKER_COMMAND } from "@lando/engine/subsystems/ssh-agent/worker-protocol";
 import { type DiscoveryOperation, runDiscoveryOperation } from "@lando/landofile/operation-scope";
 import { makeAppDiscoveryResolver } from "@lando/landofile/traversal-policy";
 import { type ColdConfigSnapshot, acquireColdConfig } from "@lando/paths";
-import { ToolingInputError } from "@lando/sdk/errors";
-import { escapeDiagnosticText } from "@lando/sdk/renderer";
+import { CommandInputValidationError, ToolingInputError } from "@lando/sdk/errors";
+import { collectSensitiveInputTokens } from "@lando/sdk/secrets";
 import { Effect, Layer, Result } from "effect";
 import { type CliInvocationContext, processInvocationContext } from "../runtime/invocation-context";
 import { HOST_PROXY_RUNLANDO_ALLOWLIST } from "./built-in-command-meta";
 import { notImplementedErrorForCommand, resolveBuiltInCommand } from "./built-in-command-registry";
 import { isHelpTopic } from "./cold-help";
 import {
+  argDefinitionsForCommand,
+  bindCommandPositionals,
   commandRequestsPayloadStdout,
   compiledCommandInputFromArgv,
   flagDefinitionsForCommand,
   parseBuiltInCommandInput,
+  parseCommandTokens,
 } from "./command-input";
 import { installCurrentCompiledDecoders } from "./compiled-decoder-gate";
 import { COMPILED_DECODER_ASTS } from "./compiled-decoder-targets";
@@ -33,6 +37,7 @@ import {
 } from "./dynamic-tooling";
 import {
   type InvocationFailureOutput,
+  failingCommandGlobals,
   inferFailurePayloadStdout,
   renderInvocationFailure,
   resolveFailureOutputMode,
@@ -77,6 +82,7 @@ import {
   resolveInvocationSelections,
 } from "./invocation-selections";
 import { matchLandoFlag } from "./lando-flags";
+import { hasLifecyclePreview, isLifecyclePreview } from "./lifecycle-preview";
 import { type PluginCommandCatalog, createPluginCommandCatalog } from "./plugin-command-catalog";
 import { pluginFlagDefinitions } from "./plugin-flag-definitions";
 import { projectApprovalPromptEligible } from "./project-approval-interaction";
@@ -176,17 +182,8 @@ const runCompiledCli = async (
   invocation: CompiledInvocation,
 ): Promise<void> => {
   const { signal, hostProxy, state } = invocation;
-  const reserve = invocation.context.reserveProjectApprovalPrompt;
-  let promptEligible = true;
-  let asked = false;
-  let context = {
-    ...invocation.context,
-    reserveProjectApprovalPrompt: () => {
-      if (!promptEligible || asked || reserve?.() === false) return false;
-      asked = true;
-      return true;
-    },
-  };
+  const prompt = invocation.context.projectApprovalPrompt ?? { allowed: true };
+  let context: CliInvocationContext = { ...invocation.context, projectApprovalPrompt: prompt };
   if (signal?.aborted) return;
   installCurrentCompiledDecoders({
     generated: generatedCompiledDecoders,
@@ -259,7 +256,8 @@ const runCompiledCli = async (
       throw reviewed.cause;
     }
     if (reviewed.value !== undefined) {
-      const { pin, root, explicit } = reviewed.value;
+      const { pin, root, explicit, trustedScripts } = reviewed.value;
+      if (trustedScripts !== undefined) prompt.trustedScripts = trustedScripts;
       const { explicitlyTrustedProjectRoot: previousRoot, ...previousContext } = context;
       context = {
         ...previousContext,
@@ -280,7 +278,8 @@ const runCompiledCli = async (
     globalAliasPolicy: configGlobals.commandAliases,
     aliasPolicyFailure: configGlobals.aliasPolicyFailure,
   });
-  const inferStdout = async () => inferFailurePayloadStdout(rawArgv, head);
+  const inferStdout = () => inferFailurePayloadStdout(rawArgv, head, context);
+  const heldProjectApprovals: PendingApprovals = { entries: [], checks: [] };
   const owner = await resolveInvocationOwner({
     head,
     rawArgv,
@@ -291,15 +290,28 @@ const runCompiledCli = async (
     hostProxy: hostProxy !== undefined,
     configRenderer: configGlobals.renderer,
     ...(signal === undefined ? {} : { signal }),
-    beforeToolingRoute: () => reviewProject(),
+    beforeToolingRoute: () => {
+      const separator = rawArgv.indexOf("--");
+      const previews = rawArgv
+        .slice(0, separator === -1 ? undefined : separator)
+        .some((token) => token === "--dry-run" || token.startsWith("--dry-run="));
+      context = {
+        ...context,
+        heldProjectApprovals,
+        ...(previews ? { projectApprovalPrompt: { allowed: false, dryRun: "routing" } } : {}),
+      };
+      return reviewProject();
+    },
     precheckLeadingFlags: async (globals) =>
       (await resolveInvocationSelections(globals, context, configGlobals, {
         protocolStdout: false,
         commandAbsent: false,
         payloadStdout: inferStdout,
-        diagnosticOutputArgv: async () => staticCommandTailGlobals(rawArgv, head),
+        diagnosticOutputArgv: () => failingCommandGlobals(rawArgv, head, context),
       })) === "handled",
   });
+  const { heldProjectApprovals: _held, ...routedContext } = context;
+  context = { ...routedContext, projectApprovalPrompt: prompt };
   if (owner === "handled") return;
 
   const policy = ownerPolicy(owner);
@@ -316,6 +328,22 @@ const runCompiledCli = async (
     ...(typeof payloadStdoutIntent === "boolean" ? { payloadStdout: payloadStdoutIntent } : {}),
   };
   state.failureOutput = failureOutput;
+  const saveHeldApprovals = async () => {
+    if (heldProjectApprovals.entries.length === 0) return;
+    const { saveRoutedProjectApprovals } = await import("./project-typescript-approval.ts");
+    const saved = await Effect.runPromiseExit(
+      saveRoutedProjectApprovals(heldProjectApprovals, context),
+      signal === undefined ? undefined : { signal },
+    );
+    if (saved._tag === "Failure") throw saved.cause;
+  };
+  // A command with a preview saves them once its flags are read.
+  if (
+    owner.kind === "tooling" ||
+    owner.kind === "plugin" ||
+    (owner.kind === "built-in" && !hasLifecyclePreview(owner.entry.id))
+  )
+    await saveHeldApprovals();
   // Dynamic commands own their tail until routing has supplied an argument policy.
   if (
     hostProxy === undefined &&
@@ -375,7 +403,7 @@ const runCompiledCli = async (
   const selections: CliOutputSelection = suppressProtocolLogs
     ? { ...resolvedSelections, logLevel: "none" }
     : resolvedSelections;
-  promptEligible = projectApprovalPromptEligible(selections, tokens.argv);
+  if (!projectApprovalPromptEligible(selections, tokens.argv)) prompt.allowed = false;
   state.selections = selections;
 
   await withCliOutputSelections(
@@ -521,15 +549,60 @@ const runCompiledCli = async (
           ...(signal === undefined ? {} : { signal }),
         });
         if (Result.isFailure(parsed)) {
+          const flagDefinitions = flagDefinitionsForCommand(entry.meta);
+          const argDefinitions = argDefinitionsForCommand(entry.meta);
+          const rawParsed = parseCommandTokens(tokens, flagDefinitions, {
+            strict: entry.meta.strict !== false,
+          });
+          const rawArgs = bindCommandPositionals(rawParsed.positionals, argDefinitions, {
+            includeEmptyMultiple: true,
+          }).args;
+          const sensitiveTokens = [
+            ...collectSensitiveInputTokens(rawParsed.flags, flagDefinitions),
+            ...collectSensitiveInputTokens(rawArgs, argDefinitions),
+          ];
           await runCompiledCommand(Effect.fail(parsed.failure), Layer.empty, () => undefined, {
             commandId: entry.id,
             selections,
             context,
+            ...(sensitiveTokens.length === 0 ? {} : { extraRedactionTokens: sensitiveTokens }),
             preCommand: true,
             usage: true,
           });
           return;
         }
+
+        const previewsLifecycle = isLifecyclePreview(entry.id, parsed.success.input.flags);
+        if (previewsLifecycle && split.globals.includes("--trust-project")) {
+          await runCompiledCommand(
+            Effect.fail(
+              new CommandInputValidationError({
+                target: entry.id,
+                field: "trust-project",
+                kind: "flag",
+                reason: "conflict",
+                message: `lando ${entry.id.slice("app:".length)}: --trust-project cannot be combined with --dry-run, which saves no approval.`,
+                remediation:
+                  "Remove --trust-project. If the project is not approved yet, review it with `lando app:trust` first.",
+              }),
+            ),
+            Layer.empty,
+            () => undefined,
+            {
+              commandId: entry.id,
+              selections,
+              invocation: parsed.success.snapshot,
+              context,
+              preCommand: true,
+              usage: true,
+            },
+          );
+          return;
+        }
+        // A preview never asks for approval, in routing or in any later phase.
+        if (previewsLifecycle)
+          context = { ...context, projectApprovalPrompt: { allowed: false, dryRun: "preview" } };
+        else await saveHeldApprovals();
 
         if (selections.jsonControl.mode === "list") {
           const spec = await entry.load();
@@ -570,7 +643,12 @@ const runCompiledCli = async (
           entry.id === "app:includes:update" ||
           entry.id === "app:includes:verify"
         ) {
-          if (entry.id !== "app:trust" && entry.id !== "app:config:explain")
+          // What routing reviewed under --trust-project is not reviewed, and so approved, a second time.
+          if (
+            context.explicitlyTrustedProjectRoot === undefined &&
+            entry.id !== "app:trust" &&
+            entry.id !== "app:config:explain"
+          )
             await reviewProject(split.globals);
         }
         if (
@@ -579,6 +657,11 @@ const runCompiledCli = async (
             (entry.id.startsWith("meta:global:config:") && entry.id !== "meta:global:config:describe"))
         )
           await reviewProject(split.globals, true);
+        if (
+          (entry.id === "apps:scratch:start" || entry.id === "apps:scratch:run") &&
+          split.globals.includes("--trust-project")
+        )
+          context = { ...context, trustScratch: true };
         await registerBundledPlugins();
         await runBuiltInCommand(entry, tokens, {
           selections,
@@ -675,6 +758,7 @@ const runCompiledCli = async (
             ...(signal === undefined ? {} : { signal }),
             context,
             selections,
+            ...(split.consent === undefined ? {} : { consent: split.consent }),
             ...(ownership === undefined ? {} : { ownership }),
           });
           return;
@@ -805,8 +889,6 @@ const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
     ...(options.discovery === undefined ? {} : { cwd: options.discovery.cwd }),
   };
   let context = supplied;
-  let exitCode = 0;
-  const writtenScopes = new Set<string>();
   const state: InvocationState = {};
   try {
     const entryConfig = options.hostProxy === undefined ? options.entryConfig : undefined;
@@ -816,13 +898,6 @@ const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
       ...supplied,
       env,
       coldConfig,
-      setExitCode: (code) => {
-        exitCode = code;
-        supplied.setExitCode(code);
-      },
-      observeProjectApprovalWrite: ({ canonicalRoot, scope }) => {
-        writtenScopes.add(`${escapeDiagnosticText(canonicalRoot)} — ${escapeDiagnosticText(scope)}`);
-      },
     };
     if (options.hostProxy !== undefined) {
       context = { ...context, cwd: await hostProxyCallCwd(options.hostProxy) };
@@ -842,7 +917,6 @@ const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
         }),
     );
   } catch (error) {
-    exitCode = 1;
     await renderInvocationFailure({
       error,
       context,
@@ -851,10 +925,5 @@ const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
       failureOutput: state.failureOutput,
       selections: state.selections,
     });
-  } finally {
-    if (exitCode !== 0 && writtenScopes.size > 0) {
-      const scopes = [...writtenScopes].map((scope) => `  ${scope}`).join("\n");
-      context.io.writeStderr(`Lando saved these approval scopes before the command failed\n${scopes}\n`);
-    }
   }
 };

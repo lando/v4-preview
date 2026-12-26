@@ -2,7 +2,9 @@ import type { previewStoragePrune } from "@lando/engine/operations/storage-prune
 import type { StoragePruneResult } from "@lando/sdk/app";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import type { Redactor } from "@lando/sdk/secrets";
+import { type UiRow, uiDocument, uiList, uiRows, uiSection } from "@lando/sdk/ui";
 import { DateTime, type Effect } from "effect";
+import { type RenderContext, renderUiResult } from "../renderer-boundary";
 import { heldAdvice, leftoverContainers } from "./storage";
 
 type Preview = Effect.Success<ReturnType<typeof previewStoragePrune>>;
@@ -13,26 +15,29 @@ const createdOn = (createdAt: DateTime.Utc | undefined, timeZone: DateTime.TimeZ
     ? "creation date unknown"
     : `created ${DateTime.formatIsoDate(DateTime.setZone(createdAt, timeZone))}`;
 
-/** One redacted, terminal-safe disclosure shared by the terminal prompt and MCP elicitation. */
-export const storagePruneConfirmation = (
+/** One redacted, terminal-safe disclosure shared by the terminal prompt, MCP elicitation, and refusal. */
+export const storagePruneQuestion = (
   preview: Pick<Preview, "app" | "volumes">,
   redactor: Redactor,
   timeZone: DateTime.TimeZone,
-): string => {
-  const count = preview.volumes.filter(({ approval }) => approval !== undefined).length;
+) => {
+  const disclosed = (line: string) => escapeDiagnosticText(redactor.redactString(line));
+  const removed = preview.volumes.filter(({ approval }) => approval !== undefined);
+  const count = removed.length;
   const noun = count === 1 ? "volume" : "volumes";
-  const containers = new Set(
-    preview.volumes.flatMap(({ approval, usage }) =>
-      approval !== undefined && usage.kind === "removed-service"
-        ? usage.containers.map(({ container }) => container)
+  const leftoverById = new Map(
+    removed.flatMap(({ usage }) =>
+      usage.kind === "removed-service"
+        ? usage.containers.map((leftover) => [leftover.container, leftover] as const)
         : [],
     ),
-  ).size;
+  );
+  const containers = leftoverById.size;
   const leftovers =
     containers === 0
       ? ""
       : ` and remove ${containers} leftover ${containers === 1 ? "container" : "containers"} of removed services`;
-  return [
+  const message = [
     `Delete ${count} unused ${noun} of ${preview.app}${leftovers}? No service in the Landofile mounts ${count === 1 ? "it" : "them"}. Lando takes no snapshot.`,
     ...preview.volumes.map(({ store, createdAt, usage, approval }) => {
       if (approval !== undefined && usage.kind === "removed-service")
@@ -57,42 +62,133 @@ export const storagePruneConfirmation = (
       }
     }),
   ]
-    .map((line) => escapeDiagnosticText(redactor.redactString(line)))
+    .map(disclosed)
     .join("\n");
+  return {
+    message,
+    steps: [
+      ...[...leftoverById.values()].map((leftover) => `Remove ${leftoverContainers([leftover])}.`),
+      ...removed.map(({ store }) => `Delete volume ${store}.`),
+    ].map(disclosed),
+    alternative:
+      "or list the volumes with `lando storage:list` and pass --approve with the tokens of the ones to delete",
+  };
 };
 
-export const renderStoragePruneResult = ({
-  containersRemoved,
-  removed,
-  skipped,
-  unmatchedApprovals = [],
-}: StoragePruneResult): string => {
-  const lines = [
-    ...containersRemoved.map(
-      ({ service, container }) =>
-        `Removed: leftover container of removed service ${service} (${container.slice(0, 12)})`,
-    ),
-    ...removed.map(({ store }) => `Deleted: ${store}`),
-    ...skipped.map((entry) => {
+export const renderStoragePruneResult = (
+  { containersRemoved, removed, skipped, unmatchedApprovals = [] }: StoragePruneResult,
+  _input?: unknown,
+  ctx?: RenderContext,
+): string => {
+  const rows: UiRow[] = [
+    ...containersRemoved.map(({ service, container }) => ({
+      label: `${service} (${container.slice(0, 12)})`,
+      tone: "ok" as const,
+      value: "container removed",
+    })),
+    ...removed.map(({ store }) => ({
+      label: escapeDiagnosticText(store),
+      tone: "ok" as const,
+      value: "deleted",
+    })),
+    ...skipped.map((entry): UiRow => {
+      const label = escapeDiagnosticText(entry.store);
       switch (entry.reason) {
         case "held":
-          return `Kept: ${entry.store} (${entry.holders.length === 0 ? "in use" : `mounted by container ${entry.holders.join(", ")}`}${entry.heldBy === undefined ? "" : `; ${heldAdvice(entry.heldBy, "rerun")}`})`;
+          return {
+            label,
+            tone: "warn",
+            value: "kept",
+            detail: escapeDiagnosticText(
+              entry.holders.length === 0 ? "in use" : `mounted by container ${entry.holders.join(", ")}`,
+            ),
+            ...(entry.heldBy === undefined ? {} : { remedy: heldAdvice(entry.heldBy, "rerun") }),
+          };
         case "helpers":
-          return `Kept: ${entry.store} (in use by Lando data helper ${entry.holders.join(", ")}; wait for that data operation to finish and rerun, or run \`lando doctor\` if it keeps blocking)`;
+          return {
+            label,
+            tone: "warn",
+            value: "kept",
+            detail: escapeDiagnosticText(`in use by Lando data helper ${entry.holders.join(", ")}`),
+            remedy:
+              "Wait for that data operation to finish and rerun, or run `lando doctor` if it keeps blocking.",
+          };
         case "unproven":
-          return `Kept: ${entry.store} (${entry.detail})`;
+          return { label, tone: "warn", value: "kept", detail: escapeDiagnosticText(entry.detail) };
         case "not-approved":
-          return `Kept: ${entry.store} (changed or not approved; rerun to review it)`;
+          return {
+            label,
+            tone: "skipped",
+            value: "kept",
+            detail: "changed or not approved; rerun to review it",
+          };
         case "gone":
-          return `Gone: ${entry.store} (already removed by something else)`;
+          return {
+            label,
+            tone: "skipped",
+            value: "gone",
+            detail: "already removed by something else",
+          };
         default:
           return entry satisfies never;
       }
     }),
-    ...unmatchedApprovals.map(
-      (token) =>
-        `Approval ${token} matched no volume; rerun \`lando storage:list\` to review current candidates.`,
-    ),
   ];
-  return lines.length === 0 ? "No unused volumes to prune." : lines.map(escapeDiagnosticText).join("\n");
+  const counts = [];
+  if (removed.length) counts.push(`${removed.length} deleted`);
+  if (skipped.length) counts.push(`${skipped.length} kept`);
+  return renderUiResult(
+    uiDocument({
+      title: "Storage prune",
+      tone: unmatchedApprovals.length > 0 ? "error" : skipped.length > 0 ? "warn" : "ok",
+      blocks: [uiRows(rows, { empty: "No unused volumes to prune." })],
+      ...(unmatchedApprovals.length === 0
+        ? {}
+        : {
+            sections: [
+              uiSection("Unmatched approvals", [
+                uiList(
+                  unmatchedApprovals.map((token) => ({
+                    text: escapeDiagnosticText(`Approval ${token} matched no volume.`),
+                    tone: "error" as const,
+                    remedy: "Rerun `lando storage:list` to review current candidates.",
+                  })),
+                ),
+              ]),
+            ],
+          }),
+      ...(counts.length === 0 ? {} : { footer: counts.join(" · ") }),
+    }),
+    ctx,
+    () => {
+      const lines = [
+        ...containersRemoved.map(
+          ({ service, container }) =>
+            `Removed: leftover container of removed service ${service} (${container.slice(0, 12)})`,
+        ),
+        ...removed.map(({ store }) => `Deleted: ${store}`),
+        ...skipped.map((entry) => {
+          switch (entry.reason) {
+            case "held":
+              return `Kept: ${entry.store} (${entry.holders.length === 0 ? "in use" : `mounted by container ${entry.holders.join(", ")}`}${entry.heldBy === undefined ? "" : `; ${heldAdvice(entry.heldBy, "rerun")}`})`;
+            case "helpers":
+              return `Kept: ${entry.store} (in use by Lando data helper ${entry.holders.join(", ")}; wait for that data operation to finish and rerun, or run \`lando doctor\` if it keeps blocking)`;
+            case "unproven":
+              return `Kept: ${entry.store} (${entry.detail})`;
+            case "not-approved":
+              return `Kept: ${entry.store} (changed or not approved; rerun to review it)`;
+            case "gone":
+              return `Gone: ${entry.store} (already removed by something else)`;
+            default:
+              return entry satisfies never;
+          }
+        }),
+        ...unmatchedApprovals.map(
+          (token) =>
+            `Approval ${token} matched no volume; rerun \`lando storage:list\` to review current candidates.`,
+        ),
+      ];
+      return lines.length === 0 ? "No unused volumes to prune." : lines.map(escapeDiagnosticText).join("\n");
+    },
+  );
 };

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
 import { makeHostChangeApplier } from "@lando/engine/host-changes/apply";
 import { PrivilegeCredentialsRequiredError, ProviderSetupUnsupportedHostError } from "@lando/sdk/errors";
 import type { HostChangeProposal, PrivilegeSession } from "@lando/sdk/services";
@@ -10,6 +11,18 @@ import { type UserManagerHost, type UserManagerUnit, parseUserManagerShow } from
 import { DELEGATE_CONF_CONTENT, DELEGATE_CONF_DIR, DELEGATE_CONF_PATH } from "../src/user-manager-changes.ts";
 
 type Probes = PrerequisiteInspection["probes"];
+type XdgRuntimeDirProbe = ReturnType<Probes["probe"]>["xdgRuntimeDir"];
+
+const readyRuntimeDir: XdgRuntimeDirProbe = {
+  privateRuntimeDir: "/run/user/1001/lando-0000000000000000",
+  base: "/run/user/1001",
+  rejected: [],
+};
+const missingRuntimeDir: XdgRuntimeDirProbe = {
+  privateRuntimeDir: undefined,
+  base: undefined,
+  rejected: [],
+};
 
 const probes = (overrides: Partial<ReturnType<Probes["probe"]>> = {}): Probes => ({
   probe: () => ({
@@ -18,7 +31,7 @@ const probes = (overrides: Partial<ReturnType<Probes["probe"]>> = {}): Probes =>
     subidRangesDisjoint: true,
     hasUidmapTools: true,
     cgroupsV2Delegated: true,
-    hasXdgRuntimeDir: true,
+    xdgRuntimeDir: readyRuntimeDir,
     ...overrides,
   }),
 });
@@ -97,6 +110,31 @@ const only = (proposals: ReadonlyArray<HostChangeProposal>): HostChangeProposal 
   if (proposal === undefined) throw new Error("expected one proposal");
   return proposal;
 };
+
+test.skipIf(process.platform === "win32")(
+  "ignores login variables when resolving the process account",
+  () => {
+    const id = Bun.spawnSync(["id", "-un"]);
+    expect(id.exitCode, id.stderr.toString()).toBe(0);
+    const account = id.stdout.toString().trim();
+    const modulePath = join(import.meta.dir, "../src/user-manager.ts");
+
+    const child = Bun.spawnSync(
+      [
+        process.execPath,
+        "-e",
+        `import { resolveProcessUserName } from ${JSON.stringify(modulePath)};
+         process.stdout.write(resolveProcessUserName() ?? "");`,
+      ],
+      {
+        env: { ...process.env, USER: `${account}-wrong`, LOGNAME: `${account}-other`, HOME: "/nonexistent" },
+      },
+    );
+
+    expect(child.exitCode, child.stderr.toString()).toBe(0);
+    expect(child.stdout.toString()).toBe(account);
+  },
+);
 
 describe("parseUserManagerShow", () => {
   test("reads a stopped instance's configured delegation", () => {
@@ -244,7 +282,7 @@ describe("cgroups delegation and lingering", () => {
 
   test("lingering, and the drop-in it needs, are required when the session has no runtime directory", () => {
     const planned = plan({
-      probes: probes({ hasXdgRuntimeDir: false }),
+      probes: probes({ xdgRuntimeDir: missingRuntimeDir }),
       userManager: managerHost({ running: () => false, unit: lackingDelegation }),
     });
 
@@ -256,6 +294,24 @@ describe("cgroups delegation and lingering", () => {
     expect(linger).toMatchObject({ consent: "separate", optInFlag: "enable-linger" });
     expect(linger?.reason).toContain("cannot start");
     expect(linger?.reason).toContain("pam_systemd");
+  });
+
+  test("required lingering names the rejected runtime base and its specific fix", () => {
+    const planned = plan({
+      probes: probes({
+        xdgRuntimeDir: {
+          privateRuntimeDir: undefined,
+          base: undefined,
+          rejected: [{ path: "/run/user/1001", reason: "shared-group-writable", mode: "0775" }],
+        },
+      }),
+      userManager: managerHost({ running: () => false, unit: lackingDelegation }),
+    });
+
+    const linger = planned[1]?.change;
+    expect(linger?.reason).toContain("/run/user/1001");
+    expect(linger?.reason).toContain("chmod g-w '/run/user/1001'");
+    expect(linger?.reason).not.toContain("mode 0700");
   });
 
   test("a drop-in planned under a running manager stays required", () => {

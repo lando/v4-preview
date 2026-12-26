@@ -8,27 +8,29 @@ const SHA256_HEX = "a".repeat(64);
 const UUID = "00000000-0000-0000-0000-000000000000";
 
 const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
-  "host-approvals": [{ canonicalRoot: "/tmp/app", scope: "runtime", digest: SHA256_HEX }],
-  "template-run": {
-    runId: UUID,
-    revision: 0,
-    destination: "/tmp/app",
-    inputs: {
-      templateDigest: SHA256_HEX,
-      planDigest: SHA256_HEX,
-      answerDigest: SHA256_HEX,
+  "template-consents": [
+    {
+      id: SHA256_HEX,
+      kind: "files-only-source",
+      provenance: "git",
+      locator: "https://github.com/lando/v4-preview.git#starters/static-site",
+      revision: "1".repeat(40),
+      runnableDigest: "b".repeat(64),
+      sourceFilesDigest: "c".repeat(64),
       mode: "new",
     },
-    steps: [],
-    state: { phase: "planned" },
-    completed: [],
-    ownedResources: [],
-    notRestored: [],
-  },
+  ],
+  "host-approvals": [{ canonicalRoot: "/tmp/app", scope: "runtime", digest: SHA256_HEX }],
   "runtime-shutdown": {
     generation: "gen-1",
     bootId: "boot-1",
     state: "stopped",
+  },
+  "machine-network": {
+    createdAt: ISO_TIMESTAMP,
+    phase: "applied",
+    configReadAt: 1_781_395_200_000,
+    digest: SHA256_HEX,
   },
   "sqlite-snapshot-sidecar": {
     owner: { appRoot: "/tmp/app", ownerKey: SHA256_HEX },
@@ -47,6 +49,7 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
   },
   "app-data-identity": {
     name: "demo",
+    appRoot: "/tmp/app",
   },
   "credential-convergence-failures": {
     services: ["database"],
@@ -96,6 +99,19 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
     appDrains: [],
   },
   "volume-initialization": null,
+  "volume-publication": {
+    state: "publishing",
+    coordinationKey: '["endpoint:unix:///run/podman.sock","lando-demo--database--data"]',
+    nativeName: "lando-demo--database--data",
+    generation: "gen-1",
+    ownerRoot: "/tmp/app",
+    providerId: "lando",
+    transactionId: UUID,
+    operation: "restore-archive",
+    snapshotId: "snap-1",
+    startedAt: ISO_TIMESTAMP,
+  },
+  "database-migration": ['["endpoint:unix:///run/podman.sock","lando-demo--database--data"]'],
   "windows-sync-helper-receipt": {
     specDigest: SHA256_HEX,
     volumeNonce: "nonce-1",
@@ -118,6 +134,14 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
     digest: SHA256_HEX,
     sizeBytes: 1024,
     createdAt: ISO_TIMESTAMP,
+    metadata: {
+      capture: "offline-volume",
+      service: "database",
+      volumeInstanceId: "vol-1",
+      family: "mysql",
+      dataVersion: { label: "MySQL", series: "8.0", source: "record" },
+      recoveryReason: "upgrade",
+    },
   },
   "global-policy": {
     revision: 1,

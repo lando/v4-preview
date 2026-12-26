@@ -4,18 +4,15 @@ import { runProbe } from "@lando/sdk/probe";
 import type { AppPlanBase } from "@lando/sdk/schema";
 import type { ExecTarget, ProviderError } from "@lando/sdk/services";
 import { Duration, Effect, Exit, Schema, type Scope } from "effect";
-import type { EngineHttpApi, ProviderErrorContext } from "./engine-api.ts";
-import { supervisionFailure } from "./exec-launch.ts";
+import type { ProviderErrorContext } from "./engine-api.ts";
+import { type SupervisedTarget, supervisedInstanceEnded, supervisionFailure } from "./exec-launch.ts";
 import { exec as transportExec } from "./podman/exec-transport.ts";
 
 /** The exec supervision owns while it runs and after its caller stopped reading. */
-export interface SupervisedExec {
-  readonly api: EngineHttpApi;
+export interface SupervisedExec extends SupervisedTarget {
   readonly ctx: ProviderErrorContext;
   readonly plan: AppPlanBase;
   readonly target: ExecTarget;
-  readonly containerId: string;
-  readonly helper: string;
   readonly nonce: string;
   readonly signal: AbortSignal | undefined;
 }
@@ -33,11 +30,11 @@ const execCancelSignal = (signal: AbortSignal | undefined): "INT" | "TERM" =>
 
 // Engines always send `Running`; an entry without it is a finished exec, as the transport reads it.
 // `Pid` is what tells an exec that exited from one that never started (a not-yet-started exec also
-// reports `Running: false, ExitCode: 0`).
+// reports `Running: false, ExitCode: 0`). Docker sends `ExitCode: null` until an exec exits.
 const ExecState = Schema.Struct({
   Running: Schema.optionalKey(Schema.Boolean),
   Pid: Schema.optionalKey(Schema.Number),
-  ExitCode: Schema.optionalKey(Schema.Number),
+  ExitCode: Schema.optionalKey(Schema.NullOr(Schema.Number)),
 });
 
 interface ExecObservation {
@@ -45,6 +42,8 @@ interface ExecObservation {
   readonly pid: number | undefined;
   readonly exitCode: number | undefined;
 }
+
+const KILLED_WITH_INSTANCE: ExecObservation = { running: false, pid: undefined, exitCode: 137 };
 
 const unavailable = (exec: SupervisedExec, cause?: unknown) =>
   new ProviderUnavailableError({
@@ -63,7 +62,11 @@ const inspectExec = (exec: SupervisedExec, execId: string): Effect.Effect<ExecOb
       method: "GET",
       path: `/exec/${encodeURIComponent(execId)}/json`,
     });
-    if (response.status < 200 || response.status >= 300) return yield* Effect.fail(unavailable(exec));
+    if (response.status < 200 || response.status >= 300) {
+      // Engines can discard the exec session before cancellation can inspect it.
+      if (yield* supervisedInstanceEnded(exec)) return KILLED_WITH_INSTANCE;
+      return yield* Effect.fail(unavailable(exec));
+    }
     const state = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(ExecState))(response.body).pipe(
       mapFailures((cause) => unavailable(exec, cause)),
     );
@@ -163,7 +166,8 @@ const CANCEL_BUDGET = Duration.millis(1500);
  * and has settled. When the engine never accepted the start, nothing launched and the aborted
  * request was this exec's only start attempt: one inspection proves it, because such an exec reports
  * `Running: false` with no `Pid`. Otherwise one control exec signals the supervisor by nonce and the
- * inspection confirms the payload stopped.
+ * inspection confirms the payload stopped; a refused control exec is settled when one container
+ * inspection shows the run the exec started in has ended.
  */
 export const cancelWedgedExec = (
   session: SupervisedExecCancel,
@@ -174,7 +178,16 @@ export const cancelWedgedExec = (
       const state = yield* inspectExec(session, execId);
       if (!state.running && state.pid === undefined) return;
     }
-    yield* signalSupervisor(session);
+    // A container whose run ended refuses the control exec, and that end already killed the payload.
+    const ended = yield* signalSupervisor(session).pipe(
+      Effect.as(false),
+      Effect.catch((error) =>
+        Effect.flatMap(supervisedInstanceEnded(session), (instance) =>
+          instance === undefined ? Effect.fail(error) : Effect.succeed(true),
+        ),
+      ),
+    );
+    if (ended) return;
     yield* awaitExecStopped(session, execId, JOIN);
   }).pipe(
     Effect.interruptible,

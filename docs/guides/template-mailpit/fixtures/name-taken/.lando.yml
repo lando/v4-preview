@@ -1,0 +1,4 @@
+name: add-mailpit-inbox
+services:
+  mailpit:
+    type: node:22

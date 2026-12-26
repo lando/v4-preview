@@ -1,3 +1,4 @@
+import { landoFlagSummary } from "../lando-flags";
 import { type AttachedFlagValue, Flags } from "./metadata";
 
 export const RESULT_FORMATS = ["text", "json", "table", "yaml", "ndjson"] as const;
@@ -96,12 +97,12 @@ export const isMachineResultFormat = (
 
 export const universalFormatFlagDefs = {
   format: Flags.string({
-    description: "Output format.",
+    description: landoFlagSummary("--format"),
     options: [...UNIVERSAL_RESULT_FORMATS],
   }),
   json: Flags.boolean({
     char: "j",
-    description: "Shortcut for --format=json.",
+    description: landoFlagSummary("-j"),
   }),
 } as const;
 
@@ -122,6 +123,7 @@ export interface AdvertisedFlagDefinition {
   readonly default?: unknown;
   readonly required?: boolean;
   readonly helpValue?: string;
+  readonly sensitive?: boolean;
 }
 
 export const attachedValueSuffix = (

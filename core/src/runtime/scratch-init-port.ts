@@ -26,27 +26,28 @@ export const layer = Layer.effect(
     const context = yield* Effect.context<ProcessRunner | StateStore>();
     const run = Effect.runPromiseWith(context);
     return ScratchInitAppPort.of({
-      initApp: ({ recipeTsConsent: authority, interaction, ...options }) =>
-        run(
-          Effect.gen(function* () {
-            const { store: recipeSourceStore } = yield* retainedRecipeSourceStore();
-            const decide = recipeTsConsent.forAuthority(authority, {
-              ...(options.yes === undefined ? {} : { yes: options.yes }),
-              ...(options.nonInteractive === undefined ? {} : { nonInteractive: options.nonInteractive }),
-            });
-            const consent = yield* interaction === undefined
-              ? decide
-              : decide.pipe(Effect.provideService(InteractionService, interaction));
-            return yield* initApp({
-              recipeSourceStore,
-              ...options,
-              recipeTsConsent: consent,
-              privateFileAccess,
-            });
-          }),
+      initApp: ({ recipeTsConsent: authority, interaction, ...options }) => {
+        const body = Effect.gen(function* () {
+          const { store: recipeSourceStore } = yield* retainedRecipeSourceStore();
+          const consent = yield* recipeTsConsent.forAuthority(authority, {
+            ...(options.yes === undefined ? {} : { yes: options.yes }),
+            ...(options.nonInteractive === undefined ? {} : { nonInteractive: options.nonInteractive }),
+          });
+          return yield* initApp({
+            recipeSourceStore,
+            ...options,
+            recipeTsConsent: consent,
+            privateFileAccess,
+          });
+        });
+        return run(
+          interaction === undefined
+            ? body
+            : body.pipe(Effect.provideService(InteractionService, interaction)),
         ).catch((cause: unknown) => {
           throw explainRecipeTsRefusal(cause);
-        }),
+        });
+      },
     });
   }),
 );

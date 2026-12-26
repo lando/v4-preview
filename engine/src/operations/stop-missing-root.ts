@@ -1,3 +1,4 @@
+import { shellArg } from "@lando/paths/shell-quote";
 import type { StopAppResult } from "@lando/sdk/app";
 import { FileSyncStopError } from "@lando/sdk/errors";
 import {
@@ -12,7 +13,6 @@ import { Effect } from "effect";
 import { routeOwnerFromPlan, routeOwnerFromRoot } from "../lifecycle/route-owner.ts";
 import { withdrawOwnerRoutes } from "../lifecycle/route-withdrawal.ts";
 import { requireOwningEngine } from "../providers/app-placement.ts";
-import { shellArg } from "../services/shell-quote.ts";
 import { readDiscardableStart } from "./accelerated-start-disposal.ts";
 import type { TeardownResolution } from "./applied-state-target.ts";
 import { cleanupAppWorkers } from "./destroy-provider.ts";
@@ -98,7 +98,7 @@ const stopMissingRootWriters = Effect.fnUntraced(function* (app: AppRef, resolut
 });
 
 export const stopMissingRootStart = Effect.fnUntraced(function* (
-  { root, retryCommand }: { readonly root: AbsolutePath; readonly retryCommand: string },
+  { root }: { readonly root: AbsolutePath },
   pending: NonNullable<Effect.Success<ReturnType<typeof journalPending>>>,
   resolution: TeardownResolution,
 ) {
@@ -110,13 +110,13 @@ export const stopMissingRootStart = Effect.fnUntraced(function* (
           engineId: pending.engineId,
           sessionRef: pending.appId,
           message: "The applied app or provider differs from the pending file-sync journal.",
-          remediation: `Restore the app folder or run \`lando destroy --root ${shellArg(root)}\`.`,
+          remediation: `Restore the app folder or run \`lando destroy --root ${shellArg(root)} --keep-data\`.`,
         }),
       );
     }
   }
   const app = journalRef(root, pending.appId);
-  const disposal = yield* prepareMissingRootStartDisposal(app, pending, { volumes: false, retryCommand });
+  const disposal = yield* prepareMissingRootStartDisposal(app, pending, { volumes: false });
   const result = yield* stopMissingRootWriters(app, resolution);
   // Writers are gone; termination never flushes and the journal stays for the next start.
   yield* disposal.terminate;

@@ -151,4 +151,3 @@ func TestServiceRunAcceptsTheLargestRepresentableTimeout(t *testing.T) {
 		t.Fatalf("timeout=%s", options.stopTimeout)
 	}
 }
-

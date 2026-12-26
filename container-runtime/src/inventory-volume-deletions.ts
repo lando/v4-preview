@@ -1,12 +1,13 @@
 import { type AppliedStateVersionError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { type AbsolutePath, type AppId, LANDO_DATA_ROOT_LABEL, planAppIdentity } from "@lando/sdk/schema";
-import type { OwnedResourcesCleanupOptions } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { type OwnedResourcesCleanupOptions, StateStore, VolumeReceipts } from "@lando/sdk/services";
+import { withPhysicalVolumeLocks } from "@lando/state-store/volume-lock";
+import { Effect, Option } from "effect";
 import { type AdoptionReceipt, dataRootRefusal, decideDataRootOwnership } from "./data-root-ownership.ts";
 import { VOLUME_INSTANCE_LABEL } from "./labels.ts";
+import { volumeCoordinationKey } from "./native-volume-identity.ts";
 import type { makeResourceOwnershipStore } from "./resource-ownership.ts";
 import { ownershipFailure } from "./resource-ownership-inventory.ts";
-import { retireAbsentVolumeReceipt } from "./teardown-volume-receipts.ts";
 import {
   type SkippedVolume,
   type TeardownVolumeRuntime,
@@ -22,6 +23,36 @@ import { GLOBAL_CACHE_OWNER, ownedVolumeLockTier, volumeOwnershipLabels } from "
 type Inventory = NonNullable<
   Effect.Success<ReturnType<ReturnType<typeof makeResourceOwnershipStore>["loadOwned"]>>
 >;
+
+/**
+ * Observed absent at enumeration: settle the app volume's receipt under the key's exclusive lock
+ * only after a fresh re-observation confirms it is still absent.
+ */
+const settleAbsentInventoryVolume = Effect.fnUntraced(
+  function* (runtime: TeardownVolumeRuntime, root: AbsolutePath, nativeName: string) {
+    const state = yield* Effect.serviceOption(StateStore);
+    const receipts = yield* Effect.serviceOption(VolumeReceipts);
+    if (Option.isNone(state) || Option.isNone(receipts)) return;
+    const key = yield* volumeCoordinationKey(
+      { ...runtime, api: runtime, providerId: runtime.ctx.providerId },
+      nativeName,
+    );
+    if (key === undefined) return;
+    yield* withPhysicalVolumeLocks(
+      state.value,
+      [{ key, name: nativeName, mode: "exclusive", resource: `volume ${nativeName}` }],
+      Effect.gen(function* () {
+        const response = yield* runtime.request({
+          method: "GET",
+          path: `/volumes/${encodeURIComponent(nativeName)}`,
+        });
+        if (response.status === 404)
+          yield* receipts.value.settleAbsent({ coordinationKey: key, nativeName, ownerRoot: root });
+      }),
+    );
+  },
+  (effect) => Effect.ignore(effect),
+);
 
 /**
  * Choose the inventory volumes an ownership cleanup deletes. Each candidate is proven against
@@ -145,7 +176,7 @@ export const planInventoryVolumeDeletions = Effect.fnUntraced(function* (input: 
         // volume outside this app's lock, so only an app volume's leftover receipt is retired.
         if (shared) yield* input.store.retire(root, resource).pipe(Effect.catch(() => Effect.void));
         else {
-          yield* retireAbsentVolumeReceipt(volumeRuntime, root, resource.nativeName);
+          yield* settleAbsentInventoryVolume(volumeRuntime, root, resource.nativeName);
           yield* input.store.retire(root, resource);
         }
         break;

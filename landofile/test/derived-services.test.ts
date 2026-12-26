@@ -20,18 +20,24 @@ const load = (services: Record<string, unknown>, overlay?: Record<string, unknow
 test("composes a worker across layers without copying the parent or consuming its command sites", async () => {
   const result = await Effect.runPromise(
     load(
-      { worker: { from: "web", api: 4, "x-notes": { owner: "jobs" } } },
+      { worker: { from: "web", "x-notes": { owner: "jobs" } } },
       {
         web: { image: "ruby:3.3", environment: { TOKEN: "${secret:WORKER_TOKEN}" } },
-        worker: { command: ["bin/jobs", "{{ service.port }}", ""], restart: "on-failure" },
+        worker: {
+          command: ["bin/jobs", "{{ service.port }}", ""],
+          restart: "on-failure",
+          stop_signal: "SIGINT",
+          stop_grace_period: "30s",
+        },
       },
     ),
   );
   expect(result.document.services).toHaveProperty("worker", {
-    api: 4,
     from: "web",
     command: ["bin/jobs", "{{ service.port }}", ""],
     restart: "on-failure",
+    stop_signal: "SIGINT",
+    stop_grace_period: 30,
     "x-notes": { owner: "jobs" },
   });
   expect(result.pendingSites.map(({ path }) => path)).toContainEqual(["services", "worker", "command", 1]);

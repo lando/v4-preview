@@ -117,7 +117,7 @@ test("post-admission verification preserves mapped provider error roles", async 
   });
   let reject = false;
   const guarded = makeTestRuntimeProviderRegistry({
-    ...registry,
+    base: registry,
     select: (target) =>
       reject
         ? Effect.failCause(mergeFailure(Cause.fail(primary), Cause.fail(secondary), "peer"))

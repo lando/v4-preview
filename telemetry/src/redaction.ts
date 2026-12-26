@@ -64,6 +64,23 @@ export const redactTelemetryData = (
     const raw = data[field.name];
     if (raw === undefined) continue;
 
+    if (event === "template-completion" && field.name === "templateId" && data.sourceKind !== "bundled")
+      continue;
+
+    if (field.type === "string[]") {
+      if (!Array.isArray(raw)) continue;
+      if (event === "template-completion" && field.name === "stepKinds" && data.outcome !== "success") {
+        out[field.name] = [];
+      } else if (field.allowedValues !== undefined) {
+        out[field.name] = field.allowedValues.filter((value) => raw.includes(value));
+      } else {
+        out[field.name] = raw
+          .filter((value): value is string => typeof value === "string")
+          .map(scrubTelemetryValue);
+      }
+      continue;
+    }
+
     if (field.allowedValues !== undefined) {
       if (typeof raw === "string" && field.allowedValues.includes(raw)) {
         out[field.name] = raw;

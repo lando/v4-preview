@@ -3,6 +3,7 @@ import { type AppHandleRuntimeServices, makeAppHandle } from "@lando/engine/app/
 import { makeAppLifecycle } from "@lando/engine/app/lifecycle";
 import { appOperations } from "@lando/engine/app/operations";
 import { compileToolingCommands } from "@lando/engine/cache/command-compiler";
+import { ConfirmationPrompt } from "@lando/engine/operations/confirmation-prompt";
 import { runTooling } from "@lando/engine/operations/tooling";
 import { attachEffectiveTooling } from "@lando/engine/planner/effective-tooling";
 import { dispatchTool } from "@lando/mcp/dispatch";
@@ -73,7 +74,7 @@ const harnessLayer = (input: {
         id: "plain",
         capabilities: RENDERER_CAPABILITIES_NONE,
         message: { info: () => Effect.void, warn: () => Effect.void, error: () => Effect.void },
-        output: { stdout: () => Effect.void, stderr: () => Effect.void },
+        output: { stdout: () => Effect.void, stderr: () => Effect.void, document: () => Effect.void },
       }),
     ),
     Layer.succeed(
@@ -256,7 +257,7 @@ test("emits one ToolingInputError for an omitted non-trailing positional on CLI,
     tool: "inspect",
     field: "first",
     message: "Positional argument first cannot be omitted before a later value.",
-    remediation: expect.stringContaining("lando inspect"),
+    remediation: "Provide first.",
   };
   expect(results.cli).toMatchObject({ _tag: "Failure", failure: expected });
   expect(results.event).toMatchObject({ _tag: "Failure", failure: expected });
@@ -264,4 +265,129 @@ test("emits one ToolingInputError for an omitted non-trailing positional on CLI,
   expect(JSON.stringify(results.event)).toBe(JSON.stringify(results.cli));
   expect(JSON.stringify(results.mcp)).toBe(JSON.stringify(results.cli));
   expect(invocations).toHaveLength(0);
+});
+
+const destructiveApp = (destructive: boolean) =>
+  Schema.decodeUnknownSync(LandofileShape)({
+    name: "input-parity",
+    tooling: { reset: { cmd: ["reset"], description: "Reset the database", destructive } },
+  });
+
+const consentHarness = async <A>(
+  /** What the MCP client listed; the run always reads the destructive declaration. */
+  listed: LandofileShape,
+  run: (surfaces: {
+    readonly mcp: (input: unknown, answer?: "accepted" | "declined") => Effect.Effect<unknown, unknown>;
+    readonly event: (flags: Readonly<Record<string, unknown>>) => Effect.Effect<unknown, unknown>;
+    readonly library: (options?: { readonly yes?: boolean }) => Effect.Effect<unknown, unknown>;
+  }) => Effect.Effect<A, unknown>,
+) => {
+  const landofile = destructiveApp(true);
+  const plan = planFor(landofile);
+  const invocations: ToolingInvocation[] = [];
+  const asked: string[] = [];
+  const layer = harnessLayer({ landofile, plan, invocations, exitCode: 0 });
+  const entry = mcpRegistryWithToolingEntries(
+    { commandEntries: [] },
+    compileToolingCommands(listed, createRedactor("secrets").redactString, {
+      sourcePath: plan.metadata.source,
+    }),
+  ).toolingEntries?.[0];
+  if (entry === undefined) throw new Error("Missing tooling MCP projection");
+  const value = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const context = yield* Layer.build(layer);
+        const handle = makeAppHandle(
+          {
+            plan,
+            root: plan.root,
+            app: { kind: "user", id: plan.id, root: plan.root },
+            landofile: literalLandofile(landofile, plan.root),
+          },
+          Context.makeUnsafe<AppHandleRuntimeServices>(context.mapUnsafe),
+          appOperations,
+          yield* makeAppLifecycle(yield* Effect.scope),
+        );
+        return yield* run({
+          mcp: (input, answer) =>
+            entry.spec.run(input as never).pipe(
+              Effect.provideService(
+                ConfirmationPrompt,
+                ConfirmationPrompt.of({
+                  canPresent: answer !== undefined,
+                  confirm: ({ message }) =>
+                    Effect.sync(() => {
+                      asked.push(message);
+                      return answer ?? "unavailable";
+                    }),
+                }),
+              ),
+              Effect.provide(context),
+            ),
+          event: (flags) =>
+            makeEventCommandExecutor(context).run({
+              command: "app:reset",
+              flags,
+              args: {},
+              argv: [],
+              cwd: process.cwd(),
+              plan,
+            }),
+          library: (options) => handle.tooling("reset", options).pipe(Effect.scoped),
+        });
+      }),
+    ),
+  );
+  return { value, invocations, asked, entry };
+};
+
+const refused = { _tag: "CommandConfirmationError", commandId: "app:reset", flag: "yes" };
+
+test("event, MCP and library calls refuse a destructive task nobody approved", async () => {
+  const { value, invocations } = await consentHarness(destructiveApp(true), ({ mcp, event, library }) =>
+    Effect.all([
+      Effect.flip(event({})),
+      Effect.flip(event({ yes: false })),
+      Effect.flip(mcp({ flags: {}, args: {} })),
+      Effect.flip(mcp({ flags: {}, args: {} }, "declined")),
+      Effect.flip(library()),
+    ]),
+  );
+  expect(value).toMatchObject([
+    { ...refused, reason: "non-interactive" },
+    { ...refused, reason: "non-interactive" },
+    { ...refused, reason: "non-interactive" },
+    { ...refused, reason: "declined" },
+    { ...refused, reason: "non-interactive" },
+  ]);
+  expect(invocations).toEqual([]);
+});
+
+test("each surface's own yes runs the task and never reaches it as input", async () => {
+  const { invocations, asked } = await consentHarness(destructiveApp(true), ({ mcp, event, library }) =>
+    Effect.all([event({ yes: true }), mcp({ flags: { yes: true }, args: {} }), library({ yes: true })]),
+  );
+  expect(invocations.map(({ commands }) => commands)).toEqual([[["reset"]], [["reset"]], [["reset"]]]);
+  expect(asked).toEqual([]);
+});
+
+test("a yes that is not a boolean is an input error, not an approval", async () => {
+  const { value, invocations } = await consentHarness(destructiveApp(true), ({ mcp, event }) =>
+    Effect.all([Effect.flip(event({ yes: "true" })), Effect.flip(mcp({ flags: { yes: 1 }, args: {} }))]),
+  );
+  expect(value).toMatchObject([
+    { _tag: "ToolingInputError", field: "yes" },
+    { _tag: "ToolingInputError", field: "yes" },
+  ]);
+  expect(invocations).toEqual([]);
+});
+
+test("a task made destructive after an MCP client listed it still asks that client", async () => {
+  const { invocations, asked, entry } = await consentHarness(destructiveApp(false), ({ mcp }) =>
+    mcp({ flags: {}, args: {} }, "accepted"),
+  );
+  expect(entry.spec.destructive).toBeUndefined();
+  expect(asked).toEqual(["Reset the database. Run `lando reset`?"]);
+  expect(invocations).toHaveLength(1);
 });

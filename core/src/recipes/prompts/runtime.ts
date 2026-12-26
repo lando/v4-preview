@@ -44,6 +44,8 @@ export interface CollectPromptsOptions {
   readonly context?: ReadonlyArray<PromptStepSummaryItem>;
   /** Mark `confirm` prompts in this batch as contextual confirmations (`mode: "confirm"`). */
   readonly contextualConfirm?: boolean;
+  /** Filter a `composer` answer by the earlier `php` answer, as the bundled PHP recipes require. */
+  readonly phpComposerCompat?: boolean;
 }
 
 const applyPhpComposerCompat = (
@@ -196,7 +198,10 @@ export const collectPrompts = async (options: CollectPromptsOptions): Promise<Pr
     while (cursor < prompts.length) {
       const prompt = prompts[cursor] as RecipePrompt;
       const supplied = Object.hasOwn(answers, prompt.name) ? answers[prompt.name] : undefined;
-      const effectivePrompt = applyPhpComposerCompat(prompt, supplied, resolved.get("php"));
+      const effectivePrompt =
+        options.phpComposerCompat === true
+          ? applyPhpComposerCompat(prompt, supplied, resolved.get("php"))
+          : prompt;
       if (supplied === undefined && canOmitAnswer(effectivePrompt) && (yes || !interactive)) {
         cursor += 1;
         continue;

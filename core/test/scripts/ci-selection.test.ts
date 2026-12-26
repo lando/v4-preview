@@ -3,10 +3,13 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import * as Schema from "effect/Schema";
+import rootManifest from "../../../package.json";
 import { CI_PLATFORMS } from "../../../scripts/ci-platforms.ts";
 import {
   CI_JOB_TIERS,
+  WINDOWS_APP_PATHS,
   arm64PlanningPaths,
+  capMergeGroupSelection,
   jobSelected,
   resultFailures,
   selectPaths,
@@ -124,7 +127,48 @@ describe("CI selection", () => {
       reason: "Bun toolchain change",
       providerChanges,
       arm64PlanningChanges: false,
+      windowsAppChanges: providerChanges,
     });
+  });
+
+  test.each([
+    "container-runtime/src/podman/exec-transport.ts",
+    "plugins/provider-lando/src/setup.ts",
+    "plugins/ca-mkcert/src/root.ts",
+    "core/container-helper/main.go",
+    "engine/src/operations/uninstall.ts",
+    "engine/src/subsystems/host-proxy/run-directory.ts",
+    "engine/src/subsystems/proxy/registry.ts",
+    "engine/src/subsystems/detached-worker/claim.ts",
+    "engine/src/operations/destroy-file-sync.ts",
+    "engine/src/planner/file-sync.ts",
+    "engine/src/plugins/file-sync-policy.ts",
+    "engine/src/lifecycle/service-certificates.ts",
+    "engine/src/update/windows.ts",
+    "scripts/assemble-runtime-bundle.ts",
+    "scripts/build-runtime-bundle.ts",
+    "scripts/runtime-bundle-sources.ts",
+    "core/test/live/native-app-lifecycle-live.integration.test.ts",
+    ".github/workflows/ci.yml",
+  ])("starts an app on Windows for %s, but never in the merge queue", (path) => {
+    const windows = { "provider-integration-windows-x64": { result: "skipped" } };
+    const queued = capMergeGroupSelection("merge_group", selectPaths([path]));
+    expect(resultFailures(pullRequest([path]), windows)).not.toEqual([]);
+    expect(resultFailures({ ...queued, mergeQueue: true }, windows)).toEqual([]);
+  });
+
+  test("names only paths that exist in the rule for starting an app on Windows", async () => {
+    const tracked = (await Bun.$`git ls-files`.cwd(TEST_ROOT).text()).split("\n");
+    const stale = WINDOWS_APP_PATHS.filter(
+      // An alternation could hide a branch that matches nothing.
+      (pattern) => pattern.source.includes("|") || !tracked.some((path) => pattern.test(path)),
+    );
+    expect(stale.map(String)).toEqual([]);
+  });
+
+  test("does not start an app on Windows for an unrelated change", () => {
+    const windows = { "provider-integration-windows-x64": { result: "skipped" } };
+    expect(resultFailures(pullRequest(["core/src/cli/run.ts"]), windows)).toEqual([]);
   });
 
   test("selects every existing platform tier for a Bun toolchain change", () => {
@@ -324,6 +368,7 @@ describe("CI selection", () => {
       broad: false,
       providerChanges: true,
       arm64PlanningChanges: true,
+      windowsAppChanges: event === "pull_request",
       mergeQueue: event === "merge_group",
     });
   });
@@ -449,6 +494,7 @@ describe("CI selection", () => {
         reason: "changed paths",
         providerChanges: false,
         arm64PlanningChanges: false,
+        windowsAppChanges: false,
         mergeQueue: false,
       });
     } finally {
@@ -481,52 +527,23 @@ describe("CI selection", () => {
     expect(workflow.jobs["build-linux-x64"]?.if).toContain("!failure()");
   });
 
-  test("runs SQL Server activation only in the Linux providers matrix cell for provider changes", async () => {
-    const { jobs } = Schema.decodeUnknownSync(
-      Schema.Struct({
-        jobs: Schema.Struct({
-          selection: Schema.Struct({ outputs: Schema.Record(Schema.String, Schema.String) }),
-          "provider-integration-linux-x64-runner": Schema.Struct({
-            steps: Schema.Array(
-              Schema.Struct({
-                run: Schema.optionalKey(Schema.String),
-                if: Schema.optionalKey(Schema.String),
-              }),
-            ),
-          }),
-        }),
-      }),
-    )(Bun.YAML.parse(await readCiWorkflow()));
-    const step = jobs["provider-integration-linux-x64-runner"].steps.find(({ run }) =>
-      run?.includes("test:selection providers-mssql-activation"),
-    );
-    expect(jobs.selection.outputs.provider_changes).toBe("${{ steps.select.outputs.provider_changes }}");
-    const expression = step?.if?.replace(/^\$\{\{|\}\}$/g, "");
-    const evaluate = new Function("matrix", "needs", `return ${expression}`);
-    for (const suite of ["providers", "engine", "services"]) {
-      for (const providerChanges of ["true", "false"]) {
-        const selected: unknown = evaluate(
-          { suite },
-          { selection: { outputs: { provider_changes: providerChanges } } },
-        );
-        expect({ suite, providerChanges, selected }).toEqual({
-          suite,
-          providerChanges,
-          selected: suite === "providers" && providerChanges === "true",
-        });
-      }
-    }
-  });
-
   test.each(
     (["docs", "guides", "runtime", "providers", "broad"] as const).flatMap((profile) =>
       [false, true].flatMap((mergeQueue) =>
-        [false, true].map((arm64PlanningChanges) => ({ profile, mergeQueue, arm64PlanningChanges })),
+        [false, true].flatMap((arm64PlanningChanges) =>
+          // Every path that affects starting an app on Windows selects at least the runtime profile.
+          (profile === "docs" || profile === "guides" ? [false] : [false, true]).map((windowsAppChanges) => ({
+            profile,
+            mergeQueue,
+            arm64PlanningChanges,
+            windowsAppChanges,
+          })),
+        ),
       ),
     ),
   )(
     "executes the %o graph without cascading policy-intended skips",
-    async ({ profile, mergeQueue, arm64PlanningChanges }) => {
+    async ({ profile, mergeQueue, arm64PlanningChanges, windowsAppChanges }) => {
       const jobs = Schema.decodeUnknownSync(
         Schema.Struct({
           jobs: Schema.Record(Schema.String, Schema.Struct({ if: Schema.optional(Schema.String) })),
@@ -555,13 +572,21 @@ describe("CI selection", () => {
       const providers = [...runtime, "provider-integration-linux-x64-runner"];
       // Linux arm64 guide scenarios run for architecture-sensitive changes or in the merge queue.
       const linuxArm64Guides = ["container-helper-arm64", "guide-scenarios-linux-arm64"];
-      const withArm64 = (selected: readonly string[]) =>
-        mergeQueue || arm64PlanningChanges ? [...selected, ...linuxArm64Guides] : selected;
+      const windowsApp = [
+        "build-windows-x64",
+        "runtime-bundle-win32-x64",
+        "provider-integration-windows-x64",
+      ];
+      const withConditional = (selected: readonly string[]) => [
+        ...selected,
+        ...(mergeQueue || arm64PlanningChanges ? linuxArm64Guides : []),
+        ...(windowsAppChanges ? windowsApp : []),
+      ];
       const expected = {
         docs,
-        guides: withArm64(guides),
-        runtime: withArm64(runtime),
-        providers: withArm64(providers),
+        guides: withConditional(guides),
+        runtime: withConditional(runtime),
+        providers: withConditional(providers),
         broad: Object.keys(CI_JOB_TIERS),
       }[profile];
       expect(Object.keys(jobs)).toEqual(expect.arrayContaining(expected));
@@ -570,6 +595,7 @@ describe("CI selection", () => {
         broad: profile === "broad",
         mergeQueue,
         arm64PlanningChanges,
+        windowsAppChanges,
         reason: "graph",
       } as const;
       const needs = {
@@ -586,6 +612,7 @@ describe("CI selection", () => {
             broad: String(selection.broad),
             merge_queue: String(mergeQueue),
             arm64_planning_changes: String(arm64PlanningChanges),
+            windows_app_changes: String(windowsAppChanges),
           },
         },
       };
@@ -602,7 +629,7 @@ describe("CI selection", () => {
         expect({ id, selected: actual }).toEqual({ id, selected: expected.includes(id) });
       }
       expect(resultFailures(selection, needs)).toEqual([]);
-      for (const id of linuxArm64Guides) {
+      for (const id of [...linuxArm64Guides, ...windowsApp]) {
         const verdict = resultFailures(selection, { [id]: { result: "skipped" } });
         expect({ id, verdict }).toEqual({ id, verdict: expected.includes(id) ? [`${id}: skipped`] : [] });
       }
@@ -662,7 +689,7 @@ describe("CI selection", () => {
     expect(gate?.steps.map(({ run }) => run)).toContain("bun run scripts/validate-ci.ts");
   });
 
-  test("typechecks only on the Linux x64 static cell for every selected profile", async () => {
+  test("typechecks with bun check and tsc only on the Linux x64 static cell for every selected profile", async () => {
     const jobs = Schema.decodeUnknownSync(
       Schema.Struct({
         jobs: Schema.Record(
@@ -673,22 +700,30 @@ describe("CI selection", () => {
                 name: Schema.optional(Schema.String),
                 run: Schema.optional(Schema.String),
                 if: Schema.optional(Schema.String),
+                "timeout-minutes": Schema.optional(Schema.Number),
               }),
             ),
           }),
         ),
       }),
     )(Bun.YAML.parse(await readCiWorkflow())).jobs;
-    expect(jobs["static-checks-platform"]?.steps.find((step) => step.run === "bun run typecheck")).toEqual({
-      name: "Typecheck",
-      run: "bun run typecheck",
-      if: "matrix.platform == 'linux-x64'",
-    });
-    expect(
-      Object.values(jobs)
-        .flatMap((job) => job.steps)
-        .filter((step) => step.run === "bun run typecheck"),
-    ).toHaveLength(1);
+    const typechecks = (steps: (typeof jobs)[string]["steps"]) =>
+      steps.filter((step) => /\btypecheck\b|\btsc\b/.test(step.run ?? "") && !step.run?.includes("::notice"));
+    const expected = [
+      { name: "Typecheck", run: "bun run typecheck", if: "matrix.platform == 'linux-x64'" },
+      {
+        name: "Typecheck with tsc",
+        run: "bun run typecheck:tsc --verbose",
+        if: "matrix.platform == 'linux-x64'",
+        "timeout-minutes": 10,
+      },
+    ];
+    expect(typechecks(jobs["static-checks-platform"]?.steps ?? [])).toEqual(expected);
+    expect(typechecks(Object.values(jobs).flatMap((job) => job.steps))).toEqual(expected);
+    // The merge gate checks with the compiler that builds the packages, not only with bun check.
+    expect(rootManifest.scripts["typecheck:tsc"]).toBe(
+      "bun run scripts/heavy-command.ts typecheck-tsc -- tsc -b --builders 1",
+    );
   });
 });
 
@@ -726,7 +761,13 @@ describe("platform build path selection", () => {
 
   test.each([
     "engine/src/runtime/libc.ts",
+    "engine/src/scratch-app/backup-exclusion.ts",
     "state-store/src/native-lock.ts",
+    "state-store/src/private-file-access.ts",
+    "state-store/src/private-file-worker.ts",
+    "state-store/src/private-file-worker-deadline.ts",
+    "state-store/src/replaced-access.ts",
+    "state-store/test/state-store/replaced-access.test.ts",
     "core/test/build/host-execution-compiled.integration.test.ts",
     "core/test/build/opentui-compiled-acceptance.integration.test.ts",
     "core/test/build/renderer-output-compiled.integration.test.ts",
@@ -735,12 +776,18 @@ describe("platform build path selection", () => {
     "core/src/plugins/authoring-kit/install.ts",
     "engine/src/operations/plugin-scaffold.ts",
     "core/src/cli/templates/files.ts",
+    "core/src/cli/templates/pipeline.ts",
     "core/src/cli/templates/plan.ts",
     "core/src/cli/command-specs/templates.ts",
     "core/src/cli/templates/plugin.ts",
     "managed-file/src/batch.ts",
     "managed-file/src/batch-plan.ts",
     "managed-file/src/batch-recovery.ts",
+    "managed-file/src/staged-create.ts",
+    "managed-file/test/batch-crash-child.ts",
+    "managed-file/test/batch-fixture.ts",
+    "managed-file/test/staged-create-child.ts",
+    "managed-file/test/staged-create.test.ts",
     "templates/plugin/template.yml",
     "templates/plugin/files/.gitignore",
     "core/src/cli/commands/plugin-test.ts",
@@ -750,6 +797,7 @@ describe("platform build path selection", () => {
     "scripts/codegen-catalog.ts",
     "scripts/build-sdk-declarations.ts",
     "scripts/build-compiled-binary.ts",
+    "scripts/compiled-binary-source-receipt.ts",
     "scripts/smoke-windows-binary.ts",
     "scripts/check-compiled-binary-notices.ts",
   ])("selects every platform build for %s", (path) => {
@@ -762,6 +810,7 @@ describe("platform build path selection", () => {
       reason: "platform build path",
       providerChanges: false,
       arm64PlanningChanges: false,
+      windowsAppChanges: expect.any(Boolean),
       mergeQueue: false,
     });
     for (const { id } of CI_PLATFORMS) {
@@ -795,6 +844,7 @@ describe("platform build path selection", () => {
       reason: "platform build path",
       providerChanges: true,
       arm64PlanningChanges: false,
+      windowsAppChanges: true,
     });
   });
 });

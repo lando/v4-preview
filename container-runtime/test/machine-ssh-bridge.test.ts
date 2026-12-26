@@ -1,11 +1,15 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AbsolutePath, type AgentSocketBridgeInput, AppId, PortNumber } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
-import { type MachineSshBridgeHost, makeMachineSshBridge } from "../src/podman/machine-ssh-bridge.ts";
+import {
+  type MachineSshBridgeHost,
+  findSshClient,
+  makeMachineSshBridge,
+} from "../src/podman/machine-ssh-bridge.ts";
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -63,6 +67,7 @@ const fixture = async (
   return {
     calls,
     events,
+    stateDir,
     bridge: makeMachineSshBridge({
       podmanBin: "podman",
       machineName: "test-machine",
@@ -84,6 +89,20 @@ const input = {
 } satisfies AgentSocketBridgeInput;
 const directory = (session: string) =>
   `/home/user/.local/share/lando/agent-socket/${createHash("sha256").update(`my-app/${session}`).digest("hex").slice(0, 32)}`;
+
+test.skipIf(process.platform === "win32")(
+  "agent socket bridge keeps its known-hosts folder private",
+  async () => {
+    const f = await fixture();
+    const umask = process.umask(0o002);
+    try {
+      await Effect.runPromise(Effect.scoped(f.bridge.openAgentSocketBridge(input)));
+    } finally {
+      process.umask(umask);
+    }
+    expect((await stat(join(f.stateDir, "host-proxy"))).mode & 0o777).toBe(0o700);
+  },
+);
 
 test("agent socket bridge reverse-forwards a unix upstream into a session-unique guest directory", async () => {
   // Given: a machine with a host Unix agent and two independent sessions.
@@ -209,4 +228,20 @@ test("host-proxy bridge threads child.exited for liveness observation", async ()
   );
   expect(handle).toContain("host-proxy.sock");
   expect(f.events).toContain("close");
+});
+
+test("prefers the SSH client Windows ships over the one Git Bash puts first on PATH", async () => {
+  // Given a Windows directory and a PATH that both offer ssh.exe
+  const root = await mkdtemp(join(tmpdir(), "lando-ssh-client-"));
+  directories.push(root);
+  const windows = join(root, "Windows", "System32", "OpenSSH");
+  const git = join(root, "Git", "usr", "bin");
+  for (const dir of [windows, git]) await mkdir(dir, { recursive: true });
+  await writeFile(join(git, "ssh.exe"), "", { mode: 0o755 });
+  const env = { SystemRoot: join(root, "Windows"), PATH: git };
+
+  // Then PATH is used only until the Windows client is installed
+  expect(findSshClient("ssh.exe", env)).toBe(join(git, "ssh.exe"));
+  await writeFile(join(windows, "ssh.exe"), "", { mode: 0o755 });
+  expect(findSshClient("ssh.exe", env)).toBe(join(windows, "ssh.exe"));
 });

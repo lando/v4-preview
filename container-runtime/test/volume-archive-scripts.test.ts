@@ -15,14 +15,19 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { encodeUstarHeader } from "../src/tar.ts";
 import {
+  VOLUME_ARCHIVE_MOUNT,
+  VOLUME_ARCHIVE_SWAP_HELD_EXIT,
   classifyVolumeArchiveCommand,
+  parseVolumeArchiveReconcileVerdict,
   volumeArchiveDiscardStagingCommand,
   volumeArchiveDisposeCommand,
   volumeArchiveExportCommand,
   volumeArchiveExtractCommand,
   volumeArchivePublishCommand,
   volumeArchivePublishScript,
+  volumeArchiveReconcileCommand,
   volumeArchiveReconcileScript,
+  volumeArchiveStageCommand,
   volumeSnapshotCaptureCommand,
   volumeSnapshotExtractCommand,
 } from "../src/volume-archive.ts";
@@ -67,9 +72,16 @@ const runShellWithStdin = async (cwd: string, script: string, input: Uint8Array)
     stdout: "pipe",
     stderr: "pipe",
   });
-  child.stdin.write(input);
-  child.stdin.end();
-  const [stderr, exitCode] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+  const send = async () => {
+    try {
+      await child.stdin.write(input);
+      await child.stdin.end();
+    } catch (cause) {
+      // A script may exit without reading all of its input; its exit code and output decide the test.
+      if (!(cause instanceof Error && "code" in cause && cause.code === "EPIPE")) throw cause;
+    }
+  };
+  const [stderr, exitCode] = await Promise.all([new Response(child.stderr).text(), child.exited, send()]);
   return { stderr, exitCode };
 };
 
@@ -160,7 +172,7 @@ describe("volume archive publication", () => {
 });
 
 test.each([0, 1, 2])(
-  "resumes publication after %i evacuated entries without moving installed data",
+  "resumes publication after %d evacuated entries without moving installed data",
   async (evacuated) => {
     await withRoot(async (root) => {
       const oldNames = ["old-1.txt", "old-2.txt", "old-3.txt"];
@@ -190,7 +202,7 @@ test.each([0, 1, 2])(
 );
 
 test.each([1, 2])(
-  "resumes installation after %i installed entries without evacuating them again",
+  "resumes installation after %d installed entries without evacuating them again",
   async (installed) => {
     await withRoot(async (root) => {
       await mkdir(join(root, replacedName));
@@ -410,12 +422,238 @@ describe("volume archive reconciliation", () => {
       await writeFile(join(root, ".lando-witness-stage-target", "record"), "stage");
       await seedStaging(root, [["new.txt", "new"]]);
 
-      expect((await runShell(root, volumeArchiveReconcileScript())).exitCode).toBe(0);
+      const result = await runShell(root, volumeArchiveReconcileScript());
+      expect(result.exitCode).toBe(0);
+      expect(parseVolumeArchiveReconcileVerdict(result.stdout)).toBe("discarded-staging");
 
       expect(await readFile(join(root, ".lando-volume-witness.json"), "utf8")).toBe("witness");
       expect(await readFile(join(root, ".lando-witness-stage-target", "record"), "utf8")).toBe("stage");
       // Staging alone was never committed, so reconciliation discards it.
       expect(await readFile(join(root, "new.txt"), "utf8").catch(() => null)).toBeNull();
+    });
+  });
+
+  test("emits nothing-to-do and skips sync on a clean volume", async () => {
+    await withRoot(async (root) => {
+      await writeFile(join(root, "live.txt"), "live");
+
+      const result = await runShell(root, volumeArchiveReconcileScript(), true);
+
+      expect(result.exitCode).toBe(0);
+      expect(parseVolumeArchiveReconcileVerdict(result.stdout)).toBe("nothing-to-do");
+      expect(await readFile(join(root, "live.txt"), "utf8")).toBe("live");
+    });
+  });
+
+  test("fails reconcile and emits no verdict when post-mutation sync fails", async () => {
+    await withRoot(async (root) => {
+      await writeFile(join(root, "live.txt"), "live");
+      await seedStaging(root, [["new.txt", "new"]]);
+
+      const result = await runShell(root, volumeArchiveReconcileScript(), true);
+
+      expect(result.exitCode).not.toBe(0);
+      expect(parseVolumeArchiveReconcileVerdict(result.stdout)).toBeUndefined();
+    });
+  });
+
+  test("moves a blocking root entry aside into replaced during reconcile without losing snapshot data", async () => {
+    await withRoot(async (root) => {
+      await mkdir(join(root, replacedName));
+      await writeFile(join(root, replacedName, "old.txt"), "old");
+      await seedStaging(root, [
+        ["A-blocked", "new-file"],
+        ["z-dir/nested.txt", "new-nested"],
+      ]);
+      // Already-installed snapshot entry (no longer in staging) must stay untouched.
+      await writeFile(join(root, "already-installed.txt"), "from-snapshot");
+      // Foreign occupants blocking still-staged entries (dir blocking file, file blocking dir).
+      await mkdir(join(root, "A-blocked"));
+      await writeFile(join(root, "A-blocked", "foreign"), "foreign");
+      await writeFile(join(root, "z-dir"), "foreign-file");
+      await writeFile(join(root, `.lando-installing-${id}`), "");
+
+      const result = await runShell(root, volumeArchiveReconcileScript());
+
+      expect(result.exitCode).toBe(0);
+      expect(parseVolumeArchiveReconcileVerdict(result.stdout)).toBe("finished-swap");
+      expect((await readdir(root)).sort()).toEqual(["A-blocked", "already-installed.txt", "z-dir"]);
+      expect(await readFile(join(root, "A-blocked"), "utf8")).toBe("new-file");
+      expect(await readFile(join(root, "z-dir", "nested.txt"), "utf8")).toBe("new-nested");
+      expect(await readFile(join(root, "already-installed.txt"), "utf8")).toBe("from-snapshot");
+    });
+  });
+
+  test("finishes an evacuation when a database recreated a directory that was already moved", async () => {
+    await withRoot(async (root) => {
+      await mkdir(join(root, replacedName, "wal"), { recursive: true });
+      await writeFile(join(root, replacedName, "wal", "old"), "old");
+      await mkdir(join(root, "wal"));
+      await writeFile(join(root, "wal", "recreated"), "recreated");
+      await seedStaging(root, [["wal/new", "new"]]);
+
+      const result = await runShell(root, volumeArchiveReconcileScript());
+
+      expect(result.exitCode).toBe(0);
+      expect(await readdir(root)).toEqual(["wal"]);
+      expect(await readdir(join(root, "wal"))).toEqual(["new"]);
+    });
+  });
+
+  test("a marker left alone reports a finished swap, because staging was removed first", async () => {
+    await withRoot(async (root) => {
+      await writeFile(join(root, `.lando-installing-${id}`), "");
+      const result = await runShell(root, volumeArchiveReconcileScript());
+      expect(parseVolumeArchiveReconcileVerdict(result.stdout)).toBe("finished-swap");
+    });
+  });
+
+  test("dispose syncs after removing the replaced directory", async () => {
+    await withRoot(async (root) => {
+      await mkdir(join(root, replacedName));
+      await writeFile(join(root, replacedName, "old.txt"), "old");
+      const command = volumeArchiveDisposeCommand(id)[2] ?? "";
+      const script = command.replaceAll("/lando-data", root);
+
+      const failed = await runShell(root, script, true);
+      expect(failed.exitCode).not.toBe(0);
+
+      await mkdir(join(root, replacedName), { recursive: true });
+      const ok = await runShell(root, script, false);
+      expect(ok.exitCode).toBe(0);
+      expect(await Bun.file(join(root, replacedName)).exists()).toBe(false);
+    });
+  });
+
+  test("kill test: stopping publish after every k-th move and reconciling yields the exact staged tree", async () => {
+    const oldFiles: ReadonlyArray<readonly [string, string]> = [
+      ["old-a.txt", "old-a"],
+      ["old-dir/inner.txt", "old-inner"],
+      [".old-hidden", "old-hidden"],
+      ["old space.txt", "old-space"],
+      ["-old-dash", "old-dash"],
+    ];
+    const stagedFiles: ReadonlyArray<readonly [string, string]> = [
+      ["new-a.txt", "new-a"],
+      ["new-dir/inner.txt", "new-inner"],
+      [".new-hidden", "new-hidden"],
+      ["new space.txt", "new-space"],
+      ["-new-dash", "new-dash"],
+    ];
+    // 5 old entries + 1 old dangling symlink = 6 evacuations; 5 staged entries + 1 staged symlink = 6 installs.
+    const totalMoves = oldFiles.length + 1 + stagedFiles.length + 1;
+
+    for (let k = 1; k <= totalMoves; k += 1) {
+      await withRoot(async (root) => {
+        await writeFile(join(root, ".lando-volume-witness.json"), "witness");
+        for (const [name, content] of oldFiles) {
+          const target = join(root, name);
+          await mkdir(dirname(target), { recursive: true });
+          await writeFile(target, content);
+        }
+        await symlink("missing-old", join(root, "old-link"));
+        await seedStaging(root, stagedFiles);
+        await symlink("target-new", join(root, importName, "new-link"));
+
+        const stopAfter = (move: number, script: string) => `
+mv_count=0
+mv() {
+  command mv "$@" || return 1
+  mv_count=$((mv_count + 1))
+  if [ "$mv_count" -eq ${move} ]; then exit 137; fi
+}
+${script}`;
+
+        const killed = await runShell(root, stopAfter(k, volumeArchivePublishScript(id)));
+        expect(killed.exitCode).toBe(137);
+        // Recovery itself can die too; when a move is left, stop it after one.
+        const again = await runShell(root, stopAfter(1, volumeArchiveReconcileScript()));
+        expect(again.exitCode).toBe(k < totalMoves ? 137 : 0);
+        if (k === totalMoves) {
+          expect(parseVolumeArchiveReconcileVerdict(again.stdout)).toBe("finished-swap");
+        }
+
+        const reconciled = await runShell(root, volumeArchiveReconcileScript());
+        expect(reconciled.exitCode).toBe(0);
+        expect(parseVolumeArchiveReconcileVerdict(reconciled.stdout)).toBe(
+          k < totalMoves ? "finished-swap" : "nothing-to-do",
+        );
+        expect((await readdir(root)).sort()).toEqual(
+          [
+            "-new-dash",
+            ".lando-volume-witness.json",
+            ".new-hidden",
+            "new space.txt",
+            "new-a.txt",
+            "new-dir",
+            "new-link",
+          ].sort(),
+        );
+        for (const [name, content] of stagedFiles) {
+          expect(await readFile(join(root, name), "utf8")).toBe(content);
+        }
+        expect((await lstat(join(root, "new-link"))).isSymbolicLink()).toBe(true);
+        expect(await readFile(join(root, ".lando-volume-witness.json"), "utf8")).toBe("witness");
+        expect((await stat(root)).mode & 0o777).toBe(0o750);
+      });
+    }
+  });
+});
+
+describe("helpers on a volume in use", () => {
+  const helpers = [
+    ["export", volumeArchiveExportCommand({ inUse: true })],
+    ["extract", volumeArchiveExtractCommand(id, { inUse: true })],
+    ["stage", volumeArchiveStageCommand(id, { inUse: true })],
+    ["snapshot-capture", volumeSnapshotCaptureCommand({ inUse: true })],
+    ["snapshot-extract", volumeSnapshotExtractCommand(id, { inUse: true })],
+  ] as const;
+  const payload = oneFileTar("next.txt", "next");
+  /** Runs the helper as built, against a fixture root and a fixture `/snapshot`. */
+  const run = (root: string, command: readonly string[]) =>
+    runShellWithStdin(
+      root,
+      (command[2] ?? "").replaceAll("/lando-data", root).replaceAll("/snapshot", `${root}-snapshot`),
+      payload,
+    );
+  const tree = async (root: string) => (await readdir(root, { recursive: true })).sort();
+
+  test.each(helpers)("%s leaves a committed swap exactly as it is", async (kind, command) => {
+    expect(classifyVolumeArchiveCommand(command).kind).toBe(kind);
+    await withRoot(async (root) => {
+      await mkdir(join(root, replacedName));
+      await writeFile(join(root, replacedName, "old.txt"), "old");
+      await writeFile(join(root, `.lando-installing-${id}`), "");
+      await seedStaging(root, [["new.txt", "new"]]);
+      await mkdir(join(root, ".lando-import-other"));
+      const before = await tree(root);
+
+      expect((await run(root, command)).exitCode).toBe(VOLUME_ARCHIVE_SWAP_HELD_EXIT);
+      expect(await tree(root)).toEqual(before);
+    });
+  });
+
+  test.each(helpers)("%s drops staging that never committed and does its work", async (kind, command) => {
+    await withRoot(async (root) => {
+      const snapshot = `${root}-snapshot`;
+      try {
+        await mkdir(snapshot);
+        await writeFile(join(snapshot, "next.txt"), "next");
+        await writeFile(join(root, "live.txt"), "live");
+        await mkdir(join(root, ".lando-import-other"));
+
+        expect((await run(root, command)).exitCode).toBe(0);
+        expect((await readdir(root)).sort()).toEqual(
+          kind === "extract" || kind === "stage" || kind === "snapshot-extract"
+            ? [importName, "live.txt"]
+            : ["live.txt"],
+        );
+        expect(await readFile(join(root, "live.txt"), "utf8")).toBe("live");
+        if (kind === "stage") expect(await readdir(join(root, importName))).toEqual([]);
+        if (kind === "snapshot-capture") expect(await readdir(snapshot)).toEqual(["live.txt"]);
+      } finally {
+        await rm(snapshot, { recursive: true, force: true });
+      }
     });
   });
 });
@@ -424,6 +662,7 @@ describe("volume archive helper classification", () => {
   test.each([
     [volumeArchiveExportCommand(), "export"],
     [volumeSnapshotCaptureCommand(), "snapshot-capture"],
+    [volumeArchiveReconcileCommand(), "reconcile"],
   ] as const)("classifies %j helpers by their stable marker", (command, kind) => {
     expect(classifyVolumeArchiveCommand(command)).toEqual({ kind });
   });
@@ -431,6 +670,7 @@ describe("volume archive helper classification", () => {
   test("classifies every transactional command with its transaction id", () => {
     const calls = [
       [volumeArchiveExtractCommand(id), "extract"],
+      [volumeArchiveStageCommand(id), "stage"],
       [volumeArchivePublishCommand(id), "publish"],
       [volumeArchiveDisposeCommand(id), "dispose"],
       [volumeArchiveDiscardStagingCommand(id), "discard"],
@@ -481,4 +721,31 @@ describe("volume archive discard", () => {
       expect(await readFile(join(root, importName, "new.txt"), "utf8")).toBe("new");
     });
   });
+});
+
+test.each([
+  ["reconcile", volumeArchiveReconcileCommand()],
+  ["extract", volumeArchiveExtractCommand(id)],
+  ["stage", volumeArchiveStageCommand(id)],
+  ["publish", volumeArchivePublishCommand(id)],
+  ["dispose", volumeArchiveDisposeCommand(id)],
+  ["discard", volumeArchiveDiscardStagingCommand(id)],
+  ["export", volumeArchiveExportCommand()],
+  ["snapshot-capture", volumeSnapshotCaptureCommand()],
+  ["snapshot-extract", volumeSnapshotExtractCommand(id)],
+])("a %s helper that can't enter the volume fails without a verdict or a change", async (_name, command) => {
+  const cwd = await mkdtemp(join(tmpdir(), "lando-volume-unreachable-"));
+  try {
+    await mkdir(join(cwd, importName));
+    await writeFile(join(cwd, "outside"), "not the volume");
+    const script = (command[2] ?? "").replaceAll(VOLUME_ARCHIVE_MOUNT, join(cwd, "missing"));
+
+    const result = await runShell(cwd, script);
+
+    expect(result.exitCode).not.toBe(0);
+    expect(parseVolumeArchiveReconcileVerdict(result.stdout)).toBeUndefined();
+    expect((await readdir(cwd)).toSorted()).toEqual([importName, "outside"]);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
 });

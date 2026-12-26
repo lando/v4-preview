@@ -337,7 +337,7 @@ const inputInvalid = [
   },
   { id: "trailing-newline", input: { name: "demo", router: { httpPort: "{{ number(env.PORT) }}\n" } } },
   { id: "planner-boolean", input: { name: "demo", services: { web: { allowOverride: "{{ app.flag }}" } } } },
-  { id: "proxy-boolean", input: { name: "demo", services: { web: { allowOverride: "{{ proxy.flag }}" } } } },
+  { id: "proxy-boolean", input: { name: "demo", services: { web: { allowOverride: "{{ router.flag }}" } } } },
   {
     id: "services-boolean",
     input: { name: "demo", services: { web: { allowOverride: "{{ boolean(services.web.flag) }}" } } },
@@ -368,6 +368,8 @@ const inputInvalid = [
 ] as const;
 
 const structuralFixtureOverrides = new Map([
+  // Selection consumes variants before either runtime contract sees the document.
+  ["docs/guides/your-landofile/fixtures/conditional-image/.lando.yml", false],
   ["docs/guides/expressions/fixtures/expressions-typed-values/.lando.yml", false],
   ["docs/guides/config-views/fixtures/layered/.lando.yml", true],
   // Structurally valid; load-time public URL admission refuses it.
@@ -381,7 +383,7 @@ const structuralFixtureOverrides = new Map([
   // Unknown names and site refusals are still strings at text sites; analysis refuses them.
   ["docs/guides/expressions/fixtures/expressions-refused-causes/.lando.yml", true],
   ["docs/guides/expressions/fixtures/expressions-plan-time-text-results/.lando.yml", true],
-  ["docs/guides/secret-stores/fixtures/secret-stores-build-args/.lando.yml", true],
+  ["docs/guides/build-secrets/fixtures/build-secrets-build-args/.lando.yml", true],
   ["docs/guides/dotenv-files/fixtures/dotenv-secret-value/.lando.yml", true],
 ]);
 
@@ -654,7 +656,7 @@ test("compiled recipe manifests agree with RecipeManifest", async () => {
         description: "Compiled recipe contract fixture",
         version: "1.0.0",
         options: { enabled: { type: { kind: "boolean" }, default: false, prompt: {} } },
-        config: { runtime: 4 },
+        config: {},
       },
       { sourceKind: "bundled", packageName: "@lando/recipe-parity", assets: [] },
     ),

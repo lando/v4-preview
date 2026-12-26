@@ -145,6 +145,8 @@ describe("nginx ServiceType", () => {
     expect(command).toContain("alias /usr/share/lando/errors/;");
     expect(command).toContain("include /etc/nginx/conf.d/*.conf;");
     expect(command).toContain("absolute_redirect off;");
+    expect(command).toContain("access_log /dev/stdout main;");
+    expect(command).toContain("error_log /dev/stderr notice;");
     expect(command).toContain("location ~ /\\.(?!well-known(?:/|$)) {\n    return 403;\n  }");
     expect(command).not.toContain("fastcgi_pass");
     expect(command).not.toContain("client_max_body_size");
@@ -236,7 +238,7 @@ describe("nginx ServiceType", () => {
     expect(plan.endpoints).toEqual([
       { kind: "internal", port: 80, protocol: "http", name: "web", primary: true },
     ]);
-    expect(plan.healthcheck?.kind).toBe("command");
+    expect(plan.healthcheck?.kind).toBe("tcp");
     expect(plan.healthcheck).toEqual(tcpProbe(80, 10));
   });
 
@@ -320,6 +322,8 @@ describe("nginx PHP FastCGI preset", () => {
     expect(command.indexOf(hiddenLocation)).toBeLessThan(command.indexOf("location ~ [^/]\\.php(/|$)"));
     expect(command.indexOf(hiddenLocation)).toBeLessThan(command.indexOf("location ~* \\.php(/|$)"));
     expect(command).toContain("absolute_redirect off;");
+    expect(command).toContain("access_log /dev/stdout main;");
+    expect(command).toContain("error_log /dev/stderr notice;");
     expect(command).toContain(
       "map $http_x_forwarded_proto $lando_fastcgi_https {\n  default $https;\n  https on;\n}",
     );
@@ -505,6 +509,7 @@ describe("nginx PHP FPM app-feature wire", () => {
     setInit: () => undefined,
     setUser: () => undefined,
     setWorkingDirectory: () => undefined,
+    setDocumentRoot: () => undefined,
   } satisfies Omit<AppFeatureServiceMutators, "service" | "setCommand">;
 
   const viewOf = (input: {
@@ -560,8 +565,8 @@ describe("nginx PHP FPM app-feature wire", () => {
       appRoot: APP_ROOT,
       config: {},
       selected: views,
-      forEachSelected: (mutate) => {
-        for (const view of views) mutate(mutatorsFor(view));
+      forEachMutable: (mutate) => {
+        for (const view of views) if (view.serviceType === "nginx") mutate(mutatorsFor(view));
       },
       select: (name) => {
         const view = views.find((candidate) => candidate.serviceName === name);

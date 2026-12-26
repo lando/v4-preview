@@ -51,6 +51,7 @@ test.each([
   if (service === undefined) throw new Error("Python service missing");
   const resolution = await Effect.runPromise(
     python312ServiceType.resolve({
+      appName: "myapp",
       name: "web",
       service,
       appRoot: "/srv/apps/python-uv",

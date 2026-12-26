@@ -3,6 +3,7 @@ import { LandofileShape } from "../schema/landofile.ts";
 import { resolveLayerMergeRule } from "./layer-merge-rules.ts";
 import { isLandofileOverride } from "./merge-directives.ts";
 import { isPlainRecord } from "./record.ts";
+import { landofilePolicyPath, variantConfigAt } from "./variant-path.ts";
 
 export type DirectivePath = ReadonlyArray<string | number>;
 
@@ -44,9 +45,12 @@ export const isAuthoredKey = (path: DirectivePath): boolean => {
 };
 
 /** Explain an unsupported directive placement, or return undefined for a stable member path. */
-export const directivePathProblem = (input: unknown, path: DirectivePath): string | undefined => {
+export const directivePathProblem = (input: unknown, authored: DirectivePath): string | undefined => {
+  const path = landofilePolicyPath(authored);
+  if (path.length === 0) return "Directives require a mapping member inside config.";
   if (!isAuthoredKey(path)) return "Unknown authored target key.";
-  let current = input;
+  let current =
+    path !== authored && typeof authored[1] === "number" ? variantConfigAt(input, authored[1]) : input;
   for (let index = 0; index < path.length; index += 1) {
     const segment = path[index];
     if (segment === undefined) return "Missing directive path.";
@@ -68,9 +72,10 @@ export const directivePathProblem = (input: unknown, path: DirectivePath): strin
       if (index > 0 && typeof path[index - 1] === "number") {
         const rule = resolveLayerMergeRule(LandofileShape, path.slice(0, index - 1)).descriptor;
         if (rule.kind === "keyed") {
-          const identityFields = {
+          const identityFields: Readonly<Record<typeof rule.identity, readonly string[]>> = {
             "route-match": ["hostname", "scheme", "pathPrefix"],
             "dependency-service": ["service"],
+            "extension-name": [],
             "filter-name-or-kind": ["name", "kind"],
             "endpoint-name": ["name"],
             "port-name": ["name"],
@@ -83,11 +88,6 @@ export const directivePathProblem = (input: unknown, path: DirectivePath): strin
       }
       if (prefix.at(-1) === "depends_on" && !Array.isArray(current))
         return "Directive crosses the dependency-map decode boundary.";
-      if (
-        prefix.at(-1) === "security" &&
-        ["cas", "certificate-authority", "certificate-authorities"].includes(segment)
-      )
-        return "Directives on security CA aliases are unsupported; override security using canonical ca.";
       current = current[segment];
       if (isLandofileOverride(current)) current = current.value;
     }

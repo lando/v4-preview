@@ -10,6 +10,7 @@ import {
 } from "@lando/service-lando/services/default-images";
 import { TRAEFIK_IMAGE } from "../plugins/proxy-traefik/src/global-services/traefik-image.ts";
 import nodeReleases from "../plugins/service-lando/node/releases.json" with { type: "json" };
+import { XHGUI_IMAGE } from "../plugins/service-lando/src/services/xhgui.ts";
 import { PROVIDER_IMAGES } from "./build-provider-images.ts";
 
 type PrepullMode = "provider-matrix" | "standard" | "nightly-guides";
@@ -51,7 +52,36 @@ const COMMON_IMAGES = [
   "docker.io/valkey/valkey:8",
 ];
 
-const NIGHTLY_DATABASE_IMAGES = [
+// Images each provider-integration-linux-x64-runner matrix suite pulls on top of COMMON_IMAGES.
+export const PROVIDER_SUITE_IMAGES: ReadonlyMap<string, readonly string[]> = new Map([
+  ["providers", []],
+  ["core-live-2", []],
+  ["core-live-3", []],
+  ["engine", []],
+  ["engine-2", [`docker.io/library/${phpImageFor("8.3", "apache")}`]],
+  [
+    "services",
+    [
+      ...IDENTITY_IMAGES,
+      "docker.io/library/mysql:8.0.36",
+      "docker.io/library/mysql:8.4",
+      "docker.io/library/mysql:9.7",
+      "docker.io/library/postgres:9.6",
+      "docker.io/library/postgres:10",
+      "docker.io/library/postgres:13",
+      "docker.io/library/postgres:14",
+      "docker.io/library/postgres:15",
+      "docker.io/library/postgres:17",
+      "docker.io/library/postgres:17-alpine",
+      "docker.io/library/postgres:19",
+      "docker.io/pgvector/pgvector:pg18",
+      "docker.io/postgis/postgis:17-3.5",
+    ],
+  ],
+  ["services-2", [...IDENTITY_IMAGES, XHGUI_IMAGE]],
+]);
+
+const NIGHTLY_GUIDE_IMAGES = [
   "docker.io/library/mariadb:10.3",
   "docker.io/library/mysql:8.4",
   "docker.io/library/postgres:17",
@@ -59,6 +89,7 @@ const NIGHTLY_DATABASE_IMAGES = [
   "docker.io/library/mongo:8.0",
   "docker.io/library/mongo:8.3",
   `docker.io/library/${phpImageFor("8.4", "apache")}`,
+  XHGUI_IMAGE,
 ];
 
 const pinnedHelperImageRef = (name: "sqliteHelper" | "dataHelper"): string => {
@@ -170,12 +201,14 @@ const main = async (): Promise<void> => {
 
   const podmanImages: string[] = [];
   if (mode === "provider-matrix") {
-    if (suite === "services") podmanImages.push(...IDENTITY_IMAGES);
-    else if (suite === "engine") podmanImages.push(`docker.io/library/${phpImageFor("8.3", "apache")}`);
-    podmanImages.push(...COMMON_IMAGES);
+    const suiteImages = PROVIDER_SUITE_IMAGES.get(suite);
+    if (suiteImages === undefined) {
+      throw new Error(`Unknown provider-matrix suite: ${suite || "<none>"}; add it to PROVIDER_SUITE_IMAGES`);
+    }
+    podmanImages.push(...suiteImages, ...COMMON_IMAGES);
   } else {
     podmanImages.push(...COMMON_IMAGES);
-    if (mode === "nightly-guides") podmanImages.push(...NIGHTLY_DATABASE_IMAGES);
+    if (mode === "nightly-guides") podmanImages.push(...NIGHTLY_GUIDE_IMAGES);
   }
 
   const workers = mode === "provider-matrix" ? 4 : 1;

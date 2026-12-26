@@ -86,6 +86,10 @@ export const intendedRootEnvVariables = (env: TestEnv): readonly string[] => {
   return suppliedRootEnvVariables(intended);
 };
 
+/** The temp directory a test child with this environment uses. */
+export const testTempDirectory = (env: TestEnv): string =>
+  (process.platform === "win32" ? env.TEMP || env.TMP : env.TMPDIR || env.TMP || env.TEMP) || tmpdir();
+
 /**
  * Fills unset or default-located Lando roots and isolates Git config under one
  * `lando-test-roots-*` tree. Ownership is the returned path only; never remove a path read from env.
@@ -96,11 +100,7 @@ const allocateIsolatedTestRoots = (env: Record<string, string | undefined>): str
   const unsetKeys = rootEnvKeys.filter((key) =>
     key === "LANDO_SHELL_PROFILE" ? env[key] === undefined : !supplied.includes(key),
   );
-  const base =
-    process.platform === "win32"
-      ? env.TEMP || env.TMP || tmpdir()
-      : env.TMPDIR || env.TMP || env.TEMP || tmpdir();
-  const lexical = resolve(base);
+  const lexical = resolve(testTempDirectory(env));
   let conflict = inheritedFixtureInput(lexical);
   let root: string | undefined;
   if (!conflict) {
@@ -180,4 +180,15 @@ export const installProcessTestRoots = (): void => {
 export const releaseCreatedTestRoots = (): void => {
   releaseIsolatedTestRoots(created);
   created = undefined;
+};
+
+/** The tree owned by this preload or by the runner that supplied its isolated environment. */
+export const testFixtureRoot = (): string | undefined => {
+  if (created !== undefined) return created;
+  const env = process.env;
+  const gitConfig = env.GIT_CONFIG_GLOBAL;
+  if (gitConfig === undefined || env.LANDO_TEST_USE_REAL_ROOTS === "1") return undefined;
+  const temp = resolve(testTempDirectory(env));
+  const real = realpathSync(temp);
+  return hasIsolatedGitConfig(env, temp, real) ? dirname(gitConfig) : undefined;
 };

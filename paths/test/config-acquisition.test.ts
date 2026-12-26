@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, setSystemTime, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,6 +19,19 @@ test("equal requests retain captured files; another root override acquires the f
     expect(resolveLandoRoots({ env, userCacheRoot: "/new-cache", coldConfig }).userDataRoot).toBe("/after");
   } finally {
     rmSync(userConfRoot, { recursive: true, force: true });
+  }
+});
+
+test("a snapshot keeps the time its files were read, and only a new read moves it", () => {
+  const request = { env: {}, sources: { user: false, env: false } };
+  try {
+    setSystemTime(1_000);
+    const { coldConfig } = acquireColdConfig(request);
+    setSystemTime(2_000);
+    expect(acquireColdConfig({ ...request, coldConfig }).coldConfig.readAt).toBe(1_000);
+    expect(acquireColdConfig(request).coldConfig.readAt).toBe(2_000);
+  } finally {
+    setSystemTime();
   }
 });
 

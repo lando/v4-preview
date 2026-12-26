@@ -1,11 +1,11 @@
 /**
- * Finds POSIX shell constructs that Lando's embedded Bun Shell leaves as literal text or
- * cannot parse, so host commands fail with a positioned fix instead of running wrong.
- * The rules mirror Bun Shell's lexer; `bun-shell-dialect-conformance.test.ts` proves each
- * divergence against the embedded Bun and fails when an upgrade closes one, which is the cue to
- * delete that rule. Upstream: oven-sh/bun#46691 (`${NAME}`), #45490 (`$?`, `$$`), #46108
- * (unclosed quotes), #44532 and #43922 (here-documents), #25669 (several redirections),
- * #47822 (`>&2`), #47823 (a distinct status for parse failures).
+ * Finds shell constructs that Lando's embedded Bun Shell either runs wrong (`${NAME}` stays
+ * literal text) or rejects without saying where (`>&2`, an unclosed quote), so host commands fail
+ * at lint, plan, and run time with a position and a fix. The rules mirror Bun Shell's lexer;
+ * `bun-shell-dialect-conformance.test.ts` proves each one against the embedded Bun. Delete a rule
+ * only when Bun runs the construct correctly; a clearer Bun error is not enough. Upstream:
+ * oven-sh/bun#46691 (`${NAME}`), #45490 (`$?`, `$$`), #44532 and #43922 (here-documents), #25669
+ * (several redirections), #47822 (`>&2`), #47823 (a distinct status for parse failures).
  */
 
 import { BunShellCommandPosition } from "./bun-shell-command-position.ts";
@@ -190,8 +190,14 @@ export const bunShellDialectIssues = (
       index += 2;
       continue;
     }
-    // Bun Shell starts a comment only at a `#` that begins the text or follows whitespace.
-    if (char === "#" && !frame.inWord && (index === 0 || /\s/u.test(source[index - 1] ?? ""))) {
+    // Bun Shell starts a comment at `#` when it begins the text or follows a space, tab, CR,
+    // or newline byte, even when that byte was escaped inside a word. NBSP, VT, and FF leave
+    // `#` literal.
+    const previous = source[index - 1];
+    if (
+      char === "#" &&
+      (index === 0 || previous === " " || previous === "\t" || previous === "\r" || previous === "\n")
+    ) {
       while (index < source.length && source[index] !== "\n") index += 1;
       continue;
     }

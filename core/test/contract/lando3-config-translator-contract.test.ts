@@ -1,8 +1,19 @@
 import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
+import { withScenarioContext } from "@lando/core/testing";
 import { makePluginCapabilityIndex } from "@lando/engine/plugins/module-set";
 import * as lando3 from "@lando/lando3";
+import { parseLandofile } from "@lando/landofile/parser";
+import { isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
-import { ConfigTranslateDetectInput, ConfigTranslateInput, PluginManifest } from "@lando/sdk/schema";
+import {
+  ConfigTranslateDetectInput,
+  ConfigTranslateInput,
+  LandofileAuthoringFragment,
+  LandofileAuthoringFragmentNative,
+  type LandofileLayer,
+  PluginManifest,
+} from "@lando/sdk/schema";
 import type { ConfigTranslatorShape } from "@lando/sdk/services";
 import { type ConfigTranslatorContractHarness, runConfigTranslatorContractSuite } from "@lando/sdk/test";
 import { Effect, Schema } from "effect";
@@ -24,7 +35,7 @@ const NAME_ONLY = "name: Contract App\n";
 
 const LANDO3_APP = ["name: legacy-app", "recipe: drupal10", "config:", "  php: '8.3'", ""].join("\n");
 
-const LANDO4_APP = ["runtime: 4", "name: modern-app", "services:", "  web:", "    type: 'php:8.4'", ""].join(
+const LANDO4_APP = ["lando: ^4", "name: modern-app", "services:", "  web:", "    type: 'php:8.4'", ""].join(
   "\n",
 );
 
@@ -53,6 +64,886 @@ const loadBundledTranslator = async (): Promise<ConfigTranslatorShape> => {
   if (loader === undefined) throw new Error("@lando/lando3 must contribute the lando3 translator.");
   return await loader();
 };
+
+const convertRecipe = async (recipe: string, config = "") => {
+  const translator = await loadBundledTranslator();
+  return Effect.runPromise(
+    translator.translate(
+      Schema.decodeUnknownSync(ConfigTranslateInput)({
+        ...translateInput,
+        documents: [
+          document("app:.lando.yml", ".lando.yml", `name: legacy-app\nrecipe: ${recipe}\n${config}`),
+        ],
+      }),
+    ),
+  );
+};
+
+const initDrupal = (scenarioId: string) =>
+  Effect.runPromise(
+    withScenarioContext({ guideId: "convert-from-lando-3", scenarioId }, (context) =>
+      Effect.gen(function* () {
+        const init = yield* context.runCli("lando init . --recipe drupal --name=variant-contract --yes");
+        expect(init.exitCode, init.stderr).toBe(0);
+        const file = join(context.testDir, ".lando.yml");
+        const content = yield* Effect.promise(() => Bun.file(file).text());
+        return yield* parseLandofile({ file, content, cwd: context.testDir });
+      }),
+    ),
+  );
+
+const initFragment = (native: unknown) =>
+  Schema.encodeSync(LandofileAuthoringFragment)(
+    Schema.decodeUnknownSync(LandofileAuthoringFragmentNative)(native),
+  );
+
+test("uses options changed by the conversion to find tooling in init variants", async () => {
+  const fragment = initFragment(await initDrupal("variant-option-contract"));
+  const result = await convertOverlay("config: {testing: true}\nevents:\n  post-phpunit: [echo done]\n", [
+    { layerId: "canonical", fragment },
+  ]);
+  const local = result.outputs[0]?.fragment;
+  expect(local).toHaveProperty("recipe.options", { testing: true });
+  expect(local).toHaveProperty("events.post-phpunit");
+  expect(local).not.toHaveProperty("tooling");
+  expect(local).not.toHaveProperty("services");
+});
+
+test("counts tooling in a variant that needs environment input", async () => {
+  const native = await initDrupal("variant-environment-contract");
+  if (!isPlainRecord(native) || !Array.isArray(native.variants))
+    throw new Error("Expected live init variants.");
+  const fragment = initFragment({
+    ...native,
+    variants: [
+      ...native.variants,
+      {
+        when: '{{ eq(env.ENABLE_PERSONAL_TOOL, "yes") }}',
+        config: { tooling: { personal: { service: "appserver", cmd: "echo ok" } } },
+      },
+    ],
+  });
+  const result = await convertOverlay(
+    "events:\n  post-personal: [echo done]\n  post-phpunit: [echo test]\n",
+    [{ layerId: "canonical", fragment }],
+  );
+  expect(result.outputs[0]?.fragment).toHaveProperty("events.post-personal");
+  expect(result.outputs[0]?.fragment).not.toHaveProperty("events.post-phpunit");
+});
+
+test("refuses a recipe switch at the authored key when init variants are live", async () => {
+  const fragment = initFragment(await initDrupal("variant-switch-contract"));
+  await expect(
+    convertOverlay("recipe: wordpress\n", [{ layerId: "canonical", fragment }]),
+  ).rejects.toMatchObject({
+    _tag: "ConfigTranslateError",
+    diagnostics: [
+      expect.objectContaining({
+        sourceId: "app:.lando.local.yml",
+        keyPath: ["recipe"],
+        span: expect.any(Object),
+      }),
+    ],
+  });
+});
+
+test.each(["drupal", "wordpress", "lamp", "lemp", "laravel", "symfony", "backdrop", "joomla"])(
+  "converts %s with the shipped PHP default",
+  async (recipe) => {
+    const result = await convertRecipe(recipe);
+    expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.php", "8.4");
+  },
+);
+
+test.each([
+  ["laravel", "postgres:19"],
+  ["symfony", "mariadb:11.8"],
+  ["lamp", "mysql:8.4"],
+  ["joomla", "mysql:9.7"],
+  ["backdrop", "mariadb:10.11"],
+])("converts %s with the shipped database %s", async (recipe, database) => {
+  const result = await convertRecipe(recipe, `config: {database: "${database}"}\n`);
+  expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.database", database);
+});
+
+test.each([
+  ["laravel", "redis", true, 0],
+  ["symfony", "redis:6", true, 1],
+  ["laravel", "none", false, 0],
+  ["symfony", "false", false, 0],
+  ["laravel", "memcached:1.5.12", false, 1],
+] as const)(
+  "converts %p cache %p to redis %p with %p dropped settings",
+  async (recipe, cache, redis, dropped) => {
+    const result = await convertRecipe(recipe, `config: {cache: "${cache}"}\n`);
+    expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.redis", redis);
+    expect(result.diagnostics.filter(({ keyPath }) => keyPath?.join(".") === "config.cache")).toHaveLength(
+      dropped,
+    );
+  },
+);
+
+for (const recipe of ["wordpress", "lemp"]) {
+  test.each(["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"])(
+    `preserves PHP %s when converting ${recipe}`,
+    async (php) => {
+      const result = await convertRecipe(recipe, `config: {php: "${php}"}\n`);
+      expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.php", php);
+    },
+  );
+
+  test(`disables Composer and its generated tasks in ${recipe} without adding a recipe option`, async () => {
+    const result = await convertRecipe(recipe, "config: {composer_version: false}\n");
+    const fragment = result.outputs[0]?.fragment;
+    expect(fragment).toHaveProperty("services.appserver.composer", false);
+    expect(fragment).not.toHaveProperty("recipe.options.composer");
+    expect(fragment).not.toHaveProperty("tooling.composer");
+    expect(fragment).not.toHaveProperty("tooling.create-project");
+    expect(fragment).toHaveProperty(recipe === "wordpress" ? "tooling.wp" : "tooling.php");
+  });
+}
+
+test.each([
+  ["wordpress", ""],
+  ["lemp", "config: {composer_version: false}\n"],
+  ["lamp", ""],
+])("removes generated Composer tasks in %s when appserver disables Composer", async (recipe, config) => {
+  const result = await convertRecipe(
+    recipe,
+    `${config}services: {appserver: {type: "php:8.4", composer_version: false}}\n`,
+  );
+  const fragment = result.outputs[0]?.fragment;
+  expect(fragment).toHaveProperty("services.appserver.composer", false);
+  expect(fragment).not.toHaveProperty("tooling.composer");
+  expect(fragment).not.toHaveProperty("tooling.create-project");
+});
+
+test.each([
+  ["wordpress", "2"],
+  ["lemp", "2-latest"],
+])("reports no write when %s already uses Composer %s", async (recipe, requested) => {
+  const result = await convertRecipe(recipe, `config: {composer_version: ${requested}}\n`);
+  expect(result.outputs[0]?.fragment).not.toHaveProperty("services.appserver.composer");
+  const diagnostic = result.diagnostics.find(
+    ({ keyPath }) => keyPath.join(".") === "config.composer_version",
+  );
+  expect(diagnostic?.kind).toBe("rewritten");
+  expect(diagnostic?.message).not.toContain("services.appserver.composer.version");
+  expect(diagnostic?.message).toMatch(/already.*Composer 2/);
+});
+
+const convertOverlay = async (
+  config: string,
+  layers: readonly { readonly layerId: LandofileLayer; readonly fragment: unknown }[],
+) => {
+  const translator = await loadBundledTranslator();
+  return Effect.runPromise(
+    translator.translate(
+      Schema.decodeUnknownSync(ConfigTranslateInput)({
+        ...translateInput,
+        documents: [
+          document("app:.lando.yml", ".lando.yml", "name: legacy-app\n"),
+          {
+            ...document("app:.lando.local.yml", ".lando.local.yml", config),
+            layerId: "local",
+          },
+        ],
+        mode: "single-layer",
+        selectedSourceIds: ["app:.lando.local.yml"],
+        writableLayerIds: ["local"],
+        currentLowerV4Fragments: layers,
+      }),
+    ),
+  );
+};
+
+const personalCondition = '{{ eq(env.ENABLE_PERSONAL_TOOL, "yes") }}';
+test.each([
+  ["config: {via: nginx}\n", personalCondition, { services: { edge: { type: "nginx" } } }],
+  ["config: {via: nginx}\n", "{{ recipe.testing }}", { services: { edge: { type: "nginx" } } }],
+  [
+    "config: {via: nginx}\n",
+    '{{ eq(recipe.webserver, "nginx") }}',
+    { services: { edge: { type: "nginx" } } },
+  ],
+  ["recipe: wordpress\n", personalCondition, { recipe: { id: "wordpress" } }],
+] as const)(
+  "static Drupal converts %j the same beside the user's own variant for %s",
+  async (overlay, when, expected) => {
+    const fragment = (await convertRecipe("drupal")).outputs[0]?.fragment;
+    if (!isPlainRecord(fragment)) throw new Error("Expected a converted Drupal fragment.");
+    const personal = {
+      when,
+      config: { tooling: { personal: { service: "appserver", cmd: "echo ok", description: "nginx" } } },
+    };
+    const baseline = await convertOverlay(overlay, [{ layerId: "canonical", fragment }]);
+    const customized = await convertOverlay(overlay, [
+      { layerId: "canonical", fragment: { ...fragment, variants: [personal] } },
+    ]);
+    expect(baseline.outputs[0]?.fragment).toMatchObject(expected);
+    expect(customized.outputs[0]?.fragment).toEqual(baseline.outputs[0]?.fragment);
+  },
+);
+
+test("refuses to switch recipes when an edited init variant still shares a generated leaf", async () => {
+  const native = await initDrupal("variant-switch-edited");
+  if (!isPlainRecord(native)) throw new Error("Expected init output.");
+  await expect(
+    convertOverlay("recipe: wordpress\n", [
+      {
+        layerId: "canonical",
+        fragment: initFragment({
+          ...native,
+          variants: [
+            {
+              when: '{{ eq(recipe.webserver, "nginx") }}',
+              config: { services: { edge: { type: "nginx", webroot: "custom" } } },
+            },
+          ],
+        }),
+      },
+    ]),
+  ).rejects.toMatchObject({
+    _tag: "ConfigTranslateError",
+    diagnostics: [expect.objectContaining({ sourceId: "app:.lando.local.yml", keyPath: ["recipe"] })],
+  });
+});
+
+test("changes only the webserver option when an init app no longer has its cron variant", async () => {
+  const native = await initDrupal("variant-missing-cron");
+  if (!isPlainRecord(native) || !Array.isArray(native.variants)) throw new Error("Expected init variants.");
+  const variants = native.variants.filter(
+    (entry: unknown) => !isPlainRecord(entry) || entry.when !== "{{ recipe.cron }}",
+  );
+  expect(variants).toHaveLength(native.variants.length - 1);
+  const result = await convertOverlay("config: {via: nginx}\n", [
+    { layerId: "canonical", fragment: initFragment({ ...native, variants }) },
+  ]);
+  expect(result.outputs[0]?.fragment).toEqual({ recipe: { options: { webserver: "nginx" } } });
+});
+
+test.each([
+  { when: "{{ recipe.testing }}", config: { tooling: { personal: { cmd: "echo ok" } } } },
+  {
+    when: '{{ and(recipe.testing, eq(env.X, "1")) }}',
+    config: { tooling: { personal: { cmd: "echo ok" } } },
+  },
+  { when: personalCondition, config: { tooling: { personal: { cmd: "echo {{ recipe.testing }}" } } } },
+])("keeps a switched recipe's old option when only a personal variant reads it: $when", async (variant) => {
+  const fragment = (await convertRecipe("drupal")).outputs[0]?.fragment;
+  if (!isPlainRecord(fragment)) throw new Error("Expected a converted Drupal fragment.");
+  expect(fragment).toHaveProperty("recipe.options.testing", false);
+  const result = await convertOverlay("recipe: wordpress\n", [
+    { layerId: "canonical", fragment: { ...fragment, variants: [variant] } },
+  ]);
+  expect(result.outputs[0]?.fragment).toHaveProperty("recipe.id", "wordpress");
+  expect(result.outputs[0]?.fragment).not.toHaveProperty("recipe.options.testing");
+  expect(result.diagnostics).toContainEqual(
+    expect.objectContaining({
+      kind: "needs-review",
+      keyPath: ["recipe"],
+      message: expect.stringMatching(/recipe\.options\.testing.*variants\[0\]\./),
+    }),
+  );
+});
+
+test("keeps a switched recipe's old option when a lower file's variant reads it", async () => {
+  const fragment = (await convertRecipe("drupal")).outputs[0]?.fragment;
+  if (!isPlainRecord(fragment)) throw new Error("Expected a converted Drupal fragment.");
+  const variant = (when: string) => ({ when, config: { tooling: { personal: { cmd: "echo ok" } } } });
+  const result = await convertOverlay("recipe: wordpress\n", [
+    { layerId: "base", fragment: { variants: [variant("{{ recipe.testing }}")] } },
+    { layerId: "canonical", fragment: { ...fragment, variants: [variant(personalCondition)] } },
+  ]);
+  expect(result.outputs[0]?.fragment).toHaveProperty("recipe.id", "wordpress");
+  expect(result.outputs[0]?.fragment).not.toHaveProperty("recipe.options.testing");
+});
+
+test.each([
+  { ports: [3310, 3310], published: ["3307:3310"] },
+  { ports: [3310, 3311], published: undefined },
+])("forwards to a port undecided variants set only when they agree: $ports", async ({ ports, published }) => {
+  const result = await convertOverlay("services: {legacy: {portforward: 3307}}\n", [
+    {
+      layerId: "canonical",
+      fragment: {
+        name: "legacy-app",
+        lando: "^4",
+        variants: ports.map((port, index) => ({
+          when: `{{ eq(env.LEGACY_DB, "${index}") }}`,
+          config: { services: { legacy: { type: "mariadb", port } } },
+        })),
+      },
+    },
+  ]);
+  const local = result.outputs[0]?.fragment;
+  if (published === undefined) {
+    expect(local).not.toHaveProperty("services.legacy.ports");
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({ kind: "dropped", keyPath: ["services", "legacy", "portforward"] }),
+    );
+  } else expect(local).toHaveProperty("services.legacy.ports", published);
+});
+
+test("an overlay lowers only authored settings on inherited services", async () => {
+  const result = await convertOverlay(
+    `services:
+  cache: {mem: 256}
+  varnish: {environment: {MODE: dev}}
+  tomcat: {environment: {MODE: dev}}
+  php: {environment: {MODE: dev}}
+  database: {portforward: 3308}
+`,
+    [
+      {
+        layerId: "canonical",
+        fragment: {
+          services: {
+            cache: { type: "memcached", port: 11212 },
+            varnish: { type: "varnish", backend: "php" },
+            tomcat: { type: "tomcat", webroot: "custom/ROOT" },
+            php: { type: "php:8.4", via: "apache" },
+            database: { type: "mariadb", home: false },
+          },
+        },
+      },
+    ],
+  );
+  expect(result.outputs[0]?.fragment).toEqual({
+    services: {
+      cache: { command: ["memcached", "-p", "11212", "-m", "256"] },
+      varnish: { environment: { MODE: "dev" } },
+      tomcat: { environment: { MODE: "dev" } },
+      php: { environment: { MODE: "dev" } },
+      database: { ports: ["3308:3306"] },
+    },
+  });
+  expect(result.diagnostics.map(({ keyPath }) => keyPath)).toEqual([
+    ["services", "cache", "mem"],
+    ["services", "database", "portforward"],
+  ]);
+  expect(result.expectations).toEqual([]);
+});
+
+test("targets the existing nginx frontend when an inherited PHP service gets a new vhosts file", async () => {
+  const result = await convertOverlay("services: {web: {config: {vhosts: ./vhosts.conf}}}\n", [
+    {
+      layerId: "canonical",
+      fragment: {
+        services: {
+          web: { type: "php:8.4", via: "fpm" },
+          frontend: { type: "nginx", backend: "web", webroot: "public" },
+        },
+      },
+    },
+  ]);
+  expect(result.outputs[0]?.fragment).toEqual({
+    services: {
+      frontend: {
+        mounts: [
+          { type: "bind", source: "./vhosts.conf", target: "/etc/nginx/conf.d/default.conf", readOnly: true },
+        ],
+      },
+    },
+  });
+});
+
+test.each([
+  ["web", "frontend"],
+  ["frontend", "web"],
+] as const)("merges inherited frontend config mounts when %s is written before %s", async (first, second) => {
+  const updates = {
+    web: "  web: {config: {vhosts: ./vhosts.conf}}\n",
+    frontend: "  frontend: {environment: {MODE: dev}}\n",
+  };
+  const result = await convertOverlay(`services:\n${updates[first]}${updates[second]}`, [
+    {
+      layerId: "canonical",
+      fragment: {
+        services: {
+          web: { type: "php:8.4", via: "fpm" },
+          frontend: { type: "nginx", backend: "web" },
+        },
+      },
+    },
+  ]);
+  expect(result.outputs[0]?.fragment).toEqual({
+    services: {
+      frontend: {
+        environment: { MODE: "dev" },
+        mounts: [
+          { type: "bind", source: "./vhosts.conf", target: "/etc/nginx/conf.d/default.conf", readOnly: true },
+        ],
+      },
+    },
+  });
+  expect(result.diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
+});
+
+test("a fresh recipe's service override keeps its first-conversion home intent over a non-recipe base", async () => {
+  const override = "services: {appserver: {overrides: {image: example/php:custom}}}\n";
+  const result = await convertOverlay(`recipe: drupal\n${override}`, [
+    {
+      layerId: "canonical",
+      fragment: { services: { other: { type: "compose", image: "nginx:alpine" } } },
+    },
+  ]);
+  const first = await convertRecipe("drupal", override);
+  expect(first.outputs[0]?.fragment).toHaveProperty("services.appserver.type", "compose");
+  expect(result.outputs[0]?.fragment).toHaveProperty(
+    "services.appserver",
+    expect.objectContaining({ type: "compose", image: "example/php:custom" }),
+  );
+  expect(result.expectations).toContainEqual(
+    expect.objectContaining({
+      _tag: "PersistedHome",
+      service: "appserver",
+      keyPath: ["services", "appserver"],
+      sourceId: "app:.lando.local.yml",
+    }),
+  );
+});
+
+test("changes mem in an established conversion-generated command and keeps its port", async () => {
+  const original = await convertRecipe(
+    "drupal",
+    "services: {cache: {type: memcached, port: 11212, mem: 128}}\n",
+  );
+  const fragment = original.outputs[0]?.fragment;
+  expect(fragment).toHaveProperty("services.cache.command", ["memcached", "-p", "11212", "-m", "128"]);
+  const result = await convertOverlay("services: {cache: {mem: 256}}\n", [
+    { layerId: "canonical", fragment },
+  ]);
+  expect(result.outputs[0]?.fragment).toEqual({
+    services: { cache: { command: ["memcached", "-p", "11212", "-m", "256"] } },
+  });
+});
+
+test("keeps the generated Memcached command's listener even without an established port field", async () => {
+  const result = await convertOverlay("services: {cache: {mem: 256}}\n", [
+    {
+      layerId: "canonical",
+      fragment: {
+        services: { cache: { type: "memcached", command: ["memcached", "-p", "11212", "-m", "128"] } },
+      },
+    },
+  ]);
+  expect(result.outputs[0]?.fragment).toEqual({
+    services: { cache: { command: ["memcached", "-p", "11212", "-m", "256"] } },
+  });
+});
+
+test("a near-match custom Memcached command still blocks mem and names its established origin", async () => {
+  const result = await convertOverlay("services: {cache: {mem: 256}}\n", [
+    {
+      layerId: "canonical",
+      fragment: {
+        services: { cache: { type: "memcached", command: ["memcached", "-p", "11212", "-m", "128", "-vv"] } },
+      },
+    },
+  ]);
+  expect(result.outputs[0]?.fragment).not.toHaveProperty("services.cache.command");
+  expect(result.diagnostics).toContainEqual(
+    expect.objectContaining({
+      kind: "dropped",
+      keyPath: ["services", "cache", "mem"],
+      message: expect.stringMatching(/command.*established/i),
+    }),
+  );
+});
+
+test("keeps an established non-recipe service and its HTTP endpoint when adding a recipe", async () => {
+  const result = await convertOverlay(
+    "recipe: drupal\nservices: {docs: {environment: {MODE: dev}}}\nproxy: {docs: [docs.lndo.site]}\n",
+    [
+      {
+        layerId: "canonical",
+        fragment: {
+          primary: "docs",
+          services: {
+            docs: {
+              type: "compose",
+              image: "nginx:alpine",
+              endpoints: [{ kind: "internal", protocol: "http", port: 8088 }],
+            },
+          },
+        },
+      },
+    ],
+  );
+  const local = result.outputs[0]?.fragment;
+  expect(local).toHaveProperty("services.docs.environment", { MODE: "dev" });
+  expect(local).toHaveProperty("services.docs.routes", [{ hostname: "docs.lndo.site", scheme: "both" }]);
+});
+
+test.each([
+  { recipe: true, primary: "database", expected: "appserver" },
+  { recipe: false, primary: "database", expected: "database" },
+  { recipe: false, primary: undefined, expected: "worker" },
+])("defaults an unqualified event to $expected (recipe: $recipe, primary: $primary)", async (input) => {
+  const base = input.recipe
+    ? (await convertRecipe("drupal")).outputs[0]?.fragment
+    : { services: { cache: { type: "redis" }, database: { type: "mariadb" } } };
+  if (!isPlainRecord(base)) throw new Error("Expected an established app fragment.");
+  const result = await convertOverlay(
+    "services:\n  worker:\n    type: node:24\nevents:\n  post-start: [echo ok]\n",
+    [
+      {
+        layerId: "canonical",
+        fragment: { ...base, ...(input.primary === undefined ? {} : { primary: input.primary }) },
+      },
+    ],
+  );
+  expect(result.outputs[0]?.fragment).toHaveProperty("events.post-start", [
+    { cmd: "echo ok", service: input.expected },
+  ]);
+});
+
+test.each([
+  ["port: 3316", "3316"],
+  ['environment: {MYSQL_TCP_PORT: "3317"}', "3317"],
+] as const)("portforward uses an already converted listener from %s", async (legacyPort, port) => {
+  const canonical = await convertRecipe(
+    "drupal",
+    `services:\n  database:\n    type: "mariadb:10.11"\n    ${legacyPort}\n`,
+  );
+  const fragment = canonical.outputs[0]?.fragment;
+  expect(fragment).toHaveProperty("services.database.port", Number(port));
+  const result = await convertOverlay("services: {database: {portforward: 3308}}\n", [
+    { layerId: "canonical", fragment },
+  ]);
+  expect(result.outputs[0]?.fragment).toEqual({ services: { database: { ports: [`3308:${port}`] } } });
+});
+
+test("preserves independent service settings and diagnoses an unavailable inherited version", async () => {
+  const result = await convertOverlay(
+    "services:\n  database:\n    environment: {MODE: dev}\n    command: custom-db\n    portforward: true\n    authentication: mysql_native_password\n",
+    [{ layerId: "canonical", fragment: { services: { database: { type: "mysql:42.0" } } } }],
+  );
+  expect(result.outputs[0]?.fragment).toEqual({
+    services: { database: { environment: { MODE: "dev" }, command: "custom-db" } },
+  });
+  expect(result.diagnostics).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        kind: "needs-review",
+        keyPath: ["services", "database"],
+        message: expect.stringContaining("mysql:42.0"),
+      }),
+      expect.objectContaining({ kind: "dropped", keyPath: ["services", "database", "portforward"] }),
+      expect.objectContaining({ kind: "dropped", keyPath: ["services", "database", "authentication"] }),
+    ]),
+  );
+});
+
+test("preserves established Composer tasks and names them for review when a later layer disables Composer", async () => {
+  const first = await convertRecipe("wordpress");
+  const fragment = first.outputs[0]?.fragment;
+  if (typeof fragment !== "object" || fragment === null)
+    throw new Error("Expected converted WordPress fragment.");
+  const composer = { service: "appserver", cmd: ["composer", "--working-dir=/app/custom"] };
+  const createProject = { service: "appserver", cmd: "lando-create-project" };
+  const result = await convertOverlay("config: {composer_version: false}\n", [
+    {
+      layerId: "canonical",
+      fragment: { ...fragment, tooling: { composer, "create-project": createProject } },
+    },
+  ]);
+  expect(result.outputs.map(({ targetLayer }) => targetLayer)).toEqual(["local"]);
+  expect(result.outputs[0]?.fragment).toHaveProperty("services.appserver.composer", false);
+  expect(result.outputs[0]?.fragment).not.toHaveProperty("tooling.composer");
+  expect(result.outputs[0]?.fragment).not.toHaveProperty("tooling.create-project");
+  const review = result.diagnostics.find(
+    ({ kind, sourceId, keyPath }) =>
+      kind === "needs-review" && sourceId === "app:.lando.local.yml" && keyPath.at(-1) === "composer_version",
+  );
+  expect(review?.message).toContain("composer");
+  expect(review?.message).toContain("create-project");
+});
+
+test.each(["wordpress", "lemp"])("keeps a %s Composer pin and flags PHP incompatibility", async (recipe) => {
+  const { outputs } = await convertRecipe(recipe, 'config: {php: "8.4", composer_version: "2.7.7"}\n');
+  const fragment = outputs[0]?.fragment;
+  expect(fragment).toHaveProperty("services.appserver.composer.version", "2.7.7");
+  const result = await convertOverlay('config: {php: "8.5"}\n', [{ layerId: "canonical", fragment }]);
+  expect(result.outputs[0]?.fragment).toEqual({ recipe: { options: { php: "8.5" } } });
+  expect(result.diagnostics).toContainEqual(
+    expect.objectContaining({
+      kind: "needs-review",
+      sourceId: "app:.lando.local.yml",
+      keyPath: ["config", "php"],
+      message: expect.stringMatching(/2\.7\.7.*8\.5/),
+    }),
+  );
+});
+
+test("brackets a task in established context but not a task from a higher layer", async () => {
+  const { outputs } = await convertRecipe("wordpress", 'config: {php: "8.4"}\n');
+  const fragment = outputs[0]?.fragment;
+  if (!isPlainRecord(fragment)) throw new Error("Expected a recipe fragment.");
+  const task = { service: "appserver", cmd: "ls" };
+  const result = await convertOverlay(
+    'config: {php: "8.3"}\nevents:\n  post-mine: [ls]\n  post-higher: [ls]\n',
+    [
+      { layerId: "canonical", fragment: { ...fragment, tooling: { mine: task } } },
+      { layerId: "user", fragment: { tooling: { higher: task } } },
+    ],
+  );
+  const local = result.outputs.find(({ targetLayer }) => targetLayer === "local")?.fragment;
+  expect(local).toHaveProperty("events.post-mine");
+  expect(local).not.toHaveProperty("events.post-higher");
+  expect(
+    result.diagnostics
+      .filter(({ keyPath }) => keyPath[0] === "events")
+      .map(({ keyPath, kind }) => [keyPath[1], kind]),
+  ).toEqual([
+    ["post-mine", "rewritten"],
+    ["post-higher", "dropped"],
+  ]);
+});
+
+test("locates a shadowed recipe option without replacing the authored service value", async () => {
+  const { outputs } = await convertRecipe("lamp", "config: {webroot: old}\n");
+  const fragment: unknown = outputs[0]?.fragment;
+  if (
+    !isPlainRecord(fragment) ||
+    !isPlainRecord(fragment.services) ||
+    !isPlainRecord(fragment.services.appserver)
+  )
+    throw new Error("Expected a generated appserver.");
+  const result = await convertOverlay("config: {webroot: incoming}\n", [
+    {
+      layerId: "canonical",
+      fragment: {
+        ...fragment,
+        services: { ...fragment.services, appserver: { ...fragment.services.appserver, webroot: "custom" } },
+      },
+    },
+  ]);
+  expect(result.outputs[0]?.fragment).toEqual({ recipe: { options: { webroot: "incoming" } } });
+  expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([
+    expect.objectContaining({
+      sourceId: "app:.lando.local.yml",
+      keyPath: ["config", "webroot"],
+      span: expect.any(Object),
+    }),
+  ]);
+});
+
+test("warns once about a different producer digest without erasing established tooling", async () => {
+  const { outputs } = await convertRecipe("wordpress", 'config: {php: "8.3"}\n');
+  const fragment: unknown = outputs[0]?.fragment;
+  if (
+    !isPlainRecord(fragment) ||
+    !isPlainRecord(fragment.recipe) ||
+    !isPlainRecord(fragment.recipe.producer) ||
+    !isPlainRecord(fragment.recipe.options)
+  )
+    throw new Error("Expected generated recipe provenance.");
+  const result = await convertOverlay('config: {php: "8.4"}\n', [
+    {
+      layerId: "canonical",
+      fragment: {
+        ...fragment,
+        recipe: {
+          ...fragment.recipe,
+          options: { ...fragment.recipe.options, retired: true },
+          producer: { ...fragment.recipe.producer, contentDigest: `sha256:${"0".repeat(64)}` },
+        },
+        tooling: { mine: { service: "appserver", cmd: "ls" } },
+      },
+    },
+  ]);
+  expect(result.outputs[0]?.fragment).toEqual({ recipe: { options: { php: "8.4" } } });
+  expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([
+    expect.objectContaining({ sourceId: "app:.lando.local.yml", span: expect.any(Object) }),
+  ]);
+});
+
+test("does not recreate a deleted appserver when enabling a variant that changes its dependencies", async () => {
+  const { outputs } = await convertRecipe("wordpress");
+  const fragment: unknown = outputs[0]?.fragment;
+  if (!isPlainRecord(fragment) || !isPlainRecord(fragment.services))
+    throw new Error("Expected recipe services.");
+  const { appserver: _deleted, ...services } = fragment.services;
+  const result = await convertOverlay("config: {redis: true}\n", [
+    { layerId: "canonical", fragment: { ...fragment, services } },
+  ]);
+  expect(result.outputs[0]?.fragment).toHaveProperty("services.cache.type", "redis");
+  expect(result.outputs[0]?.fragment).not.toHaveProperty("services.appserver");
+  expect(result.diagnostics).toContainEqual(
+    expect.objectContaining({
+      kind: "needs-review",
+      sourceId: "app:.lando.local.yml",
+      keyPath: ["config", "redis"],
+    }),
+  );
+});
+
+test("turning off Composer removes only unchanged generated tasks", async () => {
+  const { outputs } = await convertRecipe("wordpress");
+  const fragment = outputs[0]?.fragment;
+  if (!isPlainRecord(fragment) || !isPlainRecord(fragment.tooling))
+    throw new Error("Expected recipe tooling.");
+  const result = await convertOverlay("config: {composer_version: false}\n", [
+    {
+      layerId: "canonical",
+      fragment: {
+        ...fragment,
+        tooling: {
+          ...fragment.tooling,
+          composer: { service: "appserver", cmd: ["composer", "--working-dir=/custom"] },
+        },
+      },
+    },
+  ]);
+  expect(result.outputs[0]?.fragment).toHaveProperty("tooling.create-project._tag", "LandofileReset");
+  expect(result.outputs[0]?.fragment).not.toHaveProperty("tooling.composer");
+});
+
+test.each(["wordpress", "lemp"])(
+  "restores generated tooling when a later layer re-enables Composer in %s",
+  async (recipe) => {
+    const { outputs } = await convertRecipe(recipe, "config: {composer_version: false}\n");
+    const fragment = outputs[0]?.fragment;
+    const result = await convertOverlay('config: {composer_version: "2"}\n', [
+      { layerId: "canonical", fragment },
+    ]);
+    const local = result.outputs[0]?.fragment;
+    expect(local).toHaveProperty("services.appserver.composer.version", "2");
+    expect(local).toHaveProperty("tooling.create-project.cmd", "lando-create-project");
+  },
+);
+
+test.each(["wordpress", "lemp"])(
+  "turns a pinned Composer off when a later layer asks for it in %s",
+  async (recipe) => {
+    const { outputs } = await convertRecipe(recipe, 'config: {composer_version: "2.7.7"}\n');
+    const result = await convertOverlay("config: {composer_version: false}\n", [
+      { layerId: "canonical", fragment: outputs[0]?.fragment },
+    ]);
+    const local = result.outputs[0]?.fragment;
+    expect(local).toHaveProperty("services.appserver.composer", false);
+    expect(local).toHaveProperty("tooling.create-project._tag", "LandofileReset");
+    expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([]);
+  },
+);
+
+test.each(["wordpress", "lamp"])(
+  "checks a later Composer pin against the PHP version edited in the converted %s file",
+  async (recipe) => {
+    const { outputs } = await convertRecipe(recipe, 'config: {php: "8.3"}\n');
+    const fragment = mergeLandofiles([
+      Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(outputs[0]?.fragment),
+      { services: { appserver: { type: "php:8.5" } } },
+    ]);
+    const result = await convertOverlay('config: {composer_version: "2.7.7"}\n', [
+      { layerId: "canonical", fragment },
+    ]);
+    expect(JSON.stringify(result.outputs)).not.toContain("2.7.7");
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({
+        kind: "needs-review",
+        keyPath: ["config", "composer_version"],
+        message: expect.stringContaining("PHP 8.5"),
+      }),
+    );
+  },
+);
+
+test("replaces a later layer that changes nothing", async () => {
+  const { outputs } = await convertRecipe("wordpress", 'config: {php: "8.3"}\n');
+  const result = await convertOverlay('config: {php: "8.3"}\n', [
+    { layerId: "canonical", fragment: outputs[0]?.fragment },
+  ]);
+  expect(result.outputs.map(({ targetLayer, fragment }) => ({ targetLayer, fragment }))).toEqual([
+    { targetLayer: "local", fragment: {} },
+  ]);
+});
+
+test("keeps Composer tooling disabled when a later layer only changes PHP", async () => {
+  const { outputs } = await convertRecipe("wordpress", 'config: {php: "8.3", composer_version: false}\n');
+  const result = await convertOverlay('config: {php: "8.4"}\n', [
+    { layerId: "canonical", fragment: outputs[0]?.fragment },
+  ]);
+  expect(result.outputs[0]?.fragment).toEqual({ recipe: { options: { php: "8.4" } } });
+});
+
+test("an explicit Composer change replaces the retained pin without replacing its packages", async () => {
+  const { outputs } = await convertRecipe("wordpress", 'config: {php: "8.4", composer_version: "2.7.7"}\n');
+  const fragment: unknown = outputs[0]?.fragment;
+  if (
+    !isPlainRecord(fragment) ||
+    !isPlainRecord(fragment.services) ||
+    !isPlainRecord(fragment.services.appserver)
+  )
+    throw new Error("Expected generated appserver.");
+  const result = await convertOverlay('config: {composer_version: "2"}\n', [
+    {
+      layerId: "canonical",
+      fragment: {
+        ...fragment,
+        services: {
+          ...fragment.services,
+          appserver: {
+            ...fragment.services.appserver,
+            composer: { version: "2.7.7", packages: { "hirak/prestissimo": "^0.3" } },
+          },
+        },
+      },
+    },
+  ]);
+  expect(result.outputs[0]?.fragment).toEqual({ services: { appserver: { composer: { version: "2" } } } });
+});
+
+test("switches recipes without resetting edits or options used by surviving values", async () => {
+  const { outputs } = await convertRecipe("lamp", "config: {webroot: public}\n");
+  const fragment: unknown = outputs[0]?.fragment;
+  if (
+    !isPlainRecord(fragment) ||
+    !isPlainRecord(fragment.services) ||
+    !isPlainRecord(fragment.services.appserver)
+  )
+    throw new Error("Expected generated appserver.");
+  const result = await convertOverlay("recipe: wordpress\n", [
+    {
+      layerId: "canonical",
+      fragment: {
+        ...fragment,
+        services: {
+          ...fragment.services,
+          extra: { type: "redis", environment: { WEBROOT: "{{ recipe.webroot }}" } },
+          appserver: { ...fragment.services.appserver, webroot: "custom" },
+        },
+        tooling: { mine: { service: "appserver", cmd: ["ls", "{{ recipe.webroot }}"] } },
+      },
+    },
+  ]);
+  const local = result.outputs[0]?.fragment;
+  expect(local).toHaveProperty("recipe.id", "wordpress");
+  expect(local).not.toHaveProperty("services.extra");
+  expect(local).not.toHaveProperty("tooling.mine");
+  expect(local).not.toHaveProperty("services.appserver.webroot");
+  expect(local).not.toHaveProperty("recipe.options.webroot");
+  expect(local).toHaveProperty("recipe.options.composer._tag", "LandofileReset");
+  expect(result.diagnostics).toContainEqual(
+    expect.objectContaining({
+      kind: "needs-review",
+      keyPath: ["recipe"],
+      message: expect.stringMatching(/lamp.*wordpress/),
+    }),
+  );
+  expect(
+    result.diagnostics.filter(
+      ({ kind, message }) => kind === "needs-review" && message.includes("recipe.options.webroot"),
+    ),
+  ).toEqual([
+    expect.objectContaining({
+      keyPath: ["recipe"],
+      message: expect.stringMatching(/services\.extra\.environment\.WEBROOT.*tooling\.mine\.cmd\[1\]/),
+    }),
+  ]);
+});
 
 describe("ConfigTranslator contract — bundled lando3", () => {
   test("the bundled lando3 translator passes the contract suite", async () => {
@@ -90,12 +981,13 @@ describe("ConfigTranslator contract — bundled lando3", () => {
     const injected = lando3.makeLando3Plugin({
       serviceFacts: serviceTypeFacts(),
       decomposers: new Map(),
+      recipeOptions: new Map(),
       redactor: {
         redactString: (text: string) => {
           redacted += 1;
           return text;
         },
-        redactPrefix: (text: string) => text,
+        redactPrefix: (text: string) => ({ text, open: undefined }),
         redactValue: (value: unknown) => value,
       },
     });

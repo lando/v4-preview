@@ -14,7 +14,6 @@ recipe:
     recipeId: lamp
     sourceKind: bundled
   version: 0.1.0
-runtime: 4
 services:
   appserver:
     allowOverride: true
@@ -28,12 +27,6 @@ services:
   database:
     type: "{{ recipe.database }}"
 tooling:
-  composer:
-    cmds:
-      - composer
-    description: "Run Composer inside the appserver service."
-    wrapper: true
-    service: appserver
   php:
     cmds:
       - php

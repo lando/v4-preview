@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { sha256Hex } from "@lando/sdk/digest";
 import { ServiceFeatureError } from "@lando/sdk/errors";
 import type { AppFeatureContext, ClonedServiceRequest } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -22,10 +23,11 @@ const view = (name: string, config: ServiceView["normalizedConfig"]): ServiceVie
 const context = (services: ReadonlyArray<ServiceView>, clones: ClonedServiceRequest[], appRoot = APP_ROOT) =>
   ({
     featureId: scheduleCompileFeature.id,
+    appName: "schedule-compile",
     appRoot,
     config: {},
     selected: services,
-    forEachSelected: () => undefined,
+    forEachMutable: () => undefined,
     select: () => undefined,
     addClonedService: (request) => {
       clones.push(request);
@@ -222,4 +224,32 @@ describe("schedule compile feature", () => {
     expect(error).toBeInstanceOf(ServiceFeatureError);
     expect(error).toMatchObject({ service: "web", issues: [{ path: ["schedule"] }] });
   });
+});
+
+test("scheduler plans select owner-specific state directories instead of the pre-upgrade path", async () => {
+  const stateFor = async (user?: string, jobUser?: string) => {
+    const [clone] = await apply([
+      view("web", {
+        image: "php:8.3",
+        ...(user === undefined ? {} : { user }),
+        schedule: [job("tick", "@hourly", "true", jobUser)],
+      }),
+    ]);
+    return table(clone)?.state;
+  };
+  const inherited = await stateFor();
+  const root = await stateFor("root");
+  const numeric = await stateFor("1001");
+  const jobOwner = await stateFor("www-data", "root");
+  const expectedPath = (sidecar: string, owner: string) =>
+    `/tmp/lando-schedule-${sha256Hex(`${APP_ROOT}\0${sidecar}\0${owner}`).slice(0, 16)}`;
+  const preUpgrade = `/tmp/lando-schedule-${sha256Hex(`${APP_ROOT}\0web-schedule`).slice(0, 16)}`;
+  expect([inherited, root, numeric, jobOwner]).toEqual([
+    expectedPath("web-schedule", "project-user"),
+    expectedPath("web-schedule", "root"),
+    expectedPath("web-schedule", "1001"),
+    expectedPath("web-schedule-root", "root"),
+  ]);
+  expect(inherited).not.toBe(preUpgrade);
+  expect(inherited).not.toBe(expectedPath("web-schedule", "default"));
 });

@@ -31,6 +31,7 @@ const planWithServices = (services: Readonly<Record<string, Readonly<Record<stri
           hostAliases: [],
           metadata: { resolvedAt: "2026-10-21T00:00:00Z", source: "test", runtime: 4 },
           extensions: {},
+          processUser: { source: "image" },
           ...overrides,
         },
       ]),
@@ -392,4 +393,11 @@ test("still collects an inherited LANDO_SERVICE_KEY when its cloned parent has n
     "environment",
     "LANDO_SERVICE_KEY",
   ]);
+});
+
+test("a count of tokens in a plan is no secret", () => {
+  const environment = { MAX_TOKENS: "128000", ACCESS_TOKEN: "128001", LANDO_SECRET_MAX_TOKENS: "128002" };
+  const values = planRedactionValues(planWithService("web", environment));
+  expect([...values.substring, ...values.wholeToken]).toEqual(["128001", "128002"]);
+  expect(classifyLoweredEnvRedaction(environment).substring).toEqual(["128001", "128002"]);
 });

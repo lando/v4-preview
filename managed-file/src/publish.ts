@@ -6,6 +6,7 @@ import { sha256Hex } from "@lando/sdk/digest";
 import { errnoCode, isErrnoCode } from "@lando/sdk/errors";
 import { syncDirectory } from "@lando/state-store/atomic";
 import { type PrivateFileAccess, PrivateFileAccessError } from "@lando/state-store/private-file-access";
+import { type FileAccess, applyFileAccess } from "@lando/state-store/replaced-access";
 import {
   HardlinkUnsupportedError,
   PathSafetyError,
@@ -30,6 +31,8 @@ export interface WriteTempInput {
   readonly exactName?: string;
   readonly bytes: Uint8Array;
   readonly mode: number;
+  /** Access of the file this one replaces; its group and ACL come with `mode`. */
+  readonly replaced?: FileAccess | undefined;
   readonly ownerPrivate?: boolean;
   readonly privateFileAccess: PrivateFileAccess;
 }
@@ -75,7 +78,9 @@ export const createCompleteTempFile = async (input: WriteTempInput): Promise<Sta
         }
       }
       await handle.writeFile(input.bytes);
-      if (input.mode !== 0o600) {
+      if (input.replaced !== undefined) {
+        await applyFileAccess(handle, tempPath, { ...input.replaced, mode: input.mode });
+      } else if (input.mode !== 0o600) {
         await handle.chmod(input.mode);
       }
       await handle.sync();
@@ -102,6 +107,13 @@ export const isHardlinkUnsupported = (cause: unknown): boolean => {
   );
 };
 
+/** What a failed exclusive link to `targetPath` means. */
+export const linkFailure = (cause: unknown, targetPath: string): unknown => {
+  if (isErrnoCode(cause, "EEXIST")) return new PublishConflictError(targetPath, "Target already exists.");
+  if (isHardlinkUnsupported(cause)) return new HardlinkUnsupportedError(targetPath);
+  return cause;
+};
+
 /**
  * Atomically publish a complete temp inode onto `targetPath` without ever
  * replacing an existing occupant (including a dangling symlink). Fails closed
@@ -109,17 +121,9 @@ export const isHardlinkUnsupported = (cause: unknown): boolean => {
  */
 export const publishNoReplace = async (temp: StagedTempFile, targetPath: string): Promise<void> => {
   try {
-    try {
-      await link(temp.path, targetPath);
-    } catch (cause) {
-      if (isErrnoCode(cause, "EEXIST")) {
-        throw new PublishConflictError(targetPath, "Target already exists.");
-      }
-      if (isHardlinkUnsupported(cause)) {
-        throw new HardlinkUnsupportedError(targetPath);
-      }
-      throw cause;
-    }
+    await link(temp.path, targetPath);
+  } catch (cause) {
+    throw linkFailure(cause, targetPath);
   } finally {
     await removeOwnedTemp(temp);
   }

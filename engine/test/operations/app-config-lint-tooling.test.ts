@@ -66,10 +66,9 @@ test.each([
     ],
   },
   {
-    content: "toolingIncludes:\n  frag:\n    file: tasks.yml\n    vars:\n      WHO:\n        sh: echo inc\n",
-    findings: [
-      { rule: "landofile.validation", path: ["toolingIncludes", "frag", "vars", "WHO"], line: 6, column: 7 },
-    ],
+    content:
+      "includes:\n  - source: tasks.yml\n    kind: tooling\n    namespace: frag\n    vars:\n      WHO:\n        sh: echo inc\n",
+    findings: [{ rule: "landofile.validation", path: ["includes", 0, "vars", "WHO"], line: 7, column: 7 }],
   },
 ])(
   "returns located tooling load findings through appConfigLint (#2211, #2212): $content",
@@ -211,7 +210,7 @@ test.each([
 
 test.each([
   { policy: "  custom:\n    scratch: app:hi\n", path: ["commandAliases", "custom", "scratch"] },
-  { policy: "  disabled: [version, run]\n", path: ["commandAliases", "disabled", 1] },
+  { policy: "  excludes: [version, run]\n", path: ["commandAliases", "excludes", 1] },
 ])("rejects commandAliases that remap or disable a reserved name at $path", async ({ policy, path }) => {
   // Given
   const root = await mkdtemp(join(tmpdir(), "lando-lint-reserved-alias-"));
@@ -236,8 +235,8 @@ test.each([
 
 test.each([
   { policy: "  custom:\n    destroy: app:hi\n", path: ["commandAliases", "custom", "destroy"] },
-  { policy: "  disabled: [version, share:list]\n", path: ["commandAliases", "disabled", 1] },
-  { policy: "  enabled: false\n  disabled: [open]\n", path: ["commandAliases", "disabled", 0] },
+  { policy: "  excludes: [version, share:list]\n", path: ["commandAliases", "excludes", 1] },
+  { policy: "  enabled: false\n  excludes: [open]\n", path: ["commandAliases", "excludes", 0] },
 ])("rejects commandAliases that remap or disable a fixed alias at $path", async ({ policy, path }) => {
   // Given
   const root = await mkdtemp(join(tmpdir(), "lando-lint-fixed-alias-"));
@@ -301,7 +300,7 @@ test.each([true, false])("reserved scratch include task with internal=%s", async
   try {
     await writeFile(
       join(root, ".lando.yml"),
-      `name: tooling\ntoolingIncludes:\n  scratch:\n    file: ./tasks.yml\n    internal: ${internal}\n`,
+      `name: tooling\nincludes:\n  - source: ./tasks.yml\n    kind: tooling\n    namespace: scratch\n    internal: ${internal}\n`,
     );
     await writeFile(
       join(root, "tasks.yml"),
@@ -448,6 +447,91 @@ test("lint reports route-fact reads that cannot resolve at invocation as errors"
       }),
     );
     expect(result.valid).toBe(false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  ["events.post-start.0.if", "{{ services.web.scheme == 'https' }}", []],
+  ["events.post-start.0.if", "{{ number(services.web.publicPort) == 443 }}", []],
+  [
+    "events.post-start.0.if",
+    "{{ services.web.scheme == 'https' || services.web.port == 80 }}",
+    ["landofile.validation"],
+  ],
+  ["tooling.ping.disabled", "{{ services.web.scheme == 'https' }}", ["landofile.load"]],
+] as const)("lint judges a route fact at %s the way the run does: %s", async (path, expression, rules) => {
+  // Given
+  const root = await mkdtemp(join(tmpdir(), "lando-lint-route-fact-"));
+  const at = (candidate: string, value: string) => (candidate === path ? expression : value);
+  try {
+    await writeFile(
+      join(root, ".lando.yml"),
+      [
+        "name: urls",
+        "services:",
+        "  web:",
+        "    type: compose",
+        "    image: nginx:1.27",
+        "    endpoints: ['http:80']",
+        "    routes: [web.test]",
+        "tooling:",
+        "  ping:",
+        "    cmd: 'true'",
+        `    disabled: ${JSON.stringify(at("tooling.ping.disabled", "{{ false }}"))}`,
+        "events:",
+        "  post-start:",
+        "    - cmd: 'true'",
+        `      if: ${JSON.stringify(at("events.post-start.0.if", "{{ true }}"))}`,
+        "",
+      ].join("\n"),
+    );
+    // When
+    const result = await Effect.runPromise(appConfigLint({ cwd: root }).pipe(Effect.provide(registryLayer)));
+    // Then
+    const errors = result.violations.filter((issue) => issue.severity === "error");
+    expect(errors.filter((issue) => issue.path.join(".") !== path)).toEqual([]);
+    expect(errors.slice(0, 1).map((issue) => issue.rule)).toEqual([...rules]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("lint leaves out a route-fact read in a step or task that never runs", async () => {
+  // Given
+  const root = await mkdtemp(join(tmpdir(), "lando-lint-service-url-idle-"));
+  try {
+    await writeFile(
+      join(root, ".lando.yml"),
+      [
+        "name: urls",
+        "services:",
+        "  web:",
+        "    type: compose",
+        "    image: nginx:1.27",
+        "tooling:",
+        "  off:",
+        "    service: ':host'",
+        "    disabled: true",
+        "    cmd: curl {{ services.ghost.url }}",
+        "events:",
+        "  pre-start:",
+        "    - cmd: curl {{ services.ghost.url }}",
+        "      if: false",
+        "  post-start:",
+        "    - cmd: curl {{ services.ghost.url }}",
+        "      for: []",
+        "  pre-off:",
+        "    - curl {{ services.ghost.url }}",
+        "",
+      ].join("\n"),
+    );
+    // When
+    const result = await Effect.runPromise(appConfigLint({ cwd: root }).pipe(Effect.provide(registryLayer)));
+    // Then
+    expect(result.violations.filter((issue) => issue.severity === "error")).toEqual([]);
+    expect(result.valid).toBe(true);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

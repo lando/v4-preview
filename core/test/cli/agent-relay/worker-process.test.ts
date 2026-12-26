@@ -10,6 +10,7 @@ import {
   AgentRelayWorkerReady,
   identifyAgentRelayWorker,
 } from "@lando/engine/subsystems/ssh-agent/worker-protocol";
+import { appRootFingerprint } from "@lando/paths";
 import { AbsolutePath, AppId, ProviderId } from "@lando/sdk/schema";
 import { Cause, Effect, Option, Schema } from "effect";
 
@@ -56,7 +57,7 @@ test.each(["exit", "invalid-ready", "stdout-eof", "timeout"] as const)(
       expect(error).toMatchObject({
         _tag: "SshAgentTransportError",
         stage: "worker",
-        remediation: `Inspect ${join(root, "logs", "agent-relay-worker-failure.log")} for the worker crash.`,
+        remediation: `Inspect ${join(root, "logs", `agent-relay-worker-failure-${appRootFingerprint(root)}.log`)} for the worker crash.`,
       });
       expect(error.message).not.toContain("ready-frame-credential");
       if (failure === "exit") {

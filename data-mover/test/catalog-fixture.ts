@@ -22,6 +22,7 @@ import {
   type StateStoreShape,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import * as DiskStateStore from "@lando/state-store/service";
 import { DateTime, Effect, Layer } from "effect";
 import { openSnapshot } from "../src/snapshot-catalog.ts";
@@ -109,11 +110,16 @@ const catalogFixture = async (root: string) => {
             }),
           ),
   });
-  const mover = (selected = recording, storage: StateStoreShape = stateStore, providers = registry) =>
+  const mover = (
+    selected = recording,
+    storage: StateStoreShape = stateStore,
+    providers = registry,
+    access: PrivateFileAccess = privateFileAccess,
+  ) =>
     makeDataMoverService(
       Effect.succeed(selected),
       { publish: () => Effect.void, redactText: (text) => text },
-      { paths, stateStore: storage, providerRegistry: providers, privateFileAccess },
+      { paths, stateStore: storage, providerRegistry: providers, privateFileAccess: access },
     );
   const info = (id = "snapshot"): SnapshotInfo => ({
     owner,

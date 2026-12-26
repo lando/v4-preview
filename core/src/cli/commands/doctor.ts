@@ -1,3 +1,4 @@
+import { findSilentEngine } from "@lando/container-runtime/engine-liveness";
 import { bundledPluginModules } from "@lando/engine/composition";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
 import { pluginDoctorCheckIndex } from "@lando/engine/plugins/doctor-contributions";
@@ -20,6 +21,7 @@ import { selectedDoctorFileSyncEngine } from "./doctor-file-sync";
 import { hostProxyTransportDoctorChecks } from "./doctor-host-proxy";
 import { HostProxyDoctorFileSystem } from "./doctor-host-proxy-filesystem";
 import { collectOomDoctorChecks } from "./doctor-oom";
+import { pluginCatalogChecks } from "./doctor-plugin-catalog";
 import {
   isRelevantContribution,
   mapPluginDoctorCheck,
@@ -79,11 +81,12 @@ export const doctor = Effect.fn("Doctor.collect")(
     const configService = yield* ConfigService;
     const paths = yield* PathsService;
     const registry = yield* RuntimeProviderRegistry;
-    const sourceEnv = { ...(options.env ?? (yield* CliInvocation).env) };
-    const { redactor, redact } = yield* resolveSecretsRedactor({ sourceEnv });
-    const sectionBudget = doctorSectionBudgetMs(sourceEnv);
+    const hostEnv = { ...(options.env ?? (yield* CliInvocation).env) };
+    const { redactor, redact } = yield* resolveSecretsRedactor({ hostEnv });
+    const sectionBudget = doctorSectionBudgetMs(hostEnv);
     const probeBudget = probeBudgetMs(sectionBudget);
     const selfFindings: DoctorSelfFinding[] = [];
+    const catalogFindings: DoctorFinding[] = [];
 
     const probeOutcome = <A, E, SR>(
       id: string,
@@ -122,27 +125,37 @@ export const doctor = Effect.fn("Doctor.collect")(
     const userDataRootRaw = yield* configService.get("userDataRoot");
     const userDataRoot =
       typeof userDataRootRaw === "string" && userDataRootRaw.length > 0 ? userDataRootRaw : undefined;
+    const disablePlugins = (yield* configService.get("disablePlugins")) ?? [];
     if (userDataRoot !== undefined) {
       const metadataFindings = yield* probe(
         "plugin-metadata",
-        installedPluginMetadataSelfChecks(paths.pluginsDir, redact),
+        installedPluginMetadataSelfChecks(paths.pluginsDir, redact, disablePlugins),
         [],
       );
       selfFindings.push(...metadataFindings);
     }
     const platform = options.platform ?? paths.platform;
     const app = yield* probe("plugin-app-identity", resolveDoctorAppIdentity(), undefined);
+    const select = Effect.suspend(() => registry.select({ provider: resolution.providerId } as never));
+    // First, because the plugin checks and status probe give up too soon to tell silence from slowness.
+    const silent = yield* findSilentEngine(select.pipe(Effect.flatMap(({ getStatus }) => getStatus)));
     const resources = makeDoctorResourceInspector({
-      provider: Effect.suspend(() => registry.select({ provider: resolution.providerId } as never)),
+      provider: select,
       budgetMs: probeBudget,
       redact,
     });
     const executables = makeDoctorExecutableLocator({
-      env: sourceEnv,
+      env: hostEnv,
       platform,
       execPath: options.execPath ?? process.execPath,
     });
     const graph = yield* Effect.serviceOption(PluginContributionGraph);
+    if (Option.isSome(graph))
+      catalogFindings.push(
+        ...pluginCatalogChecks(graph.value, redact, {
+          userManifestCovered: userDataRoot !== undefined,
+        }),
+      );
     const enabledModules =
       modules ??
       (Option.isSome(graph)
@@ -168,7 +181,7 @@ export const doctor = Effect.fn("Doctor.collect")(
         executables,
         platform,
         stateDir,
-        env: sourceEnv,
+        env: hostEnv,
         userDataRoot,
         ...(routerPortHelper === undefined ? {} : { routerPortHelper }),
         binDir: userDataRoot === undefined ? undefined : paths.binDir,
@@ -181,7 +194,7 @@ export const doctor = Effect.fn("Doctor.collect")(
       findings: ReadonlyArray<DoctorFinding>,
       skipped?: ReadonlyArray<DoctorSkipInput>,
     ) => ({
-      checks: [...findings, ...selfFindings],
+      checks: [...findings, ...catalogFindings, ...selfFindings],
       ...(skipped === undefined || skipped.length === 0 ? {} : { skipped }),
     });
 
@@ -205,11 +218,7 @@ export const doctor = Effect.fn("Doctor.collect")(
       };
     }
 
-    const selected = yield* Effect.result(
-      registry.select({
-        provider: resolution.providerId,
-      } as never),
-    );
+    const selected = yield* Effect.result(silent === undefined ? select : Effect.fail(silent));
     if (Result.isFailure(selected)) {
       const stub = providerStubFor(providerId);
       return {
@@ -327,7 +336,7 @@ export const doctor = Effect.fn("Doctor.collect")(
             : { tcpHostGateway: provider.capabilities.hostProxy.tcpHostGateway }),
           exec: provider.exec,
         },
-        sourceEnv,
+        hostEnv,
       }).pipe(
         Effect.provide(
           Option.isSome(hostProxyFileSystem)

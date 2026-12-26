@@ -10,7 +10,7 @@ configure the adapter package.
 
 ## Generated services
 
-- `web`: `node:lts` or `node:22` (prompt: `node`), exposes Vite's default
+- `web`: `node:lts`, `node:22`, `node:24`, or `node:26` (prompt: `node`), exposes Vite's default
   port 5173 with `SVELTEKIT_ADAPTER` env hint.
 - `database`: `postgres` or `mariadb` when prompt `database` is not `none`.
 
@@ -27,4 +27,4 @@ configure the adapter package.
   does not install or configure `@sveltejs/adapter-*`. Users wire the adapter
   through the generated tooling.
 - There is no dedicated SvelteKit service type; the recipe uses the bundled
-  `node:<lts|22>` service type.
+  Node service type selected by the `node` option.

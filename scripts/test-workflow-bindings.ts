@@ -256,6 +256,17 @@ export const checkWorkflowBindings = async (
   for (const selection of selections)
     if (selection.runner !== "go")
       for (const { workflow, job } of selection.jobs) reporting.set(`${workflow}\0${job}`, [workflow, job]);
+  for (const [workflow, jobs] of workflows)
+    for (const [job, { steps }] of jobs)
+      if (
+        steps.some(
+          ({ run, enabled }) =>
+            enabled &&
+            (invokes(run, ["bun", "run", "scripts/test-reporters/run-guide-scenarios.ts"]) ||
+              invokes(run, ["bun", "scripts/test-reporters/run-guide-scenarios.ts"])),
+        )
+      )
+        reporting.set(`${workflow}\0${job}`, [workflow, job]);
   for (const [workflow, job] of reporting.values()) {
     const resolved = workflows.get(workflow)?.get(job);
     if (resolved !== undefined && !resolved.uploadsResults)

@@ -22,7 +22,9 @@ Doctor checks the provider setup persisted, or the one `LANDO_PROVIDER` names fo
 
 Doctor runs one section at a time under the same live task list `lando start` paints, with one row per section: `provider`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, and `debugger-host`. `--app` adds `app-listeners`, `database-credentials`, `unused-volumes`, `app-version-constraints`, and `app-config` rows, and `--deprecations` adds a `deprecations` row. A row closes with `✓` for a clean section, `!` when it passed with warnings, and `✗` when a check failed or doctor could not run the section. A section where doctor inspected nothing closes as skipped.
 
-The text report names the selected provider once, at the top. Below that it shows non-passing checks grouped by section, skipped entries with their reasons, and every `doctor-self` entry. A `doctor-self` entry means doctor could not finish one of its own checks; it carries the probe, the reason, and the message. Deprecation findings stay visible when requested. Passing checks, including a valid global config, stay out of the default report, whether you read it in a terminal or pipe it to a file.
+The terminal report starts with the Lando version. When doctor checks a provider, the header shows its ID, version, kind, how Lando selected it, and the runtime status. If another setting names a different provider, the header shows that setting too. Use `--all` to see every selection input.
+
+Below the header, doctor groups non-passing checks by section and lists skipped entries with their reasons under **Skipped**. Plain text marks each skipped entry `SKIPPED`. A `doctor-self` entry means doctor could not finish one of its own checks; it carries the probe, the reason, and the message. Every `doctor-self` entry stays visible, as do deprecation findings when requested. Passing checks, including a valid global config, stay out of the default report, whether you read it in a terminal or pipe it to a file.
 
 Repeated findings from the same contributor with the same check name and status appear as one entry with a count and up to three identifying paths or IDs. Long resource lists show a few items and the number left out. Identical remediation appears once; when the remedies differ, the report gives the number of variants and any command they share. The next steps collect distinct commands, with at most one per check name. `doctor-self` entries are never combined, so each failure of doctor's own checks stays readable.
 
@@ -90,11 +92,12 @@ Selecting `subsystems` also builds the runtime so doctor can inspect the router
 and SSH services; if the runtime cannot start, those two checks appear under
 `skipped` and host DNS is still checked.
 
-A check passes only after doctor inspects it. Loading a healthcheck runner or an
-endpoint scanner does not prove either one works against your provider. Doctor
-reports `healthcheck` and `scanner` as `SKIPPED`, with a reason, because it does
-not run service probes or scan app endpoints. `lando start` runs those checks
-against the app's selected provider; rebuild also runs service readiness gates.
+A check passes only after doctor inspects it. A healthcheck runner or an
+endpoint scanner that has never run does not prove either one works against your
+provider. Doctor lists `healthcheck` and `scanner` under **Skipped**, with a reason,
+because it does not run service probes or scan app endpoints. `lando start` runs
+those checks against the app's selected provider; rebuild also runs service
+readiness gates.
 `--fix` does not turn an uninspected check into a pass.
 
 A fix that changes your system, such as installing the router's port helper,
@@ -104,25 +107,27 @@ asks first. Doctor finishes every check before it asks, so the question and
 `lando doctor --fix` in a terminal or `lando setup --yes`, which makes the same
 changes.
 
+The `ssh` check reports `mode` as `managed` or `host`, the same words `sshAgent.mode` accepts.
+
 For [the SSH sidecar](./ssh-sidecar.mdx), runtime-volume delivery is checked inside the sidecar on the provider that runs the global app. Doctor uses the readiness command from that service's applied plan. When repairing host-relay delivery, `--fix` also checks the host-facing socket. A live repair does not change the result saved by setup.
 
 On macOS and Windows, an absent API endpoint and a managed machine inspected as stopped establish idle. Doctor reports `idle (starts on demand)` and passes `selected-provider` and `runtime-service` without asking you to run setup. It skips container exec probes, container event history, router and SSH sidecar readiness, host-proxy reachability, and app listeners on that idle provider. Host SSH and GPG agent checks, host-proxy directory privacy, and saved-state checks still run. Neither doctor nor `--fix` starts an idle runtime.
 
 On Linux and WSL, Lando's shutdown receipt establishes idle after a quiescent `lando poweroff`, or when the receipt comes from an earlier boot, provided the API is absent and no managed processes match. Each launch invalidates the receipt before starting the service. Doctor passes `selected-provider` for idle, and `lando list` reports apps as `stopped`. Without valid receipt evidence, runtime state remains unknown; process observations alone cannot prove workloads stopped. HTTP, protocol, permission, and timeout failures remain failures rather than becoming idle.
 
-To remove an app while runtime state is unknown, use `lando destroy`. It starts or repairs the managed runtime holding that app's resources, then checks the live inventory before cleanup. This also works after a crash, `wsl --terminate`, or the first poweroff after an upgrade without shutdown evidence. `lando destroy --root` and `lando apps:gc --prune` prepare owning runtimes the same way; if preparation fails, cleanup reports that failure. Doctor, other observation commands, and `lando stop` never launch the runtime.
+To remove an app while runtime state is unknown and keep its named data volumes, use `lando destroy --keep-data`. It starts or repairs the managed runtime holding that app's resources, then checks the live inventory before cleanup. This also works after a crash, `wsl --terminate`, or the first poweroff after an upgrade without shutdown evidence. `lando destroy --root` and `lando apps:gc --prune` prepare owning runtimes the same way; if preparation fails, cleanup reports that failure. Doctor, other observation commands, and `lando stop` never launch the runtime.
 
 JSON reports keep these entries in `result.skipped`, separate from
 `result.checks`. Each entry has a `section` and a `reason`, plus a `check` name
 when only part of a section went uninspected. When provider services are unavailable,
 the subsystem section still checks host DNS and records router and SSH skips separately.
 
-The `host-dns` check resolves `lando-doctor-probe.<proxy.defaultDomain>` through
+The `host-dns` check resolves `lando-doctor-probe.<router.defaultDomain>` through
 your host DNS resolver, independently of the host-proxy worker. It passes when the
 answer is nonempty, includes `127.0.0.1`, and contains only loopback addresses
 (`127.0.0.1` or `::1`).
 Its context contains DNS observations, not RPC service status.
-An unavailable resolver produces a `SKIPPED` entry with a reason.
+If the resolver is unavailable, doctor skips the check and explains why.
 
 The `certs` check belongs to the `certificate-authority` section. Doctor reads the
 selected authority's root and checks each trust store the authority manages, without
@@ -132,14 +137,14 @@ yet. Selection and loading errors appear as their own findings.
 
 | Check | What to do |
 | --- | --- |
-| global-config | Your global config does not decode. This check fails with the `ConfigError` and its fix. Selected sections that need config or the provider runtime appear as `SKIPPED`, with a reason pointing to `global-config`. The live task list still shows their rows. MCP, filesystem watches, and requested app version constraints run independently. Doctor exits `1`. Run `lando config validate`, repair with `lando config set`, `unset`, or `edit`, then rerun doctor. See [Repair an invalid global config](../config/global-config.mdx#repair-an-invalid-global-config). |
+| global-config | Your global config does not decode. This check fails with the `ConfigError` and its fix. Selected sections that need config or the provider runtime appear under **Skipped**, with a reason pointing to `global-config`. The live task list still shows their rows. MCP, filesystem watches, and requested app version constraints run independently. Doctor exits `1`. Run `lando config validate`, repair with `lando config set`, `unset`, or `edit`, then rerun doctor. See [Repair an invalid global config](../config/global-config.mdx#repair-an-invalid-global-config). |
 | selected-provider | Idle passes without repair. For a failure, follow its cause-specific remediation; a missing runtime bundle needs `lando setup`, while a provider API or process-inspection failure names the access or runtime problem. |
-| provider-advisory | The selected provider found a known problem with its engine. The subject is the warning code, and the context names the versions or settings it found. Follow the listed fix. `lando start`, `lando restart`, and `lando rebuild` print the same warning once and keep going, and their `--format=json` result lists it under `warnings` with the same code. For `LANDO_CRUN_EXEC_DENIED`, see [Fix commands that fail with crun 1.31](../setup/provider-podman-linux.mdx#fix-commands-that-fail-with-crun-131). |
+| provider-advisory | The selected provider found a known problem with its engine. The subject is the warning code, and the context names the versions or settings it found. Follow the listed fix. `lando setup`, `lando start`, `lando restart`, and `lando rebuild` print the same warning once and keep going, and their `--format=json` result lists it under `warnings` with the same code. For `LANDO_CRUN_EXEC_DENIED`, see [Fix commands that fail with crun 1.31](../setup/provider-podman-linux.mdx#fix-commands-that-fail-with-crun-131). For `LANDO_DOCKER_PLAINTEXT_ENDPOINT`, see [Use Docker through a context or DOCKER_HOST](../setup/provider-selection.mdx). |
 | runtime-service | Idle passes. Descendants of Lando's verified service process belong to it, including its rootless child. Only positively identified unowned processes receive termination advice. |
 | host-proxy-transport | Reachability is skipped on an idle runtime. The separate `host-proxy-privacy` check still reports host run-directory privacy; its pass does not claim reachability. Run `lando start` from the app if the worker isn't running or if its own run or container directory grants extra read or traverse access. If doctor reports an unexpected socket path or a problem with ownership or symlinks, inspect the path and follow the finding's advice before starting the app. |
-| provider-bootstrap | Global config passed, but doctor could not build the provider runtime. It appears as a `doctor-self` entry in the `provider` section with probe `provider-bootstrap`; read its failure and suggested repair. Doctor marks the `provider`, `certificate-authority`, `missing-app-roots`, and `orphaned-volume-snapshots` sections as `SKIPPED`, along with the `router`, `ssh`, `healthcheck`, and `scanner` checks in `subsystems`, plus requested `app-listeners`, `database-credentials`, `unused-volumes`, `app-config`, and `deprecations`. It does not invent router, SSH, or certificate warnings or suggest `--fix` for checks it never ran. Host DNS (`host-dns`), filesystem watches, network trust, MCP, global-app files, accelerated-start journals, state compatibility, legacy snapshot catalogs, and requested app version constraints still get checked. Doctor exits `1`; repair the bootstrap failure, then rerun it. |
+| provider-bootstrap | Global config passed, but doctor could not build the provider runtime. It appears as a `doctor-self` entry in the `provider` section with probe `provider-bootstrap`; read its failure and suggested repair. Doctor skips the `provider`, `certificate-authority`, `missing-app-roots`, and `orphaned-volume-snapshots` sections, along with the `router`, `ssh`, `healthcheck`, and `scanner` checks in `subsystems`, plus requested `app-listeners`, `database-credentials`, `unused-volumes`, `app-config`, and `deprecations`. It does not invent router, SSH, or certificate warnings or suggest `--fix` for checks it never ran. Host DNS (`host-dns`), filesystem watches, network trust, MCP, global-app files, accelerated-start journals, state compatibility, legacy snapshot catalogs, and requested app version constraints still get checked. Doctor exits `1`; repair the bootstrap failure, then rerun it. |
 | host-dns | Host DNS did not resolve the probe hostname to a usable loopback address. Check connectivity and DNS-rebinding protection on your resolver, or add a local DNS rule for your configured domain. If the probe resolves only to `::1`, Lando's default router binds `127.0.0.1`, so configure your OS resolver or hosts setup so the domain also resolves to `127.0.0.1`. `lando setup` and `doctor --fix` do not write host DNS. See [Check host DNS](./host-dns.mdx). |
-| proxy | Run `lando setup`, then start an app so Traefik can route. You do not start Traefik by hand. When the finding says a router is not installed or not selected, set `defaultRouterService` in `config.yml` to an installed router id or remove the setting; `doctor --fix` leaves that one to you. Until you do, `lando start`, `lando restart`, and `lando rebuild` on an app with routes stop with the same reason before changing anything, so a running app stays up. Apps without routes, `lando info`, `lando logs`, `lando exec`, `lando stop`, and `lando destroy` keep working. |
+| proxy | Run `lando setup`, then start an app so Traefik can route. You do not start Traefik by hand. When the finding says a router is not installed or not selected, set `defaultRouter` in `config.yml` to an installed router id or remove the setting; `doctor --fix` leaves that one to you. Until you do, `lando start`, `lando restart`, and `lando rebuild` on an app with routes stop with the same reason before changing anything, so a running app stays up. Apps without routes, `lando info`, `lando logs`, `lando exec`, `lando stop`, and `lando destroy` keep working. |
 | legacy-route-files | Lando removes recognized generated files automatically on the next routed app start; run `lando setup` to clean them up now. The check reports generated and unrecognized counts with bounded evidence lists. Review and manually delete only unrecognized files you no longer need (on Windows, then run `lando global:restart`), then republish needed routes with each owning app's start command. See [Read the legacy route files check](../global/doctor-walkthrough.mdx#read-the-legacy-route-files-check). |
 | preferred-host-ports | Another program is listening on 80 or 443, so the router can't take that port. Read the selected ports with `lando info`. Stop the holder or choose free router ports in `config.yml`, then run `lando setup`. An occupied port is only one reason the router falls back, and this check doesn't report the others. See [Fallback ports](./proxy-traefik.mdx#fallback-ports). |
 | certs | Follow the fix listed for each trust store, usually `lando setup` without `--skip-install-ca`. `certsReason` names the cause: `untrusted` (system store), `store-untrusted`, `store-unknown`, `root-unavailable`, or a selection or loading failure. Doctor never installs the CA, including with `--fix`. See [Trust local HTTPS certificates](./certificates-mkcert.mdx#verify). |
@@ -150,8 +155,11 @@ yet. Selection and loading errors appear as their own findings.
 | applied-state-inventory | Doctor could not finish reading applied state for a provider. Fix the reported problem, then rerun `lando doctor --section state-compatibility`. |
 | missing-app-root | Move the folder back to keep using the app, or run the `lando apps:gc --prune` command doctor gives you. It adds `--volumes` only when Lando can remove the recorded file-sync copies. Without `--volumes`, data and file-sync copies are kept. Add `--purge-caches` when doctor lists caches. |
 | missing-app-root-scan | Lando could not read app state to look for missing app folders. Fix the reported problem, then rerun `lando doctor`. |
-| orphaned-volume-snapshots | Inspect uncatalogued native images past the one-hour grace period with `lando snapshots:gc`. `lando snapshots:gc --prune` deletes eligible images after rechecking catalog references. GC never starts or repairs a runtime, including during removal. See [Import and export app databases](../tooling/db-import-export.mdx). |
+| reclaimable-runtime-storage | Lando's private managed runtime holds dangling anonymous volumes or untagged images it can reclaim. Run `lando apps:gc` to review the items and get an approval token, then run `lando apps:gc --prune --approve <token>`. When Lando cannot read its build or snapshot records, untagged images are not counted or offered and the finding says why. Named volumes without Lando's owner label are reported only and kept. Doctor does not start the runtime. |
+| orphaned-volume-snapshots | Inspect uncatalogued native images past the one-hour grace period with `lando snapshots:gc`. `lando snapshots:gc --prune` asks, then deletes eligible images after rechecking catalog references. GC never starts or repairs a runtime, including during removal. See [Import and export app databases](../tooling/db-import-export.mdx). |
 | database-credentials | The running database rejected the configured login, or the configured database is absent. Run `lando start` after editing `creds`. For drift or a password changed at the same secret reference, restart the affected service or [preview and apply a repair](../tooling/db-creds-apply.mdx). |
+| database-admin-seed-root, web-report-storage | Lando's seed storage in your data directory, or its report storage in your cache directory, isn't private to you. When the finding says `recovery: automatic`, run `lando doctor --fix` or `lando setup` and approve the change. Otherwise follow the fix it gives for the `path` it names, then rerun doctor. See [Check that Lando's storage is private](#check-that-landos-storage-is-private). |
+| managed-runtime-dir-base | On Linux and WSL, the managed runtime has no usable base for its private directory. Follow the fix for the directory the finding names. See [How the managed runtime stays isolated](../setup/first-run-readiness.mdx#how-the-managed-runtime-stays-isolated). |
 | legacy-snapshot-catalogs | Review the reported count and catalog paths. These catalogs came from a development build. Their snapshots are no longer listed or restorable, but their referenced provider images stay protected from GC. Deleting a catalog directory releases that protection so GC can reclaim the images. |
 
 If doctor names a host prerequisite, fix it and rerun `lando setup`. If the managed runtime still cannot install and you have working system Docker, run `lando setup --provider=docker`. See [Pick a container provider](../setup/provider-selection.mdx).
@@ -160,7 +168,66 @@ If doctor names a host prerequisite, fix it and rerun `lando setup`. If the mana
 
 Run `lando doctor --section lando-roots` from any directory. With Git on your `PATH`, the `git-global-ignore` check warns if your global ignore file no longer covers a [personal Landofile](../install/path-and-setup.mdx#keep-personal-landofiles-out-of-git). For example, a later `!.lando.local.*` rule makes both local overrides visible to Git again. Even with `--fix`, doctor leaves the file alone.
 
-Run `lando setup` again to restore missing rules. If doctor can't verify the file, check your global `core.excludesFile` setting and file permissions. If you edited the Lando block, review it and add any missing rules yourself.
+Run `lando setup` again to restore missing rules. If you edited the Lando block, review it and add any missing rules yourself.
+
+Lando won't edit some ignore files: a symbolic link, a file inside a Git work tree, or one where the file or any directory above it fails the [write-privacy rule](#check-that-landos-storage-is-private). Git decides what counts as a work tree, so a home directory that is itself a repository puts the default `~/.config/git/ignore` inside one. The same goes for your global Git configuration: if any global config file Git reads, including one pulled in with `include`, fails the rule, Lando leaves the ignore file alone and names that config file. Lando can still read the file safely when the file it resolves to is a regular text file of at most 1 MiB and its directory and every directory above it pass the write-privacy rule. Then the check asks Git whether your rules cover all four filenames. If they do, it passes with `managed: "no"` in its context. If some don't, it warns, lists them in `missing`, and its solution names the file to add them to. Add them yourself and the check passes; you don't have to move the file.
+
+Either way the context keeps two paths apart. `reason`, `path`, and `mode` (when Lando read one) describe the entry that stops Lando from editing, which can be the symbolic link, a directory above the file, or the config file naming it. `targetPath` is the resolved file Git reads, the one to edit.
+
+When Lando can't read the file safely either, the warning's `reason` and `path` name the cause and the exact file or directory, and its solution gives the fix. Apply it, then run `lando setup` again. The check covers the ignore file, every global Git config file, and every directory above them, all the way to `/`. Doctor also warns when an empty `core.excludesFile` turns global excludes off, which setup accepts without comment. Setup reports the same cause when it runs; see [Keep personal Landofiles out of Git](../install/path-and-setup.mdx#keep-personal-landofiles-out-of-git).
+
+## Check that Lando's storage is private
+
+Lando keeps a few things where no other user on the host may replace them: the database administrator seed in your data directory, the reports `--web` saves in your cache directory, your global Git ignore file, and, on Linux, the managed runtime's private directory. Each one applies the same write-privacy rule to a directory:
+
+- You own the directory. A directory above Lando's own may belong to root instead.
+- Other users can't write to it.
+- If its group can write to it, the group is your own private group: your primary group, named after you, with no other member. Ubuntu and Debian create one for each user, so their default `0775 you:you` directories pass.
+
+Lando refuses a group it can't prove private. That includes macOS's shared `staff` group and accounts from a directory service that doesn't list its users. Every refusal names the path, the reason, and the fix.
+
+How much Lando checks depends on what it is about to do. Before it creates, changes, or locks anything, or installs a database login derived from the stored seed, it checks every directory from `/` down to the one it writes to. When it only reads existing private material, such as the seed during a login check, it checks the opened file and the Lando directories that hold it, not the directories above. A refused read never makes Lando create a replacement.
+
+The check follows symbolic links one hop at a time. A link is fine when you or root own it and both the directory holding it and the directory it points to pass, so a symlinked home directory or `~/.local` keeps working. A path that resolves into `/proc` is refused.
+
+When a checked path is missing directories, Lando creates them one level at a time, checking each before it goes deeper. It asks for mode `0755`, or `0700` for a private directory. A loose `umask` such as `0002` can't add group write to them, and a strict one such as `0077` narrows `0755` to `0700`. A directory Lando keeps private has to have exactly the mode Lando gave it. An existing `web-reports` directory that isn't `0700`, for example, is refused with the reason `insecure-mode`.
+
+The rule protects you from other ordinary users on the host, including container processes that run as a different user. It trusts root, your own account, and whoever administers the host's account sources. It reads permission modes and account data, so it can't see a POSIX ACL that grants a named user write access, and it can't vouch for network or FUSE filesystems that enforce permissions somewhere else.
+
+On Windows, Lando checks the seed and report storage by their owner-only access control lists instead of permission modes, and the fixes there don't use `chmod`.
+
+The `lando-roots` section runs two of these checks without writing anything:
+
+```sh
+lando doctor --section lando-roots --format=json
+```
+
+`database-admin-seed-root` checks what Lando would check before it reads or creates the seed that derives its `lando_admin` database password. That is the data directory and every directory above it, starting from the nearest one that exists, plus the seed's own storage when it is there: `db-admin` has to be a real directory you own with mode 0700, and `db-admin/key.v1` a regular file you own with mode 0600. If another user could delete the seed, Lando would create a new one and its administrator logins to your existing databases would stop working, so Lando refuses to use the seed there and [warns at start](../tooling/db-creds-apply.mdx#preview-and-apply-a-repair-if-start-cant-authenticate) instead. `web-report-storage` checks your cache directory, every directory above it, and an existing `web-reports` directory (which has to be mode 0700) the way `lando start --web` and `lando info --web` do before they [save a report](../tutorial/app-lifecycle.mdx#check-app-status-in-a-browser).
+
+Both pass with the checked `path` in their context. A warning carries `reason`, `path`, and, when Lando read it, the `mode` of the directory or file.
+
+### Let Lando fix its own directories
+
+When the warning names one of Lando's own directories, Lando can fix the permissions for you. The finding then has `recovery: automatic`, and its solution starts with "Run `lando doctor --fix` or `lando setup`". On Linux, WSL, and macOS, run:
+
+```sh
+lando doctor --fix --section lando-roots
+```
+
+Doctor finishes its checks, asks in your terminal before it changes anything, applies the change, and checks again. The finding's `fixOutcome` is `recovered` when the check now passes, or `failed` with the reason. This needs no administrator access. Doctor has no `--yes`, so without a terminal (in a script or through MCP) it changes nothing, reports `fixOutcome: skipped-manual`, and points you at `lando setup --yes`. Setup offers the same change; see [Let setup fix Lando's directory permissions](../install/path-and-setup.mdx#let-setup-fix-landos-directory-permissions).
+
+Lando fixes only these directories:
+
+- Your data, cache, and config directories, when each is at its default location, is a real directory you own, fails the rule on its own permissions, and sits below directories that already pass. Lando removes write access for the group and for other users. A directory that passes, such as `0775` with your own private group, is left as it is.
+- An existing `web-reports` directory in your cache that isn't mode `0700`. Lando sets it to `0700`.
+
+It never changes a directory you moved with `LANDO_USER_DATA_ROOT`, `LANDO_USER_CACHE_ROOT`, `LANDO_USER_CONF_ROOT`, or config, a directory above Lando's own, a symbolic link, the seed's `db-admin` directory or `key.v1` file, your Git files, or the managed runtime's base directory. Before it changes a directory, Lando checks that it is still the same directory, with the same owner, that it looked at when it planned the change. If something replaced it in between, Lando leaves it alone.
+
+### Fix the rest yourself
+
+For anything else, the finding stays `recovery: manual` and its solution says what to do. For a directory other users can write, that is a command such as `chmod o-w '/srv/lando-data'`. Other reasons have other fixes, such as moving Lando's directory out from under one that belongs to another user. Follow it, then run doctor again.
+
+On Linux and WSL with the `lando` provider, the `provider` section's `managed-runtime-dir-base` check applies the same rule to the base directory that holds the runtime's private directory, and to every directory above it. See [How the managed runtime stays isolated](../setup/first-run-readiness.mdx#how-the-managed-runtime-stays-isolated).
 
 ## Fix Lando files owned by root
 
@@ -198,17 +265,17 @@ Doctor checks installed providers' records without selecting a provider or build
 
 Each `applied-state` warning gives the file's `path` and `reason` (`newer-version` or `unreadable`), plus `writtenBy` and format versions when available. Lando won't change the resources that file protects. Leave newer files in place and run the build that wrote them, or upgrade an installer-managed binary with `lando update`. For damaged files, restore a readable copy from a trusted backup.
 
-## Find saved template runs
+## Check saved template approvals
 
-If Lando says a saved template run owns your destination, inspect it without starting a provider:
+If Lando can't read the approvals that `--trust` saved, check the file without starting a provider:
 
 ```sh
-lando doctor --section template-runs
+lando doctor --section template-consents
 ```
 
-Doctor reports the saved phase and step counts. A `running` phase does not tell you whether the original process is still running. A cleanup warning means the run ended but its journal is still present. Keep the journal and its snapshot files. If you need another project now, create it in a different empty directory.
+A `template-consents` warning gives the file's `path` and the `reason` Lando couldn't read it, plus `writtenBy` and format versions when available. Follow the suggested repair in the finding. Doctor never changes the file, even with `--fix`. To list or revoke approvals Lando can read, use [`lando templates:trust`](../cli/create-project.mdx#approve-and-write-a-git-template).
 
-This section does not resume or undo a run, even with `--fix`. It reports unreadable journals and warns if it stops before checking every candidate.
+This section runs only when you name it.
 
 ## Inspect leftover snapshot images
 
@@ -288,22 +355,30 @@ expect(report.checks.every((check: { readonly section: string }) => check.sectio
 expect(report.skipped).toEqual([]);`} />
     </Step>
   </Scenario>
-  <Scenario id="template-runs-read-only" render={false} reason="Verify template journal inventory without a provider or repair.">
-    <Step name="inspect-template-run-journal">
-      <Run runtime="library" displayCode="lando doctor --section template-runs" code={`const data = join(context.testDir, "template-run-data");
-const file = join(data, "template-runs", "f".repeat(64), "journal.json");
-const args = ["doctor", "--section", "template-runs", "--format=json"];
-const options = { env: { LANDO_USER_DATA_ROOT: data } };
+  <Scenario id="template-consents-read-only" render={false} reason="Verify the saved template approval check without a provider or repair.">
+    <Step name="inspect-template-consents">
+      <Run runtime="library" displayCode="lando doctor --section template-consents" code={`const data = join(context.testDir, "template-consent-data");
+const conf = join(context.testDir, "template-consent-conf");
+const consents = join(conf, "template-consents.json");
+const args = ["doctor", "--section", "template-consents", "--format=json"];
+const options = { env: { LANDO_USER_DATA_ROOT: data, LANDO_USER_CONF_ROOT: conf } };
 const clean = yield* context.runCli(args, options);
 expect(clean.exitCode).toBe(0);
-expect(JSON.parse(clean.stdout).result.checks.at(-1)).toMatchObject({ section: "template-runs", name: "template-runs", status: "pass" });
-const unreadable = "{private-template-data";
-yield* Effect.promise(() => Bun.write(file, unreadable));
+expect(JSON.parse(clean.stdout).result.checks.at(-1)).toMatchObject({ section: "template-consents", name: "template-consents", status: "pass" });
+yield* Effect.promise(() => Bun.write(consents, '{"version":2,"data":"private-consent-data"}'));
 const check = yield* context.runCli([...args, "--fix"], options);
 expect(check.exitCode).toBe(0);
-expect(JSON.parse(check.stdout).result.checks.at(-1)).toMatchObject({ section: "template-runs", name: "template-run-journal", status: "warn", recovery: "manual" });
-expect(check.stdout).not.toContain("private-template-data");
-expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(unreadable);`} />
+const checks = JSON.parse(check.stdout).result.checks;
+expect(checks).toContainEqual(expect.objectContaining({ section: "template-consents", name: "template-consents", status: "warn", recovery: "manual" }));
+expect(check.stdout).not.toContain("private-consent-data");
+expect(yield* Effect.promise(() => Bun.file(consents).text())).toBe('{"version":2,"data":"private-consent-data"}');
+const legacy = '{"version":1,"writtenBy":"0.0.0","data":[]}';
+yield* Effect.promise(() => Bun.write(consents, legacy));
+const ignored = yield* context.runCli(args, options);
+expect(ignored.exitCode).toBe(0);
+const ignoredChecks = JSON.parse(ignored.stdout).result.checks;
+expect(ignoredChecks.at(-1)).toMatchObject({ section: "template-consents", name: "template-consents", status: "pass" });
+expect(yield* Effect.promise(() => Bun.file(consents).text())).toBe(legacy);`} />
     </Step>
   </Scenario>
   <Scenario id="listeners-no-plan" render={false} reason="The test provider cannot observe real container listeners; verify the no-applied-plan skip instead.">
@@ -364,7 +439,7 @@ expect(entries(yield* doctor()).checks).toEqual([expect.objectContaining({ statu
   </Scenario>
 </Guide>
 
-**`lando snapshots:gc --prune` deletes eligible native images.** It does not prune your catalogued manual or recovery snapshots; use the [database snapshot commands](../tooling/db-import-export.mdx) for those.
+**`lando snapshots:gc --prune` deletes eligible native images.** When it found any, it tells you how many, their size, and the provider, and asks before it deletes them; pass `--yes` to answer ahead of time. It does not prune your catalogued manual or recovery snapshots; use the [database snapshot commands](../tooling/db-import-export.mdx) for those.
 
 GC skips stopped runtimes during discovery. If a runtime stops after the removal recheck, GC reports that provider as failed and does not count the failed deletion as removed. It never starts or repairs the runtime. `lando destroy --purge` may start a stopped runtime to remove catalogued snapshots.
 
@@ -376,7 +451,7 @@ The `legacy-snapshot-catalogs` check reads the filesystem only. It finds old `in
 lando doctor --format=json
 ```
 
-An `accelerated-start` warning means provider apply did not finish successfully; some app containers may already have run and written to the sync targets. The check lists the app ID, app root, phase, attempt ID, provider, file-sync engine, recorded sessions and volumes, and the journal path. It scans every app, even without `--app`. An attempt whose folder is gone appears in that root's `missing-app-root` finding instead. `doctor --fix` reports these records; it doesn't start or destroy apps for you.
+An `accelerated-start` warning means a start didn't finish applying the app. Creating or starting a container may have failed, or a `build.app` step may have failed while other services were waiting for it. Some app containers may already have run and written to the sync targets. The check lists the app ID, app root, phase, attempt ID, provider, file-sync engine, recorded sessions and volumes, and the journal path. It scans every app, even without `--app`. An attempt whose folder is gone appears in that root's `missing-app-root` finding instead. `doctor --fix` reports these records; it doesn't start or destroy apps for you.
 
 Change to the reported app root and run:
 
@@ -387,14 +462,16 @@ lando info
 
 That finishes the attempt with its existing sync sessions and history. `lando restart` and `lando rebuild` finish it first too, then do their own work.
 
-`lando stop` and `lando destroy` work from any phase, as long as the attempt's sessions and sync targets still check out as this app's and nothing you wrote could be lost. Stop pauses the sessions and keeps the attempt for the next start. Destroy syncs each session's pending changes back to the project, then discards the attempt's sync sessions and sync targets. **`--volumes` still means your app's data volumes**; leave it off to keep that data.
+`lando stop` and `lando destroy` work from any phase, as long as Lando can verify the attempt's sessions and sync targets belong to this app and safely recover pending file changes. Stop pauses the sessions and keeps the attempt for the next start. Destroy syncs each session's pending changes back to the project, then discards the attempt's sync sessions and sync targets. **Destroy also deletes the app's named data volumes by default.** Use `lando destroy --keep-data` to keep them.
 
-Start refuses to finish an attempt in three cases:
+Lando refuses to continue in five cases:
 
-| Refusal | What to restore |
+| Refusal | What to do |
 | --- | --- |
 | The provider, file-sync engine, or mount settings changed since the attempt | Put the recorded provider, engine, and mount settings back, then run `lando start`. |
 | A sync session is missing after the app may have written to its target | Restore that session's synchronization history in the file-sync engine, then run `lando start`. `lando stop` still stops the app's writers. `lando destroy` refuses until the history is back, because the target may hold the only copy of what the app wrote. Lando leaves the target alone. |
+| A sync session stopped itself because the project folder or its copy in the volume was emptied, deleted, or replaced | Keep the app's volumes: they may hold the only copy of some files. Lando has deleted nothing, and can't restart such a session yet. See [When sync stops itself](../setup/file-sync-mutagen.mdx#when-sync-stops-itself). |
+| You named different services with `-s` while services in the attempt were waiting for a build | Finish the attempt with `lando start`, or run `lando destroy --keep-data` before changing the selection. |
 | The engine lists a session Lando didn't record for this app | Lando leaves that session untouched. Inspect it, and clear it only once you know what owns it. |
 
 Keep the journal file. It's what tells the next command which sessions and volumes belong to the attempt.
@@ -410,6 +487,8 @@ lando doctor --format=json
 A `missing-app-root` warning lists resources recorded against an app folder that
 no longer exists. If you moved the folder and want to keep using the app, move
 it back to the reported path instead of cleaning up its resources.
+[Move or rename an app's folder](../landofile/app-name-edge-cases.mdx#move-or-rename-an-apps-folder)
+shows how to move an app with its data.
 
 Inspect all missing roots from any host directory:
 
@@ -454,8 +533,9 @@ folder. Without `--volumes`, file-sync targets and their owning journal stay
 and keep being reported. A target that cannot be verified, or an unavailable
 engine, leaves the targets and journal in place with a reported failure.
 
-To target only one missing root, `lando destroy --root <path> --volumes` remains
-available; replace `<path>` with that root and quote it if needed.
+To target only one missing root, use `lando destroy --root <path> --keep-data`;
+replace `<path>` with that root and quote it if needed. Unlike `apps:gc --prune`,
+`destroy --root` deletes data volumes by default.
 `lando doctor --fix` never cleans up these resources. Check again after cleanup:
 
 ```sh
@@ -592,7 +672,7 @@ Each check has a `section`, a `name`, a `status` (`pass`, `warn`, or `fail`), a 
 
 Repeatable findings have a `subject`, such as an app root, journal path, or container name. Grouped text rows show up to three subjects and the number remaining, falling back to finding names when subjects are absent. Text shows the first three items of each context array unless you use `--all`, `--status`, or `--limit`, which print every record in full; it never splits scalar strings at commas. JSON and YAML preserve full arrays.
 
-The `section` is one of `global-config`, `provider`, `app-listeners`, `database-credentials`, `unused-volumes`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `template-runs`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, `debugger-host`, `app-version-constraints`, `deprecations`, or `app-config`. To read one section, filter on it:
+The `section` is one of `global-config`, `provider`, `app-listeners`, `database-credentials`, `unused-volumes`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `template-consents`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, `debugger-host`, `app-version-constraints`, `deprecations`, or `app-config`. To read one section, filter on it:
 
 ```sh
 lando doctor --format=json | jq '.result.checks[] | select(.section == "subsystems")'

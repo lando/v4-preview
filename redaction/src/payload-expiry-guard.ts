@@ -16,12 +16,7 @@
  * closed to `[redacted]` and hands any open multiline construct to the line
  * hold's continuation suppressor.
  */
-import {
-  type OpenSecretConstruct,
-  REDACTED,
-  type Redactor,
-  findOpenSecretConstruct,
-} from "@lando/sdk/secrets";
+import { type OpenSecretConstruct, REDACTED, type Redactor } from "@lando/sdk/secrets";
 import type { LineStreamRedactor } from "./line-hold.ts";
 import { hasUnterminatedUrlUserinfoText } from "./url-authority.ts";
 
@@ -215,8 +210,7 @@ export const createPayloadExpiryGuard = (): PayloadExpiryGuard => {
       (lineHold?.suppressing() === true
         ? lineHold.afterSuppression(rawShadow, final ? "line" : "fragment")
         : undefined) ?? rawShadow;
-    const shadowRedacted = redactor.redactPrefix(shadow);
-    const open = findOpenSecretConstruct(shadowRedacted);
+    const { text: shadowRedacted, open } = redactor.redactPrefix(shadow);
     const unterminatedUrl = !final && hasUnterminatedUrlUserinfoText(shadow);
     const effectiveTail =
       shadow.length < current.afterExpiry.length
@@ -240,8 +234,7 @@ export const createPayloadExpiryGuard = (): PayloadExpiryGuard => {
       const tail = unwrapUnquotedMemberSentinel(shadow, extractPieceContext(shadowRedacted));
       active = { beforeExpiry: "", withheld: tail, afterExpiry: "" };
     }
-    const safeBefore = redactor.redactPrefix(current.beforeExpiry);
-    const beforeOpen = findOpenSecretConstruct(safeBefore);
+    const { text: safeBefore, open: beforeOpen } = redactor.redactPrefix(current.beforeExpiry);
     const prefix = beforeOpen === undefined ? safeBefore : safeBefore.slice(0, beforeOpen.valueStart);
     return {
       line: `${prefix}${REDACTED}`,

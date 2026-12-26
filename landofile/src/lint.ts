@@ -10,6 +10,7 @@ import {
   authoredProbeTargetError,
 } from "@lando/sdk/schema";
 import { Effect, Result, Schema, type Scope } from "effect";
+import { folderAppName } from "./app-name.ts";
 import { createIncludeResolutionSession } from "./include-session.ts";
 import type { PresentLandofileLayer } from "./layers.ts";
 import { type LandofileLintDiagnostic, overlapsUnavailable } from "./lint-diagnostic.ts";
@@ -18,15 +19,14 @@ import { healthcheckWarnings } from "./lint-healthcheck.ts";
 import { loadFailureViolation } from "./lint-load-failure.ts";
 import { deferredRefusalFinding, loadIssueFinding } from "./lint-load-findings.ts";
 import { mergeLoadFindings } from "./lint-merge.ts";
-import { routerBindWarnings } from "./lint-router.ts";
 import { secretLiteralFiles, secretLiteralWarnings } from "./lint-secret-literals.ts";
 import {
   type UnavailableSkipFact,
   blockedLoadSkip,
-  candidateUnavailableInclude,
   renderSkips,
   unavailableEntryFacts,
   unavailableIncludeFact,
+  unavailableIncludeOf,
 } from "./lint-skips.ts";
 
 export {
@@ -91,6 +91,8 @@ export interface LintLandofileOptions {
 }
 export interface LandofileLintSnapshot {
   readonly result: ConfigLintResult;
+  readonly documents: readonly SourceDocument[];
+  readonly recipe: unknown;
   /** `result.skipped` before its one bound, for a caller that adds omissions of its own. */
   readonly skipFacts: {
     readonly entries: readonly UnavailableSkipFact[];
@@ -128,17 +130,18 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
   const violations: ConfigLintViolation[] = [];
   let recordedFailures: readonly LandofileLoadFailure[] = [];
   let deferredRefusals: readonly DeferredLoadRefusal[] = [];
-  let composed: unknown;
+  let composed: Record<string, unknown> | undefined;
   let assembled: AuthoredDocument | undefined;
   let diagnostic: LandofileLintDiagnostic | undefined;
   let blockedLoad: RecordedLoadFailure | undefined;
   let survivingServiceTypes: readonly SurvivingServiceType[] = [];
   let skipped: readonly ConfigLintSkip[] | undefined;
   const includeSkips: UnavailableSkipFact[] = [];
-  // Only a candidate lint reads no include it cannot reach; any other lint reports the failure.
+  // A lint that never fetches skips an include its cache lacks; any other lint reports the failure.
+  const readOnly = candidate !== undefined || inputs?.readOnly === true;
   let refusedReads: ReadonlySet<string> = new Set();
   const unavailableInclude = (error: { readonly _tag: string }) =>
-    candidate === undefined ? undefined : candidateUnavailableInclude(error, refusedReads);
+    readOnly ? unavailableIncludeOf(error, refusedReads) : undefined;
   const finalized = yield* Effect.gen(function* () {
     const layerInputs = templates === undefined ? inputs : { ...inputs, templates };
     const acquired =
@@ -183,7 +186,7 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
     const session = yield* createIncludeResolutionSession({
       appRoot: dirname(file),
       ...inputs,
-      readOnly: candidate !== undefined || inputs?.readOnly === true,
+      readOnly,
     });
     const { document: merged, scope: loadScope } = yield* composePreparedLayers(
       prepared.flat(),
@@ -226,11 +229,7 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
     documents = finalizedDocuments;
     const available = Result.isSuccess(effective) ? effective.success : diagnostic?.landofile;
     const unavailable = diagnostic?.unavailable ?? [];
-    if (available !== undefined)
-      violations.push(
-        ...healthcheckWarnings(merged, unavailable),
-        ...routerBindWarnings(merged).filter((finding) => !overlapsUnavailable(finding.path, unavailable)),
-      );
+    if (available !== undefined) violations.push(...healthcheckWarnings(merged, unavailable));
     for (const [name, service] of Object.entries(available?.document.services ?? {})) {
       for (const role of ["healthcheck", "readiness"] as const) {
         const probe = service[role];
@@ -346,14 +345,17 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
   );
   const unique = mergeLoadFindings(violations);
   const app = Result.isSuccess(finalized)
-    ? (finalized.success.document.name ?? "")
-    : (documents.map((source) => appNameOf(source.document)).find((name) => name !== "") ?? "");
+    ? finalized.success.document.name
+    : (documents.map((source) => appNameOf(source.document)).findLast((name) => name !== undefined) ??
+      (yield* folderAppName(dirname(file))));
   const primary = primaryLintFile(unique, file);
   // An unavailable entry already says why a load stopped short; otherwise a failed load says it.
   const entries = [...includeSkips, ...unavailableEntryFacts(diagnostic?.unavailable ?? [], refusedReads)];
   const trailing = diagnostic?.unavailable.length ? [] : (skipped ?? []);
   skipped = renderSkips(entries, trailing);
   return {
+    documents,
+    recipe: composed?.recipe,
     skipFacts: { entries, trailing, refused: refusedReads },
     landofilePath: file,
     result: {

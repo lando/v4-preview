@@ -96,7 +96,7 @@ describe("Engine package seam", () => {
       build: "tsc -b",
       clean: "rm -rf dist .tsbuildinfo",
       test: "bun --cwd=.. test ./engine/test",
-      typecheck: "tsc -b",
+      typecheck: "bun check --no-script -b -i",
     });
     expect(packageEntry).toEndWith("/engine/src/index.ts");
     expect(isJsonObject(packageModule)).toBe(true);
@@ -168,6 +168,7 @@ describe("Engine package seam", () => {
       ["@lando/git", "workspace:*"],
       ["@lando/http-client", "workspace:*"],
       ["@lando/landofile", "workspace:*"],
+      ["@lando/managed-file", "workspace:*"],
       ["@lando/paths", "workspace:*"],
       ["@lando/redaction", "workspace:*"],
       ["@lando/sdk", "workspace:*"],
@@ -178,8 +179,6 @@ describe("Engine package seam", () => {
     expect(workspaceDevDependencies).toEqual([["@lando/service-lando", "workspace:*"]]);
     expect(workspacePeerDependencies).toEqual([]);
     expect(runtimeDependencies).toEqual([
-      // Config edits merge concurrent changes with jsdiff, loaded only when a merge runs.
-      ["diff", "9.0.0"],
       ["effect", "catalog:"],
       ["jsonc-parser", "3.3.1"],
       // The range moves with dependency updates; the seam only requires semver 7 at runtime.

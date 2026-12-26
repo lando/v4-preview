@@ -1,12 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { type Server, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer as createTlsServer } from "node:tls";
 import { composeKnobsForDialect } from "@lando/container-runtime/podman/compose-knobs";
 import {
-  PLAIN_DOCKER_TRANSPORT,
   dockerCapabilitiesForHost,
   dockerCapabilitiesForPlatform,
   introspectProviderCapabilities,
@@ -89,7 +88,7 @@ const listenTcp = (server: Server): Promise<number> =>
   });
 
 // The offline declaration carries `composePreservedPaths` only to withhold `start_interval`.
-const UNDECLARED_COMPOSE_CAPABILITY_FIELDS = ["fileSyncTargets"];
+const UNDECLARED_COMPOSE_CAPABILITY_FIELDS = ["fileSyncTargets", "privateStorageReclaim"];
 
 const withoutPreservedPaths = ({ composePreservedPaths: _paths, ...rest }: ProviderCapabilities) => rest;
 
@@ -110,6 +109,8 @@ const expectStartIntervalNeedsNewerApi = (capabilities: ProviderCapabilities) =>
 
 const EXPECTED_CAPABILITY_FIELDS = Object.keys(ProviderCapabilities.fields)
   .filter((field) => !UNDECLARED_COMPOSE_CAPABILITY_FIELDS.includes(field))
+  // Declared only from a live engine.
+  .filter((field) => field !== "volumeSubpath")
   .sort();
 
 const EXPECTED_CAPABILITY_FIELDS_WITHOUT_HOST_PROXY = EXPECTED_CAPABILITY_FIELDS.filter(
@@ -220,6 +221,18 @@ describe("provider-docker capabilities", () => {
       else expectStartIntervalNeedsNewerApi(capabilities);
     },
   );
+
+  test.each([
+    ["1.45", true],
+    ["1.44", undefined],
+    [undefined, undefined],
+  ] as const)("declares volume subpaths from live requests at API %s: %p", async (version, honored) => {
+    // An older engine ignores the field and would mount the volume's root.
+    const api = { info: Effect.succeed({}), requestApiVersion: () => version };
+    const capabilities = await Effect.runPromise(introspectProviderCapabilities(api, "linux"));
+    expect(capabilities.volumeSubpath).toBe(honored);
+    expect(dockerCapabilitiesForHost("linux", "/var/run/docker.sock").volumeSubpath).toBeUndefined();
+  });
 
   test("leaves native healthchecks to the Docker daemon", () => {
     expect(dockerCapabilitiesForHost("linux", "unix:///var/run/docker.sock").serviceHealth).toBe("native");
@@ -559,7 +572,7 @@ describe("provider-docker capabilities", () => {
   test("constructs an npipe Docker API client without invoking the transport", () => {
     const client = makeDockerApiClient({
       host: "npipe://./pipe/docker_engine",
-      transport: PLAIN_DOCKER_TRANSPORT,
+      transport: { kind: "socket" },
     });
     expect(typeof client.request).toBe("function");
     expect(typeof client.stream).toBe("function");
@@ -583,7 +596,7 @@ describe("provider-docker capabilities", () => {
 
     try {
       await listen(server, socketPath);
-      const client = makeDockerApiClient({ host: `npipe:${socketPath}`, transport: PLAIN_DOCKER_TRANSPORT });
+      const client = makeDockerApiClient({ host: `npipe:${socketPath}`, transport: { kind: "socket" } });
       await Effect.runPromise(client.info);
 
       expect(requests).toHaveLength(1);
@@ -607,7 +620,7 @@ describe("provider-docker capabilities", () => {
 
     try {
       await listen(server, socketPath);
-      const client = makeDockerApiClient({ host: `npipe:${socketPath}`, transport: PLAIN_DOCKER_TRANSPORT });
+      const client = makeDockerApiClient({ host: `npipe:${socketPath}`, transport: { kind: "socket" } });
       if (client.stream === undefined) throw new Error("Expected npipe Docker API client to expose stream");
       const chunks = await Effect.runPromise(
         client.stream({ method: "GET", path: "/containers/lando-myapp--web/logs?stdout=true" }).pipe(
@@ -622,6 +635,27 @@ describe("provider-docker capabilities", () => {
       await rm(socketDir, { recursive: true, force: true });
     }
   });
+  test("plain https:// rejects a self-signed engine and names the TLS files step", async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), "lando-provider-docker-https-plain-"));
+    const { key, cert } = await createSelfSignedCertificate(tempDir);
+    const server = createTlsServer({ key, cert }, (socket) => socket.end());
+    try {
+      const port = await listenTcp(server);
+      const client = makeDockerApiClient({
+        host: `https://127.0.0.1:${port}`,
+        transport: { kind: "system-ca" },
+      });
+      if (client.request === undefined) throw new Error("Expected HTTPS Docker API client to expose request");
+      const error = await Effect.runPromise(
+        client.request({ method: "GET", path: "/info" }).pipe(Effect.flip),
+      );
+      expect(error.message).toContain("did not verify against the system CA roots");
+      expect(error.remediation).toContain("DOCKER_CERT_PATH");
+    } finally {
+      await close(server);
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
   test("streams attached stdin over HTTPS Docker API sockets", async () => {
     const tempDir = await mkdtemp(join(tmpdir(), "lando-provider-docker-https-stream-"));
     const { key, cert } = await createSelfSignedCertificate(tempDir);
@@ -634,15 +668,21 @@ describe("provider-docker capabilities", () => {
         socket.end(body);
       });
     });
-    const previousDockerTlsVerify = process.env.DOCKER_TLS_VERIFY;
-
     try {
-      process.env.DOCKER_TLS_VERIFY = "0";
+      // The self-signed engine certificate is its own CA; DOCKER_TLS_VERIFY reads it (plus the
+      // client pair) from DOCKER_CERT_PATH, so the stream connects over verified TLS.
+      await copyFile(join(tempDir, "cert.pem"), join(tempDir, "ca.pem"));
       const port = await listenTcp(server);
-      const client = makeDockerApiClient({
-        host: `https://127.0.0.1:${port}`,
-        transport: PLAIN_DOCKER_TRANSPORT,
+      const endpoint = resolveDockerHost({
+        platform: "linux",
+        env: {
+          DOCKER_HOST: `https://127.0.0.1:${port}`,
+          DOCKER_TLS_VERIFY: "1",
+          DOCKER_CERT_PATH: tempDir,
+        },
       });
+      if (Result.isFailure(endpoint)) throw new Error(endpoint.failure.message);
+      const client = makeDockerApiClient(endpoint.success);
       if (client.stream === undefined) throw new Error("Expected HTTPS Docker API client to expose stream");
       const chunks = await Effect.runPromise(
         client
@@ -663,11 +703,6 @@ describe("provider-docker capabilities", () => {
       expect(requests[0]).toStartWith("POST /v1.43/exec/session/start HTTP/1.1");
       expect(chunks).toEqual([body]);
     } finally {
-      if (previousDockerTlsVerify === undefined) {
-        process.env.DOCKER_TLS_VERIFY = undefined;
-      } else {
-        process.env.DOCKER_TLS_VERIFY = previousDockerTlsVerify;
-      }
       await close(server);
       await rm(tempDir, { recursive: true, force: true });
     }
@@ -689,7 +724,7 @@ describe("provider-docker capabilities", () => {
 
     try {
       await listen(server, socketPath);
-      const client = makeDockerApiClient({ host: `npipe:${socketPath}`, transport: PLAIN_DOCKER_TRANSPORT });
+      const client = makeDockerApiClient({ host: `npipe:${socketPath}`, transport: { kind: "socket" } });
       if (client.stream === undefined) throw new Error("Expected npipe Docker API client to expose stream");
       const chunks = await Effect.runPromise(
         client.stream({ method: "GET", path: "/containers/lando-myapp--web/logs?stdout=true" }).pipe(

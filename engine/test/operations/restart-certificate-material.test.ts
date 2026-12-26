@@ -180,7 +180,7 @@ const restartAfterIssuing = async (rootAfterStart: "kept" | "rotated") => {
           ...options,
           api,
           ctx,
-          ensureImage: () => Effect.void,
+          ensureImage: () => Effect.succeed(undefined),
           resolveServiceEnvironment: () => Effect.succeed({}),
         });
       },
@@ -196,7 +196,7 @@ const restartAfterIssuing = async (rootAfterStart: "kept" | "rotated") => {
         Effect.provideService(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            ...harness.runtimeProviderRegistry,
+            base: harness.runtimeProviderRegistry,
             resolveAppliedPlan: () => Effect.succeed(applied),
           }),
         ),

@@ -12,7 +12,19 @@ import {
 import { ManagedFileServiceFactory, layerFactory } from "@lando/managed-file/service";
 import type { ManagedFileAction } from "@lando/sdk/schema";
 import { ManagedFileService } from "@lando/sdk/services";
+import {
+  type UiDiffEntry,
+  type UiSection,
+  type UiTone,
+  uiDiff,
+  uiDocument,
+  uiKv,
+  uiSection,
+  worstUiTone,
+} from "@lando/sdk/ui";
 import { Effect } from "effect";
+import { type RenderContext, renderUiResult } from "../ui-render";
+import { countFooter } from "./panel-counts";
 
 export {
   AgentSkillsFileResultSchema,
@@ -84,22 +96,73 @@ const verbLabel = (verb: AgentSkillsVerb): string => {
   }
 };
 
-export const renderAgentSkillsResult = (result: AgentSkillsResult): string => {
-  const heading =
-    result.verb === "remove"
-      ? `Processed agent skill removal in ${result.appRoot}`
-      : `${verbLabel(result.verb)} agent skills in ${result.appRoot}`;
-  const lines = [`${heading} (${result.entries.length} file${result.entries.length === 1 ? "" : "s"}).`];
-  for (const entry of result.entries) {
-    const presented = presentEntry(result.verb, entry.action);
-    lines.push(`  ${presented.glyph} ${entry.path} (${presented.label})`);
-  }
-  if (result.entries.length === 0) {
-    lines.push(
-      result.verb === "remove"
-        ? "  (no Lando-owned agent skill files to remove)"
-        : "  (no agent skill files written)",
-    );
-  }
-  return lines.join("\n");
+const ACTION_TONE: Readonly<Record<ManagedFileAction, UiTone>> = {
+  create: "ok",
+  update: "ok",
+  "skip-unchanged": "info",
+  "skip-adopted": "warn",
+  conflict: "error",
 };
+
+const diffKindFor = (verb: AgentSkillsVerb, action: ManagedFileAction): UiDiffEntry["kind"] => {
+  if (verb === "remove" && (action === "update" || action === "create")) return "remove";
+  if (action === "create") return "add";
+  if (action === "update" || action === "conflict") return "change";
+  return "unchanged";
+};
+
+const buildAgentSkillsDiffBlock = (result: AgentSkillsResult) =>
+  uiDiff(
+    result.entries.map((entry): UiDiffEntry => {
+      const presented = presentEntry(result.verb, entry.action);
+      return {
+        kind: diffKindFor(result.verb, entry.action),
+        path: entry.path,
+        after: presented.label,
+      };
+    }),
+    {
+      empty:
+        result.verb === "remove"
+          ? "No Lando-owned agent skill files to remove."
+          : "No agent skill files written.",
+    },
+  );
+
+const agentSkillsTone = (result: AgentSkillsResult): UiTone =>
+  result.entries.length === 0
+    ? "info"
+    : worstUiTone(result.entries.map((entry) => ACTION_TONE[entry.action]));
+
+export const buildAgentSkillsSection = (result: AgentSkillsResult): UiSection =>
+  uiSection("Agent skills", [buildAgentSkillsDiffBlock(result)], { tone: agentSkillsTone(result) });
+
+export const renderAgentSkillsResult = (result: AgentSkillsResult, ctx?: RenderContext): string =>
+  renderUiResult(
+    uiDocument({
+      title: result.verb === "remove" ? "Agent skills removed" : `${verbLabel(result.verb)} agent skills`,
+      tone: agentSkillsTone(result),
+      blocks: [uiKv([{ label: "App root", value: result.appRoot }]), buildAgentSkillsDiffBlock(result)],
+      ...countFooter(result.entries.length, "file"),
+    }),
+    ctx,
+    () => {
+      const heading =
+        result.verb === "remove"
+          ? `Processed agent skill removal in ${result.appRoot}`
+          : `${verbLabel(result.verb)} agent skills in ${result.appRoot}`;
+      const lines = [`${heading} (${result.entries.length} file${result.entries.length === 1 ? "" : "s"}).`];
+      for (const entry of result.entries) {
+        const presented = presentEntry(result.verb, entry.action);
+        lines.push(`  ${presented.glyph} ${entry.path} (${presented.label})`);
+      }
+      if (result.entries.length === 0) {
+        lines.push(
+          result.verb === "remove"
+            ? "  (no Lando-owned agent skill files to remove)"
+            : "  (no agent skill files written)",
+        );
+      }
+      return lines.join("\n");
+    },
+  );

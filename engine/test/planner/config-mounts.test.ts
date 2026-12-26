@@ -36,7 +36,6 @@ const withApp = async <A>(
   try {
     const input = {
       name: "configmounts",
-      runtime: 4,
       configs: { first: { file: "./config.txt" }, second: { file: "./config.txt" } },
       services: { web: { type: "compose", image: "alpine", appMount: false, home: false, ...service } },
     };
@@ -73,7 +72,7 @@ const withApp = async <A>(
 };
 
 test.each([undefined, "0440", 0o640])(
-  "configs compile default targets and mode %s into strict authored binds",
+  "configs compile default targets and mode %p into strict authored binds",
   async (mode) => {
     await withApp(
       { configs: [{ source: "first", ...(mode === undefined ? {} : { mode }) }] },
@@ -126,12 +125,7 @@ test.each([
     ],
   },
 ])("lint and planning reject duplicate Compose destinations $paths", async ({ volumes, configs, paths }) => {
-  // An empty list is omitted: Bun 1.4.2 serializes it on its own line, which the Landofile parser rejects.
-  const service = {
-    ...(volumes.length === 0 ? {} : { volumes }),
-    ...(configs.length === 0 ? {} : { configs }),
-  };
-  await withApp(service, async ({ plan, lint }) => {
+  await withApp({ volumes, configs }, async ({ plan, lint }) => {
     const expected = paths.map((path) => ["services", "web", ...path]);
     await expect(plan()).rejects.toMatchObject({
       _tag: "LandofileValidationError",
@@ -184,7 +178,7 @@ test("config grants retain service capability gating before provider action", as
 });
 
 test.each(["garbage", "0888", -1, 0o10000, 1.5])(
-  "invalid config mode %s fails lint and planning",
+  "invalid config mode %p fails lint and planning",
   async (mode) => {
     await withApp({ configs: [{ source: "first", mode }] }, async ({ plan, lint }) => {
       await expect(plan()).rejects.toMatchObject({ _tag: "LandofileValidationError" });

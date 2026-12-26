@@ -4,8 +4,9 @@ import { fullRecipeMigratability, renderRecipeSnapshot } from "@lando/sdk/recipe
 import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
+import { mysqlDatabases } from "../../src/recipes/builtin/source-database.ts";
 import { createProjectTool } from "../../src/recipes/builtin/source-php.ts";
-import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
 
 const {
   decomposer: laravelDecomposer,
@@ -19,6 +20,7 @@ const defaults = {
   database: "mariadb:11.4",
   composer: "2",
   webroot: "public",
+  redis: false,
   worker: false,
   scheduler: false,
 };
@@ -27,13 +29,14 @@ const alternate = {
   database: "postgres:16",
   composer: "2.7.7",
   webroot: "/app/web",
+  redis: true,
   worker: true,
   scheduler: true,
 };
 const validInput: RecipeDecomposeInput = { producer: laravelProducer, options: defaults, secrets: {} };
 const decomposer = laravelDecomposer({ redactor: createStandaloneRedactor("secrets") });
 const expected = {
-  runtime: 4,
+  lando: "^4",
   primary: "appserver",
   services: {
     appserver: {
@@ -43,7 +46,7 @@ const expected = {
       composer: "{{ recipe.composer }}",
       allowOverride: true,
       port: 80,
-      depends_on: ["cache", "database"],
+      depends_on: ["database"],
       dotenv: {
         seed: ".env.example",
         values: {
@@ -55,10 +58,9 @@ const expected = {
         },
       },
       environment: { DB_PASSWORD: "{{ services.database.creds.password }}" },
-      routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+      routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
     },
     database: { type: "{{ recipe.database }}" },
-    cache: { type: "redis" },
     node: { type: "node:22", endpoints: [] },
   },
   tooling: {
@@ -68,14 +70,13 @@ const expected = {
       cmd: [":php-local", "artisan"],
       wrapper: true,
     },
-    composer: {
-      service: "appserver",
-      description: "Run Composer inside the appserver service.",
-      cmds: ["composer"],
-      wrapper: true,
-    },
     "create-project": createProjectTool,
   },
+};
+
+const redisDotenv = {
+  ...expected.services.appserver.dotenv,
+  values: { ...expected.services.appserver.dotenv.values, REDIS_HOST: "cache" },
 };
 
 describe("Laravel deterministic decomposition", () => {
@@ -97,21 +98,27 @@ describe("Laravel deterministic decomposition", () => {
     // Given defaults; when decomposed; then name is absent and provenance is retained exactly.
     const result = Effect.runSync(decomposer.decompose(validInput));
     const provenance = { id: "laravel", version: "0.1.0", producer: laravelProducer, options: defaults };
-    expect<unknown>(result).toEqual({ fragment: { ...expected, recipe: provenance }, provenance });
+    expect<unknown>({ ...result, fragment: selectedFragment(result.fragment) }).toEqual({
+      fragment: { ...expected, recipe: provenance },
+      provenance,
+    });
   });
 
-  test("includes the CLI queue worker when enabled with non-default options", () => {
+  test("includes the CLI queue worker and a Redis client for both PHP services with non-default options", () => {
     // Given alternate options; when decomposed; then both PHP services share host vendor.
     const { fragment, provenance } = Effect.runSync(
       decomposer.decompose({ ...validInput, options: alternate }),
     );
-    expect<unknown>(fragment).toEqual({
+    expect<unknown>(selectedFragment(fragment)).toEqual({
       ...expected,
       recipe: provenance,
       services: {
         ...expected.services,
         appserver: {
           ...expected.services.appserver,
+          depends_on: ["database", "cache"],
+          extensions: ["redis"],
+          dotenv: redisDotenv,
           schedule: [
             {
               name: "laravel-scheduler",
@@ -126,10 +133,12 @@ describe("Laravel deterministic decomposition", () => {
           via: "cli",
           command: "php artisan queue:work",
           restart: "unless-stopped",
-          depends_on: ["cache", "database"],
-          dotenv: expected.services.appserver.dotenv,
+          depends_on: ["database", "cache"],
+          extensions: ["redis"],
+          dotenv: redisDotenv,
           environment: { DB_PASSWORD: "{{ services.database.creds.password }}" },
         },
+        cache: { type: "redis" },
       },
     });
     expect(provenance.options).toEqual(alternate);
@@ -140,7 +149,7 @@ describe("Laravel deterministic decomposition", () => {
     const { fragment } = Effect.runSync(
       decomposer.decompose({ ...validInput, options: { ...defaults, scheduler: true } }),
     );
-    expect<unknown>(fragment).toMatchObject({
+    expect<unknown>(selectedFragment(fragment)).toMatchObject({
       services: {
         appserver: {
           schedule: [
@@ -156,6 +165,28 @@ describe("Laravel deterministic decomposition", () => {
     });
   });
 
+  test.each([
+    [false, undefined],
+    [true, ["cache"]],
+  ])("with SQLite and redis %p, the PHP services depend on %j", (redis, dependsOn) => {
+    const { fragment } = Effect.runSync(
+      decomposer.decompose({
+        ...validInput,
+        options: { ...defaults, database: "sqlite", worker: true, redis },
+      }),
+    );
+    const { services } = selectedFragment(fragment) as {
+      services: Record<string, { depends_on?: ReadonlyArray<string> }>;
+    };
+    expect([services.appserver?.depends_on, services.worker?.depends_on]).toEqual([dependsOn, dependsOn]);
+    expect(Object.keys(services).sort()).toEqual([
+      "appserver",
+      ...(redis ? ["cache"] : []),
+      "node",
+      "worker",
+    ]);
+  });
+
   test("gives a MariaDB queue worker the same database settings as the appserver", () => {
     const { fragment } = Effect.runSync(
       decomposer.decompose({
@@ -163,7 +194,7 @@ describe("Laravel deterministic decomposition", () => {
         options: { ...defaults, worker: true },
       }),
     );
-    expect(fragment).toMatchObject({
+    expect(selectedFragment(fragment)).toMatchObject({
       services: {
         appserver: {
           dotenv: expected.services.appserver.dotenv,
@@ -181,16 +212,17 @@ describe("Laravel deterministic decomposition", () => {
     ["php", 83],
     ["php", "9.0"],
     ["database", false],
-    ["database", "mysql:8.0"],
+    ["database", "mysql:5.7"],
     ["composer", 2],
     ["composer", "3"],
     ["composer", "false"],
     ["webroot", false],
     ["webroot", ""],
     ["webroot", "/app/unsafe path"],
+    ["redis", "true"],
     ["worker", "true"],
     ["scheduler", "true"],
-  ] as const)("rejects invalid %s option %s with its typed path", (name, value) => {
+  ] as const)("rejects invalid %s option %p with its typed path", (name, value) => {
     // Given one invalid option; when decomposed; then failure identifies that option without echoing it.
     const error = Effect.runSync(
       Effect.flip(decomposer.decompose({ ...validInput, options: { ...defaults, [name]: value } })),
@@ -221,16 +253,18 @@ describe("Laravel deterministic decomposition", () => {
           "mariadb:11.4",
           "mariadb:11.8",
           "mariadb:10.11",
-          "postgres:16",
-          "postgres:17",
           "postgres:18",
           "postgres:19",
+          "postgres:17",
+          "postgres:16",
           "postgres:15",
           "sqlite",
+          ...mysqlDatabases,
         ],
       },
       composer: { kind: "enum", values: ["2", "2.7.7"] },
       webroot: { kind: "string", pattern: "^[A-Za-z0-9._/-]+$" },
+      redis: { kind: "boolean" },
       worker: { kind: "boolean" },
       scheduler: { kind: "boolean" },
     });

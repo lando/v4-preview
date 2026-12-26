@@ -105,10 +105,10 @@ test("retains fragment findings when evaluated routes add effective findings", a
   // Given
   const root = await mkdtemp(join(tmpdir(), "lando-route-lint-fragment-"));
   try {
-    await writeFile(join(root, ".lando.base.yml"), "runtime: wrong\n");
+    await writeFile(join(root, ".lando.base.yml"), "name: 3\n");
     await writeFile(
       join(root, ".lando.yml"),
-      'name: routes\nruntime: 4\nservices:\n  web:\n    type: nginx\n    routes:\n      - hostname: "{{ app.name }}.lndo.site:8080"\n',
+      'name: routes\nservices:\n  web:\n    type: nginx\n    routes:\n      - hostname: "{{ app.name }}.lndo.site:8080"\n',
     );
     // When
     const result = await Effect.runPromise(
@@ -120,7 +120,7 @@ test("retains fragment findings when evaluated routes add effective findings", a
     expect(result.violations).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          path: ["runtime"],
+          path: ["name"],
           scopes: ["fragment"],
           source: expect.objectContaining({ file: join(root, ".lando.base.yml"), layer: "base" }),
         }),

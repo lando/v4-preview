@@ -25,7 +25,7 @@ func fakeCmsComposer(command string, workingDir string, positional []string, dev
 			"extra":        json.RawMessage(`{"drupal-scaffold":{"locations":{"web-root":"web/"}},"installer-paths":{"web/core":["type:drupal-core"]}}`),
 			"repositories": map[string]any{"drupal": map[string]any{"type": "composer", "url": "https://packages.drupal.org/8"}},
 			"scripts": map[string][]string{
-				"post-update-cmd": {`@php -r "@unlink('vendor/bin/composer');"`},
+				"post-update-cmd":  {`@php -r "@unlink('vendor/bin/composer');"`},
 				"post-install-cmd": {"@post-update-cmd"},
 			},
 		}

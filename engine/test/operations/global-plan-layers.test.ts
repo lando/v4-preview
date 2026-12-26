@@ -1,5 +1,5 @@
-import { expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { describe, expect, test } from "bun:test";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
@@ -21,8 +21,10 @@ import { Effect, Layer, Schema } from "effect";
 import {
   type LoadGlobalPlanResult,
   loadGlobalPlan,
+  loadObservedGlobalPlan,
   readGlobalLandofile,
 } from "../../src/global-app/catalog.ts";
+import { renderGlobalDist } from "../../src/global-app/dist-content.ts";
 import { type GlobalPolicy, globalPolicyBucket } from "../../src/global-app/enablement.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
@@ -33,6 +35,8 @@ const withGlobalFiles = async <A>(
   use: (fixture: {
     readonly root: string;
     readonly load: () => Promise<LoadGlobalPlanResult>;
+    readonly loadObserved: () => Promise<Effect.Success<ReturnType<typeof loadObservedGlobalPlan>>>;
+    readonly plannedPurposes: ReadonlyArray<string>;
     readonly read: () => Promise<Effect.Success<ReturnType<typeof readGlobalLandofile>>>;
     readonly setPolicy: (policy: GlobalPolicy) => Promise<void>;
     readonly setCatalog: (catalog: ReadonlyArray<PluginManifest>) => void;
@@ -50,6 +54,7 @@ const withGlobalFiles = async <A>(
     distLandofile: dist,
     userLandofile: AbsolutePath.make(join(root, ".lando.yml")),
   };
+  const plannedPurposes: string[] = [];
   let catalog = options.catalog ?? [
     Schema.decodeUnknownSync(PluginManifest)({
       name: "@lando/service-lando",
@@ -105,8 +110,9 @@ const withGlobalFiles = async <A>(
     Layer.succeed(
       AppPlanner,
       AppPlanner.of({
-        plan: (landofile) =>
+        plan: (landofile, options) =>
           Effect.gen(function* () {
+            plannedPurposes.push(options.purpose);
             const cwd = yield* discoveryCwd();
             expect(cwd).toBe(root);
             expect(landofile.document).toMatchObject({ name: "global", provider: "lando" });
@@ -122,7 +128,8 @@ const withGlobalFiles = async <A>(
       }),
     ),
   );
-  const load = () => Effect.runPromise(loadGlobalPlan().pipe(Effect.provide(layer)));
+  const load = () => Effect.runPromise(loadGlobalPlan({ purpose: "create" }).pipe(Effect.provide(layer)));
+  const loadObserved = () => Effect.runPromise(loadObservedGlobalPlan().pipe(Effect.provide(layer)));
   const read = () => Effect.runPromise(readGlobalLandofile().pipe(Effect.provide(layer)));
   const setPolicy = (policy: GlobalPolicy) =>
     Effect.runPromise(
@@ -155,11 +162,13 @@ const withGlobalFiles = async <A>(
   try {
     await writeFile(
       dist,
-      "name: global\nruntime: 4\nservices:\n  mailpit:\n    type: lando\n    environment:\n      KEEP: generated\n      CHANGE: generated\n    command: [generated, command]\n",
+      "name: global\nservices:\n  mailpit:\n    type: lando\n    environment:\n      KEEP: generated\n      CHANGE: generated\n    command: [generated, command]\n",
     );
     return await use({
       root,
       load,
+      loadObserved,
+      plannedPurposes,
       read,
       setPolicy,
       setEnablement,
@@ -376,8 +385,8 @@ for (const form of [".lando.local.ts", ".lando.ts"]) {
 
 test("rejects conflicting YAML and TypeScript forms of a global layer", async () => {
   await withGlobalFiles(async ({ root, load }) => {
-    await writeFile(join(root, ".lando.local.yml"), "runtime: 4\n");
-    await writeFile(join(root, ".lando.local.ts"), "export default { runtime: 4 };\n");
+    await writeFile(join(root, ".lando.local.yml"), "services: {}\n");
+    await writeFile(join(root, ".lando.local.ts"), 'export default { lando: "^4" };\n');
     await expect(load()).rejects.toMatchObject({
       _tag: "LandofileFormConflictError",
     });
@@ -740,5 +749,66 @@ test("literal missing dependencies still fail before the planner", async () => {
       'services:\n  mailpit:\n    depends_on: ["{{ app.name }}", missing]\n',
     );
     await expect(read()).rejects.toMatchObject({ _tag: "GlobalAppError", operation: "resolution" });
+  });
+});
+
+test("global observation plans existing while lifecycle loading plans create", async () => {
+  await withGlobalFiles(async ({ load, loadObserved, plannedPurposes }) => {
+    await loadObserved();
+    expect(plannedPurposes).toEqual(["existing"]);
+    await load();
+    expect(plannedPurposes).toEqual(["existing", "create"]);
+  });
+});
+
+describe("a generated file from an older Lando", () => {
+  const olderDist = renderGlobalDist({
+    mailpit: {
+      type: "compose",
+      image: "docker.io/axllent/mailpit:v1.0.0",
+      routes: [{ hostname: "mailpit.{{ proxy.defaultDomain }}", endpoint: 8025 }],
+    },
+  });
+
+  test("reads as what this version generates, with the user's overrides", async () => {
+    await withGlobalFiles(async ({ root, read }) => {
+      const dist = join(root, ".lando.dist.yml");
+      await writeFile(dist, olderDist);
+      await writeFile(
+        join(root, ".lando.yml"),
+        "services:\n  mailpit:\n    environment:\n      KEEP: authored\n",
+      );
+      const result = await read();
+      if (!result.materialized) throw new Error("expected a materialized global app");
+      expect(result.landofile.document.services?.[ServiceName.make("mailpit")]).toMatchObject({
+        routes: [{ hostname: "mailpit.{{ router.defaultDomain }}", endpoint: 8025 }],
+        environment: { KEEP: "authored" },
+      });
+      // Reading never rewrites the file; only a global mutation publishes it.
+      expect(await readFile(dist, "utf8")).toBe(olderDist);
+    });
+  });
+
+  test("reads past the runtime: 4 line every older version wrote", async () => {
+    await withGlobalFiles(async ({ root, read }) => {
+      const [marker, hint, , name, ...rest] = renderGlobalDist({
+        mailpit: { type: "compose", image: "docker.io/axllent/mailpit:v1.0.0" },
+      }).split("\n");
+      const body = [name, "runtime: 4", ...rest].join("\n");
+      const hash = new Bun.CryptoHasher("sha256").update(body).digest("hex");
+      const dist = join(root, ".lando.dist.yml");
+      await writeFile(dist, [marker, hint, `# lando-global-dist-sha256: ${hash}`, body].join("\n"));
+      const result = await read();
+      if (!result.materialized) throw new Error("expected a materialized global app");
+      expect(result.landofile.document.services).toHaveProperty("mailpit");
+    });
+  });
+
+  test("still reports the file when a user edited it", async () => {
+    await withGlobalFiles(async ({ root, read }) => {
+      const dist = join(root, ".lando.dist.yml");
+      await writeFile(dist, `${olderDist}# mine\n`);
+      await expect(read()).rejects.toMatchObject({ _tag: "LandofileValidationError", file: dist });
+    });
   });
 });

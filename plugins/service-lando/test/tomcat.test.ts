@@ -10,7 +10,6 @@ import {
 import type { ServiceType } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 
-import { tcpProbe } from "../src/services/_tcp-probe.ts";
 import { TOMCAT_CATALOG } from "../src/services/generated/tomcat-catalog.ts";
 import {
   TOMCAT_FEATURE_ID,
@@ -78,6 +77,7 @@ describe("tomcat ServiceType", () => {
     const result = await Effect.runPromise(
       Effect.result(
         composeService({
+          appName: "myapp",
           base: {
             name: ServiceName.make("appserver"),
             type: "tomcat",
@@ -136,8 +136,7 @@ describe("tomcat ServiceType", () => {
         expect(plan.environment.LANDO_WEBROOT).toBe("/app");
         expect(String(plan.workingDirectory)).toBe("/app");
         expect(plan.healthcheck).toEqual({
-          kind: "command",
-          command: tcpProbe(8080, 20).command,
+          kind: "tcp",
           target: { port: 8080, transport: "tcp", names: [], primary: false },
           intervalSeconds: 10,
           timeoutSeconds: 5,
@@ -149,7 +148,7 @@ describe("tomcat ServiceType", () => {
       test("resolves the default webroot and enables certs", async () => {
         const resolution = await resolveTomcatService(serviceType, { type: id });
 
-        expect(resolution.normalizedConfig.certs).toBe(true);
+        expect(resolution.normalizedConfig.tls?.cert).toBe(true);
         expect(resolution.normalizedConfig.webroot).toBeUndefined();
       });
 

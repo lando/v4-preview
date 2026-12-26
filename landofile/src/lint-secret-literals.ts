@@ -1,8 +1,10 @@
-import { eligibleBindingPath, isPlainRecord } from "@lando/sdk/landofile";
+import { isPlainRecord, landofilePolicyPath, secretReferenceSite } from "@lando/sdk/landofile";
 import { type ConfigLintViolation, LANDO_DOCS_URL, type ValidationIssuePath } from "@lando/sdk/schema";
 import {
+  credentialTokenKind,
   isPublicDefaultCredential,
   isSecretStructuralName,
+  isTokenCountField,
   nameSegments,
   parseSecretReference,
 } from "@lando/sdk/secrets";
@@ -25,7 +27,9 @@ const BOOTSTRAP_SEGMENTS: ReadonlySet<string> = new Set(["bootstrap", "init", "i
 type Literal = {
   readonly path: ValidationIssuePath;
   readonly name: string;
-  readonly kind: "secret-named" | "url-credential";
+  readonly kind: "secret-named" | "url-credential" | "credential-token";
+  /** What the message says the name is or holds. */
+  readonly description: string;
 };
 
 /** A Landofile YAML file and the credentials written in it as literals. */
@@ -92,21 +96,23 @@ type Context = {
   readonly hostsComplete: boolean;
 };
 
-/** A URL credential is judged by its host alone; the name-based exclusions never exempt one. */
+/** A vendor token is a credential under any name. A URL credential is judged by its host alone. */
 const literalKind = (
   path: ValidationIssuePath,
   name: string,
   value: string,
   { publicValues, hosts, hostsComplete }: Context,
-): Literal["kind"] | undefined => {
+): Pick<Literal, "kind" | "description"> | undefined => {
+  const token = credentialTokenKind(value);
+  if (token !== undefined) return { kind: "credential-token", description: `holds ${token}` };
   if (path[0] === "services" && path[2] === "creds") return undefined;
   if (value.trim().length === 0 || value.includes("{{") || value.includes("${")) return undefined;
   const url = urlCredential(value);
   if (url !== undefined)
     return !hostsComplete || isLocalHost(url.host, hosts) || isPublicDefaultCredential(url.password)
       ? undefined
-      : "url-credential";
-  if (!isSecretStructuralName(name)) return undefined;
+      : { kind: "url-credential", description: "holds a URL with a password," };
+  if (!isSecretStructuralName(name) || isTokenCountField(name, value)) return undefined;
   const segments = nameSegments(name);
   if (segments.some((segment) => segment === "public" || segment === "publishable")) return undefined;
   if (
@@ -115,7 +121,9 @@ const literalKind = (
     segments.some((segment) => BOOTSTRAP_SEGMENTS.has(segment))
   )
     return undefined;
-  return isPublicDefaultCredential(value) || publicValues.has(value) ? undefined : "secret-named";
+  return isPublicDefaultCredential(value) || publicValues.has(value)
+    ? undefined
+    : { kind: "secret-named", description: "is a secret-named value" };
 };
 
 /**
@@ -136,12 +144,12 @@ export const secretLiteralFiles = (
   }
   const context: Context = { publicValues, hosts: localHosts(composed), hostsComplete };
   return scanned.flatMap((source) => {
-    const literals = [...authoredNamedLiterals(source.document, eligibleBindingPath)].flatMap(
-      ({ path, name, value }) => {
-        const kind = literalKind(path, name, value, context);
-        return kind === undefined ? [] : [{ path, name, kind }];
-      },
-    );
+    const literals = [
+      ...authoredNamedLiterals(source.document, (path) => secretReferenceSite(path) === "binding"),
+    ].flatMap(({ path, name, value }) => {
+      const found = literalKind(landofilePolicyPath(path), name, value, context);
+      return found === undefined ? [] : [{ path, name, ...found }];
+    });
     return literals.length === 0 ? [] : [{ source, committed: COMMITTED_LAYERS.has(source.layer), literals }];
   });
 };
@@ -153,7 +161,9 @@ const committedSuggestion = ({ path, name, kind }: Literal): string => {
       : Result.isSuccess(parseSecretReference(name))
         ? `Set ${name} to \${secret:${name}}`
         : "Replace the value with a ${secret:...} reference";
-  const elsewhere = path[0] === "services" ? ".lando.local.yml or an env file" : ".lando.local.yml";
+  const [root, , field] = landofilePolicyPath(path);
+  const elsewhere =
+    root === "services" && field !== "creds" ? ".lando.local.yml or an env file" : ".lando.local.yml";
   return `${reference}, or move the value to ${elsewhere}.${ROTATE} See ${GUIDE}.`;
 };
 
@@ -167,10 +177,7 @@ const committedFindings = (file: SecretLiteralFile, state: GitFileState | undefi
             reason: "committed-file",
             severity: "warning",
             path: literal.path,
-            message:
-              literal.kind === "url-credential"
-                ? `${literal.name} holds a URL with a password, written as a literal in a committed Landofile.`
-                : `${literal.name} is a secret-named value written as a literal in a committed Landofile.`,
+            message: `${literal.name} ${literal.description} written as a literal in a committed Landofile.`,
             suggestion: committedSuggestion(literal),
             source: { file: file.source.file, layer: file.source.layer, path: literal.path },
           },

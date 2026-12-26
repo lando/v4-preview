@@ -1,4 +1,4 @@
-import { PortNumber } from "@lando/sdk/schema";
+import { PortNumber, withDefaultTlsCert } from "@lando/sdk/schema";
 import { TomcatServiceConfig } from "@lando/sdk/schema/services/tomcat";
 import type { ServiceFeatureContext, ServiceFeatureDefinition, ServiceType } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
@@ -9,7 +9,7 @@ import {
   serviceFeatureValidateEffective,
   serviceTypeResolve,
 } from "./_feature-helpers.ts";
-import { addInlineFileMounts } from "./_inline-mounts.ts";
+import { addInlineFileMounts, authorMountsOver } from "./_inline-mounts.ts";
 import {
   type ListenerContract,
   assertListenerConfig,
@@ -26,7 +26,7 @@ export const DEFAULT_PORT = Schema.decodeUnknownSync(PortNumber)(8080);
 export const TOMCAT_LISTENER = {
   port: DEFAULT_PORT,
   daemon: "Tomcat",
-  when: "All Tomcat services; catalog images own server.xml, custom images/builds own their listener",
+  when: "All Tomcat services; catalog images own server.xml; custom images, builds, and mounts over server.xml own their listener",
   reserved: [{ port: 8005, use: "shutdown listener" }],
   image: {
     setting: (port: number) => `<Connector port="${port}">`,
@@ -51,13 +51,14 @@ export const TOMCAT_FEATURE_ID = "service-lando.tomcat";
 export const TOMCAT_SERVER_XML_PATH = "/usr/local/tomcat/conf/server.xml" as const;
 export const TOMCAT_ROOT_CONTEXT_PATH = "/usr/local/tomcat/conf/Catalina/localhost/ROOT.xml" as const;
 
-const tomcatListener = (ownsImageConfig: boolean): ListenerContract =>
-  ownsImageConfig ? TOMCAT_LISTENER : { port: TOMCAT_LISTENER.port, daemon: TOMCAT_LISTENER.daemon };
+const tomcatListener = (landoServerXml: boolean): ListenerContract =>
+  landoServerXml ? TOMCAT_LISTENER : { port: TOMCAT_LISTENER.port, daemon: TOMCAT_LISTENER.daemon };
 
 const applyTomcatFeature = (ctx: ServiceFeatureContext): void => {
   const service = ctx.normalizedConfig;
   const config = Schema.decodeUnknownSync(TomcatFeatureConfig)(ctx.config);
-  assertListenerConfig(service, tomcatListener(config.ownsImageConfig));
+  const landoServerXml = config.ownsImageConfig && !authorMountsOver(ctx, TOMCAT_SERVER_XML_PATH);
+  assertListenerConfig(service, tomcatListener(landoServerXml));
   const port = selectPort(service);
 
   ctx.setArtifact({ kind: "ref", ref: service.image ?? ARTIFACTS["11"] });
@@ -73,9 +74,8 @@ const applyTomcatFeature = (ctx: ServiceFeatureContext): void => {
         content: `<Context docBase="${config.webroot}"><Resources cachingAllowed="false"/></Context>\n`,
       },
     ]);
-  } else {
-    ctx.setListenerAuthority(imageAuthority(TOMCAT_LISTENER, port));
   }
+  if (!landoServerXml) ctx.setListenerAuthority(imageAuthority(TOMCAT_LISTENER, port));
 
   applyAuthoredProcessFields(ctx);
 };
@@ -86,7 +86,8 @@ export const tomcatServiceFeature: ServiceFeatureDefinition = {
   priority: 600,
   validateEffective: serviceFeatureValidateEffective(TOMCAT_FEATURE_ID, (ctx) => {
     const { ownsImageConfig } = Schema.decodeUnknownSync(TomcatFeatureConfig)(ctx.config);
-    assertListenerConfig(ctx.normalizedConfig, tomcatListener(ownsImageConfig));
+    // Only compiled mounts show who owns server.xml, so apply decides whether 8005 is reserved.
+    assertListenerConfig(ctx.normalizedConfig, tomcatListener(false));
     return { handledServiceFields: ownsImageConfig ? ["webroot"] : [] };
   }),
   declareEndpoints: (ctx) =>
@@ -125,10 +126,9 @@ const makeTomcatServiceType = (id: string, major: (typeof VERSIONS)[number]): Se
       return {
         base: "lando",
         normalizedConfig: {
-          ...input.service,
+          ...withDefaultTlsCert(input.service),
           type: "tomcat",
           image: input.service.image ?? ARTIFACTS[major],
-          certs: input.service.certs ?? true,
         },
         features: [
           {
@@ -136,7 +136,14 @@ const makeTomcatServiceType = (id: string, major: (typeof VERSIONS)[number]): Se
             config: tomcatConfig,
           },
           { id: "lando.env", config: webroot === undefined ? {} : { webroot } },
-          { id: "lando.app-mount", config: { target: APP_MOUNT_TARGET } },
+          {
+            id: "lando.app-mount",
+            config: {
+              target: APP_MOUNT_TARGET,
+              // Only Lando's ROOT context serves webroot; a custom image just reads LANDO_WEBROOT.
+              ...(tomcatConfig.ownsImageConfig ? { documentRoot: tomcatConfig.webroot } : {}),
+            },
+          },
         ],
       };
     });

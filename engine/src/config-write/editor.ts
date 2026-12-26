@@ -1,7 +1,10 @@
+export { prepareLocalInclude } from "./include-edit.ts";
+
 export interface EditorRunInput {
   readonly name: string;
   readonly content: string;
   readonly cwd: string;
+  readonly signal?: AbortSignal;
 }
 
 export type EditorRunResult =

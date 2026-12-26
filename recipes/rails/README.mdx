@@ -37,7 +37,7 @@ lando rails server -b 0.0.0.0
 ```
 
 Rails adds `pg` to the application's Gemfile.
-Open the route shown by `lando info` after the server starts.
+Open the HTTPS route shown by `lando info` after the server starts. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too.
 
 | Option | Values | Default |
 | --- | --- | --- |
@@ -64,7 +64,7 @@ lando rake
 
 With PostgreSQL, `web` starts with libpq variables (`PGHOST`, `PGPORT`, `PGUSER`, and `PGPASSWORD`) pointing at the `database` service and `REDIS_URL` pointing at `cache`, while `database` uses `creds.database: app_development`. Because `DATABASE_URL` stays unset, `config/database.yml` keeps `app_development` for development and `app_test` for tests, so `lando rails db:prepare`, `lando rails test`, and `lando psql` work without a `database.yml` edit. `PGUSER`, `PGPASSWORD`, and `PGPORT` follow an authored `creds:` block or `port:` on `database`. A `creds.password` written as a `${secret:...}` reference resolves when `web` is created, never into the plan. `lando info` shows the user and database name (`app_development`) and redacts non-default or secret passwords; the published development default (`lando`) prints as-is.
 
-`lando destroy -y` removes the app containers and networks and keeps its named volumes. See [Keep data across stop, restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
+To remove containers and networks but keep named data volumes, run `lando destroy --keep-data`. Without `--keep-data`, Lando deletes those volumes, including any databases stored there. See [Keep data across stop, restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
 
 For day-to-day tooling and DB/Redis hosts, see [Run the Rails recipe](../../docs/guides/recipes/rails-workflow.mdx). For test database isolation, see [Run Rails tests](../../docs/guides/recipes/rails-testing.mdx).
 

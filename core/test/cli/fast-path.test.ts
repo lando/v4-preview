@@ -90,6 +90,19 @@ const expectShellenvOutput = async (stdout: string): Promise<void> => {
 };
 
 describe("fast path import canary", () => {
+  test("the cold app command index imports without loading the SDK runtime", async () => {
+    const result = await runCommand([
+      process.execPath,
+      "--preload",
+      canaryPreload,
+      canaryProbe,
+      "@lando/engine/cache/command-index-cold",
+    ]);
+
+    expect(result.stderr).toBe("");
+    expect(result.exitCode).toBe(0);
+  });
+
   test.each([...CANARY_POSITIVE_CASES])(
     "traps $specifier as the $marker family",
     async ({ specifier, marker }) => {
@@ -195,6 +208,20 @@ const UNKNOWN_FLAG_CASES = [
   { argv: ["recipes", "--unknown"] },
   { argv: ["--help", "--unknown"] },
 ] as const;
+
+describe("shell completion fast path", () => {
+  test.each([
+    { argv: ["__internal:complete", "1", "bash", "1", "lando", "star"], output: "lando-completion 1 none\n" },
+    { argv: ["completion", "bash"], output: "# lando completion 1 bash\n" },
+    { argv: ["meta:completion", "zsh"], output: "#compdef lando\n" },
+  ])("$argv.0 answers without loading Effect, the SDK, a renderer, or a plugin", async ({ argv, output }) => {
+    const result = await runCli(argv, ["--preload", canaryPreload]);
+
+    expect(result.stderr).toBe("");
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toStartWith(output);
+  });
+});
 
 describe("exhaustive level-none fast paths", () => {
   test.each([...NONE_FAST_PATH_CASES])(
@@ -306,7 +333,7 @@ describe("exhaustive level-none fast paths", () => {
     try {
       await Bun.write(
         join(confRoot, "config.yml"),
-        "commandAliases:\n  disabled:\n    - version\n    - recipes\n  custom:\n    shellenv: meta:version\n",
+        "commandAliases:\n  excludes:\n    - version\n    - recipes\n  custom:\n    shellenv: meta:version\n",
       );
       const [version, recipes, shellenv, control, canonical] = await Promise.all([
         run(["version"]),

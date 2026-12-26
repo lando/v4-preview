@@ -46,6 +46,47 @@ test("SQLite snapshot metadata records path and provenance without physical stor
   ).toBe("Some");
 });
 
+test("offline-volume SnapshotMetadata round-trips and rejects mixed fields", () => {
+  const decode = Schema.decodeUnknownOption(SnapshotMetadata);
+  const encode = Schema.encodeSync(SnapshotMetadata);
+  const base = {
+    capture: "offline-volume",
+    service: "database",
+    volumeInstanceId: "vol-gen-1",
+    family: "mysql",
+    recoveryReason: "upgrade",
+  } as const;
+  const withDataVersion = {
+    ...base,
+    recoveryReason: "restore",
+    dataVersion: { label: "MySQL", series: "8.0", source: "record" },
+  } as const;
+
+  for (const input of [base, withDataVersion]) {
+    const decoded = decode(input);
+    expect(decoded._tag).toBe("Some");
+    if (decoded._tag === "Some") {
+      expect(decode(encode(decoded.value))).toEqual(decoded);
+    }
+  }
+
+  expect(decode({ ...base, recoveryReason: "manual" })._tag).toBe("None");
+  expect(decode({ ...base, recoveryReason: "seed" })._tag).toBe("None");
+  expect(decode({ ...base, version: "8.0.46" })._tag).toBe("None");
+  expect(decode({ ...base, imageIdentity: "sha256:image" })._tag).toBe("None");
+  expect(decode({ ...base, path: "data/site.sqlite" })._tag).toBe("None");
+  expect(
+    decode({
+      capture: "offline-volume",
+      service: "appserver",
+      family: "sqlite",
+      path: "data/site.sqlite",
+      version: "3.45.0",
+      recoveryReason: "restore",
+    })._tag,
+  ).toBe("None");
+});
+
 test("derives canonical ownership when an older plan lacks identity", () => {
   // Given
   const root = AbsolutePath.make("/canonical");

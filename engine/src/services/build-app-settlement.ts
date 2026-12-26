@@ -27,8 +27,8 @@ type TaskState =
   | { readonly _tag: "started"; readonly evidence: AppStepStarted }
   | { readonly _tag: "settled"; readonly disposition: AppStepDisposition; readonly dispatched: boolean };
 
-export const makeAppBuildSettlement = (input: AppBuildInput, steps: readonly AppStep[]) => {
-  const parentId = `build-app-${String(input.plan.id)}`;
+export const makeAppBuildSettlement = (input: AppBuildInput, steps: readonly AppStep[], wave = 0) => {
+  const parentId = `build-app-${input.plan.id}${wave === 0 ? "" : `-wave-${wave + 1}`}`;
   const began = performance.now();
   const ledger = new Map<string, TaskState>(steps.map(({ step }) => [step.id, { _tag: "pending" }]));
   const receipts = makeAppBuildReceipts(input);
@@ -67,7 +67,12 @@ export const makeAppBuildSettlement = (input: AppBuildInput, steps: readonly App
     yield* input.events
       .publish(
         disposition.outcome === "succeeded"
-          ? TaskCompleteEvent.make(common)
+          ? TaskCompleteEvent.make({
+              ...common,
+              ...(disposition.taskDisposition === undefined
+                ? {}
+                : { disposition: disposition.taskDisposition }),
+            })
           : TaskFailEvent.make({
               ...common,
               ...(disposition.failure?.exitCode === undefined

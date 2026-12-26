@@ -14,13 +14,28 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  *   service guides do not check the listener, healthcheck, config or readiness.
  * - `lando run --help`: covers the command spec, not the operation or input parser.
  * - 1Password: the guide inspects config without accessing the store.
- * - `lando shell`: the guide runs `lando config`.
  * - The GitHub Actions scheduler, hashFiles, and action-source modules and
  *   `sqlite-recovery-failure.ts`: no guide scenario exercises them.
+ * - `plugins/provider-lando/src/managed-runtime-dir-check.ts`: the check runs only on a
+ *   managed Linux runtime, which no doctor scenario selects.
+ * - `engine/src/host/root-privacy-repair.ts`: setup re-invokes the CLI to apply the repair,
+ *   which the in-process scenario runner cannot do.
+ * - `paths/src/account-database.ts`: the private-group proof needs a group-writable
+ *   directory, and scenarios never create one.
+ * - `engine/src/operations/reclaimable-storage-protection.ts`,
+ *   `plugins/provider-lando/src/private-placement.ts`, and
+ *   `container-runtime/src/podman/reclaimable-storage*.ts`: covered by
+ *   `core/test/live/reclaimable-storage-live.integration.test.ts`, which needs a
+ *   managed Linux runtime no guide scenario selects; the `everyday-commands` case
+ *   stops at the unsupported branch before reading protections.
+ * - `core/src/cli/commands/doctor-missing-app-roots.ts`: its
+ *   `reclaimable-runtime-storage` finding needs a verified managed Linux runtime
+ *   that the doctor-walkthrough guide cannot select; its unit test covers the
+ *   branch with socket fakes.
  *
  * Shared sources without a single home:
  * consolidated domain command-spec modules (app-config, app-exec, app-lifecycle,
- * app-storage, apps-scratch, meta-basic); core/src/cli/commands/scratch.ts;
+ * app-storage, apps, apps-scratch, meta-basic); core/src/cli/commands/scratch.ts;
  * engine/src/scratch-app/owned-cleanup.ts, destroy.ts, identity.ts, landofile.ts,
  * lifecycle-lock.ts, plan.ts, registry.ts, scanner.ts, service.ts, and
  * teardown-evidence.ts; the remaining plugins/service-lando/src/services/php-*.ts files;
@@ -30,9 +45,23 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  */
 export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
+    feature: "app-name",
+    guide: "docs/guides/landofile/app-name-edge-cases.mdx",
+    sources: [
+      "landofile/src/app-name.ts",
+      "engine/src/operations/app-id-collision.ts",
+      "engine/src/operations/renamed-folder-warning.ts",
+    ],
+  },
+  {
     feature: "app-primary-service",
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: ["engine/src/planner/primary-service.ts"],
+  },
+  {
+    feature: "bedrock-recipe",
+    guide: "docs/guides/recipes/wordpress-bedrock.mdx",
+    sources: ["core/src/recipes/builtin/bedrock/source.ts"],
   },
   {
     feature: "build-artifact-dispatch",
@@ -50,9 +79,27 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["engine/src/planner/build-prepare.ts"],
   },
   {
+    feature: "build-secrets",
+    guide: "docs/guides/config/build-secrets.mdx",
+    sources: [
+      "container-runtime/src/authored-build-step.ts",
+      "container-runtime/src/image-build-secrets.ts",
+      "engine/src/planner/authored-build-secrets.ts",
+      "engine/src/planner/build-secret-capabilities.ts",
+      "engine/src/services/build-secrets.ts",
+      "engine/src/services/reserved-build-step.ts",
+      "sdk/src/test/provider-build-secrets.ts",
+    ],
+  },
+  {
     feature: "bun-shell-front-matter",
     guide: "docs/guides/tooling/bun-shell-scripts.mdx",
     sources: ["engine/src/operations/app-config-lint-scripts.ts", "landofile/src/bun-sh-frontmatter.ts"],
+  },
+  {
+    feature: "catalog-tcp-probes",
+    guide: "docs/guides/services/memcached.mdx",
+    sources: ["plugins/service-lando/src/services/_tcp-probe.ts"],
   },
   {
     feature: "cli-cache-refresh",
@@ -85,25 +132,56 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/cli/commands/app-config-translate.ts"],
   },
   {
+    feature: "cli-confirmation",
+    guide: "docs/guides/cli/interactive-prompts.mdx",
+    sources: [
+      "core/src/cli/destructive-policy.ts",
+      "core/src/cli/require-confirmation.ts",
+      "core/src/cli/unattended-run.ts",
+    ],
+  },
+  {
     feature: "cli-create-project",
     guide: "docs/guides/cli/create-project.mdx",
     sources: [
+      "core/src/cli/command-specs/template-trust.ts",
       "core/src/cli/command-specs/templates.ts",
       "core/src/cli/commands/create.ts",
+      "core/src/cli/templates/consent.ts",
+      "core/src/cli/templates/consent-evidence.ts",
+      "core/src/cli/templates/consent-review.ts",
       "core/src/cli/templates/files.ts",
       "core/src/cli/templates/questions.ts",
       "core/src/cli/templates/plan.ts",
       "core/src/cli/templates/project.ts",
       "core/src/cli/templates/merges.ts",
-      "core/src/cli/templates/git-destination.ts",
+      "core/src/cli/templates/destination.ts",
       "core/src/cli/templates/git-source.ts",
+      "core/src/cli/templates/capabilities.ts",
+      "core/src/cli/templates/source.ts",
+      "core/src/cli/templates/lifecycle.ts",
+      "core/src/cli/templates/reviewed-index.ts",
+      "core/src/cli/templates/template-suggestions.ts",
+      "core/src/cli/templates/pipeline.ts",
+      "core/src/cli/templates/plan-digest.ts",
+      "engine/src/templates/consent-receipts.ts",
+      "core/src/cli/templates/existing-project.ts",
+      "core/src/cli/templates/lando-authority.ts",
+      "core/src/cli/templates/lando-part.ts",
+      "core/src/cli/templates/lando-candidate.ts",
+      "core/src/cli/templates/lando-recipe.ts",
+      "core/src/cli/templates/requirements.ts",
       "scaffold/src/template.ts",
     ],
   },
   {
     feature: "cli-exec",
     guide: "docs/guides/cli/exec.mdx",
-    sources: ["core/src/cli/commands/exec.ts"],
+    sources: [
+      "core/src/cli/commands/exec.ts",
+      "container-runtime/src/exec-launch.ts",
+      "container-runtime/src/podman/exec-transport.ts",
+    ],
   },
   {
     feature: "cli-init-source",
@@ -113,7 +191,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "cli-logs",
     guide: "docs/guides/cli/service-logs.mdx",
-    sources: ["core/src/cli/commands/logs.ts"],
+    sources: ["core/src/cli/commands/logs.ts", "engine/src/operations/log-source-availability.ts"],
   },
   {
     feature: "cli-mcp",
@@ -123,7 +201,33 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "cli-poweroff",
     guide: "docs/guides/cli/poweroff.mdx",
-    sources: ["core/src/cli/command-specs/apps.ts"],
+    sources: ["core/src/cli/commands/poweroff.ts", "engine/src/operations/poweroff.ts"],
+  },
+  {
+    feature: "cli-shell-completion",
+    guide: "docs/guides/cli/shell-completion.mdx",
+    sources: [
+      "core/src/cli/completion/*.ts",
+      "core/src/cli/config-key-candidates.ts",
+      "core/src/cli/plugin-command-inputs.ts",
+      "core/src/cli/plugin-command-inputs-file.ts",
+      "core/src/cli/plugin-command-inputs-refresh.ts",
+      "core/src/cli/plugin-command-inputs-store.ts",
+      "core/src/cli/plugin-command-inputs-worker.ts",
+      "engine/src/cache/command-index-cold.ts",
+    ],
+  },
+  {
+    feature: "cli-shell-host-output",
+    guide: "docs/guides/tooling/lando-shell.mdx",
+    sources: [
+      "core/src/cli/host-shell-terminal.ts",
+      "engine/src/services/host-shell-line.ts",
+      "engine/src/services/host-shell-output.ts",
+      "engine/src/services/host-shell-redaction.ts",
+      "engine/src/services/host-shell-repl-protocol.ts",
+      "engine/src/services/host-shell-repl.ts",
+    ],
   },
   {
     feature: "cli-shellenv",
@@ -152,6 +256,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/command-specs/app-lifecycle-input.ts",
       "core/src/cli/commands/web-status.ts",
       "core/src/cli/web-report.ts",
+      "core/src/cli/web-report-storage.ts",
       "core/src/cli/web-reporting.ts",
     ],
   },
@@ -159,6 +264,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "color-selection",
     guide: "docs/guides/cli/verbosity-and-debug.mdx",
     sources: ["core/src/cli/color-selection.ts", "renderer/src/color.ts", "core/src/cli/help-style.ts"],
+  },
+  {
+    feature: "compose-configs",
+    guide: "docs/guides/config/compose-service-block.mdx",
+    sources: ["engine/src/planner/authored-config-mounts.ts", "engine/src/planner/config-definition.ts"],
   },
   {
     feature: "config-lint-system-database",
@@ -182,21 +292,45 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/sql/src/command-paths.ts",
       "plugins/sql/src/command-runtime.ts",
       "plugins/sql/src/command-types.ts",
+      "plugins/sql/src/compression.ts",
+      "plugins/sql/src/confirmation-questions.ts",
+      "plugins/sql/src/dump-adjustments.ts",
+      "plugins/sql/src/dump-completeness.ts",
+      "plugins/sql/src/dump-file.ts",
+      "plugins/sql/src/dump-incompatible.ts",
+      "plugins/sql/src/dump-publication.ts",
+      "plugins/sql/src/dump-source.ts",
+      "plugins/sql/src/dump-target.ts",
       "plugins/sql/src/execute.ts",
+      "plugins/sql/src/families.ts",
+      "plugins/sql/src/mysql-collations.ts",
+      "plugins/sql/src/mysql-sql-modes.ts",
+      "plugins/sql/src/mysql-statement-scanner.ts",
+      "plugins/sql/src/mysql-statement-tokens.ts",
+      "plugins/sql/src/packet-limit.ts",
       "plugins/sql/src/seed-source.ts",
       "plugins/sql/src/seed.ts",
       "plugins/sql/src/snapshot-source.ts",
       "plugins/sql/src/commands/export.ts",
       "plugins/sql/src/commands/import.ts",
       "plugins/sql/src/commands/prune.ts",
+      "plugins/sql/src/commands/recovery-hint.ts",
       "plugins/sql/src/commands/reset.ts",
       "plugins/sql/src/commands/restore.ts",
+      "plugins/sql/src/commands/seed.ts",
       "plugins/sql/src/commands/snapshot.ts",
       "plugins/sql/src/commands/snapshots.ts",
       "core/src/cli/commands/snapshots-gc.ts",
+      "core/src/cli/restore-point-offer.ts",
       "plugins/sql/src/recovery.ts",
       "plugins/sql/src/recovery-target.ts",
       "plugins/sql/src/recovery-adoption.ts",
+      "plugins/sql/src/interrupted-restore.ts",
+      "plugins/sql/src/restore-data-series.ts",
+      "plugins/sql/src/retained-target.ts",
+      "plugins/sql/src/snapshot-compatibility.ts",
+      "plugins/sql/src/stopped-database.ts",
+      "plugins/sql/src/volume-target.ts",
     ],
   },
   {
@@ -235,6 +369,8 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "derived-services",
     guide: "docs/guides/services/derived-services.mdx",
     sources: [
+      "engine/src/lifecycle/activation-waves.ts",
+      "engine/src/operations/activate-user-services.ts",
       "engine/src/operations/service-config-owners.ts",
       "engine/src/planner/clone-draft.ts",
       "engine/src/planner/clone-image.ts",
@@ -259,9 +395,21 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/cli/commands/doctor-git-global-ignore.ts"],
   },
   {
-    feature: "doctor-template-runs",
+    feature: "doctor-private-storage",
     guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
-    sources: ["core/src/cli/commands/doctor-template-runs.ts"],
+    sources: [
+      "core/src/cli/commands/doctor-database-admin-seed.ts",
+      "core/src/cli/commands/doctor-web-report-storage.ts",
+      "core/src/cli/host-changes/root-privacy-change.ts",
+      "core/src/cli/host-changes/root-privacy-doctor.ts",
+      "paths/src/private-group.ts",
+      "paths/src/private-write.ts",
+    ],
+  },
+  {
+    feature: "doctor-template-consents",
+    guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
+    sources: ["core/src/cli/commands/doctor-template-consents.ts"],
   },
   {
     feature: "doctor-unused-volumes",
@@ -274,6 +422,28 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/recipes/builtin/drupal/source.ts", "core/container-helper/scaffold_drupal.go"],
   },
   {
+    feature: "drupal-testing-existing-sites",
+    guide: "docs/guides/recipes/drupal-testing.mdx",
+    sources: [
+      "core/container-helper/scaffold_drupal_composer.go",
+      "core/container-helper/scaffold_drupal_major.go",
+      "core/container-helper/scaffold_drupal_permissions.go",
+      "core/container-helper/scaffold_drupal_site.go",
+      "core/container-helper/scaffold_drupal_state.go",
+    ],
+  },
+  {
+    feature: "dry-run-preview",
+    guide: "docs/guides/tutorial/app-lifecycle.mdx",
+    sources: [
+      "container-runtime/src/podman/service-change.ts",
+      "core/src/cli/commands/preview-changes.ts",
+      "engine/src/operations/preview-changes.ts",
+      "engine/src/operations/service-change-judgment.ts",
+      "sdk/src/schema/app-change-preview.ts",
+    ],
+  },
+  {
     feature: "ephemeral-event-steps",
     guide: "docs/guides/landofile/events.mdx",
     sources: ["engine/src/operations/event-ephemeral-step.ts"],
@@ -283,6 +453,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     guide: "docs/guides/landofile/expressions.mdx",
     sources: [
       "landofile/src/plan-time-template-issues.ts",
+      "sdk/src/database-creds/connection-url.ts",
       "sdk/src/expressions/admission.ts",
       "sdk/src/expressions/cause-text.ts",
       "sdk/src/expressions/parser.ts",
@@ -298,7 +469,12 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "git-global-ignore",
     guide: "docs/guides/install/path-and-setup.mdx",
-    sources: ["engine/src/services/git-global-ignore.ts", "engine/src/services/git-global-ignore-file.ts"],
+    sources: [
+      "core/src/cli/commands/setup/setup-git-ignore-step.ts",
+      "engine/src/services/git-global-ignore.ts",
+      "engine/src/services/git-global-ignore-file.ts",
+      "engine/src/services/git-global-ignore-refusal.ts",
+    ],
   },
   {
     feature: "git-include-locator",
@@ -396,6 +572,33 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "global-rebuild",
+    guide: "docs/guides/global/install-and-bundled-services.mdx",
+    sources: ["engine/src/operations/global-rebuild.ts", "engine/src/operations/global-rebuild-record.ts"],
+  },
+  {
+    feature: "healthy-dependency-exit-watch",
+    guide: "docs/guides/services/wait-for-your-app.mdx",
+    sources: ["container-runtime/src/podman/bring-up.ts"],
+  },
+  {
+    feature: "host-code-approval",
+    guide: "docs/guides/landofile/events.mdx",
+    sources: [
+      "data-mover/src/host-file.ts",
+      "engine/src/operations/event-host-admission.ts",
+      "engine/src/planner/event-host-choices.ts",
+      "engine/src/planner/planned-host-code.ts",
+      "engine/src/project-approval/plan-exposure.ts",
+      "engine/src/project-approval/host-code-lint.ts",
+      "engine/src/project-approval/host-code.ts",
+      "engine/src/project-approval/outside-files.ts",
+      "landofile/src/event-commands.ts",
+      "landofile/src/event-host-data.ts",
+      "landofile/src/host-code.ts",
+    ],
+  },
+  {
     feature: "landofile-author-packages",
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: ["landofile/src/author-modules.ts", "landofile/src/ts-loader.ts"],
@@ -420,6 +623,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: [
       "engine/src/operations/app-config-write.ts",
+      "engine/src/operations/app-config-write-findings.ts",
       "engine/src/config-write/app-config-file.ts",
       "engine/src/config-write/mutation.ts",
       "engine/src/config-write/publish.ts",
@@ -441,6 +645,20 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["landofile/src/template-render.ts"],
   },
   {
+    feature: "landofile-variants",
+    guide: "docs/guides/landofile/your-landofile.mdx",
+    sources: [
+      "landofile/src/variants.ts",
+      "sdk/src/landofile/variant-path.ts",
+      "engine/src/config-write/variant-target.ts",
+    ],
+  },
+  {
+    feature: "library-app-handle",
+    guide: "docs/guides/library/embedding-runtime.mdx",
+    sources: ["engine/src/app/handle.ts", "engine/src/app/remote-confirmation.ts"],
+  },
+  {
     feature: "macos-loopback-forwarder-inspection",
     guide: "docs/guides/subsystems/proxy-traefik.mdx",
     sources: [
@@ -450,6 +668,18 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/proxy-traefik/src/loopback-forwarder-plist.ts",
       "plugins/proxy-traefik/src/loopback-forwarder-readiness.ts",
       "plugins/proxy-traefik/src/loopback-forwarder-script.ts",
+    ],
+  },
+  {
+    feature: "orphaned-data-root-reclaim",
+    guide: "docs/guides/cli/everyday-commands.mdx",
+    sources: [
+      "engine/src/operations/apps-gc.ts",
+      "engine/src/operations/orphaned-data-roots.ts",
+      "engine/src/operations/reclaimable-storage.ts",
+      "engine/src/operations/reclaimable-storage-schema.ts",
+      "container-runtime/src/data-root-resources.ts",
+      "container-runtime/src/data-root-state.ts",
     ],
   },
   {
@@ -465,6 +695,16 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "php-baseline",
+    guide: "docs/guides/services/php-customization.mdx",
+    sources: ["plugins/service-lando/src/services/php-baseline.ts"],
+  },
+  {
+    feature: "php-composer",
+    guide: "docs/guides/tooling/composer-php.mdx",
+    sources: ["plugins/service-lando/src/services/php-composer-tooling.ts"],
+  },
+  {
     feature: "php-composer-cache",
     guide: "docs/guides/tooling/php-composer-workflows.mdx",
     sources: ["plugins/service-lando/src/services/php-composer-cache.ts"],
@@ -473,6 +713,17 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "php-eol",
     guide: "docs/guides/services/php-version-matrix.mdx",
     sources: ["engine/src/operations/php-eol.ts"],
+  },
+  {
+    feature: "php-extensions",
+    guide: "docs/guides/services/php-customization.mdx",
+    sources: [
+      "plugins/service-lando/src/services/php-composer-extension-hint.ts",
+      "plugins/service-lando/src/services/php-extension-catalog.ts",
+      "plugins/service-lando/src/services/php-extensions.ts",
+      "plugins/service-lando/src/services/php-pecl-build.ts",
+      "plugins/service-lando/src/services/php-prerequisites.ts",
+    ],
   },
   {
     feature: "php-settings",
@@ -486,14 +737,21 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
-    feature: "php-upload-limits",
-    guide: "docs/guides/services/php-upload-limits.mdx",
-    sources: ["plugins/service-lando/src/services/php-baseline.ts"],
-  },
-  {
     feature: "php-xdebug",
     guide: "docs/guides/tooling/xdebug-phpstorm.mdx",
     sources: ["plugins/service-lando/src/services/php-xdebug.ts"],
+  },
+  {
+    feature: "php-xhprof",
+    guide: "docs/guides/tooling/xhprof-xhgui.mdx",
+    sources: [
+      "plugins/service-lando/src/profile/**/*.ts",
+      "plugins/service-lando/src/services/_xhprof-collector.ts",
+      "plugins/service-lando/src/services/php-xhprof.ts",
+      "plugins/service-lando/src/services/xhgui.ts",
+      "plugins/service-lando/src/app-features/xhgui.ts",
+      "sdk/src/schema/services/xhgui.ts",
+    ],
   },
   {
     feature: "phpunit-env-shadow",
@@ -506,6 +764,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: [
       "core/src/cli/command-specs/meta-plugin.ts",
       "core/src/cli/commands/plugin-add-trust.ts",
+      "core/src/cli/commands/plugin-remove.ts",
       "core/src/cli/commands/plugin-git.ts",
       "core/src/cli/commands/update-plugins.ts",
     ],
@@ -518,8 +777,12 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/commands/plugin-build.ts",
       "core/src/cli/commands/plugin-publish.ts",
       "core/src/cli/commands/plugin-test.ts",
+      "core/src/cli/plugin-invocation-consent.ts",
+      "core/src/cli/run-output-machine.ts",
+      "core/src/cli/run-output.ts",
       "core/src/plugins/authoring-kit/catalog.ts",
       "core/src/plugins/authoring-kit/closure.ts",
+      "core/src/plugins/authoring-kit/command-warnings.ts",
       "core/src/plugins/authoring-kit/dependencies.ts",
       "core/src/plugins/authoring-kit/descriptor.ts",
       "core/src/plugins/authoring-kit/exclusive.ts",
@@ -555,6 +818,20 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/subsystems/scanner/redactor.ts",
       "engine/src/subsystems/scanner/scan-target.ts",
     ],
+  },
+  {
+    feature: "private-file-copies",
+    guide: "docs/guides/config/compose-service-block.mdx",
+    sources: [
+      "container-runtime/src/private-copy-store.ts",
+      "container-runtime/src/private-file-mounts.ts",
+      "paths/src/private-mounts.ts",
+    ],
+  },
+  {
+    feature: "process-user-identity",
+    guide: "docs/guides/services/file-ownership.mdx",
+    sources: ["engine/src/planner/process-user.ts"],
   },
   {
     feature: "project-agent-skills",
@@ -606,11 +883,45 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/recipes/git-source.ts"],
   },
   {
+    feature: "recipe-live-options",
+    guide: "docs/guides/recipes/recipe-options.mdx",
+    sources: ["core/src/recipes/init-pipeline/encoding.ts", "sdk/src/recipes/select-variants.ts"],
+  },
+  {
+    feature: "recipe-web-defaults",
+    guide: "docs/guides/recipes/statamic-workflow.mdx",
+    sources: ["core/src/recipes/builtin/source-web.ts"],
+  },
+  {
+    feature: "registry-mirrors",
+    guide: "docs/guides/config/corporate-network-trust.mdx",
+    sources: ["sdk/src/schema/registry-mirrors.ts"],
+  },
+  {
+    feature: "router-dynamic-file-escaping",
+    guide: "docs/guides/proxy/route-shorthand.mdx",
+    sources: ["plugins/proxy-traefik/src/dynamic-yaml.ts"],
+  },
+  {
     feature: "router-file-watcher-diagnostics",
     guide: "docs/guides/global/doctor-walkthrough.mdx",
     sources: [
       "plugins/proxy-traefik/src/doctor-watcher.ts",
       "plugins/proxy-traefik/src/watcher-diagnostics.ts",
+    ],
+  },
+  {
+    feature: "router-https-upgrade",
+    guide: "docs/guides/services/router-and-scanner.mdx",
+    sources: ["plugins/proxy-traefik/src/https-upgrade.ts"],
+  },
+  {
+    feature: "router-inside-app-networks",
+    guide: "docs/guides/subsystems/service-dns.mdx",
+    sources: [
+      "engine/src/global-app/app-networks.ts",
+      "engine/src/lifecycle/router-networks.ts",
+      "plugins/proxy-traefik/src/entrypoints.ts",
     ],
   },
   {
@@ -647,6 +958,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "scratch-fork",
     guide: "docs/guides/scratch/fork-existing-app.mdx",
     sources: [
+      "engine/src/project-approval/scratch-approval.ts",
       "engine/src/scratch-app/fork-author-dependencies.ts",
       "engine/src/scratch-app/fork-author-layout.ts",
       "engine/src/scratch-app/fork-copy.ts",
@@ -691,6 +1003,39 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["sdk/src/test/plan-fixtures.ts"],
   },
   {
+    feature: "secret-checks",
+    guide: "docs/guides/config/secret-stores.mdx",
+    sources: ["engine/src/operations/secret-check.ts", "engine/src/services/needed-secrets.ts"],
+  },
+  {
+    feature: "secret-commands",
+    guide: "docs/guides/config/secrets-in-commands.mdx",
+    sources: [
+      "landofile/src/unsupported-secret-reference.ts",
+      "sdk/src/landofile/secret-reference-advice.ts",
+    ],
+  },
+  {
+    feature: "secret-files",
+    guide: "docs/guides/config/secret-files.mdx",
+    sources: [
+      "container-runtime/src/app-secret-files.ts",
+      "container-runtime/src/container-secrets.ts",
+      "container-runtime/src/secret-file-targets.ts",
+      "container-runtime/src/secret-files.ts",
+      "engine/src/operations/stale-secret-files.ts",
+      "engine/src/planner/authored-secret-files.ts",
+      "engine/src/planner/secret-file-capabilities.ts",
+      "engine/src/project-approval/reviewed-secret-files.ts",
+      "engine/src/services/secret-file-content.ts",
+      "redaction/src/container-values.ts",
+      "redaction/src/delivered-secrets.ts",
+      "sdk/src/schema/compose-grants.ts",
+      "sdk/src/schema/secret-files.ts",
+      "sdk/src/test/provider-secret-files.ts",
+    ],
+  },
+  {
     feature: "secret-literal-lint",
     guide: "docs/guides/config/secret-stores.mdx",
     sources: ["landofile/src/lint-secret-literals.ts"],
@@ -708,7 +1053,12 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "service-ca-trust",
     guide: "docs/guides/config/corporate-network-trust.mdx",
-    sources: ["plugins/service-lando/src/features/security.ts"],
+    sources: [
+      "engine/src/planner/app-no-proxy.ts",
+      "engine/src/services/no-proxy.ts",
+      "engine/src/services/service-proxy.ts",
+      "plugins/service-lando/src/features/security.ts",
+    ],
   },
   {
     feature: "service-certs",
@@ -750,6 +1100,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "service-go",
     guide: "docs/guides/services/go.mdx",
     sources: ["plugins/service-lando/src/services/go.ts"],
+  },
+  {
+    feature: "service-image-volumes",
+    guide: "docs/guides/tutorial/app-lifecycle.mdx",
+    sources: ["container-runtime/src/volume-lifetime.ts", "core/src/cli/commands/info-storage-render.ts"],
   },
   {
     feature: "service-localstack",
@@ -802,7 +1157,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "service-mysql",
     guide: "docs/guides/services/mysql.mdx",
-    sources: ["plugins/service-lando/src/services/mysql.ts"],
+    sources: [
+      "plugins/service-lando/src/services/_database-cnf.ts",
+      "plugins/service-lando/src/services/mysql.ts",
+      "sdk/src/settings/mysql-cnf.ts",
+    ],
   },
   {
     feature: "service-nginx",
@@ -848,7 +1207,12 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "service-postgres",
     guide: "docs/guides/services/postgres.mdx",
-    sources: ["plugins/service-lando/src/services/postgres.ts"],
+    sources: [
+      "engine/src/operations/data-migration.ts",
+      "plugins/service-lando/src/services/_postgres-conf.ts",
+      "plugins/service-lando/src/services/_postgres-migration.ts",
+      "plugins/service-lando/src/services/postgres.ts",
+    ],
   },
   {
     feature: "service-python",
@@ -920,9 +1284,22 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["plugins/service-lando/src/services/varnish.ts"],
   },
   {
+    feature: "setup-network-offer",
+    guide: "docs/guides/config/corporate-network-trust.mdx",
+    sources: [
+      "core/src/cli/commands/setup/setup-network-ca.ts",
+      "core/src/cli/commands/setup/setup-network-offer.ts",
+    ],
+  },
+  {
     feature: "start-local-overrides",
     guide: "docs/guides/tutorial/app-lifecycle.mdx",
     sources: ["engine/src/operations/start-warnings.ts"],
+  },
+  {
+    feature: "startup-readiness-supervision",
+    guide: "docs/guides/services/wait-for-your-app.mdx",
+    sources: ["engine/src/operations/service-readiness-supervision.ts"],
   },
   {
     feature: "storage-list",
@@ -976,12 +1353,52 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["templates/hugo/template.yml", "templates/hugo/files/**"],
   },
   {
+    feature: "template-mailpit",
+    guide: "templates/mailpit/README.mdx",
+    sources: ["templates/mailpit/template.yml"],
+  },
+  {
+    feature: "template-mean",
+    guide: "templates/mean/README.mdx",
+    sources: ["templates/mean/template.yml", "templates/mean/files/**"],
+  },
+  {
     feature: "template-plugin",
     guide: "templates/plugin/README.mdx",
     sources: [
       "templates/plugin/template.yml",
       "templates/plugin/files/**",
       "core/src/cli/templates/plugin.ts",
+    ],
+  },
+  {
+    feature: "template-rails",
+    guide: "templates/rails/README.mdx",
+    sources: ["templates/rails/template.yml", "templates/rails/files/**"],
+  },
+  {
+    feature: "template-redis",
+    guide: "templates/redis/README.mdx",
+    sources: ["templates/redis/template.yml"],
+  },
+  {
+    feature: "tooling-consent",
+    guide: "docs/guides/tooling/flags-and-args.mdx",
+    sources: ["engine/src/operations/tooling-consent.ts"],
+  },
+  {
+    feature: "tooling-data-binding",
+    guide: "docs/guides/tooling/flags-and-args.mdx",
+    sources: [
+      "sdk/src/landofile/shell-context.ts",
+      "sdk/src/landofile/shell-insertion.ts",
+      "sdk/src/landofile/lowered-secret.ts",
+      "sdk/src/landofile/shell-dialect.ts",
+      "landofile/src/tooling-shell-binding.ts",
+      "landofile/src/tooling-raw-placement.ts",
+      "engine/src/tooling/argument-placement.ts",
+      "engine/src/tooling/task-shape.ts",
+      "engine/src/tooling/step-runner.ts",
     ],
   },
   {
@@ -993,6 +1410,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/routed-alias-policy.ts",
       "core/src/cli/unindexed-alias-route.ts",
     ],
+  },
+  {
+    feature: "user-app-destroy",
+    guide: "docs/guides/tutorial/app-lifecycle.mdx",
+    sources: ["core/src/cli/command-specs/app-destroy.ts"],
   },
   {
     feature: "user-app-info",
@@ -1015,5 +1437,10 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/container-helper/scaffold_wordpress_plugin_sync.go",
       "core/container-helper/scaffold_wordpress_plugin_sync_record.go",
     ],
+  },
+  {
+    feature: "wordpress-recipe",
+    guide: "docs/guides/recipes/wordpress-workflow.mdx",
+    sources: ["core/src/recipes/builtin/source-wordpress.ts", "core/src/recipes/builtin/wordpress/source.ts"],
   },
 ];

@@ -98,7 +98,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -702,9 +701,7 @@ const makeStartLayer = (
     Layer.succeed(
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
-        resolveAppliedPlan: (root) =>
-          Effect.sync(() => [...recordedPlans.values()].find((applied) => applied.root === root)),
-        resolveTeardownEvidence: (root) =>
+        appliedState: (root) =>
           Effect.sync(() => {
             const applied = [...recordedPlans.values()].find((plan) => plan.root === root);
             return applied === undefined
@@ -1031,9 +1028,7 @@ const makeAutoStartLayer = async (options: {
     Layer.succeed(
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
-        resolveAppliedPlan: (root) =>
-          Effect.sync(() => [...recordedPlans.values()].find((applied) => applied.root === root)),
-        resolveTeardownEvidence: (root) =>
+        appliedState: (root) =>
           Effect.sync(() => {
             const applied = [...recordedPlans.values()].find((plan) => plan.root === root);
             return applied === undefined
@@ -1383,7 +1378,7 @@ describe("lando start", () => {
       message: "route cleanup failed",
       proxyId: "recording",
       remediation:
-        "Install or repair the `recording` router plugin and ensure `defaultRouterService` points at an installed id.",
+        "Install or repair the `recording` router plugin and ensure `defaultRouter` points at an installed id.",
     });
     const providerCleanupFailure = new ProviderUnavailableError({
       providerId: "lando",

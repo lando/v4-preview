@@ -1,0 +1,3 @@
+services:
+  web:
+    type: node:22

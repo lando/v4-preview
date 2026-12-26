@@ -1,0 +1,4 @@
+name: add-redis-demo
+services:
+  web:
+    type: node:22

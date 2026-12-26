@@ -130,14 +130,13 @@ export const makeGlobalLifecycleFixture = (
     appliedPlansFor: () => Effect.sync(plans),
     readAppliedPlanStrict: ({ id, provider }) =>
       Effect.sync(() => plans().find((plan) => plan.id === id && plan.provider === provider)),
-    resolveAppliedPlan: () => Effect.sync(() => applied),
-    resolveTeardownEvidence: () =>
+    appliedState: () =>
       Effect.sync(() =>
         applied === undefined ? { kind: "absent" as const } : { kind: "applied" as const, plan: applied },
       ),
   });
   const config = Schema.decodeUnknownSync(GlobalConfig)({
-    defaultProviderId: "lando",
+    defaultProvider: "lando",
     userDataRoot: directory,
   });
   const configService = ConfigService.of({

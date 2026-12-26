@@ -59,7 +59,17 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       { name: "appserver", type: "php:8.3" },
       { name: "database", type: "mariadb" },
     ],
-    expectedTooling: ["wp", "wp-install", "wp-replace-url", "composer"],
+    expectedTooling: ["wp", "wp-config", "wp-install", "wp-replace-url", "create-project"],
+  },
+  {
+    recipe: "bedrock",
+    answers: { name: "bedrock-app", php: "8.3", redis: "true" },
+    expectedServices: [
+      { name: "appserver", type: "php:8.3" },
+      { name: "database", type: "mariadb" },
+      { name: "cache", type: "redis" },
+    ],
+    expectedTooling: ["wp", "wp-install", "wp-replace-url", "create-project"],
   },
   {
     recipe: "laravel",
@@ -69,6 +79,7 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       database: "postgres:16",
       worker: "true",
       scheduler: "true",
+      redis: "true",
     },
     expectedServices: [
       { name: "appserver", type: "php:8.3" },
@@ -77,7 +88,7 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       { name: "node", type: "node:22" },
       { name: "worker", type: "php:8.3" },
     ],
-    expectedTooling: ["artisan", "composer", "create-project"],
+    expectedTooling: ["artisan", "create-project"],
   },
   {
     recipe: "symfony",
@@ -85,9 +96,8 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
     expectedServices: [
       { name: "appserver", type: "php:8.3" },
       { name: "database", type: "postgres:16" },
-      { name: "cache", type: "redis" },
     ],
-    expectedTooling: ["console", "composer", "create-project"],
+    expectedTooling: ["console", "create-project"],
   },
   {
     recipe: "lamp",
@@ -96,7 +106,7 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       { name: "appserver", type: "php:8.3" },
       { name: "database", type: "mariadb:11.4" },
     ],
-    expectedTooling: ["composer", "create-project", "php"],
+    expectedTooling: ["create-project", "php"],
   },
   {
     recipe: "lemp",
@@ -106,7 +116,7 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       { name: "appserver", type: "php:8.3" },
       { name: "database", type: "mariadb" },
     ],
-    expectedTooling: ["composer", "create-project", "php"],
+    expectedTooling: ["create-project", "php"],
   },
   {
     recipe: "drupal",
@@ -158,7 +168,7 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       { name: "appserver", type: "php:8.3" },
       { name: "database", type: "mariadb:11.4" },
     ],
-    expectedTooling: ["wp", "composer", "wordpress-plugin-sync", "phpunit"],
+    expectedTooling: ["wp", "wordpress-plugin-sync", "phpunit"],
   },
   {
     recipe: "node-api",
@@ -176,7 +186,7 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       { name: "appserver", type: "php:8.3" },
       { name: "database", type: "mariadb:11.4" },
     ],
-    expectedTooling: ["bee", "composer", "create-project", "php"],
+    expectedTooling: ["bee", "create-project", "php"],
   },
   {
     recipe: "craft",
@@ -185,7 +195,7 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       { name: "appserver", type: "php:8.3" },
       { name: "database", type: "mariadb:11.4" },
     ],
-    expectedTooling: ["craft", "craft-install", "composer", "create-project", "php"],
+    expectedTooling: ["craft", "craft-install", "create-project", "php"],
   },
   {
     recipe: "joomla",
@@ -194,7 +204,7 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       { name: "appserver", type: "php:8.3" },
       { name: "database", type: "mariadb:11.4" },
     ],
-    expectedTooling: ["joomla", "composer", "create-project", "php"],
+    expectedTooling: ["joomla", "create-project", "php"],
   },
   {
     recipe: "mean",
@@ -297,6 +307,7 @@ describe("BUILTIN_RECIPE_DECOMPOSERS — bundled set", () => {
     const required = [
       "node-postgres",
       "wordpress",
+      "bedrock",
       "laravel",
       "symfony",
       "lamp",

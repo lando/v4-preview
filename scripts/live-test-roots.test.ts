@@ -2,9 +2,10 @@ import { expect, spyOn, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { TEST_ROOT_ENV_KEYS } from "@lando/engine/testing/temp-root-retirement";
+import { TEMP_ROOT_DIRECTORY_MARKER, TEST_ROOT_ENV_KEYS } from "@lando/engine/testing/temp-root-retirement";
 import { resolveLandoRoots } from "@lando/paths";
-import { MissingLiveTestBinaryError, runWithLiveTestRoots } from "./live-test-roots.ts";
+import { LiveTestBinaryError } from "./live-test-binary.ts";
+import { runWithLiveTestRoots } from "./live-test-roots.ts";
 
 const socketEnv = {
   LANDO_TEST_PODMAN_SOCKET: "/unused-fake.sock",
@@ -146,7 +147,7 @@ test.each([
   [7, false, 7],
   [0, true, 1],
   [7, true, 7],
-] as const)("run exits %i with retirement failure=%s (combined status %i)", async (code, fails, combined) => {
+] as const)("run exits %d with retirement failure=%p (combined status %d)", async (code, fails, combined) => {
   let reaped = false;
   let retirements = 0;
   const diagnostic = spyOn(console, "error").mockImplementation(() => undefined);
@@ -162,6 +163,7 @@ test.each([
         try {
           expect(reaped).toBe(true);
           retirements++;
+          expect(await readdir(directory)).toContain(TEMP_ROOT_DIRECTORY_MARKER);
           for (const key of TEST_ROOT_ENV_KEYS) expect(dirname(env[key] ?? "")).toBe(directory);
           expect(dirname(env.LANDO_SHELL_PROFILE ?? "")).toBe(directory);
           expect(dirname(env.GIT_CONFIG_GLOBAL ?? "")).toBe(directory);
@@ -246,7 +248,8 @@ test.each([
   const base = await mkdtemp(join(tmpdir(), "lando-live-binary-"));
   try {
     const override = await binary(base);
-    const path = override ?? resolve(base, "core/dist/lando");
+    const path =
+      override ?? resolve(base, process.platform === "win32" ? "core/dist/lando.exe" : "core/dist/lando");
     const { LANDO_SCENARIO_E2E_BINARY: _binary, ...env } = socketEnv;
     const error = await runWithLiveTestRoots(
       {
@@ -258,7 +261,7 @@ test.each([
       mustNotRun("retire"),
       mustNotRun("prepare"),
     ).catch((cause: unknown) => cause);
-    expect(error).toBeInstanceOf(MissingLiveTestBinaryError);
+    expect(error).toBeInstanceOf(LiveTestBinaryError);
     // The message names the checked path and marks when the override chose it.
     const source = override === undefined ? "" : " (LANDO_SCENARIO_E2E_BINARY)";
     expect(error).toMatchObject({ reason, path, message: expect.stringContaining(`${path}${source} `) });
@@ -290,6 +293,54 @@ test("retire command with a missing binary exits 2 without posix_spawn and leave
     expect(stderr).not.toContain("posix_spawn");
     expect(stderr).not.toContain("ENOENT");
     expect(await readdir(directory)).toContain("keep");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+const runRetireCommand = (directory: string, cwd: string, extra: readonly string[] = []) =>
+  Bun.spawnSync({
+    cmd: [process.execPath, join(import.meta.dir, "live-test-roots.ts"), "retire", directory, ...extra],
+    cwd,
+    env: {
+      ...process.env,
+      LANDO_TEST_PODMAN_SOCKET: "/unused-fake.sock",
+      LANDO_SCENARIO_E2E_BINARY: process.execPath,
+    },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+
+test.each(["", "   ", "."])(
+  "retire command rejects %j without deleting the working directory",
+  async (directory) => {
+    const cwd = await mkdtemp(join(tmpdir(), "lando-live-retire-cwd-"));
+    await writeFile(join(cwd, "keep.txt"), "keep");
+    try {
+      const child = runRetireCommand(directory, cwd);
+      expect(child.exitCode).toBe(directory.trim() === "" ? 2 : 1);
+      const output = `${child.stdout.toString()}\n${child.stderr.toString()}`;
+      expect(output).toContain(directory.trim() === "" ? "usage:" : "current working directory");
+      expect(await readdir(cwd)).toEqual(["keep.txt"]);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  },
+);
+
+test("retire command rejects extra arguments and unexpected directory contents", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "lando-live-retire-unexpected-"));
+  await mkdir(join(directory, "lando_user_data_root"));
+  await writeFile(join(directory, "keep.txt"), "keep");
+  try {
+    const extra = runRetireCommand(directory, import.meta.dir, ["extra"]);
+    expect(extra.exitCode).toBe(2);
+    expect(extra.stderr.toString()).toContain("usage:");
+
+    const unexpected = runRetireCommand(directory, import.meta.dir);
+    expect(unexpected.exitCode).toBe(1);
+    expect(unexpected.stdout.toString()).toContain("unexpected entries (keep.txt)");
+    expect((await readdir(directory)).sort()).toEqual(["keep.txt", "lando_user_data_root"]);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

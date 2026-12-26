@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { containerHelperTestOptions } from "@lando/container-runtime/testing/exec-supervision";
-import { bringDown, bringUp, exec, makePodmanApiClient, pullImage } from "@lando/provider-lando";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
+import { bringDown, bringUp, exec, makePodmanApiClient } from "@lando/provider-lando";
 import {
   TRAEFIK_DIAGNOSTICS_COMMAND,
   TRAEFIK_DIAGNOSTICS_CONTAINER_DIR,
@@ -103,6 +104,8 @@ const traefikStartScript = [
   "--log.level=INFO",
   "--entrypoints.web.address=:80",
   "--entrypoints.websecure.address=:443",
+  "--entrypoints.web-published.address=127.0.0.1:8081",
+  "--entrypoints.websecure-published.address=127.0.0.1:8082",
   `--providers.file.directory=${TRAEFIK_DYNAMIC_CONFIG_DIR}`,
   "--providers.file.watch=false",
 ].join(" ");
@@ -194,9 +197,7 @@ export const startProxyDiagnosticsStack = async (socketPath: string): Promise<Pr
   };
 
   try {
-    for (const image of new Set([NGINX_DEFAULT_IMAGE, TRAEFIK_DIAGNOSTICS_IMAGE, TRAEFIK_IMAGE])) {
-      await Effect.runPromise(pullImage(api, image));
-    }
+    await Effect.runPromise(acquirePlanImages(plan, api));
     const helperOptions = await Effect.runPromise(containerHelperTestOptions(api));
     const applied = await Effect.runPromise(bringUp(plan, { api, ...helperOptions }));
     expect(applied.changed).toBe(true);

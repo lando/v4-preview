@@ -114,7 +114,7 @@ test("cache hits prepare declarations but skip apply and application-only decodi
         return true;
       }),
     ),
-    apply: (ctx) => Effect.sync(() => ctx.forEachSelected((service) => service.addEnv("APP_ONLY", "ready"))),
+    apply: (ctx) => Effect.sync(() => ctx.forEachMutable((service) => service.addEnv("APP_ONLY", "ready"))),
   };
   const type: ServiceType = {
     id: "prepared-cache",
@@ -153,9 +153,11 @@ test("cache hits prepare declarations but skip apply and application-only decodi
     Effect.map(PluginRegistry, (base) =>
       PluginRegistry.of({
         ...base,
-        loadServiceFeature: (id) => {
+        loadServiceFeature: (id, requestedBy) => {
           calls.serviceLoads++;
-          return id === ssh.id ? Effect.succeed(ssh) : base.loadServiceFeature(id);
+          return id === ssh.id
+            ? Effect.succeed({ definition: ssh, pluginId: plugin.name })
+            : base.loadServiceFeature(id, requestedBy);
         },
         loadAppFeature: (id) => {
           calls.appLoads++;
@@ -171,6 +173,7 @@ test("cache hits prepare declarations but skip apply and application-only decodi
         Effect.gen(function* () {
           return yield* planApp(
             {
+              purpose: "create",
               landofile: yield* compileTestLandofile(
                 {
                   name: "prepared-cache",

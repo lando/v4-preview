@@ -1,16 +1,20 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
 import type { LandofileShape } from "@lando/sdk/schema";
+import { testCaPem } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { listenerContracts } from "../src/service-type-facts.ts";
+import { acquireForwardProxy } from "./support/forward-proxy.ts";
 import { acquireListenerApp } from "./support/listener-cli.ts";
 import {
   listenerDiagnosticJourneys,
   runListenerDiagnosticJourney,
 } from "./support/listener-diagnostic-journeys.ts";
 import { matrixFixtures } from "./support/listener-matrix-fixtures.ts";
-import { observeMatrixListener } from "./support/listener-matrix-observation.ts";
+import { observeInjectedTrust, observeMatrixListener } from "./support/listener-matrix-observation.ts";
 
 const strict = process.env.LANDO_TEST_LISTENER_MATRIX_STRICT === "1";
 // Dozens of serial live boots outlast the PR services job; only the nightly (strict) or an explicit opt-in runs them.
@@ -47,7 +51,12 @@ const missing = [
 ];
 
 describe.serial("bundled service listener matrix", () => {
-  beforeAll(() => {
+  let caRoot = "";
+  let caFile = "";
+  beforeAll(async () => {
+    caRoot = await mkdtemp(join(tmpdir(), "lando-listener-ca-"));
+    caFile = join(caRoot, "corporate.pem");
+    await writeFile(caFile, testCaPem(1));
     if (selected.length === 0) throw new Error("Listener matrix family filter selected no enabled cases");
     const families = new Set(matrixFixtures.map((item) => item.contract.split("/")[0]));
     const unknown = filter?.filter((family) => !families.has(family)) ?? [];
@@ -62,7 +71,8 @@ describe.serial("bundled service listener matrix", () => {
       console.warn(message);
     }
   });
-  afterAll(() => {
+  afterAll(async () => {
+    await rm(caRoot, { recursive: true, force: true });
     if (!enabled) return;
     console.log(
       `SERVICE_LISTENER_MATRIX completed=${completed.length}/${expectedIds.length} cases=${completed.join(",")}`,
@@ -86,22 +96,33 @@ describe.serial("bundled service listener matrix", () => {
           Effect.scoped(
             Effect.gen(function* () {
               // Given: a unique app and the catalog image's normal startup, unless application-owned.
-              const app = yield* acquireListenerApp(socket.socketPath);
+              // A moved case also runs behind a corporate proxy with an injected CA, on the same start.
+              const proxy = item.moved ? yield* acquireForwardProxy : undefined;
+              const app = yield* acquireListenerApp(
+                socket.socketPath,
+                proxy === undefined
+                  ? undefined
+                  : {
+                      tls: { ca: { certs: [caFile] } },
+                      outboundProxy: { http: proxy.url, https: proxy.url },
+                      serviceDefaults: { outboundProxy: { inherit: true } },
+                    },
+              );
               for (const [name, source] of Object.entries(item.fixture.files ?? {}))
                 yield* Effect.promise(() => Bun.write(join(app.root, name), source));
               const services = {
                 subject: {
                   appMount: false,
                   home: false,
-                  certs: false,
+                  tls: { cert: false },
                   ...item.fixture.service,
                   ...(item.moved ? { port } : {}),
                   ...(family === "minio" && minioImage ? { image: minioImage } : {}),
                 },
                 ...(family === "varnish"
-                  ? { backend: { type: "nginx", appMount: "/app", home: false, certs: false } }
+                  ? { backend: { type: "nginx", appMount: "/app", home: false, tls: { cert: false } } }
                   : {}),
-                ...(family === "adminer" ? { db: { type: "postgres:16", certs: false } } : {}),
+                ...(family === "adminer" ? { db: { type: "postgres:16", tls: { cert: false } } } : {}),
               } satisfies NonNullable<typeof LandofileShape.Encoded.services>;
               // When: the compiled CLI plans and starts the service on its default or moved port.
               const started = yield* app.start({ services });
@@ -113,6 +134,8 @@ describe.serial("bundled service listener matrix", () => {
               ).toBe(true);
               // Then: the actual subject-container sockets match the planned listener and only allowed secondaries.
               yield* observeMatrixListener(app, { contract, family, port });
+              if (proxy !== undefined)
+                yield* observeInjectedTrust(app, { ca: testCaPem(1), proxy: proxy.serviceUrl });
             }).pipe(Effect.timeout("10 minutes")),
           ),
         );

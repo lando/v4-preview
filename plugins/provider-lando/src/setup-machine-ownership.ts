@@ -28,9 +28,10 @@ type PriorOwnership = RecordedMachineOwnership | { readonly unverifiedPath: stri
 export const providerStatePath = (stateDir: string): string =>
   `${stateDir.replace(/\/+$/u, "")}/provider-lando/setup-state.json`;
 
-export const readExistingMachineOwnership = Effect.fnUntraced(function* (
+/** The saved setup state: undefined when there is none, null when it is not JSON. */
+export const readSetupState = Effect.fnUntraced(function* (
   stateDir: string,
-): Effect.fn.Return<PriorOwnership, ProviderUnavailableError> {
+): Effect.fn.Return<unknown, ProviderUnavailableError> {
   const raw = yield* Effect.tryPromise({
     try: () => readFile(providerStatePath(stateDir), "utf8"),
     catch: (cause) =>
@@ -49,18 +50,33 @@ export const readExistingMachineOwnership = Effect.fnUntraced(function* (
   );
   if (raw === undefined) return undefined;
 
-  let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    return JSON.parse(raw);
   } catch (cause) {
     if (!(cause instanceof SyntaxError)) return yield* Effect.die(cause);
-    return { unverifiedPath: providerStatePath(stateDir) };
+    return null;
   }
+});
 
-  const decoded = Schema.decodeUnknownResult(SetupMachineOwnership)(parsed);
+export const readExistingMachineOwnership = Effect.fnUntraced(function* (
+  stateDir: string,
+): Effect.fn.Return<PriorOwnership, ProviderUnavailableError> {
+  const state = yield* readSetupState(stateDir);
+  if (state === undefined) return undefined;
+  const decoded = Schema.decodeUnknownResult(SetupMachineOwnership)(state);
   return Result.isSuccess(decoded)
     ? decoded.success.machine
     : { unverifiedPath: providerStatePath(stateDir) };
+});
+
+/** When the machine Lando recorded as its own was created, or undefined when it has none. */
+export const recordedMachineCreatedAt = Effect.fnUntraced(function* (
+  stateDir: string,
+): Effect.fn.Return<string | undefined, ProviderUnavailableError> {
+  const ownership = yield* readExistingMachineOwnership(stateDir);
+  return ownership !== undefined && "createdByLando" in ownership && ownership.createdByLando
+    ? ownership.createdAt
+    : undefined;
 });
 
 export const reportUnverifiedOwnership = (

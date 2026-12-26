@@ -314,16 +314,17 @@ The container user writes reports and `package-lock.json`. With this root-run im
 lando exec e2e -- sh -c 'rm -rf /app/playwright-report /app/test-results'
 ```
 
-`lando destroy -y` removes the app containers and app-owned networks, but keeps source files and reports on the host. It also keeps the service's `node_modules` volume:
+`lando destroy --keep-data` removes the app containers and app-owned networks, but keeps source files and reports on the host. It also keeps the service's `node_modules` volume:
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-Only add `--volumes` when you want to delete the app's persistent volumes too. You'll need to reinstall dependencies after starting again.
+Omit `--keep-data` only when you want to delete the app's persistent volumes too. You'll need to reinstall dependencies after starting again.
 
 ## Keep developing with Node
 
+- [Run Cypress end-to-end tests against your app](./node-cypress.mdx) for a Cypress setup on the same pattern
 - [Run TypeScript on a Node service](./node-typescript.mdx) for typecheck and unit tests on `web`
 - [Reach services by name](../subsystems/service-dns.mdx) for which hostname to use where
 - [Add Node.js](./node.mdx) for version inference and `globals`

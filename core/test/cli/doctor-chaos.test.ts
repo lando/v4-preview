@@ -10,6 +10,7 @@ import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { LandoPluginModule, PluginDoctorCheckContribution } from "@lando/sdk/plugins";
 import { type GlobalConfig, PluginManifest, ProviderId } from "@lando/sdk/schema";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, type Context, Deferred, Effect, Exit, Fiber, Layer, Option, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import type { DoctorSectionResult } from "../../src/cli/commands/doctor.ts";
@@ -33,7 +34,7 @@ const SHORT_BUDGET_ENV = { LANDO_DOCTOR_SECTION_BUDGET_MS: "1000" } as const;
 
 const buildConfigService = (): Context.Service.Shape<typeof ConfigService> => {
   const config: GlobalConfig = {
-    defaultProviderId: ProviderId.make("lando"),
+    defaultProvider: ProviderId.make("lando"),
     telemetry: { enabled: false },
   } as GlobalConfig;
   const load = Effect.succeed(config);
@@ -268,6 +269,7 @@ describe("doctor chaos: provider path", () => {
       ),
     );
     const runtimeLayer = Layer.mergeAll(
+      PrivateFileAccessService.layer,
       layersFor(statusRegistry(TestRuntimeProvider.getStatus)),
       Layer.succeed(
         PluginRegistryLayer.PluginRegistry,
@@ -646,9 +648,11 @@ describe("doctor chaos: plugin-contributed checks", () => {
             ],
           }),
         );
-        yield* Deferred.await(pluginStarted);
-        yield* TestClock.adjust("800 millis");
+        // Looking for a silent engine reaches the provider first, and gives up after a quarter of the budget.
         yield* Deferred.await(providerStarted);
+        yield* TestClock.adjust("250 millis");
+        yield* Deferred.await(pluginStarted);
+        yield* TestClock.adjust("550 millis");
         yield* TestClock.adjust("200 millis");
         return yield* Fiber.join(fiber);
       }).pipe(Effect.provide(layers), Effect.provide(TestClock.layer())),

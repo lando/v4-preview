@@ -114,7 +114,7 @@ const forbiddenRouteSites = [
     ["events", "post-start", 0, "vars", "site"],
   ],
   [
-    { events: { "post-start": [{ command: "app:info", flags: { site: publicUrl } }] } },
+    { events: { "post-start": [{ lando: "app:info", flags: { site: publicUrl } }] } },
     ["events", "post-start", 0, "flags", "site"],
   ],
   [
@@ -194,7 +194,7 @@ describe("landofile load-time route hostname expressions", () => {
   test("keeps an app/proxy hostname template unevaluated", async () => {
     await withApp(async (appRoot) => {
       // Given
-      const hostname = "{{ app.name }}.{{ proxy.defaultDomain }}";
+      const hostname = "{{ app.name }}.{{ router.defaultDomain }}";
       const value = {
         services: {
           appserver: {

@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { ServiceFeatureError } from "@lando/sdk/errors";
-import { PortablePath, ProviderId, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import { PortablePath, ProviderId, ServiceName } from "@lando/sdk/schema";
 import type { ServiceFeatureDefinition } from "@lando/sdk/services";
 import { Cause, Effect, Option } from "effect";
+import type { PreFinalizationServicePlan } from "../../src/services/draft.ts";
 import { type BaseSeed, type ComposeServiceInput, composeService } from "../../src/services/feature.ts";
 
 const base: BaseSeed = {
@@ -15,6 +16,7 @@ const base: BaseSeed = {
 };
 
 const inputFor = (features: ReadonlyArray<ServiceFeatureDefinition>): ComposeServiceInput => ({
+  appName: "myapp",
   base: { ...base, defaultFeatures: [] },
   baseKind: "lando",
   appRoot: "/tmp/lando-app",
@@ -23,8 +25,9 @@ const inputFor = (features: ReadonlyArray<ServiceFeatureDefinition>): ComposeSer
   features: features.map((definition) => ({ id: definition.id, definition })),
 });
 
-const composeOnce = (features: ReadonlyArray<ServiceFeatureDefinition>): Promise<ServicePlan> =>
-  Effect.runPromise(composeService(inputFor(features)));
+const composeOnce = (
+  features: ReadonlyArray<ServiceFeatureDefinition>,
+): Promise<PreFinalizationServicePlan> => Effect.runPromise(composeService(inputFor(features)));
 
 describe("composeService", () => {
   test("rejects a feature that claims an authored build step id", async () => {

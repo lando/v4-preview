@@ -54,7 +54,7 @@ the Composer project (`drupal/cms`) and its bundled install profile / recipes.
 ## Generated services
 
 - `appserver`: `php:8.4`, `webroot: web`, `allowOverride: true`, with a first-start scaffold step. A root artifact step installs Git for the pinned SVG Image source. Database credentials are injected as environment variables.
-- `database`: `mariadb` or `postgres` (prompt: `database`).
+- `database` defaults to `mariadb:11.4`. Choose MariaDB (10.11, 11.4, 11.8), MySQL (8.0, 8.4, 9.7), or PostgreSQL (16 through 19).
 
 ## Generated tooling
 
@@ -75,4 +75,6 @@ the Composer project (`drupal/cms`) and its bundled install profile / recipes.
   it with `mglaman/phpstan-drupal` and writes `phpstan.neon.dist` (level 1, same
   directories). The task passes the nearest PHPStan config to `analyse`, because
   PHPStan only looks in its working directory.
-- `lando drupal-cms-install`: Install Drupal CMS 2 using the drupal_cms_starter recipe with wired database credentials.
+- `lando drupal-cms-install`: Install Drupal CMS 2 with the
+  drupal_cms_starter recipe and wired database credentials, replacing any existing
+  site database. Lando asks first; pass `--yes` to skip the question.

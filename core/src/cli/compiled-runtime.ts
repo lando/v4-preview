@@ -8,6 +8,7 @@ import type { CompletedCommandResult, ProjectedFailure } from "@lando/sdk/comman
 import type { ConfigError, LandoRuntimeBootstrapError } from "@lando/sdk/errors";
 import type { CommandCompletion } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
+import { collectSensitiveInputTokens } from "@lando/sdk/secrets";
 import type { EventService, Renderer } from "@lando/sdk/services";
 import { Effect, type Layer, type Schema, type Tracer } from "effect";
 import type { CliInvocationContext } from "../runtime/invocation-context";
@@ -16,10 +17,12 @@ import { type BugReportContext, type RendererMode, formatBugReport } from "./bug
 import type { CliInvocationSnapshot } from "./command-lifecycle";
 import type { RenderedResult } from "./diagnostic-report";
 import { type CliOutputSelection, DEFAULT_CLI_OUTPUT_SELECTION } from "./invocation-selections";
+import { withDispatcherSelectionFlags } from "./invocation-summary";
 import { landoRenderer } from "./renderer/bundled-renderers";
 import { type RenderContext, runWithRendererHandling } from "./renderer-boundary";
 import { DEFAULT_RENDERER_MODE } from "./renderer-selection";
 import { EmptyResultSchema, type LandoCommandSpec } from "./spec/command-spec";
+import { formatFlagDefsForCommand } from "./spec/format-capabilities";
 
 export { emitJsonListModeIfRequested } from "./invocation-selections";
 export type { CompiledCommandInput } from "./spec/command-spec";
@@ -52,7 +55,7 @@ export const commandErrorMessage = (
   failure: ProjectedFailure,
   commandId = "cli:unknown",
   redactor?: Redactor,
-  invocation?: Pick<CliInvocationContext, "env" | "coldConfig">,
+  invocation?: Pick<CliInvocationContext, "env" | "coldConfig" | "io">,
   usage = false,
   rendererMode: RendererMode = DEFAULT_RENDERER_MODE,
 ): string => {
@@ -62,7 +65,7 @@ export const commandErrorMessage = (
     context,
     rendererMode,
     ...(redactor === undefined ? {} : { redactor }),
-    ...(invocation === undefined ? {} : { sourceEnv: invocation.env }),
+    ...(invocation === undefined ? {} : { hostEnv: invocation.env, io: invocation.io }),
     ...(usage ? { usage } : {}),
   });
 };
@@ -134,6 +137,7 @@ export interface RunCompiledCommandOptions<A, R> {
   readonly formatError?: LandoCommandSpec["formatError"];
   readonly resultSchema?: Schema.Codec<unknown, unknown>;
   readonly redactionTokens?: (value: A) => ReadonlyArray<string>;
+  readonly extraRedactionTokens?: ReadonlyArray<string>;
   readonly streamingMode?: "live";
   readonly preCommand?: boolean;
   /** A pre-command usage failure: exits 2 and the human report omits log locations. */
@@ -159,7 +163,29 @@ export const runCompiledCommand = <A, E, R, RE>(
   const commandId = options.commandId ?? spec?.id ?? options.invocation?.commandId ?? "cli:unknown";
   const resultFormat = selections.resultFormat;
   const rendererMode = selections.rendererMode;
-  const invocation = options.invocation;
+  const baseInvocation = options.invocation;
+  const flagDefinitions =
+    baseInvocation?.flagDefinitions ?? (spec === undefined ? undefined : formatFlagDefsForCommand(spec));
+  const argDefinitions = baseInvocation?.argDefinitions ?? spec?.args;
+  const invocation =
+    baseInvocation === undefined
+      ? undefined
+      : {
+          ...(options.selections === undefined
+            ? baseInvocation
+            : withDispatcherSelectionFlags(baseInvocation, options.selections)),
+          ...(flagDefinitions === undefined ? {} : { flagDefinitions }),
+          ...(argDefinitions === undefined ? {} : { argDefinitions }),
+        };
+  const sensitiveFlagTokens = [
+    ...(options.extraRedactionTokens ?? []),
+    ...(invocation === undefined
+      ? []
+      : [
+          ...collectSensitiveInputTokens(invocation.flags, invocation.flagDefinitions),
+          ...collectSensitiveInputTokens(invocation.args, invocation.argDefinitions),
+        ]),
+  ];
 
   const effectiveRuntime =
     options.preCommand === true ||
@@ -206,6 +232,7 @@ export const runCompiledCommand = <A, E, R, RE>(
     resultSchema: options.resultSchema ?? spec?.resultSchema ?? EmptyResultSchema,
     ...(options.preCommand === true ? {} : compiledCommandTransportOptions(spec, options.streamingMode)),
     ...(redactionTokens === undefined ? {} : { redactionTokens }),
+    ...(sensitiveFlagTokens.length === 0 ? {} : { extraRedactionTokens: sensitiveFlagTokens }),
     ...(projectResultKeys === undefined ? {} : { projectResultKeys }),
     ...(jqExpression === undefined ? {} : { jqExpression }),
     ...(documentOutput ? { documentOutput: true } : {}),

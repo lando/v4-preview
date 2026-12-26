@@ -79,7 +79,7 @@ test.each([
   ).toEqual([["x-a"], ["x-b"]]);
 });
 
-test("lint reports build argument secrets as load failures with safe runtime guidance", async () => {
+test("lint reports build argument secrets as load failures with build secret guidance", async () => {
   // Given
   const file = join(root, ".lando.yml");
   const path = ["services", "app", "build", "args", "TOKEN"];
@@ -99,7 +99,7 @@ test("lint reports build argument secrets as load failures with safe runtime gui
       path,
       reason: "unsupported-secret-reference",
       message: expect.stringContaining("image history"),
-      suggestion: expect.stringContaining("services.app.environment.TOKEN"),
+      suggestion: expect.stringContaining("services.app.build.secrets"),
       source: { file, layer: "canonical", path },
     },
   ]);
@@ -154,15 +154,21 @@ test("does not reinterpret a failed lando expression as semver", async () => {
   expect((await failure())._tag).toBe("ConfigExpressionError");
 });
 
-test("reports tooling include failures from both declaration forms", async () => {
+test("reports tooling include failures from each layer", async () => {
   await writeFile(
     join(root, ".lando.yml"),
     "name: aggregate\nincludes:\n  - kind: tooling\n    source: ./t1.yml\n",
   );
-  await writeFile(join(root, ".lando.local.yml"), "toolingIncludes:\n  docs:\n    file: ./t2.yml\n");
+  await writeFile(
+    join(root, ".lando.local.yml"),
+    "includes:\n  - source: ./t2.yml\n    kind: tooling\n    namespace: docs\n",
+  );
   const error = await failure();
   if (error._tag !== "LandofileLoadError") throw error;
-  expect(error.failures).toMatchObject([{ path: ["includes", 0] }, { path: ["toolingIncludes", "docs"] }]);
+  expect(error.failures).toMatchObject([
+    { path: ["includes", 0], layer: "canonical" },
+    { path: ["includes", 0], layer: "local" },
+  ]);
 });
 
 test("retains fragment findings from loaded files alongside every include failure", async () => {
@@ -316,16 +322,16 @@ test("attributes max depth to the crossing entry and still loads a shallower sib
 test("records every over-depth tooling sibling at its own authored entry", async () => {
   await writeFile(
     join(root, ".lando.yml"),
-    "name: aggregate\ntoolingIncludes:\n  tasks:\n    file: ./a0.yml\n",
+    "name: aggregate\nincludes:\n  - source: ./a0.yml\n    kind: tooling\n    namespace: tasks\n",
   );
   for (let index = 0; index < 8; index++)
     await writeFile(
       join(root, `a${index}.yml`),
-      `toolingIncludes:\n  next:\n    file: ./a${index + 1}.yml\n`,
+      `includes:\n  - source: ./a${index + 1}.yml\n    kind: tooling\n    namespace: next\n`,
     );
   await writeFile(
     join(root, "a8.yml"),
-    "toolingIncludes:\n  first:\n    file: ./first.yml\n  second:\n    file: ./second.yml\n",
+    "includes:\n  - source: ./first.yml\n    kind: tooling\n    namespace: first\n  - source: ./second.yml\n    kind: tooling\n    namespace: second\n",
   );
   const error = await failure();
   expect(error._tag).toBe("LandofileLoadError");
@@ -336,13 +342,13 @@ test("records every over-depth tooling sibling at its own authored entry", async
       _tag: "LandofileIncludeError",
       kind: "max-depth",
       file: join(root, "a8.yml"),
-      path: ["toolingIncludes", "first"],
+      path: ["includes", 0],
     },
     {
       _tag: "LandofileIncludeError",
       kind: "max-depth",
       file: join(root, "a8.yml"),
-      path: ["toolingIncludes", "second"],
+      path: ["includes", 1],
     },
   ]);
 });
@@ -403,24 +409,28 @@ test("records a corrupt shared lock once and still visits local siblings in ever
 test("continues nested tooling siblings after an incompatible entry", async () => {
   await writeFile(
     join(root, ".lando.yml"),
-    "name: aggregate\ntoolingIncludes:\n  tasks:\n    file: ./tasks.yml\n",
+    "name: aggregate\nincludes:\n  - source: ./tasks.yml\n    kind: tooling\n    namespace: tasks\n",
   );
   await writeFile(
     join(root, "tasks.yml"),
-    "toolingIncludes:\n  invalid:\n    file: ./a.yml\n    dir: forbidden\n  missing:\n    file: ./b.yml\n",
+    "includes:\n  - source: ./a.yml\n    kind: tooling\n    namespace: invalid\n    dir: forbidden\n  - source: ./b.yml\n    kind: tooling\n    namespace: missing\n",
   );
   const error = await failure();
   if (error._tag !== "LandofileLoadError") throw error;
   expect(error.failures).toMatchObject([
-    { _tag: "LandofileIncludeError", file: join(root, "tasks.yml"), path: ["toolingIncludes", "invalid"] },
-    { _tag: "LandofileIncludeError", file: join(root, "tasks.yml"), path: ["toolingIncludes", "missing"] },
+    {
+      _tag: "LandofileValidationError",
+      file: join(root, "tasks.yml"),
+      issues: [{ path: ["includes", 0, "dir"] }],
+    },
+    { _tag: "LandofileIncludeError", file: join(root, "tasks.yml"), path: ["includes", 1] },
   ]);
 });
 
 test("does not diagnose a collision against an incomplete tooling contribution", async () => {
   await writeFile(
     join(root, "a.yml"),
-    "toolingIncludes:\n  missing:\n    file: ./absent.yml\ntooling:\n  shared: first\n",
+    "includes:\n  - source: ./absent.yml\n    kind: tooling\n    namespace: missing\ntooling:\n  shared: first\n",
   );
   await writeFile(join(root, "b.yml"), "tooling:\n  shared: second\n");
   const recorder = createLoadFailureRecorder();

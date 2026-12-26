@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sqliteHelperImage } from "@lando/container-runtime/data-plane";
+import { sqliteSnapshotStore } from "@lando/data-mover/snapshot-paths";
 import { makeLandoPaths } from "@lando/paths";
 import {
   SqlCommandFailedError,
@@ -16,7 +17,6 @@ import * as DiskStateStore from "@lando/state-store/service";
 import { Cause, Effect, Exit, Option } from "effect";
 import { mutateSqlite } from "../src/sqlite-mutation.ts";
 import { sqliteMutationPrelude } from "../src/sqlite-mutation-control.ts";
-import { sqliteSnapshotStore } from "../src/sqlite-path.ts";
 import { FakeRestoreError } from "./support/errors.ts";
 import { cleanupSqlTestDeps } from "./support/fakes.ts";
 import { makeRetentionTestDeps } from "./support/retention-store.ts";
@@ -127,8 +127,10 @@ const fixture = async (
     ...f.deps,
     ...(mode === "retention-failure" ? { pruneSnapshots: () => Effect.fail(new FakeRestoreError()) } : {}),
     inspect,
-    waitForReady: () =>
-      mode === "readiness-failure" ? Effect.fail("service readiness failed") : Effect.void,
+    waitForReady: (...services: readonly string[]) =>
+      mode === "readiness-failure" && services.length > 0
+        ? Effect.fail("service readiness failed")
+        : Effect.void,
     plan: {
       ...f.deps.plan,
       services: {
@@ -203,9 +205,7 @@ test("SQLite retains a 5000 ms busy timeout while holding one EXCLUSIVE connecti
 
 test("SQLite mutations suspend the exact running container and resume after catalogued recovery", async () => {
   const f = await fixture("success");
-  const result = await Effect.runPromise(
-    executeSqliteCommand(f.deps, { action: "reset", yes: true }, f.target),
-  );
+  const result = await Effect.runPromise(executeSqliteCommand(f.deps, { action: "reset" }, f.target));
   expect(f.transitions).toEqual(["suspend", "resume"]);
   const [snapshot] = await f.snapshots();
   expect(result.recoverySnapshotId).toBe(snapshot?.id);
@@ -223,9 +223,7 @@ test("SQLite warns when older recovery snapshots cannot be pruned after a comple
   const f = await fixture("retention-failure");
 
   // When: the mutation completes and its catalogue write succeeds.
-  const result = await Effect.runPromise(
-    executeSqliteCommand(f.deps, { action: "reset", yes: true }, f.target),
-  );
+  const result = await Effect.runPromise(executeSqliteCommand(f.deps, { action: "reset" }, f.target));
 
   // Then: the reset succeeds and one coded warning names the service, operation, and kept snapshot.
   expect(result.recoverySnapshotId).toBeDefined();
@@ -244,9 +242,7 @@ test("SQLite warns when older recovery snapshots cannot be pruned after a comple
 
 test("SQLite initializes missing targets without advertising a recovery snapshot", async () => {
   const f = await fixture("missing");
-  const result = await Effect.runPromise(
-    executeSqliteCommand(f.deps, { action: "reset", yes: true }, f.target),
-  );
+  const result = await Effect.runPromise(executeSqliteCommand(f.deps, { action: "reset" }, f.target));
   expect(result.recoverySkipped).toBe("database-missing");
   expect(result.recoverySnapshotId).toBeUndefined();
   expect(await f.snapshots()).toEqual([]);
@@ -278,9 +274,7 @@ for (const mode of [
 ] as const) {
   test(`SQLite resumes after ${mode} and preserves the correct recovery evidence`, async () => {
     const f = await fixture(mode);
-    const exit = await Effect.runPromiseExit(
-      executeSqliteCommand(f.deps, { action: "reset", yes: true }, f.target),
-    );
+    const exit = await Effect.runPromiseExit(executeSqliteCommand(f.deps, { action: "reset" }, f.target));
     if (!Exit.isFailure(exit)) throw new Error("Expected mutation failure");
     const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
     expect(f.transitions).toEqual(["suspend", "resume"]);
@@ -307,7 +301,7 @@ for (const mode of [
       expect(error.remediation).toContain("Recovery was captured but not catalogued");
       const path = error.recoveryFile;
       if (path === undefined) throw new Error("Missing retained recovery file path");
-      expect(path.endsWith(".tar")).toBe(true);
+      expect(path.endsWith(".tar.zst")).toBe(true);
       expect(await Bun.file(path).exists()).toBe(true);
     } else expect(error).toBe("suspend failed after stopping");
   });

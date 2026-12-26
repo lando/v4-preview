@@ -13,6 +13,7 @@ import { migrateAppliedInit } from "./applied-init-migrate.ts";
 import { migrateAppliedNames } from "./applied-names-migrate.ts";
 import { visitAppliedNetworkVocabulary } from "./applied-network-vocabulary.ts";
 import { projectHistoricalAppliedPlan } from "./applied-primary-migrate.ts";
+import { PROJECT_USER_MAPPING_EXTENSION_KEY } from "./project-user-realization.ts";
 
 /**
  * Durable applied-plan frame version: v9 added keepAlive intent; v10 RouteText descriptors; v12
@@ -24,8 +25,17 @@ import { projectHistoricalAppliedPlan } from "./applied-primary-migrate.ts";
  * v20 adds an optional bind syncOwner (a generated job's bind realized by another service's sync volume)
  * and the generated-job file-sync policy reason.
  * v21 adds optional fresh-volume root initialization intent on volume mounts.
+ * v22 adds the required resolved main-process identity `ServicePlan.processUser`.
+ * v23 adds optional `ServicePlan.documentRoot`.
+ * v24 adds the `innodb-dictionary-header` union member on `ServiceDataVersionRecord`.
+ * v25 adds optional `ServicePlan.keyValueEndpoint`.
+ * v26 adds optional `ServicePlan.secretFiles` and `ServicePlan.buildSecrets`: where each secret goes and
+ * what it is read from.
+ * v27 adds the scratch-app file-sync policy reason.
+ * v28 adds optional `imageVersion` and `imageId` on `ServiceDataVersion.series`, the image a service was
+ * applied with, and lets `series.upgrade` be a migration. Older records leave the image unknown.
  */
-export const APPLIED_STATE_VERSION = 21;
+export const APPLIED_STATE_VERSION = 28;
 
 const APP_MOUNT_KEY = "app-mount";
 
@@ -268,6 +278,39 @@ const isMigratableVersion = (version: number): boolean =>
 const isAppId = Schema.is(Schema.toEncoded(AppId));
 const decodePlan = Schema.decodeUnknownOption(AppliedAppPlan);
 
+// Preserve the old create decision rather than applying today's planner precedence.
+const legacyProcessUser = (service: Record<string, unknown>): unknown => {
+  const projectUser = service.projectUser;
+  const extensions = service.extensions;
+  if (
+    isPlainRecord(extensions) &&
+    extensions[PROJECT_USER_MAPPING_EXTENSION_KEY] === "image-renumber" &&
+    isPlainRecord(projectUser) &&
+    typeof projectUser.name === "string" &&
+    /^[0-9]+$/u.test(projectUser.name) &&
+    typeof projectUser.uid === "number" &&
+    typeof projectUser.gid === "number"
+  )
+    return { source: "project-user", user: `${projectUser.uid}:${projectUser.gid}` };
+  const user = service.user;
+  return typeof user === "string" && user.length > 0 ? { source: "user", user } : { source: "image" };
+};
+
+const projectLegacyProcessUsers = (raw: unknown): unknown => {
+  if (!isPlainRecord(raw)) return raw;
+  const services = raw.services;
+  if (!isPlainRecord(services)) return raw;
+  let changed = false;
+  const next = Object.fromEntries(
+    Object.entries(services).map(([name, service]) => {
+      if (!isPlainRecord(service) || service.processUser !== undefined) return [name, service];
+      changed = true;
+      return [name, { ...service, processUser: legacyProcessUser(service) }];
+    }),
+  );
+  return changed ? { ...raw, services: next } : raw;
+};
+
 /**
  * State-store `onVersionMismatch` migrator for a single applied `AppPlanBase`.
  * Receives the raw frame payload and stamped version; returns a decoded plan or
@@ -293,7 +336,8 @@ export const migrateAppliedPlanWithCoordinate = (
   if (typeof migrated === "string") return migrated;
   // v17 frames already name their primary at plan level and were written without events.
   const projected = fromVersion < 17 ? projectHistoricalAppliedPlan(migrated) : migrated;
-  return Option.getOrElse(decodePlan(projected), () => "plan");
+  const withProcessUser = fromVersion < 22 ? projectLegacyProcessUsers(projected) : projected;
+  return Option.getOrElse(decodePlan(withProcessUser), () => "plan");
 };
 
 export const migrateAppliedPlan = (raw: unknown, fromVersion: number): AppliedAppPlan | null => {

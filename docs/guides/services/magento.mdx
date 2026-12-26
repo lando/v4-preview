@@ -27,10 +27,7 @@ services:
     type: "php:8.4"
     webroot: pub
     allowOverride: true
-    build:
-      artifact:
-        - "apt-get update && apt-get install -y --no-install-recommends libxml2-dev libxslt1-dev && rm -rf /var/lib/apt/lists/*"
-        - "docker-php-ext-install -j\"$(nproc)\" ftp soap sockets xsl"
+    extensions: [ftp, soap, sockets, xsl]
     ini:
       memory_limit: 2G
   database:
@@ -105,7 +102,7 @@ lando composer show mage-os/product-community-edition
 lando exec appserver -- test -f /app/bin/magento
 ```
 
-The package version should be `3.6.0`, all platform requirements should pass, and `bin/magento` should exist. Don't bypass a missing extension with `--ignore-platform-reqs`. The build steps add `ftp`, `soap`, `sockets`, and `xsl` to Lando's stock PHP image, which already ships `bcmath`; Composer checks the installed packages against the complete PHP extension set.
+The package version should be `3.6.0`, all platform requirements should pass, and `bin/magento` should exist. Don't bypass a missing extension with `--ignore-platform-reqs`. `extensions:` adds `ftp`, `soap`, `sockets`, and `xsl` to Lando's stock PHP image, which already loads `bcmath`; Composer checks the installed packages against the complete PHP extension set. If it names a missing extension, [add it to the list](./php-customization.mdx#add-a-php-extension).
 
 Magento needs write access to `app/etc`, `generated`, `pub/media`, `pub/static`, `var`, and `vendor`. The project user lets Composer, Magento tooling, and PHP web workers share ownership on Linux with the default managed provider, so this setup needs no ownership transfer or group-write workaround. Check access as the same account that serves PHP:
 
@@ -297,7 +294,7 @@ This command checks PHP style, not whether the module works or its XML is valid.
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.4\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"webroot\":\\s*\"pub\",\\s*\"allowOverride\":\\s*true" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "ftp soap sockets xsl" } }} />
+      <Verify command="lando app:config --jq .result.landofile.services.appserver.extensions" expect={{ stdout: "[\"ftp\",\"soap\",\"sockets\",\"xsl\"]\n" }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"ini\":\\s*\\{\"memory_limit\":\\s*\"2G\"\\}" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"search\":\\s*\\{[^}]*\"type\":\\s*\"opensearch\"" } }} />
@@ -316,16 +313,16 @@ This command checks PHP style, not whether the module works or its XML is valid.
 To pause the app, run `lando stop`. It keeps the containers, and the cron sidecar stops with them. To remove its containers and networks, run:
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-By default, the database and OpenSearch volumes remain. Run `lando start` when you want to use the store again; Magento cron starts with it.
+With `--keep-data`, the database and OpenSearch volumes remain. Run `lando start` when you want to use the store again; Magento cron starts with it.
 
-Adding `--volumes` permanently deletes those volumes. It doesn't remove the application files or `app/etc/env.php` from your project. Back up anything you need before deleting data; for a clean reinstall, use a new empty project directory rather than rerunning `setup:install` against leftover configuration.
+Omitting `--keep-data` permanently deletes those volumes. It doesn't remove the application files or `app/etc/env.php` from your project. Back up anything you need before deleting data; for a clean reinstall, use a new empty project directory rather than rerunning `setup:install` against leftover configuration.
 
 ## Next
 
-- [Customize PHP](./php-customization.mdx) for build steps, PHP settings, and database clients
+- [Customize PHP](./php-customization.mdx) for more extensions, PHP settings, and database clients
 - [Add OpenSearch](./opensearch.mdx) for the search service on its own
 - [Add MariaDB](./mariadb.mdx) for credentials and connection details
 - [Run scheduled jobs](./schedule.mdx) for more `schedule:` jobs, users, and timezones

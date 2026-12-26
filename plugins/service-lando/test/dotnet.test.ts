@@ -87,6 +87,7 @@ describe("dotnet ServiceType", () => {
     const plan = await planDotnetService(dotnetServiceType, { type: "dotnet" });
 
     expect(plan.command).toEqual(["tail", "-f", "/dev/null"]);
+    expect(plan.entrypoint).toEqual([]);
     expect(plan.listenerAuthority).toMatchObject({ owner: "application", keepAlive: true });
     expect(plan.environment.ASPNETCORE_HTTP_PORTS).toBe("5000");
     expect(String(plan.workingDirectory)).toBe("/app");
@@ -111,7 +112,7 @@ describe("dotnet ServiceType", () => {
   test("resolves certificates and NuGet cache metadata", async () => {
     const resolution = await resolveDotnetService(dotnetServiceType, { type: "dotnet" });
 
-    expect(resolution.normalizedConfig.certs).toBe(true);
+    expect(resolution.normalizedConfig.tls?.cert).toBe(true);
     expect(resolution.normalizedConfig.storage).toContainEqual({
       store: "lando-cache-nuget",
       target: "/root/.nuget/packages",
@@ -135,6 +136,7 @@ describe("dotnet ServiceType", () => {
       { kind: "internal", port: 8123, protocol: "http", name: "api", primary: true },
     ]);
     expect(plan.command).toEqual(["dotnet", "watch"]);
+    expect(plan.entrypoint).toBeUndefined();
     expect(plan.listenerAuthority).not.toHaveProperty("keepAlive");
     expect(plan.environment.ASPNETCORE_HTTP_PORTS).toBe("8123");
     expect(plan.user).toBe("1000:1000");

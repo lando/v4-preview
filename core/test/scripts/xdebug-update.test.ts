@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { type XdebugFetch, refreshXdebugPins } from "../../../scripts/update-xdebug.ts";
+import type { ReleaseFetch } from "../../../scripts/pecl-release.ts";
+import { refreshXdebugPins } from "../../../scripts/update-xdebug.ts";
 import { type XdebugPins, parseXdebugPhpRange, xdebugTarballUrl } from "../../../scripts/xdebug-pins.ts";
 
 const phpRangeXml = (min: string, max: string) =>
@@ -30,7 +31,7 @@ test("chooses newest compatible stable first despite GitHub prerelease flags, th
     [xdebugTarballUrl("3.6.0"), await tarball("8.1.0", "8.5.0")],
     [xdebugTarballUrl("3.5.0"), await tarball("8.1.0", "8.5.99")],
   ]);
-  const request: XdebugFetch = async (url) =>
+  const request: ReleaseFetch = async (url) =>
     url.startsWith("https://api.github.com/")
       ? Response.json(releases)
       : new Response(assets.get(url), { status: assets.has(url) ? 200 : 404 });
@@ -61,7 +62,7 @@ test.each([true, false])(
   "stops after stable coverage; missing PHP 8.6 coverage fails (covered: %s)",
   async (covered) => {
     const asset = await tarball("8.1.0", covered ? "8.6.99" : "8.5.99");
-    const request: XdebugFetch = async (url) => {
+    const request: ReleaseFetch = async (url) => {
       if (url.startsWith("https://api.github.com/"))
         return Response.json([{ tag_name: "3.6.0" }, ...(covered ? [{ tag_name: "3.5.0" }] : [])]);
       return url === xdebugTarballUrl("3.6.0") ? new Response(asset) : new Response(null, { status: 404 });
@@ -96,7 +97,7 @@ test.each([
   [200, "SHA-256 mismatch"],
   [404, "HTTP 404"],
 ] as const)(
-  "rejects an unverifiable current pin before release discovery (HTTP %s)",
+  "rejects an unverifiable current pin before release discovery (HTTP %p)",
   async (status, reason) => {
     const url = xdebugTarballUrl("3.6.0");
     const previous: XdebugPins = {
@@ -106,7 +107,7 @@ test.each([
       },
     };
     const asset = await tarball("8.1.0", "8.6.99");
-    const request: XdebugFetch = async (requestedUrl) => {
+    const request: ReleaseFetch = async (requestedUrl) => {
       if (requestedUrl !== url) throw new Error(`Unexpected fetch: ${requestedUrl}`);
       return new Response(asset, { status });
     };
@@ -120,7 +121,7 @@ test.each([
 
 test("skips a broken candidate with a warning and still selects an older compatible release", async () => {
   const good = await tarball("8.1.0", "8.6.99");
-  const request: XdebugFetch = async (url) => {
+  const request: ReleaseFetch = async (url) => {
     if (url.startsWith("https://api.github.com/"))
       return Response.json([{ tag_name: "3.7.0" }, { tag_name: "3.6.0" }]);
     if (url === xdebugTarballUrl("3.7.0")) return new Response("not a tarball");

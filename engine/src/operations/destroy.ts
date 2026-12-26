@@ -15,6 +15,7 @@ import {
   type FilePermissionError,
   type LandofileLoadExpressionError,
 } from "@lando/sdk/errors";
+import { appIdentityKey } from "@lando/sdk/schema";
 import {
   type AppPlanner,
   type DataMover,
@@ -28,6 +29,7 @@ import {
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 import { type ResolvedAppTarget, resolveDesiredAppTarget } from "../landofile/app-resolution.ts";
+import { retireAppRecords } from "../lifecycle/app-records.ts";
 import { TeardownProvider, resolveAppPlacement } from "../providers/app-placement.ts";
 import { BuildOwner } from "../services/build-owner.ts";
 import { removeAppBuildOutput } from "../services/build-transcript-cleanup.ts";
@@ -43,6 +45,8 @@ import { prepareDestroyFileSync } from "./destroy-file-sync.ts";
 import { prepareDestroyOwners } from "./destroy-owners.ts";
 import { planUserTeardown } from "./destroy-plan.ts";
 import { withMissingDestroyRoot } from "./destroy-resolution.ts";
+import { ownedSnapshots, snapshotLeftoverRoots } from "./destroy-snapshots.ts";
+import { workerRecordsForRoot } from "./missing-root-records.ts";
 import { type RetirementReceipt, prepareSupersededRealizations } from "./superseded-realizations.ts";
 
 export type DestroyAppError = SdkDestroyAppError | ComposeKeyRejectedError | LandofileLoadExpressionError;
@@ -52,6 +56,7 @@ type DestroyAppServices =
   | AppPlanner
   | DataMover
   | EventService
+  | FileSystem
   | LandofileService
   | PathsService
   | PrivateFileAccessService
@@ -154,7 +159,7 @@ export const destroyApp = Effect.fn("AppOperation.destroy")(
             message: "The explicit provider differs from the app handle's applied provider.",
             reason: "mismatch",
             detail: "provider",
-            remediation: `Run \`lando destroy --provider=${providerId} --yes\` from the app directory.`,
+            remediation: `Run \`lando destroy --provider=${providerId} --keep-data\` from the app directory, or omit --keep-data to delete its named data volumes.`,
           }),
         );
     }
@@ -168,6 +173,22 @@ export const destroyApp = Effect.fn("AppOperation.destroy")(
         // An explicit provider only tears down what that provider holds; it never falls back to the desired plan.
         const scopedProvider = yield* TeardownProvider;
         if (resolution.kind === "absent" && scopedProvider !== undefined) {
+          const purgeRoots = options.purgeSnapshots === true ? [resolution.root] : [];
+          if (
+            (yield* ownedSnapshots(purgeRoots)).length > 0 ||
+            (yield* snapshotLeftoverRoots(purgeRoots)).length > 0 ||
+            (yield* workerRecordsForRoot(resolution.root)).some(
+              (worker) => worker.providerId === scopedProvider,
+            )
+          )
+            return yield* runTeardown(resolution, options, {
+              desired: Effect.succeed(undefined),
+              leftoversOnly: true,
+            });
+          yield* retireAppRecords(appIdentityKey("owner", resolution.root), {
+            kind: "provider",
+            providerId: scopedProvider,
+          });
           const builtImages = yield* removeAppBuildOutput(
             BuildOwner.root(resolution.root),
             String(scopedProvider),
@@ -184,7 +205,9 @@ export const destroyApp = Effect.fn("AppOperation.destroy")(
             builtImages,
           };
         }
-        return yield* runTeardown(resolution, options, { desired: resolveDesiredAppTarget("available") });
+        return yield* runTeardown(resolution, options, {
+          desired: resolveDesiredAppTarget("available", "existing"),
+        });
       }),
     );
   },
@@ -198,7 +221,6 @@ export const destroyAppAtRoot = Effect.fn("AppOperation.destroyAtRoot")(
   function* (
     root: string,
     options: DestroyAppOptions = {},
-    retryCommand?: string,
   ): Effect.fn.Return<
     DestroyAppResult,
     DestroyAppError | FileIoError | FileNotFoundError | FilePermissionError,
@@ -209,11 +231,10 @@ export const destroyAppAtRoot = Effect.fn("AppOperation.destroyAtRoot")(
         desired: Effect.succeed(undefined),
         snapshotRoots: candidates,
         missingRoot: true,
-        ...(retryCommand === undefined ? {} : { retryCommand }),
       }),
     );
   },
-  (effect, _root: string, options?: DestroyAppOptions, _retryCommand?: string) =>
+  (effect, _root: string, options?: DestroyAppOptions) =>
     options?.providerId === undefined
       ? effect
       : Effect.provideService(effect, TeardownProvider, options.providerId),

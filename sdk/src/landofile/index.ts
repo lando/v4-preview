@@ -7,7 +7,10 @@ export {
   LandofileOverride,
   LandofileReset,
 } from "../schema/landofile-directive.ts";
-export { encodeLandofileSourceValue } from "../schema/landofile-directive-codec.ts";
+export {
+  decodeLandofileSourceValue,
+  encodeLandofileSourceValue,
+} from "../schema/landofile-directive-codec.ts";
 export type { LandofileDecodedOverlay, LandofileOverlayInput } from "../schema/landofile-overlay.ts";
 export type { ImportRefValue as ImportRef } from "../schema/landofile-reference.ts";
 export { decodeLandofileAuthoringLayer } from "./authoring-layer-decode.ts";
@@ -35,17 +38,13 @@ export {
   emitLandofileYamlEither,
 } from "./emit.ts";
 export { LandofileEmitError } from "./errors.ts";
-export {
-  type FlowMappingRemediationOptions,
-  GENERIC_FLOW_MAPPING_REMEDIATION,
-  flowMappingRemediation,
-} from "./flow-mapping-remediation.ts";
 export { inertLandofilePath } from "./inert-paths.ts";
 export { keyValueEntryPath } from "./key-value-entries.ts";
 export { type LandofileLayerValidator, decodeLandofileLayer } from "./layer-decode.ts";
 export { resolveLayerMergeRule } from "./layer-merge-rules.ts";
 export { assertLayerMergeCompleteness, listLayerMergeRules } from "./layer-merge-trie.ts";
 export { LANDOFILE_LAYER_ORDER, landofileLayerRank } from "./layer-order.ts";
+export { legacyLandofileLayout, readLandofileLayout } from "./layout.ts";
 export {
   LEGACY_TAGGED,
   type LegacyAliasNode,
@@ -73,6 +72,7 @@ export {
   override,
   reset,
 } from "./merge-directives.ts";
+export { normalizeEnvironmentSites } from "./normalize-environment-sites.ts";
 export {
   type RouteFilterIdentity,
   isPlainRecord,
@@ -108,4 +108,6 @@ export {
   SECRET_BINDING_SITES_SUGGESTION,
   SECRET_LOWERED_COMMAND_SITES,
   eligibleBindingPath,
+  secretReferenceSite,
 } from "./secret-binding-sites.ts";
+export { VARIANT_EXCLUDED_FIELDS, landofilePolicyPath } from "./variant-path.ts";

@@ -113,7 +113,7 @@ describe("podman exec user", () => {
 });
 
 describe("podman exec inspect validation", () => {
-  test.each([1.5, -1, 256, "Infinity", null])("rejects malformed inspect exit %s", async (exitCode) => {
+  test.each([1.5, -1, 256, "Infinity", null])("rejects malformed inspect exit %p", async (exitCode) => {
     const fake = makeFakeApi();
     const original = fake.api.request;
     const api: EngineHttpApi = {

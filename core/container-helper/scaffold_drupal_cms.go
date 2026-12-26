@@ -35,10 +35,7 @@ func runDrupalCmsScaffold(args []string, streams helperIO, crash func(string)) i
 }
 
 func stageDrupalCms(s *scaffold, stage string, intent drupalSiteIntent) error {
-	if err := s.runCommand(
-		s.appRoot,
-		"composer",
-		"create-project",
+	if err := s.createComposerProject(
 		"drupal/cms:^"+drupalCmsMajor,
 		stage,
 		"--no-install",
@@ -84,15 +81,17 @@ func stageDrupalCms(s *scaffold, stage string, intent drupalSiteIntent) error {
 		"drupal/svg_image:3.x-dev",
 		"enshrined/svg-sanitize:^1.0",
 		"drupal/drupal_cms_starter:^2",
+		// Drupal CMS Basics 2.3.1 installs Gin Toolbar, which Gin 5.0.17 no longer requires (#3903).
+		// Remove when CMS Basics declares Gin Toolbar or stops installing it.
+		"drupal/gin_toolbar:^3",
 	); err != nil {
 		return fmt.Errorf("Drupal CMS scaffold could not require the pinned packages: %w", err)
 	}
 	if err := s.runCommand(s.appRoot, "composer", intent.devArgs(stage, constraint)...); err != nil {
 		return fmt.Errorf("Drupal CMS scaffold could not require the project-local lint tools: %w", err)
 	}
-	if err := s.runCommand(
+	if err := s.composerDownload(
 		s.appRoot,
-		"composer",
 		"--working-dir="+stage,
 		"update",
 		"--no-install",
@@ -105,9 +104,8 @@ func stageDrupalCms(s *scaffold, stage string, intent drupalSiteIntent) error {
 	if err := intent.verifyCmsProjection(stage, "locked", repository); err != nil {
 		return fmt.Errorf("Drupal CMS scaffold rejected the pinned drupal/svg_image security patch: %w", err)
 	}
-	if err := s.runCommand(
+	if err := s.composerDownload(
 		s.appRoot,
-		"composer",
 		"--working-dir="+stage,
 		"audit",
 		"--locked",
@@ -115,9 +113,8 @@ func stageDrupalCms(s *scaffold, stage string, intent drupalSiteIntent) error {
 	); err != nil {
 		return fmt.Errorf("Drupal CMS scaffold dependency audit failed: %w", err)
 	}
-	if err := s.runCommand(
+	if err := s.composerDownload(
 		s.appRoot,
-		"composer",
 		"--working-dir="+stage,
 		"install", // The CMS template aliases post-install-cmd to @post-update-cmd.
 		"--no-interaction",
@@ -140,9 +137,8 @@ func stageDrupalCms(s *scaffold, stage string, intent drupalSiteIntent) error {
 	if err := intent.verifyCmsCheckout(s, stage, repository); err != nil {
 		return err
 	}
-	if err := s.runCommand(
+	if err := s.composerDownload(
 		s.appRoot,
-		"composer",
 		"--working-dir="+stage,
 		"audit",
 		"--locked",

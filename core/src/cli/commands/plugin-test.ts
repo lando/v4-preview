@@ -1,8 +1,11 @@
 import { validatePluginManifest } from "@lando/engine/operations/plugin-install";
 
 import { PluginManifestError } from "@lando/sdk/errors";
+import { uiVerdict } from "@lando/sdk/ui";
 import { DateTime, Effect, Schema } from "effect";
 import { preparePluginAuthoring } from "../../plugins/authoring-kit";
+import { warnAboutUndeclaredDestructiveCommands } from "../../plugins/authoring-kit/command-warnings";
+import { type RenderContext, renderUiResult } from "../ui-render";
 import { bunSelfRun } from "./bun-self-runner";
 import { publishOptionalEvent } from "./optional-event-publish";
 import { resolvePluginPackageRoot } from "./plugin-package-root";
@@ -48,6 +51,7 @@ export const pluginTest = Effect.fn("PluginTest.test")(function* (options: Plugi
             remediation: `Check package.json in ${pluginRoot} and correct the reported manifest issues.`,
           }),
   });
+  yield* warnAboutUndeclaredDestructiveCommands(manifest);
   yield* preparePluginAuthoring(pluginRoot);
   const { paths, forwarded } = splitPluginTestArgv(options.argv ?? []);
   const argv = ["test", ...paths, ...forwarded];
@@ -83,9 +87,20 @@ export const pluginTest = Effect.fn("PluginTest.test")(function* (options: Plugi
   return completed;
 });
 
-export const renderPluginTestResult = (result: PluginTestResult): string =>
-  [
-    `plugin-test: ${result.pluginName}`,
-    `command: bun ${result.argv.join(" ")}`,
-    `result: ${result.exitCode === 0 ? "passed" : `failed (exit ${result.exitCode})`}`,
-  ].join("\n");
+export const renderPluginTestResult = (result: PluginTestResult, ctx?: RenderContext): string =>
+  renderUiResult(
+    uiVerdict({
+      title:
+        result.exitCode === 0 ? `Tests passed · ${result.pluginName}` : `Tests failed · ${result.pluginName}`,
+      tone: result.exitCode === 0 ? "ok" : "error",
+      ...(result.exitCode === 0 ? {} : { subtitle: `exit ${result.exitCode}` }),
+      kv: [{ label: "Command", value: `bun ${result.argv.join(" ")}` }],
+    }),
+    ctx,
+    () =>
+      [
+        `plugin-test: ${result.pluginName}`,
+        `command: bun ${result.argv.join(" ")}`,
+        `result: ${result.exitCode === 0 ? "passed" : `failed (exit ${result.exitCode})`}`,
+      ].join("\n"),
+  );

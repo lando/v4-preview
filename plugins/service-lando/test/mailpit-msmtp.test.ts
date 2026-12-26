@@ -59,6 +59,7 @@ const applyWire = (views: ReadonlyArray<AppFeatureServiceView>) => {
     setArtifact: unsupported("setArtifact"),
     setUser: unsupported("setUser"),
     setWorkingDirectory: unsupported("setWorkingDirectory"),
+    setDocumentRoot: unsupported("setDocumentRoot"),
   });
 
   const context: AppFeatureContext = {
@@ -67,7 +68,7 @@ const applyWire = (views: ReadonlyArray<AppFeatureServiceView>) => {
     appRoot: "/srv/apps/mail-demo",
     config: {},
     selected: views,
-    forEachSelected: (mutate) => {
+    forEachMutable: (mutate) => {
       for (const target of views) mutate(mutatorsFor(target));
     },
     select: (name) => {

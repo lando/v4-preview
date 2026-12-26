@@ -34,7 +34,7 @@ local fragment invalidates cached app commands even after the merged
 Landofile shape has dropped includes.
 
 A fragment is a slice of one app, not an app of its own. It can't declare
-top-level `name:`, `runtime:`, or `recipe:`; Lando rejects the include with
+top-level `name:` or `recipe:`; Lando rejects the include with
 `LandofileIncludeError` naming the fragment. Expressions inside a fragment,
 `{{ recipe.<option> }}` and `{{ env.* }}`, resolve against the including
 app's merged recipe options and the host environment, with the same typed
@@ -51,10 +51,10 @@ Remote git and npm includes are pinned in `.lando.lock.yml` by resolved
 revision and SHA-256 content hash; local includes are not locked. See
 [Pin a remote include](#pin-a-remote-include).
 
-A whole Compose file can be included too, with Compose's own top-level
-`include:` key rather than `includes:`. Its services become `type: compose`
+A whole Compose file can be included too, with `kind: compose`. Its services become `type: compose`
 services of your app, and relative paths inside a local compose file resolve
-from that file's directory. See
+from that file's directory. The Compose file can use its own `include:` to name
+other Compose files. See
 [Fold the stack into your app](../config/networks.mdx#fold-the-stack-into-your-app).
 
 <Guide>
@@ -109,19 +109,17 @@ value is a load failure at `includes[<index>].when`. Lint reports it as
 `landofile.load` in the file and layer that declared it. Fix the expression or
 provide the missing value before loading the app again.
 
-For a choice already recorded by a recipe, use a condition such as
-`when: "{{ recipe.cache == 'redis' }}"`. The scenario below starts with that recipe
-option set to `none`, then changes it to `redis` and inspects the result again.
+To follow one of your recipe's options, read it in the condition. In a Drupal app,
+`when: "{{ recipe.testing }}"` includes a fragment only while the
+[`testing` option](../recipes/drupal-testing.mdx) is on.
 
-  <Scenario id="conditional-fragment" render>
+  <Scenario id="conditional-fragment" render={false} reason="A fragment follows a recipe option when the option changes">
     <Step name="skip-the-cache-fragment">
       <UseFixture name="conditional-fragment" />
-      <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "\"optional-cache\"" } } }} />
     </Step>
     <Step name="enable-the-cache-fragment">
-      <Run command="lando app:config set recipe.options.cache redis --format=json" />
-      <Run command="lando app:config --format=json" />
+      <Run command="lando app:config:set recipe.options.testing true" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"optional-cache\"\\s*:" } }} />
     </Step>
     <Step name="cleanup-conditional-fragment"><Cleanup /></Step>
@@ -173,12 +171,13 @@ the merged config and in the plan, the same as one written in `.lando.yml`. A ba
 1Password store. Lando reads the store only when it creates the container or
 runs a tooling command that needs the value; `lando app:config` shows the
 reference as a typed descriptor and never reads a store. A tooling or event
-command can hold a reference in its text too. A reference you write anywhere
-else, such as a `build.args` value or a `build.app` step, fails loading with
-`LandofileValidationError`, and the error says what to write instead. For a
-`build.app` step or a service `command`, bind the secret in the service
-`environment` and read `$NAME`; see
-[secret stores](../config/secret-stores.mdx#use-a-secret-in-a-command-or-build).
+command can hold a reference in its text too. A profile can also declare top-level `secrets:`
+that a service reads as [files](../config/secret-files.mdx)
+or during its [image build](../config/build-secrets.mdx).
+A reference you write anywhere else, such as a `build.args` value or a
+`build.app` step, fails loading with `LandofileValidationError`, and the error
+says what to write instead; see
+[Where Lando refuses a reference](../config/secrets-in-commands.mdx#where-lando-refuses-a-reference).
 
 No profile is loaded automatically. Opting in trusts its build and tooling
 commands, not just its environment values. Profiles must use `.yml` or `.yaml`;
@@ -189,11 +188,11 @@ Nested relative includes resolve from the declaring profile's directory, while
 nested `user:` includes start at the user includes root. Build `context` and
 `env_file` paths still resolve from the consuming app root. Include order, array
 merge rules and project overrides work as they do for local fragments. Profiles
-cannot declare `name`, `runtime`, or `recipe`, and cannot override reserved
+cannot declare `name` or `recipe`, and cannot override reserved
 runtime environment identity.
 
 User profiles are not lockfile entries. Their content hashes participate in cache
-freshness. The separate `toolingIncludes:` shorthand does not accept `user:`.
+freshness. A `kind: tooling` entry does not accept `user:`.
 
   <Scenario id="user-profile-embedding" render={false} reason="Library fixture proof of profile opt-in and project precedence, not a provider transcript">
     <Step name="load-user-profile">
@@ -235,7 +234,7 @@ try {
       <Run runtime="library" displayCode="lando app:includes:verify --format=json" code={`{
 const source = "git+file:///recipes.git";
 for (const entry of [source + "@topic/one#fragments/php.yml", "source: " + source + "\n    version: topic/one\n    path: fragments/php.yml"]) {
-  yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: include-demo\nruntime: 4\nincludes:\n  - " + entry + "\n"));
+  yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: include-demo\nincludes:\n  - " + entry + "\n"));
   const verified = yield* context.runCli("lando app:includes:verify --format=json");
   expect(JSON.parse(verified.stdout).result.entries).toEqual([
     { source: source + "/fragments/php.yml", status: "missing", expected: null, actual: "topic/one" },

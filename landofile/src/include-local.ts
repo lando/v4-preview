@@ -1,4 +1,5 @@
 import { dirname, isAbsolute, posix, relative, resolve } from "node:path";
+import { Effect } from "effect";
 import {
   type FragmentResult,
   type NormalizedInclude,
@@ -73,10 +74,15 @@ const localFragment = (
   };
 };
 
-export const fetchProjectLocal = (source: string, ctx: ResolveContext, read: ProjectIncludeReader) => {
-  const snapshot = read(ctx.sourceRoot, source);
+export const fetchProjectLocal = Effect.fnUntraced(function* (
+  source: string,
+  ctx: ResolveContext,
+  read: ProjectIncludeReader,
+) {
+  const result = yield* Effect.try({ try: () => read(ctx.sourceRoot, source), catch: (cause) => cause });
+  const snapshot = Effect.isEffect(result) ? yield* result : result;
   return localFragment(ctx.appRoot, source, snapshot.filePath, snapshot, false);
-};
+});
 
 export const fetchLocal = async (entry: NormalizedInclude, ctx: ResolveContext): Promise<FragmentResult> => {
   const source = ctx.userOwned ? userIncludeSubpath(`user:${entry.source}`) : entry.source;

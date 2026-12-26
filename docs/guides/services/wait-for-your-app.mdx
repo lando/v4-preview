@@ -137,7 +137,9 @@ services:
       port: 6379
 ```
 
-You can use either kind under `healthcheck:` for ongoing monitoring, with the same timing fields as a command probe (`intervalSeconds`, `timeoutSeconds`, `retries`, `startPeriodSeconds`). Neither needs a shell or network tools in the image. `target: host` fails planning with `HealthcheckTargetUnsupportedError`; use a command under `readiness:` for host-side execution or when you need to check a response body.
+You can use either kind under `healthcheck:` for ongoing monitoring, with the same timing fields as a command probe (`intervalSeconds`, `timeoutSeconds`, `retries`, `startPeriodSeconds`). The HTTP request and the TCP dial need no shell or network tools in the image. `target: host` fails planning with `HealthcheckTargetUnsupportedError` (reporting `probeRole: "healthcheck"` or `probeRole: "readiness"` in `--format=json` to name the failing probe block); use a command under `readiness:` for host-side execution or when you need to check a response body.
+
+`kind: tcp` also accepts `command`: Lando dials the port first and runs that argv (or `sh -c` for a string) only after the dial succeeds, so a protocol check waits for the listener and its exit status becomes the probe result. The command receives the resolved listener as `LANDO_PROBE_HOST` and `LANDO_PROBE_PORT`.
 
 Validate the plan, then start:
 
@@ -147,6 +149,8 @@ lando start --format=json
 ```
 
 `app:config --format=json` shows the normalized `kind`, `url`, and `port` on each service. `app:cache:refresh` runs the planner and records the plan without starting containers. Start waits until each probe succeeds.
+
+Compiled probe argv is part of container create identity for a non-parked service. Editing a probe, or upgrading to a Lando version whose contributed catalog TCP probe changed, replaces only that service's container on the next `lando start` and keeps its named volumes. A parked service's holder replaces its probe terms, so a probe change alone does not replace its parked container.
 
 ## Run the probe as a container user
 
@@ -268,9 +272,15 @@ services:
 
 ## Inspect a failed start
 
-If a `service_healthy` dependency exits and the runtime confirms it won't restart, Lando stops retrying that gate. The same exit report applies when a `service_completed_successfully` job finishes nonzero. `ServiceStartError` names the blocked service and the dependency. With `--format=json`, `error.details.dependencyExit` reports the dependency's state and its process exit code when available, even if the container logged nothing. When a selected restart finds an unselected dependency stopped or missing, `error.details.dependencyStopped` names the dependency and its gate instead.
+When a `service_healthy` dependency exits, Lando keeps watching the same container across an expected restart and stops retrying the gate once the process exits for good. A `restarting` backoff keeps the watch alive for as long as the probe runs. An exit that the restart policy doesn't restart ends the gate right away. When a restart is expected, or the policy is unknown or indeterminate, an exited or dead state becomes terminal only after 5 seconds of continuous exited or dead observations with no restart-count or start-time progress; any running-without-proven-restart, created, or restarting observation resets that window, while an observation missing those fields resets nothing. A crash loop that keeps restarting therefore keeps watching. The same exit report applies when a `service_completed_successfully` job finishes nonzero. `ServiceStartError` names the blocked service and the dependency. With `--format=json`, `error.details.dependencyExit` reports the dependency's state, restart count, previous exit code, and process exit code when available, even if the container logged nothing. When a selected restart finds an unselected dependency stopped or missing, `error.details.dependencyStopped` names the dependency and its gate instead.
 
-If the dependency is missing, replaced, or unverified just after start, the gate can fail before the probe runs. If the runtime discovers the change while watching for an exit, the readiness probe keeps its original retry budget. If those attempts fail, `error.details.dependencyUnavailable` gives the reason (`missing`, `replaced`, or `unverified`). Lando leaves out logs and listener advice because those would describe a container it couldn't verify. Check the provider with `lando doctor`, then retry start.
+If the dependency is missing, replaced, or unverified just after start, the gate can fail before the probe runs. If the runtime discovers the change while watching for an exit, the exit watcher disarms with that reason and the readiness probe keeps its original retry budget. If those attempts fail, `error.details.dependencyUnavailable` gives the reason (`missing`, `replaced`, or `unverified`). Lando leaves out logs and listener advice because those would describe a container it couldn't verify. Check the provider with `lando doctor`, then retry start.
+
+The human message adds `after N restarts` when the container restarted under its policy (omitted at zero). When the watcher saw an earlier exit before re-arming, it adds the previous exit code:
+
+```text
+Dependency db exited with code 0 after 1 restart. Its previous exit code was 3. Service web could not start because dependency gate db:healthy was not satisfied.
+```
 
 A oneshot that exits 7 while `web` waits on `init:completed` fails like this:
 
@@ -284,10 +294,13 @@ Dependency init exited with code 7. Service web could not start because dependen
     "service": "init",
     "gate": "init:completed",
     "status": "exited",
-    "exitCode": 7
+    "exitCode": 7,
+    "restartCount": 0
   }
 }
 ```
+
+`restartCount` is the runtime's count of policy restarts for that container, when the runtime reports one. A dependency that restarted before exiting for good shows how many times it restarted. `previousExitCode` appears only when the dependency gate's watcher saw an earlier exit before re-arming, and is absent otherwise.
 
 Start, restart, and rebuild normally wait for effective readiness. If it exhausts its attempts, the command fails with `ServiceNotReadyError` and retains the applied app, routes, and volumes. When a restart policy allows recovery, an exit or observed restart can instead produce a warning and a `restarting` result before the probe passes.
 
@@ -312,7 +325,7 @@ This configuration advice is separate from socket evidence. It appears only for 
 
 The post-start URL scan reuses these listener findings for unreachable URLs, including a routed 502 or 504 that turns out to be a missing listener. See [Turn the router off and tune the post-start URL scanner](./router-and-scanner.mdx).
 
-Lando's built-in TCP checks connect through the service's network name, the same way other services reach it, so a daemon bound only to loopback fails them. They need `bash` or `nc` in the image; a custom image with neither fails with a message saying so, and you can replace the check with your own `healthcheck:` or `readiness:`.
+Lando's built-in TCP checks connect through the service's network name, the same way other services reach it, so a daemon bound only to loopback fails them. The dial runs through Lando's mounted helper and needs no shell, `bash`, or `nc` in the image, so a minimal or distroless image works for the dial. A catalog type's protocol follow-up may need its own tools; MongoDB's readiness follow-up runs `bash` and `mongosh` after the dial. You can still replace a contributed check with your own `healthcheck:` or `readiness:`.
 
 ```sh
 lando app:config --format=json
@@ -327,7 +340,19 @@ lando start
 
 An exhausted readiness probe stays fatal even if the service has a restart policy. To skip the readiness gate and keep process supervision, set `readiness: false`.
 
-When the service's own command exits during start, for example because it needs dependencies you haven't installed yet, the remediation also suggests `lando start -s <service> --park`. That starts the container without the command so you can install or debug inside it; see [Park a service](./park-a-service.mdx). Lando doesn't suggest it for a database or a run-to-completion job, which can't be parked.
+When a service's own command exits during start and its restart policy doesn't allow that, start fails and Lando keeps the stopped container. The message names the service and the code its command exited with:
+
+```text
+Service web stopped: its command exited with code 4.
+```
+
+The error includes the log lines Lando captured, if any. With `--format=json` it's a `ServiceNotReadyError` whose `error.reason` is `not-running`. The code is in `error.exitCode` and the log lines are in `error.logTail.lines`. If the runtime reported no code, the message says the command is no longer running and `error.exitCode` is absent. You get this error even when a readiness check fails first because the command stopped.
+
+If the container was restarted or replaced while Lando waited and hasn't stopped again, `error.reason` is also `not-running`, but the message says that instead and `error.state` is the current container's state, such as `running`. Run `lando start` to wait for the current container. If a readiness check fails first and Lando then finds a new run of the service, `error.reason` stays `healthcheck-failed` or `healthcheck-timeout`.
+
+`lando info` shows the code next to the service's status, such as `stopped (exit code 4)`, and `lando exec` names it when you run a command in the stopped service.
+
+If the service can be parked, the remediation also suggests `lando start -s <service> --park`. That starts the container without the command so you can install or debug inside it, for example when the command needs dependencies you haven't installed yet; see [Park a service](./park-a-service.mdx). Lando doesn't suggest it for a database or a run-to-completion job, which can't be parked.
 
 ## Inspect configuration without claiming readiness
 
@@ -348,6 +373,37 @@ Info never executes probes or reports a durable last-readiness proof. `not-obser
       <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"ServiceStartError\"[^\\n]*\"dependencyExit\":\\s*\\{[^}]*\"exitCode\":\\s*7" } }} />
     </Step>
     <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="command-exits" layer="e2e" render={false} reason="Check that a service whose own command exits reports one error with its exit code and log lines">
+    <Step name="observe-command-exit">
+      <UseFixture name="command-exits" />
+      <Verify command={`lando start --jq '.error | [._tag, .reason, .state, .exitCode, .message, .logTail.lines[0]] | join("|")'`} expectExit={1} expect={{ stdout: "ServiceNotReadyError|not-running|exited|4|Service web stopped: its command exited with code 4.|command-exits-fixture\n" }} />
+      <Verify command="lando logs -s web" expect={{ stdout: { regex: "command-exits-fixture" } }} />
+    </Step>
+    <Step name="cleanup-command-exits">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="restart-warning" layer="e2e" render={false} reason="Check that a supervised restart during the readiness barrier warns and reports a restarting row">
+    <Step name="observe-restart-warning">
+      <UseFixture name="restart-warning" />
+      <Verify command={`lando start --jq '[.result.servicesStarted[] | select(.name == "app") | .state] + [.warnings[] | select(.code == "LANDO_SERVICE_RESTARTING") | .context.service] | join(",")'`} expect={{ stdout: "restarting,app\n" }} />
+    </Step>
+    <Step name="cleanup-restart-warning">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="restart-terminal-dependency" layer="e2e" render={false} reason="Check that a healthy gate re-arms across an expected restart and reports the final terminal exit">
+    <Step name="observe-restart-terminal-exit">
+      <UseFixture name="restart-terminal-dependency" />
+      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"ServiceStartError\"[^\\n]*\"dependencyExit\":\\s*\\{(?=[^}]*\"restartCount\":\\s*1)(?=[^}]*\"previousExitCode\":\\s*3)(?=[^}]*\"exitCode\":\\s*0)" } }} />
+    </Step>
+    <Step name="cleanup-restart-terminal">
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
     </Step>
@@ -404,21 +460,21 @@ Info never executes probes or reports a durable last-readiness proof. `not-obser
     <Step name="reject-host-user-plan">
       <UseFixture name="host-user-invalid" />
       <Run command="lando app:cache:refresh --format=json" expectExit={1} />
-      <Verify errorTag="HealthcheckTargetUnsupportedError" />
+      <Verify errorTag="HealthcheckTargetUnsupportedError" expect={{ regex: "\"probeRole\":\\s*\"readiness\"" }} />
     </Step>
   </Scenario>
   <Scenario id="reject-native-host" render={false} reason="Native health cannot run on the CLI host">
     <Step name="reject-native-host-plan">
       <UseFixture name="native-host-invalid" />
       <Run command="lando app:cache:refresh --format=json" expectExit={1} />
-      <Verify errorTag="HealthcheckTargetUnsupportedError" />
+      <Verify errorTag="HealthcheckTargetUnsupportedError" expect={{ regex: "\"probeRole\":\\s*\"healthcheck\"" }} />
     </Step>
   </Scenario>
   <Scenario id="reject-native-user" render={false} reason="A native healthcheck cannot select a probe identity">
     <Step name="reject-native-user-plan">
       <UseFixture name="native-user-invalid" />
       <Run command="lando app:cache:refresh --format=json" expectExit={1} />
-      <Verify errorTag="HealthcheckTargetUnsupportedError" />
+      <Verify errorTag="HealthcheckTargetUnsupportedError" expect={{ regex: "\"probeRole\":\\s*\"healthcheck\"" }} />
     </Step>
   </Scenario>
   <Scenario id="reject-native-start-interval" render={false} reason="Start plans with the live provider, and the guide test provider offers no native start interval, so start refuses it before changing anything and names the readiness cadence">
@@ -473,7 +529,7 @@ Info never executes probes or reports a durable last-readiness proof. `not-obser
     <Step name="reject-missing-host-command-plan">
       <UseFixture name="host-command-missing" />
       <Run command="lando app:cache:refresh --format=json" expectExit={1} />
-      <Verify errorTag="HealthcheckTargetUnsupportedError" />
+      <Verify errorTag="HealthcheckTargetUnsupportedError" expect={{ regex: "\"probeRole\":\\s*\"readiness\"" }} />
     </Step>
   </Scenario>
   <Scenario id="command-form" render>
@@ -583,11 +639,21 @@ expect(names).toEqual(["cache", "web"]);
     </Step>
   </Scenario>
 
+  <Scenario id="tcp-follow-up" render={false} reason="Authored TCP follow-ups keep contributed listeners and readiness override precedence">
+    <Step name="plan-tcp-follow-up">
+      <UseFixture name="tcp-follow-up" />
+      <Run command="lando app:cache:refresh --format=json" />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "cache") | [.health.check.kind, .health.check.listener.port, .health.check.commandConfigured, .readiness.check.kind, .readiness.check.listener.port, .readiness.check.commandConfigured] | join(" ")'`} expect={{ stdout: { regex: "^\\s*tcp 11211 true tcp 11211 true\\s*$" } }} />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "timed") | [.readiness.check.kind, .readiness.check.listener.port, .readiness.check.commandConfigured] | join(" ")'`} expect={{ stdout: { regex: "^\\s*tcp 5672 true\\s*$" } }} />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "bare") | [.readiness.check.kind, .readiness.check.listener.port, .readiness.check.commandConfigured] | join(" ")'`} expect={{ stdout: { regex: "^\\s*tcp 5672 false\\s*$" } }} />
+    </Step>
+  </Scenario>
+
   <Scenario id="reject-host-http" render={false} reason="HTTP readiness cannot target the CLI host">
     <Step name="reject-host-http-plan">
       <UseFixture name="host-http-invalid" />
       <Run command="lando app:cache:refresh --format=json" expectExit={1} />
-      <Verify errorTag="HealthcheckTargetUnsupportedError" />
+      <Verify errorTag="HealthcheckTargetUnsupportedError" expect={{ regex: "\"probeRole\":\\s*\"readiness\"" }} />
     </Step>
   </Scenario>
 

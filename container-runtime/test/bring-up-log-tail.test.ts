@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { redactProviderError } from "@lando/redaction/provider-error";
+import { RedactionService, createStandaloneRedactor, makeRedactionService } from "@lando/redaction/service";
 import { FailureRoleAnnotation, failureOutcomeFromCause } from "@lando/sdk/command-result";
+import { sha256Hex } from "@lando/sdk/digest";
 import { ProviderInternalError, ServiceStartError } from "@lando/sdk/errors";
 import { LOG_LINE_TRUNCATED_MARKER } from "@lando/sdk/log-follow";
 import {
@@ -21,7 +23,7 @@ import { TestClock } from "effect/testing";
 import type { EngineHttpRequest, PodmanApiClient } from "../src/engine-api.ts";
 import { containerOwnershipLabels } from "../src/native-ownership.ts";
 import { serviceContainerName } from "../src/plan.ts";
-import { StartFailureLogRedactor } from "../src/redact.ts";
+import { StartFailureLogRedactor, runtimeDiagnosticContext } from "../src/redact.ts";
 import { ownedNetworkInspection } from "./network-inspection-fixture.ts";
 import { installSupervisedExecFixture, supervisedExecFixtureOptions } from "./support/exec-supervision.ts";
 import { APPLY_REMEDIATION, bringUp } from "./support/service-creation.ts";
@@ -106,6 +108,7 @@ const makeApi = (options: {
   readonly startFailureBody?: string;
   readonly healthExitCode?: number;
   readonly completionExitCode?: number;
+  readonly completionRestartCounts?: ReadonlyArray<number | undefined>;
   readonly createStatus?: number;
   readonly logsFor?: Readonly<Record<string, ReadonlyArray<Uint8Array>>>;
   /** Serve only the newest `tail` chunks, as the engine does. */
@@ -118,11 +121,15 @@ const makeApi = (options: {
   readonly dieLogs?: boolean;
   readonly onLogs?: () => void;
   readonly abortOnHealthcheck?: AbortController;
+  /** What every container was created with. */
+  readonly env?: ReadonlyArray<string>;
+  readonly extraLabels?: Readonly<Record<string, string>>;
 }) => {
   const requests: string[] = [];
   const containers = new Set<string>();
   const running = new Set<string>();
   const observedRunning = new Set<string>();
+  let exitedDbInspects = 0;
   const failedStartNames = new Set(options.failedStarts ?? []);
   const record = (request: EngineHttpRequest) => requests.push(`${request.method} ${request.path}`);
   const api: PodmanApiClient = {
@@ -152,11 +159,17 @@ const makeApi = (options: {
         if (request.method === "GET" && request.path.endsWith("/json") && name !== undefined) {
           if (name.endsWith("-db") && running.has(name) && options.completionExitCode !== undefined) {
             if (observedRunning.has(name)) {
+              const restartCount =
+                options.completionRestartCounts?.[
+                  Math.min(exitedDbInspects, options.completionRestartCounts.length - 1)
+                ];
+              exitedDbInspects += 1;
               return {
                 status: 200,
                 body: JSON.stringify({
                   Id: `id-${name}`,
-                  Config: { Labels: labels },
+                  Config: { Labels: { ...labels, ...options.extraLabels }, Env: options.env ?? [] },
+                  ...(restartCount === undefined ? {} : { RestartCount: restartCount }),
                   State: {
                     Running: false,
                     Status: "exited",
@@ -173,7 +186,7 @@ const makeApi = (options: {
               status: 200,
               body: JSON.stringify({
                 Id: `id-${name}`,
-                Config: { Labels: labels },
+                Config: { Labels: { ...labels, ...options.extraLabels }, Env: options.env ?? [] },
                 State: { StartedAt: "2026-10-09T00:00:00Z", ...options.stateAfterStart },
               }),
             };
@@ -183,7 +196,7 @@ const makeApi = (options: {
                 status: 200,
                 body: JSON.stringify({
                   Id: `id-${name}`,
-                  Config: { Labels: labels },
+                  Config: { Labels: { ...labels, ...options.extraLabels }, Env: options.env ?? [] },
                   State: { Running: running.has(name) },
                 }),
               }
@@ -278,6 +291,7 @@ describe("bringUp start-failure log tail", () => {
     });
     const { api, requests } = makeApi({
       completionExitCode: 1,
+      completionRestartCounts: [2],
       logsFor: {
         [serviceContainerName(plan, "db")]: [
           rawConsole("lando-data-version-refused data=11.4 image=10.11: MariaDB cannot open the data."),
@@ -290,6 +304,7 @@ describe("bringUp start-failure log tail", () => {
     );
     const error = expectServiceStartError(redactProviderError(raw, createRedactor("secrets")));
     expect(error.service).toBe("web");
+    expect(error.details).toMatchObject({ dependencyExit: { restartCount: 2, exitCode: 1 } });
     expect(error.logTail).toMatchObject({ service: "db", truncated: true, exitCode: 1 });
     expect(error.logTail?.lines.join("\n")).not.toContain("lando-data-version-refused");
     expect(error.logTail?.lines.at(-1)).toBe("shutdown step 59");
@@ -305,6 +320,73 @@ describe("bringUp start-failure log tail", () => {
     const request = requests.find((entry) => entry.includes("/logs?"));
     expect(logsQuery(request ?? "").get("since")).toBe("1791504000");
     expect(error.remediation).not.toContain("Repair the provider");
+  });
+
+  test("omits data-version evidence when the exit's restart count changed before confirmation", async () => {
+    const original = dependentPlan();
+    const plan = makeAppPlanFixture({
+      ...original,
+      services: {
+        [dbName]: servicePlan(dbName, {
+          dataVersion: { label: "MariaDB", target: PortablePath.make("/var/lib/mysql"), refusals: [] },
+        }),
+        [webName]: servicePlan(webName, {
+          dependsOn: [{ service: dbName, condition: "service_completed_successfully", required: true }],
+        }),
+      },
+      primaryService: original.primaryService,
+    });
+    const { api } = makeApi({
+      completionExitCode: 1,
+      completionRestartCounts: [1, 2],
+      logsFor: {
+        [serviceContainerName(plan, "db")]: [
+          rawConsole("lando-data-version-refused data=11.4 image=10.11: MariaDB cannot open the data."),
+        ],
+      },
+    });
+    const error = expectServiceStartError(await flipBringUp(plan, api));
+    expect(error.service).toBe("web");
+    expect(error.details).toMatchObject({ dependencyExit: { restartCount: 1, exitCode: 1 } });
+    expect(error.logTail).toMatchObject({ service: "db", exitCode: 1 });
+    expect(error.dataVersion).toBeUndefined();
+    expect(error.remediation).not.toContain("lando db:export");
+  });
+
+  test.each([
+    { label: "the exit reports a count and the current observation omits it", counts: [1, undefined] },
+    { label: "the exit omits a count and the current observation reports it", counts: [undefined, 1] },
+  ] as const)("omits data-version evidence when $label", async ({ counts }) => {
+    const original = dependentPlan();
+    const plan = makeAppPlanFixture({
+      ...original,
+      services: {
+        [dbName]: servicePlan(dbName, {
+          dataVersion: {
+            label: "MariaDB",
+            target: PortablePath.make("/var/lib/mysql"),
+            refusals: [],
+          },
+        }),
+        [webName]: servicePlan(webName, {
+          dependsOn: [{ service: dbName, condition: "service_completed_successfully", required: true }],
+        }),
+      },
+      primaryService: original.primaryService,
+    });
+    const { api } = makeApi({
+      completionExitCode: 1,
+      completionRestartCounts: counts,
+      logsFor: {
+        [serviceContainerName(plan, "db")]: [
+          rawConsole("lando-data-version-refused data=11.4 image=10.11: MariaDB cannot open the data."),
+        ],
+      },
+    });
+    const error = expectServiceStartError(await flipBringUp(plan, api));
+    expect(error.service).toBe("web");
+    expect(error.logTail).toMatchObject({ service: "db", exitCode: 1 });
+    expect(error.dataVersion).toBeUndefined();
   });
 
   test("reads an exited dependency's whole last run so its error line survives later info lines", async () => {
@@ -372,31 +454,80 @@ describe("bringUp start-failure log tail", () => {
     },
   );
 
+  test("a service that exits before it is seen running reports its exit and keeps its container", async () => {
+    const plan = standalonePlan();
+    const { api, requests } = makeApi({
+      stateAfterStart: { Running: false, Status: "exited", ExitCode: 42 },
+      logsFor: { [serviceContainerName(plan, "web")]: [rawConsole("missing document root")] },
+    });
+
+    const error = expectServiceStartError(await flipBringUp(plan, api));
+
+    expect(error).toMatchObject({
+      service: "web",
+      operation: "bringUp.start",
+      details: { startFailure: { status: "exited", exitCode: 42 } },
+      logTail: { service: "web", lines: ["missing document root"], exitCode: 42 },
+    });
+    expect(requests.filter((request) => request.startsWith("DELETE /containers/"))).toEqual([]);
+  });
+
   test.each([
-    { name: "a service that can be parked", overrides: {}, offered: true },
     {
-      name: "a database service",
+      name: "a data-version refusal and its advice",
       overrides: {
-        connection: {
-          family: "postgres" as const,
-          port: PortNumber.make(5432),
-          creds: { user: "lando", database: "app", password: "fixture-password" },
+        dataVersion: {
+          label: "MongoDB",
+          target: PortablePath.make("/data/db"),
+          refusals: [
+            {
+              pattern: "Invalid featureCompatibilityVersion",
+              direction: "incompatible" as const,
+              hint: "Raise the compatibility version first.",
+            },
+          ],
         },
       },
-      offered: false,
+      line: "UPGRADE PROBLEM: Invalid featureCompatibilityVersion document",
+      startFailure: { dataVersionHint: "Raise the compatibility version first." },
+      dataVersion: { direction: "incompatible", evidence: "server" } as const,
+    },
+    {
+      name: "a rejected login whose password is a word in the rejection",
+      overrides: {
+        connection: {
+          family: "mssql" as const,
+          port: PortNumber.make(1433),
+          creds: { user: "sa", database: "app", password: "Login" },
+        },
+      },
+      line: "2026-10-09 00:00:00.00 Logon       Login failed for user 'sa'. Reason: Password did not match that for the login provided.",
+      startFailure: { databaseClient: "rejected" },
+      dataVersion: undefined,
+    },
+    {
+      name: "inotify watch exhaustion",
+      overrides: {},
+      line: "Error: ENOSPC: System limit for number of file watchers reached",
+      startFailure: { watchLimitExhausted: true },
+      dataVersion: undefined,
     },
   ])(
-    "a user service whose command exits on start offers parking only for $name",
-    async ({ overrides, offered }) => {
-      // Given
+    "a stopped command's failure carries $name through provider redaction",
+    async ({ overrides, line, startFailure, dataVersion }) => {
       const plan = { ...standalonePlan(), services: { [webName]: servicePlan(webName, overrides) } };
-      const { api } = makeApi({ stateAfterStart: { Running: false, Status: "exited", ExitCode: 42 } });
-      // When
-      const error = expectServiceStartError(await flipBringUp(plan, api));
-      // Then
-      expect(error.remediation.includes("lando start -s web --park")).toBe(offered);
-      // Callers that can park it themselves tell this failure apart by its details.
-      expect(error.details).toMatchObject({ startFailure: { status: "exited", exitCode: 42 } });
+      const { api } = makeApi({
+        stateAfterStart: { Running: false, Status: "exited", ExitCode: 42 },
+        logsFor: { [serviceContainerName(plan, "web")]: [rawConsole(line)] },
+      });
+
+      const redactor = createRedactor("secrets", { values: ["Login"] });
+      const error = expectServiceStartError(redactProviderError(await flipBringUp(plan, api), redactor));
+
+      expect(error.details).toMatchObject({
+        startFailure: { status: "exited", exitCode: 42, ...startFailure },
+      });
+      expect(error.dataVersion).toEqual(dataVersion);
     },
   );
 
@@ -771,7 +902,9 @@ describe("bringUp start-failure log tail", () => {
 
     const error = await Effect.runPromise(
       bringUp(plan, { api, ctx, ...supervisedExecFixtureOptions(api) }).pipe(
-        Effect.provideService(StartFailureLogRedactor, createRedactor("secrets", { values: [secret] })),
+        Effect.provideService(StartFailureLogRedactor, () =>
+          Effect.succeed(createRedactor("secrets", { values: [secret] })),
+        ),
         Effect.flip,
       ),
     );
@@ -779,6 +912,188 @@ describe("bringUp start-failure log tail", () => {
     const tail = expectServiceStartError(error).logTail;
     expect(tail?.truncated).toBe(true);
     expect(tail?.lines).toEqual([`[redacted]${"x".repeat(990)}${LOG_LINE_TRUNCATED_MARKER}`]);
+  });
+
+  test("masks the secrets a container was created with, which this start never resolved", async () => {
+    // Given a container kept from an earlier start: only its own label and environment know its secrets.
+    const plan = standalonePlan();
+    const web = serviceContainerName(plan, "web");
+    const { api } = makeApi({
+      failedStarts: [web],
+      env: ["SALUTE=walnut-harp", "API_TOKEN=otter-lamp", "NODE_ENV=production"],
+      extraLabels: { "dev.lando.redacted-env": '["SALUTE"]' },
+      logsFor: { [web]: [rawConsole("walnut-harp"), rawConsole("otter-lamp"), rawConsole("production")] },
+    });
+
+    const error = expectServiceStartError(await flipBringUp(plan, api));
+
+    expect(error.logTail?.lines).toEqual(["[redacted]", "[redacted]", "production"]);
+  });
+
+  test.each([
+    {
+      name: "a multi-line secret printed with CRLF",
+      value: "cedar-one\ncedar-two",
+      printed: ["cedar-one\r", "cedar-two\r"],
+    },
+    {
+      name: "a multi-line secret stored and printed with CRLF",
+      value: "cedar-one\r\ncedar-two",
+      printed: ["cedar-one\r", "cedar-two\r"],
+    },
+    { name: "a base64-encoded secret", value: "walnut-harp-2203", printed: [btoa("walnut-harp-2203")] },
+    { name: "a secret too short to replace in place", value: "4821", printed: ["pin 4821"] },
+  ])("the tail hides $name", async ({ value, printed }) => {
+    const plan = standalonePlan();
+    const web = serviceContainerName(plan, "web");
+    const { api } = makeApi({
+      failedStarts: [web],
+      env: [`SALUTE=${value}`],
+      extraLabels: { "dev.lando.redacted-env": '["SALUTE"]' },
+      logsFor: { [web]: printed.map(rawConsole) },
+    });
+
+    const error = expectServiceStartError(await flipBringUp(plan, api));
+
+    const shown = error.logTail?.lines.join("\n") ?? "";
+    expect(shown).toContain("[redacted]");
+    for (const line of printed) expect(shown).not.toContain(line.trim());
+  });
+
+  test("a committed literal is masked as a whole token, a secret's value everywhere", async () => {
+    const service = servicePlan(webName, { environment: { API_TOKEN: "drupal" } });
+    const plan = makeExecutableAppPlanFixture({
+      ...standalonePlan(),
+      services: { [webName]: service },
+      committedLiteralDigests: [sha256Hex("drupal")],
+    });
+    const web = serviceContainerName(plan, "web");
+    const lines = ["/app/web/drupal-core/x.php", "token drupal"];
+    const tailFor = async (options: Pick<Parameters<typeof makeApi>[0], "env" | "extraLabels">) => {
+      const { api } = makeApi({ failedStarts: [web], logsFor: { [web]: lines.map(rawConsole) }, ...options });
+      return expectServiceStartError(await flipBringUp(plan, api)).logTail?.lines;
+    };
+
+    expect(await tailFor({ env: ["API_TOKEN=drupal"] })).toEqual([lines[0] ?? "", "token [redacted]"]);
+    expect(
+      await tailFor({
+        env: ["API_TOKEN=drupal", "SALUTE=drupal"],
+        extraLabels: { "dev.lando.redacted-env": '["SALUTE"]' },
+      }),
+    ).toEqual(["/app/web/[redacted]-core/x.php", "token [redacted]"]);
+  });
+
+  // Each way the operation's own secrets reach the capture.
+  const operations: Readonly<
+    Record<string, (secret: string, plan: AppPlan, api: PodmanApiClient) => Effect.Effect<unknown, unknown>>
+  > = {
+    "supplied by the engine": (secret, plan, api) =>
+      bringUp(plan, { api, ctx, ...supervisedExecFixtureOptions(api) }).pipe(
+        Effect.provideService(StartFailureLogRedactor, (own) =>
+          Effect.succeed(
+            createStandaloneRedactor("secrets", {
+              redactionTokens: [secret],
+              authoritativeTokens: own.authoritativeTokens,
+              wholeTokenValues: ["drupal", ...own.wholeTokenValues],
+            }),
+          ),
+        ),
+      ),
+    "from the provider's environment": (secret, plan, api) =>
+      bringUp(plan, {
+        api,
+        ctx: { ...ctx, env: { OPERATION_TOKEN: secret } },
+        ...supervisedExecFixtureOptions(api),
+      }),
+    "registered in the provider's context": (secret, plan, api) =>
+      Effect.gen(function* () {
+        const redaction = makeRedactionService();
+        yield* redaction.registerValues([secret]);
+        const live = yield* runtimeDiagnosticContext(ctx).pipe(
+          Effect.provideService(RedactionService, redaction),
+        );
+        return yield* bringUp(plan, { api, ctx: live, ...supervisedExecFixtureOptions(api) });
+      }),
+  };
+  const signedUrl =
+    "https://deploy-user:hunter-pass@files.test/omega?X-Amz-Signature=abc123def456&part=omega-7731";
+
+  test.each(
+    Object.entries(operations).flatMap(([source, start]) =>
+      [
+        { holds: "a committed literal", operation: "alpha-drupal-omega-7731", own: "walnut-harp" },
+        {
+          holds: "a committed literal between delimiters",
+          operation: "alpha!drupal!omega-7731",
+          own: "walnut-harp",
+        },
+        { holds: "the container's secret", operation: "alpha-walnut-omega-7731", own: "walnut" },
+        { holds: "userinfo and a signed query", operation: signedUrl, own: "walnut-harp" },
+        {
+          holds: "only part of the container's secret",
+          operation: "walnut7",
+          own: "alpha-walnut7-omega-7731",
+        },
+      ].map((secrets) => ({ source, start, ...secrets })),
+    ),
+  )(
+    "no fragment is left of an operation secret $source that holds $holds",
+    async ({ start, operation, own }) => {
+      const plan = makeExecutableAppPlanFixture({
+        ...standalonePlan(),
+        services: { [webName]: servicePlan(webName, { environment: { API_TOKEN: "drupal" } }) },
+        committedLiteralDigests: [sha256Hex("drupal")],
+      });
+      const web = serviceContainerName(plan, "web");
+      const { api } = makeApi({
+        failedStarts: [web],
+        env: ["API_TOKEN=drupal", `SALUTE=${own}`],
+        extraLabels: { "dev.lando.redacted-env": '["SALUTE"]' },
+        logsFor: {
+          [web]: [
+            `first ${operation} end`,
+            `then ${own} end`,
+            "token drupal",
+            "/app/web/drupal-core/x.php",
+          ].map(rawConsole),
+        },
+      });
+
+      const error = expectServiceStartError(
+        await Effect.runPromise(start(operation, plan, api).pipe(Effect.flip)),
+      );
+
+      expect(error.logTail?.lines).toEqual([
+        "first [redacted] end",
+        "then [redacted] end",
+        "token [redacted]",
+        "/app/web/drupal-core/x.php",
+      ]);
+    },
+  );
+
+  test.each([
+    ["label is not a list of names", { "dev.lando.redacted-env": "not a list of names" }],
+    // The fake engine answers every file read with an empty archive.
+    ["files are all unreadable", { "dev.lando.secret-files": '["/run/secrets/a","/run/secrets/b"]' }],
+  ])("omits the tail and adds no other error when a container's %s", async (_label, extraLabels) => {
+    const plan = standalonePlan();
+    const web = serviceContainerName(plan, "web");
+    const { api } = makeApi({
+      failedStarts: [web],
+      extraLabels,
+      logsFor: { [web]: [rawConsole("walnut-harp")] },
+    });
+
+    const exit = await Effect.runPromiseExit(
+      bringUp(plan, { api, ctx, ...supervisedExecFixtureOptions(api) }),
+    );
+    if (Exit.isSuccess(exit)) throw new Error("Expected start failure");
+    const { error, additionalErrors } = failureOutcomeFromCause(exit.cause);
+
+    expect(additionalErrors ?? []).toEqual([]);
+    expect(error).toMatchObject({ service: "web", operation: "bringUp.start" });
+    expect(expectServiceStartError(error).logTail).toBeUndefined();
   });
 
   test("keeps at most 50 entries, markers included, and survives provider redaction unchanged", async () => {
@@ -811,7 +1126,7 @@ describe("bringUp start-failure log tail", () => {
 
     const exit = await Effect.runPromiseExit(
       bringUp(plan, { api, ctx, ...supervisedExecFixtureOptions(api) }).pipe(
-        Effect.provideService(StartFailureLogRedactor, redactor),
+        Effect.provideService(StartFailureLogRedactor, () => Effect.succeed(redactor)),
       ),
     );
     if (Exit.isSuccess(exit)) throw new Error("Expected start failure");
@@ -845,7 +1160,7 @@ describe("bringUp start-failure log tail", () => {
   });
 
   test.each([500, 204])(
-    "keeps interruption primary when stop HTTP %i leaves the completion job running",
+    "keeps interruption primary when stop HTTP %d leaves the completion job running",
     async (status) => {
       const base = dependentPlan();
       const plan = {
@@ -900,6 +1215,78 @@ describe("bringUp start-failure log tail", () => {
       expect(requests.filter((request) => request.startsWith("DELETE /containers/"))).toEqual([]);
     },
     2000,
+  );
+
+  test.each([
+    ["a finite grace", 60, 90],
+    ["an unlimited grace", -1, 40],
+    ["an inspection that never answers", undefined, 45],
+  ] as const)(
+    "an interrupted completion job with %s gives up on a stop the engine never answers",
+    async (_name, stopTimeout, limit) => {
+      const base = dependentPlan();
+      const plan = {
+        ...base,
+        services: {
+          [dbName]: servicePlan(dbName),
+          [webName]: servicePlan(webName, {
+            dependsOn: [
+              { service: dbName, condition: "service_completed_successfully" as const, required: true },
+            ],
+          }),
+        },
+      };
+      const { api, requests } = makeApi({});
+      const job = `/containers/id-${serviceContainerName(plan, dbName)}`;
+      const result = await Effect.runPromise(
+        Effect.gen(function* () {
+          const waiting = yield* Deferred.make<void>();
+          const controller = new AbortController();
+          let interrupted = false;
+          const runtime = {
+            ...api,
+            request: (request: EngineHttpRequest) => {
+              if (request.path.endsWith("/wait"))
+                return Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Effect.never));
+              if (request.path === `${job}/stop`) return Effect.never;
+              if (interrupted && request.path === `${job}/json`)
+                return stopTimeout === undefined
+                  ? Effect.never
+                  : Effect.succeed({
+                      status: 200,
+                      body: JSON.stringify({
+                        State: { Status: "running", Running: true },
+                        Config: { StopTimeout: stopTimeout },
+                      }),
+                    });
+              return api.request?.(request) ?? Effect.die("Fixture has no request handler");
+            },
+          };
+          const fiber = yield* Effect.forkChild(
+            bringUp(plan, {
+              api: runtime,
+              ctx,
+              ...supervisedExecFixtureOptions(api),
+              signal: controller.signal,
+            }),
+          );
+          yield* Deferred.await(waiting);
+          interrupted = true;
+          controller.abort();
+          yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 0)));
+          yield* TestClock.adjust(Duration.seconds(limit - 1));
+          const early = fiber.pollUnsafe();
+          yield* TestClock.adjust("1 second");
+          // One more bounded look at the container, which hangs too when no inspection answers.
+          if (stopTimeout === undefined) yield* TestClock.adjust("5 seconds");
+          return { early, exit: yield* Fiber.await(fiber) };
+        }).pipe(Effect.provide(TestClock.layer())),
+      );
+      expect(result.early).toBeUndefined();
+      if (!Exit.isFailure(result.exit)) throw new Error("Expected the interrupted bring-up to end");
+      expect(result.exit.cause.reasons.map((reason) => reason._tag)).toEqual(["Interrupt", "Fail"]);
+      expect(requests.filter((request) => request.startsWith("DELETE /containers/"))).toEqual([]);
+    },
   );
 
   test("retains containers when interrupted during a blocked-gate log capture", async () => {

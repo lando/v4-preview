@@ -68,6 +68,9 @@ const refusals = [
   { name: "here-document", command: "cat <<EOF\n${secret:A}\nEOF", context: "a here-document" },
   { name: "backtick", command: "echo `printf %s ${secret:A}`", context: "a backtick" },
   { name: "arithmetic", command: "echo $((1 + ${secret:A}))", context: "arithmetic" },
+  { name: "bracket arithmetic", command: "echo $[1 + ${secret:A}]", context: "arithmetic" },
+  { name: "arithmetic command", command: "((1 + ${secret:A}))", context: "arithmetic" },
+  { name: "conditional expression", command: "[[ ${secret:A} == x ]]", context: "conditional" },
   { name: "dollar-quote", command: "echo $'${secret:A}'", context: "quoted string" },
   { name: "escaped", command: "echo \\${secret:A}", context: "an escaped reference" },
   {
@@ -101,6 +104,97 @@ test.each(refusals)("refuses $name at load with site and context", async ({ comm
   ]);
   expect(failure.issues[0]?.message).toContain(context);
   expect(failure.issues[0]?.suggestion).toContain("tooling.deploy.env.A");
+});
+
+test.each([
+  { label: "container task", task: { cmd: "echo x;# ${secret:A}" }, admitted: false },
+  { label: "host task", task: { service: ":host", cmd: "echo x;# ${secret:A}" }, admitted: true },
+  {
+    label: "host cmds step",
+    task: { service: "web", cmds: [{ cmd: "echo x;# ${secret:A}", service: ":host" }] },
+    admitted: true,
+  },
+  {
+    label: "container cmds step",
+    task: { service: ":host", cmds: [{ cmd: "echo x;# ${secret:A}", service: "web" }] },
+    admitted: false,
+  },
+  {
+    label: "host var command",
+    task: { service: "web", vars: { T: { sh: "echo x;# ${secret:A}", service: ":host" } } },
+    admitted: true,
+  },
+] as const)(
+  "checks a lowered secret in the site's shell dialect for a $label",
+  async ({ task, admitted }) => {
+    // When
+    const result = await Effect.runPromise(Effect.result(load({ name: "probe", tooling: { deploy: task } })));
+    // Then
+    if (admitted) {
+      expect(result).toMatchObject({ _tag: "Success" });
+      if (result._tag === "Success") expect(JSON.stringify(result.success.document)).toContain("${secret:A}");
+    } else {
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          _tag: "LandofileValidationError",
+          issues: [{ rule: "unsupported-secret-reference", message: expect.stringContaining("comment") }],
+        },
+      });
+    }
+  },
+);
+
+test.each([
+  { label: "refuses a shape both dialects refuse", command: "echo `printf %s ${secret:A}`", admitted: false },
+  { label: "defers a dialect-dependent shape to binding", command: "echo x;# ${secret:A}", admitted: true },
+] as const)("a template service target $label at load", async ({ command, admitted }) => {
+  // Given a service target that cannot be known until invocation.
+  const task = { service: "{{ flags.target }}", flags: { target: {} }, cmd: command };
+  // When
+  const result = await Effect.runPromise(Effect.result(load({ name: "probe", tooling: { deploy: task } })));
+  // Then
+  if (admitted) {
+    expect(result).toMatchObject({ _tag: "Success" });
+    if (result._tag === "Success") expect(JSON.stringify(result.success.document)).toContain("${secret:A}");
+  } else {
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "LandofileValidationError",
+        issues: [
+          {
+            rule: "unsupported-secret-reference",
+            path: ["tooling", "deploy", "cmd"],
+            message: expect.stringContaining("backtick"),
+          },
+        ],
+      },
+    });
+  }
+});
+
+test("an event step service template defers a dialect-dependent reference", async () => {
+  // When
+  const compiled = await Effect.runPromise(
+    load({
+      name: "probe",
+      events: {
+        "post-start": [{ service: "{{ event.target }}", cmd: "echo x;# ${secret:A}" }],
+      },
+    }),
+  );
+  // Then
+  expect(JSON.stringify(compiled.document)).toContain("${secret:A}");
+});
+
+test("a here-string is a redirection, so a following lowered reference loads", async () => {
+  // When
+  const compiled = await Effect.runPromise(
+    load({ name: "probe", tooling: { deploy: { cmd: "cat <<< E\n${secret:A}" } } }),
+  );
+  // Then
+  expect(compiled.pendingSites.map((site) => site.path)).toEqual([["tooling", "deploy", "cmd"]]);
 });
 
 test("an escaped reference stays literal through the load walk", async () => {
@@ -145,7 +239,7 @@ test("include fragments, conditional bodies, and tooling fragments admit D1 site
   try {
     await writeFile(
       join(root, ".lando.yml"),
-      "name: probe\nincludes:\n  - source: ./fragment.yml\n    when: true\ntoolingIncludes:\n  extra:\n    file: ./task.yml\n",
+      "name: probe\nincludes:\n  - source: ./fragment.yml\n    when: true\n  - source: ./task.yml\n    kind: tooling\n    namespace: extra\n",
     );
     await writeFile(join(root, "fragment.yml"), 'tooling:\n  deploy:\n    cmd: "echo ${secret:A}"\n');
     await writeFile(join(root, "task.yml"), 'tooling:\n  hello:\n    cmd: "echo ${secret:B}"\n');

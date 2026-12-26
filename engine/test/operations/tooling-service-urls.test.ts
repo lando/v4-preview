@@ -128,6 +128,7 @@ const run = async (
         lookupKey: "probe",
         task,
         input: { _tag: "RawArgv", argv: options.argv ?? [] },
+        agentEnvAllowlist: [],
         source: { path: "/app/.lando.yml", task: "probe" },
       },
       sites,
@@ -149,15 +150,25 @@ const hostTask = (fields: Omit<ToolingTaskShape, "service">): ToolingTaskShape =
   ...fields,
 });
 
+const expectShellBinding = (result: Awaited<ReturnType<typeof run>>["result"], value: string) => {
+  expect(result).toMatchObject({ _tag: "Success" });
+  if (result._tag !== "Success") return undefined;
+  const [invocation] = result.success.invocations;
+  const binding = Object.entries(invocation?.env ?? {}).find(([, candidate]) => candidate === value);
+  expect(binding).toBeDefined();
+  const name = binding?.[0] ?? "<missing>";
+  expect(invocation?.commands[0]?.[2]).toContain(name);
+  expect(result.success.normalized.steps[0]?.cmd).toContain(name);
+  return invocation;
+};
+
 describe("tooling invocation service URLs", () => {
   test("binds the applied route's URL as quoted data in shell text", async () => {
     // When
     const { result, calls } = await run(hostTask({ cmd: "curl {{ services.web.url }}/health" }));
     // Then
-    expect(result).toMatchObject({
-      _tag: "Success",
-      success: { normalized: { steps: [{ cmd: "curl 'https://applied.test:8443/app'/health" }] } },
-    });
+    const invocation = expectShellBinding(result, "https://applied.test:8443/app");
+    expect(invocation?.commands[0]?.[2]).toContain("/health");
     expect(calls).toMatchObject({ applied: 1, authorities: 1 });
   });
 
@@ -200,10 +211,7 @@ describe("tooling invocation service URLs", () => {
       _tag: "Success",
       success: { invocations: [{ commands: [["echo", expected]], env: { SITE: expected } }] },
     });
-    expect(shell.result).toMatchObject({
-      _tag: "Success",
-      success: { normalized: { steps: [{ cmd: `echo '${expected}'` }] } },
-    });
+    expectShellBinding(shell.result, expected);
     expect(calls).toMatchObject({ applied: 1, authorities: 1 });
   });
 

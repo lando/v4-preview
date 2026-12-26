@@ -23,6 +23,8 @@ import {
 import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer, Stream } from "effect";
 import { AGENT_CONTEXT_ENV_ALLOWLIST as AGENT_ENV_NAMES } from "../../src/config/agent-env.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
+import * as Events from "../../src/services/event-service.ts";
 import { HostExecutionDefaults } from "../../src/services/host-execution-context.ts";
 import * as ProviderExecToolingEngineSource from "../../src/services/tooling-engine";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
@@ -49,7 +51,6 @@ const stubCapabilities = {
   persistentStorage: false,
   bindMounts: false,
   bindMountPerformance: "none" as const,
-  copyMounts: false,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none" as const,
   serviceFileCopy: "none" as const,
@@ -148,7 +149,7 @@ const makeFakeProvider = (
     removeVolumeSnapshot: () => Effect.die("not used"),
     restoreVolume: () => Effect.die("not used"),
     listVolumes: () => Effect.succeed([]),
-    removeVolume: () => Effect.void,
+    removeVolume: () => Effect.succeed({ outcome: "removed" as const }),
     copyToService: () => Effect.die("not used"),
     copyFromService: () => Stream.empty,
     exportArtifact: () => Stream.empty,
@@ -269,6 +270,7 @@ describe("ProviderExecToolingEngine.layer", () => {
         tool: "drush",
         service: "appserver",
         ...(cwd === undefined ? {} : { cwd }),
+        agentEnvAllowlist: AGENT_ENV_NAMES,
         tty: true,
         commands: [["drush", "status"]],
       };
@@ -601,6 +603,59 @@ describe("ProviderExecToolingEngine.layer", () => {
     expect(order).toEqual(["chunk", "sink:downloading\n", "exit"]);
     expect(result.stdout).toBe("");
     expect(result.exitCode).toBe(0);
+  });
+
+  test.each([
+    { state: "running" as const, outcome: /restarted/u },
+    { state: "exited" as const, outcome: /stopped \(exited\)/u },
+  ])(
+    "publishes one LANDO_EXEC_CONTAINER_ENDED warning when the container $state",
+    async ({ state, outcome }) => {
+      // Given
+      const plan = makePlan([baseServicePlan("worker")]);
+      const provider: RuntimeProviderShape = {
+        ...makeFakeProvider([]),
+        execStream: () => Stream.make({ exitCode: 137, containerEnded: { state } }),
+      };
+      const warnings = makeCommandWarnings();
+      // When
+      const result = await Effect.runPromise(
+        runEngine({ tool: "worker", service: "worker", commands: [["worker"]] }, plan, provider).pipe(
+          Effect.provide(Events.layerRuntime),
+          Effect.provideService(CommandWarnings, warnings),
+        ),
+      );
+      // Then
+      expect(result.exitCode).toBe(137);
+      expect(await Effect.runPromise(warnings.list)).toEqual([
+        {
+          code: "LANDO_EXEC_CONTAINER_ENDED",
+          message: expect.stringMatching(outcome),
+          remediation: expect.stringContaining("`lando logs -s worker`"),
+          context: { service: "worker", state },
+        },
+      ]);
+    },
+  );
+
+  test("does not publish a container-ended warning for a normal SIGKILL exit", async () => {
+    // Given
+    const plan = makePlan([baseServicePlan("worker")]);
+    const provider: RuntimeProviderShape = {
+      ...makeFakeProvider([]),
+      execStream: () => Stream.make({ exitCode: 137 }),
+    };
+    const warnings = makeCommandWarnings();
+    // When
+    const result = await Effect.runPromise(
+      runEngine({ tool: "worker", service: "worker", commands: [["worker"]] }, plan, provider).pipe(
+        Effect.provide(Events.layerRuntime),
+        Effect.provideService(CommandWarnings, warnings),
+      ),
+    );
+    // Then
+    expect(result.exitCode).toBe(137);
+    expect(await Effect.runPromise(warnings.list)).toEqual([]);
   });
 
   test("keeps forwarded agent markers visible in split live bytes", async () => {
@@ -986,7 +1041,11 @@ describe("ProviderExecToolingEngine.layer", () => {
     test("forwards present host agent markers into the provider exec spec", async () => {
       const plan = makePlan([baseServicePlan("web")]);
       const provider = makeFakeProvider([{ exitCode: 0, stdout: "", stderr: "" }]);
-      const invocation: ToolingInvocation = { tool: "composer", commands: [["composer", "install"]] };
+      const invocation: ToolingInvocation = {
+        tool: "composer",
+        commands: [["composer", "install"]],
+        agentEnvAllowlist: AGENT_ENV_NAMES,
+      };
 
       await withHostEnv({ CLAUDECODE: "1", OPENCODE: undefined, CI: "true", AGENT: undefined }, () =>
         Effect.runPromise(runEngine(invocation, plan, provider)),
@@ -995,12 +1054,24 @@ describe("ProviderExecToolingEngine.layer", () => {
       expect(provider.calls[0]?.command.env).toEqual({ CLAUDECODE: "1", CI: "true" });
     });
 
+    test("forwards nothing when the caller resolved no allowlist", async () => {
+      const plan = makePlan([baseServicePlan("web")]);
+      const provider = makeFakeProvider([{ exitCode: 0, stdout: "", stderr: "" }]);
+
+      await withHostEnv({ CLAUDECODE: "1" }, () =>
+        Effect.runPromise(runEngine({ tool: "composer", commands: [["composer"]] }, plan, provider)),
+      );
+
+      expect(provider.calls[0]?.command.env).toBeUndefined();
+    });
+
     test("declared task env wins over a forwarded agent value (precedence)", async () => {
       const plan = makePlan([baseServicePlan("web")]);
       const provider = makeFakeProvider([{ exitCode: 0, stdout: "", stderr: "" }]);
       const invocation: ToolingInvocation = {
         tool: "composer",
         commands: [["composer"]],
+        agentEnvAllowlist: AGENT_ENV_NAMES,
         env: { CI: "task" },
       };
 
@@ -1014,7 +1085,11 @@ describe("ProviderExecToolingEngine.layer", () => {
     test("declared service env wins over a forwarded agent value (precedence)", async () => {
       const plan = makePlan([baseServicePlan("web", { CI: "service" })]);
       const provider = makeFakeProvider([{ exitCode: 0, stdout: "", stderr: "" }]);
-      const invocation: ToolingInvocation = { tool: "composer", commands: [["composer"]] };
+      const invocation: ToolingInvocation = {
+        tool: "composer",
+        commands: [["composer"]],
+        agentEnvAllowlist: AGENT_ENV_NAMES,
+      };
 
       await withHostEnv({ CI: "host", CLAUDECODE: "1", OPENCODE: undefined, AGENT: undefined }, () =>
         Effect.runPromise(runEngine(invocation, plan, provider)),
@@ -1026,7 +1101,11 @@ describe("ProviderExecToolingEngine.layer", () => {
     test("omits the exec env when no host agent markers are present", async () => {
       const plan = makePlan([baseServicePlan("web")]);
       const provider = makeFakeProvider([{ exitCode: 0, stdout: "", stderr: "" }]);
-      const invocation: ToolingInvocation = { tool: "composer", commands: [["composer"]] };
+      const invocation: ToolingInvocation = {
+        tool: "composer",
+        commands: [["composer"]],
+        agentEnvAllowlist: AGENT_ENV_NAMES,
+      };
 
       await withHostEnv({ CLAUDECODE: undefined, OPENCODE: undefined, CI: undefined, AGENT: undefined }, () =>
         Effect.runPromise(runEngine(invocation, plan, provider)),

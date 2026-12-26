@@ -31,8 +31,8 @@ Do not call `fetch` yourself. A bare `fetch` skips the user's proxy, ignores the
 
 ## What Lando adds to every request
 
-- **Proxy and `NO_PROXY`.** Lando reads `network.proxy` from global config plus the usual `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` variables.
-- **Private CAs.** Certificates from `network.ca.certs` or `LANDO_NETWORK_CA_CERTS` are trusted for that request. `network.ca.trustHost: false` drops the system roots and trusts only those certificates.
+- **Proxy and `NO_PROXY`.** Lando reads `outboundProxy` from global config plus the usual `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` variables.
+- **Private CAs.** Certificates from `tls.ca.certs` or `LANDO_TLS_CA_CERTS` are trusted for that request. `tls.ca.trustHost: false` drops the system roots and trusts only those certificates.
 - **Trust resolution per request.** Lando resolves trust when the request runs,
   using the configuration service in that request's Effect context unless an
   explicit `NetworkTrust` is supplied. A standard runtime keeps a configuration
@@ -41,6 +41,26 @@ Do not call `fetch` yourself. A bare `fetch` skips the user's proxy, ignores the
   trust override.
 - **Redacted telemetry.** Each request is a span named `HttpClient.request`, with the method and a URL that has credentials and query values stripped. Lifecycle events record the origin and method, not the raw URL.
 - **Interrupts abort.** Interrupting the fiber aborts the connection. Stream the body with `response.stream` when the payload is large; nothing is buffered until you ask for it.
+- **Stalls time out.** A request that gets no response headers within 30 seconds (counting every redirect hop, and including time spent sending a large request body) fails instead of hanging, and the connection is aborted. The body deadline runs from when you start reading: no body data for 60 seconds fails the read the same way. The failure is an `HttpClientError` whose `cause` is an `HttpTimeoutError` naming the origin, which phase stalled, and what to check. Buffered reads such as `response.text` and `response.json` get the same 60 seconds for the whole read, so stream large or slow bodies instead.
+
+A server-sent-events or long-poll endpoint can legitimately stay quiet past those deadlines. Say so for that request with `HttpRequestTimeout` from `@lando/sdk/services`, setting the deadline you need or `false` for none:
+
+```ts
+import { Effect, Stream } from "effect";
+import type { LandoPluginContext } from "@lando/sdk/plugins";
+import { HttpRequestTimeout } from "@lando/sdk/services";
+
+// An event stream that may idle for minutes between events.
+const events = (ctx: LandoPluginContext) =>
+  ctx.httpClient.get("https://status.example.com/events").pipe(
+    Effect.flatMap((response) =>
+      Stream.runForEach(response.stream, (chunk) => Effect.log("event bytes", chunk.length)),
+    ),
+    Effect.provideService(HttpRequestTimeout, { bodyIdleTimeoutMs: false }),
+  );
+```
+
+`headersTimeoutMs` and `bodyIdleTimeoutMs` each take a positive number of milliseconds or `false` for no deadline. `false` is the only way to turn a deadline off: a zero, negative, or non-finite value falls back to the default instead. Provide the service around the request, as above. The deadlines are captured when the request is made and also cover reading that response's body, so providing the service only around the body read does nothing. Where Lando itself sets a deadline for a request internally, that internal value takes precedence over yours. An upgraded (101) stream that legitimately stays quiet needs the same opt-out, with `bodyIdleTimeoutMs: false`.
 
 ## Send JSON
 
@@ -59,7 +79,7 @@ const report = (ctx: LandoPluginContext, payload: unknown) =>
   );
 ```
 
-Failures arrive as `HttpClientError`. When trust is the problem, the error's `cause` is a Lando `HttpTrustError` with a `kind` and a `remediation` line you can show the user. `missing-custom-ca` means the server's issuer isn't trusted; `certificate-invalid` means the certificate is expired, not yet valid, issued for another host, or revoked; the proxy kinds mean the proxy refused the tunnel or wants credentials. A reset, refused, or timed-out connection is not a trust failure and arrives as a plain transport error. The client sends each request once and never retries it for you.
+Failures arrive as `HttpClientError`. When trust is the problem, the error's `cause` is a Lando `HttpTrustError` with a `kind` and a `remediation` line you can show the user. `missing-custom-ca` means the server's issuer isn't trusted; `certificate-invalid` means the certificate is expired, not yet valid, issued for another host, or revoked; the proxy kinds mean the proxy refused the tunnel or wants credentials. A reset or refused connection is not a trust failure and arrives as a plain transport error; a stall arrives with an `HttpTimeoutError` cause, as above. The client sends each request once and never retries it for you.
 
 ## Download files
 

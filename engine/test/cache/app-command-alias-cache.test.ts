@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { landofileSourceDigest } from "@lando/landofile/source-file";
 import { Effect } from "effect";
-import { deriveAppCommandToolingFingerprint } from "../../src/cache/command-index.ts";
+import { deriveAppCommandToolingFingerprint } from "../../src/cache/command-index-derive.ts";
 import {
   readAppCommandCacheForCwdDetailed,
   readFreshAppCommandCacheForCwd,
@@ -85,7 +85,7 @@ describe("writeAppCommandCacheStrict command alias policy", () => {
       const landofile = {
         name: "alias-app",
         commandAliases: {
-          disabled: ["list", "list"],
+          excludes: ["list", "list"],
           custom: { zed: "app:known", hi: "app:known" },
         },
       };
@@ -113,7 +113,7 @@ describe("writeAppCommandCacheStrict command alias policy", () => {
       // Then
       // Absent `enabled` must stay absent so a global `enabled: false` still applies beneath it.
       expect(payload?.aliasPolicy).toEqual({
-        disabled: ["list", "list"],
+        excludes: ["list", "list"],
         custom: { zed: "app:known", hi: "app:known" },
       });
     });

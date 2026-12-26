@@ -1,17 +1,39 @@
 import { expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { makeTestDataMover } from "@lando/data-mover/testing";
+import { writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-writer";
+import { scanMissingAppRoots } from "@lando/engine/operations/missing-app-roots";
+import { openArtifactBuildResults } from "@lando/engine/services/build-artifact-results";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { makeLandoPaths } from "@lando/paths";
 import { sha256Hex } from "@lando/sdk/digest";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { AbsolutePath, AppId, LANDO_DATA_ROOT_LABEL, ProviderId, ServiceName } from "@lando/sdk/schema";
 import {
+  AbsolutePath,
+  AppId,
+  LANDO_DATA_ROOT_LABEL,
+  ProviderId,
+  type ReclaimableStorageInventory,
+  ServiceName,
+} from "@lando/sdk/schema";
+import {
+  DataMover,
   FileSystem,
   PathsService,
   type ProviderRuntimeSnapshot,
   RuntimeProviderRegistry,
+  type RuntimeProviderShape,
+  StateStore,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeTestRuntimeProvider,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema } from "effect";
 import { missingAppRootsDoctor } from "../../src/cli/commands/doctor-missing-app-roots";
 
@@ -75,23 +97,28 @@ const fsLayer = Layer.effect(
   FileSystem,
   Effect.map(FileSystem, (fs) => ({ ...fs, exists: () => Effect.succeed(false) })),
 ).pipe(Layer.provide(BunFileSystem.layer));
+const dataMoverLayer = Layer.succeed(DataMover, makeTestDataMover().service);
+const stateLayer = Layer.succeed(StateStore, makeTestStateStore().service);
+const runtimeBaseLayer = Layer.mergeAll(
+  pathsLayer,
+  dataMoverLayer,
+  stateLayer,
+  PrivateFileAccessService.layer,
+);
+const baseLayer = Layer.mergeAll(fsLayer, runtimeBaseLayer);
 const run = (
   snapshots: ReadonlyArray<ProviderRuntimeSnapshot>,
   redact: (text: string) => string = (text) => text,
 ) =>
   Effect.runPromise(
     missingAppRootsDoctor(redact).pipe(
-      Effect.provide(
-        Layer.mergeAll(fsLayer, pathsLayer, Layer.succeed(RuntimeProviderRegistry, registry(snapshots))),
-      ),
+      Effect.provide(Layer.mergeAll(baseLayer, Layer.succeed(RuntimeProviderRegistry, registry(snapshots)))),
     ),
   );
 
 test("does not scan without a registry", async () => {
   expect(
-    await Effect.runPromise(
-      missingAppRootsDoctor((text) => text).pipe(Effect.provide(Layer.mergeAll(fsLayer, pathsLayer))),
-    ),
+    await Effect.runPromise(missingAppRootsDoctor((text) => text).pipe(Effect.provide(baseLayer))),
   ).toEqual([]);
 });
 
@@ -109,11 +136,10 @@ test("returns one redacted manual warning when app state cannot be read", async 
     missingAppRootsDoctor((text) => text.replaceAll("secret-path", "[redacted]")).pipe(
       Effect.provide(
         Layer.mergeAll(
-          fsLayer,
-          pathsLayer,
+          baseLayer,
           Layer.succeed(
             RuntimeProviderRegistry,
-            makeTestRuntimeProviderRegistry({ ...registry([]), observeRuntime: Effect.fail(error) }),
+            makeTestRuntimeProviderRegistry({ base: registry([]), observeRuntime: Effect.fail(error) }),
           ),
         ),
       ),
@@ -146,14 +172,14 @@ test("does not observe the runtime without a filesystem", async () => {
       Effect.provideService(
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
-          ...registry([]),
+          base: registry([]),
           observeRuntime: Effect.sync(() => {
             observed = true;
             return [];
           }),
         }),
       ),
-      Effect.provide(pathsLayer),
+      Effect.provide(runtimeBaseLayer),
     ),
   );
   expect(checks).toEqual([]);
@@ -273,7 +299,7 @@ test.each([false, true])(
           Effect.provideService(
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
-              ...registry([snapshot(), snapshot(AbsolutePath.make("/apps/second"), true)]),
+              base: registry([snapshot(), snapshot(AbsolutePath.make("/apps/second"), true)]),
               select: () =>
                 Effect.succeed({
                   ...TestRuntimeProvider,
@@ -286,6 +312,8 @@ test.each([false, true])(
           ),
           Effect.provide(store.layer),
           Effect.provide(pathsLayer),
+          Effect.provide(dataMoverLayer),
+          Effect.provide(PrivateFileAccessService.layer),
         );
       }).pipe(Effect.provide(BunFileSystem.layer)),
     );
@@ -305,3 +333,282 @@ test.each([false, true])(
     expect(await Effect.runPromise(corrupt.get)).toEqual({ broken: true });
   },
 );
+
+const orphanRun = (
+  options: {
+    readonly listDataRootResources?: NonNullable<RuntimeProviderShape["listDataRootResources"]>;
+    readonly redact?: (text: string) => string;
+  } = {},
+) => {
+  const base = makeTestRuntimeProvider();
+  const selected: RuntimeProviderShape = {
+    ...base,
+    id: providerId,
+    engineIdentity: { fingerprint: "doctor-engine", endpoint: "/run/podman.sock" },
+    ...(options.listDataRootResources === undefined
+      ? {}
+      : { listDataRootResources: options.listDataRootResources }),
+  };
+  const snapshots: ReadonlyArray<ProviderRuntimeSnapshot> = [
+    {
+      providerId,
+      runtimeObservation: { state: "running" },
+      appliedPlans: [],
+      services: [],
+      volumes: [],
+    },
+  ];
+  const orphanRegistry = makeTestRuntimeProviderRegistry({
+    list: Effect.succeed([providerId]),
+    observeRuntime: Effect.succeed(snapshots),
+    select: () => Effect.succeed(selected),
+  });
+  return Effect.runPromise(
+    missingAppRootsDoctor(options.redact ?? ((text) => text)).pipe(
+      Effect.provide(Layer.mergeAll(baseLayer, Layer.succeed(RuntimeProviderRegistry, orphanRegistry))),
+    ),
+  );
+};
+
+test("reports one orphaned-data-root finding with its approve command", async () => {
+  const base = await mkdtemp(join(tmpdir(), "lando-doctor-orphan-"));
+  try {
+    const dataRoot = join(base, "root");
+    await mkdir(dataRoot);
+    await rm(dataRoot, { recursive: true });
+    const checks = await orphanRun({
+      listDataRootResources: Effect.succeed([
+        {
+          kind: "container" as const,
+          id: "c1",
+          name: "orphan-web",
+          dataRoot,
+          app: "orphan",
+          service: "web",
+          running: true,
+        },
+        { kind: "network" as const, id: "n1", name: "lando_orphan", dataRoot },
+      ]),
+    });
+    const orphanChecks = checks.filter((check) => check.name === "orphaned-data-root");
+    expect(orphanChecks).toHaveLength(1);
+    expect(orphanChecks[0]).toMatchObject({
+      name: "orphaned-data-root",
+      subject: dataRoot,
+      status: "warn",
+      severity: "warn",
+      recovery: "manual",
+      context: {
+        provider: "test",
+        endpoint: "/run/podman.sock",
+        containers: ["orphan-web"],
+        networks: ["lando_orphan"],
+      },
+    });
+    expect(orphanChecks[0]?.solutions[0]).toMatchObject({
+      kind: "manual",
+      description:
+        "Containers and networks left by a Lando data root that no longer exists. Review them with lando apps:gc; this command removes only this root's leftovers and keeps named volumes.",
+    });
+    expect(orphanChecks[0]?.solutions[0]?.command).toMatch(
+      /^lando apps:gc --prune --approve v1:[0-9a-f]{32}$/u,
+    );
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test("reports a redacted orphaned-data-root-scan finding when the provider scan fails", async () => {
+  const checks = await orphanRun({
+    listDataRootResources: Effect.fail(
+      new ProviderUnavailableError({
+        providerId,
+        operation: "listDataRootResources",
+        message: "cannot list secret-path",
+        remediation: "Repair secret-path.",
+      }),
+    ),
+    redact: (text) => text.replaceAll("secret-path", "[redacted]"),
+  });
+  const failed = checks.filter((check) => check.name === "orphaned-data-root-scan");
+  expect(failed).toHaveLength(1);
+  expect(failed[0]).toMatchObject({
+    name: "orphaned-data-root-scan",
+    subject: "test",
+    status: "warn",
+    severity: "warn",
+    recovery: "manual",
+    context: { error: "cannot list [redacted]" },
+  });
+  expect(failed[0]?.solutions[0]?.description).toContain("[redacted]");
+});
+
+test("reports no orphan findings when the scan finds no labeled resources", async () => {
+  const checks = await orphanRun();
+  expect(
+    checks.filter((check) => check.name === "orphaned-data-root" || check.name === "orphaned-data-root-scan"),
+  ).toEqual([]);
+});
+
+const reclaimableRun = async (
+  options: {
+    readonly runtimeObserved?: boolean;
+    readonly inventory?: ReclaimableStorageInventory;
+    readonly onInspect?: () => void;
+    readonly corruptBuildIndex?: boolean;
+  } = {},
+) => {
+  const store = makeTestStateStore();
+  if (options.corruptBuildIndex === true) {
+    const bucket = await Effect.runPromise(openArtifactBuildResults(store.service));
+    await Effect.runPromise(store.writeRaw(bucket.path, "not a valid state frame"));
+  }
+  const base = makeTestRuntimeProvider();
+  const engineIdentity = { fingerprint: "fp", endpoint: "/run/podman.sock" };
+  const selected: RuntimeProviderShape = {
+    ...base,
+    id: providerId,
+    engineIdentity,
+    capabilities: { ...base.capabilities, privateStorageReclaim: true },
+    inspectReclaimableStorage: () =>
+      Effect.sync(() => {
+        options.onInspect?.();
+        return (
+          options.inventory ?? {
+            placement: "verified" as const,
+            engine: engineIdentity,
+            counts: { anonymousVolume: 2, danglingImage: 3 },
+            reportOnlyVolumes: ["legacy"],
+          }
+        );
+      }),
+    removeReclaimableStorage: () => Effect.die("doctor must not remove runtime storage"),
+  };
+  const snapshots: ReadonlyArray<ProviderRuntimeSnapshot> =
+    options.runtimeObserved === false
+      ? []
+      : [
+          {
+            providerId,
+            runtimeObservation: { state: "running" },
+            appliedPlans: [],
+            services: [],
+            volumes: [],
+          },
+        ];
+  const reclaimRegistry = makeTestRuntimeProviderRegistry({
+    list: Effect.succeed([providerId]),
+    observeRuntime: Effect.succeed(snapshots),
+    select: () => Effect.succeed(selected),
+  });
+  return Effect.runPromise(
+    missingAppRootsDoctor((text) => text).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          fsLayer,
+          pathsLayer,
+          dataMoverLayer,
+          PrivateFileAccessService.layer,
+          Layer.succeed(StateStore, store.service),
+          Layer.succeed(RuntimeProviderRegistry, reclaimRegistry),
+        ),
+      ),
+    ),
+  );
+};
+
+test("reports one reclaimable-runtime-storage warning from a summary inventory", async () => {
+  let inspections = 0;
+  const checks = await reclaimableRun({ onInspect: () => (inspections += 1) });
+  const reclaimable = checks.filter((check) => check.name === "reclaimable-runtime-storage");
+  expect(reclaimable).toHaveLength(1);
+  expect(reclaimable[0]).toMatchObject({
+    name: "reclaimable-runtime-storage",
+    subject: "test",
+    status: "warn",
+    severity: "warn",
+    recovery: "manual",
+    context: {
+      provider: "test",
+      endpoint: "/run/podman.sock",
+      anonymousVolumes: "2",
+      danglingImages: "3",
+      reportOnlyVolumes: ["legacy"],
+    },
+  });
+  expect(reclaimable[0]?.solutions[0]).toMatchObject({
+    kind: "manual",
+    command: "lando apps:gc",
+  });
+  expect(inspections).toBe(1);
+});
+
+test("does not count untagged images when build protections cannot be read", async () => {
+  const checks = await reclaimableRun({
+    corruptBuildIndex: true,
+    inventory: {
+      placement: "verified",
+      engine: { fingerprint: "fp", endpoint: "/run/podman.sock" },
+      counts: { anonymousVolume: 2, danglingImage: 3 },
+      reportOnlyVolumes: ["legacy"],
+      items: [
+        { kind: "anonymous-volume", id: "anon", name: "anon", sizeBytes: 10 },
+        { kind: "untagged-image", id: "leaf", name: "leaf", sizeBytes: 20 },
+      ],
+    },
+  });
+  const reclaimable = checks.filter((check) => check.name === "reclaimable-runtime-storage");
+  expect(reclaimable).toHaveLength(1);
+  expect(reclaimable[0]).toMatchObject({
+    context: {
+      anonymousVolumes: "2",
+      danglingImages: "0",
+    },
+  });
+  const message = reclaimable[0]?.context.message;
+  if (typeof message !== "string" || message.length === 0) throw new Error("Expected protection diagnostic");
+  expect(reclaimable[0]?.solutions[0]?.description).toContain(message);
+});
+
+test("does not inspect private runtime storage when the runtime was not observed", async () => {
+  let inspections = 0;
+  const checks = await reclaimableRun({
+    runtimeObserved: false,
+    onInspect: () => (inspections += 1),
+  });
+  expect(inspections).toBe(0);
+  expect(checks.filter((check) => check.name === "reclaimable-runtime-storage")).toEqual([]);
+});
+
+test("stays quiet about a deleted folder that left only app caches, which apps:gc still lists", async () => {
+  const base = await mkdtemp(join(tmpdir(), "lando-doctor-app-caches-"));
+  try {
+    const paths = makeLandoPaths({
+      userDataRoot: join(base, "data"),
+      userCacheRoot: join(base, "cache"),
+      env: {},
+    });
+    const appRoot = join(base, "app");
+    await Bun.write(join(appRoot, ".lando.yml"), "name: gone\n");
+    const { checks, candidates } = await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* writeAppCommandCacheStrict({ cwd: appRoot, landofile: { name: "gone" }, entries: [] });
+        yield* Effect.promise(() => rm(appRoot, { recursive: true }));
+        const { candidates } = yield* scanMissingAppRoots();
+        return { checks: yield* missingAppRootsDoctor((text) => text), candidates };
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            baseLayer,
+            Layer.succeed(PathsService, paths),
+            Layer.succeed(RuntimeProviderRegistry, registry([])),
+          ),
+        ),
+      ),
+    );
+    expect(candidates).toMatchObject([{ root: appRoot, appCaches: true }]);
+    expect(checks).toEqual([]);
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});

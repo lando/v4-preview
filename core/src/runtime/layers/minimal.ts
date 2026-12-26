@@ -3,18 +3,17 @@ import * as AppCacheService from "@lando/engine/cache/service";
 import { bundledPluginModules } from "@lando/engine/composition";
 import * as DeprecationServiceLayer from "@lando/engine/deprecation/service";
 import * as DeprecationTelemetry from "@lando/engine/deprecation/telemetry";
+import { volumeReceiptsLayer } from "@lando/engine/lifecycle/volume-removal";
 import * as LandoLogger from "@lando/engine/logging/service";
 import * as PluginTrustStoreLayer from "@lando/engine/plugins/trust-store";
 import {
+  ProjectApprovalPrompt,
   ProjectApprovalRootPin,
-  ProjectApprovalWrites,
-  ReserveProjectApprovalPrompt,
+  projectApprovalLayer,
 } from "@lando/engine/project-approval/authorize";
-import { projectEventApprovalLayer } from "@lando/engine/project-approval/events";
-import { projectExposureApprovalLayer } from "@lando/engine/project-approval/exposure";
 import { projectGitApprovalLayer } from "@lando/engine/project-approval/git";
-import { projectScriptApprovalLayer } from "@lando/engine/project-approval/scripts";
-import { projectToolingApprovalLayer } from "@lando/engine/project-approval/tooling";
+import { itemsForDecision } from "@lando/engine/project-approval/masking";
+import { TrustScratch } from "@lando/engine/project-approval/scratch-approval";
 import { projectTypeScriptApprovalLayer } from "@lando/engine/project-approval/typescript";
 import {
   type BootstrapLayerInputs,
@@ -62,8 +61,8 @@ const makeMinimalBootstrapCoreLayer = (inputs: BootstrapLayerInputs) => {
   );
   const redactionLayer = RedactionService.layer;
   const privateFileAccessLayer = PrivateFileAccessService.layer;
-  const eventServiceLayer = LandoEventService.layerRuntimeWithConfig().pipe(
-    Layer.provide(Layer.mergeAll(configLayer, redactionLayer)),
+  const eventServiceLayer = LandoEventService.layerWith().pipe(
+    Layer.provide(redactionLayer),
     Layer.tap((context) => inputs.lifecycle.useBaseEventService(Context.get(context, EventService))),
   );
   const httpClientLayer = LandoHttpClient.layerWith({
@@ -71,7 +70,7 @@ const makeMinimalBootstrapCoreLayer = (inputs: BootstrapLayerInputs) => {
   }).pipe(Layer.provide(Layer.mergeAll(configLayer, eventServiceLayer)));
 
   const minimalRuntimeLayer = Layer.mergeAll(
-    Layer.succeed(ReserveProjectApprovalPrompt, inputs.reserveProjectApprovalPrompt),
+    Layer.succeed(ProjectApprovalPrompt, inputs.projectApprovalPrompt),
     noneRuntimeLayer,
     LandoLogger.layer({
       mode: inputs.loggerMode,
@@ -104,6 +103,7 @@ const makeMinimalBootstrapCoreLayer = (inputs: BootstrapLayerInputs) => {
     StateStoreLayer.layerWithPrivateFileAccessOptions({ writer: CORE_VERSION }).pipe(
       Layer.provide(Layer.mergeAll(privateFileAccessLayer, configLayer)),
     ),
+    volumeReceiptsLayer,
     redactionLayer,
     EnvironmentValueResolverLayer.layer.pipe(Layer.provide(Layer.mergeAll(secretStoreLayer, redactionLayer))),
     Layer.suspend(() => ManagedFileLayer.layerServicesWithPrivateFileAccess).pipe(
@@ -117,20 +117,17 @@ const makeMinimalBootstrapCoreLayer = (inputs: BootstrapLayerInputs) => {
   const decide: Parameters<typeof projectTypeScriptApprovalLayer>[0] =
     callback === undefined
       ? undefined
-      : (request) =>
-          Effect.tryPromise(async () => (await callback(request)) === true).pipe(
-            Effect.orElseSucceed(() => false),
-          );
+      : ({ appRoot, items }) =>
+          Effect.flatMap(itemsForDecision(items), (written) =>
+            Effect.tryPromise(async () => (await callback({ appRoot, items: written })) === true),
+          ).pipe(Effect.orElseSucceed(() => false));
   const explicitRoot = inputs.explicitlyTrustedProjectRoot;
   const reviewedRuntimeLayer = Layer.mergeAll(
     Layer.succeed(ProjectApprovalRootPin, inputs.projectApprovalRootPin),
-    Layer.succeed(ProjectApprovalWrites, inputs.observeProjectApprovalWrite),
+    Layer.succeed(TrustScratch, inputs.trustScratch === true),
     projectTypeScriptApprovalLayer(decide),
-    projectScriptApprovalLayer(decide),
-    projectEventApprovalLayer(explicitRoot, decide),
     projectGitApprovalLayer(explicitRoot, decide),
-    projectExposureApprovalLayer(explicitRoot, decide),
-    projectToolingApprovalLayer(explicitRoot, decide),
+    projectApprovalLayer(explicitRoot, decide),
   ).pipe(Layer.provideMerge(minimalRuntimeLayer));
   return reviewedRuntimeLayer.pipe(
     Layer.tap((context) => inputs.lifecycle.complete("minimal", Context.get(context, EventService))),

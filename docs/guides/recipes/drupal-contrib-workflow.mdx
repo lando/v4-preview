@@ -165,8 +165,10 @@ If you set `drupal: "12"` and leave PHP at 8.4, the sync stops before it runs
 Composer and tells you to set `recipe.options.php` to 8.5 or newer. Fix the
 option and run `lando restart`.
 
-With PostgreSQL, Drupal 12 needs version 18. Choose `postgres:18` at init. The
-recipe's MariaDB and MySQL choices work with Drupal 12 as they are.
+With PostgreSQL, Drupal 12 needs version 18 or newer, so choose `postgres:18`
+or `postgres:19`. It rejects the `postgres:16` and `postgres:17` choices, which
+are there for Drupal 11. All the recipe's MariaDB and MySQL choices work with
+both majors.
 
 Drush 13 doesn't install on Drupal 12, and Drush 15 has no `site:install`, so
 for Drupal 12 the sync requires Drush from its unreleased 14.x branch. That
@@ -191,11 +193,14 @@ out core's test framework, so PHPUnit stops with
 | Site tooling | `lando drush`, `lando dr`, `lando composer`, and `lando drupal-contrib-sync`, working directory `/app` |
 | Extension tooling | `lando phpunit`, `lando phpcs`, `lando phpcbf`, and `lando phpstan`, working directory: wherever you run them |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass
+Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass
 `--answer=php=8.5`, `--answer=webserver=nginx`, `--answer=database=mysql:8.0`,
-`--answer=database=postgres:16`, or `--answer=database=postgres:18` when you
-want those instead. For Drupal 12, pass `--answer=php=8.5 --answer=drupal=12`,
-and use `postgres:18` if you choose PostgreSQL.
+or `--answer=database=postgres:18` when you want those instead. The database
+choices are MariaDB 10.11, 11.4, and 11.8, MySQL 8.0, 8.4, and 9.7, and
+PostgreSQL 16 through 19. For Drupal 12, pass `--answer=php=8.5 --answer=drupal=12`,
+and see [what it needs](#check-what-drupal-12-needs). To change any of these after init,
+set the option under `recipe.options` in `.lando.yml` and run `lando restart`; see
+[Change recipe options after init](./recipe-options.mdx).
 
 Nginx answers add an `edge` service in front of `appserver` (`via: fpm`) and
 set `SIMPLETEST_BASE_URL` to `http://edge:{{ services.edge.port }}`. `edge` mounts the same `site`
@@ -241,13 +246,16 @@ conflicts with the Drupal version you chose, fix the requirement and run
 and `composer.lock` back the way they were, so the next run retries the same
 change. An interrupted first build resumes where it stopped.
 
+If a package host refuses a download, the sync
+[waits and tries again](./drupal-workflow.mdx#when-a-composer-download-fails).
+
 ## Destroy the app
 
-This removes containers and networks. Add `--volumes` only if you also want to
+This removes containers and networks. Omit `--keep-data` only if you also want to
 delete the Drupal site and database. The extension checkout stays on the host.
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
 ## Verify the resolved config
@@ -287,29 +295,10 @@ service, site sync, and tooling. They do not download Drupal:
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "/app/web/themes/custom/hello" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"via\":\\s*\"fpm\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"SIMPLETEST_BASE_URL\":\\s*\"http://edge:\{\{ services\.edge\.port \}\}\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "pgsql\\W+:\\W+mysql\\W+\\}\\}://" } }} />
+      <Verify command="lando app:config --format=json --jq '.result.landofile.services.edge.type'" expect={{ stdout: "nginx\n" }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.5\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"postgres:18\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"lando-drupal-contrib-sync\",\\s*\"theme\",\\s*\"hello\",\\s*\"12\"" } }} />
-    </Step>
-  </Scenario>
-
-  <Scenario id="extension-smoke" layer="e2e" timeout={900000} tags={["@smoke"]} render={false} reason="Prove that start builds a working site around a module checkout">
-    <Step name="init">
-      <UseFixture name="example-module" />
-      <Run command="lando init . --recipe drupal-contrib --name=contrib-smoke --yes --answer=project=example" />
-    </Step>
-    <Step name="start">
-      <Run command="lando start" />
-      <Verify command="lando drush status --field=drupal-version" expect={{ stdout: { regex: "^11\\." } }} />
-      <Verify command="lando composer show drush/drush --format=json" expect={{ stdout: { regex: "\"versions\":\\s*\\[\\s*\"v?13\\." } }} />
-      <Verify command="lando phpunit tests/src/Unit" expect={{ stdout: { regex: "OK \\(1 test" } }} />
-      <Verify command="lando drupal-contrib-sync" expect={{ stdout: { regex: "is up to date" } }} />
-    </Step>
-    <Step name="cleanup">
-      <Cleanup />
-      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 

@@ -8,6 +8,7 @@ import {
 } from "@lando/sdk/errors";
 import type { IncludeEntry } from "@lando/sdk/schema";
 import { Effect, Exit } from "effect";
+import { gitCredentialsApproval, writeApproval } from "./approval-text.ts";
 import { mountedEntry } from "./candidate-root.ts";
 import type { FragmentResult, ResolveContext } from "./include-context.ts";
 import { parseFragment } from "./include-fragment.ts";
@@ -28,12 +29,17 @@ export const acquireIncludeRequest = Effect.fnUntraced(
   ) {
     const entry = normalizeInclude(request.entry);
     const kind = classify(entry.source);
-    if (ctx.projectFiles !== undefined && kind !== "local")
+    if (ctx.projectFiles !== undefined && kind !== "local") {
+      if (ctx.onSkipNonLocalInclude !== undefined) {
+        ctx.onSkipNonLocalInclude();
+        return;
+      }
       return yield* includeError({
         message: "Template project context only reads includes within the destination.",
         source: entry.source,
         kind: "outside-root",
       });
+    }
     if (ctx.lockAvailable === false && (kind === "git" || kind === "npm")) return;
     const authorize = kind === "git" ? yield* AuthorizeProjectGitHostAccess : undefined;
     const approvalContext = yield* Effect.context<never>();
@@ -78,9 +84,7 @@ export const acquireIncludeRequest = Effect.fnUntraced(
                   ? Effect.fail(
                       new HostApprovalRequiredError({
                         appRoot: ctx.appRoot,
-                        items: [
-                          { kind: "git-credentials", file: request.origin.file, path: request.origin.path },
-                        ],
+                        items: [writeApproval(gitCredentialsApproval(request.origin, credentials))],
                         message: "Lando cannot verify project approval for Git credentials.",
                         remediation: "Use a runtime with project host approval configured.",
                       }),
@@ -104,10 +108,7 @@ export const acquireIncludeRequest = Effect.fnUntraced(
     const projectFiles = ctx.projectFiles;
     const fragment = yield* projectFiles === undefined
       ? acquire
-      : Effect.try({
-          try: () => fetchProjectLocal(entry.source, ctx, projectFiles),
-          catch: acquisitionFailure,
-        });
+      : fetchProjectLocal(entry.source, ctx, projectFiles).pipe(mapFailures(acquisitionFailure));
     if (fragment === undefined) return;
     yield* stageFragmentLock(fragment, ctx);
     if (hasIncludeCycle(ctx.ancestors ?? [], fragment.sourceId))
@@ -118,13 +119,10 @@ export const acquireIncludeRequest = Effect.fnUntraced(
           kind: "cycle",
         }),
       );
-    let fragmentKind: "compose" | "landofile" | "tooling" = "landofile";
-    if (request.origin.path[0] === "include") fragmentKind = "compose";
-    else if (typeof request.entry !== "string") fragmentKind = request.entry.kind ?? "landofile";
     const parsed = yield* parseFragment(
       {
         ...fragment,
-        kind: fragmentKind,
+        kind: typeof request.entry === "string" ? "landofile" : (request.entry.kind ?? "landofile"),
       },
       ctx,
       request.origin.layer,

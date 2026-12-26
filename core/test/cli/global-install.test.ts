@@ -92,7 +92,7 @@ describe("global configuration reconciliation", () => {
         const userPath = join(globalRoot, ".lando.yml");
         const distPath = join(globalRoot, ".lando.dist.ts");
         const userContent = "# Keep this invalid override unchanged.\nservices:\n  mailpit:\n    image: 42\n";
-        const distContent = 'export default { name: "global", runtime: 4, services: {} };\n';
+        const distContent = 'export default { name: "global", services: {} };\n';
         const diagnosticRoot = join(globalRoot, "proxy-traefik", "diagnostic");
         const diagnosticFiles = [
           ["404.html", "Existing diagnostic page: preserve its bytes.\n"],
@@ -193,7 +193,7 @@ describe("global configuration reconciliation", () => {
         const modulePath = join(moduleRoot, "fake-global-service.mjs");
         await writeFile(
           modulePath,
-          'import { Effect } from "effect";\nexport default Effect.succeed({ api: 4, type: "lando" });\n',
+          'import { Effect } from "effect";\nexport default Effect.succeed({ type: "lando" });\n',
         );
 
         const result = await Effect.runPromise(
@@ -206,9 +206,8 @@ describe("global configuration reconciliation", () => {
         expect(content).toContain("fakegs:");
         expect(parsed).toEqual({
           name: "global",
-          runtime: 4,
           services: {
-            [ServiceName.make("fakegs")]: { api: 4, type: "lando" },
+            [ServiceName.make("fakegs")]: { type: "lando" },
           },
         });
       } finally {
@@ -233,7 +232,7 @@ describe("global configuration reconciliation", () => {
     await withTempRoots(async (dataRoot) => {
       await writeFile(
         join(String(process.env.LANDO_USER_CONF_ROOT), "config.yml"),
-        "defaultProviderId: docker\n",
+        "defaultProvider: docker\n",
       );
       const selected: Array<string | undefined> = [];
       const dockerProvider = { ...TestRuntimeProvider, id: "docker" };

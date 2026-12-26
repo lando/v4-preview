@@ -161,7 +161,7 @@ describe("translate document set", () => {
 
   test("parses present lower layers below the selected layer as v4 fragments", async () => {
     // Given
-    const appRoot = await makeAppDir({ ".lando.base.yml": "name: demo\n", ".lando.yml": "runtime: 4\n" });
+    const appRoot = await makeAppDir({ ".lando.base.yml": "name: demo\n", ".lando.yml": "lando: ^4\n" });
     // When
     const fragments = await Effect.runPromise(
       lowerV4LayerFragments({
@@ -169,14 +169,14 @@ describe("translate document set", () => {
         selectedSourceIds: [".lando.local.yml"],
         documents: [
           yamlDocument(".lando.base.yml", "name: demo\n"),
-          yamlDocument(".lando.yml", "runtime: 4\n"),
+          yamlDocument(".lando.yml", "lando: ^4\n"),
         ],
       }),
     );
     // Then
     expect(fragments).toEqual([
       { layerId: "base", fragment: { name: "demo" } },
-      { layerId: "canonical", fragment: { runtime: 4 } },
+      { layerId: "canonical", fragment: { lando: "^4" } },
     ]);
   });
 
@@ -203,7 +203,7 @@ describe("translate document set", () => {
 
   test.each([
     'recipe: lamp\nconfig:\n  php: "7.4"\n',
-    "runtime: [\n",
+    "services: [\n",
     "services:\n  web:\n    routes:\n      - hostname: !override web.test\n",
   ])("fails closed naming a lower layer that is not valid v4", async (content) => {
     // Given
@@ -225,13 +225,13 @@ describe("translate document set", () => {
 
   test("surfaces a Landofile form conflict unchanged", async () => {
     // Given
-    const appRoot = await makeAppDir({ ".lando.yml": "runtime: 4\n", ".lando.ts": "export default {};" });
+    const appRoot = await makeAppDir({ ".lando.yml": "lando: ^4\n", ".lando.ts": "export default {};" });
     // When
     const exit = await Effect.runPromiseExit(
       lowerV4LayerFragments({
         appRoot,
         selectedSourceIds: [".lando.local.yml"],
-        documents: [yamlDocument(".lando.yml", "runtime: 4\n")],
+        documents: [yamlDocument(".lando.yml", "lando: ^4\n")],
       }),
     );
     // Then
@@ -247,7 +247,7 @@ describe("translate document set", () => {
     // Given
     const appRoot = await makeAppDir({
       ".lando.ts":
-        'await Bun.write(new URL("./executed", import.meta.url), "executed"); export default { runtime: 4 };',
+        'await Bun.write(new URL("./executed", import.meta.url), "executed"); export default { lando: "^4" };',
     });
     // When
     const exit = await Effect.runPromiseExit(
@@ -301,16 +301,16 @@ describe("translate document set", () => {
       lowerV4LayerFragments({
         appRoot,
         selectedSourceIds: [".lando.local.yml"],
-        documents: [yamlDocument(".lando.yml", "name: demo\nruntime: 4\n")],
+        documents: [yamlDocument(".lando.yml", "name: demo\nlando: ^4\n")],
       }),
     );
     // Then
-    expect(fragments).toEqual([{ layerId: "canonical", fragment: { name: "demo", runtime: 4 } }]);
+    expect(fragments).toEqual([{ layerId: "canonical", fragment: { name: "demo", lando: "^4" } }]);
   });
 
   test("fails closed when a present lower YAML has no snapshot", async () => {
     // Given
-    const appRoot = await makeAppDir({ ".lando.yml": "name: demo\nruntime: 4\n" });
+    const appRoot = await makeAppDir({ ".lando.yml": "name: demo\nlando: ^4\n" });
     // When
     const exit = await Effect.runPromiseExit(
       lowerV4LayerFragments({ appRoot, selectedSourceIds: [".lando.local.yml"], documents: [] }),

@@ -78,7 +78,7 @@ export const globalPolicyWithoutMoves = (
     ...globalOnly,
     custom: Object.fromEntries(Object.entries(globalOnly?.custom ?? {}).filter(([token]) => kept(token))),
     globalCustom: (globalOnly?.globalCustom ?? []).filter(kept),
-    disabled: [...(globalOnly?.disabled ?? []), ...moved],
+    excludes: [...(globalOnly?.excludes ?? []), ...moved],
   };
 };
 

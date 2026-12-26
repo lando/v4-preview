@@ -1,14 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { createStandaloneRedactor } from "@lando/redaction/service";
-import { fullRecipeMigratability, renderRecipeSnapshot } from "@lando/sdk/recipes";
+import { fullRecipeMigratability } from "@lando/sdk/recipes";
 import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
-import { Effect, Result, Schema } from "effect";
+import { Effect, Result } from "effect";
 import {
   wordpressPluginMountTarget,
   wordpressPluginSyncArgv,
 } from "../../src/recipes/builtin/wordpress-plugin/stack.ts";
-import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
+import { expectResolvedSnapshot } from "../_support/recipe-output.ts";
 
 const {
   decomposer: wordpressPluginDecomposer,
@@ -41,10 +42,8 @@ const decompose = (options: Readonly<Record<string, unknown>>) =>
     decomposer.decompose({ producer: wordpressPluginProducer, options, secrets: {} } as RecipeDecomposeInput),
   );
 
-const authoringOf = (options: Readonly<Record<string, unknown>>) => {
-  const { recipe: _recipe, ...authoring } = Schema.decodeUnknownSync(
-    Schema.Record(Schema.String, Schema.Unknown),
-  )(decompose(options).fragment);
+const authoringOf = (options: Parameters<typeof decompose>[0]) => {
+  const { recipe: _recipe, ...authoring } = selectedFragment(decompose(options).fragment);
   return authoring;
 };
 
@@ -84,7 +83,7 @@ describe("wordpress-plugin decomposition", () => {
       tooling: Record<string, Record<string, unknown>>;
     };
     expect(config).toEqual({
-      runtime: 4,
+      lando: "^4",
       primary: "appserver",
       events: { "post-start": [{ task: "wordpress-plugin-sync" }] },
       services: {
@@ -101,7 +100,7 @@ describe("wordpress-plugin decomposition", () => {
           allowOverride: true,
           uploadDirs: ["wp-content/uploads"],
           port: 80,
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+          routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
         },
         database: { type: "{{ recipe.database }}" },
       },
@@ -111,7 +110,6 @@ describe("wordpress-plugin decomposition", () => {
     );
     expect(machine).toEqual({
       wp: { service: "appserver", cmds: ["wp"], wrapper: true, dir: pluginDir },
-      composer: { service: "appserver", cmds: ["composer"], wrapper: true },
       "wordpress-plugin-sync": {
         service: "appserver",
         arguments: false,
@@ -145,7 +143,7 @@ describe("wordpress-plugin decomposition", () => {
       backend: "appserver",
       webroot: pluginDir,
       uploadDirs: ["wp-content/uploads"],
-      routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+      routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
       appMount: { target: pluginAppMount },
       mounts: ["site:/app:ro"],
     });
@@ -193,11 +191,7 @@ describe("wordpress-plugin decomposition", () => {
   });
 
   test.each([defaults, alternatives])(
-    "renders the same authoring data from the snapshot when options are %j",
-    (options) => {
-      expect(Result.getOrThrow(renderRecipeSnapshot(wordpressPluginSnapshot, options))).toEqual(
-        authoringOf(options),
-      );
-    },
+    "resolves the snapshot and generated app identically for %j",
+    (options) => expectResolvedSnapshot(wordpressPluginSnapshot, options, decompose(options)),
   );
 });

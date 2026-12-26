@@ -3,7 +3,6 @@
  * credentials a run would need, then (for a real run) decide consent, open the run's one
  * administrator session, and hand stages an applier. Nothing here changes the host.
  */
-import { resolveProxyDefaultDomain } from "@lando/engine/config/proxy-default-domain";
 import { resolveRouterConfigForApp } from "@lando/engine/config/router-config";
 import { planNeedsPrivilege, validateHostChangePlan } from "@lando/engine/host-changes/plan";
 import { unavailableRouterReason } from "@lando/engine/subsystems/proxy/api";
@@ -50,6 +49,8 @@ export interface SetupHostChangePlanInput {
   readonly recorder: SetupReadinessRecorder;
   /** Giving root-owned Lando files back, planned before setup writes anything under the roots. */
   readonly rootRepair?: HostChangeProposal | undefined;
+  /** Tightening Lando's own directory permissions, planned after the root-ownership repair. */
+  readonly rootPrivacy?: HostChangeProposal | undefined;
 }
 
 const inspectOptionsFor = (
@@ -62,7 +63,7 @@ const inspectOptionsFor = (
   const setupFlags = contributedSetupFlagsForProvider(input, selectedProviderId);
   return {
     force: false,
-    network,
+    ...network,
     ...(runtimeBundleUrl === undefined ? {} : { runtimeBundleUrl }),
     ...(runtimeBundleSha256 === undefined ? {} : { runtimeBundleSha256 }),
     ...(Object.keys(setupFlags).length === 0 ? {} : { setupFlags }),
@@ -104,10 +105,9 @@ const routerProposals = Effect.fnUntraced(function* (
   const router = yield* Effect.serviceOption(RouterService);
   if (Option.isNone(router) || router.value.planHostChanges === undefined) return [];
   if (unavailableRouterReason(router.value) !== undefined) return [];
-  const defaultDomain = yield* resolveProxyDefaultDomain;
   const config = yield* resolveRouterConfigForApp();
   return yield* router.value
-    .planHostChanges({ defaultDomain, ...config })
+    .planHostChanges(config)
     .pipe(Effect.tapError((cause) => recorder.recordFailure("proxy", cause)));
 });
 
@@ -117,6 +117,7 @@ export const planSetupHostChanges = Effect.fn("SetupCommand.planHostChanges")(fu
   const inspectOptions = inspectOptionsFor(plan.input, plan.selectedProviderId, plan.network);
   const proposed = [
     ...(plan.rootRepair === undefined ? [] : [plan.rootRepair]),
+    ...(plan.rootPrivacy === undefined ? [] : [plan.rootPrivacy]),
     ...(yield* providerProposals({ ...plan, inspectOptions })),
     ...(yield* planCaHostChanges(plan.input, plan.recorder)),
     ...(yield* routerProposals(plan.input, plan.recorder)),

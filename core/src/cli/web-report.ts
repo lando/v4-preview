@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { type Stats, constants } from "node:fs";
 import { lstat, mkdir, open, readdir, realpath, unlink } from "node:fs/promises";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { openHostTarget } from "@lando/engine/services/host-opener";
+import { ensurePrivateDirectoryChain, freezePrivateWritePath } from "@lando/paths/private-write";
 import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
 import { isErrnoCode } from "@lando/sdk/errors";
@@ -15,10 +16,18 @@ import {
   PrivateFileAccessService,
 } from "@lando/state-store/private-file-access";
 import { Clock, Effect, Schema } from "effect";
+import {
+  WebReportRefusal,
+  appendChildPath,
+  evaluateWebReportStorage,
+  webReportRefusalFromPrivate,
+  webReportRefusalText,
+} from "./web-report-storage";
 
 export class WebReportError extends Schema.TaggedError<WebReportError>()("WebReportError", {
   message: Schema.String,
   remediation: Schema.String,
+  refusal: Schema.optionalKey(WebReportRefusal),
 }) {}
 
 type WebReport = {
@@ -30,8 +39,19 @@ type WebReport = {
 const storageError = () =>
   new WebReportError({
     message: "Could not safely store the private web report.",
-    remediation: "Check that your Lando cache is writable, owned by you and free of redirected report paths.",
+    remediation:
+      "Check that your Lando cache and the directories above it are owned by you or root, are not writable by a shared group or by others (chmod g-w,o-w the offending directory), and are free of redirected report paths.",
   });
+
+const refusalError = (refusal: WebReportRefusal): WebReportError =>
+  new WebReportError({ ...webReportRefusalText(refusal), refusal });
+
+const storageErrorFrom = (cause: unknown): WebReportError => {
+  if (cause instanceof WebReportError) return cause;
+  if (cause instanceof PrivateFileAccessError)
+    return refusalError({ reason: "acl-unverified", path: cause.path });
+  return storageError();
+};
 
 const windows = process.platform === "win32";
 const uuid = "[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}";
@@ -40,74 +60,78 @@ const reportName = new RegExp(`^lando-${uuid}\\.html$`, "u");
 const stageName = new RegExp(`^(lando-${uuid}\\.html)\\.tmp-${uuid}$`, "u");
 const retentionMs = 24 * 60 * 60 * 1_000;
 
-/**
- * Whether only root and this user can rename entries in `dir` and every directory above it:
- * each is owned by one of them and is not writable by others unless sticky, like `/tmp`.
- * Windows relies on the owner-only ACL of the report directory instead.
- */
-const trustedAncestry = async (dir: string): Promise<boolean> => {
-  if (windows) return true;
-  const stat = await lstat(dir);
-  if (
-    !stat.isDirectory() ||
-    (stat.uid !== 0 && stat.uid !== process.geteuid?.()) ||
-    ((stat.mode & 0o022) !== 0 && (stat.mode & 0o1000) === 0)
-  )
-    return false;
-  return dirname(dir) === dir || trustedAncestry(dirname(dir));
-};
-
-const existingAncestor = async (path: string): Promise<string> =>
-  lstat(path).then(
-    () => path,
-    (cause: unknown) => {
-      if (!isErrnoCode(cause, "ENOENT") || dirname(path) === path) throw cause;
-      return existingAncestor(dirname(path));
-    },
-  );
-
 const prepareDirectory = async (cache: string, access: PrivateFileAccess) => {
-  if (!isAbsolute(cache)) throw storageError();
-  const root = resolve(cache);
-  if (!(await trustedAncestry(await realpath(await existingAncestor(root))))) throw storageError();
-  await mkdir(root, { recursive: true, mode: 0o700 });
-  const canonical = await realpath(root);
-  const parent = await lstat(canonical);
-  if (
-    pathToFileURL(canonical).hostname !== "" ||
-    !parent.isDirectory() ||
-    (!windows && (parent.uid !== process.geteuid?.() || (parent.mode & 0o022) !== 0)) ||
-    !(await trustedAncestry(dirname(canonical)))
-  )
-    throw storageError();
-  const path = join(canonical, "web-reports");
-  const created = await mkdir(path, { mode: 0o700 }).then(
-    () => true,
-    (cause: unknown) => {
-      if (isErrnoCode(cause, "EEXIST")) return false;
-      throw cause;
-    },
-  );
-  const identity = await lstat(path, { bigint: true });
-  if (!identity.isDirectory() || identity.ino === 0n || (await realpath(path)) !== path) throw storageError();
-  if (created) await access.enforce(path, "directory");
-
+  const preflight = await evaluateWebReportStorage(cache);
+  if (!preflight.ok) throw refusalError(preflight.refusal);
+  if (windows) {
+    const root = resolve(cache);
+    await mkdir(root, { recursive: true, mode: 0o700 });
+    const canonical = await realpath(root);
+    const rootCheck = await evaluateWebReportStorage(canonical);
+    if (!rootCheck.ok) throw refusalError(rootCheck.refusal);
+    const path = join(canonical, "web-reports");
+    const created = await mkdir(path, { mode: 0o700 }).then(
+      () => true,
+      (cause: unknown) => {
+        if (isErrnoCode(cause, "EEXIST")) return false;
+        throw cause;
+      },
+    );
+    const afterCreate = await evaluateWebReportStorage(canonical);
+    if (!afterCreate.ok) throw refusalError(afterCreate.refusal);
+    if (!afterCreate.reportExists || afterCreate.identity === undefined)
+      throw refusalError({ reason: "redirected", path });
+    if (created) await access.enforce(path, "directory");
+    const identity = afterCreate.identity;
+    const check = async (access: PrivateFileAccess) => {
+      const current = await evaluateWebReportStorage(canonical, { expectedReport: identity });
+      if (!current.ok) throw refusalError(current.refusal);
+      try {
+        await access.verify(path, "directory");
+      } catch (cause) {
+        throw storageErrorFrom(cause);
+      }
+    };
+    await check(access);
+    return { path, check };
+  }
+  const euid = process.geteuid?.();
+  const frozen = freezePrivateWritePath(cache);
+  if (euid === undefined) throw refusalError({ reason: "owner-unknown", path: frozen });
+  const provenRoot = await ensurePrivateDirectoryChain(frozen, {
+    user: euid,
+    lstat,
+    mode: 0o700,
+  });
+  if (typeof provenRoot !== "string") throw refusalError(webReportRefusalFromPrivate(provenRoot));
+  const rootCheck = await evaluateWebReportStorage(provenRoot);
+  if (!rootCheck.ok) throw refusalError(rootCheck.refusal);
+  const reportPath = rootCheck.path;
+  const created = !rootCheck.reportExists;
+  const provenReport = await ensurePrivateDirectoryChain(reportPath, {
+    user: euid,
+    lstat,
+    mode: 0o700,
+    finalMode: 0o700,
+  });
+  if (typeof provenReport !== "string") throw refusalError(webReportRefusalFromPrivate(provenReport));
+  const afterCreate = await evaluateWebReportStorage(provenRoot);
+  if (!afterCreate.ok) throw refusalError(afterCreate.refusal);
+  if (!afterCreate.reportExists || afterCreate.identity === undefined)
+    throw refusalError({ reason: "redirected", path: reportPath });
+  if (created) await access.enforce(reportPath, "directory");
+  const identity = afterCreate.identity;
   const check = async (access: PrivateFileAccess) => {
-    const current = await lstat(path, { bigint: true });
-    if (
-      !current.isDirectory() ||
-      current.dev !== identity.dev ||
-      current.ino !== identity.ino ||
-      (!windows &&
-        (current.uid !== BigInt(process.geteuid?.() ?? -1) || (current.mode & 0o777n) !== 0o700n)) ||
-      (await realpath(path)) !== path ||
-      !(await trustedAncestry(dirname(path)))
-    )
-      throw storageError();
-    await access.verify(path, "directory");
+    const current = await evaluateWebReportStorage(provenRoot, { expectedReport: identity });
+    if (!current.ok) throw refusalError(current.refusal);
+    try {
+      await access.verify(reportPath, "directory");
+    } catch (cause) {
+      throw storageErrorFrom(cause);
+    }
   };
   await check(access);
-  return { path, check };
+  return { path: reportPath, check };
 };
 
 // Bind the HTML to its random name so expiry leaves edited files and unrelated copies alone.
@@ -143,12 +167,12 @@ const ownedReport = async (
   { access, expiry }: { readonly access: PrivateFileAccess; readonly expiry?: Expiry },
 ) => {
   await directory.check(access);
-  const path = join(directory.path, name);
+  const path = appendChildPath(directory.path, name, process.platform);
   const file = await lstat(path);
   // An interrupted create-only publish leaves the stage hard-linked to its report and nothing else.
   const links = expiry !== undefined && expiry.report !== name && file.nlink === 2 ? 2 : 1;
   if (links === 2 && expiry !== undefined) {
-    const report = await lstat(join(directory.path, expiry.report));
+    const report = await lstat(appendChildPath(directory.path, expiry.report, process.platform));
     if (report.dev !== file.dev || report.ino !== file.ino) return undefined;
   }
   if (!privateFile(file, links) || (expiry !== undefined && file.mtimeMs > expiry.cutoff)) return undefined;
@@ -192,7 +216,7 @@ export const createWebReport = Effect.fn("WebReport.create")(function* (
         for (const { name, report } of expiring) {
           try {
             if (await ownedReport(dir, name, { access, expiry: { cutoff, report } }))
-              await unlink(join(dir.path, name));
+              await unlink(appendChildPath(dir.path, name, process.platform));
           } catch (cause) {
             // Another invocation may have expired this file, or its ACL may belong to someone else.
             if (!isErrnoCode(cause, "ENOENT") && !(cause instanceof PrivateFileAccessError)) throw cause;
@@ -200,11 +224,11 @@ export const createWebReport = Effect.fn("WebReport.create")(function* (
         }
         return dir;
       },
-      catch: storageError,
+      catch: storageErrorFrom,
     }),
   );
   const name = `lando-${randomUUID()}.html`;
-  const path = join(directory.path, name);
+  const path = appendChildPath(directory.path, name, process.platform);
   let expected: string | undefined;
   const checkReport = async (access: PrivateFileAccess) => {
     if (expected === undefined || (await ownedReport(directory, name, { access })) !== expected)
@@ -214,7 +238,7 @@ export const createWebReport = Effect.fn("WebReport.create")(function* (
     const access = yield* PrivateFileAccessService;
     const content = `${body}\n${footer(name, body)}`;
     const check = () => (createOnly ? directory.check(access) : checkReport(access));
-    yield* Effect.tryPromise({ try: check, catch: storageError });
+    yield* Effect.tryPromise({ try: check, catch: storageErrorFrom });
     yield* writeFileAtomicScoped(path, content, {
       mode: 0o600,
       createOnly,
@@ -224,7 +248,7 @@ export const createWebReport = Effect.fn("WebReport.create")(function* (
         await access.enforce(stage);
       },
       beforeCommit: check,
-    }).pipe(mapFailures(storageError));
+    }).pipe(mapFailures(storageErrorFrom));
     expected = sha256Hex(content);
   });
   yield* publish(html, true);
@@ -232,7 +256,7 @@ export const createWebReport = Effect.fn("WebReport.create")(function* (
     path,
     replace: (body) => publish(body, false),
     open: PrivateFileAccessService.use((access) =>
-      Effect.tryPromise({ try: () => checkReport(access), catch: storageError }),
+      Effect.tryPromise({ try: () => checkReport(access), catch: storageErrorFrom }),
     ).pipe(
       Effect.andThen(
         openHostTarget(pathToFileURL(path).href).pipe(

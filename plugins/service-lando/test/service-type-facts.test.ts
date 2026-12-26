@@ -30,7 +30,7 @@ test.each(baseIds)("matches composed default features and endpoints for %s", asy
     ...(facts.configTargets === undefined
       ? {}
       : {
-          config: Object.fromEntries(
+          configFiles: Object.fromEntries(
             Object.keys(facts.configTargets).map((slot) => [slot, `/srv/apps/facts/custom-${slot}`]),
           ),
         }),

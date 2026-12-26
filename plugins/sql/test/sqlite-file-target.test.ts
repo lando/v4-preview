@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sqliteHelperImage } from "@lando/container-runtime/data-plane";
+import { sqliteSnapshotStore } from "@lando/data-mover/snapshot-paths";
 import {
   SqlCommandFailedError,
   SqlDumpIncompleteError,
@@ -12,9 +12,9 @@ import {
 import { AbsolutePath, AppId, type AppPlan } from "@lando/sdk/schema";
 import type { EphemeralRunSpec } from "@lando/sdk/services";
 import { Cause, Effect, Exit, Option } from "effect";
+import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import { dbInputFromCommand } from "../src/command-input.ts";
 import { executeDbCommand } from "../src/run.ts";
-import { packSqliteTar, unpackSqliteTar } from "../src/sqlite-archive.ts";
 import { isSqliteDatabaseHeader } from "../src/sqlite-header.ts";
 import {
   prepareSqliteHelper,
@@ -29,7 +29,7 @@ import {
   sqliteContainerPath,
   sqliteHelperUser,
 } from "../src/sqlite-mount.ts";
-import { sqliteSidecarPaths, sqliteSnapshotStore } from "../src/sqlite-path.ts";
+import { sqliteSidecarPaths } from "../src/sqlite-path.ts";
 import { sqliteSnapshotVolume, sqliteSnapshotsCompatible } from "../src/sqlite-snapshot.ts";
 import type { SqlPlanService } from "../src/views.ts";
 import { cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";
@@ -171,7 +171,7 @@ describe("sqlite snapshot compatibility", () => {
     for (const overrides of [
       { owner: { ...source.owner, appRoot: "/other" } },
       { store: { app: "app", store: "other-store" } },
-      { format: "tar.gz" },
+      { format: undefined },
       { metadata: { ...source.metadata, service: "other" } },
     ]) {
       expect(
@@ -191,15 +191,6 @@ describe("sqlite snapshot compatibility", () => {
         path: "other.sqlite",
       }),
     ).toBe(false);
-  });
-});
-
-describe("sqlite archive packing", () => {
-  test("round-trips a SQLite payload through a single-file tar", () => {
-    const packed = packSqliteTar(header);
-    const unpacked = unpackSqliteTar(packed);
-    expect(unpacked).toEqual(header);
-    expect(isSqliteDatabaseHeader(unpacked ?? new Uint8Array())).toBe(true);
   });
 });
 
@@ -224,7 +215,6 @@ describe("sqlite seed", () => {
     const exit = await Effect.runPromiseExit(
       executeDbCommand(deps, {
         action: "seed",
-        yes: true,
         file: "dump.sql",
       }),
     );
@@ -256,7 +246,7 @@ describe("sqlite helper user and scratch", () => {
   });
 
   test("rejects VACUUM INTO output that is not a SQLite database", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "lando-sqlite-vacuum-"));
+    const dir = makeProcessTestDir("lando-sqlite-vacuum-");
     const missingHeader = join(dir, "empty.sqlite");
     writeFileSync(missingHeader, "not a database");
     const exit = await Effect.runPromiseExit(
@@ -279,9 +269,9 @@ describe("sqlite helper user and scratch", () => {
   });
 
   test("always passes a numeric user and isolates scratch under owner snapshots", async () => {
-    const bind = mkdtempSync(join(tmpdir(), "lando-sqlite-app-"));
+    const bind = makeProcessTestDir("lando-sqlite-app-");
     mkdirSync(join(bind, "data"));
-    const dataRoot = mkdtempSync(join(tmpdir(), "lando-sqlite-data-"));
+    const dataRoot = makeProcessTestDir("lando-sqlite-data-");
     const ownerKey = "owner-key";
     const applied = {
       id: "app",
@@ -330,9 +320,9 @@ describe("sqlite helper user and scratch", () => {
   });
 
   test("uses unique scratch file names and removes the per-op directory after the helper body", async () => {
-    const bind = mkdtempSync(join(tmpdir(), "lando-sqlite-app-"));
+    const bind = makeProcessTestDir("lando-sqlite-app-");
     mkdirSync(join(bind, "data"));
-    const dataRoot = mkdtempSync(join(tmpdir(), "lando-sqlite-data-"));
+    const dataRoot = makeProcessTestDir("lando-sqlite-data-");
     const applied = {
       id: "app",
       root: AbsolutePath.make(bind),
@@ -486,10 +476,9 @@ describe("sqlite export dump", () => {
       executeSqliteCommand(
         deps,
         failing
-          ? { action: "export", yes: true, file: join(harness.root, "dump.sql") }
+          ? { action: "export", file: join(harness.root, "dump.sql") }
           : {
               action: "export",
-              yes: true,
               file: fileOutput ? destination : "-",
               ...(mode === "none" || mode === "gzip" || mode === "zstd" ? { compression: mode } : {}),
               stdio: {
@@ -552,9 +541,9 @@ describe("sqlite command input", () => {
       dbInputFromCommand("import", {
         argv: [],
         parsedArgv: [],
-        flags: { force: true, yes: true },
+        flags: { force: true },
         args: { file: "dump.sql" },
       }),
-    ).toEqual({ action: "import", yes: true, file: "dump.sql" });
+    ).toEqual({ action: "import", file: "dump.sql" });
   });
 });

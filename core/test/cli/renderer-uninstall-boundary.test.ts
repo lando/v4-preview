@@ -88,12 +88,13 @@ describe("uninstall output flows through the renderer seam", () => {
 
       const out = io.stdout();
       const plain = stripAnsi(out);
-      expect(plain).toContain("╭─ UNINSTALL PLAN");
+      expect(plain).toContain("╭─ Uninstall plan");
       expect(plain).toContain("dry-run");
-      expect(plain).toContain("[SKIP]");
-      expect(plain).toContain("next steps");
+      expect(plain).toContain("– ");
+      expect(plain).toContain("├─ Next");
       for (const line of plain.split("\n").filter((l) => l.length > 0)) {
-        expect(displayWidth(line)).toBe(80);
+        expect(displayWidth(line)).toBeLessThanOrEqual(80);
+        expect(line).not.toMatch(/[╮╯┤]/u);
       }
       expect(io.stderr()).toBe("");
     } finally {

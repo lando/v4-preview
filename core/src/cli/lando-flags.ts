@@ -22,6 +22,8 @@ export interface LandoFlag {
   readonly spelling: string;
   readonly arity: LandoFlagArity;
   readonly role: "selection" | "help" | "version" | "reserved";
+  /** One line for shell completion and flag descriptions. */
+  readonly summary: string;
   /** Result-encoding flag. */
   readonly output?: true;
   /** Label in the help footer; absent = not listed. */
@@ -31,29 +33,100 @@ export interface LandoFlag {
 }
 
 export const LANDO_FLAGS = [
-  { spelling: "--format", arity: "value", role: "selection", output: true, footer: "--format" },
-  { spelling: "--json", arity: "json", role: "selection", output: true, footer: "--json [fields]" },
-  { spelling: "-j", arity: "none", role: "selection", output: true },
-  { spelling: "--jq", arity: "value", role: "selection", output: true, footer: "--jq" },
-  { spelling: "--renderer", arity: "value", role: "selection", footer: "--renderer" },
-  { spelling: "--color", arity: "value", role: "selection", footer: "--color" },
-  { spelling: "--verbose", arity: "none", role: "selection", footer: "--verbose", diagnostic: true },
-  { spelling: "--log-level", arity: "value", role: "selection", footer: "--log-level", diagnostic: true },
-  { spelling: "--debug", arity: "none", role: "selection", footer: "--debug", diagnostic: true },
-  { spelling: "--trust-project", arity: "none", role: "selection" },
-  { spelling: "--trace", arity: "none", role: "selection", footer: "--trace" },
-  { spelling: "--no-deprecation-warnings", arity: "none", role: "selection" },
-  { spelling: "--help", arity: "none", role: "help" },
-  { spelling: "-h", arity: "none", role: "help" },
-  { spelling: "--version", arity: "none", role: "version" },
-  { spelling: "-v", arity: "none", role: "version" },
-  { spelling: "-V", arity: "none", role: "version" },
-  { spelling: "--expand", arity: "reserved", role: "reserved" },
-  { spelling: "--no-expand", arity: "reserved", role: "reserved" },
-  { spelling: "--collapse", arity: "reserved", role: "reserved" },
-  { spelling: "--no-collapse", arity: "reserved", role: "reserved" },
-  { spelling: "--tail", arity: "reserved-tail", role: "reserved" },
-  { spelling: "--no-tail", arity: "reserved", role: "reserved" },
+  {
+    spelling: "--format",
+    arity: "value",
+    role: "selection",
+    summary: "Output format.",
+    output: true,
+    footer: "--format",
+  },
+  {
+    spelling: "--json",
+    arity: "json",
+    role: "selection",
+    summary: "Print JSON, or only the fields you list.",
+    output: true,
+    footer: "--json [fields]",
+  },
+  { spelling: "-j", arity: "none", role: "selection", summary: "Shortcut for --format=json.", output: true },
+  {
+    spelling: "--jq",
+    arity: "value",
+    role: "selection",
+    summary: "Filter the JSON output with a jq expression.",
+    output: true,
+    footer: "--jq",
+  },
+  {
+    spelling: "--renderer",
+    arity: "value",
+    role: "selection",
+    summary: "How Lando shows progress.",
+    footer: "--renderer",
+  },
+  {
+    spelling: "--color",
+    arity: "value",
+    role: "selection",
+    summary: "When to color output.",
+    footer: "--color",
+  },
+  {
+    spelling: "--verbose",
+    arity: "none",
+    role: "selection",
+    summary: "Show every progress event.",
+    footer: "--verbose",
+    diagnostic: true,
+  },
+  {
+    spelling: "--log-level",
+    arity: "value",
+    role: "selection",
+    summary: "Lowest level of log messages to show.",
+    footer: "--log-level",
+    diagnostic: true,
+  },
+  {
+    spelling: "--debug",
+    arity: "none",
+    role: "selection",
+    summary: "Same as --verbose --log-level=debug.",
+    footer: "--debug",
+    diagnostic: true,
+  },
+  {
+    spelling: "--trust-project",
+    arity: "none",
+    role: "selection",
+    summary:
+      "Approve the host code, mounts, settings, and Git credentials this command uses, and save that except for forks.",
+  },
+  {
+    spelling: "--trace",
+    arity: "none",
+    role: "selection",
+    summary: "Show how long each step took.",
+    footer: "--trace",
+  },
+  {
+    spelling: "--no-deprecation-warnings",
+    arity: "none",
+    role: "selection",
+    summary: "Hide deprecation warnings.",
+  },
+  { spelling: "--help", arity: "none", role: "help", summary: "Show help." },
+  { spelling: "-h", arity: "none", role: "help", summary: "Show help." },
+  { spelling: "--version", arity: "none", role: "version", summary: "Show the Lando version." },
+  { spelling: "-v", arity: "none", role: "version", summary: "Show the Lando version." },
+  { spelling: "-V", arity: "none", role: "version", summary: "Show the Lando version." },
+  { spelling: "--expand", arity: "reserved", role: "reserved", summary: "Not available." },
+  { spelling: "--no-expand", arity: "reserved", role: "reserved", summary: "Not available." },
+  { spelling: "--collapse", arity: "reserved", role: "reserved", summary: "Not available." },
+  { spelling: "--no-collapse", arity: "reserved", role: "reserved", summary: "Not available." },
+  { spelling: "--tail", arity: "reserved-tail", role: "reserved", summary: "Not available." },
+  { spelling: "--no-tail", arity: "reserved", role: "reserved", summary: "Not available." },
 ] as const satisfies ReadonlyArray<LandoFlag>;
 
 export type LandoFlagSpelling = (typeof LANDO_FLAGS)[number]["spelling"];
@@ -65,6 +138,9 @@ export const RESERVED_OUTPUT_SPELLINGS: ReadonlyArray<LandoFlagSpelling> = ["--f
 const LANDO_FLAGS_BY_SPELLING: ReadonlyMap<string, LandoFlagEntry> = new Map<string, LandoFlagEntry>(
   LANDO_FLAGS.map((flag) => [flag.spelling, flag]),
 );
+
+export const landoFlagSummary = (spelling: LandoFlagSpelling): string =>
+  LANDO_FLAGS_BY_SPELLING.get(spelling)?.summary ?? "";
 
 // Equals form `--json=echo` is always a field list. Space form `--json <token>`
 // is consumed only when the token matches this pattern AND contains `,` or `.`.

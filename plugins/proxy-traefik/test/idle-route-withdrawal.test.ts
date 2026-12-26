@@ -56,7 +56,7 @@ test.each([
             Layer.succeed(
               RuntimeProviderRegistry,
               makeTestRuntimeProviderRegistry({
-                ...global.registry,
+                base: global.registry,
                 select: () => Effect.succeed(provider),
               }),
             ),

@@ -25,6 +25,7 @@ import {
   unreadableNameEntry,
 } from "@lando/engine/host/root-ownership";
 import { repairArgv } from "@lando/engine/host/root-ownership-repair-cli";
+import type { WriteAccessVerdict } from "@lando/paths/private-write";
 import { HostChangeFailedError } from "@lando/sdk/errors";
 import { type HostChange, HostChangeId } from "@lando/sdk/schema";
 import { FileSystem, type HostChangeProposal, type LandoPaths } from "@lando/sdk/services";
@@ -42,6 +43,12 @@ export interface RootOwnershipRepairInput {
   readonly platform: string;
   /** The invoking user's home directory, which the walker never treats as a root. */
   readonly home: string | undefined;
+  /** Whether an entry's write bits reach nobody besides the user, as the walker itself judges. */
+  readonly writeAccessVerdict: (
+    mode: number | bigint,
+    owners: readonly number[],
+    gid: number | bigint,
+  ) => WriteAccessVerdict;
   /** How to run this Lando again: the compiled binary, or bun and the entry script. */
   readonly invocation: ReadonlyArray<string>;
 }
@@ -120,10 +127,16 @@ const skippedEntry = (
 /**
  * Whether the walker would accept `root`: an existing absolute directory other than `/` and the
  * home directory, reached through directories owned by root or the user that no one else can
- * write (unless sticky), and whose parent the user owns. A missing root has nothing to repair, and
- * the walker refuses a request naming one, so it is never passed.
+ * write (unless sticky, or through the user's private group), and whose parent the user owns.
+ * A missing root has nothing to repair, and the walker refuses a request naming one, so it is
+ * never passed.
  */
-const rootVerdict = Effect.fnUntraced(function* (root: string, uid: number, home: string | undefined) {
+const rootVerdict = Effect.fnUntraced(function* (
+  root: string,
+  uid: number,
+  home: string | undefined,
+  writeAccessVerdict: RootOwnershipRepairInput["writeAccessVerdict"],
+) {
   if (!posix.isAbsolute(root) || posix.normalize(root) !== root || root === "/" || root === home)
     return "refused" as const;
   const fs = yield* FileSystem;
@@ -134,11 +147,12 @@ const rootVerdict = Effect.fnUntraced(function* (root: string, uid: number, home
     const isRoot = index === parts.length;
     const stat = yield* fs.lstat(path).pipe(Effect.option);
     if (stat._tag === "None") return isRoot ? ("missing" as const) : ("refused" as const);
-    const { isDirectory, isSymbolicLink, uid: owner, mode } = stat.value;
+    const { isDirectory, isSymbolicLink, uid: owner, gid, mode } = stat.value;
     if (!isDirectory || isSymbolicLink === true || owner === undefined || mode === undefined)
       return "refused" as const;
     if (owner !== 0 && owner !== uid) return "refused" as const;
-    if ((mode & 0o022) !== 0 && (mode & 0o1000) === 0) return "refused" as const;
+    if (gid === undefined || ((mode & 0o1000) === 0 && !writeAccessVerdict(mode, [owner, uid], gid).private))
+      return "refused" as const;
     if (index === parts.length - 1 && owner !== uid) return "refused" as const;
   }
   return "accepted" as const;
@@ -195,7 +209,8 @@ export const planRootOwnershipRepair = Effect.fn("RootOwnership.planRepair")(fun
   if (storage === dataRoot || !inside(dataRoot, storage)) return none;
   const candidates = [...new Set([dataRoot, roots.userConfRoot, roots.userCacheRoot])];
   const verdicts = new Map<string, "accepted" | "missing" | "refused">();
-  for (const root of candidates) verdicts.set(root, yield* rootVerdict(root, input.uid, input.home));
+  for (const root of candidates)
+    verdicts.set(root, yield* rootVerdict(root, input.uid, input.home, input.writeAccessVerdict));
   if (verdicts.get(dataRoot) === "refused") return none;
   const dataRootExists = verdicts.get(dataRoot) === "accepted";
   const rootOf = (path: string) => candidates.find((root) => inside(root, path));

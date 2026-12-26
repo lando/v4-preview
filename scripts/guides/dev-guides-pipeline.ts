@@ -4,13 +4,13 @@ import { dirname, join, resolve } from "node:path";
 
 import { resolveGeneratedGuideTestRoot } from "../build-guide-scenarios.ts";
 import type { TrackTestChild } from "../live-test-roots.ts";
+import { withLiveTestAdmission } from "../test-live-environment.ts";
 import { withRunnerOwnedTestRoots } from "../test-preload-roots.ts";
 import { rewriteScenarioSourceMappedOutput } from "../test-reporters/scenario-source-mapper.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../..");
 const GENERATOR_PATH = resolve(REPO_ROOT, "scripts/build-guide-scenarios.ts");
 const GENERATED_ROOT = resolveGeneratedGuideTestRoot();
-const TSC_PATH = resolve(REPO_ROOT, "node_modules/.bin/tsc");
 
 interface RunResult {
   readonly exitCode: number;
@@ -158,7 +158,7 @@ const typecheckGuides = async (guideIds: readonly string[]): Promise<RunResult> 
   };
   try {
     await writeFile(configPath, JSON.stringify(config, null, 2));
-    return await run([TSC_PATH, "--noEmit", "-p", configPath]);
+    return await run([process.execPath, "check", "--no-script", "-p", configPath]);
   } finally {
     await rm(configDir, { force: true, recursive: true });
   }
@@ -170,20 +170,27 @@ export const runGuideTests = async (
   includesE2e = true,
 ): Promise<RunResult> => {
   const command = [process.execPath, "test", ...targets];
-  if (!includesE2e || env.LANDO_GUIDE_E2E !== "1")
-    return withRunnerOwnedTestRoots({ env, live: false }, (env) => run(command, env));
-  const { MissingLiveTestBinaryError, runWithLiveTestRoots } = await import("../live-test-roots.ts");
+  const live = includesE2e && env.LANDO_GUIDE_E2E === "1";
+  const admissionEnv = withLiveTestAdmission(env, live);
+  if (!live) return withRunnerOwnedTestRoots({ env: admissionEnv, live: false }, (env) => run(command, env));
+  const [{ LiveTestBinaryError }, { runWithLiveTestRoots }] = await Promise.all([
+    import("../live-test-binary.ts"),
+    import("../live-test-roots.ts"),
+  ]);
   let output = { stdout: "", stderr: "" };
   liveTestInFlight = true;
   try {
-    const exitCode = await runWithLiveTestRoots({ live: true, cwd: REPO_ROOT, env }, async (env, track) => {
-      const result = await run([...command, "--max-concurrency=1"], env, track);
-      output = result;
-      return result.exitCode;
-    });
+    const exitCode = await runWithLiveTestRoots(
+      { live: true, cwd: REPO_ROOT, env: admissionEnv },
+      async (env, track) => {
+        const result = await run([...command, "--max-concurrency=1"], env, track);
+        output = result;
+        return result.exitCode;
+      },
+    );
     return { ...output, exitCode };
   } catch (error) {
-    if (error instanceof MissingLiveTestBinaryError) {
+    if (error instanceof LiveTestBinaryError) {
       return { stdout: "", stderr: `${error.message}\n`, exitCode: 1 };
     }
     throw error;

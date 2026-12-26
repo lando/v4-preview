@@ -113,6 +113,35 @@ describe("withScenarioContext", () => {
     ]);
   });
 
+  test("run frames carry the lifecycle events the command emitted", async () => {
+    const frames = await Effect.runPromise(
+      withScenarioContext(
+        {
+          guideId: "node-postgres",
+          scenarioId: "transcript-events",
+          runCli: async (command) => ({
+            command,
+            stdout: "",
+            stderr: "",
+            exitCode: 0,
+            events: [{ _tag: "app.started" }, { _tag: "service.ready", service: "web" }],
+          }),
+        },
+        (context) =>
+          Effect.gen(function* () {
+            yield* context.runCli(["start"]);
+            return context.transcript.frames;
+          }),
+      ),
+    );
+    expect(frames).toEqual([
+      expect.objectContaining({
+        kind: "run",
+        events: [{ _tag: "app.started" }, { _tag: "service.ready", service: "web" }],
+      }),
+    ]);
+  });
+
   test("persists cleanup frames pushed from Effect.addFinalizer", async () => {
     const transcript = await withTempCwd(async (root) => {
       const transcriptPath = join(
@@ -492,6 +521,37 @@ describe("withScenarioContext", () => {
     },
   );
 
+  test("fixtures.use omits the co-located recipe fixture spec from the copied app", async () => {
+    const result = await withTempCwd(async (root) => {
+      const fixture = join("docs", "guides", "node-postgres", "fixtures", "recipe-derived");
+      await mkdir(join(fixture, "nested"), { recursive: true });
+      await writeFile(join(fixture, ".lando.yml"), "name: recipe-derived\n");
+      await writeFile(join(fixture, "recipe-fixture.yml"), "recipe: node-postgres\nname: recipe-derived\n");
+      await writeFile(join(fixture, "nested", "recipe-fixture.yml"), "nested\n");
+
+      return Effect.runPromise(
+        withScenarioContext(
+          { guideId: "node-postgres", scenarioId: "recipe-fixture-spec", repositoryRoot: root },
+          (context) =>
+            Effect.promise(async () => {
+              const copied = await Effect.runPromise(context.fixtures.use("recipe-derived"));
+              return {
+                landofile: await readFile(join(copied, ".lando.yml"), "utf8"),
+                specCopied: existsSync(join(copied, "recipe-fixture.yml")),
+                specStillInFixture: existsSync(join(fixture, "recipe-fixture.yml")),
+                nestedCopied: existsSync(join(copied, "nested", "recipe-fixture.yml")),
+              };
+            }),
+        ),
+      );
+    });
+
+    expect(result.landofile).toBe("name: recipe-derived\n");
+    expect(result.specCopied).toBe(false);
+    expect(result.specStillInFixture).toBe(true);
+    expect(result.nestedCopied).toBe(true);
+  });
+
   test("fixtures.use fails missing fixtures with candidate paths", async () => {
     const exit = await withTempCwd(async (root) =>
       Effect.runPromiseExit(
@@ -763,6 +823,68 @@ describe("ScenarioContextFactory", () => {
     }
   });
 
+  describe("service logs of a failed e2e scenario", () => {
+    const framesOf = (
+      scenarioId: string,
+      body: (context: ScenarioContext) => Effect.Effect<unknown, Error>,
+      stub = 'echo "$1 output"',
+      signal?: AbortSignal,
+    ) =>
+      withTempCwd(async (root) => {
+        const binary = join(root, "lando-stub.sh");
+        await writeFile(binary, `#!/bin/sh\n${stub}\n`, { mode: 0o755 });
+        await Effect.runPromiseExit(
+          ScenarioContextFactory.e2e(
+            {
+              guideId: "service-logs",
+              scenarioId,
+              repositoryRoot: root,
+              e2eEnv: { ...process.env, LANDO_SCENARIO_E2E_BINARY: binary },
+            },
+            (context) =>
+              Effect.gen(function* () {
+                yield* context.deferCleanup([context.runCli(["destroy", "--yes"])], false);
+                return yield* body(context);
+              }),
+          ),
+          { signal },
+        );
+        const path = join(root, "dist/transcripts/guides/service-logs", `${scenarioId}.json`);
+        const { frames } = Schema.decodeUnknownSync(Schema.fromJsonString(Transcript))(
+          await readFile(path, "utf8"),
+        );
+        return frames.map((frame) => (frame.kind === "run" ? frame.command[0] : frame.kind));
+      });
+    const failure = Effect.fail(new Error("expected failure"));
+
+    test.skipIf(process.platform === "win32")("are recorded before cleanup destroys the app", async () => {
+      const frames = await framesOf("failed", (context) =>
+        context.runCli(["start"]).pipe(Effect.orDie, Effect.andThen(failure)),
+      );
+      expect(frames).toEqual(["start", "logs", "destroy", "cleanup"]);
+    });
+
+    test.skipIf(process.platform === "win32")("are recorded when the scenario runs out of time", async () => {
+      const controller = new AbortController();
+      const frames = await framesOf(
+        "timed-out",
+        () => Effect.sync(() => controller.abort()).pipe(Effect.andThen(Effect.never)),
+        undefined,
+        controller.signal,
+      );
+      expect(frames).toEqual(["logs", "destroy", "cleanup"]);
+    });
+
+    test.skipIf(process.platform === "win32")("do not stop cleanup when they cannot be read", async () => {
+      const frames = await framesOf("unreadable", () => failure, '[ "$1" != logs ] || exit 1');
+      expect(frames).toEqual(["logs", "destroy", "cleanup"]);
+    });
+
+    test.skipIf(process.platform === "win32")("are not read when the scenario passes", async () => {
+      expect(await framesOf("passed", () => Effect.void)).toEqual(["destroy", "cleanup"]);
+    });
+  });
+
   test("in-process env paths resolve against testDir after cwd changes", async () => {
     const result = await withTempCwd(async (root) => {
       await mkdir(join("docs", "guides", "node-postgres", "fixtures", "app"), { recursive: true });
@@ -772,8 +894,8 @@ describe("ScenarioContextFactory", () => {
           (context) =>
             Effect.gen(function* () {
               yield* context.fixtures.use("app");
-              const run = yield* context.runCli(["config", "get", "defaultProviderId", "--format=json"], {
-                env: { LANDO_CONFIG__DEFAULT_PROVIDER_ID: "./docker-context" },
+              const run = yield* context.runCli(["config", "get", "defaultProvider", "--format=json"], {
+                env: { LANDO_CONFIG__DEFAULT_PROVIDER: "./docker-context" },
               });
               return {
                 value: JSON.parse(run.stdout).result.value,

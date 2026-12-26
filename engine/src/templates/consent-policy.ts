@@ -1,4 +1,8 @@
+import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
+import type { TemplateConsentVia } from "@lando/sdk/schema";
 import { Schema } from "effect";
+
+export const templateRunnableDigest = (template: unknown): string => sha256Hex(canonicalJson(template));
 
 const BuiltinTemplateCommand = Schema.Literals([
   "app:start",
@@ -87,25 +91,39 @@ export type TemplateTrustReason =
   | "privileged-command"
   | "host-exposure";
 
-type TemplateConsentBinding = Pick<TemplateConsentScope, "source" | "target"> & {
+export type TemplateConsentBinding = Pick<TemplateConsentScope, "source" | "target"> & {
   readonly actionFingerprint: string;
   readonly hostExposures: readonly string[];
 };
 
 type TemplateConsentRequest =
   | { readonly kind: "yes" | "trust" }
-  | { readonly kind: "review"; readonly accepted: boolean; readonly binding: TemplateConsentBinding };
+  | {
+      readonly kind: "review";
+      readonly accepted: boolean;
+      readonly remember: boolean;
+      readonly binding: TemplateConsentBinding;
+    };
 
 interface TemplateConsentOptions {
   readonly canPrompt?: boolean;
   readonly request?: TemplateConsentRequest;
-  /** Previously granted user consent scopes supplied by a trusted caller. */
+  /** Core matched a saved source-trust receipt for this exact admitted source evidence. */
+  readonly hasFilesOnlyReceipt?: boolean;
+  /** Previously granted full consent scopes supplied by a trusted caller. */
   readonly stored?: readonly TemplateConsentBinding[];
 }
 
 export type TemplateConsentDecision = { readonly trustReasons: readonly TemplateTrustReason[] } & (
-  | { readonly kind: "allow"; readonly via: "exempt" | "stored" | "yes" | "trust-once" }
-  | { readonly kind: "allow"; readonly via: "trust" | "review"; readonly grant: TemplateConsentBinding }
+  | {
+      readonly kind: "allow";
+      readonly via: Extract<TemplateConsentVia, "exempt" | "stored" | "yes" | "trust-once" | "review">;
+    }
+  | {
+      readonly kind: "allow";
+      readonly via: Extract<TemplateConsentVia, "trust">;
+      readonly grant: TemplateConsentBinding;
+    }
   | {
       readonly kind: "prompt";
       readonly defaultAnswer: false;
@@ -183,7 +201,7 @@ function templateTrustReasons({ target, actions }: TemplateConsentScope): Templa
 /** Decide template consent only. Downstream command and project authorization are separate gates. */
 export function decideTemplateConsent(
   summary: TemplateConsentScope,
-  { canPrompt = false, request, stored = [] }: TemplateConsentOptions = {},
+  { canPrompt = false, request, stored = [], hasFilesOnlyReceipt }: TemplateConsentOptions = {},
 ): TemplateConsentDecision {
   const scope = snapshotConsentScope(summary);
   const trustReasons = templateTrustReasons(scope);
@@ -203,7 +221,9 @@ export function decideTemplateConsent(
     if (!Bun.deepEquals(request.binding, binding, true))
       return { kind: "deny", reason: "review-changed", trustReasons };
     if (!request.accepted) return { kind: "deny", reason: "declined", trustReasons };
-    return acceptedConsent({ kind: "allow", via: "review", grant: binding, trustReasons }, binding);
+    return request.remember
+      ? acceptedConsent({ kind: "allow", via: "trust", grant: binding, trustReasons }, binding)
+      : acceptedConsent({ kind: "allow", via: "review", trustReasons }, binding);
   }
 
   // Source exemptions cover the template itself. Authored host exposure still needs explicit consent.
@@ -214,6 +234,15 @@ export function decideTemplateConsent(
     scope.actions.hostExposures.length === 0
   ) {
     return { kind: "allow", via: "exempt", trustReasons };
+  }
+  if (
+    hasFilesOnlyReceipt === true &&
+    trustReasons.length === 0 &&
+    binding.hostExposures.length === 0 &&
+    scope.actions.environments.length === 0 &&
+    scope.actions.steps.every(({ kind }) => kind === "files")
+  ) {
+    return { kind: "allow", via: "stored", trustReasons };
   }
   if (stored.some((grant) => Bun.deepEquals(grant, binding, true))) {
     return acceptedConsent({ kind: "allow", via: "stored", trustReasons }, binding);

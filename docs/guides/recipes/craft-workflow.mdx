@@ -18,7 +18,7 @@ lando start
 
 The named init creates `craft-demo/` and writes only `.lando.yml` there. [Lando's PHP baseline](../services/php-customization.mdx#see-the-php-baseline) gives Craft's installer and web requests a 512M memory limit; [`ini:`](../services/php-settings.mdx) changes it. `--yes` keeps PHP 8.4, MariaDB 11.4, Composer 2, and the `web` webroot. Craft 5 needs PHP 8.2 or newer, so `--answer=php=8.1` is rejected.
 
-When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens. `PRIMARY_SITE_URL`, the variable Craft reads for its site URL, carries that port too, and when the router moves to another port, the next `lando start` recreates `appserver` with the new URL. Check it with:
+The recipe publishes only HTTPS. HTTP requests redirect to HTTPS. When the router serves HTTPS on a port other than 443, `lando info` includes that port in the URL, for example `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens. `PRIMARY_SITE_URL`, the variable Craft reads for its site URL, carries that port too, and when the router moves to another port, the next `lando start` recreates `appserver` with the new URL. Check it with:
 
 ```sh
 lando exec appserver -- printenv PRIMARY_SITE_URL
@@ -33,6 +33,8 @@ Craft's installer asks questions, so run this in an interactive terminal:
 ```sh
 lando create-project craftcms/craft "^5"
 ```
+
+If Composer blocks a dependency because of a security advisory, leave the checks enabled. If you can fix the dependencies in the staged project, do that and rerun `lando create-project` with the same arguments. If the fix requires a newer starter, preserve the incomplete project and start in a new empty directory.
 
 `lando create-project` puts the Craft starter in the app root without overwriting `.lando.yml`, installs `vendor/` in place, and runs the starter's Composer hooks. They swap in the project's `composer.json`, generate Craft's application ID and security key, and start Craft's installer, which asks for:
 
@@ -220,15 +222,15 @@ The recipe's init declares the Craft tooling, the dotenv block, and the site URL
 ## Destroy the app
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-That removes containers and networks. Volumes stay unless you pass `--volumes` or `--purge`.
+This removes containers and networks. Without `--keep-data`, Lando also deletes the app's named data volumes, including any databases stored there.
 
 ## Next
 
 - [Craft CMS recipe](../../../recipes/craft/README.mdx)
 - [Run the LAMP recipe](./lamp-workflow.mdx)
 - [Who owns your app files](../services/file-ownership.mdx)
-- [Customize PHP](../services/php-customization.mdx) for extra extensions
+- [Add a PHP extension](../services/php-customization.mdx#add-a-php-extension) that a Craft plugin needs
 - [Exclude paths from the app mount](../setup/file-sync-excludes.mdx) to give a service its own copy of a directory

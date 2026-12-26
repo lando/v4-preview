@@ -205,7 +205,7 @@ services:
     image: getmeili/meilisearch:v1.11.3
 ```
 
-With your own `image:`, Lando plans no home store for `search`. The separate `/meili_data` volume still persists index data.
+Another `getmeili/meilisearch` tag keeps the service's `/root` home volume. With an image from another repository, Lando plans no home store for `search`. The separate `/meili_data` volume still persists index data.
 
 After an authorized version change and any required migration, run `lando rebuild`, then repeat the health and `/version` checks. Also rerun a search; a running container alone doesn't prove the data is usable.
 
@@ -244,10 +244,10 @@ These checks exercise the declared services, tooling, and app plan. They don't v
 
 ## Keep or remove the index data
 
-`lando destroy -y` removes app containers and networks but keeps the `lando-<data-name>--<service>--meilisearch-data` volume, so the index remains available after the next start:
+`lando destroy --keep-data` removes app containers and networks but keeps the `lando-<data-name>--<service>--meilisearch-data` volume, so the index remains available after the next start:
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-Only add `--volumes` when you intend to delete the app's persistent volumes, including its indexes and the Node dependency volume. Back up anything you need first. Your source files stay on the host.
+Omit `--keep-data` only when you intend to delete the app's persistent volumes, including its indexes and the Node dependency volume. Back up anything you need first. Your source files stay on the host.

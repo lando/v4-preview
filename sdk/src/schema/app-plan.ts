@@ -1,8 +1,8 @@
 import { Predicate, Schema } from "effect";
 
-import { sha256Hex } from "../digest/index.ts";
+import { appIdentityKey } from "../digest/index.ts";
 import { ArtifactBuildSpec, ArtifactRef } from "./artifacts.ts";
-import { DatabaseConnection, ServiceCreds } from "./database-connection.ts";
+import { DatabaseConnection, KeyValueEndpoint, ServiceCreds } from "./database-connection.ts";
 import { ServiceDotenvPlan } from "./dotenv-plan.ts";
 import { EngineIdentity } from "./engine-identity.ts";
 import { EQUALS_IN_ENVIRONMENT_NAME, isAssignableEnvironmentName } from "./environment-name.ts";
@@ -39,11 +39,14 @@ import {
   ProviderExtensionConfig,
   ProviderId,
   ServiceName,
+  ServiceProcessUser,
   ServiceProjectUser,
 } from "./primitives.ts";
+import { BuildSecretPlan, SecretFilePlan } from "./secret-files.ts";
 import { ServiceDataVersion } from "./service-data-version.ts";
 import { SqliteTargetConfig } from "./sqlite.ts";
 import { SHA256_HEX_PATTERN, patternString } from "./string-forms.ts";
+import { userNamedKeys } from "./user-named-keys.ts";
 
 // ServicePlan + AppPlan — the frozen, schema-validated, provider-neutral
 // Description of what a provider must realize.
@@ -115,7 +118,14 @@ const ServicePlanFields = {
       "Lando's holding process runs in place of the service's entrypoint and command for this activation; set only by activation, never by a Landofile.",
   }),
   environment: Environment,
-  user: Schema.optionalKey(Schema.String),
+  user: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "Composed build and process-user input; the final image USER and build key read it, while create-time identity reads processUser.",
+  }),
+  processUser: ServiceProcessUser.annotate({
+    description:
+      "Resolved main-process identity every runtime consumer reads: container creation, volume-root initialization, probes, low-port warnings, and `lando info`.",
+  }),
   projectUser: Schema.optionalKey(ServiceProjectUser).annotate({
     description:
       "Realized in-container identity whose files belong to the host user; only a provider that can map one id to the host user sets it. Execution identity reads only this field.",
@@ -128,14 +138,30 @@ const ServicePlanFields = {
     description: "Resolved home status, always set by the planner; optional for hand-built plans.",
   }),
   workingDirectory: Schema.optionalKey(PortablePath),
+  documentRoot: Schema.optionalKey(PortablePath).annotate({
+    description:
+      "Resolved directory the service serves files from; host mount preparation creates a missing document root below the app mount.",
+  }),
   mounts: Schema.Array(MountPlan).annotate({
     description:
       "Every container mount, sorted shallow to deep with unique targets; the app-source bind has role app.",
+  }),
+  secretFiles: Schema.optionalKey(Schema.Array(SecretFilePlan)).annotate({
+    description:
+      "Secrets written into the container as files before it first starts; names where each value comes from, never the value.",
+  }),
+  buildSecrets: Schema.optionalKey(Schema.Array(BuildSecretPlan)).annotate({
+    description:
+      "Secrets the service's image build can read, sorted by id; names where each value comes from, never the value.",
   }),
   endpoints: Schema.Array(EndpointPlan),
   plannedPort: Schema.optionalKey(PortNumber).annotate({
     description:
       "Container listen port the service type planned for `service.port`, published to `services.<name>.port` when the service has no database connection.",
+  }),
+  keyValueEndpoint: Schema.optionalKey(KeyValueEndpoint).annotate({
+    description:
+      "Redis-protocol endpoint resolved by the service type, published as `services.<name>.connectionUrl`.",
   }),
   dotenv: Schema.optionalKey(ServiceDotenvPlan).annotate({
     description:
@@ -480,8 +506,7 @@ export type FileSyncPlan = typeof FileSyncPlan.Type;
  * as the owner input because cwd forks share a source root and their configured
  * instance path need not be canonical or survive until orphan cleanup.
  */
-export const appIdentityKey = (kind: "owner" | "repository", canonicalPath: string): string =>
-  sha256Hex(`${kind}\0${canonicalPath}`);
+export { appIdentityKey } from "../digest/index.ts";
 
 /** Resolve ownership from a planned identity or an older plan's canonical root. */
 export const planAppIdentity = (plan: Pick<AppPlan, "root" | "identity">): AppIdentity =>
@@ -539,6 +564,7 @@ const appPlanBaseFields = {
   }),
   provider: ProviderId.annotate({ description: "Provider selected to realize this application." }),
   services: Schema.Record(ServiceName, ServicePlan).annotate({
+    ...userNamedKeys,
     description: "Service plans keyed by service name.",
   }),
   primaryService: Schema.optionalKey(ServiceName).annotate({

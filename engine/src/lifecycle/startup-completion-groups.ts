@@ -1,9 +1,9 @@
 import type { HealthcheckTargetUnsupportedError, ServiceNotReadyError } from "@lando/sdk/errors";
+import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
 import { publishGlobalRoutes, routerBackingServices } from "../global-app/routing.ts";
 import { globalServiceGroupError, serviceGroups } from "../operations/global-service-groups.ts";
-import { waitForServiceReadiness } from "../operations/service-readiness.ts";
-import { reconcileRouterAppNetworks } from "./router-networks.ts";
+import { inspectAppliedService, waitForServiceReadiness } from "../operations/service-readiness.ts";
 import type { GlobalGroups } from "./startup-completion.ts";
 
 export const completeGlobalGroups = Effect.fn("StartupCompletion.globalGroups")(function* <E>(
@@ -38,6 +38,7 @@ export const completeGlobalGroups = Effect.fn("StartupCompletion.globalGroups")(
   }
   const completed = {
     builtPlan: outcome.builtPlan,
+    changes: outcome.changes,
     services: groups.flatMap((group) => (Result.isSuccess(group.result) ? group.services : [])),
     ready: groups.flatMap((group) => (Result.isSuccess(group.result) ? group.result.success : [])),
     failures,
@@ -46,16 +47,8 @@ export const completeGlobalGroups = Effect.fn("StartupCompletion.globalGroups")(
     request.operation,
     completed,
   );
-  // A started or rebuilt router container may be a new one that joined no app network yet.
-  const backing = routerBackingServices(outcome.builtPlan, request.router.id);
-  const reconcileNetworks = outcome.services.some((service) => backing.includes(service.name))
-    ? reconcileRouterAppNetworks(request.router, { owner: "global" })
-    : Effect.void;
-  if (error !== undefined) {
-    yield* reconcileNetworks;
-    return yield* Effect.fail(error);
-  }
-  yield* publishGlobalRoutes(
+  if (error !== undefined) return yield* Effect.fail(error);
+  const publication = yield* publishGlobalRoutes(
     request.router,
     provider,
     outcome.builtPlan,
@@ -65,6 +58,46 @@ export const completeGlobalGroups = Effect.fn("StartupCompletion.globalGroups")(
     },
     request.beforeRoutes,
   );
-  yield* reconcileNetworks;
-  return completed;
+  if (publication?.kind !== "replaced") return completed;
+  // Router setup can recreate the router on other host ports after readiness observed it.
+  const applied = yield* (yield* RuntimeProviderRegistry).readAppliedPlanStrict(outcome.builtPlan);
+  const backing = new Set(routerBackingServices(outcome.builtPlan, request.router.id));
+  const moved = completed.services.filter(({ name }) => backing.has(name));
+  const observed = new Map(
+    yield* Effect.forEach(moved, ({ name }) =>
+      inspectAppliedService({ provider, plan: outcome.builtPlan, service: name }).pipe(
+        Effect.map((runtime) => [String(name), runtime] as const),
+      ),
+    ),
+  );
+  const changes = { ...outcome.changes };
+  for (const row of completed.ready) {
+    const change = changes[row.name];
+    const containerId = observed.get(row.name)?.containerId;
+    // Setup only moves ports, so a new container means it republished the router. One this command created stays created.
+    if (
+      change !== undefined &&
+      change.action !== "created" &&
+      containerId !== undefined &&
+      containerId !== row.runtime.containerId
+    )
+      changes[row.name] = { ...change, action: "replaced", reason: change.reason ?? "publish-port" };
+  }
+  return {
+    ...completed,
+    changes,
+    builtPlan: {
+      ...outcome.builtPlan,
+      services: {
+        ...outcome.builtPlan.services,
+        ...Object.fromEntries(
+          moved.map((service) => [service.name, applied?.services[service.name] ?? service]),
+        ),
+      },
+    },
+    ready: completed.ready.map((row) => {
+      const runtime = observed.get(row.name);
+      return runtime === undefined ? row : { ...row, runtime };
+    }),
+  };
 });

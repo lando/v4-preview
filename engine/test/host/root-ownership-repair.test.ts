@@ -53,6 +53,14 @@ const fixture = () => {
     platform: "linux",
     now: () => 0,
     homeOf: () => home,
+    // The fixture's group is shared unless a test says it is the user's private group.
+    writeAccessVerdict: (mode) =>
+      (Number(mode) & 0o022) === 0
+        ? { private: true }
+        : {
+            private: false,
+            reason: (Number(mode) & 0o002) !== 0 ? "world-writable" : "shared-group-writable",
+          },
     openSync: fs.openSync,
     closeSync: fs.closeSync,
     lstatSync: (path) => fs.lstatSync(path, { bigint: true }),
@@ -349,6 +357,28 @@ linux("reports partial before the first change if the time budget is exhausted",
   expect(changed).toEqual([]);
 });
 
+linux("repairs under roots group-writable only through the user's private group", () => {
+  // Given the Ubuntu/Debian default shape: home and root are 0775 user:user.
+  const { home, root, request, host, uid, gid } = fixture();
+  fs.chmodSync(home, 0o775);
+  fs.chmodSync(root, 0o775);
+
+  const result = run(request, {
+    ...host,
+    writeAccessVerdict: (mode, owners, group) => {
+      const bits = Number(mode);
+      if ((bits & 0o002) !== 0) return { private: false, reason: "world-writable" };
+      if ((bits & 0o020) === 0) return { private: true };
+      return group === BigInt(gid) && owners.includes(uid)
+        ? { private: true }
+        : { private: false, reason: "shared-group-writable" };
+    },
+  });
+
+  expect(result.code).toBe(0);
+  expect(result.report).not.toHaveProperty("refused");
+});
+
 type Fixture = ReturnType<typeof fixture>;
 type RefusalCase = readonly [
   string,
@@ -441,7 +471,7 @@ const refusals: readonly RefusalCase[] = [
     },
   ],
   [
-    "group-writable root",
+    "root writable by a shared group",
     "root-component-writable",
     unmodified,
     ({ root }) => {

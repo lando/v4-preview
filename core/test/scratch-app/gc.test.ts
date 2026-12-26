@@ -87,7 +87,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -197,7 +196,9 @@ const makeLayer = (
       prepareScratch: (id) =>
         Effect.succeed({
           stop: Effect.succeed(false),
-          destroy: (pruneScratch?.(id) ?? Effect.sync(() => pruned.push(id))).pipe(Effect.as(true)),
+          destroy: (pruneScratch?.(id) ?? Effect.sync(() => pruned.push(id))).pipe(
+            Effect.as({ removed: true, skipped: [] }),
+          ),
         }),
     }),
   );

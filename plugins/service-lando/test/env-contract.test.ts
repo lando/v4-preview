@@ -67,8 +67,8 @@ describe("effective app mount paths", () => {
   });
 
   const mountCases = [
-    { serviceType: php82ServiceType, webroot: "public", cwd: "/site/public" },
-    { serviceType: nginxServiceType, webroot: "public", cwd: "/site/public" },
+    { serviceType: php82ServiceType, webroot: "public", expectedWebroot: "/site/public" },
+    { serviceType: nginxServiceType, webroot: "public", expectedWebroot: "/site/public" },
     { serviceType: apacheServiceType },
     { serviceType: staticNginxServiceType },
     { serviceType: staticCaddyServiceType },

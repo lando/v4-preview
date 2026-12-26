@@ -35,7 +35,7 @@ const QUIET_KEYS = [
   "STRIPE_PUBLISHABLE_TOKEN",
 ] as const;
 
-const serviceEnv = (environment: Record<string, string> | readonly string[]) => ({
+const serviceEnv = (environment: Record<string, string | number> | readonly string[]) => ({
   name: "demo",
   services: { web: { environment } },
 });
@@ -254,7 +254,7 @@ test.each([
   ["another loopback address", `postgres://app:${CANARY}@127.1.2.3/app`],
   ["the IPv6 loopback address", `postgres://app:${CANARY}@[::1]/app`],
   ["a host gateway", `postgres://app:${CANARY}@host.containers.internal/app`],
-  ["the proxy domain", `https://admin:${CANARY}@app.lndo.site/`],
+  ["the router domain", `https://admin:${CANARY}@app.lndo.site/`],
 ])("stays quiet for a URL password that only reaches %s", (_label, url) => {
   const document = {
     name: "demo",
@@ -288,6 +288,82 @@ test.each(["PUBLIC_DATABASE_URL", "KC_BOOTSTRAP_ADMIN_URL", "DB_PASSWORD"])(
     ]);
   },
 );
+
+const VENDOR_BODY =
+  "0123456789abcdefghijABCDEFGHIJ0123456789abcdefghijABCDEFGHIJ0123456789abcdefghijABCDEFGHIJ012345";
+
+test.each([
+  ["STRIPE", "a Stripe API key", `sk_live_${VENDOR_BODY.slice(0, 24)}`],
+  ["RESTRICTED", "a Stripe API key", `rk_test_${VENDOR_BODY.slice(0, 24)}`],
+  ["ORG", "a Stripe API key", `sk_org_live_${VENDOR_BODY.slice(0, 24)}`],
+  ["ORG_TEST", "a Stripe API key", `sk_org_test_${VENDOR_BODY.slice(0, 24)}`],
+  ["NOTIFY", "a Slack token", `xoxb-123456789012-${VENDOR_BODY.slice(0, 24)}`],
+  ["SOCKET", "a Slack token", `xapp-1-A0123456789-1234567890123-${VENDOR_BODY.slice(0, 64)}`],
+  ["SOCKET_ROTATED", "a Slack token", `xoxe.xapp-1-${VENDOR_BODY.slice(0, 80)}`],
+  ["USER_ROTATED", "a Slack token", `xoxe.xoxp-1-${VENDOR_BODY.slice(0, 80)}`],
+  ["WORKFLOW", "a Slack token", `xwfp-${VENDOR_BODY.slice(0, 40)}`],
+  ["NEXT_PUBLIC_REPO", "a GitHub token", `ghp_${VENDOR_BODY.slice(0, 36)}`],
+  ["OAUTH_APP", "a GitHub token", `gho_${VENDOR_BODY.slice(0, 36)}`],
+  ["REFRESHER", "a GitHub token", `ghr_${VENDOR_BODY.slice(0, 36)}`],
+  ["APP_USER", "a GitHub token", `ghu_${VENDOR_BODY.slice(0, 36)}`],
+  [
+    "CI_JOB",
+    "a GitHub token",
+    `ghs_1234567_eyJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJnaXRodWIifQ.${VENDOR_BODY.slice(0, 43)}`,
+  ],
+  ["CLONE_URL", "a GitHub token", `https://github_pat_${VENDOR_BODY.slice(0, 82)}@github.com/org/repo`],
+  ["ASSISTANT", "an Anthropic API key", `sk-ant-api03-${VENDOR_BODY.slice(0, 93)}AA`],
+  ["MODEL", "an OpenAI API key", `sk-proj-${VENDOR_BODY.slice(0, 74)}`],
+  ["MODEL_SERVICE", "an OpenAI API key", `sk-svcacct-${VENDOR_BODY.slice(0, 74)}`],
+  ["MODEL_ADMIN", "an OpenAI API key", `sk-admin-${VENDOR_BODY.slice(0, 74)}`],
+  ["LEGACY_MODEL", "an OpenAI API key", `sk-${VENDOR_BODY.slice(0, 20)}T3BlbkFJ${VENDOR_BODY.slice(0, 20)}`],
+  ["MAPS", "a Google API key", `AIza${VENDOR_BODY.slice(0, 35)}`],
+  ["MAILER", "a SendGrid API key", `SG.${VENDOR_BODY.slice(0, 22)}.${VENDOR_BODY.slice(0, 43)}`],
+  ["PACKAGES", "a PyPI token", `pypi-AgEIcHlwaS5vcmc${VENDOR_BODY.slice(0, 60)}`],
+  ["REGISTRY", "an npm token", `npm_${VENDOR_BODY.slice(0, 36)}`],
+  ...["shpat_", "shpca_", "shppa_", "shpss_"].map((prefix) => [
+    "SHOP",
+    "a Shopify token",
+    `${prefix}${"0123456789abcdef".repeat(2)}`,
+  ]),
+  ...["pat", "dt", "rt", "rtr", "ptt", "oas", "ft", "imt", "agent", "soat", "ffct", "wt", "jsrt", "hcat"].map(
+    (kind) => ["PROJECT", "a GitLab token", `gl${kind}-${VENDOR_BODY.slice(0, 50)}`],
+  ),
+  ["JOB", "a GitLab token", `glcbt-64_${VENDOR_BODY.slice(0, 20)}`],
+])("warns under the neutral name %s about %s without printing it: %s", (name, held, value) => {
+  const findings = warningsFor({ document: serviceEnv({ [name]: value }) });
+  expect(findings.map(({ message }) => message)).toEqual([
+    `${name} holds ${held} written as a literal in a committed Landofile.`,
+  ]);
+  expect(JSON.stringify(findings)).not.toContain("0123456789abcdef");
+});
+
+test.each([
+  `ghp_${"x".repeat(36)}`,
+  `AIza${"x".repeat(35)}`,
+  `SG.${"x".repeat(22)}.${"x".repeat(43)}`,
+  `github_pat_${"X".repeat(22)}_${"X".repeat(59)}`,
+  `xoxb-123456789012-123456789012-${"x".repeat(24)}`,
+  `pypi-AgEIcHlwaS5vcmc${"x".repeat(60)}`,
+  `sk-ant-api03-${"x".repeat(95)}`,
+  "glpat-your-personal-access-token",
+  "sk-proj-replace-this-with-the-key-of-your-own-project",
+  "sk-ant-api03-replace-this-with-the-key-of-your-account",
+  "sk_live_...",
+  "xoxb-your-token-here",
+  "sk_test_example",
+  "AKIAIOSFODNN7EXAMPLE",
+])("stays quiet for a placeholder or an identifier under a neutral name: %s", (value) => {
+  expect(warningsFor({ document: serviceEnv({ NOTIFY: value }) })).toEqual([]);
+});
+
+test("suggests no env file for creds, which an env file cannot supply", () => {
+  const [finding] = warningsFor({
+    document: { name: "demo", services: { db: { creds: { password: `ghp_${VENDOR_BODY.slice(0, 36)}` } } } },
+  });
+  expect(finding?.suggestion).toContain(".lando.local.yml.");
+  expect(finding?.suggestion).not.toContain("env file");
+});
 
 test("does not guess a URL host is external when a failed load may have dropped services", () => {
   const document = serviceEnv({
@@ -472,7 +548,7 @@ describe("app config lint", () => {
   test("reports a literal in a local include and in a tooling include", async () => {
     await write(
       ".lando.yml",
-      "name: secret-lint\nincludes:\n  - ./services.yml\n  - source: ./more-tools.yml\n    kind: tooling\n    namespace: more\ntoolingIncludes:\n  ops:\n    file: ./tools.yml\nservices:\n  web:\n    type: compose\n    image: alpine\n    home: false\n",
+      "name: secret-lint\nincludes:\n  - ./services.yml\n  - source: ./more-tools.yml\n    kind: tooling\n    namespace: more\n  - source: ./tools.yml\n    kind: tooling\n    namespace: ops\nservices:\n  web:\n    type: compose\n    image: alpine\n    home: false\n",
     );
     await write("services.yml", `services:\n  web:\n    environment:\n      STRIPE_SECRET_KEY: ${CANARY}\n`);
     await write(
@@ -607,4 +683,17 @@ describe("app config lint", () => {
     expect(valid).toBe(false);
     expect(findings).toHaveLength(1);
   });
+});
+
+test("does not call a count of tokens secret-named", () => {
+  const environment = {
+    MAX_TOKENS: 128000,
+    TOKEN_LIMIT: "4096",
+    ACCESS_TOKEN: "128001",
+    LANDO_SECRET_TOKENS: 7654321,
+  };
+  expect(warningsFor({ document: serviceEnv(environment) }).map(({ path }) => path.at(-1))).toEqual([
+    "ACCESS_TOKEN",
+    "LANDO_SECRET_TOKENS",
+  ]);
 });

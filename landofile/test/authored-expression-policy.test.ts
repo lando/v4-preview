@@ -91,7 +91,7 @@ test.each([
   [
     "{{ host.os }}",
     'Expression scope "host" is not available at this field.',
-    "Scopes this field can read: app, proxy, recipe, env, services, secrets.",
+    "Scopes this field can read: app, router, recipe, env, services, secrets.",
     "unsupported-expression",
   ],
 ] as const)("words a refused value expression by its cause: %s", async (NOTE, message, suggestion, rule) => {
@@ -143,7 +143,7 @@ test.each([
       {
         path,
         rule: "unsupported-secret-reference",
-        suggestion: expect.stringContaining("services.app.environment.TOKEN"),
+        suggestion: expect.stringContaining("services.app.build.secrets"),
         source: { file: source.sourcePath, layer: "base", path },
       },
     ],
@@ -178,7 +178,7 @@ test.each([
   [
     { services: { app: { build: { artifact: { run: "fetch ${secret:TOKEN}" } } } } },
     ["services", "app", "build", "artifact", "run"],
-    "Move this step to services.app.build.app",
+    "Instead, list '${secret:TOKEN}' under services.app.build.secrets",
   ],
   [
     { tooling: { deploy: { cmd: ["deploy", "${secret:TOKEN}"] } } },
@@ -193,7 +193,7 @@ test.each([
   [
     { services: { app: { build: { dockerfile_inline: "FROM node\nRUN fetch ${secret:TOKEN}" } } } },
     ["services", "app", "build", "dockerfile_inline"],
-    "Set services.app.environment.TOKEN",
+    "Instead, list '${secret:TOKEN}' under services.app.build.secrets",
   ],
   [
     { events: { "post-stop": [{ task: "notify ${secret:TOKEN}" }] } },
@@ -495,7 +495,7 @@ test.each([
     refusal: {
       message: "Secret references are not supported at services.web.command.",
       suggestion:
-        "Set services.web.environment.TOKEN to the ${secret:...} reference. Write $TOKEN in the command when the service type runs that string as a shell script. On type: compose, the string is split into arguments and is not a shell, so write sh -c with $TOKEN inside one quoted argument. If services.web sets from, set environment.TOKEN on the parent service it names instead.",
+        "Set services.web.environment.TOKEN to the ${secret:...} reference. Write $TOKEN in the command when the service type runs that string as a shell script. On type: compose, the string is split into arguments and is not a shell, so write sh -c with $TOKEN inside one quoted argument. To keep the value out of the environment, list '${secret:TOKEN}' under services.web.secrets, then read /run/secrets/TOKEN instead. If services.web sets from, set environment.TOKEN on the parent service it names instead.",
     },
   },
   {

@@ -13,45 +13,21 @@ import { PromptCancelledError } from "./driver";
 /** Captured write stream payload. Either a string or a raw byte buffer. */
 export type PromptIOWriteChunk = string;
 
-// Reject a pending read with PromptCancelledError when `signal` aborts, so the
-// caller's `finally` (raw-mode restore) runs; the underlying read is abandoned
-// (JS reads cannot be force-cancelled). The abort listener is always removed.
-const raceAbort = async <T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> => {
-  if (signal === undefined) return promise;
-  if (signal.aborted) throw new PromptCancelledError("Prompt aborted.");
-  let onAbort: (() => void) | undefined;
-  const aborted = new Promise<never>((_, reject) => {
-    onAbort = () => {
-      reject(new PromptCancelledError("Prompt aborted."));
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-  try {
-    return await Promise.race([promise, aborted]);
-  } finally {
-    if (onAbort !== undefined) signal.removeEventListener("abort", onAbort);
-  }
-};
-
-/** Reader options applied per `readLine` invocation. */
+/** Present only for a secret read, whose input must never be echoed. */
 export interface PromptReadOptions {
-  /**
-   * When true, the implementation MUST NOT echo input back to the
-   * transcript (or any visible surface) and MUST NOT include the
-   * returned value in any user-visible log, error, or message.
-   * Used for `secret` prompts.
-   */
-  readonly secret?: boolean;
+  readonly secret: true;
+  /** Render via the caller's output path after input echo is disabled. */
+  readonly writePrompt: () => void | Promise<void>;
 }
 
 /** Pluggable prompt I/O surface. */
 export interface PromptIO {
-  /** Read a single line of input (newline-stripped). */
-  readonly readLine: (options?: PromptReadOptions) => Promise<string>;
+  /** Read a newline-stripped line, or `undefined` when no input remains. */
+  readonly readLine: (options?: PromptReadOptions) => Promise<string | undefined>;
   /** Write to the user-visible prompt transcript on stderr. */
   readonly write: (chunk: PromptIOWriteChunk) => void | Promise<void>;
   /** Write to the diagnostic surface (stderr-equivalent) — validation messages, banners. */
-  readonly writeError: (chunk: PromptIOWriteChunk) => void;
+  readonly writeError: (chunk: PromptIOWriteChunk) => void | Promise<void>;
   /** True when the user-facing transcript is a real terminal. */
   readonly isTTY: boolean;
 }
@@ -62,12 +38,12 @@ export interface PromptIO {
  * in order, whichever reader asks it.
  */
 export interface PromptLineReader {
-  readonly readLine: (signal?: AbortSignal) => Promise<string>;
+  readonly readLine: (signal?: AbortSignal) => Promise<string | undefined>;
   /**
    * Read a line typed with echo off: Enter arrives as `\r`, backspace (0x7f / 0x08)
    * edits, and Ctrl-C (0x03) cancels with `PromptCancelledError`.
    */
-  readonly readSecretLine: (signal?: AbortSignal) => Promise<string>;
+  readonly readSecretLine: (signal?: AbortSignal) => Promise<string | undefined>;
 }
 
 type ReadableEndedStream = NodeJS.ReadableStream & { readonly readableEnded: boolean };
@@ -134,18 +110,18 @@ export const createLineReader = (stream: NodeJS.ReadableStream): PromptLineReade
     take: (input: string) => Taken | undefined,
     tail: (input: string) => string,
     signal?: AbortSignal,
-  ): Promise<string> => {
+  ): Promise<string | undefined> => {
     if (hasReadableEnded(stream) && stream.readableEnded) done = true;
     if (done) {
       stream.pause();
-      return Promise.resolve(tail(""));
+      return Promise.resolve(undefined);
     }
     if (signal?.aborted === true) {
       stream.pause();
       return Promise.reject(new PromptCancelledError("Prompt aborted."));
     }
 
-    return new Promise<string>((resolve, reject) => {
+    return new Promise<string | undefined>((resolve, reject) => {
       let buffer = "";
       let settled = false;
       const cleanup = (): void => {
@@ -171,7 +147,7 @@ export const createLineReader = (stream: NodeJS.ReadableStream): PromptLineReade
       const onEnd = (): void => {
         done = true;
         cleanup();
-        resolve(tail(buffer));
+        resolve(buffer === "" ? undefined : tail(buffer));
       };
       const onError = (cause: unknown): void => {
         cleanup();
@@ -234,35 +210,39 @@ export const createStdioPromptIO = (options: StdioPromptIOOptions = {}): PromptI
   const stderr = options.stderr ?? process.stderr;
   const signal = options.signal;
   const reader = options.lineReader ?? createLineReader(stdin);
-  const isTTY = "isTTY" in stdin && stdin.isTTY === true && "isTTY" in stderr && stderr.isTTY === true;
+  const stdinIsTTY = "isTTY" in stdin && stdin.isTTY === true;
+  const isTTY = stdinIsTTY && "isTTY" in stderr && stderr.isTTY === true;
 
-  const readLine = async (readOptions?: PromptReadOptions): Promise<string> => {
-    const secret = readOptions?.secret === true;
-    if (!secret) {
-      return reader.readLine(signal);
-    }
-    if (isTTY && canSetRawMode(stdin)) {
+  const readLine = async (readOptions?: PromptReadOptions): Promise<string | undefined> => {
+    if (readOptions === undefined) return reader.readLine(signal);
+    // The terminal echoes what stdin reads, wherever stderr goes.
+    if (stdinIsTTY && canSetRawMode(stdin)) {
       const wasRaw = stdin.isRaw;
       try {
         stdin.setRawMode(true);
+        await readOptions.writePrompt();
         return await reader.readSecretLine(signal);
       } finally {
         stdin.setRawMode(wasRaw);
-        // Raw mode did not echo the Enter that ended the line.
-        stderr.write("\n");
+        // Raw mode did not echo Enter.
+        if (signal?.aborted !== true) await writePromptToStream(stderr, "\n");
       }
     }
+    await readOptions.writePrompt();
     return reader.readLine(signal);
   };
 
   return {
     readLine,
-    write: (chunk) => raceAbort(writePromptToStream(stderr, chunk), signal),
-    writeError: (chunk) => {
-      stderr.write(chunk);
-    },
+    write: writeChrome,
+    writeError: writeChrome,
     isTTY,
   };
+
+  async function writeChrome(chunk: string): Promise<void> {
+    if (signal?.aborted === true) throw new PromptCancelledError("Prompt aborted.");
+    await writePromptToStream(stderr, chunk);
+  }
 };
 
 /** A `PromptIO` implementation that pulls scripted answers from memory. */
@@ -289,13 +269,14 @@ export const createBufferedPromptIO = (options: {
 
   return {
     isTTY: options.isTTY ?? false,
-    readLine: async (_readOptions?: PromptReadOptions) => {
-      if (cursor >= options.inputs.length) {
+    readLine: async (readOptions) => {
+      if (readOptions !== undefined) await readOptions.writePrompt();
+      const answer = options.inputs[cursor];
+      if (answer === undefined) {
         throw new Error(`BufferedPromptIO ran out of scripted inputs after ${cursor.toString()} reads.`);
       }
-      const answer = options.inputs[cursor];
       cursor += 1;
-      return answer as string;
+      return answer;
     },
     write: (chunk) => {
       stdoutBuffer.push(chunk);

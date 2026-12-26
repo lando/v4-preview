@@ -147,5 +147,32 @@ test("provider no-op reports unchanged in the completed global destroy event", a
     // Then the result and closing event agree about actual mutation.
     expect(result.outcome).toBe("unchanged");
     expect(harness.events.at(-1)).toMatchObject({ _tag: "post-global-destroy", outcome: "unchanged" });
+    expect(harness.events.find((event) => event._tag === "task.tree.complete")).toMatchObject({
+      summary: "global unchanged",
+    });
+  });
+});
+
+test("global destroy with an idle owning runtime names no command in its remediation", async () => {
+  await withRoot(async (root) => {
+    // Given applied global state whose provider stays idle without a preparation hook.
+    const plan = globalPlanAt(AbsolutePath.make(join(root, "global")));
+    const harness = await globalTeardownHarness(root, {
+      plan,
+      status: Effect.succeed({ state: "idle" as const }),
+      ensureReady: null,
+    });
+    // When destroy is requested.
+    const result = await Effect.runPromise(
+      globalDestroy({}).pipe(Effect.provide(harness.layer), Effect.result),
+    );
+    // Then preparation fails with command-neutral remediation.
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "ProviderUnavailableError",
+        remediation: "Repair the owning runtime provider, then run the same command again.",
+      },
+    });
   });
 });

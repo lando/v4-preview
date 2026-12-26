@@ -1,6 +1,6 @@
 import { RedactionService } from "@lando/redaction/service";
 import { ProviderCapabilityError } from "@lando/sdk/errors";
-import { type AppPlanBase, type ServiceName, planDataId } from "@lando/sdk/schema";
+import { type AppPlanBase, type ServiceName, type VolumeCreationFact, planDataId } from "@lando/sdk/schema";
 import {
   type ApplyResult,
   type EnvironmentValueResolverSession,
@@ -12,7 +12,6 @@ import { Effect, Exit, Option, Ref, Result, Semaphore } from "effect";
 import { catalogCandidate, catalogDatabase } from "../operations/database-convergence/catalog.ts";
 import { makeCredentialClock } from "../operations/database-convergence/credential-clock.ts";
 import { readinessSupervisorBudgetMs } from "../operations/service-readiness-budget.ts";
-import { publishCommandWarnings } from "../services/command-warnings.ts";
 import {
   attemptActivationCredential,
   boundCredentialAttempt,
@@ -28,7 +27,12 @@ import {
   credentialGateFailure,
   credentialWorkAfterApply,
 } from "./activation-credential-policy.ts";
-import { observeUnmanagedCredentials } from "./activation-credential-warnings.ts";
+import {
+  type AdminSeedUnavailableNotice,
+  observeUnmanagedCredentials,
+  publishAdminSeedUnavailable,
+} from "./activation-credential-warnings.ts";
+import { createdVolumes as operationCreatedVolumes } from "./created-volumes.ts";
 import {
   type CredentialConvergenceOutcome,
   failedBefore,
@@ -43,6 +47,14 @@ type CredentialPhase =
   | { readonly kind: "inline"; readonly containerId: string }
   | { readonly kind: "residual" | "observe-only" };
 
+export type ActivationCredentialWorker = NonNullable<
+  Effect.Success<ReturnType<typeof makeActivationCredentialWorker>>
+>;
+
+/**
+ * One activation's credential budget and results. An activation that needs several applies shares
+ * one worker between them; outcomes are recorded once, when the worker's scope closes.
+ */
 export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredentialWorker")(function* (input: {
   readonly plan: AppPlanBase;
   readonly previousPlan?: AppPlanBase | undefined;
@@ -127,48 +139,43 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
         : Effect.void;
     };
   // One write per activation; an untrustworthy record is rewritten even when nothing settled.
-  const remember = Effect.flatMap(Ref.get(settled), (map) =>
-    map.size === 0 && remembered.kind === "known"
-      ? Effect.void
-      : recordCredentialConvergence(
-          store,
-          ownerKey,
-          [...map].map(([service, outcome]) => ({ service, outcome })),
-          candidates,
-        ),
+  yield* Effect.addFinalizer(() =>
+    Effect.flatMap(Ref.get(settled), (map) =>
+      map.size === 0 && remembered.kind === "known"
+        ? Effect.void
+        : recordCredentialConvergence(
+            store,
+            ownerKey,
+            [...map].map(([service, outcome]) => ({ service, outcome })),
+            candidates,
+          ),
+    ),
   );
   const adminSeedRoot = paths.value.roots.userDataRoot;
   const redactor = redaction.value;
   const seedWarningEmitted = yield* Ref.make(false);
-  const onAdminSeedUnavailable = Ref.getAndSet(seedWarningEmitted, true).pipe(
-    Effect.flatMap((emitted) =>
-      emitted
-        ? Effect.void
-        : publishCommandWarnings([
-            {
-              code: "LANDO_DATABASE_ADMIN_SEED_UNAVAILABLE",
-              message:
-                "Could not read or initialize the private database administrator seed. Lando will try the previous or desired administrator credentials without adopting lando_admin.",
-              remediation:
-                "Check ownership and permissions on db-admin/key.v1 in your Lando data directory, or restore the original seed from backup. Do not replace an existing seed.",
-            },
-          ]),
-    ),
-  );
+  const onAdminSeedUnavailable = (notice: AdminSeedUnavailableNotice) =>
+    Ref.getAndSet(seedWarningEmitted, true).pipe(
+      Effect.flatMap((emitted) => (emitted ? Effect.void : publishAdminSeedUnavailable(notice))),
+    );
 
   let budgetMs = 0;
   for (const { connection } of targets.values()) {
     budgetMs = Math.max(budgetMs, credentialBudgetMs(connection.family));
   }
   const remaining = yield* Ref.make(budgetMs);
-  const early = yield* Ref.make(
-    new Map<ServiceName, { readonly containerId: string; readonly result: CredentialAttempt | undefined }>(),
-  );
+  const overlapping = yield* Ref.make(0);
+  const attempted = new Map<
+    ServiceName,
+    { readonly containerId: string | undefined; readonly result: CredentialAttempt | undefined }
+  >();
+  // Gate results the next `finish` still has to report.
+  const unreported = new Set<ServiceName>();
+  const createdVolumes: VolumeCreationFact[] = [];
   // New early attempts share one active-work budget; intervening provider work does not spend it.
   const earlySlot = yield* Semaphore.make(1);
   const attempt = Effect.fnUntraced(function* (
     { service, connection: desired }: DatabaseTarget,
-    createdVolumes: ApplyResult["createdVolumes"],
     phase: CredentialPhase,
   ) {
     const budgetMs = Math.min(yield* Ref.get(remaining), credentialBudgetMs(desired.family));
@@ -177,13 +184,12 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
       startupBudgetMs: readinessSupervisorBudgetMs(service),
     });
     // New early attempts share one active-work budget of post-answer time, so a cold wait for a
-    // sibling database cannot starve this one. Residual attempts run after apply and charge nothing.
-    const charge =
+    // sibling database cannot starve this one. Residual attempts overlap, so they charge the longest.
+    const charge = Effect.flatMap(clock.chargedMs, (spent) =>
       phase.kind === "inline"
-        ? Effect.flatMap(clock.chargedMs, (spent) =>
-            Ref.update(remaining, (value) => Math.max(0, value - spent)),
-          )
-        : Effect.void;
+        ? Ref.update(remaining, (value) => Math.max(0, value - spent))
+        : Ref.update(overlapping, (value) => Math.max(value, spent)),
+    );
     return yield* boundCredentialAttempt({
       providerId: provider.id,
       clock,
@@ -226,7 +232,7 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
           clock,
           ...(previous?.family === desired.family ? { previous } : {}),
           ...admission,
-          ...(createdVolumes === undefined ? {} : { createdVolumes }),
+          createdVolumes: [...createdVolumes, ...(yield* operationCreatedVolumes).values()],
           adminSeedRoot,
           onAdminSeedUnavailable,
         });
@@ -240,23 +246,19 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
   const continueHealthyDependency: HealthyContinuation = (dependency) =>
     earlySlot.withPermit(
       Effect.gen(function* () {
-        const entry = (yield* Ref.get(early)).get(dependency.dependency);
+        const entry = attempted.get(dependency.dependency);
         let result: CredentialAttempt | undefined;
         if (entry === undefined) {
           const target = targets.get(dependency.dependency);
           if (target === undefined || !target.isCatalogCandidate()) return undefined;
-          result = yield* attempt(target, dependency.createdVolumes, {
-            kind: "inline",
-            containerId: dependency.containerId,
-          }).pipe(Effect.onExit(settle(dependency.dependency)));
-          yield* Ref.update(early, (map) =>
-            new Map(map).set(dependency.dependency, {
-              containerId: dependency.containerId,
-              result,
-            }),
+          createdVolumes.push(...dependency.createdVolumes);
+          result = yield* attempt(target, { kind: "inline", containerId: dependency.containerId }).pipe(
+            Effect.onExit(settle(dependency.dependency)),
           );
+          attempted.set(dependency.dependency, { containerId: dependency.containerId, result });
+          unreported.add(dependency.dependency);
         } else {
-          if (entry.containerId !== dependency.containerId)
+          if (entry.containerId !== undefined && entry.containerId !== dependency.containerId)
             return credentialGateError(provider.id, dependency, {
               reason: "target-changed",
               detail: "The database container changed during this activation.",
@@ -268,10 +270,15 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
       }),
     );
 
-  const finish = Effect.fnUntraced(function* (applied: ApplyResult) {
-    const attempted = yield* Ref.get(early);
-    return yield* completeActivationCredentials(
-      targets.values(),
+  /** Converges the services one apply executed and reports gate results it settled. */
+  const finish = Effect.fnUntraced(function* (applied: ApplyResult, executed: AppPlanBase = plan) {
+    createdVolumes.push(...(applied.createdVolumes ?? []));
+    const due = [...targets.values()].filter(
+      ({ service }) => executed.services[service.name] !== undefined || unreported.has(service.name),
+    );
+    unreported.clear();
+    const credentialChanges = yield* completeActivationCredentials(
+      due,
       Effect.fnUntraced(function* (target) {
         const { service } = target;
         const done = attempted.get(service.name)?.result;
@@ -281,13 +288,34 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
           attempted: done,
           failedBefore: failedBefore(remembered, service.name),
         });
-        if (work === "skip") return done;
-        return yield* attempt(target, applied.createdVolumes, {
-          kind: work === "observe" ? "observe-only" : "residual",
-        }).pipe(Effect.onExit(settle(service.name)));
+        const result =
+          work === "skip"
+            ? done
+            : yield* attempt(target, { kind: work === "observe" ? "observe-only" : "residual" }).pipe(
+                Effect.onExit(settle(service.name)),
+              );
+        // A later apply's gate reuses proof and never repeats a write that may have happened. It
+        // tries again after a failure that wrote nothing, whether a gate or this pass found it.
+        if (result?.kind === "failed" && (result.failure.mutation ?? "none") === "none")
+          attempted.delete(service.name);
+        else if (work !== "skip" && result?.kind === "verified")
+          attempted.set(service.name, { containerId: result.containerId, result });
+        else if (work !== "skip" && result?.kind === "failed")
+          attempted.set(service.name, { containerId: undefined, result });
+        return result;
       }),
-    ).pipe(Effect.ensuring(remember));
+    );
+    const spent = yield* Ref.getAndSet(overlapping, 0);
+    yield* Ref.update(remaining, (value) => Math.max(0, value - spent));
+    const outcomes = yield* Ref.get(settled);
+    return {
+      credentialChanges,
+      credentialUnready: new Set(
+        [...targets.values()].flatMap(({ service, connection }) =>
+          connection.family === "mssql" && outcomes.get(service.name) === "failed" ? [service.name] : [],
+        ),
+      ),
+    };
   });
-  // A refused gate fails the apply before `finish`, so its settled outcomes are recorded on their own.
-  return { continueHealthyDependency, finish, rememberGateOutcomes: remember };
+  return { continueHealthyDependency, finish };
 });

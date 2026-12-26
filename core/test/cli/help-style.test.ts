@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { envColorMode } from "@lando/renderer/color";
 
 import { resolveColorMode } from "../../src/cli/color-selection.ts";
-import { bold, cyan, dim, helpColorMode, reset, shouldStyleHelp } from "../../src/cli/help-style.ts";
+import { helpColorMode, shouldStyleHelp } from "../../src/cli/help-style.ts";
 
 describe("shouldStyleHelp", () => {
   test.each([
@@ -57,33 +57,5 @@ describe("helpColorMode parity", () => {
   )("matches the CLI selection for %j with config %p", (env, config) => {
     const configValue = typeof config === "string" ? config : undefined;
     expect(helpColorMode(env, config)).toBe(resolveColorMode({ argv: [], env, configValue }).mode);
-  });
-});
-
-describe("SGR helpers", () => {
-  test("returns styled strings that contain SGR when applied", () => {
-    // Given plain help tokens
-    const title = "COMMON";
-    const token = "start";
-    const extra = "app:start";
-
-    // When wrap helpers are applied
-    const boldTitle = bold(title);
-    const cyanToken = cyan(token);
-    const dimExtra = dim(extra);
-    const resetCode = reset();
-
-    // Then each result is a string carrying CSI bytes around the original text
-    expect(typeof boldTitle).toBe("string");
-    expect(typeof cyanToken).toBe("string");
-    expect(typeof dimExtra).toBe("string");
-    expect(typeof resetCode).toBe("string");
-    expect(boldTitle).toContain("\x1b[");
-    expect(boldTitle).toContain(title);
-    expect(cyanToken).toContain("\x1b[");
-    expect(cyanToken).toContain(token);
-    expect(dimExtra).toContain("\x1b[");
-    expect(dimExtra).toContain(extra);
-    expect(resetCode).toContain("\x1b[");
   });
 });

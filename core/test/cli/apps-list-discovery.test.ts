@@ -87,6 +87,7 @@ const makeServicePlan = (name: string, provider: string) => ({
   provider,
   artifact: { kind: "ref", ref: "nginx:alpine" },
   environment: {},
+  processUser: { source: "image" as const },
   mounts: [],
   endpoints: [],
   routes: [],
@@ -341,7 +342,10 @@ const makePluginRegistryLayer = (
         Layer.succeed(HttpClient.HttpClient, httpClient),
         Layer.succeed(
           ContainerHelperAssets,
-          ContainerHelperAssets.of({ resolve: () => Effect.die("unused helper") }),
+          ContainerHelperAssets.of({
+            locate: () => Effect.die("unused helper"),
+            resolve: () => Effect.die("unused helper"),
+          }),
         ),
         Layer.succeed(HostEnvironment, env),
         Layer.succeed(ManagedFileService, managedFiles.service),
@@ -1001,6 +1005,91 @@ describe("apps:list host-wide discovery", () => {
         "appserver",
         "database",
       ]);
+    });
+  });
+
+  test("lists containers a failed start left beside the services it recorded", async () => {
+    await withTempRoot(async (userDataRoot, canonicalRoot) => {
+      const appRoot = join(userDataRoot, "app");
+      const appliedDir = join(
+        makeLandoPaths({ userDataRoot }).pluginStateDir("@lando/provider-lando"),
+        "applied-plans",
+      );
+      await Promise.all([mkdir(appRoot), mkdir(appliedDir, { recursive: true })]);
+      await writeFile(
+        join(appliedDir, "app.json"),
+        JSON.stringify(stateEnvelope("app", "app", appRoot, ["keep"])),
+      );
+      const listed = (services: ReadonlyArray<ServiceRuntimeInfo>, prune = false) =>
+        runList(userDataRoot, {
+          prune,
+          providers: ["lando"],
+          snapshots: [
+            {
+              providerId: ProviderId.make("lando"),
+              runtimeObservation: { state: "running" },
+              appliedPlans: [],
+              services,
+              volumes: [],
+            },
+          ],
+        }).then(({ apps }) => apps.map(({ appId, services, status }) => ({ appId, services, status })));
+      const container = (
+        app: string,
+        service: string,
+        status: "running" | "exited",
+        dataRoot: string = canonicalRoot,
+      ) => serviceInfo(app, service, { providerId: "lando", appRoot, status, dataRoot });
+
+      expect(
+        await listed([
+          container("app", "keep", "exited"),
+          container("app", "web", "exited"),
+          container("app", "elsewhere", "exited", "/another-data-root"),
+        ]),
+      ).toEqual([{ appId: "app", services: ["keep", "web"], status: "stopped" }]);
+      expect(await listed([container("app", "keep", "exited"), container("app", "web", "running")])).toEqual([
+        { appId: "app", services: ["keep", "web"], status: "active" },
+      ]);
+      // An app whose first start failed has no record at all.
+      expect(await listed([container("first", "web", "exited")])).toContainEqual({
+        appId: "first",
+        services: ["web"],
+        status: "stopped",
+      });
+      expect(
+        await listed([container("first", "web", "exited"), container("first", "db", "running")]),
+      ).toContainEqual({ appId: "first", services: ["db", "web"], status: "active" });
+    });
+  });
+
+  test("never prunes an app whose only container is a stopped leftover", async () => {
+    await withTempRoot(async (userDataRoot, canonicalRoot) => {
+      const appRoot = join(userDataRoot, "deleted-app");
+      const result = await runList(userDataRoot, {
+        prune: true,
+        providers: ["lando"],
+        snapshots: [
+          {
+            providerId: ProviderId.make("lando"),
+            runtimeObservation: { state: "running" },
+            appliedPlans: [],
+            services: [
+              serviceInfo("first", "web", {
+                providerId: "lando",
+                appRoot,
+                status: "exited",
+                dataRoot: canonicalRoot,
+              }),
+            ],
+            volumes: [],
+          },
+        ],
+      });
+
+      expect(result.apps).toMatchObject([{ appId: "first", status: "stopped", stale: true }]);
+      expect(result.pruned).toEqual([]);
+      expect(result.pruneFailures ?? []).toEqual([]);
     });
   });
 

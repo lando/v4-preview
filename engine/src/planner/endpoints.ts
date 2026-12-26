@@ -30,13 +30,16 @@ import {
   serviceAppMount,
 } from "@lando/sdk/schema";
 import type { FileSystem, ServiceTypeHostFacts } from "@lando/sdk/services";
-import { type Context, Effect, Predicate, Schema } from "effect";
+import { type Context, Effect, Schema } from "effect";
 import { type SelectedFileSyncPolicy, serviceFileSyncPolicy } from "../plugins/file-sync-policy.ts";
 import { finalizeDataVersion } from "../services/data-version.ts";
 import { validateServiceDependencies } from "../services/dependency-validation.ts";
 import { endpointValidationError, normalizeEndpointFacts } from "../services/endpoint-normalizer.ts";
+import { trustStoreFirst } from "../services/network-inject.ts";
 import { redirectLogSourceBuildSteps, runtimeFollowLogSources } from "../services/redirect-log-sources.ts";
 import { applyHostReachability } from "../subsystems/networking.ts";
+import { withAppNoProxy } from "./app-no-proxy.ts";
+import { coveredSecretFileError, plannedSecretFiles } from "./authored-secret-files.ts";
 import { createBuildPrepareJobs } from "./build-prepare.ts";
 import { stampCommandSupervision } from "./command-supervision.ts";
 import {
@@ -49,13 +52,20 @@ import { createDependencyEnvironments } from "./dependency-environments.ts";
 import { inheritDerivedBuildInputs } from "./derived-build-inputs.ts";
 import { derivedServiceSource } from "./derived-source.ts";
 import { endpointsForRoutes, resolveRoute } from "./endpoint-routes.ts";
-import { LOG_SOURCES_EXTENSION_KEY, servicePlanFromDraft } from "./extensions.ts";
+import { servicePlanFromDraft } from "./extensions.ts";
 import { collectFileSyncEntries, plannedFileSyncPolicy } from "./file-sync.ts";
-import { type GitHostCheck, readGitDirectories, worktreeGitMounts } from "./git-host-checks.ts";
+import { withGitAppMountTrust } from "./git-app-mount-trust.ts";
+import {
+  type GitHostCheck,
+  containerSeesGit,
+  readGitDirectories,
+  worktreeGitMounts,
+} from "./git-host-checks.ts";
 import { applyServiceHome, homeIntentForArtifact } from "./home.ts";
 import { withLocalCaTrust } from "./local-ca-trust.ts";
 import { deriveMountOverlays, prepareServiceMounts, realizeServiceMounts } from "./mounts.ts";
 import { encodeServicePlan } from "./plan-decode.ts";
+import { isAuthoredProcess, resolveServiceProcessUser } from "./process-user.ts";
 import {
   type ResolvedProjectUser,
   projectUserRenumberStep,
@@ -110,6 +120,8 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
   readonly selectFileSyncEngine: Effect.Effect<SelectedFileSyncPolicy | undefined, FileSyncSelectionError>;
   readonly fileSystem?: Context.Service.Shape<typeof FileSystem> | undefined;
   readonly localCaSource?: string | undefined;
+  /** The `NO_PROXY` entries `lando.security` was given for every service. */
+  readonly serviceNoProxy: readonly string[];
 }): Effect.fn.Return<
   FinalizedServices,
   | LandofileValidationError
@@ -141,35 +153,15 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       routes: authoredRoutes,
       extensions,
     } = entry;
-    const followLogSources = runtimeFollowLogSources(logSources);
-    const providerSupportsLogSources = input.providerCapabilities.serviceLogSources === true;
-    const requiredFollowSource = followLogSources.find((source) => source.required === true);
+    const requiredFollowSource = runtimeFollowLogSources(logSources).find(
+      (source) => source.required === true,
+    );
     const logSourceError = requiredLogSourceCapabilityError(input.provider, input.providerCapabilities, {
       name,
       ...(requiredFollowSource === undefined ? {} : { id: String(requiredFollowSource.id) }),
     });
     if (logSourceError !== undefined) yield* Effect.fail(logSourceError);
 
-    const unavailableFollowSources = providerSupportsLogSources
-      ? []
-      : followLogSources.filter((source) => source.required !== true);
-    const extensionsForPlan: ServicePlan["extensions"] =
-      unavailableFollowSources.length === 0
-        ? extensions
-        : {
-            ...extensions,
-            [LOG_SOURCES_EXTENSION_KEY]: {
-              ...(Predicate.isObject(extensions[LOG_SOURCES_EXTENSION_KEY])
-                ? extensions[LOG_SOURCES_EXTENSION_KEY]
-                : {}),
-              unavailableFollow: unavailableFollowSources.map((source) => ({
-                id: String(source.id),
-                path: String(source.path),
-                reason:
-                  "This provider cannot follow log files. Set `strategy: redirect` on this source to view it with `lando logs`.",
-              })),
-            },
-          };
     const storeOwner = entry.storeOwner ?? name;
     const context = {
       appRoot: input.appRoot,
@@ -180,7 +172,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
     };
     const preparedMounts = prepareServiceMounts({
       context,
-      servicePlan: servicePlanFromDraft(draft, [], input.metadata, extensionsForPlan),
+      servicePlan: servicePlanFromDraft(draft, [], input.metadata, extensions),
       normalizedConfig: draft.normalizedConfig,
       storage: authoredStorage,
     });
@@ -228,7 +220,15 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
     )
       return yield* Effect.fail(projectUserResolution);
     projectUsers.set(name, projectUserResolution);
+    const processUser = resolveServiceProcessUser({
+      cloneLocalUser: entry.cloneLocalUser,
+      composedUser: draft.user,
+      numericCreateSubstitution: projectUserResolution.numericCreateSubstitution,
+      projectUser: projectUserResolution.projectUser,
+      authoredProcess: isAuthoredProcess(draft, entry.authoredCommand, derivedFrom, clonedFrom),
+    });
     const projectUserFields = {
+      processUser,
       ...(projectUserResolution.projectUser === undefined
         ? {}
         : { projectUser: projectUserResolution.projectUser }),
@@ -263,13 +263,13 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       mounts: projectUserTmpfsMounts(planWithShadows.mounts, projectUserResolution.projectUser),
     };
     const extensionsForService = stampCommandSupervision({
-      appRoot: input.appRoot,
       draft,
       authoredCommand: entry.authoredCommand,
-      extensions: { ...extensionsForPlan, ...projectUserMapping },
+      extensions: { ...extensions, ...projectUserMapping },
     });
-    if (extensionsForService instanceof LandofileValidationError) return yield* extensionsForService;
+    // A scratch start runs no sync sessions, so a planned sync volume would stay empty.
     const engine =
+      input.appKind !== "scratch" &&
       appMount !== undefined &&
       input.providerCapabilities.bindMountPerformance === "slow" &&
       draft.normalizedConfig.appMount !== false &&
@@ -288,7 +288,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       ordinaryReason: input.ordinaryFileSyncReason,
     });
     let gitDirectories: GitHostCheck["directories"] = null;
-    if (!accelerate && appMount !== undefined) {
+    if (appMount !== undefined && containerSeesGit(appMount, accelerate)) {
       const gitPath = `${appMount.source}/.git`;
       gitDirectories = yield* readGitDirectories(gitPath, appMount.target, input.fileSystem);
       gitHostChecks.push({ path: gitPath, target: appMount.target, directories: gitDirectories });
@@ -397,7 +397,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       storageOwnership,
       buildSteps: [
         ...(renumberStep === undefined ? [] : [renumberStep]),
-        ...draft.buildSteps,
+        ...trustStoreFirst(draft.buildSteps),
         ...redirectSteps,
       ],
     };
@@ -419,10 +419,13 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       input.providerCapabilities.hostReachability,
     );
     const servicePlan = {
-      ...withLocalCaTrust(planned, input.localCaSource, draft.base),
+      ...withLocalCaTrust(withGitAppMountTrust(planned), input.localCaSource, draft.base),
       ...(logSources.length === 0 ? {} : { logSources }),
       ...(entry.plannedPort === undefined ? {} : { plannedPort: entry.plannedPort }),
+      ...(entry.keyValueEndpoint === undefined ? {} : { keyValueEndpoint: entry.keyValueEndpoint }),
       ...(entry.dotenv === undefined ? {} : { dotenv: entry.dotenv }),
+      ...plannedSecretFiles(entry.secretFiles),
+      ...(entry.buildSecrets === undefined ? {} : { buildSecrets: entry.buildSecrets }),
     };
 
     const withArtifact = resolveServiceArtifact(servicePlan, entry, input.manifests);
@@ -438,12 +441,19 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
     const withBuildInputs =
       source === undefined ? withArtifact : inheritDerivedBuildInputs(withArtifact, source);
     const servicePlanWithHome = realizeServiceMounts(
-      finalizeDataVersion(withBuildInputs, entry.dataVersionProcess),
+      finalizeDataVersion(withBuildInputs),
       input.providerCapabilities,
       accelerate,
     );
 
-    const generatedCertificate = draft.normalizedConfig.certs === true;
+    const coveredSecret = coveredSecretFileError(
+      context,
+      entry.secretFiles ?? [],
+      servicePlanWithHome.mounts,
+    );
+    if (coveredSecret !== undefined) return yield* coveredSecret;
+
+    const generatedCertificate = draft.normalizedConfig.tls?.cert === true;
     const tls = { certificate: draft.certs, generated: generatedCertificate };
     const routeRefs: Array<ServicePlan["routes"][number]> = [];
     if (authoredRoutes !== undefined) {
@@ -482,7 +492,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
         if (!Schema.is(RouteHostname)(hostname)) {
           const message = `Default route hostname ${hostname} exceeds the 253-character limit.`;
           const remediation =
-            "Shorten proxy.defaultDomain or author routes for this service with a shorter hostname.";
+            "Shorten router.defaultDomain or author routes for this service with a shorter hostname.";
           return yield* new LandofileValidationError({
             file: input.appRoot,
             message,
@@ -559,14 +569,11 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
   }
 
   reconcileEachWriterStoreInitializations(environments.consumers);
-  for (const [name, service] of environments.consumers) {
-    services[name] = yield* encodeServicePlan(input.appRoot, name, service);
-  }
-
   const dependencyServices = environments.finish();
   if (dependencyServices instanceof LandofileValidationError) return yield* dependencyServices;
   const prepared = yield* createBuildPrepareJobs(input, environments.consumers, dependencyServices);
-  for (const [name, service] of [...dependencyServices, ...prepared])
+  const finalized = new Map([...environments.consumers, ...dependencyServices, ...prepared]);
+  for (const [name, service] of withAppNoProxy(finalized, input))
     services[name] = yield* encodeServicePlan(input.appRoot, name, service);
   for (const store of environments.stores.values()) {
     const error = stores.add(store, "dependency environments");

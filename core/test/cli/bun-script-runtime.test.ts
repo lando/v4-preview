@@ -1,11 +1,12 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decodeAppCommandIndex, encodeAppCommandIndex } from "@lando/engine/cache/command-index";
 import { writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-writer";
 import { appCommandCachePath, appToolingCompilationCachePath } from "@lando/engine/cache/paths";
 import { Effect } from "effect";
+import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 import { ensureCompiledCli } from "../_support/compiled-cli.ts";
 
 describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compiled Bun script runtime", () => {
@@ -74,7 +75,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compile
           }
         }
       } finally {
-        await rm(root, { recursive: true, force: true });
+        await removeFixtureRoot(root);
       }
     },
     60_000,
@@ -151,7 +152,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compile
         expect(exitCode, stderr || stdout).toBe(0);
         expect(stdout).toContain(version);
       } finally {
-        await rm(root, { recursive: true, force: true });
+        await removeFixtureRoot(root);
       }
     },
     60_000,
@@ -165,7 +166,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compile
     ["json", 7],
     ["yaml", 7],
   ] as const)(
-    "runs native scripts without host Bun in %s mode with exit %i",
+    "runs native scripts without host Bun in %s mode with exit %d",
     async (format, scriptExitCode) => {
       // Given: only the relocated compiled CLI is available on PATH.
       const root = await mkdtemp(join(tmpdir(), "lando-compiled-script-"));
@@ -271,7 +272,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compile
             });
         }
       } finally {
-        await rm(root, { recursive: true, force: true });
+        await removeFixtureRoot(root);
       }
     },
     60_000,

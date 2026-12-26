@@ -12,32 +12,34 @@ import { type BuiltInCommandEntry, resolveBuiltInCommand } from "./built-in-comm
 import {
   type ToolingHelpEntry,
   commandHelpInput,
-  renderCommandHelp,
-  renderToolingHelp,
+  commandHelpPage,
   toolingHelpFields,
+  toolingHelpPage,
 } from "./cli-help";
 import {
   type HelpTopic,
+  allHelpPage,
   builtInCommandNames,
   isHelpTopic,
-  renderColdAllHelp,
-  renderColdRootHelp,
-  renderColdTopicHelp,
-  renderPluginTopicHelp,
+  pluginTopicHelpPage,
+  rootHelpPage,
+  topicHelpPage,
   typeableName,
 } from "./cold-help";
 import { invocationColorMode } from "./color-selection";
 import { type CommandView, buildCommandCatalog, indexCommandView } from "./command-catalog";
 import { validateCommandCliFlags } from "./command-input";
 import { emitResultLine, runCompiledCommand } from "./compiled-runtime";
+import { destructiveHelpFields } from "./destructive-policy";
 import { renderAliasResolutionFailure } from "./dynamic-tooling";
 import { commandResultFormats, isEnvelopeResultFormat } from "./format-flags";
 import {
   printHelpCatalogJson,
   printMachineHelpTarget,
-  redactHelpText,
+  redactedHelpPage,
   thisAppHelpRows,
 } from "./help-catalog";
+import { type HelpPage, renderHelpPage } from "./help-page";
 import { shouldStyleHelp } from "./help-style";
 import { interruptOnAbort } from "./interrupt-on-abort";
 import { landoFlagsForPolicy, specOwnerPolicy, splitCommandTokens, toolingPolicy } from "./invocation-parse";
@@ -49,7 +51,7 @@ import {
 } from "./plugin-command-catalog";
 import type { PluginCommandDiagnostic } from "./plugin-command-diagnostic";
 import { pluginFlagDefinitions } from "./plugin-flag-definitions";
-import { renderPluginOwnedCommandHelp } from "./plugin-owned-command-input";
+import { pluginCommandHelpPage } from "./plugin-owned-command-input";
 import { routedIndexView } from "./routed-alias-policy";
 import { renderPreCommandFailure } from "./spec/command-boundary";
 import { formatFlagDefsForCommand } from "./spec/format-capabilities";
@@ -166,13 +168,25 @@ const pluginConflictNotice = (diagnostics: readonly { readonly message: string }
   ].join("\n");
 };
 
-const coldHelpStyle = (catalog: PluginCommandCatalog, selections: CliOutputSelection) => ({
-  style: shouldStyleHelp({
-    isTTY: catalog.context?.io.stdoutIsTTY === true,
-    colorMode: invocationColorMode(catalog.context),
-    rendererMode: selections.rendererMode,
-  }),
-});
+const printHelpPage = (
+  page: HelpPage,
+  context: CliInvocationContext | undefined,
+  selections: CliOutputSelection,
+): Promise<void> => {
+  const isTTY = context?.io.stdoutIsTTY === true;
+  return emitResultLine(
+    renderHelpPage(page, {
+      styled: shouldStyleHelp({
+        isTTY,
+        colorMode: invocationColorMode(context),
+        rendererMode: selections.rendererMode,
+      }),
+      width: isTTY ? context.io.stdoutColumns : undefined,
+    }),
+    context,
+    selections.rendererMode,
+  );
+};
 
 export const printCommandHelp = (
   entry: BuiltInCommandEntry,
@@ -193,6 +207,7 @@ export const printCommandHelp = (
         advertisedFormats: [...commandResultFormats(entry.meta)],
         input: commandHelpInput(entry.meta),
         ...(entry.meta.examples === undefined ? {} : { examples: entry.meta.examples }),
+        ...destructiveHelpFields(entry.meta.destructive),
         landoFlags: landoFlagsForPolicy(specOwnerPolicy(entry.meta, formatFlagDefsForCommand(entry.meta))),
         resolution,
       },
@@ -201,17 +216,12 @@ export const printCommandHelp = (
       selections.rendererMode,
     );
   }
-  return emitResultLine(
-    renderCommandHelp(entry.meta, names, {
-      styled: shouldStyleHelp({
-        isTTY: context.io.stdoutIsTTY === true,
-        colorMode: invocationColorMode(context),
-        rendererMode: selections.rendererMode,
-      }),
+  return printHelpPage(
+    commandHelpPage(entry.meta, names, {
       resolution: resolutionLine(resolution, { id: entry.id, source: "built-in" }),
     }),
     context,
-    selections.rendererMode,
+    selections,
   );
 };
 
@@ -228,7 +238,7 @@ export const printBuiltInHelp = async (
   return printCommandHelp(entry, { names: resolved, resolution }, catalog.context, selections);
 };
 
-export const printToolingHelp = (
+export const printToolingHelp = async (
   entry: ToolingHelpEntry,
   reach: ToolingReach,
   context: CliInvocationContext = processInvocationContext(),
@@ -239,7 +249,10 @@ export const printToolingHelp = (
   let policy: ReturnType<typeof toolingPolicy>;
   switch (availability._tag) {
     case "Ready":
-      policy = toolingPolicy(availability.input, availability.wrapper === true ? { wrapper: true } : {});
+      policy = toolingPolicy(availability.input, {
+        ...(availability.wrapper === true ? { wrapper: true as const } : {}),
+        ...(availability.destructive === true ? { destructive: true as const } : {}),
+      });
       break;
     case "Disabled":
       policy = toolingPolicy(undefined, { disabled: true });
@@ -260,6 +273,9 @@ export const printToolingHelp = (
         summary: entry.summary,
         source: "tooling",
         ...toolingHelpFields(availability),
+        ...destructiveHelpFields(
+          availability._tag === "Ready" && availability.destructive === true ? "always" : undefined,
+        ),
         landoFlags: landoFlagsForPolicy(policy),
         resolution,
       },
@@ -268,18 +284,11 @@ export const printToolingHelp = (
       selections.rendererMode,
     );
   }
-  return redactHelpText(
-    renderToolingHelp(entry, {
-      styled: shouldStyleHelp({
-        isTTY: context.io.stdoutIsTTY === true,
-        colorMode: invocationColorMode(context),
-        rendererMode: selections.rendererMode,
-      }),
-      names,
-      resolution: resolutionLine(resolution, { id: entry.id, source: "tooling" }),
-    }),
-    context,
-  ).then((text) => emitResultLine(text, context, selections.rendererMode));
+  const page = toolingHelpPage(entry, {
+    names,
+    resolution: resolutionLine(resolution, { id: entry.id, source: "tooling" }),
+  });
+  return printHelpPage(await redactedHelpPage(page, context), context, selections);
 };
 
 const renderHelpFailure = (
@@ -332,6 +341,7 @@ export const tryPluginCommandHelp = async (
         provenance: row.source,
         implementation: "validated",
         input: commandHelpInput(spec, definitions),
+        ...destructiveHelpFields(spec.destructive),
         landoFlags: landoFlagsForPolicy(specOwnerPolicy(spec, definitions)),
         resolution: reached,
       },
@@ -340,22 +350,11 @@ export const tryPluginCommandHelp = async (
       selections.rendererMode,
     );
   } else {
-    await emitResultLine(
-      await redactHelpText(
-        renderPluginOwnedCommandHelp(spec, {
-          aliases,
-          resolution: resolutionLine(reached, { id: row.id, source: "plugin" }),
-          styled: shouldStyleHelp({
-            isTTY: catalog.context?.io.stdoutIsTTY === true,
-            colorMode: invocationColorMode(catalog.context),
-            rendererMode: selections.rendererMode,
-          }),
-        }),
-        catalog.context,
-      ),
-      catalog.context,
-      selections.rendererMode,
-    );
+    const page = pluginCommandHelpPage(spec, {
+      aliases,
+      resolution: resolutionLine(reached, { id: row.id, source: "plugin" }),
+    });
+    await printHelpPage(await redactedHelpPage(page, catalog.context), catalog.context, selections);
   }
   return true;
 };
@@ -368,20 +367,8 @@ export const printPluginTopicHelp = async (
   const topic = await catalog.topic(token);
   if (topic === undefined) return false;
   const listing = await catalog.list(token);
-  await emitResultLine(
-    await redactHelpText(
-      renderPluginTopicHelp(token, topic.description, pluginHelpRows(listing.rows), {
-        style: shouldStyleHelp({
-          isTTY: catalog.context?.io.stdoutIsTTY === true,
-          colorMode: invocationColorMode(catalog.context),
-          rendererMode: selections.rendererMode,
-        }),
-      }),
-      catalog.context,
-    ),
-    catalog.context,
-    selections.rendererMode,
-  );
+  const page = pluginTopicHelpPage(token, topic.description, pluginHelpRows(listing.rows));
+  await printHelpPage(await redactedHelpPage(page, catalog.context), catalog.context, selections);
   return true;
 };
 
@@ -411,26 +398,22 @@ export const printAllHelp = async (
   if (result === undefined) return;
   const { app, view, toolingMetadata } = result;
   const plugins = await catalog.list();
-  await emitResultLine(
-    await redactHelpText(
-      renderColdAllHelp({
-        ...coldHelpStyle(catalog, selections),
-        thisAppRows: app ? thisAppHelpRows(view, plugins.rows) : [],
-        pluginRows: pluginHelpRows(pluginRowsForView(plugins.rows, view, toolingMetadata)),
-        ...(plugins.metadata.status === "unavailable"
-          ? {
-              pluginNotice: `Plugin commands unavailable: ${plugins.metadata.message} ${plugins.metadata.remediation ?? ""}`,
-            }
-          : (plugins.metadata.diagnostics?.length ?? 0) > 0
-            ? { pluginNotice: pluginConflictNotice(plugins.metadata.diagnostics ?? []) }
-            : {}),
-        ...(view.policy === undefined ? {} : { aliasPolicy: view.policy }),
-      }),
-      catalog.context,
-      toolingMetadata,
-    ),
+  const page = allHelpPage({
+    thisAppRows: app ? thisAppHelpRows(view, plugins.rows) : [],
+    pluginRows: pluginHelpRows(pluginRowsForView(plugins.rows, view, toolingMetadata)),
+    ...(plugins.metadata.status === "unavailable"
+      ? {
+          pluginNotice: `Plugin commands unavailable: ${plugins.metadata.message} ${plugins.metadata.remediation ?? ""}`,
+        }
+      : (plugins.metadata.diagnostics?.length ?? 0) > 0
+        ? { pluginNotice: pluginConflictNotice(plugins.metadata.diagnostics ?? []) }
+        : {}),
+    ...(view.policy === undefined ? {} : { aliasPolicy: view.policy }),
+  });
+  await printHelpPage(
+    await redactedHelpPage(page, catalog.context, toolingMetadata),
     catalog.context,
-    selections.rendererMode,
+    selections,
   );
 };
 
@@ -442,15 +425,7 @@ export const printTopicHelp = async (
   if (isEnvelopeResultFormat(selections.resultFormat)) return printHelpCatalogPage(catalog, selections);
   const result = await readHelpCache(catalog, selections);
   if (result === undefined) return;
-  const { view } = result;
-  await emitResultLine(
-    renderColdTopicHelp(topic, {
-      ...coldHelpStyle(catalog, selections),
-      ...(view.policy === undefined ? {} : { aliasPolicy: view.policy }),
-    }),
-    catalog.context,
-    selections.rendererMode,
-  );
+  await printHelpPage(topicHelpPage(topic, result.view.policy), catalog.context, selections);
 };
 
 export const printRootHelpPage = async (
@@ -462,19 +437,15 @@ export const printRootHelpPage = async (
   if (result === undefined) return;
   const { app, view, toolingMetadata } = result;
   const plugins = await catalog.list();
-  await emitResultLine(
-    await redactHelpText(
-      renderColdRootHelp(undefined, {
-        ...coldHelpStyle(catalog, selections),
-        thisAppRows: app ? thisAppHelpRows(view, plugins.rows) : [],
-        ...(plugins.topics === undefined ? {} : { pluginTopics: plugins.topics }),
-        ...(view.policy === undefined ? {} : { aliasPolicy: view.policy }),
-      }),
-      catalog.context,
-      toolingMetadata,
-    ),
+  const page = rootHelpPage({
+    thisAppRows: app ? thisAppHelpRows(view, plugins.rows) : [],
+    ...(plugins.topics === undefined ? {} : { pluginTopics: plugins.topics }),
+    ...(view.policy === undefined ? {} : { aliasPolicy: view.policy }),
+  });
+  await printHelpPage(
+    await redactedHelpPage(page, catalog.context, toolingMetadata),
     catalog.context,
-    selections.rendererMode,
+    selections,
   );
 };
 

@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeFixtureRoot } from "../../scripts/test-fixture-cleanup.ts";
 import { FRAMING_CASES } from "./fixtures/framing-cases";
 import { deadline, fixturePath } from "./fixtures/real-pipe-client";
 import { immediateEof, inFlightAtShutdown, runFramingCase } from "./fixtures/real-pipe-scenarios";
@@ -37,7 +38,7 @@ if (!skipCompile) {
 }
 
 afterAll(async () => {
-  if (directory !== undefined) await rm(directory, { recursive: true, force: true });
+  if (directory !== undefined) await removeFixtureRoot(directory);
 });
 
 for (const row of FRAMING_CASES.filter((row) => row.pipe === "both")) {

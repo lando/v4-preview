@@ -138,7 +138,7 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
     ]
       .map(
         (root) =>
-          `\`lando destroy --provider=${providerId} --yes\` from ${root}, or \`lando destroy --root ${root} --provider=${providerId} --yes\` if that folder is gone`,
+          `\`lando destroy --provider=${providerId} --keep-data --yes\` from ${root}, or \`lando destroy --root ${root} --provider=${providerId} --keep-data --yes\` if that folder is gone`,
       )
       .join("; ")}.`;
 

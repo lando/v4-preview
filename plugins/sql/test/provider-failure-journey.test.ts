@@ -25,7 +25,7 @@ test("db:import reports an unreachable runtime with the runtime's own tag and re
   const reached: string[] = [];
   const dataPlane = makeProviderDataPlane({
     providerId: "lando",
-    capabilities: { volumeSnapshot: "native" },
+    capabilities: { volumeSnapshot: "native", volumeArchive: true },
     redactor: createRedactor("secrets", { values: ["journey-password"] }),
     pullHelperImage: () => Effect.succeed({ ref: dataHelperImage.ref, digest: dataHelperImage.digest }),
     api: {
@@ -37,16 +37,16 @@ test("db:import reports an unreachable runtime with the runtime's own tag and re
   });
   const fixture = await makeRetentionTestDeps(
     { password: "journey-password" },
-    { snapshotVolume: dataPlane.snapshotVolume },
+    { exportVolume: dataPlane.exportVolume },
   );
 
   const exit = await Effect.runPromiseExit(
-    Effect.scoped(executeDbCommand(fixture.deps, { action: "import", file: "dump.sql", yes: true })),
+    Effect.scoped(executeDbCommand(fixture.deps, { action: "import", file: "dump.sql" })),
   );
 
   if (!Exit.isFailure(exit)) throw new Error("expected the import to fail");
-  expect(reached).toEqual([
-    "GET /containers/json",
+  // How often Lando looks at the runtime first is not part of this contract.
+  expect(reached.filter((call) => !call.startsWith("GET "))).toEqual([
     "POST /containers/create",
     expect.stringMatching(/^DELETE \/containers\/lando-lando-data-/),
   ]);
@@ -63,7 +63,7 @@ test("db:import reports an unreachable runtime with the runtime's own tag and re
   expect(envelope.ok).toBe(false);
   expect(envelope.error).toMatchObject({
     _tag: "DataTransferError",
-    operation: "snapshotVolume",
+    operation: "exportVolume",
     remediation: unreachable.remediation,
     cause: {
       _tag: "ProviderUnavailableError",

@@ -1,3 +1,4 @@
+import { databaseAdminSeedPath } from "@lando/paths";
 import { classifyCredentialLiterals, planCredentialClassification } from "@lando/redaction/plan-values";
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
@@ -12,9 +13,18 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { deriveDatabaseAdminPassword } from "@lando/state-store/database-admin-seed";
+import {
+  type DatabaseAdminSeedFailure,
+  databaseAdminSeedFailureOf,
+  evaluateDatabaseAdminSeedRoot,
+} from "@lando/state-store/database-admin-seed-policy";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
 import { Effect, Equal, Option, Redacted, Result } from "effect";
+import {
+  type AdminSeedUnavailableNotice,
+  publishAdminSeedUnavailable,
+} from "../../lifecycle/activation-credential-warnings.ts";
 import { settleOrdinaryFailure } from "../../lifecycle/failure-compensation.ts";
 import { chooseAdmin, validPassword } from "./admin.ts";
 import { credentialClient } from "./client.ts";
@@ -67,7 +77,9 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
   readonly session: EnvironmentValueResolverSession;
   readonly fallback?: Pick<DatabaseCredentialConvergenceRequest, "adminUser" | "readPassword">;
   readonly adminSeedRoot: string;
-  readonly onAdminSeedUnavailable?: Effect.Effect<void>;
+  readonly onAdminSeedUnavailable?: (
+    notice: AdminSeedUnavailableNotice,
+  ) => Effect.Effect<void, never, RedactionService>;
   readonly applying?: ActivatedDatabaseTarget;
   readonly retained?: readonly ServicePlan[];
   readonly mutationEvidence?: CredentialMutationEvidence;
@@ -206,22 +218,47 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
   if (family === "postgres") managedPassword = "";
   else {
     const access = yield* Effect.serviceOption(PrivateFileAccessService);
-    const derived = Option.isNone(access)
-      ? Option.none()
-      : yield* settleOrdinaryFailure(
+    const seedPath = databaseAdminSeedPath(input.adminSeedRoot);
+    const seedResult = Option.isNone(access)
+      ? undefined
+      : yield* Effect.result(
           deriveDatabaseAdminPassword({
             userDataRoot: input.adminSeedRoot,
             family,
             generation: observed.physical.generation,
             register: redaction.registerValues,
             ...(fallback === undefined ? {} : { mode: "read" as const }),
-          }).pipe(
-            Effect.provideService(PrivateFileAccessService, access.value),
-            mapFailures(() => failure("The private database administrator seed could not be read.")),
-          ),
-        ).pipe(Effect.map(Result.getSuccess));
-    if (Option.isSome(derived)) managedPassword = Redacted.value(derived.value);
-    else yield* input.onAdminSeedUnavailable ?? Effect.void;
+          }).pipe(Effect.provideService(PrivateFileAccessService, access.value)),
+        );
+    let derived = seedResult !== undefined && Result.isSuccess(seedResult) ? seedResult.success : undefined;
+    let seedFailure: DatabaseAdminSeedFailure | undefined =
+      seedResult !== undefined && Result.isFailure(seedResult)
+        ? databaseAdminSeedFailureOf(seedResult.failure)
+        : undefined;
+    if (derived !== undefined && fallback !== undefined) {
+      // Explicit credential repair reads seed material by handle without an ancestry walk, but
+      // adopting or installing lando_admin from it mutates state, so prove ancestry before use.
+      const refused = yield* Effect.promise(() =>
+        evaluateDatabaseAdminSeedRoot({ userDataRoot: input.adminSeedRoot, mode: "adopt" }),
+      );
+      if (refused !== undefined) {
+        derived = undefined;
+        seedFailure = refused;
+      }
+    }
+    if (derived !== undefined) managedPassword = Redacted.value(derived);
+    else {
+      // A read-only probe with an ordinary missing seed still uses administrator fallback quietly.
+      if (seedFailure?._tag !== "DatabaseAdminSeedMissing") {
+        const notice: AdminSeedUnavailableNotice = {
+          failure: seedFailure,
+          seedPath,
+          dataRoot: input.adminSeedRoot,
+        };
+        if (input.onAdminSeedUnavailable !== undefined) yield* input.onAdminSeedUnavailable(notice);
+        else yield* publishAdminSeedUnavailable(notice);
+      }
+    }
   }
   const managed =
     managedPassword === undefined ? undefined : { user: "lando_admin", password: managedPassword };
@@ -244,7 +281,12 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
           outcome: "already-matched",
           changedMembers: [],
         };
-        return { preview, apply: Effect.succeed(preview), volume: observed.physical };
+        return {
+          preview,
+          apply: Effect.succeed(preview),
+          volume: observed.physical,
+          containerId: observed.containerId,
+        };
       }
     }
   }
@@ -449,5 +491,5 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
       ),
     );
   });
-  return { preview, apply, volume: observed.physical };
+  return { preview, apply, volume: observed.physical, containerId: observed.containerId };
 });

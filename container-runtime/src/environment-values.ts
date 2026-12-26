@@ -1,5 +1,26 @@
 import { EnvironmentValueResolutionError, PlanReplanRequiredError } from "@lando/sdk/errors";
-import { type AppPlanBase, type ServicePlan, isAssignableEnvironmentName } from "@lando/sdk/schema";
+import {
+  type AppPlanBase,
+  type EnvironmentValue,
+  type ServicePlan,
+  isAssignableEnvironmentName,
+} from "@lando/sdk/schema";
+
+export type CreateEnvironmentKind = "literal" | "secret" | "secret-text" | "route";
+
+export const environmentKind = (value: EnvironmentValue): CreateEnvironmentKind => {
+  if (typeof value === "string") return "literal";
+  switch (value._tag) {
+    case "SecretRef":
+      return "secret";
+    case "BoundText":
+      return "secret-text";
+    case "RouteText":
+      return "route";
+    default:
+      return value satisfies never;
+  }
+};
 
 /** Observation is intentionally broader than permission to create containers. */
 export const requireCurrentCreationPlan = (plan: AppPlanBase): void => {

@@ -37,7 +37,6 @@ options:
       kind: string
     default: /default
 config:
-  runtime: 4
   router:
     httpPort: 8000
   services:
@@ -48,14 +47,17 @@ config:
           protocol: http
           port: 3000
       routes:
-        - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
+        - hostname: "{{ app.name }}.{{ router.defaultDomain }}"
           scheme: "{{ recipe.scheme }}"
           pathPrefix: "{{ recipe.path }}"
 variants:
-  - when: "{{ options.insecure }}"
+  - when: "{{ recipe.insecure }}"
     config:
       router:
         httpPort: 8088
+      services:
+        worker:
+          type: redis
 `,
     );
     let displayed: readonly string[] = [];
@@ -65,19 +67,24 @@ variants:
       userDataRoot: join(root, "state"),
       recipe,
       interaction: {
-        promptAll: async () => ({ name: "summary-app", insecure: true, scheme: "http", path: "/final" }),
-        confirm: async () => {
-          throw new TypeError("Unexpected clean-path approval");
-        },
-        select: async () => {
-          throw new TypeError("Unexpected recipe selection");
-        },
+        id: "test-parity",
+        isInteractive: Effect.succeed(true),
+        prompt: () => Effect.die("Unexpected prompt"),
+        promptAll: () =>
+          Effect.succeed({ name: "summary-app", insecure: true, scheme: "http", path: "/final" }),
+        confirm: () => Effect.die(new TypeError("Unexpected clean-path approval")),
+        select: () => Effect.die(new TypeError("Unexpected recipe selection")),
+        secret: () => Effect.die("Unexpected secret"),
       },
-      onPrepared: async (review) => {
-        displayed = projectInitReviewRoutes(review, {
-          proxy: { defaultDomain: "custom.test" },
-        }).candidates.map(({ url }) => url);
-      },
+      onPrepared: (review) =>
+        Effect.sync(() => {
+          expect(review.source).toMatchObject({
+            services: { web: { type: "node:22" }, worker: { type: "redis" } },
+          });
+          displayed = projectInitReviewRoutes(review, {
+            router: { defaultDomain: "custom.test", portHelper: true },
+          }).candidates.map(({ url }) => url);
+        }),
     });
 
     const file = join(result.directory, ".lando.yml");
@@ -95,7 +102,7 @@ variants:
         scopes: PLAN_IDENTITY_EXPRESSION_SCOPES,
         context: {
           app: { name: "summary-app", slug: "summary-app" },
-          proxy: { defaultDomain: "custom.test" },
+          router: { defaultDomain: "custom.test", portHelper: true },
           recipe: recipeOptionScope(loaded.document),
           env: {},
         },

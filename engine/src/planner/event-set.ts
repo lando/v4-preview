@@ -1,9 +1,14 @@
-import { compileInvocationSites } from "@lando/landofile/compiled-sites";
+import {
+  type InvocationProgram,
+  compileInvocationSites,
+  compileShownSites,
+} from "@lando/landofile/compiled-sites";
 import { provenanceOf } from "@lando/landofile/provenance";
 import { landofileValidationError, unavailableEntryPath } from "@lando/landofile/validation";
 import { mapFailures } from "@lando/sdk/command-result";
 import { LandofileValidationError, causeMessage } from "@lando/sdk/errors";
 import {
+  type AbsolutePath,
   type AppIdentity,
   type LandofileShape,
   type LoadScopedLandofile,
@@ -26,12 +31,19 @@ import { routerEnabledFrom } from "../config/router-config.ts";
 import { hostProviderIdFrom } from "../providers/host-provider.ts";
 import { resolveGpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
 import { resolveUserAppDefaults } from "./app-defaults.ts";
-import { resolveEffectiveTooling } from "./effective-tooling.ts";
+import {
+  dormantEventCandidates,
+  dormantEventNames,
+  isEventSite,
+  withoutDormantEvents,
+} from "./dormant-events.ts";
+import { compileEffectiveTooling, resolveEffectiveTooling } from "./effective-tooling.ts";
 import { requireServiceProjection } from "./endpoint-availability.ts";
 import { projectEndpoints } from "./endpoint-projection.ts";
+import { eventHostChoiceIssues } from "./event-host-choices.ts";
 import { validEventNames } from "./event-names.ts";
 import { planningHostShellIssues } from "./host-shell-issues.ts";
-import { effectiveInvocationSites } from "./invocation-authority.ts";
+import { effectiveInvocationSites, withRouteCaptures } from "./invocation-authority.ts";
 import { materializeLandofileScopes, pathIsBlocked, serviceScopeContext } from "./landofile-scopes.ts";
 import { ExcludedGlobalPrimaryTargets, electPrimaryService } from "./primary-service.ts";
 import {
@@ -64,7 +76,7 @@ export interface KnownEventSetInput<P extends ProviderPlacement | undefined, E> 
    */
   readonly placement: (provider: ProviderId) => Effect.Effect<P, E>;
   readonly file?: string;
-  readonly appRoot?: string;
+  readonly appRoot?: AbsolutePath;
   /** Isolated load failures to keep unavailable during lint resolution. */
   readonly unavailableSites?: readonly PlanningUnavailableSite[];
 }
@@ -90,7 +102,7 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
   let landofile = input.landofile.document;
   const appRoot = input.appRoot ?? input.landofile.context.appRoot;
   const landofilePath = input.file ?? provenanceOf(input.landofile)?.landofilePath ?? appRoot;
-  const appName = landofile.name ?? "app";
+  const appName = landofile.name;
   const dataName = input.dataName ?? appName;
   const host = resolveHostFacts();
   const encodedMetadata = {
@@ -105,6 +117,7 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
       : unavailableSites.map(({ path }) => unavailableEntryPath(path));
   const heldSites =
     loadBlocked && input.landofile.pendingSites.filter((site) => pathIsBlocked(loadBlocked, site.path));
+  const candidates = dormantEventCandidates(landofile.events, provenanceOf(input.landofile)?.skippedTooling);
   const materialized = yield* materializeLandofileScopes({
     landofile: !heldSites?.length
       ? input.landofile
@@ -115,13 +128,14 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
     appRoot,
     landofilePath,
     globalConfig,
+    deferredEvents: candidates,
   });
   const { provenance } = materialized;
   const { appSlug, defaultDomain, deferredSites } = materialized;
   const nativeSlug = landoNativeAppSlug({ slug: appSlug, identity: input.identity });
   landofile = materialized.landofile;
   const appDefaults = resolveUserAppDefaults(appName, appRoot, pathsService, globalConfig);
-  const hostProvider = yield* hostProviderIdFrom(globalConfig?.defaultProviderId);
+  const hostProvider = yield* hostProviderIdFrom(globalConfig?.defaultProvider);
   const provider = landofile.provider ?? hostProvider;
   const placement = yield* input.placement(provider);
   const manifests = yield* pluginRegistry.list.pipe(
@@ -135,7 +149,7 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
         }),
     ),
   );
-  const seeds = yield* resolveServiceSeeds({
+  const resolvedSeeds = yield* resolveServiceSeeds({
     dataName,
     nativeDataSlug: landoNativeAppSlug({
       slug: appSlug,
@@ -163,6 +177,17 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
     ...(unavailableSites.length === 0 ? {} : { unavailableSites }),
     ...(mode === undefined ? {} : { mode }),
   });
+  const dormant =
+    candidates === undefined
+      ? undefined
+      : dormantEventNames(
+          candidates,
+          compileEffectiveTooling({
+            landofile: resolvedSeeds.document,
+            services: toolingServices(resolvedSeeds.document, resolvedSeeds.services),
+          }),
+        );
+  const seeds = dormant === undefined ? resolvedSeeds : withoutDormantEvents(resolvedSeeds, dormant);
   const { available, blocked, dependentSkips } = pendingAfterSeeds(seeds, landofilePath);
   const scoped = yield* materializeWholeDocument({
     landofile: seeds.document,
@@ -251,7 +276,11 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
     compiled: ServiceScopedLandofile.make({
       stage: "service-scoped",
       document: landofile,
-      pendingSites: [...pendingSites, ...blocked, ...(heldSites ?? [])],
+      pendingSites: [
+        ...pendingSites,
+        ...blocked,
+        ...(heldSites ?? []).filter((site) => dormant === undefined || !isEventSite(site, dormant)),
+      ],
       context: materialized.context,
       provenance,
     }),
@@ -328,21 +357,43 @@ export type ResolvedLandofile = ResolutionWith<ProviderPlacement | undefined>;
 /** A resolution planned against its provider's capabilities. */
 export type PlacedLandofile = ResolutionWith<ProviderPlacement>;
 
-/** Invocation-time expression sites of the effective tooling and events, compiled once per resolution. */
-export const invocationSitesOf = Effect.fnUntraced(function* (resolution: ResolvedLandofile) {
-  const { landofile } = resolution;
-  const { tasks, beforeDefaults } = resolution.toolingResolution;
-  return effectiveInvocationSites({
+const effectiveSitesOf = (
+  { landofile, toolingResolution: { tasks, beforeDefaults } }: ResolvedLandofile,
+  sites: InvocationProgram,
+) =>
+  effectiveInvocationSites({
     landofile,
     taskNames: Object.keys(tasks),
     tasksBeforeDefaults: beforeDefaults,
-    sites: yield* compileInvocationSites(
-      resolution.pendingSites,
-      serviceScopeContext({ ...resolution, services: resolution.serviceCredsScope }),
-      landofile,
-    ),
+    sites,
   });
+
+const staticContextOf = (resolution: ResolvedLandofile) =>
+  serviceScopeContext({ ...resolution, services: resolution.serviceCredsScope });
+
+/** Invocation-time expression sites of the effective tooling and events, compiled once per resolution. */
+export const invocationSitesOf = Effect.fnUntraced(function* (resolution: ResolvedLandofile) {
+  const { landofile, routes } = resolution;
+  const sites = yield* compileInvocationSites(
+    resolution.pendingSites,
+    staticContextOf(resolution),
+    landofile,
+  );
+  return effectiveSitesOf(
+    resolution,
+    withRouteCaptures(
+      sites,
+      (service) =>
+        routes
+          .get(service)
+          ?.map(({ hostname, scheme, pathPrefix }) => [hostname, scheme ?? null, pathPrefix ?? null]) ?? null,
+    ),
+  );
 });
+
+/** Where the effective tooling and events hold a value from the user's environment, for text only. */
+export const environmentSitesOf = (resolution: ResolvedLandofile) =>
+  effectiveSitesOf(resolution, compileShownSites(resolution.provenance, staticContextOf(resolution)));
 
 const knownEventSetFrom = Effect.fnUntraced(function* (
   resolution: PlacedLandofile,
@@ -368,6 +419,7 @@ const knownEventSetFrom = Effect.fnUntraced(function* (
     toolingProvenance,
     internalNames,
     invocationSites,
+    environmentSites: environmentSitesOf(resolution),
     knownEventNames,
   };
 });
@@ -390,6 +442,7 @@ const knownEventSetChecked = Effect.fnUntraced(function* (
     ...resolutionIssues,
     ...toolingAndEventIssues(resolution),
     ...planningHostShellIssues(resolution, invocationSites),
+    ...eventHostChoiceIssues(resolution, invocationSites),
   ];
   const { capabilityRefusals } = resolution;
   // Alone, a refusal keeps its type so a caller can retry with live capabilities; beside other

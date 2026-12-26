@@ -22,7 +22,7 @@ for (const mode of ["plugin-run", "plugin-render", "event-run"] as const) {
       id: "plain",
       capabilities: RENDERER_CAPABILITIES_NONE,
       message: { info: () => Effect.void, warn: () => Effect.void, error: () => Effect.void },
-      output: { stdout: write("stdout"), stderr: write("stderr") },
+      output: { stdout: write("stdout"), stderr: write("stderr"), document: () => Effect.void },
     });
     const body = Effect.gen(function* () {
       yield* (yield* RedactionService).registerValues([secret]);

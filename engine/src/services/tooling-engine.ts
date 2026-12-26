@@ -14,19 +14,16 @@ import {
   type ToolingEngineResult,
   type ToolingInvocation,
   collectExecStream,
+  execContainerEndedWarning,
 } from "@lando/sdk/services";
 import { Effect, Layer, type Scope, type Stream } from "effect";
 import { withAgentContextEnv } from "../config/agent-env.ts";
 import { withTerminalEnv } from "../config/terminal-env.ts";
 import { execExitUnobserved } from "../operations/exec-stream-drain.ts";
 import { resolveContainerCwd } from "../subsystems/host-proxy/cwd-remap.ts";
+import { serviceNames, unknownServiceError } from "../tooling/service-target.ts";
+import { publishCommandWarnings } from "./command-warnings.ts";
 import { HostExecutionDefaults, resolveScopedInvocationCwd } from "./host-execution-context.ts";
-
-const availableServiceList = (services: AppPlanBase["services"]) =>
-  Object.values(services)
-    .map((service) => service.name)
-    .sort()
-    .join(", ");
 
 export const noCommandsError = (tool: string): ToolingExecError =>
   new ToolingExecError({
@@ -36,7 +33,7 @@ export const noCommandsError = (tool: string): ToolingExecError =>
   });
 
 const noPrimaryServiceError = (tool: string, services: AppPlanBase["services"]) => {
-  const available = availableServiceList(services);
+  const available = serviceNames(services).join(", ");
   return new ToolingExecError({
     message: `Tooling task ${tool} did not declare service: and the app has no primary service. Set service: on the task or mark one of the available services as primary${available.length === 0 ? "." : `: ${available}.`}`,
     tool,
@@ -47,18 +44,6 @@ const noPrimaryServiceError = (tool: string, services: AppPlanBase["services"]) 
   });
 };
 
-const unknownServiceError = (tool: string, requested: string, services: AppPlanBase["services"]) => {
-  const available = availableServiceList(services);
-  return new ToolingExecError({
-    message: `Tooling task ${tool} declared service: ${requested} but no such service exists in the app plan${available.length === 0 ? "." : ` (available: ${available}).`}`,
-    tool,
-    remediation:
-      available.length === 0
-        ? `Add service ${requested} to the Landofile, or change tooling.${tool}.service to an existing service.`
-        : `Change tooling.${tool}.service to one of: ${available}.`,
-  });
-};
-
 const resolveService = (
   invocation: ToolingInvocation,
   plan: AppPlanBase,
@@ -66,7 +51,7 @@ const resolveService = (
   if (invocation.service !== undefined) {
     const matching = Object.values(plan.services).find((service) => service.name === invocation.service);
     if (matching === undefined) {
-      return Effect.fail(unknownServiceError(invocation.tool, invocation.service, plan.services));
+      return Effect.fail(unknownServiceError(invocation.tool, { name: invocation.service }, plan.services));
     }
     return Effect.succeed(matching);
   }
@@ -148,7 +133,7 @@ const runCommands = Effect.fnUntraced(function* (
   const session = yield* (yield* EnvironmentValueResolver).openSession();
   const typedEnv = withAgentContextEnv(invocation.env, hostEnv, {
     lowerThanEnv: service.environment,
-    ...(invocation.agentEnvAllowlist === undefined ? {} : { allowlist: invocation.agentEnvAllowlist }),
+    allowlist: invocation.agentEnvAllowlist ?? [],
   });
   const env = typedEnv === undefined ? undefined : yield* session.resolveEnvironment(typedEnv);
   const sink = yield* Effect.serviceOption(StreamFrameSink);
@@ -184,6 +169,8 @@ const runCommands = Effect.fnUntraced(function* (
       sink,
       { signal: invocation.signal, failure: () => execExitUnobserved(provider.id, service.name) },
     );
+    if (result.containerEnded !== undefined)
+      yield* publishCommandWarnings([execContainerEndedWarning(String(service.name), result.containerEnded)]);
     stdout += result.stdout ?? "";
     stderr += result.stderr ?? "";
     exitCode = result.exitCode;
@@ -223,6 +210,7 @@ export const runEphemeralToolingInvocation = Effect.fn("ToolingEngine.runEphemer
         {
           ...target,
           resolveServiceEnvironment: (service) => session.resolveEnvironment(service.environment),
+          resolveSecretFiles: (service) => session.resolveSecretFiles(plan, service),
           ...(onVolumeCreated === undefined ? {} : { onVolumeCreated }),
         },
         spec,

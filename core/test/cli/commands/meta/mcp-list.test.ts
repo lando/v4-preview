@@ -25,8 +25,8 @@ describe("buildMcpListResult", () => {
 
     // Then: default tools are sorted and carry default provenance.
     expect(result.tools).toEqual([
-      { id: "app:info", summary: "Show app info", source: "default" },
-      { id: "meta:version", summary: "Show version", source: "default" },
+      { id: "app:info", summary: "Show app info", source: "default", destructive: false },
+      { id: "meta:version", summary: "Show version", source: "default", destructive: false },
     ]);
   });
 
@@ -48,8 +48,8 @@ describe("buildMcpListResult", () => {
 
     // Then: each tool has the source that admitted it.
     expect(allowed.tools).toEqual([
-      { id: "app:info", summary: "Show app info", source: "default" },
-      { id: "app:logs", summary: "Show logs", source: "allow" },
+      { id: "app:info", summary: "Show app info", source: "default", destructive: false },
+      { id: "app:logs", summary: "Show logs", source: "allow", destructive: false },
     ]);
 
     // When: a default id is denied.
@@ -73,7 +73,9 @@ describe("buildMcpListResult", () => {
     });
 
     // Then: tooling entries are listed with tooling provenance.
-    expect(withTooling.tools).toEqual([{ id: "tool:x", summary: "x", source: "tooling" }]);
+    expect(withTooling.tools).toEqual([
+      { id: "tool:x", summary: "x", source: "tooling", destructive: false },
+    ]);
 
     // When: tooling entries are not requested.
     const withoutTooling = buildMcpListResult({
@@ -96,7 +98,22 @@ describe("buildMcpListResult", () => {
     });
 
     // Then: provenance includes both parts in stable order.
-    expect(combined.tools).toEqual([{ id: "app:info", summary: "Show app info", source: "default+allow" }]);
+    expect(combined.tools).toEqual([
+      { id: "app:info", summary: "Show app info", source: "default+allow", destructive: false },
+    ]);
+  });
+
+  test("reports destructive for built-in entries, not only plugin entries", () => {
+    const result = buildMcpListResult({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+      defaultAllowlist: [],
+      commandEntries: [{ spec: { id: "app:share:stop", summary: "Stop a tunnel", destructive: "mcp-only" } }],
+      allow: ["app:share:stop"],
+    });
+    expect(result.tools).toEqual([
+      { id: "app:share:stop", summary: "Stop a tunnel", source: "allow", destructive: true },
+    ]);
+    expect(renderMcpListResult(result)).toContain("app:share:stop\tallow\tdestructive\tStop a tunnel");
   });
 
   test("emits schema-valid results and supports arbitrary generation", () => {
@@ -136,7 +153,7 @@ describe("renderMcpListResult", () => {
   test("renders a tab-separated plain fallback", () => {
     // Given: a result with one tool.
     const result = {
-      tools: [{ id: "app:info", summary: "Show app info", source: "default" }],
+      tools: [{ id: "app:info", summary: "Show app info", source: "default", destructive: false }],
       diagnostics: [],
     };
 
@@ -144,7 +161,7 @@ describe("renderMcpListResult", () => {
     const output = renderMcpListResult(result);
 
     // Then: the output is stable, tab-separated text.
-    expect(output).toBe("tool\tsource\tsummary\napp:info\tdefault\tShow app info");
+    expect(output).toBe("tool\tsource\tdestructive\tsummary\napp:info\tdefault\t-\tShow app info");
   });
 
   test("renders a friendly empty plain message", () => {

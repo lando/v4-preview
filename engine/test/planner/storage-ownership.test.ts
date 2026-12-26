@@ -5,15 +5,17 @@ import { makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { SERVICE_FEATURES_EXTENSION_KEY, toAppFeatureDraft } from "../../src/planner/extensions.ts";
 import { prepareServiceMounts } from "../../src/planner/mounts.ts";
+import type { PreFinalizationServicePlan } from "../../src/services/draft.ts";
 import { composeService } from "../../src/services/feature.ts";
 
 const context = { appRoot: "/srv/app", appSlug: "app", serviceName: "web" };
-const prepare = (servicePlan: ServicePlan) =>
+const prepare = (servicePlan: PreFinalizationServicePlan) =>
   prepareServiceMounts({ context, servicePlan, normalizedConfig: {}, storage: undefined });
 
 test("addStorage retains each-writer ownership at the canonical volume target", async () => {
   const service = await Effect.runPromise(
     composeService({
+      appName: "myapp",
       base: {
         name: ServiceName.make("web"),
         type: "custom",

@@ -124,6 +124,7 @@ type LegacyAppPlannerChannel =
   | ConfigExpressionError;
 
 type LegacyBuildChannel =
+  | HostApprovalRequiredError
   | EventError
   | NoProviderInstalledError
   | ProviderConfigError
@@ -336,6 +337,7 @@ type LegacyToolingError =
   | import("@lando/sdk/errors").AppDataIdentityError
   | FileSyncSelectionError
   | CommandAliasConflictError
+  | import("@lando/sdk/errors").CommandConfirmationError
   | RouteProviderMismatchError
   | Lando3LandofileDetected
   | LandofileDialectMixError
@@ -454,11 +456,13 @@ describe("SDK plan-carrying error channels", () => {
       Equal<
         StartAppError,
         | LegacyStartAppError
+        | import("@lando/sdk/errors").AppIdCollisionError
         | import("@lando/sdk/errors").RouteUrlBindingError
         | import("@lando/sdk/errors").CaError
         | import("@lando/sdk/services").FileSystemError
         | ServiceNotReadyError
         | import("@lando/sdk/errors").ServiceDataVersionError
+        | import("@lando/sdk/errors").ServiceDataMigrationError
         | import("@lando/sdk/errors").ServiceRestorePointError
         | DebuggerHostUnavailableError
         | import("@lando/sdk/errors").AppPlacementError
@@ -566,14 +570,20 @@ describe("SDK named error channels", () => {
     expect(assertType<Equal<AppPlannerError, LegacyAppPlannerChannel>>(true)).toBe(true);
   });
 
-  test("BuildError composes event and provider failures", () => {
-    expect(assertType<Equal<BuildError, EventError | ProviderSelectionError | ProviderError>>(true)).toBe(
-      true,
-    );
+  test("BuildError composes event, approval, and provider failures", () => {
+    expect(
+      assertType<
+        Equal<BuildError, EventError | HostApprovalRequiredError | ProviderSelectionError | ProviderError>
+      >(true),
+    ).toBe(true);
   });
 
   test("BuildAppError adds only build-phase failures", () => {
-    expect(assertType<Equal<BuildAppError, BuildError | BuildPhaseFailedError>>(true)).toBe(true);
+    expect(
+      assertType<
+        Equal<BuildAppError, EventError | ProviderSelectionError | ProviderError | BuildPhaseFailedError>
+      >(true),
+    ).toBe(true);
   });
 
   test("AppPlanResolutionError composes the three resolution channels", () => {

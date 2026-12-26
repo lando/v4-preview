@@ -12,6 +12,7 @@ import type {
   ContainerUser,
   DatabaseConnection,
   HostPlatform,
+  KeyValueEndpoint,
   LogSource,
   PlanMetadata,
   PluginManifest,
@@ -32,6 +33,11 @@ import type { ProviderPlacement } from "./provider.ts";
 
 export type { RegisteredCommand } from "../schema/registered-command.ts";
 
+export interface LoadedFeature<Definition> {
+  readonly definition: Definition;
+  readonly pluginId: string;
+}
+
 export class PluginRegistry extends Context.Service<
   PluginRegistry,
   {
@@ -50,10 +56,11 @@ export class PluginRegistry extends Context.Service<
     ) => Effect.Effect<ServiceType, PluginLoadError | PluginManifestError | ServiceTypeCollisionError>;
     readonly loadServiceFeature: (
       id: string,
-    ) => Effect.Effect<ServiceFeatureDefinition, PluginLoadError | PluginManifestError>;
+      requestedBy: string,
+    ) => Effect.Effect<LoadedFeature<ServiceFeatureDefinition>, PluginLoadError | PluginManifestError>;
     readonly loadAppFeature: (
       id: string,
-    ) => Effect.Effect<AppFeatureDefinition, PluginLoadError | PluginManifestError>;
+    ) => Effect.Effect<LoadedFeature<AppFeatureDefinition>, PluginLoadError | PluginManifestError>;
   }
 >()("@lando/core/PluginRegistry") {}
 
@@ -91,7 +98,7 @@ export interface ServiceTypeInput {
   readonly name: string;
   readonly service: ServiceConfig;
   readonly appRoot: string;
-  readonly appName?: string;
+  readonly appName: string;
   /** Derive persisted defaults (databases, passwords, buckets) from this name so they survive a rename. Defaults to appName. */
   readonly dataName?: string;
   readonly metadata: typeof PlanMetadata.Encoded;
@@ -136,6 +143,8 @@ export interface ServiceTypeResolution {
   readonly launchers?: ServiceLaunchersTable;
   readonly connection?: DatabaseConnection;
   readonly nonSqlCreds?: ServiceCreds;
+  /** Lets peers read a `redis://` `connectionUrl`; the password comes from `nonSqlCreds`. */
+  readonly keyValueEndpoint?: KeyValueEndpoint;
   readonly base: "l337" | "lando";
   readonly normalizedConfig: ServiceConfig;
   readonly features: ReadonlyArray<FeatureRef>;
@@ -169,9 +178,12 @@ export interface ServiceTypeResolution {
 /**
  * What a service type knows about the identities inside the image it ships.
  * Planning reads this to place the planned user's home on a persistent store
- * without guessing a path. It describes the type's OWN image only: a service
- * that supplies its own `image:` or Compose `build:` is a custom image and this
- * metadata no longer applies to it.
+ * without guessing a path. It describes the type's OWN image: a service that
+ * supplies its own `image:` or Compose `build:` is a custom image and this
+ * metadata no longer applies to it, with one exception. An `image:` from a
+ * repository listed in {@link ServiceType.artifacts}, at any tag or digest,
+ * keeps `homes` except those of a non-root `defaultUser` and of
+ * `preparedHomes`. Leave `artifacts` out if another home differs between tags.
  */
 export interface ServiceImageIdentity {
   /** The identity the image runs as when the Landofile names none. */
@@ -203,6 +215,10 @@ export interface ServiceType {
   readonly base: "l337" | "lando";
   readonly versions?: ReadonlyArray<string>;
   readonly extends?: string;
+  /**
+   * Image reference per entry in `versions`. A type without `versions` lists its
+   * default image under `default`, which names the repository it ships from.
+   */
   readonly artifacts?: Readonly<Record<string, string>>;
   readonly identity?: ServiceImageIdentity;
   readonly toolingForConnection?: (

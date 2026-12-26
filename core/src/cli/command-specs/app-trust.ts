@@ -1,5 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
+import { readGlobalResolution } from "@lando/engine/global-app/resolution";
+import { loadPastOlderGlobalDist } from "@lando/engine/global-app/service";
 import {
   ProjectApprovalRootPin,
   missingProjectApproval,
@@ -7,28 +9,32 @@ import {
   verifyNativeProjectRootPin,
   withProjectApprovalTransaction,
 } from "@lando/engine/project-approval/authorize";
-import { admitProjectEvents } from "@lando/engine/project-approval/events";
-import { admitProjectExposures } from "@lando/engine/project-approval/exposure";
 import { projectGitApprovalLayer } from "@lando/engine/project-approval/git";
-import { admitProjectScripts } from "@lando/engine/project-approval/scripts";
-import { admitProjectTooling } from "@lando/engine/project-approval/tooling";
+import { admitProjectHostCode } from "@lando/engine/project-approval/host-code";
+import { itemsForReport } from "@lando/engine/project-approval/masking";
 import { admitProjectTypeScript, revokeProjectHostApproval } from "@lando/engine/project-approval/typescript";
 import { layerDefault as landofileLayer, loadLandofileLayers } from "@lando/engine/services/landofile-live";
+import { type PendingApproval, typeScriptApproval } from "@lando/landofile/approval-text";
 import { presentLandofileLayers } from "@lando/landofile/layers";
 import { discoverForOperation } from "@lando/landofile/operation-discovery";
-import { LandofileNotFoundError } from "@lando/sdk/errors";
-import { escapeDiagnosticText } from "@lando/sdk/renderer";
+import { HostApprovalRequest, LandofileNotFoundError } from "@lando/sdk/errors";
+import { hostApprovalItemLines, hostApprovalLimits, quoteProjectText } from "@lando/sdk/renderer";
+import { AbsolutePath } from "@lando/sdk/schema";
 import { LandofileService, PathsService } from "@lando/sdk/services";
+import { uiCode, uiDocument, uiVerdict } from "@lando/sdk/ui";
 import { Effect, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context.ts";
 import { builtInMeta } from "../built-in-command-meta.ts";
+import { uiDocumentResult } from "../renderer-boundary.ts";
 import type { LandoCommandSpec } from "../spec/command-spec.ts";
 import { booleanFlag, specFlagsOf } from "../spec/input-coercion.ts";
 
 const AppTrustResult = Schema.Struct({
   appRoot: Schema.String,
   action: Schema.Literals(["approved", "revoked"]),
-  files: Schema.Array(Schema.String),
+  items: Schema.Array(HostApprovalRequest).annotate({
+    description: "Everything the approval lets the project do on this computer.",
+  }),
 });
 
 const run = Effect.fn("AppTrustCommand.run")(function* (input: unknown) {
@@ -60,7 +66,7 @@ const run = Effect.fn("AppTrustCommand.run")(function* (input: unknown) {
   });
   if (booleanFlag(specFlagsOf(input), "revoke")) {
     yield* revokeProjectHostApproval(root, pin);
-    return { appRoot: root, action: "revoked" as const, files: [] };
+    return { appRoot: root, action: "revoked" as const, items: [] };
   }
 
   return yield* withProjectApprovalTransaction(
@@ -68,30 +74,33 @@ const run = Effect.fn("AppTrustCommand.run")(function* (input: unknown) {
       const layers = yield* presentLandofileLayers(root);
       const files = layers.filter(({ filePath }) => filePath.endsWith(".ts")).map(({ filePath }) => filePath);
       yield* admitProjectTypeScript(root, files, () => Effect.succeed(true));
-      const scripts = yield* admitProjectScripts(root, () => Effect.succeed(true));
-      const gitFiles: string[] = [];
-      const authored = yield* (
-        managed
-          ? loadLandofileLayers(root, join(root, ".lando.yml"), { name: "global" })
-          : Effect.flatMap(LandofileService, (service) => service.discover).pipe(
-              Effect.provide(landofileLayer),
-            )
-      ).pipe(
+      const gitItems: PendingApproval[] = [];
+      const loadAuthored = Effect.gen(function* () {
+        if (!managed) return yield* (yield* LandofileService).discover;
+        const { composableServices } = yield* readGlobalResolution();
+        return yield* loadPastOlderGlobalDist(
+          AbsolutePath.make(join(root, ".lando.dist.yml")),
+          composableServices,
+          (generatedLayer) =>
+            loadLandofileLayers(root, join(root, ".lando.yml"), { name: "global", generatedLayer }),
+        );
+      });
+      const authored = yield* loadAuthored.pipe(
+        Effect.provide(landofileLayer),
         Effect.provide(
-          projectGitApprovalLayer(root, undefined, (file) => {
-            gitFiles.push(file);
+          projectGitApprovalLayer(root, undefined, (item) => {
+            gitItems.push(item);
           }),
         ),
       );
-      const tooling = yield* admitProjectTooling(authored);
-      const events = yield* admitProjectEvents(authored);
-      const exposures = yield* admitProjectExposures(authored);
+      const hostCode = yield* admitProjectHostCode(authored);
       return {
         appRoot: root,
         action: "approved" as const,
-        files: [...new Set([...files, ...scripts, ...gitFiles, ...tooling, ...events, ...exposures])],
+        items: yield* itemsForReport([...files.map(typeScriptApproval), ...gitItems, ...hostCode]),
       };
     }),
+    root,
   ).pipe(Effect.provideService(ProjectApprovalRootPin, pin));
 });
 
@@ -99,10 +108,42 @@ export const appTrustSpec = {
   ...builtInMeta("app:trust"),
   resultSchema: AppTrustResult,
   run,
-  render: ({ appRoot, action, files }) => {
-    const root = escapeDiagnosticText(appRoot);
-    if (action === "revoked") return `Revoked project host approvals for ${root}.`;
-    if (files.length === 0) return `No project host access to approve in ${root}.`;
-    return [`Approved project host access for ${root}.`, ...files.map(escapeDiagnosticText)].join("\n");
+  render: ({ appRoot, action, items }) => {
+    const root = quoteProjectText(appRoot);
+    if (action === "revoked") {
+      return uiDocumentResult(
+        uiVerdict({
+          title: "Project host approvals revoked",
+          tone: "ok",
+          variant: "compact",
+          subtitle: root,
+        }),
+        `Revoked project host approvals for ${root}.`,
+      );
+    }
+    if (items.length === 0)
+      return uiDocumentResult(
+        uiVerdict({
+          title: "No project host access to approve",
+          tone: "info",
+          variant: "compact",
+          subtitle: root,
+        }),
+        `No project host access to approve in ${root}.`,
+      );
+    const limits = hostApprovalLimits(items);
+    const blocks = [
+      ...items.map((item) => hostApprovalItemLines(item, appRoot).join("\n")),
+      ...(limits === undefined ? [] : [limits]),
+    ];
+    return uiDocumentResult(
+      uiDocument({
+        title: "Project host access approved",
+        tone: "ok",
+        subtitle: root,
+        blocks: blocks.map((block) => uiCode(block, { language: "text" })),
+      }),
+      [`Approved for ${root}:`, ...blocks].join("\n\n"),
+    );
   },
 } satisfies LandoCommandSpec<typeof AppTrustResult.Type>;

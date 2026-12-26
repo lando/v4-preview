@@ -54,7 +54,7 @@ const buildPlugin = (
     declareEndpoints: (ctx) =>
       Effect.sync(() => {
         calls.push("app-declaration");
-        expect("forEachSelected" in ctx).toBe(false);
+        expect("forEachMutable" in ctx).toBe(false);
         expect(ctx.selected.map((view) => view.serviceName)).toEqual(["web"]);
         expect(ctx.selected[0]?.resolutionMetadata).toEqual(metadata);
         return { web: invalid === "app" ? [{ ...listener(9000), port: 65536 }] : ["late=http:9000"] };
@@ -62,7 +62,7 @@ const buildPlugin = (
     apply: (ctx) =>
       Effect.sync(() => {
         expect(ctx.selected[0]?.resolutionMetadata).toEqual(metadata);
-        ctx.forEachSelected((service) => expect(service.service.resolutionMetadata).toEqual(metadata));
+        ctx.forEachMutable((service) => expect(service.service.resolutionMetadata).toEqual(metadata));
         calls.push("app-apply");
       }),
   };
@@ -143,7 +143,7 @@ test("lint plans declared listeners without certificates, provider or cache", as
           web: {
             type: "declaration",
             image: "alpine:3.22",
-            certs: true,
+            tls: { cert: true },
             routes: [{ hostname: "app.lndo.site", endpoint: "late" }],
           },
         },
@@ -193,6 +193,7 @@ test("planning consumes the projected declarations once before applying features
     Effect.gen(function* () {
       return yield* planApp(
         {
+          purpose: "create",
           landofile: yield* compileTestLandofile(
             {
               name: "declarations",
@@ -293,8 +294,10 @@ test("declarations receive original feature config before planner-owned SSH subs
       PluginRegistry.of({
         ...base,
         loadServiceType: (id) => (id === type.id ? Effect.succeed(type) : base.loadServiceType(id)),
-        loadServiceFeature: (id) =>
-          id === feature.id ? Effect.succeed(feature) : base.loadServiceFeature(id),
+        loadServiceFeature: (id, requestedBy) =>
+          id === feature.id
+            ? Effect.succeed({ definition: feature, pluginId: "test" })
+            : base.loadServiceFeature(id, requestedBy),
       }),
     ),
   ).pipe(Layer.provide(PluginRegistryLayer.layer));
@@ -303,6 +306,7 @@ test("declarations receive original feature config before planner-owned SSH subs
     Effect.gen(function* () {
       return yield* planApp(
         {
+          purpose: "create",
           landofile: yield* compileTestLandofile(
             {
               name: "original-config",

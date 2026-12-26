@@ -448,7 +448,7 @@ describe("meta:uninstall", () => {
           teardownRuntimeService: async (rootPath: string) => {
             teardownRoots.push(rootPath);
             order.push("teardown");
-            return { terminated: true, pid: 1234 };
+            return { stopped: [{ plugin: "@lando/provider-lando", pid: 1234 }], notStopped: [] };
           },
           remove: async (path: string) => {
             order.push(`remove:${path}`);
@@ -487,7 +487,7 @@ describe("meta:uninstall", () => {
           exists: (path: string) => path === runtimeDir && runtimeDirExists,
           teardownRuntimeService: async (rootPath: string) => {
             teardownRoots.push(rootPath);
-            return { terminated: true, pid: 1234 };
+            return { stopped: [{ plugin: "@lando/provider-lando", pid: 1234 }], notStopped: [] };
           },
           remove: async (path: string) => {
             if (path === runtimeDir) runtimeDirExists = false;
@@ -524,7 +524,7 @@ describe("meta:uninstall", () => {
           exists: () => false,
           teardownRuntimeService: async () => {
             order.push("teardown");
-            return { terminated: false };
+            return { stopped: [], notStopped: [] };
           },
           remove: async (path: string) => {
             order.push(`remove:${path}`);
@@ -1308,7 +1308,15 @@ describe("meta:uninstall", () => {
       const runningAppsStep = result.steps.find((step) => step.id === "running-apps");
       expect(runningAppsStep?.status).toBe("owned");
       expect(runningAppsStep?.outcome).toBe("completed");
-      expect(runningAppsStep?.detail).toContain("no engine answered at /unreachable.sock");
+      expect(runningAppsStep?.detail).not.toContain("no engine answered at /unreachable.sock");
+      expect(result.engines).toEqual([
+        {
+          provider: "podman",
+          endpoint: "/unreachable.sock",
+          scope: "data-root",
+          inspection: { status: "skipped", reason: "Connection refused" },
+        },
+      ]);
       expect(existsSync(userDataRoot)).toBe(false);
       expect(existsSync(userCacheRoot)).toBe(false);
       expect(existsSync(userConfRoot)).toBe(false);

@@ -25,7 +25,7 @@ const roundTrip = async (value: Record<string, unknown>): Promise<unknown> => {
 
 describe("@lando/sdk/landofile — round-trip law over the supported domain", () => {
   test("scalars: string, number, boolean, null", async () => {
-    const value = { name: "my-app", runtime: 4, enabled: true, disabled: false, nothing: null };
+    const value = { name: "my-app", enabled: true, disabled: false, nothing: null };
     expect(await roundTrip(value)).toEqual(value);
   });
 
@@ -180,7 +180,6 @@ describe("@lando/sdk/landofile — merged fragment preview re-decodes after emit
   test("a merged LandofileShape fragment re-decodes through the published surface", async () => {
     const merged = {
       name: "translated-app",
-      runtime: 4 as const,
       services: { db: { type: "mysql:8.0" }, cache: { type: "redis:7" } },
       tooling: { migrate: { service: "db", cmd: "echo migrate" } },
     };
@@ -199,7 +198,6 @@ describe("@lando/sdk/landofile — merged fragment preview re-decodes after emit
   test("a translator fragment carrying a ${secret:…} reference re-decodes after emit", async () => {
     const fragment = {
       name: "secretful-app",
-      runtime: 4 as const,
       services: { db: { type: "mysql:8.0" } },
       tooling: { migrate: { service: "db", cmd: "migrate --token=${secret:MIGRATE_TOKEN}" } },
     };
@@ -216,7 +214,6 @@ describe("@lando/sdk/landofile — emitted output is deterministic for a fixed i
   test("emitting the same input twice yields byte-identical YAML", () => {
     const value = {
       name: "app",
-      runtime: 4,
       services: { web: { type: "php:8.3", webroot: "web" }, db: { type: "mysql:8.0" } },
       tooling: { migrate: { service: "db", cmd: "echo migrate" } },
       tags: ["c", "a", "b"],
@@ -326,6 +323,17 @@ describe("@lando/sdk/landofile — native merge directive round-trip", () => {
     expect(yaml).toContain("image: !reset");
   });
 
+  test("explicitReset writes the null a bare !reset leaves out", async () => {
+    const value = { image: reset() };
+    expect(emitLandofileYaml(value)).toBe("image: !reset\n");
+    const yaml = emitLandofileYaml(value, { explicitReset: true });
+    expect(yaml).toBe("image: !reset null\n");
+    const parsed = await Effect.runPromise(
+      parseLandofile({ file: ".lando.yml", content: yaml, cwd: "/tmp" }),
+    );
+    expect(parsed).toEqual(value);
+  });
+
   test.each([
     ["an unrelated symbol key", { a: { [Symbol("other")]: 1 } }],
     ["a malformed directive wrapper", { a: { [BRAND]: "override" } }],
@@ -344,7 +352,7 @@ describe("@lando/sdk/landofile — native merge directive round-trip", () => {
 });
 
 test.each([1e-7, 1e-6, 1e20, 1e21, Number.MAX_VALUE, Number.MIN_VALUE, -0, 0.1 + 0.2])(
-  "round-trips decimal %s",
+  "round-trips decimal %p",
   async (number) => {
     expect(await roundTrip({ number })).toEqual({ number });
   },

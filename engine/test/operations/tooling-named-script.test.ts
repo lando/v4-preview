@@ -134,7 +134,11 @@ test.each(failures)(
                 openSession: () =>
                   Effect.sync(() => {
                     sessions++;
-                    return { resolveEnvironment: () => Effect.succeed({}) };
+                    return {
+                      resolveEnvironment: () => Effect.succeed({}),
+                      resolveSecretFiles: () => Effect.succeed([]),
+                      resolveBuildSecrets: () => Effect.succeed([]),
+                    };
                   }),
               }),
             ),

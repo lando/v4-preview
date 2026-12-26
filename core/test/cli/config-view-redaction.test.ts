@@ -2,14 +2,17 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { config } from "@lando/engine/operations/config";
+import { type ConfigResult, config } from "@lando/engine/operations/config";
 import { GlobalConfigSources } from "@lando/engine/services/config";
+import { RedactionService } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { GlobalConfig } from "@lando/sdk/schema";
-import { Layer, Schema } from "effect";
+import { createRedactor } from "@lando/sdk/secrets";
+import { Effect, Layer, Schema } from "effect";
 import { metaConfigSpec } from "../../src/cli/command-specs/meta-basic.ts";
+import { renderAppConfigResult } from "../../src/cli/commands/app-config.ts";
 import { renderConfigResult } from "../../src/cli/commands/config.ts";
-import { configRedactionTokens } from "../../src/cli/commands/config-redaction.ts";
+import { configRedactionTokens, withMaskedSelection } from "../../src/cli/commands/config-redaction.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 
 const secret = "canary-config-opaque-value-626";
@@ -26,7 +29,7 @@ const loaded = Schema.decodeUnknownSync(GlobalConfig)({
       "com.example.team": "platform-team",
     },
   },
-  network: { proxy: { https: "http://user:proxy-pass-626@proxy.invalid:3128" } },
+  outboundProxy: { https: "http://user:proxy-pass-626@proxy.invalid:3128" },
   tracing: {
     otlp: { headers: { "x-team": "opaque-otlp-header-669", authorization: "opaque-otlp-auth-669" } },
   },
@@ -42,7 +45,7 @@ test("config collection distinguishes env maps from structural metadata and scal
     defaultSecretStore: "env",
     tokenFile: "./token.txt",
     storage: { key: "storage-name" },
-    certs: { key: "./certs/server.key" },
+    tls: { cert: { key: "./certs/server.key" } },
     serviceDefaults: {
       environment: {
         stripeSecretKey: "sk_test_canary",
@@ -100,7 +103,7 @@ for (const rendererMode of ["lando", "plain", "verbose", "json"] as const) {
       "serviceDefaults.environment.API_TOKEN",
       'serviceDefaults.environment["API_TOKEN"]',
       "serviceDefaults.labels.API_KEY",
-      "network.proxy.https",
+      "outboundProxy.https",
       "tracing.otlp.headers",
       "tracing.otlp.headers.x-team",
       'tracing.otlp.headers["x-team"]',
@@ -218,3 +221,140 @@ test.each(["view", "validate"] as const)(
     }
   },
 );
+
+test("a host without an output boundary gets config text and panels masked", () => {
+  const canary = "canary-inline-714";
+  const selected = (value: Schema.Json) => ({
+    app: "demo",
+    sources: [],
+    source: "resolved" as const,
+    subcommand: "get" as const,
+    key: "tooling.seed.cmd",
+    value,
+  });
+  for (const [value, shown] of [
+    [`seed --env API_TOKEN=${canary}`, "seed --env API_TOKEN=[redacted]"],
+    [`mysql://drupal:${canary}@database/app`, "mysql://[redacted]@database/app"],
+    ["seed --env TEAM=platform", "seed --env TEAM=platform"],
+  ] as const) {
+    expect(renderAppConfigResult(selected(value))).toBe(shown);
+    expect(renderAppConfigResult(selected({ cmd: value }))).toBe(JSON.stringify({ cmd: shown }));
+  }
+
+  const named = { app: "demo", sources: [], subcommand: "get" as const, key: "x-data.tokens[0].id" };
+  expect(renderAppConfigResult({ ...named, source: "resolved", value: 80_000_001 })).toBe("[redacted]");
+  expect(renderAppConfigResult({ ...named, key: "x-data.tokens", source: "resolved", value: 4096 })).toBe(
+    "4096",
+  );
+  const layer = { layer: "canonical" as const, file: ".lando.yml", form: "yaml" as const };
+  const raw = {
+    ...named,
+    redactionTokens: [],
+    source: "raw" as const,
+    value: [{ ...layer, document: 80_000_001 }],
+  };
+  expect(renderAppConfigResult(raw)).toBe(JSON.stringify([{ ...layer, document: "[redacted]" }]));
+
+  const terminal = { mode: "lando", format: "text", columns: 80, isTTY: true, colorMode: "always" } as const;
+  const panel = renderConfigResult(
+    {
+      subcommand: "view",
+      format: "yaml",
+      raw: { environment: { API_TOKEN: canary }, note: `uses ${canary}`, team: "platform" },
+    },
+    terminal,
+  );
+  expect(panel).toContain("uses [redacted]");
+  expect(panel).toContain("platform");
+  expect(panel).not.toContain(canary);
+});
+
+test("a count of tokens stays readable in a config view and collects no value", () => {
+  const environment = { MAX_TOKENS: "128000", ACCESS_TOKEN: "128001" };
+  expect(configRedactionTokens({ config: { services: { web: { environment } } } })).toEqual(["128001"]);
+  expect(configRedactionTokens({ key: "services.web.environment.MAX_TOKENS", value: "128000" })).toEqual([]);
+  expect(configRedactionTokens({ key: "services.web.environment.ACCESS_TOKEN", value: "128001" })).toEqual([
+    "128001",
+  ]);
+  expect(configRedactionTokens({ key: "plugin.tokens", value: { main: "128002" } })).toEqual(["128002"]);
+});
+
+test("a registered number under a count of tokens is masked in every config view", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-count-redaction-"));
+  try {
+    await writeFile(
+      join(root, "config.yml"),
+      "pluginConfig:\n  model:\n    maxTokens: 128000\n    max_tokens: 7\n",
+    );
+    for (const key of [undefined, "pluginConfig.model", "pluginConfig.model.maxTokens"]) {
+      for (const resultFormat of ["json", "text"] as const) {
+        const io = createBufferedRendererIO();
+        const selected = {
+          source: "raw" as const,
+          ...(key === undefined ? {} : { subcommand: "get" as const, key }),
+        };
+        const command = Effect.gen(function* () {
+          yield* (yield* RedactionService).registerValues(["128000"]);
+          return yield* config(selected);
+        });
+        const spec = withMaskedSelection<
+          ConfigResult,
+          Effect.Error<typeof command>,
+          Effect.Services<typeof command>
+        >({
+          id: metaConfigSpec.id,
+          namespace: metaConfigSpec.namespace,
+          summary: metaConfigSpec.summary,
+          bootstrap: metaConfigSpec.bootstrap,
+          resultSchema: metaConfigSpec.resultSchema,
+          run: () => command,
+        });
+        await runWithRendererHandling(spec.run({ args: {}, flags: {} }), {
+          // The boundary replaces this service with its own.
+          runtime: Layer.merge(
+            Layer.succeed(GlobalConfigSources, {
+              env: {},
+              rootOverrides: { userConfRoot: root },
+              sources: { user: true, env: false },
+            }),
+            RedactionService.layer,
+          ),
+          rendererMode: "plain",
+          resultFormat,
+          resultSchema: metaConfigSpec.resultSchema,
+          redactionTokens: configRedactionTokens,
+          render: renderConfigResult,
+          io,
+          formatError: ({ error }) => String(error),
+          setExitCode: (code) => expect(code).toBe(0),
+        });
+        expect(io.stdout()).toContain("[redacted]");
+        expect(io.stdout()).not.toContain("128000");
+        if (key !== "pluginConfig.model.maxTokens") expect(io.stdout()).toContain("7");
+      }
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a host's redactor decides whether a selected count of tokens is readable", () => {
+  const result = {
+    app: "demo",
+    sources: [],
+    subcommand: "get" as const,
+    key: "x-data.tokens",
+    source: "resolved" as const,
+  };
+  const { redactString } = createRedactor("secrets", { values: ["128000"] });
+  const ctx = {
+    mode: "plain",
+    format: "text",
+    columns: 80,
+    isTTY: false,
+    colorMode: "never",
+    redact: redactString,
+  } as const;
+  expect(renderAppConfigResult({ ...result, value: 128_000 }, "table", ctx)).toBe("[redacted]");
+  expect(renderAppConfigResult({ ...result, value: 4096 }, "table", ctx)).toBe("4096");
+});

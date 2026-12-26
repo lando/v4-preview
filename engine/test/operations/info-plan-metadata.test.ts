@@ -3,6 +3,7 @@ import {
   AbsolutePath,
   InfoAppResult,
   PortablePath,
+  type SecretFilePlan,
   ServiceInfo,
   landoNetworkingPlan,
 } from "@lando/sdk/schema";
@@ -59,6 +60,45 @@ test("reports only safe build identity and omits absent plan metadata", async ()
   expect(commandJson).not.toContain("never-print-build-arg");
   expect(commandJson).not.toContain("private.example/secret-image");
   expect(commandJson).not.toContain("/host/private/build");
+});
+
+test.each([
+  ["a project-user identity", { source: "project-user", user: "1000:1000" }],
+  ["a planned user identity", { source: "user", user: "root" }],
+  ["the image default", { source: "image" }],
+] as const)("reports the main process identity from %s", async (_label, processUser) => {
+  const { row, calls } = await runInfo({ ...service, processUser });
+  if (row === undefined) throw new Error("Expected a service info row");
+  expect(row.processUser).toEqual(processUser);
+  expect(Schema.encodeSync(ServiceInfo)(row).processUser).toEqual(processUser);
+  expect(calls).toEqual(["select", "inspect:web"]);
+});
+
+test("lists where each secret file goes and what kind of source it has, without naming the source", async () => {
+  const file = (name: string, source: SecretFilePlan["source"]): SecretFilePlan => ({
+    name,
+    target: PortablePath.make(`/run/secrets/${name}`),
+    uid: 0,
+    gid: 0,
+    mode: 0o444,
+    source,
+  });
+  const { row, calls } = await runInfo({
+    ...service,
+    secretFiles: [
+      file("api", { kind: "value", value: { _tag: "SecretRef", reference: "STORE_NAME" } }),
+      file("cert", { kind: "file", path: AbsolutePath.make("/host/private/cert.pem") }),
+      file("token", { kind: "environment", variable: "HOST_VARIABLE" }),
+    ],
+  });
+  if (row === undefined) throw new Error("Expected a service info row");
+  expect(Schema.encodeSync(ServiceInfo)(row).secretFiles).toEqual([
+    { target: "/run/secrets/api", name: "api", source: "content" },
+    { target: "/run/secrets/cert", name: "cert", source: "file" },
+    { target: "/run/secrets/token", name: "token", source: "environment" },
+  ]);
+  expect(JSON.stringify(row)).not.toMatch(/STORE_NAME|private|HOST_VARIABLE/u);
+  expect(calls).toEqual(["select", "inspect:web"]);
 });
 
 test("deduplicates canonical network aliases without including certificate or host-alias names", async () => {
@@ -210,7 +250,7 @@ test.each([
     },
     "object",
   ],
-] as const)("omits malformed certificate provenance %s (%s)", async (marker) => {
+] as const)("omits malformed certificate provenance", async (marker) => {
   const { row, calls } = await runInfo({
     ...service,
     extensions: {

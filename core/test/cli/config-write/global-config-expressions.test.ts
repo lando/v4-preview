@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { renderGlobalDist } from "@lando/engine/global-app/service";
 import { Effect, Result } from "effect";
 
 import {
@@ -69,6 +70,25 @@ describe("global config content-layer compilation", () => {
     },
   );
 
+  test("sets and validates past a generated file an older Lando wrote", async () => {
+    // Given
+    const dist = renderGlobalDist({
+      mailpit: {
+        type: "compose",
+        image: "axllent/mailpit",
+        routes: [{ hostname: "mailpit.{{ proxy.defaultDomain }}", endpoint: 8025 }],
+      },
+    });
+    await writeFile(join(root, ".lando.dist.yml"), dist);
+    await writeFile(file(), typedService.replace("{{ recipe.flag }}", "false"));
+    // When
+    await run(globalConfigSet({ key: "router.httpPort", value: "8080" }, file()));
+    const result = await run(globalConfigValidate(file()));
+    // Then
+    expect(result).toMatchObject({ valid: true, issues: [] });
+    expect(await readFile(join(root, ".lando.dist.yml"), "utf8")).toBe(dist);
+  });
+
   test("validates typed env sites through the loader compiler", async () => {
     // Given
     await writeFile(file(), `services:\n  web:\n    init: '{{ eq(env.LANDO_GLOBAL_FLAG, "false") }}'\n`);
@@ -82,7 +102,7 @@ describe("global config content-layer compilation", () => {
     "rejects a bad boolean in %s with its issue path",
     async (layer) => {
       // Given a genuinely invalid runtime value, including in a sibling layer.
-      await writeFile(file(), "name: global\nruntime: 4\n");
+      await writeFile(file(), "name: global\n");
       await writeFile(join(root, layer), "services:\n  web:\n    init: maybe\n");
       // When
       const result = await run(globalConfigValidate(file()).pipe(Effect.result));

@@ -7,7 +7,7 @@ tags: [docs, landofile]
 
 # Landofile expressions
 
-Load-time `{{ recipe.<option> }}` and `{{ env.* }}` sites resolve when Lando reads the Landofile. Plan-time `{{ app.* }}` and `{{ proxy.* }}` sites resolve when Lando builds the plan, in route hostnames, `environment:` values, service config, and tooling commands. Shell-style `${VAR}` is not something Lando evaluates: write `$${VAR}` when the container shell should see `${VAR}`, and `$VAR` in a host command.
+Load-time `{{ recipe.<option> }}` and `{{ env.* }}` sites resolve when Lando reads the Landofile. Plan-time `{{ app.* }}` and `{{ router.* }}` sites resolve when Lando builds the plan, in route hostnames, `environment:` values, service config, and tooling commands. Shell-style `${VAR}` is not something Lando evaluates: write `$${VAR}` when the container shell should see `${VAR}`, and `$VAR` in a host command.
 
 A whole-file template, includes, and env overlays still exist for the jobs expressions don't cover.
 
@@ -21,9 +21,7 @@ Use the documented `{{ ... }}` expressions rather than shell-style `${VARS}` int
 
 Recipe Landofiles keep values like `php:{{ recipe.php }}`. Lando first composes the authored layers and their fragments, then fills those sites from the merged `recipe.options` before validating the effective Landofile once. It does not look up a recipe plugin or run recipe code.
 
-`{{ default(env.LANDO_NODE_VERSION, 'lts') }}` reads the host environment. A missing variable fails closed unless the expression supplies a `default()`.
-
-A missing recipe option, or an unset env var with no default, is a Landofile validation error that names the YAML path and the layer file that wrote it, so a bad site in `.lando.base.yml` points at `.lando.base.yml`.
+`{{ default(env.LANDO_NODE_VERSION, 'lts') }}` uses `lts` if the host variable is unset. Use `default(value, fallback)`, not `??`. Without a default, Lando names the missing variable or recipe option and reports the YAML path and the layer file that set it.
 
 The `recipe:` block itself is provenance, and everything under it is plain data. A recorded answer such as `site: "{{ docs }}"` or `root: "${HOME}/site"` under `recipe.options` stays exactly that text: Lando never evaluates it, and `lando app:config:lint` and editor validation accept it as written.
 
@@ -77,7 +75,7 @@ An env var, a recipe option, or data read with `load()` or `import()` whose valu
 
 Lando parses expression sites once, when it reads your files, and keeps a record of where they were. A string an expression produced is not on that list, so later passes never scan it for `{{` or `${`. The bytes stay as produced: a loaded `{{ app.name }}` is the text `{{ app.name }}`, a loaded `$${HOME}` is the text `$${HOME}`, and `lando app:config --format=json` shows them that way. Config output can still redact sensitive values.
 
-Use plan-time scopes such as `app.*`, `proxy.*`, and `services.<name>.*` in text fields. Put `{{ app.name }}` at a boolean, number, list, or object field and validation fails at that path with `Plan-time scope "app" can only fill text fields.` The suggestion says to use a literal, or an expression that reads only recipe and env. At a text field, a finite number renders as text, so `NAME_LENGTH: "{{ length(app.name) }}"` in `environment` passes. A boolean, list, or object result fails there too: `IS_DEMO: "{{ eq(app.name, 'demo') }}"` reports `Plan-time scope "app" can only fill text fields, but the expression returns a boolean.`
+Use plan-time scopes such as `app.*`, `router.*`, and `services.<name>.*` in text fields. Put `{{ app.name }}` at a boolean, number, list, or object field and validation fails at that path with `Plan-time scope "app" can only fill text fields.` The suggestion says to use a literal, or an expression that reads only recipe and env. At a text field, a finite number renders as text, so `NAME_LENGTH: "{{ length(app.name) }}"` in `environment` passes. A boolean, list, or object result fails there too: `IS_DEMO: "{{ eq(app.name, 'demo') }}"` reports `Plan-time scope "app" can only fill text fields, but the expression returns a boolean.`
 
 ```sh
 lando app:config --format=json
@@ -85,9 +83,9 @@ lando app:config --format=json
 
 That prints the Landofile after load-time resolution: recipe and env sites show their values and types, plan-time sites stay as you wrote them.
 
-## Plan-time app and proxy
+## Plan-time app and router
 
-`app.name` and `app.slug` both resolve to the **current** app slug: lowercase, with every run of non-alphanumerics turned into `-`, so `My App` becomes `my-app`. Route hostnames and other runtime identity follow that current slug. Catalog default database names, generated passwords, and named data stores follow the folder's **data name** (the name this folder's data was first created under), which matches the current name until you rename the app. When you author `creds.database: "{{ app.slug }}"` yourself, the expression tracks the current name on rename; prefer `{{ services.<db>.creds.database }}` when you need the stable database the volume was initialized with. `proxy.defaultDomain` comes from global config and defaults to `lndo.site`.
+`app.name` and `app.slug` both resolve to the **current** app slug: lowercase, with every run of non-alphanumerics turned into `-`, so `My App` becomes `my-app`. Route hostnames and other runtime identity follow that current slug. Catalog default database names, generated passwords, and named data stores follow the folder's **data name** (the name this folder's data was first created under), which matches the current name until you rename the app. When you author `creds.database: "{{ app.slug }}"` yourself, the expression tracks the current name on rename; prefer `{{ services.<db>.creds.database }}` when you need the stable database the volume was initialized with. `router.defaultDomain` comes from global config and defaults to `lndo.site`.
 
 Route hostnames, `environment:` values, service config such as `creds.database`, tooling `cmd` / `cmds`, and `x-` extension values all resolve at plan time:
 
@@ -115,15 +113,15 @@ Recipes write their primary route the same way:
 
 ```yaml
 routes:
-  - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
+  - hostname: "{{ app.name }}.{{ router.defaultDomain }}"
     scheme: both
 ```
 
-Change `proxy.defaultDomain` once and every recipe URL that uses the expression follows, without editing Landofiles. Generated routes follow too: Lando joins the [DNS-compatible service part and app slug](./app-name-edge-cases.mdx) with `proxy.defaultDomain`.
+Change `router.defaultDomain` once and every recipe URL that uses the expression follows, without editing Landofiles. Generated routes follow too: Lando joins the [DNS-compatible service part and app slug](./app-name-edge-cases.mdx) with `router.defaultDomain`.
 
 A site that mixes scopes, like `APP_LABEL` above, is left alone by the loader and resolves at plan time.
 
-Don't join `app.name` and `proxy.defaultDomain` to tell a service its own hostname. That breaks as soon as the route changes. Read [`{{ service.hostname }}`](#read-a-services-public-url) instead.
+Don't join `app.name` and `router.defaultDomain` to tell a service its own hostname. That breaks as soon as the route changes. Read [`{{ service.hostname }}`](#read-a-services-public-url) instead.
 
 `lando app:config` leaves plan-time sites as you wrote them, so it never shows these values. `lando app:cache:refresh` builds the plan and fails when an expression can't resolve. `lando info` shows the resolved `creds.database` value in the database credentials:
 
@@ -136,7 +134,7 @@ For the Landofile above, the database name comes back as `expressions-demo`.
 
 ## Plan-time service credentials
 
-`{{ services.<name>.creds.* }}` reads another service's resolved database credentials: `.user`, `.password`, `.database`, and `.rootPassword`. `{{ services.<name>.port }}` reads the port the database listens on, `port:` when you set it and the type's default otherwise. Use them wherever plan-time sites already work: `environment:` values, `dotenv.values`, service config, tooling `cmd` / `cmds` / `env`, and `x-` values. A [`dotenv` value](../services/dotenv-files.mdx) is written to a file in your app, so it can't read a password that comes from a secret store.
+`{{ services.<name>.connectionUrl }}` reads the URL another service in your app uses to connect. Use it wherever plan-time sites already work: `environment:` values, `dotenv.values`, service config, tooling `cmd` / `cmds` / `env`, and `x-` values. When the password comes from a secret store, neither the URL nor the password can go in a [`dotenv` value](../services/dotenv-files.mdx), which is written to a file in your app. The URL can't go in a task's `cmd` either, so pass it through the task's `env`. The password on its own can go in `cmd`.
 
 ```yaml
 name: Creds Demo
@@ -145,19 +143,43 @@ services:
   web:
     type: "node:22"
     environment:
-      DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ services.database.creds.database }}"
+      DATABASE_URL: "{{ services.database.connectionUrl }}"
   database:
     type: "postgres:16"
     port: 5433
 ```
 
-`web` starts with a working `DATABASE_URL` pointing at `database:5433`. `lando info` prints a published default password, so you can copy `lando` from there. An authored password that is not a published default stays `[redacted]` in `lando info` and still reaches `web` through this expression. The URL follows `port:` when you change it.
+`web` starts with `postgresql://lando:lando@database:5433/creds-demo`. The URL holds the credentials and port the service really uses, so it follows `creds:` and `port:` when you change them. Lando percent-encodes the user, password, and database name, so a password with `@`, `/`, or `%` in it works.
 
-`url.encodeComponent()` percent-encodes its argument the way a URL userinfo or path segment needs (RFC 3986, UTF-8). Use it around a password in a URL; a generated password is URL-safe, but an authored one may contain `@`, `/`, or `%`. Lando never encodes for you based on where the value sits.
+| Type | Value |
+| --- | --- |
+| `postgres` | `postgresql://<user>:<password>@<name>:<port>/<database>` |
+| `mysql`, `mariadb` | `mysql://<user>:<password>@<name>:<port>/<database>` |
+| `mongodb` | `mongodb://<user>:<password>@<name>:<port>/<database>?authSource=admin` |
+| `redis`, `valkey` | `redis://<name>:<port>`, or `redis://:<password>@<name>:<port>` when Redis sets `creds.password` |
+
+Text can follow the URL, such as the options Doctrine needs: `{{ services.database.connectionUrl }}?serverVersion=16&charset=utf8`. Other types have no `connectionUrl`. SQL Server clients, for example, don't agree on one form.
+
+### Build your own URL
+
+When a client needs another scheme, read the parts. `{{ services.<name>.creds.* }}` has `.user`, `.password`, `.database`, and `.rootPassword`, and `{{ services.<name>.port }}` is the port the service listens on. This is the URL SQLAlchemy wants for psycopg 3:
+
+```yaml
+services:
+  web:
+    environment:
+      DATABASE_URL: "postgresql+psycopg://{{ services.database.creds.user }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ services.database.creds.database }}"
+```
+
+`url.encodeComponent()` percent-encodes its argument the way a URL userinfo or path segment needs (RFC 3986, UTF-8). Lando doesn't encode a value for you based on where it sits, so wrap any password you author.
+
+`lando info` prints a published default password, so you can copy `lando` from there. An authored password that is not a published default stays `[redacted]` in `lando info` and still reaches `web` through these expressions.
+
+### How Lando resolves another service's values
 
 Lando resolves `database` first and `web` after it, whatever order the Landofile lists them in, so the values are the ones the database actually uses, including an authored `creds:` block on `database`. That ordering is what lets a service's own `creds:` read another service: a replica can set `creds.password` to `"{{ services.primary.creds.password }}"`. Mixed sites like `"{{ app.name }}:{{ services.database.creds.user }}"` are fine.
 
-Only services whose type publishes credentials have `creds`: `postgres`, `mariadb`, `mysql`, `mongodb`, `mssql`, and `redis` when it sets `creds.password`. On `mssql`, `creds.rootPassword` is the `sa` password. The published default is `Landolando1` unless you author one. Reading `creds` from a service with none, or from a service name that is not in the Landofile, fails the plan with `ConfigExpressionError` and `Expression resolved to a missing value.` Lint names the site, for example `["services", "web", "environment", "DATABASE_URL"]`:
+Only services whose type publishes credentials have `creds`: `postgres`, `mariadb`, `mysql`, `mongodb`, `mssql`, and `redis` when it sets `creds.password`. On `mssql`, `creds.rootPassword` is the `sa` password. The published default is `Landolando1` unless you author one. If a service or its credentials are missing, Lando reports the reference, such as `services.db.creds.user`. Lint shows the YAML path where you used it:
 
 ```sh
 lando app:config:lint --format=json
@@ -170,13 +192,13 @@ Services also can't read one another's published facts in a cycle. Lando names t
 
 Values from `env_file:` are never interpolated. `${NAME}` stays literal, and lint warns if it appears in an unquoted or double-quoted value. Single quotes suppress that warning; they do not enable interpolation. To read a host variable, put `NAME: "{{ env.NAME }}"` under the service's `environment:` instead. See [Quote env file values](./env-overrides.mdx#quote-env-file-values) for the escaping rules.
 
-A plugin's derived service type inherits its parent's published credentials unless it publishes a replacement. Those values remain available to the same credential expressions after Lando saves and reloads the plan.
+A plugin's derived service type inherits its parent's published credentials and `connectionUrl` unless it publishes a replacement. Those values remain available to the same credential expressions after Lando saves and reloads the plan.
 
 Lando recognizes the password through the database service's `POSTGRES_PASSWORD` or `LANDO_DB_PASSWORD` value and masks it in command output. A published default password (`lando` or `Landolando1`) stays readable. A password you wrote as a literal in a committed YAML layer is masked only where it stands alone as a whole token, wherever the same value appears: the database service's own variables, generated clients, `{{ services.<name>.creds.password }}` copies, and tooling environments all follow that rule. The password stays masked inside a connection string such as the `DATABASE_URL` above, because `:` and `@` end a token. Automatic collection excludes public defaults and passwords that exactly match their own database user or database name, so those names remain readable in other text. `lando info` prints a published default password and masks every other password. `PASSWORD=` assignments in `lando logs` stay masked unless the value is exactly a published default or exactly one environment-variable reference such as `$DB_PASSWORD` or `"$DB_PASSWORD"`, which stays readable so a config example or remediation still names the variable. Values explicitly registered as secrets or resolved from a secret store remain masked everywhere, even when they match one of these exceptions. See [What gets masked, and where](../config/secret-stores.mdx#what-gets-masked-and-where).
 
 ### A password from a secret store stays a reference
 
-When `creds.password` is a `${secret:...}` reference, every `{{ services.<name>.creds.password }}` that reads it carries the reference along instead of a value. Lando resolves it from the store when it creates the consuming container, not when it builds the plan, so the plan and its cache never hold the secret. Three operations preserve that: copying the value whole, concatenating it with text or other values, and `url.encodeComponent()`. The `DATABASE_URL` above does all three.
+When `creds.password` is a `${secret:...}` reference, every `{{ services.<name>.creds.password }}` or `connectionUrl` that reads it carries the reference along instead of a value. Lando resolves it from the store when it creates the consuming container, not when it builds the plan, so the plan and its cache never hold the secret. Three operations preserve that: copying the value whole, concatenating it with text or other values, and `url.encodeComponent()`. A task or event command can copy the password whole, but not a `connectionUrl` that holds one; see [Use a database password in a command](../config/secrets-in-commands.mdx#use-a-database-password-in-a-command).
 
 Anything else needs the bytes at plan time, so `{{ upper(services.database.creds.password) }}` or `{{ length(services.database.creds.password) }}` fails the plan with `ConfigExpressionError` at that site, and the remediation names the three supported operations. Lint reports the same site with its path:
 
@@ -323,7 +345,7 @@ events:
 
 Run `lando start`, then `lando smoke`. The task fetches `https://url-tooling.lndo.site/`, or `https://url-tooling.lndo.site:8443/` when the router fell back to that port. `lando site-url` prints the same address from inside `web`, `lando site-host` prints `url-tooling.lndo.site`, and `lando site-origin` prints `https://url-tooling.lndo.site` with the port when there is one. `lando site-port` prints `443` or the fallback port, and `lando site-scheme` prints `https`. `lando site-address` prints both forms side by side, `https://url-tooling.lndo.site 443` or `https://url-tooling.lndo.site:8443 8443`.
 
-By the time the command runs, each fact is an ordinary string. Every helper and conditional test accepts it. That includes `publicPort`, which is text such as `8443`, not a number. Wrap it in `number()` to compare it numerically, for example `if: "{{ number(services.web.publicPort) != 443 }}"` on an event step that should only run when the router fell back. In shell text Lando quotes it as data, the same way it treats [invocation values](#use-invocation-values-in-tooling), and never parses it as another template.
+By the time the command runs, each fact is an ordinary string. Every helper and conditional test accepts it. That includes `publicPort`, which is text such as `8443`, not a number. Wrap it in `number()` to compare it numerically, for example `if: "{{ number(services.web.publicPort) != 443 }}"` on an event step that should only run when the router fell back. In shell text Lando binds it as data through a generated environment entry, the same way it treats [invocation values](#use-invocation-values-in-tooling), and never parses it as another template.
 
 The value is the address Lando last applied for the service's route, at the port the router recorded, not the Landofile as it reads now. After you change a route, run `lando start` before the URL changes. A service you removed from the Landofile keeps its old address until the next start, and one you added has none until then. It isn't a health check: Lando doesn't test that anything answers there.
 
@@ -343,13 +365,13 @@ A script declares the facts it needs in its front-matter `env` map and reads the
 
 Write the service name literally for a public route fact. The `{{ service.url }}`, `{{ service.hostname }}`, `{{ service.origin }}`, `{{ service.publicPort }}`, and `{{ service.scheme }}` shorthands only work in a service's `environment`. Tooling, events, and script `env` values also reject `services[vars.name].url`, a computed fact name, and a read of a whole `services.web` entry. A script `env` value admits nothing else: other scopes such as `{{ env.HOME }}`, `${NAME}` shell parameters, and `LANDO` or `LANDO_*` keys refuse when the script is read. In Landofile tooling and project events, a computed service name can select a named non-route fact, such as `{{ services[vars.name].port }}` for the selected service's container port.
 
-The fields that decide where a command runs (`service`, `user`, and `dir`) can't read a route fact directly or through a var's default. If the caller supplies that var, Lando uses the supplied value without checking its default for placement. `lando app:config:lint` still checks the authored default. `for` selectors, event `task` and `command` IDs, inputs passed to a Lando command, and include conditions can't read a route fact either.
+The fields that decide where a command runs (`service`, `user`, and `dir`) can't read a route fact directly or through a var's default. If the caller supplies that var, Lando uses the supplied value without checking its default for placement. `lando app:config:lint` still checks the authored default. `for` selectors, event `task` and `lando` IDs, inputs passed to a Lando command, and include conditions can't read a route fact either.
 
 ### Pick an event that has a URL
 
 A URL exists only while the app is serving. Steps in `post-start`, `post-restart`, and `post-rebuild` read the new address. Steps in `pre-stop`, `pre-restart`, `pre-rebuild`, and `pre-destroy` read the address the app is about to leave.
 
-`pre-init`, `post-init`, and `pre-start` run before start applies the app's routes, and `post-stop` and `post-destroy` run once the app is no longer serving, so a step there that reads the URL fails when the event runs. That includes a `task:` or `command:` step whose target reads it. Lint reports direct project-event reads ahead of time with reason `event-phase`. See [Landofile events](./events.mdx) for what a failed step does to each command.
+`pre-init`, `post-init`, and `pre-start` run before start applies the app's routes, and `post-stop` and `post-destroy` run once the app is no longer serving, so a step there that reads the URL fails when the event runs. That includes a `task:` or `lando:` step whose target reads it. Lint reports direct project-event reads ahead of time with reason `event-phase`. See [Landofile events](./events.mdx) for what a failed step does to each command.
 
 ### When a URL can't be resolved
 
@@ -376,11 +398,11 @@ An event resolves each step's URLs as that step runs, so earlier steps may alrea
 
 Tooling command text, var definitions, and step overrides can read `flags`, `args`, `raw`, and `task` when the task runs. Lando binds declared inputs first, so `{{ flags.name }}` reads the validated value and `{{ default(args.label, 'latest') }}` handles an omitted optional argument. `task` has `name`, `subnamespace`, `commandNamespace`, and `canonicalId`; for `app:db:dump` these are `db:dump`, `db`, `app`, and `app:db:dump`. `raw` is the passthrough argument array for tasks with no declared flags or args.
 
-Invocation values are data in shell text, including `task`, event payloads, loop `item` and `key`, computed vars, and caller overrides. A literal var becomes data when its recorded definition reads invocation data, even through helpers or other vars. Lando quotes data for the current shell context and never parses a substituted value as another template. Load-time scopes such as `env`, `host`, and `app`, and literal vars independent of invocation input, remain authored command text.
+Invocation values are data in shell text, including `task`, event payloads, loop `item` and `key`, computed vars, and caller overrides. A literal var becomes data when its recorded definition reads invocation data, even through helpers or other vars. Lando binds each value through a generated `LANDO_BOUND_VALUE_*` environment entry and references that entry from the command text, so the value bytes never enter the script and a substituted value is never parsed as another template. Load-time scopes such as `env`, `host`, and `app`, and literal vars independent of invocation input, remain authored command text.
 
-Place `{{ raw }}` alone in an unquoted argument word after the executable. Its elements become separate arguments, preserving empty elements. An argv-list element exactly equal to `{{ raw }}` splices the tail. Other argv elements receive scalar values without shell escaping. Lando forwards only unconsumed input, so using `flags.name` does not suppress an unrelated declared `--verbose`.
+Place `{{ raw }}` alone in an unquoted argument word after the executable. Its elements become separate arguments through their own generated entries, preserving empty elements; a nonbreaking space is a word character, not a shell separator. An argv-list element exactly equal to `{{ raw }}` splices the tail. Other argv elements receive scalar values without shell escaping. Lando forwards only unconsumed input, so using `flags.name` does not suppress an unrelated declared `--verbose`.
 
-Data binding is refused inside backticks, here-documents, arithmetic, parameter expansions, and dollar-prefixed quotes. It also cannot make an argument safe for a program that interprets code: `sh -c "{{ flags.code }}"` still executes the supplied code. See [Use inputs in the command](../tooling/flags-and-args.mdx#use-inputs-in-the-command) for empty-word rules, forwarding, and complete examples.
+Data binding is refused inside backticks, here-documents, arithmetic (`$((...))`, `$[...]`, or `((...))` at command start), `[[ ... ]]` conditionals, parameter expansions, comments, and dollar-prefixed quotes, and after a preceding unescaped dollar. A `:host` command follows Bun Shell's comment and line-continuation rules, while a container command follows POSIX `sh`. It also cannot make an argument safe for a program that interprets code: `sh -c "{{ flags.code }}"` still executes the supplied code. See [Use inputs in the command](../tooling/flags-and-args.mdx#use-inputs-in-the-command) for empty-word rules, forwarding, and complete examples.
 
 The invocation scopes `service`, `sources`, `generates`, `checksum`, and `timestamp` are not implemented. A reference fails loading with `NotImplementedError` naming the scope, authored path, and available alternatives. `lando app:config:lint` lists every such reference at its path, line, and column.
 
@@ -424,7 +446,7 @@ A `service: ":host"` command is the exception. It runs in Lando's Bun Shell, whi
 
 Lando never expands a bare `$NAME` in a Landofile value. `command: echo $HOME` reaches the service shell as written, and that shell expands it. At a field that takes a boolean or a number, the text is still text: `init: $INIT` is the string `$INIT`, not your host's `INIT`, so validation fails at `services.web.init`. `lando app:config:lint` reports it once, with the suggestion `Lando reads $INIT as literal text. Write "{{ boolean(env.INIT) }}" to read the host value.` Read a host variable into a typed field with `"{{ boolean(env.INIT) }}"` or `"{{ number(env.PORT) }}"`, quoted so YAML reads the expression as text.
 
-At a text field the text stays as written. When the field rejects it, the fix rewrites the whole value: `ports: ["$PORT:80"]` fails with `Write "{{ env.PORT }}:80" to read the host value.`, and `image: node:$NODE_VERSION` fails with `Write "node:{{ env.NODE_VERSION }}" to read the host value.` When the field accepts the string, as in `environment: {DB_HOST: $DB_HOST}`, lint warns instead. See [Bare variables copied from Compose](./config-lint.mdx#bare-variables-copied-from-compose) for the fields it checks.
+At a text field the text stays as written. When the field rejects it, the fix rewrites the whole value: `ports: ["$PORT:80"]` fails with `Write "{{ env.PORT }}:80" to read the host value.`, and `image: node:$NODE_VERSION` fails with `Write "node:{{ env.NODE_VERSION }}" to read the host value.` When the field accepts the string, as when `environment` sets `DB_HOST: $DB_HOST`, lint warns instead. See [Bare variables copied from Compose](./config-lint.mdx#bare-variables-copied-from-compose) for the fields it checks.
 
 ## Write text inside an expression
 
@@ -442,7 +464,7 @@ Write a number in an expression as plain decimal digits, like `8080`, `-1`, or `
 
 ## Find a bad expression
 
-A plan-time expression that points at nothing, like `{{ app.nope }}`, fails with `ConfigExpressionError` and the message `Expression resolved to a missing value.` The `lando app:cache:refresh` error does not say where. Run lint to get the YAML path:
+If a plan-time expression reads a missing value, Lando names the reference, such as `app.nope`. Run lint to find the YAML path:
 
 ```sh
 lando app:config:lint --format=json
@@ -735,7 +757,7 @@ expect(JSON.parse(run.stdout).result.violations).toEqual([
   refused(
     ["services", "app", "environment", "OS"],
     'Expression scope "host" is not available at this field.',
-    "Scopes this field can read: app, proxy, recipe, env, services, secrets.",
+    "Scopes this field can read: app, router, recipe, env, services, secrets.",
   ),
 ]);
 }`} />
@@ -751,7 +773,7 @@ expect(JSON.parse(run.stdout).result.violations).toEqual([
     </Step>
     <Step name="refresh-missing-value">
       <Run command="lando app:cache:refresh" expectExit={1} />
-      <Verify errorTag="ConfigExpressionError" expect={{ regex: "Expression resolved to a missing value" }} />
+      <Verify errorTag="ConfigExpressionError" expect={{ regex: "app\\.nope" }} />
     </Step>
     <Step name="lint-missing-value">
       <Run command="lando app:config:lint --format=json" expectExit={1} />
@@ -889,6 +911,30 @@ expect(JSON.parse(lint.stdout).result.violations).toEqual([
 const config = yield* context.runCli("lando app:config --format=json");
 expect(config.exitCode).toBe(1);
 expect(config.stdout).toContain("{{ boolean(env.INIT) }}");
+}`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="missing-include-environment" render={false} reason="An include condition reports the missing host variable and its fallback">
+    <Step name="check-missing-include-variable">
+      <Run runtime="library" displayCode="lando app:config --format=json" code={`{
+yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), [
+  "name: missing-include-environment",
+  "includes:",
+  "  - source: ./optional.yml",
+  "    when: >-",
+  "      {{ eq(env.LANDO_EXPRESSIONS_UNSET, '1') }}",
+].join("\n") + "\n"));
+const run = yield* context.runCli("lando app:config --format=json", { env: { LANDO_EXPRESSIONS_UNSET: undefined } });
+expect(run.exitCode, run.stdout).toBe(1);
+const { error } = JSON.parse(run.stdout);
+expect(error).toMatchObject({
+  _tag: "ConfigExpressionError",
+  path: ["includes", 0, "when"],
+  missingValue: "env.LANDO_EXPRESSIONS_UNSET",
+});
+expect(error.message).toContain("env.LANDO_EXPRESSIONS_UNSET");
+expect(error.remediation).toContain("default(env.LANDO_EXPRESSIONS_UNSET, '0')");
 }`} />
     </Step>
   </Scenario>
@@ -1108,9 +1154,10 @@ yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), [
   "services:",
   "  app:",
   '    type: "node:22"',
-  "toolingIncludes:",
-  "  ops:",
-  "    file: ./ops.lando.tasks.yml",
+  "includes:",
+  "  - source: ./ops.lando.tasks.yml",
+  "    kind: tooling",
+  "    namespace: ops",
   "",
 ].join("\n")));
 yield* Effect.promise(() => Bun.write(join(context.testDir, "ops.lando.tasks.yml"), [
@@ -1163,7 +1210,7 @@ expect(JSON.parse(run.stdout).result.violations).toEqual([
     </Step>
     <Step name="refresh-missing-creds">
       <Run command="lando app:cache:refresh" expectExit={1} />
-      <Verify errorTag="ConfigExpressionError" expect={{ regex: "Expression resolved to a missing value" }} />
+      <Verify errorTag="ConfigExpressionError" expect={{ regex: "services\\.db\\.creds\\.user" }} />
     </Step>
     <Step name="lint-missing-creds">
       <Run command="lando app:config:lint --format=json" expectExit={1} />
@@ -1174,6 +1221,21 @@ expect(JSON.parse(run.stdout).result.violations).toEqual([
       <Cleanup />
     </Step>
   </Scenario>
+
+  <Scenario id="no-connection-url-names-the-parts" render={false} reason="A type without a standard URL fails with the credentials and port to build one from">
+    <Step name="scaffold-no-connection-url">
+      <UseFixture name="expressions-no-connection-url" />
+    </Step>
+    <Step name="refresh-no-connection-url">
+      <Run command="lando app:cache:refresh" expectExit={1} />
+      <Verify errorTag="ConfigExpressionError" expect={{ regex: "services\\.queue\\.connectionUrl" }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "services\\.queue\\.creds and services\\.queue\\.port" } }} />
+    </Step>
+    <Step name="cleanup-no-connection-url">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
   <Scenario id="service-port-launcher-and-peer-environment" render={false} reason="Check lint and cache refresh without containers; the planner test reads this same fixture and asserts the exact argv, probe command, and peer environment value.">
     <Step name="scaffold-service-port">
       <UseFixture name="expressions-service-port" />

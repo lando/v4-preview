@@ -7,15 +7,12 @@
  * app owner (not the app name) keeps two apps that share a name apart and keeps
  * the files stable across a rename.
  */
-import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { makeLandoPaths } from "@lando/paths";
-import { orDieWithRole } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
-import { commandWarningEvent } from "@lando/sdk/events";
-import { EventService, PathsService } from "@lando/sdk/services";
-import { DateTime, Effect, Option } from "effect";
+import { PathsService } from "@lando/sdk/services";
+import { Effect, Option } from "effect";
 
 export const serviceCertificatesOwnerDir = (certsDir: string, ownerKey: string): string =>
   join(certsDir, "services", ownerKey);
@@ -65,33 +62,4 @@ export const localCaBundlePath = (localCaPath: string, injectedDigests: Readonly
 export const resolveCertsDir = Effect.fnUntraced(function* () {
   const paths = yield* Effect.serviceOption(PathsService);
   return Option.isSome(paths) ? paths.value.certsDir : makeLandoPaths().certsDir;
-});
-
-/**
- * Remove one owner's generated leaf material after its teardown succeeded.
- * A failure leaves private key material behind, so it is reported, not hidden.
- */
-export const removeServiceCertificates = Effect.fn("ServiceCertificates.remove")(function* (
-  ownerKey: string,
-) {
-  const dir = serviceCertificatesOwnerDir(yield* resolveCertsDir(), ownerKey);
-  const removed = yield* Effect.tryPromise(() => rm(dir, { recursive: true, force: true })).pipe(
-    Effect.as(true),
-    Effect.catch(() => Effect.succeed(false)),
-  );
-  if (removed) return;
-  const events = yield* EventService;
-  yield* events
-    .publish(
-      commandWarningEvent(
-        {
-          code: "LANDO_SERVICE_CERTIFICATES_NOT_REMOVED",
-          message: `Unable to remove generated service certificates at ${dir}.`,
-          remediation: "Remove that directory manually.",
-          context: { path: dir },
-        },
-        DateTime.nowUnsafe(),
-      ),
-    )
-    .pipe(orDieWithRole("cleanup"));
 });

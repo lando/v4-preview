@@ -1,15 +1,15 @@
+import { sitesUnder } from "@lando/landofile/compiled-sites";
 import { requiresProvider } from "@lando/landofile/tooling-normalize";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
   HostApprovalRequiredError,
   LandofileEventStepFailedError,
   ToolingCompileError,
-  type ToolingInputError,
 } from "@lando/sdk/errors";
 import type { ExpressionContext } from "@lando/sdk/expressions";
 import type { AppPlan, LandofileEventName, ToolingTaskShape } from "@lando/sdk/schema";
 import { LANDO_HOST_EVENT_ENV } from "@lando/sdk/schema";
-import type { TieredRedactionValues } from "@lando/sdk/secrets";
+import type { Redactor, TieredRedactionValues } from "@lando/sdk/secrets";
 // allow: SIZE_OK - leaf adapters share one private request-scoped redaction, output-tail, and failure context.
 import {
   type BuildOrchestrator,
@@ -25,10 +25,11 @@ import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-s
 import { Clock, type Context, Effect, Option, Result } from "effect";
 import { resolveConnectionClientTask } from "../planner/connection-client-task.ts";
 import { effectiveToolingForPlan, toolingSourcePathForPlan } from "../planner/effective-tooling.ts";
-import { invocationAuthorityForPlan, sitesUnder } from "../planner/invocation-authority.ts";
-import { missingProjectApproval } from "../project-approval/authorize.ts";
+import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
+import { ApprovalsSettled } from "../project-approval/authorize.ts";
 import { inlineScratchInvocation } from "../services/event-command-executor.ts";
 import { type EventRuntimeError, isEventRuntimeError } from "../tooling/event-errors.ts";
+import { checkToolingService } from "../tooling/service-target.ts";
 import type { ToolingStepLeaf } from "../tooling/step-program.ts";
 import type {
   ResolvedToolingCmdStepLeaf,
@@ -38,6 +39,7 @@ import type {
   ToolingStepRunners,
 } from "../tooling/step-runner.ts";
 import { runEphemeralEventInvocations } from "./event-ephemeral-step.ts";
+import { requireHostCommandStep, withHostStepApproval } from "./event-host-admission.ts";
 import { publishEventOutputProgress } from "./event-output-progress.ts";
 import { eventStepFailure, rememberEventStepSource, stepRetryRemediation } from "./event-step-failure.ts";
 import { eventStepLabel } from "./event-step-identity.ts";
@@ -49,6 +51,7 @@ import {
 } from "./event-step-output.ts";
 import { runBunShellTooling } from "./tooling-bun-script.ts";
 import {
+  type CompiledTooling,
   type PrepareContainerStep,
   compileToolingInvocations,
   executeToolingInvocations,
@@ -57,13 +60,10 @@ import { admitToolingTask } from "./tooling-input-admission.ts";
 import { prepareToolingInvocation } from "./tooling-prepare.ts";
 import { beginLiveToolingTree } from "./tooling-progress.ts";
 
-interface Redactor {
-  readonly redactString: (value: string) => string;
-  readonly redactPrefix: (value: string) => string;
-}
+type EventRedactor = Pick<Redactor, "redactString" | "redactPrefix">;
 
 interface EventRedactionScope {
-  readonly redactor: Redactor;
+  readonly redactor: EventRedactor;
   readonly redactionTokens: ReadonlyArray<string>;
   /** The scope's exact values, for the value layer that must run before output is framed. */
   readonly payloadValues: () => TieredRedactionValues;
@@ -79,9 +79,12 @@ export interface EventRedactionSources {
 
 interface EventRuntimeOptions {
   readonly plan: AppPlan;
+  readonly agentEnvAllowlist: ReadonlyArray<string>;
   readonly event: LandofileEventName;
   /** Service a bare project `cmd` step inherits; undefined keeps the primary service. */
-  readonly defaultService?: Result.Result<string | undefined, ToolingInputError>;
+  readonly defaultService?: CompiledTooling["bracketService"];
+  /** By project step index: the `for` items that were already skipped with a warning. */
+  readonly skippedItems?: ReadonlyMap<number, ReadonlySet<unknown>>;
   /** Prepares an idle container target before each container step, as a task body does. */
   readonly prepareContainerStep?: PrepareContainerStep<unknown>;
   /** Builds the service image an ephemeral `cmd` step's one-off container is created from. */
@@ -92,10 +95,9 @@ interface EventRuntimeOptions {
   readonly environmentResolver: Option.Option<Context.Service.Shape<typeof EnvironmentValueResolver>>;
   readonly hostRunner?: Context.Service.Shape<typeof ShellRunner>;
   readonly processRunner?: ProcessRunner["Service"];
-  readonly redactor: Redactor;
+  readonly redactor: EventRedactor;
   /** `env` maps hold env-style names; `input` holds command flags and args, named like config fields. */
   readonly redactorFor: (sources: EventRedactionSources) => Effect.Effect<EventRedactionScope>;
-  readonly approveHostEvent?: (index: number) => Effect.Effect<void, HostApprovalRequiredError>;
   readonly runCanonical: (
     leaf: ResolvedToolingCommandStepLeaf,
     redactionTokens: ReadonlyArray<string>,
@@ -106,7 +108,7 @@ interface EventLeafResult {
   readonly leaf: ResolvedToolingStepLeaf;
   readonly startedAt: number;
   readonly result: ToolingEngineResult;
-  readonly redactor: Redactor;
+  readonly redactor: EventRedactor;
   readonly payloadValues: () => TieredRedactionValues;
   /** Bounded copy of output that a live sink already delivered; the result holds none of it. */
   readonly streamedTail?: EventStepOutputTail;
@@ -212,7 +214,6 @@ const runInvocation = Effect.fnUntraced(function* (
   } = {},
 ) {
   const runtime = yield* toolingRuntime(tool);
-  const scratch = yield* inlineScratchInvocation(options.plan);
   const compiled =
     invocationOptions.compiled ??
     (yield* compileToolingInvocations({
@@ -228,7 +229,7 @@ const runInvocation = Effect.fnUntraced(function* (
         path: toolingSourcePathForPlan(options.plan, tool),
         task: tool,
       },
-      ...(scratch === undefined ? {} : { agentEnvAllowlist: scratch.agentEnvAllowlist }),
+      agentEnvAllowlist: options.agentEnvAllowlist,
       ...(invocationOptions.user === undefined ? {} : { user: invocationOptions.user }),
       ...(invocationOptions.env === undefined ? {} : { env: invocationOptions.env }),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
@@ -280,6 +281,21 @@ const runInvocation = Effect.fnUntraced(function* (
 const runCmd = Effect.fnUntraced(function* (options: EventRuntimeOptions, leaf: ResolvedToolingCmdStepLeaf) {
   const startedAt = yield* Clock.currentTimeMillis;
   const { redactor, redactionTokens, payloadValues } = yield* options.redactorFor({ env: [leaf.env] });
+  yield* Effect.fromResult(
+    checkToolingService(options.plan, {
+      tool: options.event,
+      service: leaf.service,
+      selection: {
+        path: leaf.serviceSite?.source.path ?? [
+          leaf.source === "host" ? "hostEvents" : "events",
+          options.event,
+          leaf.authoredIndex,
+          "service",
+        ],
+        template: leaf.serviceSite?.template,
+      },
+    }),
+  ).pipe(mapFailures((error) => stepFailure({ ...options, redactor }, leaf, error)));
   const env = hostEventChildEnv(leaf.source, leaf.env, leaf.service);
   const task: ToolingTaskShape = {
     cmd: leaf.command,
@@ -292,16 +308,7 @@ const runCmd = Effect.fnUntraced(function* (options: EventRuntimeOptions, leaf: 
           authorizeHost:
             leaf.source === "host"
               ? Effect.void
-              : (options.approveHostEvent?.(leaf.authoredIndex) ??
-                Effect.fail(
-                  missingProjectApproval(options.plan.root, [
-                    {
-                      kind: "event-command",
-                      file: options.plan.metadata.source,
-                      path: ["events", options.event, leaf.authoredIndex],
-                    },
-                  ]),
-                )),
+              : requireHostCommandStep(options.plan, options.event, leaf.authoredIndex),
         }
       : {}),
     ...(leaf.user === undefined ? {} : { user: leaf.user }),
@@ -339,6 +346,7 @@ const runTask = Effect.fnUntraced(function* (
     const script = yield* runBunShellTooling(
       {
         name: leaf.task,
+        yes: leaf.flags?.yes,
         cwd: String(options.plan.root),
         plan: options.plan,
         ...(options.signal === undefined ? {} : { signal: options.signal }),
@@ -379,8 +387,9 @@ const runTask = Effect.fnUntraced(function* (
     name: leaf.task,
     lookupKey: leaf.task,
     task: client.task,
+    yes: leaf.flags?.yes,
     source: { path: toolingSourcePathForPlan(options.plan, leaf.task), task: leaf.task },
-    ...(scratch === undefined ? {} : { agentEnvAllowlist: scratch.agentEnvAllowlist }),
+    agentEnvAllowlist: options.agentEnvAllowlist,
     ...(options.signal === undefined ? {} : { signal: options.signal }),
   };
   const runtime = yield* toolingRuntime(leaf.task);
@@ -389,6 +398,7 @@ const runTask = Effect.fnUntraced(function* (
     options: compileOptions,
     sites: client.sites,
     context,
+    eventData: leaf.eventData,
   }).pipe(
     Effect.provideService(ToolingEngine, runtime.engine),
     Effect.provideService(RuntimeProviderRegistry, runtime.registry),
@@ -460,9 +470,13 @@ export const makeEventStepRunners = (
           ).pipe(
             mapFailures((error) => (isEventRuntimeError(error) ? error : stepFailure(options, leaf, error))),
             Effect.flatMap((execution) => finish(options, execution)),
+            // Another app that a step of the user's own starts may still ask.
+            leaf.source === "project" ? Effect.provideService(ApprovalsSettled, true) : (step) => step,
           ),
     );
   return {
+    skips: (leaf, { key }) =>
+      leaf.source === "project" && options.skippedItems?.get(leaf.authoredIndex)?.has(key) === true,
     runCmd: (leaf) => {
       const inherited =
         leaf.service === undefined && leaf.source === "project" ? options.defaultService : undefined;
@@ -481,7 +495,9 @@ export const makeEventStepRunners = (
                 tool: options.event,
               }),
             )
-          : runTask(options, leaf, context).pipe(Effect.provideService(ProcessRunner, options.processRunner)),
+          : withHostStepApproval(options.plan, options.event, leaf, (approved) =>
+              runTask(options, approved, context),
+            ).pipe(Effect.provideService(ProcessRunner, options.processRunner)),
       ),
     runCommand: (leaf) =>
       checked(
@@ -490,7 +506,9 @@ export const makeEventStepRunners = (
           Effect.flatMap((startedAt) =>
             options.redactorFor({ input: [leaf.flags, leaf.args], directTokens: leaf.raw }).pipe(
               Effect.flatMap(({ redactor, redactionTokens, payloadValues }) =>
-                options.runCanonical(leaf, redactionTokens).pipe(
+                withHostStepApproval(options.plan, options.event, leaf, (approved) =>
+                  options.runCanonical(approved, redactionTokens),
+                ).pipe(
                   mapFailures((error) =>
                     isEventRuntimeError(error) ? error : stepFailure({ ...options, redactor }, leaf, error),
                   ),
@@ -501,7 +519,7 @@ export const makeEventStepRunners = (
           ),
         ),
       ),
-    present: (execution) => publish(options, execution.result),
+    present: ({ result }) => publish(options, result),
     mapLeafError: (leaf, error) => (isEventRuntimeError(error) ? error : stepFailure(options, leaf, error)),
   };
 };

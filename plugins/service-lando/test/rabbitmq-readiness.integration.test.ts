@@ -4,7 +4,7 @@ import { basename } from "node:path";
 import { serviceContainerName } from "@lando/container-runtime/plan";
 import { compileServiceProbe } from "@lando/container-runtime/service-probe";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
-import { PortablePath, ServiceName, normalizeAppSlug } from "@lando/sdk/schema";
+import { AbsolutePath, PortablePath, ServiceName, normalizeAppSlug } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import { rabbitmq3ServiceType, rabbitmqServiceType } from "../src/services/rabbitmq.ts";
 import { composeCatalogConfigPlan } from "./support/catalog-config-app.ts";
@@ -44,7 +44,7 @@ describe("RabbitMQ cookie-safe readiness", () => {
             yield* Effect.promise(() => chmod(wrapper, 0o755));
             const composed = yield* composeCatalogConfigPlan({
               serviceType: input.type,
-              slug: normalizeAppSlug(basename(appRoot), appRoot),
+              slug: normalizeAppSlug(basename(appRoot), AbsolutePath.make(appRoot)),
               serviceName: "queue",
               appRoot,
               service: { type: input.type.id, port: input.port },
@@ -113,7 +113,7 @@ describe("RabbitMQ cookie-safe readiness", () => {
                 expect((yield* app.exec("queue", healthcheck)).exitCode).not.toBe(0);
                 const blocked = yield* app.exec("queue", readiness);
                 expect(blocked.exitCode).toBe(1);
-                expect(blocked.stderr.trim()).toMatch(/^Lando's TCP probe could not connect to .+:\d+$/);
+                expect(blocked.stderr.trim()).toBe("connection refused");
                 // Then: no probe creates the broker's cookie during the dangerous window.
                 const cookieAbsent = yield* app.exec("queue", [
                   "test",

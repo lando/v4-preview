@@ -1,36 +1,32 @@
-import { resolve } from "node:path";
 import { checkApp } from "@lando/engine/operations/check";
-import { destroyApp, destroyAppAtRoot } from "@lando/engine/operations/destroy";
 import { infoApp } from "@lando/engine/operations/info";
+import { previewAppChanges } from "@lando/engine/operations/preview-changes";
 import { rebuildApp } from "@lando/engine/operations/rebuild";
 import { restartApp } from "@lando/engine/operations/restart";
 import { startApp } from "@lando/engine/operations/start";
-import { withIncompleteStartNotice } from "@lando/engine/operations/start-incomplete-notice";
 import { stopApp } from "@lando/engine/operations/stop";
 import type { McpCommandSpec } from "@lando/mcp/registry";
 import { CommandInputValidationError } from "@lando/sdk/errors";
 import {
   CheckAppResult,
-  DestroyAppResult,
   InfoAppResult,
-  ProviderId,
+  PreviewAppResult,
   RebuildAppResult,
   RestartAppResult,
   StartAppResult,
   StopAppResult,
   StreamFrame,
 } from "@lando/sdk/schema";
-import { Effect } from "effect";
-import { CliInvocation } from "../../runtime/invocation-context";
+import { Effect, Schema } from "effect";
 import { builtInMeta } from "../built-in-command-meta";
 import {
   type AppCacheRefreshResult,
   AppCacheRefreshResultSchema,
+  buildAppCacheRefreshDocument,
   refreshAppCache,
-  renderAppCacheRefreshResult,
+  renderPlainAppCacheRefreshResult,
 } from "../commands/app-cache-refresh";
-import { renderCheckAppResult } from "../commands/check";
-import { renderDestroyAppResult } from "../commands/destroy";
+import { buildCheckSummary, renderPlainCheckAppResult } from "../commands/check";
 import { renderInfoAppResult } from "../commands/info-render";
 import {
   type OpenAppResult,
@@ -40,29 +36,55 @@ import {
   renderOpenAppResult,
 } from "../commands/open";
 import { validateOpenSelection } from "../commands/open-input";
-import { renderRebuildAppResult } from "../commands/rebuild";
+import { renderPreviewAppResult } from "../commands/preview-changes";
+import { renderPlainRebuildAppResult } from "../commands/rebuild";
 import { renderRestartAppResult } from "../commands/restart";
 import { publishShutdownWarnings } from "../commands/shutdown-summary";
-import { renderStartAppResult } from "../commands/start-result";
-import { renderStopAppResult } from "../commands/stop";
-import { requireConfirmation } from "../require-confirmation";
+import { buildStartSummary, renderPlainStartAppResult } from "../commands/start-result";
+import { buildStopAppDocument, renderPlainStopAppResult } from "../commands/stop";
+import { maskedResultText } from "../diagnostic-report";
+import { uiDocumentResult } from "../renderer-boundary";
+import { confirmCommand } from "../require-confirmation";
+import { withRestorePointOffer } from "../restore-point-offer";
 import type { LandoCommandSpec } from "../spec/command-spec";
-import {
-  booleanFlag,
-  serviceNamesFlag,
-  specFlagsOf,
-  stringArrayFlag,
-  stringFlag,
-} from "../spec/input-coercion";
+import { booleanFlag, serviceNamesFlag, specFlagsOf, stringArrayFlag } from "../spec/input-coercion";
 import { activationOptionsFromInput, prepareWebInfo, prepareWebStart } from "./app-lifecycle-input";
+
+const isPreview = (input: unknown): boolean => booleanFlag(specFlagsOf(input), "dry-run");
 
 export const startOptionsFromInput = (input: unknown): NonNullable<Parameters<typeof startApp>[0]> => ({
   ...activationOptionsFromInput(input),
   ...(booleanFlag(specFlagsOf(input), "park") ? { park: true } : {}),
 });
 
+/** Only the stored data says whether a restore point is needed, and a preview does not read it. */
+const restorePointPreviewConflict =
+  (command: "start" | "restart" | "rebuild") =>
+  (input: unknown): CommandInputValidationError | undefined =>
+    isPreview(input) && stringArrayFlag(specFlagsOf(input), "restore-point").length > 0
+      ? new CommandInputValidationError({
+          target: `app:${command}`,
+          field: "restore-point",
+          kind: "flag",
+          reason: "conflict",
+          message: `lando ${command}: --restore-point cannot be combined with --dry-run.`,
+          remediation: `Remove --restore-point to preview the ${command}, or remove --dry-run to run it.`,
+        })
+      : undefined;
+
 const validateStartInput = (input: unknown): CommandInputValidationError | undefined => {
+  const conflict = restorePointPreviewConflict("start")(input);
+  if (conflict !== undefined) return conflict;
   const options = startOptionsFromInput(input);
+  if (isPreview(input) && booleanFlag(specFlagsOf(input), "web"))
+    return new CommandInputValidationError({
+      target: "app:start",
+      field: "web",
+      kind: "flag",
+      reason: "conflict",
+      message: "lando start: --web cannot be combined with --dry-run.",
+      remediation: "Remove --web to preview the start, or remove --dry-run to start the app.",
+    });
   return options.park === true && options.services === undefined
     ? new CommandInputValidationError({
         target: "app:start",
@@ -77,8 +99,9 @@ const validateStartInput = (input: unknown): CommandInputValidationError | undef
 
 const runStartCommand = (input: unknown) => {
   const options = startOptionsFromInput(input);
-  return withIncompleteStartNotice(
-    Effect.andThen(refreshAppCache({ capabilities: "live" }), startApp(options)),
+  return withRestorePointOffer(
+    input,
+    Effect.andThen(refreshAppCache({ capabilities: "live", purpose: "create" }), startApp(options)),
     {
       verb: "start",
       ...(options.services === undefined ? {} : { services: options.services }),
@@ -89,17 +112,27 @@ const runStartCommand = (input: unknown) => {
 
 export const startSpec = {
   ...builtInMeta("app:start"),
-  resultSchema: StartAppResult,
+  // The preview comes first: only it has the required `dryRun`.
+  resultSchema: Schema.Union([PreviewAppResult, StartAppResult]),
   streaming: StreamFrame,
   validateInput: validateStartInput,
   bindInput: (input) => {
     const error = validateStartInput(input);
     return error === undefined ? Effect.succeed(input) : Effect.fail(error);
   },
-  run: runStartCommand,
+  run: Effect.fnUntraced(function* (input: unknown) {
+    return isPreview(input)
+      ? yield* previewAppChanges({ operation: "start", ...startOptionsFromInput(input) })
+      : yield* runStartCommand(input);
+  }),
   prepareExecution: prepareWebStart(runStartCommand),
-  render: (result, _input, ctx) => renderStartAppResult(result, ctx),
-} satisfies LandoCommandSpec<StartAppResult> & Pick<McpCommandSpec, "bindInput">;
+  render: (result) =>
+    "dryRun" in result
+      ? renderPreviewAppResult(result)
+      : uiDocumentResult(buildStartSummary(result), () => renderPlainStartAppResult(result), {
+          leadingNewline: true,
+        }),
+} satisfies LandoCommandSpec<PreviewAppResult | StartAppResult> & Pick<McpCommandSpec, "bindInput">;
 
 export const stopOptionsFromInput = (input: unknown): NonNullable<Parameters<typeof stopApp>[0]> => {
   const services = serviceNamesFlag(specFlagsOf(input));
@@ -110,7 +143,7 @@ export const stopSpec: LandoCommandSpec<StopAppResult> = {
   ...builtInMeta("app:stop"),
   resultSchema: StopAppResult,
   run: (input) => stopApp(stopOptionsFromInput(input)).pipe(Effect.tap(publishShutdownWarnings)),
-  render: (result) => renderStopAppResult(result),
+  render: (result) => uiDocumentResult(buildStopAppDocument(result), () => renderPlainStopAppResult(result)),
 };
 
 export const restartOptionsFromInput = (input: unknown): NonNullable<Parameters<typeof restartApp>[0]> =>
@@ -118,38 +151,58 @@ export const restartOptionsFromInput = (input: unknown): NonNullable<Parameters<
 
 export const restartSpec = {
   ...builtInMeta("app:restart"),
-  resultSchema: RestartAppResult,
-  run: (input) => {
+  resultSchema: Schema.Union([PreviewAppResult, RestartAppResult]),
+  validateInput: restorePointPreviewConflict("restart"),
+  run: (input: unknown) => {
     const options = restartOptionsFromInput(input);
-    return withIncompleteStartNotice(
-      Effect.andThen(refreshAppCache({ capabilities: "live" }), restartApp(options)),
+    if (isPreview(input)) return previewAppChanges({ operation: "restart", ...options });
+    return withRestorePointOffer(
+      input,
+      Effect.andThen(refreshAppCache({ capabilities: "live", purpose: "create" }), restartApp(options)),
       {
         verb: "restart",
         ...(options.services === undefined ? {} : { services: options.services }),
       },
     );
   },
-  render: (result, _input, ctx) => renderRestartAppResult(result, ctx),
-} satisfies LandoCommandSpec<RestartAppResult>;
+  render: (result, _input, ctx) =>
+    "dryRun" in result ? renderPreviewAppResult(result) : renderRestartAppResult(result, ctx),
+} satisfies LandoCommandSpec<PreviewAppResult | RestartAppResult>;
 
 export const rebuildOptionsFromInput = (input: unknown): NonNullable<Parameters<typeof rebuildApp>[0]> =>
   activationOptionsFromInput(input);
 
-const rebuildConfirmationMessage = (services: ReadonlyArray<string> | undefined): string => {
+const rebuildQuestion = (services: ReadonlyArray<string> | undefined) => {
   const target =
     services === undefined ? "this app" : `services ${services.join(", ")} and their prerequisites`;
-  return `Rebuild ${target}? This recreates containers and discards anything not in the Landofile or a volume.`;
+  return {
+    message: `Rebuild ${target}? This recreates containers and discards anything not in the Landofile or a volume.`,
+    steps:
+      services === undefined
+        ? ["Delete and recreate the containers of this app. Files kept only inside them are lost."]
+        : [
+            ...services.map(
+              (service) =>
+                `Delete and recreate the ${service} container. Files kept only inside it are lost.`,
+            ),
+            `Delete and recreate the containers of the services ${services.length === 1 ? "it depends" : "they depend"} on. Files kept only inside them are lost.`,
+          ],
+  };
 };
 
 export const runRebuildCommand = Effect.fn("RebuildCommand.run")(function* (input: unknown) {
-  const flags = specFlagsOf(input);
   const options = rebuildOptionsFromInput(input);
-  const yes = booleanFlag(flags, "yes");
-  yield* requireConfirmation({ yes, message: rebuildConfirmationMessage(options.services) });
-  return yield* withIncompleteStartNotice(
-    Effect.andThen(refreshAppCache({ capabilities: "live" }), rebuildApp(options)),
+  if (isPreview(input)) return yield* previewAppChanges({ operation: "rebuild", ...options });
+  yield* confirmCommand(input, {
+    commandId: "app:rebuild",
+    ...rebuildQuestion(options.services),
+  });
+  return yield* withRestorePointOffer(
+    input,
+    Effect.andThen(refreshAppCache({ capabilities: "live", purpose: "create" }), rebuildApp(options)),
     {
       verb: "rebuild",
+      ...(booleanFlag(specFlagsOf(input), "yes") ? { yes: true } : {}),
       ...(options.services === undefined ? {} : { services: options.services }),
     },
   );
@@ -157,60 +210,17 @@ export const runRebuildCommand = Effect.fn("RebuildCommand.run")(function* (inpu
 
 export const rebuildSpec = {
   ...builtInMeta("app:rebuild"),
-  resultSchema: RebuildAppResult,
+  resultSchema: Schema.Union([PreviewAppResult, RebuildAppResult]),
   streaming: StreamFrame,
+  validateInput: restorePointPreviewConflict("rebuild"),
   run: runRebuildCommand,
-  render: (result, _input, ctx) => renderRebuildAppResult(result, ctx),
-} satisfies LandoCommandSpec<RebuildAppResult>;
-
-const destroyConfirmation = (
-  root: string | undefined,
-  deletes: { readonly volumes: boolean; readonly snapshots: boolean; readonly caches: boolean },
-): string => {
-  const items = [
-    "containers",
-    ...(deletes.volumes ? ["data volumes"] : []),
-    ...(deletes.snapshots ? ["snapshots"] : []),
-    ...(deletes.caches ? ["cache volumes", "built images"] : []),
-  ];
-  const list = items.length === 1 ? items[0] : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
-  const subject = root === undefined ? `this app's ${list}` : `the ${list} left by ${root}`;
-  return `Delete ${subject}?${deletes.volumes ? "" : " Named data volumes are kept."}`;
-};
-
-export const runDestroyCommand = Effect.fn("DestroyCommand.run")(function* (input: unknown) {
-  const flags = specFlagsOf(input);
-  const volumes = booleanFlag(flags, "volumes") || booleanFlag(flags, "purge");
-  const rootFlag = stringFlag(flags, "root");
-  const root = rootFlag === undefined ? undefined : resolve((yield* CliInvocation).cwd, rootFlag);
-  yield* requireConfirmation({
-    yes: booleanFlag(flags, "yes"),
-    message: destroyConfirmation(root, {
-      volumes,
-      snapshots: booleanFlag(flags, "purge"),
-      caches: booleanFlag(flags, "purge-caches"),
-    }),
-  });
-  const options = {
-    ...(stringFlag(flags, "provider") === undefined
-      ? {}
-      : { providerId: ProviderId.make(stringFlag(flags, "provider") ?? "") }),
-    volumes,
-    purgeCaches: booleanFlag(flags, "purge-caches"),
-    purgeSnapshots: booleanFlag(flags, "purge"),
-    yes: booleanFlag(flags, "yes"),
-  };
-  const result = yield* root === undefined ? destroyApp(options) : destroyAppAtRoot(root, options);
-  yield* publishShutdownWarnings(result);
-  return result;
-});
-
-export const destroySpec: LandoCommandSpec<DestroyAppResult> = {
-  ...builtInMeta("app:destroy"),
-  resultSchema: DestroyAppResult,
-  run: runDestroyCommand,
-  render: (result) => renderDestroyAppResult(result),
-};
+  render: (result) =>
+    "dryRun" in result
+      ? renderPreviewAppResult(result)
+      : uiDocumentResult(buildStartSummary(result, "rebuild"), () => renderPlainRebuildAppResult(result), {
+          leadingNewline: true,
+        }),
+} satisfies LandoCommandSpec<PreviewAppResult | RebuildAppResult>;
 
 export const infoOptionsFromInput = (input: unknown): NonNullable<Parameters<typeof infoApp>[0]> => {
   const flags = specFlagsOf(input);
@@ -227,7 +237,7 @@ export const infoSpec: LandoCommandSpec<InfoAppResult> = {
   resultSchema: InfoAppResult,
   run: (input) => infoApp(infoOptionsFromInput(input)),
   prepareExecution: prepareWebInfo(infoOptionsFromInput),
-  render: (result, _input, ctx) => renderInfoAppResult(result, ctx),
+  render: (_result, _input, ctx) => maskedResultText(renderInfoAppResult, ctx),
 };
 
 export const checkOptionsFromInput = (input: unknown): NonNullable<Parameters<typeof checkApp>[0]> => {
@@ -239,7 +249,10 @@ export const checkSpec: LandoCommandSpec<CheckAppResult> = {
   ...builtInMeta("app:check"),
   resultSchema: CheckAppResult,
   run: (input) => checkApp(checkOptionsFromInput(input)),
-  render: (result, _input, ctx) => renderCheckAppResult(result, ctx),
+  render: (result) =>
+    uiDocumentResult(buildCheckSummary(result), () => renderPlainCheckAppResult(result), {
+      leadingNewline: true,
+    }),
 };
 
 export const openSpec: LandoCommandSpec<OpenAppResult> = {
@@ -253,6 +266,7 @@ export const openSpec: LandoCommandSpec<OpenAppResult> = {
 export const appCacheRefreshSpec: LandoCommandSpec<AppCacheRefreshResult> = {
   ...builtInMeta("app:cache:refresh"),
   resultSchema: AppCacheRefreshResultSchema,
-  run: () => refreshAppCache({ capabilities: "declared-first" }),
-  render: (result) => renderAppCacheRefreshResult(result),
+  run: () => refreshAppCache({ capabilities: "declared-first", purpose: "create" }),
+  render: (result) =>
+    uiDocumentResult(buildAppCacheRefreshDocument(result), () => renderPlainAppCacheRefreshResult(result)),
 };

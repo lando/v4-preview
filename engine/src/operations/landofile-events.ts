@@ -3,9 +3,9 @@ import { presentLandofileLayers, representativeLandofileLayer } from "@lando/lan
 import { planRedactionValues } from "@lando/redaction/plan-values";
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
-import { LandofileEventsSkippedError } from "@lando/sdk/errors";
+import { LandofileEventsSkippedError, LandofileValidationError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
-import type { AppPlan, LandofileEventsOutcome } from "@lando/sdk/schema";
+import { type AppPlan, type LandofileEventsOutcome, formatValidationIssuePath } from "@lando/sdk/schema";
 import {
   AppPlanner,
   EventService,
@@ -13,7 +13,7 @@ import {
   LandofileService,
   type RuntimeProviderRegistry,
 } from "@lando/sdk/services";
-import { DateTime, Effect, Option, Result } from "effect";
+import { DateTime, Effect, Option, Result, Schema } from "effect";
 import { type ResolvedAppTarget, loadUserLandofileAt } from "../landofile/app-resolution.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import type { UnavailableTeardownStep } from "./events.ts";
@@ -35,8 +35,15 @@ const skip = (level: "info" | "warn", reason: string, detail?: string): Landofil
   ...(detail === undefined ? {} : { detail }),
 });
 
-const errorText = (error: unknown): string =>
-  (error instanceof Error ? error.message : String(error)).replace(/\.$/u, "");
+/** For a rejected Landofile, the first value to fix, since the error itself only counts them. */
+const errorText = (error: unknown): string => {
+  const [issue, ...others] = Schema.is(LandofileValidationError)(error) ? error.issues : [];
+  const message = issue?.message ?? (error instanceof Error ? error.message : String(error));
+  const at =
+    issue === undefined || issue.path.length === 0 ? "" : `${formatValidationIssuePath(issue.path)}: `;
+  const more = others.length === 0 ? "" : ` (and ${others.length} more)`;
+  return `${at}${message.replace(/\.$/u, "")}${more}`;
+};
 
 /** Whether the applied root itself holds a Landofile; a Landofile in a parent folder is another app's. */
 export const landofilePresentAt = (root: string): Effect.Effect<Result.Result<boolean, string>> =>
@@ -61,7 +68,9 @@ const planLandofileEvents = Effect.fnUntraced(function* (
   if (!present.success) return skip("info", `no Landofile in ${root}`);
   const landofileService = yield* LandofileService;
   const planned = yield* loadUserLandofileAt(landofileService, root).pipe(
-    Effect.flatMap((landofile) => AppPlanner.use((planner) => planner.plan(landofile))),
+    Effect.flatMap((landofile) =>
+      AppPlanner.use((planner) => planner.plan(landofile, { purpose: "existing" })),
+    ),
     Effect.map((plan): LandofileEventSource => ({ kind: "plan", plan })),
     Effect.catch((error) => Effect.succeed(skip("warn", loadFailure, errorText(error)))),
   );
@@ -131,7 +140,7 @@ export const prepareLandofileEventPlan = Effect.fnUntraced(function* (
       ? ""
       : `. ${(
           yield* redaction.value.forProfile("secrets", {
-            sourceEnv: process.env,
+            hostEnv: process.env,
             redactionTokens: values.substring,
             wholeTokenValues: values.wholeToken,
           })
@@ -191,23 +200,38 @@ export const landofileEventsGap = (outcome: LandofileEventsOutcome): DestroyStep
       }
     : undefined;
 
-/** The gap left by teardown steps whose services are already down. */
+/** The gap left by teardown steps whose services are down, do not exist, or can't be used. */
 export const unavailableTeardownStepsGap = (
   steps: ReadonlyArray<UnavailableTeardownStep>,
-): DestroyStepGap | undefined =>
-  steps.length === 0
-    ? undefined
-    : {
-        summary: "Some Landofile event steps cannot run",
-        reason: steps
-          .map(
-            ({ event, index, service }) =>
-              `events.${event}[${index}] needs service ${service}, which is not running`,
-          )
-          .join("; "),
-        remediation:
-          "Run `lando start` so those steps can run, or rerun with --yes to remove the data without them.",
-      };
+): DestroyStepGap | undefined => {
+  if (steps.length === 0) return undefined;
+  const fixes = new Set(steps.flatMap((step) => (step.cause === "down" ? [] : [step.remediation])));
+  const rerun = "rerun with --yes to remove the data without them.";
+  return {
+    summary: "Some Landofile event steps cannot run",
+    reason: steps
+      .map((step) => {
+        const label = `events.${step.event}[${step.index}]`;
+        switch (step.cause) {
+          case "unresolved-service":
+            return `Lando can't use the \`service\` of ${label}: ${step.reason.replace(/\.$/u, "")}`;
+          case "unknown-service":
+            return `${label} needs service ${step.service}, but this app has no such service`;
+          case "down":
+            return `${label} needs service ${step.service}, which is not running`;
+          default:
+            return step satisfies never;
+        }
+      })
+      .join("; "),
+    remediation: [
+      ...fixes,
+      steps.some(({ cause }) => cause === "down")
+        ? `Run \`lando start\` so those steps can run, or ${rerun}`
+        : `Or ${rerun}`,
+    ].join(" "),
+  };
+};
 
 /**
  * When destroy would also remove data without some of its steps, that is a decision for the

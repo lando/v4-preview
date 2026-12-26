@@ -7,7 +7,7 @@ export const imagesFor = (laneId: WorkflowPerformanceLaneId): readonly string[] 
   if (laneId.startsWith("mysql-")) return ["mysql:8.0", dataHelperImage.ref];
   if (laneId.startsWith("postgres-")) return ["postgres:16", dataHelperImage.ref];
   if (laneId === "drupal-journey") return ["php:8.3-apache-bookworm", "mariadb:11.4", TRAEFIK_IMAGE];
-  if (laneId === "rails-journey") return ["ruby:3.3-slim", "postgres:16", "redis:7", TRAEFIK_IMAGE];
+  if (laneId === "rails-journey") return ["ruby:3.3-slim", "postgres:18", "redis:7", TRAEFIK_IMAGE];
   return ["node:22"];
 };
 
@@ -25,5 +25,5 @@ export const landofileFor = (laneId: WorkflowPerformanceLaneId, name: string): s
     : laneId.startsWith("postgres-")
       ? "postgres:16"
       : "node:22";
-  return `name: ${name}\nruntime: 4\nservices:\n  ${type === "node:22" ? "app" : "database"}:\n    type: ${type}\n`;
+  return `name: ${name}\nservices:\n  ${type === "node:22" ? "app" : "database"}:\n    type: ${type}\n`;
 };

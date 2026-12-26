@@ -6,7 +6,6 @@ import { FileSystem, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { TeardownProvider } from "../providers/app-placement.ts";
 import { matchesAppPlanIdentity } from "../providers/app-plan-identity.ts";
-import { shellArg } from "../services/shell-quote.ts";
 import { canonicalMissingAppRoot, withAppMutationLock } from "./app-mutation-lock.ts";
 import {
   type TeardownResolution,
@@ -37,7 +36,7 @@ export const withMissingDestroyRoot = Effect.fn("AppOperation.withMissingDestroy
               error.cause !== null &&
               "code" in error.cause &&
               error.cause.code === "ENOENT"
-                ? `Part of ${requested} is a symlink whose target no longer exists. Remove or fix that symlink, then rerun lando destroy --root ${shellArg(requested)}.`
+                ? `Part of ${requested} is a symlink whose target no longer exists. Remove or fix that symlink, then run the same command again.`
                 : `Check that you can read every folder in ${requested}, then rerun.`,
             cause: error,
           }),
@@ -53,7 +52,7 @@ export const withMissingDestroyRoot = Effect.fn("AppOperation.withMissingDestroy
           reason: "mismatch",
           detail: "root-exists",
           message: `The app folder ${candidate} still exists.`,
-          remediation: `Run lando destroy from inside ${candidate}. --root is only for app folders that no longer exist.`,
+          remediation: `Run \`lando destroy --keep-data\` from inside ${candidate} to retain named data volumes. --root is only for app folders that no longer exist.`,
         }),
       );
   }

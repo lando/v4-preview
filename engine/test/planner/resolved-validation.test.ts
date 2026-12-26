@@ -2,9 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadLandofileLayers } from "@lando/landofile/service";
 import { ConfigExpressionError, LandofileValidationError, ServiceTypeError } from "@lando/sdk/errors";
-import { LandofileShape } from "@lando/sdk/schema";
+import { AbsolutePath, LandofileShape } from "@lando/sdk/schema";
 import { FileSystem, PluginRegistry, type ServiceType } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { emitYamlDocument } from "@lando/sdk/yaml";
@@ -14,6 +13,8 @@ import { resolveKnownEventSet } from "../../src/planner/event-set.ts";
 import { validateResolvedLandofile } from "../../src/planner/resolved-validation.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
+import { loadLandofileLayers } from "../../src/services/landofile-live.ts";
+import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { placedAs } from "../plan-app.ts";
 
 const serviceType: ServiceType = {
@@ -76,10 +77,155 @@ const planning = (root: string) =>
       fileSystem,
       pathsService: undefined,
       placement: placedAs(TestRuntimeProvider.capabilities),
-      appRoot: root,
+      appRoot: AbsolutePath.make(root),
       file: join(root, ".lando.yml"),
     });
-  }).pipe(Effect.provide(registryLayer), Effect.provide(BunFileSystem.layer));
+  }).pipe(
+    Effect.provide(registryLayer),
+    Effect.provide(BunFileSystem.layer),
+    Effect.provide(makeTestStateStore().layer),
+  );
+
+test.each(["image: nginx", "build: .", "build:\n            dockerfile: Dockerfile.dev"])(
+  "a partial service names the inactive definition and its condition: %s",
+  (definition) =>
+    withApp(
+      `services:
+  edge:
+    environment: { MODE: dev }
+variants:
+  - when: "{{ false }}"
+    config:
+      services:
+        edge:
+          ${definition}
+`,
+      async (root) => {
+        const result = await Effect.runPromise(planning(root).pipe(Effect.result));
+        if (Result.isSuccess(result) || !(result.failure instanceof LandofileValidationError))
+          throw new Error("Expected the missing service definition");
+        const [issue] = result.failure.issues;
+        const path = ["services", "edge"];
+        const file = join(root, ".lando.yml");
+        expect(issue).toMatchObject({
+          path,
+          source: { file, path },
+          related: [{ path, source: { file, path: ["variants", 0, "config", ...path] } }],
+        });
+        expect(issue?.message).toContain("variants[0]");
+        expect(issue?.message).toContain("{{ false }}");
+      },
+    ),
+);
+
+test.each(["root", "include"])("an inactive %s variant's task event is not planned or checked", (kind) =>
+  withApp(
+    `services: {web: {type: validation, image: "alpine:3.22"}}
+events:
+  post-suite:
+    - service: chrome
+      cmd: 'echo {{ services.chrome.creds.user }}'
+    - service: chrome
+      cmd: 'echo {{ services.chrome.url }}'
+${kind === "include" ? "includes: [optional.yml]" : ""}
+`,
+    async (root) => {
+      const file = join(root, kind === "include" ? "optional.yml" : ".lando.local.yml");
+      await writeFile(
+        file,
+        `variants:
+  - when: false
+    config:
+      tooling: !override
+        suite: !override
+          service: chrome
+          cmd: echo test
+      services:
+        chrome:
+          type: validation
+`,
+      );
+      const lint = await Effect.runPromise(
+        appConfigLint({ cwd: root }).pipe(
+          Effect.provide(registryLayer),
+          Effect.provide(BunFileSystem.layer),
+          Effect.provide(makeTestStateStore().layer),
+        ),
+      );
+      expect(lint.valid, JSON.stringify(lint.violations)).toBe(true);
+      const planned = await Effect.runPromise(planning(root));
+      expect(planned.landofile.events).not.toHaveProperty("post-suite");
+      expect(planned.knownEventNames).not.toContain("post-suite");
+      expect(planned.invocationSites.filter(({ path }) => path[0] === "events")).toEqual([]);
+    },
+  ),
+);
+
+test("inactive variant resets and false tooling do not make typo events valid", () =>
+  withApp(
+    `services: {web: {type: validation}}
+events:
+  post-reset-task: [echo typo]
+  post-false-task: [echo typo]
+  post-disabled-task: [echo typo]
+`,
+    async (root) => {
+      await writeFile(
+        join(root, ".lando.local.yml"),
+        `variants:
+  - when: false
+    config:
+      tooling:
+        reset-task: !reset
+        false-task: false
+        disabled-task:
+          disabled: true
+`,
+      );
+      await compareIssues(root, [
+        ["events", "post-reset-task"],
+        ["events", "post-false-task"],
+        ["events", "post-disabled-task"],
+      ]);
+    },
+  ));
+
+test.each(["mariadb", "mysql"])("a service-contributed %s task keeps its bracket active", (type) =>
+  withApp(
+    `primary: web
+services:
+  web:
+    type: validation
+  database:
+    type: ${type}
+    home: false
+events:
+  post-${type}:
+    - service: database
+      cmd: 'echo {{ services.web.creds.user }}'
+  post-start:
+    - service: web
+      cmd: echo started
+variants:
+  - when: false
+    config:
+      tooling:
+        ${type}:
+          service: web
+          cmd: echo replacement
+        start:
+          service: web
+          cmd: echo replacement
+`,
+    async (root) => {
+      const planned = await Effect.runPromise(planning(root));
+      expect(planned.landofile.events).toMatchObject({
+        [`post-${type}`]: [{ service: "database", cmd: "echo valid" }],
+        "post-start": [{ service: "web", cmd: "echo started" }],
+      });
+    },
+  ),
+);
 
 const compareIssues = async (root: string, paths: readonly (readonly (string | number)[])[]) => {
   const lint = await Effect.runPromise(
@@ -278,7 +424,7 @@ test("blocked route fields are skipped while sibling fields and static routes st
   );
 });
 
-test("blocked routes preserve later binding indexes while independent failures accumulate", async () => {
+test("blocked routes preserve later route indexes while independent failures accumulate", async () => {
   // Given
   await withApp(
     `services:
@@ -289,47 +435,14 @@ test("blocked routes preserve later binding indexes while independent failures a
     type: validation
     routes:
       - hostname: static.lndo.site
-proxy:
-  web:
-    - hostname: "{{ services.db.creds.user }}.lndo.site"
-    - proxy.lndo.site
+      - hostname: "{{ services.db.creds.user }}.lndo.site"
+      - bad_host!
 `,
     async (root) => {
       // When / Then
       await compareIssues(root, [
         ["services", "db", "port"],
-        ["services", "web", "routes", 0],
-        ["proxy", "web", 1],
-      ]);
-    },
-  );
-});
-
-test("undeclared proxy targets retain indexed findings beside invalid and unavailable services", async () => {
-  // Given
-  await withApp(
-    `services:
-  web:
-    type: validation
-    routes: []
-  unavailable:
-    type: validation
-    environment: {FAIL: yes}
-proxy:
-  typo:
-    - bad_host!
-    - first.lndo.site
-    - second.lndo.site
-  unavailable:
-    - unavailable.lndo.site
-`,
-    async (root) => {
-      // When / Then
-      await compareIssues(root, [
-        ["services", "unavailable", "port"],
-        ["proxy", "typo", 0],
-        ["proxy", "typo", 1],
-        ["proxy", "typo", 2],
+        ["services", "web", "routes", 2],
       ]);
     },
   );

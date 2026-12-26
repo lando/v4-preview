@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { ProviderUnavailableError, ServiceExecError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
@@ -375,3 +375,193 @@ test.each([
   expect(await Effect.runPromise(Deferred.isDone(cancelled))).toBe(true);
   expect(f.input.at(-1)).toEqual(execSignalFrame(controller.signal));
 });
+
+// The preflight inspection's run; a restart keeps the container id and starts a new run.
+const running = { Status: "running", Running: true, StartedAt: "2026-12-18T10:00:00Z" };
+const containerAfterExit = {
+  "started again": {
+    status: 200,
+    state: { ...running, StartedAt: "2026-12-18T10:00:05Z" },
+    restarts: 0,
+    observed: "running",
+  },
+  "restart counted": { status: 200, state: running, restarts: 1, observed: "running" },
+  restarting: {
+    status: 200,
+    state: { Status: "restarting", Restarting: true },
+    restarts: 0,
+    observed: "restarting",
+  },
+  exited: {
+    status: 200,
+    state: { Status: "exited", Running: false },
+    restarts: 0,
+    observed: "exited",
+  },
+  absent: { status: 404, state: undefined, restarts: 0, observed: "absent" },
+  unchanged: { status: 200, state: running, restarts: 0, observed: "running" },
+} as const;
+const execInspectAfterEof = {
+  "session not found": {
+    status: 404,
+    body: JSON.stringify({ message: "no exec session with ID exec found" }),
+  },
+  "session error": {
+    status: 500,
+    body: JSON.stringify({ message: "retrieving exec session: no such exec session" }),
+  },
+  "still running": { status: 200, body: JSON.stringify({ Running: true, ExitCode: 0 }) },
+} as const;
+
+type ExecInspectAnswer = { readonly status: number; readonly body: string };
+
+const restartFixture = (
+  execInspect: ExecInspectAnswer | (() => ExecInspectAnswer),
+  after: (typeof containerAfterExit)[keyof typeof containerAfterExit],
+  namedPipe: boolean,
+) => {
+  const requests: string[] = [];
+  let containerInspections = 0;
+  const api: EngineHttpApi = {
+    ...(namedPipe ? { execAttachNeedsInspectCompletion: true } : {}),
+    request: (request) =>
+      Effect.sync(() => {
+        requests.push(`${request.method} ${request.path}`);
+        if (request.path === "/exec/exec/json")
+          return typeof execInspect === "function" ? execInspect() : execInspect;
+        if (request.path === "/exec/control/json")
+          return { status: 200, body: JSON.stringify({ Running: false, ExitCode: 3 }) };
+        if (request.method === "POST") {
+          const control = Schema.is(Schema.Struct({ Cmd: Schema.Array(Schema.String) }))(request.body)
+            ? request.body.Cmd[1] === "exec-signal"
+            : false;
+          return { status: 200, body: JSON.stringify({ Id: control ? "control" : "exec" }) };
+        }
+        const preflight = containerInspections++ === 0;
+        if (!preflight && after.status === 404) return { status: 404, body: "{}" };
+        return {
+          status: 200,
+          body: JSON.stringify({
+            Id: "container",
+            State: preflight ? running : after.state,
+            RestartCount: preflight ? 0 : after.restarts,
+            Mounts: [{ Source: "/fixture/linux-x64", Destination: "/run/lando/helper", RW: false }],
+          }),
+        };
+      }),
+    stream: (request) =>
+      Stream.suspend(() => {
+        request.onResponseHead?.();
+        if (request.path === "/exec/control/start") return Stream.empty;
+        const output = Stream.make(frame("started\n"));
+        // A named-pipe attach need not end when the exec does; completion comes from inspection.
+        return namedPipe ? output.pipe(Stream.concat(Stream.never)) : output;
+      }),
+  };
+  return {
+    requests,
+    options: { api, ctx, helperTarget, resolveContainerHelper: () => Effect.succeed(helper) },
+  };
+};
+
+const restartRows = Object.entries(execInspectAfterEof).flatMap(([inspection, execInspect]) =>
+  Object.entries(containerAfterExit).map(([container, after]) => ({
+    inspection,
+    execInspect,
+    container,
+    after,
+  })),
+);
+
+describe.each([
+  { transport: "attach EOF", namedPipe: false },
+  { transport: "named-pipe completion poll", namedPipe: true },
+])("$transport", ({ namedPipe }) => {
+  // A named-pipe poll keeps polling an exec that reports running, so only a lost session reaches it;
+  // the run evidence itself is shared with the attach path, so one ended run proves the wiring.
+  const rows = namedPipe
+    ? restartRows.filter(
+        (row) =>
+          row.inspection === "session not found" &&
+          (row.container === "started again" || row.container === "unchanged"),
+      )
+    : restartRows;
+
+  test.each(rows.filter((row) => row.container !== "unchanged"))(
+    "an exec whose container run ended ($container) reports SIGKILL when its session is $inspection",
+    async ({ execInspect, after }) => {
+      const f = restartFixture(execInspect, after, namedPipe);
+      const chunks = await Effect.runPromise(
+        Stream.runCollect(supervisedExecStream(plan, target, { command: ["payload"] }, f.options)),
+      );
+      expect(chunks).toEqual([
+        { kind: "stdout", chunk: new TextEncoder().encode("started\n") },
+        { exitCode: 137, containerEnded: { state: after.observed } },
+      ]);
+      // No cancellation ran: the exec's end was observed.
+      expect(f.requests.filter((request) => request.startsWith("POST /containers/"))).toHaveLength(1);
+    },
+  );
+
+  test.each(rows.filter((row) => row.container === "unchanged"))(
+    "an exec whose container run continues keeps the failure when its session is $inspection",
+    async ({ execInspect, after, inspection }) => {
+      const f = restartFixture(execInspect, after, namedPipe);
+      const exit = await Effect.runPromiseExit(
+        Stream.runCollect(supervisedExecStream(plan, target, { command: ["payload"] }, f.options)),
+      );
+      expect(Exit.isFailure(exit)).toBe(true);
+      if (Exit.isSuccess(exit)) return;
+      const failures = exit.cause.reasons.flatMap((reason) =>
+        Cause.isFailReason(reason) ? [reason.error] : Cause.isDieReason(reason) ? [reason.defect] : [],
+      );
+      // The payload's own failure; the cancellation that follows may add its cleanup failure.
+      expect(failures[0]).toMatchObject({
+        _tag: "ServiceExecError",
+        message:
+          inspection === "still running"
+            ? "Podman exec stream ended while the command was still running."
+            : "provider-docker failed to inspect an exec session.",
+      });
+    },
+  );
+});
+
+test("cancelling an exec Docker reports as running waits until it has stopped", async () => {
+  // Docker sends a null exit code until the exec exits.
+  const answers = [
+    ...Array.from({ length: 3 }, () => ({ Running: true, ExitCode: null, Pid: 42 })),
+    { Running: false, ExitCode: 137, Pid: 42 },
+  ];
+  let inspections = 0;
+  const f = restartFixture(
+    () => ({ status: 200, body: JSON.stringify(answers[Math.min(inspections++, answers.length - 1)]) }),
+    containerAfterExit.unchanged,
+    false,
+  );
+  const exit = await Effect.runPromiseExit(
+    Stream.runCollect(supervisedExecStream(plan, target, { command: ["payload"] }, f.options)),
+  );
+  expect(Exit.isFailure(exit) && exit.cause.reasons.map((reason) => reason._tag)).toEqual(["Fail"]);
+  expect(inspections).toBe(answers.length);
+});
+
+test.each(Object.entries(containerAfterExit))(
+  "an engine-reported SIGKILL carries containerEnded when the container run ended (%s)",
+  async (container, after) => {
+    const f = restartFixture(
+      { status: 200, body: JSON.stringify({ Running: false, ExitCode: 137 }) },
+      after,
+      false,
+    );
+    const chunks = await Effect.runPromise(
+      Stream.runCollect(supervisedExecStream(plan, target, { command: ["payload"] }, f.options)),
+    );
+    expect(chunks).toEqual([
+      { kind: "stdout", chunk: new TextEncoder().encode("started\n") },
+      container === "unchanged"
+        ? { exitCode: 137 }
+        : { exitCode: 137, containerEnded: { state: after.observed } },
+    ]);
+  },
+);

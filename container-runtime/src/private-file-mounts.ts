@@ -1,12 +1,23 @@
 import { readFileSync } from "node:fs";
+import { chmod, mkdir, rm } from "node:fs/promises";
+import { privateMountsContainerDir, privateMountsDir, privateMountsEphemeralDir } from "@lando/paths";
 import { sha256Hex } from "@lando/sdk/digest";
 import { ServiceStartError } from "@lando/sdk/errors";
-import type { AppPlanBase, BindMountPlan, InlineMountPlan, MountPlan, ServicePlan } from "@lando/sdk/schema";
+import {
+  type AppPlanBase,
+  type BindMountPlan,
+  type InlineMountPlan,
+  type MountPlan,
+  type ServiceName,
+  type ServicePlan,
+  planAppIdentity,
+} from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { Effect, Option, Result } from "effect";
+import { serviceContainerName } from "./container-name.ts";
 import { ContainerPlanError } from "./container-plan-error.ts";
 import type { ProviderErrorContext } from "./engine-api.ts";
-import { publishPrivateCopy } from "./private-copy-store.ts";
+import { pruneContainerPrivateCopies, publishPrivateCopy } from "./private-copy-store.ts";
 import { ServiceLoweringError } from "./service-lowering-error.ts";
 
 type FileIdentity = { readonly source: string; readonly digest: string };
@@ -81,28 +92,26 @@ const privateCopyRequest = (mount: MountPlan): PrivateCopyRequest | undefined =>
 
 const realizePrivateCopy = async (
   request: PrivateCopyRequest,
-  root: string | undefined,
-): Promise<BindMountPlan | InlineMountPlan> => {
-  if (root === undefined)
-    throw new ContainerPlanError("Private file mounts require PathsService or a Lando user-data root.");
+  directory: string,
+): Promise<{ readonly mount: BindMountPlan | InlineMountPlan; readonly key: string }> => {
   switch (request.kind) {
     case "file-mode": {
-      const copy = await publishPrivateCopy(root, {
+      const copy = await publishPrivateCopy(directory, {
         contents: await Bun.file(request.mount.source).bytes(),
         mode: request.mode,
       });
       const realized = { ...request.mount, source: copy.source };
       preparedIdentities.set(realized, { source: request.mount.source, digest: copy.digest });
-      return realized;
+      return { mount: realized, key: copy.key };
     }
     case "inline": {
-      const copy = await publishPrivateCopy(root, {
+      const copy = await publishPrivateCopy(directory, {
         contents: new TextEncoder().encode(request.mount.content),
         mode: request.mount.mode,
       });
       const realized = { ...request.mount };
       preparedInlineSources.set(realized, copy.source);
-      return realized;
+      return { mount: realized, key: copy.key };
     }
     default:
       return request satisfies never;
@@ -139,38 +148,154 @@ const prepareFailure = (
   }
 };
 
-/** Publish new content-addressed files, never mutate a file a container might bind. */
+const ensurePrivateMountsRoot = async (root: string): Promise<void> => {
+  const base = privateMountsDir(root);
+  await mkdir(base, { recursive: true, mode: 0o700 });
+  await chmod(base, 0o700);
+};
+
+/** Windows refuses to unlink read-only copies, so pruning clears that attribute on each one first. */
+const removeDirectoryBestEffort = (directory: string): Effect.Effect<void> =>
+  Effect.promise(async () => {
+    await pruneContainerPrivateCopies(directory, new Set());
+    await rm(directory, { recursive: true, force: true }).catch(() => undefined);
+  });
+
+const configuredUserDataRoot = Effect.fnUntraced(function* (
+  ctx: ProviderErrorContext,
+  userDataRoot?: string,
+) {
+  const paths = yield* Effect.serviceOption(PathsService);
+  return (
+    userDataRoot ?? (Option.isSome(paths) ? paths.value.roots.userDataRoot : ctx.env.LANDO_USER_DATA_ROOT)
+  );
+});
+
+const requirePrivateMountsRoot = Effect.fnUntraced(function* (
+  ctx: ProviderErrorContext,
+  service: ServicePlan,
+  request: PrivateCopyRequest,
+  root: string | undefined,
+) {
+  if (root === undefined) {
+    return yield* prepareFailure(
+      ctx,
+      service,
+      request,
+      new ContainerPlanError("Private file mounts need a Lando user-data directory."),
+    );
+  }
+  yield* Effect.tryPromise({
+    try: () => ensurePrivateMountsRoot(root),
+    catch: (cause) => prepareFailure(ctx, service, request, cause),
+  });
+  return root;
+});
+
+const firstPrivateCopy = (services: Iterable<ServicePlan>) => {
+  for (const service of services) {
+    for (const mount of service.mounts) {
+      const request = privateCopyRequest(mount);
+      if (request !== undefined) return { service, request };
+    }
+  }
+  return undefined;
+};
+
+/** Publish one service's private copies into `directory` and bind the service to them. */
+const publishServiceMounts = Effect.fnUntraced(function* (
+  ctx: ProviderErrorContext,
+  service: ServicePlan,
+  directory: string,
+) {
+  const keys = new Set<string>();
+  const mounts: MountPlan[] = [];
+  for (const mount of service.mounts) {
+    const request = privateCopyRequest(mount);
+    if (request === undefined) {
+      mounts.push(mount);
+      continue;
+    }
+    const realized = yield* Effect.tryPromise({
+      try: () => realizePrivateCopy(request, directory),
+      catch: (cause) => prepareFailure(ctx, service, request, cause),
+    }).pipe(Effect.uninterruptible);
+    keys.add(realized.key);
+    mounts.push(realized.mount);
+  }
+  return { service: { ...service, mounts }, keys };
+});
+
+/**
+ * Publish each service's private copies. `pruneUnused` drops the copies this plan no longer uses; run
+ * it only after the plan's containers are created or confirmed current. It never fails.
+ */
 export const preparePrivateFileMounts = Effect.fn("RuntimeProvider.preparePrivateFileMounts")(function* (
   plan: AppPlanBase,
   ctx: ProviderErrorContext,
   userDataRoot?: string,
 ) {
-  if (
-    !Object.values(plan.services).some((service) =>
-      service.mounts.some((mount) => privateCopyRequest(mount) !== undefined),
-    )
-  )
-    return plan;
-  const paths = yield* Effect.serviceOption(PathsService);
-  const root =
-    userDataRoot ?? (Option.isSome(paths) ? paths.value.roots.userDataRoot : ctx.env.LANDO_USER_DATA_ROOT);
+  const configuredRoot = yield* configuredUserDataRoot(ctx, userDataRoot);
+  const ownerKey = planAppIdentity(plan).ownerKey;
+  const containerDirectory = (root: string, service: ServicePlan) =>
+    privateMountsContainerDir(root, ownerKey, ctx.providerId, serviceContainerName(plan, service.name));
+  const first = firstPrivateCopy(Object.values(plan.services));
   const services: Record<string, ServicePlan> = {};
-  for (const [name, service] of Object.entries(plan.services)) {
-    const mounts: MountPlan[] = [];
-    for (const mount of service.mounts) {
-      const request = privateCopyRequest(mount);
-      if (request === undefined) {
-        mounts.push(mount);
-        continue;
-      }
-      mounts.push(
-        yield* Effect.tryPromise({
-          try: () => realizePrivateCopy(request, root),
-          catch: (cause) => prepareFailure(ctx, service, request, cause),
-        }),
-      );
+  const usedKeys = new Map<string, ReadonlySet<string>>();
+  if (first !== undefined) {
+    const root = yield* requirePrivateMountsRoot(ctx, first.service, first.request, configuredRoot);
+    for (const [name, service] of Object.entries(plan.services)) {
+      const published = yield* publishServiceMounts(ctx, service, containerDirectory(root, service));
+      services[name] = published.service;
+      usedKeys.set(service.name, published.keys);
     }
-    services[name] = { ...service, mounts };
   }
-  return { ...plan, services };
+  const pruneUnused =
+    configuredRoot === undefined
+      ? Effect.void
+      : Effect.forEach(
+          Object.values(plan.services),
+          (service) =>
+            Effect.promise(() =>
+              pruneContainerPrivateCopies(
+                containerDirectory(configuredRoot, service),
+                usedKeys.get(service.name) ?? new Set(),
+              ),
+            ),
+          { discard: true },
+        );
+  return { plan: first === undefined ? plan : { ...plan, services }, pruneUnused };
+});
+
+/**
+ * Publish only the target service's private copies for a one-off run. They live in a directory of
+ * their own until the scope closes, because a one-off run may not hold the app lock an apply prunes
+ * under.
+ */
+export const prepareEphemeralPrivateFileMounts = Effect.fn(
+  "RuntimeProvider.prepareEphemeralPrivateFileMounts",
+)(function* (plan: AppPlanBase, serviceName: ServiceName, ctx: ProviderErrorContext, userDataRoot?: string) {
+  const service = plan.services[serviceName];
+  if (service === undefined) return plan;
+  const first = firstPrivateCopy([service]);
+  if (first === undefined) return plan;
+  const root = yield* requirePrivateMountsRoot(
+    ctx,
+    service,
+    first.request,
+    yield* configuredUserDataRoot(ctx, userDataRoot),
+  );
+  const directory = yield* Effect.acquireRelease(
+    Effect.sync(() =>
+      privateMountsEphemeralDir(
+        root,
+        planAppIdentity(plan).ownerKey,
+        ctx.providerId,
+        crypto.randomUUID().replaceAll("-", "").slice(0, 16),
+      ),
+    ),
+    removeDirectoryBestEffort,
+  );
+  const published = yield* publishServiceMounts(ctx, service, directory);
+  return { ...plan, services: { ...plan.services, [serviceName]: published.service } };
 });

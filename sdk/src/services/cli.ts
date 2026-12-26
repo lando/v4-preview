@@ -2,6 +2,7 @@ import { Context, type Effect, type Stream } from "effect";
 
 import type { EventError, ToolingCompileError, ToolingExecError } from "../errors/index.ts";
 import type { AppPlanBase, Environment, HostTerminal, RendererCapabilities } from "../schema/index.ts";
+import type { UiDocument } from "../ui/index.ts";
 import type { ProviderError, RuntimeProviderShape } from "./provider.ts";
 
 /**
@@ -35,6 +36,14 @@ export class Renderer extends Context.Service<
     readonly output: {
       readonly stdout: (chunk: string | Uint8Array) => Effect.Effect<void>;
       readonly stderr: (chunk: string | Uint8Array) => Effect.Effect<void>;
+      readonly document: (
+        doc: UiDocument,
+        options?: {
+          readonly channel?: "stdout" | "stderr";
+          readonly leadingNewline?: boolean;
+          readonly plain?: string;
+        },
+      ) => Effect.Effect<void>;
     };
   }
 >()("@lando/core/Renderer") {}
@@ -85,8 +94,7 @@ export interface ToolingInvocation {
   readonly env?: Environment;
   /**
    * Resolved host agent-context env allowlist to forward beneath the service
-   * and task env. Omitted falls back to the built-in allowlist; an empty array
-   * disables forwarding (opt-out / off-switch).
+   * and task env. Omitted or empty forwards nothing.
    */
   readonly agentEnvAllowlist?: ReadonlyArray<string>;
   /** Provider PTY allocation intent. Omission remains noninteractive. */

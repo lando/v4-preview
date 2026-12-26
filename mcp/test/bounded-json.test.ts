@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { redactBoundedJsonValue, stringifyBoundedJson } from "@lando/mcp/bounded-json";
 import { MAX_OUTBOUND_QUEUED_BYTES } from "@lando/mcp/stdio-limits";
-import { structuralRedaction } from "@lando/sdk/command-result";
+import { createStandaloneRedactor } from "@lando/redaction/service";
+import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
 import { McpTransportError } from "@lando/sdk/errors";
-import { BoundText, SecretRef, TaggedErrorJson } from "@lando/sdk/schema";
+import { BoundText, LandofileSourceTree, SecretRef, TaggedErrorJson } from "@lando/sdk/schema";
 import { REDACTED, createRedactor } from "@lando/sdk/secrets";
 import { Cause, Effect, Option, Schema } from "effect";
 
@@ -27,6 +28,90 @@ describe("bounded MCP JSON", () => {
     // Then
     expect(JSON.stringify(projected)).not.toContain("memory_limit");
     expect(projected).toEqual(JSON.parse(JSON.stringify(redactor.redactValue(value))));
+  });
+
+  test("keeps whole references under secret names exactly as value redaction does", async () => {
+    const redactor = createRedactor("secrets", { values: ["${REGISTERED}"] });
+    const environment = {
+      STORE_TOKEN: "${secret:DB_PASSWORD}",
+      ESCAPED_TOKEN: "$${secret:DB_PASSWORD}",
+      SHELL_TOKEN: "${DB_PASSWORD}",
+      PATH_TOKEN: "{{ services.database.creds.password }}",
+    };
+    const value = {
+      environment: {
+        ...environment,
+        BARE_TOKEN: "$ecret",
+        DEFAULT_TOKEN: "${DB_PASSWORD:-hunter2}",
+        REGISTERED_TOKEN: "${REGISTERED}",
+        DB_PASSWORD: "hunter2",
+      },
+    };
+    const projected = await Effect.runPromise(redactBoundedJsonValue(value, redactor, "references"));
+    expect(projected).toEqual({
+      environment: {
+        ...environment,
+        BARE_TOKEN: REDACTED,
+        DEFAULT_TOKEN: REDACTED,
+        REGISTERED_TOKEN: REDACTED,
+        DB_PASSWORD: REDACTED,
+      },
+    });
+    expect(projected).toEqual(JSON.parse(JSON.stringify(redactor.redactValue(value))));
+  });
+
+  test("judges a user-chosen name exactly as value redaction does", async () => {
+    const redactor = createRedactor("secrets");
+    const policy = structuralRedaction(LandofileSourceTree);
+    const service = {
+      command: "npm start",
+      environment: { DB_PASSWORD: "hunter2" },
+      secrets: [{ source: "db_password", content: "hunter2" }],
+      "x-note": "kept",
+      bogus: 7,
+    };
+    const project = (value: unknown) =>
+      Effect.runPromise(redactBoundedJsonValue(value, redactor, "names", policy));
+    const shown = (name: string) => ({
+      services: {
+        [name]: { ...service, environment: { DB_PASSWORD: REDACTED }, secrets: [REDACTED] },
+      },
+    });
+    for (const name of ["web", "auth-token"]) {
+      const value = { services: { [name]: service } };
+      expect(await project(value)).toEqual(shown(name));
+      expect(redactValueWithPolicy(redactor, policy, value)).toEqual(shown(name));
+    }
+    const misplaced = { services: { password: "hunter2" }, tooling: { "reset-password": "npm run reset" } };
+    expect(await project(misplaced)).toEqual({ ...misplaced, services: { password: REDACTED } });
+  });
+
+  test("judges the secrets a service reads exactly as value redaction does", async () => {
+    const redactor = createRedactor("secrets");
+    const policy = structuralRedaction(LandofileSourceTree);
+    const document = (text: string) => {
+      const secrets = ["db", "${secret:NPM_TOKEN}", text, { source: text, target: "x" }];
+      return { services: { web: { secrets, build: { secrets } } } };
+    };
+    const value = document("x${secret:DB}hunter2");
+    const shown = document(REDACTED);
+    expect(await Effect.runPromise(redactBoundedJsonValue(value, redactor, "grants", policy))).toEqual(shown);
+    expect(redactValueWithPolicy(redactor, policy, value)).toEqual(shown);
+  });
+
+  test("masks a number that spells a known secret where the schema takes text", async () => {
+    const redactor = createRedactor("secrets", { values: ["78124321"] });
+    const policy = structuralRedaction(LandofileSourceTree);
+    const service = (secret: string | number) => ({
+      environment: { MYSQL_PASS: secret, PORT: 8080 },
+      port: 78_124_321,
+    });
+    const value = { services: { web: service(78_124_321) } };
+    const shown = { services: { web: service(REDACTED) } };
+    expect(await Effect.runPromise(redactBoundedJsonValue(value, redactor, "numbers", policy))).toEqual(
+      shown,
+    );
+    expect(redactValueWithPolicy(redactor, policy, value)).toEqual(shown);
   });
 
   test("matches native JSON string semantics for astral and surrogate strings", async () => {
@@ -116,6 +201,59 @@ describe("bounded MCP JSON", () => {
     expect(encoded).toContain("[redacted]");
     expect(encoded).not.toContain(secret);
     expect(encoded).not.toContain("different-secret");
+  });
+
+  test("keeps a count of tokens and masks a number under any other secret name", async () => {
+    // Given
+    const value = { total_tokens: 1234, max_tokens: "4096", access_token: 1234 };
+
+    // When
+    const redacted = await Effect.runPromise(
+      redactBoundedJsonValue(value, createRedactor("secrets"), "usage payload"),
+    );
+
+    // Then
+    expect(redacted).toEqual({
+      total_tokens: 1234,
+      max_tokens: "4096",
+      access_token: "[redacted]",
+    });
+  });
+
+  test("masks a registered number even where it is a count of tokens", async () => {
+    // Given
+    const redactor = createRedactor("secrets", { values: ["128000"] });
+
+    // When
+    const redacted = await Effect.runPromise(
+      redactBoundedJsonValue({ max_tokens: 128000, total_tokens: 7 }, redactor, "usage payload"),
+    );
+
+    // Then
+    expect(redacted).toEqual({ max_tokens: "[redacted]", total_tokens: 7 });
+  });
+
+  test("judges a count under a user-chosen name exactly as value redaction does", async () => {
+    const policy = structuralRedaction(LandofileSourceTree);
+    const document = (count: string | number, seed: string | number) => ({
+      services: {
+        "auth-token": {
+          environment: { MAX_TOKENS: count },
+          build: { args: { LANDO_SECRET_SEED_TOKENS: seed } },
+        },
+      },
+      tooling: { "reset-password": { flags: { "max-tokens": { default: count } } } },
+    });
+    for (const [values, count] of [
+      [[], 128_000],
+      [["128000"], REDACTED],
+    ] as const) {
+      const redactor = createRedactor("secrets", { values });
+      const value = document(128_000, 64_000_001);
+      const projected = await Effect.runPromise(redactBoundedJsonValue(value, redactor, "counts", policy));
+      expect(projected).toEqual(document(count, REDACTED));
+      expect(redactValueWithPolicy(redactor, policy, value)).toEqual(document(count, REDACTED));
+    }
   });
 
   test("charges omitted properties against the aggregate traversal budget", async () => {
@@ -294,6 +432,27 @@ describe("bounded MCP JSON", () => {
     expect(secret).toEqual({ password: "none" });
   });
 
+  test("disambiguates colliding redacted dynamic keys instead of emitting duplicate JSON keys (#3016)", async () => {
+    const redactor = createRedactor("secrets", { values: ["first-canary", "second-canary"] });
+    const policy = structuralRedaction(Schema.Record(Schema.String, Schema.String));
+    const payload = {
+      "app.first-canary": "one",
+      "app.second-canary": "two",
+      [`app.${REDACTED}`]: "verbatim",
+    };
+
+    const json = await Effect.runPromise(stringifyBoundedJson(payload, "colliding keys", redactor, policy));
+    const parsed = JSON.parse(json) as Record<string, unknown>;
+    expect(parsed).toEqual({
+      [`app.${REDACTED} (2)`]: "one",
+      [`app.${REDACTED} (3)`]: "two",
+      [`app.${REDACTED}`]: "verbatim",
+    });
+    expect(await Effect.runPromise(stringifyBoundedJson(parsed, "colliding keys", redactor, policy))).toBe(
+      json,
+    );
+  });
+
   test("keeps ambiguous unions redacted", async () => {
     // Given
     const redactor = createRedactor("secrets", { values: ["tooling"] });
@@ -453,6 +612,26 @@ describe("bounded MCP JSON applies one secret-named-field rule", () => {
     );
     // Then registered bytes still mask; the name rule no longer hides remediation.
     expect(JSON.parse(encoded)).toEqual({ error: { ...error, registryToken: REDACTED } });
+  });
+});
+
+test("masks a value stored with literal escapes and keeps the lines around it", async () => {
+  const redactor = createStandaloneRedactor("secrets", {
+    redactionTokens: [String.raw`KEY\nab7\"c9\nEND`, "nightly7x"],
+  });
+  const projected = await Effect.runPromise(
+    redactBoundedJsonValue(
+      {
+        warnings: ['start\nKEY\nab7"c9\nEND\ndone', "build\nightly7x"],
+        stdout: "PASSWORD=hunter2\nnpm run seed\n",
+      },
+      redactor,
+      "stored escapes",
+    ),
+  );
+  expect(projected).toEqual({
+    warnings: [`start\n${REDACTED}\ndone`, "build\nightly7x"],
+    stdout: `PASSWORD=${REDACTED}\nnpm run seed\n`,
   });
 });
 

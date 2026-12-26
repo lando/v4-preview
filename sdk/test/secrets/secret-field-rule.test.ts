@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import {
   REDACTED,
   type ValueRedactionScope,
+  collectSensitiveInputTokens,
   createRedactor,
   redactSecretField,
   redactValueWith,
@@ -48,11 +49,27 @@ describe("one secret-named-field rule", () => {
     });
   });
 
-  test.each([12345, 1.5, 10n, Symbol("token")])("masks the %s scalar under a secret-named key", (value) => {
+  test.each([12345, 1.5, 10n, Symbol("token")])("masks the %p scalar under a secret-named key", (value) => {
     // Given / When
     const output = secrets.redactValue({ token: value }) as Record<string, unknown>;
     // Then
     expect(output.token).toBe(REDACTED);
+  });
+
+  test("keeps a number of tokens, as the text form does, and masks any other value there", () => {
+    // Given
+    const usage = { total_tokens: 1234, tokenCount: 7, max_tokens: "4096", access_token: 1234, pin_token: 5 };
+    // When / Then
+    expect(secrets.redactValue(usage)).toEqual({
+      total_tokens: 1234,
+      tokenCount: 7,
+      max_tokens: "4096",
+      access_token: REDACTED,
+      pin_token: REDACTED,
+    });
+    expect(secrets.redactString('{"total_tokens":1234,"max_tokens":"4096"}')).toBe(
+      '{"total_tokens":1234,"max_tokens":"4096"}',
+    );
   });
 
   test("keeps an array's type and applies the same rule to each element", () => {
@@ -93,6 +110,52 @@ describe("one secret-named-field rule", () => {
     // Then
     expect(secretLast).toEqual({ ok: { value: "hunter2" }, password: REDACTED });
     expect(secretFirst).toEqual({ password: REDACTED, ok: { value: "hunter2" } });
+  });
+});
+
+describe("references under a secret-named key", () => {
+  test.each([
+    "${secret:DB_PASSWORD}",
+    "${secret:op://Dev Vault/Stripe/credential}",
+    "$${secret:DB_PASSWORD}",
+    "${DB_PASSWORD}",
+    "{{ services.database.creds.password }}",
+    "{{env.DB_PASSWORD}}",
+  ])("keeps %s readable beside a masked literal", (reference) => {
+    expect(secrets.redactValue({ environment: { STORE_TOKEN: reference, DB_PASSWORD: "hunter2" } })).toEqual({
+      environment: { STORE_TOKEN: reference, DB_PASSWORD: REDACTED },
+    });
+    expect(secrets.redactValue({ tokens: [reference, "hunter2"] })).toEqual({
+      tokens: [reference, REDACTED],
+    });
+    // A registered value still wins over the reference it happens to equal.
+    const registered = createRedactor("secrets", { values: [reference] });
+    expect(registered.redactValue({ STORE_TOKEN: reference })).toEqual({ STORE_TOKEN: REDACTED });
+  });
+
+  test.each([
+    "$ecret",
+    "$${DB_PASSWORD}",
+    "${DB_PASSWORD?}",
+    "${DB_PASSWORD:-hunter2}",
+    "${DB_PASSWORD-hunter2}",
+    "${DB_PASSWORD:?hunter2}",
+    "${secret:}",
+    "${secret:DB_PASSWORD}hunter2",
+    "hunter2${secret:DB_PASSWORD}",
+    " ${DB_PASSWORD}",
+    "${DB_PASSWORD}\n",
+    "${USER}${DB_PASSWORD}",
+    '"${DB_PASSWORD}"',
+    "{{ hunter2 }}",
+    "{{ 'hunter2' }}",
+    "{{ env['hunter2'] }}",
+    '{{ default(env.DB_PASSWORD, "hunter2") }}',
+    "{{ load('./hunter2.txt') }}",
+    "{{ env.DB_PASSWORD }}hunter2",
+    "{{ env.USER }}{{ env.DB_PASSWORD }}",
+  ])("masks %j, which is not wholly one reference", (value) => {
+    expect(secrets.redactValue({ DB_PASSWORD: value })).toEqual({ DB_PASSWORD: REDACTED });
   });
 });
 
@@ -196,4 +259,30 @@ describe("exotic and schema-typed values under a secret-named key", () => {
       text: REDACTED,
     });
   });
+});
+
+test("collects no count of tokens from an input unless the input is declared sensitive", () => {
+  const values = { maxTokens: "unlimited", apiToken: "4097", outputTokens: "4098", githubTokens: "4099" };
+  expect(collectSensitiveInputTokens(values, { outputTokens: { sensitive: true } })).toEqual([
+    "4097",
+    "4098",
+    "4099",
+  ]);
+});
+
+test("masks a number under a name that declares a secret for the environment store", () => {
+  expect(secrets.redactValue({ LANDO_SECRET_MAX_TOKENS: 128000 })).toEqual({
+    LANDO_SECRET_MAX_TOKENS: REDACTED,
+  });
+  expect(secrets.redactString("LANDO_SECRET_MAX_TOKENS=128000")).toBe(`LANDO_SECRET_MAX_TOKENS=${REDACTED}`);
+});
+
+test("masks a registered value even where it is a count of tokens", () => {
+  const redactor = createRedactor("secrets", { values: ["128000"] });
+  expect(redactor.redactValue({ max_tokens: "128000", tokenCount: 128000, total_tokens: 7 })).toEqual({
+    max_tokens: REDACTED,
+    tokenCount: REDACTED,
+    total_tokens: 7,
+  });
+  expect(redactor.redactString("max_tokens=128000")).toBe(`max_tokens=${REDACTED}`);
 });

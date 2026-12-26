@@ -89,7 +89,11 @@ frames under `--format json`: `stdout` and `stderr` frames carry output,
 `event` frames carry progress and lifecycle events as they happen, and a
 single result frame comes last. `lando start --format=json` and
 `lando rebuild --format=json` stream their events the same way, so a script
-sees each service's progress while the command runs. If the reader falls far
+sees each service's progress while the command runs. Lifecycle event frames
+(`cli-*-init`, `cli-*-run`, `cli-*-error`) include safe declared flag values
+(booleans, numbers, enumerated options, and dispatcher selections such as
+`format`, `renderer`, `color`, and `log-level`) while keeping free-text,
+secret-named, and `sensitive` flag values masked. If the reader falls far
 enough behind that Lando drops events instead of stalling, the result frame's
 `envelope.warnings` carries `LANDO_EVENT_FRAMES_DROPPED` with the count.
 Source and compiled `--format json` are identical because both use the same
@@ -198,6 +202,7 @@ with Lando's usual nonzero exit.
 | --- | --- |
 | Child ran and exited nonzero (`bun`, `x`, direct `meta:plugin:test` or `meta:plugin:build`, the final `meta:plugin:publish` child) | `ok: false`, `result.exitCode`, `error._tag: LandoCommandError` |
 | A managed plugin operation failed: `resolve`, `download`, `verify`, `extract`, `postinstall`, or `remove` | `PluginPackageOperationError` with `operation`, the package spec, and `exitCode` only when a child exited nonzero; the CLI exits `1` |
+| A plugin install, update, link, unlink, or remove was refused for safety or state reasons | `PluginOperationError` with `commandId`, optional `pluginName`, and `reason` (`unsafe-destination`, `version-exists`, `manifest-changed`, `linked-conflict`, `update-stale`, `trust-revoked`, `git-approval-required`, `referenced-by-app`, `lock`, or `io`) |
 | Publish's prerequisite rebuild or retest exited nonzero | `PluginPublishValidationError`, before any publish result exists |
 | Working directory or launcher could not be prepared | `FileIoError`, before any child starts |
 | Child never started, I/O failed, or a channel passed 1 MiB | `ProcessExecError`, with no invented exit code |
@@ -234,8 +239,9 @@ A failed managed operation stops later activation, deletion, registry refresh,
 or cache mutation for that plugin. A batch update can continue after ordinary
 package failures, but process execution, timeout, and output-limit failures
 abort the batch. It
-doesn't undo what the Bun child already did on disk. Trust you granted with
-`--trust` or `lando plugin:trust` stays granted.
+doesn't undo what the Bun child already did on disk. A new `--trust` flag isn't
+saved when installation fails; any grant previously saved with
+`lando plugin:trust` stays granted.
 
 <Guide>
   <Scenario id="capture-project-script-output" render>
@@ -386,6 +392,51 @@ doesn't undo what the Bun child already did on disk. Trust you granted with
     <Step name="ndjson-failure-before-the-command-runs-is-one-result-frame">
       <Run command="lando logs --format=ndjson --no-such-flag" expectExit={2} />
       <Verify command="lando logs --format=ndjson --no-such-flag" expectExit={2} expect={{ stdout: { regex: "^\\{\"_tag\":\"result\",\"envelope\":\\{\"apiVersion\":\"v4\"" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="lifecycle-event-safe-flags" render={false} reason="Regression for #3223: lifecycle events expose safe dispatcher and declared flag values while masking free-text flags">
+    <Step name="inspect-start-init-flags">
+      <UseFixture name="project-script" />
+      <Run runtime="library" displayCode="lando start --format=json --renderer=plain --color=never" code={`const okRun = yield* context.runCli(["start", "--format=json", "--renderer=plain", "--color=never"]);
+expect(okRun.exitCode).toBe(0);
+const okFrames = okRun.stdout.trim().split(String.fromCharCode(10)).map((line) => JSON.parse(line));
+const okInit = okFrames.find((frame) => frame._tag === "event" && frame.event === "cli-app:start-init");
+expect(okInit?.payload?.flags).toMatchObject({
+  format: "json",
+  json: true,
+  renderer: "plain",
+  color: "never",
+});
+const maskedRun = yield* context.runCli(["start", "--format=json", "--service", "private-svc"]);
+expect(maskedRun.exitCode).toBe(1);
+const maskedFrames = maskedRun.stdout.trim().split(String.fromCharCode(10)).map((line) => JSON.parse(line));
+const maskedInit = maskedFrames.find((frame) => frame._tag === "event" && frame.event === "cli-app:start-init");
+expect(maskedInit?.payload?.flags).toMatchObject({
+  format: "json",
+  json: true,
+  service: "[redacted] (1 values)",
+});
+expect(JSON.stringify(maskedInit?.payload?.flags)).not.toContain("private-svc");
+const destroy = yield* context.runCli(["destroy", "-y"]);
+expect(destroy.exitCode).toBe(0);`} />
+    </Step>
+    <Step name="cleanup-lifecycle-event-safe-flags">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="doctor-ndjson-terminal-warnings" render={false} reason="Regression for #2897: doctor --format=ndjson keeps warnings in the terminal result frame and paints them on stderr">
+    <Step name="inspect-doctor-ndjson-stream">
+      <Run runtime="library" displayCode="lando doctor --section mcp --format=ndjson" code={`const configFile = join(context.testDir, "host", "config", "config.yml");
+yield* Effect.promise(() => Bun.write(configFile, "unknownDoctorWarningKey: true\n"));
+const run = yield* context.runCli(["doctor", "--section", "mcp", "--format=ndjson"]);
+const frames = run.stdout.trim().split(String.fromCharCode(10)).map((line) => JSON.parse(line));
+const last = frames.at(-1);
+expect(last?._tag).toBe("result");
+expect(last?.envelope?.command).toBe("meta:doctor");
+expect(last?.envelope?.warnings?.length).toBeGreaterThan(0);
+expect(run.stderr).toContain("unknownDoctorWarningKey");`} />
     </Step>
   </Scenario>
 
@@ -647,7 +698,9 @@ Two more values exist, and a command offers them only when it produces them.
 frames as `--format=json`. `lando doctor` offers it as a per-check stream: one
 `doctor.check` event for each check, one `doctor.skip` event for each skipped
 entry, then a result frame whose `result` holds the report's `version`,
-`provider`, and `summary`. That frame's `ok` and the exit code match what
+`provider`, and `summary` and whose `warnings` list keeps every admitted
+warning, including warnings raised before narration began or during teardown
+(which also appear once on stderr). That frame's `ok` and the exit code match what
 `--format=json` gives for the same report. `--jq` and `--json=<keys>` select
 inside an envelope, so use them with `--format=json` or `--format=yaml`, not
 `ndjson`. Ask a command for a
@@ -713,7 +766,7 @@ envelope does not carry app-wide `rollback` entries. Other commands still
 can: role `rollback` means that command tried to undo partial work.
 Acquisition-local cleanup can still fail and show up with role `cleanup`.
 Whatever start established stays in place. The human report adds one warning
-after the error. It lists running, created/stopped, and unverified services,
+after the error. It lists running, paused, created/stopped, and unverified services,
 and says agent forwarding and file sync stay active where they were
 established. That warning is not in the JSON or YAML envelope. Call
 `lando info --format=json` to see what is there, then `lando start` again
@@ -739,9 +792,9 @@ When host filesystem I/O causes a transfer to fail, `error._tag` is `DataTransfe
 
 | Field | What to use it for |
 | --- | --- |
-| `operation` | `read` identifies a source read, `stage` identifies staging-directory allocation, and `persist` identifies writing or publishing the transfer's destination file. |
+| `operation` | `read` identifies a source read, `stage` identifies creating a staging path or limiting it to your account, and `persist` identifies writing or publishing the transfer's destination file. |
 | `path` | The file or directory whose operation failed. |
-| `reason` | `permission-denied`, `read-only`, `no-space`, `quota-exceeded`, `not-found`, `invalid-path`, `io`, or `unknown`. |
+| `reason` | `permission-denied`, `read-only`, `no-space`, `quota-exceeded`, `not-found`, `invalid-path`, `not-private`, `io`, or `unknown`. |
 | `remediation` | The next action for that operation and reason. |
 
 Branch on the tags and these fields, rather than matching the human message.
@@ -841,7 +894,7 @@ lando config --format=json | jq ".error | {path, issues, remediation}"
 `message` on each issue says what the schema expected (`Expected a value
 between 1 and 65535`, `Expected string | null`, `Expected one of lando, json,
 plain, verbose.`) and never repeats the rejected input, so the envelope is
-safe to log. An invalid `renderer` or `logLevel` in a config layer is reported
+safe to log. An invalid `defaultRenderer` or `logLevel` in a config layer is reported
 the same way; the command falls back to the default renderer and log level to
 print it. `notify.commands` entries that match no canonical command id are
 issues too, with the closest id in `suggestion`.
@@ -849,7 +902,7 @@ issues too, with the closest id in `suggestion`.
 A `config.yml` with broken YAML syntax also fails with `ConfigError`, but
 without `error.issues`, because there is no decoded tree to report paths into.
 `error.message` is `Invalid YAML in config file <path>: <detail>`, where the
-detail is a location such as `Unsupported YAML value at line 2, column 13` or
+detail is a location such as `Unclosed inline list at line 2, column 13` or
 `Malformed YAML at line 1, column 1`, never the offending text. Read the
 one-based `error.line` and `error.column` fields directly. `--source raw`
 fails with the same message and coordinates. A duplicate key points to its
@@ -869,6 +922,13 @@ listing every remaining issue and its fix in that warning's `issues` array.
 `app:config` and `global:config`
 set/unset use the same rule. `telemetry off` applies it to `telemetry.enabled`.
 `config edit` still validates the whole edited file.
+
+After `app:config` `set`, `unset`, or `edit` saves a change, Lando lints the app.
+Findings arrive as `LANDO_CONFIG_LINT_FINDINGS` warnings, one for errors and one
+for warnings, while the command still exits 0. `context.severity` tells them
+apart, `context.total` counts every finding, and `issues` lists up to five with
+their paths and fixes. Treat `error` as a change the app can't fully run with,
+unless your script's next command finishes the edit.
 
 A problem in another layer does not block the write. Once the candidate file
 is valid, the successful envelope carries a warning

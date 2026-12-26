@@ -1,12 +1,15 @@
 import { expect, test } from "bun:test";
+import { makeLandoPaths } from "@lando/paths";
 import {
   AbsolutePath,
   AppId,
   type AppliedAppPlan,
+  LANDO_DATA_ROOT_LABEL,
   ProviderId,
   type ServiceRunObservation,
 } from "@lando/sdk/schema";
 import {
+  PathsService,
   RuntimeProviderRegistry,
   type ServiceRuntimeFields,
   type ServiceRuntimeInfo,
@@ -25,6 +28,8 @@ import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 import { plan as base } from "./global-stop-selection-fixture.ts";
 
 const providerId = ProviderId.make("lando");
+const dataRoot = "/data/current";
+const paths = makeLandoPaths({ userDataRoot: dataRoot });
 const firstService = Object.values(base.services)[0];
 const firstRoute = base.routes[0];
 if (firstService === undefined || firstRoute === undefined)
@@ -70,7 +75,7 @@ const resolve = (
   services: ServiceRuntimeInfo[],
   selectedIds = ["mail"],
   routerId = "router-custom",
-) => resolveGlobalConsumerImpact({ providerId, selectedIds, routerId, plans, services });
+) => resolveGlobalConsumerImpact({ providerId, dataRoot, selectedIds, routerId, plans, services });
 
 test("reports user and scratch consumers separately even when they share a source root", () => {
   const user = app();
@@ -102,6 +107,7 @@ test("#2138 a legacy routed app makes impact uncertain when no router is selecta
   // When
   const impact = resolveGlobalConsumerImpact({
     providerId,
+    dataRoot,
     selectedIds: ["traefik"],
     routerId: undefined,
     plans: [routed],
@@ -166,8 +172,7 @@ test("strict inspection retains known consumers alongside unreadable evidence an
   const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([providerId]),
     appliedPlansFor: () => Effect.die("Root-only enumeration cannot prove consumer absence."),
-    resolveAppliedPlan: () => Effect.die("not used"),
-    resolveTeardownEvidence: () => Effect.die("not used"),
+    appliedState: () => Effect.die("not used"),
     appliedStateInventory: () =>
       Effect.succeed({ plans: [plan], unreadable: [{ path: "/state/broken.json", reason: "unreadable" }] }),
     select: () =>
@@ -177,17 +182,21 @@ test("strict inspection retains known consumers alongside unreadable evidence an
         ensureReady: Effect.die("Consumer inspection must never start the runtime."),
         list: (filter) => {
           expect(filter).toEqual({ includeUnplanned: true, includeScratch: true });
-          return Effect.succeed([row(plan)]);
+          return Effect.succeed([
+            row(plan, { labels: { [LANDO_DATA_ROOT_LABEL]: dataRoot } }),
+            row(app("elsewhere"), { labels: { [LANDO_DATA_ROOT_LABEL]: "/data/other" } }),
+          ]);
         },
       }),
   });
   const impact = await Effect.runPromise(
     readGlobalConsumerImpact({ providerId, selectedIds: ["mail"], routerId: "custom" }).pipe(
       Effect.provideService(RuntimeProviderRegistry, registry),
+      Effect.provideService(PathsService, paths),
     ),
   );
   expect(impact.consumers[0]?.id).toBe("user");
-  expect(impact.uncertainties.join(" ")).toContain("/state/broken.json");
+  expect(impact.uncertainties).toEqual([expect.stringContaining("/state/broken.json")]);
 });
 
 test("audits old cross-provider requirement claims but does not probe unrelated empty providers", async () => {
@@ -198,8 +207,7 @@ test("audits old cross-provider requirement claims but does not probe unrelated 
   const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([providerId, docker, empty]),
     appliedPlansFor: () => Effect.die("not used"),
-    resolveAppliedPlan: () => Effect.die("not used"),
-    resolveTeardownEvidence: () => Effect.die("not used"),
+    appliedState: () => Effect.die("not used"),
     appliedStateInventory: (id) => Effect.succeed({ plans: id === docker ? [legacy] : [], unreadable: [] }),
     select: (id) =>
       Effect.sync(() => {
@@ -214,6 +222,7 @@ test("audits old cross-provider requirement claims but does not probe unrelated 
   const impact = await Effect.runPromise(
     readGlobalConsumerImpact({ providerId, selectedIds: ["mail"], routerId: "custom" }).pipe(
       Effect.provideService(RuntimeProviderRegistry, registry),
+      Effect.provideService(PathsService, paths),
     ),
   );
   expect(impact.consumers[0]).toMatchObject({ id: "legacy-cross-provider", provider: "docker" });
@@ -224,8 +233,7 @@ test("offline inspection is uncertainty and empty selections avoid all provider 
   const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([providerId]),
     appliedPlansFor: () => Effect.die("not used"),
-    resolveAppliedPlan: () => Effect.die("not used"),
-    resolveTeardownEvidence: () => Effect.die("not used"),
+    appliedState: () => Effect.die("not used"),
     appliedStateInventory: () => Effect.succeed({ plans: [app()], unreadable: [] }),
     select: () =>
       Effect.succeed({ ...TestRuntimeProvider, id: providerId, isAvailable: Effect.succeed(false) }),
@@ -233,6 +241,7 @@ test("offline inspection is uncertainty and empty selections avoid all provider 
   const impact = await Effect.runPromise(
     readGlobalConsumerImpact({ providerId, selectedIds: ["mail"], routerId: "custom" }).pipe(
       Effect.provideService(RuntimeProviderRegistry, registry),
+      Effect.provideService(PathsService, paths),
     ),
   );
   expect(impact.consumers).toEqual([]);
@@ -242,11 +251,32 @@ test("offline inspection is uncertainty and empty selections avoid all provider 
       Effect.provideService(
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
-          ...registry,
+          base: registry,
           list: Effect.die("Empty selections must not inspect providers."),
         }),
       ),
+      Effect.provideService(PathsService, paths),
     ),
   );
   expect(empty).toEqual({ consumers: [], uncertainties: [], appliedStateIssues: [] });
+});
+
+test("an active app labeled by another data root is no consumer, whatever its state", () => {
+  const foreign = { labels: { [LANDO_DATA_ROOT_LABEL]: "/data/other" } };
+  const active = row(app(), foreign);
+  const { containerId: _containerId, ...unidentified } = active;
+  for (const observation of [active, row(app(), { ...foreign, status: "unknown" }), unidentified])
+    expect(resolve([], [observation])).toEqual({ consumers: [], uncertainties: [] });
+  // The same app and root in this installation's record do not make the other installation's container ours.
+  expect(resolve([app()], [row(app(), foreign)])).toEqual({ consumers: [], uncertainties: [] });
+});
+
+test("an active app this data root cannot attribute stays uncertain", () => {
+  for (const labels of [undefined, {}, { [LANDO_DATA_ROOT_LABEL]: dataRoot }])
+    expect(resolve([], [row(app(), labels === undefined ? {} : { labels })]).uncertainties).toEqual([
+      expect.stringContaining("has no unique readable applied service"),
+    ]);
+  expect(
+    resolve([app()], [row(app(), { labels: { [LANDO_DATA_ROOT_LABEL]: dataRoot } })]).consumers,
+  ).toHaveLength(1);
 });

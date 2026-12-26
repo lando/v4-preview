@@ -1,54 +1,67 @@
 import { LandofileValidationError } from "@lando/sdk/errors";
-import type { BindMountPlan, ServiceConfig, ValidationIssuePath } from "@lando/sdk/schema";
+import type { BindMountPlan, InlineMountPlan, ServiceConfig, ValidationIssuePath } from "@lando/sdk/schema";
 import {
   type MountAuthoringContext,
   bindSource,
+  compileInlineMount,
   isAppRelativeSource,
   mountInputError,
+  permissionMode,
 } from "./authored-mount-entry.ts";
+import { configSource } from "./config-definition.ts";
 import { plannedContainerDestination } from "./storage.ts";
+
+type ConfigMountPlan = BindMountPlan | InlineMountPlan;
 
 /** Compile grants without reading files; the plan's config-file loader owns the single content read. */
 export const compileConfigMounts = (
   context: MountAuthoringContext,
   grants: ServiceConfig["configs"],
 ):
-  | readonly { readonly mount: BindMountPlan; readonly path: ValidationIssuePath }[]
+  | readonly { readonly mount: ConfigMountPlan; readonly path: ValidationIssuePath }[]
   | LandofileValidationError => {
-  const mounts: Array<{ readonly mount: BindMountPlan; readonly path: ValidationIssuePath }> = [];
+  const mounts: Array<{ readonly mount: ConfigMountPlan; readonly path: ValidationIssuePath }> = [];
   for (const [index, grant] of (grants ?? []).entries()) {
     const path = ["services", context.serviceName, "configs", index];
-    const definition = grant.source === undefined ? undefined : context.configs?.[grant.source];
-    if (definition?.file === undefined || definition.file.length === 0 || definition.external === true)
+    const name = grant.source ?? "";
+    const definition = context.configs?.[name];
+    const source = definition === undefined ? undefined : configSource(name, definition);
+    if (source === undefined)
       return mountInputError(
         context,
-        [path, ["configs", grant.source ?? ""]],
-        `Service ${context.serviceName} requires a file-backed Compose config ${grant.source ?? ""}.`,
-        "Define configs.<name>.file and reference that name in the grant; external configs are not supported.",
+        [path, ["configs", name]],
+        `Service ${context.serviceName} grants Compose config ${name}, which is not defined under top-level configs.`,
+        `Define configs.${name} with file or content, or remove the grant.`,
       );
-    const target = plannedContainerDestination(grant.target ?? `/${grant.source}`, context.appRoot, path);
+    if (source.kind === "invalid")
+      return mountInputError(context, [path, source.path], source.message, source.remediation);
+    const target = plannedContainerDestination(grant.target ?? `/${name}`, context.appRoot, path);
     if (target instanceof LandofileValidationError) return target;
-    const fileMode = typeof grant.mode === "string" ? Number.parseInt(grant.mode, 8) : grant.mode;
-    if (
-      fileMode !== undefined &&
-      (!Number.isInteger(fileMode) ||
-        fileMode < 0 ||
-        fileMode > 0o7777 ||
-        (typeof grant.mode === "string" && !/^[0-7]+$/u.test(grant.mode)))
-    )
+    if (source.kind === "content") {
+      const mount = compileInlineMount(
+        context,
+        { target, content: source.content, mode: grant.mode },
+        { content: ["configs", name, "content"], mode: [...path, "mode"] },
+      );
+      if (mount instanceof LandofileValidationError) return mount;
+      mounts.push({ path, mount });
+      continue;
+    }
+    const fileMode = grant.mode === undefined ? undefined : permissionMode(grant.mode);
+    if (grant.mode !== undefined && fileMode === undefined)
       return mountInputError(
         context,
         [[...path, "mode"]],
         "Compose config mode must be an integer permission mode or an octal string between 0000 and 7777.",
-        "Use a numeric permission mode or an octal string such as 0444.",
+        'Use a leading-zero octal mode such as 0444 in YAML, a quoted octal string such as "0444", or a decimal integer such as 292.',
       );
     mounts.push({
       path,
       mount: {
         type: "bind",
         origin: "authored",
-        source: bindSource(definition.file, context.appRoot),
-        ...(isAppRelativeSource(definition.file) ? { relativeTo: "app" } : {}),
+        source: bindSource(source.file, context.appRoot),
+        ...(isAppRelativeSource(source.file) ? { relativeTo: "app" } : {}),
         target,
         readOnly: true,
         createHostPath: false,

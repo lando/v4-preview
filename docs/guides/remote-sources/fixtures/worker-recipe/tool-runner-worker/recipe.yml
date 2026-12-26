@@ -10,14 +10,13 @@ options:
     prompt:
       message: Add a worker service?
 config:
-  runtime: 4
   services:
     tools:
       type: lando
       image: busybox:1.37
       command: sleep infinity
 variants:
-  - when: "{{ options.worker }}"
+  - when: "{{ recipe.worker }}"
     config:
       services:
         worker:

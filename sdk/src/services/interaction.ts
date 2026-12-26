@@ -15,6 +15,26 @@ export type InteractionError =
   | InteractionCancelledError
   | InteractionUnavailableError;
 
+/**
+ * Classify an interaction failure for a confirmation prompt: a prompt that
+ * could not be presented is `"non-interactive"`; a cancelled or invalid
+ * answer is `"declined"`.
+ */
+export const interactionErrorConfirmationReason = (
+  error: InteractionError,
+): "declined" | "non-interactive" => {
+  switch (error._tag) {
+    case "InteractionRequiredError":
+    case "InteractionUnavailableError":
+      return "non-interactive";
+    case "InteractionCancelledError":
+    case "PromptValidationError":
+      return "declined";
+    default:
+      return error satisfies never;
+  }
+};
+
 type PromptScalar = string | number | boolean;
 
 export type PromptAnswers = Readonly<Record<string, PromptAnswer>>;
@@ -23,6 +43,11 @@ export interface ConfirmSpec extends PromptBatchOptions {
   readonly name?: string;
   readonly message: string;
   readonly default?: boolean;
+  /**
+   * The message is somebody else's text that the user has to judge. So only the secret values of the
+   * user's own environment are masked in it, and a line too long for the terminal goes on indented.
+   */
+  readonly reviewed?: boolean;
 }
 
 export interface SelectSpec<A extends PromptScalar = PromptScalar> extends PromptBatchOptions {

@@ -106,6 +106,18 @@ const decodeEnv = (text: string): Record<string, string> => {
   return result;
 };
 
+type JsonMergeProblem =
+  | { readonly kind: "duplicate"; readonly line: number; readonly path: readonly (string | number)[] }
+  | { readonly kind: "number" | "syntax"; readonly line: number };
+
+/** Why JSON cannot be the basis of an additive edit, and on which line. It carries no value from the file. */
+export class JsonMergeError extends SyntaxError {
+  override readonly name = "JsonMergeError";
+  constructor(readonly problem: JsonMergeProblem) {
+    super(`${problem.kind} on line ${problem.line}`);
+  }
+}
+
 // JSON.parse silently collapses duplicate keys and rounds numbers. Inspect the
 // original tokens before using its result as the basis for an additive edit.
 const checkJsonForMerge = (text: string): void => {
@@ -119,18 +131,19 @@ const checkJsonForMerge = (text: string): void => {
       onObjectEnd: () => {
         objects.pop();
       },
-      onObjectProperty: (key) => {
+      onObjectProperty: (key, _offset, _length, line, _column, path) => {
         const members = objects.at(-1);
-        if (!members || members.has(key)) throw new SyntaxError("Duplicate JSON member.");
+        if (!members || members.has(key))
+          throw new JsonMergeError({ kind: "duplicate", line: line + 1, path: [...path(), key] });
         members.add(key);
       },
-      onLiteralValue: (value, offset, length) => {
+      onLiteralValue: (value, offset, length, line) => {
         if (typeof value === "number" && JSON.stringify(value) !== text.slice(offset, offset + length)) {
-          throw new SyntaxError("JSON number cannot be rewritten verbatim.");
+          throw new JsonMergeError({ kind: "number", line: line + 1 });
         }
       },
-      onError: () => {
-        throw new SyntaxError("Invalid JSON.");
+      onError: (_code, _offset, _length, line) => {
+        throw new JsonMergeError({ kind: "syntax", line: line + 1 });
       },
     },
     { disallowComments: true, allowTrailingComma: false },

@@ -31,7 +31,7 @@ lando poweroff -y
 lando setup --provider=docker --yes --no-interactive
 ```
 
-`--no-interactive` makes setup fail instead of waiting for a TTY when required input is missing. Setup runs privileged steps through `sudo` and cannot type a password in CI. Hosted Ubuntu runners have passwordless `sudo`, so it works there. On a self-hosted runner, give the job passwordless `sudo` or provision the prerequisites first; otherwise Lando's own elevated steps stop with `PrivilegeCredentialsRequiredError` before they change anything. `SUDO_ASKPASS` can satisfy every one of them, including trusting the local CA. A runner with no systemd user manager runs containers without `deploy.resources` limits unless you add `--enable-linger`, which keeps lingering enabled for the runner account. When the runner's session has neither `/run/user/<uid>` nor `XDG_RUNTIME_DIR`, as when the job runs under `su` or a service account, the managed runtime cannot start without lingering: `--enable-linger` is required, and without it setup stops with `HostChangeConsentRequiredError` before it changes anything. `start` and `poweroff` do not prompt; `poweroff` accepts `-y` but does not require it. `poweroff` stops each app at its recorded root and keeps the global app and managed runtime running when any app fails, so the job reports the failing app instead of tearing down the runtime first. Provider rules live in [Pick a container provider](../setup/provider-selection.mdx).
+`--no-interactive` makes setup fail instead of waiting for a TTY when required input is missing. Setup runs privileged steps through `sudo` and cannot type a password in CI. Hosted Ubuntu runners have passwordless `sudo`, so it works there. On a self-hosted runner, give the job passwordless `sudo` or provision the prerequisites first; otherwise Lando's own elevated steps stop with `PrivilegeCredentialsRequiredError` before they change anything. `SUDO_ASKPASS` can satisfy every one of them, including trusting the local CA. A runner with no systemd user manager runs containers without `deploy.resources` limits unless you add `--enable-linger`, which keeps lingering enabled for the runner account. When the runner's session has no [usable runtime directory](../setup/first-run-readiness.mdx#how-the-managed-runtime-stays-isolated), neither `/run/user/<uid>` nor `XDG_RUNTIME_DIR`, as when the job runs under `su` or a service account, the managed runtime cannot start without lingering: `--enable-linger` is required, and without it setup stops with `HostChangeConsentRequiredError` before it changes anything. `start` does not prompt. `poweroff` needs `-y` only when the job left scratch apps behind, because it deletes them; a CI run can't be asked, so without `-y` or `--keep-scratch` it fails with `CommandConfirmationError` and stops nothing. `poweroff` stops each app at its recorded root and keeps the global app and managed runtime running when any app fails, so the job reports the failing app instead of tearing down the runtime first. Provider rules live in [Pick a container provider](../setup/provider-selection.mdx).
 
 To see what setup would change on the runner before it changes anything, run `lando setup --dry-run --yes --no-interactive --format=json` first. Each entry in `result.changes` is a host change with its exact commands and what a run with these flags does with it; an entry that is `blocked` or `will-skip` lists in `approvedBy` the flags (such as `--enable-linger`) that would approve it.
 
@@ -48,6 +48,33 @@ services:
   app:
     type: "node:22"
 ```
+
+## Run several jobs on one runner
+
+A hosted runner is a fresh machine for every job, so skip this section there. On a self-hosted runner or any shared machine, jobs that use one container engine also share its app names, and an engine holds one app per name. Two jobs that check the same repo out into folders with the same name, or whose Landofile sets the same `name:`, can't both start: the second stops with `AppIdCollisionError` before it changes anything.
+
+Give each job its own app name. Write it to `.lando.local.yml` in the checkout before `lando start`, from a value that differs for every job that can run at the same time:
+
+```sh
+printf 'name: shop-%s\n' "$GITHUB_RUN_ID" > .lando.local.yml
+lando start
+```
+
+Jobs of one workflow run share `GITHUB_RUN_ID`. If one run fans out into several jobs on the same machine, add something that tells them apart, such as a matrix value or `$RUNNER_NAME`. Lando lowercases the name and turns other characters into hyphens for hostnames and containers, so the app above serves at `<service>.shop-<run id>.lndo.site`.
+
+`name:` also takes a load-time expression, so a `.lando.local.yml` you provision once can read the variable itself:
+
+```yaml
+name: "shop-{{ env.GITHUB_RUN_ID }}"
+```
+
+End the job with a destroy that runs even when an earlier step fails (`if: always()` in GitHub Actions). It removes the job's containers and data and frees the name:
+
+```sh
+lando destroy -y
+```
+
+If a job dies before that step, its app keeps its containers and its name. `lando list` on the runner shows what is left. Remove a leftover app from its folder, or from anywhere with `lando destroy --root <folder> -y`. [Name an app](../landofile/app-name-edge-cases.mdx#fix-a-name-thats-already-in-use) explains the error and its fixes.
 
 <Guide>
   <Scenario id="non-interactive-ci-discipline" render>
@@ -68,7 +95,7 @@ services:
     </Step>
     <Step name="cleanup">
       <Cleanup />
-      <Run command="lando destroy -y" />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 </Guide>

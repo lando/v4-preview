@@ -83,7 +83,6 @@ export const scannerFixture = Effect.fnUntraced(function* (path: "/scan" | "/fai
       join(root, ".lando.yml"),
       [
         `name: ${name}`,
-        "runtime: 4",
         "provider: lando",
         "router:",
         "  enabled: false",

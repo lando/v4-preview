@@ -1,4 +1,8 @@
 import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
 import { GlobalAppError, SshError } from "@lando/sdk/errors";
@@ -21,7 +25,13 @@ import {
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
-import { resolveSshAgentUpstream, withStartedSshAgent } from "../../src/operations/start-ssh-agent.ts";
+import { projectStartOverlays } from "../../src/operations/start-overlays.ts";
+import {
+  answeringSidecarVolume,
+  projectSshAgentOverlay,
+  resolveSshAgentUpstream,
+  withStartedSshAgent,
+} from "../../src/operations/start-ssh-agent.ts";
 import { startSshSidecar } from "../../src/operations/start-ssh-sidecar.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
 import { globalPlanAt } from "../../src/testing/global-teardown.ts";
@@ -103,13 +113,43 @@ const registry = (state: "running" | "exited", selected: string[], providerId = 
     },
   });
 
+/** An agent that lists no identities, or one that accepts a connection and never answers. */
+const listen = async (path: string, agent: "answers" | "silent") => {
+  const server = createServer((socket) => {
+    socket.on("error", () => {});
+    socket.on("data", () => {
+      if (agent === "answers") socket.write(Buffer.from([0, 0, 0, 5, 12, 0, 0, 0, 0]));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(path, resolve));
+  return {
+    [Symbol.asyncDispose]: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+};
+
+test("a real operation leaves agent forwarding open, whatever a preview could establish", async () => {
+  const prepared = {
+    sshIntent: { mode: "managed" },
+    gpgIntent: { forward: false },
+    debuggerHost: undefined,
+  } as const;
+  const provider = {
+    ...TestRuntimeProvider,
+    capabilities: { ...TestRuntimeProvider.capabilities, ...capabilities },
+  };
+  const project = (agents?: { readonly sshVolume: string }) =>
+    runWithPaths(projectStartOverlays(plan, app, prepared, provider, agents)).then(({ open }) => open.web);
+  expect(await project()).toContain("agent-forwarding");
+  expect((await project({ sshVolume: "plugin-owned-agent" })) ?? []).not.toContain("agent-forwarding");
+});
+
 test("Docker app uses the runtime volume when the global app is realized on Docker", async () => {
   const selected: string[] = [];
   const upstream = await runWithPaths(
     resolveSshAgentUpstream({
       appId: plan.id,
       provider: ProviderId.make("docker"),
-      intent: { mode: "sidecar" },
+      intent: { mode: "managed" },
     }).pipe(
       Effect.provideService(SshService, ssh),
       Effect.provideService(GlobalAppService, {
@@ -135,7 +175,7 @@ test("global placement failure keeps its reason and remediation in the sidecar e
     resolveSshAgentUpstream({
       appId: plan.id,
       provider: ProviderId.make("docker"),
-      intent: { mode: "sidecar" },
+      intent: { mode: "managed" },
     }).pipe(
       Effect.provideService(SshService, ssh),
       Effect.provideService(GlobalAppService, {
@@ -150,7 +190,7 @@ test("global placement failure keeps its reason and remediation in the sidecar e
     ),
   );
   // Then
-  expect(failure).toMatchObject({ _tag: "SshAgentUnavailableError", mode: "sidecar", remediation });
+  expect(failure).toMatchObject({ _tag: "SshAgentUnavailableError", mode: "managed", remediation });
   expect(failure.message).toContain("Ambiguous global placement.");
 });
 
@@ -169,7 +209,7 @@ test.each(["win32", "linux", "darwin"] as const)(
           plan,
           app,
           capabilities,
-          { mode: "sidecar" },
+          { mode: "managed" },
           { use: Effect.succeed },
         );
         warnings.push(...(yield* events.query("message.warn")));
@@ -200,6 +240,53 @@ test.each(["win32", "linux", "darwin"] as const)(
   },
 );
 
+test.each([
+  { state: "running", agent: "answers", settled: true },
+  { state: "running", agent: "silent", settled: false },
+  { state: "exited", agent: "answers", settled: false },
+] as const)(
+  "a preview knows the agent volume only while the sidecar's agent answers, and starts nothing: $state, $agent",
+  async ({ state, agent, settled }) => {
+    const directory = await mkdtemp(join(tmpdir(), "lando-ssh-preview-"));
+    const socketPath = join(directory, "agent.sock");
+    await using _server = await listen(socketPath, agent);
+    const base = registry(state, []);
+    const projected = await runWithPaths(
+      answeringSidecarVolume(plan, { mode: "managed" }).pipe(
+        Effect.flatMap((volume) => projectSshAgentOverlay(plan, app, capabilities, volume)),
+        Effect.provideService(SshService, {
+          ...ssh,
+          getAgentSocket: (appId: AppId) =>
+            Effect.succeed({ appId, socketPath, runtimeVolume: "plugin-owned-agent" }),
+          setup: () => Effect.die("the preview started the sidecar"),
+        }),
+        Effect.provideService(GlobalAppService, globalApp),
+        Effect.provideService(
+          RuntimeProviderRegistry,
+          makeTestRuntimeProviderRegistry({
+            base,
+            select: (input) =>
+              base.select(input).pipe(
+                Effect.map((provider) => ({
+                  ...provider,
+                  exec: () => Effect.die("the preview ran a command in the sidecar"),
+                })),
+              ),
+          }),
+        ),
+      ),
+    );
+    await rm(directory, { recursive: true });
+    expect(projected.settled).toBe(settled);
+    expect(projected.plan.services[ServiceName.make("web")]?.mounts).toContainEqual(
+      expect.objectContaining({
+        type: "volume",
+        store: settled ? "plugin-owned-agent" : "unsettled",
+      }),
+    );
+  },
+);
+
 test("stopped sidecar warns and leaves the app without an overlay", async () => {
   // Given
   const warnings: MessageWarnEvent[] = [];
@@ -212,7 +299,7 @@ test("stopped sidecar warns and leaves the app without an overlay", async () => 
         plan,
         app,
         capabilities,
-        { mode: "sidecar" },
+        { mode: "managed" },
         { use: Effect.succeed },
       );
       warnings.push(...(yield* events.query("message.warn")));
@@ -264,7 +351,7 @@ test.each(["docker", "podman", "missing-volume"])(
         resolveSshAgentUpstream({
           appId: plan.id,
           provider: ProviderId.make(provider === "missing-volume" ? "lando" : provider),
-          intent: { mode: "sidecar" },
+          intent: { mode: "managed" },
         }),
       ).pipe(
         Effect.provideService(SshService, {
@@ -299,7 +386,7 @@ test("host-socket path stops waiting when the started sidecar exits", async () =
       resolveSshAgentUpstream({
         appId: plan.id,
         provider: ProviderId.make("docker"),
-        intent: { mode: "sidecar" },
+        intent: { mode: "managed" },
       }),
     ).pipe(
       Effect.provideService(SshService, {
@@ -337,7 +424,7 @@ test("stopped sidecar starts once and forwards after delayed readiness with task
       const events = yield* EventService;
       // When
       const fiber = yield* Effect.forkChild(
-        withStartedSshAgent(plan, app, capabilities, { mode: "sidecar" }, { use: Effect.succeed }),
+        withStartedSshAgent(plan, app, capabilities, { mode: "managed" }, { use: Effect.succeed }),
       );
       yield* TestClock.adjust("2 seconds");
       const overlaid = yield* Fiber.join(fiber);
@@ -357,7 +444,7 @@ test("stopped sidecar starts once and forwards after delayed readiness with task
       Effect.provideService(
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
-          ...providerRegistry,
+          base: providerRegistry,
           select: (input) =>
             providerRegistry.select(input).pipe(
               Effect.map((provider) => ({
@@ -401,7 +488,7 @@ test.each([
   const warnings = await Effect.runPromise(
     Effect.gen(function* () {
       const events = yield* EventService;
-      yield* withStartedSshAgent(plan, app, capabilities, { mode: "sidecar" }, { use: Effect.succeed });
+      yield* withStartedSshAgent(plan, app, capabilities, { mode: "managed" }, { use: Effect.succeed });
       return yield* events.query("message.warn");
     }).pipe(
       Effect.provideService(SshService, {
@@ -478,7 +565,7 @@ test.each([false, true])(
           Effect.provideService(
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
-              ...providerRegistry,
+              base: providerRegistry,
               select: (input) =>
                 providerRegistry.select(input).pipe(
                   Effect.map((provider) => ({

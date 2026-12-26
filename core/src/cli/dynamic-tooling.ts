@@ -1,10 +1,13 @@
 import {
+  type ConfirmDestructiveTooling,
   type RunToolingResult,
   runTooling,
   runToolingRedactionTokens,
 } from "@lando/engine/operations/tooling";
 import { runBunShellTooling } from "@lando/engine/operations/tooling-bun-script";
 import { cliRuntimeOptions } from "@lando/engine/runtime/cli-options";
+import { consentTypeError } from "@lando/landofile/tooling-input";
+import { isStdioRendererIO } from "@lando/renderer/io";
 import { commandCompletionFromExitCode } from "@lando/sdk/command-result";
 import {
   type BunShellScriptEmptyError,
@@ -17,6 +20,7 @@ import {
   type ToolingCommandUnavailableError,
   ToolingCompileError,
   ToolingExecError,
+  type ToolingInputError,
 } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { type ToolingInputDeclaration, ToolingResult } from "@lando/sdk/schema";
@@ -47,10 +51,11 @@ import {
   rejectUnsupportedResultFormat,
 } from "./invocation-selections";
 import type { LandoFlagMatch } from "./lando-flags";
-import { confirmThroughInteraction } from "./require-confirmation";
+import { confirmThroughInteraction, requireConfirmation } from "./require-confirmation";
 import { renderPreCommandFailure } from "./spec/command-boundary";
 import { withToolingInputPrompts } from "./tooling-input-prompts";
 import { type ToolingRoute, toolingRouteError } from "./tooling-router";
+import { isUnattendedOutput } from "./unattended-run";
 
 const dynamicToolingOptions = {
   resultSchema: ToolingResult,
@@ -80,6 +85,37 @@ const withKeyboardHandoff = <A, E, R>(
 const dynamicToolingStreaming = (selections: CliOutputSelection): { readonly streamingMode?: "live" } =>
   isMachineResultFormat(selections.resultFormat) ? {} : { streamingMode: "live" };
 
+/** The answer typed as `--yes`/`-y`; the last one wins, as for a declared boolean flag. */
+const readTypedConsent = (
+  name: string,
+  tokens: ReadonlyArray<string>,
+): Effect.Effect<boolean, ToolingInputError> => {
+  const values = tokens.map((token) => (token.includes("=") ? token.slice(token.indexOf("=") + 1) : "true"));
+  return values.every((value) => value === "true" || value === "false")
+    ? Effect.succeed(values.at(-1) === "true")
+    : Effect.fail(consentTypeError({ name }));
+};
+
+/**
+ * Asks only where a person reads the output. The question goes to stderr, so a redirected stdout does
+ * not prevent it; the interaction service still needs a terminal stdin and stderr.
+ */
+const consentFor =
+  (
+    name: string,
+    tokens: ReadonlyArray<string>,
+    { resultFormat }: CliOutputSelection,
+    context: CliInvocationContext | undefined,
+  ): ConfirmDestructiveTooling =>
+  (request) =>
+    Effect.gen(function* () {
+      const yes = yield* readTypedConsent(name, tokens);
+      const noInteractive =
+        (yield* isUnattendedOutput(resultFormat)) ||
+        (context !== undefined && !isStdioRendererIO(context.io));
+      yield* requireConfirmation({ ...request, yes, noInteractive });
+    });
+
 const terminalCanPrompt = (context: CliInvocationContext | undefined): boolean =>
   process.stdin.isTTY === true &&
   process.stdout.isTTY === true &&
@@ -100,8 +136,36 @@ const confirmParkedStart = (question: string) =>
     ),
   );
 
-const toolingSnapshot = (name: string, context?: CliInvocationContext) =>
-  createInvocationSnapshot(`app:${name}`, { argv: [], args: {}, flags: {} }, context);
+const toolingFlagDefinitions = (declaration: ToolingInputDeclaration) =>
+  Object.fromEntries(
+    declaration.flags.map((flag) => [
+      flag.name,
+      {
+        type: flag.boolean ? "boolean" : "option",
+        ...(flag.choices === undefined ? {} : { options: flag.choices }),
+        ...(flag.sensitive ? { sensitive: true } : {}),
+      },
+    ]),
+  );
+
+const toolingArgDefinitions = (declaration: ToolingInputDeclaration) =>
+  Object.fromEntries(
+    declaration.args.map((arg) => [arg.name, { ...(arg.sensitive ? { sensitive: true } : {}) }]),
+  );
+
+const toolingSnapshot = (
+  name: string,
+  context?: CliInvocationContext,
+  declaration?: ToolingInputDeclaration,
+) =>
+  createInvocationSnapshot(`app:${name}`, { argv: [], args: {}, flags: {} }, context, {
+    ...(declaration === undefined
+      ? {}
+      : {
+          flagDefinitions: toolingFlagDefinitions(declaration),
+          argDefinitions: toolingArgDefinitions(declaration),
+        }),
+  });
 
 export const runDynamicTooling = async (
   argv: ReadonlyArray<string>,
@@ -109,6 +173,7 @@ export const runDynamicTooling = async (
   declaration?: ToolingInputDeclaration,
   context?: CliInvocationContext,
   selections: CliOutputSelection = DEFAULT_CLI_OUTPUT_SELECTION,
+  consent: ReadonlyArray<string> = [],
 ): Promise<void> => {
   if (parentSignal?.aborted) return;
   const name = argv[0];
@@ -121,7 +186,7 @@ export const runDynamicTooling = async (
   const { restore = () => {}, ...hostIo } = resolveCliToolingHostIo(context, human, attachToolingHostIo);
   const interactive = hostIo.tty === true;
   const commandId = `app:${name}`;
-  const invocation = toolingSnapshot(name, context);
+  const invocation = toolingSnapshot(name, context, declaration);
   return runWithProcessAbortSignal(
     (signal) =>
       runCompiledCommand(
@@ -135,6 +200,7 @@ export const runDynamicTooling = async (
                 input: { _tag: "RawArgv", argv: commandArgv },
                 ...(declaration === undefined ? {} : { expectedInputRevision: declaration.revision }),
                 ...(askMissingInput === undefined ? {} : { askMissingInput }),
+                confirm: consentFor(name, consent, selections, context),
                 ...hostIo,
                 signal,
                 ...(human ? { confirmParkedStart } : {}),
@@ -174,6 +240,7 @@ const runDynamicBunShellTooling = async (
   selections: CliOutputSelection,
   parentSignal?: AbortSignal,
   context?: CliInvocationContext,
+  consent: ReadonlyArray<string> = [],
 ): Promise<void> => {
   if (parentSignal?.aborted) return;
   const { name, appRoot, relativePath } = route;
@@ -196,7 +263,7 @@ const runDynamicBunShellTooling = async (
   // tier; every other script keeps the provider-free minimal path.
   const readsRouteFacts = route.availability._tag === "Ready" && route.availability.readsRouteFacts === true;
   const commandId = `app:${name}`;
-  const invocation = toolingSnapshot(name, context);
+  const invocation = toolingSnapshot(name, context, input);
   return runWithProcessAbortSignal(
     (signal) => {
       const effect = withKeyboardHandoff(
@@ -208,6 +275,7 @@ const runDynamicBunShellTooling = async (
               input: { _tag: "RawArgv", argv: commandArgv },
               ...(input === undefined ? {} : { expectedInputRevision: input.revision }),
               ...(askMissingInput === undefined ? {} : { askMissingInput }),
+              confirm: consentFor(name, consent, selections, context),
               ...(mode === "none"
                 ? {}
                 : { hostIo: mode === "keyboard" ? ("terminal" as const) : ("stdin" as const) }),
@@ -322,6 +390,8 @@ export interface RouteResolvedToolingOptions {
   readonly context?: CliInvocationContext;
   readonly ownership?: ToolingSelectionOwnership;
   readonly selections?: CliOutputSelection;
+  /** Lando's `--yes`/`-y` tokens for a destructive task, which it never receives as input. */
+  readonly consent?: ReadonlyArray<string>;
 }
 
 export const routeResolvedTooling = async (
@@ -364,7 +434,7 @@ export const routeResolvedTooling = async (
         })
       )
         return true;
-      await runDynamicBunShellTooling(route, argv, selections, signal, context);
+      await runDynamicBunShellTooling(route, argv, selections, signal, context, options.consent);
       return true;
     case "tooling":
       await import("../runtime/bundled-plugins");
@@ -383,6 +453,7 @@ export const routeResolvedTooling = async (
             route.availability.input,
             context,
             selections,
+            options.consent,
           );
           break;
         case "Disabled":

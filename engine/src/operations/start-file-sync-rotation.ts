@@ -18,13 +18,15 @@ import {
 import { fileSyncBundle } from "./file-sync-bundle.ts";
 import { fileSyncPriorIsCompatibleWithDesired, hasCompleteFileSyncCoverage } from "./file-sync-plan.ts";
 import { markStartMutation } from "./start-incomplete-notice.ts";
-import type { PrepareUpgrade } from "./upgrade-restore-points.ts";
 
 /** Called under the app lock, before drain invalidation, hooks, or replacement intent. */
-export const rotateChangedFileSync = Effect.fn("AppOperation.rotateChangedFileSync")(function* (
+export const rotateChangedFileSync = Effect.fn("AppOperation.rotateChangedFileSync")(function* <
+  E = never,
+  R = never,
+>(
   target: ResolvedAppTarget,
   provider: PreparedRuntimeProvider,
-  beforeRotate: PrepareUpgrade = Effect.void,
+  beforeRotate: Effect.Effect<void, E, R> = Effect.void,
 ) {
   const desired = yield* fileSyncBundle(target.plan);
   // An interrupted replacement must resume its recorded identity, never supersede it.
@@ -54,7 +56,8 @@ export const rotateChangedFileSync = Effect.fn("AppOperation.rotateChangedFileSy
         new FileSyncStartError({
           engineId: prior.engineId,
           message: "The saved accelerated app requires its original available file sync engine.",
-          remediation: "Restore the recorded file sync engine and repair its sessions before retrying start.",
+          remediation:
+            "Restore the recorded file sync engine and repair its sessions, then run the same command again.",
           cause,
         }),
     ),
@@ -78,7 +81,7 @@ export const rotateChangedFileSync = Effect.fn("AppOperation.rotateChangedFileSy
       new FileSyncStartError({
         engineId: prior.engineId,
         message: "The full applied file sync plan could not be verified for session rotation.",
-        remediation: "Restore the original provider and applied app state, then retry `lando start`.",
+        remediation: "Restore the original provider and applied app state, then run the same command again.",
       }),
     );
   const oldProvider = provider;
@@ -88,7 +91,7 @@ export const rotateChangedFileSync = Effect.fn("AppOperation.rotateChangedFileSy
       new FileSyncStartError({
         engineId: prior.engineId,
         message: "The applied engine identity disagrees with the full recorded plan.",
-        remediation: "Restore the original applied plan before retrying rotation.",
+        remediation: "Restore the original applied plan, then run the same command again.",
       }),
     );
   const oldTarget: ResolvedAppTarget = { phase: "applied", plan: old, app: target.app, root: old.root };
@@ -99,6 +102,8 @@ export const rotateChangedFileSync = Effect.fn("AppOperation.rotateChangedFileSy
   const stateStore = yield* StateStore;
   yield* withLaunchVolumeCoordination({
     plan: old,
+    // The new settings may add a volume another app owns; refuse it before replacing anything.
+    additionalPlans: [target.plan],
     provider: oldProvider,
     stateStore,
     body: Effect.fnUntraced(function* () {

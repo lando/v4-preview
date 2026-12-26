@@ -1,9 +1,6 @@
 import { Context, type Effect, type Scope } from "effect";
 import type {
   AppPlacementError,
-  HealthcheckError,
-  HealthcheckTargetUnsupportedError,
-  HealthcheckTimeoutError,
   HttpTrustErrorKind,
   ProxyApplyError,
   ProxyError,
@@ -21,7 +18,6 @@ import type {
   AppPlanBase,
   AppRouteOwner,
   EndpointRef,
-  HealthcheckPlan,
   ProxyApplyResult,
   ProxyAuthority,
   ProxyCapabilities,
@@ -100,10 +96,11 @@ export class RouterService extends Context.Service<
     /**
      * Answer every applied app's exact route hostnames (`landoRouterNetworkAliases`) on the private
      * network of each applied app on the router's provider, and leave every other app network, so
-     * Lando containers reach the router by public names. The desired state is read under the router
-     * mutation lock, so concurrent callers cannot apply a stale one. Never changes the router's own
-     * networks. Undefined when the router is not running or its provider lacks `appNetworkAttach`.
-     * Absent means the router never joins app networks.
+     * Lando containers reach the router by public names. The desired state is read under the
+     * dedicated leaf app-network membership lock (`router-app-networks`), so concurrent callers
+     * converge without deadlocking callers that hold the router mutation lock. Never changes the
+     * router's own networks. Undefined when the router is not running or its provider lacks
+     * `appNetworkAttach`. Absent means the router never joins app networks.
      */
     readonly reconcileAppNetworks?: Effect.Effect<AppNetworkReconcile | undefined, ProxyError>;
     readonly observeRoutes: (
@@ -137,33 +134,6 @@ export class SshService extends Context.Service<
 >()("@lando/core/SshService") {}
 
 export type SshServiceShape = SshService["Service"];
-
-export interface HealthcheckResult {
-  readonly healthy: boolean;
-  readonly service: ServiceName;
-  readonly attempts: number;
-  readonly lastStatus?: string;
-}
-
-export type HealthcheckRunError =
-  | HealthcheckTimeoutError
-  | HealthcheckError
-  | HealthcheckTargetUnsupportedError;
-
-export class HealthcheckRunner extends Context.Service<
-  HealthcheckRunner,
-  {
-    readonly id: string;
-    readonly run: (
-      plan: HealthcheckPlan,
-      appId: AppId,
-      service: ServiceName,
-      appPlan?: AppPlanBase,
-    ) => Effect.Effect<HealthcheckResult, HealthcheckRunError>;
-  }
->()("@lando/core/HealthcheckRunner") {}
-
-export type HealthcheckRunnerShape = HealthcheckRunner["Service"];
 
 export type { ScanFailureCause, ScanVerdict } from "../schema/networking.ts";
 
@@ -240,6 +210,8 @@ export class UrlScanner extends Context.Service<
           readonly url: string;
           readonly endpoint?: EndpointRef;
         }>;
+        /** Canonical URL origins the app publishes, regardless of which URLs are selected for probing. */
+        readonly publishedOrigins?: readonly string[];
         /** Observe completed attempts without affecting probe verdicts; detail is redacted and expected is final. */
         readonly onAttempt?: (attempt: ScanAttempt) => Effect.Effect<void>;
       },

@@ -19,7 +19,7 @@ test("a catalog type override does not grant identity to a Compose include's cus
     await writeFile(join(root, "compose.yaml"), "services:\n  web:\n    image: example/custom-node:22\n");
     await writeFile(
       join(root, ".lando.yml"),
-      "name: include-home\ninclude: [compose.yaml]\nservices:\n  web:\n    type: node:22\n",
+      "name: include-home\nincludes:\n  - source: ./compose.yaml\n    kind: compose\nservices:\n  web:\n    type: node:22\n",
     );
     const plan = await Effect.runPromise(
       Effect.gen(function* () {
@@ -42,16 +42,16 @@ test("a catalog type override does not grant identity to a Compose include's cus
   }
 });
 
-test.each([
-  "include: [mailstack/compose.yaml]",
-  "includes:\n  - source: ./mailstack/compose.yaml\n    kind: compose",
-])("lints and plans fragment-local env files and binds alongside named volumes: %s", async (include) => {
+test("lints and plans fragment-local env files and binds alongside named volumes", async () => {
   // Given
   const root = await mkdtemp(join(tmpdir(), "lando-compose-include-plan-"));
   try {
     await mkdir(join(root, "mailstack/data"), { recursive: true });
     await writeFile(join(root, "mailstack/.env.mail"), "MAIL_SOURCE=fragment\n");
-    await writeFile(join(root, ".lando.yml"), `name: compose-include\n${include}\n`);
+    await writeFile(
+      join(root, ".lando.yml"),
+      "name: compose-include\nincludes:\n  - source: ./mailstack/compose.yaml\n    kind: compose\n",
+    );
     await writeFile(
       join(root, "mailstack/compose.yaml"),
       "services:\n  mail:\n    image: axllent/mailpit:v1.27\n    env_file: [.env.mail]\n    volumes: ['./data:/data']\n  postgres:\n    image: postgres:17\n    volumes: [dbdata:/var/lib/postgresql/data]\nvolumes:\n  dbdata: {}\n",

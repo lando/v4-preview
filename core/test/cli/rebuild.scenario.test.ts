@@ -81,7 +81,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -197,7 +196,10 @@ const requiredStartServicesLayer = Layer.mergeAll(
   environmentResolverLayer(),
   Layer.succeed(
     ContainerHelperAssets,
-    ContainerHelperAssets.of({ resolve: () => Effect.die("unused container helper") }),
+    ContainerHelperAssets.of({
+      locate: () => Effect.die("unused container helper"),
+      resolve: () => Effect.die("unused container helper"),
+    }),
   ),
   PrivateFileAccessService.layer,
   LandoConfigService.layer,
@@ -327,13 +329,13 @@ const makeRebuildLayer = (plannedApp: AppPlan = plan) => {
     Layer.succeed(
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
-        resolveAppliedPlan: (root) => Effect.succeed(root === plannedApp.root ? plannedApp : undefined),
-        resolveTeardownEvidence: (root) =>
+        appliedState: (root) =>
           Effect.succeed(
             root === plannedApp.root
               ? { kind: "applied" as const, plan: plannedApp }
               : { kind: "absent" as const },
           ),
+        appliedPlansFor: (root) => Effect.succeed(root === plannedApp.root ? [plannedApp] : []),
         list: Effect.succeed([providerId]),
         select: () => Effect.succeed(provider),
       }),
@@ -409,8 +411,7 @@ const makeCachedBuildLayer = () => {
   const registry = Layer.succeed(
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
-      resolveAppliedPlan: () => Effect.sync(() => applied),
-      resolveTeardownEvidence: () =>
+      appliedState: () =>
         Effect.sync(() =>
           applied === undefined ? { kind: "absent" as const } : { kind: "applied" as const, plan: applied },
         ),

@@ -1,4 +1,4 @@
-import { Clock, DateTime, Effect } from "effect";
+import { Clock, DateTime, Effect, Option } from "effect";
 import {
   HealthcheckTargetUnsupportedError,
   ProviderUnavailableError,
@@ -13,14 +13,18 @@ import {
   type ObservedBringDown,
   type ServiceName,
   type VolumeCreationFact,
+  type VolumeIdentity,
   effectiveReadiness,
+  landoNativeAppSlug,
+  landoServiceContainerName,
   planDataId,
 } from "../schema/index.ts";
-import type {
-  ApplyOptions,
-  RuntimeProviderShape,
-  ServiceRuntimeFields,
-  ServiceSelector,
+import {
+  type ApplyOptions,
+  type RuntimeProviderShape,
+  type ServiceRuntimeFields,
+  type ServiceSelector,
+  VolumeReceipts,
 } from "../services/index.ts";
 import { TEST_PROVIDER_ID } from "./_shared.ts";
 import { orderedServices } from "./provider-service-graph.ts";
@@ -44,6 +48,7 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
   >();
   // Containers created parked, as the real providers' creation label records it.
   const parkedContainers = new Set<string>();
+  const containerNames = new Map<string, string>();
   let generation = 0;
   const key = (target: ServiceSelector) => JSON.stringify([target.app, target.service]);
   const observe = <C extends { readonly status: "running" | "exited"; readonly containerId: string }>(
@@ -52,6 +57,18 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
     container.status === "running" && parkedContainers.has(container.containerId)
       ? { ...container, parked: true as const }
       : container;
+  const volumeHolders: RuntimeProviderShape["volumeHolders"] = (ref) =>
+    Effect.sync(() =>
+      volumes
+        .holders(ref)
+        .map((holder) =>
+          [...containers.values()].some(
+            ({ containerId, status }) => containerId === holder.id && status === "exited",
+          )
+            ? { ...holder, idle: true as const }
+            : holder,
+        ),
+    );
   const inspect = Effect.fn("RuntimeProvider.inspect")((target: ServiceSelector, operation = "inspect") =>
     Effect.suspend(() => {
       const container = containers.get(key(target));
@@ -91,6 +108,7 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
             new HealthcheckTargetUnsupportedError({
               service: service.name,
               target: "host",
+              probeRole: "readiness",
               message: "Host readiness requires an engine-owned attempt delegate.",
               remediation:
                 "Apply this plan through the engine with host readiness runners, or use a service readiness probe.",
@@ -99,7 +117,7 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
         }
       }
       const completes = new Set(
-        Object.values(plan.services).flatMap((service) =>
+        Object.values((options.completionPlan ?? plan).services).flatMap((service) =>
           service.dependsOn
             .filter((edge) => edge.condition === "service_completed_successfully")
             .map((edge) => edge.service),
@@ -121,9 +139,63 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
         if (options.signal?.aborted) return yield* Effect.interrupt;
         const target = { app: plan.id, service: service.name };
         const current = containers.get(key(target));
-        if (current?.status !== "running" && options.continueHealthyDependency !== undefined) {
+        if (current?.status !== "running") {
           for (const edge of service.dependsOn) {
-            if (edge.condition !== "service_healthy") continue;
+            if (
+              plan.services[edge.service] === undefined &&
+              options.activationServices?.includes(edge.service)
+            ) {
+              const dependency = options.completionPlan?.services[edge.service];
+              const earlier = containers.get(key({ app: plan.id, service: edge.service }));
+              const parked = earlier !== undefined && parkedContainers.has(earlier.containerId);
+              let passed = false;
+              if (parked) passed = service.parked === true;
+              else if (dependency !== undefined) {
+                switch (edge.condition) {
+                  case "service_started":
+                    passed = true;
+                    break;
+                  case "service_completed_successfully":
+                    if (earlier?.status === "running") yield* Effect.never;
+                    passed = earlier?.status === "exited" && "exitCode" in earlier && earlier.exitCode === 0;
+                    break;
+                  case "service_healthy": {
+                    const probe = effectiveReadiness(dependency);
+                    if (
+                      earlier?.status === "running" &&
+                      !green.has(edge.service) &&
+                      probe &&
+                      probe.kind !== "none" &&
+                      options.executeReadinessAttempt
+                    ) {
+                      const attempt = yield* options.executeReadinessAttempt(edge.service, probe);
+                      if (attempt.exitCode === 0) green.set(edge.service, earlier.containerId);
+                    }
+                    passed = green.has(edge.service);
+                    break;
+                  }
+                }
+              }
+              if (!passed && edge.required) {
+                const evidence = {
+                  service: edge.service,
+                  gate: `${edge.service}:${edge.condition.replace(/^service_|_successfully$/gu, "")}`,
+                };
+                return yield* new ServiceStartError({
+                  providerId: TEST_PROVIDER_ID,
+                  service: service.name,
+                  operation: "apply",
+                  message: `Dependency ${edge.service} did not satisfy ${edge.condition}.`,
+                  remediation: "Check the dependency and retry the start.",
+                  ...(earlier === undefined
+                    ? { details: { dependencyUnavailable: { ...evidence, reason: "missing" } } }
+                    : earlier.status === "exited"
+                      ? { details: { dependencyExit: { ...evidence, status: "exited" } } }
+                      : {}),
+                });
+              }
+            }
+            if (edge.condition !== "service_healthy" || !options.continueHealthyDependency) continue;
             const containerId = green.get(edge.service);
             if (containerId === undefined) continue;
             const failure = yield* options.continueHealthyDependency({
@@ -136,6 +208,14 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
             if (failure !== undefined && edge.required) return yield* failure;
           }
         }
+        if (service.artifact?.kind === "ref" && service.artifact.ref.includes(".invalid/"))
+          return yield* new ServiceStartError({
+            providerId: TEST_PROVIDER_ID,
+            service: service.name,
+            operation: "apply",
+            message: `Image ${service.artifact.ref} could not be pulled.`,
+            remediation: "Correct the image and retry the start.",
+          });
         const now = yield* Clock.currentTimeMillis;
         const parked = service.parked === true;
         // Switching between parked and normal recreates the container, as bring-up does.
@@ -148,6 +228,10 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
         if (reused === undefined) generation += 1;
         const containerId = reused?.containerId ?? `test-container-${generation}`;
         if (parked) parkedContainers.add(containerId);
+        containerNames.set(
+          containerId,
+          landoServiceContainerName(landoNativeAppSlug(plan), String(service.name)),
+        );
         createdVolumes.push(
           ...volumes.attach({ plan, service, containerId, environment: environments.get(service.name) }),
         );
@@ -196,7 +280,7 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
     },
   );
   const bringDown: RuntimeProviderShape["bringDown"] = (target, options) =>
-    Effect.sync((): BringDownOutcome => {
+    Effect.gen(function* () {
       const receipts: ContainerBringDownReceipt[] = [];
       for (const [id, container] of containers) {
         if (container.app !== target.app) continue;
@@ -205,21 +289,32 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
           containers.delete(id);
           volumes.forget(container.containerId);
           parkedContainers.delete(container.containerId);
+          containerNames.delete(container.containerId);
           receipts.push({ ...receipt, action: "removed" });
         } else if (container.status === "running") {
           containers.set(id, { ...container, status: "exited" });
           receipts.push({ ...receipt, action: "stopped" });
         } else receipts.push({ ...receipt, action: "already-stopped" });
       }
-      const data =
+      const removedVolumes: ReadonlyArray<VolumeIdentity> =
         options.containers === "remove" && options.volumes === true
           ? volumes.purge(target.plan === undefined ? target.app : planDataId(target.plan))
-          : 0;
+          : [];
+      const data = removedVolumes.length;
+      const port = yield* Effect.serviceOption(VolumeReceipts);
+      if (Option.isSome(port))
+        yield* Effect.forEach(removedVolumes, (identity) => port.value.settleGone(identity), {
+          discard: true,
+        });
       if (receipts.length === 0 && target.plan === undefined && data === 0)
-        return { kind: "no-op", reason: "no-applied-plan" };
+        return { kind: "no-op", reason: "no-applied-plan" } satisfies BringDownOutcome;
       return options.containers === "remove"
-        ? { kind: "removed", containers: receipts, volumesRemoved: { data, cache: 0 } }
-        : { kind: "stopped", containers: receipts };
+        ? ({
+            kind: "removed",
+            containers: receipts,
+            volumesRemoved: { data, cache: 0 },
+          } satisfies BringDownOutcome)
+        : ({ kind: "stopped", containers: receipts } satisfies BringDownOutcome);
     });
   // The observation only addresses a container: ownership is proven by what the double stored.
   const bringDownObserved: RuntimeProviderShape["bringDownObserved"] = (observed, disposition) =>
@@ -248,6 +343,7 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
         containers.delete(id);
         volumes.forget(containerId);
         parkedContainers.delete(containerId);
+        containerNames.delete(containerId);
         return Effect.succeed({ service, containerId, action: "removed" });
       }
       if (current.status !== "running")
@@ -255,13 +351,55 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
       containers.set(id, { ...current, status: "exited" });
       return Effect.succeed({ service, containerId, action: "stopped" });
     });
+  const listDataRootResources: NonNullable<RuntimeProviderShape["listDataRootResources"]> = Effect.sync(() =>
+    [...containers.values()].flatMap((container) => {
+      const dataRoot = container.labels?.[LANDO_DATA_ROOT_LABEL];
+      if (dataRoot === undefined || dataRoot.length === 0) return [];
+      return [
+        {
+          kind: "container" as const,
+          id: container.containerId,
+          name:
+            containerNames.get(container.containerId) ??
+            `${String(container.app)}--${String(container.service)}`,
+          dataRoot,
+          app: String(container.app),
+          service: String(container.service),
+          running: container.status === "running",
+        },
+      ];
+    }),
+  );
+  const removeDataRootResource: NonNullable<RuntimeProviderShape["removeDataRootResource"]> = (
+    resource,
+    stillOrphaned,
+  ) =>
+    Effect.gen(function* () {
+      if (resource.kind !== "container") return "absent" as const;
+      const entry = [...containers.entries()].find(([, container]) => container.containerId === resource.id);
+      if (entry === undefined) return "absent" as const;
+      const [key, container] = entry;
+      const name =
+        containerNames.get(container.containerId) ?? `${String(container.app)}--${String(container.service)}`;
+      if (resource.name !== name || container.labels?.[LANDO_DATA_ROOT_LABEL] !== resource.dataRoot)
+        return "changed" as const;
+      if (!(yield* stillOrphaned)) return "changed" as const;
+      containers.delete(key);
+      volumes.forget(container.containerId);
+      parkedContainers.delete(container.containerId);
+      containerNames.delete(container.containerId);
+      return "removed" as const;
+    });
   return {
     volumes,
+    volumeHolders,
     apply,
     inspect,
     restart,
     bringDown,
     bringDownObserved,
+    listDataRootResources,
+    removeDataRootResource,
     list: (filter: Parameters<RuntimeProviderShape["list"]>[0]) =>
       Effect.sync(() =>
         [...containers.values()]

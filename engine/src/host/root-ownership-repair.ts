@@ -8,6 +8,7 @@
  */
 import * as fs from "node:fs";
 import { dirname } from "node:path";
+import type { WriteAccessVerdict } from "@lando/paths/private-write";
 import { LINUX_O_PATH as O_PATH, procFdPath as fdPath, sameInode, supportsProcFd } from "./proc-fd.ts";
 
 const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK, O_NOCTTY, O_DIRECTORY } = fs.constants;
@@ -48,6 +49,12 @@ export interface RepairHost {
   readonly platform: string;
   readonly now: () => number;
   readonly homeOf: (uid: number) => string | undefined;
+  /** Whether an entry's write bits reach nobody besides the owner or caller, private group included. */
+  readonly writeAccessVerdict: (
+    mode: number | bigint,
+    owners: readonly number[],
+    gid: number | bigint,
+  ) => WriteAccessVerdict;
   readonly lstatSync: (path: string) => fs.BigIntStats;
   readonly fstatSync: (fd: number) => fs.BigIntStats;
   readonly statfsSync: (path: string) => { readonly type: number };
@@ -132,9 +139,13 @@ const pinRoot = (host: RepairHost, root: string, uid: bigint): Pinned | Refusal 
       const previous = parent;
       parent = opened;
       if (previous !== undefined) host.closeSync(previous.fd);
-      const { mode, uid: owner } = opened.stat;
+      const { mode, uid: owner, gid } = opened.stat;
       if (owner !== 0n && owner !== uid) return refused("root-component-foreign-owner");
-      if ((mode & 0o022n) !== 0n && (mode & 0o1000n) === 0n) return refused("root-component-writable");
+      if (
+        (mode & 0o1000n) === 0n &&
+        !host.writeAccessVerdict(mode, [Number(owner), Number(uid)], gid).private
+      )
+        return refused("root-component-writable");
     }
     if (parent === undefined) return refused("invalid-root");
     const result = parent;

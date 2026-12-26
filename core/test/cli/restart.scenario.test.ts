@@ -82,7 +82,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -144,7 +143,10 @@ const requiredStartServicesLayer = (proxy: RouterServiceShape) =>
     environmentResolverLayer(),
     Layer.succeed(
       ContainerHelperAssets,
-      ContainerHelperAssets.of({ resolve: () => Effect.die("unused container helper") }),
+      ContainerHelperAssets.of({
+        locate: () => Effect.die("unused container helper"),
+        resolve: () => Effect.die("unused container helper"),
+      }),
     ),
     PrivateFileAccessService.layer,
     LandoConfigService.layer,
@@ -169,7 +171,8 @@ const requiredStartServicesLayer = (proxy: RouterServiceShape) =>
 
 const makeRestartLayer = (
   options: {
-    readonly buildEffect?: Effect.Effect<never, ProviderUnavailableError>;
+    readonly buildFailure?: ProviderUnavailableError;
+    readonly applyFailure?: ProviderUnavailableError;
     readonly plannedApp?: AppPlan;
   } = {},
 ) => {
@@ -201,13 +204,15 @@ const makeRestartLayer = (
     version: "0.0.0",
     capabilities,
     apply: (appliedPlan, applyOptions) =>
-      Effect.sync(() => {
+      Effect.suspend(() => {
+        if (options.applyFailure !== undefined) return Effect.fail(options.applyFailure);
         applyCalls.push({
           reconcile: applyOptions.reconcile ?? false,
           services: Object.keys(appliedPlan.services),
           recordedServices: Object.keys((applyOptions.recordedPlan ?? appliedPlan).services),
         });
-      }).pipe(Effect.as({ changed: true })),
+        return Effect.succeed({ changed: true });
+      }),
     list: () =>
       Effect.succeed(
         Object.values(plannedApp.services).map((service) => ({
@@ -282,8 +287,9 @@ const makeRestartLayer = (
       BuildOrchestrator,
       BuildOrchestrator.of({
         build: (appPlan) =>
-          options.buildEffect?.pipe(Effect.map((plan) => ({ plan, artifacts: new Map() }))) ??
-          Effect.succeed({ plan: appPlan, artifacts: new Map() }),
+          options.buildFailure === undefined
+            ? Effect.succeed({ plan: appPlan, artifacts: new Map() })
+            : Effect.fail(options.buildFailure),
         buildApp: () => Effect.void,
       }),
     ),
@@ -291,11 +297,10 @@ const makeRestartLayer = (
     Layer.succeed(
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
-        resolveTeardownEvidence: () => Effect.succeed({ kind: "applied" as const, plan: appliedRecord }),
+        appliedState: () => Effect.succeed({ kind: "applied" as const, plan: appliedRecord }),
         appliedPlansFor: () => Effect.succeed([appliedRecord]),
         list: Effect.succeed([providerId]),
         select: () => Effect.succeed(provider),
-        resolveAppliedPlan: () => Effect.succeed(appliedRecord),
       }),
     ),
     Layer.succeed(
@@ -407,15 +412,34 @@ describe("lando restart", () => {
     });
   });
 
-  test("retains routes with only the primary build failure when the restart start phase fails", async () => {
-    // Given
+  test("stops nothing when an image cannot be built", async () => {
     const failure = new ProviderUnavailableError({
       providerId: "lando",
       operation: "buildArtifact",
       message: "build failed",
       remediation: "Install or start the `lando` provider and confirm it can perform `buildArtifact`.",
     });
-    const harness = makeRestartLayer({ buildEffect: Effect.fail(failure) });
+    const harness = makeRestartLayer({ buildFailure: failure });
+
+    const error = await Effect.runPromise(restartApp().pipe(Effect.provide(harness.layer), Effect.flip));
+
+    expect(error).toBe(failure);
+    expect(harness.destroyCalls).toEqual([]);
+    expect(harness.applyCalls).toEqual([]);
+    expect(harness.routeRemovals).toEqual([]);
+    expect(harness.events).toContain("pre-restart");
+    expect(harness.events).not.toContain("pre-app-stop");
+  });
+
+  test("retains routes with only the primary failure when the restart start phase fails", async () => {
+    // Given
+    const failure = new ProviderUnavailableError({
+      providerId: "lando",
+      operation: "apply",
+      message: "apply failed",
+      remediation: "Install or start the `lando` provider and confirm it can perform `apply`.",
+    });
+    const harness = makeRestartLayer({ applyFailure: failure });
 
     // When
     const exit = await Effect.runPromiseExit(restartApp().pipe(Effect.provide(harness.layer)));

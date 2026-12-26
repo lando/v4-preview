@@ -52,17 +52,21 @@ import {
   makeMachineResultEmitters,
 } from "./renderer-machine-output";
 import type { RendererMode, TraceSelection } from "./renderer-selection";
-import { type RenderContext, commandErrorExitCode, makeTerminalPlanners } from "./renderer-terminal-plan";
+import { commandErrorExitCode, makeTerminalPlanners } from "./renderer-terminal-plan";
 import { ResultTerminal } from "./result-terminal";
 import { type TerminalCommitter, type TerminalWrite, makeTerminalCommitter } from "./terminal-document";
 import { planTerminalFailure, recordCliDefect } from "./terminal-failure";
+import type { RenderContext } from "./ui-render";
 
 export {
   type RenderContext,
+  type UiDocumentResult,
   contextAllowsHyperlinks,
   isDecoratedContext,
-  summaryPaintOptions,
-} from "./renderer-terminal-plan";
+  renderDocumentOrText,
+  renderUiResult,
+  uiDocumentResult,
+} from "./ui-render";
 
 type WarningWrite =
   | { readonly channel: "stderr"; readonly text: string }
@@ -160,7 +164,7 @@ export interface RunWithRendererHandlingOptions<A, R, RE> {
   readonly trace?: TraceSelection;
   readonly traceCapture?: CommandTraceCapture;
   readonly traceDisplay?: boolean;
-  readonly sourceEnv?: Readonly<Record<string, string | undefined>>;
+  readonly hostEnv?: Readonly<Record<string, string | undefined>>;
   readonly extraRedactionTokens?: ReadonlyArray<string>;
 }
 
@@ -193,7 +197,7 @@ interface BoundaryRun {
 
 const resolveRunOutput = <A, R, RE>(
   options: RunWithRendererHandlingOptions<A, R, RE>,
-  sourceEnv: Readonly<Record<string, string | undefined>>,
+  hostEnv: Readonly<Record<string, string | undefined>>,
 ): RunOutput => {
   const routing = resolveOutputRouting(
     {
@@ -210,7 +214,7 @@ const resolveRunOutput = <A, R, RE>(
   const humanChildOutput = !machineStdout && options.rendererMode !== "json";
   const realIO = withStdioTerminalNewlines(
     withInvocationColor(
-      options.io ?? createStdioRendererIO(undefined, undefined, undefined, { env: sourceEnv }),
+      options.io ?? createStdioRendererIO(undefined, undefined, undefined, { env: hostEnv }),
     ),
     humanChildOutput,
   );
@@ -243,10 +247,10 @@ export const runWithRendererHandling = async <A, E, R, RE>(
   options: RunWithRendererHandlingOptions<A, R, RE>,
 ): Promise<void> => {
   const owner = makeRedactionOwner();
-  const sourceEnv = { ...(options.sourceEnv ?? options.context?.env ?? process.env) };
+  const hostEnv = { ...(options.hostEnv ?? options.context?.env ?? process.env) };
   const handlingOptions = {
     ...options,
-    sourceEnv,
+    hostEnv,
     ...(options.context === undefined
       ? {}
       : {
@@ -255,8 +259,14 @@ export const runWithRendererHandling = async <A, E, R, RE>(
         }),
   };
   try {
-    const output = resolveRunOutput(handlingOptions, sourceEnv);
-    const redactor = await Effect.runPromise(owner.service.forProfile("secrets", { sourceEnv }));
+    const output = resolveRunOutput(handlingOptions, hostEnv);
+    if (
+      handlingOptions.extraRedactionTokens !== undefined &&
+      handlingOptions.extraRedactionTokens.length > 0
+    ) {
+      await Effect.runPromise(owner.service.registerValues(handlingOptions.extraRedactionTokens));
+    }
+    const redactor = await Effect.runPromise(owner.service.forProfile("secrets", { hostEnv }));
     const pipe = watchBrokenPipe();
     const committer = makeTerminalCommitter({
       signal: handlingOptions.signal,
@@ -292,19 +302,20 @@ const runInvocation = async <A, E, R, RE>(
             tracer: capture.tracer,
             traceCapture: capture,
             traceDisplay: selection.display,
-            sourceEnv: selection.env,
+            hostEnv: selection.env,
             extraRedactionTokens: redactionTokens,
           },
           run,
         ),
       options.invocation?.flags,
       run.redaction,
+      options.extraRedactionTokens,
     );
   }
   const { landoRenderer } = await import("./renderer/bundled-renderers");
   const { output, redaction, committer } = run;
   const { routing, io, realIO, machineStdout } = output;
-  const sourceEnv = options.sourceEnv ?? process.env;
+  const hostEnv = options.hostEnv ?? process.env;
   const extraTokens = options.extraRedactionTokens ?? [];
   const redactionLayer = Layer.succeed(RedactionService, redaction);
   const rendererLayer = RendererOutput.layerServiceForMode(options.rendererMode, landoRenderer, io);
@@ -350,7 +361,7 @@ const runInvocation = async <A, E, R, RE>(
     resultSchema,
     output: childOutput.output,
     commandWarnings,
-    sourceEnv,
+    hostEnv,
     extraRedactionTokens: extraTokens,
     ...(capture === undefined ? {} : { onRedactor: capture.setRedactor }),
     ...(finishTrace === undefined ? {} : { trace: finishTrace }),
@@ -376,7 +387,7 @@ const runInvocation = async <A, E, R, RE>(
     renderContext,
     resultSchema,
     commandWarnings,
-    sourceEnv,
+    hostEnv,
     extraTokens,
     rendererMode: options.rendererMode,
     signal: options.signal,
@@ -420,12 +431,12 @@ const runInvocation = async <A, E, R, RE>(
       // run's own format, under the same committer, so each one is still reported exactly once.
       // They are painted with the registry as it is now, not only as it was at publication.
       const suffix =
-        routing.stdout === "human"
+        routing.stdout === "human" || routing.stdout === "report"
           ? warningSuffixWrites(
               options.rendererMode,
               commandWarnings.ledger,
               warningsCoverage.value,
-              yield* redaction.forProfile("secrets", { sourceEnv, redactionTokens: extraTokens }),
+              yield* redaction.forProfile("secrets", { hostEnv, redactionTokens: extraTokens }),
             )
           : [];
       yield* committer.commit({ ...document, writes: [...document.writes, ...suffix] });
@@ -470,7 +481,7 @@ const runInvocation = async <A, E, R, RE>(
       Effect.withErrorReporting({ defectsOnly: true }),
       Effect.provide(Layer.mergeAll(rendererLayer, redactionLayer, ErrorReporter.layer([reporter]))),
     ),
-    { command: options.command, context: options.context, realIO, sourceEnv },
+    { command: options.command, context: options.context, realIO, hostEnv },
   );
   const exit = await Effect.runPromiseExit(
     options.tracer === undefined
@@ -481,7 +492,7 @@ const runInvocation = async <A, E, R, RE>(
         ),
   );
   if (run.pipe.broken()) return;
-  const redactor = await Effect.runPromise(redaction.forProfile("secrets", { sourceEnv }));
+  const redactor = await Effect.runPromise(redaction.forProfile("secrets", { hostEnv }));
   if (Exit.isFailure(exit)) await commitFallback(exit.cause, options, run, redactor);
   // The trace summary follows the document: the root span closes only after the document is written.
   if (capture !== undefined && options.traceDisplay === true && !machineStdout) {

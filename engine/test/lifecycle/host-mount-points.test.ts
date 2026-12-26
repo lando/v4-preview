@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BindMountPlan, MountPlan } from "@lando/sdk/schema";
@@ -100,6 +100,38 @@ test("maps the working directory and every nested mount point through the app bi
   expect(directories.every((directory) => directory.service === "app")).toBe(true);
 });
 
+test("maps a document root below the app mount and dedupes it with the working directory", () => {
+  const directories = hostMountDirectories([
+    service({
+      workingDirectory: "/app/web",
+      documentRoot: "/app/web",
+      mounts: [appBind()],
+    }),
+    {
+      name: "distinct",
+      workingDirectory: "/app",
+      documentRoot: "/app/public",
+      mounts: [appBind()],
+    },
+  ]);
+
+  expect(directories.map(({ path, target }) => ({ path, target }))).toEqual([
+    { path: "/host/app/web", target: "/app/web" },
+    { path: "/host/app/public", target: "/app/public" },
+  ]);
+});
+
+test("ignores a document root equal to, outside, or escaping the app mount", () => {
+  const directories = hostMountDirectories([
+    service({ documentRoot: "/app", mounts: [appBind()] }),
+    service({ name: "outside", documentRoot: "/var/www", mounts: [appBind()] }),
+    service({ name: "escape", documentRoot: "/app/../escape", mounts: [appBind()] }),
+    service({ name: "nested-escape", documentRoot: "/app/web/../../etc", mounts: [appBind()] }),
+  ]);
+
+  expect(directories).toEqual([]);
+});
+
 test("ignores a working directory and mounts outside the app bind", () => {
   const directories = hostMountDirectories([
     service({
@@ -164,6 +196,27 @@ test("creates the working directory and mount points as the host user", async ()
       expect(info.isDirectory()).toBe(true);
       expect(`${info.uid}:${info.gid}`).toBe(`${process.getuid?.()}:${process.getgid?.()}`);
     }
+  });
+});
+
+test("creates a missing document root as the host user", async () => {
+  await withRoot(async (root) => {
+    const plan = {
+      services: {
+        app: service({ documentRoot: "/app/public", mounts: [appBind({ source: root })] }),
+      },
+    };
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const hostMountPoints = yield* HostMountPoints;
+        yield* hostMountPoints.prepare(plan);
+      }).pipe(Effect.provide(HostMountPoints.layer)),
+    );
+
+    const info = await stat(join(root, "public"));
+    expect(info.isDirectory()).toBe(true);
+    expect(`${info.uid}:${info.gid}`).toBe(`${process.getuid?.()}:${process.getgid?.()}`);
   });
 });
 
@@ -297,4 +350,36 @@ test("uses an injected preparation service", async () => {
   );
 
   expect(prepared).toEqual(["prepare"]);
+});
+
+test.skipIf(process.platform === "win32").each([
+  { umask: 0o077, parent: 0o755, created: 0o755 },
+  { umask: 0o077, parent: 0o750, created: 0o750 },
+  { umask: 0o077, parent: 0o777, created: 0o755 },
+  { umask: 0o077, parent: 0o2755, created: 0o2755 },
+  { umask: 0o022, parent: 0o700, created: 0o755 },
+])("a created directory is as readable as its parent: %p", async ({ umask, parent, created }) => {
+  await withRoot(async (root) => {
+    await chmod(root, parent);
+    const plan = {
+      services: {
+        app: service({ workingDirectory: "/app/web/deep", mounts: [appBind({ source: root })] }),
+      },
+    };
+    const previous = process.umask(umask);
+    try {
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const hostMountPoints = yield* HostMountPoints;
+          yield* hostMountPoints.prepare(plan);
+        }).pipe(Effect.provide(HostMountPoints.layer)),
+      );
+    } finally {
+      process.umask(previous);
+    }
+    for (const directory of ["web", "web/deep"]) {
+      expect((await stat(join(root, directory))).mode & 0o7777).toBe(created);
+    }
+    expect((await stat(root)).mode & 0o7777).toBe(parent);
+  });
 });

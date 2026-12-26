@@ -164,7 +164,7 @@
     "outcome": {
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "config.composer_version is not a supported value for the Lando 4 backdrop recipe option composer. Allowed values: 2, 2.7.7, false."
+      "reason": "config.database is not a supported value for the Lando 4 backdrop recipe option database. Allowed values: mariadb:11.4, mariadb:11.8, mariadb:10.11, mysql:8.0, mysql:8.4, mysql:9.7."
     },
     "category": "expected-rejection",
     "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."
@@ -249,7 +249,7 @@
       "violations": [
         {
           "message": "path /certs/cert.crt must stay inside the app root.",
-          "path": ["services", "web3", "certs"],
+          "path": ["services", "web3", "tls", "cert"],
           "rule": "landofile.validation"
         }
       ]
@@ -634,7 +634,7 @@
       "violations": [
         {
           "message": "path /certs/cert.crt must stay inside the app root.",
-          "path": ["services", "web4", "certs"],
+          "path": ["services", "web4", "tls", "cert"],
           "rule": "landofile.validation"
         }
       ]
@@ -1041,7 +1041,7 @@
     "outcome": {
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "config.composer_version is not a supported value for the Lando 4 joomla recipe option composer. Allowed values: 2, 2.7.7, false."
+      "reason": "config.database is not a supported value for the Lando 4 joomla recipe option database. Allowed values: mariadb:11.4, mariadb:11.8, mariadb:10.11, mysql:8.0, mysql:8.4, mysql:9.7."
     },
     "category": "expected-rejection",
     "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."
@@ -1111,7 +1111,7 @@
     "outcome": {
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "config.composer_version is not a supported value for the Lando 4 lamp recipe option composer. Allowed values: 2, 2.7.7, false."
+      "reason": "config.database is not a supported value for the Lando 4 lamp recipe option database. Allowed values: mariadb:11.4, mariadb:11.8, mariadb:10.11, mysql:8.0, mysql:8.4, mysql:9.7."
     },
     "category": "expected-rejection",
     "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."
@@ -1131,7 +1131,7 @@
     "outcome": {
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "config.composer_version is not a supported value for the Lando 4 laravel recipe option composer. Allowed values: 2, 2.7.7."
+      "reason": "config.database is not a supported value for the Lando 4 laravel recipe option database. Allowed values: mariadb:11.4, mariadb:11.8, mariadb:10.11, postgres:18, postgres:19, postgres:17, postgres:16, postgres:15, sqlite, mysql:8.0, mysql:8.4, mysql:9.7."
     },
     "category": "expected-rejection",
     "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."
@@ -1163,6 +1163,22 @@
     "reason": "Translation emitted the exact blocking diagnostics recorded here; lint is deliberately not attempted. Catalog-version rejections include known hand-copied catalog drift, not just genuine unavailable versions."
   },
   {
+    "fixture": "lemp/examples/lemp-nginx",
+    "outcome": {
+      "stage": "lint",
+      "valid": false,
+      "violations": [
+        {
+          "rule": "landofile.tooling",
+          "path": ["tooling", "nginx", "service"],
+          "message": "tooling.nginx.service names service appserver_nginx, but this app has no such service."
+        }
+      ]
+    },
+    "category": "conversion-gap",
+    "reason": "The authored task targets the nginx service by its Lando 3 name. The Lando 4 lemp recipe names that service web, so the task cannot run until its service is renamed."
+  },
+  {
     "fixture": "mailhog/examples/mailhog",
     "outcome": {
       "stage": "unsupported",
@@ -1187,7 +1203,7 @@
         {
           "message": "A Compose service requires an image or build artifact.",
           "path": ["services", "node", "type"],
-          "rule": "landofile.validation"
+          "rule": "landofile.service"
         }
       ]
     },
@@ -1262,7 +1278,7 @@
       "violations": [
         {
           "message": "Route for service defaults selects port 3306, which declares tcp, not HTTP.",
-          "path": ["proxy", "defaults", 0],
+          "path": ["services", "defaults", "routes", 0],
           "rule": "landofile.route"
         }
       ]
@@ -1542,7 +1558,7 @@
       "violations": [
         {
           "message": "Route for service database selects port 3306, which declares tcp, not HTTP.",
-          "path": ["proxy", "database", 0],
+          "path": ["services", "database", "routes", 0],
           "rule": "landofile.route"
         }
       ]
@@ -1624,7 +1640,7 @@
       "violations": [
         {
           "message": "Route for service database selects port 3306, which declares tcp, not HTTP.",
-          "path": ["proxy", "database", 0],
+          "path": ["services", "database", "routes", 0],
           "rule": "landofile.route"
         }
       ]
@@ -1687,7 +1703,7 @@
     "outcome": {
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "config.node is not a supported value for the Lando 4 mean recipe option node. Allowed values: lts, 22."
+      "reason": "config.node is not a supported value for the Lando 4 mean recipe option node. Allowed values: lts, 22, 24, 26."
     },
     "category": "expected-rejection",
     "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."
@@ -2632,6 +2648,12 @@
         {
           "sourceId": "php/examples/5.6/.lando.yml",
           "kind": "unsupported",
+          "keyPath": ["services", "cli", "composer_version"],
+          "message": "Lando 4 cannot convert this Composer version \"1\". Supported Composer majors: 2."
+        },
+        {
+          "sourceId": "php/examples/5.6/.lando.yml",
+          "kind": "unsupported",
           "keyPath": ["services", "cliworker", "type"],
           "message": "php version 5.6 is not available in Lando 4."
         },
@@ -2668,6 +2690,12 @@
           "kind": "unsupported",
           "keyPath": ["services", "cli", "type"],
           "message": "php version 7.0 is not available in Lando 4."
+        },
+        {
+          "sourceId": "php/examples/7.0/.lando.yml",
+          "kind": "unsupported",
+          "keyPath": ["services", "cli", "composer_version"],
+          "message": "Lando 4 cannot convert this Composer version \"1\". Supported Composer majors: 2."
         },
         {
           "sourceId": "php/examples/7.0/.lando.yml",
@@ -2712,6 +2740,12 @@
         {
           "sourceId": "php/examples/7.1/.lando.yml",
           "kind": "unsupported",
+          "keyPath": ["services", "cli", "composer_version"],
+          "message": "Lando 4 cannot convert this Composer version \"1\". Supported Composer majors: 2."
+        },
+        {
+          "sourceId": "php/examples/7.1/.lando.yml",
+          "kind": "unsupported",
           "keyPath": ["services", "cliworker", "type"],
           "message": "php version 7.1 is not available in Lando 4."
         },
@@ -2748,6 +2782,12 @@
           "kind": "unsupported",
           "keyPath": ["services", "cli", "type"],
           "message": "php version 7.2 is not available in Lando 4."
+        },
+        {
+          "sourceId": "php/examples/7.2/.lando.yml",
+          "kind": "unsupported",
+          "keyPath": ["services", "cli", "composer_version"],
+          "message": "Lando 4 cannot convert this Composer version \"1\". Supported Composer majors: 2."
         },
         {
           "sourceId": "php/examples/7.2/.lando.yml",
@@ -2828,6 +2868,12 @@
           "kind": "unsupported",
           "keyPath": ["services", "cli", "type"],
           "message": "php version 7.4 is not available in Lando 4."
+        },
+        {
+          "sourceId": "php/examples/7.4/.lando.yml",
+          "kind": "unsupported",
+          "keyPath": ["services", "cli", "composer_version"],
+          "message": "Lando 4 cannot convert this Composer version \"1-latest\". Supported Composer majors: 2."
         },
         {
           "sourceId": "php/examples/7.4/.lando.yml",
@@ -2988,6 +3034,24 @@
           "kind": "unsupported",
           "keyPath": ["services", "composer1", "type"],
           "message": "php version 7.4 is not available in Lando 4."
+        },
+        {
+          "sourceId": "php/examples/composer/.lando.yml",
+          "kind": "unsupported",
+          "keyPath": ["services", "composer1", "composer_version"],
+          "message": "Lando 4 cannot convert this Composer version \"1\". Supported Composer majors: 2."
+        },
+        {
+          "sourceId": "php/examples/composer/.lando.yml",
+          "kind": "unsupported",
+          "keyPath": ["services", "composer1latest", "composer_version"],
+          "message": "Lando 4 cannot convert this Composer version \"1-latest\". Supported Composer majors: 2."
+        },
+        {
+          "sourceId": "php/examples/composer/.lando.yml",
+          "kind": "unsupported",
+          "keyPath": ["services", "composer1ver", "composer_version"],
+          "message": "Lando 4 cannot convert this Composer version \"1.10.26\". Supported Composer majors: 2."
         },
         {
           "sourceId": "php/examples/composer/.lando.yml",
@@ -3793,7 +3857,7 @@
     "outcome": {
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "config.composer_version is not a supported value for the Lando 4 symfony recipe option composer. Allowed values: 2, 2.7.7."
+      "reason": "config.database is not a supported value for the Lando 4 symfony recipe option database. Allowed values: postgres:18, postgres:19, postgres:17, postgres:16, postgres:15, mariadb:11.4, mariadb:11.8, mariadb:10.11, mysql:8.0, mysql:8.4, mysql:9.7."
     },
     "category": "expected-rejection",
     "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."
@@ -3803,7 +3867,7 @@
     "outcome": {
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "config.database is not a supported value for the Lando 4 symfony recipe option database. Allowed values: postgres:16, postgres:17, postgres:18, postgres:19, postgres:15, mariadb:11.4, mariadb:11.8, mariadb:10.11."
+      "reason": "config.database is not a supported value for the Lando 4 symfony recipe option database. Allowed values: postgres:18, postgres:19, postgres:17, postgres:16, postgres:15, mariadb:11.4, mariadb:11.8, mariadb:10.11, mysql:8.0, mysql:8.4, mysql:9.7."
     },
     "category": "expected-rejection",
     "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."
@@ -3813,7 +3877,7 @@
     "outcome": {
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "config.database is not a supported value for the Lando 4 symfony recipe option database. Allowed values: postgres:16, postgres:17, postgres:18, postgres:19, postgres:15, mariadb:11.4, mariadb:11.8, mariadb:10.11."
+      "reason": "config.database is not a supported value for the Lando 4 symfony recipe option database. Allowed values: postgres:18, postgres:19, postgres:17, postgres:16, postgres:15, mariadb:11.4, mariadb:11.8, mariadb:10.11, mysql:8.0, mysql:8.4, mysql:9.7."
     },
     "category": "expected-rejection",
     "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."
@@ -3873,7 +3937,7 @@
         {
           "message": "A Compose service requires an image or build artifact.",
           "path": ["services", "node", "type"],
-          "rule": "landofile.validation"
+          "rule": "landofile.service"
         }
       ]
     },

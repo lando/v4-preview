@@ -9,11 +9,13 @@ import { managedFileRule } from "./rules/managed-file.ts";
 import { networkRule } from "./rules/network.ts";
 import { packageDagRule } from "./rules/package-dag.ts";
 import { pathsRule } from "./rules/paths.ts";
+import { planWeakmapRule } from "./rules/plan-weakmap.ts";
 import { probeRule } from "./rules/probe.ts";
 import { redactionRule } from "./rules/redaction.ts";
 import { rendererRule } from "./rules/renderer.ts";
 import { specReferenceRule } from "./rules/spec-reference.ts";
 import { stateStoreRule } from "./rules/state-store.ts";
+import { testEachTitleRule } from "./rules/test-each-title.ts";
 import type { BoundaryRule } from "./types.ts";
 
 export interface BoundaryRuleRegistration {
@@ -110,6 +112,16 @@ export const BOUNDARY_RULE_REGISTRATIONS = [
   {
     rule: generatedOutputRule,
     seamJustification: "Generated-source placement and banners are file-content conventions.",
+  },
+  {
+    rule: testEachTitleRule,
+    seamJustification:
+      "Test titles are content inside test files; no package edge or type can express how Bun formats a test.each row into the title. Delete it once Bun substitutes %s for non-string rows.",
+  },
+  {
+    rule: planWeakmapRule,
+    seamJustification:
+      "Plan identity is a runtime property no package edge or type expresses: a WeakMap keyed by a whole plan typechecks and then misses after spread or rehydration. Delete it once plan facts are all derived from fields by construction.",
   },
   {
     rule: cliSpawnEnvRule,

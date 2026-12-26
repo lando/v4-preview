@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { createStandaloneRedactor } from "@lando/redaction/service";
-import { fullRecipeMigratability, renderRecipeSnapshot } from "@lando/sdk/recipes";
+import { fullRecipeMigratability } from "@lando/sdk/recipes";
 import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
 import { MEAN_PACKAGE_JSON_TEMPLATE, MEAN_SERVER_JS } from "../../src/recipes/builtin/mean/scaffold.ts";
-import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
+import { expectResolvedSnapshot } from "../_support/recipe-output.ts";
 
 const {
   decomposer: meanDecomposer,
@@ -25,8 +26,9 @@ const validInput: RecipeDecomposeInput = { producer: meanProducer, options: defa
 const decomposer = meanDecomposer({ redactor: createStandaloneRedactor("secrets") });
 const decompose = (options: RecipeDecomposeInput["options"]) =>
   Effect.runSync(decomposer.decompose({ producer: meanProducer, options, secrets: {} }));
-const authoringOf = (options: RecipeDecomposeInput["options"]) => {
-  const { recipe: _recipe, ...authoring } = decompose(options).fragment;
+
+const authoringOf = (options: Parameters<typeof decompose>[0]) => {
+  const { recipe: _recipe, ...authoring } = selectedFragment(decompose(options).fragment);
   return authoring;
 };
 
@@ -48,8 +50,8 @@ describe("mean decomposition", () => {
     const result = decompose(defaults);
     const provenance = { id: "mean", version: "0.1.0", producer: meanProducer, options: defaults };
     expect(result.provenance).toEqual(provenance);
-    expect(result.fragment).toEqual({
-      runtime: 4,
+    expect(selectedFragment(result.fragment)).toEqual({
+      lando: "^4",
       primary: "api",
       recipe: provenance,
       services: {
@@ -58,11 +60,10 @@ describe("mean decomposition", () => {
           port: 3000,
           command: [":node-install-run", "start"],
           environment: {
-            MONGO_URL:
-              "mongodb://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?authSource=admin",
+            MONGO_URL: "{{ services.database.connectionUrl }}",
           },
           depends_on: ["database"],
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+          routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
         },
         database: { type: "mongodb" },
       },
@@ -82,7 +83,7 @@ describe("mean decomposition", () => {
       authoringOf({ node: "22", redis: true }).services,
     );
     expect(services.api).toMatchObject({
-      environment: { REDIS_URL: "redis://cache:6379" },
+      environment: { REDIS_URL: "{{ services.cache.connectionUrl }}" },
       depends_on: ["database", "cache"],
     });
     expect(services.cache).toMatchObject({ type: "redis" });
@@ -133,10 +134,8 @@ describe("mean decomposition", () => {
   });
 
   test.each([defaults, { node: "22", redis: false }, { node: "lts", redis: true }])(
-    "renders the same authoring data from the snapshot when options are %j",
-    (options) => {
-      expect(Result.getOrThrow(renderRecipeSnapshot(meanSnapshot, options))).toEqual(authoringOf(options));
-    },
+    "resolves the snapshot and generated app identically for %j",
+    (options) => expectResolvedSnapshot(meanSnapshot, options, decompose(options)),
   );
 
   test("preserves neutral scaffold bytes when rendering the probe app", async () => {

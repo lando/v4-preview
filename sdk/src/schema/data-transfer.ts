@@ -268,7 +268,7 @@ export type DataTransferResult = typeof DataTransferResult.Type;
  * Streaming progress for a transfer in flight.
  */
 export const DataTransferProgress = Schema.Struct({
-  phase: Schema.Literals(["started", "progress", "completed"]),
+  phase: Schema.Literals(["started", "completed"]),
   transferredBytes: Schema.Number,
   totalBytes: Schema.optionalKey(Schema.Number),
   digest: Schema.optionalKey(Schema.String),
@@ -276,23 +276,26 @@ export const DataTransferProgress = Schema.Struct({
 });
 export type DataTransferProgress = typeof DataTransferProgress.Type;
 
+const SnapshotDataVersion = Schema.Struct({
+  label: Schema.String.annotate({ description: "Database product name." }),
+  series: Schema.String.annotate({ description: "On-disk database version series at capture." }),
+  source: Schema.Literals(["record", "running-image", "applied-plan"]).annotate({
+    description: "Evidence used to determine the on-disk series.",
+  }),
+});
+
 export const SnapshotMetadata = Schema.Union([
   Schema.Struct({
+    capture: Schema.optionalKey(Schema.Never),
     service: ServiceName.annotate({ description: "Database service captured by the snapshot." }),
     volumeInstanceId: Schema.String.annotate({
       description: "Physical source volume creation identity.",
     }),
     family: Schema.String.annotate({ description: "Observed database family." }),
     version: Schema.optionalKey(Schema.String).annotate({ description: "Observed database version." }),
-    dataVersion: Schema.optionalKey(
-      Schema.Struct({
-        label: Schema.String.annotate({ description: "Database product name." }),
-        series: Schema.String.annotate({ description: "On-disk database version series at capture." }),
-        source: Schema.Literals(["record", "running-image", "applied-plan"]).annotate({
-          description: "Evidence used to determine the on-disk series.",
-        }),
-      }),
-    ).annotate({ description: "Database series evidence, separate from an observed server version." }),
+    dataVersion: Schema.optionalKey(SnapshotDataVersion).annotate({
+      description: "Database series evidence, separate from an observed server version.",
+    }),
     imageIdentity: Schema.String.annotate({ description: "Observed immutable runtime image identity." }),
     path: Schema.optionalKey(Schema.Never),
     recoveryReason: Schema.Literals(["manual", "reset", "restore", "import", "seed", "upgrade"]).annotate({
@@ -300,6 +303,7 @@ export const SnapshotMetadata = Schema.Union([
     }),
   }),
   Schema.Struct({
+    capture: Schema.optionalKey(Schema.Never),
     service: ServiceName.annotate({ description: "Database service captured by the snapshot." }),
     family: Schema.Literal("sqlite").annotate({ description: "Database file format." }),
     path: Schema.String.annotate({ description: "Canonical relative SQLite database path." }),
@@ -310,6 +314,25 @@ export const SnapshotMetadata = Schema.Union([
     volumeInstanceId: Schema.optionalKey(Schema.Never),
     imageIdentity: Schema.optionalKey(Schema.Never),
     dataVersion: Schema.optionalKey(Schema.Never),
+  }),
+  Schema.Struct({
+    capture: Schema.Literal("offline-volume").annotate({
+      description: "Snapshot was captured directly from a stopped volume without a database container.",
+    }),
+    service: ServiceName.annotate({ description: "Database service captured by the snapshot." }),
+    volumeInstanceId: Schema.String.annotate({
+      description: "Physical source volume creation identity.",
+    }),
+    family: Schema.String.annotate({ description: "Observed database family." }),
+    dataVersion: Schema.optionalKey(SnapshotDataVersion).annotate({
+      description: "Database series evidence, separate from an observed server version.",
+    }),
+    recoveryReason: Schema.Literals(["restore", "upgrade"]).annotate({
+      description: "Reason this offline recovery point was created.",
+    }),
+    version: Schema.optionalKey(Schema.Never),
+    imageIdentity: Schema.optionalKey(Schema.Never),
+    path: Schema.optionalKey(Schema.Never),
   }),
 ]);
 export type SnapshotMetadata = typeof SnapshotMetadata.Type;
@@ -353,10 +376,11 @@ export const SnapshotHandle = Schema.Struct({
 export type SnapshotHandle = typeof SnapshotHandle.Type;
 
 /**
- * StateStore version of the DataMover snapshot sidecar. Version 3 adds data-series
- * evidence. Version 2 added SQLite metadata; both earlier versions decode unchanged.
+ * StateStore version of the DataMover snapshot sidecar. Version 4 adds offline-volume
+ * metadata. Version 3 added data-series evidence; version 2 added SQLite metadata;
+ * earlier versions decode unchanged.
  */
-export const SNAPSHOT_INFO_VERSION = 3;
+export const SNAPSHOT_INFO_VERSION = 4;
 
 /**
  * Persisted snapshot sidecar record.

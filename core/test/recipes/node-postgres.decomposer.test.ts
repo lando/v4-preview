@@ -56,7 +56,7 @@ describe("node-postgres decomposition", () => {
     const provenance = { id: "node-postgres", version: "0.1.0", producer: nodePostgresProducer, options: {} };
     expect(result.provenance).toEqual(provenance);
     expect(result.fragment).toEqual({
-      runtime: 4,
+      lando: "^4",
       recipe: provenance,
       services: {
         web: {
@@ -65,7 +65,7 @@ describe("node-postgres decomposition", () => {
           volumes: ["./:/app"],
           command: ["node", "/app/server.js"],
           depends_on: ["database"],
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+          routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
         },
         database: { type: "postgres" },
       },

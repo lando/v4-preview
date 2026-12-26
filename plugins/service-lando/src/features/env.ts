@@ -1,8 +1,7 @@
-import { isCoreServiceEnvKey } from "@lando/sdk/schema";
+import { AbsolutePath, isCoreServiceEnvKey, normalizeAppSlug } from "@lando/sdk/schema";
 import type { ServiceFeatureContext, ServiceFeatureDefinition } from "@lando/sdk/services";
 import { Schema } from "effect";
 
-import { appNameFor } from "../app-name.ts";
 import { MAILPIT_SHARED_NETWORK_HOST, MAILPIT_SMTP_PORT } from "../mailpit-constants.ts";
 import {
   ServiceConfigIssue,
@@ -20,14 +19,8 @@ const LandoEnvFeatureConfigSchema = Schema.Struct({
   webroot: Schema.optionalKey(Schema.String),
 });
 
-const slug = (input: string): string =>
-  input
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-
 const applyEnv = (ctx: ServiceFeatureContext): void => {
-  const appName = appNameFor(ctx);
+  const { appName } = ctx;
   const userEnv = ctx.normalizedConfig.environment ?? {};
 
   const reserved = Object.keys(userEnv).filter(isCoreServiceEnvKey);
@@ -46,7 +39,7 @@ const applyEnv = (ctx: ServiceFeatureContext): void => {
   ctx.addEnv("LANDO", "ON");
   ctx.addEnv("LANDO_APP_NAME", appName);
   ctx.addEnv("LANDO_APP_KIND", appKind);
-  ctx.addEnv("LANDO_PROJECT", slug(appName) || "app");
+  ctx.addEnv("LANDO_PROJECT", normalizeAppSlug(appName, AbsolutePath.make(ctx.appRoot)));
   ctx.addEnv("LANDO_SERVICE_API", "4");
   ctx.addEnv("LANDO_SERVICE_NAME", ctx.serviceName);
   ctx.addEnv("LANDO_SERVICE_TYPE", ctx.serviceType);

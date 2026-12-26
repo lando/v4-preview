@@ -250,7 +250,7 @@ const makeHarness = async (input: {
           id: "runtime",
           teardown: () => {
             calls.push("runtime");
-            return Effect.succeed({ terminated: true, pid: 4242 });
+            return Effect.succeed({ state: "stopped", pid: 4242 });
           },
         },
       ],
@@ -303,6 +303,8 @@ const withRoots = async <A>(
   }
 };
 
+const runtimeStopped = { stopped: [{ plugin: "@lando/test", pid: 4242 }], notStopped: [] };
+
 describe("poweroff operation", () => {
   test.each(["user", "global"] as const)(
     "skips a %s app on another engine without blocking shutdown",
@@ -325,13 +327,17 @@ describe("poweroff operation", () => {
         expect(reason).toContain("tcp://old.example:2375");
         expect(reason).toContain("unix:///current.sock");
         expect(reason).not.toContain("secret");
-        expect(reason).toContain(`lando ${kind === "global" ? "global:" : ""}destroy --provider=lando --yes`);
+        expect(reason).toContain(
+          kind === "global"
+            ? "lando global:destroy --provider=lando --yes"
+            : "lando destroy --provider=lando --keep-data --yes",
+        );
         expect(harness.calls).not.toContain(`stop:${kind === "user" ? a : quiet}`);
         expect(harness.calls).toContain(`stop:${b}`);
         if (kind === "user")
           expect(result.apps.find((app) => app.kind === "global")?.outcome).toBe("stopped");
         expect(harness.calls.at(-1)).toBe("runtime");
-        expect(result.runtimeServiceStopped).toBe(true);
+        expect(result.backgroundServices).toEqual(runtimeStopped);
       });
     },
   );
@@ -346,7 +352,7 @@ describe("poweroff operation", () => {
       const harness = await makeHarness({ roots: [] });
       const result = await Effect.runPromise(
         Effect.flatMap(ScratchAppService, (scratch) =>
-          poweroff({ keepGlobal: true }).pipe(
+          poweroff({ keepGlobal: true, yes: true }).pipe(
             Effect.provideService(ScratchAppService, scratch),
             Effect.provide(harness.layer),
           ),
@@ -583,7 +589,7 @@ describe("poweroff operation", () => {
         idle: true,
       });
       const result = await Effect.runPromise(poweroff().pipe(Effect.provide(harness.layer)));
-      expect(result.runtimeServiceStopped).toBe(true);
+      expect(result.backgroundServices).toEqual(runtimeStopped);
       expect(harness.calls).toEqual(["runtime"]);
     });
   });
@@ -658,8 +664,7 @@ describe("poweroff operation", () => {
       });
       const result = await Effect.runPromise(poweroff().pipe(Effect.provide(harness.layer)));
       expect(harness.routeRoots).toContain(makeLandoPaths({ userDataRoot: dataRoot }).globalAppRoot);
-      expect(result.runtimeServiceStopped).toBe(true);
-      expect(result.runtimeServicePid).toBe(4242);
+      expect(result.backgroundServices).toEqual(runtimeStopped);
       expect(harness.calls.filter((call) => call === "runtime")).toHaveLength(1);
       expect(harness.calls.at(-1)).toBe("runtime");
     });

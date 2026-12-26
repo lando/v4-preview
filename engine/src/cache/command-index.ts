@@ -1,26 +1,21 @@
 import { deserialize, serialize } from "node:v8";
-import {
-  type LandofileProvenance,
-  type LandofileReferencedFile,
-  versionConstraintsFor,
-} from "@lando/landofile/provenance";
+import type { LandofileReferencedFile } from "@lando/landofile/provenance";
 import type { VersionConstraintEntry } from "@lando/landofile/version-constraint";
 import type { ToolingDiagnostic } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
 import type {
   CommandAliasesShape,
-  LandofileShape,
   ToolingInputDeclaration,
   ToolingRunSummary,
   ValidationIssue,
 } from "@lando/sdk/schema";
 import { canonicalCacheJson } from "./canonical.ts";
 import { isAppCommandIndexPayload } from "./command-index-validation.ts";
-import type { CommandScriptFingerprint } from "./command-script-freshness.ts";
+import type { CommandScriptFingerprint } from "./command-script-observations.ts";
 
 import type { ProjectFileFingerprint } from "./project-file-fingerprint.ts";
 
-export const COMMAND_INDEX_SCHEMA_VERSION = 21n;
+export const COMMAND_INDEX_SCHEMA_VERSION = 25n;
 
 export const APP_COMMAND_MAGIC = new Uint8Array([0x4c, 0x43, 0x41, 0x43]);
 
@@ -43,6 +38,8 @@ export interface ReadyCommandIndexEntry extends CommandIdentity {
   readonly runs?: ToolingRunSummary;
   /** A script whose front-matter `env` reads a public route fact, so its run needs the app tier. */
   readonly readsRouteFacts?: true;
+  /** The command asks before every run. Execution rereads this from the authoritative declaration. */
+  readonly destructive?: true;
 }
 
 export interface DisabledCommandIndexEntry extends CommandIdentity {
@@ -52,6 +49,7 @@ export interface DisabledCommandIndexEntry extends CommandIdentity {
   readonly wrapper?: never;
   readonly runs?: never;
   readonly readsRouteFacts?: never;
+  readonly destructive?: never;
   readonly diagnostic?: never;
   readonly source: { readonly path: string; readonly task: string };
 }
@@ -75,6 +73,7 @@ export interface UnavailableCommandIndexEntry extends CommandIdentity {
   readonly wrapper?: never;
   readonly runs?: never;
   readonly readsRouteFacts?: never;
+  readonly destructive?: never;
   readonly diagnostic: CommandLoadError;
 }
 
@@ -87,6 +86,7 @@ export interface AppCommandIndexPayload {
   readonly schemaVersion: number;
   readonly landoVersion: string;
   readonly appName: string;
+  readonly services: readonly string[];
   readonly sourceFile: string;
   readonly sourceEnvironment: CommandEnvironment;
   readonly sourceContentHash?: string;
@@ -141,19 +141,6 @@ export const deriveAppCommandEnvironmentHash = (env: Readonly<Record<string, str
       .map((key) => [key, env[key] ?? null]),
   );
 
-export const deriveAppCommandToolingFingerprint = (
-  landofile: LandofileShape,
-  provenance: LandofileProvenance | undefined,
-): string =>
-  stableFingerprint({
-    services: landofile.services ?? null,
-    tooling: landofile.tooling ?? null,
-    toolingDefaults: landofile.toolingDefaults ?? null,
-    commandAliases: landofile.commandAliases ?? null,
-    includes: landofile.includes ?? null,
-    versionConstraints: versionConstraintsFor(provenance, landofile, ".lando.yml"),
-  });
-
 export const deriveAppCommandEntriesFingerprint = (entries: ReadonlyArray<CommandIndexEntry>): string =>
   stableFingerprint(entries);
 
@@ -168,11 +155,11 @@ const encodePayload = (magic: Uint8Array, payload: unknown): Uint8Array => {
   return bytes;
 };
 
+const magicMatches = (bytes: Uint8Array, magic: Uint8Array): boolean =>
+  bytes.byteLength > COMMAND_INDEX_HEADER_BYTES && magic.every((byte, index) => bytes[index] === byte);
+
 const headerMatches = (bytes: Uint8Array, magic: Uint8Array): boolean => {
-  if (bytes.byteLength <= COMMAND_INDEX_HEADER_BYTES) return false;
-  for (let i = 0; i < magic.length; i++) {
-    if (bytes[i] !== magic[i]) return false;
-  }
+  if (!magicMatches(bytes, magic)) return false;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   return view.getBigUint64(VERSION_OFFSET, true) === COMMAND_INDEX_SCHEMA_VERSION;
 };
@@ -202,4 +189,23 @@ export const encodeAppCommandIndex = (payload: AppCommandIndexPayload): Uint8Arr
 export const decodeAppCommandIndex = (bytes: Uint8Array): AppCommandIndexPayload | null => {
   const payload = decodePayload(bytes, APP_COMMAND_MAGIC);
   return isAppCommandIndexPayload(payload) ? payload : null;
+};
+
+/**
+ * Which app a command cache belongs to, whichever Lando version wrote it: once the app folder is
+ * deleted, no command rewrites the cache. The caller must check the claimed folder.
+ */
+export const readAppCommandIndexSource = (
+  bytes: Uint8Array,
+): Pick<AppCommandIndexPayload, "appName" | "sourceFile"> | null => {
+  if (!magicMatches(bytes, APP_COMMAND_MAGIC)) return null;
+  try {
+    const payload: unknown = deserialize(bytes.subarray(COMMAND_INDEX_HEADER_BYTES));
+    if (payload === null || typeof payload !== "object") return null;
+    if (!("appName" in payload) || !("sourceFile" in payload)) return null;
+    const { appName, sourceFile } = payload;
+    return typeof appName === "string" && typeof sourceFile === "string" ? { appName, sourceFile } : null;
+  } catch {
+    return null;
+  }
 };

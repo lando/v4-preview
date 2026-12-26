@@ -29,6 +29,7 @@ const connection: DatabaseConnection = {
 };
 const compose = () =>
   composeService({
+    appName: "myapp",
     base: {
       name: ServiceName.make("db"),
       type: "postgres",
@@ -56,7 +57,7 @@ const compose = () =>
         },
       },
     ],
-  });
+  }).pipe(Effect.map(makeServicePlanFixture));
 
 test("carries typed connection through service and app feature views and finalization", async () => {
   // Given
@@ -72,6 +73,7 @@ test("carries typed connection through service and app feature views and finaliz
   // When
   await Effect.runPromise(
     composeAppFeatures({
+      appName: "myapp",
       appRoot: "/tmp/connection",
       services: [draft],
       features: [
@@ -82,7 +84,7 @@ test("carries typed connection through service and app feature views and finaliz
             priority: 1,
             apply: (ctx) =>
               Effect.sync(() =>
-                ctx.forEachSelected((selected) => {
+                ctx.forEachMutable((selected) => {
                   const value = selected.service.connection?.creds.password;
                   if (value === undefined) throw new Error("missing app view connection");
                   selected.addEnv("CLIENT", value);

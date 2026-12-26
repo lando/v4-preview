@@ -14,7 +14,12 @@ const chooseServiceRemediation = (available: ReadonlyArray<string>): string =>
     ? "Add a service to the Landofile, then retry with a defined service name."
     : `Choose one of: ${available.join(", ")}.`;
 
-const unknownService = (plan: AppPlanBase, service: ServiceName, requested: ReadonlyArray<ServiceName>) =>
+const unknownService = (
+  plan: AppPlanBase,
+  service: ServiceName,
+  requested: ReadonlyArray<ServiceName>,
+  available: ReadonlyArray<string>,
+) =>
   new ServiceNotFoundError({
     providerId: String(plan.provider),
     operation: "selectServices",
@@ -22,12 +27,12 @@ const unknownService = (plan: AppPlanBase, service: ServiceName, requested: Read
     message: `Service ${String(service)} is not defined in ${plan.name}.`,
     details: {
       requested: requested.map(String),
-      available: Object.keys(plan.services),
+      available,
     },
-    remediation: chooseServiceRemediation(Object.keys(plan.services)),
+    remediation: chooseServiceRemediation(available),
   });
 
-const filteredPlan = <P extends AppPlanBase>(plan: P, orderedNames: ReadonlyArray<string>): P => {
+export const filteredPlan = <P extends AppPlanBase>(plan: P, orderedNames: ReadonlyArray<string>): P => {
   const services = Object.fromEntries(
     orderedNames.flatMap((name) => {
       const service = plan.services[ServiceName.make(name)];
@@ -44,13 +49,15 @@ const filteredPlan = <P extends AppPlanBase>(plan: P, orderedNames: ReadonlyArra
   };
 };
 
+/** `leftovers` names containers outside the plan that the caller can also act on. */
 export const validateRequested = (
   plan: AppPlanBase,
   requested: ReadonlyArray<ServiceName> | undefined,
+  leftovers: ReadonlyArray<string> = [],
 ): Effect.Effect<ReadonlyArray<ServiceName>, ServiceNotFoundError> => {
   const unique = uniqueRequested(requested ?? []);
+  const available = [...new Set([...Object.keys(plan.services), ...leftovers])];
   if (unique.some((name) => String(name).length === 0)) {
-    const available = Object.keys(plan.services);
     return Effect.fail(
       new ServiceNotFoundError({
         providerId: String(plan.provider),
@@ -65,15 +72,18 @@ export const validateRequested = (
       }),
     );
   }
-  const missing = unique.find((name) => !Object.hasOwn(plan.services, String(name)));
-  return missing === undefined ? Effect.succeed(unique) : Effect.fail(unknownService(plan, missing, unique));
+  const missing = unique.find((name) => !available.includes(name));
+  return missing === undefined
+    ? Effect.succeed(unique)
+    : Effect.fail(unknownService(plan, missing, unique, available));
 };
 
 export const selectInfoPlan = <P extends AppPlanBase>(
   plan: P,
   requested: ReadonlyArray<ServiceName> | undefined,
+  leftovers?: ReadonlyArray<string>,
 ): Effect.Effect<P, ServiceNotFoundError> =>
-  validateRequested(plan, requested).pipe(
+  validateRequested(plan, requested, leftovers).pipe(
     Effect.map((unique) =>
       unique.length === 0
         ? plan

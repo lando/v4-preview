@@ -48,7 +48,7 @@ const planFile = (file: string, feature?: AppFeatureDefinition) =>
     const registry = yield* PluginRegistry;
     const fileSystem = yield* FileSystem;
     return yield* planApp(
-      { landofile: loaded, providerCapabilities: TestRuntimeProvider.capabilities },
+      { purpose: "create", landofile: loaded, providerCapabilities: TestRuntimeProvider.capabilities },
       Layer.mergeAll(
         Layer.succeed(PluginRegistry, {
           ...registry,
@@ -64,7 +64,7 @@ const planFile = (file: string, feature?: AppFeatureDefinition) =>
                     contributes: { appFeatures: [feature.id] },
                   }),
                 ]),
-                loadAppFeature: () => Effect.succeed(feature),
+                loadAppFeature: () => Effect.succeed({ definition: feature, pluginId: "test" }),
               }),
         }),
         Layer.succeed(ConfigService, configService),
@@ -146,7 +146,7 @@ test.each(["${secret:TEST}", "plugin-replacement"])(
         priority: 100,
         apply: (context) =>
           Effect.sync(() => {
-            context.forEachSelected((service) => {
+            context.forEachMutable((service) => {
               service.addEnv("TOKEN", output);
               service.addEnv("INJECTED", "${secret:TEST}");
             });

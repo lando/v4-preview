@@ -10,35 +10,42 @@ import {
   type CliInvocationContext,
   processInvocationContext,
 } from "../runtime/invocation-context";
+import { BUILT_IN_COMMAND_META_BY_ID } from "./built-in-command-meta";
 import { HelpCommandDescriptor, HelpCommandTargetDescriptor, toolingHelpFields } from "./cli-help";
 import { type ThisAppHelpRow, commonRows, moreRows } from "./cold-help";
 import { type CommandCatalog, type CommandView, buildCommandCatalog } from "./command-catalog";
 import { emitResultLine } from "./compiled-runtime";
 import { publishCommandDiagnostic, publishDiagnosticSummary } from "./diagnostic-report";
+import { type HelpPage, redactHelpPage } from "./help-page";
 import type { PluginCommandListing } from "./plugin-command-catalog";
 import { PluginMetadata } from "./plugin-command-diagnostic";
 import { DEFAULT_RENDERER_MODE, type RendererMode } from "./renderer-selection";
+import type { ToolingAvailability } from "./tooling-availability";
 import { type ToolingMetadataStatus, toolingMetadataNotice } from "./tooling-cache-status";
-import { type ToolingAvailability, spellingsRoutedWithoutIndex } from "./tooling-route";
+import { spellingsRoutedWithoutIndex } from "./tooling-route";
 
 const HELP_CATALOG_COMMAND = "cli:help" as const;
 
 export const helpRedactor = Effect.gen(function* () {
   const service = yield* RedactionService;
-  return yield* service.forProfile("secrets", { sourceEnv: (yield* CliInvocation).env });
+  return yield* service.forProfile("secrets", { hostEnv: (yield* CliInvocation).env });
 }).pipe(Effect.provide(RedactionService.layer));
 
-export const redactHelpText = (
-  text: string,
+/** Redact a page that carries author text, adding why this app's tooling is missing from it. */
+export const redactedHelpPage = (
+  page: HelpPage,
   context?: CliInvocationContext,
   metadata?: ToolingMetadataStatus,
-): Promise<string> => {
-  const effect = Effect.map(helpRedactor, (redactor) =>
-    [
-      redactor.redactString(text),
-      ...(metadata === undefined ? [] : toolingMetadataNotice(metadata, redactor.redactString)),
-    ].join("\n"),
-  );
+): Promise<HelpPage> => {
+  const effect = Effect.map(helpRedactor, (redactor): HelpPage => {
+    const redacted = redactHelpPage(page, redactor.redactString);
+    // The first line only separates the notice from what precedes it.
+    const [, ...notice] =
+      metadata === undefined ? [] : toolingMetadataNotice(metadata, redactor.redactString);
+    return notice.length === 0
+      ? redacted
+      : { ...redacted, notices: [...(redacted.notices ?? []), notice.join("\n")] };
+  });
   return Effect.runPromise(
     context === undefined ? effect : effect.pipe(Effect.provideService(CliInvocation, context)),
   );
@@ -229,6 +236,9 @@ const toCatalogRow = (
   summary: row.summary,
   source,
   ...(row.availability === undefined ? {} : toolingHelpFields(row.availability)),
+  ...(row.availability?._tag === "Ready" && row.availability.destructive === true
+    ? { destructive: true }
+    : {}),
   ...(row.shadowedBy === undefined ? {} : { shadowedBy: row.shadowedBy }),
 });
 
@@ -247,6 +257,7 @@ export const buildHelpCatalog = (
     canonicalId: row.canonicalId,
     summary: row.summary,
     source: "built-in" as const,
+    ...(BUILT_IN_COMMAND_META_BY_ID[row.canonicalId]?.destructive === undefined ? {} : { destructive: true }),
   }));
   const catalog = buildCommandCatalog(plugins?.rows ?? [], view);
   const tooling = toolingRows(catalog).map((row) => toCatalogRow(row, "tooling"));
@@ -272,6 +283,7 @@ export const buildHelpCatalog = (
           typeable: entry.primary,
           extras: entry.extras,
           summary: entry.summary,
+          ...(entry.destructive === undefined ? {} : { destructive: entry.destructive }),
         };
         if (entry.plugin !== undefined) {
           const [typeable, ...extras] = spellingsRoutedWithoutIndex(

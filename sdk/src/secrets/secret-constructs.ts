@@ -16,8 +16,17 @@
 
 import { REDACTED } from "./redactor.ts";
 import {
+  isCodeValue,
+  isEmptyLiteral,
+  isOperator,
+  isQuotedSymbol,
+  isTokenCount,
+  quotedCallEnd,
+} from "./secret-code.ts";
+import {
   type ClosedValue,
   type EnclosingQuote,
+  type OpenValue,
   SENTINEL,
   countBackslashes,
   isAssignmentStop,
@@ -67,6 +76,8 @@ const AMPERSAND = 38;
  * - `quoteCursor` / `quoteOpen` track the lazy forward quote-state cursor
  *   advanced by {@link enclosingQuoteAt} with zero closure allocations and no
  *   module-global text retention.
+ * - `quotedKey` reports a `name: "value"` left alone because a quote opens right
+ *   before the name.
  */
 export interface ScanContext {
   readonly text: string;
@@ -74,6 +85,7 @@ export interface ScanContext {
   lastSpanCode: number;
   quoteCursor: number;
   quoteOpen: EnclosingQuote | undefined;
+  quotedKey: boolean;
 }
 
 /** Lazily advance the per-scan quote cursor to `position` on its current line. */
@@ -90,10 +102,11 @@ export const enclosingQuoteAt = (
     // resets cleanly to the start of `position`'s line.
     cursor = text.lastIndexOf("\n", position - 1) + 1;
     open = undefined;
-  } else if (position > cursor) {
-    const lineStart = text.lastIndexOf("\n", position - 1) + 1;
-    if (lineStart > cursor) {
-      cursor = lineStart;
+  } else {
+    // Look for the line break only in the text not walked yet, so a long line costs one walk.
+    const lineBreak = text.slice(cursor, position).lastIndexOf("\n");
+    if (lineBreak !== -1) {
+      cursor += lineBreak + 1;
       open = undefined;
     }
   }
@@ -179,13 +192,27 @@ const isCloserFollowCode = (code: number): boolean =>
   code === COLON;
 
 /**
+ * True when the value at `valueStart` is text encoded inside the string that
+ * opens right before its name (`"password=\"x\""`): both quotes are double and
+ * the value's is escaped more deeply, so it can't close that string.
+ */
+export const isEncodedInside = (text: string, nameStart: number, valueStart: number): boolean => {
+  if (text.charCodeAt(nameStart - 1) !== QUOTE_DOUBLE) return false;
+  const run = countBackslashes(text, valueStart);
+  if (run % 2 === 0 || text.charCodeAt(valueStart + run) !== QUOTE_DOUBLE) return false;
+  let before = 0;
+  while (before < run && text.charCodeAt(nameStart - 2 - before) === BACKSLASH) before += 1;
+  return before < run;
+};
+
+/**
  * True when the quote at `valueStart` closes an enclosing string that was
  * already open before the construct, rather than opening a quoted secret value.
  */
 export const closesEnclosingQuote = (
   text: string,
   valueStart: number,
-  quoted: ClosedValue | { readonly open: true },
+  quoted: ClosedValue | OpenValue,
   enclosing: EnclosingQuote | undefined,
 ): boolean => {
   if (enclosing === undefined) return false;
@@ -193,7 +220,7 @@ export const closesEnclosingQuote = (
   const quoteAt = valueStart + run;
   const quote = text.charCodeAt(quoteAt);
   if (quote !== enclosing.quote || run !== enclosing.run) return false;
-  if ("open" in quoted) return true;
+  if ("open" in quoted) return quoted.holdsQuote !== true;
   if (!isCloserFollowCode(text.charCodeAt(quoteAt + 1))) return false;
   // Inspect the quoted span itself (before any shell-word suffix `readQuotedWord`
   // appended, e.g. `","` before `password` in `{"cmd":"export TOKEN=","password":...}`).
@@ -231,6 +258,8 @@ export interface OpenSecretConstruct {
   readonly quote: string | undefined;
   /** True when masking keeps the value's own quoting (the colon forms). */
   readonly keepsValueQuoting: boolean;
+  /** True when a YAML key at the start of its line introduced the quoted value. */
+  readonly startsLine?: boolean;
   /** Key column indentation when this construct is an open YAML block scalar (`|`, `>`). */
   readonly yamlBlockIndent?: number;
   /** Optional span override when closing masks a different range than `valueStart..end`. */
@@ -238,6 +267,18 @@ export interface OpenSecretConstruct {
   readonly maskEnd?: number;
   readonly maskReplacement?: string;
 }
+
+/** The construct in another form of its text, where the character at `index` stands at `moved(index)`. */
+export const moveOpenConstruct = (
+  open: OpenSecretConstruct,
+  moved: (index: number) => number,
+): OpenSecretConstruct => ({
+  ...open,
+  start: moved(open.start),
+  valueStart: moved(open.valueStart),
+  ...(open.maskStart === undefined ? {} : { maskStart: moved(open.maskStart) }),
+  ...(open.maskEnd === undefined ? {} : { maskEnd: moved(open.maskEnd) }),
+});
 
 /**
  * One recognized construct. `replacement` is `undefined` when the construct is
@@ -289,6 +330,7 @@ export const openQuotedConstruct = (
   start: number,
   valueStart: number,
   keepsValueQuoting: boolean,
+  startsLine = false,
 ): SecretConstruct => ({
   start,
   // An open value is unproven, but complete constructs inside it are still
@@ -302,6 +344,7 @@ export const openQuotedConstruct = (
     valueStart,
     quote: text.charAt(valueStart + countBackslashes(text, valueStart)),
     keepsValueQuoting,
+    ...(startsLine ? { startsLine } : {}),
   },
 });
 
@@ -333,6 +376,7 @@ export const matchAssignment = (
   while (isBlank(text.charCodeAt(separator))) separator += 1;
   const separatorCode = text.charCodeAt(separator);
   if (separatorCode === EQUALS && isSecretFieldName(name)) {
+    if (isOperator(text, separator)) return undefined;
     let valueStart = separator + 1;
     while (isBlank(text.charCodeAt(valueStart))) valueStart += 1;
     const valueQuoteAt = valueStart + countBackslashes(text, valueStart);
@@ -343,13 +387,20 @@ export const matchAssignment = (
       if (closesEnclosingQuote(text, valueStart, quoted, enclosing)) return undefined;
       if ("open" in quoted) {
         // `"token="` closes a shell string opened before the name; never hold it.
-        if (previous === text.charCodeAt(valueQuoteAt)) return undefined;
+        if (
+          previous === text.charCodeAt(valueQuoteAt) &&
+          !quoted.holdsQuote &&
+          !isEncodedInside(text, runStart, valueStart)
+        )
+          return undefined;
         return openQuotedConstruct(text, runStart, valueStart, false);
       }
       const raw = text.slice(valueStart, quoted.end);
       if (
         isEmptyQuotedValue(raw) ||
         isQuotedOrBarePublishedDefault(raw) ||
+        isQuotedSymbol(raw, text.charCodeAt(quoted.end)) ||
+        isTokenCount(name, raw) ||
         keepsReference(raw, text.charCodeAt(quoted.end), isAssignmentStop)
       )
         return keptSpan(runStart, quoted.end);
@@ -360,12 +411,20 @@ export const matchAssignment = (
     const raw = text.slice(valueStart, value.end);
     if (
       isQuotedOrBarePublishedDefault(raw) ||
+      isEmptyLiteral(raw) ||
+      isTokenCount(name, raw) ||
       keepsReference(raw, text.charCodeAt(value.end), isAssignmentStop)
     )
       return keptSpan(runStart, value.end);
-    return maskedSpan(runStart, valueStart, value.end, REDACTED);
+    const isSpaced = separator > runEnd && valueStart > separator + 1;
+    if (isSpaced && isCodeValue(text, valueStart, value.end)) return undefined;
+    // A quote opened before the name could close inside the call.
+    const call =
+      isSpaced && !enclosingQuoteAt(context, runStart) ? quotedCallEnd(text, valueStart) : undefined;
+    const rest = call === undefined ? undefined : readUnquoted(text, call, isAssignmentStop);
+    return maskedSpan(runStart, valueStart, rest?.end ?? call ?? value.end, REDACTED);
   }
-  if (separatorCode !== COLON || !isStructuralRun(name) || isQuoteCode(previous)) return undefined;
+  if (separatorCode !== COLON || !isStructuralRun(name)) return undefined;
   let valueStart = separator + 1;
   let blanks = 0;
   while (isBlank(text.charCodeAt(valueStart))) {
@@ -374,17 +433,32 @@ export const matchAssignment = (
   }
   if (blanks === 0) return undefined;
   const valueQuoteAt = valueStart + countBackslashes(text, valueStart);
-  if (!isQuoteCode(text.charCodeAt(valueQuoteAt))) return undefined;
+  const quote = text.charCodeAt(valueQuoteAt);
+  if (!isQuoteCode(quote)) return undefined;
+  const openerRun = valueQuoteAt - valueStart;
+  if (isQuoteCode(previous) && !isEncodedInside(text, runStart, valueStart)) {
+    if (context !== undefined) context.quotedKey = true;
+    return undefined;
+  }
   const enclosing = enclosingQuoteAt(context, runStart);
   const value = readQuoted(text, valueStart, enclosing);
   if (value === undefined) return undefined;
   if (closesEnclosingQuote(text, valueStart, value, enclosing)) return undefined;
   if ("open" in value) return openQuotedConstruct(text, runStart, valueStart, true);
   const raw = text.slice(valueStart, value.end);
+  const terminator = text.charCodeAt(value.end);
+  const terminatorRun = countBackslashes(text, value.end);
+  // Encoding writes `\n` once per level, so its backslashes number half the closing quote's escape.
+  const escapedSpace =
+    quote === QUOTE_DOUBLE &&
+    terminatorRun * 2 === openerRun + 1 &&
+    text.charCodeAt(value.end - 2) === BACKSLASH &&
+    /[nrt]/u.test(text.charAt(value.end + terminatorRun));
   if (
     isEmptyQuotedValue(raw) ||
     isQuotedOrBarePublishedDefault(raw) ||
-    keepsReference(raw, text.charCodeAt(value.end), isAssignmentStop)
+    isQuotedSymbol(raw, terminator) ||
+    keepsReference(raw, escapedSpace ? NEWLINE : terminator, isAssignmentStop)
   )
     return keptSpan(runStart, value.end);
   return maskedSpan(runStart, valueStart, value.end, sentinelInQuotesOf(raw, "", ""));
@@ -435,6 +509,8 @@ export const matchMember = (
     MEMBER_TYPED_LITERAL.test(raw) ||
     isEmptyQuotedValue(raw) ||
     isQuotedOrBarePublishedDefault(raw) ||
+    isQuotedSymbol(raw, text.charCodeAt(value.end)) ||
+    isTokenCount(name, raw) ||
     keepsReference(raw, text.charCodeAt(value.end), isMemberStop)
   )
     return keptSpan(runStart, value.end);

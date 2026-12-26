@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { LandofileService, PathsService } from "@lando/core/services";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as BunFileSystem from "@lando/engine/services/file-system";
@@ -14,7 +14,7 @@ import { Effect, Layer } from "effect";
 import { BUILTIN_RECIPE_DECOMPOSERS } from "../../src/recipes/builtin/decomposers.ts";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
 import { initAppWithOwnerOnlyFileAccess as initApp } from "../_support/private-file-access.ts";
-import { previewBuiltinRecipe } from "../_support/recipe-output.ts";
+import { loadBuiltinRecipe, previewBuiltinRecipe } from "../_support/recipe-output.ts";
 import { expectSqliteRecipePlan } from "../_support/sqlite-recipe.ts";
 
 interface CanonicalAnswers {
@@ -25,11 +25,12 @@ interface CanonicalAnswers {
 const CANONICAL_ANSWERS: Readonly<Record<string, CanonicalAnswers>> = {
   "node-postgres": { name: "node-postgres-canon" },
   wordpress: { name: "wp-canon", extras: { php: "8.3", redis: "false", cron: "true" } },
+  bedrock: { name: "bedrock-canon", extras: { php: "8.3", redis: "true", cron: "true" } },
   laravel: {
     name: "laravel-canon",
-    extras: { php: "8.3", database: "postgres:16", worker: "true", scheduler: "true" },
+    extras: { php: "8.3", database: "postgres:16", redis: "true", worker: "true", scheduler: "true" },
   },
-  symfony: { name: "symfony-canon", extras: { php: "8.3", database: "postgres:16" } },
+  symfony: { name: "symfony-canon", extras: { php: "8.3", database: "postgres:16", redis: "true" } },
   lamp: { name: "lamp-canon", extras: { php: "8.3" } },
   lemp: { name: "lemp-canon", extras: { php: "8.3" } },
   "node-api": {
@@ -79,6 +80,7 @@ const CANONICAL_ANSWERS: Readonly<Record<string, CanonicalAnswers>> = {
 const EXPECTED_PRIMARY_SERVICE: Readonly<Record<string, string | undefined>> = {
   "node-postgres": "web",
   wordpress: "appserver",
+  bedrock: "appserver",
   laravel: "appserver",
   symfony: "appserver",
   lamp: "appserver",
@@ -122,7 +124,6 @@ const providerCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native" as const,
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none" as const,
   serviceFileCopy: "none" as const,
@@ -227,6 +228,9 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
     ["postgres:18", "mariadb:11.4", "mysql", "3306", "11.4.0-MariaDB&charset=utf8mb4"],
     ["postgres:18", "mariadb:11.8", "mysql", "3306", "11.8.0-MariaDB&charset=utf8mb4"],
     ["mariadb:11.8", "postgres:16", "postgresql", "5432", "16&charset=utf8"],
+    ["mysql:8.4", "mysql:8.0", "mysql", "3306", "8.0.0&charset=utf8mb4"],
+    ["postgres:16", "mysql:8.4", "mysql", "3306", "8.4.0&charset=utf8mb4"],
+    ["mariadb:11.4", "mysql:9.7", "mysql", "3306", "9.7.0&charset=utf8mb4"],
   ] as const)(
     "plans the Symfony URL after changing %s to %s",
     async (initial, database, driver, port, version) => {
@@ -240,6 +244,24 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
           `${driver}://lando:lando@database:${port}/symfony-edit?serverVersion=${version}`,
         );
       });
+    },
+  );
+
+  test.each(BUNDLED_RECIPES.map(({ id }) => id))(
+    "%s reads .htaccess and guards uploads below its webroot",
+    async (recipeId) => {
+      const { document } = await loadBuiltinRecipe(recipeId);
+      for (const [name, service] of Object.entries(document.services ?? {})) {
+        const servedByApache =
+          /^php(?::|$)/u.test(service.type ?? "") && (service.via ?? "apache") === "apache";
+        if (servedByApache) expect(service.allowOverride, `${recipeId}/${name} allowOverride`).toBe(true);
+        const appMount = typeof service.appMount === "object" ? service.appMount.target : "/app";
+        const webroot = posix.relative(appMount, posix.resolve(appMount, service.webroot ?? "."));
+        // Entries are relative to the webroot, so one that repeats it protects nothing.
+        for (const dir of webroot === "" ? [] : (service.uploadDirs ?? [])) {
+          expect(`${dir}/`.startsWith(`${webroot}/`), `${recipeId}/${name} uploadDirs ${dir}`).toBe(false);
+        }
+      }
     },
   );
 
@@ -318,10 +340,11 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
             expect(environment?.SIMPLETEST_DB).toBe(url);
             if (recipeId === "drupal-cms") expect(environment?.LANDO_DRUPAL_CMS_DB_URL).toBe(url);
           }
-          if (recipeId === "drupal" || recipeId === "drupal-cms" || recipeId === "wordpress") {
+          const isWordPress = recipeId === "wordpress" || recipeId === "bedrock";
+          if (recipeId === "drupal" || recipeId === "drupal-cms" || isWordPress) {
             const appserver = landofile.document.services?.[ServiceName.make("appserver")];
             expect(appserver?.schedule).toEqual([
-              recipeId === "wordpress"
+              isWordPress
                 ? {
                     name: "wp-cron",
                     every: "*/5 * * * *",
@@ -337,17 +360,37 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
             ]);
             const sidecar = appPlan.services[ServiceName.make("appserver-schedule-www-data")];
             expect(sidecar?.user).toBe("www-data");
-            expect(sidecar?.workingDirectory).toBe(
-              PortablePath.make(
-                recipeId === "drupal" ? "/app/docroot" : recipeId === "drupal-cms" ? "/app/web" : "/app",
-              ),
-            );
-            if (recipeId !== "wordpress") {
+            expect(sidecar?.workingDirectory).toBe(PortablePath.make("/app"));
+            if (!isWordPress) {
               expect(sidecar?.environment.DRUSH_OPTIONS_URI).toEqual({
                 _tag: "RouteText",
                 parts: [{ service: recipeId === "drupal" ? "appserver" : "edge", encoding: "raw" }],
               });
             }
+          }
+          if (isWordPress) {
+            const siteUrl = {
+              _tag: "RouteText",
+              parts: [{ service: "appserver", encoding: "raw" }],
+            } as const;
+            for (const name of ["appserver", "appserver-schedule-www-data"]) {
+              expect(appPlan.services[ServiceName.make(name)]?.environment.WP_HOME).toEqual(siteUrl);
+            }
+          }
+          if (recipeId === "bedrock") {
+            const appserver = appPlan.services[ServiceName.make("appserver")];
+            expect(appserver?.dotenv?.values).toEqual({
+              WP_ENV: "development",
+              DB_NAME: "bedrock-canon",
+              DB_USER: "lando",
+              DB_HOST: "database:3306",
+              DATABASE_URL: "",
+              DISABLE_WP_CRON: "true",
+            });
+            // Only the password may be a runtime binding; the rest must stay overridable in .env.
+            expect(Object.keys(appserver?.environment ?? {}).filter((key) => key.startsWith("DB_"))).toEqual([
+              "DB_PASSWORD",
+            ]);
           }
           for (const planned of Object.values(appPlan.services)) {
             for (const key of FORBIDDEN_CONTAINER_SELECTOR_ENV) {
@@ -368,7 +411,7 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
                 expect(
                   Object.keys(planned?.environment ?? {}).filter((key) => key.startsWith("DB_")),
                 ).toEqual([]);
-                expect(planned?.dotenv?.values).toEqual({ DB_CONNECTION: "sqlite" });
+                expect(planned?.dotenv?.values).toEqual({ DB_CONNECTION: "sqlite", REDIS_HOST: "cache" });
                 continue;
               }
               // The password stays a runtime binding; every other DB_* name lives in .env.

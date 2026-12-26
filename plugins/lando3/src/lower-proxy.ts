@@ -96,8 +96,16 @@ const emitRoutes = (group: RouteGroup, report: Report): readonly RouteWire[] => 
   return [{ ...group.route, ...(plain.length === 0 ? {} : { filters: plain }) }];
 };
 
-export const lowerProxy = (value: unknown, report: Report): { readonly fragment: V4Wire } => {
-  if (value === undefined) return { fragment: {} };
+interface LoweredProxy {
+  /** Top-level keys the authored switch becomes. */
+  readonly fragment: V4Wire;
+  /** `services.<name>.routes` values, by service. */
+  readonly routes: ReadonlyMap<string, readonly RouteWire[]>;
+}
+const NO_ROUTES: LoweredProxy["routes"] = new Map();
+
+export const lowerProxy = (value: unknown, report: Report): LoweredProxy => {
+  if (value === undefined) return { fragment: {}, routes: NO_ROUTES };
   const toggle = typeof value === "string" ? value.toLowerCase() : value;
   if (toggle === false || toggle === "off") {
     report(
@@ -106,16 +114,16 @@ export const lowerProxy = (value: unknown, report: Report): { readonly fragment:
       "Lando 4 keeps services and host ports but skips the shared router.",
       "Review router.enabled: false in the generated Landofile.",
     );
-    return { fragment: { router: { enabled: false } } };
+    return { fragment: { router: { enabled: false } }, routes: NO_ROUTES };
   }
   if (toggle === true || toggle === "on") {
     report(
       "dropped",
       ["proxy"],
       "Lando 4 enables the router by default.",
-      "No router setting is needed; configure routes under proxy.",
+      "No router setting is needed; configure routes under services.<name>.routes.",
     );
-    return { fragment: {} };
+    return { fragment: {}, routes: NO_ROUTES };
   }
   if (!hasPlainObjectPrototype(value) || isLegacyTagged(value)) {
     report(
@@ -124,9 +132,9 @@ export const lowerProxy = (value: unknown, report: Report): { readonly fragment:
       "proxy must map services to route lists, or be an ON/OFF router switch.",
       "Inline the proxy mapping or choose ON or OFF before converting.",
     );
-    return { fragment: {} };
+    return { fragment: {}, routes: NO_ROUTES };
   }
-  const proxy = new Map<string, readonly RouteWire[]>();
+  const lowered = new Map<string, readonly RouteWire[]>();
   for (const [service, entries] of Object.entries(value)) {
     if (!Array.isArray(entries)) {
       report(
@@ -186,9 +194,37 @@ export const lowerProxy = (value: unknown, report: Report): { readonly fragment:
       });
     });
     const routes = groups.flatMap((group) => emitRoutes(group, report));
-    if (routes.length > 0) proxy.set(service, routes);
+    if (routes.length > 0) lowered.set(service, routes);
   }
-  return { fragment: proxy.size === 0 ? {} : { proxy: Object.fromEntries(proxy) } };
+  return { fragment: {}, routes: lowered };
+};
+
+/** Lando 3 named the nginx it put in front of a PHP service `<service>_nginx`; its routes go to that nginx's new name. */
+export const routesByConvertedName = (
+  routes: LoweredProxy["routes"],
+  services: readonly (readonly [string, V4Wire])[],
+  report: Report,
+): LoweredProxy["routes"] => {
+  const renamed = new Map(routes);
+  for (const [name, list] of routes) {
+    if (!name.endsWith("_nginx") || services.some(([service]) => service === name)) continue;
+    const backend = name.slice(0, -"_nginx".length);
+    const [frontend, ...others] = new Set(
+      services.flatMap(([service, { type, backend: served }]) =>
+        served === backend && typeof type === "string" && type.split(":")[0] === "nginx" ? [service] : [],
+      ),
+    );
+    if (frontend === undefined || others.length > 0) continue;
+    renamed.delete(name);
+    renamed.set(frontend, [...(renamed.get(frontend) ?? []), ...list]);
+    report(
+      "rewritten",
+      ["proxy", name],
+      `Lando 3 added ${name} for the nginx in front of ${backend}. That is the ${frontend} service now, so its routes moved there.`,
+      `Review the routes of ${frontend}.`,
+    );
+  }
+  return renamed;
 };
 
 const LANDO3_DEFAULT_ROUTE_PORT = 80;
@@ -230,21 +266,21 @@ const servedHttpPorts = (
  * selectors stay on the route.
  */
 export const bindPortlessRouteDefaults = (
-  fragment: V4Wire,
-  services: Map<string, V4Wire>,
+  lowered: LoweredProxy["routes"],
+  services: ReadonlyMap<string, V4Wire>,
   report: Report,
   options: {
     readonly external: ReadonlyMap<string, V4Wire>;
     readonly serviceFacts: Lando3TranslatorPorts["serviceFacts"];
   },
-): void => {
-  const proxy = hasPlainObjectPrototype(fragment.proxy) ? fragment.proxy : {};
-  for (const [name, routes] of Object.entries(proxy)) {
-    if (!Array.isArray(routes)) continue;
+): LoweredProxy["routes"] => {
+  const bound = new Map(lowered);
+  for (const [name, routes] of lowered) {
     const authored = services.get(name);
     const recipe = options.external.get(name);
     // Unknown or blocked services keep existing diagnostics; do not guess a port.
     if (authored === undefined && recipe === undefined) continue;
+    if (recipe?.type === null || recipe?.port === null) continue;
     const { services: effective } = mergeLandofiles([
       { services: { [name]: recipe ?? {} } },
       { services: { [name]: authored ?? {} } },
@@ -254,20 +290,19 @@ export const bindPortlessRouteDefaults = (
     const served = servedHttpPorts(service, options.serviceFacts);
     // Known HTTP(S) keeps portless selection on the catalog/authored default.
     if (served.size > 0) continue;
-    let defaulted = false;
-    routes.forEach((entry, index) => {
-      if (!hasPlainObjectPrototype(entry) || entry.endpoint !== undefined) return;
-      routes[index] = { ...entry, endpoint: LANDO3_DEFAULT_ROUTE_PORT };
-      defaulted = true;
-    });
+    if (routes.every((route) => route.endpoint !== undefined)) continue;
+    bound.set(
+      name,
+      routes.map((route) => ({ ...route, endpoint: route.endpoint ?? LANDO3_DEFAULT_ROUTE_PORT })),
+    );
     // One diagnostic at the service proxy entry: split scheme halves share that owner,
     // and synthetic indices after a secure-filter split have no authored span.
-    if (defaulted)
-      report(
-        "generated",
-        ["proxy", name],
-        `Set portless route endpoints to port ${LANDO3_DEFAULT_ROUTE_PORT} on ${name}; Lando 3 defaulted portless routes to container port 80.`,
-        `Review proxy.${name} route endpoint values if the service listens on a different port.`,
-      );
+    report(
+      "generated",
+      ["proxy", name],
+      `Set portless route endpoints to port ${LANDO3_DEFAULT_ROUTE_PORT} on ${name}; Lando 3 defaulted portless routes to container port 80.`,
+      `Review services.${name}.routes endpoint values if the service listens on a different port.`,
+    );
   }
+  return bound;
 };

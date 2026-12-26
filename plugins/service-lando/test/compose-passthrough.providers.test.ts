@@ -31,7 +31,6 @@ const providerLandoCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -67,7 +66,6 @@ const planFor = (landofile: LandofileShape, provider: "lando" | "docker") =>
 
 const composeLandofile: LandofileShape = {
   name: "composeapp",
-  runtime: 4,
   services: {
     [ServiceName.make("worker")]: {
       type: "compose",
@@ -104,7 +102,6 @@ describe("compose passthrough planning for provider-lando and provider-docker", 
     // Given
     const landofile: LandofileShape = {
       name: "composeapp",
-      runtime: 4,
       services: {
         [ServiceName.make("worker")]: {
           type: "compose",
@@ -166,6 +163,7 @@ describe("compose passthrough planning for provider-lando and provider-docker", 
         dataTrees: [],
         buildSteps: [],
       },
+      "@lando/core/environment-settings": { keys: ["WORKER_ENV"] },
       lando: { labels: { "com.example.team": "platform" } },
       docker: { restart: "unless-stopped" },
     });

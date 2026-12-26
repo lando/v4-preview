@@ -74,6 +74,7 @@ export const resolveSnapshotSource = (
   }
   return Effect.succeed({
     app: sqlPlanDataId(input.plan),
+    service: ServiceName.make(input.service),
     ...(input.store === undefined ? {} : { store: input.store }),
     ...(input.ownerKey === undefined ? {} : { ownerKey: input.ownerKey }),
   });

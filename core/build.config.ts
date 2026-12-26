@@ -139,6 +139,7 @@ export const buildConfig: BuildConfig = {
   bundledRecipes: [
     { id: "node-postgres" },
     { id: "wordpress" },
+    { id: "bedrock" },
     { id: "laravel" },
     { id: "symfony" },
     { id: "lamp" },

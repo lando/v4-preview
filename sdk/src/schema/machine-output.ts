@@ -77,16 +77,7 @@ const taggedErrorFields = {
   message: Schema.String,
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
   service: Schema.optionalKey(Schema.String),
-  steps: Schema.optionalKey(
-    Schema.Array(
-      Schema.Struct({
-        id: Schema.String,
-        label: Schema.String,
-        target: Schema.String,
-        destructive: Schema.Boolean,
-      }),
-    ),
-  ),
+  steps: Schema.optionalKey(Schema.Array(Schema.String)),
   reason: Schema.optionalKey(Schema.String).annotate({
     description: "Structured failure reason when supplied as a string by the source error.",
   }),

@@ -1,4 +1,5 @@
 import type { HealthcheckInput, HealthcheckPlan, ServiceConfig, ServicePlan } from "@lando/sdk/schema";
+import type { PreFinalizationServicePlan } from "../services/draft.ts";
 
 const mergeProbe = (authored: HealthcheckInput, existing?: HealthcheckPlan): HealthcheckPlan => {
   const base = {
@@ -9,9 +10,17 @@ const mergeProbe = (authored: HealthcheckInput, existing?: HealthcheckPlan): Hea
   if (authored === false) return { ...base, kind: "none" };
   const kind = authored.kind ?? existing?.kind ?? "command";
   const inherited = existing?.kind === kind ? existing : undefined;
-  const command = authored.command ?? (authored.target === "host" ? undefined : inherited?.command);
+  const command =
+    authored.command ??
+    (authored.target === "host" || authored.kind === "tcp" ? undefined : inherited?.command);
   const url = authored.url ?? inherited?.url;
   const port = authored.port ?? inherited?.port;
+  const target =
+    authored.port === undefined &&
+    authored.target !== "host" &&
+    (kind === "tcp" || authored.command === undefined)
+      ? inherited?.target
+      : undefined;
   const startPeriodSeconds = authored.startPeriodSeconds ?? existing?.startPeriodSeconds;
   const startIntervalSeconds = authored.startIntervalSeconds ?? existing?.startIntervalSeconds;
   const executionTarget = authored.target ?? existing?.executionTarget;
@@ -28,16 +37,19 @@ const mergeProbe = (authored: HealthcheckInput, existing?: HealthcheckPlan): Hea
     ...(port === undefined ? {} : { port }),
     ...(startPeriodSeconds === undefined ? {} : { startPeriodSeconds }),
     ...(startIntervalSeconds === undefined ? {} : { startIntervalSeconds }),
-    ...(authored.command === undefined &&
-    authored.port === undefined &&
-    authored.target !== "host" &&
-    inherited?.target !== undefined
-      ? { target: inherited.target }
-      : {}),
+    ...(target === undefined ? {} : { target }),
   };
 };
 
-export const applyAuthoredHealthcheck = (servicePlan: ServicePlan, service: ServiceConfig): ServicePlan => {
+export function applyAuthoredHealthcheck(servicePlan: ServicePlan, service: ServiceConfig): ServicePlan;
+export function applyAuthoredHealthcheck(
+  servicePlan: PreFinalizationServicePlan,
+  service: ServiceConfig,
+): PreFinalizationServicePlan;
+export function applyAuthoredHealthcheck(
+  servicePlan: PreFinalizationServicePlan,
+  service: ServiceConfig,
+): PreFinalizationServicePlan {
   if (service.healthcheck === undefined && service.readiness === undefined) return servicePlan;
   const healthcheck =
     service.healthcheck === undefined
@@ -54,4 +66,4 @@ export const applyAuthoredHealthcheck = (servicePlan: ServicePlan, service: Serv
           readinessSource: "authored" as const,
         }),
   };
-};
+}

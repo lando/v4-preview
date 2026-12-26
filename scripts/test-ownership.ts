@@ -23,11 +23,13 @@ import {
 
 export const MANUAL_TESTS: Readonly<Record<string, string>> = {
   "core/test/cli/shell-tty.integration.test.ts": "LANDO_TEST_SHELL_TTY=1 and a real terminal",
+  "core/test/scripts/heavy-command.integration.test.ts":
+    "LANDO_TEST_HEAVY_SCOPES=1 on Linux with flock(1), a systemd user manager, and no heavy command running",
   "docs/test/rendered-guide.integration.test.ts": "Astro build and generated transcript mutation",
   "engine/test/runtime/managed-provider-machine.integration.test.ts":
     "LANDO_TEST_PODMAN_MACHINE_TEARDOWN=1; destructive machine teardown",
   "plugins/provider-podman/test/desktop.integration.test.ts":
-    "Native darwin/win32 and LANDO_TEST_PODMAN_DESKTOP_SOCKET",
+    "Native darwin/win32 and LANDO_TEST_PODMAN_DESKTOP_SOCKET; the opt-in podman-desktop-macos matrix cell runs it",
   "plugins/proxy-traefik/test/router-bind-network.integration.test.ts":
     "Isolated host networking and LANDO_TEST_ROUTER_BIND_NETWORK=1",
   "plugins/sql/test/sqlite.integration.test.ts":
@@ -45,7 +47,7 @@ const matrixChecks: readonly MatrixTestCheck[] = PROVIDER_ACCEPTANCE_CELLS.flatM
   cell.checks.map((check) => ({
     id: `provider-matrix:${cell.id}:${check.id}`,
     command: check.command,
-    advisory: cell.setup === "advisory" || !cell.releaseBlocking,
+    advisory: !cell.releaseBlocking,
   })),
 );
 
@@ -145,7 +147,7 @@ const inventorySnapshot = async (options: TestInventoryOptions) => {
       ...(needs.length ? { needs: needs.join("; ") } : {}),
     };
   });
-  return { entries, unknown, files, selections, manual, expectedSkips, root };
+  return { entries, unknown, files, selections, manual, expectedSkips, checks, root };
 };
 
 export const collectTestInventory = async (

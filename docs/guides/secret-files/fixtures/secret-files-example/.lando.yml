@@ -1,0 +1,16 @@
+name: secret-files
+primary: app
+services:
+  app:
+    type: "node:22"
+    user: node
+    secrets:
+      - '${secret:API_KEY}'
+      - source: deploy_key
+        target: /etc/deploy/id_ed25519
+        uid: 1000
+        gid: 1000
+        mode: 0400
+secrets:
+  deploy_key:
+    file: ./deploy_key

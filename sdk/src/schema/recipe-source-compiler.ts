@@ -16,12 +16,11 @@ import {
   recipeIssue,
   recipeSchemaIssues,
 } from "./recipe-source-error.ts";
-import { compileSourceCondition, compileSourceLayers } from "./recipe-source-layers.ts";
+import { compileSourceLayers, conditionIssue } from "./recipe-source-layers.ts";
 import { compileSourceOptions } from "./recipe-source-options.ts";
 
 export type { RecipeSourceCompileContext } from "./recipe-source.ts";
 export { RecipeSourceCompileError } from "./recipe-source-error.ts";
-export { RECIPE_SOURCE_VARIANT_BUDGET } from "./recipe-source-layers.ts";
 export type CompiledRecipeManifest = RecipeManifest & { readonly snapshot: RecipeSnapshot };
 
 const secretIssue = (error: RecipeSecretDispositionError): RecipeCompileIssue => {
@@ -46,8 +45,7 @@ const conditionIssues = (source: RecipeSource): RecipeCompileIssue[] =>
   (["files", "messages"] as const).flatMap((collection) =>
     (source[collection] ?? []).flatMap((entry, index) => {
       if ("drop" in entry || entry.when === undefined) return [];
-      const condition = compileSourceCondition(source, entry.when, [collection, index, "when"]);
-      return Result.isFailure(condition) ? [condition.failure] : [];
+      return conditionIssue(source, entry.when, [collection, index, "when"], "options") ?? [];
     }),
   );
 

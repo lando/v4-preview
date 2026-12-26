@@ -69,11 +69,13 @@ export const valkeyServiceType: ServiceType = {
   name: "valkey",
   base: "lando",
   plannedPort: selectPort,
+  artifacts: { default: DEFAULT_IMAGE },
   identity: rootIdentity(),
   schema: Schema.Unknown,
   resolve: (input) =>
     Effect.succeed({
       base: "lando",
+      keyValueEndpoint: { scheme: "redis", port: selectPort(input.service) },
       normalizedConfig: { ...input.service, type: "valkey" },
       features: [{ id: VALKEY_FEATURE_ID }],
     }),

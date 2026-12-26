@@ -247,7 +247,10 @@ export function createOpenTuiPromptDriver(deps: OpenTuiPromptDriverDeps = {}): O
       );
     }
 
-    const onResize = (): void => renderer.resize?.(terminal.columns, terminal.rows);
+    const onResize = (): void => {
+      // A 0x0 resize means the PTY is not sized yet; keep the last known size.
+      if (terminal.columns > 0 && terminal.rows > 0) renderer.resize?.(terminal.columns, terminal.rows);
+    };
     if (deps.noColor === true) installMonochromePromptAdapters(mod, renderer);
     terminal.on("resize", onResize);
     if (terminal === process.stderr) process.on("SIGWINCH", onResize);
@@ -348,7 +351,10 @@ export function createOpenTuiPromptDriver(deps: OpenTuiPromptDriverDeps = {}): O
         );
       }
 
-      const onResize = (): void => renderer.resize?.(terminal.columns, terminal.rows);
+      const onResize = (): void => {
+        // A 0x0 resize means the PTY is not sized yet; keep the last known size.
+        if (terminal.columns > 0 && terminal.rows > 0) renderer.resize?.(terminal.columns, terminal.rows);
+      };
       if (deps.noColor === true) installMonochromePromptAdapters(mod, renderer);
       terminal.on("resize", onResize);
       if (terminal === process.stderr) process.on("SIGWINCH", onResize);

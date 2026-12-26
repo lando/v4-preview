@@ -1,28 +1,8 @@
 import type { RecipeSource } from "@lando/sdk/schema";
 import { drupalDatabaseUrl, drupalSiteTestingVariants } from "../drupal-testing.ts";
-import { siteDr, siteDrush, siteQualityTooling } from "../drupal-tooling.ts";
-import {
-  composerTool,
-  drupalCronVariant,
-  drupalSiteOptions,
-  drupalWebVariants,
-  phpAppserver,
-} from "../source-php.ts";
+import { drupalComposer, siteDr, siteDrush, siteQualityTooling } from "../drupal-tooling.ts";
+import { drupalCronVariant, drupalSiteOptions, drupalWebVariants, phpAppserver } from "../source-php.ts";
 import { DRUPAL_CMS_GIT_ARTIFACT, drupalCmsInstallCommand } from "./commands.ts";
-
-const scaffold = (testing: boolean) => ({
-  services: {
-    appserver: {
-      build: {
-        app: [
-          {
-            run: `lando-drupal-cms-scaffold "$LANDO_WEBROOT" --testing=${testing}`,
-          },
-        ],
-      },
-    },
-  },
-});
 
 export const source = {
   id: "drupal-cms",
@@ -33,7 +13,7 @@ export const source = {
   tags: ["drupal", "drupal-cms", "php", "mariadb"],
   options: drupalSiteOptions,
   config: {
-    runtime: 4,
+    lando: "^4",
     primary: "appserver",
     services: {
       appserver: {
@@ -41,7 +21,7 @@ export const source = {
         environment: { LANDO_DRUPAL_CMS_DB_URL: drupalDatabaseUrl },
         build: {
           artifact: [DRUPAL_CMS_GIT_ARTIFACT],
-          ...scaffold(false).services.appserver.build,
+          app: [{ run: 'lando-drupal-cms-scaffold "$LANDO_WEBROOT" --testing={{ recipe.testing }}' }],
         },
       },
       database: { type: "{{ recipe.database }}" },
@@ -49,23 +29,20 @@ export const source = {
     tooling: {
       drush: siteDrush,
       dr: siteDr,
-      composer: composerTool,
+      composer: drupalComposer,
       ...siteQualityTooling,
       "drupal-cms-install": {
         service: "appserver",
         dir: "/app",
-        description: "Install Drupal CMS 2 using the drupal_cms_starter recipe.",
+        description:
+          "Install Drupal CMS 2 with the drupal_cms_starter recipe, replacing any existing site database.",
+        destructive: true,
         arguments: false,
         cmd: drupalCmsInstallCommand,
       },
     },
   },
-  variants: [
-    ...drupalWebVariants,
-    drupalCronVariant,
-    ...drupalSiteTestingVariants,
-    { when: "{{ options.testing }}", config: scaffold(true) },
-  ],
+  variants: [...drupalWebVariants, drupalCronVariant, ...drupalSiteTestingVariants],
   messages: [
     {
       text: "Run 'lando start' to scaffold Drupal CMS, then install with 'lando drupal-cms-install'.",

@@ -16,8 +16,8 @@ import {
   type FileSyncSessionInfo,
   FileSyncSessionRef,
   GlobalConfig,
-  LandofileShape,
   LoadScopedLandofile,
+  NamedLandofile,
   type PlanMetadata,
   ProviderId,
   ServiceName,
@@ -55,6 +55,7 @@ import {
   Telemetry,
   ToolingEngine,
 } from "@lando/sdk/services";
+import { formatPlainUiDocument } from "@lando/sdk/ui";
 import { Clock, type Context, DateTime, Effect, Layer, Option, Schema, Stream } from "effect";
 import { makeTestEventService } from "./test-runtime-events.ts";
 
@@ -290,9 +291,8 @@ const makeAppPlan = (input: {
 };
 
 const makeLandofile = (providerId: ProviderId) =>
-  Schema.decodeUnknownSync(LandofileShape)({
+  Schema.decodeUnknownSync(NamedLandofile)({
     name: "test-runtime-app",
-    runtime: 4,
     provider: providerId,
     services: {},
   });
@@ -407,6 +407,15 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
             chunk: typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk),
           });
         }),
+      document: (doc, options) =>
+        Effect.sync(() => {
+          const body = options?.plain ?? formatPlainUiDocument(doc);
+          if (body.length === 0) return;
+          calls.renderer.push({
+            stream: options?.channel === "stderr" ? "stderr" : "stdout",
+            chunk: body.endsWith("\n") ? body : `${body}\n`,
+          });
+        }),
     },
   });
 
@@ -415,7 +424,7 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
     record: () => Effect.void,
   });
 
-  const eventService = makeTestEventService(calls.events, config.events?.deliveryQueueCapacity);
+  const eventService = makeTestEventService(calls.events);
 
   const deprecationService = DeprecationService.of({
     use: () => Effect.void,
@@ -682,7 +691,7 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
     plan: (landofile) =>
       Effect.succeed(
         makeAppPlan({
-          name: landofile.document.name ?? "test-runtime-app",
+          name: landofile.document.name,
           root: "/test-runtime/app",
           providerId: landofile.document.provider ?? providerId,
         }),
@@ -799,7 +808,11 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
   const scratchResourceScannerService = ScratchResourceScanner.of({
     listScratchIds: Effect.succeed([]),
     pruneScratch: () => Effect.void,
-    prepareScratch: () => Effect.succeed({ stop: Effect.succeed(false), destroy: Effect.succeed(false) }),
+    prepareScratch: () =>
+      Effect.succeed({
+        stop: Effect.succeed(false),
+        destroy: Effect.succeed({ removed: false, skipped: [] }),
+      }),
   });
 
   const toolingEngineService = ToolingEngine.of({

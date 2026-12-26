@@ -129,7 +129,7 @@ lando setup
 
 Lingering keeps your user manager running after logout and reboot. It also creates `/run/user/<uid>`. When your session has no runtime directory, setup requires lingering: it stops with `HostChangeConsentRequiredError` (or `HostChangeDeclinedError` when you answer no) before it downloads anything, and names these options. Logging in through a session with pam_systemd, such as a desktop or SSH login, also creates the directory.
 
-**Missing private runtime directory base:** on a host without systemd, setup reports `Rootless Podman requires a private runtime directory base for your session.` The managed runtime needs `/run/user/<uid>` to exist, be owned by you, and have mode 0700 (no group or other bits), or an `XDG_RUNTIME_DIR` with the same properties. Logging out and back in usually recreates `/run/user/<uid>`. If your session manager does not, create a directory you own and export it:
+**Missing private runtime directory base:** on a host without systemd, setup reports `Rootless Podman requires a private runtime directory base for your session.` The managed runtime needs `/run/user/<uid>`, or an `XDG_RUNTIME_DIR`, that is a directory you own and no other user can write to. The error's remediation lists each directory it rejected with the reason and the fix. Logging out and back in usually recreates `/run/user/<uid>`. If your session manager does not, create a directory you own and export it:
 
 ```bash
 install -d -m 0700 "$HOME/.lando-runtime"
@@ -205,3 +205,5 @@ Include these artifacts when available:
 - Host details: operating system, architecture, Bun version, and provider runtime details when the bug involves setup/start/stop/destroy.
 
 Do not paste secrets or credentials. Lando's own diagnostics redact secret-shaped values plus any secret value Lando resolved during that command, but shell transcripts and logs you copy from other tools or your project can still contain sensitive data.
+
+To report a security vulnerability, follow [SECURITY.md](../SECURITY.md) instead of opening a public issue.

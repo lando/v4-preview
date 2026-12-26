@@ -10,6 +10,8 @@ export interface NormalizedBunShellScript {
   readonly name: string;
   readonly summary: string;
   readonly disabled: boolean;
+  /** Nothing runs the script without consent for that one invocation. */
+  readonly destructive: boolean;
   readonly source: { readonly path: string; readonly task: string };
   readonly input: ToolingInputDeclaration;
   /** Literal script target, never a tooling service-flag reference. */
@@ -72,6 +74,7 @@ export const normalizeBunShellScript = (
       name: script.name,
       summary: script.summary,
       disabled: script.frontMatter.disabled ?? false,
+      destructive: script.frontMatter.destructive ?? false,
       source: { path: script.path, task: script.name },
       input: normalized.success,
       rawService: script.service,

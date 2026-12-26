@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { CommandRegistry, type RegisteredCommand } from "@lando/core/services";
 import { decodeAppCommandIndex, encodeAppCommandIndex } from "@lando/engine/cache/command-index";
 import {
@@ -1083,7 +1083,7 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
     });
   });
 
-  test("uses appName 'unnamed' in the cache path when the Landofile omits `name`", async () => {
+  test("caches under the name planning uses when the Landofile omits `name`", async () => {
     await withTempCacheRoot(async (cacheRoot) => {
       await withTempCwd(async (dir) => {
         await writeFile(
@@ -1095,10 +1095,10 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
         const commands = await listFromLive();
         expect(commands.map((c) => c.id)).toEqual(["app:build"]);
 
-        const cachePath = appCommandCachePath(cacheRoot, "unnamed", dir);
+        const cachePath = appCommandCachePath(cacheRoot, basename(dir), dir);
         const bytes = new Uint8Array(await readFile(cachePath));
         const decoded = decodeAppCommandIndex(bytes);
-        expect(decoded?.appName).toBe("unnamed");
+        expect(decoded?.appName).toBe(basename(dir));
       });
     });
   });

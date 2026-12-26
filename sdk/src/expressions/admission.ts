@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { serviceUrlReads } from "../landofile/service-url-reads.ts";
 import { type ExpressionAnalysis, ExpressionValueKind, analyzeExpression } from "./analysis.ts";
 import { type ExpressionTemplate, ShellParamOperator } from "./ast.ts";
 import { EXPRESSION_HELPER_NAMES, PURE_EXPRESSION_HELPER_NAMES } from "./evaluator.ts";
@@ -31,19 +32,19 @@ export const LANDOFILE_EXPRESSION_SCOPES: ReadonlyArray<string> = [
   "answers",
   "destination",
   "cwd",
-  "proxy",
+  "router",
   "item",
   "key",
 ];
 
 /**
  * Scopes every Landofile value site reads: `recipe` and `env`, which load resolves, and the
- * planner-filled `app`, `proxy`, and `services`. A site adds invocation, self, and secret scopes.
+ * planner-filled `app`, `router`, and `services`. A site adds invocation, self, and secret scopes.
  */
-export const LANDOFILE_VALUE_SCOPES: ReadonlyArray<string> = ["app", "proxy", "recipe", "env", "services"];
+export const LANDOFILE_VALUE_SCOPES: ReadonlyArray<string> = ["app", "router", "recipe", "env", "services"];
 
 /** Scopes the planner fills after validation, always with text. */
-export const LANDOFILE_PLAN_TIME_SCOPES: ReadonlyArray<string> = ["app", "proxy", "service", "services"];
+export const LANDOFILE_PLAN_TIME_SCOPES: ReadonlyArray<string> = ["app", "router", "service", "services"];
 
 // ==== Why a parsed template is refused. Syntax failures stay the parser's own result.
 const Names = Schema.Array(Schema.String);
@@ -104,6 +105,10 @@ export type ExpressionAdmission =
   | { readonly _tag: "Admitted"; readonly analysis: ExpressionAnalysis }
   | { readonly _tag: "Rejected"; readonly causes: readonly [ExpressionCause, ...ExpressionCause[]] };
 
+/** Whether every `services` read is a public route fact, which resolves when a step runs. */
+const readsOnlyRouteFacts = (template: ExpressionTemplate): boolean =>
+  serviceUrlReads(template).reads.every(({ kind }) => kind === "route");
+
 const valueCause = (
   template: ExpressionTemplate,
   analysis: ExpressionAnalysis,
@@ -111,7 +116,10 @@ const valueCause = (
 ): ExpressionCause | undefined => {
   if (!template.whole) return value.kind === "string" ? undefined : { _tag: "Composite" };
   if (value.kind === "unknown") return undefined;
-  const planTime = [...analysis.scopes].filter((scope) => value.planTimeScopes.includes(scope));
+  const planTime = [...analysis.scopes].filter(
+    (scope) =>
+      value.planTimeScopes.includes(scope) && !(scope === "services" && readsOnlyRouteFacts(template)),
+  );
   // Plan-time scopes fill only text fields, where a number renders as text. Any other known result
   // fails at a text field too, so every arm of a multi-kind field names it and reports it once.
   if (planTime.length > 0) {

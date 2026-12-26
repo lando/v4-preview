@@ -9,6 +9,7 @@ import {
 } from "../yaml/reader.ts";
 import { isLandofileOverride, isMergeDirective, override, reset } from "./merge-directives.ts";
 import { type ParseCoordinates, yamlParseFailure } from "./parse-diagnostic.ts";
+import { landofilePolicyPath } from "./variant-path.ts";
 
 export type LoadHint = "string" | "yaml" | "json" | "binary";
 
@@ -24,8 +25,29 @@ export interface ParseOptions {
   };
 }
 
-export const landofileValueHooks = Object.freeze<YamlValueHooks>({
+type LandofileValueHooks = YamlValueHooks & Required<Pick<YamlValueHooks, "plainScalar">>;
+
+const PERMISSION_MODE_PATHS: ReadonlySet<string> = new Set([
+  "build.secrets.*.mode",
+  "configs.*.mode",
+  "mounts.*.mode",
+  "secrets.*.mode",
+  "volumes.*.tmpfs.mode",
+]);
+
+export const landofileValueHooks = Object.freeze<LandofileValueHooks>({
   tag: (name, value) => (name === "!override" ? override(value) : reset()),
+  plainScalar: (spelling, path) => {
+    if (!/^0[0-7]+$/u.test(spelling)) return undefined;
+    const site = landofilePolicyPath(path);
+    if (site[0] !== "services" || typeof site[1] !== "string") return undefined;
+    // Indexes and the service name aside, the entry whose file permissions this scalar sets.
+    const entry = site
+      .slice(2)
+      .map((segment) => (typeof segment === "number" ? "*" : segment))
+      .join(".");
+    return PERMISSION_MODE_PATHS.has(entry) ? Number.parseInt(spelling, 8) : undefined;
+  },
 });
 
 const parseYaml = ({ content, file, limits }: ParseOptions): Record<string, unknown> => {

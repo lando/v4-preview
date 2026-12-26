@@ -30,19 +30,13 @@ lando plugin:add @lando/plugin-php
 lando plugin:add @lando/plugin-php@1.2.3 --trust
 ```
 
-`--trust` skips the trust prompt and saves that name, so later adds of the same
-package don't ask again. It is the only flag that grants trust: `plugin:add`
-has no `--yes`, because a blanket "yes" shouldn't let third-party code run on
-your host.
+`--trust` skips the trust prompt and saves that name after installation succeeds, so later adds and `lando update` don't ask again. It is the only flag that grants trust: `plugin:add` has no `--yes`, because a blanket "yes" shouldn't let third-party code run on your host.
 
-Without prior trust or `--trust`, behavior depends on the package. A package
-with a non-empty `postinstall` script is unpacked as untrusted and its script is
-skipped. A package without that script asks you to trust it. If you answer no,
-or no terminal is available to ask (for example in a CI job or another
-script), the add fails with `PluginTrustRequiredError` and the plugin isn't
-installed. The error's `reason` is `declined` or `non-interactive`, and its
-remediation names the `--trust` command to run once you've reviewed the
-package. See [Trust plugin postinstall](./trust-postinstall.mdx).
+Without prior trust or `--trust`, `lando plugin:add` shows the resolved version (and a preview of any `postinstall` script) and asks you to choose: cancel, install this version only, or install and trust the package for future updates. Approving runs any declared `postinstall` script during installation, and the installed plugin runs on every Lando command until you remove it. If you cancel, or no terminal is available to ask (for example in a CI job, another script, or with `--format=json`), the add fails immediately with `PluginTrustRequiredError` (before downloading for non-interactive npm installs) and leaves your plugins directory unchanged. The error's `reason` is `declined` or `non-interactive`, and its remediation names the `--trust` command to run once you've reviewed the package. See [Trust plugin postinstall](./trust-postinstall.mdx).
+
+When you later remove an npm plugin with `lando plugin:remove <name>`, Lando names the installed version and asks before it deletes it; pass `--yes` to answer ahead of time, as a script must. A plugin that isn't installed has nothing to delete, so that run doesn't ask. The result tells you if a saved trust grant remains in place. Pass `--revoke-trust` to revoke that grant in the same command, or run `lando plugin:trust revoke <name>` later.
+
+A template can install a plugin it lists under `requires.plugins` while `lando create` runs. That prompt always asks, even for a package name you've trusted, and approving it also runs the package's `postinstall` script. See [Require a plugin](../cli/create-project.mdx#require-a-plugin).
 
 Lando checks the downloaded tarball against the first hash in the registry's
 `dist.integrity` before anything is unpacked. When that hash is missing,
@@ -50,16 +44,20 @@ malformed, or uses an algorithm Lando doesn't support, it checks the older
 sha1 `shasum` instead. A package the registry publishes neither usable value
 for fails the `verify` step; so does a tarball that doesn't match. The verified package is
 kept in the shared source store under your user cache root and copied from
-there into the install.
+there into the install. A package that contains a symbolic link fails the
+`extract` step, and the error names the link.
 
 Packages land at `<userDataRoot>/plugins/<name>/<version>/`. A directory that already exists is left in place.
+
+After a successful add, Lando loads the plugin's command modules once in a separate process to record their flags and arguments, so [Tab completion](../cli/shell-completion.mdx) offers them right away. A plugin that fails or hangs there doesn't change the add's result.
 
 If a step fails, the command stops with `PluginPackageOperationError` and
 exits `1`. The error names the operation that failed (`resolve`, `download`,
 `verify`, `extract`, or `postinstall`), the package spec, and the child's exit
 code when a Bun child ran and exited nonzero. Nothing after that step runs, so
 a failed add never activates the plugin or refreshes the command cache. Lando
-doesn't undo what the step already wrote on disk. Fix the cause the message
+cleans its staging directory on failure, but doesn't undo side effects a
+`postinstall` script already made outside staging. Fix the cause the message
 points at
 (a bad spec, a registry problem, or the package's own script), then run
 `lando plugin:add` again. `lando plugin:remove` reports its failures the same
@@ -196,7 +194,7 @@ For a private registry signed by your company's CA, select its PEM file in the
 host shell before installing:
 
 ```sh
-export LANDO_NETWORK_CA_CERTS='["/path/to/company-ca.pem"]'
+export LANDO_TLS_CA_CERTS='["/path/to/company-ca.pem"]'
 lando plugin:add @acme/lando-plugin-x --trust
 ```
 
@@ -204,7 +202,7 @@ The PEM file can contain several certificates. Lando uses this trust for its own
 registry requests and passes a certificate-only cached bundle to the Bun child
 that runs a trusted plugin's postinstall. With the default host trust policy,
 `NODE_EXTRA_CA_CERTS` adds that bundle to Bun's host roots and preserves an
-inherited extra-CA file. With `network.ca.trustHost: false`, package commands use
+inherited extra-CA file. With `tls.ca.trustHost: false`, package commands use
 `--cafile` to trust only the configured certificates; an empty strict trust set
 fails before the child runs.
 
@@ -279,7 +277,7 @@ const refused = yield* run("plugin:add", spec);
 expect(JSON.parse(refused.stdout).error).toMatchObject({ _tag: "PluginTrustRequiredError", plugin: name, reason: "non-interactive" });
 const add = yield* run("plugin:install", spec, "--trust");
 expect(add.exitCode, add.stdout + add.stderr).toBe(0);
-expect(JSON.parse(add.stdout).result).toMatchObject({ pluginName: name, gitCommit: first, trustSource: "flag" });
+expect(JSON.parse(add.stdout).result).toMatchObject({ pluginName: name, gitCommit: first, trustSource: "flag", trustScope: "install-only" });
 const grants = yield* run("plugin:trust", "list");
 expect(JSON.parse(grants.stdout).result.trustedPlugins).not.toContain(name);
 const second = yield* commit("2");
@@ -290,30 +288,40 @@ expect(applied.exitCode, applied.stdout + applied.stderr).toBe(0);
 expect(JSON.parse(applied.stdout).result.updatedPlugins).toEqual([name]);`} />
     </Step>
   </Scenario>
-  <Scenario id="plugin-add-trust-consent" render={false} reason="Prove only --trust grants plugin trust, against a local registry">
+  <Scenario id="plugin-add-trust-consent" render={false} reason="Prove only --trust grants plugin trust for scriptless and postinstall packages, leaving plugins root clean on refusal">
     <Step name="grant-trust-only-with-trust-flag">
-      <Run runtime="library" displayCode="lando plugin:add @guide/lando-plugin-trust --trust --format=json" code={`const { mkdir, readFile, stat, writeFile } = yield* Effect.promise(() => import("node:fs/promises"));
+      <Run runtime="library" displayCode="lando plugin:add @guide/lando-plugin-trust --trust --format=json" code={`const { mkdir, stat, writeFile } = yield* Effect.promise(() => import("node:fs/promises"));
 const { join } = yield* Effect.promise(() => import("node:path"));
 const name = "@guide/lando-plugin-trust";
+const postinstallName = "@guide/lando-plugin-postinstall";
 const root = join(context.testDir, "registry");
-const packageDir = join(root, "package");
-yield* Effect.promise(() => mkdir(packageDir, { recursive: true }));
-yield* Effect.promise(() => writeFile(join(packageDir, "package.json"), JSON.stringify({
-  name,
-  version: "1.0.0",
-  landoPlugin: { name, version: "1.0.0", api: 4, entry: "index.js" },
-})));
-yield* Effect.promise(() => writeFile(join(packageDir, "index.js"), "export {};" + String.fromCharCode(10)));
-const tar = Bun.spawn(["tar", "-czf", "package.tgz", "package"], { cwd: root, stdout: "ignore", stderr: "pipe" });
-const tarCode = yield* Effect.promise(() => tar.exited);
-expect(tarCode).toBe(0);
-const archive = yield* Effect.promise(() => readFile(join(root, "package.tgz")));
-const integrity = "sha512-" + new Bun.CryptoHasher("sha512").update(archive).digest("base64");
+yield* Effect.promise(() => mkdir(root, { recursive: true }));
+const buildArchive = (pkgName: string, postinstall?: string) => Effect.gen(function* () {
+  const archive = yield* Effect.promise(() =>
+    new Bun.Archive(
+      {
+        "package/package.json": JSON.stringify({
+          name: pkgName,
+          version: "1.0.0",
+          ...(postinstall === undefined ? {} : { scripts: { postinstall } }),
+          landoPlugin: { name: pkgName, version: "1.0.0", api: 4, entry: "index.js" },
+        }),
+        "package/index.js": "export {};" + String.fromCharCode(10),
+      },
+      { compress: "gzip" },
+    ).bytes(),
+  );
+  const integrity = "sha512-" + new Bun.CryptoHasher("sha512").update(archive).digest("base64");
+  return { archive, integrity };
+});
+const plainPkg = yield* buildArchive(name);
+const postinstallPkg = yield* buildArchive(postinstallName, "echo ran > postinstall-ran");
 const { makeMintingCertificateAuthority } = yield* Effect.promise(() => import("@lando/sdk/test"));
 const { Redacted } = yield* Effect.promise(() => import("effect"));
 const authority = makeMintingCertificateAuthority();
 const leaf = yield* authority.issueCert({ cn: "127.0.0.1", sans: ["127.0.0.1"] });
 const caPath = join(root, "ca.pem");
+const requests: string[] = [];
 yield* Effect.promise(() => writeFile(caPath, leaf.root.certificate));
 const server = Bun.serve({
   hostname: "127.0.0.1",
@@ -321,39 +329,87 @@ const server = Bun.serve({
   tls: { cert: leaf.certificate, key: Redacted.value(leaf.privateKey) },
   fetch: (request) => {
     const url = new URL(request.url);
-    if (url.pathname === "/package.tgz") return new Response(archive);
+    const decoded = decodeURIComponent(url.pathname);
+    requests.push(decoded);
+    if (decoded === "/plain.tgz") return new Response(plainPkg.archive);
+    if (decoded === "/postinstall.tgz") return new Response(postinstallPkg.archive);
+    if (decoded === "/" + postinstallName) {
+      return Response.json({
+        "dist-tags": { latest: "1.0.0" },
+        versions: { "1.0.0": { dist: { tarball: url.origin + "/postinstall.tgz", integrity: postinstallPkg.integrity } } },
+      });
+    }
     return Response.json({
       "dist-tags": { latest: "1.0.0" },
-      versions: { "1.0.0": { dist: { tarball: url.origin + "/package.tgz", integrity } } },
+      versions: { "1.0.0": { dist: { tarball: url.origin + "/plain.tgz", integrity: plainPkg.integrity } } },
     });
   },
 });
 yield* Effect.addFinalizer(() => Effect.sync(() => server.stop(true)));
-const env = { NPM_CONFIG_REGISTRY: server.url.href, LANDO_NETWORK_CA_CERTS: JSON.stringify([caPath]) };
-const installed = () => Effect.promise(() =>
-  stat(join(context.testDir, "host", "data", "plugins", name, "1.0.0")).then(() => true, () => false));
-const add = (...flags: ReadonlyArray<string>) => context.runCli(["plugin:add", name, ...flags, "--format=json"], { env });
+const env = {
+  NPM_CONFIG_REGISTRY: server.url.href,
+  NPM_CONFIG_USERCONFIG: join(root, "absent.npmrc"),
+  LANDO_TLS_CA_CERTS: JSON.stringify([caPath]),
+};
+const pluginsRoot = join(context.testDir, "host", "data", "plugins");
+const pathExists = (p: string) => Effect.promise(() => stat(p).then(() => true, () => false));
+const add = (spec: string, ...flags: ReadonlyArray<string>) => context.runCli(["plugin:add", spec, ...flags, "--format=json"], { env });
 
-const withYes = yield* add("--yes");
+const withYes = yield* add(name, "--yes");
 expect(withYes.exitCode, withYes.stdout + withYes.stderr).toBe(2);
 expect(JSON.parse(withYes.stdout).error).toMatchObject({ _tag: "UnknownCliFlagError", flag: "--yes" });
-expect(yield* installed()).toBe(false);
+expect(yield* pathExists(pluginsRoot)).toBe(false);
 
-const untrusted = yield* add();
+const untrusted = yield* add(name);
 expect(untrusted.exitCode, untrusted.stdout + untrusted.stderr).toBe(1);
 const refusal = JSON.parse(untrusted.stdout).error;
 expect(refusal).toMatchObject({ _tag: "PluginTrustRequiredError", plugin: name, reason: "non-interactive" });
 expect(refusal.remediation).toContain("lando plugin:add " + name + " --trust");
-expect(yield* installed()).toBe(false);
+expect(yield* pathExists(pluginsRoot)).toBe(false);
 
-const trusted = yield* add("--trust");
+const untrustedPostinstall = yield* add(postinstallName);
+expect(untrustedPostinstall.exitCode, untrustedPostinstall.stdout + untrustedPostinstall.stderr).toBe(1);
+expect(JSON.parse(untrustedPostinstall.stdout).error).toMatchObject({
+  _tag: "PluginTrustRequiredError",
+  plugin: postinstallName,
+  reason: "non-interactive",
+});
+expect(yield* pathExists(pluginsRoot)).toBe(false);
+expect(requests).toEqual([]);
+
+const trusted = yield* add(name, "--trust");
 expect(trusted.exitCode, trusted.stdout + trusted.stderr).toBe(0);
-expect(JSON.parse(trusted.stdout).result).toMatchObject({ pluginName: name, trusted: true, trustSource: "flag" });
-expect(yield* installed()).toBe(true);
+expect(JSON.parse(trusted.stdout).result).toMatchObject({ pluginName: name, trustSource: "flag", trustScope: "persistent" });
+expect(yield* pathExists(join(pluginsRoot, name, "1.0.0"))).toBe(true);
+
+const trustedPostinstall = yield* add(postinstallName, "--trust");
+expect(trustedPostinstall.exitCode, trustedPostinstall.stdout + trustedPostinstall.stderr).toBe(0);
+expect(JSON.parse(trustedPostinstall.stdout).result).toMatchObject({ pluginName: postinstallName, trustSource: "flag", trustScope: "persistent" });
+expect(yield* pathExists(join(pluginsRoot, postinstallName, "1.0.0", "postinstall-ran"))).toBe(true);
 
 const saved = yield* context.runCli(["plugin:trust", "list", "--format=json"], { env });
 expect(saved.exitCode, saved.stdout + saved.stderr).toBe(0);
 expect(JSON.parse(saved.stdout).result.trustedPlugins).toContain(name);
+expect(JSON.parse(saved.stdout).result.trustedPlugins).toContain(postinstallName);
+
+const refusedRemove = yield* context.runCli(["plugin:remove", name, "--format=json"], { env });
+expect(refusedRemove.exitCode, refusedRemove.stdout + refusedRemove.stderr).toBe(1);
+expect(JSON.parse(refusedRemove.stdout).error).toMatchObject({ _tag: "CommandConfirmationError", reason: "non-interactive", commandId: "meta:plugin:remove", flag: "yes" });
+expect(JSON.parse(refusedRemove.stdout).error.steps[0]).toContain("Remove plugin " + name);
+expect(yield* pathExists(join(pluginsRoot, name, "1.0.0"))).toBe(true);
+
+const removedKeep = yield* context.runCli(["plugin:remove", name, "--yes", "--format=json"], { env });
+expect(removedKeep.exitCode, removedKeep.stdout + removedKeep.stderr).toBe(0);
+expect(JSON.parse(removedKeep.stdout).result).toMatchObject({ pluginName: name, removed: true, trustStatus: "retained" });
+
+const removedRevoke = yield* context.runCli(["plugin:remove", postinstallName, "--revoke-trust", "--yes", "--format=json"], { env });
+expect(removedRevoke.exitCode, removedRevoke.stdout + removedRevoke.stderr).toBe(0);
+expect(JSON.parse(removedRevoke.stdout).result).toMatchObject({ pluginName: postinstallName, removed: true, trustStatus: "revoked" });
+
+const afterRevoke = yield* context.runCli(["plugin:trust", "list", "--format=json"], { env });
+expect(afterRevoke.exitCode, afterRevoke.stdout + afterRevoke.stderr).toBe(0);
+expect(JSON.parse(afterRevoke.stdout).result.trustedPlugins).toContain(name);
+expect(JSON.parse(afterRevoke.stdout).result.trustedPlugins).not.toContain(postinstallName);
 `} />
     </Step>
   </Scenario>

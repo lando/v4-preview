@@ -36,7 +36,7 @@ import {
 } from "./nginx-config.ts";
 import { PHP_FPM_PORT, phpListenPort } from "./php-via.ts";
 import { defaultNginxStaticCommand } from "./static.ts";
-import { uploadDirRegex } from "./upload-dirs.ts";
+import { uploadDirRegex, uploadDirWarnings } from "./upload-dirs.ts";
 
 export const NGINX_LISTENER = {
   port: 80,
@@ -47,7 +47,16 @@ export const NGINX_LISTENER = {
 const selectPort = primaryPortSelector(NGINX_LISTENER);
 export const APP_MOUNT_TARGET = "/app";
 
-const NGINX_LOG_SOURCES: ReadonlyArray<LogSource> = [
+const usesGeneratedLauncher = (service: ServiceConfig): boolean =>
+  service.command === undefined && service.entrypoint === undefined;
+
+const NGINX_CONSOLE_SOURCES: ReadonlyArray<LogSource> = [
+  { id: LogSourceId.make("access"), label: "nginx access log", stream: "stdout", strategy: "console" },
+  { id: LogSourceId.make("error"), label: "nginx error log", stream: "stderr", strategy: "console" },
+];
+
+// Authored startup bypasses our configuration and may still write the image's log files.
+const NGINX_REDIRECT_SOURCES: ReadonlyArray<LogSource> = [
   {
     id: LogSourceId.make("access"),
     label: "nginx access log",
@@ -173,7 +182,7 @@ const applyNginxFeature = (ctx: ServiceFeatureContext): void => {
       required: true,
     });
   }
-  if (service.command === undefined && service.entrypoint === undefined) {
+  if (usesGeneratedLauncher(service)) {
     addInlineFileMounts(ctx, [...landoErrorPageFiles(), nginxDefaultSiteFile]);
     ctx.setCommand(
       backend.length > 0
@@ -200,10 +209,11 @@ export const nginxServiceFeature: ServiceFeatureDefinition = {
   priority: NGINX_FEATURE_PRIORITY,
   validateEffective: serviceFeatureValidateEffective(NGINX_FEATURE_ID, (ctx) => {
     const service = ctx.normalizedConfig;
-    if (service.command !== undefined || service.entrypoint !== undefined)
-      return { handledServiceFields: [] };
-    resolveWebroot("nginx", service.webroot, service.appMount);
-    return { handledServiceFields: service.backend?.trim() ? ["webroot", "uploadDirs"] : ["webroot"] };
+    if (!usesGeneratedLauncher(service)) return { handledServiceFields: [] };
+    const webroot = resolveWebroot("nginx", service.webroot, service.appMount);
+    return service.backend?.trim()
+      ? { handledServiceFields: ["webroot", "uploadDirs"], warnings: uploadDirWarnings(service, webroot) }
+      : { handledServiceFields: ["webroot"] };
   }),
   declareEndpoints: (ctx) =>
     Effect.sync(() =>
@@ -225,10 +235,9 @@ const applyNginxPhpFpmWire = (ctx: AppFeatureContext): void => {
     fpmPortByService.set(view.serviceName, phpListenPort("fpm", view.normalizedConfig.port));
   }
 
-  ctx.forEachSelected((mutator) => {
-    if (mutator.service.serviceType !== "nginx") return;
+  ctx.forEachMutable((mutator) => {
     const service = mutator.service.normalizedConfig;
-    if (service.command !== undefined || service.entrypoint !== undefined) return;
+    if (!usesGeneratedLauncher(service)) return;
     const backend = service.backend?.trim() ?? "";
     if (backend.length === 0) return;
     const fpm = fpmPortByService.get(backend);
@@ -246,6 +255,10 @@ export const nginxPhpFpmWireFeature: AppFeatureDefinition = {
   id: NGINX_PHP_FPM_WIRE_FEATURE_ID,
   priority: 100,
   activatedBy: { services: { type: "nginx" } },
+  // Selection stays broad: backends are read from any php:* FPM service,
+  // including types that do not carry the PHP feature. Writes land on
+  // nginx only.
+  mutates: { types: ["nginx"] },
   apply: (ctx) => Effect.sync(() => applyNginxPhpFpmWire(ctx)),
 };
 
@@ -263,6 +276,7 @@ export const nginxServiceType: ServiceType = {
     "nginx",
     "Put flags in command: or configure the generated server block through type settings.",
   ),
+  artifacts: { default: NGINX_DEFAULT_IMAGE },
   identity: stockNginxIdentity,
   schema: Schema.Unknown,
   resolve: (input) =>
@@ -271,7 +285,7 @@ export const nginxServiceType: ServiceType = {
       return {
         base: "lando" as const,
         normalizedConfig: normalizedService(input.service),
-        logSources: NGINX_LOG_SOURCES,
+        logSources: usesGeneratedLauncher(input.service) ? NGINX_CONSOLE_SOURCES : NGINX_REDIRECT_SOURCES,
         features: [
           { id: NGINX_FEATURE_ID },
           {
@@ -282,7 +296,7 @@ export const nginxServiceType: ServiceType = {
           },
           {
             id: "lando.app-mount",
-            config: { target: APP_MOUNT_TARGET, workingDirectory: webroot },
+            config: { target: APP_MOUNT_TARGET, documentRoot: webroot },
           },
         ],
       };

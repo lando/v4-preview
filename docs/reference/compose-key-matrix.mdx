@@ -27,8 +27,8 @@ See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Co
 
 | Scope | Normalized | Preserved | Rejected | Total |
 | --- | --- | --- | --- | --- |
-| Top-level keys | 6 | 3 | 2 | 11 |
-| Service keys | 58 | 74 | 112 | 244 |
+| Top-level keys | 8 | 2 | 3 | 13 |
+| Service keys | 72 | 67 | 111 | 250 |
 | YAML tags | 2 | 0 | 0 | 2 |
 
 ## Top-level keys
@@ -36,14 +36,16 @@ See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Co
 | Key path | Disposition | Detail |
 | --- | --- | --- |
 | `configs` | preserved | Preserved losslessly in AppPlan.extensions.compose and capability-checked against composeProjectFields; creating a container fails with CapabilityError when the provider does not declare configs. |
-| `include` | normalized | Normalizes into Lando includes. |
+| `configs.*.content` | normalized | Each service grant mounts the text as a read-only file; the text is not kept in AppPlan.extensions.compose. |
+| `configs.*.environment` | rejected | Replace configs.*.environment with content: "&#123;&#123; env.NAME }}", where NAME is the host variable. |
+| `include` | normalized | Accepted only in a Compose fragment, where each path becomes a Lando includes entry with kind: compose. |
 | `jobs` | rejected | Remove jobs. Run on-demand commands as tooling: tasks. For setup that must finish before a service starts, use a service that exits when done and have the other service wait with depends_on and condition: service_completed_successfully. |
 | `models` | rejected | Remove models. |
 | `name` | normalized | Normalizes into AppPlan.name. |
 | `networks` | normalized | Normalizes into AppPlan.networking when a service joins the declared network. |
-| `secrets` | preserved | Preserved losslessly in AppPlan.extensions.compose and capability-checked against composeProjectFields; creating a container fails with CapabilityError when the provider does not declare secrets. |
+| `secrets` | normalized | Normalizes into ServicePlan.secretFiles for the services that name the secret, and ServicePlan.buildSecrets for the image builds that do. |
 | `services` | normalized | Normalizes into AppPlan.services. |
-| `version` | normalized | Accepted and ignored after a deprecation notice as normalized compatibility handling. |
+| `version` | normalized | Accepted only in a Compose fragment, where Lando ignores it. |
 | `volumes` | normalized | Normalizes into AppPlan.stores. |
 | `x-*` | preserved | Preserved losslessly in AppPlan.extensions.compose as inert metadata and never capability-gated. |
 
@@ -63,7 +65,7 @@ See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Co
 | `annotations` | rejected | — | Remove annotations. |
 | `attach` | rejected | — | Remove attach. Read service output with lando logs. |
 | `blkio_config` | rejected | — | Remove blkio_config. |
-| [`build`](#build) | normalized | 27 | Normalizes into `ServicePlan.artifact` |
+| [`build`](#build) | normalized | 33 | Normalizes into `ServicePlan.artifact`, `ServicePlan.buildSecrets` |
 | `cap_add` | preserved | — | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 | `cap_drop` | preserved | — | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 | `cgroup` | rejected | — | Remove cgroup. |
@@ -135,7 +137,7 @@ See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Co
 | `restart` | preserved | — | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 | `runtime` | rejected | — | Remove runtime. |
 | `scale` | rejected | — | Remove scale. To run a second copy, declare another service. |
-| [`secrets`](#secrets) | preserved | 6 | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
+| [`secrets`](#secrets) | normalized | 6 | Normalizes into `ServicePlan.secretFiles` |
 | `security_opt` | preserved | — | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 | `shm_size` | preserved | — | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 | `stdin_open` | rejected | — | Remove stdin_open. Open a shell with lando ssh, or run one interactive command with lando exec --interactive. |
@@ -160,7 +162,7 @@ See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Co
 
 | Key path | Disposition | Detail |
 | --- | --- | --- |
-| `build` | normalized | Normalizes into `ServicePlan.artifact` |
+| `build` | normalized | Normalizes into `ServicePlan.artifact`, `ServicePlan.buildSecrets` |
 | `build.additional_contexts` | rejected | Remove build.additional_contexts. |
 | `build.args` | normalized | Normalizes into `ServicePlan.artifact` |
 | `build.args.*` | normalized | Normalizes into `ServicePlan.artifact` |
@@ -181,9 +183,15 @@ See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Co
 | `build.provenance` | rejected | Remove build.provenance. |
 | `build.pull` | rejected | Remove build.pull. |
 | `build.sbom` | rejected | Remove build.sbom. |
-| `build.secrets` | rejected | Remove build.secrets. |
+| `build.secrets` | normalized | Normalizes into `ServicePlan.buildSecrets` |
+| `build.secrets.gid` | normalized | Normalizes into `ServicePlan.buildSecrets` |
+| `build.secrets.mode` | normalized | Normalizes into `ServicePlan.buildSecrets` |
+| `build.secrets.source` | normalized | Normalizes into `ServicePlan.buildSecrets` |
+| `build.secrets.target` | normalized | Normalizes into `ServicePlan.buildSecrets` |
+| `build.secrets.uid` | normalized | Normalizes into `ServicePlan.buildSecrets` |
+| `build.secrets.x-*` | normalized | Normalizes into `ServicePlan.buildSecrets` |
 | `build.shm_size` | rejected | Remove build.shm_size. |
-| `build.ssh` | rejected | Remove build.ssh. Add the repository to the sources: list of a build.artifact step (git: git@github.com:acme/tool.git, path: /opt/tool), and Lando fetches it on your host with your own git and SSH setup. Or clone it once the service runs: Lando connects your SSH agent to every service except those on the l337 base, such as type: compose, so a post-start event can run git clone git@github.com:acme/private.git vendor/acme there, and so can a build.app step. A service on the l337 base, such as type: compose, gets no SSH agent: clone the repository on your host into the app folder the service mounts. |
+| `build.ssh` | rejected | Remove build.ssh. Add the repository to the sources: list of a build.artifact step (git: git@github.com:acme/tool.git, path: /opt/tool), and Lando fetches it on your host with your own git and SSH setup. Or clone it once the service runs: Lando connects your SSH agent to every service except those on the l337 base, such as type: compose, so a post-start event can run git clone git@github.com:acme/private.git vendor/acme there, and so can a build.app step. A service on the l337 base, such as type: compose, gets no SSH agent: clone the repository on your host into the app folder the service mounts. For a deploy key the build itself needs, declare it under top-level secrets and name it in build.secrets. |
 | `build.tags` | rejected | Remove build.tags. |
 | `build.target` | normalized | Normalizes into `ServicePlan.artifact` |
 | `build.ulimits` | rejected | Remove build.ulimits. |
@@ -360,13 +368,13 @@ See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Co
 
 | Key path | Disposition | Detail |
 | --- | --- | --- |
-| `secrets` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `secrets.gid` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `secrets.mode` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `secrets.source` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `secrets.target` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `secrets.uid` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `secrets.x-*` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
+| `secrets` | normalized | Normalizes into `ServicePlan.secretFiles` |
+| `secrets.gid` | normalized | Normalizes into `ServicePlan.secretFiles` |
+| `secrets.mode` | normalized | Normalizes into `ServicePlan.secretFiles` |
+| `secrets.source` | normalized | Normalizes into `ServicePlan.secretFiles` |
+| `secrets.target` | normalized | Normalizes into `ServicePlan.secretFiles` |
+| `secrets.uid` | normalized | Normalizes into `ServicePlan.secretFiles` |
+| `secrets.x-*` | normalized | Normalizes into `ServicePlan.secretFiles` |
 
 ### `sysctls`
 

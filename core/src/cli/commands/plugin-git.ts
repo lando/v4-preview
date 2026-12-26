@@ -1,5 +1,5 @@
-import { lstat, readdir, realpath } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { lstat, realpath } from "node:fs/promises";
+import { resolve } from "node:path";
 import { validatePluginManifest } from "@lando/engine/operations/plugin-install";
 import { assertInsidePluginsRoot } from "@lando/engine/operations/plugin-link";
 import { isPathWithin } from "@lando/paths";
@@ -9,6 +9,7 @@ import type { SourceSession, SourceStore } from "@lando/source-acquisition";
 import type { parseGitLocator } from "@lando/source-acquisition/locator";
 import { Effect } from "effect";
 import { valid } from "semver";
+import { pluginPackageTreeProblem } from "./plugin-package-tree";
 
 export type PluginGitLocator = NonNullable<ReturnType<typeof parseGitLocator>>;
 
@@ -28,16 +29,6 @@ export const resolveGitUpdate = Effect.fnUntraced(function* (
     Effect.scoped,
   );
 });
-
-// A symlink safe in a checkout may point outside the package after a subdirectory
-// is copied. Never copy links to the install tree or read a linked package.json.
-const checkTree = async (root: string): Promise<void> => {
-  for (const entry of await readdir(root, { withFileTypes: true })) {
-    if (entry.isDirectory()) await checkTree(join(root, entry.name));
-    else if (!entry.isFile())
-      throw new Error("Git plugin packages must contain only regular files and directories.");
-  }
-};
 
 /** Inspect only data while the source lease is held. No module loads or lifecycle scripts. */
 export const acquireGitPlugin = Effect.fn("PluginAdd.acquireGit")(function* (
@@ -61,7 +52,8 @@ export const acquireGitPlugin = Effect.fn("PluginAdd.acquireGit")(function* (
         !(await lstat(packageDir)).isDirectory()
       )
         throw new Error("Invalid Git plugin subdirectory.");
-      await checkTree(packageDir);
+      const problem = await pluginPackageTreeProblem(packageDir);
+      if (problem !== undefined) throw new Error(problem);
       const { manifest } = await validatePluginManifest(packageDir);
       if (
         !/^(@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*$/iu.test(manifest.name) ||
@@ -88,6 +80,7 @@ export const acquireGitPlugin = Effect.fn("PluginAdd.acquireGit")(function* (
             packageSpec: locator.url,
             cwd: pluginsRoot,
             operation: "extract",
+            detail: cause instanceof Error ? cause.message : String(cause),
             remediation:
               "Select a directory inside the repository with a package.json and no symbolic links.",
           }),

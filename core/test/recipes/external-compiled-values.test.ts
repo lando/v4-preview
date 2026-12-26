@@ -19,7 +19,7 @@ test("external compiled snapshot keeps injected bindings literal and authored bi
         version: "1.0.0",
         options: { webroot: { type: { kind: "string" }, default: "." } },
         config: {
-          runtime: 4,
+          lando: "^4",
           services: {
             app: {
               type: "lando",

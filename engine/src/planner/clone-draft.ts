@@ -9,9 +9,16 @@ import { Predicate } from "effect";
 import { catalogDatabaseKey } from "../operations/database-convergence/catalog.ts";
 import type { AppFeatureServiceDraft, RecordedClonedService } from "../services/app-feature-types.ts";
 import { mergeComposeKnobs } from "../services/compose-knobs.ts";
+import { derivedStopFieldsProvenance } from "./derived-source.ts";
 import type { PlannedServiceDraft } from "./service-types.ts";
 
-const COMPOSE_PARENT_PROCESS_KEYS = ["ports", "expose", "healthcheck", "stop_signal"] as const;
+const COMPOSE_PARENT_PROCESS_KEYS = [
+  "ports",
+  "expose",
+  "healthcheck",
+  "stop_signal",
+  "stop_grace_period",
+] as const;
 
 // These inputs can recreate a parent's network presence during finalization.
 const CLONE_OMITTED_CONFIG_KEYS = [
@@ -41,15 +48,26 @@ type CloneDraftRequest = Omit<RecordedClonedService, "feature"> &
       }
   );
 
+interface CloneStopSettings {
+  readonly stop_signal?: string | undefined;
+  readonly stop_grace_period?: number | undefined;
+}
+
 const companionExtensions = (
   extensions: ServicePlan["extensions"],
-  stopSignal: string | undefined,
+  stop: CloneStopSettings,
 ): ServicePlan["extensions"] => {
   const composeExtension = extensions.compose;
-  if (!Predicate.isObject(composeExtension) && stopSignal === undefined) return { ...extensions };
+  if (
+    !Predicate.isObject(composeExtension) &&
+    stop.stop_signal === undefined &&
+    stop.stop_grace_period === undefined
+  )
+    return { ...extensions };
   const compose = { ...(Predicate.isObject(composeExtension) ? composeExtension : {}) };
   for (const key of COMPOSE_PARENT_PROCESS_KEYS) delete compose[key];
-  if (stopSignal !== undefined) compose.stop_signal = stopSignal;
+  if (stop.stop_signal !== undefined) compose.stop_signal = stop.stop_signal;
+  if (stop.stop_grace_period !== undefined) compose.stop_grace_period = stop.stop_grace_period;
   return { ...extensions, compose };
 };
 
@@ -57,6 +75,13 @@ const authoredStopSignal = (extensions: ServicePlan["extensions"]): string | und
   const compose = extensions.compose;
   return Predicate.isObject(compose) && typeof compose.stop_signal === "string"
     ? compose.stop_signal
+    : undefined;
+};
+
+const authoredStopGracePeriod = (extensions: ServicePlan["extensions"]): number | undefined => {
+  const compose = extensions.compose;
+  return Predicate.isObject(compose) && typeof compose.stop_grace_period === "number"
+    ? compose.stop_grace_period
     : undefined;
 };
 
@@ -115,19 +140,22 @@ export const clonePlannedDraft = (
   const stopSignalKnob =
     capabilities?.composeSpec === "native" &&
     capabilities.composeKnobs?.supported.includes("stop_signal") === true;
-  const extensions = companionExtensions(
-    derived === undefined ? parent.extensions : inheritedExtensions,
-    // A derived service cannot author stop settings, so it stops with its source's signal. Otherwise
-    // the clone replaces the server, whose image may specify its own shutdown signal.
-    (derived === undefined ? undefined : authoredStopSignal(parent.extensions)) ??
+  const extensions = companionExtensions(derived === undefined ? parent.extensions : inheritedExtensions, {
+    // A generated companion replaces the server, whose image may specify its own shutdown signal.
+    stop_signal:
+      (derived === undefined ? undefined : authoredStopSignal(parent.extensions)) ??
       (stopSignalKnob ? "SIGTERM" : undefined),
-  );
+    stop_grace_period: authoredStopGracePeriod(parent.extensions),
+  });
   const parentCertTargets = new Set<string>();
   // An entrypoint without a command replaces the image ENTRYPOINT and suppresses its CMD.
   const entrypoint =
     typeof request.command === "string" ? ["sh", "-c", request.command] : [...request.command];
   if (derived !== undefined) {
-    if (Object.hasOwn(environment, "LANDO_SERVICE_NAME")) environment.LANDO_SERVICE_NAME = name;
+    if (Object.hasOwn(environment, "LANDO_SERVICE_NAME")) {
+      // LANDO_SERVICE_FROM lets a tool in the container name the service whose settings built the image.
+      Object.assign(environment, { LANDO_SERVICE_NAME: name, LANDO_SERVICE_FROM: parent.name });
+    }
     if (parentDraft.certs !== undefined || certs === "custom")
       for (const key of ["LANDO_SERVICE_CERT", "LANDO_SERVICE_KEY"]) {
         const target = environment[key];
@@ -152,6 +180,7 @@ export const clonePlannedDraft = (
     sqlite: "drop",
     user: request.user === undefined ? "inherit" : { replace: request.user },
     workingDirectory: "inherit",
+    documentRoot: "inherit",
     appMount: parentDraft.appMount === undefined ? "drop" : { replace: { ...parentDraft.appMount } },
     mounts: {
       replace: parentDraft.mounts
@@ -192,7 +221,6 @@ export const clonePlannedDraft = (
     readinessSource: "drop",
     listenerAuthority: "drop",
     dataVersion: "drop",
-    dataVersionProcess: "drop",
     certs: "drop",
     hostAliases: { replace: parentDraft.hostAliases.map((alias) => ({ ...alias })) },
     provenance: {
@@ -202,7 +230,11 @@ export const clonePlannedDraft = (
               ...parentProvenance,
               [CLONED_SERVICE_PROVENANCE_KEY]: { feature: request.feature, from: request.from },
             }
-          : { ...parentProvenance, derivedFrom: request.from },
+          : {
+              ...parentProvenance,
+              derivedFrom: request.from,
+              ...derivedStopFieldsProvenance(request.authored.config),
+            },
     },
     serviceName: { replace: request.name },
     serviceType: "inherit",
@@ -222,7 +254,6 @@ export const clonePlannedDraft = (
     buildPrepare: "drop",
     routeHostnameEnv: derived === undefined ? "drop" : "inherit",
     extraArgsProcess: "drop",
-    dataVersionProcess: "drop",
     authoredStorage: "inherit",
     // A derived service runs its author's command; a companion runs a feature's.
     authoredCommand:
@@ -239,13 +270,17 @@ export const clonePlannedDraft = (
     draft: { replace: cloneClassifiedFields(parentDraft, draftRules) },
     logSources: { replace: [] },
     plannedPort: "drop",
+    keyValueEndpoint: "drop",
     dotenv: "drop",
+    secretFiles: "inherit",
+    buildSecrets: "inherit",
     routes: { replace: undefined },
     extensions: {
       replace:
         derived === undefined ? extensions : mergeComposeKnobs({ extensions }, derived.config).extensions,
     },
     storeOwner: { replace: parent.name },
+    cloneLocalUser: request.user === undefined ? "drop" : { replace: request.user },
   } satisfies CloneFieldRules<PlannedServiceDraft>;
   return cloneClassifiedFields(parent, plannedRules);
 };

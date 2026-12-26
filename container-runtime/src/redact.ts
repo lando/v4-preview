@@ -6,44 +6,55 @@ import type { ProviderErrorContext } from "./engine-api.ts";
 
 /** Prefer the retained redactor; otherwise use ctx.env, never process.env. */
 export const redactorFor = (ctx: ProviderErrorContext): Redactor =>
-  ctx.redactor ?? createStandaloneRedactor("secrets", { sourceEnv: ctx.env });
+  ctx.redactor ?? createStandaloneRedactor("secrets", { hostEnv: ctx.env });
 
 /** Host-boundary standalone secrets redactor from an explicit env snapshot. Never reads process.env. */
 export const standaloneSecretsRedactor = (
-  sourceEnv: Readonly<Record<string, string | undefined>>,
+  hostEnv: Readonly<Record<string, string | undefined>>,
   options?: {
     readonly authoritativeTokens?: Iterable<string>;
     readonly redactionTokens?: Iterable<string>;
+    readonly wholeTokenValues?: Iterable<string>;
   },
 ): Redactor =>
   createStandaloneRedactor("secrets", {
-    sourceEnv,
+    hostEnv,
     ...(options?.authoritativeTokens === undefined
       ? {}
       : { authoritativeTokens: options.authoritativeTokens }),
     ...(options?.redactionTokens === undefined ? {} : { redactionTokens: options.redactionTokens }),
+    ...(options?.wholeTokenValues === undefined ? {} : { wholeTokenValues: options.wholeTokenValues }),
   });
 
 export const runtimeDiagnosticContext = Effect.fnUntraced(function* (ctx: ProviderErrorContext) {
   const service = yield* Effect.serviceOption(RedactionService);
-  const options = { sourceEnv: ctx.env };
+  const options = { hostEnv: ctx.env };
   const redactor = Option.isSome(service)
     ? yield* service.value.forProfile("secrets", options)
     : redactorFor(ctx);
-  const forTokens = (tokens: { readonly authoritativeTokens: readonly string[] }) =>
+  const forTokens: NonNullable<ProviderErrorContext["redactorFor"]> = (tokens) =>
     Option.isSome(service)
       ? service.value.forProfile("secrets", { ...options, ...tokens })
       : Effect.sync(() => createStandaloneRedactor("secrets", { ...options, ...tokens }));
   return { ...ctx, redactor, redactorFor: forTokens };
 });
 
+/** A container's own values: masked wherever they appear, or only as whole words. */
+export interface ContainerLogTokens {
+  readonly authoritativeTokens: ReadonlyArray<string>;
+  readonly wholeTokenValues: ReadonlyArray<string>;
+}
+
 /**
- * Engine-supplied start-failure log redactor. No default empty env: callers must
- * provide via Effect.provideService, or captureServiceLogTail falls back to redactorFor(ctx).
+ * Engine-supplied start-failure log redactor: one matcher over the operation's values and the given
+ * container's own. Two redactors in sequence would let the first rewrite part of a longer value only
+ * the second knows, and the rest would be printed. No default empty env: callers must provide via
+ * Effect.provideService, or captureServiceLogTail builds one from the provider context.
  */
-export class StartFailureLogRedactor extends Context.Service<StartFailureLogRedactor, Redactor>()(
-  "@lando/container-runtime/StartFailureLogRedactor",
-) {}
+export class StartFailureLogRedactor extends Context.Service<
+  StartFailureLogRedactor,
+  (own: ContainerLogTokens) => Effect.Effect<Redactor>
+>()("@lando/container-runtime/StartFailureLogRedactor") {}
 
 export const redactString = (value: string, redactor: Redactor): string => redactor.redactString(value);
 

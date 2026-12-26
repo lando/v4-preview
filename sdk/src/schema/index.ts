@@ -11,7 +11,10 @@ export {
   ExecutionSessionOptions,
 } from "../execution/contracts.ts";
 export { override, reset } from "../landofile/merge-directives.ts";
+export * from "./agent-env.ts";
 export * from "./agent-forwarding.ts";
+export * from "./app-change-preview.ts";
+export * from "./app-feature-selection.ts";
 export * from "./app-plan.ts";
 export * from "./app-results.ts";
 export * from "./applied-state.ts";
@@ -89,6 +92,8 @@ export * from "./config-translate.ts";
 export * from "./config-view.ts";
 export * from "./container-destination.ts";
 export * from "./container-helper.ts";
+export * from "./create-result.ts";
+export * from "./data-root-resource.ts";
 export * from "./data-transfer.ts";
 export * from "./database-connection.ts";
 export * from "./default-key.ts";
@@ -147,11 +152,18 @@ export {
   RoutePathPrefix,
   certificateNameForHostname,
   hostnameMatchesRoute,
+  hostnamePatternsOverlap,
   isWildcardHostname,
   routeHostnameMatchSource,
   routeHostnameUrlProblem,
 } from "./hostname.ts";
-export { canonicalImageReference, isValidImageReference, sameImageReference } from "./image-reference.ts";
+export {
+  canonicalImageReference,
+  canonicalImageRepository,
+  imageReferenceWithVersion,
+  isValidImageReference,
+  sameImageReference,
+} from "./image-reference.ts";
 export * from "./json-schema.ts";
 export { getEditorJsonSchema } from "./json-schema-editor.ts";
 export * from "./keymap.ts";
@@ -197,7 +209,9 @@ export * from "./recipe-provenance.ts";
 export * from "./recipe-snapshot.ts";
 export * from "./recipe-source.ts";
 export { RecipeSourceCompileError } from "./recipe-source-error.ts";
+export * from "./reclaimable-storage.ts";
 export * from "./registered-command.ts";
+export { RegistryMirrors } from "./registry-mirrors.ts";
 export * from "./remote-sync.ts";
 export * from "./renderer-capabilities.ts";
 export * from "./renderer-mode.ts";
@@ -206,6 +220,7 @@ export * from "./resource-ownership.ts";
 export { RouteFilter, RouteFilterKind } from "./route-filter.ts";
 export * from "./schedule.ts";
 export * from "./scratch-fork-excludes.ts";
+export * from "./secret-files.ts";
 export * from "./service-connection.ts";
 export * from "./service-create-config.ts";
 export * from "./service-data-version.ts";

@@ -157,7 +157,7 @@ test.each([
 test.each([false, true])(
   "protects supplied strings in refusal diagnostics and observed events (disabled=$disabled)",
   async (disabled) => {
-    const root = await mkdtemp(join(tmpdir(), "lando-refusal-observer-"));
+    const root = await mkdtemp(join(tmpdir(), `lando-refusal-observer ${canary} `));
     try {
       await writeFile(
         join(root, ".lando.yml"),
@@ -171,7 +171,7 @@ tooling:
       renderer:
         sensitive: true
         alias: q
-      ${canary}:
+      other:
         alias: q
 `,
       );
@@ -202,7 +202,10 @@ tooling:
       expect(statuses).toEqual([1]);
       expect(JSON.parse(io.stdout())).toMatchObject({
         ok: false,
-        error: { _tag: disabled ? "ToolingDisabledError" : "ToolingCompileError" },
+        error: {
+          _tag: disabled ? "ToolingDisabledError" : "ToolingCompileError",
+          source: { path: join(root.replace(` ${canary} `, " [redacted] "), ".lando.yml") },
+        },
       });
       expect(io.stdout() + io.stderr() + JSON.stringify(events)).not.toContain(canary);
       expect(events.filter((event) => event._tag.startsWith("cli-app:bad-"))).toEqual([]);

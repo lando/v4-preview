@@ -9,7 +9,7 @@ import { acquireLiveApp, acquireTempAppRoot, execUntil, writeFixture } from "./s
 
 /** Well away from the 151 the stock mariadb:11.4 image reports on its own. */
 const MAX_CONNECTIONS = "271";
-const SLUG = "mariadbcfg638";
+const SLUG = `mariadbcfg638${crypto.randomUUID().slice(0, 8)}`;
 
 describe("mariadb service type — live integration: file-backed server config", () => {
   test.skipIf(resolveLiveProviderSocket() === undefined)(
@@ -31,7 +31,7 @@ describe("mariadb service type — live integration: file-backed server config",
               slug: SLUG,
               serviceName: "db",
               appRoot,
-              service: { type: "mariadb", config: { server: "config/my.cnf" } },
+              service: { type: "mariadb", configFiles: { server: "config/my.cnf" } },
               source: "mariadb-config.integration.test",
             });
 

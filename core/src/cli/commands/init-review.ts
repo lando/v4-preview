@@ -1,12 +1,13 @@
 import { RedactionService } from "@lando/redaction/service";
 import { REMEDY_ARROW, resolveSummaryWidth, wrapToWidth } from "@lando/renderer/console-layout";
-import { formatQuietSummary } from "@lando/renderer/summary";
 import { InteractionCancelledError } from "@lando/sdk/errors";
 import { ConfigService, InteractionService, Renderer } from "@lando/sdk/services";
+import { uiCode, uiDocument, uiList, uiRows, uiSection } from "@lando/sdk/ui";
 import { Effect, Option } from "effect";
 import type { RecipeInitReview } from "../../recipes/prepared-init";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { type ResultFormat, isMachineResultFormat } from "../format-flags";
+import { renderUiResult } from "../renderer-boundary";
 import type { InitAppOptions } from "./init-options";
 import type { InitReviewRoutes } from "./init-review-routes";
 
@@ -38,12 +39,80 @@ export const renderInitReview = (input: {
   readonly redact: (value: string) => string;
 }): string => {
   const { review, routes, redact } = input;
-  const header = input.decorated
-    ? formatQuietSummary(
-        { title: `Initialize ${review.appName}`, sections: [] },
-        { columns: input.columns, redact },
-      )
-    : redact(`Initialize ${review.appName}`);
+  if (input.decorated) {
+    const sections = [
+      uiSection("Destination", [uiCode(review.appRoot)]),
+      uiSection("Will write", [uiCode(review.outputs.map(({ destination }) => destination).join("\n"))]),
+      ...(review.skippedScaffold.length === 0
+        ? []
+        : [
+            uiSection("Scaffold withheld; existing files stay unchanged", [
+              uiCode(review.skippedScaffold.join("\n")),
+              uiList(["Only the Landofile will be created."]),
+            ]),
+          ]),
+      uiSection("Services", [
+        routes.services.length === 0
+          ? uiList(["No concrete service declarations to display."])
+          : uiRows(
+              routes.services.map(({ name, type }) => ({
+                label: name,
+                ...(type === undefined ? {} : { value: type }),
+              })),
+            ),
+      ]),
+      uiSection("Configured URL candidates", [
+        ...(routes.candidates.length === 0
+          ? []
+          : [
+              uiRows(
+                routes.candidates.map(({ service, url }) => ({
+                  label: service,
+                  value: url,
+                })),
+              ),
+            ]),
+        uiList([
+          ...routeNotes(routes),
+          ...(routes.status === "candidate" && routes.unresolved > 0
+            ? [`${routes.unresolved} additional route declaration(s) remain unresolved.`]
+            : []),
+          ...(routes.truncated ? ["Preview limit reached; additional declarations are not shown."] : []),
+        ]),
+      ]),
+      ...(review.diagnostics.length === 0
+        ? []
+        : [
+            uiSection("Preparation notes", [
+              uiRows(
+                review.diagnostics.map((diagnostic) => ({
+                  label: diagnostic.message,
+                  tone: "warn",
+                  remedy:
+                    diagnostic.remediation ??
+                    "After initialization, review .lando.yml with lando app:config.",
+                })),
+              ),
+            ]),
+          ]),
+    ];
+    return `${renderUiResult(
+      uiDocument({
+        title: `Initialize ${review.appName}`,
+        sections,
+        footer: `${review.outputs.length} ${review.outputs.length === 1 ? "file" : "files"} planned`,
+      }),
+      {
+        mode: "lando",
+        format: "text",
+        columns: input.columns,
+        isTTY: true,
+        colorMode: "auto",
+        redact,
+      },
+    )}\n\n`;
+  }
+  const header = redact(`Initialize ${review.appName}`);
   // Paths and commands bypass prose wrapping: significant spaces and copyable bytes survive.
   const lines = [
     header,
@@ -110,42 +179,33 @@ export const makeInitReview = Effect.fnUntraced(function* (input: {
   const interaction = yield* InteractionService;
   if (!(yield* interaction.isInteractive)) return undefined;
   const redaction = yield* RedactionService;
-  const redactor = yield* redaction.forProfile("secrets", { sourceEnv: (yield* CliInvocation).env });
+  const redactor = yield* redaction.forProfile("secrets", { hostEnv: (yield* CliInvocation).env });
   const config = yield* Effect.serviceOption(ConfigService);
-  const onPrepared: NonNullable<InitAppOptions["onPrepared"]> = async (review, context) => {
-    if (context.signal?.aborted) throw cancelled();
-    const snapshot = Option.isSome(config)
-      ? await Effect.runPromise(
-          config.value.load,
-          context.signal === undefined ? undefined : { signal: context.signal },
-        )
-      : undefined;
-    if (context.signal?.aborted) throw cancelled();
-    const { projectInitReviewRoutes } = await import("./init-review-routes");
+  const onPrepared: NonNullable<InitAppOptions["onPrepared"]> = Effect.fnUntraced(function* (review) {
+    const snapshot = Option.isSome(config) ? yield* config.value.load : undefined;
+    const { projectInitReviewRoutes } = yield* Effect.promise(() => import("./init-review-routes"));
     const routes = projectInitReviewRoutes(review, snapshot);
-    await Effect.runPromise(
-      renderer.output.stderr(
-        renderInitReview({
-          review,
-          routes,
-          decorated: renderer.id === "lando" && renderer.capabilities.color,
-          ...(input.columns === undefined ? {} : { columns: input.columns }),
-          redact: redactor.redactString,
-        }),
-      ),
-      context.signal === undefined ? undefined : { signal: context.signal },
+    yield* renderer.output.stderr(
+      renderInitReview({
+        review,
+        routes,
+        decorated: renderer.id === "lando" && renderer.capabilities.color,
+        ...(input.columns === undefined ? {} : { columns: input.columns }),
+        redact: redactor.redactString,
+      }),
     );
     if (review.skippedScaffold.length > 0) {
-      const proceed = await context.interaction.confirm({
-        name: "init-reduced-scaffold",
-        message: "Create only the Landofile?",
-        default: false,
-        mode: "interactive",
-      });
-      if (!proceed) throw cancelled();
+      const proceed = yield* Effect.scoped(
+        interaction.confirm({
+          name: "init-reduced-scaffold",
+          message: "Create only the Landofile?",
+          default: false,
+          mode: "interactive",
+        }),
+      );
+      if (!proceed) return yield* Effect.fail(cancelled());
     }
-    if (context.signal?.aborted) throw cancelled();
-  };
+  });
   return onPrepared;
 });
 

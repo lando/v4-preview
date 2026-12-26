@@ -13,13 +13,14 @@
   "type": "module",
   "private": true,
   "engines": {
-    "bun": ">=1.4.5"
+    "bun": ">=1.5.0"
   },
   "exports": {
     "./bundled-recipes": "./src/bundled-recipes.ts",
     "./bundled-templates": "./src/bundled-templates.ts",
     "./catalog": "./src/generated/catalog.ts",
     "./local-source-locator": "./src/local-source-locator.ts",
+    "./manifest-yaml": "./src/manifest-yaml.ts",
     "./prompt-validation": "./src/prompt-validation.ts",
     "./template": "./src/template.ts"
   },
@@ -32,6 +33,6 @@
     "build": "tsc -b",
     "clean": "rm -rf dist .tsbuildinfo",
     "test": "bun --cwd=.. test ./scaffold/test",
-    "typecheck": "tsc -b"
+    "typecheck": "bun check --no-script -b -i"
   }
 }

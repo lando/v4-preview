@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { retireTempRoots } from "@lando/engine/testing/temp-root-retirement";
+import { markTempRootDirectory, retireTempRoots } from "@lando/engine/testing/temp-root-retirement";
 import { CommandResultEnvelope, StartAppResult } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { runFixtureCli } from "./convergence-cli.ts";
@@ -42,10 +42,10 @@ const databases = [
 const landofile = (name: string, type: string, password: string) =>
   [
     `name: ${name}`,
-    "runtime: 4",
-    "agentEnv: false",
+    "agentEnv:",
+    "  enabled: false",
     "sshAgent:",
-    "  sidecar: true",
+    "  mode: managed",
     "gpgAgent:",
     "  forward: false",
     "router:",
@@ -80,6 +80,7 @@ for (const provider of providers)
       async () => {
         if (provider.socketPath === undefined) throw new Error(`A live ${provider.id} socket is required.`);
         const directory = await mkdtemp(join(tmpdir(), `lando-db-creds-${provider.id}-`));
+        await markTempRootDirectory(directory);
         const root = join(directory, "app");
         const name = `db-creds-${provider.id}-${crypto.randomUUID().slice(0, 8)}`;
         const original = `Original!9-${crypto.randomUUID()}`;
@@ -91,7 +92,7 @@ for (const provider of providers)
           LANDO_USER_CACHE_ROOT: join(directory, "cache"),
           LANDO_SYSTEM_PLUGIN_ROOT: join(directory, "system-plugins"),
           LANDO_PROVIDER: provider.id,
-          LANDO_CONFIG__default_provider_id: provider.id,
+          LANDO_CONFIG__default_provider: provider.id,
           LANDO_TEST_PODMAN_SOCKET: undefined,
           DOCKER_HOST: `unix://${provider.socketPath}`,
         };

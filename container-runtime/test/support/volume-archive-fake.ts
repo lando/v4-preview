@@ -56,6 +56,40 @@ export const makeVolumeArchiveFakeState = (
 
 const volumeArchiveFakeStagedKey = (volume: string, id: string): string => `${volume}/${id}`;
 
+const createStagingMount = Schema.decodeUnknownOption(
+  Schema.Struct({
+    HostConfig: Schema.Struct({
+      Mounts: Schema.Tuple([
+        Schema.Struct({ Source: Schema.String, VolumeOptions: Schema.Struct({ Subpath: Schema.String }) }),
+      ]),
+    }),
+  }),
+);
+
+/** The staging directory a create request mounts, if it mounts one. */
+const stagedKeyOf = (create: unknown): string | undefined => {
+  const body = createStagingMount(create);
+  if (body._tag === "None") return undefined;
+  const [{ Source, VolumeOptions }] = body.value.HostConfig.Mounts;
+  return volumeArchiveFakeStagedKey(Source, VolumeOptions.Subpath.replace(".lando-import-", ""));
+};
+
+/** Engines refuse a container that mounts a directory the volume does not have. */
+export const volumeArchiveFakeRefusesMount = (state: VolumeArchiveFakeState, create: unknown): boolean => {
+  const key = stagedKeyOf(create);
+  return key !== undefined && !state.staged.has(key);
+};
+
+/** Record what a container that mounts a staging directory wrote there. */
+export const volumeArchiveFakeFill = (input: {
+  readonly state: VolumeArchiveFakeState;
+  readonly create: unknown;
+  readonly bytes: Uint8Array;
+}): void => {
+  const key = stagedKeyOf(input.create);
+  if (key !== undefined) input.state.staged.set(key, { files: new Uint8Array(input.bytes) });
+};
+
 /** True when this helper reads an archive from stdin and therefore gates the container's exit. */
 export const volumeArchiveFakeReadsStdin = (command: ReadonlyArray<string>): boolean =>
   classifyVolumeArchiveCommand(command).kind === "extract";
@@ -76,6 +110,10 @@ export const volumeArchiveFakeStart = (input: {
     case "export":
       return input.state.archives.get(input.volume) ?? new Uint8Array();
     case "snapshot-capture":
+    case "reconcile":
+      return new Uint8Array();
+    case "stage":
+      input.state.staged.set(volumeArchiveFakeStagedKey(input.volume, call.id), { files: new Uint8Array() });
       return new Uint8Array();
     case "extract":
       // The archive arrives on stdin; attach records it under the same id.

@@ -54,4 +54,31 @@ describe("persistedStatus configuredApps from owner-layout metadata", () => {
     const status = await Effect.runPromise(persistedStatus(dependencies));
     expect(status.configuredApps).toEqual([]);
   });
+
+  test("does not report an HTTP authority for an HTTPS-only route's upgrade companion", async () => {
+    const { files, dependencies } = makeHarness();
+    files.set(`${directory}/.lando-routing-state`, "http://127.0.0.1:8080\nhttps://127.0.0.1:8443\n");
+    const app = AppId.make("https-only-status");
+    const content = [
+      renderRouteFileMetadata(app),
+      "http:",
+      "  routers:",
+      "    route-owner-https-only-0-https:",
+      `      rule: ${JSON.stringify('Host("secure.example")')}`,
+      "      entryPoints: [websecure, websecure-published]",
+      "      service: route-owner-https-only-0",
+      "      tls: {}",
+      "    route-owner-https-only-0-upgrade:",
+      `      rule: ${JSON.stringify('Host("secure.example")')}`,
+      "      entryPoints: [web, web-published]",
+      "      priority: 2",
+      "      service: noop@internal",
+      "",
+    ].join("\n");
+    files.set(`${directory}/routes-${ownerKey}.yml`, content);
+
+    const status = await Effect.runPromise(persistedStatus(dependencies));
+
+    expect(status.authorities).toEqual([{ scheme: "https", hostname: "secure.example", port: 8443 }]);
+  });
 });

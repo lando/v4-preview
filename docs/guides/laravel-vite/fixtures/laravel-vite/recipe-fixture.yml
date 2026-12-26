@@ -1,0 +1,17 @@
+recipe: laravel
+name: laravel-vite
+overlay:
+  services:
+    appserver:
+      environment:
+        APP_URL: "{{ services.appserver.url }}"
+    node: !override
+      type: node:22
+      port: 5173
+      environment:
+        APP_URL: "{{ services.appserver.url }}"
+        DEV_SERVER_HOST: "{{ service.hostname }}"
+        DEV_SERVER_PORT: "{{ service.publicPort }}"
+        DEV_SERVER_SCHEME: "{{ service.scheme }}"
+      routes:
+        - hostname: "vite.{{ app.name }}.{{ router.defaultDomain }}"

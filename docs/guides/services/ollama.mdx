@@ -204,7 +204,7 @@ lando logs --service ollama --tail 100
 ```
 
 - If start reports that port `11434` is in use, stop the conflicting host server or change the mapping to `"127.0.0.1:11435:11434"`. Rebuild the app and use `11435` in host URLs. Keep `http://ollama:11434` inside `app`.
-- If Ollama exits during startup, Lando stops waiting on its `service_healthy` gate once it confirms the exit and no restart is expected. Use `lando logs -s ollama` to find the cause. Adjust probe timing only if the server is still running and needs longer to answer.
+- If Ollama exits during startup, Lando keeps watching its `service_healthy` gate across expected restarts and stops waiting once the process exits for good. Use `lando logs -s ollama` to find the cause. Adjust probe timing only if the server is still running and needs longer to answer.
 - If the API reports a missing model, run `lando ollama list` and pull the exact name your request uses. A host installation's models aren't automatically available in this volume.
 - If a pull fails, check disk space and the container's network access. Corporate proxies may need Ollama's [HTTPS proxy and certificate configuration](https://docs.ollama.com/faq#how-do-i-use-ollama-behind-a-proxy); don't disable TLS verification to get past the error.
 - If generation fails for lack of memory, choose a smaller model or increase the provider VM's allocation. Increasing a request timeout doesn't create more memory.
@@ -249,10 +249,10 @@ The model should no longer appear in the running-model list. It remains in `land
 To remove the app containers and networks while keeping downloaded models, run:
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-The `ollama-models` volume stays. Starting the same app again on the same provider reuses it. Adding `--volumes` to destroy deletes the app's data volumes, including these models; download them again if you need them afterward. To delete only one model while Ollama is running, use `lando ollama rm smollm2:135m`, then confirm it is absent from `lando ollama list`.
+The `ollama-models` volume stays. Starting the same app again on the same provider reuses it. Omitting `--keep-data` deletes the app's data volumes, including these models; download them again if you need them afterward. To delete only one model while Ollama is running, use `lando ollama rm smollm2:135m`, then confirm it is absent from `lando ollama list`.
 
 ## Continue with related guides
 

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { AppId } from "@lando/sdk/schema";
 import { makeAppPlanFixture } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { Effect, Result } from "effect";
+import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { makeProviderDataPlane } from "../src/data-plane.ts";
 import { dockerLifecycleDialect } from "../src/dialect.ts";
@@ -53,7 +53,7 @@ test("volume holder inventory includes stopped and running containers without ow
   const app = AppId.make("app");
 
   expect(await Effect.runPromise(plane.volumeHolders({ app, store: "data" }))).toEqual([
-    { id: "stopped", name: "stopped" },
+    { id: "stopped", name: "stopped", idle: true },
     { id: "running", name: "running" },
   ]);
   expect(await Effect.runPromise(plane.volumeHolders({ app, store: "other" }))).toEqual([]);
@@ -99,11 +99,11 @@ test("only an explicit cleanup lookup reclaims a stale helper and returns fresh 
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW);
       expect(yield* plane.volumeHolders(ref)).toEqual([
-        { id: "stale", name: "stale", helper: true },
-        { id: "foreign", name: "foreign" },
+        { id: "stale", name: "stale", helper: true, idle: true },
+        { id: "foreign", name: "foreign", idle: true },
       ]);
       expect(yield* plane.volumeHolders(ref, { reclaimStaleHelpers: true })).toEqual([
-        { id: "foreign", name: "foreign" },
+        { id: "foreign", name: "foreign", idle: true },
       ]);
     }).pipe(Effect.provide(TestClock.layer())),
   );
@@ -129,7 +129,8 @@ test("a server error mentioning 'in use' does not establish that deletion was re
   expect(failure).toMatchObject({
     _tag: "VolumeOperationError",
     operation: "removeVolume",
-    details: { status: 500 },
+    store: "data",
+    details: { name: "data", status: 500, body: "volume is in use" },
   });
   expect(failure).not.toHaveProperty("inUseBy");
 });
@@ -179,15 +180,10 @@ test("volume removal refuses the retry when the volume was replaced after reclam
   const result = await Effect.runPromise(
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW);
-      return yield* plane
-        .removeVolume({ app: AppId.make("app"), store: "data" }, generation)
-        .pipe(Effect.result);
+      return yield* plane.removeVolume({ app: AppId.make("app"), store: "data" }, generation);
     }).pipe(Effect.provide(TestClock.layer())),
   );
-  expect(result).toMatchObject({
-    _tag: "Failure",
-    failure: { _tag: "VolumeOperationError", operation: "removeVolume" },
-  });
+  expect(result).toEqual({ outcome: "changed" });
   expect(engine.volumes.get("data")?.Labels?.[VOLUME_INSTANCE_LABEL]).toBe(replaced);
   expect(
     engine.calls.filter((call) => call.method === "DELETE" && call.path === "/volumes/data"),
@@ -236,17 +232,12 @@ test.each([
   const result = await Effect.runPromise(
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW);
-      return yield* plane
-        .removeVolume({ app: AppId.make("app"), store: "data" }, generation)
-        .pipe(Effect.result);
+      return yield* plane.removeVolume({ app: AppId.make("app"), store: "data" }, generation);
     }).pipe(Effect.provide(TestClock.layer())),
   );
-  expect(result).toMatchObject({
-    _tag: "Failure",
-    failure: { _tag: "VolumeOperationError", operation: "removeVolume", inUseBy: ["stale", "remaining"] },
-  });
-  if (!Result.isFailure(result)) return;
-  expect(result.failure.message).toContain("remaining (remaining)");
+  expect(result).toMatchObject({ outcome: "in-use" });
+  if (result.outcome !== "in-use") throw new TypeError("Expected an in-use outcome.");
+  expect(result.holders.map(({ name }) => name)).toEqual(["stale", "remaining"]);
   expect([...engine.containers.keys()]).toEqual(["stale", "remaining"]);
   expect([...engine.volumes.keys()]).toEqual(["data"]);
   expect(engine.calls.filter((call) => call.method === "DELETE")).toHaveLength(1);
@@ -273,15 +264,10 @@ test("volume removal does not retry endlessly when the engine still reports in-u
   const result = await Effect.runPromise(
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW);
-      return yield* plane
-        .removeVolume({ app: AppId.make("app"), store: "data" }, generation)
-        .pipe(Effect.result);
+      return yield* plane.removeVolume({ app: AppId.make("app"), store: "data" }, generation);
     }).pipe(Effect.provide(TestClock.layer())),
   );
-  expect(result).toMatchObject({
-    _tag: "Failure",
-    failure: { _tag: "VolumeOperationError", operation: "removeVolume" },
-  });
+  expect(result).toEqual({ outcome: "in-use", holders: [] });
   expect([...engine.containers.keys()]).toEqual([]);
   expect([...engine.volumes.keys()]).toEqual(["data"]);
   expect(
@@ -329,6 +315,57 @@ test("bringDown reclaims stale holders before retrying its selected volume", asy
   expect(
     engine.calls.filter((call) => call.method === "DELETE" && call.path === "/volumes/data"),
   ).toHaveLength(2);
+});
+
+test("bringDown retires a selected volume already gone once its stale holders are removed", async () => {
+  const store = { name: "data", scope: "app", kind: "data" } as const;
+  const plan = makeAppPlanFixture({
+    ...networkPlan,
+    services: {},
+    stores: [store],
+    primaryService: networkPlan.primaryService,
+  });
+  const engine = helperEngine([staleHelper("stale")]);
+  engine.volumes.set(store.name, { Name: store.name, Labels: volumeCreationLabels(plan, store) });
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      return yield* bringDown(plan, {
+        endpointNamespace: "test-daemon",
+        api: {
+          request: (input) => {
+            if (input.path.startsWith("/networks/")) return Effect.succeed({ status: 404, body: "" });
+            if (
+              input.path.startsWith("/containers/json?") &&
+              !decodeURIComponent(input.path).includes('"volume"')
+            ) {
+              return Effect.succeed({ status: 200, body: "[]" });
+            }
+            return engine.api.request(input).pipe(
+              Effect.tap(() =>
+                input.method === "DELETE" && input.path.startsWith("/containers/")
+                  ? Effect.sync(() => {
+                      engine.volumes.delete(store.name);
+                    })
+                  : Effect.void,
+              ),
+              Effect.orDie,
+            );
+          },
+        },
+        ctx: { providerId: "test", remediation: "Retry.", env: {}, redactor },
+        dialect: dockerLifecycleDialect,
+        volumes: true,
+      });
+    }).pipe(Effect.provide(TestClock.layer()), Effect.provide(makeTestStateStore().layer)),
+  );
+  expect(result.volumesRemoved.data).toBe(0);
+  expect(result.skipped ?? []).toEqual([]);
+  expect([...engine.containers.keys()]).toEqual([]);
+  expect([...engine.volumes.keys()]).toEqual([]);
+  expect(
+    engine.calls.filter((call) => call.method === "DELETE" && call.path === "/volumes/data"),
+  ).toHaveLength(1);
 });
 
 test("volume removal reclaims a dead owner's running helper and retries once", async () => {

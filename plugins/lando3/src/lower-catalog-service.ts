@@ -1,0 +1,89 @@
+import { serviceCursor } from "./claims.ts";
+import { lowerCatalogCommon } from "./lower-catalog-common.ts";
+import { lowerListenPort } from "./lower-listen-port.ts";
+import { lowerPhpOptions } from "./lower-php.ts";
+import { lowerTypeOptions } from "./lower-type-options.ts";
+import {
+  type LoweringPatch,
+  type ServiceLoweringContext,
+  hasPlainObjectPrototype,
+  isInheritedServiceOverlay,
+  mergePatches,
+} from "./lowering-contract.ts";
+import { missingImage, needsReviewServiceKey } from "./service-diagnostics.ts";
+
+export const lowerCatalogService = (
+  service: Record<string, unknown>,
+  ctx: ServiceLoweringContext,
+  shared: readonly LoweringPatch[],
+): LoweringPatch => {
+  const common = lowerCatalogCommon(service, ctx);
+  const { resolution } = common;
+  switch (resolution._tag) {
+    case "resolved":
+    case "unsupported-version": {
+      const unavailable =
+        resolution._tag === "unsupported-version" && isInheritedServiceOverlay(service, ctx);
+      const versionDependent = unavailable
+        ? [
+            ...(resolution.id === "mysql" && typeof service.authentication === "string"
+              ? ["authentication"]
+              : []),
+            ...(resolution.id === "php" &&
+            (typeof service.composer_version === "number" ||
+              (typeof service.composer_version === "string" && service.composer_version.length > 0))
+              ? ["composer_version"]
+              : []),
+          ]
+        : [];
+      const cursor = serviceCursor(service, ctx);
+      const options =
+        versionDependent.length === 0
+          ? service
+          : Object.fromEntries(Object.entries(service).filter(([key]) => !versionDependent.includes(key)));
+      const diagnostics = versionDependent.map((key) =>
+        cursor.dropTree(
+          [key],
+          `Cannot translate ${key} for the unavailable inherited ${resolution.id}:${resolution.version} version.`,
+          "Configure this setting for the actual service version, or choose a supported service version and retry.",
+        ),
+      );
+      return lowerListenPort(
+        mergePatches(
+          common,
+          lowerTypeOptions(resolution.id, options, ctx, resolution.version),
+          resolution.id === "php"
+            ? lowerPhpOptions(options, ctx, resolution.version)
+            : { patch: {}, diagnostics: [] },
+          ...shared,
+          { patch: {}, diagnostics },
+        ),
+        common.listenPort,
+        ctx,
+      );
+    }
+    case "unknown-type": {
+      if (isInheritedServiceOverlay(service, ctx)) return mergePatches(common, ...shared);
+      const diagnostics = common.diagnostics.filter(
+        ({ keyPath }) => !(keyPath.length === ctx.keyPath.length + 1 && keyPath.at(-1) === "type"),
+      );
+      const image = hasPlainObjectPrototype(service.overrides) ? service.overrides.image : undefined;
+      if (typeof image !== "string" || image.length === 0)
+        return mergePatches(
+          { patch: {}, blocked: true, diagnostics: [...diagnostics, missingImage({ ctx })] },
+          ...shared,
+        );
+      diagnostics.push(
+        needsReviewServiceKey({
+          ctx,
+          relative: ["type"],
+          message: `Service type ${resolution.id} uses a Compose fallback with its explicit image.`,
+          remediation: "Review the Compose service and its image before starting the app.",
+        }),
+      );
+      return mergePatches({ patch: { ...common.patch, type: "compose", image }, diagnostics }, ...shared);
+    }
+    default:
+      return resolution satisfies never;
+  }
+};

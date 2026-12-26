@@ -28,7 +28,6 @@ import type {
   ProviderConfigError,
   ProviderUnavailableError,
   ProxyApplyError,
-  ProxySetupError,
   SecretNotFoundError,
   SecretReferenceInvalidError,
   SecretStoreUnavailableError,
@@ -50,6 +49,7 @@ import {
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
 import { DateTime, Effect, Schema } from "effect";
+import type { setupRouter } from "../lifecycle/routes.ts";
 import { globalAppRef, selectGlobalServices, withGlobalLifecycleEvents } from "./global-common";
 
 const now = () => DateTime.nowUnsafe();
@@ -75,6 +75,7 @@ export type GlobalStartError =
   | import("@lando/sdk/services").FileSystemError
   | Effect.Error<ReturnType<typeof installAndLoadGlobalPlan>>
   | Effect.Error<ReturnType<typeof reconcileGlobalSiblings>>
+  | Effect.Error<ReturnType<typeof setupRouter>>
   | ServiceNotReadyError
   | GlobalAppError
   | LoadGlobalPlanError
@@ -89,7 +90,6 @@ export type GlobalStartError =
   | ProviderError
   | ProviderUnavailableError
   | ProxyApplyError
-  | ProxySetupError
   | SecretStoreUnavailableError
   | SecretReferenceInvalidError
   | ToolingExecError;
@@ -175,7 +175,7 @@ export const globalStart = Effect.fn("GlobalStart.start")(
           : undefined;
         const { provider, replacement, prior, strictPlan } =
           retained === undefined
-            ? yield* prepareGlobalReplacement(loaded.plan, selectedProvider)
+            ? yield* prepareGlobalReplacement(loaded.plan, selectedProvider, "start")
             : { ...retained, prior: retained.recordedPlan };
         const selected = new Set(
           retained?.selectedIds ?? initiallySelected.map((service) => String(service.name)),
@@ -224,7 +224,7 @@ export const globalStart = Effect.fn("GlobalStart.start")(
         const servicesStarted = [
           ...startedServices(
             yield* collectObservedConnections(outcome.builtPlan, outcome.ready),
-            applied.changes,
+            outcome.changes,
             applied.artifacts,
           ),
         ].sort((left, right) => (planOrder.get(left.name) ?? 0) - (planOrder.get(right.name) ?? 0));

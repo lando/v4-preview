@@ -138,6 +138,7 @@ const FeatureConfig = Schema.Struct({
 });
 
 const inputFor = (serviceType: ServiceType) => ({
+  appName: "myapp",
   name: "web",
   service: { type: serviceType.id },
   appRoot: "/srv/apps/myapp",
@@ -239,6 +240,7 @@ for (const fixture of fixtures) {
       });
       // Then
       expect(plan.command).toEqual(["tail", "-f", "/dev/null"]);
+      expect(plan.entrypoint).toEqual([]);
       expect(plan.listenerAuthority).toMatchObject({ owner: "application", keepAlive: true });
     });
 

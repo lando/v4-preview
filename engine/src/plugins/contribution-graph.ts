@@ -33,6 +33,7 @@ import {
 import { type ManifestDiagnostic, selectPluginManifests } from "./manifest-selection.ts";
 import { type PluginCapabilityIndexError, makePluginCapabilityIndex } from "./module-set.ts";
 import { type DiscoveredPlugin, systemPluginsFromModules } from "./plugin-discovery.ts";
+import type { PluginPackageRoot } from "./plugin-package-root.ts";
 import { pluginSelectionDirectories } from "./selection.ts";
 
 export type PluginContributionSource = "bundled" | "system" | "user" | "app" | "explicit";
@@ -40,10 +41,9 @@ export type PluginContributionSource = "bundled" | "system" | "user" | "app" | "
 export interface LoadedPluginContribution extends DiscoveredPlugin {
   readonly source: PluginContributionSource;
   readonly entry?: LandoPluginModule;
+  readonly packageRoot?: PluginPackageRoot;
   readonly implementation?: PluginImplementation;
   readonly implementationStable?: boolean;
-  /** Why this selected plugin's entry failed to import; only its own contributions fail. */
-  readonly loadFailure?: PluginLoadError;
 }
 
 export type CertificateAuthorityAcquisition =
@@ -65,6 +65,8 @@ export interface GraphCommandCandidate {
   readonly source: PluginContributionSource;
   readonly load: ExecutableCommandLoader;
   readonly descriptor: import("@lando/sdk/schema").CommandContribution;
+  /** After `load`: the installed files its code came from, or undefined when none or they changed while loading. */
+  readonly loadedImplementation?: () => Promise<PluginImplementation | undefined>;
 }
 
 export interface PluginContributionGraphShape {
@@ -260,6 +262,15 @@ export class PluginContributionGraph extends Context.Service<
       ),
     );
 }
+
+/** Command ids the installed plugins register, or undefined where no plugins are loaded. */
+export const installedPluginCommands = Effect.map(
+  Effect.serviceOption(PluginContributionGraph),
+  Option.match({
+    onNone: (): ReadonlySet<string> | undefined => undefined,
+    onSome: ({ commands }) => new Set(commands.map(({ id }) => id)),
+  }),
+);
 
 export interface PluginContributionGraphPolicy<R = unknown> {
   readonly layers: ReadonlyArray<Layer.Layer<never, unknown, R>>;

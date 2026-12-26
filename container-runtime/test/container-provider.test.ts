@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -25,6 +26,7 @@ import {
 } from "../src/container-provider.ts";
 import { libpodLifecycleDialect, libpodPullDialect, libpodWaitDialect } from "../src/dialect.ts";
 import type { EngineHttpApi, EngineHttpRequest, ProviderErrorContext } from "../src/engine-api.ts";
+import { networkOwnershipLabels } from "../src/native-ownership.ts";
 import { podmanVolumeCreationLabels } from "../src/podman/bring-up.ts";
 import { noPlanErrorFactory } from "../src/provider-assembly.ts";
 import { fixtureHelperOptions } from "./support/exec-supervision.ts";
@@ -64,6 +66,7 @@ const makePlan = (appName = "demo-app", serviceName = "web"): AppliedAppPlan => 
       provider: providerId,
       artifact: { kind: "ref", ref: "alpine:3.20" },
       environment: {},
+      processUser: { source: "image" },
       mounts: [],
       endpoints: [],
       routes: [],
@@ -214,8 +217,44 @@ describe("assembleContainerRuntimeProvider", () => {
       providerId,
       ref: "docker.io/library/alpine:3.20",
       digest: "sha256:abcdef",
+      imageId: "sha256:1111",
     });
     expect(events.length).toBeGreaterThan(0);
+  });
+
+  test("findArtifact reads the engine's copy without beforeArtifactWrite", async () => {
+    const reference = "docker.io/library/alpine:3.20";
+    const requests: string[] = [];
+    let status = 200;
+    const { operations } = assemble(
+      {
+        request: ({ method, path }) => {
+          requests.push(`${method} ${path}`);
+          return Effect.succeed({
+            status,
+            body: JSON.stringify({ RepoDigests: ["docker.io/library/alpine@sha256:abcdef"] }),
+          });
+        },
+        stream: () => Stream.die("a lookup must not pull"),
+      },
+      { lifecycle: { beforeArtifactWrite: () => Effect.die("a lookup must not prepare the runtime") } },
+    );
+    const { findArtifact: find } = operations;
+
+    expect(await Effect.runPromise(find({ ref: reference }))).toEqual({
+      providerId,
+      ref: reference,
+      digest: "sha256:abcdef",
+    });
+    status = 404;
+    expect(await Effect.runPromise(find({ ref: reference }))).toBeUndefined();
+    status = 500;
+    expect(await Effect.runPromise(Effect.flip(find({ ref: reference })))).toMatchObject({
+      _tag: "ProviderUnavailableError",
+      operation: "findArtifact",
+    });
+    expect(requests).toHaveLength(3);
+    expect(requests.every((request) => request.startsWith("GET "))).toBe(true);
   });
 
   test("falls back to labeled container discovery for logs when no applied plan exists", async () => {
@@ -256,6 +295,42 @@ describe("assembleContainerRuntimeProvider", () => {
     );
 
     expect([...chunks].map((chunk) => chunk.line)).toEqual(["hello from unplanned container"]);
+  });
+
+  test("logs of one container by id keep since and tail, and a removed container has none", async () => {
+    const requested: string[] = [];
+    const api: EngineHttpApi = {
+      request: () => Effect.succeed({ status: 404, body: "" }),
+      stream: (req) => {
+        requested.push(req.path);
+        return req.path.startsWith("/containers/cid-stopped/logs")
+          ? Stream.make(dockerLogFrame("stopped line\n"))
+          : Stream.fail(
+              new ProviderUnavailableError({
+                providerId: String(providerId),
+                operation: "logs",
+                message: "no such container",
+                remediation: "Start the service.",
+                details: { status: 404 },
+              }),
+            );
+      },
+    };
+    const assembled = assemble(api);
+    const read = (containerId: string) =>
+      Effect.runPromise(
+        Stream.runCollect(
+          assembled.operations.logs(
+            { app: AppId.make("app"), service: ServiceName.make("web"), containerId },
+            { follow: false, tail: 200, since: "1791590400", sources: [] },
+          ),
+        ),
+      );
+
+    expect((await read("cid-stopped")).map(({ line }) => line)).toEqual(["stopped line"]);
+    expect(await read("cid-removed")).toEqual([]);
+    const query = new URL(requested[0] ?? "", "http://engine").searchParams;
+    expect([query.get("tail"), query.get("since")]).toEqual(["200", "1791590400"]);
   });
 
   test("applies lifecycle.wrap, beforeRestart, and afterRestart uniformly on restart", async () => {
@@ -306,6 +381,7 @@ describe("assembleContainerRuntimeProvider", () => {
       "beforeOperation:restart",
       "wrap:enter:global:restart",
       "beforeRestart:uncached",
+      "GET /containers/lando-global--proxy/json",
       "POST /containers/lando-global--proxy/restart",
       "afterRestart:global:proxy",
       "wrap:exit:global:restart",
@@ -388,6 +464,62 @@ describe("assembleContainerRuntimeProvider", () => {
     expect(trace.at(-1)).toBe("wrap:exit:teardown-app:bringDown");
   });
 
+  test("#2312 bringDown removes the networks both the recorded and the requested plan name", async () => {
+    const withNetwork = (plan: AppliedAppPlan, key: string, member: string): AppliedAppPlan => ({
+      ...plan,
+      networking: {
+        perAppBridge: null,
+        authoredNetworks: [
+          {
+            key,
+            name: `lando-app-${key}`,
+            external: false,
+            driver: "bridge",
+            members: { [ServiceName.make(member)]: { aliases: [] } },
+          },
+        ],
+      },
+    });
+    const base = makePlan("teardown-app", "web");
+    // A start that failed partway records the full networking beside only the services it applied.
+    const recorded = withNetwork(base, "recorded", "never-applied");
+    const requested = withNetwork(base, "requested", "web");
+    const deleted: string[] = [];
+    const assembled = assemble(
+      {
+        request: (req) => {
+          if (req.method === "GET" && req.path.startsWith("/containers/json"))
+            return Effect.succeed({ status: 200, body: "[]" });
+          if (req.method === "GET" && req.path.startsWith("/networks/"))
+            return Effect.succeed({
+              status: 200,
+              body: JSON.stringify({
+                Id: `id-${req.path.slice("/networks/".length)}`,
+                Labels: networkOwnershipLabels(recorded),
+              }),
+            });
+          if (req.method === "GET") return Effect.succeed({ status: 404, body: "" });
+          deleted.push(req.path);
+          return Effect.succeed({ status: 204, body: "" });
+        },
+      },
+      {
+        lifecycle: {
+          resolveBringDownPlan: () => Effect.succeed({ plan: recorded, recordedPlan: recorded }),
+        },
+      },
+    );
+
+    await Effect.runPromise(
+      assembled.operations.bringDown(
+        { app: base.id, plan: requested },
+        { containers: "remove", volumes: false, removeState: false },
+      ),
+    );
+
+    expect(deleted).toEqual(["/networks/id-lando-app-recorded", "/networks/id-lando-app-requested"]);
+  });
+
   test("runs transformPlan and fresh mutation-plan resolution inside lifecycle.wrap on apply", async () => {
     const root = await mkdtemp(join(tmpdir(), "lando-container-provider-apply-"));
     const access = { enforce: async () => undefined, verify: async () => undefined };
@@ -429,6 +561,7 @@ describe("assembleContainerRuntimeProvider", () => {
             }),
           persist: (_store, next) =>
             Effect.sync(() => {
+              trace.push(`persist:${next.name}`);
               persistedPlan = next;
             }),
           remove: () => Effect.void,
@@ -473,8 +606,9 @@ describe("assembleContainerRuntimeProvider", () => {
         "load:updated-before-lock",
         "transformPlan:global",
         "transformPlan:updated-before-lock",
-        "load:updated-before-lock",
         "afterApply:global",
+        "load:updated-before-lock",
+        "persist:global",
         "wrap:exit:global:apply",
       ]);
     } finally {
@@ -770,6 +904,13 @@ describe("makeAppliedPlanServiceList", () => {
   };
   const orphanInspect = JSON.stringify({
     Id: "cid-orphan",
+    Image: "sha256:orphan-image",
+    RestartCount: 2,
+    State: {
+      Status: "running",
+      StartedAt: "2026-12-21T10:00:00Z",
+      Health: { Status: "unhealthy", Log: [] },
+    },
     Config: { Labels: orphanLabels, StopSignal: "SIGINT", StopTimeout: 30 },
     NetworkSettings: { Ports: { "5432/tcp": [{ HostIp: "127.0.0.1", HostPort: "15432" }] } },
     Mounts: [{ Type: "volume", Name: "orphan-data", Destination: "/var/lib/data", RW: true }],
@@ -799,6 +940,11 @@ describe("makeAppliedPlanServiceList", () => {
         mounts: [{ type: "volume", target: "/var/lib/data", source: "orphan-data", readOnly: false }],
       },
       stop: { signal: "SIGINT", gracePeriodSeconds: 30 },
+      imageIdentity: "sha256:orphan-image",
+      restartCount: 2,
+      lastStartedAt: new Date("2026-12-21T10:00:00.000Z"),
+      status: "running",
+      health: "unhealthy",
     });
     expect(paths).not.toContain("/containers/lando-orphan--db/json");
   });
@@ -846,6 +992,26 @@ describe("makeAppliedPlanServiceList", () => {
       expect(orphan).not.toHaveProperty("mounts");
     },
   );
+
+  test("asks the engine for only the listed app's containers", async () => {
+    // Given
+    const { api, paths } = inventoryApi((path) =>
+      path === "/containers/cid-orphan/json"
+        ? { status: 200, body: orphanInspect }
+        : { status: 404, body: "" },
+    );
+    const list = makeAppliedPlanServiceList({ api, ctx, providerId, loadPlans: Effect.succeed([]) });
+
+    // When
+    const rows = await Effect.runPromise(list({ app: AppId.make("orphan"), includeUnplanned: true }));
+
+    // Then
+    expect(rows.map((row) => row.containerId)).toEqual(["cid-orphan"]);
+    const [listed = ""] = paths.filter((path) => path.startsWith("/containers/json"));
+    expect(new URLSearchParams(listed.split("?")[1]).get("filters")).toBe(
+      '{"label":["dev.lando.app=orphan"]}',
+    );
+  });
 
   test("overlaps planned-service inspects and keeps rows in plan order", async () => {
     // Given: the first inspect answers only once the last one has been requested.

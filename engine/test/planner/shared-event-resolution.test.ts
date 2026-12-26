@@ -35,7 +35,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -132,13 +131,14 @@ const registryLayer = Layer.effect(
 ).pipe(Layer.provide(PluginRegistryLayer.layer));
 
 const landofileYaml = `name: shared-event-resolution
-runtime: 4
-toolingIncludes:
-  ops:
-    file: ./ops/.lando.tasks.yml
+includes:
+  - source: ./ops/.lando.tasks.yml
+    kind: tooling
+    namespace: ops
     internal: true
-  docs:
-    file: ./docs/.lando.tasks.yml
+  - source: ./docs/.lando.tasks.yml
+    kind: tooling
+    namespace: docs
 services:
   web:
     type: ${serviceType.id}
@@ -309,7 +309,7 @@ test("lint accepts a service-contributed task bracket and rejects an internal in
     expect(accepted.valid).toBe(true);
     expect(accepted.violations.every(({ rule }) => rule === "landofile.host-access")).toBe(true);
     expect(accepted.violations).toContainEqual(
-      expect.objectContaining({ rule: "landofile.host-access", path: ["events", "pre-inspect", 0, "cmd"] }),
+      expect.objectContaining({ rule: "landofile.host-access", path: ["events", "pre-inspect", 0] }),
     );
     expect(rejected.valid).toBe(false);
     expect(rejected.violations.filter(({ rule }) => rule !== "landofile.host-access")).toEqual([

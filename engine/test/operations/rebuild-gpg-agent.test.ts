@@ -110,7 +110,7 @@ for (const prepareExit of [0, 1]) {
                     {
                       name: selected.name,
                       services: {},
-                      sshAgent: { sidecar: true },
+                      sshAgent: { mode: "managed" },
                       gpgAgent: { forward: true },
                     },
                     selected.root,
@@ -124,7 +124,7 @@ for (const prepareExit of [0, 1]) {
           Effect.provideService(
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
-              ...harness.runtimeProviderRegistry,
+              base: harness.runtimeProviderRegistry,
               select: () =>
                 Effect.succeed({
                   ...provider,

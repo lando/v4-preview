@@ -50,11 +50,11 @@ export const startSshSidecar = Effect.fnUntraced(function* (
             Effect.gen(function* () {
               const redaction = yield* Effect.serviceOption(RedactionService);
               const redactor = Option.isSome(redaction)
-                ? yield* redaction.value.forProfile("secrets", { sourceEnv: process.env })
-                : createStandaloneRedactor("secrets", { sourceEnv: process.env });
+                ? yield* redaction.value.forProfile("secrets", { hostEnv: process.env })
+                : createStandaloneRedactor("secrets", { hostEnv: process.env });
               return yield* Effect.fail(
                 new SshAgentUnavailableError({
-                  mode: "sidecar",
+                  mode: "managed",
                   reason: "sidecar-not-running",
                   message: redactor.redactString(error.message),
                   remediation:
@@ -79,7 +79,7 @@ export const startSshSidecar = Effect.fnUntraced(function* (
         if (state !== "ready")
           return yield* Effect.fail(
             new SshAgentUnavailableError({
-              mode: "sidecar",
+              mode: "managed",
               reason: "sidecar-not-running",
               ...(detail === undefined ? {} : { detail }),
               message:
@@ -95,7 +95,7 @@ export const startSshSidecar = Effect.fnUntraced(function* (
         return Effect.isEffect(delivery) && upstream._tag === "volume" ? yield* delivery : upstream;
       }),
     {
-      success: "SSH agent sidecar ready",
+      success: () => "SSH agent sidecar ready",
       failure: "SSH agent sidecar unavailable",
       interrupt: "SSH agent sidecar interrupted",
     },

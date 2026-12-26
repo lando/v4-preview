@@ -7,8 +7,25 @@ export interface DownloadSource {
   readonly filename: string | undefined;
 }
 
+/** A proxy or network that refuses the request is not a certificate problem. */
+const trustObservation = (cause: DownloadFetchError["trustCause"], code: string): string => {
+  switch (cause) {
+    case "proxy-authentication":
+      return "the proxy requires authentication";
+    case "proxy-tunnel-refused":
+      return "the proxy refused the connection";
+    case "blocked-endpoint":
+      return "the network blocked the connection";
+    case "missing-custom-ca":
+    case "certificate-invalid":
+    case "tls-interception":
+    case undefined:
+      return `TLS trust verification failed${code}`;
+  }
+};
+
 export const failureObservation = (
-  error: Pick<DownloadFetchError, "reason" | "transportCode" | "status">,
+  error: Pick<DownloadFetchError, "reason" | "transportCode" | "status" | "trustCause">,
 ): string => {
   const code = error.transportCode === undefined ? "" : ` (${error.transportCode})`;
   switch (error.reason ?? "transport") {
@@ -27,7 +44,7 @@ export const failureObservation = (
     case "tls-handshake":
       return `TLS negotiation failed${code}`;
     case "trust":
-      return `TLS trust verification failed${code}`;
+      return trustObservation(error.trustCause, code);
     case "redirect":
       return "the redirect was refused";
     case "http-status":
@@ -46,15 +63,15 @@ const failureRemediation = (
     case "timeout":
     case "dns-temporary":
     case "network-unreachable":
-      return "Check the network, VPN, or proxy (HTTPS_PROXY or network.proxy).";
+      return "Check the network, VPN, or proxy (HTTPS_PROXY or outboundProxy).";
     case "connection-refused":
     case "host-not-found":
-      return `Couldn't reach ${source.origin} or the proxy; check DNS, VPN, and proxy settings (HTTPS_PROXY or network.proxy).`;
+      return `Couldn't reach ${source.origin} or the proxy; check DNS, VPN, and proxy settings (HTTPS_PROXY or outboundProxy).`;
     case "tls-handshake":
-      return "A proxy or firewall may be intercepting HTTPS; set HTTPS_PROXY or network.proxy if your network requires a proxy.";
+      return "A proxy or firewall may be intercepting HTTPS; set HTTPS_PROXY or outboundProxy if your network requires a proxy.";
     case "http-status":
       if (error.status === 407)
-        return "The proxy requires authentication; check HTTPS_PROXY or network.proxy credentials.";
+        return "The proxy requires authentication; check HTTPS_PROXY or outboundProxy credentials.";
       if (error.status === 511)
         return "The network requires authentication (HTTP 511); sign in through your network's captive portal or check proxy settings.";
       if (error.status === 404 || error.status === 410)

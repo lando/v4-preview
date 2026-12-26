@@ -1,14 +1,16 @@
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { getAtPath } from "@lando/engine/config-write/dot-path";
+import { authoredMasking, selectConfigValue } from "@lando/engine/config-write/selector";
+import { collectRecipeSites } from "@lando/engine/landofile/recipe-sites";
+import {
+  collectAuthoredRedactionTokens,
+  registerLandofileRedaction,
+} from "@lando/engine/services/app-plan-redaction";
 import { parseLandofile } from "@lando/landofile/parser";
 import { type LandofileNotFoundError, LandofileParseError } from "@lando/sdk/errors";
-import { parseLandofileValueEither } from "@lando/sdk/expressions";
-import {
-  isBareRecipeReference,
-  renderRecipeSnapshot,
-  validateLandofileRecipeProvenance,
-} from "@lando/sdk/recipes";
+import { encodeLandofileSourceValue } from "@lando/sdk/landofile";
+import { isBareRecipeReference, validateLandofileRecipeProvenance } from "@lando/sdk/recipes";
 import type { LandofileRecipeProvenance, RecipeOptionValue, RecipeSnapshot } from "@lando/sdk/schema";
 import { sameRecipeVersion } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
@@ -18,13 +20,14 @@ import type { AppConfigExplainResult, ExplainBlockedReason } from "./app-config-
 import {
   CANONICAL_LANDOFILE,
   PROGRAMMATIC_LANDOFILE,
-  applyServiceMap,
-  collectRecipeSites,
   discoverRecipeAnalysisRoot,
   generatedServiceNames,
+  matchesRecipeExpression,
   provenanceWithoutServiceMap,
-  renderCurrentValue,
+  recipePaths,
+  renderForDocument,
 } from "./app-config-recipe-analysis.ts";
+import { maskNamedField, readMasked } from "./config-redaction.ts";
 
 export {
   AppConfigExplainResultSchema,
@@ -130,10 +133,10 @@ const compareAgainstSnapshot = (
     };
   }
 
-  const rendered = renderRecipeSnapshot(snapshot, provenance.options);
+  const rendered = renderForDocument(snapshot, provenance.options, document);
   if (Result.isFailure(rendered)) {
     return {
-      comparison: blocked("render-failed", rendered.failure.message),
+      comparison: blocked("render-failed", rendered.failure),
       takenOver: empty,
       services: [],
     };
@@ -172,19 +175,23 @@ const compareAgainstSnapshot = (
   }
 
   const takenOver = new Map<string, ExplainTakenOverSite[]>();
-  for (const site of collectRecipeSites(rendered.success, filePath)) {
-    const path = applyServiceMap(site.path, serviceMap);
-    const current = getAtPath(document, path);
-    if (typeof current === "string") {
-      const parsed = parseLandofileValueEither(current, { filePath });
-      if (Result.isSuccess(parsed) && isDeepStrictEqual(parsed.success, site.template)) continue;
-    }
+  const paths = recipePaths(rendered.success, document, serviceMap);
+  for (const site of collectRecipeSites(rendered.success, filePath).sites) {
+    const path = paths.path(site.path);
+    const current = path === undefined ? undefined : getAtPath(document, path);
+    if (matchesRecipeExpression(current, site.template, serviceMap)) continue;
+    const shown =
+      path === undefined
+        ? undefined
+        : Result.getOrUndefined(
+            selectConfigValue(document, path, filePath, (tree, at) => readMasked(tree, at, authoredMasking)),
+          );
     for (const option of site.options) {
       const entries = takenOver.get(option) ?? [];
       entries.push({
-        path,
+        path: path ?? site.path,
         generatedExpression: site.source,
-        currentValue: renderCurrentValue(current),
+        ...(shown === undefined ? {} : { currentValue: encodeLandofileSourceValue(shown) }),
       });
       takenOver.set(option, entries);
     }
@@ -314,8 +321,10 @@ export const appConfigExplain = Effect.fn("AppConfigExplain.explain")(function* 
   const parsed = yield* parseLandofile({ file: landofilePath, content, cwd: appRoot });
   const document = (typeof parsed === "object" && parsed !== null ? parsed : {}) as Record<string, unknown>;
 
+  yield* registerLandofileRedaction(collectAuthoredRedactionTokens(document, undefined));
+
   const { recipe: recipeField, ...authoring } = document;
-  const currentSites = collectRecipeSites(authoring, landofilePath);
+  const { sites: currentSites } = collectRecipeSites(authoring, landofilePath);
   const read = readProvenance(recipeField);
 
   const includes = document.includes !== undefined;
@@ -362,8 +371,8 @@ export const appConfigExplain = Effect.fn("AppConfigExplain.explain")(function* 
     );
     return {
       name,
-      ...(value === undefined ? {} : { value }),
-      ...(declaredDefault === undefined ? {} : { default: declaredDefault }),
+      ...(value === undefined ? {} : { value: maskNamedField(name, value) }),
+      ...(declaredDefault === undefined ? {} : { default: maskNamedField(name, declaredDefault) }),
       ...(matched && value !== undefined
         ? {
             status: isDeepStrictEqual(value, declaredDefault)

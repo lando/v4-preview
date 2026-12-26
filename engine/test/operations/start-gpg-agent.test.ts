@@ -180,7 +180,7 @@ for (const exitCode of [0, 1]) {
     };
     const initialize: RuntimeProviderShape["exec"] = (target, command) =>
       Effect.sync(() => {
-        calls.push(`${target.service}:${target.user}`);
+        calls.push(`${target.service}:${target.user ?? "container-default"}`);
         expect(target.app).toBe(plan.id);
         expect(command.command.slice(0, 2)).toEqual(["sh", "-c"]);
         expect(command.command[2]).toContain("--import-ownertrust");
@@ -195,11 +195,11 @@ for (const exitCode of [0, 1]) {
       {
         exec: initialize,
         startSession: () => Effect.succeed({ session, keyringDir: "/relay/keyring" }),
-        use: (_, prepareGpgHome) =>
+        use: (applied, prepareGpgHome) =>
           Effect.sync(() => {
             calls.push("apply");
           }).pipe(
-            Effect.andThen(prepareGpgHome),
+            Effect.andThen(prepareGpgHome(applied)),
             Effect.tap(() => Effect.sync(() => calls.push("routes"))),
           ),
       },
@@ -210,18 +210,18 @@ for (const exitCode of [0, 1]) {
     if (exitCode === 0) {
       expect(calls).toEqual([
         "apply",
-        "web:1001:1001",
-        "worker:app",
+        "web:container-default",
+        "worker:container-default",
         "routes",
         "apply",
-        "web:1001:1001",
-        "worker:app",
+        "web:container-default",
+        "worker:container-default",
         "routes",
       ]);
       expect(results.map((result) => result._tag)).toEqual(["Success", "Success"]);
       expect(closed).toBe(0);
     } else {
-      expect(calls).toEqual(["apply", "web:1001:1001", "apply", "web:1001:1001"]);
+      expect(calls).toEqual(["apply", "web:container-default", "apply", "web:container-default"]);
       for (const result of results) {
         expect(result).toMatchObject({
           _tag: "Failure",
@@ -421,7 +421,7 @@ for (const prepareExit of [0, 1]) {
           Effect.provideService(
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
-              ...harness.runtimeProviderRegistry,
+              base: harness.runtimeProviderRegistry,
               select: () =>
                 Effect.succeed({
                   ...provider,

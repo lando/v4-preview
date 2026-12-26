@@ -1,6 +1,7 @@
 import { type PluginAddResult, PluginAddResultSchema } from "@lando/engine/operations/plugin-install";
 import { commandCompletionFromExitCode } from "@lando/sdk/command-result";
-import { NotImplementedError } from "@lando/sdk/errors";
+import { CommandInputValidationError } from "@lando/sdk/errors";
+import { Renderer } from "@lando/sdk/services";
 import { Effect, Predicate } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { builtInMeta } from "../built-in-command-meta";
@@ -27,6 +28,7 @@ import {
 import {
   type PluginRemoveResult,
   PluginRemoveResultSchema,
+  pluginRemovalQuestion,
   pluginRemove,
   renderPluginRemoveResult,
 } from "../commands/plugin-remove";
@@ -58,9 +60,11 @@ import {
   pluginUnlink,
   renderPluginUnlinkResult,
 } from "../commands/plugin-unlink";
+import { isMachineResultFormat } from "../format-flags";
 import { resolveNonInteractive } from "../prompts/answer-flags";
+import { confirmCommand } from "../require-confirmation";
 import type { LandoCommandSpec } from "../spec/command-spec";
-import { specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
+import { commandResultFormat, specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
 
 export const pluginAddSpec: LandoCommandSpec<PluginAddResult> = {
   ...builtInMeta("meta:plugin:add"),
@@ -71,21 +75,30 @@ export const pluginAddSpec: LandoCommandSpec<PluginAddResult> = {
     const spec = stringFlag(args, "spec") ?? "";
     if (spec === "") {
       return yield* Effect.fail(
-        new NotImplementedError({
+        new CommandInputValidationError({
+          target: "meta:plugin:add",
+          field: "spec",
+          kind: "arg",
+          reason: "required",
           message: "meta:plugin:add requires a plugin spec argument.",
-          commandId: "meta:plugin:add",
           remediation: "Pass an npm package spec or a Git repository, e.g. `lando plugin:add owner/repo`.",
         }),
       );
     }
     const cli = Predicate.isObject(input) && "hostIo" in input && input.hostIo === "cli";
+    const format = commandResultFormat(input);
+    const renderer = yield* Renderer;
     return yield* pluginAdd({
       spec,
       trust: cli && flags.trust === true,
-      nonInteractive: !cli || resolveNonInteractive({ isTTY: (yield* CliInvocation).io.stdinIsTTY === true }),
+      nonInteractive:
+        !cli ||
+        isMachineResultFormat(format) ||
+        renderer.id === "json" ||
+        resolveNonInteractive({ isTTY: (yield* CliInvocation).io.stdinIsTTY === true }),
     });
   }),
-  render: (result) => renderPluginAddResult(result),
+  render: (result, _input, ctx) => renderPluginAddResult(result, ctx),
 };
 
 export const pluginBuildSpec: LandoCommandSpec<PluginBuildResult> = {
@@ -93,7 +106,7 @@ export const pluginBuildSpec: LandoCommandSpec<PluginBuildResult> = {
   resultSchema: PluginBuildResultSchema,
   run: () => pluginBuild(),
   completion: (result) => commandCompletionFromExitCode(result.exitCode),
-  render: (result) => renderPluginBuildResult(result),
+  render: (result, _input, ctx) => renderPluginBuildResult(result, ctx),
 };
 
 export const pluginLinkSpec: LandoCommandSpec<PluginLinkResult> = {
@@ -103,7 +116,7 @@ export const pluginLinkSpec: LandoCommandSpec<PluginLinkResult> = {
     const path = stringFlag(specArgsOf(input), "path");
     return pluginLink(path === undefined ? {} : { path });
   },
-  render: (result) => renderPluginLinkResult(result),
+  render: (result, _input, ctx) => renderPluginLinkResult(result, ctx),
 };
 
 export const pluginPublishSpec: LandoCommandSpec<PluginPublishResult> = {
@@ -127,7 +140,7 @@ export const pluginPublishSpec: LandoCommandSpec<PluginPublishResult> = {
       return pluginPublish(options);
     }),
   completion: (result) => commandCompletionFromExitCode(result.exitCode),
-  render: (result) => renderPluginPublishResult(result),
+  render: (result, _input, ctx) => renderPluginPublishResult(result, ctx),
 };
 
 export const pluginRemoveSpec: LandoCommandSpec<PluginRemoveResult> = {
@@ -135,18 +148,31 @@ export const pluginRemoveSpec: LandoCommandSpec<PluginRemoveResult> = {
   resultSchema: PluginRemoveResultSchema,
   run: Effect.fn("PluginRemoveCommand.run")(function* (input: unknown) {
     const name = stringFlag(specArgsOf(input), "name") ?? "";
+    const flags = specFlagsOf(input);
     if (name === "") {
       return yield* Effect.fail(
-        new NotImplementedError({
+        new CommandInputValidationError({
+          target: "meta:plugin:remove",
+          field: "name",
+          kind: "arg",
+          reason: "required",
           message: "meta:plugin:remove requires a plugin name argument.",
-          commandId: "meta:plugin:remove",
           remediation: "Pass the plugin name, e.g. `lando plugin:remove @lando/plugin-php`.",
         }),
       );
     }
-    return yield* pluginRemove({ name });
+    return yield* pluginRemove({
+      name,
+      revokeTrust: flags["revoke-trust"] === true,
+      ...(flags.yes === true
+        ? {}
+        : {
+            confirm: (removal) =>
+              confirmCommand(input, { commandId: "meta:plugin:remove", ...pluginRemovalQuestion(removal) }),
+          }),
+    });
   }),
-  render: (result) => renderPluginRemoveResult(result),
+  render: (result, _input, ctx) => renderPluginRemoveResult(result, ctx),
 };
 
 export const pluginTestSpec: LandoCommandSpec<PluginTestResult> = {
@@ -160,7 +186,7 @@ export const pluginTestSpec: LandoCommandSpec<PluginTestResult> = {
     return pluginTest({ argv });
   },
   completion: (result) => commandCompletionFromExitCode(result.exitCode),
-  render: (result) => renderPluginTestResult(result),
+  render: (result, _input, ctx) => renderPluginTestResult(result, ctx),
 };
 
 type PluginTrustCommandResult = PluginTrustResult | PluginTrustListResult | PluginTrustRevokeResult;
@@ -172,14 +198,32 @@ export const pluginTrustSpec: LandoCommandSpec<PluginTrustCommandResult> = {
     const args = specArgsOf(input);
     const action = stringFlag(args, "action") ?? "";
     const name = stringFlag(args, "name") ?? "";
-    if (action === "list") return pluginTrustList();
     if (action === "revoke") return pluginTrustRevoke({ name });
+    if (name !== "") {
+      return Effect.fail(
+        new CommandInputValidationError({
+          target: "meta:plugin:trust",
+          field: "name",
+          kind: "arg",
+          reason: "invalid",
+          message:
+            action === "list"
+              ? `Unexpected argument "${name}" for \`lando plugin:trust list\`.`
+              : `Unexpected extra argument "${name}". \`lando plugin:trust\` accepts one plugin name at a time.`,
+          remediation:
+            action === "list"
+              ? "Run `lando plugin:trust list` with no extra arguments."
+              : "Trust one plugin package per command, e.g. `lando plugin:trust @lando/plugin-php`.",
+        }),
+      );
+    }
+    if (action === "list") return pluginTrustList();
     return pluginTrust({ name: action });
   },
-  render: (result) => {
-    if (result.kind === "list") return renderPluginTrustListResult(result);
-    if (result.kind === "revoke") return renderPluginTrustRevokeResult(result);
-    return renderPluginTrustResult(result);
+  render: (result, _input, ctx) => {
+    if (result.kind === "list") return renderPluginTrustListResult(result, ctx);
+    if (result.kind === "revoke") return renderPluginTrustRevokeResult(result, ctx);
+    return renderPluginTrustResult(result, ctx);
   },
 };
 
@@ -187,12 +231,12 @@ export const pluginTrustAuthoringRootSpec: LandoCommandSpec<PluginTrustAuthoring
   ...builtInMeta("meta:plugin:trust-authoring-root"),
   resultSchema: PluginTrustAuthoringRootResultSchema,
   run: (input) => pluginTrustAuthoringRoot({ path: stringFlag(specArgsOf(input), "path") ?? "" }),
-  render: (result) => renderPluginTrustAuthoringRootResult(result),
+  render: (result, _input, ctx) => renderPluginTrustAuthoringRootResult(result, ctx),
 };
 
 export const pluginUnlinkSpec: LandoCommandSpec<PluginUnlinkResult> = {
   ...builtInMeta("meta:plugin:unlink"),
   resultSchema: PluginUnlinkResultSchema,
   run: (input) => pluginUnlink({ name: stringFlag(specArgsOf(input), "name") ?? "" }),
-  render: (result) => renderPluginUnlinkResult(result),
+  render: (result, _input, ctx) => renderPluginUnlinkResult(result, ctx),
 };

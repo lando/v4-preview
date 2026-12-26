@@ -1,0 +1,13 @@
+id: merge-path-example
+title: Merge path example
+description: Add project settings.
+version: 1.0.0
+steps:
+  - id: settings
+    when: "{{ false }}"
+    files: {}
+merges:
+  - path: "{{ answers.missing }}/settings.json"
+    format: json
+    set:
+      enabled: true

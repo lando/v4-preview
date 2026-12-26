@@ -113,6 +113,22 @@ After start, the service's ongoing healthcheck is the TCP dial alone, repeated o
 
 `ready` means the final server is accepting connections. It does not prove that the credentials in your Landofile match the users stored on the volume. The probe never authenticates. See [Recover when credentials don't match](#recover-when-credentials-dont-match).
 
+## Connect from another service
+
+Other services use the service name as the hostname. Hand them the connection URL:
+
+```yaml
+services:
+  web:
+    type: "node:22"
+    environment:
+      MONGO_URL: "{{ services.db.connectionUrl }}"
+  db:
+    type: mongodb
+```
+
+With the `creds.database` above, that's `mongodb://lando:lando@db:27017/catalog?authSource=admin`. MongoDB stores the user in its `admin` database, so clients need `authSource=admin`. To add options, append them with `&`: `{{ services.db.connectionUrl }}&appName=web`.
+
 ## Check database access
 
 Use the generated client to check access with your configured credentials:
@@ -125,13 +141,13 @@ The client uses your configured credentials. A successful ping returns `ok: 1`.
 
 ## Use your own mongod.conf
 
-Set `config.server` to an app-relative file when you need to tune the server:
+Set `configFiles.server` to an app-relative file when you need to tune the server:
 
 ```yaml
 services:
   db:
     type: mongodb
-    config:
+    configFiles:
       server: ./config/mongod.conf
 ```
 
@@ -162,10 +178,10 @@ services:
       - "0.5"
 ```
 
-Lando keeps the planned port and any `config.server` flag, then appends your
+Lando keeps the planned port and any `configFiles.server` flag, then appends your
 list. Do not put `--port`, `--config`, `-f`, or bind-IP flags in `extraArgs:`;
-set `port:` or `config.server` instead. Custom images and Compose builds reject
-the key.
+set `port:` or `configFiles.server` instead. Images other than the official `mongo` one
+and Compose builds reject the key.
 
 If you also set `command:` or `entrypoint:` on the service, yours wins. Lando
 never appends `--config` to a command you wrote yourself, so pass it in your
@@ -179,7 +195,7 @@ The default checks use a plain, credential-free, non-TLS connection to the servi
 services:
   db:
     type: mongodb
-    config:
+    configFiles:
       server: ./config/mongod.conf
     mounts:
       - type: bind
@@ -214,9 +230,9 @@ services:
     port: 27018
 ```
 
-Lando starts `mongod` with `--port 27018`, including when `config.server` is mounted. Other services connect to `db:27018`. The service exposes `LANDO_DB_PORT=27018`; `lando mongosh` and `lando db:*` commands use the planned port too. MongoDB has no daemon-native port environment variable.
+Lando starts `mongod` with `--port 27018`, including when `configFiles.server` is mounted. Other services connect to `db:27018`. The service exposes `LANDO_DB_PORT=27018`; `lando mongosh` and `lando db:*` commands use the planned port too. MongoDB has no daemon-native port environment variable.
 
-With `config.server` and no `port:`, Lando pins the default `27017` on its command line. With neither, Lando leaves the image's default command alone.
+With `configFiles.server` and no `port:`, Lando pins the default `27017` on its command line. With neither, Lando leaves the image's default command alone.
 
 If you author `command:` or `entrypoint:`, include `--port "{{ service.port }}"`
 in the launcher. Lando never appends the flag; the
@@ -267,7 +283,7 @@ After editing `creds`, run `lando start`. Lando applies the settings to the cata
 
 If start warns that it couldn't update the credentials, follow [Keep database credentials in sync](../tooling/db-creds-apply.mdx) to preview and apply a repair with `lando db:creds:apply`. Use `--admin-user` if you need to supply a different existing administrator login.
 
-`LANDO_DATABASE_ADMIN_SEED_UNAVAILABLE` means Lando skipped adopting `lando_admin` and tried the previous or desired root credentials instead. See [how to restore access to the seed](../tooling/db-creds-apply.mdx).
+`LANDO_DATABASE_ADMIN_SEED_UNAVAILABLE` means Lando skipped adopting `lando_admin` and tried the previous or desired root credentials instead. The warning names the path Lando refused and the fix. See [how to restore access to the seed](../tooling/db-creds-apply.mdx#preview-and-apply-a-repair-if-start-cant-authenticate).
 
 ## Pin a version
 

@@ -119,13 +119,14 @@ describe("lint:guides", () => {
     ]);
   });
   test.each([
-    ["e2e", "lando destroy -y", true],
+    ["e2e", "lando destroy -y", false],
+    ["e2e", "lando destroy -y --keep-data", true],
+    ["e2e", "lando app:destroy -y --keep-data", true],
     ["e2e", "lando destroy -y --volumes", false],
     ["e2e", "lando destroy -y --purge", false],
-    ["scenario", "lando destroy -y", false],
+    ["scenario", "lando destroy -y --keep-data", false],
   ] as const)("a %s scenario cleaning up with `%s` is reported: %p", (layer, destroy, reported) => {
-    // Each e2e run uses a fresh app root, so a plain destroy leaves volumes that the next run of
-    // the same app name fails to adopt. The fixture directory is absent; only this rule matters.
+    // Each e2e run uses a fresh app root, so it cannot adopt volumes left by an earlier run.
     const diagnostics = lintGuideContent(
       "core/test/lint/guides/e2e-destroy-volumes.mdx",
       [
@@ -156,8 +157,8 @@ describe("lint:guides", () => {
     );
   });
 
-  test("reports an e2e tab whose selected cleanup only plain-destroys", () => {
-    // The macos tab purges volumes, but the linux cell never runs it, so the linux cleanup
+  test("reports an e2e tab whose selected cleanup keeps data", () => {
+    // The macos tab deletes volumes, but the linux cell never runs it, so the linux cleanup
     // must be judged on its own steps instead of on the whole raw scenario.
     const diagnostics = lintGuideContent(
       "core/test/lint/guides/e2e-destroy-tabs.mdx",
@@ -178,7 +179,7 @@ describe("lint:guides", () => {
         '      <Tab name="linux">',
         '        <Step name="cleanup">',
         "          <Cleanup />",
-        '          <Run command="lando destroy -y" />',
+        '          <Run command="lando destroy -y --keep-data" />',
         "        </Step>",
         "      </Tab>",
         '      <Tab name="macos">',
@@ -198,8 +199,8 @@ describe("lint:guides", () => {
     expect(diagnostics).toEqual([expect.stringContaining(":17:11: guide.scenario.e2e-destroy-volumes:")]);
   });
 
-  test("accepts an e2e cleanup whose interpolated destroy resolves to --volumes", () => {
-    // The raw command names a variable, so only the resolved argv shows the purge flag.
+  test("reports an e2e cleanup whose interpolated destroy resolves to --keep-data", () => {
+    // The raw command names a variable, so only the resolved argv shows the retention flag.
     const diagnostics = lintGuideContent(
       "core/test/lint/guides/e2e-destroy-interpolated.mdx",
       [
@@ -215,7 +216,7 @@ describe("lint:guides", () => {
         '      <Run command="lando start" />',
         "    </Step>",
         '    <Step name="cleanup">',
-        '      <Variable name="destroy_flags" value="--volumes" />',
+        '      <Variable name="destroy_flags" value="--keep-data" />',
         "      <Cleanup />",
         '      <Run command="lando destroy -y {{destroy_flags}}" />',
         "    </Step>",
@@ -226,7 +227,7 @@ describe("lint:guides", () => {
     )
       .diagnostics.map(formatGuideLintDiagnostic)
       .filter((line) => line.includes("guide.scenario.e2e-destroy-volumes"));
-    expect(diagnostics).toEqual([]);
+    expect(diagnostics).toEqual([expect.stringContaining(":15:7: guide.scenario.e2e-destroy-volumes:")]);
   });
 
   test("reports a cleanup destroy when only a non-cleanup step purges volumes", () => {
@@ -251,7 +252,7 @@ describe("lint:guides", () => {
         "    </Step>",
         '    <Step name="cleanup">',
         "      <Cleanup />",
-        '      <Run command="lando destroy -y" />',
+        '      <Run command="lando destroy -y --keep-data" />',
         "    </Step>",
         "  </Scenario>",
         "</Guide>",
@@ -264,7 +265,7 @@ describe("lint:guides", () => {
   });
 
   test("reports only the running variant of an e2e guide whose sibling is skipped", () => {
-    // Both tabs plain-destroy, but the macos cell is skipped. Only the linux cell can be judged,
+    // Both tabs keep data, but the macos cell is skipped. Only the linux cell can be judged,
     // so the skipped cell must not add a second diagnostic.
     const diagnostics = lintGuideContent(
       "core/test/lint/guides/e2e-destroy-skipped-variant.mdx",
@@ -289,13 +290,13 @@ describe("lint:guides", () => {
         '      <Tab name="linux">',
         '        <Step name="cleanup">',
         "          <Cleanup />",
-        '          <Run command="lando destroy -y" />',
+        '          <Run command="lando destroy -y --keep-data" />',
         "        </Step>",
         "      </Tab>",
         '      <Tab name="macos">',
         '        <Step name="cleanup">',
         "          <Cleanup />",
-        '          <Run command="lando destroy -y" />',
+        '          <Run command="lando destroy -y --keep-data" />',
         "        </Step>",
         "      </Tab>",
         "    </Tabs>",
@@ -700,15 +701,11 @@ describe("lint:guides", () => {
     expect(await lintFixture("yaml-fence-nolint")).toEqual([]);
   });
 
-  test("reports Landofile flow-map parse errors on yaml fences", async () => {
+  test("reports Landofile parse errors inside a flow map on yaml fences", async () => {
     const diagnostics = await lintFixture("yaml-fence-flow-map");
 
     expect(diagnostics).toEqual([
-      [
-        "core/test/lint/guides/yaml-fence-flow-map.mdx:11:11: guide.yaml-fence.parse: Inline objects are not supported in Landofiles at line 2. Use an indented block mapping instead. Rewrite the flow mapping as a block mapping:",
-        "services:",
-        "  web: lando",
-      ].join("\n"),
+      'core/test/lint/guides/yaml-fence-flow-map.mdx:11:26: guide.yaml-fence.parse: YAML reads an unquoted {{ }} expression as a nested inline mapping. Quote the whole value: "{{ app.name }}"',
     ]);
   });
 

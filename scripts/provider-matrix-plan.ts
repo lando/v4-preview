@@ -29,17 +29,22 @@ export interface ProviderAcceptanceCheckPlan {
 export interface ProviderAcceptanceCellPlan {
   readonly id: ProviderAcceptanceCellId;
   readonly engine: string;
-  readonly runsOn: string;
+  readonly platform: "linux" | "darwin" | "win32";
+  /** GitHub-hosted runner. Absent when GitHub offers none that can run the cell. */
+  readonly runsOn?: string;
+  /** Repository variable that names a prepared runner. It wins over `runsOn`. */
+  readonly runnerVariable?: `PROVIDER_MATRIX_RUNNER_${string}`;
   readonly provider: ProviderId;
   readonly releaseBlocking: boolean;
   readonly installPodman6: boolean;
   readonly setup:
-    | "advisory"
+    | "app-lifecycle"
     | "docker-engine"
     | "docker-engine-latest"
     | "managed-lando"
     | "homebrew-podman"
-    | "machine-lifecycle";
+    | "machine-lifecycle"
+    | "podman-desktop";
   readonly requiredEnv?: string;
   readonly requiredEnvValue?: string;
   readonly requiredCommand?: {
@@ -47,7 +52,6 @@ export interface ProviderAcceptanceCellPlan {
     readonly defaultValue: string;
     readonly label: string;
   };
-  readonly advisorySkipReason?: string;
   readonly checks: readonly ProviderAcceptanceCheckPlan[];
 }
 
@@ -110,18 +114,18 @@ const landoChecks = [
   },
   {
     id: "lando-inspect-health",
-    label: "Health/readiness seam coverage through provider-lando fake API",
-    command: bunTest("plugins/provider-lando/test/inspect-health.test.ts"),
+    label: "Health/readiness seam coverage through the shared container runtime",
+    command: bunTest("container-runtime/test/inspect-health.test.ts"),
   },
   {
     id: "lando-image-resolution-pull",
-    label: "Image pull seam coverage through provider-lando fake API",
-    command: bunTest("plugins/provider-lando/test/image-pull.test.ts"),
+    label: "Image pull seam coverage through the shared container runtime",
+    command: bunTest("container-runtime/test/image-pull.test.ts"),
   },
   {
     id: "lando-volume-cleanup",
-    label: "Volume cleanup seam coverage through provider-lando fake API",
-    command: bunTest("plugins/provider-lando/test/volume-prune.test.ts"),
+    label: "Volume cleanup seam coverage through the shared container runtime",
+    command: bunTest("container-runtime/test/volume-prune.test.ts"),
   },
 ] as const satisfies readonly ProviderAcceptanceCheckPlan[];
 
@@ -140,6 +144,14 @@ const podmanChecks = [
     id: "podman-capabilities",
     label: "Podman provider capability declaration",
     command: bunTest("plugins/provider-podman/test/capabilities.test.ts"),
+  },
+] as const satisfies readonly ProviderAcceptanceCheckPlan[];
+
+const podmanDesktopChecks = [
+  {
+    id: "sdk-provider-contract",
+    label: "SDK provider contract against live Podman Desktop socket",
+    command: bunTest("plugins/provider-podman/test/desktop.integration.test.ts"),
   },
 ] as const satisfies readonly ProviderAcceptanceCheckPlan[];
 
@@ -195,6 +207,25 @@ export const DOCKER_LATEST_ASSERTED_CHECK_IDS: readonly string[] = dockerLatestF
   (check) => check.id,
 );
 
+const appLifecycleChecks = [
+  {
+    id: "app-lifecycle",
+    label: "Start, route, exec, share files, stop, restart, and destroy an app through the compiled CLI",
+    command: bunTest("core/test/live/native-app-lifecycle-live.integration.test.ts"),
+  },
+] as const satisfies readonly ProviderAcceptanceCheckPlan[];
+
+const macosDockerCell = {
+  platform: "darwin",
+  provider: "docker",
+  releaseBlocking: false,
+  installPodman6: false,
+  setup: "app-lifecycle",
+  requiredEnv: "LANDO_TEST_APP_LIFECYCLE",
+  requiredEnvValue: "docker",
+  checks: appLifecycleChecks,
+} as const satisfies Partial<ProviderAcceptanceCellPlan>;
+
 const dockerLatestChecks = [
   ...dockerChecks,
   ...dockerLatestFeatureChecks,
@@ -202,20 +233,15 @@ const dockerLatestChecks = [
 
 export const PROVIDER_ACCEPTANCE_CELLS: readonly ProviderAcceptanceCellPlan[] = [
   {
+    ...macosDockerCell,
     id: "docker-desktop-macos",
     engine: "Docker Desktop",
-    runsOn: "macos-15",
-    provider: "docker",
-    releaseBlocking: false,
-    installPodman6: false,
-    setup: "advisory",
-    advisorySkipReason:
-      "Docker Desktop requires a licensed desktop app and is not installed on GitHub-hosted macOS runners.",
-    checks: [],
+    runnerVariable: "PROVIDER_MATRIX_RUNNER_DOCKER_DESKTOP_MACOS",
   },
   {
     id: "docker-engine-linux",
     engine: "Docker Engine",
+    platform: "linux",
     runsOn: LINUX_X64_TEST_RUNNER,
     provider: "docker",
     releaseBlocking: true,
@@ -227,6 +253,7 @@ export const PROVIDER_ACCEPTANCE_CELLS: readonly ProviderAcceptanceCellPlan[] = 
   {
     id: "docker-engine-linux-latest",
     engine: "Docker Engine latest",
+    platform: "linux",
     runsOn: "ubuntu-26.04",
     provider: "docker",
     releaseBlocking: false,
@@ -238,19 +265,20 @@ export const PROVIDER_ACCEPTANCE_CELLS: readonly ProviderAcceptanceCellPlan[] = 
   {
     id: "podman-desktop-macos",
     engine: "Podman Desktop",
-    runsOn: "macos-15",
+    platform: "darwin",
+    runnerVariable: "PROVIDER_MATRIX_RUNNER_PODMAN_DESKTOP_MACOS",
     provider: "podman",
     releaseBlocking: false,
     installPodman6: false,
-    setup: "advisory",
-    advisorySkipReason:
-      "Podman Desktop is not installable in GitHub-hosted CI; run this cell on a prepared self-hosted runner.",
-    checks: [],
+    setup: "podman-desktop",
+    requiredEnv: "LANDO_TEST_PODMAN_DESKTOP_SOCKET",
+    checks: podmanDesktopChecks,
   },
   ...MACHINE_LIFECYCLE_ACCEPTANCE_CELLS,
   {
     id: "lando-podman6-linux",
     engine: "Lando managed Podman 6",
+    platform: "linux",
     runsOn: LINUX_X64_TEST_RUNNER,
     provider: "lando",
     releaseBlocking: true,
@@ -262,6 +290,7 @@ export const PROVIDER_ACCEPTANCE_CELLS: readonly ProviderAcceptanceCellPlan[] = 
   {
     id: "podman-podman6-linux",
     engine: "Podman 6",
+    platform: "linux",
     runsOn: LINUX_X64_TEST_RUNNER,
     provider: "podman",
     releaseBlocking: true,
@@ -271,27 +300,18 @@ export const PROVIDER_ACCEPTANCE_CELLS: readonly ProviderAcceptanceCellPlan[] = 
     checks: podmanChecks,
   },
   {
+    ...macosDockerCell,
     id: "lima-macos",
     engine: "Lima",
-    runsOn: "macos-15",
-    provider: "docker",
-    releaseBlocking: false,
-    installPodman6: false,
-    setup: "advisory",
-    advisorySkipReason:
-      "Lima provider coverage needs a prepared macOS runtime; GitHub-hosted runners do not ship a reusable Lima daemon.",
-    checks: [],
+    // GitHub's Apple silicon runners cannot start a Linux VM; its Intel runners can.
+    runsOn: "macos-15-intel",
+    runnerVariable: "PROVIDER_MATRIX_RUNNER_LIMA_MACOS",
   },
   {
+    ...macosDockerCell,
     id: "orbstack-macos",
     engine: "OrbStack",
-    runsOn: "macos-15",
-    provider: "docker",
-    releaseBlocking: false,
-    installPodman6: false,
-    setup: "advisory",
-    advisorySkipReason: "OrbStack is a macOS desktop runtime and is not installable in GitHub-hosted CI.",
-    checks: [],
+    runnerVariable: "PROVIDER_MATRIX_RUNNER_ORBSTACK_MACOS",
   },
 ] as const;
 

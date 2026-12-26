@@ -30,7 +30,7 @@ else {
             current.uid !== service.uid ||
             current.executable !== service.executable
           )
-            return { terminated: false };
+            return { state: "idle" as const };
           return Effect.runPromise(
             Effect.scoped(teardownRuntimeService({ paths })).pipe(Effect.timeout("5 seconds")),
           );

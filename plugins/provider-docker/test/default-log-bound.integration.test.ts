@@ -5,12 +5,13 @@ import { serviceContainerName } from "@lando/container-runtime/plan";
 import { resolveBuiltContainerHelperForTest } from "@lando/container-runtime/testing/exec-supervision";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
-import { PLAIN_DOCKER_TRANSPORT, makeDockerApiClient, layer as providerLayer } from "@lando/provider-docker";
+import { makeDockerApiClient, layer as providerLayer } from "@lando/provider-docker";
 import { AbsolutePath, AppId, type AppPlan, ProviderId, type ServicePlan } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
+import { liveDockerEndpoint } from "./support/live-endpoint.ts";
 
 const dockerHost = process.env.LANDO_TEST_DOCKER_SOCKET || undefined;
 const fixtureId = `default-log-bound-${crypto.randomUUID()}`;
@@ -60,12 +61,12 @@ describe("docker default log bound", () => {
   test.skipIf(dockerHost === undefined)(
     "Docker keeps three 10 MB log files for a service that authors no logging",
     async () => {
-      const api = makeDockerApiClient({ host: dockerHost ?? "", transport: PLAIN_DOCKER_TRANSPORT });
+      const api = makeDockerApiClient(liveDockerEndpoint(dockerHost ?? ""));
       const request = api.request;
       if (request === undefined) throw new TypeError("Expected a Docker request client");
       const provider = await liveProvider(api);
-      await Effect.runPromise(Effect.scoped(provider.apply(plan, { reconcile: true })));
       try {
+        await Effect.runPromise(Effect.scoped(provider.apply(plan, { reconcile: true })));
         const response = await Effect.runPromise(
           request({ method: "GET", path: `/containers/${serviceContainerName(plan, web.name)}/json` }),
         );
@@ -79,7 +80,7 @@ describe("docker default log bound", () => {
       } finally {
         await Effect.runPromise(
           provider
-            .bringDown({ app: appId }, { containers: "remove", volumes: true })
+            .bringDown({ app: appId, plan }, { containers: "remove", volumes: true })
             .pipe(Effect.provide(makeTestStateStore().layer)),
         );
       }
@@ -90,7 +91,7 @@ describe("docker default log bound", () => {
   test.skipIf(dockerHost === undefined)(
     "a helper run returns all of its stdout when it writes more than the service log bound",
     async () => {
-      const api = makeDockerApiClient({ host: dockerHost ?? "", transport: PLAIN_DOCKER_TRANSPORT });
+      const api = makeDockerApiClient(liveDockerEndpoint(dockerHost ?? ""));
       const request = api.request;
       if (request === undefined) throw new TypeError("Expected a Docker request client");
       const pull = await Effect.runPromise(

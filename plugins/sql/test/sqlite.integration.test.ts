@@ -1,9 +1,10 @@
-import { expect, test } from "bun:test";
+import { expect, onTestFinished, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, statSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sqliteHelperImage } from "@lando/container-runtime/data-plane";
+import { sqliteSnapshotStore } from "@lando/data-mover/snapshot-paths";
 import { makeLandoPaths } from "@lando/paths";
 import {
   SqlCommandFailedError,
@@ -18,9 +19,8 @@ import * as DiskStateStore from "@lando/state-store/service";
 import { Cause, DateTime, Effect, Exit, Layer, Option } from "effect";
 
 import type { SqlCommandDeps } from "../src/command-types.ts";
-import { packSqliteTar, unpackSqliteTar } from "../src/sqlite-archive.ts";
+import { packSqliteTarFile, unpackSqliteTarFile } from "../src/sqlite-archive.ts";
 import { isSqliteDatabaseHeader } from "../src/sqlite-header.ts";
-import { sqliteSnapshotStore } from "../src/sqlite-path.ts";
 import { cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";
 import { executeSqliteCommand } from "./support/sqlite-command.ts";
 import { openSqliteSidecar } from "./support/sqlite-sidecar.ts";
@@ -62,6 +62,11 @@ const docker = async (
     proc.exited,
   ]);
   return { stdout, stderr, exitCode };
+};
+
+const cleanUp = async (args: ReadonlyArray<string>) => {
+  const { exitCode, stderr } = await docker(args);
+  expect(exitCode, stderr).toBe(0);
 };
 
 const runEphemeral = (spec: EphemeralRunSpec): Effect.Effect<ExecResult, unknown> =>
@@ -185,10 +190,12 @@ test.skipIf(dockerHost === undefined)(
 
       const snapshotBytes = new Uint8Array(await Bun.file(join(dir, "snap.sqlite")).arrayBuffer());
       expect(isSqliteDatabaseHeader(snapshotBytes)).toBe(true);
-      const archive = packSqliteTar(snapshotBytes);
-      const restored = unpackSqliteTar(archive);
-      expect(restored).toEqual(snapshotBytes);
-      await writeFile(join(dir, "restored.sqlite"), restored ?? new Uint8Array());
+      const archive = join(dir, "snap.tar.zst");
+      await Effect.runPromise(packSqliteTarFile(join(dir, "snap.sqlite"), archive, "tar.zst"));
+      await Effect.runPromise(unpackSqliteTarFile(archive, join(dir, "restored.sqlite"), "tar.zst"));
+      expect(new Uint8Array(await Bun.file(join(dir, "restored.sqlite")).arrayBuffer())).toEqual(
+        snapshotBytes,
+      );
 
       const count = await docker([
         "run",
@@ -249,6 +256,10 @@ test.skipIf(dockerHost === undefined)(
     ]);
     expect(sourceContainer.exitCode).toBe(0);
     sourceContainerId = sourceContainer.stdout.trim();
+    // Setup below can still fail before the main cleanup block is entered.
+    onTestFinished(async () => {
+      await cleanUp(["rm", "-f", sourceContainerId]);
+    });
 
     const setAppOwner = await docker([
       "run",
@@ -385,7 +396,7 @@ test.skipIf(dockerHost === undefined)(
       await Effect.runPromise(
         executeSqliteCommand(
           deps,
-          { action: "import", yes: true, file: join(appDir, "seed.sql") },
+          { action: "import", file: join(appDir, "seed.sql") },
           {
             kind: "file",
             name: "appserver",
@@ -400,7 +411,7 @@ test.skipIf(dockerHost === undefined)(
       await Effect.runPromise(
         executeSqliteCommand(
           deps,
-          { action: "snapshot", yes: true },
+          { action: "snapshot" },
           {
             kind: "file",
             name: "appserver",
@@ -413,7 +424,7 @@ test.skipIf(dockerHost === undefined)(
       await Effect.runPromise(
         executeSqliteCommand(
           deps,
-          { action: "snapshot", yes: true },
+          { action: "snapshot" },
           {
             kind: "file",
             name: "appserver",
@@ -432,7 +443,7 @@ test.skipIf(dockerHost === undefined)(
       await Effect.runPromise(
         executeSqliteCommand(
           deps,
-          { action: "import", yes: true, file: join(appDir, "replace.sql") },
+          { action: "import", file: join(appDir, "replace.sql") },
           {
             kind: "file",
             name: "appserver",
@@ -467,7 +478,7 @@ test.skipIf(dockerHost === undefined)(
 
       const binaryFile = join(appDir, "copy.sqlite");
       const binaryExport = await Effect.runPromise(
-        executeSqliteCommand(deps, { action: "export", file: binaryFile, yes: false }, target),
+        executeSqliteCommand(deps, { action: "export", file: binaryFile }, target),
       );
       expect(binaryExport.format).toBe("sqlite");
       expect(
@@ -475,7 +486,7 @@ test.skipIf(dockerHost === undefined)(
       ).toBe(true);
       expect((await query("UPDATE items SET name='changed-before-binary-import';")).exitCode).toBe(0);
       const binaryImport = await Effect.runPromise(
-        executeSqliteCommand(deps, { action: "import", file: binaryFile, yes: true }, target),
+        executeSqliteCommand(deps, { action: "import", file: binaryFile }, target),
       );
       expect(binaryImport.format).toBe("sqlite");
       const binaryRows = await query(
@@ -497,7 +508,6 @@ test.skipIf(dockerHost === undefined)(
           deps,
           {
             action: "import",
-            yes: true,
             file: rawGzip,
           },
           target,
@@ -516,14 +526,13 @@ test.skipIf(dockerHost === undefined)(
         ".shell printf corrupted > /app/data/app.sqlite\nATTACH '/app/data/app.sqlite' AS live; DROP TABLE live.items;\n",
       );
       const capturedBeforeBadDump = Array.from(
-        new Bun.Glob("sqlite-*/*.tar").scanSync({ cwd: paths.ownerSnapshotsDir(identity.ownerKey) }),
+        new Bun.Glob("sqlite-*/*.tar.zst").scanSync({ cwd: paths.ownerSnapshotsDir(identity.ownerKey) }),
       ).length;
       const rejectedDump = await Effect.runPromiseExit(
         executeSqliteCommand(
           deps,
           {
             action: "import",
-            yes: true,
             file: destructiveDump,
           },
           target,
@@ -540,7 +549,7 @@ test.skipIf(dockerHost === undefined)(
       expect((await query("SELECT name FROM items;")).stdout.trim()).toBe("second");
       expect(
         Array.from(
-          new Bun.Glob("sqlite-*/*.tar").scanSync({ cwd: paths.ownerSnapshotsDir(identity.ownerKey) }),
+          new Bun.Glob("sqlite-*/*.tar.zst").scanSync({ cwd: paths.ownerSnapshotsDir(identity.ownerKey) }),
         ).length,
       ).toBe(capturedBeforeBadDump);
 
@@ -571,9 +580,7 @@ test.skipIf(dockerHost === undefined)(
         expect(objects.exitCode).toBe(0);
         const otherDatabase = join(appDir, "other.sqlite");
         await writeFile(otherDatabase, "another database remains untouched");
-        const reset = await Effect.runPromise(
-          executeSqliteCommand(resetDeps, { action: "reset", yes: true }, target),
-        );
+        const reset = await Effect.runPromise(executeSqliteCommand(resetDeps, { action: "reset" }, target));
         expect(reset.recoverySnapshotId).toBeString();
         expect(competingWrites).toHaveLength(1);
         expect(competingWrites[0]).not.toBe(0);
@@ -608,7 +615,7 @@ test.skipIf(dockerHost === undefined)(
               ...deps,
               resolveSnapshot: () => Effect.succeed(recovery),
             },
-            { action: "restore", yes: true, snapshotId: recoveryId },
+            { action: "restore", snapshotId: recoveryId },
             target,
           ),
         );
@@ -642,7 +649,7 @@ test.skipIf(dockerHost === undefined)(
             ...deps,
             sqlite: { ...sqlite, stateStore: failedCatalogStore },
           },
-          { action: "reset", yes: true },
+          { action: "reset" },
           target,
         ),
       );
@@ -660,7 +667,7 @@ test.skipIf(dockerHost === undefined)(
         }),
       );
       expect(preservedPayloads.length).toBeGreaterThan(0);
-      expect(catalogError.recoveryFile?.endsWith(".tar")).toBe(true);
+      expect(catalogError.recoveryFile?.endsWith(".tar.zst")).toBe(true);
       if (catalogError.recoveryFile === undefined) throw new Error("Missing retained archive path");
       expect(await Bun.file(catalogError.recoveryFile).exists()).toBe(true);
       expect((await query("SELECT name FROM items;")).stdout.trim()).toBe("second");
@@ -686,7 +693,7 @@ test.skipIf(dockerHost === undefined)(
               },
             },
           },
-          { action: "reset", yes: true },
+          { action: "reset" },
           target,
         ),
       );
@@ -736,11 +743,7 @@ test.skipIf(dockerHost === undefined)(
             await Bun.sleep(10);
           }
           const refused = await Effect.runPromiseExit(
-            executeSqliteCommand(
-              deps,
-              Object.assign({ action: "reset" as const, yes: true }, { force: true }),
-              target,
-            ),
+            executeSqliteCommand(deps, Object.assign({ action: "reset" as const }, { force: true }), target),
           );
           expect(Exit.isFailure(refused)).toBe(true);
           if (!Exit.isFailure(refused)) throw new Error("Reset must refuse an external writer");
@@ -762,7 +765,6 @@ test.skipIf(dockerHost === undefined)(
       }
     } finally {
       cleanupSqlTestDeps();
-      if (sourceContainerId.length > 0) await docker(["rm", "-f", sourceContainerId]);
       await docker([
         "run",
         "--rm",
@@ -794,6 +796,13 @@ test.skipIf(dockerHost === undefined)(
     const landoRoot = await mkdtemp(join(tmpdir(), "lando-sqlite-subpath-data-"));
     const volume = `lando-sqlite-subpath-${crypto.randomUUID()}`;
     let sourceContainerId = "";
+    onTestFinished(async () => {
+      try {
+        if (sourceContainerId.length > 0) await cleanUp(["rm", "-f", sourceContainerId]);
+      } finally {
+        await cleanUp(["volume", "rm", "-f", volume]);
+      }
+    });
     const inspect = () =>
       Effect.succeed({
         status: "stopped" as const,
@@ -946,14 +955,10 @@ test.skipIf(dockerHost === undefined)(
         family: "sqlite" as const,
         path: "data/selected/site.sqlite",
       };
-      const snapshot = await Effect.runPromise(
-        executeSqliteCommand(deps, { action: "snapshot", yes: true }, target),
-      );
+      const snapshot = await Effect.runPromise(executeSqliteCommand(deps, { action: "snapshot" }, target));
       expect(snapshot.snapshotId).toBeString();
       await rootSentinel();
-      const reset = await Effect.runPromise(
-        executeSqliteCommand(deps, { action: "reset", yes: true }, target),
-      );
+      const reset = await Effect.runPromise(executeSqliteCommand(deps, { action: "reset" }, target));
       expect(reset.recoverySnapshotId).toBeString();
       expect(
         (
@@ -970,7 +975,7 @@ test.skipIf(dockerHost === undefined)(
         "CREATE TABLE marker(value TEXT); INSERT INTO marker VALUES('selected-imported');",
       );
       const imported = await Effect.runPromise(
-        executeSqliteCommand(deps, { action: "import", yes: true, file: importedSql }, target),
+        executeSqliteCommand(deps, { action: "import", file: importedSql }, target),
       );
       expect(imported.recoverySnapshotId).toBeString();
       expect((await query("/volume/selected/site.sqlite", "SELECT value FROM marker;")).stdout.trim()).toBe(
@@ -992,7 +997,6 @@ test.skipIf(dockerHost === undefined)(
           { ...deps, resolveSnapshot: () => Effect.succeed(source) },
           {
             action: "restore",
-            yes: true,
             snapshotId,
           },
           target,
@@ -1015,7 +1019,7 @@ test.skipIf(dockerHost === undefined)(
             ...deps,
             plan: { ...deps.plan, services: { appserver: readOnlyService } },
           },
-          { action: "reset", yes: true },
+          { action: "reset" },
           target,
         ),
       );
@@ -1029,8 +1033,6 @@ test.skipIf(dockerHost === undefined)(
       await rootSentinel();
     } finally {
       cleanupSqlTestDeps();
-      if (sourceContainerId.length > 0) await docker(["rm", "-f", sourceContainerId]);
-      await docker(["volume", "rm", "-f", volume]);
       await rm(appDir, { recursive: true, force: true });
       await rm(landoRoot, { recursive: true, force: true });
     }

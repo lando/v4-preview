@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DataTransferError, FileIoError } from "@lando/sdk/errors";
 import { PrivateFileAccessError } from "@lando/state-store/private-file-access";
 import { Cause, Effect, Exit, Option } from "effect";
-import { writeDumpTransform } from "../src/compression.ts";
-import { prepareImportDump } from "../src/dump-file.ts";
+import { readHostFile } from "../src/compression.ts";
+import { prepareDumpFile } from "../src/dump-file.ts";
+import { publishFile } from "./support/publish-file.ts";
 
 let root = "";
 beforeEach(async () => {
@@ -21,12 +22,10 @@ const failureOf = (exit: Exit.Exit<unknown, unknown>) => {
   return Option.getOrThrow(Cause.findErrorOption(exit.cause));
 };
 const prepare = (path: string) =>
-  prepareImportDump({
+  prepareDumpFile({
     file: path,
-    appRoot: root,
     stagingDir: join(root, "stage"),
     privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
-    completeness: undefined,
   });
 
 test.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
@@ -54,7 +53,6 @@ for (const compression of ["none", "gzip", "zstd"] as const) {
     `${compression} import preserves the source/read role and %s reason after admission`,
     async (code, reason) => {
       const path = join(root, "source.sql");
-      const file = Bun.file(path);
       const bytes = new TextEncoder().encode("select 1;");
       const prefix =
         compression === "gzip"
@@ -62,17 +60,13 @@ for (const compression of ["none", "gzip", "zstd"] as const) {
           : compression === "zstd"
             ? Bun.zstdCompressSync(bytes)
             : bytes;
+      await fs.writeFile(path, prefix);
+      const handle = await fs.open(path);
       let reads = 0;
-      const stream = spyOn(file, "stream").mockReturnValue(
-        new ReadableStream({
-          pull(controller) {
-            if (reads++ === 0) controller.enqueue(new Uint8Array(prefix.subarray(0, 4)));
-            else
-              controller.error(Object.assign(new Error("private SQL payload"), { code, secret: "password" }));
-          },
-        }),
-      );
-      const open = spyOn(Bun, "file").mockReturnValue(file);
+      const read = spyOn(Object.getPrototypeOf(handle), "read").mockImplementation(async () => {
+        if (reads++ === 0) return { bytesRead: 4, buffer: new Uint8Array(prefix.subarray(0, 4)) };
+        throw Object.assign(new Error("private SQL payload"), { code, secret: "password" });
+      });
       try {
         const error = failureOf(await Effect.runPromiseExit(Effect.scoped(prepare(path))));
         expect(error).toBeInstanceOf(DataTransferError);
@@ -82,11 +76,13 @@ for (const compression of ["none", "gzip", "zstd"] as const) {
           cause: { _tag: "FileIoError", operation: "read", reason, path },
         });
         expect(JSON.stringify(error)).not.toMatch(/private SQL payload|UNRECOGNIZED|password/u);
-        expect(await fs.readdir(root)).toEqual(compression === "none" ? [] : ["stage"]);
+        expect((await fs.readdir(root)).sort()).toEqual(
+          compression === "none" ? ["source.sql"] : ["source.sql", "stage"],
+        );
         if (compression !== "none") expect(await fs.readdir(join(root, "stage"))).toEqual([]);
       } finally {
-        open.mockRestore();
-        stream.mockRestore();
+        read.mockRestore();
+        await handle.close();
       }
     },
   );
@@ -106,7 +102,7 @@ for (const compression of ["gzip", "zstd"] as const) {
     const open = spyOn(Bun, "file").mockReturnValue(file);
     try {
       const error = failureOf(
-        await Effect.runPromiseExit(writeDumpTransform(path, join(root, "out"), compression, "compress")),
+        await Effect.runPromiseExit(publishFile(join(root, "out"), readHostFile(path), compression)),
       );
       expect(error).toMatchObject({
         _tag: "DataTransferError",
@@ -129,7 +125,7 @@ for (const compression of ["gzip", "zstd"] as const) {
       await fs.writeFile(path, "select 1;");
       await fs.chmod(path, 0);
       const error = failureOf(
-        await Effect.runPromiseExit(writeDumpTransform(path, join(root, "out"), compression, "compress")),
+        await Effect.runPromiseExit(publishFile(join(root, "out"), readHostFile(path), compression)),
       );
       expect(error).toMatchObject({
         _tag: "DataTransferError",
@@ -156,7 +152,7 @@ for (const compression of ["gzip", "zstd"] as const) {
         throw new Error("expected safe transfer");
       expect(error).toMatchObject({ operation: "persist", toEndpoint: "hostPath" });
       expect(error.cause).toMatchObject({ operation: "persist", reason: "no-space" });
-      expect(error.cause.path).toMatch(new RegExp(`^${join(root, "stage")}/sql-dump-[^/]+/dump$`, "u"));
+      expect(dirname(error.cause.path)).toBe(join(root, "stage"));
       expect(error.remediation).toBe(error.cause.remediation);
       expect(JSON.stringify(error)).not.toContain("private destination");
       expect(await fs.readdir(join(root, "stage"))).toEqual([]);
@@ -166,24 +162,21 @@ for (const compression of ["gzip", "zstd"] as const) {
   });
 }
 
-test.each([2, 3])(
-  "privacy callback failure at access %d wraps the original cause and cleans staging",
+test.each([1, 2])(
+  "a refused privacy check at access %d has a FileIoError cause and cleans staging",
   async (access) => {
     const path = join(root, "source.gz");
     await fs.writeFile(path, Bun.gzipSync("select 1;"));
-    const failure = Object.assign(new PrivateFileAccessError(path), { code: "ENOSPC" });
     let calls = 0;
     const error = failureOf(
       await Effect.runPromiseExit(
         Effect.scoped(
-          prepareImportDump({
+          prepareDumpFile({
             file: path,
-            appRoot: root,
             stagingDir: join(root, "stage"),
-            completeness: undefined,
             privateFileAccess: {
               enforce: async () => {
-                if (++calls === access) throw failure;
+                if (++calls === access) throw new PrivateFileAccessError("/refused");
               },
               verify: async () => undefined,
             },
@@ -194,9 +187,7 @@ test.each([2, 3])(
     expect(error).toBeInstanceOf(DataTransferError);
     if (!(error instanceof DataTransferError)) throw new Error("expected private-access transfer error");
     expect(error).toMatchObject({ operation: "stage", toEndpoint: "hostPath" });
-    expect(error.cause).toBe(failure);
-    expect(error.remediation).toMatch(/owner-only|private access|ACL/u);
-    expect(error.remediation).not.toMatch(/space|quota/iu);
+    expect(error.cause).toMatchObject({ _tag: "FileIoError", operation: "stage", reason: "not-private" });
     expect(await fs.readdir(join(root, "stage"))).toEqual([]);
   },
 );

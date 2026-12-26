@@ -59,13 +59,13 @@ export const primaryPortSelector =
 export const applicationAuthority = (
   contract: ListenerContract & Pick<Required<ListenerContract>, "variables">,
   port: number,
-  service: Pick<ServiceConfig, "command" | "entrypoint">,
+  keepAlive: boolean,
 ): AuthorityOf<"application"> => ({
   owner: "application",
   daemon: contract.daemon,
   port: PortNumber.make(port),
   variables: [...contract.variables],
-  ...(service.command === undefined && service.entrypoint === undefined ? { keepAlive: true } : {}),
+  ...(keepAlive ? { keepAlive: true } : {}),
 });
 
 /** An authored command or entrypoint replaced the launcher that set the listener. */
@@ -79,7 +79,7 @@ export const launcherAuthority = (
   setting: contract.launcher.setting(port),
 });
 
-/** A custom image or build owns the configuration that sets the listener. */
+/** An authored image, build, or mounted file owns the configuration that sets the listener. */
 export const imageAuthority = (
   contract: ListenerContract & Pick<Required<ListenerContract>, "image">,
   port: number,

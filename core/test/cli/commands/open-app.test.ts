@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-
 import { realpath } from "node:fs/promises";
 import { invokeOperation } from "@lando/core/cli/operations";
 import { HostProxyOpenerError } from "@lando/engine/services/host-opener";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
+import { stripAnsi } from "@lando/renderer/console-layout";
 import { OpenTargetUnresolvedError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -113,7 +113,7 @@ const layers = (rec: ReturnType<typeof record>) =>
         forProfile: () =>
           Effect.succeed({
             redactString: (t: string) => `RED(${t})`,
-            redactPrefix: (t: string) => `RED(${t})`,
+            redactPrefix: (t: string) => ({ text: `RED(${t})`, open: undefined }),
             redactValue: (v) => v,
           }),
       }),
@@ -249,9 +249,8 @@ describe("openForPlan", () => {
         Layer.succeed(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            resolveAppliedPlan: () => Effect.succeed(plan),
             appliedPlansFor: () => Effect.succeed([plan]),
-            resolveTeardownEvidence: () => Effect.succeed({ kind: "applied" as const, plan }),
+            appliedState: () => Effect.succeed({ kind: "applied" as const, plan }),
             list: Effect.succeed([providerId]),
             select: () => Effect.succeed(provider),
           }),
@@ -613,7 +612,9 @@ describe("renderOpenAppResult", () => {
   test("local *.lndo.site URLs get a QR only when --qr is set", () => {
     const withoutFlag = renderOpenAppResult(printed, tty);
     const withFlag = renderOpenAppResult(printed, tty, { qr: true });
-    expect(withoutFlag).toBe("Resolved:\nweb\thttps://web.myapp.lndo.site\n");
+    expect(stripAnsi(withoutFlag)).toContain("╭─ URLs for myapp");
+    expect(stripAnsi(withoutFlag)).toContain("https://web.myapp.lndo.site");
+    expect(withoutFlag).not.toContain(qrFor("https://web.myapp.lndo.site").trimEnd());
     expect(withFlag.startsWith(withoutFlag)).toBe(true);
     expect(withFlag).toContain(qrFor("https://web.myapp.lndo.site").trimEnd());
   });
@@ -625,7 +626,7 @@ describe("renderOpenAppResult", () => {
       ...printed,
       targets: [{ service: "web", hostname: "web.dev.example.test", scheme: "https" as const, url }],
     };
-    const context = { ...tty, proxyDefaultDomain: "dev.example.test" };
+    const context = { ...tty, routerDefaultDomain: "dev.example.test" };
     // When
     const output = renderOpenAppResult(result, context, { qr: true });
     // Then
@@ -644,7 +645,9 @@ describe("renderOpenAppResult", () => {
         },
       ],
     };
-    expect(renderOpenAppResult(loopback, tty)).toBe("Resolved:\nweb\thttp://127.0.0.1:8080\n");
+    const withoutFlag = renderOpenAppResult(loopback, tty);
+    expect(stripAnsi(withoutFlag)).toContain("http://127.0.0.1:8080");
+    expect(withoutFlag).not.toContain(qrFor("http://127.0.0.1:8080").trimEnd());
     expect(renderOpenAppResult(loopback, tty, { qr: true })).toContain(
       qrFor("http://127.0.0.1:8080").trimEnd(),
     );
@@ -673,11 +676,15 @@ describe("renderOpenAppResult", () => {
         },
       ],
     };
-    expect(renderOpenAppResult(localhost, tty)).toBe("Resolved:\nweb\thttp://localhost:8080\n");
+    const localhostPlain = renderOpenAppResult(localhost, tty);
+    expect(stripAnsi(localhostPlain)).toContain("http://localhost:8080");
+    expect(localhostPlain).not.toContain(qrFor("http://localhost:8080").trimEnd());
     expect(renderOpenAppResult(localhost, tty, { qr: true })).toContain(
       qrFor("http://localhost:8080").trimEnd(),
     );
-    expect(renderOpenAppResult(ipv6, tty)).toBe("Resolved:\nweb\thttp://[::1]:8080\n");
+    const ipv6Plain = renderOpenAppResult(ipv6, tty);
+    expect(stripAnsi(ipv6Plain)).toContain("http://[::1]:8080");
+    expect(ipv6Plain).not.toContain(qrFor("http://[::1]:8080").trimEnd());
     expect(renderOpenAppResult(ipv6, tty, { qr: true })).toContain(qrFor("http://[::1]:8080").trimEnd());
   });
 
@@ -704,9 +711,9 @@ describe("renderOpenAppResult", () => {
         },
       ],
     };
-    const heading = "Resolved:\nweb\thttps://web.myapp.lndo.site\napi\thttps://api.myapp.lndo.site\n";
+    const base = renderOpenAppResult(result, tty);
     expect(renderOpenAppResult(result, tty, { qr: true })).toBe(
-      `${heading}${qrFor("https://web.myapp.lndo.site")}${qrFor("https://api.myapp.lndo.site")}`,
+      `${base}${qrFor("https://web.myapp.lndo.site")}${qrFor("https://api.myapp.lndo.site")}`,
     );
   });
 
@@ -723,7 +730,10 @@ describe("renderOpenAppResult", () => {
         },
       ],
     };
-    expect(renderOpenAppResult(result, tty, { qr: true })).toBe(`Resolved:\nweb\t${overlong}\n`);
+    const withoutQr = renderOpenAppResult(result, tty);
+    const withQr = renderOpenAppResult(result, tty, { qr: true });
+    expect(withQr).toBe(withoutQr);
+    expect(stripAnsi(withQr).replace(/\n│\s*/gu, "")).toContain(overlong);
   });
 
   test("--qr stays URL-only in JSON format", () => {

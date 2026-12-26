@@ -5,6 +5,7 @@ import { isErrnoCode } from "@lando/sdk/errors";
 import { syncDirectory } from "@lando/state-store/atomic";
 import { realpathOrDeepestExisting } from "@lando/state-store/paths";
 import { type PrivateFileAccess, PrivateFileAccessError } from "@lando/state-store/private-file-access";
+import { readFileAccess } from "@lando/state-store/replaced-access";
 import { Effect } from "effect";
 import { type ManagedFileTransactionError, batchError, batchIO } from "./batch-error.ts";
 import { bumpGeneration, openBatchJournal, removeStagingWorkspace } from "./batch-journal.ts";
@@ -141,6 +142,9 @@ export const publishSingleFile = Effect.fn("ManagedFile.publishSingleFile")(func
             })
           : undefined;
 
+        const replaced =
+          before.present && request.secret !== true ? await readFileAccess(absolutePath) : undefined;
+
         const recheckBeforePublish = async (): Promise<void> => {
           const rechecked = await resolveContainedPath({
             root,
@@ -166,6 +170,7 @@ export const publishSingleFile = Effect.fn("ManagedFile.publishSingleFile")(func
             prefix: `.lando-tmp.${basename(absolutePath)}`,
             bytes: afterBytes,
             mode: targetMode,
+            replaced,
             ownerPrivate,
             privateFileAccess: request.privateFileAccess,
           });
@@ -190,6 +195,7 @@ export const publishSingleFile = Effect.fn("ManagedFile.publishSingleFile")(func
             prefix: `.lando-tmp.${basename(absolutePath)}`,
             bytes: afterBytes,
             mode: targetMode,
+            replaced,
             ownerPrivate,
             privateFileAccess: request.privateFileAccess,
           });

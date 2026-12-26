@@ -68,7 +68,6 @@ describe("AppPlanner image-renumber realization", () => {
         appRoot,
         Schema.decodeUnknownSync(LandofileShape)({
           name: "renumber-app",
-          runtime: 4,
           services: { web: { type: "php:8.3" } },
         }),
       );
@@ -97,7 +96,6 @@ describe("AppPlanner image-renumber realization", () => {
         appRoot,
         Schema.decodeUnknownSync(LandofileShape)({
           name: "renumber-app",
-          runtime: 4,
           services: { web: { type: "php:8.3", projectUser: false } },
         }),
       );

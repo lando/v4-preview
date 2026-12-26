@@ -21,7 +21,7 @@ import {
 } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 import { type AppliedPlanCacheOptions, makeAppliedPlanCache } from "./applied-plan-cache.ts";
-import { adoptLegacyDataRoot } from "./data-root-adoption.ts";
+import { adoptLegacyDataRoot, judgeLegacyDataRoot } from "./data-root-adoption.ts";
 import { refuseOtherAppsResources } from "./foreign-owner.ts";
 import { volumeCoordinationKey } from "./native-volume-identity.ts";
 import { removeOrphanedNetworks } from "./orphaned-networks.ts";
@@ -57,15 +57,16 @@ export const providerHostInputs = Effect.gen(function* () {
   const assets = yield* ContainerHelperAssets;
   const appPlanSanitizer = yield* AppPlanSanitizer;
   const eventService = yield* Effect.serviceOption(EventService);
+  const withHostEnv = (use: typeof assets.resolve): typeof assets.resolve =>
+    hostEnv === undefined
+      ? use
+      : (target) => use(target).pipe(Effect.provideService(HostEnvironment, hostEnv));
   return {
     paths,
     platform: paths.platform,
     env: hostEnv ?? process.env,
-    resolveContainerHelper:
-      hostEnv === undefined
-        ? assets.resolve
-        : (target: Parameters<typeof assets.resolve>[0]) =>
-            assets.resolve(target).pipe(Effect.provideService(HostEnvironment, hostEnv)),
+    locateContainerHelper: withHostEnv(assets.locate),
+    resolveContainerHelper: withHostEnv(assets.resolve),
     sanitizeAppliedPlan: appPlanSanitizer.sanitizeForPersistence,
     ...Option.match(eventService, { onNone: () => ({}), onSome: (eventService) => ({ eventService }) }),
   };
@@ -108,9 +109,20 @@ const makeOwnership = (options: ProviderPlanStateOptions) => {
         ),
     });
   });
+  /** The receipts a launch would judge containers and networks with, once it has adopted them. */
+  const previewReceipts = Effect.fnUntraced(function* (plan: AppPlanBase, previous: AppPlanBase | undefined) {
+    const recorded = yield* receiptsFor(plan);
+    const request = options.api?.request;
+    if (request === undefined) return recorded;
+    const adoption = yield* judgeLegacyDataRoot(plan, previous, { request, store });
+    // Only a launch can compare a volume with the generation Lando initialized.
+    const adopted = adoption?.batch.receipts.filter(({ kind }) => kind !== "volume") ?? [];
+    return [...recorded, ...adopted];
+  });
   return {
     ...store,
     adopt,
+    previewReceipts,
     receiptsFor,
     receiptsAt,
     prepare: Effect.fn("ProviderOwnership.prepare")(function* (plan: AppPlanBase, previous?: AppPlanBase) {
@@ -170,7 +182,7 @@ const makeProviderBringDown =
         readonly app: AppId;
         readonly plan: AppPlanBase;
         readonly options: BringDownOptions;
-        /** The same app's recorded plan; it supplies dependency edges only, never extra services. */
+        /** The same app's recorded plan; it supplies edges and network users only, never extra services. */
         readonly recordedPlan?: AppPlanBase;
       },
       /** Runs after the containers were brought down, before applied state is forgotten. */
@@ -197,6 +209,7 @@ const makeProviderBringDown =
         ...containerRuntime,
         ...(options.endpointNamespace === undefined ? {} : { endpointNamespace: options.endpointNamespace }),
         volumes: bringDownOptions.volumes,
+        ...(bringDownOptions.removeState === undefined ? {} : { removeState: bringDownOptions.removeState }),
         ...(bringDownOptions.purgeCaches === undefined ? {} : { purgeCaches: bringDownOptions.purgeCaches }),
       });
       yield* afterContainers;

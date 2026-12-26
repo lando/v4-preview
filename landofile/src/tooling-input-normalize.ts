@@ -9,7 +9,7 @@ import {
   ToolingInputRevision,
   type ValidationIssue,
 } from "@lando/sdk/schema";
-import { isSecretEnvName } from "@lando/sdk/secrets";
+import { isSecretInputName } from "@lando/sdk/secrets";
 import { Result } from "effect";
 import {
   type ToolingInspection,
@@ -24,6 +24,7 @@ export const inspectToolingInput = (authored: {
   readonly flags?: Readonly<Record<string, ToolingFlagShape>>;
   readonly args?: Readonly<Record<string, ToolingArgShape>>;
   readonly arguments?: false;
+  readonly destructive?: boolean;
 }): ToolingInspection<ToolingInputDeclaration> => {
   const issues: ValidationIssue[] = [];
   const report = (...args: Parameters<typeof toolingIssue>) => {
@@ -34,7 +35,7 @@ export const inspectToolingInput = (authored: {
   const names = new Set(entries.map(([key]) => key));
   const aliases = new Map<string, string>();
   for (const [key, flag] of entries) {
-    const sensitive = flag.sensitive === true || isSecretEnvName(key);
+    const sensitive = flag.sensitive === true || isSecretInputName(key);
     for (const field of ["default", "choices"] as const) {
       if (sensitive && flag[field] !== undefined) report(["flags", key, field], `sensitive-${field}`);
     }
@@ -93,7 +94,7 @@ export const inspectToolingInput = (authored: {
   const args: NormalizedToolingArg[] = [];
   const orders = new Set<number>();
   for (const [index, [key, arg]] of argEntries.entries()) {
-    const sensitive = arg.sensitive === true || isSecretEnvName(key);
+    const sensitive = arg.sensitive === true || isSecretInputName(key);
     for (const field of ["default", "choices"] as const) {
       if (sensitive && arg[field] !== undefined) report(["args", key, field], `sensitive-${field}`);
     }
@@ -131,6 +132,9 @@ export const inspectToolingInput = (authored: {
     if (optionalSeen && arg.required) report(["args", arg.name, "order"], "required-after-optional");
     optionalSeen ||= !arg.required;
   }
+  if (authored.destructive === true)
+    for (const group of ["flags", "args"] as const)
+      if (Object.hasOwn(authored[group] ?? {}, "yes")) report([group, "yes"], "destructive-yes");
   const acceptsArguments = authored.arguments !== false;
   const [first, ...rest] = issues;
   if (first !== undefined) return Result.fail([first, ...rest]);

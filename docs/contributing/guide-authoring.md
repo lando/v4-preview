@@ -129,8 +129,14 @@ What each part does:
   table output, because the table wraps at terminal width.
 - `<Cleanup />` marks a step to run once after the scenario's other steps, even
   on failure or interruption. Keep it in every scenario that creates an app.
-  For `layer="e2e"`, put `lando destroy -y --volumes` or `lando destroy -y --purge`
-  in the same step.
+  For `layer="e2e"`, put `lando destroy -y` in the same step. `--volumes`
+  makes the default deletion explicit. Use `--purge` to remove snapshots too.
+  The linter rejects `--keep-data` because retained volumes can block the next run.
+
+  On Linux, the runner checks workspace ownership after cleanup, even with
+  `KEEP_SCENARIO_DIRS=1`. It doesn't follow symlinks. If the check reports paths
+  not owned by the host user, check the `user:` of the service that wrote them.
+  See [Who owns your app files](../guides/services/file-ownership.mdx).
 - Write `expect={{ ... }}` with literals, arrays, and plain objects only. The
   compiler evaluates the prop without running it, so a variable, a function
   call, or a template with `${}` fails the guide build. Either quote style works.
@@ -149,9 +155,27 @@ A scenario inherits the guide's timeout, platforms, and skip. Set a prop on
 - Set `platforms={["linux", "darwin"]}` to run only on the hosts you list.
   The accepted values are `darwin`, `linux`, `win32`, and `wsl`. A WSL host
   also matches `linux`. Use `platforms={[]}` to allow every host.
+- To require a CPU architecture, add `-x64` or `-arm64` to a platform. For
+  example, `platforms={["linux-x64"]}` fits a scenario whose image is published
+  only for x86-64. On a Linux arm64 host its test is skipped, and the test name
+  says why. A platform without a suffix matches both architectures. To see what
+  another host would run, set `LANDO_GUIDE_SCENARIO_PLATFORM=linux-arm64` when
+  you generate the guide tests with `bun run codegen:guide-scenarios`.
 - Set `skip={{ reason: "Waiting for a provider fix", until: "Next release" }}`
   to skip the scenario's tests and omit its public transcript. `until` is
   optional. It notes when to revisit the skip and doesn't end it.
+- On a `render={false}` default-layer scenario, `faults` injects an in-memory
+  failure: `router.apply-routes` fails route publication,
+  `provider.idle-when-stopped` makes the scenario provider report `idle` after
+  a stop leaves no running container, refuse `list` while idle, and revive on
+  `ensureReady` or a successful `apply`, and `provider.no-log-files` makes that
+  provider unable to read log files inside containers. `layer="e2e"` scenarios reject
+  `faults`.
+- Use `projectUserMapping="userns-keep-id"` with `render={false}` to test
+  project-user mapping with the in-memory provider. It pairs `keep-id` with
+  `bindOwnership: "root-is-host-user"`. Without the prop, this provider doesn't
+  map project users. Real providers choose their own mapping, so `layer="e2e"`
+  rejects the prop.
 
 For `platforms` and `skip`, a value set on a frontmatter `variants` cell wins
 over the scenario prop. When neither sets one, the guide's top-level
@@ -189,7 +213,7 @@ the fixture app. Include a cleanup step that destroys the app.
 
 | Field | What it does |
 | --- | --- |
-| `url` | Absolute HTTP(S) URL without credentials, or a URL beginning with `{{route:<service>}}`. The token reads the service's `routes` in `lando info --format=json`: the first assigned HTTPS route with `hostMatch: "exact"`, or the first such HTTP route if there is no HTTPS route. Wildcard pattern routes are skipped because they have no URL. Its URL retains the router's bound port and path prefix. Use an absolute URL to choose a different route. |
+| `url` | Absolute HTTP(S) URL without credentials, or a URL beginning with `{{route:<service>}}`. The token reads the service's `routes` in `lando info --format=json`: the first assigned HTTPS route with `hostMatch: "exact"`, or the first such HTTP route if there is no HTTPS route. Wildcard pattern routes are skipped because they have no URL. Its URL retains the router's bound port and path prefix. To request a host that a wildcard route serves, name it after the service: `{{route:appserver:blog.my-app.lndo.site}}` keeps the same scheme, port, and prefix. Use an absolute URL to choose a different route. |
 | `method` | `GET` by default, or `HEAD`. |
 | `headers` | Optional request header names and string values. The request's `Host` comes from the URL. |
 | `expect.status` | Required final response status, or a nonempty list of accepted statuses. |
@@ -472,7 +496,10 @@ Read the table with these limits in mind:
   says the guide compiled, not that anything ran.
 - Execution evidence is the internal transcript a scenario writes when it
   runs, or the passing generated test. E2e scenarios on a real provider
-  capture real output there.
+  capture real output there. When an e2e scenario fails, its transcript also
+  has a `logs` frame with the last 500 log lines of each service in the app it
+  was working in, taken before cleanup removes the containers. Reading them
+  can take up to 10 seconds on top of the scenario's timeout.
 - A scaffold README exists for every declared legal variant cell, including
   cells whose execution is skipped on the current host. The README shows the
   displayed commands in order, so a command appearing there is not proof it
@@ -481,8 +508,13 @@ Read the table with these limits in mind:
 - The scaffold's cleanup section hoists the ordered fences from the cleanup
   step and merges only adjacent fences of the same language. That is a
   rendering choice; it does not change what executes.
-- Write relative links and image paths from the recipe's `README.mdx`.
-  The generator adjusts them for the extra `.scaffold/` directory.
+- `lando init` copies the scaffold README into an app, where repository paths
+  don't exist. Link from the recipe's `README.mdx` to a docs source file or a
+  docs page, and the generator writes the published URL. It fails, naming the
+  file and line, on a link it can't resolve. With `scaffoldStrip={false}` it
+  copies your text as is, so use absolute URLs there.
+- Use absolute URLs for images, including reference-style images. The generator
+  rejects relative image paths.
 - Generated tests and both transcript kinds are gitignored. Scaffold READMEs are
   committed, so regenerate them in the same change as the recipe README.
 
@@ -533,6 +565,44 @@ them locally, so finish these steps from the repository root before you push:
    bun run test:selection guide-fixtures
    ```
 
+## Derive a fixture from a recipe
+
+When a guide starts from `lando init --recipe <id>`, keep the fixture's
+`.lando.yml` derived from the bundled recipe instead of hand-copying init
+output. Put a `recipe-fixture.yml` spec beside it in
+`docs/guides/<guide-id>/fixtures/<name>/`:
+
+```yaml
+recipe: laravel
+name: laravel-reverb
+answers:
+  worker: true
+overlay:
+  services:
+    appserver:
+      environment:
+        APP_URL: "{{ services.appserver.url }}"
+    worker:
+      command: php artisan queue:listen
+      depends_on: !override
+        database:
+          condition: service_healthy
+```
+
+`recipe` names a bundled recipe, `name` is the app name for init, and
+`answers` maps option names to typed YAML values like the recipe's `--answer`
+flags. Omit `answers` when it is empty. `overlay` is a partial Landofile
+holding only the edits the guide tells readers to make after init; omit it
+when the fixture needs no edits. The overlay follows Landofile layer semantics:
+maps merge, scalars replace, and lists replace except schema-keyed lists. Use
+`!override` to replace an inherited value and `!reset` to delete an inherited key.
+
+Run `bun run codegen` after editing a spec or a bundled recipe, commit the
+regenerated `.lando.yml`, then update the golden corpus and run the fixture
+selection from [Register a new fixture](#register-a-new-fixture).
+`codegen:check` catches edits to the generated `.lando.yml`. `<UseFixture>`
+copies the Landofile but skips `recipe-fixture.yml`.
+
 ## Keep a code block and its fixture file identical
 
 A scenario often copies a fixture file that holds the same text as a code
@@ -545,7 +615,7 @@ with `guide.fixture.snippet-drift` when the two differ, and with
 file from the directory `<UseFixture>` copies: the guide's own
 `docs/guides/<guide-id>/fixtures/<name>/`, or `docs/guides/fixtures/<name>/`
 when the guide has none. It compares exactly, ignoring one final newline in
-the file.
+the file and a `# lando-lint: expect-invalid` marker on its first line.
 
 ## Put a feature's tests in its home guide
 

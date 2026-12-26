@@ -10,12 +10,11 @@ import type { ServiceBuildStepIntent, ServiceMountIntent, ServiceTypeResolution 
 import { Predicate } from "effect";
 
 import type { AppFeatureServiceDraft } from "../services/app-feature.ts";
-import type { DraftServicePlan } from "../services/draft.ts";
+import type { DraftServicePlan, PreFinalizationServicePlan } from "../services/draft.ts";
 import { pickDraftOptionalServicePlanFields, sortRecord } from "../services/draft.ts";
 import { readStorageOwnership } from "../services/storage-ownership.ts";
 
 export const SERVICE_FEATURES_EXTENSION_KEY = "@lando/core/service-features";
-export const LOG_SOURCES_EXTENSION_KEY = "@lando/core/log-sources";
 
 type NormalizedBuildStep = Exclude<ArtifactBuildScriptStep, string>;
 
@@ -48,7 +47,6 @@ export const mergeComposeExtension = <S extends Pick<ServicePlan, "extensions">>
     startInterval === undefined &&
     !hasDependencyRestart &&
     service.configs === undefined &&
-    service.secrets === undefined &&
     service.profiles === undefined &&
     authoredExtensions.length === 0
   )
@@ -78,7 +76,6 @@ export const mergeComposeExtension = <S extends Pick<ServicePlan, "extensions">>
     compose.depends_on = dependsOn;
   }
   if (service.configs !== undefined) compose.configs = service.configs;
-  if (service.secrets !== undefined) compose.secrets = service.secrets;
   if (service.profiles !== undefined) compose.profiles = service.profiles;
   for (const [key, value] of authoredExtensions) compose[key] = value;
 
@@ -108,7 +105,7 @@ export const toAppFeatureDraft = ({
   primary,
 }: {
   readonly name: string;
-  readonly servicePlan: ServicePlan;
+  readonly servicePlan: PreFinalizationServicePlan;
   readonly serviceResolution: ServiceTypeResolution;
   readonly featureIds: ReadonlyArray<string>;
   readonly primary: boolean;
@@ -184,7 +181,7 @@ export const servicePlanFromDraft = (
   routes: ServicePlan["routes"],
   metadata: ServicePlan["metadata"],
   extensions: ServicePlan["extensions"],
-): ServicePlan => ({
+): PreFinalizationServicePlan => ({
   name: draft.name,
   type: draft.type,
   provider: draft.provider,

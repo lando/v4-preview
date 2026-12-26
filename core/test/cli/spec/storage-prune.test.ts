@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { PassThrough, Writable } from "node:stream";
+import { startApp } from "@lando/engine/operations/start";
 import { listAppStorage } from "@lando/engine/operations/storage-list";
 import { withAppDiscovery } from "@lando/landofile/operation-discovery";
 import { createBufferedRendererIO } from "@lando/renderer/io";
@@ -8,8 +9,8 @@ import { createRedactor } from "@lando/sdk/secrets";
 import { InteractionService, type InteractionServiceShape } from "@lando/sdk/services";
 import { DateTime, Effect, Schema } from "effect";
 import { compiledCommandInputFromArgv } from "../../../src/cli/command-input";
-import { storagePruneSpec } from "../../../src/cli/command-specs/app-storage";
-import { storagePruneConfirmation } from "../../../src/cli/commands/storage-prune";
+import { storagePruneSpec, storageResetSpec } from "../../../src/cli/command-specs/app-storage";
+import { storagePruneQuestion } from "../../../src/cli/commands/storage-prune";
 import { runWithRendererHandling } from "../../../src/cli/renderer-boundary";
 import { makeInteractionService } from "../../../src/interaction/service";
 import { makeTestInteractionService } from "../../../src/testing/interaction";
@@ -162,9 +163,57 @@ test("a confirmed prompt names and removes the shared leftover container and bot
     ),
   ));
 
+test("prune and reset refuse a question too long to show whole instead of cutting it", () =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const app = yield* storageTestApp;
+        // Long names reach the size limit with fewer volumes. A service without a healthcheck must
+        // run for two seconds before a start finishes.
+        const service = (name: string) =>
+          `  ${name}:\n    type: compose\n    image: alpine\n    healthcheck:\n      command: "true"\n`;
+        const many = "many-".repeat(8).slice(0, -1);
+        const base = `name: ${"long-".repeat(8)}app\nservices:\n${service("base")}`;
+        const volumes = Array.from(
+          { length: 120 },
+          (_, index) => `      - /data/${"deep-".repeat(8)}${index}\n`,
+        );
+        yield* Effect.promise(() =>
+          Bun.write(app.file, `${base}${service(many)}    volumes:\n${volumes.join("")}`),
+        );
+        yield* atApp(app, startApp());
+        const seeded = makeTestInteractionService({ answers: { confirm: "yes" } });
+        const interaction = Effect.provideService(
+          InteractionService,
+          InteractionService.of({ ...seeded.service, isInteractive: Effect.succeed(true) }),
+        );
+        const refusal = {
+          _tag: "CommandConfirmationError",
+          reason: "non-interactive",
+          message: expect.stringContaining("too long to show in full"),
+          remediation: expect.stringMatching(/--yes[\s\S]*lando storage:list/u),
+        };
+        const reset = storageResetSpec.run({ flags: { service: [many] } });
+        expect(yield* atApp(app, reset.pipe(interaction, Effect.flip))).toMatchObject(refusal);
+
+        yield* Effect.promise(() => Bun.write(app.file, base));
+        yield* atApp(app, startApp());
+        const unused = yield* unusedVolumes(app);
+        expect(unused?.length).toBe(120);
+        const refused = yield* atApp(app, storagePruneSpec.run({ flags: {} }).pipe(interaction, Effect.flip));
+        expect(refused).toMatchObject(refusal);
+        if (!("steps" in refused)) throw new TypeError("The refusal lists no steps");
+        expect(refused.steps).toHaveLength(50);
+        expect(refused.steps?.at(-1)).toBe(`and ${(unused?.length ?? 0) - 49} more`);
+        expect(yield* unusedVolumes(app)).toEqual(unused);
+        expect(seeded.transcript()).toEqual([]);
+      }),
+    ),
+  ));
+
 test("the disclosure redacts secrets and escapes terminal controls in every line", () => {
   const secret = "private-storage-token";
-  const message = storagePruneConfirmation(
+  const { message, steps } = storagePruneQuestion(
     {
       app: "fixture\u001b",
       volumes: [
@@ -210,6 +259,7 @@ test("the disclosure redacts secrets and escapes terminal controls in every line
     // Six hours behind UTC: the volume was created on the evening of November 30 locally.
     DateTime.zoneMakeOffset(-6 * 60 * 60 * 1000),
   );
+  expect(steps).toEqual(["Delete volume old-[redacted]\\u000aforged.", "Delete volume export."]);
   expect(message).not.toContain(secret);
   expect(message.split("\n")).toEqual([
     "Delete 2 unused volumes of fixture\\u001b? No service in the Landofile mounts them. Lando takes no snapshot.",

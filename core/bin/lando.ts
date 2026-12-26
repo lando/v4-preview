@@ -25,7 +25,13 @@ import { hasDiagnosticFlag, landoControlRole } from "../src/cli/lando-flags";
 import { installProcessLifecycle } from "../src/cli/process-lifecycle";
 import { runWithProcessSignalReraise } from "../src/cli/process-signals";
 import { cliUserArgv } from "../src/cli/user-argv";
-import { derivedCodegenMessage, isModuleResolveError, missingDerivedCodegen } from "./derived-codegen.ts";
+import {
+  derivedCodegenMessage,
+  isModuleResolveError,
+  isStaleGeneratedModuleError,
+  missingDerivedCodegen,
+  staleGeneratedCodegenMessage,
+} from "./derived-codegen.ts";
 import { preservedSymlinksMessage } from "./preserve-symlinks.ts";
 import { sudoInvocationMessage, systemSudoInvocationHost } from "./sudo-invocation.ts";
 import { isRootRefusal, sudoGuardRoots } from "./sudo-roots.ts";
@@ -76,6 +82,15 @@ const main = async (): Promise<void> => {
     });
     return;
   }
+  if (argv[0] === "__internal:repair-root-privacy") {
+    await installProcessLifecycle();
+    const { runRootPrivacyCli } = await import("@lando/engine/host/root-privacy-repair");
+    const { guardedWrite } = await import("@lando/renderer/native-stdio");
+    process.exitCode = runRootPrivacyCli(argv.slice(1), (line) => {
+      guardedWrite("stdout", process.stdout, line);
+    });
+    return;
+  }
   let captured: ColdConfigSnapshot | undefined;
   const capturedEnv = { ...process.env };
   const config = () => (captured ??= acquireColdConfig({ env: capturedEnv }).coldConfig);
@@ -93,6 +108,12 @@ const main = async (): Promise<void> => {
     await runHostProxyWorkerProcess();
     return;
   }
+  if (argv[0] === "__internal:plugin-command-inputs") {
+    const { runPluginCommandInputsWorker } = await import("../src/cli/plugin-command-inputs-worker");
+    await runPluginCommandInputsWorker(argv[1], argv[2]);
+    // The caller waits for this process, and a loaded plugin may hold a timer or socket open.
+    process.exit(0);
+  }
   if (
     argv[0] === "--lando-update-replacement" &&
     argv.length === 3 &&
@@ -102,6 +123,21 @@ const main = async (): Promise<void> => {
     const { runWindowsReplacementProcess } = await import("@lando/engine/operations/update");
     const Effect = await import("effect/Effect");
     process.exitCode = (await Effect.runPromise(runWindowsReplacementProcess(argv[1], argv[2]))) ? 0 : 1;
+    return;
+  }
+  // Every Tab press runs this: it answers before anything that could print, start Effect, or read the
+  // completed words as Lando's own arguments.
+  if (argv[0] === "__internal:complete") {
+    const { answerCompletion } = await import("../src/cli/completion/entry");
+    const outcome = await answerCompletion(argv.slice(1), {
+      cwd: process.cwd(),
+      env: capturedEnv,
+      coldConfig: config(),
+    });
+    await (outcome.exitCode === 0
+      ? writeLine("stdout", outcome.stdout)
+      : writeLine("stderr", outcome.stderr));
+    process.exitCode = outcome.exitCode;
     return;
   }
   await runWithProcessSignalReraise(async (state) => {
@@ -115,12 +151,16 @@ const main = async (): Promise<void> => {
     // Freeze host entry once: cold diagnostic gate, discovery, and runCli share this snapshot.
     // Full CliInvocation (IO) is assembled only on the dispatcher path so cold paths stay Effect-free.
     const capturedCwd = process.cwd();
-    // Only single-token forms can be remapped by commandAliases; multi-token
+    // Only these alias forms can be remapped by commandAliases; multi-token
     // registered paths such as `recipes list` stay on the cold path in-app.
+    const completionRequest =
+      (argv[0] === "completion" || argv[0] === "meta:completion") &&
+      (argv.length === 1 || (argv.length === 2 && argv[1]?.startsWith("-") === false));
     const appSensitiveAlias =
-      argv.length === 1 &&
-      (["version", "shellenv", "recipes"].includes(argv[0] ?? "") ||
-        landoControlRole(argv[0] ?? "") === "help");
+      (completionRequest && argv[0] === "completion") ||
+      (argv.length === 1 &&
+        (["version", "shellenv", "recipes"].includes(argv[0] ?? "") ||
+          landoControlRole(argv[0] ?? "") === "help"));
     const discovery = {
       cwd: capturedCwd,
       resolver: makeAppDiscoveryResolver(undefined, undefined, inputs),
@@ -186,22 +226,39 @@ const main = async (): Promise<void> => {
 
     if (
       coldPathAllowed &&
+      completionRequest &&
+      (argv[0] === "meta:completion" || (await aliasRunsBuiltIn("completion", "meta:completion")))
+    ) {
+      const { completionShell } = await import("../src/cli/completion/shells");
+      const shell = completionShell(argv[1], process.platform, capturedEnv);
+      if (shell !== undefined) {
+        const { renderCompletionScript } = await import("../src/cli/completion/adapters");
+        await writeLine("stdout", renderCompletionScript(shell));
+        return;
+      }
+      // Dispatch refuses an unsupported shell through the command's tagged error channel.
+    }
+
+    if (
+      coldPathAllowed &&
       argv.length === 1 &&
       landoControlRole(argv[0] ?? "") === "help" &&
       !appAliasContext
     ) {
-      const { renderColdRootHelp } = await import("../src/cli/cold-help");
+      const { rootHelpPage } = await import("../src/cli/cold-help");
+      const { renderHelpPage } = await import("../src/cli/help-page");
       const { helpColorMode, shouldStyleHelp } = await import("../src/cli/help-style");
-      const style = shouldStyleHelp({
-        isTTY: process.stdout.isTTY === true,
+      const isTTY = process.stdout.isTTY === true;
+      const styled = shouldStyleHelp({
+        isTTY,
         colorMode: helpColorMode(capturedEnv, configGlobals?.color),
         rendererMode: undefined,
       });
       await writeLine(
         "stdout",
-        renderColdRootHelp(undefined, {
-          style,
-          ...(globalAliases === undefined ? {} : { aliasPolicy: globalAliases }),
+        renderHelpPage(rootHelpPage(globalAliases === undefined ? {} : { aliasPolicy: globalAliases }), {
+          styled,
+          width: isTTY ? process.stdout.columns : undefined,
         }),
       );
       return;
@@ -249,6 +306,10 @@ main().catch(async (error: unknown) => {
     const missing = missingDerivedCodegen(join(import.meta.dir, "../.."));
     if (missing.length > 0) {
       await writeLine("stderr", derivedCodegenMessage(missing));
+      process.exit(1);
+    }
+    if (isStaleGeneratedModuleError(error)) {
+      await writeLine("stderr", staleGeneratedCodegenMessage(error));
       process.exit(1);
     }
   }

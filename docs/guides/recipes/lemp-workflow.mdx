@@ -17,7 +17,7 @@ lando start
 
 The named init creates `lemp-demo/` and writes only `.lando.yml` there. Change into it before app commands. `--yes` keeps PHP 8.4. Nginx fronts PHP-FPM on `appserver`, and MariaDB is up after start. Drop an `index.php` in the project root, then open the URL `lando info` prints.
 
-When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
+When the router serves HTTPS on a port other than 443, `lando info` includes that port in the URL, for example `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 ## Serve a simple PHP page
 
@@ -52,12 +52,12 @@ lando mariadb -e 'SELECT 1 AS ok;'
 
 | Piece | What you get |
 | --- | --- |
-| `web` | `nginx`, `backend: appserver`, webroot `.`, HTTP and HTTPS routes, not primary |
+| `web` | `nginx`, `backend: appserver`, webroot `.`, HTTPS route, not primary |
 | `appserver` | `php:8.4`, `via: fpm`, webroot `.`, primary, depends on `database` |
 | `database` | `type: mariadb` (MariaDB 11.4) |
 | Tooling | `lando composer`, `lando create-project <package> [<version>] [--no-scripts]`, and `lando php` on `appserver`, plus `lando mariadb` from the database service. [Run a Craft CMS site](./craft-workflow.mdx) shows `create-project` installing a project. |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `--answer=php=8.2` when you want PHP 8.2 instead.
+Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass `--answer=php=8.2` when you want PHP 8.2 instead. To change it after init, set `recipe.options.php` in `.lando.yml` and run `lando restart`; see [Change recipe options after init](./recipe-options.mdx).
 
 `web` owns the public URL. `appserver` runs PHP-FPM only, so `lando info` lists no HTTP endpoints on it. That split is the point of LEMP: nginx takes the requests, FPM runs the PHP.
 
@@ -117,7 +117,7 @@ The recipe has one database service, so neither command needs `--service`. A `.g
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.4\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"via\":\\s*\"fpm\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"composer\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
+      <Verify command="lando help composer --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"appserver\"[\\s\\S]*\"program\":\\s*\"composer\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"php\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
     </Step>
     <Step name="start">
@@ -147,7 +147,7 @@ The recipe has one database service, so neither command needs `--service`. A `.g
   </Scenario>
 </Guide>
 
-`lando destroy -y` removes containers and networks. Volumes stay unless you pass `--volumes` or `--purge`.
+`lando destroy` removes containers, networks, and the app's named data volumes. Use `lando destroy --keep-data` to keep the volumes.
 
 ## Next
 
@@ -156,6 +156,6 @@ The recipe has one database service, so neither command needs `--service`. A `.g
 - [Add PHP](../services/php.mdx)
 - [Add nginx](../services/nginx.mdx)
 - [Add MariaDB](../services/mariadb.mdx)
-- [Install an extra PHP extension](../services/php-customization.mdx)
+- [Add a PHP extension](../services/php-customization.mdx#add-a-php-extension)
 - [Change upload size limits](../services/php-upload-limits.mdx)
 - [Import and export app databases](../tooling/db-import-export.mdx)

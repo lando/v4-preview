@@ -1,5 +1,5 @@
 import { lstat, mkdir, readdir, realpath } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, win32 } from "node:path";
 import { isPathWithin } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ToolExtractError, ToolInstallPathError, ToolManifestError } from "@lando/sdk/errors";
@@ -86,6 +86,10 @@ const configPathError = (cause: unknown): ToolInstallPathError =>
     cause,
   });
 
+// Git Bash puts its own `whoami`, which rejects `/user`, ahead of the Windows one on PATH.
+const windowsSystemCommand = (name: string): string =>
+  win32.join(process.env.SystemRoot ?? "C:\\Windows", "System32", `${name}.exe`);
+
 const ensurePrivateConfigDir = Effect.fn("MutagenDockerCli.ensurePrivateConfigDir")(function* (
   binDir: string,
   platform: string,
@@ -94,7 +98,7 @@ const ensurePrivateConfigDir = Effect.fn("MutagenDockerCli.ensurePrivateConfigDi
   yield* Effect.tryPromise({
     try: async () => {
       const parent = dirname(path);
-      await mkdir(binDir, { recursive: true });
+      await mkdir(binDir, { recursive: true, mode: 0o755 });
       await mkdir(parent, { recursive: true, mode: 0o700 });
       const parentInfo = await lstat(parent);
       if (!parentInfo.isDirectory() || parentInfo.isSymbolicLink()) {
@@ -117,16 +121,15 @@ const ensurePrivateConfigDir = Effect.fn("MutagenDockerCli.ensurePrivateConfigDi
     catch: configPathError,
   });
 
-  // Simulated win32 provision tests run on Unix; only the real Windows host
-  // needs an explicit DACL because Windows ignores POSIX directory modes.
-  if (platform === "win32" && process.platform === "win32") {
+  // Windows ignores POSIX directory modes, so the directory needs an explicit DACL.
+  if (platform === "win32") {
     const runner = yield* ProcessRunner;
     const runHidden = Effect.fn("DockerCliProvision.runHidden")(function* (
       cmd: string,
       args: readonly string[],
     ) {
       const result = yield* runner
-        .run({ cmd, args, timeoutMs: 15000, windowsHide: true })
+        .run({ cmd: windowsSystemCommand(cmd), args, timeoutMs: 15000, windowsHide: true })
         .pipe(mapFailures(configPathError));
       if (result.exitCode !== 0) {
         return yield* Effect.fail(

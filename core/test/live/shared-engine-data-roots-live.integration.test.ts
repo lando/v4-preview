@@ -9,6 +9,7 @@ import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-s
 import {
   TEMP_PODMAN_ROOT_SETUP_ARGS,
   bindTempRootObservation,
+  markTempRootDirectory,
   retireTempRoots,
   tempPodmanRootEnv,
 } from "@lando/engine/testing/temp-root-retirement";
@@ -40,6 +41,7 @@ const Inspect = Schema.fromJsonString(
 
 async function allocateRoot(endpoint: string, side: "a" | "b") {
   const directory = await mkdtemp(join(tmpdir(), `ldr-${side}-`));
+  await markTempRootDirectory(directory);
   const env = {
     ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("LANDO_"))),
     ...tempPodmanRootEnv(directory, endpoint),
@@ -103,10 +105,9 @@ const start = Effect.fnUntraced(function* (
       join(scenario.testDir, ".lando.yml"),
       [
         `name: ${name}`,
-        "runtime: 4",
         "provider: podman",
         "sshAgent:",
-        "  sidecar: true",
+        "  mode: managed",
         "services:",
         "  web:",
         "    type: nginx",

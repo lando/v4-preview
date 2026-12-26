@@ -16,7 +16,7 @@ for (const type of ["mysql:8.0", "mysql:8.4", "mysql:9.7"]) {
         },
         [ServiceName.make("pma")]: {
           type: "phpmyadmin",
-          certs: false,
+          tls: { cert: false },
           ...(hosts === undefined ? {} : { hosts }),
         },
       };
@@ -49,7 +49,7 @@ test("aligns phpMyAdmin ports with authored host order, duplicates, and external
     },
     [ServiceName.make("pma")]: {
       type: "phpmyadmin",
-      certs: false,
+      tls: { cert: false },
       hosts: ["zdb", "remote.example.com", "adb", "zdb"],
       creds: { user: "lando", password: "lando" },
     },
@@ -68,7 +68,7 @@ test("aligns discovered MySQL and MariaDB ports with sorted hosts", async () => 
       port: PortNumber.make(23306),
       environment: { MYSQL_TCP_PORT: "23306" },
     },
-    [ServiceName.make("pma")]: { type: "phpmyadmin", certs: false },
+    [ServiceName.make("pma")]: { type: "phpmyadmin", tls: { cert: false } },
   });
   expect(plan.services[ServiceName.make("pma")]?.environment).toMatchObject({
     PMA_HOSTS: "adb,zdb",

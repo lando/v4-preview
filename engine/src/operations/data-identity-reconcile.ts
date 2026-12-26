@@ -1,6 +1,11 @@
 import { AppDataIdentityError } from "@lando/sdk/errors";
 import { type AppPlanBase, planAppIdentity } from "@lando/sdk/schema";
-import { AppPlanner, type PlanCapabilitySource, RuntimeProviderRegistry } from "@lando/sdk/services";
+import {
+  type AppPlanPurpose,
+  AppPlanner,
+  type PlanCapabilitySource,
+  RuntimeProviderRegistry,
+} from "@lando/sdk/services";
 import { Effect } from "effect";
 import {
   type DesiredAppTarget,
@@ -32,17 +37,22 @@ const dataNameMismatch = (appRoot: AppPlanBase["root"], dataName: string): AppDa
   });
 
 /**
- * The folder's data name: the durable record, else an unambiguous same-root user applied plan
- * name on any provider, else the target plan's identity.dataName ?? name.
+ * The data name this folder already has, which a new app name does not change: the durable record,
+ * else an unambiguous same-root user applied plan name on any provider.
+ */
+export const recordedDataName = Effect.fnUntraced(function* (plan: AppPlanBase) {
+  const identity = planAppIdentity(plan);
+  const record = yield* readAppDataIdentity(identity);
+  return record?.name ?? (yield* unambiguousAppliedDataName(identity.appRoot));
+});
+
+/**
+ * The folder's data name: the recorded one, else the target plan's identity.dataName ?? name.
  */
 const resolveDataName = Effect.fnUntraced(function* (target: ResolvedAppTarget) {
   const identity = planAppIdentity(target.plan);
-  const record = yield* readAppDataIdentity(identity);
   const dataName =
-    record?.name ??
-    (yield* unambiguousAppliedDataName(identity.appRoot)) ??
-    target.plan.identity?.dataName ??
-    target.plan.name;
+    (yield* recordedDataName(target.plan)) ?? target.plan.identity?.dataName ?? target.plan.name;
   return {
     appRoot: identity.appRoot,
     dataName,
@@ -59,7 +69,11 @@ const resolveDataName = Effect.fnUntraced(function* (target: ResolvedAppTarget) 
  */
 export const reconcileAppDataIdentity = Effect.fn("AppDataIdentity.reconcile")(function* (
   target: ResolvedAppTarget,
-  options: { readonly capabilities: PlanCapabilitySource; readonly readOnly?: boolean },
+  options: {
+    readonly capabilities: PlanCapabilitySource;
+    readonly purpose: AppPlanPurpose;
+    readonly readOnly?: boolean;
+  },
 ): Effect.fn.Return<
   ResolvedAppTarget,
   AppDataIdentityError | Effect.Error<ReturnType<typeof reconcileDesiredDataIdentity>>,
@@ -77,7 +91,11 @@ export const reconcileAppDataIdentity = Effect.fn("AppDataIdentity.reconcile")(f
 /** The desired-plan half of {@link reconcileAppDataIdentity}; always yields a desired target. */
 export const reconcileDesiredDataIdentity = Effect.fn("AppDataIdentity.reconcileDesired")(function* (
   target: DesiredAppTarget,
-  options: { readonly capabilities: PlanCapabilitySource; readonly readOnly?: boolean },
+  options: {
+    readonly capabilities: PlanCapabilitySource;
+    readonly purpose: AppPlanPurpose;
+    readonly readOnly?: boolean;
+  },
 ) {
   if (target.app.kind !== "user") return target;
 
@@ -90,11 +108,14 @@ export const reconcileDesiredDataIdentity = Effect.fn("AppDataIdentity.reconcile
   if (landofile === undefined) return yield* Effect.fail(dataNameMismatch(appRoot, dataName));
 
   const planner = yield* AppPlanner;
-  const plan = yield* planner.plan(landofile, { ...options, kind: "user", dataName, purpose: "create" });
+  const plan = yield* planner.plan(landofile, { ...options, kind: "user", dataName });
   const { capabilities: _previous, ...unplaced } = target;
   return {
     ...unplaced,
-    ...plannedAppTarget(plan, landofile, { capabilities: options.capabilities, purpose: "create" }),
+    ...plannedAppTarget(plan, landofile, {
+      capabilities: options.capabilities,
+      purpose: options.purpose,
+    }),
     app: { ...target.app, id: plan.id, root: plan.root },
   } satisfies DesiredAppTarget;
 });

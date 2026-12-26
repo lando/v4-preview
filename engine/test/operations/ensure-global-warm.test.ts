@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
-import { GlobalAppError, appliedStateVersionError } from "@lando/sdk/errors";
+import { GlobalAppError, ServiceStartError, appliedStateVersionError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -13,6 +13,7 @@ import {
   GlobalConfig,
   HOST_GATEWAY_TARGET,
   type PluginManifest,
+  PortablePath,
   ProviderId,
   ServiceName,
   appliedPlanRecord,
@@ -107,6 +108,7 @@ test.each(["running", "exited"] as const)(
         health: _health,
         healthCheckedAt: _healthCheckedAt,
         exitCode: _exitCode,
+        oomKilled: _oomKilled,
         parked: _parked,
         ...identity
       } = sibling;
@@ -119,6 +121,23 @@ test.each(["running", "exited"] as const)(
     });
   },
 );
+
+test("app ensure leaves the volumes of global services it does not start to those services", async () => {
+  await withFixture(async (f) => {
+    await writeFile(
+      f.paths.userLandofile,
+      "services:\n  app:\n    type: compose\n    image: app:v1\n  other:\n    type: compose\n    image: other:v1\n",
+    );
+    f.volumes.set("app", "app-data").set("other", "other-data");
+    const applied: string[][] = [];
+    f.onApply((plan) => Effect.sync(() => void applied.push(plan.stores.map(({ name }) => name))));
+
+    await f.ensure(["app"]);
+    await f.ensure(["app", "other"]);
+
+    expect(applied).toEqual([["app-data"], ["app-data", "other-data"]]);
+  });
+});
 
 test("nested app ensure refuses to recreate a sibling reserved by another consumer", async () => {
   await withFixture(async (f) => {
@@ -177,15 +196,17 @@ const makeFixture = async (directory: string) => {
   let debuggerHost: string | undefined;
   const configFor = () =>
     Schema.decodeUnknownSync(GlobalConfig)({
-      defaultProviderId: "lando",
-      proxy: {},
+      defaultProvider: "lando",
+      router: {},
       ...(debuggerHost === undefined ? {} : { debugger: { host: debuggerHost } }),
     });
   const events: LandoEvent[] = [];
   const runtimes = new Map<string, ServiceRuntimeInfo>();
   const removed: string[] = [];
+  /** The volume each service mounts at /data. */
+  const volumes = new Map<string, string>();
   let onEvent: ((event: LandoEvent) => Effect.Effect<void>) | undefined;
-  let onApply: ((plan: AppPlan) => Effect.Effect<void>) | undefined;
+  let onApply: ((plan: AppPlan) => Effect.Effect<void, ServiceStartError>) | undefined;
   let applied: AppliedAppPlan | undefined;
   let capabilities = TestRuntimeProvider.capabilities;
   let catalog: ReadonlyArray<PluginManifest> = [];
@@ -339,6 +360,7 @@ const makeFixture = async (directory: string) => {
               provider: providerId,
               metadata,
               primaryService: undefined,
+              stores: [...new Set(volumes.values())].map((name) => ({ name, scope: "app", kind: "data" })),
               services: Object.fromEntries(
                 Object.entries(landofile.document.services ?? {}).map(([name, service]) => [
                   name,
@@ -347,6 +369,18 @@ const makeFixture = async (directory: string) => {
                     type: "compose",
                     provider: providerId,
                     artifact: { kind: "ref" as const, ref: service.image ?? "test:latest" },
+                    mounts: [volumes.get(name)].flatMap((store) =>
+                      store === undefined
+                        ? []
+                        : [
+                            {
+                              type: "volume" as const,
+                              store,
+                              target: PortablePath.make("/data"),
+                              readOnly: false,
+                            },
+                          ],
+                    ),
                     hostAliases:
                       debuggerHost === undefined
                         ? []
@@ -387,7 +421,12 @@ const makeFixture = async (directory: string) => {
     Layer.succeed(
       EnvironmentValueResolver,
       EnvironmentValueResolver.of({
-        openSession: () => Effect.succeed({ resolveEnvironment: () => Effect.succeed({}) }),
+        openSession: () =>
+          Effect.succeed({
+            resolveEnvironment: () => Effect.succeed({}),
+            resolveSecretFiles: () => Effect.succeed([]),
+            resolveBuildSecrets: () => Effect.succeed([]),
+          }),
       }),
     ),
     Layer.succeed(
@@ -420,6 +459,7 @@ const makeFixture = async (directory: string) => {
     events,
     runtimes,
     removed,
+    volumes,
     ensure,
     registry,
     setUnreadable: () => {
@@ -689,6 +729,41 @@ test("bundled Mailpit and Traefik sources can take the verified warm path", asyn
   });
 });
 
+test("new recorded router ports invalidate a warm Traefik record", async () => {
+  await withFixture(async (f) => {
+    const previousDataRoot = process.env.LANDO_USER_DATA_ROOT;
+    process.env.LANDO_USER_DATA_ROOT = join(f.root, "..", "data");
+    try {
+      const modules = bundledPluginModules().filter((plugin) => plugin.name === "@lando/proxy-traefik");
+      f.setCatalog(modules.map((plugin) => plugin.manifest));
+      await writeFile(f.paths.userLandofile, "# User overrides for the global Lando app.\n");
+      f.setCapabilities({ ...TestRuntimeProvider.capabilities, sharedCrossAppNetwork: true });
+      await f.ensure(["traefik"]);
+      const recorded = join(
+        makeLandoPaths().globalAppRoot,
+        "proxy-traefik",
+        "dynamic",
+        ".lando-port-acquisition.json",
+      );
+      await mkdir(dirname(recorded), { recursive: true });
+      await writeFile(
+        recorded,
+        JSON.stringify({
+          mode: "needs-helper",
+          httpPort: 8080,
+          httpsPort: 8443,
+          fingerprint: { bindAddress: "127.0.0.1", http: [8080], https: [8443] },
+        }),
+      );
+      await f.ensure(["traefik"]);
+    } finally {
+      if (previousDataRoot === undefined) Reflect.deleteProperty(process.env, "LANDO_USER_DATA_ROOT");
+      else process.env.LANDO_USER_DATA_ROOT = previousDataRoot;
+    }
+    expect(f.calls).toMatchObject({ generation: 2, planning: 2, build: 2, apply: 2 });
+  });
+});
+
 test("an invalid inspect timestamp cannot defect while remembering successful startup", async () => {
   await withFixture(async (f) => {
     await f.ensure();
@@ -931,6 +1006,37 @@ test("late environment-session policy changes are verified before global provide
   });
 });
 
+test("a global service whose command stops during apply is reported with the global app's own commands", async () => {
+  await withFixture(async (f) => {
+    f.onApply(() =>
+      Effect.fail(
+        new ServiceStartError({
+          providerId: "lando",
+          operation: "bringUp.start",
+          service: "app",
+          message: "container did not reach running state",
+          details: { startFailure: { status: "exited", exitCode: 4 } },
+          remediation: "Check the container.",
+        }),
+      ),
+    );
+    const result = await Effect.runPromise(
+      ensureGlobalServicesRunning({ services: ["app"] }).pipe(Effect.provide(f.layer), Effect.result),
+    );
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "ServiceNotReadyError",
+        app: "global",
+        exitCode: 4,
+        message: "Service app stopped: its command exited with code 4.",
+        remediation:
+          "Run `lando global:logs -s app` to diagnose the service and fix it. Then retry `lando global:start`.",
+      },
+    });
+  });
+});
+
 test("aborting global provider apply joins its finalizer and removes its activation reservation", async () => {
   await withFixture(async (f) => {
     let enter!: () => void;
@@ -993,7 +1099,7 @@ test("cold ensure does not publish success when policy changes during readiness"
       ensureGlobalServicesRunning({ services: ["app"] }).pipe(
         Effect.provideService(
           RuntimeProviderRegistry,
-          makeTestRuntimeProviderRegistry({ ...registry, select: () => Effect.succeed(observed) }),
+          makeTestRuntimeProviderRegistry({ base: registry, select: () => Effect.succeed(observed) }),
         ),
         Effect.provide(f.layer),
         Effect.result,

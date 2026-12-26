@@ -22,7 +22,7 @@ import {
   type AppIdentity,
   type AppRef,
   CertificateName,
-  type ServiceConfig,
+  type ServiceTlsCert,
   appIdentityKey,
   certificateNameForHostname,
   serviceInternalAlias,
@@ -36,7 +36,7 @@ import { serviceCertificatePaths } from "../lifecycle/service-certificate-paths.
 export const CERTS_FEATURE_ID = "lando.certs" as const;
 
 const CUSTOM_MATERIAL_REMEDIATION =
-  "Use valid certificate material under the app root, or set certs to false.";
+  "Use valid certificate material under the app root, or set tls.cert to false.";
 
 interface CertsFeatureConfig extends Readonly<Record<string, unknown>> {
   readonly certPath?: string;
@@ -50,7 +50,7 @@ interface ResolveCertsFeatureInput {
   readonly appName: string;
   readonly appRoot: string;
   readonly serviceName: string;
-  readonly certs: ServiceConfig["certs"];
+  readonly cert: ServiceTlsCert | undefined;
   readonly hostnames: ReadonlyArray<string>;
   readonly routes: ReadonlyArray<NormalizedRoute>;
   readonly defaultRouteHostname?: string | undefined;
@@ -87,10 +87,12 @@ const validationError = (
   failure: { readonly message: string; readonly remediation: string; readonly cause?: unknown },
 ): LandofileValidationError =>
   new LandofileValidationError({
-    message: `services.${input.serviceName}.certs ${failure.message}`,
+    message: `services.${input.serviceName}.tls.cert ${failure.message}`,
     remediation: failure.remediation,
     file: input.appRoot,
-    issues: [validationIssue(["services", input.serviceName, "certs"], failure.message, failure.remediation)],
+    issues: [
+      validationIssue(["services", input.serviceName, "tls", "cert"], failure.message, failure.remediation),
+    ],
     cause: failure.cause,
   });
 
@@ -98,7 +100,7 @@ const customMaterialError = (input: ResolveCertsFeatureInput, message: string, c
   validationError(input, { message, remediation: CUSTOM_MATERIAL_REMEDIATION, cause });
 
 /** Keep first occurrence; compare case-insensitively. */
-const dedupeCertificateNames = (names: ReadonlyArray<string>): ReadonlyArray<string> => {
+export const dedupeCertificateNames = (names: ReadonlyArray<string>): ReadonlyArray<string> => {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const name of names) {
@@ -138,7 +140,7 @@ const requireMandatoryCertificateIdentities = (
         validationError(input, {
           message: `identity ${identity} is not a valid certificate name.`,
           remediation:
-            "Use a DNS-shaped service and app name (letters, digits, hyphens, underscores), or set certs to false.",
+            "Use a DNS-shaped service and app name (letters, digits, hyphens, underscores), or set tls.cert to false.",
         }),
       );
 };
@@ -153,7 +155,7 @@ const resolveAuthoredPath = (
       validationError(input, {
         message: `path ${authoredPath} must stay inside the app root.`,
         remediation:
-          "Move the certificate material into the app, or set certs to true to use a generated certificate.",
+          "Move the certificate material into the app, or set tls.cert to true to use a generated certificate.",
       }),
   }).pipe(
     Effect.flatMap((containedPath) => {
@@ -208,13 +210,11 @@ export const resolveCertsFeature = Effect.fnUntraced(function* (
   { readonly id: typeof CERTS_FEATURE_ID; readonly config: CertsFeatureConfig },
   LandofileValidationError
 > {
-  const { certs } = input;
-  if (certs === undefined || certs === false) return { id: CERTS_FEATURE_ID, config: {} };
-  if (certs === true) return { id: CERTS_FEATURE_ID, config: yield* planGeneratedCertificate(input) };
+  const { cert } = input;
+  if (cert === undefined || cert === false) return { id: CERTS_FEATURE_ID, config: {} };
+  if (cert === true) return { id: CERTS_FEATURE_ID, config: yield* planGeneratedCertificate(input) };
 
-  const authoredCert = typeof certs === "string" ? certs : certs.cert;
-  const authoredKey = typeof certs === "string" ? undefined : certs.key;
-  const certPath = yield* resolveAuthoredPath(input, authoredCert);
-  const keyPath = authoredKey === undefined ? undefined : yield* resolveAuthoredPath(input, authoredKey);
-  return { id: CERTS_FEATURE_ID, config: { certPath, ...(keyPath === undefined ? {} : { keyPath }) } };
+  const certPath = yield* resolveAuthoredPath(input, cert.file);
+  const keyPath = yield* resolveAuthoredPath(input, cert.key);
+  return { id: CERTS_FEATURE_ID, config: { certPath, keyPath } };
 });

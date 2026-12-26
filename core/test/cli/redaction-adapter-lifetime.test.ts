@@ -7,6 +7,7 @@ import { RedactionService, makeRedactionOwner } from "@lando/redaction/service";
 import { Effect } from "effect";
 import { redactDetails, redactString } from "../../src/cli/redact.ts";
 import { loadLando3TranslatorPorts } from "../../src/recipes/lando3-ports.ts";
+import * as TestLandofile from "../_support/landofile-layer.ts";
 
 test("pure translator and diagnostic adapters use an explicitly injected retained runtime redactor", async () => {
   // Given
@@ -34,14 +35,14 @@ test("remote output adapters use their runtime owner instead of an import-time s
   try {
     await Bun.write(
       join(root, ".lando.yml"),
-      "name: redaction\nruntime: 4\nservices: {}\nremotes:\n  dev:\n    source: test\n    endpoint: remote-adapter-private-canary\n",
+      "name: redaction\nservices: {}\nremotes:\n  dev:\n    source: test\n    endpoint: remote-adapter-private-canary\n",
     );
     // When
     const result = await Effect.runPromise(
       Effect.gen(function* () {
         yield* owner.service.registerValues(["remote-adapter-private-canary"]);
         return yield* appRemoteList({ cwd: root });
-      }).pipe(Effect.provideService(RedactionService, owner.service)),
+      }).pipe(Effect.provideService(RedactionService, owner.service), Effect.provide(TestLandofile.layer)),
     );
     // Then
     expect(result[0]?.config.endpoint).toBe("[redacted]");

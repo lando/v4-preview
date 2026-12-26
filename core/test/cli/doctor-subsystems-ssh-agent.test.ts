@@ -39,7 +39,9 @@ test.each([true, false])(
         server.once("error", reject);
         server.listen(path, resolve);
       });
-      const config = Schema.decodeUnknownSync(GlobalConfig)({ sshAgent: { sidecar, socket: path } });
+      const config = Schema.decodeUnknownSync(GlobalConfig)({
+        sshAgent: { mode: sidecar ? "managed" : "host", socket: path },
+      });
       // When
       const result = await Effect.runPromise(
         subsystemDoctor({
@@ -72,8 +74,8 @@ test.each([true, false])(
       expect(check).toMatchObject({
         status: "pass",
         details: {
-          mode: sidecar ? "sidecar" : "host",
-          upstream: { source: sidecar ? "sidecar" : "explicit", reachable: true, identities: 1 },
+          mode: sidecar ? "managed" : "host",
+          upstream: { source: sidecar ? "managed" : "explicit", reachable: true, identities: 1 },
         },
       });
       expect(requests).toEqual([Buffer.from([0, 0, 0, 1, 11])]);

@@ -21,7 +21,7 @@ export const DOCTOR_SECTION_LABELS = {
   "accelerated-starts": "Accelerated starts",
   "lando-roots": "Lando file ownership",
   "state-compatibility": "State compatibility",
-  "template-runs": "Template runs",
+  "template-consents": "Template approvals",
   "missing-app-roots": "Missing app roots",
   "orphaned-volume-snapshots": "Orphaned volume snapshots",
   "legacy-snapshot-catalogs": "Legacy snapshot catalogs",
@@ -93,7 +93,12 @@ export const settleDoctorSection = (
   outcome: DoctorSectionOutcome,
 ): Effect.Effect<void> => {
   if (outcome.skipped === true)
-    return tree.infoTask(id, outcome.summary ?? `${DOCTOR_SECTION_LABELS[id]} · skipped`);
+    return tree.infoTask(
+      id,
+      outcome.summary ?? `${DOCTOR_SECTION_LABELS[id]} · skipped`,
+      undefined,
+      "skipped",
+    );
   if (outcome.failed === true)
     return tree.failTask(
       id,

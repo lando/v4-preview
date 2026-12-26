@@ -11,9 +11,10 @@ import { LandofileLoadError, LandofileValidationError } from "@lando/sdk/errors"
 import { AppPlanner, CommandRegistry, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
-import { renderColdAllHelp, renderColdRootHelp } from "../../src/cli/cold-help.ts";
+import { allHelpPage, rootHelpPage } from "../../src/cli/cold-help.ts";
 import { commandView } from "../../src/cli/command-catalog.ts";
-import { HelpCatalogResult, buildHelpCatalog, redactHelpText } from "../../src/cli/help-catalog.ts";
+import { HelpCatalogResult, buildHelpCatalog, redactedHelpPage } from "../../src/cli/help-catalog.ts";
+import { renderHelpPage } from "../../src/cli/help-page.ts";
 import { ownerPolicy } from "../../src/cli/invocation-owner.ts";
 import { splitCommandTokens } from "../../src/cli/invocation-parse.ts";
 import { renderPreCommandFailure } from "../../src/cli/spec/command-boundary.ts";
@@ -280,8 +281,7 @@ test.each(["missing", "stale", "invalid"] as const)(
               list: blocked("provider"),
               appliedPlansFor: () => blocked("provider"),
               select: () => blocked("provider"),
-              resolveAppliedPlan: () => blocked("provider"),
-              resolveTeardownEvidence: () => blocked("provider"),
+              appliedState: () => blocked("provider"),
             }),
           ),
         ),
@@ -323,8 +323,10 @@ test.each(states)("keeps built-ins available and reflects %s metadata in root he
     const cache = receipt.status === "fresh" ? receipt.payload : null;
     // When
     const catalog = buildHelpCatalog(commandView(cache, undefined), metadata);
-    const root = await redactHelpText(renderColdRootHelp(undefined, { style: false }), undefined, metadata);
-    const all = await redactHelpText(renderColdAllHelp({ style: false }), undefined, metadata);
+    const root = renderHelpPage(await redactedHelpPage(rootHelpPage(), undefined, metadata), {
+      styled: false,
+    });
+    const all = renderHelpPage(await redactedHelpPage(allHelpPage(), undefined, metadata), { styled: false });
     // Then
     expect(Schema.is(HelpCatalogResult)(catalog)).toBe(true);
     expect(catalog.all.some((row) => row.canonicalId === "app:start")).toBe(true);
@@ -408,7 +410,7 @@ test("root help lists the issues of every failure in an aggregate Landofile load
   });
   // When
   const catalog = buildHelpCatalog(null, metadata);
-  const root = await redactHelpText(renderColdRootHelp(undefined, { style: false }), undefined, metadata);
+  const root = renderHelpPage(await redactedHelpPage(rootHelpPage(), undefined, metadata), { styled: false });
   // Then both nested issues reach the text notice and the machine catalog
   expect(Schema.is(HelpCatalogResult)(catalog)).toBe(true);
   expect(catalog.toolingMetadata).toMatchObject({

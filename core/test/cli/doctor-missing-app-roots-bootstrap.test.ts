@@ -14,6 +14,7 @@ import {
 } from "@lando/sdk/schema";
 import { ConfigService, FileSystem, PathsService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema } from "effect";
 import { resilientDoctorReport } from "../../src/cli/commands/doctor-bootstrap";
 
@@ -31,6 +32,7 @@ test.each([false, true])(
       removeVolume: () =>
         Effect.sync(() => {
           mutations += 1;
+          return { outcome: "removed" as const };
         }),
     };
     const config = Schema.decodeUnknownSync(GlobalConfig)({});
@@ -42,6 +44,7 @@ test.each([false, true])(
     const paths = makeLandoPaths({ env });
     const runtime = Layer.mergeAll(
       store.layer,
+      PrivateFileAccessService.layer,
       Layer.succeed(
         ConfigService,
         ConfigService.of({ load: Effect.succeed(config), get: (key) => Effect.succeed(config[key]) }),

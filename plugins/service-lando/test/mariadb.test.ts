@@ -196,6 +196,7 @@ describe("mariadb ServiceType", () => {
         "-u",
         authoredCreds.user,
         "--skip-ssl-verify-server-cert",
+        "--default-character-set=utf8mb4",
         authoredCreds.database,
       ]),
       env: { MYSQL_PWD: authoredCreds.password },
@@ -215,7 +216,7 @@ describe("mariadb ServiceType", () => {
       command: [
         "sh",
         "-c",
-        `MYSQL_PWD="$MYSQL_PASSWORD" exec ${mysqlFamilyToolShellWord("mariadb", "admin")} ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" --skip-ssl-verify-server-cert --silent`,
+        `MYSQL_PWD="$MYSQL_PASSWORD" exec ${mysqlFamilyToolShellWord("mariadb", "admin")} ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" --skip-ssl-verify-server-cert --default-character-set=utf8mb4 --silent`,
         "mariadb-healthcheck",
         "3306",
       ],
@@ -226,10 +227,10 @@ describe("mariadb ServiceType", () => {
     });
   });
 
-  test("mounts config.server read-only and pins the default port without changing entrypoint", async () => {
+  test("mounts configFiles.server read-only and pins the default port without changing entrypoint", async () => {
     // Given
     const baseline = await planMariadb({ type: "mariadb" });
-    const definition = { type: "mariadb", config: { server: "config/my.cnf" } };
+    const definition = { type: "mariadb", configFiles: { server: "config/my.cnf" } };
 
     // When
     const plan = await planMariadb(definition);
@@ -251,7 +252,7 @@ describe("mariadb ServiceType", () => {
     expect(plan.entrypoint).toEqual(baseline.entrypoint);
   });
 
-  test("omits the server config mount when config.server is absent", async () => {
+  test("omits the server config mount when configFiles.server is absent", async () => {
     // Given
     const definition = { type: "mariadb" };
 
@@ -266,29 +267,36 @@ describe("mariadb ServiceType", () => {
   test.each([{ port: 4306 }, { port: 4306, environment: { MYSQL_TCP_PORT: "4306" } }])(
     "passes the planned port on argv with a mounted option file for %j",
     async (definition) => {
-      const plan = await planMariadb({ type: "mariadb", ...definition, config: { server: "config/my.cnf" } });
+      const plan = await planMariadb({
+        type: "mariadb",
+        ...definition,
+        configFiles: { server: "config/my.cnf" },
+      });
       expect(plan.command?.slice(-2)).toEqual(["lando-mariadb", "--port=4306"]);
     },
   );
 
-  test.each(["command", "entrypoint"] as const)("mounts config.server with an authored %s", async (field) => {
-    const plan = await planMariadb({
-      type: "mariadb",
-      port: 4306,
-      [field]: ["custom-server"],
-      config: { server: "config/my.cnf" },
-    });
-    expect(plan[field]).toEqual(["custom-server"]);
-    if (field === "entrypoint") expect(plan.command).toBeUndefined();
-    expect(plan.mounts).toContainEqual(expect.objectContaining({ target: MARIADB_CONFIG_TARGET }));
-  });
+  test.each(["command", "entrypoint"] as const)(
+    "mounts configFiles.server with an authored %s",
+    async (field) => {
+      const plan = await planMariadb({
+        type: "mariadb",
+        port: 4306,
+        [field]: ["custom-server"],
+        configFiles: { server: "config/my.cnf" },
+      });
+      expect(plan[field]).toEqual(["custom-server"]);
+      if (field === "entrypoint") expect(plan.command).toBeUndefined();
+      expect(plan.mounts).toContainEqual(expect.objectContaining({ target: MARIADB_CONFIG_TARGET }));
+    },
+  );
 
-  test("pins the port without the guard on a non-official image with config.server", async () => {
+  test("pins the port without the guard on a non-official image with configFiles.server", async () => {
     const plan = await planMariadb({
       type: "mariadb",
       image: "myorg/mariadb",
       port: 4306,
-      config: { server: "config/my.cnf" },
+      configFiles: { server: "config/my.cnf" },
     });
     expect(plan.command).toEqual(["mariadbd", "--port=4306"]);
     expect(plan.mounts).toContainEqual(expect.objectContaining({ target: MARIADB_CONFIG_TARGET }));
@@ -297,22 +305,25 @@ describe("mariadb ServiceType", () => {
   test.each([
     ["./my.cnf", "/srv/apps/myapp/my.cnf", "app"],
     ["/etc/my.cnf", "/etc/my.cnf", undefined],
-  ] as const)("plans config.server %s with lexical app relativity", async (server, source, relativeTo) => {
-    // Given a server config source in a MariaDB service.
-    const definition = { type: "mariadb", config: { server } };
-    // When service features are finalized into the plan.
-    const plan = await planMariadb(definition);
-    // Then only app-relative sources carry the marker used by scratch isolation.
-    expect(plan.mounts.find((mount) => mount.target === MARIADB_CONFIG_TARGET)).toEqual({
-      type: "bind",
-      origin: "service",
-      source,
-      target: MARIADB_CONFIG_TARGET,
-      readOnly: true,
-      realization: "passthrough",
-      ...(relativeTo === undefined ? {} : { relativeTo }),
-    });
-  });
+  ] as const)(
+    "plans configFiles.server %s with lexical app relativity",
+    async (server, source, relativeTo) => {
+      // Given a server config source in a MariaDB service.
+      const definition = { type: "mariadb", configFiles: { server } };
+      // When service features are finalized into the plan.
+      const plan = await planMariadb(definition);
+      // Then only app-relative sources carry the marker used by scratch isolation.
+      expect(plan.mounts.find((mount) => mount.target === MARIADB_CONFIG_TARGET)).toEqual({
+        type: "bind",
+        origin: "service",
+        source,
+        target: MARIADB_CONFIG_TARGET,
+        readOnly: true,
+        realization: "passthrough",
+        ...(relativeTo === undefined ? {} : { relativeTo }),
+      });
+    },
+  );
 
   test("a password-only creds block keeps the default user and database", async () => {
     const plan = await planMariadb({ type: "mariadb", creds: { password: "hunter2" } });

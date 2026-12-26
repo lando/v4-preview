@@ -5,6 +5,8 @@ import {
   type AppPlan,
   LANDO_DATA_ROOT_LABEL,
   ProviderId,
+  type VolumeIdentity,
+  type VolumeLocator,
   appIdentityKey,
 } from "@lando/sdk/schema";
 import { makeAppPlanFixture } from "@lando/sdk/test";
@@ -17,7 +19,11 @@ import {
   VOLUME_INSTANCE_LABEL,
   VOLUME_OWNER_LABEL,
 } from "../src/labels.ts";
-import { plannedStoreVolumeMatcher, unusedAppVolumeMatcher } from "../src/planned-volume-proof.ts";
+import {
+  plannedStoreVolumeMatcher,
+  provePlannedVolume,
+  unusedAppVolumeMatcher,
+} from "../src/planned-volume-proof.ts";
 import { volumeCreationLabels } from "../src/volume-creation.ts";
 
 const appRoot = AbsolutePath.make("/srv/apps/proof");
@@ -114,4 +120,82 @@ test("unused-volume proof accepts only owned data no longer in the plan", () => 
     ["some-other-native-name", labels],
   ] as const;
   expect(candidates.filter(([name, owned]) => matcher(name, owned))).toEqual([[store.name, labels]]);
+});
+
+const generation = labels[VOLUME_INSTANCE_LABEL] ?? "vol-gen-1";
+const expectedLocation = { nativeName: store.name, coordinationKey: "coord:proof_data" };
+const baseIdentity = (): VolumeIdentity => ({
+  nativeName: store.name,
+  coordinationKey: expectedLocation.coordinationKey,
+  generation,
+  ownerRoot: appRoot,
+  origin: "created",
+});
+const presentLocator = (
+  overrides: Partial<{
+    readonly coordinationKey: string;
+    readonly identity: VolumeIdentity;
+    readonly labels: Readonly<Record<string, string>>;
+  }> = {},
+) => ({
+  ...expectedLocation,
+  presence: "present" as const,
+  identity: baseIdentity(),
+  labels,
+  ...overrides,
+});
+
+test("provePlannedVolume returns absent when the located volume is absent at the expected location", () => {
+  expect(
+    provePlannedVolume({
+      plan,
+      store,
+      expected: expectedLocation,
+      locator: { ...expectedLocation, presence: "absent" },
+    }),
+  ).toEqual({ kind: "absent" });
+});
+
+test("provePlannedVolume returns present for a valid Lando-created volume and accepts adoption receipts", () => {
+  const locator = presentLocator();
+  expect(provePlannedVolume({ plan, store, expected: expectedLocation, locator })).toEqual({
+    kind: "present",
+    identity: locator.identity,
+    labels,
+  });
+
+  const withoutRoot = withoutDataRoot(labels);
+  const receiptLocator = presentLocator({ labels: withoutRoot });
+  expect(
+    provePlannedVolume({ plan, store, expected: expectedLocation, locator: receiptLocator }),
+  ).toMatchObject({
+    kind: "unproven",
+  });
+  expect(
+    provePlannedVolume({
+      plan,
+      store,
+      expected: expectedLocation,
+      locator: receiptLocator,
+      receipts: [adoptionReceipt],
+    }),
+  ).toEqual({ kind: "present", identity: receiptLocator.identity, labels: withoutRoot });
+});
+
+test("provePlannedVolume returns unproven for adopted, moved, foreign-owner, or mismatched volumes", () => {
+  const cases: ReadonlyArray<readonly [string, VolumeLocator]> = [
+    ["location changed", presentLocator({ coordinationKey: "coord:other" })],
+    ["presence not established", { ...expectedLocation }],
+    ["adopted volume", presentLocator({ identity: { ...baseIdentity(), origin: "adopted" } })],
+    ["missing identity", { ...expectedLocation, presence: "present", labels }],
+    ["identity location mismatch", presentLocator({ identity: { ...baseIdentity(), nativeName: "other" } })],
+    ["foreign ownerRoot", presentLocator({ identity: { ...baseIdentity(), ownerRoot: otherRoot } })],
+    ["instance label mismatch", presentLocator({ labels: { ...labels, [VOLUME_INSTANCE_LABEL]: "other" } })],
+    ["missing ownership labels", presentLocator({ labels: { [VOLUME_INSTANCE_LABEL]: generation } })],
+  ];
+  for (const [label, locator] of cases) {
+    expect(provePlannedVolume({ plan, store, expected: expectedLocation, locator }), label).toMatchObject({
+      kind: "unproven",
+    });
+  }
 });

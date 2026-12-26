@@ -4,6 +4,7 @@ import { RedactionService } from "@lando/redaction/service";
 import { sha256Hex } from "@lando/sdk/digest";
 import { SnapshotNotFoundError } from "@lando/sdk/errors";
 import {
+  type DataEndpoint,
   type DatabaseConnection,
   type EnvironmentValue,
   PortNumber,
@@ -13,7 +14,7 @@ import {
 import { Effect, Schema, Stream } from "effect";
 import { protectSqlEnvironment } from "../src/environment.ts";
 import { executeDbCommand } from "../src/execute.ts";
-import { cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";
+import { cleanupSqlTestDeps, makeSqlTestDeps, refuseConfirmation } from "./support/fakes.ts";
 import { sourcePlan } from "./support/source-plan.ts";
 import { valueResolver } from "./support/value-resolver.ts";
 
@@ -73,7 +74,7 @@ test("registers non-public literal password before first exec and transfer", asy
             Effect.andThen(harness.deps.transfer(spec)),
           ),
       },
-      { action: "import", file: "dump.sql", yes: true },
+      { action: "import", file: "dump.sql" },
     ),
   );
   expect(checkedExec).toBe(true);
@@ -84,27 +85,27 @@ test.each(["export", "import"] as const)(
   "%s classifies public password lando with explicit empty secrets",
   async (action) => {
     const harness = makeSqlTestDeps({ password: "lando" });
-    let transfers = 0;
+    let moved = 0;
+    const checkEndpoint = (endpoint: DataEndpoint) =>
+      Effect.gen(function* () {
+        yield* readableDiagnostic(["lando"]);
+        if (endpoint._tag !== "serviceCmd") throw new Error("Expected command endpoint");
+        expect(endpoint.env).toEqual({ MYSQL_PWD: "lando" });
+        // DataMover must not receive public defaults as secrets.
+        expect(endpoint.secrets).toEqual({ substring: [], wholeToken: [] });
+        moved += 1;
+      });
     const result = await Effect.runPromise(
       executeDbCommand(
         {
           ...harness.deps,
-          transfer: (spec) =>
-            Effect.gen(function* () {
-              yield* readableDiagnostic(["lando"]);
-              const endpoint = action === "export" ? spec.from : spec.to;
-              if (endpoint._tag !== "serviceCmd") throw new Error("Expected command endpoint");
-              expect(endpoint.env).toEqual({ MYSQL_PWD: "lando" });
-              // DataMover must not receive public defaults as secrets.
-              expect(endpoint.secrets).toEqual({ substring: [], wholeToken: [] });
-              transfers += 1;
-              return yield* harness.deps.transfer(spec);
-            }),
+          read: (from) => Stream.unwrap(Effect.as(checkEndpoint(from), harness.deps.read(from))),
+          transfer: (spec) => Effect.andThen(checkEndpoint(spec.to), harness.deps.transfer(spec)),
         },
-        { action, file: "dump.sql", yes: true },
+        { action, file: "dump.sql" },
       ),
     );
-    expect(transfers).toBe(1);
+    expect(moved).toBe(1);
     expect(result.redactionTokens).not.toContain("lando");
   },
 );
@@ -128,7 +129,7 @@ test("user and database identities are never registered as secrets", async () =>
     Effect.gen(function* () {
       const redaction = yield* RedactionService;
       const redactor = yield* redaction.forProfile("secrets");
-      yield* executeDbCommand(harness.deps, { action: "export", file: "dump.sql", yes: true });
+      yield* executeDbCommand(harness.deps, { action: "export", file: "dump.sql" });
       expect(redactor.redactString("user wpuser database wpdb")).toBe("user wpuser database wpdb");
       expect(redactor.redactString(`pwd ${password}`)).toBe("pwd [redacted]");
     }).pipe(Effect.provide(RedactionService.layer), Effect.scoped),
@@ -167,6 +168,7 @@ test("authored whole-token password masks whole tokens only, not compound paths"
           creds: { user: "wp", database: "wp", password, rootPassword: "root-secret" },
         },
         environment: { MYSQL_USER: "wp", MYSQL_DATABASE: "wp" },
+        processUser: { source: "image" },
         mounts: [],
         endpoints: [],
         routes: [],
@@ -189,7 +191,7 @@ test("authored whole-token password masks whole tokens only, not compound paths"
     Effect.gen(function* () {
       const redaction = yield* RedactionService;
       const redactor = yield* redaction.forProfile("secrets");
-      yield* executeDbCommand(deps, { action: "export", file: "dump.sql", yes: true });
+      yield* executeDbCommand(deps, { action: "export", file: "dump.sql" });
       expect(redactor.redactString("PASSWORD=wordpress")).toBe("PASSWORD=[redacted]");
       expect(redactor.redactString("wp-content/plugins/wordpress-seo")).toBe(
         "wp-content/plugins/wordpress-seo",
@@ -199,16 +201,14 @@ test("authored whole-token password masks whole tokens only, not compound paths"
       const result = yield* executeDbCommand(
         {
           ...deps,
-          transfer: (spec) =>
-            Effect.gen(function* () {
-              if (spec.from._tag === "serviceCmd") capturedSecrets = spec.from.secrets;
-              return yield* harness.deps.transfer(spec);
-            }),
+          read: (from) => {
+            if (from._tag === "serviceCmd") capturedSecrets = from.secrets;
+            return harness.deps.read(from);
+          },
         },
         {
           action: "export",
           file: "dump2.sql",
-          yes: true,
         },
       );
       expect(result.redactionTokens).not.toContain(password);
@@ -217,7 +217,7 @@ test("authored whole-token password masks whole tokens only, not compound paths"
   );
 });
 
-test("registers raw referenced Mongo password, encoded password before transfer; secrets exclude user", async () => {
+test("registers raw referenced Mongo password, encoded password before the dump starts; secrets exclude user", async () => {
   const raw = "p:/?#'!\n☃";
   const root = "separate-root-secret";
   const connection: DatabaseConnection = {
@@ -237,31 +237,33 @@ test("registers raw referenced Mongo password, encoded password before transfer;
     type: "mongodb:8",
     observedVersion: "8.0",
   });
-  let transferred = false;
+  let streamed = false;
   await Effect.runPromise(
     executeDbCommand(
       {
         ...harness.deps,
         environmentResolver: values.resolver,
-        transfer: (spec) =>
-          Effect.gen(function* () {
-            if (spec.from._tag !== "serviceCmd") throw new Error("Expected command source");
-            const uri = spec.from.env?.MONGO_URI;
-            if (uri === undefined) throw new Error("Expected resolved Mongo URI");
-            yield* safeDiagnostic([raw, encodeUriComponent(raw)]);
-            // SecretRef raw is substring; no URI double-registration from SQL.
-            expect(spec.from.secrets?.substring ?? []).toEqual(expect.arrayContaining([raw]));
-            expect(spec.from.secrets?.wholeToken ?? []).toEqual([]);
-            expect(JSON.stringify(spec.from.secrets)).not.toContain('"user"');
-            expect(JSON.stringify(spec.from.secrets)).not.toContain("database");
-            transferred = true;
-            return yield* harness.deps.transfer(spec);
-          }),
+        read: (from) =>
+          Stream.unwrap(
+            Effect.gen(function* () {
+              if (from._tag !== "serviceCmd") throw new Error("Expected command source");
+              const uri = from.env?.MONGO_URI;
+              if (uri === undefined) throw new Error("Expected resolved Mongo URI");
+              yield* safeDiagnostic([raw, encodeUriComponent(raw)]);
+              // SecretRef raw is substring; no URI double-registration from SQL.
+              expect(from.secrets?.substring ?? []).toEqual(expect.arrayContaining([raw]));
+              expect(from.secrets?.wholeToken ?? []).toEqual([]);
+              expect(JSON.stringify(from.secrets)).not.toContain('"user"');
+              expect(JSON.stringify(from.secrets)).not.toContain("database");
+              streamed = true;
+              return harness.deps.read(from);
+            }),
+          ),
       },
-      { action: "export", file: "dump.archive", yes: true },
+      { action: "export", file: "dump.archive" },
     ),
   );
-  expect(transferred).toBe(true);
+  expect(streamed).toBe(true);
   expect(values.reads).toEqual(["PASSWORD"]);
 });
 
@@ -310,7 +312,7 @@ test("registers source seed credentials independently before source payload tran
             Effect.andThen(harness.deps.transfer(spec)),
           ),
       },
-      { action: "seed", fromApp: "shop", yes: true },
+      { action: "seed", fromApp: "shop" },
     ),
   );
   expect(transferred).toBe(true);
@@ -361,7 +363,7 @@ for (const { label, password } of unusedCredentialCases) {
                 return harness.deps.exec(...args);
               },
             },
-            { action, snapshotId: "no-such-snapshot", yes: true },
+            { action, snapshotId: "no-such-snapshot" },
           ).pipe(Effect.result);
           if (result._tag !== "Failure") throw new Error("Expected unknown snapshot rejection");
           if (!Schema.is(SnapshotNotFoundError)(result.failure))
@@ -374,7 +376,7 @@ for (const { label, password } of unusedCredentialCases) {
           );
           yield* executeDbCommand(
             { ...harness.deps, environmentResolver: values.resolver },
-            { action: "snapshots", yes: true },
+            { action: "snapshots" },
           );
           expect(redactor.redactString("lando db:snapshots")).toBe("lando db:snapshots");
         }).pipe(Effect.provide(RedactionService.layer), Effect.scoped),
@@ -405,16 +407,17 @@ for (const { label, password } of unusedCredentialCases) {
         const result = yield* executeDbCommand(
           {
             ...harness.deps,
+            confirm: refuseConfirmation,
             environmentResolver: values.resolver,
             exec: (...args) => {
               executions += 1;
               return harness.deps.exec(...args);
             },
           },
-          { action: "reset", yes: false },
+          { action: "reset" },
         ).pipe(Effect.result);
         if (result._tag !== "Failure") throw new Error("Expected refused reset");
-        expect(result.failure).toMatchObject({ _tag: "SqlConfirmRequiredError" });
+        expect(result.failure).toMatchObject({ _tag: "CommandConfirmationError", reason: "declined" });
         expect(redactor.redactString("lando db:snapshots private-unused")).toBe(
           "lando db:snapshots private-unused",
         );
@@ -428,11 +431,11 @@ for (const { label, password } of unusedCredentialCases) {
   });
 }
 
-test("direct export registers private password before transfer without changing its environment", async () => {
+test("direct export registers private password before the dump starts without changing its environment", async () => {
   const password = "private-export-secret";
   const harness = makeSqlTestDeps({ password });
   let executions = 0;
-  let transfers = 0;
+  let dumps = 0;
   const result = await Effect.runPromise(
     executeDbCommand(
       {
@@ -441,21 +444,23 @@ test("direct export registers private password before transfer without changing 
           executions += 1;
           return harness.deps.exec(...args);
         },
-        transfer: (spec) =>
-          Effect.gen(function* () {
-            yield* safeDiagnostic([password]);
-            if (spec.from._tag !== "serviceCmd") throw new Error("Expected command source");
-            expect(spec.from.env).toEqual({ MYSQL_PWD: password });
-            expect(spec.from.secrets).toEqual({ substring: [password], wholeToken: [] });
-            transfers += 1;
-            return yield* harness.deps.transfer(spec);
-          }),
+        read: (from) =>
+          Stream.unwrap(
+            Effect.gen(function* () {
+              yield* safeDiagnostic([password]);
+              if (from._tag !== "serviceCmd") throw new Error("Expected command source");
+              expect(from.env).toEqual({ MYSQL_PWD: password });
+              expect(from.secrets).toEqual({ substring: [password], wholeToken: [] });
+              dumps += 1;
+              return harness.deps.read(from);
+            }),
+          ),
       },
-      { action: "export", file: "dump.sql", yes: true },
+      { action: "export", file: "dump.sql" },
     ),
   );
   expect(executions).toBe(0);
-  expect(transfers).toBe(1);
+  expect(dumps).toBe(1);
   expect(result.redactionTokens).toContain(password);
 });
 
@@ -529,7 +534,7 @@ test("missing selected reset credential blocks every raw execution and transfer"
             return harness.deps.exec(...args);
           },
         },
-        { action: "reset", yes: true },
+        { action: "reset" },
       ).pipe(Effect.result);
       expect(result._tag).toBe("Failure");
       yield* safeDiagnostic(["private-app"]);
@@ -569,7 +574,7 @@ test("stopped snapshot registers the target before readiness and reuses it for v
             }),
           ),
       },
-      { action: "snapshot", yes: true },
+      { action: "snapshot" },
     ),
   );
   expect(commands[0]?.join(" ")).toContain("SELECT COUNT(*)");
@@ -602,7 +607,7 @@ test.each(["snapshots", "prune"] as const)(
             return harness.deps.exec(...args);
           },
         },
-        { action, preview: true, keepLatest: 2, yes: false },
+        { action, preview: true, keepLatest: 2 },
       ),
     );
     expect(values.reads).toEqual([]);
@@ -622,11 +627,11 @@ test("MySQL export ignores an unavailable unused root reference", async () => {
   await Effect.runPromise(
     executeDbCommand(
       { ...harness.deps, environmentResolver: values.resolver },
-      { action: "export", file: "dump.sql", yes: true },
+      { action: "export", file: "dump.sql" },
     ),
   );
   expect(values.reads).toEqual([]);
-  expect(harness.transfers()).toHaveLength(1);
+  expect(harness.reads()).toHaveLength(1);
 });
 
 test("MSSQL resolves only its actual root credential when the unused app reference is missing", async () => {
@@ -643,11 +648,11 @@ test("MSSQL resolves only its actual root credential when the unused app referen
   await Effect.runPromise(
     executeDbCommand(
       { ...harness.deps, environmentResolver: values.resolver },
-      { action: "export", file: "dump.bak", yes: true },
+      { action: "export", file: "dump.bak" },
     ),
   );
   expect(values.reads).toEqual(["ROOT"]);
-  expect(harness.transfers()).toHaveLength(1);
+  expect(harness.reads()).toHaveLength(1);
 });
 
 test.each(["mysql:8.0", "mariadb:10.6"])(
@@ -679,7 +684,7 @@ test.each(["mysql:8.0", "mariadb:10.6"])(
               }),
             ),
         },
-        { action: "reset", yes: true },
+        { action: "reset" },
       ),
     );
     expect(values.reads).toEqual(["APP", "ROOT"]);
@@ -721,7 +726,7 @@ test.each(["seeded", "nonempty"] as const)(
     const result = await Effect.runPromise(
       executeDbCommand(
         { ...harness.deps, environmentResolver: values.resolver },
-        { action: "seed", fromApp: "shop", yes: true },
+        { action: "seed", fromApp: "shop" },
       ).pipe(Effect.result),
     );
     if (result._tag !== "Failure") throw new Error("Expected seed eligibility rejection");
@@ -737,7 +742,7 @@ test("export failure outside the app root keeps public default lando in path fie
     Effect.gen(function* () {
       const redaction = yield* RedactionService;
       const redactor = yield* redaction.forProfile("secrets");
-      yield* executeDbCommand(harness.deps, { action: "export", file: "dump.sql", yes: true });
+      yield* executeDbCommand(harness.deps, { action: "export", file: "dump.sql" });
       const path = "/tmp/lando-pc-qa.vATMuJ/dump";
       expect(redactor.redactString(path)).toBe(path);
       expect(redactor.redactString("Host data endpoint escapes the permitted app root.")).toContain(

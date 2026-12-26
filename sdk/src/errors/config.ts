@@ -85,22 +85,6 @@ export class ConfigTranslateNoTranslatorsError extends Schema.TaggedError<Config
 ) {}
 
 /**
- * Raised at config validation when `agentEnv.allow`/`agentEnv.deny` contain
- * wildcard or pattern entries instead of exact env-var names. Pattern
- * forwarding is how host secrets leak into containers by accident, so the
- * allowlist is exact-name only. Carries the offending names for remediation.
- */
-export class AgentEnvPatternError extends Schema.TaggedError<AgentEnvPatternError>()("AgentEnvPatternError", {
-  message: Schema.String,
-  patterns: Schema.Array(Schema.String),
-  remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)).pipe(
-    Schema.withConstructorDefault(
-      Effect.succeed("Replace wildcard or pattern entries in agentEnv.allow/deny with exact env-var names."),
-    ),
-  ),
-}) {}
-
-/**
  * Raised when a Landofile config expression cannot be parsed or evaluated at
  * plan time (for example an authored route hostname template).
  */
@@ -111,6 +95,12 @@ export class ConfigExpressionError extends Schema.TaggedError<ConfigExpressionEr
     expression: Schema.String,
     path: ValidationIssuePath,
     filePath: Schema.String,
+    missingValue: Schema.optional(Schema.NullOr(Schema.String)).annotate({
+      description: "The missing expression reference as authored, or null when it cannot be named.",
+    }),
+    missingInput: Schema.optional(Schema.String).annotate({
+      description: "The omitted invocation input, or its scope for a computed key.",
+    }),
     source: Schema.optional(ValidationIssueSource).annotate({
       description: "Authored expression location, preserving literal path keys and the declaring layer.",
     }),

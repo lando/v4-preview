@@ -38,10 +38,11 @@ describe("OpenTUI prompt driver", () => {
     await expect(answer).resolves.toBe("2");
   });
 
-  test("select pre-highlights prompt.default when defaultRaw is omitted", async () => {
-    // tryDriverSelect (incl. `lando setup` provider pick) carries the intended
-    // default on prompt.default and omits defaultRaw. Pressing Enter without
-    // navigation must submit the resolved default's row, not index 0.
+  test.each([
+    { omittable: false, frameRow: "▶ Strawberry" },
+    { omittable: true, frameRow: "▶ Strawberry" },
+  ])("select starts on the selected choice (omittable: $omittable)", async ({ omittable, frameRow }) => {
+    // Enter without navigation submits the selected row, not the first one.
     const testSetup = await makeSetup();
     const driver = await makeDriver(testSetup);
 
@@ -51,11 +52,14 @@ describe("OpenTUI prompt driver", () => {
       { value: "strawberry", label: "Strawberry" },
     ];
     const answer = driver.readRaw({
-      prompt: { ...basePrompt, type: "select", choices, default: "strawberry" },
+      prompt: { ...basePrompt, type: "select", choices },
       mode: "normal",
       choices,
+      selected: [2],
+      ...(omittable ? { omittable: true } : {}),
     });
     await waitForBuild(testSetup);
+    expect(testSetup.captureCharFrame()).toContain(frameRow);
     testSetup.mockInput.pressEnter();
     await flushInput(testSetup);
 

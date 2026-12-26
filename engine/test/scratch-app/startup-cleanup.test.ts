@@ -1,11 +1,22 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { ProviderUnavailableError, ScratchAppError, ServiceNotReadyError } from "@lando/sdk/errors";
-import { ProviderId } from "@lando/sdk/schema";
-import { type RuntimeProviderShape, ScratchAppService, type ServiceRuntimeInfo } from "@lando/sdk/services";
-import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Scope } from "effect";
+import { DEPENDENCY_GATE_OPERATION } from "@lando/container-runtime/start-failure";
+import {
+  ProviderUnavailableError,
+  ScratchAppError,
+  ServiceNotReadyError,
+  ServiceStartError,
+} from "@lando/sdk/errors";
+import { ProviderId, SecretReference } from "@lando/sdk/schema";
+import {
+  BuildOrchestrator,
+  type RuntimeProviderShape,
+  ScratchAppService,
+  type ServiceRuntimeInfo,
+} from "@lando/sdk/services";
+import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Scope } from "effect";
 import { ScratchRegistry } from "../../src/scratch-app/registry.ts";
 import { failureOf } from "../subsystems/healthcheck/support.ts";
 import { withStartupFixture } from "./startup-fixture.ts";
@@ -65,8 +76,9 @@ test.each([
         if (!(failure instanceof ScratchAppError) || !(failure.cause instanceof ServiceNotReadyError))
           throw new TypeError("Expected scratch readiness failure");
         expect(failure.message).toContain(failure.cause.message);
-        if (keepOnFailure) expect(failure.remediation).toBe(failure.cause.remediation);
-        else expect(failure.remediation).toContain("--keep-on-failure");
+        // The CLI prints the remediation of the whole cause chain, so both must agree.
+        expect(failure.remediation).toBe(failure.cause.remediation);
+        if (!keepOnFailure) expect(failure.remediation).toContain("--keep-on-failure");
         expect(f.applied).toHaveLength(1);
         expect(f.destroyed).toHaveLength(keepOnFailure ? 0 : 1);
         const id = f.applied[0]?.id;
@@ -167,6 +179,147 @@ test("scratch apply failure uses the same acquisition cleanup boundary", async (
     },
   );
 });
+
+const sourceAdvice =
+  "Correct the source Landofile and retry scratch acquisition. Use --keep-on-failure to retain a failing instance for inspection.";
+
+const startFailure =
+  (
+    fields: Pick<ConstructorParameters<typeof ServiceStartError>[0], "remediation"> &
+      Partial<ConstructorParameters<typeof ServiceStartError>[0]>,
+  ): RuntimeProviderShape["apply"] =>
+  () =>
+    Effect.fail(
+      new ServiceStartError({
+        providerId: "lando",
+        operation: "bringUp.start",
+        service: "web",
+        message: "injected start failure",
+        ...fields,
+      }),
+    );
+
+test.each([true, false])(
+  "a scratch command that stops during apply fails like one readiness catches (keep=%s)",
+  async (keepOnFailure) => {
+    const failures: string[][] = [];
+    for (const provider of [
+      {
+        apply: startFailure({
+          details: { startFailure: { status: "exited", exitCode: 17 } },
+          remediation: "Check the container.",
+        }),
+      },
+      {
+        inspect: (target: Parameters<RuntimeProviderShape["inspect"]>[0]) =>
+          Effect.succeed<ServiceRuntimeInfo>({
+            app: target.app,
+            service: target.service,
+            providerId: ProviderId.make("lando"),
+            status: "exited",
+            publications: { status: "unknown" },
+            exitCode: 17,
+          }),
+      },
+    ])
+      await withStartupFixture(provider, async (f) => {
+        const failure = failureOf(
+          await Effect.runPromiseExit(
+            acquire({ keepOnFailure }).pipe(Effect.scoped, Effect.provide(f.layer)),
+          ),
+        );
+        if (!(failure instanceof ScratchAppError)) throw new TypeError("Expected a scratch failure");
+        const id = [...f.entries.keys()][0] ?? f.destroyed[0];
+        if (id === undefined) throw new TypeError("Expected a scratch id");
+        expect(failure.cause).toMatchObject({ _tag: "ServiceNotReadyError", exitCode: 17 });
+        failures.push([failure.message, failure.remediation].map((text) => text.replaceAll(id, "<id>")));
+      });
+    const expected = [
+      "Unable to start scratch app <id>. Service web stopped: its command exited with code 17.",
+      keepOnFailure
+        ? "Run `lando scratch:logs <id> -s web` to diagnose the service and fix it."
+        : sourceAdvice,
+    ];
+    expect(failures).toEqual([expected, expected]);
+  },
+);
+
+test.each([true, false])(
+  "a start failure that printed nothing keeps its own advice (keep=%s)",
+  async (keepOnFailure) => {
+    await withStartupFixture({ apply: startFailure({ remediation: "Free the port." }) }, async (f) => {
+      const failure = failureOf(
+        await Effect.runPromiseExit(acquire({ keepOnFailure }).pipe(Effect.scoped, Effect.provide(f.layer))),
+      );
+      expect(failure).toMatchObject({
+        _tag: "ScratchAppError",
+        cause: { _tag: "ServiceStartError" },
+        remediation: "Free the port.",
+      });
+    });
+  },
+);
+
+test.each([true, false])(
+  "a scratch that could not be inspected keeps its provider advice (keep=%s)",
+  async (keepOnFailure) => {
+    const inspect: RuntimeProviderShape["inspect"] = () =>
+      Effect.fail(
+        new ProviderUnavailableError({
+          providerId: "lando",
+          operation: "inspect",
+          message: "provider unreachable",
+          remediation: "Start the provider.",
+        }),
+      );
+    await withStartupFixture({ inspect }, async (f) => {
+      const failure = failureOf(
+        await Effect.runPromiseExit(acquire({ keepOnFailure }).pipe(Effect.scoped, Effect.provide(f.layer))),
+      );
+      const remediation = "Run `lando doctor` to diagnose and restore the provider, then retry start.";
+      expect(failure).toMatchObject({
+        _tag: "ScratchAppError",
+        remediation,
+        cause: { _tag: "ServiceNotReadyError", reason: "inspect-failed", remediation },
+      });
+    });
+  },
+);
+
+const jobLogs = "Run `lando scratch:logs scratch-demo -s job` to diagnose dependency job.";
+
+test.each([
+  { keepOnFailure: true, logTail: true, remediation: jobLogs },
+  { keepOnFailure: false, logTail: true, remediation: sourceAdvice },
+  { keepOnFailure: false, logTail: false, remediation: sourceAdvice },
+])(
+  "a failed dependency points to logs only while the scratch exists (%j)",
+  async ({ keepOnFailure, logTail, remediation }) => {
+    const tail = { service: "job", lines: ["boom"], truncated: false, exitCode: 7 };
+    await withStartupFixture(
+      {
+        apply: startFailure({
+          operation: DEPENDENCY_GATE_OPERATION,
+          remediation: jobLogs,
+          ...(logTail ? { logTail: tail } : {}),
+        }),
+      },
+      async (f) => {
+        const failure = failureOf(
+          await Effect.runPromiseExit(
+            acquire({ keepOnFailure }).pipe(Effect.scoped, Effect.provide(f.layer)),
+          ),
+        );
+        if (!(failure instanceof ScratchAppError) || !(failure.cause instanceof ServiceStartError))
+          throw new TypeError("Expected a scratch start failure");
+        expect(failure.remediation).toBe(remediation);
+        expect(failure.cause.remediation).toBe(remediation);
+        expect(failure.cause.logTail).toEqual(logTail ? tail : undefined);
+        expect(f.entries.size).toBe(keepOnFailure ? 1 : 0);
+      },
+    );
+  },
+);
 
 test("scratch interruption during apply reaps the acquiring instance", async () => {
   // Given an apply held after acquisition has taken ownership of the instance.
@@ -295,6 +448,83 @@ test("real scratch acquisition brackets materialization and app startup exactly 
         isolate: "cwd",
         detached: true,
       });
+    },
+  );
+});
+
+test.skipIf(process.platform === "win32")(
+  "a scratch app root is open to container users while its parents follow the umask",
+  async () => {
+    await withStartupFixture({ inspect: running }, async (f) => {
+      const umask = process.umask(0o077);
+      try {
+        const modes = await Effect.runPromise(
+          acquire().pipe(
+            Effect.flatMap((handle) =>
+              Effect.promise(async () => {
+                const instance = join(f.root, "scratch", String(handle.id));
+                return Promise.all(
+                  [instance, join(instance, "root")].map(async (path) => (await stat(path)).mode & 0o777),
+                );
+              }),
+            ),
+            Effect.scoped,
+            Effect.provide(f.layer),
+          ),
+        );
+        expect(modes).toEqual([0o700, 0o755]);
+      } finally {
+        process.umask(umask);
+      }
+    });
+  },
+);
+
+test("a scratch start names every missing secret before it builds or applies", async () => {
+  const built: string[] = [];
+  const builder = Layer.succeed(
+    BuildOrchestrator,
+    BuildOrchestrator.of({
+      build: (plan) =>
+        Effect.sync(() => {
+          built.push(plan.id);
+          return { plan, artifacts: new Map() };
+        }),
+      buildApp: () => Effect.void,
+    }),
+  );
+  await withStartupFixture(
+    {
+      previewApply: (plan) =>
+        Effect.succeed(
+          Object.fromEntries(
+            Object.keys(plan.services).map((name) => [name, { change: { action: "create" } as const }]),
+          ),
+        ),
+    },
+    async (fixture) => {
+      const failure = failureOf(
+        await Effect.runPromiseExit(
+          acquire().pipe(Effect.scoped, Effect.provide(fixture.layer.pipe(Layer.provide(builder)))),
+        ),
+      );
+      if (!(failure instanceof ScratchAppError)) throw new TypeError("Expected a scratch failure");
+      expect(failure.cause).toMatchObject({
+        _tag: "SecretsUnavailableError",
+        failures: [
+          { _tag: "SecretNotFoundError", id: "SCRATCH_A", services: ["web"] },
+          { _tag: "SecretNotFoundError", id: "SCRATCH_B", services: ["web"] },
+        ],
+      });
+      expect({ built, applied: fixture.applied }).toEqual({ built: [], applied: [] });
+    },
+    {
+      web: {
+        environment: {
+          A: { _tag: "SecretRef", reference: SecretReference.make("SCRATCH_A") },
+          B: { _tag: "SecretRef", reference: SecretReference.make("SCRATCH_B") },
+        },
+      },
     },
   );
 });

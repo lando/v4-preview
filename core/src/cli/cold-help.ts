@@ -14,13 +14,7 @@ import {
   BUNDLED_COMMAND_DESCRIPTORS,
   BUNDLED_PLUGIN_MANIFESTS,
 } from "./generated/bundled-command-descriptors";
-import {
-  helpColorMode,
-  shouldStyleHelp,
-  bold as wrapBold,
-  cyan as wrapCyan,
-  dim as wrapDim,
-} from "./help-style";
+import type { HelpPage, HelpRow, HelpSection } from "./help-page";
 
 export type TypeableName = {
   readonly primary: string;
@@ -144,11 +138,14 @@ export const pluginTopicRows = (
 const bundledPluginTopics = pluginTopicRows(BUNDLED_COMMAND_DESCRIPTORS, BUNDLED_PLUGIN_MANIFESTS);
 const topics: Readonly<Record<string, { readonly description: string }>> = COMMAND_TOPICS;
 
+export const helpTopicSummary = (topic: string): string =>
+  isFixedHelpTopic(topic) ? fixedTopics[topic] : (topics[topic]?.description ?? "");
+
 export const moreRows = (pluginTopics = bundledPluginTopics) =>
   [
     ...HELP_TOPICS.map((topic) => ({
       token: `lando help ${topic}`,
-      summary: isFixedHelpTopic(topic) ? fixedTopics[topic] : (topics[topic]?.description ?? ""),
+      summary: helpTopicSummary(topic),
     })),
     ...pluginTopics,
     { token: "lando help --all", summary: "Every command and alias" },
@@ -280,57 +277,18 @@ export const authoringRows = (aliasPolicy?: CommandAliasPolicy): readonly ThisAp
 export const topicRows = (topic: HelpTopic, aliasPolicy?: CommandAliasPolicy): readonly ThisAppHelpRow[] =>
   topicEntries(topic).map((entry) => toRow(entry, aliasPolicy));
 
-export type ColdHelpStyle = {
-  readonly style?: boolean;
-  readonly thisAppRows?: ReadonlyArray<ThisAppHelpRow>;
+type CatalogHelpOptions = {
   readonly aliasPolicy?: CommandAliasPolicy;
-  readonly pluginRows?: ReadonlyArray<ThisAppHelpRow>;
-  readonly pluginNotice?: string;
-  readonly pluginTopics?: readonly { readonly token: string; readonly summary: string }[];
+  readonly thisAppRows?: ReadonlyArray<ThisAppHelpRow>;
 };
 
-type StyleFns = {
-  readonly bold: (text: string) => string;
-  readonly cyan: (text: string) => string;
-  readonly dim: (text: string) => string;
-};
+const helpRow = (row: ThisAppHelpRow): HelpRow => ({
+  term: row.primary,
+  summary: row.summary,
+  ...(row.extras.length === 0 ? {} : { aside: row.extras.join(", ") }),
+});
 
-const passthrough = (text: string): string => text;
-
-const resolveStyle = (options?: ColdHelpStyle): StyleFns => {
-  const styled =
-    options?.style ??
-    shouldStyleHelp({
-      isTTY: process.stdout.isTTY === true,
-      colorMode: helpColorMode(process.env),
-      rendererMode: undefined,
-    });
-  return styled
-    ? { bold: wrapBold, cyan: wrapCyan, dim: wrapDim }
-    : { bold: passthrough, cyan: passthrough, dim: passthrough };
-};
-
-/** The name column, one wider than the longest name, so a summary starts at least two spaces after it. */
-const padWidth = (names: readonly string[]): number => Math.max(14, ...names.map((name) => name.length + 1));
-
-const formatExtras = (extras: ReadonlyArray<string>, style: StyleFns): string =>
-  extras.length === 0 ? "" : ` ${style.dim(`(${extras.join(", ")})`)}`;
-
-const formatRow = (row: ThisAppHelpRow, width: number, style: StyleFns): string =>
-  `  ${style.cyan(row.primary.padEnd(width))} ${row.summary}${formatExtras(row.extras, style)}`;
-
-const formatSection = (rows: readonly ThisAppHelpRow[], style: StyleFns): readonly string[] => {
-  const width = padWidth(rows.map((row) => row.primary));
-  return rows.map((row) => formatRow(row, width, style));
-};
-
-const titleLine = (style: StyleFns): string =>
-  style.bold(`Lando  ${displayVersion()}  ${process.platform}-${process.arch}`);
-
-const usageBlock = (usage: string, style: StyleFns): readonly string[] => [
-  style.bold("USAGE"),
-  `  ${style.cyan(usage)}`,
-];
+const pageTitle = (): string => `Lando  ${displayVersion()}  ${process.platform}-${process.arch}`;
 
 const byPrimary = (left: ThisAppHelpRow, right: ThisAppHelpRow): number =>
   left.primary.localeCompare(right.primary) || left.canonicalId.localeCompare(right.canonicalId);
@@ -354,85 +312,62 @@ const thisAppDisplayRow = (row: ThisAppHelpRow): ThisAppHelpRow => {
   }
 };
 
-export const renderColdRootHelp = (
-  _activeAliases?: ReadonlyArray<readonly [string, string]>,
-  options?: ColdHelpStyle,
-): string => {
-  const style = resolveStyle(options);
-  const rows = moreRows(options?.pluginTopics);
-  const moreWidth = padWidth(rows.map((row) => row.token));
-  const moreLines = rows.map((row) => {
-    const token = `  ${style.cyan(row.token.padEnd(moreWidth))}`;
-    return row.summary.length === 0 ? token : `${token} ${row.summary}`;
-  });
-  const thisAppRows = options?.thisAppRows ?? [];
-  const thisAppBlock =
-    thisAppRows.length === 0
-      ? []
-      : ["", style.bold("THIS APP"), ...formatSection(thisAppRows.map(thisAppDisplayRow), style)];
-  return [
-    titleLine(style),
-    "",
-    ...usageBlock("lando <command> [flags]", style),
-    "",
-    style.bold("COMMON"),
-    ...formatSection(commonRows(options?.aliasPolicy), style),
-    ...thisAppBlock,
-    "",
-    style.bold("MORE"),
-    ...moreLines,
-  ].join("\n");
-};
+const thisAppSection = (rows: ReadonlyArray<ThisAppHelpRow> = []): readonly HelpSection[] =>
+  rows.length === 0 ? [] : [{ title: "THIS APP", rows: rows.map((row) => helpRow(thisAppDisplayRow(row))) }];
 
-const topicPageLines = (
+export const rootHelpPage = (
+  options: CatalogHelpOptions & { readonly pluginTopics?: ReturnType<typeof pluginTopicRows> } = {},
+): HelpPage => ({
+  title: pageTitle(),
+  usage: "lando <command> [flags]",
+  sections: [
+    { title: "COMMON", rows: commonRows(options.aliasPolicy).map(helpRow) },
+    ...thisAppSection(options.thisAppRows),
+    {
+      title: "MORE",
+      rows: moreRows(options.pluginTopics).map(({ token, summary }) => ({ term: token, summary })),
+    },
+  ],
+  footer: [],
+});
+
+export const pluginTopicHelpPage = (
   topic: string,
   description: string,
   rows: readonly ThisAppHelpRow[],
-  style: StyleFns,
-): string[] => [
-  titleLine(style),
-  "",
-  ...usageBlock(`lando help ${topic}`, style),
-  "",
-  style.bold(topic.toUpperCase()),
-  description,
-  ...formatSection(rows.toSorted(byPrimary), style),
-];
+): HelpPage => ({
+  title: pageTitle(),
+  usage: `lando help ${topic}`,
+  sections: [{ title: topic.toUpperCase(), intro: description, rows: rows.toSorted(byPrimary).map(helpRow) }],
+  footer: [],
+});
 
-export const renderPluginTopicHelp = (
-  topic: string,
-  description: string,
-  rows: readonly ThisAppHelpRow[],
-  options?: ColdHelpStyle,
-): string => topicPageLines(topic, description, rows, resolveStyle(options)).join("\n");
-
-export const renderColdTopicHelp = (topic: string, options?: ColdHelpStyle): string => {
-  if (!isHelpTopic(topic)) return "";
-  const style = resolveStyle(options);
-  const rows = topicRows(topic, options?.aliasPolicy);
-  const lines = topicPageLines(topic, topics[topic]?.description ?? "", rows, style);
-  if (topic === "plugin") {
-    lines.push("", style.bold("AUTHORING"), ...formatSection(authoringRows(options?.aliasPolicy), style));
-  }
-  return lines.join("\n");
+export const topicHelpPage = (topic: HelpTopic, aliasPolicy?: CommandAliasPolicy): HelpPage => {
+  const page = pluginTopicHelpPage(topic, topics[topic]?.description ?? "", topicRows(topic, aliasPolicy));
+  if (topic !== "plugin") return page;
+  const authoring = { title: "AUTHORING", rows: authoringRows(aliasPolicy).map(helpRow) };
+  return { ...page, sections: [...page.sections, authoring] };
 };
 
-export const renderColdAllHelp = (options?: ColdHelpStyle): string => {
-  const style = resolveStyle(options);
-  const rows = [...visibleHelpRows(options?.aliasPolicy), ...(options?.pluginRows ?? [])].toSorted(byPrimary);
-  const thisAppRows = options?.thisAppRows ?? [];
-  return [
-    titleLine(style),
-    "",
-    ...usageBlock("lando help --all", style),
-    "",
-    style.bold("ALL"),
-    ...formatSection(rows, style),
-    ...(thisAppRows.length === 0
-      ? []
-      : ["", style.bold("THIS APP"), ...formatSection(thisAppRows.map(thisAppDisplayRow), style)]),
-    ...(options?.pluginNotice === undefined ? [] : [options.pluginNotice]),
-  ].join("\n");
-};
+export const allHelpPage = (
+  options: CatalogHelpOptions & {
+    readonly pluginRows?: ReadonlyArray<ThisAppHelpRow>;
+    readonly pluginNotice?: string;
+  } = {},
+): HelpPage => ({
+  title: pageTitle(),
+  usage: "lando help --all",
+  sections: [
+    {
+      title: "ALL",
+      rows: [...visibleHelpRows(options.aliasPolicy), ...(options.pluginRows ?? [])]
+        .toSorted(byPrimary)
+        .map(helpRow),
+    },
+    ...thisAppSection(options.thisAppRows),
+  ],
+  footer: [],
+  ...(options.pluginNotice === undefined ? {} : { notices: [options.pluginNotice] }),
+});
 
 export const renderColdRecipesList = (): string => renderRecipeCatalog(getRecipeCatalog());

@@ -1,7 +1,16 @@
 import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { access, lstat, mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { AbsolutePath, AppId, AppPlan, ServiceName, appIdentityKey } from "@lando/sdk/schema";
+import { makeLandoPaths, privateMountsContainerDir, privateMountsOwnerDir } from "@lando/paths";
+import {
+  AbsolutePath,
+  AppId,
+  AppPlan,
+  ServiceName,
+  appIdentityKey,
+  planAppIdentity,
+} from "@lando/sdk/schema";
 import { ScratchAppService, StateStore } from "@lando/sdk/services";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Schema } from "effect";
@@ -40,6 +49,10 @@ test("explicit scratch destroy nests standard events and removes its snapshots b
       evidence: "applied",
       outcome: "destroyed",
     });
+    expect(f.events.find((event) => event._tag === "task.tree.complete")).toMatchObject({
+      parentId: `destroy-${f.id}`,
+      summary: `${f.id} destroyed`,
+    });
     expect(f.calls.indexOf("post-destroy")).toBeLessThan(f.calls.indexOf("registry"));
     expect(f.calls.at(-1)).toBe("post-scratch-destroy");
     expect(f.removed).toEqual([`${f.id}-snapshot`]);
@@ -50,6 +63,22 @@ test("explicit scratch destroy nests standard events and removes its snapshots b
     expect(f.events.at(-1)).toMatchObject({
       reason: "explicit",
       retainedArtifacts: { volumes: false, snapshots: "none" },
+    });
+  });
+});
+
+test("explicit scratch destroy closes an unchanged tree when it removes nothing", async () => {
+  // Given a registered scratch whose plan is unknown and no provider resources exist.
+  await withDestroyFixture({ skipDesiredPlan: true }, async (f) => {
+    // When explicit destroy completes without removing anything.
+    await runDestroy(f);
+    // Then the result event and the progress tree both say unchanged.
+    expect(f.events.find((event) => event._tag === "post-destroy")).toMatchObject({
+      outcome: "unchanged",
+    });
+    expect(f.events.find((event) => event._tag === "task.tree.complete")).toMatchObject({
+      parentId: `destroy-${f.id}`,
+      summary: `${f.id} unchanged`,
     });
   });
 });
@@ -219,6 +248,23 @@ test("a destroy that fails after its provider phase keeps the applied receipt fo
   });
 });
 
+test("a failed route withdrawal leaves the ownership record a retry finds the scratch by", async () => {
+  // Given a scratch known only by its ownership record, whose first route withdrawal fails.
+  await withDestroyFixture({ ownershipOnly: true, routeFail: "once" }, async (f) => {
+    const prune = () =>
+      Effect.runPromise(
+        Effect.flatMap(ScratchAppService, (s) => s.gc({ prune: true })).pipe(Effect.provide(f.layer)),
+      );
+    // When GC fails partway and runs again.
+    const failed = await prune();
+    const retried = await prune();
+    // Then the second run still finds the scratch and withdraws its routes.
+    expect(failed.errors.join()).toContain(f.id);
+    expect(failed.reaped).toEqual([]);
+    expect(retried).toMatchObject({ errors: [], reaped: [f.id] });
+  });
+});
+
 test("pending-cleanup write failure preserves the original provider failure", async () => {
   // Given a provider teardown failure and an unavailable registry writer.
   await withDestroyFixture({ fail: true, registryFail: true }, async (f) => {
@@ -291,6 +337,28 @@ test("explicit scratch destroy carries a historical cached plan without retired 
   });
 });
 
+test("explicit scratch destroy and scratch gc remove the scratch app's private mounts", async () => {
+  await withDestroyFixture({}, async (f) => {
+    const userDataRoot = makeLandoPaths().roots.userDataRoot;
+    const ownerKey = planAppIdentity(f.plan).ownerKey;
+    const copy = join(privateMountsContainerDir(userDataRoot, ownerKey, "lando", "web"), "copy-a");
+    await Bun.write(copy, "scratch-secret");
+    await runDestroy(f);
+    expect(existsSync(privateMountsOwnerDir(userDataRoot, ownerKey))).toBe(false);
+  });
+
+  await withDestroyFixture({}, async (f) => {
+    const userDataRoot = makeLandoPaths().roots.userDataRoot;
+    const ownerKey = planAppIdentity(f.plan).ownerKey;
+    const copy = join(privateMountsContainerDir(userDataRoot, ownerKey, "lando", "web"), "copy-b");
+    await Bun.write(copy, "gc-scratch-secret");
+    await Effect.runPromise(
+      Effect.flatMap(ScratchAppService, (s) => s.gc({ prune: true })).pipe(Effect.provide(f.layer)),
+    );
+    expect(existsSync(privateMountsOwnerDir(userDataRoot, ownerKey))).toBe(false);
+  });
+});
+
 test.each([false, true])("GC retries failed destroy despite a live owner, detached=%s", async (detached) => {
   // Given a failed explicit destroy whose owner is still alive.
   const options = { fail: true };
@@ -308,6 +376,68 @@ test.each([false, true])("GC retries failed destroy despite a live owner, detach
     expect(f.entries.size).toBe(0);
   });
 });
+
+test("explicit destroy fails and keeps the scratch when a volume was replaced", async () => {
+  await withDestroyFixture({ changedVolume: true }, async (f) => {
+    const result = await Effect.runPromise(
+      Effect.flatMap(ScratchAppService, (scratch) => scratch.destroy(f.id)).pipe(
+        Effect.result,
+        Effect.provide(f.layer),
+      ),
+    );
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "ScratchAppError",
+        operation: "destroy",
+        scratchId: f.id,
+      },
+    });
+    if (result._tag !== "Failure") return;
+    expect(result.failure.message).toContain(f.id);
+    expect(result.failure.message).toContain("data");
+    expect(result.failure.message).toMatch(/kept|retained/i);
+    expect(result.failure.remediation).toMatch(/inspect/i);
+    expect(result.failure.remediation).toContain(`lando scratch:destroy ${f.id}`);
+    expect(f.entries.has(f.id)).toBe(true);
+    await access(f.instanceRoot);
+  });
+});
+
+test.each(["plan", "orphan", "inventory"] as const)(
+  "GC keeps a scratch candidate when a volume was replaced (%s)",
+  async (mode) => {
+    await withDestroyFixture(
+      {
+        changedVolume: true,
+        orphan: mode === "orphan",
+        ownershipOnly: mode === "inventory",
+      },
+      async (f) => {
+        const gc = (prune: boolean) =>
+          Effect.runPromise(
+            Effect.flatMap(ScratchAppService, (s) => s.gc({ prune })).pipe(Effect.provide(f.layer)),
+          );
+        const pruned = await gc(true);
+        expect(pruned.reaped).toEqual([]);
+        expect(pruned.errors).toEqual([]);
+        expect(pruned.skipped).toEqual([
+          { appId: f.id, kind: "volume", resource: "data", reason: "volume changed after enumeration" },
+        ]);
+        const after = await gc(false);
+        expect(after.candidates).toContain(f.id);
+        if (mode === "plan") {
+          expect(f.entries.has(f.id)).toBe(true);
+          await access(f.instanceRoot);
+        }
+        if (mode === "inventory") {
+          expect(f.ownership().some((group) => group.appIds.includes(f.id))).toBe(true);
+          expect(f.calls).not.toContain(`cleanup:${f.id}:releaseCaches=true`);
+        }
+      },
+    );
+  },
+);
 
 test("scratch GC inspection reports candidates without publishing a reap", async () => {
   await withDestroyFixture({ orphan: true }, async (f) => {
@@ -341,7 +471,7 @@ test.each([false, true])("GC brackets scratch reaps without a task tree, orphan=
   });
 });
 
-test.each([2, 3, 4])("v%i desired state misses without quarantine", async (version) => {
+test.each([2, 3, 4, 11])("v%d desired state misses without quarantine", async (version) => {
   await withDestroyFixture({ desiredPlanVersion: version }, async (f) => {
     const bucket = await Effect.runPromise(
       openScratchPlan(AbsolutePath.make(join(f.instanceRoot, "plan.bin"))).pipe(
@@ -354,7 +484,7 @@ test.each([2, 3, 4])("v%i desired state misses without quarantine", async (versi
 });
 
 test.each([1, 2])(
-  "destroy recovers the applied plan when the desired cache misses a v%i frame",
+  "destroy recovers the applied plan when the desired cache misses a v%d frame",
   async (desiredPlanVersion) => {
     await withDestroyFixture({ desiredPlanVersion, appliedPlan: true }, async (f) => {
       const applied = f.receipt();

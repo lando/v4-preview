@@ -51,14 +51,15 @@ const appliedServices = async (provider: ScenarioProvider, app: string): Promise
   return Object.keys(record?.services ?? {}).sort();
 };
 
-// Plans a fixture through the real planner and applies it, as `lando start` does.
+// Plans a fixture through the real planner and applies it, as `lando start --trust-project` does.
 const planAndApply = async (provider: ScenarioProvider, root: string): Promise<AppPlan> => {
   await import("../../src/runtime/bundled-plugins.ts");
   const target = await Effect.runPromise(
-    withDiscoveryCwd(root, resolveDesiredAppTarget("live")).pipe(
+    withDiscoveryCwd(root, resolveDesiredAppTarget("live", "create")).pipe(
       Effect.provide(makeLandoRuntime({ bootstrap: "app", cwd: root, plugins: { policy: "bundled-only" } })),
       Effect.provideService(CliInvocation, {
         cwd: root,
+        explicitlyTrustedProjectRoot: root,
         env: process.env,
         io: createBufferedRendererIO(),
         setExitCode: () => {},

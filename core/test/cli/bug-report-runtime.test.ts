@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test";
 import { podmanDoctor, podmanSocketUnavailable } from "@lando/container-runtime/podman/socket-guidance";
 import { ContainerTransportError, runtimeRemediation } from "@lando/container-runtime/transport";
-import { HostApprovalRequiredError, ProviderUnavailableError } from "@lando/sdk/errors";
+import { rememberDeclined } from "@lando/engine/project-approval/declined";
+import {
+  HealthcheckTargetUnsupportedError,
+  HostApprovalRequiredError,
+  ProviderUnavailableError,
+} from "@lando/sdk/errors";
 import {
   buildBugReport,
   formatBugReport,
@@ -11,7 +16,12 @@ import {
 
 test("approval refusals retain location lists in plain and JSON diagnostics", () => {
   const items = [
-    { kind: "tooling-command", file: "/fixture/.lando.yml", path: ["tooling", "sample", "cmd"] },
+    {
+      kind: "tooling-command",
+      file: "/fixture/.lando.yml",
+      path: ["tooling", "sample", "cmd"],
+      detail: ["Run when you use `lando sample`", "    echo one", "    echo two"],
+    },
   ] as const satisfies HostApprovalRequiredError["items"];
   const report = buildBugReport({
     error: new HostApprovalRequiredError({
@@ -21,10 +31,41 @@ test("approval refusals retain location lists in plain and JSON diagnostics", ()
       remediation: "Run lando app:trust after review.",
     }),
     context: { commandId: "app:sample" },
-    sourceEnv: {},
+    hostEnv: {},
   });
-  expect(renderPlainBugReport(report)).toContain("tooling-command — /fixture/.lando.yml#tooling.sample.cmd");
+  expect(renderPlainBugReport(report)).toContain(
+    [
+      "  Run when you use `lando sample`",
+      "      echo one",
+      "      echo two",
+      "    from .lando.yml, tooling.sample.cmd",
+    ].join("\n"),
+  );
   expect(JSON.parse(renderJsonBugReport(report)).items).toEqual(items);
+});
+
+test("a terminal leaves out the items somebody just said no to, and JSON keeps them", () => {
+  const error = new HostApprovalRequiredError({
+    appRoot: "/fixture",
+    items: [
+      { kind: "tooling-command", file: "/fixture/.lando.yml", path: ["tooling"], detail: ["Run echo one"] },
+    ],
+    message: "You didn't approve this, so Lando didn't do it.",
+    remediation: "Run the command again if you change your mind.",
+  });
+  const report = (rendererMode: "plain" | "json") =>
+    formatBugReport({
+      error,
+      additionalErrors: [{ role: "cleanup", error }],
+      context: { commandId: "app:start" },
+      rendererMode,
+      hostEnv: {},
+    });
+  expect(report("plain")).toContain("Run echo one");
+  rememberDeclined(error.items);
+  expect(report("plain")).toContain("You didn't approve this");
+  expect(report("plain")).not.toContain("Run echo one");
+  expect(JSON.parse(report("json")).items).toEqual(error.items);
 });
 
 test("an unreachable runtime renders runtime guidance once without a bug-report instruction", () => {
@@ -40,7 +81,7 @@ test("an unreachable runtime renders runtime guidance once without a bug-report 
     }),
   });
 
-  const report = buildBugReport({ error, context: { commandId: "db:import" }, sourceEnv: {} });
+  const report = buildBugReport({ error, context: { commandId: "db:import" }, hostEnv: {} });
   const lines = renderPlainBugReport(report).split("\n");
   const remediation = lines.filter((line) => line.startsWith("  ↳ "));
 
@@ -80,7 +121,7 @@ test("only human reports prefer the scoped socket check, including additional fa
     error: socketError,
     additionalErrors: [{ role: "cleanup" as const, error: socketError }],
     context,
-    sourceEnv: {},
+    hostEnv: {},
   };
   const report = buildBugReport(input);
   const lines = advice(renderPlainBugReport(report));
@@ -105,7 +146,7 @@ test("only human reports prefer the scoped socket check, including additional fa
 });
 
 const expectHumanAdvice = (error: unknown, expected: string[]) => {
-  const input = { error, context, additionalErrors: [], sourceEnv: {} };
+  const input = { error, context, additionalErrors: [], hostEnv: {} };
   expect(advice(renderPlainBugReport(buildBugReport(input)))).toEqual(expected);
   expect(advice(formatBugReport({ ...input, rendererMode: "plain" }))).toEqual(expected);
 };
@@ -133,16 +174,66 @@ test.each([
   );
 });
 
-test("keeps the generic checks for an unrelated provider or a customized scoped command", () => {
+test("keeps the outer generic check for an unrelated provider or narrowed scoped command while dropping duplicate transport advice (#3407)", () => {
   for (const cause of [
     { ...socketError.cause, providerId: "docker" },
-    { ...socketError.cause, operation: "getStatus" },
-    { ...socketError.cause, remediation: podmanDoctor.replace("=podman", "=podman --debug") },
+    { ...socketError.cause, remediation: podmanDoctor.replace("=podman", "=podman --section=proxy") },
   ]) {
-    expectHumanAdvice({ ...socketError, cause }, [
-      `${podmanSocketUnavailable} ${cause.remediation} ${runtimeRemediation}`,
-    ]);
+    expectHumanAdvice({ ...socketError, cause }, [`${podmanSocketUnavailable} ${cause.remediation}`]);
   }
+});
+
+test("trims overlapping generic doctor advice for any same-provider operation and unreachable runtime chain (#3407)", () => {
+  const podmanGetStatus = {
+    ...socketError,
+    cause: { ...socketError.cause, operation: "getStatus" },
+  };
+  expectHumanAdvice(podmanGetStatus, [
+    "Ensure your user-installed Podman is running (e.g. `systemctl --user start podman.socket` on Linux). Verify the socket path or `DOCKER_HOST` env. Run `lando doctor --provider=podman` to inspect the Podman socket, then retry the failing command.",
+  ]);
+
+  const dockerUnreachable = new ProviderUnavailableError({
+    providerId: "docker",
+    operation: "getStatus",
+    message: "Docker daemon is not reachable.",
+    remediation:
+      "Start Docker, then retry. Run `lando doctor --provider=docker` to see which endpoint Lando resolved and why.",
+    cause: new ContainerTransportError({
+      kind: "connect",
+      operation: "getStatus",
+      message: "Failed to connect to the container runtime socket.",
+    }),
+  });
+  expectHumanAdvice(dockerUnreachable, [dockerUnreachable.remediation]);
+
+  const landoUnreachable = new ProviderUnavailableError({
+    providerId: "lando",
+    operation: "capabilities",
+    message: "Managed runtime is stopped.",
+    remediation:
+      "Run `lando setup` if the runtime is not installed; otherwise inspect it with `lando doctor`.",
+    cause: new ContainerTransportError({
+      kind: "connect",
+      operation: "capabilities",
+      message: "Failed to connect to the container runtime socket.",
+    }),
+  });
+  expectHumanAdvice(landoUnreachable, [landoUnreachable.remediation]);
+});
+
+test("deduplicates inner remediation when all its sentences already appear in an outer error (#3407)", () => {
+  const outer = {
+    _tag: "OuterError",
+    message: "Outer failure.",
+    remediation:
+      "Start the service (e.g. `systemctl --user start podman.socket`). Check `lando doctor` and retry.",
+    cause: {
+      _tag: "InnerError",
+      message: "Inner failure.",
+      remediation: "Check `lando doctor` and retry.",
+    },
+  };
+  expectHumanAdvice(outer, [outer.remediation]);
 });
 
 test("does not replace a distinct transport check under the Podman advice", () => {
@@ -152,4 +243,105 @@ test("does not replace a distinct transport check under the Podman advice", () =
     cause: { ...socketError.cause.cause, message: "Transport failed.", remediation: other },
   };
   expectHumanAdvice(error, [`${podmanDoctor} ${other}`]);
+});
+
+test.each(["readiness", "healthcheck"] as const)(
+  "human and JSON bug reports preserve probeRole=%s on HealthcheckTargetUnsupportedError (#3015)",
+  (probeRole) => {
+    const error = new HealthcheckTargetUnsupportedError({
+      service: "web",
+      probeRole,
+      target: "host",
+      message: `Provider "docker" does not support ${probeRole} target "host" for service "web".`,
+      remediation: "Use target: service.",
+    });
+    const report = buildBugReport({ error, context, hostEnv: {} });
+    expect(renderPlainBugReport(report)).toContain(`probeRole: ${probeRole}`);
+    expect(JSON.parse(renderJsonBugReport(report))).toMatchObject({
+      code: "HealthcheckTargetUnsupportedError",
+      probeRole,
+      target: "host",
+    });
+  },
+);
+
+test("humanAdvice strips redundant generic doctor prompts across multi-cause chains while keeping distinct steps (#3407)", () => {
+  const error = {
+    _tag: "ProviderUnavailableError",
+    providerId: "podman",
+    message: "Podman unavailable.",
+    remediation: "Start Podman first. Run `lando doctor` to check the runtime.",
+    cause: {
+      _tag: "ContainerTransportError",
+      providerId: "podman",
+      message: "Socket timed out.",
+      remediation:
+        "Verify `DOCKER_HOST` points at the socket. Run `lando doctor --provider=podman` to inspect the Podman socket, then retry.",
+      cause: {
+        _tag: "ContainerTransportError",
+        message: "Connection refused.",
+        remediation: "Check socket permissions. Run `lando doctor` to check your runtime.",
+      },
+    },
+  };
+  expectHumanAdvice(error, [
+    "Start Podman first. Verify `DOCKER_HOST` points at the socket. Run `lando doctor --provider=podman` to inspect the Podman socket, then retry. Check socket permissions.",
+  ]);
+});
+
+test("names the file outside the project that a refused event step leads to", () => {
+  const report = buildBugReport({
+    error: new HostApprovalRequiredError({
+      appRoot: "/fixture",
+      items: [
+        {
+          kind: "event-command",
+          file: "/fixture/.lando.yml",
+          path: ["events", "post-start", 0],
+          detail: [
+            "Run this Lando command after the app starts",
+            "    db:import",
+            "  dumps/shop.sql leads to /elsewhere/shop.sql, outside the project",
+          ],
+        },
+      ],
+      message: "Approval required.",
+      remediation: "Run `lando app:trust`.",
+    }),
+    context: { commandId: "app:start" },
+    hostEnv: {},
+  });
+  expect(renderPlainBugReport(report)).toContain(
+    "    dumps/shop.sql leads to /elsewhere/shop.sql, outside the project\n    from .lando.yml, events.post-start[0]",
+  );
+});
+
+test("a refusal wraps in a terminal with its indentation kept, and stays whole in a pipe", () => {
+  const line = `    echo ${"x".repeat(60)}   from .lando.yml, tooling.go.cmd`;
+  const error = new HostApprovalRequiredError({
+    appRoot: "/fixture",
+    items: [
+      {
+        kind: "tooling-command",
+        file: "/fixture/.lando.yml",
+        path: ["tooling", "go", "cmd"],
+        detail: ["Run when you use `lando go`", line],
+      },
+    ],
+    message: "Approval required.",
+    remediation: "Run `lando app:trust`.",
+  });
+  const report = (isTTY: boolean) =>
+    formatBugReport({
+      error,
+      additionalErrors: [],
+      context: { commandId: "app:go" },
+      rendererMode: "plain",
+      hostEnv: {},
+      io: { isTTY, terminalColumns: 50 },
+    }).split("\n");
+  expect(report(false)).toContain(`  ${line}`);
+  const shown = report(true);
+  expect(shown.filter((row) => /^ {0,4}from /u.test(row))).toEqual(["    from .lando.yml, tooling.go.cmd"]);
+  expect(shown.filter((row) => row.includes("from "))).toHaveLength(2);
 });

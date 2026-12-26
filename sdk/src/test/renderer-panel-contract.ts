@@ -23,6 +23,8 @@ export type RendererPanelContractObservations = {
   readonly renderMs: number;
   readonly lastGood: PanelView | undefined;
   readonly dropped: boolean;
+  /** Reason the harness dropped a sequential render. */
+  readonly dropReason?: string;
   readonly coalesced: boolean;
 };
 
@@ -31,8 +33,10 @@ export type RendererPanelContractInput = {
   readonly modulePath: string;
   /** Manifest id that must match the module's exported id. */
   readonly manifestId: string;
-  /** Contexts to render after ready (in order). */
-  readonly contexts: ReadonlyArray<RendererPanelContext>;
+  /** Decoded or wire-format contexts to render in order after the ready handshake. */
+  readonly contexts: ReadonlyArray<RendererPanelContext | typeof RendererPanelContext.Encoded>;
+  /** Test-scoped worker ready deadline override; defaults to 1000ms. */
+  readonly readyDeadlineMs?: number;
   /** Test-scoped render deadline override; defaults to the normative 8ms deadline. */
   readonly renderDeadlineMs?: number;
   /**
@@ -106,9 +110,9 @@ const parseRenderResponse = (buffer: ArrayBuffer): PanelView => {
  * Renderer panel contract harness.
  *
  * Starts a persistent isolated worker on first fixture-slot visibility, performs
- * the 1000ms ready/id handshake, and exercises post-ready render round trips with
- * the normative 8ms wall-clock deadline unless a contract test supplies an
- * explicit override. Never imports the panel module in-process.
+ * the ready/id handshake, then exercises render round trips. Tests can override
+ * the 1000ms ready and 8ms render deadlines independently. Never imports the
+ * panel module in-process.
  */
 export const runRendererPanelContract = (
   input: RendererPanelContractInput,
@@ -122,7 +126,7 @@ export const runRendererPanelContract = (
       let coalesced = false;
       try {
         const readyStarted = performance.now();
-        const readyPromise = waitForMessage(worker, PANEL_READY_DEADLINE_MS);
+        const readyPromise = waitForMessage(worker, input.readyDeadlineMs ?? PANEL_READY_DEADLINE_MS);
         const initPayload = encodePanelInitPayload(input.manifestId, pathToFileURL(input.modulePath).href);
         const initRequest = encodePanelRequest(PANEL_OP.init, initPayload);
         const initCopy = transferableOf(initRequest);
@@ -209,16 +213,15 @@ export const runRendererPanelContract = (
           renderMs = Math.max(renderMs, elapsed);
           if (!response.ok || elapsed > renderDeadlineMs) {
             worker.terminate();
-            dropped = true;
-            // Timeout preserves last-good
-            return { readyMs, renderMs, lastGood, dropped, coalesced };
+            const dropReason = response.ok ? `timeout after ${renderDeadlineMs}ms` : response.reason;
+            return { readyMs, renderMs, lastGood, dropped: true, dropReason, coalesced };
           }
           try {
             lastGood = parseRenderResponse(response.data);
-          } catch {
+          } catch (cause) {
             worker.terminate();
-            dropped = true;
-            return { readyMs, renderMs, lastGood, dropped, coalesced };
+            const dropReason = cause instanceof Error ? cause.message : String(cause);
+            return { readyMs, renderMs, lastGood, dropped: true, dropReason, coalesced };
           }
         }
 

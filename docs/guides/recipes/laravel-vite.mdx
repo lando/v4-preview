@@ -29,15 +29,14 @@ services:
       DEV_SERVER_PORT: "{{ service.publicPort }}"
       DEV_SERVER_SCHEME: "{{ service.scheme }}"
     routes:
-      - hostname: "vite.{{ app.name }}.{{ proxy.defaultDomain }}"
-        scheme: both
+      - hostname: "vite.{{ app.name }}.{{ router.defaultDomain }}"
 ```
 
 `{{ services.<name>.url }}` is the URL the router publishes for that service, the same one `lando info` prints, port included when the router isn't on 443. Lando fills it in when it creates the container. Laravel reads `APP_URL` on `appserver`. Vite runs in `node`, so `node` gets the app URL too.
 
 Vite's config wants `node`'s own address in pieces, not as one URL. `{{ service.hostname }}`, `{{ service.publicPort }}`, and `{{ service.scheme }}` are the hostname, router port, and scheme of the route on the service you're writing. `publicPort` is the port the browser dials, such as `443`, not the `5173` Vite listens on. See [Read a service's public URL](../landofile/expressions.mdx#read-a-services-public-url).
 
-Keep the rest of the recipe's `appserver` block, including any `environment` keys it already has, and leave `database`, `cache`, and `tooling` as they are. If you leave `endpoints: []` in place, `lando app:config:lint` reports `Route vite.vite-demo.lndo.site for service node does not resolve to an HTTP endpoint.`
+Keep the rest of the recipe's `appserver` block, including any `environment` keys it already has, and leave `database` and `tooling` as they are. If you leave `endpoints: []` in place, `lando app:config:lint` reports `Route vite.vite-demo.lndo.site for service node does not resolve to an HTTP endpoint.`
 
 Apply it:
 
@@ -160,12 +159,11 @@ lando app:config --format=json
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"node\":\\s*\\{[^}]*\"type\":\\s*\"node:22\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"node\":\\s*\\{[^}]*\"port\":\\s*5173" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"hostname\":\\s*\"vite\\.\\{\\{ app\\.name \\}\\}\\.\\{\\{ proxy\\.defaultDomain \\}\\}\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"hostname\":\\s*\"vite\\.\\{\\{ app\\.name \\}\\}\\.\\{\\{ router\\.defaultDomain \\}\\}\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DEV_SERVER_HOST\":\\s*\"\\{\\{ service\\.hostname \\}\\}\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DEV_SERVER_PORT\":\\s*\"\\{\\{ service\\.publicPort \\}\\}\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DEV_SERVER_SCHEME\":\\s*\"\\{\\{ service\\.scheme \\}\\}\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"APP_URL\":\\s*\"\\{\\{ services\\.appserver\\.url \\}\\}\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"npm\":\\s*\\{[^}]*\"service\":\\s*\"node\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.4\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"artisan\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
     </Step>

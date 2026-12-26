@@ -32,7 +32,9 @@ const runBunExec = async (
   return { exitCode, stdout, stderr };
 };
 
-describe("bun-shell-dialect conformance: flagged constructs diverge in real Bun", () => {
+// A flagged construct is one Bun runs wrong or rejects without a position. When a row fails after a
+// Bun upgrade, retire the rule only if Bun now runs the construct correctly.
+describe("bun-shell-dialect conformance: real Bun misruns or rejects flagged constructs", () => {
   test.each([
     ...[
       "for",
@@ -215,14 +217,15 @@ describe("bun-shell-dialect conformance: flagged constructs diverge in real Bun"
         expect(r.stdout).toContain("echo $0");
       },
     },
-    {
-      name: "unterminated double quote is accepted",
-      command: 'echo "abc',
-      expect: (r: { exitCode: number; stdout: string }) => {
-        expect(r.exitCode).toBe(0);
-        expect(r.stdout).toBe("abc\n");
+    ...['echo survived; echo "abc', "echo survived; echo 'abc"].map((command) => ({
+      name: `${command} is rejected for its unclosed quote before anything runs`,
+      command,
+      expect: (r: { exitCode: number; stdout: string; stderr: string }) => {
+        expect(r.exitCode).not.toBe(0);
+        expect(r.stdout).toBe("");
+        expect(r.stderr).toMatch(/quote/i);
       },
-    },
+    })),
     {
       name: ">&2 fails parse",
       command: "echo hi >&2",
@@ -233,10 +236,11 @@ describe("bun-shell-dialect conformance: flagged constructs diverge in real Bun"
     },
     {
       name: "multiple redirections fail parse",
-      command: "echo x > lando-bun-dialect-multi.out 2>&1",
-      expect: (r: { exitCode: number; stderr: string }) => {
+      command: "echo survived; echo x > lando-bun-dialect-multi.out 2>&1",
+      expect: (r: { exitCode: number; stdout: string; stderr: string }) => {
         expect(r.exitCode).not.toBe(0);
-        expect(r.stderr).toMatch(/Redirect/i);
+        expect(r.stdout).toBe("");
+        expect(r.stderr).not.toBe("");
       },
     },
     {
@@ -506,6 +510,35 @@ describe("bun-shell-dialect conformance: descriptor duplication and comments", (
       const result = await runBunExec(command);
       expect(result.exitCode).not.toBe(0);
       expect(result.stderr).toContain("Redirection with no file");
+    },
+  );
+
+  test.each([
+    ["echo a\\ #${X}", "a \n"],
+    ["echo a\r#${X}", "a\r\n"],
+  ] as const)("a comment after whitespace hides the braced form: %j", async (command, stdout) => {
+    expect(bunShellDialectIssues(command)).toEqual([]);
+    const result = await runBunExec(command);
+    expect(result).toMatchObject({ exitCode: 0, stdout, stderr: "" });
+  });
+
+  test("a comment after an escaped newline hides the braced form", async () => {
+    const command = "echo a\\\n#${X}";
+    expect(bunShellDialectIssues(command).map((issue) => issue.text)).toEqual(["\\\n"]);
+    const result = await runBunExec(command);
+    expect(result).toMatchObject({ exitCode: 0, stdout: "a\n", stderr: "" });
+  });
+
+  test.each([
+    ["echo a\u00a0#${X}", "a\u00a0#${X}\n"],
+    ["echo a\u000b#${X}", "a\u000b#${X}\n"],
+    ["echo a\u000c#${X}", "a\u000c#${X}\n"],
+  ] as const)(
+    "a non-whitespace separator leaves # and the braced form literal: %j",
+    async (command, stdout) => {
+      expect(bunShellDialectIssues(command).map((issue) => issue.text)).toEqual(["${X}"]);
+      const result = await runBunExec(command);
+      expect(result).toMatchObject({ exitCode: 0, stdout, stderr: "" });
     },
   );
 

@@ -19,8 +19,9 @@ export {
   scalarKindsAt,
   servicePortExpression,
 } from "./execution-site-paths.ts";
-export { loweredSecretText, secretInsertionAt } from "./lowered-secret.ts";
+export { bindingInsertionAt, loweredBindingText } from "./lowered-secret.ts";
 export { ROUTE_URL_SITE_REMEDIATION, routeReadRefusal } from "./route-read-refusal.ts";
+export { secretCommandBinding } from "./secret-binding-sites.ts";
 export {
   type UnsupportedSecretReferenceInput,
   unsupportedSecretReference,
@@ -35,4 +36,10 @@ export {
   serviceUrlReads,
   staticServicePathName,
 } from "./service-url-reads.ts";
-export { nextShellSegment, shellContext } from "./shell-context.ts";
+export type { ShellDialect } from "./shell-context.ts";
+export { isShellWordBoundary, nextShellSegment, shellContext } from "./shell-context.ts";
+export {
+  resolvedToolingShellDialect,
+  shellDialectForService,
+  toolingShellDialect,
+} from "./shell-dialect.ts";

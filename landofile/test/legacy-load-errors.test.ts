@@ -21,7 +21,7 @@ afterEach(async () => {
 });
 const load = () => loadLandofileLayers(root, join(root, ".lando.yml"));
 
-test.each([1, 2])("legacy canonical detection dominates %i missing includes", async (count) => {
+test.each([1, 2])("legacy canonical detection dominates %d missing includes", async (count) => {
   await writeFile(
     join(root, ".lando.yml"),
     `recipe: lamp\nconfig: {}\nincludes: [${Array.from({ length: count }, (_, index) => `./missing-${index}.yml`).join(", ")}]\n`,
@@ -212,7 +212,7 @@ test("detects legacy raw keys after a native syntax error", async () => {
 
 test("preserves a syntax error without legacy evidence", async () => {
   // Given
-  await writeFile(join(root, ".lando.yml"), "mounts:\n  - {a: 1}\n");
+  await writeFile(join(root, ".lando.yml"), "mounts:\n  - {a: 1\n");
   // When
   const result = await Effect.runPromise(Effect.result(load()));
   // Then

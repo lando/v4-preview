@@ -6,9 +6,10 @@
  * config examples that name an env var stay readable. Lando's guides and load
  * errors tell users to write bare `$NAME` or `"$NAME"` for `:host` commands
  * (Bun Shell expands `$NAME` but not `${NAME}`), `$${NAME}` is the Landofile
- * escape for a literal `${NAME}`, and lowered secret bindings read a quoted
- * `"$LANDO_BOUND_SECRET_<hex>"` word that a shell-escaped copy keeps as
- * `\"$LANDO_BOUND_SECRET_<hex>\"`.
+ * escape for a literal `${NAME}`, and lowered tooling bindings read a quoted
+ * `"$LANDO_BOUND_SECRET_<hex>"` or `"$LANDO_BOUND_VALUE_<n>"` word that a
+ * shell-escaped copy keeps as `\"$LANDO_BOUND_SECRET_<hex>\"` or
+ * `\"$LANDO_BOUND_VALUE_<n>\"`.
  *
  * A value is complete when it is exactly one reference, bare, inside double
  * quotes, or inside double quotes with an EQUAL backslash run on both sides.
@@ -48,18 +49,43 @@ const SECRET_REFERENCE_SOURCE = `(?:\\$\\$\\{secret:${SECRET_REFERENCE_BODY_SOUR
 
 const COMPLETE_REFERENCE_SOURCE = `(?:${ENV_REFERENCE_SOURCE}|${SECRET_REFERENCE_SOURCE})`;
 
+/**
+ * Landofile expressions that only read a path, such as
+ * `{{ services.database.creds.password }}`. A literal, index, call, filter, or
+ * operator could carry the secret itself, so none of them match. Only the
+ * double-quoted form is read: YAML needs the quotes, and Lando writes them.
+ */
+const EXPRESSION_PATH_SOURCE = `${ENV_PLACEHOLDER_IDENT_SOURCE}(?:\\.${ENV_PLACEHOLDER_IDENT_SOURCE})+`;
+const EXPRESSION_REFERENCE_SOURCE = `\\{\\{-? *${EXPRESSION_PATH_SOURCE} *-?\\}\\}`;
+const EXPRESSION_REFERENCES_SOURCE = `(?:${EXPRESSION_REFERENCE_SOURCE})+`;
+
 const COMPLETE_ENV_REFERENCE = new RegExp(
-  String.raw`^(?:${COMPLETE_REFERENCE_SOURCE}|(\\*)"${COMPLETE_REFERENCE_SOURCE}\1")$`,
+  String.raw`^(?:${COMPLETE_REFERENCE_SOURCE}|(\\*)"(?:${COMPLETE_REFERENCE_SOURCE}|${EXPRESSION_REFERENCES_SOURCE})\1")$`,
   "u",
 );
 
 /**
  * True when `value` is exactly one complete reference: an environment-variable
  * reference or a `${secret:...}` reference, bare, double-quoted, or
- * double-quoted with an equal backslash run on both sides. Both stay readable
- * for the same reason: they name a credential, they never carry its bytes.
+ * double-quoted with an equal backslash run on both sides, or double-quoted
+ * expressions that only read paths. All stay readable for the same reason: they
+ * name a credential, they never carry its bytes.
  */
 export const isCompleteEnvReference = (value: string): boolean => COMPLETE_ENV_REFERENCE.test(value);
+
+const WHOLE_REFERENCE = new RegExp(
+  `^(?:${SECRET_REFERENCE_SOURCE}|\\$\\{${ENV_PLACEHOLDER_IDENT_SOURCE}\\}|${EXPRESSION_REFERENCE_SOURCE})$`,
+  "u",
+);
+
+/**
+ * True when a structured value is nothing but one reference: `${secret:REF}`,
+ * its escaped `$${secret:REF}`, `${NAME}`, or `{{ path.to.value }}`. Narrower
+ * than {@link isCompleteEnvReference}, which reads command text: a config value
+ * spelled `$ecret` can be a real password, and a default (`${NAME:-value}`) can
+ * hold one.
+ */
+export const isWholeReference = (value: string): boolean => WHOLE_REFERENCE.test(value);
 
 /**
  * Escape-aware double-quoted value: a backslash escapes the next character, so an

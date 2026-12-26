@@ -32,7 +32,7 @@ const lateHttp: AppFeatureDefinition = {
     ),
   apply: (ctx) =>
     Effect.sync(() =>
-      ctx.forEachSelected((service) => {
+      ctx.forEachMutable((service) => {
         if (service.service.connection !== undefined)
           service.addEnv("CLIENT_PASSWORD", service.service.connection.creds.password);
       }),
@@ -67,6 +67,7 @@ const plan = (service: Readonly<Record<string, unknown>>) =>
     const registry = yield* PluginRegistry;
     return yield* planApp(
       {
+        purpose: "create",
         landofile: yield* compileTestLandofile(
           {
             name: "endpoint-replay",

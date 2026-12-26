@@ -1,6 +1,6 @@
-import type { SummaryField } from "@lando/renderer/summary";
 import type { InfoAppService } from "@lando/sdk/app";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
+import type { UiField } from "@lando/sdk/ui";
 
 type CreateConfig = NonNullable<InfoAppService["createConfig"]>;
 type Described = Extract<CreateConfig, { readonly status: "described" }>;
@@ -16,13 +16,12 @@ const entrypointText = (config: Described): string => {
     return `lando-park holds the container (${argvText(config.entrypoint ?? [])})`;
   const supervision = config.supervision;
   if (supervision !== undefined) {
-    const wrapped =
-      supervision.wraps === "image"
-        ? "the image entrypoint"
-        : argvText(config.entrypoint?.slice(config.entrypoint.indexOf("--") + 1) ?? []);
-    return `${supervision.helper} wraps ${wrapped}`;
+    if (supervision.wraps === "image") return `${supervision.helper} wraps the image entrypoint`;
+    const wrapped = config.entrypoint?.slice(config.entrypoint.indexOf("--") + 1) ?? [];
+    return wrapped.length === 0 ? supervision.helper : `${supervision.helper} wraps ${argvText(wrapped)}`;
   }
-  return config.entrypoint === undefined ? "image default" : argvText(config.entrypoint);
+  if (config.entrypoint === undefined) return "image default";
+  return config.entrypoint.length === 0 ? "none" : argvText(config.entrypoint);
 };
 
 const commandText = (config: Described): string => {
@@ -63,7 +62,7 @@ const healthcheckText = (healthcheck: Described["healthcheck"]): string => {
 const stopText = ({ signal, gracePeriodSeconds, enforcedBy }: Described["stop"]): string =>
   `${signal ?? "image default"}, ${gracePeriodSeconds === undefined ? "engine default grace" : `${gracePeriodSeconds}s grace`} (${enforcedBy === "engine" ? "engine" : "enforced by lando-service-run"})`;
 
-const describedFields = (config: Described): SummaryField[] => [
+const describedFields = (config: Described): UiField[] => [
   { label: "create", value: `desired, ${config.engineApi} API` },
   { label: "image", value: config.image.kind === "ref" ? config.image.ref : "built by lando start" },
   { label: "entrypoint", value: entrypointText(config) },
@@ -107,7 +106,7 @@ const describedFields = (config: Described): SummaryField[] => [
     : [{ label: "set at start", value: config.completedAtStart.join(", ") }]),
 ];
 
-const createConfigEntries = (config: CreateConfig): SummaryField[] => {
+const createConfigEntries = (config: CreateConfig): UiField[] => {
   switch (config.status) {
     case "described":
       return describedFields(config);
@@ -124,7 +123,7 @@ const createConfigEntries = (config: CreateConfig): SummaryField[] => {
 };
 
 /** A compact create-request block, present only when `--create-config` asked for it. */
-export const createConfigFields = (service: InfoAppService): readonly SummaryField[] =>
+export const createConfigFields = (service: InfoAppService): readonly UiField[] =>
   service.createConfig === undefined
     ? []
     : createConfigEntries(service.createConfig).map((field) => ({

@@ -66,10 +66,16 @@ const schedulerJob = (service: string, jobs: ReadonlyArray<ScheduleJob>, job: Sc
       );
 };
 
+// A sidecar with no authored user runs as the realized project user. Releases that
+// ran it as the image user keyed that state "default", so this must not reuse that key.
+const IMPLICIT_STATE_OWNER = "project-user";
+
 export const scheduleCompileFeature: AppFeatureDefinition = {
   id: SCHEDULE_FEATURE_ID,
   priority: 200,
   activatedBy: { services: {} },
+  // Reads every selected service and clones sidecars from them; writes no draft.
+  mutates: {},
   apply: Effect.fn("ScheduleCompileFeature.apply")(function* (ctx) {
     for (const service of ctx.selected) {
       const jobs = service.normalizedConfig.schedule ?? [];
@@ -90,7 +96,11 @@ export const scheduleCompileFeature: AppFeatureDefinition = {
           schedulerJob(service.serviceName, jobs, job),
         );
         const command = scheduleServeArgv({
-          state: scheduleStatePath(ctx.appRoot, group.name),
+          state: scheduleStatePath(
+            ctx.appRoot,
+            group.name,
+            group.user ?? service.normalizedConfig.user ?? IMPLICIT_STATE_OWNER,
+          ),
           zone,
           jobs: entries,
         });

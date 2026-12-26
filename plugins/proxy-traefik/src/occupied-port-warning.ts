@@ -1,3 +1,4 @@
+import type { DataRootState } from "@lando/container-runtime/data-root-state";
 import type { RouterFallbackReason } from "@lando/sdk/schema";
 import type { AcquisitionNotice } from "./port-acquisition-notices.ts";
 import {
@@ -5,7 +6,7 @@ import {
   type OccupancyHolderKind,
   classifyOccupancyHolder,
 } from "./preferred-host-ports-holders.ts";
-import type { DataRootState, ProxyPaths } from "./proxy-types.ts";
+import type { ProxyPaths } from "./proxy-types.ts";
 import { LANDO_SOCKET_PROXY_HOLDER_LABEL, isLandoSocketProxyUnit } from "./socket-proxy-helper.ts";
 
 const SKIP_SYSTEMD_UNITS = new Set([

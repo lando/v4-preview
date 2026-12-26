@@ -41,7 +41,9 @@ afterEach(async () => {
 });
 
 const info = (host: string, tls: DockerTlsMaterial = material) => {
-  const request = makeDockerApiClient(host, ctx, { env: {}, tls }).request;
+  const request = makeDockerApiClient({ host, transport: { kind: "tls-material", material: tls } }, ctx, {
+    env: {},
+  }).request;
   if (request === undefined) throw new Error("Expected a request client");
   return Effect.runPromiseExit(request({ method: "GET", path: "/info" }));
 };
@@ -78,7 +80,11 @@ describe("Docker API over mutual TLS", () => {
 
   test("streams such as exec and logs use the same TLS connection settings", async () => {
     const fake = await engine();
-    const client = makeDockerApiClient(fake.host, ctx, { env: {}, tls: material });
+    const client = makeDockerApiClient(
+      { host: fake.host, transport: { kind: "tls-material", material } },
+      ctx,
+      { env: {} },
+    );
     if (client.stream === undefined) throw new Error("Expected a stream client");
     const chunks = await Effect.runPromise(
       client.stream({ method: "GET", path: "/containers/web/logs" }).pipe(Stream.runCollect),
@@ -254,10 +260,12 @@ describe("Docker TCP endpoint ports", () => {
     ["http://docker.example:80", "tls", "docker.example", 80],
   ] as const)("%s over %s connects to %s port %d", async (dockerHost, mode, host, port) => {
     // Given a Docker host as DOCKER_HOST or a context endpoint spells it.
-    const tls = mode === "tls" ? material : undefined;
+    const transport =
+      mode === "tls" ? ({ kind: "tls-material", material } as const) : ({ kind: "plain" } as const);
     const targets: ConnectionOptions[] = [];
     const client = makeTcpTransportClient(
-      dockerApiBaseUrl(dockerHost, tls !== undefined),
+      dockerApiBaseUrl(dockerHost, transport),
+      transport,
       async (target) => {
         targets.push(target);
         return {
@@ -269,9 +277,6 @@ describe("Docker TCP endpoint ports", () => {
           destroy: () => {},
         };
       },
-      undefined,
-      {},
-      tls,
     );
 
     // When a request opens the connection.

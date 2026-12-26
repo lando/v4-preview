@@ -60,6 +60,7 @@ interface EventConsumerOptions {
   /** The invocation's redactor for frames and replayed warnings, built from its token set. */
   readonly redactor: Effect.Effect<Redactor, never, RedactionService>;
   readonly encodeEventFrame: (event: LandoEvent, redactor: Redactor) => Effect.Effect<string>;
+  readonly deliverFrame: (body: Effect.Effect<void>) => Effect.Effect<void>;
 }
 
 /**
@@ -76,7 +77,7 @@ export const withEventConsumer = <A, E, R>(
       if (options.routing.events === "frames") {
         const redactor = yield* options.redactor;
         const finish = yield* interruptOnAbort(
-          startMachineEventConsumer(options.encodeEventFrame, redactor),
+          startMachineEventConsumer(options.encodeEventFrame, redactor, options.deliverFrame),
           options.signal,
         );
         const finishFrames = interruptOnAbort(
@@ -101,7 +102,9 @@ export const withEventConsumer = <A, E, R>(
       const progress = yield* startCommandProgressConsumer(layer, {
         redactor: yield* options.redactor,
         coverage: options.warningsCoverage,
-        ...(options.routing.stdout === "human" ? { collector: options.commandWarnings } : {}),
+        ...(options.routing.stdout === "human" || options.routing.stdout === "report"
+          ? { collector: options.commandWarnings }
+          : {}),
       });
       options.observeProgressWith(progress.observe);
       return yield* execute(Effect.void).pipe(

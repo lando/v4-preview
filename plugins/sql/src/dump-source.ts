@@ -1,3 +1,5 @@
+import { openHostFile } from "@lando/data-mover/host-file";
+import { mapFailures, mapStreamCause } from "@lando/sdk/command-result";
 import { CommandStdioError, DataTransferError } from "@lando/sdk/errors";
 import { type Cause, Effect, Stream } from "effect";
 import { collectDumpPrefix, detectDumpCompression } from "./compression.ts";
@@ -24,22 +26,24 @@ export const openDumpSource = Effect.fn("Sql.openDumpSource")(function* (input: 
     return dumpTransferError("read", input.file, cause);
   };
   const bridgeFailure = (cause: unknown) => (cause instanceof DumpSourceFailure ? cause : readFailure(cause));
+  const { file, stdin } = input;
+  const source =
+    stdin === undefined
+      ? yield* openHostFile(file).pipe(
+          Effect.map((bytes) => () => bytes),
+          mapFailures(readFailure),
+        )
+      : () =>
+          Stream.toReadableStream(
+            stdin.pipe(
+              mapStreamCause((cause) => {
+                producerCause = cause;
+                return Effect.failCause(cause);
+              }),
+            ),
+          );
   const reader = yield* Effect.acquireRelease(
-    Effect.try({
-      try: () =>
-        (input.stdin === undefined
-          ? Bun.file(input.file).stream()
-          : Stream.toReadableStream(
-              input.stdin.pipe(
-                Stream.catchCause((cause) => {
-                  producerCause = cause;
-                  return Stream.failCause(cause);
-                }),
-              ),
-            )
-        ).getReader(),
-      catch: readFailure,
-    }),
+    Effect.sync(() => source().getReader()),
     (owned) => Effect.promise(() => owned.cancel().catch(() => undefined)),
   );
   const read = async () => {

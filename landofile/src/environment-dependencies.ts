@@ -1,5 +1,8 @@
 import type { ExpressionNode, ExpressionTemplate } from "@lando/sdk/expressions";
-import { expressionScopeMembers } from "@lando/sdk/expressions";
+import { expressionScopeMembers, expressionScopeRoots } from "@lando/sdk/expressions";
+import { isPlainRecord } from "@lando/sdk/landofile";
+import type { ParsedPendingSite, ValidationIssuePath } from "@lando/sdk/schema";
+import { pathHasPrefix } from "./validation-path.ts";
 
 /** Names the load read, or the full environment when enumeration was required. */
 export type EnvironmentDependencies =
@@ -36,6 +39,8 @@ export interface EnvironmentRecorder {
   recordNames(names: Iterable<string>): void;
   /** Mark the dependency set as the complete environment. */
   recordComplete(): void;
+  /** Values that read the environment, as the project wrote them. Several loads can add to one list. */
+  readonly sites: ParsedPendingSite[];
 }
 
 /**
@@ -82,6 +87,7 @@ export const recordEnvironment = (env: Readonly<Record<string, string | undefine
 
   return {
     view,
+    sites: [],
     dependencies: () => (complete ? { _tag: "Complete" } : { _tag: "Names", names: [...names].sort() }),
     recordNames: (next) => {
       if (complete) return;
@@ -111,4 +117,29 @@ export const recordExpressionEnvironment = (
   if ("whole" in ast)
     for (const segment of ast.segments)
       if (segment.kind === "ShellParamSegment") recorder.recordNames([segment.name]);
+};
+
+/** Whether an expression shows the user's environment: `env`, or a `${NAME}` parameter. */
+export const readsEnvironment = (template: ExpressionTemplate): boolean =>
+  expressionScopeRoots(template).has("env") ||
+  template.segments.some(({ kind }) => kind === "ShellParamSegment");
+
+export const readsServices = (template: ExpressionTemplate): boolean =>
+  expressionScopeRoots(template).has("services");
+
+/** The strings and numbers a project writes under `services`, unless nothing there reads the environment. */
+export const writtenServiceValues = (
+  services: unknown,
+  environmentSites: readonly ParsedPendingSite[],
+): readonly string[] | undefined => {
+  if (!environmentSites.some(({ path }) => path[0] === "services")) return undefined;
+  const visit = (value: unknown, path: ValidationIssuePath): readonly string[] => {
+    if (environmentSites.some((site) => pathHasPrefix(path, site.path))) return [];
+    if (typeof value === "string" || typeof value === "number") return [String(value)];
+    if (Array.isArray(value)) return value.flatMap((entry, index) => visit(entry, [...path, index]));
+    return isPlainRecord(value)
+      ? Object.entries(value).flatMap(([key, entry]) => visit(entry, [...path, key]))
+      : [];
+  };
+  return visit(services, ["services"]);
 };

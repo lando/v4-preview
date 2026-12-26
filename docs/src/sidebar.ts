@@ -54,6 +54,7 @@ export const sidebar = [
         label: "Recipe guides",
         collapsed: true,
         items: [
+          { label: "Change recipe options after init", slug: "guides/recipes/recipe-options" },
           { label: "LAMP stack variants", slug: "guides/recipes/lamp-stack-variants" },
           { label: "Run the LAMP recipe", slug: "guides/recipes/lamp-workflow" },
           { label: "Run the LEMP recipe", slug: "guides/recipes/lemp-workflow" },
@@ -82,6 +83,7 @@ export const sidebar = [
           { label: "Run the WordPress recipe", slug: "guides/recipes/wordpress-workflow" },
           { label: "Run Vite HMR with WordPress", slug: "guides/recipes/wordpress-vite" },
           { label: "Run a WordPress multisite network", slug: "guides/recipes/wordpress-multisite" },
+          { label: "Run a Bedrock WordPress site", slug: "guides/recipes/wordpress-bedrock" },
           { label: "Develop a WordPress plugin or theme", slug: "guides/recipes/wordpress-plugin-workflow" },
           { label: "Run the Drupal recipe", slug: "guides/recipes/drupal-workflow" },
           { label: "Run the Drupal CMS recipe", slug: "guides/recipes/drupal-cms-workflow" },
@@ -117,6 +119,7 @@ export const sidebar = [
         collapsed: true,
         items: [
           { label: "Everyday commands", slug: "guides/cli/everyday-commands" },
+          { label: "Complete commands with Tab", slug: "guides/cli/shell-completion" },
           { label: "Inspect, reset, and prune storage", slug: "guides/cli/storage" },
           { label: "Check an app plan", slug: "guides/cli/cache-refresh" },
           { label: "Clean up the remote source cache", slug: "guides/cli/sources-gc" },
@@ -188,6 +191,7 @@ export const sidebar = [
     items: [
       { label: "Astro", slug: "recipes/astro" },
       { label: "Backdrop", slug: "recipes/backdrop" },
+      { label: "Bedrock", slug: "recipes/bedrock" },
       { label: "Craft CMS", slug: "recipes/craft" },
       { label: "Django", slug: "recipes/django" },
       { label: "Drupal", slug: "recipes/drupal" },

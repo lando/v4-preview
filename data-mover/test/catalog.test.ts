@@ -206,7 +206,9 @@ test.each([
   [1, "mariadb"],
   [2, "mariadb"],
   [2, "sqlite"],
-] as const)("reads version %i %s sidecar metadata unchanged", (version, family) =>
+  [3, "mariadb"],
+  [3, "sqlite"],
+] as const)("reads version %d %s sidecar metadata unchanged", (version, family) =>
   withCatalog(async (f) => {
     const info = f.info();
     await f.put(info);
@@ -238,6 +240,24 @@ test.each([
     expect(infos.map((entry) => entry.metadata)).toEqual([metadata]);
   }),
 );
+
+test("round-trips offline-volume snapshot metadata at the current sidecar version", () =>
+  withCatalog(async (f) => {
+    const metadata = {
+      capture: "offline-volume" as const,
+      service: ServiceName.make("db"),
+      volumeInstanceId: "vol-gen-1",
+      family: "mysql",
+      dataVersion: { label: "MySQL", series: "8.0", source: "record" as const },
+      recoveryReason: "upgrade" as const,
+    };
+    const info = { ...f.info(), metadata };
+    await f.put(info);
+
+    const infos = await run(f.mover().listSnapshots({}));
+
+    expect(infos.map((entry) => entry.metadata)).toEqual([metadata]);
+  }));
 
 test("a sidecar that vanishes after enumeration is absent", () =>
   withCatalog(async (f) => {
@@ -274,7 +294,7 @@ test("last removal removes its owner tree and listing never recreates it", () =>
 test("concurrent removals acquire the artifact only once", () =>
   withCatalog(async (f) => {
     // Given one durable snapshot and two simultaneous removers.
-    const handle = await runScoped(f.mover().snapshot(store));
+    const handle = await runScoped(f.mover().snapshot(store, { volumeSnapshot: "native" }));
     // When both remove using the same owner-bound address.
     const results = await run(
       Effect.all(

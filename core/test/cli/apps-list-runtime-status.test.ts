@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { APPLIED_STATE_VERSION, makeAppliedPlanStore } from "@lando/container-runtime/applied-state";
+import { captureCommandWarnings } from "@lando/engine/services/command-warnings";
+import * as Events from "@lando/engine/services/event-service";
 import { deriveToolInputSchema, validateToolInput } from "@lando/mcp/registry";
 import { makeLandoPaths } from "@lando/paths";
 import { encodeCommandResult, identityRedactor } from "@lando/sdk/command-result";
@@ -66,6 +68,7 @@ const makeServicePlan = (name: string, provider: string) => ({
   hostAliases: [],
   metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: "apps-list-runtime-status.test", runtime: 4 },
   extensions: {},
+  processUser: { source: "image" },
 });
 
 const writeAppliedPlan = async (
@@ -440,6 +443,65 @@ test("documented --jq app-root path reads the real command envelope", async () =
       '.result.apps[] | select(.appName=="alpha") | .appRoot',
     );
     expect(selected).toBe(root);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("warns only about a provider with recorded apps that could not be observed", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-list-unobserved-"));
+  try {
+    const unavailable = (message: string) =>
+      new ProviderUnavailableError({
+        providerId: "test",
+        operation: "observe",
+        message,
+        remediation: "Repair the provider.",
+      });
+    const run = async (input: {
+      readonly recorded: boolean;
+      readonly observed: boolean;
+      readonly ownershipFails: boolean;
+    }) => {
+      const home = await mkdtemp(join(root, "case-"));
+      if (input.recorded)
+        await writeAppliedPlan(appliedPlansDirectory(home), { id: "app", root: home, provider: "lando" });
+      const snapshot: ProviderRuntimeSnapshot = {
+        providerId: ProviderId.make("lando"),
+        runtimeObservation: { state: "running" },
+        appliedPlans: [],
+        services: [],
+        volumes: [],
+      };
+      const registry = {
+        ...makeRegistry(home, {
+          observeRuntime: input.observed
+            ? Effect.succeed([snapshot])
+            : Effect.fail(unavailable("engine is silent")),
+        }),
+        hasRecordedOwnership: () =>
+          input.ownershipFails ? Effect.fail(unavailable("records are unreadable")) : Effect.succeed(true),
+      };
+      const { warnings } = await Effect.runPromise(
+        captureCommandWarnings(
+          provideConfig(
+            listServices({ userDataRoot: home, userCacheRoot: home }).pipe(
+              Effect.provideService(RuntimeProviderRegistry, registry),
+              Effect.provide(Events.layerRuntime),
+            ),
+          ),
+        ),
+      );
+      return warnings.map(({ code, message }) => ({ code, message }));
+    };
+    const silent = [{ code: "LANDO_PROVIDER_NOT_OBSERVED", message: "Provider lando: engine is silent" }];
+
+    expect(await run({ recorded: true, observed: false, ownershipFails: false })).toEqual(silent);
+    expect(await run({ recorded: true, observed: false, ownershipFails: true })).toEqual(silent);
+    // The provider answered, so its apps are not unknown.
+    expect(await run({ recorded: true, observed: true, ownershipFails: true })).toEqual([]);
+    // Records without an app leave nothing listed as unknown.
+    expect(await run({ recorded: false, observed: false, ownershipFails: false })).toEqual([]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -31,7 +31,7 @@ const template = (stage: 0 | 1 | 2): RecipeSnapshot["template"] => {
   const database = stage === 2 ? "db" : "database";
   return {
     expression: object({
-      runtime: literal(4),
+      lando: literal("^4"),
       services: object({
         appserver: object({
           type: literal("php:{{ recipe.php }}"),
@@ -64,6 +64,49 @@ const snapshot = (identity: RecipeProducer, stage: 0 | 1 | 2): RecipeSnapshot =>
   template: template(stage),
   assets: [],
 });
+
+export const variantMigration = (path: string) => {
+  const when = '{{ eq(recipe.php, "8.2") }}';
+  const variant = (port: number) =>
+    object({
+      when: literal(when),
+      config: object({
+        services: object({
+          edge: object({
+            port: literal(port),
+            environment: object({ URL: literal(`{{ services.edge.url }}/${port}`) }),
+          }),
+        }),
+      }),
+    });
+  const version = (stage: 0 | 1): RecipeSnapshot => ({
+    ...snapshot(producer(`1.${stage}.0`, String(stage + 1)), stage),
+    template: {
+      expression: object({
+        variants: { kind: "ArrayLiteral", elements: [variant(81), variant(stage ? 8080 : 80)] },
+      }),
+    },
+  });
+  const fromSnapshot = version(0);
+  const toSnapshot = version(1);
+  const from = fromSnapshot.identity;
+  const to = toSnapshot.identity;
+  const hunk = {
+    kind: "replace",
+    layer: "canonical",
+    path,
+    ...(path.endsWith(".URL")
+      ? { old: "{{ services.edge.url }}/80", new: "{{ services.edge.url }}/8080" }
+      : { old: 80, new: 8080 }),
+  } as const;
+  const id = deriveHunkId({ producer: to, from, to, ...hunk });
+  const edge = { from, to, fromSnapshot, toSnapshot, hunks: [{ ...hunk, id }] };
+  const provenance = {
+    ...parseMigrationLandofile(managedLandofile()).provenance,
+    services: { edge: "front" },
+  };
+  return { when, provenance, target: toSnapshot, migrations: [edge], decide: () => true };
+};
 
 export const makeMigrationFixture = () => {
   const v100 = snapshot(producer("1.0.0", "1"), 0);
@@ -154,7 +197,7 @@ const landofile = (
 ): string => {
   const appserver = input.appserver ?? "appserver";
   return `name: migrate-demo
-runtime: 4
+lando: "^4"
 recipe:
   id: migrate-demo
   version: 1.0.0

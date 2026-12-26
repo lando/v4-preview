@@ -32,17 +32,16 @@ describe("standalone template author source", () => {
         { path: ".gitignore", format: "text", block: "node_modules/" },
       ],
       steps: [
-        { id: "base", group: "setup", when: "{{ true }}", files: {} },
+        { id: "base", when: "{{ true }}", files: {} },
         {
           id: "module",
           template: "drupal-module",
           instance: "news",
           when: "{{ true }}",
-          group: "setup",
           answers: { project: "{{ lower(answers.name) }}", enabled: true, count: 2, options: ["first", 2] },
         },
         { id: "sidebar", template: "drupal-module", instance: "sidebar" },
-        { id: "welcome", group: "setup", message: "Welcome {{ answers.name }}" },
+        { id: "welcome", message: "Welcome {{ answers.name }}" },
       ],
     } satisfies typeof TemplateSource.Encoded;
     const decoded = Result.getOrThrow(decode(source, strict));
@@ -76,8 +75,17 @@ describe("standalone template author source", () => {
     expect(validate(source), JSON.stringify(validate.errors)).toBe(accepted);
   });
 
-  test("accepts one bundled parent ID in an authored local template", () => {
-    const source = { ...identity, extends: "drupal-module", steps: [{ files: {} }] };
+  test.each([
+    { extends: "drupal-module" },
+    { extends: "./other" },
+    { requires: {} },
+    { rules: [{ match: ".env", secret: true }] },
+    { requires: { lando: "^4", plugins: ["@example/fixture"] } },
+    { steps: [{ template: "drupal-module" }] },
+    { steps: [{ id: "module", template: "./other" }] },
+    { steps: [{ id: "module", template: "drupal-module", path: "subdir" }] },
+  ])("preserves supported local author declarations: %j", (fields) => {
+    const source = { ...identity, ...fields };
     expect(Result.getOrThrow(decode(source, strict))).toEqual(source);
     expect(validate(source), JSON.stringify(validate.errors)).toBe(true);
   });
@@ -114,14 +122,30 @@ describe("standalone template author source", () => {
   });
 
   test.each([
+    ["secret", {}, true],
+    ["secret", { when: "{{ true }}", validate: { minLength: 8, message: "Too short." } }, true],
+    ["secret", { default: "value" }, false],
+    ["secret", { choices: ["one"] }, false],
+    ["secret", { choicesFrom: "{{ [] }}" }, false],
+    ["secret", { flag: "key" }, false],
+    ["text", { default: "value", flag: "key" }, true],
+  ] as const)("a %s question with %j is accepted: %p", (type, fields, accepted) => {
+    const question = { name: "key", type, message: "Key", ...fields };
+    const source = { ...identity, questions: [question] };
+    expect(Result.isSuccess(Schema.decodeUnknownResult(TemplateQuestion)(question, strict))).toBe(accepted);
+    expect(validate(source), JSON.stringify(validate.errors)).toBe(accepted);
+  });
+
+  test.each([
     { typo: true },
-    { extends: "./other" },
     { extends: "git:https://example.invalid/sample" },
+    { extends: "https://example.invalid/sample" },
+    { extends: "git@invalid:sample" },
     { extends: ["first", "second"] },
     { environments: {} },
-    { requires: {} },
     { requires: { lando: 4 } },
-    { requires: { lando: "^4", plugins: [] } },
+    { requires: { plugins: [4] } },
+    { requires: { templates: "./other" } },
     { target: "add" },
     { checks: {} },
     { checks: [{ assert: "{{ true }}" }] },
@@ -136,14 +160,13 @@ describe("standalone template author source", () => {
     { version: "01.2.3" },
     { version: "1.2.3-rc.01" },
     { version: "1.2.3-01+build" },
-    { steps: [{ template: "drupal-module" }] },
     { steps: [{ id: "a.b", template: "drupal-module" }] },
-    { steps: [{ id: "module", template: "./other" }] },
+    { steps: [{ template: " " }] },
+    { steps: [{ template: "./other", path: " " }] },
     { steps: [{ id: "module", template: "drupal-module", instance: "" }] },
     { steps: [{ id: "module", template: "drupal-module", answers: { project: null } }] },
     { steps: [{ id: "module", template: "drupal-module", answers: { "other.project": "name" } }] },
     { steps: [{ id: "module", template: "drupal-module", answers: { project: { value: "name" } } }] },
-    { steps: [{ id: "module", template: "drupal-module", path: "subdir" }] },
     { steps: [{ id: "module", template: "drupal-module", files: {} }] },
     { steps: [{ files: {}, message: "Two kinds" }] },
     { steps: [{ files: { directory: "" } }] },
@@ -151,10 +174,10 @@ describe("standalone template author source", () => {
     { steps: [{ files: {}, after: "base" }] },
     { steps: [{ id: "base", drop: true }] },
     { steps: [{ run: "echo hello" }] },
-    { questions: [{ name: "password", type: "secret", message: "Password" }] },
     { questions: [{ name: "path", type: "path", message: "Path", validate: { exists: true } }] },
     { questions: [{ name: "name", type: "text", message: "Name", choicesFrom: { source: "plugin" } }] },
-    { rules: [{ match: "*", secret: true }] },
+    { rules: [{ match: "*", secret: "yes" }] },
+    { merges: [{ path: "x", format: "text", block: "text", secret: true }] },
     { merges: [{ path: "x", format: "text", block: "text", set: {} }] },
   ])("rejects malformed and unsupported declarations: %j", (fields) => {
     const source = { ...identity, ...fields };

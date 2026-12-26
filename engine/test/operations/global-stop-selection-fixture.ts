@@ -48,6 +48,7 @@ const service = (name: string) => ({
   provider: ProviderId.make("lando"),
   artifact: { kind: "ref" as const, ref: "test:latest" },
   environment: {},
+  processUser: { source: "image" as const },
   mounts: [],
   endpoints: [],
   routes: [],

@@ -13,7 +13,7 @@
   "type": "module",
   "private": true,
   "engines": {
-    "bun": ">=1.4.5"
+    "bun": ">=1.5.0"
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -44,6 +44,7 @@
     "./schema/services/phpmyadmin": "./src/schema/services/phpmyadmin.ts",
     "./schema/services/tomcat": "./src/schema/services/tomcat.ts",
     "./schema/services/varnish": "./src/schema/services/varnish.ts",
+    "./schema/services/xhgui": "./src/schema/services/xhgui.ts",
     "./docs/components": "./src/docs/components/index.ts",
     "./engine-placement": "./src/engine-placement/index.ts",
     "./errors": "./src/errors/index.ts",
@@ -54,11 +55,11 @@
     "./fuzzy": "./src/fuzzy/index.ts",
     "./landofile": "./src/landofile/index.ts",
     "./landofile/execution-sites": "./src/landofile/execution-sites.ts",
-    "./landofile/flow-mapping-remediation": "./src/landofile/flow-mapping-remediation.ts",
     "./log-follow": "./src/log-follow/index.ts",
     "./network-trust": "./src/network-trust/index.ts",
     "./probe": "./src/probe/index.ts",
     "./transitions": "./src/transitions/index.ts",
+    "./ui": "./src/ui/index.ts",
     "./recipes": "./src/recipes/index.ts",
     "./task-progress": "./src/task-progress/index.ts",
     "./renderer": "./src/renderer/index.ts",
@@ -88,11 +89,12 @@
   "scripts": {
     "build": "tsc -b",
     "clean": "rm -rf dist .tsbuildinfo",
-    "typecheck": "tsc -b"
+    "typecheck": "bun check --no-script -b -i"
   },
   "devDependencies": {
     "@types/semver": "^7.8.0",
     "ajv": "^8.20.0",
+    "js-yaml": "4.3.2",
     "yaml": "2.9.1"
   }
 }

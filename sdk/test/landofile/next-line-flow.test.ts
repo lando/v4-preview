@@ -90,7 +90,6 @@ describe("next-line Landofile flow collections", () => {
 
   test.each([
     "[",
-    "[}",
     "[[]",
     "[] trailing",
     "[][]",
@@ -124,35 +123,12 @@ describe("next-line Landofile flow collections", () => {
     failure(content);
   });
 
-  test("keeps populated map rejection and parent remediation at the physical location", () => {
-    const error = failure("healthcheck:\n  {disable: true, timeout: 5s}\n");
-    expect(error).toMatchObject({ line: 2, column: 3 });
-    expect(failure("healthcheck:\n  # comment\n\n  {disable: true}\n")).toMatchObject({ line: 4, column: 3 });
-    expect(error.remediation).toBe(
-      "Rewrite the flow mapping as a block mapping:\nhealthcheck:\n  disable: true\n  timeout: 5s",
-    );
-    const rewrite = error.remediation?.split("\n").slice(1).join("\n") ?? "";
-    expect(parse(rewrite)).toEqual({ healthcheck: { disable: true, timeout: "5s" } });
-    expect(failure("value:\n  [[{a: 1}]]\n")).toMatchObject({ line: 2, column: 5 });
-  });
-
-  test.each(['[{"a": 1}]', '[{a: "}, {", b: 2}]'])(
-    "preserves populated mapping diagnostics through %s",
-    (flow) => {
-      const error = failure(`value:\n  ${flow}\n`);
-      expect(error).toMatchObject({ line: 2, column: 4 });
-      expect(error.message).toMatch(/Inline objects/);
-      expect(error.remediation).toMatch(/block mapping/);
-    },
-  );
-
   test.each(["[a: b]", "[a:]", "[a:, b]", "[[a: b]]", '["a": b]', "[? a]", "[?]"])(
     "rejects unsupported implicit flow mapping %s",
     (flow) => {
       for (const content of [`value: ${flow}\n`, `value:\n  ${flow}\n`]) {
         const error = failure(content);
-        expect(error.message).toMatch(/flow mapping/i);
-        expect(error.remediation).toMatch(/block mapping/i);
+        expect(error.remediation).toContain("[{ key: value }]");
       }
     },
   );
@@ -168,7 +144,7 @@ describe("next-line Landofile flow collections", () => {
     });
   });
 
-  test.each([0, 1, 2, 3, 4])("matches inline depth limits at %i", (maxDepth) => {
+  test.each([0, 1, 2, 3, 4])("matches inline depth limits at %d", (maxDepth) => {
     for (const flow of ["[]", "{}", "[[1]]", "[[[]]]"]) {
       const result = (content: string) =>
         Effect.runSync(
@@ -215,7 +191,8 @@ describe("next-line Landofile flow collections", () => {
       d: reset(),
     });
     expect(failure("value: !reset\n  [1]\n").message).toMatch(/populated/);
-    expect(failure("value: !reset\n  {a: 1}\n").message).toMatch(/block mapping/);
+    expect(failure("value: !reset\n  {a: 1}\n").message).toMatch(/populated/);
+    expect(failure("value: !reset {a: 1}\n").message).toMatch(/populated/);
     failure("value:\n  [!reset]\n");
   });
 

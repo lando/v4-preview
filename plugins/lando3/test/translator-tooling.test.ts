@@ -233,6 +233,8 @@ describe("tooling", () => {
         "      wipe: {interactive: {type: confirm, message: Wipe first?, default: false}}",
         "      secret: {interactive: {type: password, message: Deploy secret?, default: hunter2}}",
         "      api-token: {interactive: {message: API token?, default: abc}}",
+        "      max-tokens: {interactive: {message: How long?, default: unlimited}}",
+        "      session-tokens: {interactive: {message: Which sessions?}}",
         "      count: {interactive: {type: number, message: How many?}}",
         "      plain: {interactive: {type: input}}",
       ].join("\n"),
@@ -256,6 +258,8 @@ describe("tooling", () => {
           wipe: { boolean: true, default: false, prompt: { message: "Wipe first?" } },
           secret: { sensitive: true, prompt: { message: "Deploy secret?" } },
           "api-token": { sensitive: true, prompt: { message: "API token?" } },
+          "max-tokens": { default: "unlimited", prompt: { message: "How long?" } },
+          "session-tokens": { sensitive: true, prompt: { message: "Which sessions?" } },
           count: { prompt: { message: "How many?" } },
           plain: { prompt: { message: "plain" } },
         },
@@ -828,4 +832,22 @@ describe("events", () => {
     // Then
     expect(section(result, "events")).toEqual({ "pre-who": [{ cmd: "date" }] });
   });
+});
+
+test.each([
+  ["a later file adds the task", "tooling:\n  report:\n    service: web\n    cmd: ls\n", "rewritten"],
+  ["no file has the task", "tooling:\n  other:\n    service: web\n    cmd: ls\n", "dropped"],
+])("reports one outcome for a task event when %s", async (_, local, kind) => {
+  const result = await translateFiles([
+    [
+      ".lando.yml",
+      "name: app\nservices:\n  web:\n    type: node:22\nevents:\n  post-report:\n    - web: echo done\n",
+    ],
+    [".lando.local.yml", local],
+  ]);
+  expect(summary(result).filter((line) => line.endsWith(" events.post-report"))).toEqual([
+    `${kind} events.post-report`,
+  ]);
+  const converted = mergeLandofiles(result.outputs.map((output) => output.fragment).filter(isPlainRecord));
+  expect(Object.keys(converted.events ?? {})).toEqual(kind === "dropped" ? [] : ["post-report"]);
 });

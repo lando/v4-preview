@@ -24,6 +24,8 @@ import { APP_MOUNT_TARGET as NGINX_APP_MOUNT, NGINX_LISTENER } from "./services/
 import { APP_MOUNT_TARGET as NODE_APP_MOUNT, NODE_LISTENER } from "./services/node.ts";
 import { OPENSEARCH_LISTENER } from "./services/opensearch.ts";
 import { APP_MOUNT_TARGET as PHP_APP_MOUNT, PHP_LISTENER } from "./services/php.ts";
+import { phpComposerFacts } from "./services/php-prerequisites.ts";
+import { PHP_CONFIG_FILE_PATH } from "./services/php-settings.ts";
 import { PHP_LISTENERS } from "./services/php-via.ts";
 import { PHPMYADMIN_LISTENER } from "./services/phpmyadmin.ts";
 import { POSTGRES_CONFIG_TARGET, POSTGRES_LISTENER } from "./services/postgres.ts";
@@ -40,6 +42,7 @@ import {
 import { APP_MOUNT_TARGET as TOMCAT_APP_MOUNT, TOMCAT_LISTENER } from "./services/tomcat.ts";
 import { VALKEY_LISTENER } from "./services/valkey.ts";
 import { VARNISH_LISTENER } from "./services/varnish.ts";
+import { XHGUI_LISTENER } from "./services/xhgui.ts";
 
 /**
  * Frozen registry of listener contracts. Family keys are the default variant;
@@ -85,6 +88,7 @@ export const listenerContracts = (): Readonly<Record<string, ListenerContract>> 
   tomcat: TOMCAT_LISTENER,
   valkey: VALKEY_LISTENER,
   varnish: VARNISH_LISTENER,
+  xhgui: XHGUI_LISTENER,
 });
 
 export type ServiceTypeFacts = {
@@ -92,7 +96,8 @@ export type ServiceTypeFacts = {
   readonly listener?: { readonly port: number; readonly variable?: string };
   readonly httpPort?: number;
   readonly appMountTarget?: string;
-  readonly configTargets?: { readonly server?: string; readonly dir?: string };
+  readonly configTargets?: { readonly server?: string; readonly dir?: string; readonly php?: string };
+  readonly composer?: typeof phpComposerFacts;
 };
 
 /** Default facts only: PHP's listener changes with via, and framework presets may change ports. */
@@ -131,7 +136,12 @@ export const buildServiceTypeFacts = (
     nginx: { ...http(NGINX_LISTENER), appMountTarget: NGINX_APP_MOUNT },
     node: { ...http(NODE_LISTENER), appMountTarget: NODE_APP_MOUNT },
     opensearch: http(OPENSEARCH_LISTENER),
-    php: { ...http(PHP_LISTENER), appMountTarget: PHP_APP_MOUNT },
+    php: {
+      ...http(PHP_LISTENER),
+      appMountTarget: PHP_APP_MOUNT,
+      configTargets: { php: PHP_CONFIG_FILE_PATH },
+      composer: phpComposerFacts,
+    },
     adminer: { listener: ADMINER_LISTENER, httpPort: ADMINER_LISTENER.port },
     phpmyadmin: { listener: PHPMYADMIN_LISTENER, httpPort: PHPMYADMIN_LISTENER.port },
     postgres: { listener: POSTGRES_LISTENER, configTargets: { server: POSTGRES_CONFIG_TARGET } },
@@ -144,6 +154,7 @@ export const buildServiceTypeFacts = (
     tomcat: { ...http(TOMCAT_LISTENER), appMountTarget: TOMCAT_APP_MOUNT },
     valkey: { listener: VALKEY_LISTENER },
     varnish: http(VARNISH_LISTENER),
+    xhgui: http(XHGUI_LISTENER),
   };
   const versions = new Map<string, Set<string>>();
   for (const [id, type] of types) {

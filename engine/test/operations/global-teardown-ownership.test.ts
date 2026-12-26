@@ -162,7 +162,6 @@ const harnessAt = (
       makeTestRuntimeProviderRegistry({
         appliedPlansFor: () => Effect.succeed(input.applied ? [plan] : []),
         readAppliedPlanStrict: () => Effect.succeed(input.applied ? plan : undefined),
-        resolveAppliedPlan: () => Effect.succeed(input.applied ? plan : undefined),
         list: Effect.succeed([providerId, ProviderId.make("docker")]),
         select: (target) => {
           const id = typeof target === "string" ? target : target?.provider;
@@ -172,7 +171,7 @@ const harnessAt = (
           inventoryReads.push({ id, root: inventoryRoot });
           return id === "lando" ? Effect.succeed(hint) : Effect.die("must not read docker inventory");
         },
-        resolveTeardownEvidence: () => Effect.die("must not gather evidence from all providers"),
+        appliedState: () => Effect.die("must not gather evidence from all providers"),
       }),
     ),
   );
@@ -195,6 +194,7 @@ test("global destroy merges managed cleanup into the receipt after destroying ap
       routes: "withdrawn",
       services: ["inventory-service"],
       volumesRemoved: { data: 3, cache: 0 },
+      skipped: [],
     });
   });
 });
@@ -212,6 +212,7 @@ test("global destroy queries only managed inventory when docker is also register
       routes: "withdrawn",
       services: ["inventory-service"],
       volumesRemoved: { data: 3, cache: 0 },
+      skipped: [],
     });
   });
 });
@@ -243,6 +244,7 @@ test("global orphan destroy uses prepared managed cleanup without all-provider r
       routes: "withdrawn",
       services: ["orphan", "inventory-service"],
       volumesRemoved: { data: 3, cache: 0 },
+      skipped: [],
     });
   });
 });

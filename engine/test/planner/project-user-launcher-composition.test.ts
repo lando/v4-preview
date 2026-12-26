@@ -39,7 +39,7 @@ const plan = (
     id: mutation.id,
     priority: feature?.phase === "before app" ? 50 : 700,
     selectors: { names: [web] },
-    apply: (ctx) => Effect.sync(() => ctx.forEachSelected((selected) => feature?.apply(selected))),
+    apply: (ctx) => Effect.sync(() => ctx.forEachMutable((selected) => feature?.apply(selected))),
   };
   const child: ServiceType = {
     id: "test-nginx",
@@ -80,6 +80,7 @@ const plan = (
       );
       const result = yield* planApp(
         {
+          purpose: "create",
           landofile,
           providerCapabilities: {
             ...TestRuntimeProvider.capabilities,

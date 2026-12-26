@@ -14,10 +14,12 @@ import { compileServiceProbe } from "./service-probe.ts";
 export const unsupportedHealthcheckTarget = (
   service: ServiceName,
   probe: Pick<HealthcheckPlan, "executionTarget">,
+  probeRole: "healthcheck" | "readiness" = "readiness",
 ) =>
   new HealthcheckTargetUnsupportedError({
     service: String(service),
     target: probe.executionTarget ?? "service",
+    probeRole,
     message: "Host readiness requires an engine-owned attempt delegate.",
     remediation:
       "Apply this plan through the engine with host readiness runners, or use a service readiness probe.",
@@ -51,7 +53,7 @@ export const validateHealthcheckExecution = Effect.fnUntraced(function* (
       const invalid = probeTargetError(probe, service.name, role);
       if (invalid !== undefined) return yield* Effect.fail(invalid);
       if (probe.kind !== "none" && probe.executionTarget === "host" && executeReadinessAttempt === undefined)
-        return yield* Effect.fail(unsupportedHealthcheckTarget(service.name, probe));
+        return yield* Effect.fail(unsupportedHealthcheckTarget(service.name, probe, role));
       if (probe.executionTarget === "host") continue;
       const compiled = compileServiceProbe(probe, plan, service);
       if (Result.isFailure(compiled))

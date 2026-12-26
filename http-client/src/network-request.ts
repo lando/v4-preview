@@ -4,6 +4,7 @@ import { applyConnectionTarget } from "./connection-target.ts";
 import { type DirectHttpTransport, dialPinnedAddresses } from "./direct-http.ts";
 import {
   type ResolvedNetworkTrust,
+  defaultStoreOmitsHostRoots,
   fetchInitForNetwork,
   resolveNetworkTrustPlan,
   shouldBypassProxy,
@@ -19,7 +20,7 @@ import {
 import { parseRedirectTarget, prepareRedirectRequest } from "./redirect-request.ts";
 
 export interface HttpTransports {
-  readonly fetch: (input: string | URL | Request, init?: BunFetchRequestInit) => Promise<Response>;
+  readonly fetch: (url: string, init: BunFetchRequestInit) => Promise<Response>;
   readonly direct: DirectHttpTransport;
   readonly lookup?: (hostname: string) => Promise<ReadonlyArray<string>>;
   readonly pinDirectRedirects?: boolean;
@@ -44,11 +45,15 @@ export interface NetworkRequest {
   readonly headers?: Readonly<Record<string, string>>;
   readonly body?: RequestInit["body"] | undefined;
   readonly redirect?: "follow" | "manual" | "error";
+  readonly direct?: RequestPolicyShape["direct"];
   readonly connectionTarget?: RequestPolicyShape["connectionTarget"];
 }
 
 const defaultLookup = async (hostname: string): Promise<ReadonlyArray<string>> =>
   (await dnsLookup(hostname, { all: true })).map((entry) => entry.address);
+
+const hostWithPort = (url: URL): string =>
+  `${url.hostname}:${url.port || (url.protocol === "https:" ? "443" : "80")}`;
 
 export const requestWithNetworkTrust = async (
   request: NetworkRequest,
@@ -61,18 +66,29 @@ export const requestWithNetworkTrust = async (
   const target = request.connectionTarget;
   applyConnectionTarget(url, headers, target);
   let body = request.body;
-  const { trust, transports, systemCaPems, localCa } = network;
+  const { transports, systemCaPems, localCa } = network;
+  const directHosts = request.direct === true ? [hostWithPort(url)] : [];
+  const withDirectHosts = (proxy: ResolvedNetworkTrust["proxy"]): ResolvedNetworkTrust["proxy"] => ({
+    ...proxy,
+    noProxy: [...proxy.noProxy, ...directHosts],
+  });
+  const trust =
+    network.trust === undefined
+      ? undefined
+      : { ...network.trust, proxy: withDirectHosts(network.trust.proxy) };
   const lookup = network.lookup ?? transports.lookup ?? defaultLookup;
   const env = network.env ?? process.env;
   const bareProxyTrust: ResolvedNetworkTrust | undefined =
     trust === undefined
       ? {
-          proxy: resolveNetworkTrustPlan({}, { ...env, LANDO_NETWORK_CA_CERTS: undefined }).proxy,
+          proxy: withDirectHosts(
+            resolveNetworkTrustPlan({}, { ...env, LANDO_TLS_CA_CERTS: undefined }).proxy,
+          ),
           caPems: [],
           trustHost: true,
         }
       : undefined;
-  const defaultCa = process.platform === "win32" && systemCaPems.length > 0 ? systemCaPems : undefined;
+  const defaultCa = defaultStoreOmitsHostRoots() && systemCaPems.length > 0 ? systemCaPems : undefined;
   const extraPem = (hop: URL): readonly string[] =>
     hop.protocol === "https:" && localCa !== undefined && localCa.isLocalHost(hop.hostname)
       ? [localCa.pem]
@@ -137,7 +153,7 @@ export const requestWithNetworkTrust = async (
     const bareProxy =
       typeof resolvedBareProxy === "object"
         ? resolvedBareProxy
-        : shouldBypassProxy(url.href, []) || redirects > 0
+        : shouldBypassProxy(url.href, directHosts) || redirects > 0
           ? (false as const)
           : undefined;
     const init: BunFetchRequestInit =

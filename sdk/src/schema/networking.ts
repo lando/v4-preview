@@ -6,12 +6,14 @@ import { ComposeProjectFieldCapabilities } from "./compose-project-field-capabil
 import { ComposeServiceFieldCapabilities } from "./compose-service-field-capabilities.ts";
 import { withDefaultKey } from "./default-key.ts";
 import { EndpointPlan as EndpointPlanSchema } from "./endpoint.ts";
+import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { CertificateName, HostAliasName, RouteHostname, RoutePathPrefix } from "./hostname.ts";
 import { ListenerObservation } from "./listener-observation.ts";
 import { AbsolutePath, PortNumber, ServiceName } from "./primitives.ts";
 import { RouteFilter } from "./route-filter.ts";
 import { scanFields } from "./scan-fields.ts";
 import { ServiceDependencyCondition } from "./service-dependency.ts";
+import { userNamedKeys } from "./user-named-keys.ts";
 
 export { HealthcheckPlan } from "./healthcheck-plan.ts";
 
@@ -41,16 +43,24 @@ export type RouteRef = typeof RouteRef.Type;
 export const ROUTE_PRIORITY_DIAGNOSTIC = 1;
 
 /**
+ * Reserved priority for a router's implicit HTTP-to-HTTPS upgrade companion.
+ * Above the diagnostic fallback (1) and below every planned app route (minimum 3:
+ * wildcard base 2 plus path length >= 1), so an upgrade only answers requests that
+ * would otherwise hit the no-route page.
+ */
+export const ROUTE_PRIORITY_HTTPS_UPGRADE = 2;
+
+/**
  * Largest path-prefix length that still widens a route's priority. Longer
  * prefixes share the top of their own specificity band rather than crossing
  * into the band above, which keeps the hostname classes strictly separated.
  */
 export const ROUTE_PATH_WEIGHT_CAP = 65_536;
 
-/** Lowest priority a wildcard-hostname route can receive. */
+/** Base for wildcard-hostname priorities; a path prefix adds at least 1, so assigned priorities start at 3. */
 export const ROUTE_PRIORITY_WILDCARD_BASE = 2;
 
-/** Lowest priority an exact-hostname route can receive; above every wildcard route. */
+/** Base for exact-hostname priorities, equal to one more than the highest wildcard priority. */
 export const ROUTE_PRIORITY_EXACT_BASE = ROUTE_PRIORITY_WILDCARD_BASE + ROUTE_PATH_WEIGHT_CAP + 1;
 
 /** Highest priority any app route can receive; routers own the space above it. */
@@ -141,6 +151,9 @@ export const ScannerConfig = Schema.Union([
   description: "Post-start URL scan settings, or false to skip scanning.",
 });
 export type ScannerConfig = typeof ScannerConfig.Type;
+
+/** The `User-Agent` of Lando's own URL checks, so an app and its access log can tell them from visitors. */
+export const URL_CHECK_USER_AGENT = "Lando URL check";
 
 export const ScanPlan = Schema.Struct({
   enabled: Schema.Boolean.annotate({ description: "Whether to scan this service after start." }),
@@ -283,7 +296,9 @@ export const PerAppBridgePlan = Schema.Struct({
    * Extra per-service DNS aliases on this network, from a service's
    * `networks.default.aliases`. Every service also keeps its service name.
    */
-  aliases: Schema.optionalKey(Schema.Record(ServiceName, Schema.Array(Schema.String))).annotate({
+  aliases: Schema.optionalKey(
+    Schema.Record(ServiceName, Schema.Array(Schema.String)).annotate(userNamedKeys),
+  ).annotate({
     description: "Extra per-service DNS aliases on the per-app bridge from networks.default.aliases.",
   }),
 }).annotate({
@@ -308,7 +323,7 @@ export const SharedNetworkMembershipPlan = Schema.Struct({
    * `<service>.<app>.internal` so siblings and global services resolve it on
    * the shared network.
    */
-  aliases: Schema.Record(ServiceName, Schema.Array(Schema.String)),
+  aliases: Schema.Record(ServiceName, Schema.Array(Schema.String)).annotate(userNamedKeys),
 }).annotate({
   description:
     "Planned membership in a shared cross-application network, with the network name and DNS aliases for each service.",
@@ -340,7 +355,10 @@ export const AuthoredNetworkPlan = Schema.Struct({
         description: "DNS aliases: <service>.<slug>.internal, then authored aliases.",
       }),
     }),
-  ).annotate({ description: "Services that join this network, keyed by service name." }),
+  ).annotate({
+    ...userNamedKeys,
+    description: "Services that join this network, keyed by service name.",
+  }),
 });
 export type AuthoredNetworkPlan = typeof AuthoredNetworkPlan.Type;
 
@@ -432,13 +450,25 @@ export const ProviderCapabilities = Schema.Struct({
   }),
   artifactBuild: Schema.Boolean,
   artifactPull: Schema.Boolean,
-  buildSecrets: Schema.Boolean,
+  buildSecrets: Schema.Boolean.annotate({
+    description:
+      "Whether an image build can read secrets by id without keeping them in the image (`ArtifactBuildRequest.secrets`).",
+    [SchemaNotCredentialAnnotationId]: true,
+  }),
   buildSsh: Schema.Boolean,
   multiServiceApply: Schema.Boolean,
   serviceExec: Schema.Boolean,
   ephemeralServiceRun: Schema.optionalKey(Schema.Boolean).annotate({
     description:
       "Whether the provider runs a command in a temporary container created from a planned service (`runEphemeralService`); omission means unsupported.",
+  }),
+  dataRootResources: Schema.optionalKey(Schema.Boolean).annotate({
+    description:
+      "Lists and removes containers and networks by their data-root label; omission means unsupported.",
+  }),
+  privateStorageReclaim: Schema.optionalKey(Schema.Boolean).annotate({
+    description:
+      "Reports and removes dangling anonymous volumes and untagged image chains in the provider's own private runtime storage; omission means unsupported.",
   }),
   serviceInit: Schema.optionalKey(Schema.Boolean).annotate({
     description: "Whether native service init is supported; omission means unsupported.",
@@ -469,7 +499,12 @@ export const ProviderCapabilities = Schema.Struct({
   fileSyncTargets: Schema.optionalKey(Schema.Literal("prepared-volume")).annotate({
     description: "Provider implements preparation and inspection of owned file-sync volume targets.",
   }),
-  copyMounts: Schema.Boolean,
+  secretFiles: Schema.optionalKey(Schema.Literals(["none", "writable-root", "any-root"])).annotate({
+    title: "Secret Files",
+    description:
+      "Where the provider can write secret files before a container starts: any-root includes a read-only root filesystem and a path beneath a tmpfs, writable-root includes neither, and none (or omission) means unsupported.",
+    [SchemaNotCredentialAnnotationId]: true,
+  }),
   copyOnWriteAppRoot: Schema.Boolean,
   serializesVolumeCopyUp: Schema.optionalKey(Schema.Boolean).annotate({
     title: "Serializes Volume Copy-Up",
@@ -480,6 +515,10 @@ export const ProviderCapabilities = Schema.Struct({
   volumeArchive: Schema.optionalKey(Schema.Boolean).annotate({
     description:
       "Whether the provider streams whole-volume archives and replaces volume contents in one staged operation; omission means unsupported.",
+  }),
+  volumeSubpath: Schema.optionalKey(Schema.Boolean).annotate({
+    description:
+      "Whether a container can mount a directory inside a volume, which lets a volume's new contents be built in place before they are swapped in; omission means unsupported.",
   }),
   serviceFileCopy: Schema.Literals(["native", "exec", "none"]),
   artifactExport: Schema.Boolean,

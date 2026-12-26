@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { startDetachedHostProxyWorker as startDetachedHostProxyWorkerWithPrivateFileAccess } from "@lando/engine/subsystems/host-proxy/detached-worker";
 import { defaultSpawnWorker as spawnWithPrivateFileAccess } from "@lando/engine/subsystems/host-proxy/worker-process";
 import { workerStatePath } from "@lando/engine/subsystems/host-proxy/worker-state";
+import { appRootFingerprint } from "@lando/paths";
 import { AbsolutePath, AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
 import { Cause, Effect, Option } from "effect";
 import "../../../src/runtime/engine-composition.ts";
@@ -240,7 +241,7 @@ describe("detached host-proxy worker readiness diagnostics", () => {
         plan: { ...plan, name: "x".repeat(2 * MEBIBYTE) },
         paths: { userCacheRoot: root, userDataRoot: root },
         shimArtifactPath: join(root, "lando"),
-        spawnWorker: () => closedInputWorker(logsDir, true),
+        spawnWorker: (spec) => closedInputWorker(logsDir, true, spec),
       }),
     );
     try {
@@ -249,7 +250,7 @@ describe("detached host-proxy worker readiness diagnostics", () => {
       const failure = Option.getOrThrow(Cause.findErrorOption(exit.cause));
       expect(failure).toMatchObject({
         _tag: "HostProxyTransportUnavailableError",
-        remediation: `Inspect ${join(logsDir, "host-proxy-worker-demo.log")} for the worker crash.`,
+        remediation: `Inspect ${join(logsDir, `host-proxy-worker-demo-${appRootFingerprint(app.root)}.log`)} for the worker crash.`,
       });
       expect(String(failure.message)).toContain("exitCode=7");
       expect(String(failure.message)).toContain("controlled worker crash");

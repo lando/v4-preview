@@ -55,7 +55,7 @@ Here, `build` uses every default. `lint` targets `worker`, runs from `/app/tools
 
 Task-local values win first. Values from included tooling fragments come next. App-wide `toolingDefaults` fill whatever remains.
 
-`toolingDefaults.vars` holds literals only. Put a var computed by a shell command, `vars.<name>: { sh: <command> }`, on the task that reads it; see [Compute a value with a shell command](./flags-and-args.mdx#compute-a-value-with-a-shell-command). A task var of the same name, literal or computed, replaces the default.
+`toolingDefaults.vars` holds literals only. Put a var computed by a shell command, `vars.<name>.sh`, on the task that reads it; see [Compute a value with a shell command](./flags-and-args.mdx#compute-a-value-with-a-shell-command). A task var of the same name, literal or computed, replaces the default.
 
 ## Remap a command
 
@@ -81,12 +81,12 @@ lando hi
 lando app:greet
 ```
 
-Set `enabled: false` to suppress every top-level alias in this app, or add tokens under `disabled` to remove only those shortcuts. Canonical ids remain available.
+Set `enabled: false` to suppress every top-level alias in this app, or add tokens under `excludes` to remove only those shortcuts. Canonical ids remain available.
 
 Two groups of names never move, whatever `commandAliases` says:
 
-- `run`, `scratch`, the `scratch:*` names, `init`, and `create` belong to scratch apps and to the commands that start new apps, so `lando scratch` never reads the app you run it from. Lint and `lando start` reject a `custom` key or `disabled` entry that names one, with reason `reserved-alias`.
-- The short name of every `app:` built-in is fixed: `lando start` always runs `app:start`, and the same holds for `destroy`, `logs`, `open`, `share:list`, and the rest. So `lando start` means the same thing in every app, and Lando answers it without reading your Landofile. Lint and `lando start` reject a `custom` key or `disabled` entry that names one, with reason `fixed-alias`, even under `enabled: false`.
+- `run`, `scratch`, the `scratch:*` names, `init`, and `create` belong to scratch apps and to the commands that start new apps, so `lando scratch` never reads the app you run it from. Lint and `lando start` reject a `custom` key or `excludes` entry that names one, with reason `reserved-alias`.
+- The short name of every `app:` built-in is fixed: `lando start` always runs `app:start`, and the same holds for `destroy`, `logs`, `open`, `share:list`, and the rest. So `lando start` means the same thing in every app, and Lando answers it without reading your Landofile. Lint and `lando start` reject a `custom` key or `excludes` entry that names one, with reason `fixed-alias`, even under `enabled: false`.
 
 To add steps around a lifecycle command such as `lando start` or `lando destroy`, use [events](../landofile/events.mdx); to run something different, give it another name, such as a tooling task or a `custom` alias like `ship`. Names such as `version`, `config`, `list`, and `poweroff` aren't `app:` built-ins, so you can still remap or disable them.
 
@@ -134,7 +134,7 @@ commandAliases:
 
 ## Set aliases for every app
 
-Put `commandAliases` in your global config to give every app, and every directory outside an app, the same shortcuts. It takes the same `enabled`, `disabled`, and `custom` keys as the Landofile. A global `custom` target must be a built-in or plugin command id, such as `meta:version` or `db:export`, because a tooling task belongs to one app. Bind a task in that app's Landofile instead. A global binding that reaches no built-in or plugin command never runs anything, not even a task with that id: using the alias fails with `CommandAliasTargetError`, help doesn't list it, and every other command keeps working.
+Put `commandAliases` in your global config to give every app, and every directory outside an app, the same shortcuts. It takes the same `enabled`, `excludes`, and `custom` keys as the Landofile. A global `custom` target must be a built-in or plugin command id, such as `meta:version` or `db:export`, because a tooling task belongs to one app. Bind a task in that app's Landofile instead. A global binding that reaches no built-in or plugin command never runs anything, not even a task with that id: using the alias fails with `CommandAliasTargetError`, help doesn't list it, and every other command keeps working.
 
 Run these from any directory on your host:
 
@@ -151,13 +151,13 @@ An app's `commandAliases` layers over the global one, key by key:
 | --- | --- |
 | `enabled` | The app's value wins. |
 | `custom` | Bindings merge alias by alias. The app's binding wins for the same alias. |
-| `disabled` | The app's list replaces the global list. `disabled: []` clears it for that app. |
+| `excludes` | The app's list replaces the global list. `excludes: []` clears it for that app. |
 
-A key the Landofile leaves out keeps the global value. So with `disabled: [version]` in global config, `lando version` is an unknown command everywhere until an app opts back in:
+A key the Landofile leaves out keeps the global value. So with `excludes: [version]` in global config, `lando version` is an unknown command everywhere until an app opts back in:
 
 ```yaml
 commandAliases:
-  disabled: []
+  excludes: []
 ```
 
   <Scenario id="global-command-aliases" render>
@@ -166,7 +166,7 @@ commandAliases:
       <Verify command="lando v4 --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"meta:version\"" } }} />
     </Step>
     <Step name="disable-an-alias-everywhere">
-      <Run command={`lando config set commandAliases.disabled "[version]" --type yaml`} />
+      <Run command={`lando config set commandAliases.excludes "[version]" --type yaml`} />
       <UseFixture name="command-aliases" />
       <Run command="lando start" />
       <Verify command="lando version --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\"UnknownCommandError\"" } }} />
@@ -185,7 +185,7 @@ commandAliases:
       </Step>
     </Hidden>
     <Step name="clear-the-list-in-one-app">
-      <Run command={`lando app:config set commandAliases.disabled "[]" --type yaml`} />
+      <Run command={`lando app:config set commandAliases.excludes "[]" --type yaml`} />
       <Verify command="lando version --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"meta:version\"" } }} />
     </Step>
     <Step name="cleanup">

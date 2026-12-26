@@ -12,6 +12,10 @@ export type MountFilterLocation = {
 export interface ServiceLoweringContext {
   readonly serviceFacts: Lando3TranslatorPorts["serviceFacts"];
   readonly serviceName: string;
+  readonly inherited?: V4Wire;
+  readonly inheritedNginxFrontend?: string;
+  /** Any file in this conversion, even a later one, or a lower converted file replaces the type's image. */
+  readonly hasOwnImage?: boolean;
   readonly appSlug?: string;
   readonly cursor?: ClaimCursor;
   readonly keyPath: Lando3Path;
@@ -25,10 +29,19 @@ export interface ServiceLoweringContext {
   };
 }
 
+export const isInheritedServiceOverlay = (service: V4Wire, ctx: ServiceLoweringContext): boolean =>
+  service.type === undefined && ctx.inherited !== undefined;
+
+export interface FrontendMounts {
+  readonly service: string;
+  readonly mounts: readonly V4Wire[];
+}
+
 export interface LoweringPatch {
   readonly claims?: readonly Lando3Path[];
   readonly patch: V4Wire;
   readonly companions?: Readonly<Record<string, V4Wire>>;
+  readonly frontendMounts?: readonly FrontendMounts[];
   readonly topLevel?: V4Wire;
   readonly diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>;
   readonly expectations?: ReadonlyArray<ConfigTranslateExpectation>;
@@ -77,6 +90,9 @@ export const mergePatches = (...patches: ReadonlyArray<LoweringPatch>): Lowering
       patch: mergeWire(merged.patch, next.patch),
       ...(merged.companions !== undefined || next.companions !== undefined
         ? { companions: Object.fromEntries(companions) }
+        : {}),
+      ...(merged.frontendMounts !== undefined || next.frontendMounts !== undefined
+        ? { frontendMounts: [...(merged.frontendMounts ?? []), ...(next.frontendMounts ?? [])] }
         : {}),
       ...(merged.topLevel !== undefined || next.topLevel !== undefined
         ? { topLevel: mergeWire(merged.topLevel ?? {}, next.topLevel ?? {}) }

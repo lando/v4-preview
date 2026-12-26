@@ -1,13 +1,15 @@
 import { expect, test } from "bun:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { RedactionService } from "@lando/redaction/service";
 import { compileTemplateSource } from "@lando/scaffold/template";
-import type { PromptSpec } from "@lando/sdk/schema";
+import type { PromptAnswer, PromptSpec } from "@lando/sdk/schema";
 import { InteractionService } from "@lando/sdk/services";
-import { Effect, Result } from "effect";
+import { Effect, Redacted, Result } from "effect";
 import type { LoadedTemplate } from "../../src/cli/templates/files.ts";
 import { describeTemplateQuestions, resolveTemplatePrompts } from "../../src/cli/templates/questions.ts";
 import { makeInteractionService } from "../../src/interaction/service.ts";
+import { makeTestSecretStore } from "../../src/testing/secret-store.ts";
 
 const fixture = () => {
   const source = Result.getOrThrow(
@@ -97,12 +99,11 @@ values:
     root: join(tmpdir(), "starter"),
     source,
     parent: undefined,
-    inheritedStepIndices: new Set(),
     children: new Map([
-      [step.id, { step, template: { kind: "bundled", source: child, directories: new Map() } }],
+      ["module", { step, template: { kind: "bundled", source: child, directories: new Map() } }],
     ]),
   };
-  const resolve = (explicit: Record<string, string>) => {
+  const resolve = (explicit: Readonly<Record<string, PromptAnswer>>) => {
     const interaction = makeInteractionService();
     const prompts: PromptSpec[] = [];
     return Effect.runPromise(
@@ -116,14 +117,7 @@ values:
           destination: { name: "site", path: join(tmpdir(), "site") },
           project: {},
         },
-        {
-          destination: undefined,
-          explicit,
-          mode: "non-interactive",
-          yes: false,
-          interactive: false,
-          nonInteractive: true,
-        },
+        { explicit, mode: "non-interactive", yes: false, preview: false },
       ).pipe(
         Effect.provideService(InteractionService, {
           ...interaction,
@@ -133,6 +127,7 @@ values:
             return interaction.promptAll(specs, options);
           },
         }),
+        Effect.provide([makeTestSecretStore().layer, RedactionService.layer]),
         Effect.scoped,
         Effect.result,
         Effect.map((result) => ({ result, prompts })),
@@ -183,6 +178,33 @@ test("mapped answers are validated in the child's lexical scope; only unmapped q
   expect(prompts.some(({ type }) => type === "editor")).toBe(false);
 });
 
+test("validates typed explicit answers without stringifying them", async () => {
+  const { resolve } = fixture();
+  const resolved = Result.getOrThrow(
+    (
+      await resolve({
+        project: "News Site",
+        count: 2,
+        "module.required": "Choice",
+      })
+    ).result,
+  );
+  expect(resolved.answers).toMatchObject({
+    project: "News Site",
+    count: 2,
+    "module.required": "Choice",
+  });
+  for (const invalid of [
+    { project: "News Site", count: true, "module.required": "Choice" },
+    { project: "News Site", count: 2, "module.required": ["Choice"] },
+  ]) {
+    const { result } = await resolve(invalid);
+    expect(Result.getOrThrow(Result.flip(result))).toMatchObject({
+      _tag: "PromptValidationError",
+    });
+  }
+});
+
 test("failure remediation distinguishes missing child input from invalid mapped input", async () => {
   const { resolve } = fixture();
   const missing = await resolve({ project: "News Site", count: "2" });
@@ -197,4 +219,237 @@ test("failure remediation distinguishes missing child input from invalid mapped 
     promptName: "module.count",
     remediation: expect.stringContaining("mapping for module.count"),
   });
+});
+
+const promptCalls = (template: LoadedTemplate, explicit: Readonly<Record<string, PromptAnswer>>) => {
+  const interaction = makeInteractionService();
+  const calls: string[][] = [];
+  return Effect.runPromise(
+    resolveTemplatePrompts(
+      template,
+      {
+        host: { os: process.platform, arch: process.arch },
+        template: { id: template.source.id, version: template.source.version },
+        mode: "new",
+        instance: "site",
+        destination: { name: "site", path: join(tmpdir(), "site") },
+        project: {},
+      },
+      { explicit, mode: "non-interactive", yes: true, preview: false },
+    ).pipe(
+      Effect.provideService(InteractionService, {
+        ...interaction,
+        promptAll: (specs, options) => {
+          calls.push(specs.map(({ name }) => name));
+          return interaction.promptAll(specs, options);
+        },
+      }),
+      Effect.provide([makeTestSecretStore().layer, RedactionService.layer]),
+      Effect.scoped,
+      Effect.map(({ answers }) => ({ answers, calls })),
+    ),
+  );
+};
+
+test("asks consecutive independent questions together and splits at a conditional question", async () => {
+  const source = Result.getOrThrow(
+    compileTemplateSource(
+      `id: batched
+title: Batched
+description: Prompt grouping
+version: 1.0.0
+questions:
+  - name: first
+    type: text
+    message: First
+    default: one
+  - name: second
+    type: text
+    message: Second
+    default: two
+  - name: gated
+    type: text
+    message: Gated
+    default: gate
+    when: '{{ answers.first == "one" }}'
+  - name: last
+    type: text
+    message: Last
+    default: last
+`,
+      false,
+    ),
+  );
+  const template: LoadedTemplate = {
+    kind: "local",
+    root: join(tmpdir(), "batched"),
+    source,
+    parent: undefined,
+    children: new Map(),
+  };
+  expect(await promptCalls(template, {})).toEqual({
+    answers: { first: "one", second: "two", gated: "gate", last: "last" },
+    calls: [["first", "second"], ["gated"], ["last"]],
+  });
+});
+
+const secretTemplate = (): LoadedTemplate => ({
+  kind: "local",
+  root: join(tmpdir(), "secrets"),
+  source: Result.getOrThrow(
+    compileTemplateSource(
+      `id: secrets
+title: Secrets
+description: Secret grouping
+version: 1.0.0
+questions:
+  - name: first
+    type: text
+    message: First
+  - name: key
+    type: secret
+    message: Key
+    validate:
+      pattern: '^sk_'
+  - name: last
+    type: text
+    message: Last
+  - name: gated
+    type: secret
+    message: Gated
+    when: '{{ eq(answers.first, "gate") }}'
+`,
+      false,
+    ),
+  ),
+  parent: undefined,
+  children: new Map(),
+});
+
+const resolveSecrets = async (
+  explicit: Readonly<Record<string, PromptAnswer>>,
+  options: {
+    readonly preview?: boolean;
+    readonly typed?: Readonly<Record<string, string>>;
+    readonly output?: string;
+  } = {},
+) => {
+  const calls: PromptSpec[][] = [];
+  const outcome = await Effect.runPromise(
+    Effect.gen(function* () {
+      const result = yield* Effect.result(
+        resolveTemplatePrompts(
+          secretTemplate(),
+          {
+            host: { os: process.platform, arch: process.arch },
+            template: { id: "secrets", version: "1.0.0" },
+            mode: "new",
+            instance: "site",
+            destination: { name: "site", path: join(tmpdir(), "site") },
+            project: {},
+          },
+          { explicit, mode: "auto", yes: false, preview: options.preview === true },
+        ),
+      );
+      const redactor = yield* (yield* RedactionService).forProfile("secrets");
+      return { result, shown: redactor.redactString(options.output ?? "") };
+    }).pipe(
+      Effect.provideService(InteractionService, {
+        ...makeInteractionService(),
+        promptAll: (specs) => {
+          calls.push([...specs]);
+          return Effect.succeed(
+            Object.fromEntries(specs.map(({ name }) => [name, options.typed?.[name] ?? `typed ${name}`])),
+          );
+        },
+      }),
+      Effect.provide([
+        makeTestSecretStore({ secrets: { KEY: "sk_stored-value", WRONG: "pk_stored-value", EMPTY: "" } })
+          .layer,
+        RedactionService.layer,
+      ]),
+      Effect.scoped,
+    ),
+  );
+  return { ...outcome, calls };
+};
+
+test("a typed secret shares its neighbors' prompt call and stays out of the answers", async () => {
+  const { result, calls, shown } = await resolveSecrets(
+    {},
+    { typed: { key: "sk_typed-value" }, output: "saw sk_typed-value here" },
+  );
+  const { root, answers } = Result.getOrThrow(result);
+  expect(calls.map((specs) => specs.map(({ name }) => name))).toEqual([["first", "key", "last"]]);
+  expect(answers).toEqual({ first: "typed first", last: "typed last" });
+  expect(root.scopes.answers).toEqual(answers);
+  expect(Object.keys(root.secrets)).toEqual(["key"]);
+  expect(root.secrets.key && Redacted.value(root.secrets.key)).toBe("sk_typed-value");
+  expect(shown).not.toContain("sk_typed-value");
+});
+
+test("the masked prompt admits a reference that the question's own pattern would refuse", async () => {
+  const { result, calls } = await resolveSecrets({}, { typed: { key: "${secret:KEY}" } });
+  const { secrets } = Result.getOrThrow(result).root;
+  expect(secrets.key && Redacted.value(secrets.key)).toBe("sk_stored-value");
+  const pattern = new RegExp(calls[0]?.[1]?.validate?.pattern ?? "(?!)");
+  const accepts = (raw: string) => pattern.test(raw);
+  expect(["${secret:KEY}", "sk_x", "pk_x", "x${secret:KEY}"].map(accepts)).toEqual([
+    true,
+    true,
+    false,
+    false,
+  ]);
+});
+
+test("supplied secrets must be references whose stored value passes validation", async () => {
+  for (const answer of ["sk_literal-value", "x${secret:KEY}", 12345, true, ["${secret:KEY}"]]) {
+    const { result, calls, shown } = await resolveSecrets({ key: answer }, { output: String(answer) });
+    expect(Result.getOrThrow(Result.flip(result))).toMatchObject({
+      _tag: "PromptValidationError",
+      promptName: "key",
+      promptType: "secret",
+      remediation: expect.stringContaining("--answer 'key=${secret:NAME}'"),
+    });
+    expect(calls).toEqual([]);
+    if (answer === "sk_literal-value") expect(shown).not.toContain(answer);
+  }
+  const wrong = Result.getOrThrow(Result.flip((await resolveSecrets({ key: "${secret:WRONG}" })).result));
+  expect(wrong._tag).toBe("PromptValidationError");
+  expect(JSON.stringify(wrong)).not.toContain("pk_stored-value");
+  const empty = await resolveSecrets(
+    { key: "${secret:KEY}", gated: "${secret:EMPTY}" },
+    { typed: { first: "gate" } },
+  );
+  expect(Result.getOrThrow(Result.flip(empty.result))).toMatchObject({
+    _tag: "PromptValidationError",
+    promptName: "gated",
+  });
+  const missing = Result.getOrThrow(Result.flip((await resolveSecrets({ key: "${secret:ABSENT}" })).result));
+  expect(missing).toMatchObject({ _tag: "SecretNotFoundError", secret: "ABSENT" });
+});
+
+test("a preview neither asks for a secret nor reads the secret store", async () => {
+  for (const explicit of [{}, { key: "${secret:ABSENT}" }]) {
+    const { result, calls } = await resolveSecrets({ ...explicit, first: "x", last: "y" }, { preview: true });
+    expect(Object.keys(Result.getOrThrow(result).root.secrets)).toEqual(["key"]);
+    expect(calls.flat().some(({ type }) => type === "secret")).toBe(false);
+  }
+});
+
+test("only a question named like a lando create flag loses its own flag", async () => {
+  const names = ["abort", "keep-failed", "approve", "dry-run"];
+  const source = Result.getOrThrow(
+    compileTemplateSource(
+      `id: flags\ntitle: Flags\ndescription: Question flags\nversion: 1.0.0\nquestions:\n${names
+        .map((name) => `  - name: q-${name}\n    flag: ${name}\n    type: text\n    message: ${name}\n`)
+        .join("")}`,
+      false,
+      "bundled",
+    ),
+  );
+  const { questions } = await Effect.runPromise(
+    describeTemplateQuestions({ kind: "bundled", source, directories: new Map() }),
+  );
+  expect(questions.map(({ flag }) => flag)).toEqual(["abort", "keep-failed", undefined, undefined]);
 });

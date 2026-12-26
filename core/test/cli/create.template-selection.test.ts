@@ -1,9 +1,11 @@
-import { expect, mock, spyOn, test } from "bun:test";
+import { expect, test } from "bun:test";
+import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { createBufferedRendererIO } from "@lando/renderer/io";
+import * as RendererRuntime from "@lando/renderer/runtime";
 import { InteractionCancelledError } from "@lando/sdk/errors";
 import { InteractionService, type SelectSpec } from "@lando/sdk/services";
 import { Effect, type Layer } from "effect";
@@ -11,7 +13,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
 import { createSpec } from "../../src/cli/command-specs/templates.ts";
-import * as templateFiles from "../../src/cli/templates/files.ts";
+import { PluginGraphRefresh } from "../../src/cli/plugin-graph-refresh.ts";
 import { makeInteractionService } from "../../src/interaction/service.ts";
 import { CliInvocation } from "../../src/runtime/invocation-context.ts";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
@@ -27,6 +29,7 @@ const fixture = async () => {
 
   return {
     cwd,
+    root,
     contents: () => readdir(cwd).then((entries) => entries.sort()),
     parent: () => readFile(parentFile, "utf8"),
     run: async (
@@ -73,6 +76,11 @@ const fixture = async () => {
               Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 404 }))),
             ),
           ),
+          // A person at a terminal: the plain renderer, not the JSON renderer that never prompts.
+          Effect.provide(RendererRuntime.layerPlainService(io)),
+          Effect.provideService(PluginGraphRefresh, {
+            refresh: Effect.die("unexpected plugin graph refresh"),
+          }),
           Effect.provide(makeLandoRuntime({ bootstrap: "minimal" }) as Layer.Layer<unknown, unknown>),
           Effect.provideService(CliInvocation, {
             cwd,
@@ -101,7 +109,12 @@ test("picks a bundled template, asks for a destination, and never writes into th
   const preview = await site.run(["--dry-run"], ["drupal-module", "site-news", ""]);
   expect(preview.result).toMatchObject({
     _tag: "Success",
-    success: { source: "bundled", destination: join(site.cwd, "site-news"), dryRun: true },
+    success: {
+      status: "planned",
+      template: { id: "drupal-module", title: "Drupal module" },
+      source: { kind: "bundled" },
+      destination: join(site.cwd, "site-news"),
+    },
   });
   expect(preview.destinationPrompts).toBe(1);
   expect(preview.selections).toHaveLength(1);
@@ -109,6 +122,10 @@ test("picks a bundled template, asks for a destination, and never writes into th
     choices: expect.arrayContaining([{ value: "drupal-module", label: "Drupal module (drupal-module)" }]),
   });
   expect(preview.selections[0]).not.toHaveProperty("default");
+  // An add-on can't start a project, so it isn't offered here.
+  expect(preview.selections[0]).toMatchObject({
+    choices: expect.not.arrayContaining([expect.objectContaining({ value: "redis" })]),
+  });
   expect(await site.contents()).toEqual(before);
 
   const explicit = await site.run(["drupal-module", "site-news", "--yes", "--dry-run"]);
@@ -117,11 +134,32 @@ test("picks a bundled template, asks for a destination, and never writes into th
   expect(await site.contents()).toEqual(before);
 
   const applied = await site.run(["--name", "site-news"], ["drupal-module", ""]);
-  expect(applied.result).toMatchObject({ _tag: "Success", success: { dryRun: false } });
+  expect(applied.result).toMatchObject({
+    _tag: "Success",
+    success: { status: "created", consent: "exempt" },
+  });
   expect(applied.destinationPrompts).toBe(0);
   expect(await site.contents()).toEqual([...before, "site-news"]);
   expect(await site.parent()).toBe("parent content");
   expect(await readFile(join(site.cwd, "site-news", "site_news.info.yml"), "utf8")).toContain("type: module");
+});
+
+test("--interactive answers template questions from piped input without a terminal", async () => {
+  await using site = await fixture();
+  const piped = await site.run(
+    ["drupal-module", "site-news", "--interactive", "--dry-run"],
+    ["piped_module"],
+    false,
+  );
+  expect(piped.result).toMatchObject({
+    _tag: "Success",
+    success: { status: "planned", answers: { project: "piped_module" } },
+  });
+  const unattended = await site.run(["drupal-module", "site-news", "--dry-run"], ["piped_module"], false);
+  expect(unattended.result).toMatchObject({
+    _tag: "Success",
+    success: { status: "planned", answers: { project: "site_news" } },
+  });
 });
 
 test("describes without a destination and propagates cancellation without writing project files", async () => {
@@ -130,7 +168,11 @@ test("describes without a destination and propagates cancellation without writin
   const described = await site.run(["--describe"], ["drupal-module"]);
   expect(described.result).toMatchObject({
     _tag: "Success",
-    success: { source: "bundled", title: "Drupal module" },
+    success: {
+      status: "described",
+      template: { id: "drupal-module", title: "Drupal module" },
+      source: { kind: "bundled" },
+    },
   });
   expect(described.destinationPrompts).toBe(0);
 
@@ -160,7 +202,12 @@ test("retries an occupied folder without changing the selected template and can 
   const corrected = await site.run(["--dry-run"], ["drupal-module", ".", "site-news", ""]);
   expect(corrected.result).toMatchObject({
     _tag: "Success",
-    success: { source: "bundled", destination: join(site.cwd, "site-news"), dryRun: true },
+    success: {
+      status: "planned",
+      template: { id: "drupal-module", title: "Drupal module" },
+      source: { kind: "bundled" },
+      destination: join(site.cwd, "site-news"),
+    },
   });
   expect(corrected.destinationPrompts).toBe(2);
   expect(corrected.selections).toHaveLength(1);
@@ -169,65 +216,42 @@ test("retries an occupied folder without changing the selected template and can 
 });
 
 test.each([
-  { args: ["drupal-module", "."], lines: [], tag: "TemplateConflictError", prompts: 0 },
-  {
-    args: ["--name", "drupal-module"],
-    lines: ["drupal-module"],
-    tag: "TemplateConflictError",
-    prompts: 0,
-  },
-  { args: [], lines: ["drupal-module", "keep.txt"], tag: "TemplateConflictError", prompts: 1 },
-  { args: [], lines: ["drupal-module", ".git"], tag: "TemplatePolicyError", prompts: 1 },
-])(
-  "does not retry explicit, non-directory, or unsafe destinations: %o",
-  async ({ args, lines, tag, prompts }) => {
+  { args: ["drupal-module", "."], lines: [] },
+  { args: ["--name", "drupal-module"], lines: ["drupal-module"] },
+])("does not retry an explicit occupied destination: %o", async ({ args, lines }) => {
+  await using site = await fixture();
+  const before = await site.contents();
+  const run = await site.run(args, lines);
+  expect(run.result).toMatchObject({ _tag: "Failure", failure: { _tag: "TemplateTargetError" } });
+  expect(run.destinationPrompts).toBe(0);
+  expect(await site.contents()).toEqual(before);
+  expect(await site.parent()).toBe("parent content");
+});
+
+test.each(["keep.txt", ".git"])(
+  "asks again after a typed non-directory or unsafe destination: %s",
+  async (refused) => {
     await using site = await fixture();
     const before = await site.contents();
-    const run = await site.run(args, lines);
-    expect(run.result).toMatchObject({ _tag: "Failure", failure: { _tag: tag } });
-    expect(run.destinationPrompts).toBe(prompts);
+    const run = await site.run(["--dry-run"], ["drupal-module", refused, "site-news", ""]);
+    expect(run.result).toMatchObject({
+      _tag: "Success",
+      success: { destination: join(site.cwd, "site-news") },
+    });
+    expect(run.destinationPrompts).toBe(2);
     expect(await site.contents()).toEqual(before);
     expect(await site.parent()).toBe("parent content");
   },
 );
 
-test("keeps the ordinary occupancy conflict when a pending journal names another root", async () => {
+test("accepts a typed folder that holds only what a killed create left behind", async () => {
   await using site = await fixture();
-  const starter = join(site.cwd, "starter");
-  await mkdir(join(starter, "files"), { recursive: true });
-  await writeFile(
-    join(starter, "template.yml"),
-    "id: starter\ntitle: Starter\ndescription: A local template\nversion: 1.0.0\n",
-  );
-
-  const differentRoot = join(site.cwd, "other");
-  const readJournal = mock((_destination: string) =>
-    Effect.succeed({
-      id: "other-transaction",
-      root: differentRoot,
-      state: "committing" as const,
-      stagingDir: join(differentRoot, "staging"),
-      readConditions: [],
-      directoryPolicy: [],
-      entries: [],
-    }),
-  );
-  const batches = templateFiles.templateBatches;
-  using batchesSpy = spyOn(templateFiles, "templateBatches");
-  batchesSpy.mockImplementation((...args) =>
-    batches(...args).pipe(Effect.map((coordinator) => ({ ...coordinator, readJournal }))),
-  );
-
-  const { result } = await site.run(["./starter", ".", "--dry-run"]);
-  expect(readJournal.mock.calls).toEqual([[site.cwd]]);
-  expect(result).toMatchObject({
-    _tag: "Failure",
-    failure: {
-      _tag: "TemplateConflictError",
-      path: site.cwd,
-      message: `Template output conflicts with ${site.cwd}.`,
-    },
-  });
+  const destination = join(site.cwd, "site-news");
+  await mkdir(join(destination, `.lando-create-${randomUUID()}`, "docs"), { recursive: true });
+  const run = await site.run([], ["drupal-module", "site-news", ""]);
+  expect(run.result).toMatchObject({ _tag: "Success", success: { status: "created", destination } });
+  expect(run.destinationPrompts).toBe(1);
+  expect(await readdir(destination)).toEqual(["site_news.info.yml"]);
 });
 
 test.each([
@@ -237,6 +261,7 @@ test.each([
   { flags: [""], tty: true },
   { flags: ["--yes"], tty: true },
   { flags: ["--no-interactive"], tty: true },
+  { flags: ["--interactive", "--no-interactive"], tty: true },
   { flags: ["--interactive"], tty: false },
   { flags: [], tty: false },
 ])("does not ask for a template when picker input is unavailable: %o", async ({ flags, tty }) => {
@@ -255,13 +280,29 @@ test.each([
   expect(await site.contents()).toEqual(before);
 });
 
-test("refuses --add before showing the picker", async () => {
+test("picks only --add-compatible templates, prompts for folder with project root default, and re-prompts outside project", async () => {
   await using site = await fixture();
-  const before = await site.contents();
-  const run = await site.run(["--add"], ["drupal-module", "unwanted"]);
-  expect(run.result).toMatchObject({ _tag: "Failure", failure: { _tag: "TemplateTargetError" } });
-  expect(run.selections).toEqual([]);
-  expect(await site.contents()).toEqual(before);
+  const run = await site.run(
+    ["--add"],
+    ["drupal-module", "../outside", "web/modules/custom/site_news", "site_news"],
+  );
+  expect(run.result).toMatchObject({
+    _tag: "Success",
+    success: {
+      status: "created",
+      mode: "add",
+      template: { id: "drupal-module" },
+      project: site.cwd,
+      destination: join(site.cwd, "web", "modules", "custom", "site_news"),
+      files: [{ path: "web/modules/custom/site_news/site_news.info.yml", existed: false }],
+    },
+  });
+  expect(run.selections).toHaveLength(1);
+  const pickedChoices =
+    run.selections[0]?.choices.map((choice) => (typeof choice === "object" ? choice.value : choice)) ?? [];
+  expect(pickedChoices).toContain("drupal-module");
+  expect(pickedChoices).not.toContain("plugin");
+  expect(run.destinationPrompts).toBe(2);
 });
 
 test("picks the bundled plugin and collects its ordinary questions interactively", async () => {
@@ -273,9 +314,9 @@ test("picks the bundled plugin and collects its ordinary questions interactively
   expect(preview.result).toMatchObject({
     _tag: "Success",
     success: {
-      id: "plugin",
-      source: "bundled",
-      dryRun: true,
+      status: "planned",
+      template: { id: "plugin" },
+      source: { kind: "bundled" },
       destination: join(site.cwd, "my-plugin"),
       answers: {
         package: "@acme/lando-plugin-example",

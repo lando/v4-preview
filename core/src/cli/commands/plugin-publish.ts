@@ -5,6 +5,10 @@ import { RedactionService } from "@lando/redaction/service";
 import { PluginManifestError, RecipeSourceError } from "@lando/sdk/errors";
 import { DateTime, Effect, Schema } from "effect";
 import { validatePluginAuthoring } from "../../plugins/authoring-kit";
+import {
+  PluginAuthoringWarningsEnabled,
+  warnAboutUndeclaredDestructiveCommands,
+} from "../../plugins/authoring-kit/command-warnings";
 import { type NpmRegistryConfig, loadNpmRegistryConfig } from "../../recipes/npm-registry-config";
 import { publishWithCredential } from "./npm-publish-runner";
 import { publishOptionalEvent } from "./optional-event-publish";
@@ -181,6 +185,7 @@ export const pluginPublish = Effect.fn("PluginPublish.publish")(function* (
       );
     }
 
+    yield* warnAboutUndeclaredDestructiveCommands(manifest);
     const sources = entries.map((entry) => entry.source);
     // Reusing a fresh `dist/` skips build and test, so the project pins and the vendored
     // SDK are validated here instead: a replaced archive never reaches a publish.
@@ -193,7 +198,7 @@ export const pluginPublish = Effect.fn("PluginPublish.publish")(function* (
         cwd: pluginRoot,
         recoverPending: !dryRun,
         ...bunOptions,
-      });
+      }).pipe(Effect.provideService(PluginAuthoringWarningsEnabled, false));
       rebuilt = true;
       if (build.exitCode !== 0) {
         return yield* Effect.fail(
@@ -210,7 +215,7 @@ export const pluginPublish = Effect.fn("PluginPublish.publish")(function* (
       const test = yield* pluginTest({
         cwd: pluginRoot,
         ...bunOptions,
-      });
+      }).pipe(Effect.provideService(PluginAuthoringWarningsEnabled, false));
       tested = true;
       if (test.exitCode !== 0) {
         return yield* Effect.fail(

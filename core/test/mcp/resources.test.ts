@@ -51,7 +51,7 @@ const withResourceSession = async <A, E>(
   if (withApp)
     await Bun.write(
       join(root, ".lando.yml"),
-      `name: resource-app\nruntime: 4\nprovider: ${provider.id}\nprimary: web\nservices:\n  web:\n    image: node:lts\n    home: false\n    endpoints: [ui=http:80]\n    environment:\n      API_TOKEN: ${secret}\n`,
+      `name: resource-app\nprovider: ${provider.id}\nprimary: web\nservices:\n  web:\n    image: node:lts\n    home: false\n    endpoints: [ui=http:80]\n    environment:\n      API_TOKEN: ${secret}\n`,
     );
   try {
     const runtimeLayer = makeLandoRuntime({
@@ -63,7 +63,7 @@ const withResourceSession = async <A, E>(
         userConfRoot: AbsolutePath.make(join(root, "config")),
         userDataRoot: AbsolutePath.make(join(root, "data")),
         userCacheRoot: AbsolutePath.make(join(root, "cache")),
-        defaultProviderId: ProviderId.make(provider.id),
+        defaultProvider: ProviderId.make(provider.id),
       },
       plugins: {
         policy: "bundled-only",
@@ -167,6 +167,7 @@ test.each(resources.map((entry) => [entry.uri, entry] as const))(
     const payload: unknown = JSON.parse(result.contents[0]?.text ?? "null");
     expect(Schema.is(Schema.toEncoded(entry.resultSchema))(payload)).toBe(true);
     if (uri === "lando://app/config") {
+      expect(payload).not.toHaveProperty("layerFiles");
       expect(payload).toMatchObject({
         app: "resource-app",
         landofile: {

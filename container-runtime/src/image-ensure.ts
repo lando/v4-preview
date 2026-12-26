@@ -1,8 +1,9 @@
 import { ProviderConfigError, type ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { type ServicePlan, isValidImageReference } from "@lando/sdk/schema";
+import type { ArtifactLookupSpec, ArtifactPullPolicy, ArtifactPullSpec } from "@lando/sdk/services";
 import { Effect } from "effect";
 
-import type { ImagePlatform, PullDialect } from "./dialect.ts";
+import type { PullDialect } from "./dialect.ts";
 import { parseImagePlatform } from "./dialect.ts";
 import type {
   EngineHttpApi,
@@ -11,14 +12,19 @@ import type {
   ProviderErrorContext,
 } from "./engine-api.ts";
 import { missingApi, parseEngineJson } from "./engine-errors.ts";
+import { parseJsonOrUndefined } from "./engine-json.ts";
 import {
   INVALID_REFERENCE_REMEDIATION,
   type PullImageOptions,
   classifyPullFailure,
+  inspectImageId,
+  inspectRepoDigests,
   inspectRequest,
   invalidImageReferenceError,
+  localImageMatchesPlatform,
   neverPullRemediation,
   pullImage,
+  textField,
 } from "./image-pull.ts";
 import { redactDetails, redactResponseDetails, redactorFor, withApiReason } from "./redact.ts";
 
@@ -45,30 +51,6 @@ const request = (
       )
     : api.request(input);
 
-const textField = (json: unknown, key: string): string | undefined => {
-  if (typeof json !== "object" || json === null || !(key in json)) return undefined;
-  const value = Reflect.get(json, key);
-  return typeof value === "string" && value.length > 0 ? value : undefined;
-};
-
-const inspectRepoDigests = (json: unknown): ReadonlyArray<string> => {
-  if (typeof json !== "object" || json === null || !("RepoDigests" in json)) return [];
-  const value = json.RepoDigests;
-  if (!Array.isArray(value)) return [];
-  return value.filter((entry): entry is string => typeof entry === "string" && entry.length > 0);
-};
-
-const inspectMatchesPlatform = (inspect: unknown, pin: ImagePlatform): boolean => {
-  const os = textField(inspect, "Os");
-  const architecture = textField(inspect, "Architecture");
-  if (os === undefined || architecture === undefined) return false;
-  if (os.toLowerCase() !== pin.os.toLowerCase()) return false;
-  if (architecture.toLowerCase() !== pin.architecture.toLowerCase()) return false;
-  if (pin.variant === undefined) return true;
-  const variant = textField(inspect, "Variant");
-  return variant !== undefined && variant.toLowerCase() === pin.variant.toLowerCase();
-};
-
 const localPlatformLabel = (inspect: unknown): string => {
   const os = textField(inspect, "Os") ?? "unknown";
   const architecture = textField(inspect, "Architecture") ?? "unknown";
@@ -83,6 +65,23 @@ export const serviceImagePlatform = (service: ServicePlan): string | undefined =
   return typeof platform === "string" && platform.length > 0 ? platform : undefined;
 };
 
+/** Which image a service runs from `ref`, reading back the version its data contract asks for. */
+export const imageLookup = (service: ServicePlan, ref: string): ArtifactLookupSpec => {
+  const platform = serviceImagePlatform(service);
+  const versionEnv = service.dataVersion?.series?.imageVersion?.env;
+  return {
+    ref,
+    ...(platform === undefined ? {} : { platform }),
+    ...(versionEnv === undefined ? {} : { readEnv: [versionEnv] }),
+  };
+};
+
+export const sourceImagePull = (
+  service: ServicePlan,
+  ref: string,
+  policy: ArtifactPullPolicy,
+): ArtifactPullSpec => ({ ...imageLookup(service, ref), policy });
+
 /** True when the service's planned image is one a provider build produced, not a registry reference. */
 export const isProducedArtifact = (service: ServicePlan): boolean =>
   service.artifact?.kind === "ref" && service.artifact.origin === "build";
@@ -93,7 +92,7 @@ const pull = <E = never>(api: EngineHttpApi, reference: string, options: EnsureI
     dialect: options.dialect,
     ...(options.platform === undefined ? {} : { platform: options.platform }),
     ...(options.publish === undefined ? {} : { publish: options.publish }),
-  }).pipe(Effect.asVoid);
+  }).pipe(Effect.map(({ imageId }) => imageId));
 
 const localBuildPlatformError = (
   ctx: ProviderErrorContext,
@@ -190,11 +189,15 @@ const unparseablePlatformError = (ctx: ProviderErrorContext, platform: string): 
     remediation: "Use a platform pin such as linux/amd64 or linux/arm/v7.",
   });
 
+/** Makes the image available locally and returns the id the engine resolves the reference to. */
 export const ensureImage = Effect.fn("RuntimeProvider.ensureImage")(function* <E = never>(
   api: EngineHttpApi,
   reference: string,
   options: EnsureImageOptions<E>,
-): Effect.fn.Return<void, ProviderUnavailableError | ProviderConfigError | ProviderInternalError | E> {
+): Effect.fn.Return<
+  string | undefined,
+  ProviderUnavailableError | ProviderConfigError | ProviderInternalError | E
+> {
   if (!isValidImageReference(reference)) {
     return yield* Effect.fail(invalidImageReferenceError(options.ctx, "apply", reference));
   }
@@ -214,18 +217,24 @@ export const ensureImage = Effect.fn("RuntimeProvider.ensureImage")(function* <E
       return yield* Effect.fail(producedImageMissing(options.ctx, producedFor, reference));
     }
     if (!pullAllowed) return yield* Effect.fail(missingLocalImage(options.ctx, reference));
-    yield* pull(api, reference, options);
-    return;
+    return yield* pull(api, reference, options);
   }
   if (inspectResponse.status !== 200) {
     return yield* Effect.fail(inspectFailure(options.ctx, inspectResponse));
   }
-  if (platform === undefined || pin === undefined) return;
+  if (platform === undefined || pin === undefined)
+    return inspectImageId(parseJsonOrUndefined(inspectResponse.body));
   const decoded = yield* parseEngineJson(inspectResponse, options.ctx, "apply", {
     message: "Container engine API returned malformed JSON.",
     details: redactResponseDetails(inspectResponse, redactorFor(options.ctx)),
   });
-  if (inspectMatchesPlatform(decoded, pin)) return;
+  const matches = yield* localImageMatchesPlatform((input) => request(api, options.ctx, input), {
+    dialect: options.dialect,
+    reference,
+    inspect: decoded,
+    pin,
+  });
+  if (matches) return inspectImageId(decoded);
   // A produced image never comes from a registry, whatever RepoDigests its base left behind.
   if (producedFor !== undefined) {
     return yield* Effect.fail(
@@ -244,8 +253,7 @@ export const ensureImage = Effect.fn("RuntimeProvider.ensureImage")(function* <E
           remediation: `Load ${reference} for ${platform} into the container engine, or remove pull_policy: never so Lando can pull the matching image.`,
         }),
       );
-    yield* pull(api, reference, options);
-    return;
+    return yield* pull(api, reference, options);
   }
   return yield* Effect.fail(localBuildPlatformError(options.ctx, reference, platform, decoded));
 });
@@ -258,7 +266,10 @@ export const makeEnsureImage =
     readonly service: ServicePlan;
     readonly ref: string;
     readonly force: boolean;
-  }) => Effect.Effect<void, ProviderUnavailableError | ProviderConfigError | ProviderInternalError | E>) =>
+  }) => Effect.Effect<
+    string | undefined,
+    ProviderUnavailableError | ProviderConfigError | ProviderInternalError | E
+  >) =>
   ({ service, ref, force }) => {
     const platform = serviceImagePlatform(service);
     return ensureImage(api, ref, {

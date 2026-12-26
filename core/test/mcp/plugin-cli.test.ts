@@ -21,7 +21,7 @@ beforeAll(async () => {
       commands: [
         { id: "db:snapshots", summary: "External replacement", mcpAllowed: true },
         { id: "fixture:inspect", summary: "External inspect", mcpAllowed: true },
-        { id: "fixture:mutate", summary: "External mutation", mcpAllowed: true },
+        { id: "fixture:mutate", summary: "External mutation", mcpAllowed: true, destructive: true },
       ],
     },
   };
@@ -37,7 +37,6 @@ beforeAll(async () => {
     `import { Effect, Schema } from "effect";
 export const commands = new Map(${JSON.stringify(manifest.contributes.commands)}.map(({ id }) => [id, async () => ({
   id, namespace: id.split(":")[0], bootstrap: "app", resultSchema: Schema.String,
-  ...(id === "fixture:mutate" ? { flags: { yes: { type: "boolean" } } } : {}),
   run: () => Effect.succeed("fixture"),
 })]));`,
   );
@@ -76,16 +75,11 @@ test.each([
   const plugins = envelope.result.tools.filter((tool) => tool.plugin?.source === "external");
   expect(plugins.map((tool) => tool.id)).toEqual([...listed]);
   expect(envelope.result.tools.some((tool) => tool.id === "db:snapshots")).toBe(false);
-  expect(
-    envelope.result.diagnostics.map((diagnostic) => ({
-      commandId: diagnostic.commandId,
-      _tag: diagnostic._tag,
-    })),
-  ).toEqual(
-    listed.some((id) => id === "fixture:mutate")
+  expect(envelope.result).toMatchObject({
+    diagnostics: listed.some((id) => id === "fixture:mutate")
       ? [{ commandId: "fixture:mutate", _tag: "McpAllowlistConflictError" }]
       : [],
-  );
+  });
   // The app-local replacement stays external for authorization but keeps its discovery tier.
   for (const tool of plugins)
     expect(tool.plugin).toEqual({ name: "@lando/sql", source: "external", provenance: "app" });

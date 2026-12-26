@@ -1,59 +1,63 @@
 import type { BigIntStats } from "node:fs";
-import { lstat, mkdir, readFile, readdir, rmdir } from "node:fs/promises";
-import { dirname, join, resolve, sep } from "node:path";
+import { lstat, readFile, readdir, realpath } from "node:fs/promises";
+import { join, resolve, sep } from "node:path";
 import { canonicalMissingAppRoot, withAppMutationLock } from "@lando/engine/operations/app-mutation-lock";
-import { assertNoTemplateRun } from "@lando/engine/template-run/journal";
 import { LANDOFILE_LAYER_POSITIONS } from "@lando/landofile/layers";
-import { type BatchCheckpoint, type BatchRequest, makeManagedFileBatches } from "@lando/managed-file/batch";
+import { type BatchRequest, makeManagedFileBatches } from "@lando/managed-file/batch";
+import { createStaged, inspectNewDestination, isCreateStageName } from "@lando/managed-file/staged-create";
+import { isPathWithin } from "@lando/paths";
 import { isHomeRelativeSource, parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
 import {
   type CompiledTemplateSource,
+  applyInheritedRuleUpdates,
   compileLocalTemplateChild,
   compileTemplateDeclarations,
   invalidManifest,
   parseTemplateSource,
+  qualifyTemplateName,
+  refuseSecretAnswers,
+  requiredTemplateStepId,
+  secretQuestionNames,
   templateStepId,
   validateStepIds,
   validateTemplateApplication,
 } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
-import { isErrnoCode } from "@lando/sdk/errors";
+import {
+  ManagedFileTransactionError,
+  TemplateConflictError,
+  type TemplateManifestError,
+  TemplatePolicyError,
+  TemplateSourceError,
+  type TemplateTargetError,
+  isErrnoCode,
+} from "@lando/sdk/errors";
+import type { TemplateProvenance, TemplateSource } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Effect, Exit, Result, Schema } from "effect";
+import { Effect, Result } from "effect";
 import { isSafePathSegment } from "../../plugins/authoring-kit/path-segment";
-import { CliInvocation } from "../../runtime/invocation-context";
+import { recipeQuestions, resolveTemplateRecipe } from "./lando-recipe";
 
-export class TemplateSourceError extends Schema.TaggedError<TemplateSourceError>()("TemplateSourceError", {
-  message: Schema.String,
-  remediation: Schema.String,
-  kind: Schema.String,
-}) {}
-export class TemplateConflictError extends Schema.TaggedError<TemplateConflictError>()(
-  "TemplateConflictError",
-  { message: Schema.String, remediation: Schema.String, path: Schema.String },
-) {}
-export class TemplateTargetError extends Schema.TaggedError<TemplateTargetError>()("TemplateTargetError", {
-  destination: Schema.optionalKey(Schema.String),
-  message: Schema.String,
-  remediation: Schema.String,
-}) {}
-export class TemplatePolicyError extends Schema.TaggedError<TemplatePolicyError>()("TemplatePolicyError", {
-  message: Schema.String,
-  remediation: Schema.String,
-}) {}
-export const conflict = (path: string) =>
+export const conflict = (
+  path: string,
+  options?: { readonly mode?: "new" | "add"; readonly fragment?: boolean },
+) =>
   new TemplateConflictError({
     path,
     message: `Template output conflicts with ${path}.`,
-    remediation: "Choose another destination or change the template.",
+    remediation: options?.fragment
+      ? "Pass --name <instance> to choose a different fragment name, or move the existing file."
+      : options?.mode === "add"
+        ? "Move the existing file or choose another destination. If the template names this file after the instance, pass a different --name."
+        : "Choose another destination or change the template.",
   });
 export const policy = (path: string) =>
   new TemplatePolicyError({
     message: `Refused unsafe template path ${path}.`,
     remediation: "Use ordinary files and relative paths without links or reserved names.",
   });
-const sourceError = (kind: string) =>
+const sourceError = (kind: TemplateSourceError["kind"]) =>
   new TemplateSourceError({
     kind,
     message: "Expected a readable local template directory.",
@@ -66,13 +70,18 @@ const statIfPresent = (path: string) =>
     throw error;
   });
 const stat = (path: string) => io(() => statIfPresent(path));
-const reservedFiles = new Set(
-  LANDOFILE_LAYER_POSITIONS.flatMap(({ basename }) => [
+/** The root Landofile a template can write. */
+export const TEMPLATE_LANDOFILE = ".lando.yml";
+
+const reservedFiles = new Set([
+  ...LANDOFILE_LAYER_POSITIONS.flatMap(({ basename }) => [
     `${basename}.yml`,
     `${basename}.ts`,
     `${basename}.yaml`,
   ]),
-);
+  ".lando.lock.yml",
+  ".lando.stop",
+]);
 
 const reservedDirectory = (parts: readonly string[]) =>
   parts.includes(".git") || parts.some((part, i) => part === ".lando" && parts[i + 1] === "scripts");
@@ -95,41 +104,35 @@ export const observeDestination = Effect.fnUntraced(function* (directory: string
   if (!info) return { status: "missing" as const, identity: undefined };
   if (info.isSymbolicLink()) return yield* Effect.fail(policy(directory));
   if (!info.isDirectory()) return yield* Effect.fail(conflict(directory));
-  const names = yield* Effect.tryPromise({
-    try: () => readdir(directory),
+  const { occupant } = yield* Effect.tryPromise({
+    try: () => inspectNewDestination(directory),
     catch: () => conflict(directory),
   });
   const { dev, ino, birthtimeNs } = info;
   return {
-    status: names.length > 0 ? ("occupied" as const) : ("empty" as const),
+    status: occupant === undefined ? ("empty" as const) : ("occupied" as const),
     identity: { dev, ino, birthtimeNs },
   };
 });
 
-export const inspectDestination = (directory: string) =>
-  observeDestination(directory).pipe(Effect.map(({ status }) => status));
-
-/** Creation only owns an absent or empty directory. Repeat this check under the mutation lock. */
-export const checkDestination = Effect.fnUntraced(function* (directory: string) {
-  const status = yield* inspectDestination(directory);
-  if (status === "occupied") return yield* Effect.fail(conflict(directory));
-  return status === "empty";
-});
-
-/** The ordinary output policy also applies when a matching interrupted batch is being planned. */
-export const checkOutputPath = Effect.fnUntraced(function* (_root: string, path: string) {
+/** Check the output path policy independently of whether the destination exists. */
+export const checkOutputPath = Effect.fnUntraced(function* (path: string) {
   const parts = path.split("/");
   const normalized = path.toLowerCase().split("/");
   if (
     !parts.every(isSafePathSegment) ||
     reservedDirectory(normalized) ||
+    // A folder that holds nothing else would count as empty, and the next create there would delete it.
+    parts.some(isCreateStageName) ||
     reservedFiles.has(normalized.at(-1) ?? "")
   )
     return yield* Effect.fail(policy(path));
 });
 
-export const checkOutput = Effect.fnUntraced(function* (root: string, path: string) {
-  yield* checkOutputPath(root, path);
+/** Also refuse an existing file at the path. Only an existing project has any while planning. */
+export const checkOutput = Effect.fnUntraced(function* (root: string, path: string, mode: "new" | "add") {
+  yield* checkOutputPath(path);
+  if (mode === "new") return;
   const parts = path.split("/");
   let current = root;
   for (const [i, part] of parts.entries()) {
@@ -137,96 +140,322 @@ export const checkOutput = Effect.fnUntraced(function* (root: string, path: stri
     const info = yield* stat(current);
     if (!info) return;
     if (info.isSymbolicLink()) return yield* Effect.fail(policy(path));
-    if (i === parts.length - 1 || !info.isDirectory()) return yield* Effect.fail(conflict(path));
+    if (i === parts.length - 1 || !info.isDirectory()) return yield* Effect.fail(conflict(path, { mode }));
   }
 });
 
-const bundledTemplate = (id: string) =>
-  Effect.promise(async () => {
+export const bundledTemplate = Effect.fnUntraced(function* (id: string) {
+  const template = yield* Effect.promise(async () => {
     const { findBundledTemplate } = await import("@lando/scaffold/bundled-templates");
-    const bundled = findBundledTemplate(id);
-    return bundled && { kind: "bundled" as const, ...bundled };
+    return findBundledTemplate(id);
   });
+  if (template === undefined) return undefined;
+  const part = template.source.lando;
+  if (part?.recipe === undefined) return { kind: "bundled" as const, ...template };
+  if (typeof part.recipe !== "string" || parseLocalSourceLocator(part.recipe)?.kind !== "bare")
+    return yield* invalidManifest("A bundled template recipe must name a bundled recipe ID.");
+  const recipe = yield* resolveTemplateRecipe(part.recipe, ".");
+  const questions = yield* recipeQuestions(recipe, part, template.source.questions);
+  const rules = template.source.rules.map(({ mode, ...rule }) => ({
+    ...rule,
+    ...(mode === undefined ? {} : { mode: mode.toString(8).padStart(4, "0") }),
+  }));
+  const source = compileTemplateDeclarations({ ...template.source, questions, rules }, false, "bundled");
+  if (Result.isFailure(source)) return yield* source.failure;
+  return {
+    kind: "bundled" as const,
+    ...template,
+    source: source.success,
+    recipe,
+    recipeQuestionNames: questions.slice(template.source.questions.length).map(({ name }) => name),
+  };
+});
 
 type BundledTemplate = NonNullable<Effect.Success<ReturnType<typeof bundledTemplate>>>;
 type NestedStep = Extract<CompiledTemplateSource["steps"][number], { readonly template: string }>;
-type NestedTemplate = { readonly step: NestedStep; readonly template: BundledTemplate };
+type NestedTemplate = { readonly step: NestedStep; readonly template: LoadedTemplate };
 
-export const loadTemplate = Effect.fn("Template.load")(function* (ref: string, cwd: string, home: string) {
-  const locator = parseLocalSourceLocator(ref);
-  if (locator?.kind === "bare") {
-    const bundled = yield* bundledTemplate(locator.name);
-    if (bundled === undefined)
-      return yield* Effect.fail(
-        new TemplateSourceError({
-          kind: "locator",
-          message: `No bundled template is named ${locator.name}.`,
-          remediation:
-            "Run lando templates to see bundled templates, or pass a local directory such as ./starter.",
-        }),
-      );
-    return bundled;
-  }
-  if (locator?.kind !== "local") return yield* Effect.fail(sourceError("locator"));
-  const root = isHomeRelativeSource(locator.path)
-    ? resolve(home, locator.path.slice(2))
-    : resolve(cwd, locator.path);
+type LocalTemplate = {
+  readonly kind: "local";
+  readonly root: string;
+  readonly source: CompiledTemplateSource;
+  readonly parent: TemplateSourceOrigin | undefined;
+  readonly recipe?: Effect.Success<ReturnType<typeof resolveTemplateRecipe>>;
+  readonly recipeQuestionNames?: readonly string[];
+  readonly inheritedAssets?: ReadonlyMap<number, InheritedAssets>;
+  readonly requirementsRoot?: string;
+  readonly conflictsRoot?: string;
+};
+
+type InheritedAssets = {
+  readonly source: TemplateSourceOrigin;
+  readonly rules: CompiledTemplateSource["rules"];
+};
+
+type TemplateSourceOrigin = BundledTemplate | LocalTemplate;
+
+/** One file a Git or reviewed-index template admitted: its output path is fixed and its read is hardened. */
+export interface AdmittedFile {
+  readonly path: string;
+  readonly rendered: boolean;
+  readonly read: Effect.Effect<Uint8Array, TemplatePolicyError>;
+}
+
+/** A Git or reviewed-index template, reduced at admission to literal questions and a static file list. */
+export interface RemoteTemplate {
+  readonly kind: "remote";
+  readonly provenance: Extract<TemplateProvenance, { readonly kind: "git" | "index" }>;
+  readonly source: CompiledTemplateSource;
+  readonly files: readonly AdmittedFile[];
+  readonly renderError: (error: TemplateManifestError) => TemplateManifestError;
+  readonly runnableDigest: string;
+}
+
+export type LoadedTemplate =
+  | BundledTemplate
+  | (LocalTemplate & {
+      readonly children: ReadonlyMap<string, NestedTemplate>;
+      readonly conflicts?: ReadonlyMap<string, TemplateSourceOrigin>;
+    })
+  | RemoteTemplate;
+
+const loadLocalDeclaration = Effect.fn("Template.loadDeclaration")(function* (
+  requestedRoot: string,
+  acquisitionRoot?: string,
+) {
+  if (!(yield* stat(requestedRoot))?.isDirectory())
+    return yield* invalidManifest("Missing template.yml or invalid source directory.");
+  const root = yield* io(() => realpath(requestedRoot));
+  if (acquisitionRoot !== undefined && !isPathWithin(acquisitionRoot, root))
+    return yield* invalidManifest("A nested template locator must stay inside its acquisition root.");
   const manifest = join(root, "template.yml");
-  if (!(yield* stat(root))?.isDirectory() || !(yield* stat(manifest))?.isFile())
+  if (!(yield* stat(manifest))?.isFile())
     return yield* Effect.fail(invalidManifest("Missing template.yml or invalid source directory."));
   const content = yield* io(() => readFile(manifest, "utf8"));
   const files = yield* stat(join(root, "files"));
   if (files && !files.isDirectory()) return yield* Effect.fail(policy("files"));
   const parsed = parseTemplateSource(content, "local");
   if (Result.isFailure(parsed)) return yield* Effect.fail(parsed.failure);
-  const declaration = parsed.success;
-  const parentId = declaration.extends;
-  if (parentId === "plugin")
-    return yield* Effect.fail(
-      invalidManifest("The bundled plugin template includes a local authoring kit and cannot be extended."),
+  const part = parsed.success.lando;
+  const recipe = part?.recipe === undefined ? undefined : yield* resolveTemplateRecipe(part.recipe, root);
+  const authored = parsed.success.questions ?? [];
+  const prompts = authored.filter((question) => "type" in question);
+  const questions =
+    recipe === undefined || part === undefined ? prompts : yield* recipeQuestions(recipe, part, prompts);
+  const recipeQuestionNames = questions.slice(prompts.length).map(({ name }) => name);
+  const declaration =
+    recipe === undefined
+      ? parsed.success
+      : {
+          ...parsed.success,
+          questions: [...authored.filter((question) => "drop" in question), ...questions],
+        };
+  return { root, declaration, recipe, recipeQuestionNames, hasDefaultFiles: files !== undefined };
+});
+
+type TemplateLoadError = Effect.Error<ReturnType<typeof loadLocalDeclaration>> | TemplateManifestError;
+
+const loadTemplateSource = Effect.fn("Template.loadSource")(function* (
+  ref: string,
+  cwd: string,
+  home: string,
+  acquisitionRoot?: string,
+  inheritance: readonly string[] = [],
+): Effect.fn.Return<TemplateSourceOrigin, TemplateLoadError> {
+  const locator = parseLocalSourceLocator(ref);
+  if (locator?.kind === "bare") {
+    const bundled = yield* bundledTemplate(locator.name);
+    if (bundled === undefined)
+      return yield* new TemplateSourceError({
+        kind: "unknown-template",
+        message: `No bundled template is named "${locator.name}".`,
+        remediation: "Run lando templates to see bundled IDs or pass a local template directory.",
+      });
+    return bundled;
+  }
+  if (locator?.kind !== "local") return yield* sourceError("invalid-locator");
+  const requestedRoot = isHomeRelativeSource(locator.path)
+    ? resolve(home, locator.path.slice(2))
+    : resolve(cwd, locator.path);
+  const { root, declaration, recipe, recipeQuestionNames, hasDefaultFiles } = yield* loadLocalDeclaration(
+    requestedRoot,
+    acquisitionRoot,
+  );
+  if (inheritance.includes(root)) return yield* invalidManifest("Template inheritance cannot form a cycle.");
+  const parentRef = declaration.extends;
+  if (parentRef === undefined) {
+    // Without extends, the local reader uses the ordinary authored declaration schema.
+    const compiled = compileTemplateDeclarations(declaration as TemplateSource, hasDefaultFiles);
+    if (Result.isFailure(compiled)) return yield* compiled.failure;
+    return {
+      kind: "local",
+      root,
+      source: compiled.success,
+      parent: undefined,
+      ...(recipe === undefined ? {} : { recipe, recipeQuestionNames }),
+    };
+  }
+  if (inheritance.length >= 3)
+    return yield* invalidManifest("Template inheritance is limited to three parents.");
+  if (parentRef === "plugin")
+    return yield* invalidManifest(
+      "The bundled plugin template includes a local authoring kit and cannot be extended.",
     );
-  const parent = parentId === undefined ? undefined : yield* bundledTemplate(parentId);
-  if (parentId !== undefined && parent === undefined)
-    return yield* Effect.fail(
-      invalidManifest(
-        `No bundled parent template is named ${parentId}. Run lando templates to see the available IDs.`,
-      ),
+  const parent = yield* loadTemplateSource(parentRef, root, home, acquisitionRoot ?? root, [
+    ...inheritance,
+    root,
+  ]).pipe(
+    mapFailures((error) =>
+      error._tag === "TemplateSourceError"
+        ? invalidManifest(`No parent template is named ${parentRef}.`)
+        : error,
+    ),
+  );
+  const inheritedRecipeQuestions = "recipeQuestionNames" in parent ? (parent.recipeQuestionNames ?? []) : [];
+  const replacesLandoPart = declaration.lando !== undefined;
+  const parentSource =
+    replacesLandoPart && inheritedRecipeQuestions.length > 0
+      ? {
+          ...parent.source,
+          questions: parent.source.questions.filter(({ name }) => !inheritedRecipeQuestions.includes(name)),
+        }
+      : parent.source;
+  const childQuestions = declaration.questions ?? [];
+  const collision = replacesLandoPart
+    ? recipeQuestionNames.find(
+        (name) =>
+          parentSource.questions.some((question) => question.name === name) &&
+          !childQuestions.some((question) => question.name === name && "drop" in question),
+      )
+    : inheritedRecipeQuestions.find((name) =>
+        childQuestions.some((question) => question.name === name && "type" in question),
+      );
+  if (collision !== undefined)
+    return yield* invalidManifest(
+      `Template question ${collision} conflicts with a recipe option. Map that recipe option explicitly.`,
     );
-  const compiled = parent
-    ? compileLocalTemplateChild(declaration, parent.source, files !== undefined)
-    : Result.map(compileTemplateDeclarations(declaration, files !== undefined), (source) => ({
-        source,
-        inheritedStepIndices: new Set<number>(),
-      }));
-  if (Result.isFailure(compiled)) return yield* Effect.fail(compiled.failure);
-  const { source, inheritedStepIndices } = compiled.success;
+  const composed = compileLocalTemplateChild(declaration, parentSource, hasDefaultFiles);
+  if (Result.isFailure(composed)) return yield* composed.failure;
+  const { source, parentStepIndices, ruleUpdates } = composed.success;
+  const secrets = secretQuestionNames(source.questions);
+  const inheritedAssets = new Map<number, InheritedAssets>();
+  for (const [index, parentIndex] of parentStepIndices) {
+    const inherited = parent.kind === "local" ? parent.inheritedAssets?.get(parentIndex) : undefined;
+    const rules = applyInheritedRuleUpdates(inherited?.rules ?? parent.source.rules, ruleUpdates);
+    // Inherited rules run in this template's scope, whose question can now be secret.
+    for (const { when } of rules) {
+      if (when === undefined) continue;
+      const allowed = refuseSecretAnswers(when, secrets);
+      if (Result.isFailure(allowed)) return yield* allowed.failure;
+    }
+    inheritedAssets.set(index, { source: inherited?.source ?? parent, rules });
+  }
+  const compiledRecipe = !replacesLandoPart && "recipe" in parent ? parent.recipe : recipe;
+  const compiledRecipeQuestions = replacesLandoPart
+    ? recipeQuestionNames
+    : inheritedRecipeQuestions.filter(
+        (name) => !declaration.questions?.some((question) => question.name === name),
+      );
+  return {
+    kind: "local",
+    root,
+    source,
+    parent,
+    inheritedAssets,
+    ...(parent.kind === "local" && declaration.requires?.templates === undefined
+      ? { requirementsRoot: parent.requirementsRoot ?? parent.root }
+      : {}),
+    ...(parent.kind === "local" && declaration.conflicts === undefined
+      ? { conflictsRoot: parent.conflictsRoot ?? parent.root }
+      : {}),
+    ...(compiledRecipe === undefined
+      ? {}
+      : { recipe: compiledRecipe, recipeQuestionNames: compiledRecipeQuestions }),
+  };
+});
+
+const bindTemplateApplications = Effect.fnUntraced(function* (
+  loaded: Effect.Success<ReturnType<typeof loadTemplateSource>>,
+  home: string,
+  acquisitionRoot: string,
+  ancestors: readonly string[],
+): Effect.fn.Return<LoadedTemplate, TemplateLoadError> {
+  if (loaded.kind === "bundled") return loaded;
+  if (ancestors.includes(loaded.root))
+    return yield* invalidManifest("Template applications cannot form a cycle.");
+  if (ancestors.length > 15) return yield* invalidManifest("Template applications are nested too deeply.");
   const children = new Map<string, NestedTemplate>();
-  for (const step of source.steps) {
+  for (const [index, step] of loaded.source.steps.entries()) {
     if (!("template" in step)) continue;
+    const id = templateStepId(step, index);
+    const owner = loaded.inheritedAssets?.get(index)?.source;
+    const dependency =
+      index < (loaded.source.requires?.templates?.length ?? 0) &&
+      id === requiredTemplateStepId(step.template, index);
+    const sourceDirectory =
+      owner?.kind === "local"
+        ? owner.root
+        : dependency
+          ? (loaded.requirementsRoot ?? loaded.root)
+          : loaded.root;
     if (step.template === "plugin")
       return yield* invalidManifest(
         `Step ${step.id}: the bundled plugin template includes an authoring kit and must be created directly with lando create plugin.`,
       );
-    const template = yield* bundledTemplate(step.template);
-    if (template === undefined)
-      return yield* invalidManifest(
-        `Step ${step.id}: no bundled template is named ${step.template}. Run lando templates to see the available IDs.`,
-      );
-    const admission = validateTemplateApplication(step, template.source);
+    const child = yield* loadTemplateSource(step.template, sourceDirectory, home, acquisitionRoot).pipe(
+      mapFailures((error) =>
+        error._tag === "TemplateSourceError"
+          ? invalidManifest(`Step ${id}: no bundled template or local directory is named ${step.template}.`)
+          : error,
+      ),
+    );
+    const admission = validateTemplateApplication(step, child.source);
     if (Result.isFailure(admission)) return yield* admission.failure;
-    children.set(step.id, { step, template });
+    const template = yield* bindTemplateApplications(child, home, acquisitionRoot, [
+      ...ancestors,
+      loaded.root,
+    ]);
+    children.set(id, { step, template });
   }
-  if (children.size > 0) {
-    const ids = source.steps.map((step, index) => templateStepId(step, index));
-    for (const [id, { template }] of children)
-      ids.push(...template.source.steps.map((step, index) => templateStepId(step, index, id)));
-    const unique = validateStepIds(ids);
-    if (Result.isFailure(unique)) return yield* unique.failure;
+  const conflicts = new Map<string, TemplateSourceOrigin>();
+  for (const locator of loaded.source.conflicts ?? []) {
+    const other = yield* loadTemplateSource(
+      locator,
+      loaded.conflictsRoot ?? loaded.root,
+      home,
+      acquisitionRoot,
+    ).pipe(
+      mapFailures((error) =>
+        error._tag === "TemplateSourceError"
+          ? invalidManifest(`No template is named ${locator} in conflicts.`)
+          : error,
+      ),
+    );
+    conflicts.set(locator, other);
   }
-  return { kind: "local" as const, root, source, parent, children, inheritedStepIndices };
+  return { ...loaded, children, conflicts };
 });
 
-export type LoadedTemplate = Effect.Success<ReturnType<typeof loadTemplate>>;
+function* applicationStepIds(template: LoadedTemplate, prefix?: string): Generator<string> {
+  for (const [index, step] of template.source.steps.entries()) yield templateStepId(step, index, prefix);
+  if (template.kind === "local") {
+    for (const [id, child] of template.children)
+      yield* applicationStepIds(child.template, qualifyTemplateName(id, prefix));
+  }
+}
+
+export const loadTemplate = Effect.fn("Template.load")(function* (
+  ref: string,
+  cwd: string,
+  home: string,
+): Effect.fn.Return<LoadedTemplate, TemplateLoadError> {
+  const loaded = yield* loadTemplateSource(ref, cwd, home);
+  if (loaded.kind === "bundled") return loaded;
+  const composed = yield* bindTemplateApplications(loaded, home, loaded.root, []);
+  const unique = validateStepIds([...applicationStepIds(composed)]);
+  if (Result.isFailure(unique)) return yield* unique.failure;
+  return composed;
+});
 
 export const inventory = Effect.fn("Template.inventory")(function* (
   root: string,
@@ -256,16 +485,78 @@ export const inventory = Effect.fn("Template.inventory")(function* (
   return paths;
 });
 
-export const readBytes = (path: string) => io(() => readFile(path));
+const readBytes = (path: string) => io(() => readFile(path));
+
+type StepAssets =
+  | {
+      readonly kind: "authored";
+      readonly paths: readonly string[];
+      readonly read: (file: string) => Effect.Effect<Uint8Array, TemplateSourceError | TemplatePolicyError>;
+    }
+  | {
+      readonly kind: "admitted";
+      readonly files: readonly AdmittedFile[];
+      readonly renderError: RemoteTemplate["renderError"];
+    };
+
+/** The files a step reads: an authored directory, or the list a remote template admitted. */
+export const templateAssets = Effect.fnUntraced(function* (
+  owner: TemplateSourceOrigin | RemoteTemplate,
+  directory: string,
+  mergeOnly: boolean,
+): Effect.fn.Return<StepAssets, TemplateSourceError | TemplatePolicyError> {
+  switch (owner.kind) {
+    case "local": {
+      const base = join(owner.root, directory);
+      return {
+        kind: "authored",
+        paths: yield* inventory(owner.root, directory, mergeOnly),
+        read: (file) => readBytes(join(base, file)),
+      };
+    }
+    case "bundled": {
+      const entries = owner.directories.get(directory);
+      if (entries === undefined) return yield* policy(directory);
+      return {
+        kind: "authored",
+        paths: [...entries.keys()],
+        read: (file) => {
+          const stored = entries.get(file);
+          return stored === undefined
+            ? Effect.fail(policy(file))
+            : Effect.succeed(Buffer.from(stored, "base64"));
+        },
+      };
+    }
+    case "remote":
+      return { kind: "admitted", files: owner.files, renderError: owner.renderError };
+    default:
+      return owner satisfies never;
+  }
+});
+
+export interface OccupiedFile {
+  readonly digest: string;
+  readonly mode: number;
+}
+
 export interface Output {
   readonly path: string;
   readonly content: Uint8Array;
   readonly action: "copy" | "render" | "merge";
   readonly replaced?: boolean;
   readonly mode?: number;
+  /** The bytes can hold secret answers: publish them owner-only and never report a digest or size. */
+  readonly secret?: true;
+  readonly landoOrigin?: "minimal" | "recipe" | "fragment";
+  readonly expectedBeforeDigest?: string;
+  /** The existing file at the path of a planned create. The plan settles it before publication. */
+  readonly occupied?: OccupiedFile;
+  /** Lines this run adds, for a file that existed before the run and for the Landofile and its fragment. */
+  readonly added?: readonly string[];
 }
 
-export const withTemplateMutation = <A, E, R>(
+const withTemplateMutation = <A, E, R>(
   root: string,
   body: Effect.Effect<A, E, R>,
   verifyDestination: Effect.Effect<void, TemplateTargetError> = Effect.void,
@@ -275,115 +566,96 @@ export const withTemplateMutation = <A, E, R>(
     Effect.gen(function* () {
       yield* verifyDestination;
       if ((yield* canonicalMissingAppRoot(root)) !== root) return yield* Effect.fail(policy(root));
-      yield* assertNoTemplateRun(root);
       return yield* body;
     }),
   );
 
-export const templateBatches = Effect.fnUntraced(function* (
-  checkpoint?: (point: BatchCheckpoint, index: number) => Effect.Effect<void, unknown>,
-  parallelCreateTail?: string,
-) {
+export const templateBatches = Effect.fnUntraced(function* () {
   const paths = yield* PathsService;
   const privateFileAccess = yield* PrivateFileAccessService;
-  const { observeAuthoring } = yield* CliInvocation;
   return makeManagedFileBatches({
-    ...(observeAuthoring === undefined
-      ? {}
-      : {
-          observePhase: (phase, elapsedMs) =>
-            observeAuthoring(
-              elapsedMs === undefined ? { phase, kind: "start" } : { phase, kind: "elapsed", elapsedMs },
-            ),
-        }),
     journalRoot: () => paths.roots.userDataRoot,
     privateFileAccess,
-    ...(checkpoint === undefined ? {} : { checkpoint }),
-    ...(parallelCreateTail === undefined ? {} : { parallelCreateTail }),
+    backupRetention: "transaction",
   });
 });
 
-export const templateBatchRequest = (appRoot: string, outputs: readonly Output[]): BatchRequest => ({
+const templateBatchRequest = (
+  appRoot: string,
+  outputs: readonly Output[],
+  readConditions?: BatchRequest["readConditions"],
+): BatchRequest => ({
   appRoot,
-  operations: outputs.map(({ path, content, mode }) => ({
-    kind: "create",
-    path,
-    content,
-    ...(mode === undefined ? {} : { mode }),
-  })),
-});
-
-/** Commit a plan inside the caller's template mutation lock. */
-export const publishInPlace = Effect.fn("Template.publishInPlace")(function* (
-  request: BatchRequest,
-  existed: boolean,
-  coordinator?: Effect.Success<ReturnType<typeof templateBatches>>,
-  restartMissingCreate = false,
-) {
-  const root = request.appRoot;
-  // A recursive mkdir cannot distinguish a newly created leaf from an adopted one.
-  const created = existed
-    ? undefined
-    : yield* Effect.tryPromise({
-        try: async () => {
-          await mkdir(dirname(root), { recursive: true });
-          try {
-            await mkdir(root);
-          } catch (error) {
-            if (isErrnoCode(error, "EEXIST")) return undefined;
-            throw error;
-          }
-          return lstat(root, { bigint: true });
+  ...(readConditions === undefined || readConditions.length === 0 ? {} : { readConditions }),
+  operations: outputs.map(({ path, content, mode, expectedBeforeDigest, secret }) =>
+    expectedBeforeDigest !== undefined
+      ? {
+          kind: "write" as const,
+          path,
+          content,
+          ...(mode === undefined ? {} : { mode }),
+          expectedBefore: { present: true as const, digest: expectedBeforeDigest },
+        }
+      : {
+          kind: "create" as const,
+          path,
+          content,
+          ...(mode === undefined ? {} : { mode }),
+          ...(secret === undefined ? {} : { secret }),
         },
-        catch: () => conflict(root),
-      });
-  if (!existed && created === undefined) yield* checkDestination(root);
-  if ((yield* canonicalMissingAppRoot(root)) !== root) return yield* Effect.fail(policy(root));
-  const batches = coordinator ?? (yield* templateBatches());
-  const restart = restartMissingCreate && created?.isDirectory() && created.ino !== 0n ? created : undefined;
-  let prepared = false;
-  const receipt = yield* Effect.scoped(
-    Effect.gen(function* () {
-      if (restart !== undefined) yield* Effect.scoped(batches.restartEmptyCreate(request, restart));
-      const batch = yield* batches.prepare(request);
-      prepared = true;
-      return yield* batches.commit(batch);
-    }),
-  ).pipe(
-    // The inner scope has cleaned its stages before this runs. Under the app
-    // mutation lock, only discard our own empty leaf on a pre-commit failure;
-    // retain any recovery journal, adopted root or independently added contents.
-    // A failed restart may remove its own empty leaf without touching the older journal.
-    Effect.onExit((exit) =>
-      Exit.isFailure(exit) && !prepared && created?.isDirectory() && created.ino !== 0n
-        ? Effect.gen(function* () {
-            if ((yield* canonicalMissingAppRoot(root)) !== root) return;
-            if (restart === undefined && (yield* batches.readJournal(root)) !== null) return;
-            yield* Effect.tryPromise({
-              try: async () => {
-                const current = await lstat(root, { bigint: true });
-                if (current.isDirectory() && current.dev === created.dev && current.ino === created.ino)
-                  await rmdir(root);
-              },
-              catch: () => conflict(root),
-            });
-          }).pipe(Effect.ignore)
-        : Effect.void,
-    ),
-    mapFailures((error) => (error.reason === "conflict" ? conflict(error.path) : error)),
-  );
-  return receipt.backups;
+  ),
 });
 
-export const publish = (
+/** Publish a new project. The destination stays as it was unless the whole project lands. */
+export const publish = <E = never, R = never>(
   root: string,
   outputs: readonly Output[],
-  verifyDestination: Effect.Effect<void, TemplateTargetError> = Effect.void,
+  options: {
+    readonly verifyDestination?: Effect.Effect<void, TemplateTargetError>;
+    /** Adds files to the folder the project is built in, once `outputs` are written there. */
+    readonly fill?: (stage: string) => Effect.Effect<void, E, R>;
+  } = {},
 ) =>
   withTemplateMutation(
     root,
     Effect.gen(function* () {
-      return yield* publishInPlace(templateBatchRequest(root, outputs), yield* checkDestination(root));
+      const paths = yield* PathsService;
+      yield* createStaged({
+        root,
+        files: outputs,
+        last: TEMPLATE_LANDOFILE,
+        fill: options.fill,
+        journalRoot: paths.roots.userDataRoot,
+        privateFileAccess: yield* PrivateFileAccessService,
+      });
     }),
-    verifyDestination,
+    options.verifyDestination,
+  ).pipe(
+    mapFailures((error) =>
+      error instanceof ManagedFileTransactionError && error.reason === "conflict"
+        ? conflict(error.path)
+        : error,
+    ),
+  );
+
+export const publishAdd = (
+  projectRoot: string,
+  outputs: readonly Output[],
+  verifyProject: Effect.Effect<void, TemplateTargetError>,
+  readConditions?: BatchRequest["readConditions"],
+) =>
+  withTemplateMutation(
+    projectRoot,
+    Effect.gen(function* () {
+      if (outputs.length === 0) return;
+      const batches = yield* templateBatches();
+      yield* batches
+        .run(templateBatchRequest(projectRoot, outputs, readConditions))
+        .pipe(
+          mapFailures((error) =>
+            error.reason === "conflict" ? conflict(error.path, { mode: "add" }) : error,
+          ),
+        );
+    }),
+    verifyProject,
   );

@@ -45,6 +45,7 @@ const resolveChild = async (
   );
   const value = await Effect.runPromise(
     composed.resolve({
+      appName: "myapp",
       name: "db",
       service: {},
       appRoot: "/app",
@@ -59,6 +60,20 @@ test("inherits canonical credentials and factory when child omits them", async (
   expect(value.connection).toEqual(connection);
   expect(value.connectionClientNames).toEqual(["psql"]);
   expect(composed.toolingForConnection?.(ServiceName.make("db"), connection)).toEqual({ psql: task });
+});
+
+test("inherits the parent's key-value endpoint unless the child resolves its own", async () => {
+  const endpoint = { scheme: "redis", port: PortNumber.make(6379) } as const;
+  const root: ServiceType = {
+    ...parent,
+    resolve: () =>
+      Effect.succeed({ base: "l337", normalizedConfig: {}, features: [], keyValueEndpoint: endpoint }),
+  };
+  const own = { ...endpoint, port: PortNumber.make(6380) };
+  expect((await resolveChild({}, undefined, root)).value.keyValueEndpoint).toEqual(endpoint);
+  expect((await resolveChild({ keyValueEndpoint: own }, undefined, root)).value.keyValueEndpoint).toEqual(
+    own,
+  );
 });
 
 test.each([
@@ -210,6 +225,7 @@ test("keeps revoked claims explicit over another inheritance hop", async () => {
   );
   const value = await Effect.runPromise(
     result.resolve({
+      appName: "myapp",
       name: "db",
       service: {},
       appRoot: "/app",
@@ -248,6 +264,7 @@ test("nearest explicit factory wins as a whole across multiple raw hops", async 
   );
   const value = await Effect.runPromise(
     composed.resolve({
+      appName: "myapp",
       name: "db",
       service: {},
       appRoot: "/app",

@@ -268,6 +268,57 @@ describe("LiveRegionController", () => {
     expect(fixture.calls).not.toContain("screenMode:split-footer");
   });
 
+  test("dispose releases the full tail when acquisition is still pending", async () => {
+    const fixture = makeFixture();
+    const started = Promise.withResolvers<void>();
+    const renderer = Promise.withResolvers<FakeRenderer>();
+    const controller = await createLiveRegionController(
+      { stdout: createCapturingStdout(fixture.writes), width: 80, height: 24 },
+      {
+        loadModule: async () => fixture.module,
+        createRenderer: () => {
+          started.resolve();
+          return renderer.promise;
+        },
+      },
+    );
+
+    const entering = controller.enterFullTail();
+    await started.promise;
+    const disposing = controller.dispose();
+    renderer.resolve(fixture.renderer);
+    await Promise.all([entering, disposing]);
+
+    expect(fixture.state().destroyCount).toBe(1);
+    expect(fixture.resizeListenerCount()).toBe(0);
+    controller.commitScrollback("back on the main screen\n");
+    expect(written(fixture)).toContain("back on the main screen");
+  });
+
+  test("dispose releases the full tail only once when exit is still pending", async () => {
+    const fixture = makeFixture();
+    const controller = await createController(fixture);
+    await controller.enterFullTail();
+    const closeStarted = Promise.withResolvers<void>();
+    const releaseClose = fixture.holdClose();
+    const destroy = fixture.renderer.destroy;
+    fixture.renderer.destroy = () => {
+      destroy();
+      closeStarted.resolve();
+    };
+
+    const exiting = controller.exitFullTail();
+    await closeStarted.promise;
+    const disposing = controller.dispose();
+    releaseClose();
+    await Promise.all([exiting, disposing]);
+
+    expect(fixture.state().destroyCount).toBe(1);
+    expect(fixture.resizeListenerCount()).toBe(0);
+    controller.commitScrollback("back on the main screen\n");
+    expect(written(fixture)).toContain("back on the main screen");
+  });
+
   test("clearing the footer leaves the last live tree without rewriting it", async () => {
     const fixture = makeFixture();
     const controller = await createController(fixture);
@@ -394,7 +445,7 @@ describe("LiveRegionController", () => {
     const fixture = makeFixture();
     const probe = makeSpoolProbe();
     const controller = await createLiveRegionController(
-      { stdout: process.stdout, width: 80, height: 24 },
+      { stdout: createCapturingStdout([]), width: 80, height: 24 },
       {
         loadModule: async () => fixture.module,
         createRenderer: async () => fixture.renderer,
@@ -611,7 +662,9 @@ describe("LiveRegionController", () => {
       { loadModule: async () => Promise.reject(loadCause) },
     );
     const loaded = await loadFailure;
-    expect(loaded.enterFullTail()).rejects.toEqual(new OpenTuiLiveRegionUnavailableError("load", loadCause));
+    await expect(loaded.enterFullTail()).rejects.toEqual(
+      new OpenTuiLiveRegionUnavailableError("load", loadCause),
+    );
     const initFailure = await createLiveRegionController(
       { stdout: process.stdout, width: 80, height: 24 },
       {
@@ -619,7 +672,7 @@ describe("LiveRegionController", () => {
         createRenderer: async () => Promise.reject(initCause),
       },
     );
-    expect(initFailure.enterFullTail()).rejects.toEqual(
+    await expect(initFailure.enterFullTail()).rejects.toEqual(
       new OpenTuiLiveRegionUnavailableError("initialize", initCause),
     );
   });

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { CommandResultEnvelope } from "@lando/sdk/schema";
 import { Schema } from "effect";
+import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 
 import { ensureCompiledCli } from "../_support/compiled-cli.ts";
 
@@ -22,8 +23,8 @@ const cases = [
   {
     argv: ["db:restore", "snap", "-y"],
     command: "db:restore",
-    // SQL selection and credentials come from applied state, which this fixture lacks.
-    tag: "PlanReplanRequiredError",
+    // Restore can address a database without applied state, and this fixture declares none.
+    tag: "SqlServiceNotFoundError",
   },
 ] as const;
 
@@ -44,7 +45,7 @@ for (const mode of ["source", "relocated compiled"] as const) {
       }, 120_000);
 
       afterAll(async () => {
-        if (binaryRoot !== undefined) await rm(binaryRoot, { recursive: true, force: true });
+        if (binaryRoot !== undefined) await removeFixtureRoot(binaryRoot);
       });
 
       for (const { argv, command, tag } of cases) {
@@ -60,6 +61,7 @@ for (const mode of ["source", "relocated compiled"] as const) {
               DOCKER_HOST: undefined,
               CONTAINER_HOST: undefined,
               LANDO_PROVIDER: "podman",
+              LANDO_TEST_PODMAN_SOCKET: join(root, "no-podman.sock"),
               LANDO_USER_CONF_ROOT: join(root, "config"),
               LANDO_USER_DATA_ROOT: join(root, "data"),
               LANDO_USER_CACHE_ROOT: join(root, "cache"),
@@ -82,14 +84,6 @@ for (const mode of ["source", "relocated compiled"] as const) {
             expect(exitCode, stderr).toBe(1);
             const envelope = Schema.decodeUnknownSync(CommandResultEnvelope)(JSON.parse(stdout));
             expect(envelope).toMatchObject({ command, ok: false, error: { _tag: tag } });
-            if (command === "db:restore") {
-              expect(envelope.error).toMatchObject({
-                app: "confirmation",
-                providerId: "unobserved",
-                operation: "database connection",
-                remediation: "Run `lando start` to apply the database plan, then retry.",
-              });
-            }
           } finally {
             await rm(root, { recursive: true, force: true });
           }

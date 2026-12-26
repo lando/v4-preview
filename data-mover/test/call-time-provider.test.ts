@@ -226,7 +226,7 @@ describe("BunDataMover.layer call-time provider", () => {
         },
       });
       if (result._tag === "Failure") {
-        expect(result.failure.remediation).toContain("lando destroy --provider=docker --yes");
+        expect(result.failure.remediation).toContain("lando destroy --provider=docker --keep-data --yes");
       }
       expect(observed).toEqual([]);
     } finally {

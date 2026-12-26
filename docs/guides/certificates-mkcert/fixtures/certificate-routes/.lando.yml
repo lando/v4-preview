@@ -2,7 +2,8 @@ name: certificate-routes
 services:
   web:
     type: nginx
-    certs: true
+    tls:
+      cert: true
     routes:
       - certificate-routes.lndo.site
       - "*-certificate-routes.lndo.site"

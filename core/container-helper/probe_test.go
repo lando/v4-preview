@@ -55,31 +55,42 @@ func TestParseProbeHTTPArgs(t *testing.T) {
 
 func TestParseProbeTCPArgs(t *testing.T) {
 	t.Parallel()
-	_, _, _, err := parseProbeTCPArgs(nil, nil)
+	_, err := parseProbeTCPArgs(nil, nil)
 	if err != errProbeUsageTCP {
 		t.Fatalf("empty: %v", err)
 	}
-	_, _, _, err = parseProbeTCPArgs([]string{"--host", "db", "--port", "0", "--timeout", "1"}, nil)
+	_, err = parseProbeTCPArgs([]string{"--host", "db", "--port", "0", "--timeout", "1"}, nil)
 	if err != errProbeUsageTCP {
 		t.Fatalf("port 0: %v", err)
 	}
-	_, _, _, err = parseProbeTCPArgs([]string{"--host", "db", "--port", "65536", "--timeout", "1"}, nil)
+	_, err = parseProbeTCPArgs([]string{"--host", "db", "--port", "65536", "--timeout", "1"}, nil)
 	if err != errProbeUsageTCP {
 		t.Fatalf("port high: %v", err)
 	}
-	host, port, timeout, err := parseProbeTCPArgs(
+	_, err = parseProbeTCPArgs([]string{"--host", "db", "--port", "1", "--timeout", "1", "--unknown"}, nil)
+	if err != errProbeUsageTCP {
+		t.Fatalf("unknown flag: %v", err)
+	}
+	_, err = parseProbeTCPArgs([]string{"--host", "db", "--port", "1", "--timeout", "1", "--", ""}, nil)
+	if err != errProbeUsageTCP {
+		t.Fatalf("empty program: %v", err)
+	}
+	request, err := parseProbeTCPArgs(
 		[]string{"--timeout", "2"},
 		map[string]string{"LANDO_PROBE_HOST": "cache", "LANDO_PROBE_PORT": "6379"},
 	)
-	if err != nil || host != "cache" || port != "6379" || timeout != 2*time.Second {
-		t.Fatalf("env fallback host=%q port=%q timeout=%v err=%v", host, port, timeout, err)
+	if err != nil || request.host != "cache" || request.port != "6379" || request.timeout != 2*time.Second || len(request.argv) != 0 {
+		t.Fatalf("env fallback request=%+v err=%v", request, err)
 	}
-	host, port, timeout, err = parseProbeTCPArgs(
-		[]string{"--host", "appserver", "--port", "80", "--timeout", "3"},
+	request, err = parseProbeTCPArgs(
+		[]string{"--host", "appserver", "--port", "80", "--timeout", "3", "--", "check", "--flag", "two words"},
 		map[string]string{"LANDO_PROBE_HOST": "cache", "LANDO_PROBE_PORT": "6379"},
 	)
-	if err != nil || host != "appserver" || port != "80" || timeout != 3*time.Second {
-		t.Fatalf("flags override host=%q port=%q timeout=%v err=%v", host, port, timeout, err)
+	if err != nil || request.host != "appserver" || request.port != "80" || request.timeout != 3*time.Second {
+		t.Fatalf("flags override request=%+v err=%v", request, err)
+	}
+	if raw := strings.Join(request.argv, "|"); raw != "check|--flag|two words" {
+		t.Fatalf("argv=%q", raw)
 	}
 }
 

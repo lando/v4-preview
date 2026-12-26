@@ -5,9 +5,11 @@ import {
   isWildcardHostname,
   routeHostnameMatchSource,
 } from "@lando/sdk/schema";
-import { quoteYamlScalar, yamlMappingKeyText, yamlScalarText } from "@lando/sdk/yaml";
-
+import { Option, Schema } from "effect";
 import type { BackendTransportPlan } from "./backend-transport.ts";
+import { renderDynamicYaml } from "./dynamic-yaml.ts";
+import { ENTRYPOINTS } from "./entrypoints.ts";
+import { HTTPS_UPGRADE_SERVICE, httpsUpgradeConfig } from "./https-upgrade.ts";
 import { TRAEFIK_HTTPS_PORT, TRAEFIK_HTTP_PORT } from "./ports.ts";
 import { renderRouteFileMetadata } from "./route-file-metadata.ts";
 import { routeBackendUrl, routeMiddlewareConfig } from "./route-provider-config.ts";
@@ -87,17 +89,7 @@ export const authoritiesFor = (
     })),
   );
 
-const hostnameFromRuleLine = (line: string): string | undefined => {
-  const quoted = /rule:\s+("(?:\\.|[^"\\])*")/.exec(line)?.[1];
-  if (quoted === undefined) return undefined;
-  let rule: unknown;
-  try {
-    rule = JSON.parse(quoted);
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-    return undefined;
-  }
-  if (typeof rule !== "string") return undefined;
+const hostnameFromRule = (rule: string): string | undefined => {
   const match = /^(Host|HostRegexp)\(("(?:\\.|[^"\\])*")\)(?: && |$)/.exec(rule);
   if (match?.[2] === undefined) return undefined;
   let argument: unknown;
@@ -113,20 +105,48 @@ const hostnameFromRuleLine = (line: string): string | undefined => {
   return argument.slice(1, -1).replaceAll("[a-z0-9-]+", "*").replace(/\\(.)/g, "$1");
 };
 
+const PersistedRouters = Schema.Struct({
+  http: Schema.optionalKey(
+    Schema.Struct({
+      routers: Schema.optionalKey(
+        Schema.Record(
+          Schema.String,
+          Schema.Struct({
+            rule: Schema.optionalKey(Schema.String),
+            entryPoints: Schema.optionalKey(Schema.Array(Schema.String)),
+            service: Schema.optionalKey(Schema.String),
+          }),
+        ),
+      ),
+    }),
+  ),
+});
+
 export const persistedAuthorities = (
   content: string,
   ports: AuthorityPorts,
 ): ReadonlyArray<ProxyAuthority> => {
-  const lines = content.split("\n");
-  return lines.flatMap((line, index) => {
-    const hostname = hostnameFromRuleLine(line);
-    if (hostname === undefined) return [];
-    const entryPoint = lines
-      .slice(index + 1, index + 5)
-      .find((candidate) => candidate.includes("entryPoints:"));
-    const scheme = entryPoint?.includes("websecure") === true ? "https" : "http";
-    return [{ scheme, hostname, port: ports[scheme] }];
-  });
+  let parsed: unknown;
+  try {
+    parsed = Bun.YAML.parse(content);
+  } catch (error) {
+    if (error instanceof SyntaxError || error instanceof TypeError) return [];
+    throw error;
+  }
+  const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(PersistedRouters)(parsed));
+  const routers = decoded?.http?.routers;
+  if (routers === undefined) return [];
+  const authorities: ProxyAuthority[] = [];
+  for (const router of Object.values(routers)) {
+    if (router.rule === undefined || router.service === HTTPS_UPGRADE_SERVICE) continue;
+    const hostname = hostnameFromRule(router.rule);
+    if (hostname === undefined) continue;
+    const scheme = router.entryPoints?.some((entryPoint) => entryPoint.includes("websecure"))
+      ? "https"
+      : "http";
+    authorities.push({ scheme, hostname, port: ports[scheme] });
+  }
+  return authorities;
 };
 
 export interface TraefikTlsFiles {
@@ -137,22 +157,6 @@ export interface TraefikTlsFiles {
 export const routeNamespace = (owner: AppRouteOwner): string =>
   `route-${owner.ownerKey}-${encodeURIComponent(String(owner.id))}-`;
 
-type MiddlewareValue = string | boolean | readonly string[] | { readonly [key: string]: MiddlewareValue };
-
-// Preserve the compact flow representation used in persisted route files.
-const middlewareYaml = (value: MiddlewareValue): string => {
-  if (typeof value === "string") return quoteYamlScalar(value);
-  if (typeof value === "boolean") return String(value);
-  if (Array.isArray(value)) return `[${value.map(quoteYamlScalar).join(",")}]`;
-  return `{${Object.entries(value)
-    .map(([key, child]: [string, MiddlewareValue]) => {
-      const text = yamlMappingKeyText(key, "", "flow");
-      const separator = text.startsWith("? ") ? ": " : ":";
-      return `${text}${separator}${middlewareYaml(child)}`;
-    })
-    .join(",")}}`;
-};
-
 export const renderTraefikDynamicConfig = (
   routes: ReadonlyArray<RoutePlan>,
   owner: AppRouteOwner,
@@ -160,92 +164,64 @@ export const renderTraefikDynamicConfig = (
   backendTransports?: BackendTransportPlan,
 ): string => {
   const namespace = routeNamespace(owner);
-  const routers = routes.flatMap((route, index) =>
-    routeSchemes(route).flatMap((scheme) => [
-      `    ${yamlMappingKeyText(`${namespace}${index}-${scheme}`, "    ")}:`,
-      `      rule: ${quoteYamlScalar(routeRule(route))}`,
-      `      entryPoints: [${scheme === "https" ? "websecure" : "web"}]`,
-      `      priority: ${route.priority}`,
-      `      service: ${yamlScalarText(`${namespace}${index}`)}`,
-      ...(scheme === "https" ? ["      tls: {}"] : []),
-      ...((route.filters?.length ?? 0) === 0
-        ? []
-        : [
-            "      middlewares:",
-            ...(route.filters ?? []).map(
-              (filter, filterIndex) =>
-                `        - ${quoteYamlScalar(`${namespace}${index}-f${filterIndex}-${filter.kind}`)}`,
-            ),
-          ]),
-    ]),
+  const upgrades = httpsUpgradeConfig(routes, namespace, routeRule);
+  const middlewareEntries = routes.map((route, index) =>
+    (route.filters ?? []).map(
+      (filter, filterIndex) =>
+        [`${namespace}${index}-f${filterIndex}-${filter.kind}`, routeMiddlewareConfig(filter)] as const,
+    ),
   );
-  const services = routes.flatMap((route, index) => {
+  const routers = routes.flatMap((route, index) => {
+    const middlewares = middlewareEntries[index]?.map(([name]) => name) ?? [];
+    return routeSchemes(route).map(
+      (scheme) =>
+        [
+          `${namespace}${index}-${scheme}`,
+          {
+            rule: routeRule(route),
+            entryPoints: ENTRYPOINTS[scheme],
+            priority: route.priority,
+            service: `${namespace}${index}`,
+            ...(scheme === "https" ? { tls: {} } : {}),
+            ...(middlewares.length === 0 ? {} : { middlewares }),
+          },
+        ] as const,
+    );
+  });
+  const services = routes.map((route, index) => {
     const reference = backendTransports?.references[index];
     return [
-      `    ${yamlMappingKeyText(`${namespace}${index}`, "    ")}:`,
-      "      loadBalancer:",
-      // The browser's Host, including its port, must reach the backend so PHP and
-      // the application see the public authority.
-      "        passHostHeader: true",
-      ...(reference === undefined
-        ? []
-        : [`        serversTransport: ${quoteYamlScalar(`${reference}@file`)}`]),
-      "        servers:",
-      `          - url: ${yamlScalarText(routeBackendUrl(route, owner.id))}`,
-    ];
+      `${namespace}${index}`,
+      {
+        loadBalancer: {
+          // The browser's Host and port must reach the backend.
+          passHostHeader: true,
+          ...(reference === undefined ? {} : { serversTransport: `${reference}@file` }),
+          servers: [{ url: routeBackendUrl(route, owner.id) }],
+        },
+      },
+    ] as const;
   });
-  const serversTransports =
-    backendTransports === undefined || backendTransports.transports.length === 0
-      ? []
-      : [
-          "  serversTransports:",
-          ...backendTransports.transports.flatMap((transport) => [
-            `    ${yamlMappingKeyText(transport.name, "    ")}:`,
-            `      serverName: ${quoteYamlScalar(transport.config.serverName)}`,
-            "      rootCAs:",
-            // Inline public root PEM; the watched dynamic directory already reaches
-            // Traefik, so no key mount or separate CA mount is needed.
-            ...transport.config.rootCAs.map((root) => `        - ${quoteYamlScalar(root)}`),
-            "      insecureSkipVerify: false",
-          ]),
-        ];
-  const middlewares = routes.flatMap((route, index) =>
-    (route.filters ?? []).flatMap((filter, filterIndex) => {
-      return [
-        `    ${yamlMappingKeyText(`${namespace}${index}-f${filterIndex}-${filter.kind}`, "    ", "quoted")}: ${middlewareYaml(routeMiddlewareConfig(filter))}`,
-      ];
-    }),
-  );
-  const tls =
-    tlsFiles === undefined
-      ? []
-      : [
-          "tls:",
-          "  certificates:",
-          `    - certFile: ${yamlScalarText(tlsFiles.certFile)}`,
-          `      keyFile: ${yamlScalarText(tlsFiles.keyFile)}`,
-        ];
-  return [
-    renderRouteFileMetadata(owner.id),
-    "http:",
-    "  routers:",
-    ...routers,
-    "  services:",
-    ...services,
-    ...(middlewares.length === 0 ? [] : ["  middlewares:", ...middlewares]),
-    ...serversTransports,
-    ...tls,
-    "",
-  ].join("\n");
+  const middlewares = { ...Object.fromEntries(middlewareEntries.flat()), ...upgrades.middlewares };
+  const transports = backendTransports?.transports ?? [];
+  const body = renderDynamicYaml({
+    http: {
+      routers: routers.length === 0 ? null : { ...Object.fromEntries(routers), ...upgrades.routers },
+      services: services.length === 0 ? null : Object.fromEntries(services),
+      ...(Object.keys(middlewares).length === 0 ? {} : { middlewares }),
+      ...(transports.length === 0
+        ? {}
+        : {
+            // Inline public roots: no key or separate CA mount is needed.
+            serversTransports: Object.fromEntries(
+              transports.map(({ name, config }) => [name, { ...config }]),
+            ),
+          }),
+    },
+    ...(tlsFiles === undefined ? {} : { tls: { certificates: [{ ...tlsFiles }] } }),
+  });
+  return `${renderRouteFileMetadata(owner.id)}\n${body}`;
 };
 
 export const renderTraefikDefaultTlsConfig = (files: TraefikTlsFiles): string =>
-  [
-    "tls:",
-    "  stores:",
-    "    default:",
-    "      defaultCertificate:",
-    `        certFile: ${yamlScalarText(files.certFile)}`,
-    `        keyFile: ${yamlScalarText(files.keyFile)}`,
-    "",
-  ].join("\n");
+  renderDynamicYaml({ tls: { stores: { default: { defaultCertificate: { ...files } } } } });

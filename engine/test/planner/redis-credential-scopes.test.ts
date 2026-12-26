@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
+import { sitesUnder } from "@lando/landofile/compiled-sites";
 import { AppPlan, PortNumber, ServiceName } from "@lando/sdk/schema";
 import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { effectiveToolingForPlan } from "../../src/planner/effective-tooling.ts";
-import { invocationToolingForPlan, sitesUnder } from "../../src/planner/invocation-authority.ts";
+import { invocationToolingForPlan } from "../../src/planner/invocation-authority.ts";
 import {
   materializeLandofileScopesForPlan,
   serviceCredsScopeForPlan,
@@ -16,11 +17,20 @@ import { pathsServiceLayer } from "../paths-service.ts";
 
 const root = process.cwd();
 const cases = [
-  { name: "literal", authored: "redis-password", password: "redis-password" },
+  {
+    name: "literal",
+    authored: "redis-password",
+    password: "redis-password",
+    connectionUrl: "redis://:redis-password@cache:6379",
+  },
   {
     name: "SecretRef",
     authored: "${secret:REDIS_PASSWORD}",
     password: { _tag: "SecretRef", reference: "REDIS_PASSWORD" },
+    connectionUrl: {
+      _tag: "BoundText",
+      parts: ["redis://:", { reference: "REDIS_PASSWORD", encoding: "uri-component" }, "@cache:6379"],
+    },
   },
 ] as const;
 
@@ -53,7 +63,7 @@ const planRedis = (password: string | undefined, withConsumer = false) =>
 
 test.each([...cases])(
   "publishes $name Redis credentials before a dependent service resolves",
-  async ({ authored, password }) => {
+  async ({ authored, password, connectionUrl }) => {
     // Given / When
     const plan = await Effect.runPromise(planRedis(authored, true));
     // Then
@@ -68,6 +78,7 @@ test.each([...cases])(
       scheme: { _tag: "RouteText", parts: [{ service: "cache", member: "scheme", encoding: "raw" }] },
       port: PortNumber.make(6379),
       creds: { user: "default", database: "0", password },
+      connectionUrl,
     });
   },
 );

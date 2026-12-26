@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { closeSync, constants, mkdtempSync, openSync, rmSync } from "node:fs";
+import { closeSync, constants, mkdirSync, mkdtempSync, openSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { darwinIgnoresInterrupt, fileStatusFlags } from "../../src/runtime/libc.ts";
+import { excludeFromTimeMachine } from "../../src/scratch-app/backup-exclusion.ts";
 
 test.skipIf(process.platform === "win32")("file-status flags round-trip O_NONBLOCK on an owned FIFO", () => {
   // Given a private FIFO writer and an independent three-argument F_GETFL oracle.
@@ -50,4 +51,44 @@ test.skipIf(process.platform !== "darwin")("Darwin interrupt disposition query r
   const ignored = darwinIgnoresInterrupt();
   // Then hosts can safely use the result to choose their interrupt listeners.
   expect(typeof ignored).toBe("boolean");
+});
+
+test.skipIf(process.platform !== "darwin")(
+  "Darwin backup exclusion matches tmutil and survives a rename",
+  () => {
+    // Given one directory excluded by tmutil and one by the shared libc binding.
+    const root = mkdtempSync(join(tmpdir(), "lando-backup-exclusion-"));
+    try {
+      const reference = join(root, "reference");
+      const staging = join(root, "staging copy");
+      const published = join(root, "published copy");
+      mkdirSync(reference);
+      mkdirSync(staging);
+      expect(Bun.spawnSync(["/usr/bin/tmutil", "addexclusion", reference]).exitCode).toBe(0);
+      expect(excludeFromTimeMachine(staging)).toBe(true);
+      // When the marked directory moves.
+      renameSync(staging, published);
+      // Then macOS reports the same exclusion for both.
+      const attribute = (path: string) =>
+        Bun.spawnSync([
+          "/usr/bin/xattr",
+          "-px",
+          "com.apple.metadata:com_apple_backup_excludeItem",
+          path,
+        ]).stdout.toString();
+      expect(attribute(reference)).not.toBe("");
+      expect(attribute(published)).toBe(attribute(reference));
+      expect(Bun.spawnSync(["/usr/bin/tmutil", "isexcluded", published]).stdout.toString()).toContain(
+        "[Excluded]",
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+  // Each tmutil call can take more than 10 seconds on a hosted macOS runner.
+  { timeout: 90_000 },
+);
+
+test.skipIf(process.platform === "darwin")("backup exclusion does nothing off macOS", () => {
+  expect(excludeFromTimeMachine(tmpdir())).toBe(false);
 });

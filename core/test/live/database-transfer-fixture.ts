@@ -6,7 +6,15 @@ import { DestroyAppResult } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { decodeInfoCliEnvelope, runFixtureCli } from "./convergence-cli.ts";
 
+/**
+ * Only a hung CLI should reach this. It leaves room for a first image pull plus the two minutes
+ * Lando gives a cold database, so a failed start reports its own error instead of dying to SIGTERM.
+ */
+export const databaseCliTimeout = 300_000;
 export const databaseJourneyTimeout = 30 * 120_000 + 60_000;
+/** Why this host cannot run SQL Server. Microsoft publishes its images for x86-64 only. */
+export const mssqlUnsupported =
+  process.arch === "x64" ? undefined : `SQL Server images are x86-64 only and this host is ${process.arch}`;
 const cliEntry = resolve(import.meta.dir, "../../bin/lando.ts");
 
 // The shared child runner owns process cleanup; this fixture adds database-only
@@ -63,11 +71,12 @@ export const databaseTransferFixture = async (
     const binary = process.env.LANDO_SCENARIO_E2E_BINARY;
     const { BUN_BE_BUN: _bunBeBun, ...inherited } = process.env;
     const result = await Effect.runPromise(
-      runFixtureCli([...(binary === undefined ? [process.execPath, cliEntry] : [binary]), ...args], root, {
-        ...inherited,
-        ...options.env,
-        [`LANDO_SECRET_${secretId}`]: credential,
-      }),
+      runFixtureCli(
+        [...(binary === undefined ? [process.execPath, cliEntry] : [binary]), ...args],
+        root,
+        { ...inherited, ...options.env, [`LANDO_SECRET_${secretId}`]: credential },
+        databaseCliTimeout,
+      ),
     );
     const artifact = join(artifactRoot, `${name}-cli-${++invocation}.json`);
     await Bun.write(artifact, redact(JSON.stringify({ args, ...result })));
@@ -112,7 +121,6 @@ export const databaseTransferFixture = async (
 export const mssqlTransferLandofile = (fixture: DatabaseTransferFixture, version: "2019" | "2022") =>
   [
     `name: ${fixture.name}`,
-    "runtime: 4",
     "provider: lando",
     "router:",
     "  enabled: false",

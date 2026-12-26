@@ -1,4 +1,5 @@
 import type { InvocationProgram } from "@lando/landofile/compiled-sites";
+import { readsEvent } from "@lando/landofile/event-host-data";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ToolingCompileError, ToolingStepSelectorUnavailableError } from "@lando/sdk/errors";
 import type { EventForSelector, EventStep, ToolingVarLiteral } from "@lando/sdk/schema";
@@ -74,15 +75,16 @@ const taskLeaf = (
   task: step.task,
   ...shared(step, authoredIndex, source),
   ...(step.vars === undefined ? {} : { vars: step.vars }),
+  ...(step.flags === undefined ? {} : { flags: step.flags }),
 });
 
 const commandLeaf = (
-  step: Extract<Exclude<EventStep, string>, { readonly command: string }>,
+  step: Extract<Exclude<EventStep, string>, { readonly lando: string }>,
   authoredIndex: number,
   source?: "host" | "project",
 ): ToolingCommandStepLeaf => ({
   kind: "command",
-  command: step.command,
+  command: step.lando,
   flags: step.flags ?? {},
   args: step.args ?? {},
   raw: step.raw ?? [],
@@ -106,7 +108,7 @@ export const compileEventStepLeaf = (
     };
   }
   if ("task" in step && step.task !== undefined) return taskLeaf(step, authoredIndex, source);
-  if ("command" in step && step.command !== undefined) return commandLeaf(step, authoredIndex, source);
+  if ("lando" in step && step.lando !== undefined) return commandLeaf(step, authoredIndex, source);
   return cmdLeaf(step, authoredIndex, source);
 };
 
@@ -158,6 +160,25 @@ export interface EventStepIdentity {
   readonly invocationSites?: InvocationProgram;
 }
 
+/**
+ * Whether a `lando:` step's command or input holds an expression, so the run can check it only when
+ * the step runs. Every other `lando:` step is checked before the event's first step starts, where
+ * its `if` and `ignoreError` don't count yet. Site paths are relative to the authored step or to its leaf.
+ */
+export const commandWaitsForRun = (
+  sites: ReadonlyArray<{
+    readonly path: readonly (string | number)[];
+    readonly template: { readonly segments: InvocationProgram[number]["template"]["segments"] };
+  }>,
+): boolean =>
+  sites.some(
+    (site) =>
+      ["lando", "command", "flags", "args", "raw"].includes(String(site.path[0])) &&
+      site.template.segments.some(
+        (segment) => segment.kind !== "LiteralSegment" && segment.kind !== "CommentSegment",
+      ),
+  );
+
 export const compileEventStepProgram = (
   steps: ReadonlyArray<EventStep>,
   validateCommand?: (leaf: ToolingCommandStepLeaf) => Effect.Effect<void, ToolingCompileError>,
@@ -195,12 +216,18 @@ export const compileEventStepProgram = (
                     path:
                       field === undefined
                         ? ["command"]
-                        : [field === "cmd" || field === "defer" ? "command" : field, ...rest],
+                        : [
+                            field === "cmd" || field === "defer" || field === "lando" ? "command" : field,
+                            ...rest,
+                          ],
                   };
                 });
               const annotated = {
                 ...leaf,
                 invocationSites,
+                ...(sites.some((site) => site.path[0] === "for" && readsEvent(site))
+                  ? { loopReadsEvent: true as const }
+                  : {}),
                 ...(predicate === undefined ? {} : { condition: predicate }),
               };
               if (node.kind === "for")
@@ -228,15 +255,7 @@ export const compileEventStepProgram = (
       Effect.tap((node) => {
         const leaf = node.kind === "for" ? node.body.leaf : node.leaf;
         if (leaf.kind !== "command" || validateCommand === undefined) return Effect.void;
-        return leaf.invocationSites?.some(
-          (site) =>
-            ["command", "flags", "args", "raw"].includes(String(site.path[0])) &&
-            site.template.segments.some(
-              (segment) => segment.kind !== "LiteralSegment" && segment.kind !== "CommentSegment",
-            ),
-        )
-          ? Effect.void
-          : validateCommand(leaf);
+        return commandWaitsForRun(leaf.invocationSites ?? []) ? Effect.void : validateCommand(leaf);
       }),
       mapFailures(
         (cause) =>

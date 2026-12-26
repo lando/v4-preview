@@ -22,12 +22,14 @@ import {
 } from "@lando/container-runtime/dialect";
 import {
   type DockerApiClient,
+  type DockerClientEndpoint,
   isDockerApiVersionError,
   makeDockerApiClient as makeRuntimeDockerApiClient,
 } from "@lando/container-runtime/docker/api-client";
 import { compareDockerApiVersion } from "@lando/container-runtime/docker/api-version";
-import type { ProviderErrorContext } from "@lando/container-runtime/engine-api";
+import type { DockerFeatureApiVersion, ProviderErrorContext } from "@lando/container-runtime/engine-api";
 import { dockerEngineIdentity } from "@lando/container-runtime/engine-identity";
+import { isEngineSilent } from "@lando/container-runtime/engine-liveness";
 import { makeEnsureImage } from "@lando/container-runtime/image-ensure";
 import type { ResolveContainerHelper } from "@lando/container-runtime/log-source-binding";
 import {
@@ -77,12 +79,18 @@ import {
 } from "./docker-endpoint.ts";
 import { dockerEndpointCheck } from "./docker-endpoint-check.ts";
 import { makeIptablesForwardCheck } from "./iptables-forward-check.ts";
-import { dockerRuntimeForEndpoint, unreachableDockerRemediation } from "./runtime-hint.ts";
+import { plaintextEndpointWarning } from "./plaintext-endpoint.ts";
+import {
+  dockerRuntimeForEndpoint,
+  dockerSocketAccessRemediation,
+  unreachableDockerRemediation,
+} from "./runtime-hint.ts";
 
 export type {
   DockerApiClient,
   DockerHttpRequest,
   DockerHttpResponse,
+  DockerTransport,
 } from "@lando/container-runtime/docker/api-client";
 export type { DockerTlsMaterial } from "@lando/container-runtime/docker/tls";
 export { scratchLabelsForPlan } from "@lando/container-runtime/podman/bring-up";
@@ -95,12 +103,7 @@ export {
   pruneAppliedPlan,
   removeAppliedPlan,
 } from "./applied-state.ts";
-export {
-  type DockerEndpoint,
-  type DockerTransport,
-  PLAIN_DOCKER_TRANSPORT,
-  resolveDockerHost,
-} from "./docker-endpoint.ts";
+export { type DockerEndpoint, resolveDockerHost } from "./docker-endpoint.ts";
 
 export const PLUGIN_NAME = "@lando/provider-docker" as const;
 
@@ -110,6 +113,8 @@ const DOCKER_CTX_BASE = {
   providerId: "docker",
   remediation:
     "Run `lando doctor --provider=docker` to inspect the Docker provider, then retry `lando start`.",
+  pullNetworkRemediation:
+    "Docker could not make a trusted connection to the registry. Docker pulls with its own proxy, certificate, and mirror settings, not Lando's. In Docker Desktop, change them under Settings > Resources > Proxies and Settings > Docker Engine, and add certificates to the system trust store. For Docker Engine, use `/etc/docker/daemon.json` and `/etc/docker/certs.d`. Restart Docker, then retry.",
 } as const;
 
 const dockerContextForEnv = (env: ProviderErrorContext["env"]): ProviderErrorContext => ({
@@ -130,6 +135,7 @@ export interface ProviderLayerOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly eventService?: BringUpOptions["eventService"];
   readonly logFileAccess?: LogFileAccess;
+  readonly locateContainerHelper?: ResolveContainerHelper;
   readonly resolveContainerHelper?: ResolveContainerHelper;
   readonly appliedPlanState?: PluginStateStore;
   readonly appliedPlanStateDir?: string;
@@ -182,6 +188,11 @@ export interface DockerEngineFacts {
    * Omitted when no live endpoint answered, so the declaration cannot know yet.
    */
   readonly healthStartInterval?: boolean;
+  /**
+   * The request API version in use reaches 1.45, where Docker mounts a volume's `Subpath`. Older
+   * engines ignore the field and mount the volume's root.
+   */
+  readonly volumeSubpath?: boolean;
 }
 
 const healthStartIntervalLiveRemediation =
@@ -231,6 +242,8 @@ export const dockerCapabilitiesForHost = (
     bindMountPerformance: vmMediated ? "slow" : "native",
     serializesVolumeCopyUp: false,
     volumeSnapshot: "none",
+    dataRootResources: true,
+    ...(facts.volumeSubpath === true ? { volumeSubpath: true } : {}),
     serviceFileCopy: "native",
     artifactExport: true,
     artifactImport: true,
@@ -242,6 +255,7 @@ export const dockerCapabilitiesForHost = (
     architectureEmulation: platform === "darwin" || platform === "win32",
     composeSpec: "native",
     composeKnobs: { supported: composeKnobsForDialect("docker") },
+    secretFiles: "writable-root",
     composeServiceFields: { supported: ["labels", "configs"] },
     authoredNetworks: true,
     appNetworkAttach: true,
@@ -284,14 +298,16 @@ const inspectEngine = (api: DockerApiClient, platform: HostPlatform, dockerHost 
     ),
     Effect.map((info) => {
       const engineArch = engineInfoArchitecture(info);
-      const startIntervalVersion = api.requestApiVersion?.(["1.44"]);
+      const speaks = (floor: DockerFeatureApiVersion): boolean => {
+        const version = api.requestApiVersion?.([floor]);
+        return version !== undefined && (compareDockerApiVersion(version, floor) ?? -1) >= 0;
+      };
       const capabilities = dockerCapabilitiesForHost(platform, dockerHost, {
         containerTargets: hostProxyContainerTargets(engineArch),
         rootless: engineInfoRootless(info) ?? false,
         usernsRemap: engineInfoUsernsRemap(info) ?? false,
-        healthStartInterval:
-          startIntervalVersion !== undefined &&
-          (compareDockerApiVersion(startIntervalVersion, "1.44") ?? -1) >= 0,
+        healthStartInterval: speaks("1.44"),
+        volumeSubpath: speaks("1.45"),
       });
       return { capabilities, engineIdentity: dockerEngineIdentity(info, dockerHost) };
     }),
@@ -303,20 +319,14 @@ export const introspectProviderCapabilities = (
   dockerHost?: string,
 ) => inspectEngine(api, platform, dockerHost).pipe(Effect.map(({ capabilities }) => capabilities));
 
-type ClientEndpoint = Pick<DockerEndpoint, "host" | "transport">;
-
 const dockerApiFor = (
-  endpoint: ClientEndpoint,
+  endpoint: DockerClientEndpoint,
   ctx: ProviderErrorContext,
   env?: ProviderErrorContext["env"],
-): DockerApiClient =>
-  makeRuntimeDockerApiClient(endpoint.host, ctx, {
-    ...(env === undefined ? {} : { env }),
-    ...(endpoint.transport.kind === "tls" ? { tls: endpoint.transport.material } : {}),
-  });
+): DockerApiClient => makeRuntimeDockerApiClient(endpoint, ctx, env === undefined ? undefined : { env });
 
-/** A client for a resolved endpoint: a TLS endpoint cannot be reached without its material. */
-export const makeDockerApiClient = (endpoint: ClientEndpoint): DockerApiClient =>
+/** A client for a resolved endpoint; it connects exactly as the endpoint's transport says. */
+export const makeDockerApiClient = (endpoint: DockerClientEndpoint): DockerApiClient =>
   dockerApiFor(endpoint, dockerContextForEnv({ ...process.env }));
 
 const unsupportedEndpointUnavailable = (error: UnsupportedDockerEndpointError) =>
@@ -392,9 +402,13 @@ const makeRuntimeProviderWithContext = (
   });
   if (Result.isFailure(endpoint)) return Effect.fail(unsupportedEndpointUnavailable(endpoint.failure));
   const resolvedDockerHost = endpoint.success.host;
+  const plaintextAdvisory = plaintextEndpointWarning(endpoint.success);
   const DOCKER_CTX: ProviderErrorContext = {
     ...diagnosticCtx,
     unreachableRemediation: unreachableDockerRemediation(resolvedDockerHost, platform),
+    ...(endpoint.success.transport.kind === "socket"
+      ? { socketAccessRemediation: dockerSocketAccessRemediation(resolvedDockerHost, platform) }
+      : {}),
   };
   const dockerApi =
     options.dockerApi ??
@@ -448,6 +462,9 @@ const makeRuntimeProviderWithContext = (
       env: effectiveEnv,
       ...(options.eventService === undefined ? {} : { eventService: options.eventService }),
       ...(options.logFileAccess === undefined ? {} : { logFileAccess: options.logFileAccess }),
+      ...(options.locateContainerHelper === undefined
+        ? {}
+        : { locateContainerHelper: options.locateContainerHelper }),
       ...(options.resolveContainerHelper === undefined
         ? {}
         : { resolveContainerHelper: options.resolveContainerHelper }),
@@ -460,6 +477,7 @@ const makeRuntimeProviderWithContext = (
       platform,
       runtimeIdentity: resolvedDockerHost,
       ...(engineIdentity === undefined ? {} : { engineIdentity }),
+      ...(plaintextAdvisory === undefined ? {} : { advisories: [plaintextAdvisory] }),
       capabilities: assembled.capabilities,
       ...(agentSocketDelivery(platform, resolvedDockerHost) === "volume-relay"
         ? {
@@ -474,7 +492,10 @@ const makeRuntimeProviderWithContext = (
       isAvailable: dockerApi.info.pipe(
         Effect.as(true),
         Effect.catch((error) =>
-          isDockerApiVersionError(error) ? Effect.fail(error) : Effect.succeed(false),
+          isDockerApiVersionError(error) ||
+          (error instanceof ProviderUnavailableError && isEngineSilent(error))
+            ? Effect.fail(error)
+            : Effect.succeed(false),
         ),
       ),
       appliedPlans:
@@ -577,12 +598,20 @@ export const plugin = definePlugin({
         readAppliedPlanStrict: (ctx, appId) => loadAppliedPlanStrict(ctx.stateStore, appId),
         pruneAppliedPlan: (ctx, target) => pruneAppliedPlan(ctx.stateStore, target),
         make: Effect.fn("RuntimeProvider.make")(function* (ctx) {
-          const { paths, platform, env, resolveContainerHelper, sanitizeAppliedPlan, eventService } =
-            yield* providerHostInputs;
+          const {
+            paths,
+            platform,
+            env,
+            locateContainerHelper,
+            resolveContainerHelper,
+            sanitizeAppliedPlan,
+            eventService,
+          } = yield* providerHostInputs;
           return yield* makeRuntimeProvider({
             platform,
             env,
             ...(eventService === undefined ? {} : { eventService }),
+            locateContainerHelper,
             resolveContainerHelper,
             appliedPlanState: ctx.stateStore,
             appliedPlanStateDir: paths.pluginStateDir(PLUGIN_NAME),

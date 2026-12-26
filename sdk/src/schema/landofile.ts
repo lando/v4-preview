@@ -1,10 +1,18 @@
 import { Effect, Schema, SchemaIssue, SchemaTransformation } from "effect";
 import { numberText } from "../yaml/index.ts";
 
+import { AppAgentEnvConfig } from "./agent-env.ts";
 import { GpgAgentConfig, SshAgentConfig } from "./agent-forwarding.ts";
 import { BuildBlock } from "./build-block.ts";
 import { CommandAliasesShape } from "./command-aliases.ts";
 import { ToolingWhenStopped } from "./compiled-tooling-task.ts";
+import {
+  ComposeSecretEntry,
+  ExtensionRecord,
+  PERMISSION_MODE,
+  configGrantInput,
+  secretGrantInput,
+} from "./compose-grants.ts";
 import { HealthcheckInput } from "./compose-healthcheck.ts";
 import { COMPOSE_PORTS_DESCRIPTION, ComposeExposeField, ComposePortsField } from "./compose-ports.ts";
 import {
@@ -14,6 +22,7 @@ import {
   ComposeTmpfsServiceField,
 } from "./compose-service-knobs.ts";
 import { ComposeVolumesField } from "./compose-volumes.ts";
+import { ServiceInheritDefaults } from "./config.ts";
 import { ServiceCredsConfig } from "./database-connection.ts";
 import { DeprecationNotice } from "./deprecation.ts";
 import { ServiceDotenvConfig } from "./dotenv.ts";
@@ -23,18 +32,25 @@ import {
   ToolingEnvironment,
   assignableEnvironmentNames,
 } from "./environment-input.ts";
-import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
+import { EnvironmentValue, SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { executionSite, executionSiteKey } from "./execution-site.ts";
 import { HOST_ALIAS_NAME_PATTERN } from "./hostname.ts";
 import { ContainerImageReference } from "./image-reference.ts";
 import { LandofileEvents } from "./landofile-events.ts";
-import { IncludeEntry, ToolingIncludeShape } from "./landofile-includes.ts";
+import { IncludeEntry } from "./landofile-includes.ts";
 import { LandofileInertFields } from "./landofile-inert-fields.ts";
 import { isNpmSemverRange } from "./npm-semver-range.ts";
 import { admitsSecretReference } from "./secret-site-annotation.ts";
-import { INI_SETTINGS_DESCRIPTION, IniSettings } from "./settings.ts";
+import {
+  CNF_SETTINGS_DESCRIPTION,
+  CONF_SETTINGS_DESCRIPTION,
+  CnfSettings,
+  ConfSettings,
+  INI_SETTINGS_DESCRIPTION,
+  IniSettings,
+} from "./settings.ts";
 
-export { IncludeEntry, ToolingIncludeShape } from "./landofile-includes.ts";
+export { IncludeEntry } from "./landofile-includes.ts";
 
 import { StringImportRef } from "./landofile-reference.ts";
 import { type LayerMergeRule, layerMerge } from "./layer-merge.ts";
@@ -62,6 +78,7 @@ import { ServiceDependencyCondition as ServiceDependencyConditionSchema } from "
 import { SqliteTargetConfig } from "./sqlite.ts";
 import { ToolingAuthoredInputFields } from "./tooling-input.ts";
 import { toolingTaskStringConstraints } from "./tooling-task-string.ts";
+import { userNamedKeys } from "./user-named-keys.ts";
 
 export { ToolingArgShape, ToolingFlagShape } from "./tooling-input.ts";
 
@@ -90,7 +107,7 @@ export { BuildBlock } from "./build-block.ts";
 export { EndpointInput } from "./endpoint.ts";
 export { ServiceDependencyCondition } from "./service-dependency.ts";
 
-/** Route input as authored under `services.<name>.routes` (or top-level `proxy:`). */
+/** Route input as authored under `services.<name>.routes`. */
 export const RouteObjectInput = Schema.Struct({
   hostname: Schema.String.annotateKey({
     description: "Host pattern only, without a port or path; use endpoint and pathPrefix for those.",
@@ -133,7 +150,23 @@ export type RouteInput = typeof RouteInput.Type;
 
 /** Mount input — short ("./src:/app") or expanded form. */
 const MOUNT_INPUT_DESCRIPTION =
-  "Service mount as a short source:target string or an expanded bind, tmpfs, or volume object.";
+  "Service mount as a short source:target string or an expanded bind, tmpfs, volume, or inline object.";
+
+const InlineMountInput = Schema.Struct({
+  type: Schema.Literal("inline").annotate({
+    description: "Mount kind: inline for a read-only file whose text is written in the Landofile.",
+  }),
+  target: Schema.String.annotate({ description: "Absolute in-container path of the file." }),
+  content: Schema.String.annotate({
+    description:
+      "Text of the file, at most 64 KiB; {{ ... }} expressions work, and secret references are refused.",
+  }),
+  mode: Schema.optionalKey(PERMISSION_MODE).annotate({
+    description:
+      "File permissions as an octal integer or string from 0400 to 0555 with no write bits; defaults to 0444.",
+  }),
+});
+
 export const MountInput = Schema.Union([
   Schema.String,
   Schema.Struct({
@@ -162,6 +195,7 @@ export const MountInput = Schema.Union([
         "Bind mounts only: exact paths cancel excludes; literal relative paths nested beneath a shadow reopen host directories. No ! entries or glob patterns.",
     }),
   }),
+  InlineMountInput,
 ]).annotate({ description: MOUNT_INPUT_DESCRIPTION, expected: "a source:target string or a mount object" });
 export type MountInput = typeof MountInput.Type;
 
@@ -233,7 +267,9 @@ const ServiceDependencyInput = Schema.Struct({
 
 const RESERVED_KEY_PROPERTY_NAMES = { not: { const: "__proto__" } } as const;
 
-const ReservedDependencyMapInput = Schema.Record(Schema.String, ServiceDependencyInput);
+const ReservedDependencyMapInput = Schema.Record(Schema.String, ServiceDependencyInput).annotate(
+  userNamedKeys,
+);
 
 const reservedMapKeyFailure = (input: unknown) =>
   Effect.fail(
@@ -343,11 +379,12 @@ const TopLevelEnvFileInput = Schema.Union([Schema.String, Schema.Array(Schema.St
 
 const LandofileServiceDefaults = Schema.Struct({
   env_file: Schema.optionalKey(TopLevelEnvFileInput),
+  ...ServiceInheritDefaults.fields,
 }).annotate({
   identifier: "LandofileServiceDefaults",
   title: "Landofile Service Defaults",
   description:
-    "Cross-service defaults in the Landofile. Keys use the same spelling as on a service; env_file applies below each service's own env_file and environment.",
+    "Cross-service defaults in the Landofile. Keys use the same spelling as on a service; a service's own value wins.",
 });
 
 const COMPOSE_DEPENDS_ON_DESCRIPTION =
@@ -400,13 +437,6 @@ const ComposeDependsOnInput = Schema.Union([
   .pipe((schema) => layerMerge(schema, DEPENDENCY_MERGE))
   .annotate({ description: COMPOSE_DEPENDS_ON_DESCRIPTION });
 
-const ExtensionRecord = Schema.Record(Schema.TemplateLiteral(["x-", Schema.String]), Schema.Unknown).annotate(
-  {
-    description:
-      "preserved losslessly; never interpreted by Lando or the provider; implies no vendor-specific behavior.",
-  },
-);
-
 const ComposeNetworkAttachment = Schema.StructWithRest(
   Schema.Struct({
     aliases: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
@@ -416,14 +446,16 @@ const ComposeNetworkAttachment = Schema.StructWithRest(
   [ExtensionRecord],
 );
 
-const ComposeNetworkAttachmentRecord = Schema.Record(Schema.String, ComposeNetworkAttachment);
+const ComposeNetworkAttachmentRecord = Schema.Record(Schema.String, ComposeNetworkAttachment).annotate(
+  userNamedKeys,
+);
 
 const COMPOSE_NETWORKS_DESCRIPTION =
   "Extra networks this service joins, as a name list or long mapping keyed by a top-level networks: entry or default (the app network). Membership is additive: the service always stays on its app network. aliases add DNS names on that network; address and interface settings are rejected. Normalized into AppPlan.networking, with no preserved Compose copy. Attachment x-* keys remain inert metadata.";
 
 const ComposeNetworksInput = Schema.Union([
   Schema.Array(Schema.String),
-  Schema.Record(Schema.String, Schema.Union([ComposeNetworkAttachment, Schema.Null])),
+  Schema.Record(Schema.String, Schema.Union([ComposeNetworkAttachment, Schema.Null])).annotate(userNamedKeys),
 ])
   .annotate({ description: COMPOSE_NETWORKS_DESCRIPTION })
   .pipe(
@@ -440,183 +472,59 @@ const ComposeNetworksInput = Schema.Union([
   )
   .annotate({ description: COMPOSE_NETWORKS_DESCRIPTION });
 
-const ComposeConfigOrSecretEntry = Schema.StructWithRest(
-  Schema.Struct({
-    source: Schema.optionalKey(Schema.String).annotate({
-      description: "Top-level configs or secrets entry name this grant references.",
-    }),
-    target: Schema.optionalKey(Schema.String).annotate({
-      description: "In-container path or name for the mounted grant; defaults to /<source> for configs.",
-    }),
-    uid: Schema.optionalKey(Schema.String).annotate({
-      description: "Optional numeric user id applied to the mounted grant.",
-    }),
-    gid: Schema.optionalKey(Schema.String).annotate({
-      description: "Optional numeric group id applied to the mounted grant.",
-    }),
-    mode: Schema.optionalKey(Schema.Union([Schema.Number, Schema.String])).annotate({
-      description: "Optional file mode as an integer or octal string applied to the mounted grant.",
-    }),
-  }),
-  [ExtensionRecord],
-);
-
-/** Source-name strings or long entries carry a reference and layout, never secret bytes. */
-const ComposeConfigOrSecretEntryList = layerMerge(Schema.Array(ComposeConfigOrSecretEntry), REPLACE).annotate(
-  { [SchemaNotCredentialAnnotationId]: true },
-);
-
-const composeConfigOrSecretInput = (description: string) =>
-  layerMerge(Schema.Array(Schema.Union([Schema.String, ComposeConfigOrSecretEntry])), REPLACE)
-    .annotate({ description, [SchemaNotCredentialAnnotationId]: true })
-    .pipe(
-      Schema.decodeTo(
-        ComposeConfigOrSecretEntryList,
-        SchemaTransformation.transform<
-          ReadonlyArray<typeof ComposeConfigOrSecretEntry.Encoded>,
-          ReadonlyArray<string | typeof ComposeConfigOrSecretEntry.Type>
-        >({
-          decode: (entries) =>
-            entries.map((entry) => (typeof entry === "string" ? { source: entry } : entry)),
-          encode: (entries) => entries,
-        }),
-      ),
-    )
-    .annotate({ description, [SchemaNotCredentialAnnotationId]: true });
-
 const COMPOSE_CONFIGS_DESCRIPTION =
-  "Service config grants as source-name strings or long entries; capability-checked and normalized into authored read-only file binds in ServicePlan.mounts, honoring source, target (default /<name>), and numeric or octal-string mode. Lando mounts, storage, and tmpfs take precedence; duplicate Compose volume/config destinations are rejected.";
+  "Service config grants as source-name strings or long entries; capability-checked and normalized into authored read-only file mounts in ServicePlan.mounts, honoring source, target (default /<name>), and numeric or octal-string mode. Lando mounts, storage, and tmpfs take precedence; duplicate Compose volume/config destinations are rejected.";
 
 const COMPOSE_SECRETS_DESCRIPTION =
-  "Service secret grants as source-name strings or long entries; canonicalized to long entries, carried losslessly into ServicePlan.extensions.compose and capability-checked; no Lando-side activation.";
+  "Secrets this service reads from files, as secret store references such as ${secret:NAME}, names of top-level secrets, or long entries; each becomes a file in the container, /run/secrets/<name> by default with mode 0444 and owner 0:0, written before the container first starts and never put in the environment.";
 
-const SERVICE_CERTS_DESCRIPTION =
-  "Leaf TLS certificate for this service: true issues one from the active certificate authority, false disables issuance, a path supplies a custom certificate, and an object supplies an explicit certificate and key. Separate from security.ca, which adds trusted certificate authorities.";
-
-/** Certs input — leaf TLS toggle, custom certificate path, or explicit certificate and key pair. */
-export const CertsInput = Schema.Union([
+/** Leaf certificate toggle or custom certificate and key, under `services.<name>.tls.cert`. */
+export const ServiceTlsCert = Schema.Union([
   Schema.Boolean,
-  Schema.String,
   Schema.Struct({
-    cert: Schema.String.annotate({
-      description: "Path to a custom leaf certificate for this service.",
+    file: Schema.String.annotate({
+      description: "Path to a custom certificate file under the app root.",
     }),
     key: Schema.String.annotate({
-      description: "Path to the private key matching the custom leaf certificate.",
+      description: "Path to the private key that matches the certificate file.",
     }),
   }),
-]).annotate({ description: SERVICE_CERTS_DESCRIPTION });
-export type CertsInput = typeof CertsInput.Type;
-
-const SERVICE_SECURITY_DESCRIPTION =
-  "Additional CA paths and per-service overrides for inheriting host network CA and proxy settings.";
-
-/** Trusted CA path or import reference used under `services.<name>.security.ca`. */
-export const CaInput = Schema.Union([Schema.String, StringImportRef]).annotate({
-  acceptsImportRef: true,
+]).annotate({
   description:
-    "Trusted CA certificate as a path string or an import reference for a service security.ca entry.",
+    "This service's own certificate: true issues one from the active certificate authority, false turns issuance off, and file with key supplies your own.",
 });
-export type CaInput = typeof CaInput.Type;
+export type ServiceTlsCert = typeof ServiceTlsCert.Type;
 
-const ServiceSecurity = Schema.Struct({
-  ca: Schema.optionalKey(layerMerge(Schema.Array(CaInput), REPLACE)).annotate({
-    description: "Additional CA certificate paths for this service.",
-  }),
-  inheritNetworkCa: Schema.optionalKey(Schema.Boolean).annotate({
-    description: "Override whether this service inherits host network CA certificates.",
-  }),
-  inheritNetworkProxy: Schema.optionalKey(Schema.Boolean).annotate({
-    description: "Override whether this service inherits host network proxy settings.",
-  }),
+/** Trusted CA path or import reference used under `services.<name>.tls.ca.certs`. */
+export const TrustedCaCert = Schema.Union([Schema.String, StringImportRef]).annotate({
+  acceptsImportRef: true,
+  description: "Trusted CA certificate as a path under the app root, PEM text, or an import() reference.",
 });
+export type TrustedCaCert = typeof TrustedCaCert.Type;
 
-const ServiceSecurityCaAlias = Schema.Union([CaInput, layerMerge(Schema.Array(CaInput), REPLACE)]);
-const Forbidden = Schema.optionalKey(Schema.Never);
+export const ServiceTlsConfig = Schema.Struct({
+  cert: Schema.optionalKey(ServiceTlsCert),
+  ca: Schema.optionalKey(
+    Schema.Struct({
+      certs: Schema.optionalKey(layerMerge(Schema.Array(TrustedCaCert), REPLACE)).annotate({
+        description: "CA certificates this service trusts in addition to the global tls.ca.certs.",
+      }),
+      inherit: Schema.optionalKey(Schema.Boolean).annotate({
+        description:
+          "Whether this service trusts the global tls.ca.certs. Overrides serviceDefaults.tls.ca.inherit.",
+      }),
+    }),
+  ).annotate({ description: "Certificate authorities this service trusts." }),
+}).annotate({ description: "This service's certificate and the certificate authorities it trusts." });
+export type ServiceTlsConfig = typeof ServiceTlsConfig.Type;
 
-const ServiceSecurityInput = Schema.Union([
-  Schema.Struct({
-    ca: Schema.optionalKey(layerMerge(Schema.Array(CaInput), REPLACE)).annotate({
-      description: "Additional CA certificate paths for this service.",
-    }),
-    cas: Forbidden,
-    "certificate-authority": Forbidden,
-    "certificate-authorities": Forbidden,
-    inheritNetworkCa: Schema.optionalKey(Schema.Boolean).annotate({
-      description: "Override whether this service inherits host network CA certificates.",
-    }),
-    inheritNetworkProxy: Schema.optionalKey(Schema.Boolean).annotate({
-      description: "Override whether this service inherits host network proxy settings.",
-    }),
+export const ServiceOutboundProxyConfig = Schema.Struct({
+  inherit: Schema.optionalKey(Schema.Boolean).annotate({
+    description:
+      "Whether this service gets the global outbound proxy as HTTP_PROXY, HTTPS_PROXY and NO_PROXY. Overrides serviceDefaults.outboundProxy.inherit.",
   }),
-  Schema.Struct({
-    ca: Forbidden,
-    cas: ServiceSecurityCaAlias.annotate({
-      description: "Additional CA certificate paths for this service (alias of ca).",
-    }),
-    "certificate-authority": Forbidden,
-    "certificate-authorities": Forbidden,
-    inheritNetworkCa: Schema.optionalKey(Schema.Boolean).annotate({
-      description: "Override whether this service inherits host network CA certificates.",
-    }),
-    inheritNetworkProxy: Schema.optionalKey(Schema.Boolean).annotate({
-      description: "Override whether this service inherits host network proxy settings.",
-    }),
-  }),
-  Schema.Struct({
-    ca: Forbidden,
-    cas: Forbidden,
-    "certificate-authority": ServiceSecurityCaAlias.annotate({
-      description: "Additional CA certificate paths for this service (alias of ca).",
-    }),
-    "certificate-authorities": Forbidden,
-    inheritNetworkCa: Schema.optionalKey(Schema.Boolean).annotate({
-      description: "Override whether this service inherits host network CA certificates.",
-    }),
-    inheritNetworkProxy: Schema.optionalKey(Schema.Boolean).annotate({
-      description: "Override whether this service inherits host network proxy settings.",
-    }),
-  }),
-  Schema.Struct({
-    ca: Forbidden,
-    cas: Forbidden,
-    "certificate-authority": Forbidden,
-    "certificate-authorities": ServiceSecurityCaAlias.annotate({
-      description: "Additional CA certificate paths for this service (alias of ca).",
-    }),
-    inheritNetworkCa: Schema.optionalKey(Schema.Boolean).annotate({
-      description: "Override whether this service inherits host network CA certificates.",
-    }),
-    inheritNetworkProxy: Schema.optionalKey(Schema.Boolean).annotate({
-      description: "Override whether this service inherits host network proxy settings.",
-    }),
-  }),
-]).annotate({ description: SERVICE_SECURITY_DESCRIPTION });
-
-const ServiceSecurityField = ServiceSecurityInput.pipe(
-  Schema.decodeTo(
-    ServiceSecurity,
-    SchemaTransformation.transform<typeof ServiceSecurity.Encoded, typeof ServiceSecurityInput.Type>({
-      decode: (input) => {
-        const {
-          ca,
-          cas,
-          "certificate-authority": certificateAuthority,
-          "certificate-authorities": certificateAuthorities,
-          inheritNetworkCa,
-          inheritNetworkProxy,
-        } = input;
-        const authoredCa = ca ?? cas ?? certificateAuthority ?? certificateAuthorities;
-        return {
-          ...(authoredCa === undefined ? {} : { ca: Array.isArray(authoredCa) ? authoredCa : [authoredCa] }),
-          ...(inheritNetworkCa === undefined ? {} : { inheritNetworkCa }),
-          ...(inheritNetworkProxy === undefined ? {} : { inheritNetworkProxy }),
-        };
-      },
-      encode: (security) => security,
-    }),
-  ),
-).annotate({ description: SERVICE_SECURITY_DESCRIPTION });
+}).annotate({ description: "How this service uses the global outbound proxy." });
+export type ServiceOutboundProxyConfig = typeof ServiceOutboundProxyConfig.Type;
 
 /**
  * Login credentials a catalog service may author under `services.<name>.creds`.
@@ -626,7 +534,7 @@ export { ServiceCredsConfig } from "./database-connection.ts";
 
 /**
  * App-relative file-backed configuration a catalog service may author under
- * `services.<name>.config` (e.g. a MySQL server config file or a Solr conf directory).
+ * `services.<name>.configFiles` (e.g. a MySQL server config file, a Solr conf directory, or a php.ini).
  */
 export const ServiceFileConfig = Schema.Struct({
   server: Schema.optionalKey(Schema.NonEmptyString).annotate({
@@ -634,6 +542,10 @@ export const ServiceFileConfig = Schema.Struct({
   }),
   dir: Schema.optionalKey(Schema.NonEmptyString).annotate({
     description: "App-relative path to a directory mounted read-only as the service's config directory.",
+  }),
+  php: Schema.optionalKey(Schema.NonEmptyString).annotate({
+    description:
+      "App-relative path to a php.ini file a PHP service loads after the image's own settings. Settings under ini: win over it.",
   }),
 }).annotate({
   identifier: "ServiceFileConfig",
@@ -651,7 +563,7 @@ export const PhpComposerConfig = Schema.Struct({
     description:
       "Composer major channel or exact checksum-pinned version; omitted selects the bundled release.",
   }),
-  packages: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotate({
+  packages: Schema.optionalKey(Schema.Record(Schema.String, Schema.String).annotate(userNamedKeys)).annotate({
     description: "Global Composer packages installed at build time, package name to version constraint.",
   }),
 }).annotate({
@@ -683,6 +595,14 @@ export const UploadDir = Schema.String.pipe(
   description: "Webroot-relative directory that holds user uploads and must never execute PHP.",
 });
 export type UploadDir = typeof UploadDir.Type;
+
+// Grammar only: the service type knows which extensions exist, and names the closest one.
+const PhpExtensionName = Schema.String.check(
+  Schema.isPattern(/^[A-Za-z][A-Za-z0-9_-]*$/u, {
+    message:
+      "extensions entries are PHP extension names: a letter, then letters, digits, _ and -, such as soap or pdo_pgsql. Leave out versions and file names.",
+  }),
+).annotate({ description: "PHP extension name, such as soap, redis, or pdo_pgsql." });
 
 /**
  * ServiceConfig — what a user authors under `services.<name>:` in a Landofile.
@@ -744,9 +664,6 @@ export type AppMountInput = typeof AppMountInput.Type;
 
 const ServiceConfigWithExtensions = Schema.StructWithRest(
   Schema.Struct({
-    api: Schema.optionalKey(Schema.Literal(4)).annotate({
-      description: "Landofile service API version; only 4 is accepted for Lando 4 services.",
-    }),
     type: Schema.optionalKey(Schema.String).annotate({
       description:
         'Service type id, optionally versioned (for example "php:8.3" or "mariadb:10.6"). Defaults to "lando".',
@@ -793,7 +710,7 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
     creds: Schema.optionalKey(ServiceCredsConfig).annotate({
       description: "Service login credentials used to provision or connect to the service.",
     }),
-    config: Schema.optionalKey(ServiceFileConfig).annotate({
+    configFiles: Schema.optionalKey(ServiceFileConfig).annotate({
       description: "App-relative file-backed service configuration mounted read-only into the container.",
     }),
     hosts: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])).annotate({
@@ -848,10 +765,12 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
       description:
         "PHP Composer selection: a major channel, an exact checksum-pinned version, false to skip install, or an object carrying a version and global packages.",
     }),
-    globals: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotate({
-      description:
-        "Global npm packages installed at build time, package name to version specifier; authored order is normalized.",
-    }),
+    globals: Schema.optionalKey(Schema.Record(Schema.String, Schema.String).annotate(userNamedKeys)).annotate(
+      {
+        description:
+          "Global npm packages installed at build time, package name to version specifier; authored order is normalized.",
+      },
+    ),
     via: Schema.optionalKey(Schema.String).annotate({
       description: 'PHP serving mode: "apache" (default), "fpm", or "cli".',
     }),
@@ -860,6 +779,18 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
         'PHP Xdebug selection: true installs with mode "debug", a comma-separated Xdebug 3 mode string, or false to skip install.',
     }),
     ini: Schema.optionalKey(IniSettings).annotate({ description: INI_SETTINGS_DESCRIPTION }),
+    cnf: Schema.optionalKey(CnfSettings).annotate({ description: CNF_SETTINGS_DESCRIPTION }),
+    conf: Schema.optionalKey(ConfSettings).annotate({ description: CONF_SETTINGS_DESCRIPTION }),
+    extensions: Schema.optionalKey(
+      layerMerge(Schema.Array(PhpExtensionName), keyedMerge("extension-name")),
+    ).annotate({
+      description:
+        "PHP services: extra PHP extensions to install in the service image, by name (soap, redis, imagick). A higher Landofile layer adds names to the inherited list; !override replaces it and an empty list clears it.",
+    }),
+    xhprof: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Literal("trigger")])).annotate({
+      description:
+        'PHP services: profile with XHProf and send the results to this app\'s xhgui service. true profiles every web request, "trigger" only requests with an XHPROF_TRIGGER query parameter, POST field, or cookie. Switch between the two with lando xhprof on|off.',
+    }),
     schedule: Schema.optionalKey(ScheduleConfig).annotate({
       description:
         "Scheduled jobs for this service. Lando compiles them into one <service>-schedule sidecar cloned from this service image and build. Mounts, environment, user, and networks are copied onto that sidecar.",
@@ -894,10 +825,10 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
     networks: Schema.optionalKey(ComposeNetworksInput).annotate({
       description: COMPOSE_NETWORKS_DESCRIPTION,
     }),
-    configs: Schema.optionalKey(composeConfigOrSecretInput(COMPOSE_CONFIGS_DESCRIPTION)).annotate({
+    configs: Schema.optionalKey(configGrantInput(COMPOSE_CONFIGS_DESCRIPTION)).annotate({
       description: COMPOSE_CONFIGS_DESCRIPTION,
     }),
-    secrets: Schema.optionalKey(composeConfigOrSecretInput(COMPOSE_SECRETS_DESCRIPTION)).annotate({
+    secrets: Schema.optionalKey(secretGrantInput(ComposeSecretEntry, COMPOSE_SECRETS_DESCRIPTION)).annotate({
       description: COMPOSE_SECRETS_DESCRIPTION,
     }),
     profiles: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
@@ -952,14 +883,12 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
       description:
         "Additional in-container log files to surface beside the native console stream; each entry is followed at runtime.",
     }),
-    certs: Schema.optionalKey(CertsInput).annotate({ description: SERVICE_CERTS_DESCRIPTION }),
+    tls: Schema.optionalKey(ServiceTlsConfig),
     hostnames: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
       description:
         "Extra provider-network aliases for this service. Other services use these names to reach this one.",
     }),
-    security: Schema.optionalKey(ServiceSecurityField).annotate({
-      description: SERVICE_SECURITY_DESCRIPTION,
-    }),
+    outboundProxy: Schema.optionalKey(ServiceOutboundProxyConfig),
     depends_on: Schema.optionalKey(ComposeDependsOnInput).annotate({
       description: COMPOSE_DEPENDS_ON_DESCRIPTION,
     }),
@@ -969,7 +898,7 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
     }),
     from: Schema.optionalKey(ServiceName).annotate({
       description:
-        "Name of an ordinary service in this app to derive from. A derived service requires its own command and may override restart; other service settings belong on the parent.",
+        "Name of an ordinary service in this app to derive from. A derived service requires its own command and may override restart, stop_signal and stop_grace_period; other service settings belong on the parent.",
     }),
   }),
   [ExtensionRecord],
@@ -986,17 +915,28 @@ export const ServiceConfig = Object.assign(
 );
 export type ServiceConfig = typeof ServiceConfig.Type;
 
-export const ServiceConfigInput = ServiceConfig.pipe(Schema.toEncoded).annotate({
+/** `config` with `tls.cert` on unless the app set it. Keeps the app's `tls.ca`, which a `tls` spread would drop. */
+export const withDefaultTlsCert = <C extends Pick<ServiceConfig, "tls">>(config: C) => ({
+  ...config,
+  tls: { ...config.tls, cert: config.tls?.cert ?? true },
+});
+
+const serviceConfigInputAnnotations = {
   identifier: "ServiceConfigInput",
   title: "Service Config Input",
   description: "Accepted Landofile service authoring fields.",
-});
+};
+export const ServiceConfigInput = ServiceConfig.pipe(Schema.toEncoded).annotate(
+  serviceConfigInputAnnotations,
+);
 export type ServiceConfigInput = typeof ServiceConfigInput.Type;
 
-const ServiceConfigDecode = ServiceConfigInput.pipe(Schema.decodeTo(ServiceConfig));
+// Name the wire schema without pre-validating the whole service. A failed field
+// check must not prevent sibling transforms from reporting their own errors.
+const ServiceConfigDecode = ServiceConfig.pipe(Schema.annotateEncoded(serviceConfigInputAnnotations));
 
 /**
- * ToolingVarSh — `vars.<name>: { sh: <command> }`. Captured once after input
+ * ToolingVarSh — `vars.<name>.sh`. Captured once after input
  * admission in the task target, unless caller vars supply the name. Shell
  * command interpolations bind its output as escaped data; results are never cached.
  */
@@ -1051,6 +991,9 @@ export const ToolingStepShape = Schema.Struct({
 });
 export type ToolingStepShape = typeof ToolingStepShape.Type;
 
+const DESTRUCTIVE_TOOLING_DESCRIPTION =
+  "Set to true when this can delete or overwrite something a person would miss. Lando then asks before every run and refuses where nobody can answer, unless the caller passes --yes (-y). Lando provides that flag, so none of the declared flags or args can be named yes. An event step approves its own run by setting flags.yes to true. Set false in a higher layer, such as .lando.local.yml, to turn it off.";
+
 /**
  * ToolingTaskShape — Landofile `tooling.<name>` task entry accepted by this
  * schema.
@@ -1062,6 +1005,7 @@ export type ToolingStepShape = typeof ToolingStepShape.Type;
  * - `cmds:` — sequential shell commands or command steps with execution overrides.
  * - `arguments: false` — reject caller-supplied positional arguments.
  * - `wrapper:` — mark a thin wrapper around one CLI tool.
+ * - `destructive:` — ask before the task runs; needs `--yes` where nobody can answer.
  * - `dir:` — task working directory.
  * - `whenStopped:` — `start` (default) or `park` a service that is not running.
  * - `env:` — task environment overrides.
@@ -1071,7 +1015,7 @@ export type ToolingStepShape = typeof ToolingStepShape.Type;
  * `deprecated:`, `flags.<name>.deprecated:`, and `args.<name>.deprecated:`.
  *
  * Unsupported fields rejected by `LandofileService` with remediation:
- * `deps:`, non-command step-objects in `cmds:` (`task:`, `command:`, `defer:`,
+ * `deps:`, non-command step-objects in `cmds:` (`task:`, `lando:`, `defer:`,
  * `for:`), `engine:`, `bootstrap:`, `dotenv:`,
  * `appMount:`, `stdio:`, `interactive:`,
  * `passThrough:`, `sources:`, `generates:`, `method:`, `status:`,
@@ -1121,6 +1065,9 @@ export const ToolingTaskShape = Schema.Struct({
   wrapper: Schema.optionalKey(Schema.Boolean).annotateKey({
     description:
       "Mark this task as a thin wrapper around one CLI tool. Every argument and flag after the task name goes to that tool, including --help, --version, and flags Lando also has; Lando's own flags go before the task name. Requires one command and no declared flags or args.",
+  }),
+  destructive: Schema.optionalKey(Schema.Boolean).annotateKey({
+    description: DESTRUCTIVE_TOOLING_DESCRIPTION,
   }),
   dir: Schema.optionalKey(PortablePath).annotateKey({
     description: "Working directory used when the tooling task runs.",
@@ -1215,6 +1162,7 @@ export type ToolingDefaultsShape = typeof ToolingDefaultsShape.Type;
  * - `desc:` / `description:` / `summary:` — short help text. `desc` is
  *   accepted as an alias for `description` by script-backed tooling.
  * - `flags:` / `args:` / `disabled:` — shared tooling input declarations and visibility.
+ * - `destructive:` — ask before the script runs, as for a Landofile task.
  * - `env:` — literal environment values for the script process, plus public
  *   route facts such as `{{ services.web.url }}` that Lando resolves when the
  *   script runs. Names cannot contain `=`, be `LANDO`, or start with `LANDO_`.
@@ -1242,23 +1190,37 @@ export const BunShellScriptFrontMatter = Schema.Struct({
       "Environment values for the script process: literal text, or a public service route fact such as {{ services.web.url }} that Lando resolves when the script runs.",
   }),
   disabled: Schema.optionalKey(Schema.Boolean),
+  destructive: Schema.optionalKey(Schema.Boolean).annotateKey({
+    description: DESTRUCTIVE_TOOLING_DESCRIPTION,
+  }),
 });
 export type BunShellScriptFrontMatter = typeof BunShellScriptFrontMatter.Type;
 
+const NotCredentialText = Schema.String.annotate({ [SchemaNotCredentialAnnotationId]: true });
+
+/** `content` is left unannotated: the text around its references can be the secret. */
 export const ComposeSecretConfig = Schema.Struct({
-  file: Schema.optionalKey(Schema.String).annotateKey({
-    description: "Host file supplying the secret contents.",
+  content: Schema.optionalKey(EnvironmentValue).annotateKey({
+    description:
+      "Secret contents as a secret store reference such as ${secret:NAME}, or text around references. Set exactly one of content, file, and environment.",
   }),
-  environment: Schema.optionalKey(Schema.String).annotateKey({
-    description: "Host environment variable supplying the secret contents.",
+  file: Schema.optionalKey(NotCredentialText).annotateKey({
+    description:
+      "Host file supplying the secret contents, relative to the app root and read when a container starts or an image is built.",
+  }),
+  environment: Schema.optionalKey(NotCredentialText).annotateKey({
+    description:
+      "Host environment variable supplying the secret contents, read when a container starts or an image is built.",
   }),
   external: Schema.optionalKey(Schema.Boolean).annotateKey({
-    description: "Use an existing runtime secret instead of creating it from a file or environment variable.",
+    description:
+      "Compose's marker for a secret the container engine already holds. Lando does not read those and refuses true; set content, file, or environment instead.",
   }),
-  name: Schema.optionalKey(Schema.String).annotateKey({
-    description: "Runtime secret name, independent of the key services use to reference it.",
+  name: Schema.optionalKey(NotCredentialText).annotateKey({
+    description:
+      "Accepted for Compose compatibility and has no effect. Services and builds use the key of this entry.",
   }),
-}).annotate({ [SchemaNotCredentialAnnotationId]: true });
+});
 export type ComposeSecretConfig = typeof ComposeSecretConfig.Type;
 
 export { SshAgentConfig } from "./agent-forwarding.ts";
@@ -1270,9 +1232,7 @@ export const COMPOSE_TOP_LEVEL_KEYS = [
   "networks",
   "configs",
   "secrets",
-  "include",
 ] as const;
-export const COMPOSE_DEPRECATED_TOP_LEVEL_KEYS = ["version"] as const;
 export const COMPOSE_EXTENSION_TOP_LEVEL_PATTERN = "x-*" as const;
 export const COMPOSE_TOP_LEVEL_ACCEPTED_DISPLAY = `${COMPOSE_TOP_LEVEL_KEYS.join(", ")}, ${COMPOSE_EXTENSION_TOP_LEVEL_PATTERN}`;
 
@@ -1295,37 +1255,44 @@ const ComposeNamedNetworkConfig = Schema.Union([ComposeNamedResourceConfig, Sche
   ),
 );
 
+/** `content` is left unannotated: under a secret-looking name it can be the secret. */
 const ComposeConfigConfig = Schema.Struct({
-  file: Schema.optionalKey(Schema.String).annotateKey({
+  file: Schema.optionalKey(NotCredentialText).annotateKey({
     description: "Host file whose contents are mounted as a config by services that reference it.",
   }),
-  external: Schema.optionalKey(Schema.Boolean).annotateKey({
-    description: "Reference a runtime-managed config instead of reading a project file.",
+  content: Schema.optionalKey(Schema.String).annotateKey({
+    description:
+      "Text of the config, at most 64 KiB, instead of a host file; {{ ... }} expressions work, and secret references are refused.",
   }),
-  name: Schema.optionalKey(Schema.String).annotateKey({
-    description: "Runtime config name, independent of the key services use to reference it.",
+  external: Schema.optionalKey(Schema.Boolean).annotateKey({
+    description:
+      "Compose's marker for a config the container engine already holds. Lando does not read those and refuses true; set content or file instead.",
+  }),
+  name: Schema.optionalKey(NotCredentialText).annotateKey({
+    description: "Accepted for Compose compatibility and has no effect. Services use the key of this entry.",
   }),
 });
 
 const primaryServiceDescription =
   "Default service for exec (including ssh), tooling and event steps without a service, and share. If omitted, use the only service or, in a multi-service app, the service named web if present.";
 
+const AppName = Schema.String.check(
+  Schema.isPattern(/\S/u, {
+    message: "The app name is empty.",
+  }),
+).annotate({
+  description:
+    "User-facing app name. Defaults to the name of the app's folder. Runtime identity is a lowercase ASCII slug: non-alphanumeric runs become one hyphen, edge hyphens are removed, and the result is capped at 57 characters so the lando-<slug> network label stays within DNS's 63-character limit. Names with no ASCII alphanumeric characters use a stable app-root hash. The slugs global, global-<16 hex digits>, and scratch-<name>-<6 hex digits> are reserved for Lando.",
+});
+
 /**
  * LandofileShape — the authored Landofile shape.
  * Excludes fields not modeled here: keys:, plugins:, pluginDirs:.
  */
 const LandofileShapeBase = Schema.Struct({
-  name: Schema.optionalKey(
-    Schema.String.annotate({
-      description:
-        "User-facing app name. Runtime identity is a lowercase ASCII slug: non-alphanumeric runs become one hyphen, edge hyphens are removed, and the result is capped at 57 characters so the lando-<slug> network label stays within DNS's 63-character limit. Names with no ASCII alphanumeric characters use a stable app-root hash.",
-    }),
-  ),
-  runtime: Schema.optionalKey(Schema.Literal(4)).annotateKey({
-    description: "Explicitly select Landofile runtime version 4.",
-  }),
+  name: Schema.optionalKey(AppName),
   lando: Schema.optionalKey(
-    Schema.String.pipe(
+    Schema.String.annotate({ expected: 'a quoted version range such as "^4"' }).pipe(
       Schema.check(
         Schema.makeFilter(isNpmSemverRange, {
           message: 'lando must be a valid npm semver range such as ">=4.1 <5", "^4", or "4.x".',
@@ -1348,41 +1315,44 @@ const LandofileShapeBase = Schema.Struct({
     description:
       "Per-app top-level command alias remapping and disablement policy, layered over the global commandAliases.",
   }),
-  agentEnv: Schema.optionalKey(Schema.Boolean).annotateKey({
-    description:
-      "Set false to opt out of forwarding host agent environment variables to this app's exec and tooling commands.",
-  }),
-  version: Schema.optionalKey(Schema.String).annotateKey({
-    description:
-      "Compose file version metadata retained for compatibility; use runtime to select the Lando runtime.",
+  agentEnv: Schema.optionalKey(AppAgentEnvConfig).annotateKey({
+    description: "Which host agent environment variables this app's commands receive.",
   }),
   includes: Schema.optionalKey(layerMerge(Schema.Array(IncludeEntry), REPLACE)).annotateKey({
     description: "Local or pinned remote fragments to load and merge before this Landofile's own settings.",
   }),
-  include: Schema.optionalKey(Schema.Array(Schema.String)).annotateKey({
-    description: "Compose shorthand: local paths or source strings for fragments to include during loading.",
-  }),
-  remotes: Schema.optionalKey(Schema.Record(Schema.String, RemoteConfig)).annotateKey({
-    description: "Named data sources and destinations available to app data-transfer commands.",
-  }),
-  sync: Schema.optionalKey(Schema.Record(Schema.String, DatasetBinding)).annotateKey({
+  remotes: Schema.optionalKey(Schema.Record(Schema.String, RemoteConfig).annotate(userNamedKeys)).annotateKey(
+    {
+      description: "Named data sources and destinations available to app data-transfer commands.",
+    },
+  ),
+  sync: Schema.optionalKey(Schema.Record(Schema.String, DatasetBinding).annotate(userNamedKeys)).annotateKey({
     description: "Named dataset bindings that select the service and path for app data transfers.",
   }),
-  volumes: Schema.optionalKey(Schema.Record(Schema.String, ComposeNamedResourceConfig)).annotateKey({
+  volumes: Schema.optionalKey(
+    Schema.Record(Schema.String, ComposeNamedResourceConfig).annotate(userNamedKeys),
+  ).annotateKey({
     description: "Named volumes that services can reference in their volume mounts.",
   }),
-  networks: Schema.optionalKey(Schema.Record(Schema.String, ComposeNamedNetworkConfig)).annotateKey({
+  networks: Schema.optionalKey(
+    Schema.Record(Schema.String, ComposeNamedNetworkConfig).annotate(userNamedKeys),
+  ).annotateKey({
     description: "Named networks that services can join in addition to the app network.",
   }),
-  configs: Schema.optionalKey(Schema.Record(Schema.String, ComposeConfigConfig)).annotateKey({
+  configs: Schema.optionalKey(
+    Schema.Record(Schema.String, layerMerge(ComposeConfigConfig, REPLACE)),
+  ).annotateKey({
     description: "Named Compose configs that services can reference and mount.",
   }),
-  secrets: Schema.optionalKey(Schema.Record(Schema.String, ComposeSecretConfig)).annotateKey({
-    description: "Named Compose secrets that services can reference and mount.",
+  secrets: Schema.optionalKey(
+    Schema.Record(Schema.String, layerMerge(ComposeSecretConfig, REPLACE)),
+  ).annotateKey({
+    description:
+      "Named secrets that services can read from files. An entry replaces the same entry from a lower layer.",
   }),
   serviceDefaults: Schema.optionalKey(LandofileServiceDefaults).annotate({
     description:
-      "Cross-service defaults for this app. serviceDefaults.env_file loads app-root-relative env files into every service of this app, below each service's own env_file and environment.",
+      "Cross-service defaults for this app. serviceDefaults.env_file loads app-root-relative env files into every service of this app, below each service's own env_file and environment. tls.ca.inherit and outboundProxy.inherit apply to every type: lando service that does not set its own.",
   }),
   sshAgent: Schema.optionalKey(SshAgentConfig).annotate({
     description: "App SSH-agent forwarding policy, overriding global settings per field.",
@@ -1395,18 +1365,15 @@ const LandofileShapeBase = Schema.Struct({
   }),
   services: Schema.optionalKey(
     propertyNameCheckedRecord(
-      Schema.Record(ServiceName, ServiceConfigDecode),
+      Schema.Record(ServiceName, ServiceConfigDecode).annotate(userNamedKeys),
       indexedPropertyNameCheck(
         HOST_ALIAS_NAME_PATTERN,
         "Expected a service key with dot-separated labels of letters, digits, hyphens, or underscores, without leading or trailing hyphens (at most 63 characters per label and 253 total).",
       ),
     ),
   ).annotateKey({ description: "Services to build and run, keyed by service name." }),
-  proxy: Schema.optionalKey(
-    Schema.Record(ServiceName, layerMerge(Schema.Array(RouteInput), ROUTE_MERGE)),
-  ).annotateKey({ description: "Router routes keyed by the names of their target services." }),
   router: Schema.optionalKey(RouterConfig).annotate({
-    description: "App-authored shared-router bind address and port policy.",
+    description: "App policy for the shared router: whether to use it, and which host ports to prefer.",
   }),
   providers: Schema.optionalKey(ProviderExtensionConfig).annotateKey({
     description: "Provider-specific app settings, keyed by runtime provider id.",
@@ -1414,25 +1381,34 @@ const LandofileShapeBase = Schema.Struct({
   toolingDefaults: Schema.optionalKey(ToolingDefaultsShape).annotate({
     description: "App-wide service, directory, environment, and variable defaults for tooling tasks.",
   }),
-  tooling: Schema.optionalKey(Schema.Record(Schema.String, ToolingTaskInput)).annotateKey({
+  tooling: Schema.optionalKey(
+    Schema.Record(Schema.String, ToolingTaskInput).annotate(userNamedKeys),
+  ).annotateKey({
     description: "Named app commands exposed through Lando's tooling dispatcher.",
   }),
   events: Schema.optionalKey(LandofileEvents),
-  toolingIncludes: Schema.optionalKey(Schema.Record(Schema.String, ToolingIncludeShape)).annotate({
-    description:
-      "Shorthand map of tooling-fragment includes keyed by include namespace; equivalent to includes: entries with kind: tooling.",
-  }),
 });
 
-export const LandofileShape = LandofileShapeBase.pipe((self) =>
-  Schema.StructWithRest(self, [Schema.Record(Schema.TemplateLiteral(["x-", Schema.String]), Schema.Unknown)]),
-)
+const ExtensionKeys = Schema.Record(Schema.TemplateLiteral(["x-", Schema.String]), Schema.Unknown);
+
+export const LandofileShape = LandofileShapeBase.pipe((self) => Schema.StructWithRest(self, [ExtensionKeys]))
   .pipe(Schema.annotateEncoded({ landoAuthoredInput: "LandofileShape" }))
   .annotate({
     description:
       "Resolved Landofile configuration for an application, including its identity, services, networks, storage, tooling and events. This is the canonical runtime configuration shape, not a single authored overlay or an observed application.",
   });
 export type LandofileShape = typeof LandofileShape.Type;
+
+/** A loaded Landofile document, in its runtime form: loading always settles the app's name. */
+export const NamedLandofile = Schema.toType(
+  LandofileShapeBase.mapFields((fields) => ({ ...fields, name: AppName })).pipe((self) =>
+    Schema.StructWithRest(self, [ExtensionKeys]),
+  ),
+).annotate({
+  description:
+    "A loaded Landofile document in its runtime form. It is a LandofileShape whose name is always present, because loading gives an app without an authored name its folder's name.",
+});
+export type NamedLandofile = typeof NamedLandofile.Type;
 
 export const defineLandofile = <T extends import("./landofile-overlay.ts").LandofileOverlayInput>(
   value: T,

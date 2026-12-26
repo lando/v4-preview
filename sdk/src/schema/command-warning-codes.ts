@@ -1,5 +1,6 @@
 import { Record, Schema } from "effect";
 
+import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import type { ScanFailureCause } from "./networking.ts";
 import type { ValidationIssue } from "./validation-issue-schema.ts";
 
@@ -7,13 +8,16 @@ import type { ValidationIssue } from "./validation-issue-schema.ts";
 // Warning codes emitted by Lando and its bundled plugins
 // ============================================================================
 
+// A code can contain CREDENTIAL. What describes it is SDK documentation, not credential data.
+const Documentation = Schema.String.annotate({ [SchemaNotCredentialAnnotationId]: true });
+
 export const CommandWarningDescriptor = Schema.Struct({
-  summary: Schema.String.annotate({ description: "When Lando raises this warning." }),
-  remediation: Schema.String.annotate({ description: "What to do about the reported condition." }),
-  context: Schema.Record(Schema.String, Schema.String).annotate({
+  summary: Documentation.annotate({ description: "When Lando raises this warning." }),
+  remediation: Documentation.annotate({ description: "What to do about the reported condition." }),
+  context: Schema.Record(Schema.String, Documentation).annotate({
     description: "Context keys this warning can carry, with the meaning of each value.",
   }),
-  owner: Schema.String.annotate({ description: "Package responsible for this warning." }),
+  owner: Documentation.annotate({ description: "Package responsible for this warning." }),
 }).annotate({
   identifier: "CommandWarningDescriptor",
   title: "Command warning descriptor",
@@ -48,6 +52,27 @@ const shutdownIdentity = {
 } as const;
 
 export const COMMAND_WARNING_CODES = {
+  LANDO_APP_FOLDER_RENAMED: {
+    summary:
+      "An app without a `name:` starts for the first time, and a folder beside it that no longer exists held an app whose data may remain, as after a folder rename.",
+    remediation:
+      "If you renamed that folder to this one, run `lando destroy`, then rename this folder back to keep using that data. Otherwise run `lando apps:gc` to see what the missing folders left behind.",
+    context: {
+      app: "App identifier.",
+      missingRoots: "Up to three missing app folders beside this one, separated by commas.",
+      missingRootCount: "Number of missing app folders beside this one.",
+    },
+    owner: "@lando/engine",
+  },
+  LANDO_APP_RECORD_NOT_REMOVED: {
+    summary:
+      "Lando could not remove a host-side record of a destroyed app, such as its certificates, private file-mount copies, caches, or logs.",
+    remediation: "Remove that path manually.",
+    context: {
+      path: "File or directory that remains, or the app folder a remaining file-sync record names.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_ARTIFACT_REFRESH_FAILED: {
     summary: "An image refresh failed and the service is using the local copy.",
     remediation: "Rebuild once the registry is reachable.",
@@ -75,6 +100,14 @@ export const COMMAND_WARNING_CODES = {
     remediation:
       "For a global app, move the steps to services.<name>.build.app. For a scratch app, keep them: they run when the user app starts.",
     context: { service: "Service that declares the build.prepare steps." },
+    owner: "@lando/engine",
+  },
+  LANDO_BUILD_PROXY_UNREACHABLE: {
+    summary:
+      "The configured proxy has a loopback address, which a build container cannot be assumed to reach, so image builds ran without it.",
+    remediation:
+      "Make the proxy listen on this machine's LAN address or on all interfaces, and set outboundProxy.http and outboundProxy.https to that LAN address. It then works for builds and for services.",
+    context: { proxy: "Comma-separated host and port of each proxy left out." },
     owner: "@lando/engine",
   },
   LANDO_BUILD_RESULT_NOT_RECORDED: {
@@ -116,6 +149,18 @@ export const COMMAND_WARNING_CODES = {
     context: configLocation,
     owner: "@lando/engine",
   },
+  LANDO_CONFIG_LINT_FINDINGS: {
+    summary:
+      "`lando app:config set`, `unset`, or `edit` saved the Landofile, and config lint reports problems in the app's configuration.",
+    remediation: "Fix the listed keys. Run `lando app:config:lint` to see every finding.",
+    context: {
+      file: "Landofile the command saved.",
+      severity:
+        "Severity of the listed findings: error for any part of the app, or warning at or under a changed key.",
+      total: "Number of findings of this severity, including any not listed.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_CONFIG_OTHER_SOURCE_INVALID: {
     summary: "A configuration repair can proceed, but another configuration source is invalid.",
     remediation: "Fix the other source named in the diagnostic.",
@@ -134,6 +179,18 @@ export const COMMAND_WARNING_CODES = {
     context: configLocation,
     owner: "@lando/engine",
   },
+  LANDO_CONFIG_VARIANT_OVERRIDE: {
+    summary: "A Landofile variant overrides the edited key when its condition matches.",
+    remediation: "Edit the variant selector to change the value in that case.",
+    context: { path: "Requested key.", selector: "Overriding variant selector." },
+    owner: "@lando/engine",
+  },
+  LANDO_CONFIG_VARIANT_TARGET: {
+    summary: "The service being edited is defined in one Landofile variant only.",
+    remediation: "Use the reported selector to address that variant explicitly.",
+    context: { path: "Requested key.", selector: "Selected variant key." },
+    owner: "@lando/engine",
+  },
   LANDO_CRUN_EXEC_DENIED: {
     summary:
       "Rootless Podman before 6.2.1 with crun 1.31 or newer cannot exec when its service inherits a raised oom_score_adj.",
@@ -149,8 +206,12 @@ export const COMMAND_WARNING_CODES = {
   LANDO_DATABASE_ADMIN_SEED_UNAVAILABLE: {
     summary: "Lando could not read or initialize its private database administrator seed.",
     remediation:
-      "Check ownership and permissions on db-admin/key.v1 in your Lando data directory, or restore the original seed. Do not replace an existing seed.",
-    context: {},
+      "Follow the reported fix for the reported path, or restore the original seed from backup. Do not replace an existing seed.",
+    context: {
+      reason:
+        "Why Lando refused the seed storage: world-writable, shared-group-writable, group-unproven, foreign-owner, not-directory, symlink, unreadable, insecure-mode, not-regular-file, or acl-unverified; missing when the seed is absent, or unavailable when the seed writer could not run.",
+      path: "Redacted path the seed writer refused or could not use.",
+    },
     owner: "@lando/engine",
   },
   LANDO_DATABASE_CREATED_ON_EXISTING_STORAGE: {
@@ -193,6 +254,17 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_DATABASE_MIGRATION_NOTES: {
+    summary: "Moving a database's data to another version left something out.",
+    remediation:
+      "Check whether the app needs what the warning names, and set it again for the new version. The restore point, if there is one, has the old data.",
+    context: {
+      service: "Database service name.",
+      from: "Version the data came from.",
+      to: "Version the data is in now.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_DATABASE_MISSING: {
     summary: "The configured database is not accessible to the checked login on a custom image or launcher.",
     remediation: "Restore the previous database name or grant that login access in your image.",
@@ -200,8 +272,9 @@ export const COMMAND_WARNING_CODES = {
     owner: "@lando/engine",
   },
   LANDO_DATABASE_VERSION_UNVERIFIED: {
-    summary: "Lando could not verify the database version on an upgrade volume.",
-    remediation: "Check the reported reason before relying on the database version for an upgrade.",
+    summary: "Lando could not tell whether a database's data and its image have the same version.",
+    remediation:
+      "Check the reported reason, and confirm that the data matches the selected database version.",
     context: { service: "Database service name.", reason: "Why the version could not be verified." },
     owner: "@lando/engine",
   },
@@ -232,6 +305,18 @@ export const COMMAND_WARNING_CODES = {
     context: { service: "Service left running.", dependencies: "Comma-separated stopped dependencies." },
     owner: "@lando/engine",
   },
+  LANDO_DOCKER_PLAINTEXT_ENDPOINT: {
+    summary:
+      "The Docker provider reaches its engine over unencrypted TCP at an address other than localhost or a loopback IP, so anyone who can reach that address controls the engine.",
+    remediation:
+      "Use a local socket, or connect with TLS: set DOCKER_TLS_VERIFY=1 and DOCKER_CERT_PATH, or select a Docker context that stores the engine's CA and a client certificate.",
+    context: {
+      endpoint: "Engine endpoint, without credentials or a proxy prefix.",
+      source: "What selected the endpoint: DOCKER_HOST, option, context, or a test socket variable.",
+      contextName: "Docker context name, when a context selected the endpoint.",
+    },
+    owner: "@lando/provider-docker",
+  },
   LANDO_DOTENV_NOT_WRITTEN: {
     summary:
       "A scratch or global app declares a dotenv file, but Lando writes service dotenv files only for user apps.",
@@ -241,6 +326,33 @@ export const COMMAND_WARNING_CODES = {
       file: "App-relative dotenv file the service declares.",
     },
     owner: "@lando/engine",
+  },
+  LANDO_DUMP_ADJUSTMENTS_STOPPED: {
+    summary:
+      "Lando stopped adjusting a MySQL or MariaDB dump at a statement it cannot follow, so that statement and everything after it go to the server as written.",
+    remediation:
+      "Nothing to do if the load succeeds. If it fails on a DEFINER clause, a replication statement, a collation, or a SQL mode after that byte, fix it in the dump. Then restore the snapshot the failure names, if any, and load the dump with lando db:import.",
+    context: {
+      service: "Database service name.",
+      reason:
+        "unknown-statement, session-change, unknown-charset, ambiguous-quote, dollar-quote, client-command, or statement-too-large.",
+      byte: "Position of the statement in the uncompressed dump, counted from 1.",
+    },
+    owner: "@lando/sql",
+  },
+  LANDO_DUMP_COLLATION_REPLACED: {
+    summary:
+      "A MySQL or MariaDB dump names a collation the target server does not have, so Lando loads it with the closest one it knows there. Some text can sort or compare differently.",
+    remediation:
+      "Check sorting and unique keys on text columns if the app depends on them, or import into a database that has the original collation.",
+    context: {
+      service: "Database service name.",
+      from: "Collation named in the dump.",
+      to: "Collation used instead.",
+      basis: "alias when MariaDB maps one name to the other, otherwise approximation.",
+      count: "Number of places changed.",
+    },
+    owner: "@lando/sql",
   },
   LANDO_ENGINE_RECORDS_FORGOTTEN: {
     summary: "Lando forgot an app's records for an engine without removing resources from that engine.",
@@ -281,14 +393,43 @@ export const COMMAND_WARNING_CODES = {
   },
   LANDO_EVENT_STEP_SKIPPED: {
     summary:
-      "A project event step that runs before Lando stops, restarts, rebuilds, or destroys the app was skipped because its service was not running, or an ephemeral post-stop step was skipped because destroy had already removed its service.",
-    remediation: "Start the service before the command when the step must run, or run the step on the host.",
+      "A project event step that runs before Lando stops, restarts, rebuilds, or destroys the app was skipped because its service was not running, the app has no such service, its `service` expression could not be resolved or chose `:host`, or an ephemeral post-stop step was skipped because destroy had already removed its service.",
+    remediation:
+      "Start the service before the command when the step must run, change `service` to one the app has, or run the step on the host.",
     context: {
       app: "App identifier.",
       event: "Lifecycle event name.",
       index: "Zero-based step index in the Landofile event.",
-      service: "Service the step targets.",
-      status: "Observed service state, such as absent or exited.",
+      service:
+        "Service the step targets. When Lando can't use the step's `service`: the expression for `unresolved-service`, and empty for `removed`.",
+      status:
+        "Observed service state, such as absent or exited; `unknown-service` when the app has no such service; `unresolved-service` when the step's `service` has no value, or an expression chose `:host`, which only text may do.",
+    },
+    owner: "@lando/engine",
+  },
+  LANDO_EVENT_TARGET_INVALID: {
+    summary:
+      "A project event step names a service, task, or command the app does not have, a task that is disabled or needs approval, or input its command refuses, so the step will fail when its event runs.",
+    remediation:
+      "Change the step as the warning says. Run `lando app:config:lint` to see each finding with its file and line.",
+    context: {
+      path: "Landofile that declares the step.",
+      event: "Event name.",
+      index: "Zero-based step index in the Landofile event.",
+      target: "Service, task, or command the step names, or the flag or argument its command refuses.",
+      reason:
+        "Why the step will fail: unknown-service, unknown-task, unknown-command, disabled-task, refused-command, needs-yes, unknown-input, missing-input, input-type, input-option, or raw-input.",
+    },
+    owner: "@lando/engine",
+  },
+  LANDO_EXEC_CONTAINER_ENDED: {
+    summary:
+      "The container run an exec belonged to ended while the command was running, so the kernel killed the command with it.",
+    remediation:
+      "Check the service logs with `lando logs -s <service>` to see why the container stopped or restarted.",
+    context: {
+      service: "Service whose container run ended while the command was running.",
+      state: "Container state the provider observed after that run ended.",
     },
     owner: "@lando/engine",
   },
@@ -302,6 +443,33 @@ export const COMMAND_WARNING_CODES = {
       issue: "Specific framework environment shadowing hazard detected.",
       name: "Environment variable name involved.",
       file: "Project file that conflicts with the container environment, when applicable.",
+    },
+    owner: "@lando/engine",
+  },
+  LANDO_GIT_GLOBAL_IGNORE_NOT_WRITTEN: {
+    summary: "Setup could not safely update your global Git ignore file.",
+    remediation: "Follow the reported fix for the reason and path, then rerun `lando setup`.",
+    context: {
+      reason:
+        "Why setup did not finish the update: an unsafe target reason (such as world-writable, shared-group-writable, symlink, or relative-path), the same revalidation reason when the file became unsafe before the write committed, commit-refused when the file changed under Lando, write-failed when the write failed before publication, or sync-failed when the file was published but its directory could not be flushed.",
+      path: "Offending global Git ignore path or entry, when known.",
+      mode: "Octal permission bits of the offending path, when known.",
+      targetPath:
+        "Resolved global Git ignore file the user should edit by hand when Lando cannot edit it itself, when known.",
+      missing:
+        "Comma-separated global Git ignore rules Lando could not apply and that must be added to `targetPath` by hand.",
+    },
+    owner: "@lando/core",
+  },
+  LANDO_GIT_WORKTREE_UNLISTED: {
+    summary:
+      "The app folder is a Git worktree that its repository lists in a different folder, so Lando doesn't mount the repository and git fails in the app's containers.",
+    remediation:
+      "If the named repository is the right one and the folder was moved, run `git worktree repair` in the app folder on the host, then start the app again.",
+    context: {
+      app: "App identifier.",
+      folder: "Host folder that holds the worktree.",
+      repository: "Git directory the folder's `.git` file names.",
     },
     owner: "@lando/engine",
   },
@@ -325,6 +493,16 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_HOST_CHANGE_FAILED: {
+    summary: "An approved host change did not complete.",
+    remediation:
+      "Follow the reported reason and manual commands, then rerun `lando setup` to retry the change.",
+    context: {
+      change: "Host change identifier.",
+      reason: "Why the approved change did not complete.",
+    },
+    owner: "@lando/core",
+  },
   LANDO_HOST_CHANGE_SKIPPED: {
     summary: "A recommended host change was not approved.",
     remediation: "To apply it, approve the change in a terminal or use the manual instructions.",
@@ -336,6 +514,19 @@ export const COMMAND_WARNING_CODES = {
     remediation: "Apply the suggested syntax change and run `lando app:config:lint` to see all findings.",
     context: { path: "Configuration path of the host command." },
     owner: "@lando/engine",
+  },
+  LANDO_IMAGE_VOLUME_UNMAPPED: {
+    summary:
+      "A service has a volume that lasts only as long as its container, usually because its image declares a VOLUME path that neither your Landofile nor the service type gives storage. Files there can be lost when the container is replaced or removed.",
+    remediation:
+      "If the warning shows a `storage:` entry, add it to your Landofile before you store anything important. Adding it doesn't move existing files. If the data can be recreated, change nothing.",
+    context: {
+      service: "Affected service.",
+      target: "Path inside the container.",
+      action:
+        "What Lando was about to do: created when the service's new container will keep files at the path only for its own lifetime, or replaced when the container being removed had such a volume.",
+    },
+    owner: "@lando/container-runtime",
   },
   LANDO_LOCAL_CA_UNTRUSTED: {
     summary:
@@ -355,6 +546,17 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_LOG_SOURCES_SKIPPED: {
+    summary:
+      "The provider cannot read log files inside containers, so a logs command skipped optional file sources.",
+    remediation:
+      "Make the service write the log to stdout or stderr, or run the app on a provider that can read log files inside containers.",
+    context: {
+      provider: "Provider that cannot read the files.",
+      sources: "Comma-separated `service:source` pairs that were skipped.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_MACHINE_OWNERSHIP_UNVERIFIED: {
     summary: "Unrecognized provider setup state prevents Lando from proving it created an existing machine.",
     remediation:
@@ -368,6 +570,13 @@ export const COMMAND_WARNING_CODES = {
     remediation: "Read the message and follow the publisher's advice.",
     context: {},
     owner: "@lando/engine",
+  },
+  LANDO_NETWORK_CA_NOT_SHARED: {
+    summary:
+      "The network re-signs HTTPS with a certificate authority this computer trusts, but Lando does not give it to containers and image builds.",
+    remediation: "Run `lando setup --yes`, or run `lando setup` in a terminal and answer yes.",
+    context: { ca: "Name of the certificate authority." },
+    owner: "@lando/core",
   },
   LANDO_NODE_PACKAGE_MANAGER_STALE: {
     summary:
@@ -423,6 +632,39 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_PLUGIN_COMMAND_DESTRUCTIVE_UNDECLARED: {
+    summary: "A plugin authoring command found an apparently destructive command without a declared policy.",
+    remediation:
+      "Set `destructive` on the command in `package.json#landoPlugin.contributes.commands`, or set it to false if the command is not destructive.",
+    context: { commandId: "Canonical id of the command with no declared policy." },
+    owner: "@lando/core",
+  },
+  LANDO_PROCESS_USER_CHANGED: {
+    summary:
+      "An applied service starts its main process as the realized project user instead of the image's default user.",
+    remediation:
+      "If the command needs root, set services.<name>.user: root. For a scheduled job, set the job's user: instead; for a derived worker, the source's user: (which changes both) or a standalone service.",
+    context: {
+      service: "Service whose main process identity changed.",
+      from: "Previous process identity source (image).",
+      to: "New project user, as an account name or numeric <uid>:<gid> pair.",
+    },
+    owner: "@lando/engine",
+  },
+  LANDO_PROVIDER_NOT_OBSERVED: {
+    summary:
+      "Lando could not ask a provider which apps are running, so `lando list` shows them as `unknown`.",
+    remediation: "Run `lando doctor` to check the provider, then rerun `lando list`.",
+    context: { providerId: "Provider that could not be asked." },
+    owner: "@lando/engine",
+  },
+  LANDO_PROXY_NOT_SHARED: {
+    summary: "This computer uses a proxy, and no setting says whether app containers may use it too.",
+    remediation:
+      "Run `lando config set serviceDefaults.outboundProxy.inherit true` to let app containers use it, or `lando config set serviceDefaults.outboundProxy.inherit false` to keep it out of them. Containers can read any username or password in the proxy URL.",
+    context: { proxy: "Proxy host and port, without credentials." },
+    owner: "@lando/core",
+  },
   LANDO_RAILS_DATABASE_CONFIG: {
     summary:
       "A Rails service's container environment or config/database.yml can send tests to the development database or disconnect Lando database commands from the Rails development database.",
@@ -444,6 +686,18 @@ export const COMMAND_WARNING_CODES = {
       sha256: "SHA-256 digest of the downloaded archive.",
     },
     owner: "@lando/core",
+  },
+  LANDO_RECIPE_OPTION_UNLISTED: {
+    summary: "A Landofile option does not match the current bundled recipe.",
+    remediation: "Check the option against the listed choices or type.",
+    context: { file: "Landofile containing the option.", option: "Recipe option name." },
+    owner: "@lando/engine",
+  },
+  LANDO_RECIPE_OPTION_UNUSED: {
+    summary: "An edited recipe option has no references in the loaded Landofile.",
+    remediation: "Edit the generated configuration directly.",
+    context: { option: "Recipe option name." },
+    owner: "@lando/engine",
   },
   LANDO_RECIPE_SOURCE_STALE: {
     summary:
@@ -480,11 +734,18 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine, @lando/container-runtime",
   },
+  LANDO_RESTORE_POINT_NOT_NEEDED: {
+    summary: "`--restore-point` named a snapshot, but the selected version could open the database's data.",
+    remediation:
+      "Nothing needs fixing. To replace the current data with that snapshot anyway, run `lando db:restore <id>`.",
+    context: { restorePoint: "Snapshot id that Lando did not use." },
+    owner: "@lando/core",
+  },
   LANDO_ROUTER_APP_NETWORK_FAILED: {
     summary:
       "The router could not update its membership of app networks, so public hostnames may not resolve, or may still resolve, from Lando containers.",
     remediation:
-      "Run `lando doctor` to check the runtime provider, then start an app again to retry. If the same network keeps failing, run `lando destroy` in the folder of the app that owns it, or `lando destroy --root <path>` if that folder is gone.",
+      "Run `lando doctor` to check the runtime provider, then start an app again to retry. If the same network keeps failing, run `lando destroy --keep-data` in the folder of the app that owns it, or `lando destroy --root <path> --keep-data` if that folder is gone.",
     context: {
       owner: "App whose operation triggered the update, or global for a global service operation.",
       networks: "Comma-separated app networks the router could not join, update or leave.",
@@ -551,6 +812,30 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_ROUTE_WILDCARD_TIE: {
+    summary:
+      "Two wildcard routes of an app match some of the same hosts but send them to different backends or through different filters, so which one answers is undefined.",
+    remediation:
+      "Change a hostname so the two routes stop overlapping, or give one route a longer path prefix.",
+    context: {
+      app: "App identifier.",
+      service: "Service the first route belongs to.",
+      hostname: "Hostname pattern of the first route.",
+      otherService: "Service the other route belongs to.",
+      otherHostname: "Hostname pattern of the other route.",
+      scheme: "Scheme both routes serve: http, https, or both.",
+      pathPrefix: "Path prefix both routes match.",
+    },
+    owner: "@lando/engine",
+  },
+  LANDO_RUN_OUTPUT_TRUNCATED: {
+    summary:
+      "Run output passed the 1 MiB or 1,024-write buffer limit while a prompt waited for an answer; Lando dropped the rest of this run's output.",
+    remediation:
+      "Answer the prompt sooner, or supply answers with flags or `--yes` so the command does not wait.",
+    context: {},
+    owner: "@lando/core",
+  },
   LANDO_SCRATCH_CLEANUP_FAILED: {
     summary: "Lando could not clean up a scoped scratch app when its session closed.",
     remediation: "Follow the scratch cleanup diagnostic.",
@@ -576,6 +861,15 @@ export const COMMAND_WARNING_CODES = {
     context: { scratch: "Scratch app identifier." },
     owner: "@lando/engine",
   },
+  LANDO_SCRATCH_VOLUME_RETAINED: {
+    summary: "A scratch app was kept because one of its volumes was replaced during removal.",
+    remediation: "Inspect the replaced volume, then run the command again.",
+    context: {
+      scratch: "Scratch app identifier.",
+      volume: "Native name of the replaced volume.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_SCRIPT_INVALID: {
     summary: "A script could not be loaded while Lando refreshed the app command cache.",
     remediation: "Run `lando app:config:lint`, fix the reported source, then retry your command.",
@@ -594,18 +888,22 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
-  LANDO_SERVICE_CERTIFICATES_NOT_REMOVED: {
-    summary: "Lando could not remove a service's generated certificate directory.",
-    remediation: "Remove that directory manually.",
-    context: { path: "Generated certificate directory." },
-    owner: "@lando/engine",
-  },
   LANDO_SERVICE_NOT_RESUMED: {
     summary:
       "Lando could not confirm that a service resumed and became ready after a failed SQLite operation.",
     remediation: "Run `lando start` to bring the service back.",
     context: { service: "Service whose return to readiness Lando could not confirm." },
     owner: "@lando/sql",
+  },
+  LANDO_SECRET_FILE_STALE: {
+    summary:
+      "A running service keeps the secret file it started with, and the file on this machine now differs.",
+    remediation: "Run `lando restart -s <service>` to give the service the current file.",
+    context: {
+      service: "Service that was left running.",
+      files: "Comma-separated names of the secrets whose files differ.",
+    },
+    owner: "@lando/engine",
   },
   LANDO_SERVICE_OOM_KILLED: {
     summary: "The runtime explicitly reported that the service container was OOMKilled.",
@@ -629,6 +927,7 @@ export const COMMAND_WARNING_CODES = {
       service: "Restarting service.",
       reason: "Readiness failure reason.",
       exitCode: "Last known exit code.",
+      restartCount: "Policy restart count the runtime reported for the container.",
       logTail: "Redacted tail of the service log.",
     },
     owner: "@lando/engine",
@@ -666,6 +965,17 @@ export const COMMAND_WARNING_CODES = {
     context: { question: "Question name." },
     owner: "@lando/core",
   },
+  LANDO_TEMPLATE_INDEX_UNAVAILABLE: {
+    summary:
+      "Lando could not load the reviewed template index, so the list shows the last downloaded copy or only bundled templates.",
+    remediation: "Fix the network, certificate, or `sources.indexUrl` problem the warning names, then retry.",
+    context: {
+      kind: "Kind of index failure, such as index-unavailable, index-response, index-url, or invalid-json.",
+      reason:
+        "Why the fetch failed, such as trust, connection-refused, timeout, or http-status. Absent when the fetch succeeded or never began.",
+    },
+    owner: "@lando/core",
+  },
   LANDO_TOOLING_INVALID: {
     summary: "A tooling task is unavailable while Lando refreshes the app command cache.",
     remediation: "Run `lando app:config:lint`, fix the reported source, then retry your command.",
@@ -684,6 +994,13 @@ export const COMMAND_WARNING_CODES = {
       reason:
         "Why the task loses the spelling: built-in-command-id, built-in-alias, built-in-command-name, reserved-token, namespace-head, plugin-command-id, or custom-alias.",
     },
+    owner: "@lando/engine",
+  },
+  LANDO_TRUST_INCOMPLETE: {
+    summary:
+      "`lando app:trust` approved the project's own host code but could not resolve the whole project, so the approval lacks the tasks that service types add.",
+    remediation: "Run `lando app:config:lint`, fix the errors it lists, then run `lando app:trust` again.",
+    context: { appRoot: "Root of the approved project.", reason: "What Lando could not resolve." },
     owner: "@lando/engine",
   },
   LANDO_URL_UNREACHABLE: {
@@ -729,6 +1046,19 @@ export const COMMAND_WARNING_CODES = {
     context: { omitted: "Number of additional warnings omitted." },
     owner: "@lando/sdk",
   },
+  LANDO_WORKER_NOT_STOPPED: {
+    summary:
+      "A host worker that served an app could not be stopped during `lando destroy`, so its record was kept.",
+    remediation:
+      "Run the same command again. If the warning repeats, end the process named in the reported record.",
+    context: {
+      app: "App identifier.",
+      root: "App root.",
+      worker: "Worker kind: host-proxy, ssh-agent, or gpg-agent.",
+      record: "Path of the worker's record.",
+    },
+    owner: "@lando/engine",
+  },
 } as const satisfies Readonly<Record<`LANDO_${string}`, CommandWarningDescriptor>>;
 
 export const CommandWarningCode = Schema.Union(
@@ -756,6 +1086,9 @@ type ConfigContext =
   | { readonly path: string; readonly layer: "default" | "env" | "host"; readonly file?: never };
 type ContextVariants = {
   LANDO_CONFIG_CONTROL_CHARACTER: ConfigContext;
+  LANDO_CONFIG_LINT_FINDINGS: ContextFor<"LANDO_CONFIG_LINT_FINDINGS"> & {
+    readonly severity: "error" | "warning";
+  };
   LANDO_CONFIG_UNKNOWN_KEY: ConfigContext;
   LANDO_EVENT_STEP_FAILED:
     | (Omit<ContextFor<"LANDO_EVENT_STEP_FAILED">, "chain"> & {
@@ -768,6 +1101,9 @@ type ContextVariants = {
         readonly source?: never;
         readonly index?: never;
       });
+  LANDO_IMAGE_VOLUME_UNMAPPED: ContextFor<"LANDO_IMAGE_VOLUME_UNMAPPED"> & {
+    readonly action: "created" | "replaced";
+  };
   LANDO_RESOURCES_SKIPPED:
     | (Omit<ContextFor<"LANDO_RESOURCES_SKIPPED">, "resources"> & { readonly resources?: never })
     | (Pick<ContextFor<"LANDO_RESOURCES_SKIPPED">, "app" | "provider" | "resources"> & {
@@ -787,17 +1123,26 @@ type ContextVariants = {
   LANDO_DATABASE_MISSING: LoginContext;
   LANDO_DATABASE_CREDENTIALS_REJECTED: LoginContext;
   LANDO_FRAMEWORK_ENV_SHADOWED: OptionalKeys<ContextFor<"LANDO_FRAMEWORK_ENV_SHADOWED">, "file">;
+  LANDO_GIT_GLOBAL_IGNORE_NOT_WRITTEN: OptionalKeys<
+    ContextFor<"LANDO_GIT_GLOBAL_IGNORE_NOT_WRITTEN">,
+    "path" | "mode" | "targetPath" | "missing"
+  >;
   LANDO_CA_TRUST_INCOMPLETE: OptionalKeys<ContextFor<"LANDO_CA_TRUST_INCOMPLETE">, "reason" | "location">;
   LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED: OptionalKeys<
     ContextFor<"LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED">,
     "kind" | "mutation" | "completed"
   >;
   LANDO_DATA_VOLUME_RECREATED: OptionalKeys<ContextFor<"LANDO_DATA_VOLUME_RECREATED">, "recordedEngine">;
+  LANDO_DOCKER_PLAINTEXT_ENDPOINT: OptionalKeys<ContextFor<"LANDO_DOCKER_PLAINTEXT_ENDPOINT">, "contextName">;
   LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED: OptionalKeys<
     ContextFor<"LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED">,
     "operation" | "recoverySnapshot"
   >;
-  LANDO_SERVICE_RESTARTING: OptionalKeys<ContextFor<"LANDO_SERVICE_RESTARTING">, "exitCode" | "logTail">;
+  LANDO_TEMPLATE_INDEX_UNAVAILABLE: OptionalKeys<ContextFor<"LANDO_TEMPLATE_INDEX_UNAVAILABLE">, "reason">;
+  LANDO_SERVICE_RESTARTING: OptionalKeys<
+    ContextFor<"LANDO_SERVICE_RESTARTING">,
+    "exitCode" | "restartCount" | "logTail"
+  >;
   LANDO_BUILD_OUTPUT_CLEANUP_FAILED:
     | (Omit<ContextFor<"LANDO_BUILD_OUTPUT_CLEANUP_FAILED">, "path"> & { readonly path?: never })
     | (Pick<ContextFor<"LANDO_BUILD_OUTPUT_CLEANUP_FAILED">, "provider" | "path"> & {

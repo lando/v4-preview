@@ -19,6 +19,9 @@ import { toolingIssue } from "./tooling-issues.ts";
 export type { ToolingInspection, ToolingNormalizationSource } from "./tooling-inspection.ts";
 export { toolingCompileResult } from "./tooling-inspection.ts";
 
+/** Environment names that carry `event.*` values into a host command. Projects may set these. */
+export const EVENT_DATA_ENV_PREFIX = "LANDO_EVENT_";
+
 export type ToolingServiceRef =
   | { readonly kind: "service"; readonly name: string }
   | { readonly kind: "flag"; readonly flag: string }
@@ -46,6 +49,8 @@ export interface NormalizedToolingTask {
   readonly disabled: boolean;
   readonly input: ToolingInputDeclaration;
   readonly wrapper: boolean;
+  /** Nothing runs the task without consent for that one invocation. */
+  readonly destructive: boolean;
   readonly steps: readonly NormalizedToolingStep[];
   readonly source?: { readonly path: string; readonly task: string };
 }
@@ -63,7 +68,8 @@ export const inspectToolingTask = (
   };
   const inspectEnv = (env: Environment | undefined, path: ValidationIssuePath) => {
     for (const key of Object.keys(env ?? {})) {
-      if (key === "LANDO" || key.startsWith("LANDO_")) report([...path, key], "reserved-env");
+      if (key === "LANDO" || (key.startsWith("LANDO_") && !key.startsWith(EVENT_DATA_ENV_PREFIX)))
+        report([...path, key], "reserved-env");
     }
   };
   inspectEnv(task.env, ["env"]);
@@ -71,6 +77,7 @@ export const inspectToolingTask = (
     if (Object.keys(task.flags ?? {}).length > 0 || Object.keys(task.args ?? {}).length > 0)
       report(["wrapper"], "wrapper-inputs");
     if (task.arguments === false) report(["wrapper"], "wrapper-arguments");
+    if (task.destructive === true) report(["wrapper"], "wrapper-destructive");
   }
   const serviceRef = (
     value: string | undefined,
@@ -151,6 +158,7 @@ export const inspectToolingTask = (
     disabled: task.disabled ?? false,
     input: input.success,
     wrapper: task.wrapper ?? false,
+    destructive: task.destructive ?? false,
     steps,
     ...provenance,
   });

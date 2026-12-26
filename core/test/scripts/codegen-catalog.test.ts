@@ -74,6 +74,7 @@ const expectedCatalogRows = [
   ["author-dependency-worker", "derived", "build-author-dependency-worker.ts", "repo"],
   ["build-guide-scenarios", "derived", "build-guide-scenarios.ts", "repo"],
   ["build-recipe-readmes", "derived", "build-recipe-readmes.ts", "repo"],
+  ["recipe-fixtures", "derived", "build-recipe-fixtures.ts", "repo", ["bundled-plugins", "bundled-recipes"]],
   [
     "bundled-plugins",
     "derived",
@@ -121,6 +122,7 @@ const expectedCatalogRows = [
     "repo",
     ["bundled-plugins", "setup-plugin-flags"],
   ],
+  ["config-key-candidates", "derived", "build-config-key-candidates.ts", "repo"],
   [
     "mcp-allowlist",
     "derived",
@@ -171,6 +173,7 @@ const expectedCatalogRows = [
   ],
   ["config-lint-rule-reference", "derived", "build-config-lint-rule-reference.ts", "repo"],
   ["warning-code-reference", "derived", "build-warning-code-reference.ts", "repo"],
+  ["php-extension-reference", "derived", "build-php-extension-reference.ts", "repo"],
   ["opentui-native-stubs", "derived", "build-opentui-native-stubs.ts", "repo"],
   ["php-base-images", "derived", "build-php-base-images.ts", "repo"],
 ] as const;

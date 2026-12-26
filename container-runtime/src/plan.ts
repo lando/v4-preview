@@ -31,6 +31,54 @@ const retainRecordedPrimary = (plan: AppliedAppPlan): AppliedAppPlan => {
 
 export { appliedPlanRecord };
 
+/**
+ * Merge two service-keyed records keeping the previous record's key order:
+ * incoming values replace in place, new keys append in incoming order, and
+ * carried keys stay where the previous record put them. A selected apply
+ * therefore never reorders `lando info` or the applied record (#3139).
+ */
+const mergeInPreviousOrder = <V>(
+  previous: Readonly<Record<string, V>>,
+  carried: Readonly<Record<string, V>>,
+  incoming: Readonly<Record<string, V>>,
+): Record<string, V> => {
+  const entries: Array<readonly [string, V]> = [];
+  const seen = new Set<string>();
+  const push = (name: string, value: V) => {
+    if (seen.has(name)) return;
+    seen.add(name);
+    entries.push([name, value]);
+  };
+  for (const name of Object.keys(previous)) {
+    if (Object.hasOwn(incoming, name)) push(name, incoming[name] as V);
+    else if (Object.hasOwn(carried, name)) push(name, carried[name] as V);
+  }
+  for (const [name, value] of Object.entries(carried)) push(name, value);
+  for (const [name, value] of Object.entries(incoming)) push(name, value);
+  return Object.fromEntries(entries);
+};
+
+/** `plan` with the authored networks only `other` names, so one teardown covers both definitions. */
+export const withAuthoredNetworksOf = <P extends AppPlanBase>(
+  plan: P,
+  other: AppPlanBase,
+  members?: ReadonlySet<string>,
+): P => {
+  const base = plan.networking ?? other.networking;
+  if (base === undefined) return plan;
+  const networks = plan.networking?.authoredNetworks ?? [];
+  const names = new Set(networks.map((network) => network.name));
+  const added = (other.networking?.authoredNetworks ?? []).filter(
+    (network) =>
+      !network.external &&
+      !names.has(network.name) &&
+      (members === undefined || Object.keys(network.members).some((name) => members.has(name))),
+  );
+  return added.length === 0
+    ? plan
+    : { ...plan, networking: { ...base, authoredNetworks: [...networks, ...added] } };
+};
+
 /** Retain earlier service metadata when a provider applies only a subset of the app. */
 export const mergeAppliedPlan = (
   previous: AppPlanBase | undefined,
@@ -91,7 +139,7 @@ export const mergeAppliedPlan = (
     carriedNames.has(name),
   );
   const merged = retainRecordedPrimary({
-    ...incoming,
+    ...withAuthoredNetworksOf(incoming, previous, carriedNames),
     routes,
     stores,
     fileSync,
@@ -100,10 +148,14 @@ export const mergeAppliedPlan = (
       : {
           fileSyncPolicy: {
             ...incoming.fileSyncPolicy,
-            services: { ...Object.fromEntries(carriedPolicies), ...incoming.fileSyncPolicy.services },
+            services: mergeInPreviousOrder(
+              previous.fileSyncPolicy?.services ?? {},
+              Object.fromEntries(carriedPolicies),
+              incoming.fileSyncPolicy.services,
+            ),
           },
         }),
-    services: { ...services, ...incoming.services },
+    services: mergeInPreviousOrder(previous.services, services, incoming.services),
   });
   if (previous.valueModel !== 1 && carried.length > 0) {
     const { valueModel: _valueModel, ...observed } = merged;

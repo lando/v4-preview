@@ -60,8 +60,7 @@ test.each([
         plannedApp: desired,
         appliedPlans: kind === "applied" ? [applied] : [],
         selectProvider: () => Effect.succeed(provider),
-        resolveAppliedPlan: () => Effect.succeed(kind === "applied" ? applied : undefined),
-        resolveTeardownEvidence: (root, app) => resolveTeardownEvidence(root, [provider], app),
+        appliedState: (root, app) => resolveTeardownEvidence(root, [provider], app),
       });
       const directories = [
         paths.hostProxyRunDir(app.id, root),
@@ -128,8 +127,9 @@ test.each([
           : {
               _tag: "Success",
               success: {
-                outcome: kind === "applied" ? "stopped" : "unchanged",
+                outcome: "unchanged",
                 servicesStopped: [],
+                runtimeState: "idle",
               },
             },
       );
@@ -137,7 +137,7 @@ test.each([
         (routeFailure ? [route, foreignRoute] : [foreignRoute]).toSorted(),
       );
       for (const directory of directories)
-        await expect(stat(directory)).rejects.toMatchObject({ code: "ENOENT" });
+        await expect(stat(join(directory, "credentials"))).rejects.toMatchObject({ code: "ENOENT" });
       expect(await Bun.file(join(foreign, "credentials")).text()).toBe("preserved");
       expect(
         harness.events

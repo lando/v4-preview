@@ -1,12 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { createStandaloneRedactor } from "@lando/redaction/service";
-import { fullRecipeMigratability, renderRecipeSnapshot } from "@lando/sdk/recipes";
+import { fullRecipeMigratability } from "@lando/sdk/recipes";
 import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
-import { Effect, Result, Schema } from "effect";
+import { Effect, Result } from "effect";
 import { contribMountTarget, contribSyncArgv } from "../../src/recipes/builtin/drupal-contrib/stack.ts";
 import { DRUPAL_CHROME_IMAGE } from "../../src/recipes/builtin/drupal-testing.ts";
-import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
+import { bundledSimpletestBaseUrl } from "../_support/drupal-testing.ts";
+import { expectResolvedSnapshot } from "../_support/recipe-output.ts";
 
 const {
   decomposer: drupalContribDecomposer,
@@ -35,10 +37,8 @@ const decompose = (options: Readonly<Record<string, unknown>>) =>
     decomposer.decompose({ producer: drupalContribProducer, options, secrets: {} } as RecipeDecomposeInput),
   );
 
-const authoringOf = (options: Readonly<Record<string, unknown>>) => {
-  const { recipe: _recipe, ...authoring } = Schema.decodeUnknownSync(
-    Schema.Record(Schema.String, Schema.Unknown),
-  )(decompose(options).fragment);
+const authoringOf = (options: Parameters<typeof decompose>[0]) => {
+  const { recipe: _recipe, ...authoring } = selectedFragment(decompose(options).fragment);
   return authoring;
 };
 
@@ -72,7 +72,8 @@ describe("drupal-contrib decomposition", () => {
     );
   });
 
-  test("returns the exact Apache authoring fragment when default options are supplied", () => {
+  test("returns the Apache authoring fragment and plans the appserver URL by default", async () => {
+    expect(await bundledSimpletestBaseUrl("drupal-contrib", defaults)).toBe("http://appserver:80");
     expect(decompose(defaults).provenance).toEqual({
       id: "drupal-contrib",
       version: "0.1.0",
@@ -83,7 +84,7 @@ describe("drupal-contrib decomposition", () => {
       tooling: Record<string, Record<string, unknown>>;
     };
     expect(config).toEqual({
-      runtime: 4,
+      lando: "^4",
       primary: "appserver",
       events: { "post-start": [{ task: "drupal-contrib-sync" }] },
       services: {
@@ -96,7 +97,7 @@ describe("drupal-contrib decomposition", () => {
           appMount: { target: contribAppMount },
           mounts: ["site:/app"],
           environment: {
-            SIMPLETEST_BASE_URL: "http://appserver:{{ service.port }}",
+            SIMPLETEST_BASE_URL: expect.any(String),
             SIMPLETEST_DB:
               '{{ startsWith(recipe.database, "postgres") ? "pgsql" : "mysql" }}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}',
             BROWSERTEST_OUTPUT_DIRECTORY: "/app/web/sites/simpletest/browser_output",
@@ -106,7 +107,7 @@ describe("drupal-contrib decomposition", () => {
           allowOverride: true,
           uploadDirs: ["sites/*/files"],
           port: 80,
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+          routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
         },
         database: { type: "{{ recipe.database }}" },
         chrome: chromeService,
@@ -138,7 +139,10 @@ describe("drupal-contrib decomposition", () => {
     });
   });
 
-  test("adds the nginx edge service and database-dependent SIMPLETEST_DB when nondefault options are supplied", () => {
+  test("adds the nginx edge service and database-dependent SIMPLETEST_DB when nondefault options are supplied", async () => {
+    expect(await bundledSimpletestBaseUrl("drupal-contrib", { ...alternatives, composer: "2" })).toBe(
+      "http://edge:80",
+    );
     const authoring = authoringOf(alternatives) as {
       services: Record<string, Record<string, unknown>>;
     };
@@ -148,7 +152,6 @@ describe("drupal-contrib decomposition", () => {
       via: "fpm",
       appMount: { target: contribAppMount },
       environment: {
-        SIMPLETEST_BASE_URL: "http://edge:{{ services.edge.port }}",
         SIMPLETEST_DB:
           '{{ startsWith(recipe.database, "postgres") ? "pgsql" : "mysql" }}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}',
       },
@@ -158,7 +161,7 @@ describe("drupal-contrib decomposition", () => {
       backend: "appserver",
       webroot: "/app/web",
       uploadDirs: ["sites/*/files"],
-      routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+      routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
       appMount: { target: contribAppMount },
       mounts: ["site:/app:ro"],
     });
@@ -208,11 +211,7 @@ describe("drupal-contrib decomposition", () => {
   });
 
   test.each([defaults, alternatives])(
-    "renders the same authoring data from the snapshot when options are %j",
-    (options) => {
-      expect(Result.getOrThrow(renderRecipeSnapshot(drupalContribSnapshot, options))).toEqual(
-        authoringOf(options),
-      );
-    },
+    "resolves the snapshot and generated app identically for %j",
+    (options) => expectResolvedSnapshot(drupalContribSnapshot, options, decompose(options)),
   );
 });

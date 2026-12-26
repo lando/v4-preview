@@ -9,13 +9,14 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
-import { Cause, Effect, Exit, Fiber, Option, Result, Schema, Stream } from "effect";
+import { Cause, Deferred, Duration, Effect, Exit, Fiber, Option, Result, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import type { EngineHttpRequest, PodmanApiClient } from "../src/engine-api.ts";
 import { PARKED_LABEL } from "../src/labels.ts";
+import { DEPENDENCY_GATE_OPERATION } from "../src/start-failure.ts";
 import { ownedNetworkInspection } from "./network-inspection-fixture.ts";
 import { installSupervisedExecFixture, supervisedExecFixtureOptions } from "./support/exec-supervision.ts";
-import { bringUp, commonContainerLabels, withServiceStartLogTail } from "./support/service-creation.ts";
+import { bringUp, commonContainerLabels, withServiceStartLogs } from "./support/service-creation.ts";
 
 const providerId = ProviderId.make("lando");
 
@@ -37,7 +38,10 @@ test("log-tail enrichment preserves listener evidence", () => {
     listener,
   });
   expect(
-    withServiceStartLogTail(error, { service: "db", lines: ["failure"], truncated: false }).listener,
+    withServiceStartLogs(error, {
+      logTail: { service: "db", lines: ["failure"], truncated: false },
+      findings: {},
+    }).listener,
   ).toEqual(listener);
 });
 const ctx = { providerId: "podman", remediation: "Run `lando setup` and retry.", env: {} } as const;
@@ -540,6 +544,7 @@ for (const { scenario, policy, host, terminal, unavailable } of healthyObservati
       expect(result).toMatchObject({
         failure: {
           _tag: "ServiceStartError",
+          operation: DEPENDENCY_GATE_OPERATION,
           service: "web",
           details: { dependencyUnavailable: { service: "db", gate: "db:healthy", reason: unavailable } },
         },
@@ -552,6 +557,7 @@ for (const { scenario, policy, host, terminal, unavailable } of healthyObservati
           `Expected an exited dependency to block startup with ServiceStartError, got ${Result.isFailure(result) ? result.failure : "success"}`,
         );
       }
+      expect(result.failure.operation).toBe(DEPENDENCY_GATE_OPERATION);
       expect(result.failure.details).toEqual({
         dependencyExit: {
           service: "db",
@@ -879,7 +885,11 @@ test("retains a pre-existing stopped container when a required gate fails", asyn
 test.each([
   { kind: "user", logs: "lando logs -s db", retry: "lando start" },
   { kind: "global", logs: "lando global:logs -s db", retry: "lando global:start" },
-  { kind: "scratch", logs: "lando scratch logs bring-up-order-app", retry: "retry the scratch command" },
+  {
+    kind: "scratch",
+    logs: "lando scratch:logs bring-up-order-app -s db",
+    retry: "retry the scratch command",
+  },
 ] as const)("healthy-gate remediation names the dependency for $kind apps", async ({ kind, logs, retry }) => {
   // Given: a required healthy gate whose dependency never becomes healthy.
   const base = planWithDependency(dependentNames.web, true);
@@ -1438,34 +1448,100 @@ const lifecycleRequests = (requests: ReadonlyArray<string>, container: string, i
 const selectedWeb = "lando-bring-up-order-app--web";
 const unselectedDb = "lando-bring-up-order-app--db";
 
-test("a selected consumer waits for a running unselected dependency's health without touching it", async () => {
-  // Given: only web is applied; db is running outside the selection and healthy.
-  const { full, selected } = unselectedDependencyCase("service_healthy", true);
-  const fake = makePodmanApi(0, [unselectedDb], [], [unselectedDb]);
-  const dbId = fake.ids.get(unselectedDb);
+test.each([false, true])(
+  "a selected consumer probes a dependency without touching it (earlier apply: %p)",
+  async (earlier) => {
+    // Given: only web is applied; db is running outside the selection and healthy.
+    const { full, selected } = unselectedDependencyCase("service_healthy", true);
+    const fake = makePodmanApi(0, [unselectedDb], [], [unselectedDb]);
+    const dbId = fake.ids.get(unselectedDb);
+    const continued: string[] = [];
 
-  // When
-  await Effect.runPromise(
-    bringUp(selected, {
-      api: fake.api,
-      ctx,
-      ...supervisedExecFixtureOptions(fake.api),
-      completionPlan: full,
-    }),
-  );
+    // When
+    await Effect.runPromise(
+      bringUp(selected, {
+        api: fake.api,
+        ctx,
+        ...supervisedExecFixtureOptions(fake.api),
+        completionPlan: full,
+        ...(earlier ? { activationServices: [dbName, dependentNames.web] } : {}),
+        continueHealthyDependency: ({ containerId }) =>
+          Effect.sync(() => {
+            continued.push(containerId);
+            return undefined;
+          }),
+      }),
+    );
 
-  // Then: db was probed before web started, and db itself was never started, stopped, or replaced.
-  const dbExec = fake.requests.indexOf(`POST /containers/${unselectedDb}/exec`);
-  const webStart = fake.requests.findIndex(
-    (request) =>
-      request.startsWith("POST /containers/") && request.endsWith("/start") && request.includes("web"),
-  );
-  expect(fake.execCommands).toEqual([["pg_isready"]]);
-  expect(dbExec).toBeGreaterThanOrEqual(0);
-  expect(webStart).toBeGreaterThan(dbExec);
-  expect(lifecycleRequests(fake.requests, unselectedDb, dbId)).toEqual([]);
-  expect(fake.ids.get(unselectedDb)).toBe(dbId);
-});
+    // Then: db was probed before web started, and db itself was never started, stopped, or replaced.
+    const dbExec = fake.requests.indexOf(`POST /containers/${unselectedDb}/exec`);
+    const webStart = fake.requests.findIndex(
+      (request) =>
+        request.startsWith("POST /containers/") && request.endsWith("/start") && request.includes("web"),
+    );
+    expect(fake.execCommands).toEqual([["pg_isready"]]);
+    expect(continued).toEqual(earlier ? [`id-${unselectedDb}-original`] : []);
+    expect(dbExec).toBeGreaterThanOrEqual(0);
+    expect(webStart).toBeGreaterThan(dbExec);
+    expect(lifecycleRequests(fake.requests, unselectedDb, dbId)).toEqual([]);
+    expect(fake.ids.get(unselectedDb)).toBe(dbId);
+  },
+);
+
+test.each(["exited", "missing", "restarting"])(
+  "an earlier healthy dependency is %s before admission",
+  async (state) => {
+    const { full, selected } = unselectedDependencyCase("service_healthy", true);
+    const fake = makePodmanApi(0, state === "missing" ? [] : [unselectedDb]);
+    const request = fake.api.request;
+    if (!request) throw new TypeError("Expected request transport");
+    const api = {
+      ...fake.api,
+      request: (input: EngineHttpRequest) =>
+        request(input).pipe(
+          Effect.map((response) => {
+            if (response.status !== 200 || input.path !== `/containers/${unselectedDb}/json`) return response;
+            if (state === "restarting") fake.running.add(unselectedDb);
+            return {
+              ...response,
+              body: JSON.stringify({
+                ...JSON.parse(response.body),
+                HostConfig: { RestartPolicy: { Name: "no" } },
+                State: { Running: false, Status: state, Restarting: state === "restarting", ExitCode: 7 },
+              }),
+            };
+          }),
+        ),
+    };
+    const result = await Effect.runPromise(
+      Effect.result(
+        bringUp(selected, {
+          api,
+          ctx,
+          ...supervisedExecFixtureOptions(api),
+          completionPlan: full,
+          activationServices: [dbName, dependentNames.web],
+        }),
+      ),
+    );
+    expect(lifecycleRequests(fake.requests, unselectedDb, fake.ids.get(unselectedDb))).toEqual([]);
+    if (state === "restarting") {
+      expect(result._tag).toBe("Success");
+      expect(fake.execCommands).toEqual([["pg_isready"]]);
+      return;
+    }
+    if (Result.isSuccess(result)) throw new TypeError("Expected failed gate");
+    expect(result.failure).toMatchObject({
+      _tag: "ServiceStartError",
+      service: "web",
+      details:
+        state === "missing"
+          ? { dependencyUnavailable: { service: "db", reason: "missing" } }
+          : { dependencyExit: { service: "db", status: "exited", exitCode: 7 } },
+    });
+    expect(result.failure.remediation).toContain("lando logs -s db");
+  },
+);
 
 test("a selected consumer is blocked by an unhealthy running unselected dependency", async () => {
   // Given
@@ -1631,7 +1707,7 @@ test("a stopped unselected dependency on a scratch app prescribes the scratch re
     _tag: "ServiceStartError",
     details: { dependencyStopped: { service: "db" } },
   });
-  expect(error.remediation).toContain("lando scratch logs bring-up-order-app");
+  expect(error.remediation).toContain("lando scratch:logs bring-up-order-app -s db");
   expect(error.remediation).toContain("retry the scratch command");
   expect(error.remediation).not.toContain("`lando start");
 });
@@ -1679,4 +1755,834 @@ test("a kept selected consumer probes no unselected dependency", async () => {
   expect(applied.services?.[dependentNames.web]?.action).toBe("kept");
   expect(fake.execCommands).toEqual([]);
   expect(fake.requests.some((request) => request.includes(unselectedDb))).toBe(false);
+});
+
+interface WatchDbState {
+  readonly state: Readonly<Record<string, unknown>>;
+  readonly restartCount?: number;
+  readonly policy?: string;
+}
+
+const watchGatePlan = (
+  restart: string | undefined,
+  readiness: {
+    readonly intervalSeconds?: number;
+    readonly retries?: number;
+    readonly executionTarget?: "service" | "host";
+  } = {},
+): AppPlan => {
+  const base = planWithDependency(dependentNames.web, true);
+  const db = base.services[dbName];
+  if (db === undefined) throw new TypeError("Expected database service");
+  const service = makeServicePlanFixture({
+    ...db,
+    ...(restart === undefined ? {} : { extensions: { compose: { restart } } }),
+    readiness: {
+      kind: "command",
+      command: ["pg_isready"],
+      intervalSeconds: readiness.intervalSeconds ?? 10,
+      timeoutSeconds: 5,
+      retries: readiness.retries ?? 2,
+      ...(readiness.executionTarget === undefined ? {} : { executionTarget: readiness.executionTarget }),
+    },
+  });
+  return makeAppPlanFixture({
+    ...base,
+    services: { ...base.services, [dbName]: service },
+    primaryService: base.primaryService,
+  });
+};
+
+const makeWatchGateApi = (
+  dbStates: ReadonlyArray<WatchDbState>,
+  waitExitCode: number | ReadonlyArray<number>,
+  waitDelayMs = 0,
+): {
+  readonly api: PodmanApiClient;
+  readonly counts: () => { waits: number; dbInspects: number };
+  readonly fake: ReturnType<typeof makePodmanApi>;
+} => {
+  const fake = makePodmanApi(0);
+  const request = fake.api.request;
+  if (request === undefined) throw new TypeError("Expected request transport");
+  const dbName = "lando-bring-up-order-app--db";
+  const waitExitCodes = typeof waitExitCode === "number" ? [waitExitCode] : waitExitCode;
+  let started = false;
+  let dbInspects = 0;
+  let waits = 0;
+  const api: PodmanApiClient = {
+    ...fake.api,
+    request: (input) => {
+      if (input.method === "POST" && input.path.endsWith("/wait")) {
+        waits += 1;
+        const exitCode = waitExitCodes[Math.min(waits - 1, waitExitCodes.length - 1)] ?? 0;
+        const response = Effect.succeed({ status: 200, body: String(exitCode) });
+        return waitDelayMs === 0
+          ? response
+          : Effect.sleep(Duration.millis(waitDelayMs)).pipe(Effect.andThen(response));
+      }
+      const dbId = fake.ids.get(dbName);
+      const dbInspect =
+        input.method === "GET" &&
+        input.path.endsWith("/json") &&
+        started &&
+        (input.path === `/containers/${dbName}/json` ||
+          (dbId !== undefined && input.path === `/containers/${dbId}/json`));
+      return request(input).pipe(
+        Effect.tap((response) =>
+          Effect.sync(() => {
+            if (
+              input.method === "POST" &&
+              input.path.endsWith("/start") &&
+              (input.path.includes("--db") || (dbId !== undefined && input.path.includes(dbId)))
+            )
+              started = true;
+            void response;
+          }),
+        ),
+        Effect.map((response) => {
+          if (!dbInspect || response.status !== 200) return response;
+          const planned = dbStates[Math.min(dbInspects, dbStates.length - 1)];
+          dbInspects += 1;
+          if (planned === undefined) return response;
+          const original = JSON.parse(response.body) as Record<string, unknown>;
+          return {
+            ...response,
+            body: JSON.stringify({
+              ...original,
+              ...(planned.restartCount === undefined ? {} : { RestartCount: planned.restartCount }),
+              ...(planned.policy === undefined
+                ? {}
+                : { HostConfig: { RestartPolicy: { Name: planned.policy } } }),
+              State: planned.state,
+            }),
+          };
+        }),
+      );
+    },
+  };
+  return { api, fake, counts: () => ({ waits, dbInspects }) };
+};
+
+test("a dependency exit watcher re-arms after an expected restart and fails promptly with the terminal exit", async () => {
+  // Given a dependency that restarts once in place and then exits for good.
+  const plan = watchGatePlan("on-failure");
+  const startedAt = "2026-11-23T21:00:10.500000000Z";
+  const restartedAt = "2026-11-23T21:00:11.000000000Z";
+  const { api, counts } = makeWatchGateApi(
+    [
+      {
+        state: { Status: "running", Running: true, StartedAt: startedAt },
+        restartCount: 0,
+        policy: "on-failure",
+      },
+      {
+        state: { Status: "running", Running: true, StartedAt: restartedAt },
+        restartCount: 1,
+        policy: "on-failure",
+      },
+      {
+        state: { Status: "exited", Running: false, ExitCode: 7, StartedAt: restartedAt },
+        restartCount: 1,
+        policy: "on-failure",
+      },
+    ],
+    [3, 7],
+  );
+  // When apply probes the healthy gate while the dependency restarts and then stops.
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(
+        Effect.result(
+          bringUp(plan, {
+            api,
+            ctx,
+            executeReadinessAttempt: () => Effect.succeed({ exitCode: 1, stdout: "", stderr: "" }),
+          }),
+        ),
+      );
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("11 seconds");
+      return yield* Fiber.join(fiber);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+  // Then the watcher re-armed once and settled the terminal exit before the probe budget ended.
+  expect(counts()).toMatchObject({ waits: 2 });
+  expect(Result.isFailure(result)).toBe(true);
+  if (Result.isFailure(result)) {
+    expect(result.failure).toMatchObject({
+      _tag: "ServiceStartError",
+      service: "web",
+      details: {
+        dependencyExit: {
+          service: "db",
+          gate: "db:healthy",
+          status: "exited",
+          exitCode: 7,
+          restartCount: 1,
+          previousExitCode: 3,
+        },
+      },
+    });
+    expect(result.failure.message).toContain(
+      "Dependency db exited with code 7 after 1 restart. Its previous exit code was 3. ",
+    );
+  }
+});
+
+test("a manually stopped dependency with a restart policy ends instead of re-arming", async () => {
+  // Given a restart: always dependency stopped by the user; its policy is an expectation, not proof.
+  const plan = watchGatePlan("always");
+  const startedAt = "2026-11-23T21:00:10.500000000Z";
+  const stopped = {
+    state: { Status: "exited", Running: false, ExitCode: 0, StartedAt: startedAt },
+    restartCount: 0,
+    policy: "always",
+  };
+  const { api, counts } = makeWatchGateApi([stopped, stopped, stopped], 0);
+  // When apply probes the healthy gate while the stopped container stays stopped.
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(
+        Effect.result(
+          bringUp(plan, {
+            api,
+            ctx,
+            executeReadinessAttempt: () => Effect.succeed({ exitCode: 1, stdout: "", stderr: "" }),
+          }),
+        ),
+      );
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("11 seconds");
+      return yield* Fiber.join(fiber);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+  // Then the watcher never re-arms and reports the observed terminal exit.
+  expect(counts().waits).toBe(1);
+  expect(Result.isFailure(result)).toBe(true);
+  if (Result.isFailure(result)) {
+    expect(result.failure).toMatchObject({
+      _tag: "ServiceStartError",
+      service: "web",
+      details: {
+        dependencyExit: { service: "db", gate: "db:healthy", status: "exited", exitCode: 0 },
+      },
+    });
+    expect(result.failure.message).toContain(
+      "Dependency db exited with code 0. Service web could not start because dependency gate db:healthy was not satisfied.",
+    );
+    expect(result.failure).not.toHaveProperty("details.dependencyExit.previousExitCode");
+  }
+});
+
+test("a long restarting backoff keeps watching past the quiet window and re-arms when the container runs again", async () => {
+  // Given a Docker-style dependency that reports restarting for longer than the 5 s quiet window,
+  // then runs a new incarnation and finally exits for good.
+  const plan = watchGatePlan("on-failure", { intervalSeconds: 5, retries: 40 });
+  const startedAt = "2026-11-23T21:00:10.500000000Z";
+  const restartedAt = "2026-11-23T21:00:11.000000000Z";
+  const terminalAt = "2026-11-23T21:00:18.000000000Z";
+  const restarting: WatchDbState = {
+    state: { Status: "restarting", Running: true, Restarting: true, StartedAt: restartedAt },
+    restartCount: 1,
+    policy: "on-failure",
+  };
+  const { api, counts } = makeWatchGateApi(
+    [
+      {
+        state: { Status: "running", Running: true, StartedAt: startedAt },
+        restartCount: 0,
+        policy: "on-failure",
+      },
+      ...Array.from({ length: 24 }, () => restarting),
+      {
+        state: { Status: "running", Running: true, StartedAt: terminalAt },
+        restartCount: 2,
+        policy: "on-failure",
+      },
+      {
+        state: { Status: "exited", Running: false, ExitCode: 0, StartedAt: terminalAt },
+        restartCount: 2,
+        policy: "on-failure",
+      },
+    ],
+    [3, 0],
+  );
+  // When apply probes the healthy gate across the long restart backoff.
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(
+        Effect.result(
+          bringUp(plan, {
+            api,
+            ctx,
+            executeReadinessAttempt: () => Effect.succeed({ exitCode: 1, stdout: "", stderr: "" }),
+          }),
+        ),
+      );
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("15 seconds");
+      return yield* Fiber.join(fiber);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+  // Then the restarting state never disarmed the watcher, the newer run re-armed it, and the
+  // terminal exit reports the restart history.
+  expect(counts().waits).toBe(2);
+  expect(Result.isFailure(result)).toBe(true);
+  if (Result.isFailure(result)) {
+    expect(result.failure).toMatchObject({
+      _tag: "ServiceStartError",
+      service: "web",
+      details: {
+        dependencyExit: {
+          service: "db",
+          gate: "db:healthy",
+          status: "exited",
+          exitCode: 0,
+          restartCount: 2,
+          previousExitCode: 3,
+        },
+      },
+    });
+    expect(result.failure.message).toContain(
+      "Dependency db exited with code 0 after 2 restarts. Its previous exit code was 3. ",
+    );
+  }
+});
+
+test("a crash loop that keeps advancing its restart count keeps watching until it stays quiet", async () => {
+  // Given a Podman-style crash loop that is only observed exited, with its restart count and
+  // start time advancing at the inspection cadence, and then stops advancing.
+  const plan = watchGatePlan("always", { intervalSeconds: 5, retries: 40 });
+  const base = Date.parse("2026-11-23T21:00:10.000000Z");
+  const startedAt = new Date(base).toISOString();
+  const states: ReadonlyArray<WatchDbState> = [
+    {
+      state: { Status: "running", Running: true, StartedAt: startedAt },
+      restartCount: 0,
+      policy: "always",
+    },
+    ...Array.from({ length: 20 }, (_, index) => ({
+      state: {
+        Status: "exited",
+        Running: false,
+        ExitCode: 5,
+        StartedAt: new Date(base + 1_000 * (index + 1)).toISOString(),
+      },
+      restartCount: index + 1,
+      policy: "always",
+    })),
+  ];
+  const { api, counts } = makeWatchGateApi(states, 5);
+  // When apply probes the healthy gate through the crash loop.
+  const outcome = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(
+        Effect.result(
+          bringUp(plan, {
+            api,
+            ctx,
+            executeReadinessAttempt: () => Effect.succeed({ exitCode: 1, stdout: "", stderr: "" }),
+          }),
+        ),
+      );
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("4 seconds");
+      yield* Effect.yieldNow;
+      const atFourSeconds = fiber.pollUnsafe();
+      yield* TestClock.adjust("1 second");
+      yield* Effect.yieldNow;
+      const atFiveSeconds = fiber.pollUnsafe();
+      const inspectsAtFiveSeconds = counts().dbInspects;
+      yield* TestClock.adjust("5 seconds");
+      return {
+        atFourSeconds,
+        atFiveSeconds,
+        inspectsAtFiveSeconds,
+        counts: counts(),
+        result: yield* Fiber.join(fiber),
+      };
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+  // Then it was still watching while the count advanced, at the 250 ms cadence, and only settled
+  // after the final progress stayed unchanged for 5 seconds.
+  expect(outcome.atFourSeconds).toBeUndefined();
+  expect(outcome.atFiveSeconds).toBeUndefined();
+  expect(outcome.inspectsAtFiveSeconds).toBeGreaterThanOrEqual(18);
+  expect(outcome.inspectsAtFiveSeconds).toBeLessThanOrEqual(30);
+  expect(outcome.counts.waits).toBe(1);
+  expect(Result.isFailure(outcome.result)).toBe(true);
+  if (Result.isFailure(outcome.result)) {
+    expect(outcome.result.failure).toMatchObject({
+      _tag: "ServiceStartError",
+      service: "web",
+      details: {
+        dependencyExit: {
+          service: "db",
+          gate: "db:healthy",
+          status: "exited",
+          exitCode: 5,
+          restartCount: 20,
+        },
+      },
+    });
+    expect(outcome.result.failure.message).toContain(
+      "Dependency db exited with code 5 after 20 restarts. Service web",
+    );
+  }
+});
+
+test("a retries-exhausted dependency whose wait returns at once settles as terminal after the quiet window", async () => {
+  // Given a dependency whose on-failure retries are exhausted, so wait returns immediately with
+  // the exited state already in place.
+  const plan = watchGatePlan("on-failure", { intervalSeconds: 5, retries: 40 });
+  const startedAt = "2026-11-23T21:00:10.500000000Z";
+  const exhausted: WatchDbState = {
+    state: { Status: "exited", Running: false, ExitCode: 7, StartedAt: startedAt },
+    restartCount: 1,
+    policy: "on-failure",
+  };
+  const { api, counts } = makeWatchGateApi([exhausted, exhausted, exhausted], 7);
+  // When apply probes the healthy gate while the stopped container stays unchanged.
+  const outcome = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(
+        Effect.result(
+          bringUp(plan, {
+            api,
+            ctx,
+            executeReadinessAttempt: () => Effect.succeed({ exitCode: 1, stdout: "", stderr: "" }),
+          }),
+        ),
+      );
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("4 seconds");
+      yield* Effect.yieldNow;
+      const beforeQuietWindow = fiber.pollUnsafe();
+      yield* TestClock.adjust("2 seconds");
+      return { beforeQuietWindow, counts: counts(), result: yield* Fiber.join(fiber) };
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+  // Then the immediate wait settled terminal only after the 5 s quiet window.
+  expect(outcome.beforeQuietWindow).toBeUndefined();
+  expect(outcome.counts.waits).toBe(1);
+  expect(Result.isFailure(outcome.result)).toBe(true);
+  if (Result.isFailure(outcome.result)) {
+    expect(outcome.result.failure).toMatchObject({
+      _tag: "ServiceStartError",
+      service: "web",
+      details: {
+        dependencyExit: {
+          service: "db",
+          gate: "db:healthy",
+          status: "exited",
+          exitCode: 7,
+          restartCount: 1,
+        },
+      },
+    });
+    if (outcome.result.failure._tag === "ServiceStartError") {
+      expect(outcome.result.failure.details).toMatchObject({
+        dependencyExit: {
+          service: "db",
+          gate: "db:healthy",
+          status: "exited",
+          exitCode: 7,
+          restartCount: 1,
+        },
+      });
+      expect(outcome.result.failure.message).toContain(
+        "Dependency db exited with code 7 after 1 restart. Service web",
+      );
+    }
+  }
+});
+
+test("an exited dependency with an absent restart policy settles after the quiet window", async () => {
+  // Given a dependency with no restart policy that stops and stays exited.
+  const plan = watchGatePlan(undefined);
+  const startedAt = "2026-11-23T21:00:10.500000000Z";
+  const running: WatchDbState = {
+    state: { Status: "running", Running: true, StartedAt: startedAt },
+    restartCount: 0,
+  };
+  const stopped: WatchDbState = {
+    state: { Status: "exited", Running: false, ExitCode: 7, StartedAt: startedAt },
+    restartCount: 0,
+  };
+  const { api } = makeWatchGateApi([running, stopped], 7);
+  // When apply probes the healthy gate through the quiet window.
+  const outcome = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(
+        Effect.result(
+          bringUp(plan, {
+            api,
+            ctx,
+            executeReadinessAttempt: () => Effect.succeed({ exitCode: 1, stdout: "", stderr: "" }),
+          }),
+        ),
+      );
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("4 seconds");
+      yield* Effect.yieldNow;
+      const atFour = fiber.pollUnsafe();
+      yield* TestClock.adjust("2 seconds");
+      yield* Effect.yieldNow;
+      const atSix = fiber.pollUnsafe();
+      if (atSix === undefined) {
+        yield* Fiber.interrupt(fiber);
+        return { atFour, atSix };
+      }
+      return { atFour, atSix, result: yield* Fiber.join(fiber) };
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+  // Then it remained indeterminate until 5 s of continuous exited observation, then settled.
+  expect(outcome.atFour).toBeUndefined();
+  expect(outcome.atSix).toBeDefined();
+  if (!("result" in outcome)) throw new Error("Expected the absent-policy exit to settle");
+  expect(outcome.result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "ServiceStartError",
+      service: "web",
+      details: {
+        dependencyExit: {
+          service: "db",
+          gate: "db:healthy",
+          status: "exited",
+          exitCode: 7,
+        },
+      },
+    },
+  });
+});
+
+test("observations missing restart count and start time resume the quiet window without resetting it", async () => {
+  // Given an exited dependency whose identity fields disappear mid-watch.
+  const plan = watchGatePlan("always", { intervalSeconds: 5, retries: 40 });
+  const startedAt = "2026-11-23T21:00:10.000000000Z";
+  const restartedAt = "2026-11-23T21:00:11.000000000Z";
+  const running: WatchDbState = {
+    state: { Status: "running", Running: true, StartedAt: startedAt },
+    restartCount: 0,
+    policy: "always",
+  };
+  const withFields: WatchDbState = {
+    state: { Status: "exited", Running: false, ExitCode: 7, StartedAt: restartedAt },
+    restartCount: 1,
+    policy: "always",
+  };
+  const withoutFields: WatchDbState = {
+    state: { Status: "exited", Running: false, ExitCode: 7 },
+    policy: "always",
+  };
+  const { api } = makeWatchGateApi(
+    [
+      running,
+      ...Array.from({ length: 8 }, () => withFields),
+      ...Array.from({ length: 20 }, () => withoutFields),
+    ],
+    7,
+  );
+  // When apply probes the healthy gate as the fields disappear.
+  const outcome = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(
+        Effect.result(
+          bringUp(plan, {
+            api,
+            ctx,
+            executeReadinessAttempt: () => Effect.succeed({ exitCode: 1, stdout: "", stderr: "" }),
+          }),
+        ),
+      );
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("4 seconds");
+      yield* Effect.yieldNow;
+      const atFour = fiber.pollUnsafe();
+      yield* TestClock.adjust("2 seconds");
+      yield* Effect.yieldNow;
+      const atSix = fiber.pollUnsafe();
+      if (atSix === undefined) {
+        yield* Fiber.interrupt(fiber);
+        return { atFour, atSix };
+      }
+      return { atFour, atSix, result: yield* Fiber.join(fiber) };
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+  // Then the quiet window continued from the first exited observation and did not restart.
+  expect(outcome.atFour).toBeUndefined();
+  expect(outcome.atSix).toBeDefined();
+  if (!("result" in outcome)) throw new Error("Expected the fieldless exit to settle");
+  expect(outcome.result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "ServiceStartError",
+      service: "web",
+      details: {
+        dependencyExit: {
+          service: "db",
+          gate: "db:healthy",
+          status: "exited",
+          exitCode: 7,
+        },
+      },
+    },
+  });
+});
+
+test("alternating running and exited observations without identity fields keep watching", async () => {
+  // Given a crash loop that never reports its restart count or start time and alternates
+  // between running and exited observations before finally staying exited.
+  const plan = watchGatePlan("always", { intervalSeconds: 5, retries: 40 });
+  const running: WatchDbState = {
+    state: { Status: "running", Running: true },
+    policy: "always",
+  };
+  const exited: WatchDbState = {
+    state: { Status: "exited", Running: false, ExitCode: 5 },
+    policy: "always",
+  };
+  const { api } = makeWatchGateApi(
+    [running, ...Array.from({ length: 40 }, (_, index) => (index % 2 === 0 ? exited : running)), exited],
+    5,
+  );
+  // When apply probes the healthy gate across the alternating observations.
+  const outcome = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(
+        Effect.result(
+          bringUp(plan, {
+            api,
+            ctx,
+            executeReadinessAttempt: () => Effect.succeed({ exitCode: 1, stdout: "", stderr: "" }),
+          }),
+        ),
+      );
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("10 seconds");
+      yield* Effect.yieldNow;
+      const atTen = fiber.pollUnsafe();
+      yield* TestClock.adjust("6 seconds");
+      yield* Effect.yieldNow;
+      const atSixteen = fiber.pollUnsafe();
+      if (atSixteen === undefined) {
+        yield* Fiber.interrupt(fiber);
+        return { atTen, atSixteen };
+      }
+      return { atTen, atSixteen, result: yield* Fiber.join(fiber) };
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+  // Then each running observation broke the quiet window until the final exited run held.
+  expect(outcome.atTen).toBeUndefined();
+  expect(outcome.atSixteen).toBeDefined();
+  if (!("result" in outcome)) throw new Error("Expected the alternating crash loop to settle");
+  expect(outcome.result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "ServiceStartError",
+      service: "web",
+      details: {
+        dependencyExit: {
+          service: "db",
+          gate: "db:healthy",
+          status: "exited",
+          exitCode: 5,
+        },
+      },
+    },
+  });
+});
+
+test("an unverifiable running incarnation disarms with the unverified unavailable reason", async () => {
+  // Given a dependency whose running observation cannot prove the same incarnation.
+  const plan = watchGatePlan("always");
+  const startedAt = "2026-11-23T21:00:10.500000000Z";
+  const running: WatchDbState = {
+    state: { Status: "running", Running: true, StartedAt: startedAt },
+    restartCount: 0,
+    policy: "always",
+  };
+  const unverifiable: WatchDbState = {
+    state: { Status: "running", Running: true },
+    policy: "always",
+  };
+  const { api } = makeWatchGateApi([running, unverifiable], 0);
+  // When apply probes the healthy gate while the fresh identity is unverifiable.
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(
+        Effect.result(
+          bringUp(plan, {
+            api,
+            ctx,
+            executeReadinessAttempt: () => Effect.succeed({ exitCode: 1, stdout: "", stderr: "" }),
+          }),
+        ),
+      );
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("11 seconds");
+      return yield* Fiber.join(fiber);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+  // Then the disarmed watcher leaves the unverified reason for probe exhaustion.
+  expect(Result.isFailure(result)).toBe(true);
+  if (Result.isFailure(result)) {
+    expect(result.failure).toMatchObject({
+      _tag: "ServiceStartError",
+      service: "web",
+      details: {
+        dependencyUnavailable: { service: "db", gate: "db:healthy", reason: "unverified" },
+      },
+    });
+  }
+});
+
+test("host-green verification attaches the previous exit code observed by the watcher", async () => {
+  // Given a host-probed dependency that exits 3, restarts, and is observed exited 0.
+  const plan = watchGatePlan("on-failure", { executionTarget: "host" });
+  const startedAt = "2026-11-23T21:00:10.500000000Z";
+  const restartedAt = "2026-11-23T21:00:11.000000000Z";
+  const { api: baseApi } = makeWatchGateApi(
+    [
+      {
+        state: { Status: "running", Running: true, StartedAt: startedAt },
+        restartCount: 0,
+        policy: "on-failure",
+      },
+      {
+        state: { Status: "running", Running: true, StartedAt: restartedAt },
+        restartCount: 1,
+        policy: "on-failure",
+      },
+      {
+        state: { Status: "exited", Running: false, ExitCode: 0, StartedAt: restartedAt },
+        restartCount: 1,
+        policy: "on-failure",
+      },
+    ],
+    [3, 0],
+  );
+  const request = baseApi.request;
+  if (request === undefined) throw new TypeError("Expected request transport");
+  const rearmed = Deferred.makeUnsafe<void>();
+  let waits = 0;
+  const api: PodmanApiClient = {
+    ...baseApi,
+    request: (input) => {
+      if (input.method === "POST" && input.path.endsWith("/wait")) {
+        waits += 1;
+        if (waits === 2) return Deferred.succeed(rearmed, undefined).pipe(Effect.andThen(Effect.never));
+      }
+      return request(input);
+    },
+  };
+  // When the host probe succeeds only after the watcher has re-armed on the newer run.
+  const result = await Effect.runPromise(
+    bringUp(plan, {
+      api,
+      ctx,
+      executeReadinessAttempt: () =>
+        Deferred.await(rearmed).pipe(Effect.as({ exitCode: 0, stdout: "", stderr: "" })),
+    }).pipe(Effect.timeout("5 seconds")),
+  ).catch((error: unknown) => error);
+  // Then the host-green terminal exit carries the watcher's previous exit code.
+  expect(result).toMatchObject({
+    _tag: "ServiceStartError",
+    service: "web",
+    details: {
+      dependencyExit: {
+        service: "db",
+        gate: "db:healthy",
+        status: "exited",
+        exitCode: 0,
+        restartCount: 1,
+        previousExitCode: 3,
+      },
+    },
+  });
+});
+
+test("a green healthy gate cancels the dependency watcher's in-flight native wait", async () => {
+  // Given a native wait that stays held until the gate's probe turns green.
+  const plan = planWithDependency(dependentNames.web, true);
+  const fake = makePodmanApi(0);
+  const request = fake.api.request;
+  if (request === undefined) throw new TypeError("Expected request transport");
+  const waitStarted = Deferred.makeUnsafe<void>();
+  let waitInterrupted = false;
+  const api: PodmanApiClient = {
+    ...fake.api,
+    request: (input) => {
+      if (input.method === "POST" && input.path.endsWith("/wait")) {
+        return Deferred.succeed(waitStarted, undefined).pipe(
+          Effect.andThen(Effect.never),
+          Effect.onInterrupt(() =>
+            Effect.sync(() => {
+              waitInterrupted = true;
+            }),
+          ),
+        );
+      }
+      return request(input);
+    },
+  };
+  // When the probe becomes green while the wait is in flight.
+  const result = await Effect.runPromise(
+    bringUp(plan, {
+      api,
+      ctx,
+      executeReadinessAttempt: () =>
+        Deferred.await(waitStarted).pipe(Effect.as({ exitCode: 0, stdout: "", stderr: "" })),
+    }),
+  );
+  // Then the watcher was cancelled and the dependent started.
+  expect(result.changed).toBe(true);
+  expect(waitInterrupted).toBe(true);
+  expect(requestStarted(fake.requests, "lando-bring-up-order-app--web", fake.ids)).toBe(true);
+});
+
+test("re-arming the dependency exit watcher never resets the probe retry budget", async () => {
+  // Given a dependency that restarts in place every second while its probe keeps failing.
+  const plan = watchGatePlan("always");
+  const states: ReadonlyArray<WatchDbState> = Array.from({ length: 20 }, (_, index) => ({
+    state: {
+      Status: "running",
+      Running: true,
+      StartedAt: `2026-11-23T21:00:${String(10 + index).padStart(2, "0")}.000000000Z`,
+    },
+    restartCount: index,
+    policy: "always",
+  }));
+  const { api, counts } = makeWatchGateApi(states, 7, 1_000);
+  let attempts = 0;
+  // When apply probes the healthy gate across those restarts.
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(
+        Effect.result(
+          bringUp(plan, {
+            api,
+            ctx,
+            executeReadinessAttempt: () =>
+              Effect.sync(() => {
+                attempts += 1;
+                return { exitCode: 1, stdout: "", stderr: "" };
+              }),
+          }),
+        ),
+      );
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("11 seconds");
+      return yield* Fiber.join(fiber);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+  // Then the original two probe attempts exhaust at their original cadence.
+  expect(Result.isFailure(result)).toBe(true);
+  if (Result.isFailure(result)) {
+    expect(result.failure).toMatchObject({ _tag: "ServiceStartError", service: "web" });
+  }
+  expect(attempts).toBe(2);
+  expect(counts().waits).toBeGreaterThanOrEqual(2);
 });

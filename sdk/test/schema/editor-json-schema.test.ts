@@ -67,6 +67,22 @@ const editorAuthoring = Schema.make<Schema.Codec<unknown>>(
 );
 
 test.each([
+  [[{ when: "{{ recipe.testing }}", config: { services: { edge: { image: "nginx" } } } }], true],
+  [[{ config: { services: { edge: { depends_on: ["db"] } } } }], true],
+  [[{ when: false }], false],
+  [[{ when: "sometimes", config: {} }], false],
+  [[{ config: { includes: ["file.yml"] } }], false],
+  [[{ config: { variants: [] } }], false],
+  [[{ config: { services: { edge: { imaginary: true } } } }], false],
+] as const)("editor and authoring agree on variants %j", (variants, accepted) => {
+  const input = { name: "demo", variants };
+  for (const schema of [editorAuthoring, LandofileAuthoringShape])
+    expect(Result.isSuccess(Schema.decodeUnknownResult(schema)(input, { onExcessProperty: "error" }))).toBe(
+      accepted,
+    );
+});
+
+test.each([
   [true, true],
   [false, true],
   ["TrUe", true],
@@ -268,17 +284,19 @@ test.each([
     "ImportRef object",
     {
       web: {
-        security: {
-          ca: [
-            {
-              _tag: "ImportRef" as const,
-              path: "ca.pem",
-              basename: "ca.pem",
-              checksum: "abc",
-              layer: "canonical" as const,
-              value: "pem",
-            },
-          ],
+        tls: {
+          ca: {
+            certs: [
+              {
+                _tag: "ImportRef" as const,
+                path: "ca.pem",
+                basename: "ca.pem",
+                checksum: "abc",
+                layer: "canonical" as const,
+                value: "pem",
+              },
+            ],
+          },
         },
       },
     },
@@ -295,7 +313,7 @@ test.each([
 
 test.each([
   ["secret string", { web: { environment: { TOKEN: "${secret:TOKEN}" } } }],
-  ["ca path string", { web: { security: { ca: ["certs/ca.pem"] } } }],
+  ["ca path string", { web: { tls: { ca: { certs: ["certs/ca.pem"] } } } }],
 ] as const)("editor input still accepts authored %s", (_label, services) => {
   const input = { name: "demo", services };
   const options = { onExcessProperty: "error", errors: "all" } as const;

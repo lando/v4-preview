@@ -11,6 +11,7 @@ import { runAppEvent, runAppInitEvents } from "../../src/operations/events.ts";
 import * as EnvironmentResolver from "../../src/services/environment-value-resolver.ts";
 import { EventCommandExecutor } from "../../src/services/event-command-executor.ts";
 import * as EnvSecretStore from "../../src/services/secret-store.ts";
+import { expandBoundEnvironment } from "../_support/expand-bound-command.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
 import { withAuthoredProjectEvents as withProjectEvents } from "./event-plan.ts";
 
@@ -64,7 +65,7 @@ const eventRuntime = (
         run: (invocation) =>
           Effect.sync(() => {
             const command = invocation.commands[0]?.[2] ?? invocation.tool;
-            const label = command.replace(/ "[$]@"$/u, "");
+            const label = expandBoundEnvironment(command.replace(/ "[$]@"$/u, ""), invocation.env);
             executed.push(label);
             return {
               tool: invocation.tool,

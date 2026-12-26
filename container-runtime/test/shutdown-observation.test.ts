@@ -30,7 +30,7 @@ const run = (state: unknown, stopStatus = 204) =>
     }),
   );
 
-test.each([0, 143, 137])("reports daemon exit %i without a shutdown verdict", async (exitCode) => {
+test.each([0, 143, 137])("reports daemon exit %d without a shutdown verdict", async (exitCode) => {
   // Given / When
   const result = await run({ State: { Status: "exited", ExitCode: exitCode } });
   // Then
@@ -93,7 +93,7 @@ test("retains an OOM bit when other state fields are malformed", async () => {
   expect(result.shutdownObservations).toEqual([{ ...identity, status: "exited", oomKilled: true }]);
 });
 
-test("inspection is bounded and cleanup continues after the deadline", async () => {
+test("the inspection after a stop is bounded and cleanup continues after the deadline", async () => {
   const result = await Effect.runPromise(
     Effect.gen(function* () {
       const inspecting = yield* Deferred.make<void>();
@@ -103,6 +103,7 @@ test("inspection is bounded and cleanup continues after the deadline", async () 
         api: {
           request: (input) => {
             calls.push(input.method);
+            if (calls.length === 1) return Effect.succeed({ status: 200, body: "{}" });
             return input.method === "GET"
               ? Effect.andThen(Deferred.succeed(inspecting, undefined), Effect.never)
               : Effect.succeed({ status: 204, body: "" });
@@ -115,7 +116,7 @@ test("inspection is bounded and cleanup continues after the deadline", async () 
       return { receipt: yield* Fiber.join(child), calls };
     }).pipe(Effect.provide(TestClock.layer())),
   );
-  expect(result.calls).toEqual(["POST", "GET", "DELETE"]);
+  expect(result.calls).toEqual(["GET", "POST", "GET", "DELETE"]);
   expect(result.receipt.shutdownObservations[0]).toMatchObject({
     status: "unknown",
     reason: "inspect-failed",
@@ -156,6 +157,7 @@ test("inspection failure is sanitized and exact-id deletion continues", async ()
   expect(JSON.stringify(result)).not.toContain("raw-inspect-bytes");
   expect(Schema.is(ServiceShutdownObservation)(result.shutdownObservations[0])).toBe(true);
   expect(calls.map((call) => call.path)).toEqual([
+    "/containers/exact-owned-id/json",
     "/containers/exact-owned-id/stop",
     "/containers/exact-owned-id/json",
     "/containers/exact-owned-id?force=true&v=true",

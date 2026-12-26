@@ -1,17 +1,17 @@
 # yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json
+lando: "^4"
 name: rails-jobs
 recipe:
   id: rails
   options:
     database: postgres
   producer:
-    contentDigest: sha256:7f32cdebe82573547d6fc8afedb84cbad66883a4f1316b917043db367af0e916
+    contentDigest: sha256:d56b7de996d46b0a98ab1d9550b4173c30f169d5b10d934b0fdd4e28edd23a77
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-rails"
     recipeId: rails
     sourceKind: bundled
   version: 0.1.0
-runtime: 4
 services:
   cache:
     type: redis
@@ -24,44 +24,37 @@ services:
       artifact:
         - "apt-get update && apt-get install -y --no-install-recommends build-essential git libpq-dev libyaml-dev"
         - "gem install rails --no-document"
-    depends_on:
-      - cache
-      - database
+    depends_on: [cache, database]
     environment:
       PGHOST: database
       PGPASSWORD: "{{ services.database.creds.password }}"
       PGPORT: "{{ services.database.port }}"
       PGUSER: "{{ services.database.creds.user }}"
       RAILS_LOG_TO_STDOUT: "true"
-      REDIS_URL: redis://cache:6379
+      REDIS_URL: "{{ services.cache.connectionUrl }}"
     framework: rails
     port: 3000
     routes:
-      - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
-        scheme: both
+      - hostname: "{{ app.name }}.{{ router.defaultDomain }}"
     type: ruby:3.3
     webroot: public
   worker:
-    from: web
     command: bin/jobs
+    from: web
     restart: unless-stopped
 tooling:
   bundle:
-    cmds:
-      - bundle
+    cmds: [bundle]
     description: "Run Bundler inside the web service."
     service: web
     wrapper: true
   rails:
-    cmds:
-      - rails
+    cmds: [rails]
     description: "Run the Rails CLI inside the web service."
     service: web
     wrapper: true
   rake:
-    cmd:
-      - :ruby-local
-      - rake
+    cmd: [":ruby-local", rake]
     description: "Run Rake inside the web service."
     service: web
     wrapper: true

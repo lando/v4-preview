@@ -15,7 +15,6 @@ import * as expressions from "@lando/sdk/expressions";
 import * as fuzzy from "@lando/sdk/fuzzy";
 import * as landofile from "@lando/sdk/landofile";
 import * as executionSites from "@lando/sdk/landofile/execution-sites";
-import * as flowMappingRemediation from "@lando/sdk/landofile/flow-mapping-remediation";
 import * as logFollow from "@lando/sdk/log-follow";
 import * as networkTrust from "@lando/sdk/network-trust";
 import * as plugins from "@lando/sdk/plugins";
@@ -38,6 +37,7 @@ import * as phpmyadmin from "@lando/sdk/schema/services/phpmyadmin";
 import * as rabbitmq from "@lando/sdk/schema/services/rabbitmq";
 import * as tomcat from "@lando/sdk/schema/services/tomcat";
 import * as varnish from "@lando/sdk/schema/services/varnish";
+import * as xhgui from "@lando/sdk/schema/services/xhgui";
 import * as standard from "@lando/sdk/schema/standard";
 import * as secrets from "@lando/sdk/secrets";
 import * as services from "@lando/sdk/services";
@@ -46,6 +46,7 @@ import * as taskProgress from "@lando/sdk/task-progress";
 import * as template from "@lando/sdk/template";
 import * as toolProvisioning from "@lando/sdk/tool-provisioning";
 import * as transitions from "@lando/sdk/transitions";
+import * as ui from "@lando/sdk/ui";
 import * as verifiedStream from "@lando/sdk/verified-stream";
 import * as yaml from "@lando/sdk/yaml";
 import * as effect from "effect";
@@ -82,7 +83,6 @@ export const hostModules: Readonly<Record<string, object>> = {
   "@lando/sdk/fuzzy": fuzzy,
   "@lando/sdk/landofile": landofile,
   "@lando/sdk/landofile/execution-sites": executionSites,
-  "@lando/sdk/landofile/flow-mapping-remediation": flowMappingRemediation,
   "@lando/sdk/log-follow": logFollow,
   "@lando/sdk/network-trust": networkTrust,
   "@lando/sdk/plugins": plugins,
@@ -105,6 +105,7 @@ export const hostModules: Readonly<Record<string, object>> = {
   "@lando/sdk/schema/services/rabbitmq": rabbitmq,
   "@lando/sdk/schema/services/tomcat": tomcat,
   "@lando/sdk/schema/services/varnish": varnish,
+  "@lando/sdk/schema/services/xhgui": xhgui,
   "@lando/sdk/schema/standard": standard,
   "@lando/sdk/secrets": secrets,
   "@lando/sdk/services": services,
@@ -113,6 +114,7 @@ export const hostModules: Readonly<Record<string, object>> = {
   "@lando/sdk/template": template,
   "@lando/sdk/tool-provisioning": toolProvisioning,
   "@lando/sdk/transitions": transitions,
+  "@lando/sdk/ui": ui,
   "@lando/sdk/verified-stream": verifiedStream,
   "@lando/sdk/yaml": yaml,
   effect,

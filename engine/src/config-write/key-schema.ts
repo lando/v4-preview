@@ -6,6 +6,7 @@ import {
   formatValidationIssuePath,
   getJsonSchema,
   parseConfigSelector,
+  renamedConfigKey,
 } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import { parseConfigPath } from "./selector.ts";
@@ -24,8 +25,9 @@ export const ConfigDescribeResultSchema = Schema.Struct({
   ...ConfigKeyDescription.fields,
 });
 export type ConfigDescribeResult = typeof ConfigDescribeResultSchema.Type;
-const documents = new Map<ConfigSchemaName, ReturnType<typeof getJsonSchema>>();
-const documentFor = (name: ConfigSchemaName) => {
+type InspectionSchema = ConfigSchemaName | "LandofileAuthoringShape";
+const documents = new Map<InspectionSchema, ReturnType<typeof getJsonSchema>>();
+const documentFor = (name: InspectionSchema) => {
   const cached = documents.get(name);
   if (cached !== undefined) return cached;
   const document = getJsonSchema(name);
@@ -33,8 +35,10 @@ const documentFor = (name: ConfigSchemaName) => {
   return document;
 };
 
-const descriptionFor = (name: ConfigSchemaName, path: ValidationIssuePath) =>
-  describeJsonSchemaPath(documentFor(name), path);
+const descriptionFor = (name: ConfigSchemaName, path: ValidationIssuePath) => {
+  const authored = name === "LandofileShape" && (path.length === 0 || path[0] === "variants");
+  return describeJsonSchemaPath(documentFor(authored ? "LandofileAuthoringShape" : name), path);
+};
 
 /**
  * A `[field=value]` segment describes any entry of its list, so the description names keys the way the
@@ -67,7 +71,8 @@ export const describeConfigKey = Effect.fn("Config.describeKey")(function* (
     key === undefined || key === "" ? [] : yield* Effect.fromResult(parseConfigPath(key, document.label));
   const description = descriptionFor(document.schema, path);
   if (Result.isSuccess(description)) return selectedEntryKeys(description.success, key, path);
-  const { parent, ...failure } = description.failure;
+  const { parent, ...failure } =
+    (kind === "installation" ? unknownConfigKey(path) : undefined) ?? description.failure;
   const parentKey = formatValidationIssuePath(parent);
   return yield* Effect.fail(
     new ConfigKeyNotFoundError({
@@ -83,6 +88,14 @@ export const describeConfigKey = Effect.fn("Config.describeKey")(function* (
 export const configKeySummary = (name: ConfigSchemaName, path: ValidationIssuePath): string | undefined => {
   const parsed = descriptionFor(name, path);
   return Result.isSuccess(parsed) ? parsed.success.summary : undefined;
+};
+
+/** Where `path` leaves the `config.yml` schema, or undefined when it names a real key. */
+export const unknownConfigKey = (path: ValidationIssuePath) => {
+  const description = descriptionFor("GlobalConfig", path);
+  if (Result.isSuccess(description)) return undefined;
+  const suggestion = renamedConfigKey(path) ?? description.failure.suggestion;
+  return { ...description.failure, ...(suggestion === undefined ? {} : { suggestion }) };
 };
 
 export const isAppOnlyConfigKey = (key: string): boolean => {

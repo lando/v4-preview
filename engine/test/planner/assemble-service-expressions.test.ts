@@ -93,6 +93,7 @@ const plan = Effect.fnUntraced(
     const fileSystem = withFileSystem ? yield* FileSystem : undefined;
     return yield* planApp(
       {
+        purpose: "create",
         landofile: yield* compileTestLandofile(landofile, appRootOf(landofile) ?? process.cwd()),
         providerCapabilities: TestRuntimeProvider.capabilities,
         kind,
@@ -104,8 +105,10 @@ const plan = Effect.fnUntraced(
             const type = serviceTypes.get(id);
             return type === undefined ? registry.loadServiceType(id) : Effect.succeed(type);
           },
-          loadServiceFeature: (id) =>
-            id === credentialFeature.id ? Effect.succeed(credentialFeature) : registry.loadServiceFeature(id),
+          loadServiceFeature: (id, requestedBy) =>
+            id === credentialFeature.id
+              ? Effect.succeed({ definition: credentialFeature, pluginId: "test" })
+              : registry.loadServiceFeature(id, requestedBy),
         }),
         fileSystem === undefined ? Layer.empty : Layer.succeed(FileSystem, fileSystem),
       ),
@@ -128,18 +131,16 @@ const urlApp = (root: string, hostname?: string, enabled = true) =>
           type: "compose",
           image: "nginx:alpine",
           home: false as const,
+          routes: hostname === undefined ? [] : [`${hostname}:80`],
           environment: { APP_URL: "{{ service.url }}", PEER: "{{ services.peer.url }}" },
         },
         [ServiceName.make("peer")]: {
           type: "compose",
           image: "nginx:alpine",
           home: false as const,
+          routes: ["peer.test:80"],
           environment: { PEER: "{{ services.web.url }}" },
         },
-      },
-      proxy: {
-        [ServiceName.make("web")]: hostname === undefined ? [] : [`${hostname}:80`],
-        [ServiceName.make("peer")]: ["peer.test:80"],
       },
     },
     root,
@@ -171,6 +172,7 @@ test("plans and lowers self and peer route facts beside the container port", () 
             image: "nginx:alpine",
             home: false as const,
             port: 80,
+            routes: ["Web.Test:80"],
             environment: {
               SELF_HOST: "{{ service.hostname }}",
               SELF_ORIGIN: "{{ service.origin }}",
@@ -186,12 +188,9 @@ test("plans and lowers self and peer route facts beside the container port", () 
             type: "compose",
             image: "nginx:alpine",
             home: false as const,
+            routes: ["peer.test:80/base"],
             environment: { CORS: "{{ services.web.origin }} {{ services.web.url }}" },
           },
-        },
-        proxy: {
-          [ServiceName.make("web")]: ["Web.Test:80"],
-          [ServiceName.make("peer")]: ["peer.test:80/base"],
         },
       },
       root,
@@ -395,7 +394,7 @@ test("resolves services.<name>.creds.* before the reading service's type runs, w
             home: false as const,
             environment: {
               DATABASE_URL,
-              APP_HOST: "{{ app.name }}.{{ proxy.defaultDomain }}",
+              APP_HOST: "{{ app.name }}.{{ router.defaultDomain }}",
               DB_LABEL: "{{ app.name }}:{{ services.database.creds.user }}",
             },
           },
@@ -449,6 +448,7 @@ test("resolves services.<name>.creds.* before the reading service's type runs, w
         scheme: { _tag: "RouteText", parts: [{ service: "database", member: "scheme", encoding: "raw" }] },
         port: PortNumber.make(5432),
         creds: { user: "lando", password: "s3cret-pw", database: "appdb" },
+        connectionUrl: RESOLVED_URL,
       },
     });
   }));
@@ -518,8 +518,8 @@ test("fails at the value path when the referenced service does not exist", () =>
       expression: "{{ services.nope.creds.user }}",
       path: ["services", "web", "environment", "DATABASE_URL"],
       filePath: `${root}/.lando.yml`,
+      missingValue: "services.nope.creds.user",
     });
-    expect(error.remediation).toContain("context values");
   }));
 
 test("fails when the referenced service publishes no credentials", () =>

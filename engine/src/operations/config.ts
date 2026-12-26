@@ -2,8 +2,14 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { configEditRecoveryDir, resolveLandoRoots } from "@lando/paths";
 import { type ConfigLayer, InvalidConfigFile, mergeGlobalConfigSources } from "@lando/paths/config-sources";
+import { shellArg } from "@lando/paths/shell-quote";
 import { DuplicateYamlKeyError, MinimalYamlError } from "@lando/paths/yaml-min";
-import { mapFailures } from "@lando/sdk/command-result";
+import {
+  SchemaDeclarationInputAnnotationId,
+  mapFailures,
+  selectedValue,
+  structuralRedaction,
+} from "@lando/sdk/command-result";
 import {
   ConfigError,
   type ConfigWriteConflictError,
@@ -12,7 +18,15 @@ import {
   NotImplementedError,
   StateStoreError,
 } from "@lando/sdk/errors";
-import { ConfigAffectedPaths, GlobalConfigView, validationIssue } from "@lando/sdk/schema";
+import {
+  ConfigAffectedPaths,
+  GlobalConfigView,
+  type ValidationIssuePath,
+  formatValidationIssuePath,
+  parseValidationIssuePath,
+  renamedConfigKey,
+  validationIssue,
+} from "@lando/sdk/schema";
 import { withAdvisoryLockUsing } from "@lando/state-store/lock";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Result, Schema } from "effect";
@@ -31,14 +45,14 @@ import {
   ConfigDescribeResultSchema,
   describeConfigKey,
   isAppOnlyConfigKey,
+  unknownConfigKey,
 } from "../config-write/key-schema.ts";
 import { type ConfigWriteAttempt, configStore, editConfig, mutateConfig } from "../config-write/mutation.ts";
-import { selectConfigValue } from "../config-write/selector.ts";
+import { type ConfigMasking, readConfigValue } from "../config-write/selector.ts";
 import { runEditVerb, runSetVerb, runUnsetVerb } from "../config-write/verbs";
 import type { ValueType } from "../config-write/write-core";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { GlobalConfigSources } from "../services/config.ts";
-import { shellArg } from "../services/shell-quote.ts";
 
 // allow: SIZE_OK — this behavior-preserving extraction keeps one config operation on one engine seam.
 
@@ -108,7 +122,7 @@ const ConfigProjectionResultSchema = Schema.Struct({
   ...ConfigReadFields,
   subcommand: Schema.Literals(["get", "view"]),
   key: Schema.String,
-  value: Schema.optionalKey(Schema.Unknown),
+  value: Schema.optionalKey(Schema.Unknown.annotate(selectedValue)),
   config: Schema.optionalKey(Schema.Never),
   raw: Schema.optionalKey(Schema.Never),
   format: ConfigValueResultSchema.fields.format,
@@ -120,14 +134,17 @@ const ConfigViewFields = {
   value: Schema.optionalKey(Schema.Never),
   format: ConfigValueResultSchema.fields.format,
 };
+/** config.yml as written, valid or not; redaction reads the config schema where the data fits. */
+const RawConfig = Schema.Unknown.annotate({ [SchemaDeclarationInputAnnotationId]: GlobalConfigView.ast });
 const ConfigReadResultSchema = Schema.Union([
   ConfigProjectionResultSchema,
   Schema.Struct({ ...ConfigViewFields, config: GlobalConfigView, raw: Schema.optionalKey(Schema.Never) }),
-  Schema.Struct({ ...ConfigViewFields, raw: Schema.Unknown, config: Schema.optionalKey(Schema.Never) }),
+  Schema.Struct({ ...ConfigViewFields, raw: RawConfig, config: Schema.optionalKey(Schema.Never) }),
 ]);
 const ConfigMutationResultSchema = Schema.Struct({
   ...ConfigValueResultSchema.fields,
   subcommand: Schema.Literals(["set", "unset"]),
+  value: Schema.optionalKey(Schema.Unknown.annotate(selectedValue)),
   affectedPaths: ConfigAffectedPaths,
 });
 export const ConfigResultSchema = Schema.Union([
@@ -252,6 +269,30 @@ const hostEventsWriteError = (key: string, file: string): LandofileWriteValidati
     remediation: HOST_EVENTS_HAND_EDIT,
   });
 
+export const configMasking: ConfigMasking = { policy: structuralRedaction(GlobalConfigView) };
+
+const unknownKeyError = (
+  verb: "set" | "get",
+  {
+    path,
+    unknown: { parent, suggestion },
+  }: {
+    readonly path: ValidationIssuePath;
+    readonly unknown: NonNullable<ReturnType<typeof unknownConfigKey>>;
+  },
+  file: string,
+): LandofileWriteValidationError => {
+  const key = formatValidationIssuePath(path);
+  const parentKey = formatValidationIssuePath(parent);
+  return new LandofileWriteValidationError({
+    message: `Cannot ${verb} ${key}: it is not a config.yml key.`,
+    file,
+    path: key,
+    issues: [validationIssue(path, "Not a config.yml key.", suggestion)],
+    remediation: `${suggestion === undefined ? "" : `${suggestion} `}Run \`lando config describe${parentKey === "" ? "" : ` ${shellArg(parentKey)}`}\` to list the valid keys.`,
+  });
+};
+
 const metaConfigSet = Effect.fnUntraced(function* (
   options: ConfigOptions,
 ): Effect.fn.Return<
@@ -277,9 +318,13 @@ const metaConfigSet = Effect.fnUntraced(function* (
     runSetVerb({
       ...installationDocument(path, attempt),
       key,
-      checkPath: ([root]) => {
+      checkPath: (target) => {
+        const [root] = target;
         if (root === "hostEvents") return hostEventsWriteError(key, path);
-        if (typeof root !== "string" || !isAppOnlyConfigKey(root)) return undefined;
+        const unknown = unknownConfigKey(target);
+        if (unknown === undefined) return undefined;
+        if (typeof root !== "string" || !isAppOnlyConfigKey(root))
+          return unknownKeyError("set", { path: target, unknown }, path);
         return new LandofileWriteValidationError({
           message: `Cannot set ${key} in config.yml.`,
           file: path,
@@ -291,6 +336,7 @@ const metaConfigSet = Effect.fnUntraced(function* (
       raw,
       type: options.type,
       dryRun,
+      masking: configMasking,
     }),
   );
   return {
@@ -509,26 +555,21 @@ export const config = Effect.fn("AppOperation.config")(function* (
   }
 
   const key = options.key ?? options.path;
+  const format = options.format ?? "table";
+  const select = (document: unknown, key: string, masking?: ConfigMasking) =>
+    readConfigValue(document, key, options.configPath, masking).pipe(
+      Effect.map((value) => ({ subcommand, key, ...(value === undefined ? {} : { value }), format })),
+    );
   if (options.source === "raw") {
     const raw = yield* inputs.sources.user
       ? readRawConfig(options.configPath, yield* configSourceStack(options.configPath, "invocation"))
       : Effect.succeed({});
-    const value =
-      key === undefined
-        ? undefined
-        : yield* Effect.fromResult(selectConfigValue(raw, key, options.configPath ?? ""));
-    if (key !== undefined)
-      return {
-        subcommand,
-        key,
-        ...(value === undefined ? {} : { value }),
-        format: options.format ?? "table",
-      };
-    return {
-      raw,
-      format: options.format ?? "table",
-    };
+    return key === undefined ? { raw, format } : yield* select(raw, key, configMasking);
   }
+  const path = parseValidationIssuePath(key ?? "") ?? [];
+  const unknown = unknownConfigKey(path);
+  if (unknown !== undefined && renamedConfigKey(path) !== undefined)
+    return yield* Effect.fail(unknownKeyError("get", { path, unknown }, options.configPath));
   const stack = yield* configSourceStack(options.configPath, "invocation");
   const decoded = yield* decodeConfigStack(stack, "warn");
   if (Result.isFailure(decoded)) return yield* Effect.fail(decoded.failure);
@@ -544,16 +585,7 @@ export const config = Effect.fn("AppOperation.config")(function* (
     ),
   );
 
-  const value =
-    key === undefined
-      ? undefined
-      : yield* Effect.fromResult(selectConfigValue(merged, key, options.configPath ?? ""));
-  if (key !== undefined)
-    return { subcommand, key, ...(value === undefined ? {} : { value }), format: options.format ?? "table" };
-  return {
-    config: merged,
-    format: options.format ?? "table",
-  };
+  return key === undefined ? { config: merged, format } : yield* select(merged, key, configMasking);
 });
 
 /** Every `meta:config` subcommand, including the schema-only `describe`. */

@@ -45,6 +45,13 @@ export const CODEGEN_CATALOG = [
     workspace: "repo",
   },
   {
+    dependsOn: ["bundled-plugins", "bundled-recipes"],
+    id: "recipe-fixtures",
+    ownership: "derived",
+    script: "build-recipe-fixtures.ts",
+    workspace: "repo",
+  },
+  {
     // Imports every bundled plugin, including their mutagen and PHP msmtp pins and the
     // provider-image pins that `@lando/container-runtime` re-exports.
     // Without these edges pin generators and importers run in the same
@@ -148,6 +155,12 @@ export const CODEGEN_CATALOG = [
     dependsOn: ["bundled-plugins", "setup-plugin-flags"],
   },
   {
+    id: "config-key-candidates",
+    ownership: "derived",
+    script: "build-config-key-candidates.ts",
+    workspace: "repo",
+  },
+  {
     id: "mcp-allowlist",
     ownership: "derived",
     script: "build-mcp-allowlist.ts",
@@ -233,6 +246,12 @@ export const CODEGEN_CATALOG = [
     id: "warning-code-reference",
     ownership: "derived",
     script: "build-warning-code-reference.ts",
+    workspace: "repo",
+  },
+  {
+    id: "php-extension-reference",
+    ownership: "derived",
+    script: "build-php-extension-reference.ts",
     workspace: "repo",
   },
   {

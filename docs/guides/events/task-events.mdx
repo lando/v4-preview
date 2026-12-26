@@ -49,6 +49,14 @@ one picked by a flag on this invocation. If the task has no task-level service
 or runs on `:host`, the step uses the app's primary service instead. To run
 an event step on the host, always set `service: ":host"` on that step.
 
+If the task or its steps run on your computer and you haven't approved them,
+Lando asks once about all of them, before the first step runs. See
+[Run tasks at app lifecycle events](../landofile/events.mdx) for what the
+question shows. If one of the steps runs a command that starts, stops, or
+destroys the app, the question also covers what that command needs. If a
+step in a container has to start your app first, Lando can ask a second time,
+about what that start needs.
+
 Earlier Lando 4 versions always used the app's primary service for bare
 bracket commands. To keep that behavior, name your primary service explicitly
 on the event step.
@@ -96,14 +104,26 @@ Two step forms call another task. They are not interchangeable.
 events:
   pre-build:
     - task: lint
-    - command: app:lint
+    - lando: app:lint
 ```
 
 `task: lint` is an inline invocation. Lando runs `lint`'s steps right there and does not fire `pre-lint` or `post-lint`. A `task:` step can also set `vars:`; a value it sets wins over the task's own var of the same name, and when that var is computed with `sh`, the command never runs. See [Compute a value with a shell command](../tooling/flags-and-args.mdx#compute-a-value-with-a-shell-command).
 
-`command: app:lint` re-enters the top-level command path, exactly as if you had typed `lando lint`. That fires `pre-lint` and `post-lint` too.
+`lando: app:lint` re-enters the top-level command path, exactly as if you had typed `lando lint`. That fires `pre-lint` and `post-lint` too.
 
-`command:` runs in the current Lando process. Nested commands and SDK calls can
+Either kind of step can run a task marked `destructive: true`, or a destructive command such as `app:rebuild`, only when the step itself approves it:
+
+```yaml
+events:
+  post-start:
+    - task: wipe
+      flags:
+        yes: true
+```
+
+The `--yes` you pass to the outer command doesn't reach its steps, and a step is never asked on your terminal. Without the flag the step fails and tells you to add it. See [Approve a task from an event, MCP, or the library](../tooling/flags-and-args.mdx#approve-a-task-from-an-event-mcp-or-the-library).
+
+A `lando:` step runs in the current Lando process. Nested commands and SDK calls can
 reuse that process's app mutation lock, subject to their admission and event
 recursion checks. A shell step that starts a child `lando` needs a separate lock;
 it cannot borrow its parent's ownership. Recognized parent ownership causes an
@@ -125,7 +145,7 @@ tooling:
         order: 1
 events:
   pre-build:
-    - command: app:compare
+    - lando: app:compare
       args:
         destination: after.txt
         source: "-before.txt"
@@ -136,7 +156,7 @@ the positional delimiter for named event and MCP inputs, so a leading hyphen
 stays part of the value. Tasks without declared flags or args keep raw arguments
 unchanged.
 
-Because `command:` re-enters, a `pre-build` step that runs `command: app:build` is a loop. Lando rejects it with `LandofileEventLifecycleReentryError` before anything runs. Nesting is also capped at 16 active event frames; exceeding that limit produces
+Because `lando:` re-enters, a `pre-build` step that runs `lando: app:build` is a loop. Lando rejects it with `LandofileEventLifecycleReentryError` before anything runs. The same goes for a lifecycle command that would run the event it's in, such as `lando: app:restart` in `post-start`: a restart starts the app, which runs `post-start` again. Nesting is also capped at 16 active event frames; exceeding that limit produces
 `LandofileEventInvocationDepthError`. Use `task:` when you want to reuse another
 task's steps without firing its own events.
 

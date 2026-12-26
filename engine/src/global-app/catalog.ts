@@ -4,6 +4,7 @@ import { canonicalJson } from "@lando/sdk/digest";
 import { type AppPlacementError, GlobalAppError, type LandofileParseError } from "@lando/sdk/errors";
 import { AbsolutePath, type AppPlan, type LoadScopedLandofile } from "@lando/sdk/schema";
 import {
+  type AppPlanPurpose,
   AppPlanner,
   type AppPlannerError,
   FileSystem,
@@ -24,6 +25,7 @@ import {
 } from "../project-approval/global-defaults.ts";
 import { hostProviderId } from "../providers/host-provider.ts";
 import { loadLandofileLayers } from "../services/landofile-live.ts";
+import { loadPastOlderGlobalDist } from "./dist-content.ts";
 import { commitGlobalPolicy, prepareGlobalPolicy } from "./enablement.ts";
 import { resolveGlobalPlacement, selectGlobalCreateProvider, withGlobalMutation } from "./placement.ts";
 import { prepareGlobalConfiguration } from "./preparation.ts";
@@ -81,11 +83,18 @@ export const readGlobalLandofile = Effect.fn("GlobalApp.readLandofile")(function
 
   const rootPin = yield* pinManagedGlobalRoot(paths.root);
   const resolution = options.resolution ?? (yield* readGlobalResolution());
-  const landofile = yield* loadLandofileLayers(paths.root, paths.userLandofile, {
-    name: "global",
-    provider: yield* hostProviderId,
-    excludedServices: resolution.directlyExcludedIds,
-  });
+  const provider = yield* hostProviderId;
+  const landofile = yield* loadPastOlderGlobalDist(
+    paths.distLandofile,
+    resolution.composableServices,
+    (generatedLayer) =>
+      loadLandofileLayers(paths.root, paths.userLandofile, {
+        name: "global",
+        provider,
+        excludedServices: resolution.directlyExcludedIds,
+        generatedLayer,
+      }),
+  );
   const effective = projectEffectiveGlobalResolution(
     resolution,
     landofile.document.services ?? {},
@@ -119,6 +128,7 @@ const planGlobalLandofile = Effect.fnUntraced(function* <L extends LoadScopedLan
     readonly rootPin?: RootPin | undefined;
   },
   placed: ProviderPlacement,
+  purpose: AppPlanPurpose,
 ) {
   const { paths, landofile, resolution } = loaded;
   const planner = yield* AppPlanner;
@@ -130,15 +140,16 @@ const planGlobalLandofile = Effect.fnUntraced(function* <L extends LoadScopedLan
     paths.root,
     withGlobalPrimaryExclusions(
       resolution,
-      planner.plan(landofile, { kind: "global", capabilities: { placed } }),
+      planner.plan(landofile, { kind: "global", capabilities: { placed }, purpose }),
     ),
   );
   return { materialized: true, paths, landofile, plan } satisfies LoadedGlobalPlanResult;
 });
 
-export const loadGlobalPlan = Effect.fnUntraced(function* (
-  options: { readonly services?: ReadonlyArray<string> } = {},
-): Effect.fn.Return<LoadGlobalPlanResult, LoadGlobalPlanError, LoadGlobalPlanServices> {
+export const loadGlobalPlan = Effect.fnUntraced(function* (options: {
+  readonly purpose: AppPlanPurpose;
+  readonly services?: ReadonlyArray<string>;
+}): Effect.fn.Return<LoadGlobalPlanResult, LoadGlobalPlanError, LoadGlobalPlanServices> {
   const { providerId, provider } = yield* selectGlobalCreateProvider();
   const { capabilities } = provider;
   const loaded = yield* withGlobalResolutionCapabilities(
@@ -147,15 +158,15 @@ export const loadGlobalPlan = Effect.fnUntraced(function* (
     readGlobalLandofile(options),
   );
   if (!loaded.materialized) return loaded;
-  return yield* planGlobalLandofile(loaded, { provider: providerId, capabilities });
+  return yield* planGlobalLandofile(loaded, { provider: providerId, capabilities }, options.purpose);
 });
 
 export const loadObservedGlobalPlan = Effect.fn("GlobalApp.loadObservedPlan")(function* () {
   const globalApp = yield* GlobalAppService;
   const paths = yield* globalApp.paths;
   const { plan } = yield* resolveGlobalPlacement();
-  if (plan !== undefined) return { materialized: true as const, paths, plan };
-  return yield* loadGlobalPlan();
+  if (plan !== undefined) return { materialized: true as const, recorded: true, paths, plan };
+  return { ...(yield* loadGlobalPlan({ purpose: "existing" })), recorded: false };
 });
 
 export type LoadObservedGlobalPlanError = Effect.Error<ReturnType<typeof loadObservedGlobalPlan>>;
@@ -239,7 +250,7 @@ export const installAndLoadGlobalPlan = Effect.fn("GlobalApp.installAndLoadPlan"
           remediation: "Retry explicitly to prepare and validate the current provider configuration.",
         }),
       );
-    return yield* planGlobalLandofile(candidate, { provider: providerId, capabilities });
+    return yield* planGlobalLandofile(candidate, { provider: providerId, capabilities }, "create");
   },
   (effect, _options: GlobalInstallOptions = {}) => withGlobalMutation(effect),
 );

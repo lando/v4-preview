@@ -4,6 +4,7 @@ import { buildCatalog, computeEffectiveAllowlist } from "@lando/mcp/catalog";
 import { type McpDispatchDeps, dispatchTool } from "@lando/mcp/dispatch";
 import {
   type McpCommandEntry,
+  type McpCommandSpec,
   appPathInputSchema,
   deriveToolInputSchema,
   validateToolInput,
@@ -140,6 +141,77 @@ describe("deriveToolInputSchema", () => {
         },
       },
     });
+  });
+
+  test("apps:list over MCP leaves out the flag that drops cached entries", () => {
+    const [listed] = mcpRegistryFromBuiltIns([{ spec: listSpec }]).commandEntries;
+    if (listed === undefined) throw new Error("apps:list is not projected");
+    expect(listSpec.flags).toHaveProperty("prune");
+    expect(() => validateToolInput(listed.spec, { flags: { prune: true } })).toThrow(McpToolInputError);
+    expect(validateToolInput(listed.spec, { flags: { status: ["active"] } })).toBeDefined();
+  });
+
+  test("projects a record flag with prompt-answer values", () => {
+    const recordSpec: McpCommandSpec = {
+      id: "apps:create",
+      summary: "Create",
+      flags: { answers: { type: "record", description: "Typed answers by address." } },
+      resultSchema: EmptyResultSchema,
+      run: () => Effect.succeed({}),
+    };
+    const schema = deriveToolInputSchema(recordSpec);
+    expect(schema).toMatchObject({
+      properties: {
+        flags: {
+          properties: {
+            answers: {
+              type: "object",
+              description: "Typed answers by address.",
+              additionalProperties: {
+                anyOf: [
+                  { type: "string" },
+                  { type: "number" },
+                  { type: "boolean" },
+                  {
+                    type: "array",
+                    items: { anyOf: [{ type: "string" }, { type: "number" }, { type: "boolean" }] },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    });
+    expect(
+      validateToolInput(recordSpec, {
+        flags: { answers: { title: "Welcome", count: 2, confirmed: true, tags: ["a", 2] } },
+      }).flags,
+    ).toEqual({ answers: { title: "Welcome", count: 2, confirmed: true, tags: ["a", 2] } });
+  });
+
+  test("rejects a record with nested objects or non-finite values at the value path", () => {
+    const recordSpec: McpCommandSpec = {
+      id: "apps:create",
+      summary: "Create",
+      flags: { answers: { type: "record" } },
+      resultSchema: EmptyResultSchema,
+      run: () => Effect.succeed({}),
+    };
+    for (const [answers, path] of [
+      [{ nested: {} }, "flags.answers.nested"],
+      [{ list: [null] }, "flags.answers.list"],
+      [{ count: Number.POSITIVE_INFINITY }, "flags.answers.count"],
+      [[], "flags.answers"],
+    ] as const) {
+      try {
+        validateToolInput(recordSpec, { flags: { answers } });
+        throw new Error(`Expected rejection at ${path}`);
+      } catch (error) {
+        expect(error).toBeInstanceOf(McpToolInputError);
+        expect((error as McpToolInputError).path).toBe(path);
+      }
+    }
   });
 
   test("a command with no flags/args gets empty closed groups", () => {
@@ -317,7 +389,7 @@ describe("buildCatalog", () => {
   test("marks an explicitly-allowed destructive id as destructive", () => {
     const catalog = buildCatalog({
       builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
-      commandEntries: [entry("app:destroy")],
+      commandEntries: [entry("app:destroy", { destructive: "always" })],
       effective: computeEffectiveAllowlist({ defaults: [], allow: ["app:destroy"] }),
     });
     expect(catalog.tools[0]).toMatchObject({ toolId: "app:destroy", destructive: true });

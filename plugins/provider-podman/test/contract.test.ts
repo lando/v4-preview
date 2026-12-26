@@ -4,16 +4,24 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { EngineHttpRequest, EngineHttpResponse } from "@lando/container-runtime/engine-api";
+import { installBuildSecretSteps } from "@lando/container-runtime/testing/build-secret-steps";
 import {
   installSupervisedExecFixture,
   profileSnapshotPutResponse,
 } from "@lando/container-runtime/testing/exec-supervision";
 import { missingContainerStream } from "@lando/container-runtime/testing/missing-container";
-import { createsParkHolder } from "@lando/container-runtime/testing/park-holder";
+import {
+  createsParkHolder,
+  createsUnavailableImage,
+  settleContainerWait,
+} from "@lando/container-runtime/testing/park-holder";
+import { installSecretFileArchives } from "@lando/container-runtime/testing/secret-file-archives";
 import {
   inspectNamedVolumeBinds,
   makeVolumeArchiveFakeState,
+  volumeArchiveFakeFill,
   volumeArchiveFakeReadsStdin,
+  volumeArchiveFakeRefusesMount,
   volumeArchiveFakeStart,
   volumeArchiveFakeStdin,
 } from "@lando/container-runtime/testing/volume-archive-fake";
@@ -247,6 +255,8 @@ const makeFakeApi = () => {
           networks.set(body.Name, { Id: body.Name, ...body });
           return { status: 201, body: "{}" };
         }
+        if (request.method === "GET" && request.path.startsWith("/networks?"))
+          return { status: 200, body: JSON.stringify([...networks.values()]) };
         if (request.method === "GET" && request.path.startsWith("/networks/")) {
           const observed = networks.get(decodeURIComponent(request.path.slice("/networks/".length)));
           return { status: observed === undefined ? 404 : 200, body: JSON.stringify(observed ?? {}) };
@@ -264,6 +274,8 @@ const makeFakeApi = () => {
         }
         if (request.path.startsWith("/containers/create")) {
           const name = new URLSearchParams(request.path.slice(request.path.indexOf("?") + 1)).get("name");
+          if (createsUnavailableImage(request.body))
+            return { status: 500, body: JSON.stringify({ message: "image is unavailable" }) };
           if (name !== null && name.length > 0) {
             existing.add(name);
             configs.set(name, request.body);
@@ -313,6 +325,7 @@ const makeFakeApi = () => {
           return { status: existed ? 204 : 404, body: "" };
         }
         if (request.method === "GET" && request.path.includes("/images/") && request.path.endsWith("/json")) {
+          if (request.path.includes("contract-missing")) return { status: 404, body: "" };
           return {
             status: 200,
             body: JSON.stringify({
@@ -332,9 +345,14 @@ const makeFakeApi = () => {
             status: 200,
             body: JSON.stringify({
               Id: containerIds.get(name) ?? `${name}-id`,
+              HostConfig: { RestartPolicy: { Name: "no" } },
               Config: configs.get(name),
               Mounts: inspectNamedVolumeBinds(configs.get(name), createdVolumes),
-              State: { Running: running.has(name), Status: running.has(name) ? "running" : "stopped" },
+              State: {
+                Running: running.has(name),
+                Status: running.has(name) ? "running" : "stopped",
+                ExitCode: 0,
+              },
             }),
           };
         }
@@ -364,7 +382,7 @@ const makeFakeApi = () => {
           status: 500,
           body: JSON.stringify({ error: `unhandled ${request.method} ${request.path}` }),
         };
-      }),
+      }).pipe(Effect.tap(() => settleContainerWait(request.path, { configs, running }))),
     stream: (request) => {
       calls.push(request);
       if (request.path.startsWith("/exec/") && request.path.endsWith("/start")) {
@@ -373,7 +391,7 @@ const makeFakeApi = () => {
       if (request.path.includes("/logs?")) {
         const name = decodeURIComponent(
           request.path.slice("/containers/".length, request.path.indexOf("/logs?")),
-        );
+        ).replace(/-id$/u, "");
         if (!existing.has(name)) return missingContainerStream("podman", request, name);
         if (createsParkHolder(configs.get(name))) return Stream.empty;
         return Stream.fromIterable([
@@ -397,6 +415,8 @@ const makeFakeApi = () => {
   };
 
   installSupervisedExecFixture(api);
+  installSecretFileArchives(api);
+  installBuildSecretSteps(api);
   return { api, calls };
 };
 
@@ -458,6 +478,8 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
         }
         if (request.path.startsWith("/containers/create?name=")) {
           const name = decodeURIComponent(request.path.slice("/containers/create?name=".length));
+          if (volumeArchiveFakeRefusesMount(volumeArchive, request.body))
+            return { status: 500, body: JSON.stringify({ message: "no such file or directory" }) };
           const createBody = request.body as { Cmd?: ReadonlyArray<string> } | undefined;
           let resolveStdin: (() => void) | undefined;
           const stdinDone = volumeArchiveFakeReadsStdin(createBody?.Cmd ?? [])
@@ -669,6 +691,8 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
             const volume = body?.HostConfig?.Binds?.[0]?.split(":")[0];
             const stdinBytes =
               request.stdin === undefined ? undefined : await collectAsyncBytes(request.stdin);
+            if (stdinBytes !== undefined)
+              volumeArchiveFakeFill({ state: volumeArchive, create: container?.body, bytes: stdinBytes });
             if (volume !== undefined && stdinBytes !== undefined) {
               if (body?.Cmd?.join(" ") === "sh -c cat > /data/payload") {
                 volumes.set(volume, stdinBytes);
@@ -716,6 +740,7 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
   };
 
   installSupervisedExecFixture(api);
+  installSecretFileArchives(api);
   return { api, calls };
 };
 
@@ -801,6 +826,8 @@ const makeFakeApiWithHooks = (hooks: FakePodmanApiHooks = {}) => {
           networks.set(body.Name, { Id: body.Name, ...body });
           return { status: 201, body: "{}" };
         }
+        if (request.method === "GET" && request.path.startsWith("/networks?"))
+          return { status: 200, body: JSON.stringify([...networks.values()]) };
         if (request.method === "GET" && request.path.startsWith("/networks/")) {
           const observed = networks.get(decodeURIComponent(request.path.slice("/networks/".length)));
           return { status: observed === undefined ? 404 : 200, body: JSON.stringify(observed ?? {}) };
@@ -932,7 +959,16 @@ const makeFakeApiWithHooks = (hooks: FakePodmanApiHooks = {}) => {
   };
 
   installSupervisedExecFixture(api);
-  return { api, calls, running, existing, volumes, containerIds, retentionHooks };
+  installSecretFileArchives(api);
+  return {
+    api,
+    calls,
+    running,
+    existing,
+    volumes,
+    containerIds,
+    retentionHooks,
+  };
 };
 
 const dbServiceName = ServiceName.make("db");
@@ -966,7 +1002,9 @@ describe("provider-podman RuntimeProvider contract", () => {
     expect(provider.id).toBe("podman");
     expect(provider.capabilities.bindMountPerformance).toBe("native");
 
-    await Effect.runPromise(runProviderContract(provider));
+    const appRoot = AbsolutePath.make("/tmp/lando-podman-contract-app");
+    const ownerKey = appIdentityKey("owner", appRoot);
+    await Effect.runPromise(runProviderContract(provider, undefined, { identity: { appRoot, ownerKey } }));
     await Effect.runPromise(
       runProviderVolumeCreationContract(
         provider,
@@ -977,18 +1015,18 @@ describe("provider-podman RuntimeProvider contract", () => {
       ),
     );
     expect(fake.calls.find((call) => call.path === "/libpod/networks/create")?.body).toEqual({
-      name: "lando-myapp",
+      name: expect.stringMatching(/^lando-contract-[0-9a-f]{8}$/u),
       driver: "bridge",
       dns_enabled: true,
       options: { metric: "50" },
       labels: {
-        "dev.lando.app": "myapp",
-        "dev.lando.app-root": "/tmp/lando-sdk-contract-myapp",
-        "dev.lando.owner": appIdentityKey("owner", "/tmp/lando-sdk-contract-myapp"),
+        "dev.lando.app": expect.stringMatching(/^contract-[0-9a-f]{8}$/u),
+        "dev.lando.app-root": appRoot,
+        "dev.lando.owner": ownerKey,
         "dev.lando.provider": "podman",
       },
     });
-    expect(fake.calls.some((call) => call.path === "/networks/lando-myapp")).toBe(true);
+    expect(fake.calls.some((call) => /^\/networks\/lando-contract-[0-9a-f]{8}$/u.test(call.path))).toBe(true);
   });
 
   test("lists volumes through the Podman API", async () => {

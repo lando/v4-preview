@@ -12,6 +12,7 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { layer as DownloaderLayer } from "../src/downloader.ts";
+import { CaPemLoadError } from "../src/network-trust.ts";
 import { RequestPolicy, type RequestPolicyShape } from "../src/policy.ts";
 
 const sha256Hex = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
@@ -595,7 +596,7 @@ describe("Downloader layer", () => {
     const url = "https://example.test/trust.bin";
     const trustCause = {
       message: "TLS trust verification failed",
-      remediation: "Supply the issuer CA through network.ca.certs.",
+      remediation: "Supply the issuer CA through tls.ca.certs.",
     };
     const fake = makeFakeHttpClient({
       bodies: { [url]: { kind: "fail-open", cause: trustCause } },
@@ -603,7 +604,7 @@ describe("Downloader layer", () => {
     const error = expectLeft(await download({ url, destination: { kind: "memory" } }, fake.layer));
     expect(error._tag).toBe("DownloadFetchError");
     expect(error.cause).toEqual(trustCause);
-    expect(error.remediation).toBe("Supply the issuer CA through network.ca.certs.");
+    expect(error.remediation).toBe("Supply the issuer CA through tls.ca.certs.");
   });
 
   test("a body reset after HTTP 200 reports a transport failure, not an HTTP status (#1598)", async () => {
@@ -653,5 +654,42 @@ describe("Downloader layer", () => {
       trustCause: "certificate-invalid",
       remediation: "Check the host clock.",
     });
+  });
+
+  test.each([
+    {
+      name: "a refused proxy tunnel",
+      trustCause: "proxy-tunnel-refused",
+      cause: undefined,
+      message: /\bproxy\b.*\brefused\b/iu,
+    },
+    {
+      name: "an unreadable CA file",
+      trustCause: "missing-custom-ca",
+      cause: new CaPemLoadError({
+        path: "/certs/team.pem",
+        message: "Could not read /certs/team.pem",
+        remediation: "Check the path.",
+      }),
+      message: /\/certs\/team\.pem/u,
+    },
+  ] as const)("$name is not reported as a certificate problem", async ({ trustCause, cause, message }) => {
+    const url = "https://example.test/trust.bin";
+    const fake = makeFakeHttpClient({
+      bodies: {
+        [url]: {
+          kind: "fail-open",
+          cause: new HttpTrustError({
+            message: cause?.message ?? "Proxy answered 403",
+            urlOrigin: "https://example.test",
+            kind: trustCause,
+            remediation: "Fix the setting.",
+            cause,
+          }),
+        },
+      },
+    });
+    const error = expectLeft(await download({ url, destination: { kind: "memory" } }, fake.layer));
+    expect(error).toMatchObject({ reason: "trust", trustCause, message: expect.stringMatching(message) });
   });
 });

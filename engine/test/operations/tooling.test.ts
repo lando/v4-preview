@@ -36,6 +36,7 @@ import { type RunToolingOptions, runTooling } from "../../src/operations/tooling
 import { attachEffectiveTooling } from "../../src/planner/effective-tooling.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import * as ProviderExecToolingEngine from "../../src/services/tooling-engine.ts";
+import { expandBoundEnvironment } from "../_support/expand-bound-command.ts";
 import { approvedToolingFixture } from "../_support/project-tooling-approval.ts";
 
 const fixture = (
@@ -161,6 +162,18 @@ const fixture = (
   };
 };
 
+test("runTooling runs a destructive task only for a caller that passes yes", async () => {
+  const f = fixture({ service: ":host", cmd: "reset", destructive: true });
+  for (const refused of [{}, { yes: false }])
+    expect(await f.run(refused)).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "CommandConfirmationError", reason: "non-interactive", commandId: "app:custom" },
+    });
+  expect(f.calls).toEqual([]);
+  expect((await f.run({ yes: true }))._tag).toBe("Success");
+  expect(f.calls.map((call) => call.command)).toEqual([["reset"]]);
+});
+
 test("host dynamic vars run before commands without forwarding env or argv", async () => {
   const f = fixture(
     {
@@ -175,7 +188,10 @@ test("host dynamic vars run before commands without forwarding env or argv", asy
   );
   const result = await f.run({ input: { _tag: "RawArgv", argv: ["tail"] } });
   expect(result._tag).toBe("Success");
-  expect(f.calls.map((call) => call.command)).toEqual([["printf computed"], ['echo "computed"', "tail"]]);
+  expect(f.calls.map((call) => call.command.map((part) => expandBoundEnvironment(part, call.env)))).toEqual([
+    ["printf computed"],
+    ['echo "computed"', "tail"],
+  ]);
   expect(f.calls[0]?.env).not.toHaveProperty("RESULT");
   expect(f.calls[1]?.env).toHaveProperty("RESULT", "computed");
   expect(f.selections).toEqual([]);
@@ -203,18 +219,20 @@ test("container dynamic vars use task placement and share a lazy provider", asyn
       service: "worker",
       user: "override",
       cwd: "/app/src",
-      command: ["sh", "-c", 'first "$@"', "lando-tooling"],
+      command: ["sh", "-c", "first", "lando-tooling"],
     },
     {
       service: "worker",
       user: "override",
       cwd: "/app/src",
-      command: ["sh", "-c", 'second "$@"', "lando-tooling"],
+      command: ["sh", "-c", "second", "lando-tooling"],
     },
   ]);
   expect(f.calls[0]?.env).not.toHaveProperty("TASK_ENV");
   expect(f.calls[1]?.env).not.toHaveProperty("TASK_ENV");
-  expect(f.calls[2]?.command[2]).toContain("echo 'value' 'value'");
+  expect(expandBoundEnvironment(f.calls[2]?.command[2] ?? "", f.calls[2]?.env)).toContain(
+    "echo 'value' 'value'",
+  );
   expect(f.selections).toHaveLength(2);
 });
 
@@ -310,7 +328,7 @@ test("container dynamic vars honor the app's agent env opt-out", async () => {
   const f = fixture(task, 0, undefined, { stdout: "value" });
   f.setLandofile(
     await Effect.runPromise(
-      compileTestLandofile({ name: "tooling-test", agentEnv: false, tooling: { custom: task } }),
+      compileTestLandofile({ name: "tooling-test", agentEnv: { enabled: false }, tooling: { custom: task } }),
     ),
   );
   const previous = process.env.CLAUDECODE;
@@ -322,7 +340,7 @@ test("container dynamic vars honor the app's agent env opt-out", async () => {
     if (previous === undefined) Reflect.deleteProperty(process.env, "CLAUDECODE");
     else process.env.CLAUDECODE = previous;
   }
-  expect(f.calls[0]?.command).toEqual(["sh", "-c", 'compute "$@"', "lando-tooling"]);
+  expect(f.calls[0]?.command).toEqual(["sh", "-c", "compute", "lando-tooling"]);
   expect(f.calls[0]?.env ?? {}).not.toHaveProperty("CLAUDECODE");
 });
 
@@ -443,7 +461,7 @@ test("fresh authored declaration errors retain both winning sources over cached 
 test("resolves app and proxy expressions in a freshly authored task", async () => {
   // Given a fresh declaration carrying deferred-scope expressions
   const f = fixture({
-    cmd: "echo {{ app.name }} {{ proxy.defaultDomain }} db=mysql://lando@database/{{ app.name }}",
+    cmd: "echo {{ app.name }} {{ router.defaultDomain }} db=mysql://lando@database/{{ app.name }}",
     service: "worker",
   });
   // When invoked

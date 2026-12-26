@@ -9,7 +9,7 @@ import {
 import type { EventServiceShape, ScanEndpoint, UrlScannerShape } from "@lando/sdk/services";
 import { makeTaskTree } from "@lando/sdk/task-progress";
 import { Effect } from "effect";
-import { resolveProxyDefaultDomain } from "../config/proxy-default-domain.ts";
+import { resolveRouterDefaultDomain } from "../config/router-default-domain.ts";
 import { warnIfLocalCaUntrusted } from "../http/local-ca-trust.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { endpointScanPolicy } from "../services/endpoint-scan.ts";
@@ -34,6 +34,7 @@ export interface PostStartScanInput {
   readonly events: Pick<EventServiceShape, "publish">;
   readonly observeListener?: (service: ServicePlan) => Effect.Effect<ListenerObservation | undefined>;
   readonly urls: ReadonlyArray<ScanTargetUrl>;
+  readonly publishedOrigins?: readonly string[];
   /** Progress tree id; start's scan tree unless the caller owns another. */
   readonly treeId?: string;
 }
@@ -66,7 +67,7 @@ export const runPostStartScan = Effect.fnUntraced(function* (
   const redactor = yield* resolveScanRedactor;
   const redact = (value: string): string => redactor.redactString(value);
   const targets = keyScanTargets(selected, redact);
-  const defaultDomain = yield* resolveProxyDefaultDomain;
+  const defaultDomain = yield* resolveRouterDefaultDomain;
   const listeners = new Map(
     yield* Effect.forEach(Object.values(input.plan.services), (service) =>
       Effect.cached(Effect.suspend(() => input.observeListener?.(service) ?? Effect.succeed(undefined))).pipe(
@@ -99,6 +100,9 @@ export const runPostStartScan = Effect.fnUntraced(function* (
               : yield* Effect.result(
                   input.scanner.scan(input.plan.id, {
                     plan: input.plan,
+                    ...(input.publishedOrigins === undefined
+                      ? {}
+                      : { publishedOrigins: input.publishedOrigins }),
                     urls: [
                       {
                         service: target.service,

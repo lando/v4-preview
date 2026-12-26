@@ -26,13 +26,14 @@ const php = (name: string, config: Readonly<Record<string, unknown>> = {}): PhpD
 };
 const apply = (services: readonly PhpDraft[]) =>
   phpDbClientFeature.apply({
+    appName: "myapp",
     featureId: phpDbClientFeature.id,
     appRoot: "/srv/php-db-policy",
     selected: services,
     config: {},
     select: () => undefined,
     addClonedService: () => undefined,
-    forEachSelected: (mutate) => {
+    forEachMutable: (mutate) => {
       for (const service of services) {
         const { ctx } = recordFeatureContext({
           serviceType: "test",

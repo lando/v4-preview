@@ -303,16 +303,18 @@ describe("selected app stop", () => {
     const drained: string[] = [];
     const paused: string[] = [];
     const terminated: string[] = [];
+    const synced: string[] = [];
     const selected = runSelectedStop(plannedApp, {
       services: [redis.name],
       appliedFileSyncState: "accelerated",
       appliedFileSyncSessions: [webSession.spec, redisSession.spec],
+      onPrepareFileSync: () => void synced.push("targets"),
       fileSync: {
         ...TestFileSyncEngine,
         id: "mutagen",
         isAvailable: Effect.succeed(true),
         listSessions: () => Effect.sync(() => [...sessions.values()]),
-        flushSession: () => Effect.void,
+        flushSession: (ref) => Effect.sync(() => void synced.push(String(ref))),
         pauseSession: (ref) =>
           Effect.sync(() => {
             paused.push(String(ref));
@@ -340,6 +342,8 @@ describe("selected app stop", () => {
       await Effect.runPromise(selected.stop());
       expect(drained).toEqual([]);
       expect(terminated).toEqual([]);
+      // An engine restart may have stopped the sync targets, so they are readied before the last sync.
+      expect(synced).toEqual(["targets", String(redisSession.ref)]);
       expect(paused).toEqual([String(redisSession.ref)]);
       expect(sessions.get(webSession.ref)?.status).toBe("running");
     } finally {
@@ -758,6 +762,7 @@ describe("selected app stop", () => {
       health: _health,
       healthCheckedAt: _healthCheckedAt,
       exitCode: _exitCode,
+      oomKilled: _oomKilled,
       parked: _parked,
       ...webRuntime
     } = runtimeFor(plannedApp, web.name);
@@ -770,6 +775,29 @@ describe("selected app stop", () => {
       const result = await Effect.runPromise(selected.stop());
       expect(result).toMatchObject({ servicesStopped: ["redis"], servicesKeptRunning: [] });
       expect(byTag(selected.harness.events, "message.warn")).toEqual([]);
+    } finally {
+      await removeHarness(selected.harness);
+    }
+  });
+
+  test("stops a selected service whose container keeps restarting", async () => {
+    const plannedApp = twoServicePlan();
+    const {
+      health: _health,
+      healthCheckedAt: _healthCheckedAt,
+      exitCode: _exitCode,
+      oomKilled: _oomKilled,
+      parked: _parked,
+      ...redisRuntime
+    } = runtimeFor(plannedApp, redis.name);
+    const containers = new Map<string, ServiceRuntimeInfo>([
+      ["web", runtimeFor(plannedApp, web.name)],
+      ["redis", { ...redisRuntime, status: "restarting" }],
+    ]);
+    const selected = runSelectedStop(plannedApp, { services: [redis.name], containers });
+    try {
+      const result = await Effect.runPromise(selected.stop());
+      expect(result).toMatchObject({ outcome: "stopped", servicesStopped: ["redis"] });
     } finally {
       await removeHarness(selected.harness);
     }

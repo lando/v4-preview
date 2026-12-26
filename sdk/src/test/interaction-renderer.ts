@@ -1,5 +1,6 @@
 import { type Context, Effect } from "effect";
 import type { Renderer } from "../services/index.ts";
+import { formatPlainUiDocument } from "../ui/index.ts";
 
 export interface InteractionContractRenderer {
   readonly service: Context.Service.Shape<typeof Renderer>;
@@ -25,6 +26,12 @@ export const makeInteractionContractRenderer = (id = "plain"): InteractionContra
         stderr: (chunk) =>
           Effect.sync(() => {
             err += typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
+          }),
+        document: (doc, options) =>
+          Effect.sync(() => {
+            const text = `${formatPlainUiDocument(doc)}\n`;
+            if (options?.channel === "stderr") err += text;
+            else out += text;
           }),
       },
     },

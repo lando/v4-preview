@@ -2,29 +2,36 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Duration, Effect, Redacted, Result, Schema, Stream } from "effect";
+import { Duration, Effect, Result, Schema, Stream } from "effect";
 import { mapFailures } from "../command-result/failure.ts";
 
 import {
   AbsolutePath,
+  AppId,
+  type AppIdentity,
   type AppPlan,
   type BringDownOutcome,
   ComposePreservedPathKey,
   ComposeProjectFieldKey,
   ComposeServiceFieldKey,
+  type EngineIdentity,
   type HostPlatform,
   PortablePath,
   ProviderCapabilities,
   ProviderId,
+  type ReclaimableStorageItem,
+  ReclaimableStorageRemoval,
+  type VolumeIdentity,
   type VolumeRef,
+  appIdentityKey,
+  landoNetworkingPlan,
   planDataId,
 } from "../schema/index.ts";
-import type { RuntimeProviderShape } from "../services/index.ts";
+import { type RuntimeProviderShape, VolumeReceipts } from "../services/index.ts";
 import { ProviderStatus } from "../services/provider.ts";
 import {
   type ContractFailure,
   REQUIRED_CAPABILITY_KEYS,
-  TEST_APP_ID,
   TEST_COPY_SOURCE,
   TEST_SERVICE_NAME,
   TEST_SERVICE_PATH,
@@ -39,11 +46,17 @@ import {
   requireContract,
   utf8,
 } from "./_shared.ts";
+import { checkBuildSecrets } from "./provider-build-secrets.ts";
+import { checkContainerSecrets } from "./provider-container-secrets.ts";
+import { removingContractFixture } from "./provider-contract-cleanup.ts";
 import { providerContractStep } from "./provider-contract-step.ts";
+import { checkFindArtifact } from "./provider-find-artifact.ts";
 import { checkProviderFixtureLogs, waitForProviderFixture } from "./provider-fixture-logs.ts";
 import { checkHealthyDependencyContinuation } from "./provider-healthy-continuation.ts";
 import { checkHostChangeProposals } from "./provider-host-changes.ts";
 import { checkParkedServices } from "./provider-parked-services.ts";
+import { checkPreviewApply } from "./provider-preview-apply.ts";
+import { checkSecretFiles } from "./provider-secret-files.ts";
 import { checkProviderStartupDns } from "./provider-startup-dns.ts";
 
 export const CONTRACT_MATRIX_PLATFORMS: ReadonlyArray<HostPlatform> = ["darwin", "linux", "win32", "wsl"];
@@ -55,17 +68,40 @@ export const CONTRACT_MATRIX_PLATFORMS: ReadonlyArray<HostPlatform> = ["darwin",
  * shape, re-apply idempotency, list shape, both bring-down dispositions for the
  * whole app and for one observed container, volume-preserving removal, and no
  * logs for a planned service whose container was removed, and, for a provider that declares
- * `parkedServices`, that a parked service holds its container without running its own program.
+ * `parkedServices`, that a parked service holds its container without running its own program. For a
+ * provider with `previewApply`, each answer must match what the next apply reports.
  * Supply a digest-qualified fixture reference to also verify artifact pull integrity.
+ *
+ * Each run uses its own app id and app root. It removes its fixtures even when an assertion fails,
+ * and fails when the provider still lists a container or volume of theirs. Pass `identity` to choose
+ * the app root and the data root the fixtures are labeled with. Its `dataName` is ignored, so a run
+ * never reaches the data of the app the identity came from.
  */
 export const runProviderContract = Effect.fnUntraced(function* (
   provider: RuntimeProviderShape,
   digestQualifiedRef?: string,
+  options: {
+    readonly privateStorageReclaim?: "verified" | "unverified";
+    readonly identity?: AppIdentity;
+  } = {},
 ): Effect.fn.Return<void, ContractFailure> {
   const providerId = ProviderId.make(provider.id);
+  const slug = `contract-${randomUUID().slice(0, 8)}`;
+  const appId = AppId.make(slug);
+  const root = options.identity?.appRoot ?? AbsolutePath.make(`/tmp/lando-sdk-${slug}`);
+  const { dataName: _dataName, ...identity }: AppIdentity = options.identity ?? {
+    appRoot: root,
+    ownerKey: appIdentityKey("owner", root),
+  };
   const store = provider.capabilities.persistentStorage ? `lando-contract-${randomUUID()}` : undefined;
   const testAppPlan = {
     ...makeTestAppPlan(providerId),
+    id: appId,
+    name: slug,
+    slug,
+    root,
+    identity,
+    networking: contractNetworking(provider, slug, identity),
     stores: store === undefined ? [] : [{ name: store, scope: "app" as const, kind: "data" as const }],
     services: {
       [TEST_SERVICE_NAME]: {
@@ -149,6 +185,23 @@ export const runProviderContract = Effect.fnUntraced(function* (
     "appNetworkAttach requires reconcileAppNetworks",
     provider.capabilities,
   );
+  const hasDataRootResources =
+    provider.listDataRootResources !== undefined && provider.removeDataRootResource !== undefined;
+  yield* requireContract(
+    (provider.capabilities.dataRootResources === true) === hasDataRootResources &&
+      (provider.listDataRootResources !== undefined) === (provider.removeDataRootResource !== undefined),
+    "dataRootResources capability is declared exactly when both members are present",
+    provider.capabilities,
+  );
+  const hasPrivateStorageReclaim =
+    provider.inspectReclaimableStorage !== undefined && provider.removeReclaimableStorage !== undefined;
+  yield* requireContract(
+    (provider.capabilities.privateStorageReclaim === true) === hasPrivateStorageReclaim &&
+      (provider.inspectReclaimableStorage !== undefined) ===
+        (provider.removeReclaimableStorage !== undefined),
+    "privateStorageReclaim capability is declared exactly when both members are present",
+    provider.capabilities,
+  );
   for (const key of REQUIRED_CAPABILITY_KEYS) {
     yield* requireContract(
       (provider.capabilities as Readonly<Record<string, unknown>>)[key] !== undefined,
@@ -161,21 +214,19 @@ export const runProviderContract = Effect.fnUntraced(function* (
   yield* requireContract(Effect.isEffect(provider.getStatus), "getStatus is Effect-typed");
   yield* requireContract(Effect.isEffect(provider.getVersions), "getVersions is Effect-typed");
   const beforeApply = yield* provider
-    .readAppEnvironment({ app: TEST_APP_ID }, { [TEST_SERVICE_NAME]: ["REQUESTED"] })
-    .pipe(providerContractStep("readAppEnvironment resolves without creating resources"));
-  yield* requireContract(beforeApply.length === 0, "readAppEnvironment returns no values before apply");
+    .readContainerSecrets({ app: appId }, { services: [TEST_SERVICE_NAME] })
+    .pipe(providerContractStep("readContainerSecrets resolves without creating resources"));
+  yield* requireContract(beforeApply.length === 0, "readContainerSecrets returns nothing before apply");
   yield* requireContract(
     Effect.isEffect(provider.apply(testAppPlan, { reconcile: true })),
     "apply is Effect-typed",
   );
   yield* requireContract(
-    Effect.isEffect(provider.restart({ app: TEST_APP_ID, service: TEST_SERVICE_NAME })),
+    Effect.isEffect(provider.restart({ app: appId, service: TEST_SERVICE_NAME })),
     "restart is Effect-typed",
   );
   yield* requireContract(
-    Effect.isEffect(
-      provider.exec({ app: TEST_APP_ID, service: TEST_SERVICE_NAME }, { command: ["echo", "ok"] }),
-    ),
+    Effect.isEffect(provider.exec({ app: appId, service: TEST_SERVICE_NAME }, { command: ["echo", "ok"] })),
     "exec is Effect-typed",
   );
   yield* requireContract(
@@ -200,38 +251,36 @@ export const runProviderContract = Effect.fnUntraced(function* (
     yield* requireContract(
       isStream(
         provider.runEphemeralService(
-          { app: TEST_APP_ID, service: TEST_SERVICE_NAME, plan: testAppPlan },
+          { app: appId, service: TEST_SERVICE_NAME, plan: testAppPlan },
           { command: ["echo", "ok"] },
         ),
       ),
       "runEphemeralService returns a Stream of stdio chunks",
     );
   yield* requireContract(
-    Effect.isEffect(provider.bringDown({ app: TEST_APP_ID }, { containers: "remove", volumes: true })),
+    Effect.isEffect(provider.bringDown({ app: appId }, { containers: "remove", volumes: true })),
     "bringDown is Effect-typed",
   );
   yield* requireContract(
-    isStream(
-      provider.execStream({ app: TEST_APP_ID, service: TEST_SERVICE_NAME }, { command: ["echo", "ok"] }),
-    ),
+    isStream(provider.execStream({ app: appId, service: TEST_SERVICE_NAME }, { command: ["echo", "ok"] })),
     "execStream returns a Stream of stdio chunks",
   );
   yield* requireContract(
-    isStream(provider.logs({ app: TEST_APP_ID, service: TEST_SERVICE_NAME }, { follow: false })),
+    isStream(provider.logs({ app: appId, service: TEST_SERVICE_NAME }, { follow: false })),
     "logs returns a Stream of LogChunk values",
   );
   yield* requireContract(
-    Effect.isEffect(provider.inspect({ app: TEST_APP_ID, service: TEST_SERVICE_NAME })),
+    Effect.isEffect(provider.inspect({ app: appId, service: TEST_SERVICE_NAME })),
     "inspect is Effect-typed",
   );
-  yield* requireContract(Effect.isEffect(provider.list({ app: TEST_APP_ID })), "list is Effect-typed");
+  yield* requireContract(Effect.isEffect(provider.list({ app: appId })), "list is Effect-typed");
   yield* requireContract(
     typeof provider.snapshotVolume === "function",
     "snapshotVolume is callable",
     provider.snapshotVolume,
   );
   yield* requireContract(
-    Effect.isEffect(provider.snapshotVolume({ volume: { app: TEST_APP_ID, store: "data" } })),
+    Effect.isEffect(provider.snapshotVolume({ volume: { app: appId, store: "data" } })),
     "snapshotVolume is Effect-typed",
   );
   yield* requireContract(
@@ -249,7 +298,7 @@ export const runProviderContract = Effect.fnUntraced(function* (
           sizeBytes: 1,
           format: "native",
         },
-        target: { app: TEST_APP_ID, store: "data" },
+        target: { app: appId, store: "data" },
         expectedTargetGeneration: "00000000-0000-4000-8000-000000000001",
       }),
     ),
@@ -261,7 +310,7 @@ export const runProviderContract = Effect.fnUntraced(function* (
     provider.listVolumes,
   );
   yield* requireContract(
-    Effect.isEffect(provider.listVolumes({ app: TEST_APP_ID }, { requireComplete: true })),
+    Effect.isEffect(provider.listVolumes({ app: appId }, { requireComplete: true })),
     "listVolumes is Effect-typed",
   );
   yield* requireContract(typeof provider.volumeHolders === "function", "volumeHolders is callable");
@@ -272,7 +321,7 @@ export const runProviderContract = Effect.fnUntraced(function* (
   );
   yield* requireContract(
     Effect.isEffect(
-      provider.removeVolume({ app: TEST_APP_ID, store: "data" }, "00000000-0000-4000-8000-000000000001"),
+      provider.removeVolume({ app: appId, store: "data" }, "00000000-0000-4000-8000-000000000001"),
     ),
     "removeVolume is Effect-typed",
   );
@@ -284,7 +333,7 @@ export const runProviderContract = Effect.fnUntraced(function* (
   yield* requireContract(
     Effect.isEffect(
       provider.copyToService(
-        { app: TEST_APP_ID, service: TEST_SERVICE_NAME },
+        { app: appId, service: TEST_SERVICE_NAME },
         { sourcePath: TEST_COPY_SOURCE, targetPath: TEST_SERVICE_PATH },
       ),
     ),
@@ -297,10 +346,7 @@ export const runProviderContract = Effect.fnUntraced(function* (
   );
   yield* requireContract(
     isStream(
-      provider.copyFromService(
-        { app: TEST_APP_ID, service: TEST_SERVICE_NAME },
-        { sourcePath: TEST_SERVICE_PATH },
-      ),
+      provider.copyFromService({ app: appId, service: TEST_SERVICE_NAME }, { sourcePath: TEST_SERVICE_PATH }),
     ),
     "copyFromService is Stream-typed",
   );
@@ -378,33 +424,73 @@ export const runProviderContract = Effect.fnUntraced(function* (
     });
   }
 
-  const applyResult = yield* Effect.scoped(provider.apply(testAppPlan, { reconcile: true })).pipe(
-    providerContractStep("apply succeeds for the contract fixture"),
+  yield* checkAppliedFixture(provider, testAppPlan, store, options).pipe(
+    removingContractFixture(provider, testAppPlan),
   );
+
+  yield* requireContract(typeof provider.setup === "function", "setup is callable", provider.setup);
+  const setupEffect = provider.setup({ force: false });
+  yield* requireContract(Effect.isEffect(setupEffect), "setup returns an Effect", setupEffect);
+
+  yield* requireContract(
+    versions.bundle === undefined || typeof versions.bundle === "string",
+    "getVersions bundle is a string when present",
+    versions,
+  );
+});
+
+const contractNetworking = (
+  provider: RuntimeProviderShape,
+  slug: string,
+  identity: AppIdentity | undefined,
+) =>
+  landoNetworkingPlan({
+    slug,
+    identity,
+    serviceNames: [TEST_SERVICE_NAME],
+    sharedCrossAppNetwork: provider.capabilities.sharedCrossAppNetwork,
+  });
+
+const checkAppliedFixture = Effect.fnUntraced(function* (
+  provider: RuntimeProviderShape,
+  testAppPlan: AppPlan & { readonly valueModel: 1 },
+  store: string | undefined,
+  options: { readonly privateStorageReclaim?: "verified" | "unverified" },
+) {
+  const providerId = testAppPlan.provider;
+  const appId = testAppPlan.id;
+  // The first container gets its values the ways a secret arrives: from a reference, and as a
+  // literal under a secret-named variable.
+  const service = testAppPlan.services[TEST_SERVICE_NAME] ?? makeTestServicePlan(providerId);
+  const secretEnvironment = {
+    REQUESTED: "contract=requested",
+    UNREQUESTED: "contract-unrequested",
+    CONTRACT_API_TOKEN: "contract-literal",
+  };
+  const secretPlan: AppPlan = {
+    ...testAppPlan,
+    services: {
+      ...testAppPlan.services,
+      [TEST_SERVICE_NAME]: {
+        ...service,
+        environment: { ...secretEnvironment, REQUESTED: { _tag: "SecretRef", reference: "CONTRACT" } },
+      },
+    },
+  };
+  const applyResult = yield* Effect.scoped(
+    provider.apply(secretPlan, {
+      reconcile: true,
+      resolveServiceEnvironment: () => Effect.succeed(secretEnvironment),
+    }),
+  ).pipe(providerContractStep("apply succeeds for the contract fixture"));
   yield* requireContract(
     typeof applyResult.changed === "boolean",
     "apply returns ApplyResult with a boolean changed field",
     applyResult,
   );
 
-  const environment = yield* provider
-    .readAppEnvironment({ app: TEST_APP_ID }, { [TEST_SERVICE_NAME]: ["REQUESTED"] })
-    .pipe(providerContractStep("readAppEnvironment resolves after apply"));
-  yield* requireContract(
-    environment.length === 1 && environment.every(Redacted.isRedacted),
-    "readAppEnvironment returns exactly one Redacted requested value after apply",
-  );
-  yield* requireContract(
-    environment.map(Redacted.value).join() === "contract=requested",
-    "readAppEnvironment returns the applied value without unrequested values",
-  );
-  const missingEnvironment = yield* provider
-    .readAppEnvironment({ app: TEST_APP_ID }, { [TEST_SERVICE_NAME]: ["MISSING"] })
-    .pipe(providerContractStep("readAppEnvironment resolves for missing names"));
-  yield* requireContract(
-    missingEnvironment.length === 0,
-    "readAppEnvironment excludes unrequested applied names",
-  );
+  yield* checkFindArtifact(provider, testAppPlan);
+  yield* checkContainerSecrets(provider, testAppPlan);
 
   // Reconcile can stop and replace the first container, so read its startup logs first.
   yield* checkProviderFixtureLogs(provider, testAppPlan);
@@ -413,10 +499,10 @@ export const runProviderContract = Effect.fnUntraced(function* (
   );
 
   const snapshot = yield* provider
-    .inspect({ app: TEST_APP_ID, service: TEST_SERVICE_NAME })
+    .inspect({ app: appId, service: TEST_SERVICE_NAME })
     .pipe(providerContractStep("inspect returns a structured snapshot"));
 
-  yield* requireContract(snapshot.app === TEST_APP_ID, "inspect snapshot includes app id", snapshot);
+  yield* requireContract(snapshot.app === appId, "inspect snapshot includes app id", snapshot);
   yield* requireContract(
     snapshot.service === TEST_SERVICE_NAME,
     "inspect snapshot includes service name",
@@ -430,7 +516,7 @@ export const runProviderContract = Effect.fnUntraced(function* (
   yield* requireContract(typeof snapshot.status === "string", "inspect snapshot includes status", snapshot);
 
   const execResult = yield* provider
-    .exec({ app: TEST_APP_ID, service: TEST_SERVICE_NAME }, { command: ["echo", "ok"] })
+    .exec({ app: appId, service: TEST_SERVICE_NAME }, { command: ["echo", "ok"] })
     .pipe(providerContractStep("exec returns a structured result"));
   yield* requireContract(
     typeof execResult.exitCode === "number",
@@ -441,24 +527,92 @@ export const runProviderContract = Effect.fnUntraced(function* (
   yield* requireContract(typeof execResult.stderr === "string", "exec result includes stderr", execResult);
 
   const listed = yield* provider
-    .list({ app: TEST_APP_ID })
+    .list({ app: appId })
     .pipe(providerContractStep("list resolves for the contract fixture"));
   yield* requireContract(Array.isArray(listed), "list returns an array of service runtime snapshots", listed);
+
+  if (provider.capabilities.dataRootResources === true) {
+    const listDataRootResources = provider.listDataRootResources;
+    const removeDataRootResource = provider.removeDataRootResource;
+    if (listDataRootResources === undefined || removeDataRootResource === undefined) {
+      yield* requireContract(false, "dataRootResources declares both members", provider.capabilities);
+    } else {
+      const resources = yield* listDataRootResources.pipe(
+        providerContractStep("listDataRootResources resolves for the contract fixture"),
+      );
+      yield* requireContract(
+        Array.isArray(resources),
+        "listDataRootResources returns an array of data-root resources",
+        resources,
+      );
+      const listedContainer = resources.find((resource) => resource.kind === "container");
+      const row = listed.find((candidate) => candidate.containerId !== undefined);
+      const target =
+        listedContainer !== undefined
+          ? listedContainer
+          : row?.containerId === undefined
+            ? undefined
+            : {
+                kind: "container" as const,
+                id: row.containerId,
+                name: "contract-renamed-container",
+                dataRoot: "/contract-orphaned-data-root",
+              };
+      if (target !== undefined) {
+        const outcome = yield* removeDataRootResource(target, Effect.succeed(false)).pipe(
+          providerContractStep("removeDataRootResource resolves with stillOrphaned false"),
+        );
+        yield* requireContract(
+          outcome === "changed",
+          "removeDataRootResource returns changed when stillOrphaned is false",
+          outcome,
+        );
+        if (listedContainer !== undefined) {
+          const after = yield* listDataRootResources.pipe(
+            providerContractStep("listDataRootResources lists the unchanged resource"),
+          );
+          yield* requireContract(
+            after.some((resource) => resource.kind === target.kind && resource.id === target.id),
+            "a changed data-root resource stays listed",
+            after,
+          );
+        } else {
+          const after = yield* provider
+            .list({ app: appId })
+            .pipe(providerContractStep("list lists the unchanged container"));
+          yield* requireContract(
+            after.some((candidate) => candidate.containerId === target.id),
+            "a changed data-root resource stays listed",
+            after,
+          );
+        }
+      }
+    }
+  }
+
+  if (provider.capabilities.privateStorageReclaim === true) {
+    yield* checkPrivateStorageReclaim(provider, options);
+  }
 
   yield* checkBringDownDispositions(
     provider,
     testAppPlan,
     store === undefined ? undefined : { app: planDataId(testAppPlan), store },
   );
+  if (store !== undefined) {
+    yield* checkExactVolumeRemoval(provider, appId, store);
+    yield* checkVolumeReceiptSettlement(provider, testAppPlan, store);
+  }
 
   const declaresConfigs =
     (provider.capabilities.composeProjectFields?.supported.includes("configs") ?? false) &&
     (provider.capabilities.composeServiceFields?.supported.includes("configs") ?? false);
   if (declaresConfigs) {
     const payload = utf8("memory_limit=512M\n");
-    const directory = yield* Effect.promise(() => mkdtemp(join(tmpdir(), "lando-contract-configs-"))).pipe(
-      providerContractStep("create configs realization fixture"),
-    );
+    const directory = yield* Effect.acquireRelease(
+      Effect.promise(() => mkdtemp(join(tmpdir(), "lando-contract-configs-"))),
+      (created) => Effect.promise(() => rm(created, { recursive: true, force: true })),
+    ).pipe(providerContractStep("create configs realization fixture"));
     const configPath = join(directory, "php.ini");
     yield* Effect.promise(() => writeFile(configPath, payload)).pipe(
       providerContractStep("write configs realization fixture"),
@@ -466,7 +620,6 @@ export const runProviderContract = Effect.fnUntraced(function* (
     // Planning compiles Compose config grants into read-only bind entries with fileMode.
     const configPlan = {
       ...testAppPlan,
-      root: Schema.decodeUnknownSync(AbsolutePath)(directory),
       services: {
         [TEST_SERVICE_NAME]: {
           ...makeTestServicePlan(providerId),
@@ -487,7 +640,7 @@ export const runProviderContract = Effect.fnUntraced(function* (
       },
     };
     yield* provider
-      .bringDown({ app: TEST_APP_ID }, { containers: "remove", volumes: false })
+      .bringDown({ app: appId }, { containers: "remove", volumes: false })
       .pipe(providerContractStep("bringDown remove before configs realization"));
     yield* Effect.scoped(provider.apply(configPlan, { reconcile: true })).pipe(
       providerContractStep("apply succeeds for the configs realization fixture"),
@@ -495,7 +648,7 @@ export const runProviderContract = Effect.fnUntraced(function* (
     const copied = yield* Effect.scoped(
       collectByteStream(
         provider.copyFromService(
-          { app: TEST_APP_ID, service: TEST_SERVICE_NAME },
+          { app: appId, service: TEST_SERVICE_NAME },
           { sourcePath: Schema.decodeUnknownSync(PortablePath)("/etc/php.ini") },
         ),
       ),
@@ -506,17 +659,18 @@ export const runProviderContract = Effect.fnUntraced(function* (
       { expected: Array.from(payload), actual: Array.from(copied) },
     );
     yield* waitForProviderFixture(provider, {
-      app: TEST_APP_ID,
+      app: appId,
       service: TEST_SERVICE_NAME,
       plan: configPlan,
     });
     yield* provider
-      .bringDown({ app: TEST_APP_ID }, { containers: "remove", volumes: false })
+      .bringDown({ app: appId }, { containers: "remove", volumes: false })
       .pipe(providerContractStep("bringDown remove after configs realization"));
-    yield* Effect.promise(() => rm(directory, { recursive: true, force: true })).pipe(
-      providerContractStep("remove configs realization fixture"),
-    );
   }
+
+  yield* checkPreviewApply(provider, testAppPlan);
+  yield* checkSecretFiles(provider, testAppPlan);
+  yield* checkBuildSecrets(provider, testAppPlan);
 
   const completingAppPlan = {
     ...testAppPlan,
@@ -529,13 +683,13 @@ export const runProviderContract = Effect.fnUntraced(function* (
     },
   };
   yield* provider
-    .bringDown({ app: TEST_APP_ID }, { containers: "remove", volumes: false })
+    .bringDown({ app: appId }, { containers: "remove", volumes: false })
     .pipe(providerContractStep("bringDown remove resets the running contract fixture"));
   yield* Effect.scoped(provider.apply(completingAppPlan, { reconcile: true })).pipe(
     providerContractStep("apply succeeds for the completing service fixture"),
   );
   const exitResult = yield* Effect.scoped(
-    provider.waitForExit({ app: TEST_APP_ID, service: TEST_SERVICE_NAME, plan: completingAppPlan }),
+    provider.waitForExit({ app: appId, service: TEST_SERVICE_NAME, plan: completingAppPlan }),
   ).pipe(providerContractStep("waitForExit resolves for a completing service"));
   yield* requireContract(
     exitResult.exitCode === 0,
@@ -544,16 +698,22 @@ export const runProviderContract = Effect.fnUntraced(function* (
   );
 
   yield* provider
-    .bringDown({ app: TEST_APP_ID }, { containers: "remove", volumes: false })
-    .pipe(providerContractStep("bringDown remove accepts volumes:false"));
-
-  yield* provider
-    .bringDown({ app: TEST_APP_ID }, { containers: "remove", volumes: true })
+    .bringDown({ app: appId }, { containers: "remove", volumes: true })
     .pipe(providerContractStep("bringDown remove succeeds for the contract fixture"));
+  if (store !== undefined) {
+    const kept = yield* provider
+      .listVolumes({ app: planDataId(testAppPlan), store }, { requireComplete: true })
+      .pipe(providerContractStep("listVolumes resolves after bringDown with volumes"));
+    yield* requireContract(
+      kept.length === 0,
+      "bringDown with volumes removes the volume the applied plan created",
+      kept,
+    );
+  }
 
   const removedLogs = yield* Effect.timeoutOrElse(
     provider
-      .logs({ app: TEST_APP_ID, service: TEST_SERVICE_NAME, plan: testAppPlan }, { follow: true })
+      .logs({ app: appId, service: TEST_SERVICE_NAME, plan: testAppPlan }, { follow: true })
       .pipe(
         Stream.runCollect,
         providerContractStep("logs resolve for a planned service without a container"),
@@ -569,23 +729,15 @@ export const runProviderContract = Effect.fnUntraced(function* (
     Array.from(removedLogs),
   );
 
-  yield* checkProviderStartupDns(provider, testAppPlan).pipe(providerContractStep("startup DNS"));
-  yield* checkHealthyDependencyContinuation(provider, testAppPlan).pipe(
+  const storeless = { ...testAppPlan, stores: [] };
+  yield* checkProviderStartupDns(provider, storeless).pipe(providerContractStep("startup DNS"));
+  yield* checkHealthyDependencyContinuation(provider, storeless).pipe(
     providerContractStep("healthy dependency continuation"),
   );
 
-  yield* checkParkedServices(provider, testAppPlan).pipe(providerContractStep("parked services"));
+  yield* checkParkedServices(provider, storeless).pipe(providerContractStep("parked services"));
   yield* checkHostChangeProposals(provider).pipe(providerContractStep("host change proposals"));
-  yield* requireContract(typeof provider.setup === "function", "setup is callable", provider.setup);
-  const setupEffect = provider.setup({ force: false });
-  yield* requireContract(Effect.isEffect(setupEffect), "setup returns an Effect", setupEffect);
-
-  yield* requireContract(
-    versions.bundle === undefined || typeof versions.bundle === "string",
-    "getVersions bundle is a string when present",
-    versions,
-  );
-});
+}, Effect.scoped);
 
 export type HostPlatformId = HostPlatform;
 
@@ -671,6 +823,308 @@ export const runProviderContractMatrix = Effect.fnUntraced(function* (
   return { providerName: options.providerName, results };
 });
 
+const checkPrivateStorageReclaim = Effect.fnUntraced(function* (
+  provider: RuntimeProviderShape,
+  options: { readonly privateStorageReclaim?: "verified" | "unverified" },
+): Effect.fn.Return<void, ContractFailure> {
+  const { inspectReclaimableStorage, removeReclaimableStorage } = provider;
+  if (inspectReclaimableStorage === undefined || removeReclaimableStorage === undefined) {
+    return yield* requireContract(
+      false,
+      "privateStorageReclaim declares both members",
+      provider.capabilities,
+    );
+  }
+  const expectedPlacement = options.privateStorageReclaim;
+  if (expectedPlacement === undefined) {
+    return yield* requireContract(
+      false,
+      "provider contract declares the expected private storage reclaim placement",
+      options,
+    );
+  }
+
+  const inspectFull = () =>
+    inspectReclaimableStorage({ detail: "full", sizes: false }).pipe(
+      providerContractStep("inspectReclaimableStorage resolves for the contract fixture"),
+    );
+  const inventory = yield* inspectFull();
+  if (expectedPlacement === "unverified") {
+    yield* requireContract(
+      inventory.placement === "unverified",
+      "inspectReclaimableStorage reports the declared unverified placement",
+      inventory,
+    );
+    const syntheticEngine: EngineIdentity = {
+      fingerprint: "contract-unverified-engine",
+      endpoint: "/contract/unverified.sock",
+    };
+    const syntheticItem: ReclaimableStorageItem = {
+      kind: "anonymous-volume",
+      id: "contract-unverified-volume",
+      name: "contract-unverified-volume",
+    };
+    const removal = yield* Effect.result(removeReclaimableStorage([syntheticItem], syntheticEngine)).pipe(
+      providerContractStep("removeReclaimableStorage settles for the unverified contract fixture"),
+    );
+    if (Result.isFailure(removal)) {
+      return yield* requireContract(
+        isNonEmptyString(removal.failure._tag),
+        "removeReclaimableStorage fails with a tagged error for an unverified fixture",
+        removal.failure,
+      );
+    }
+    yield* requireContract(
+      Schema.is(ReclaimableStorageRemoval)(removal.success),
+      "removeReclaimableStorage returns a schema-valid result for an unverified fixture",
+      removal.success,
+    );
+    return yield* requireContract(
+      removal.success.placement !== "verified" ||
+        removal.success.outcomes.every((outcome) => outcome.outcome !== "removed"),
+      "removeReclaimableStorage refuses or removes nothing for an unverified fixture",
+      removal.success,
+    );
+  }
+
+  if (inventory.placement !== "verified") {
+    return yield* requireContract(
+      false,
+      "inspectReclaimableStorage reports the declared verified placement",
+      inventory,
+    );
+  }
+  yield* requireContract(
+    inventory.counts.anonymousVolume >= 0 &&
+      inventory.counts.danglingImage >= 0 &&
+      Array.isArray(inventory.reportOnlyVolumes),
+    "reclaimable storage inventory reports counts and report-only volumes",
+    inventory,
+  );
+  const engine = inventory.engine;
+  const items = inventory.items ?? [];
+  const [approved, ...others] = items;
+  if (approved === undefined || others.length === 0) {
+    return yield* requireContract(
+      false,
+      "a verified reclaim fixture lists at least two reclaimable items",
+      inventory,
+    );
+  }
+  const mismatch = yield* Effect.result(
+    removeReclaimableStorage([approved], {
+      ...engine,
+      fingerprint: `${engine.fingerprint}-contract-mismatch`,
+    }),
+  ).pipe(providerContractStep("removeReclaimableStorage settles for a mismatched engine fingerprint"));
+  if (Result.isSuccess(mismatch)) {
+    yield* requireContract(
+      Schema.is(ReclaimableStorageRemoval)(mismatch.success),
+      "mismatched-fingerprint removal returns a schema-valid result",
+      mismatch.success,
+    );
+    yield* requireContract(
+      mismatch.success.placement === "unverified" && mismatch.success.reason === "engine-changed",
+      "removeReclaimableStorage refuses a different engine fingerprint",
+      mismatch.success,
+    );
+  } else {
+    yield* requireContract(
+      isNonEmptyString(mismatch.failure._tag),
+      "mismatched-fingerprint removal fails with a tagged error",
+      mismatch.failure,
+    );
+  }
+  const afterMismatch = yield* inspectFull();
+  yield* requireContract(
+    JSON.stringify(afterMismatch) === JSON.stringify(inventory),
+    "removeReclaimableStorage deletes nothing for a different engine fingerprint",
+    { before: inventory, after: afterMismatch },
+  );
+
+  const matched = yield* removeReclaimableStorage([], engine).pipe(
+    providerContractStep("removeReclaimableStorage resolves for the matching engine"),
+  );
+  yield* requireContract(
+    Schema.is(ReclaimableStorageRemoval)(matched),
+    "matching-fingerprint removal returns a schema-valid result",
+    matched,
+  );
+  if (matched.placement !== "verified") {
+    return yield* requireContract(false, "matching-fingerprint removal returns verified placement", matched);
+  }
+  yield* requireContract(
+    matched.outcomes.length === 0,
+    "matching-fingerprint removal with no approved items reports no outcomes",
+    matched,
+  );
+
+  const removed = yield* removeReclaimableStorage([approved], engine).pipe(
+    providerContractStep("removeReclaimableStorage removes an approved item"),
+  );
+  yield* requireContract(
+    Schema.is(ReclaimableStorageRemoval)(removed),
+    "approved item removal returns a schema-valid result",
+    removed,
+  );
+  yield* requireContract(
+    removed.placement === "verified" &&
+      removed.outcomes.some(
+        (outcome) =>
+          outcome.kind === approved.kind && outcome.id === approved.id && outcome.outcome === "removed",
+      ),
+    "removeReclaimableStorage removes an approved reclaimable item",
+    { approved, removed },
+  );
+  const after = yield* inspectFull();
+  if (after.placement !== "verified") {
+    return yield* requireContract(false, "inspection remains verified after approved item removal", after);
+  }
+  const remaining = new Set((after.items ?? []).map((item) => `${item.kind}:${item.id}`));
+  yield* requireContract(
+    !remaining.has(`${approved.kind}:${approved.id}`),
+    "a removed reclaimable item is no longer listed",
+    after,
+  );
+  for (const other of others) {
+    yield* requireContract(
+      remaining.has(`${other.kind}:${other.id}`),
+      "a non-approved reclaimable item survives approved removal",
+      { other, after },
+    );
+  }
+});
+
+/** Exact generation removal reports absent, changed (keeping the volume), and removed outcomes. */
+const checkExactVolumeRemoval = Effect.fnUntraced(function* (
+  provider: RuntimeProviderShape,
+  appId: AppId,
+  storeName: string,
+): Effect.fn.Return<void, ContractFailure> {
+  yield* provider
+    .bringDown({ app: appId }, { containers: "remove", volumes: false })
+    .pipe(providerContractStep("bringDown remove unmounts the contract volume before removal"));
+  const absent = yield* provider
+    .removeVolume({ app: appId, store: `${storeName}-absent` }, "00000000-0000-4000-8000-000000000001")
+    .pipe(providerContractStep("removeVolume reports an absent volume"));
+  yield* requireContract(absent.outcome === "absent", "removing an absent volume returns absent", absent);
+  const listed = yield* provider
+    .listVolumes({ app: appId, store: storeName })
+    .pipe(providerContractStep("listVolumes resolves the contract volume"));
+  const volume = listed.find((candidate) => candidate.identity?.generation !== undefined);
+  yield* requireContract(volume !== undefined, "listVolumes reports the contract volume generation", listed);
+  if (volume === undefined) return;
+  const generation = volume.identity?.generation;
+  if (generation === undefined) return;
+  const wrong = `${generation}-wrong`;
+  const changed = yield* provider
+    .removeVolume(volume.ref, wrong)
+    .pipe(providerContractStep("removeVolume checks the expected generation"));
+  yield* requireContract(
+    changed.outcome === "changed",
+    "removing a volume with a wrong generation returns changed",
+    changed,
+  );
+  const stillListed = yield* provider
+    .listVolumes({ app: appId, store: storeName })
+    .pipe(providerContractStep("listVolumes resolves after a changed removal"));
+  yield* requireContract(
+    stillListed.some((candidate) => candidate.identity?.generation === generation),
+    "a changed removal leaves the volume listed",
+    stillListed,
+  );
+  const removed = yield* provider
+    .removeVolume(volume.ref, generation)
+    .pipe(providerContractStep("removeVolume removes the exact generation"));
+  yield* requireContract(
+    removed.outcome === "removed",
+    "removing the exact generation returns removed",
+    removed,
+  );
+  const after = yield* provider
+    .listVolumes({ app: appId, store: storeName })
+    .pipe(providerContractStep("listVolumes resolves after removal"));
+  yield* requireContract(
+    !after.some((candidate) => candidate.identity?.generation === generation),
+    "a removed volume is no longer listed",
+    after,
+  );
+});
+
+/** A recording VolumeReceipts proves bring-down retires exactly the volume generation it removed. */
+const checkVolumeReceiptSettlement = Effect.fnUntraced(function* (
+  provider: RuntimeProviderShape,
+  plan: AppPlan,
+  storeName: string,
+): Effect.fn.Return<void, ContractFailure> {
+  const appId = AppId.make(`lando-contract-receipts-${randomUUID()}`);
+  const slug = String(appId);
+  const receiptPlan = {
+    ...plan,
+    id: appId,
+    name: slug,
+    slug,
+    networking: contractNetworking(provider, slug, plan.identity),
+  };
+  const settled: VolumeIdentity[] = [];
+  const receipts = VolumeReceipts.of({
+    settleGone: (identity) => Effect.sync(() => void settled.push(identity)),
+    settleAbsent: () => Effect.void,
+  });
+  yield* Effect.gen(function* () {
+    yield* Effect.scoped(provider.apply(receiptPlan, { reconcile: true })).pipe(
+      providerContractStep("apply creates the contract volume for receipt settlement"),
+    );
+    yield* waitForProviderFixture(provider, { app: appId, service: TEST_SERVICE_NAME, plan: receiptPlan });
+    const listed = yield* provider
+      .listVolumes({ app: appId, store: storeName })
+      .pipe(providerContractStep("listVolumes resolves before receipt settlement"));
+    const expected = listed.find((candidate) => candidate.identity?.generation !== undefined)?.identity;
+    yield* requireContract(
+      expected !== undefined,
+      "listVolumes reports the contract volume before receipt settlement",
+      listed,
+    );
+    yield* provider
+      .bringDown({ app: appId }, { containers: "remove", volumes: true })
+      .pipe(
+        Effect.provideService(VolumeReceipts, receipts),
+        providerContractStep("bringDown removes the contract volume with receipt settlement"),
+      );
+    yield* requireContract(
+      settled.length === 1,
+      "bringDown with volumes retires exactly one volume receipt",
+      settled,
+    );
+    const [first] = settled;
+    yield* requireContract(
+      expected !== undefined &&
+        first !== undefined &&
+        first.coordinationKey === expected.coordinationKey &&
+        first.nativeName === expected.nativeName &&
+        first.generation === expected.generation &&
+        first.ownerRoot === expected.ownerRoot,
+      "bringDown retires the removed volume's identity",
+      { expected, settled },
+    );
+    yield* Effect.scoped(provider.apply(receiptPlan, { reconcile: true })).pipe(
+      providerContractStep("apply recreates the contract volume for volume-preserving bring-down"),
+    );
+    yield* waitForProviderFixture(provider, { app: appId, service: TEST_SERVICE_NAME, plan: receiptPlan });
+    yield* provider
+      .bringDown({ app: appId }, { containers: "remove", volumes: false })
+      .pipe(
+        Effect.provideService(VolumeReceipts, receipts),
+        providerContractStep("bringDown without volumes keeps the contract volume without settling"),
+      );
+    yield* requireContract(
+      settled.length === 1,
+      "bringDown with volumes false does not settle a volume receipt",
+      settled,
+    );
+  }).pipe(removingContractFixture(provider, receiptPlan));
+});
+
 const receiptFor = (outcome: BringDownOutcome) =>
   outcome.kind === "no-op"
     ? undefined
@@ -686,13 +1140,14 @@ const checkBringDownDispositions = Effect.fnUntraced(function* (
   plan: AppPlan,
   volume: VolumeRef | undefined,
 ): Effect.fn.Return<void, ContractFailure> {
-  const target = { app: TEST_APP_ID, service: TEST_SERVICE_NAME };
+  const appId = plan.id;
+  const target = { app: appId, service: TEST_SERVICE_NAME };
   const before = yield* provider
     .inspect(target)
     .pipe(providerContractStep("inspect resolves before bringDown stop"));
   yield* waitForProviderFixture(provider, { ...target, plan });
   const stopped = yield* provider
-    .bringDown({ app: TEST_APP_ID }, { containers: "stop" })
+    .bringDown({ app: appId }, { containers: "stop" })
     .pipe(providerContractStep("bringDown stop stops the running contract fixture"));
   yield* requireContract(
     stopped.kind === "stopped" &&
@@ -716,13 +1171,16 @@ const checkBringDownDispositions = Effect.fnUntraced(function* (
       .volumeHolders(volume)
       .pipe(providerContractStep("volumeHolders observes the stopped service"));
     yield* requireContract(
-      holders.length === 1 && holders[0]?.id === before.containerId && isNonEmptyString(holders[0]?.name),
-      "a stopped container is still a holder of its mounted volume",
+      holders.length === 1 &&
+        holders[0]?.id === before.containerId &&
+        isNonEmptyString(holders[0]?.name) &&
+        holders[0].idle === true,
+      "a stopped container is still a holder of its mounted volume, marked idle",
       holders,
     );
   }
   const again = yield* provider
-    .bringDown({ app: TEST_APP_ID }, { containers: "stop" })
+    .bringDown({ app: appId }, { containers: "stop" })
     .pipe(providerContractStep("bringDown stop is idempotent"));
   yield* requireContract(
     again.kind === "stopped" && receiptFor(again)?.action === "already-stopped",
@@ -731,7 +1189,7 @@ const checkBringDownDispositions = Effect.fnUntraced(function* (
   );
 
   const row = (yield* provider
-    .list({ app: TEST_APP_ID })
+    .list({ app: appId })
     .pipe(providerContractStep("list reports the stopped contract fixture"))).find(
     (candidate) => candidate.service === TEST_SERVICE_NAME,
   );
@@ -801,7 +1259,7 @@ const checkBringDownDispositions = Effect.fnUntraced(function* (
   );
   yield* waitForProviderFixture(provider, { ...target, plan });
   const removed = yield* provider
-    .bringDown({ app: TEST_APP_ID }, { containers: "remove", volumes: false })
+    .bringDown({ app: appId }, { containers: "remove", volumes: false })
     .pipe(providerContractStep("bringDown remove removes the contract fixture"));
   yield* requireContract(
     removed.kind === "removed" && receiptFor(removed)?.action === "removed",
@@ -809,7 +1267,7 @@ const checkBringDownDispositions = Effect.fnUntraced(function* (
     removed,
   );
   const remaining = yield* provider
-    .list({ app: TEST_APP_ID })
+    .list({ app: appId })
     .pipe(providerContractStep("list resolves after bringDown remove"));
   yield* requireContract(
     !remaining.some((candidate) => candidate.service === TEST_SERVICE_NAME),

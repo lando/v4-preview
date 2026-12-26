@@ -14,6 +14,7 @@ import { resolveLandofileForPlanning } from "../../src/planner/event-set.ts";
 import { planningLintFindings } from "../../src/planner/lint-planning.ts";
 import { CertificateAuthorityResolver } from "../../src/plugins/certificate-authority-resolver.ts";
 import * as Plugins from "../../src/plugins/registry.ts";
+import * as BunFileSystem from "../../src/services/file-system.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
 
 test.each([
@@ -81,16 +82,19 @@ test("lint retains authored source coordinates for final certificate validation"
   const root = await mkdtemp(join(tmpdir(), "lando-lint-plan-source-"));
   const file = join(root, ".lando.yml");
   try {
-    await writeFile(file, "name: lint-certs\nservices:\n  web:\n    type: nginx\n    certs: missing.crt\n");
+    await writeFile(
+      file,
+      "name: lint-certs\nservices:\n  web:\n    type: nginx\n    tls:\n      cert:\n        file: missing.crt\n        key: missing.key\n",
+    );
     const result = await Effect.runPromise(appConfigLint({ cwd: root }).pipe(Effect.provide(Plugins.layer)));
     expect(result.valid).toBe(false);
     expect(result.violations).toMatchObject([
       {
         rule: "landofile.validation",
         severity: "error",
-        path: ["services", "web", "certs"],
-        line: 5,
-        source: { file, path: ["services", "web", "certs"] },
+        path: ["services", "web", "tls", "cert"],
+        line: 6,
+        source: { file, path: ["services", "web", "tls", "cert"] },
       },
     ]);
   } finally {
@@ -102,11 +106,8 @@ test("lint does not plan after earlier error findings", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-lint-plan-earlier-"));
   const plan = spyOn(Assemble, "planApp");
   try {
-    await writeFile(
-      join(root, ".lando.yml"),
-      "name: invalid\nruntime: 4\nservices:\n  web:\n    type: nginx\n",
-    );
-    await writeFile(join(root, ".lando.base.yml"), "runtime: wrong\n");
+    await writeFile(join(root, ".lando.yml"), "name: invalid\nservices:\n  web:\n    type: nginx\n");
+    await writeFile(join(root, ".lando.base.yml"), "name: 3\n");
     const result = await Effect.runPromise(appConfigLint({ cwd: root }).pipe(Effect.provide(Plugins.layer)));
     expect(result.valid).toBe(false);
     expect(plan).toHaveBeenCalledTimes(0);
@@ -124,7 +125,7 @@ test("lint validates certificate intent without plan cache access or certificate
   try {
     await writeFile(
       join(root, ".lando.yml"),
-      "name: lint-certs\nservices:\n  web:\n    type: nginx\n    certs: true\n",
+      "name: lint-certs\nservices:\n  web:\n    type: nginx\n    tls:\n      cert: true\n",
     );
 
     const result = await Effect.runPromise(
@@ -213,6 +214,33 @@ test("lint reports an app-feature schedule timezone refusal at services.<name>.e
         path: ["services", "appserver", "environment", "TZ"],
         line: 6,
         source: { file, layer: "canonical", path: ["services", "appserver", "environment", "TZ"] },
+      },
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("lint reports a supervised stop signal that only a create refuses", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-lint-stop-signal-"));
+  const file = join(root, ".lando.yml");
+  try {
+    await writeFile(
+      file,
+      "name: lint-stop-signal\nservices:\n  web:\n    type: node:22\n    command: node server.mjs\n    stop_signal: SIGCHLD\n",
+    );
+
+    const result = await Effect.runPromise(
+      appConfigLint({ cwd: root }).pipe(Effect.provide(Plugins.layer), Effect.provide(BunFileSystem.layer)),
+    );
+
+    expect(result.valid).toBe(false);
+    expect(result.violations).toMatchObject([
+      {
+        rule: "landofile.validation",
+        severity: "error",
+        path: ["services", "web", "stop_signal"],
+        source: { file, layer: "canonical", path: ["services", "web", "stop_signal"] },
       },
     ]);
   } finally {

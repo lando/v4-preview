@@ -9,6 +9,7 @@ import {
   type SupervisedTargetOptions,
   inspectSupervisedTarget,
   supervisedCommand,
+  supervisedInstanceEnded,
   supervisionFailure,
 } from "./exec-launch.ts";
 import { interruptOnSignal, execStream as transportExecStream } from "./podman/exec-transport.ts";
@@ -48,12 +49,10 @@ export const supervisedExecStream = (
       // A terminal payload always names a size; an unknown one reports the conventional 80x24.
       const terminal = command.tty === true ? (command.terminalSize ?? {}) : undefined;
       const exec: SupervisedExec = {
-        api,
+        ...inspected,
         ctx: options.ctx,
         plan,
         target,
-        containerId,
-        helper,
         nonce,
         signal: command.signal,
       };
@@ -193,6 +192,7 @@ export const supervisedExecStream = (
           onExecStarted: () => {
             startAccepted = true;
           },
+          instanceEnded: supervisedInstanceEnded(inspected),
         }).pipe(
           Stream.runForEach((chunk) =>
             Effect.gen(function* () {

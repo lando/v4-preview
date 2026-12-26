@@ -125,7 +125,6 @@ test.each([
   const document = renderGlobalDist({ tools: service });
   const expected = {
     name: "global",
-    runtime: 4,
     services: { tools: Schema.encodeSync(ServiceConfig)(service) },
   };
   expect(parse(document)).toEqual(expected);

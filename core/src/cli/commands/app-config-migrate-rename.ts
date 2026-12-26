@@ -1,23 +1,39 @@
 import { isDeepStrictEqual } from "node:util";
 import { getAtPath, setAtPath, unsetAtPath } from "@lando/engine/config-write/dot-path";
+import { dotPath } from "@lando/engine/landofile/recipe-sites";
 import { parseLandofileValueEither } from "@lando/sdk/expressions";
-import { inertLandofilePath, isPlainRecord } from "@lando/sdk/landofile";
+import { inertLandofilePath, isPlainRecord, landofilePolicyPath } from "@lando/sdk/landofile";
 import type { RecipeMigrationHunk } from "@lando/sdk/schema";
 import { Result } from "effect";
-import { applyServiceMap, dotPath } from "./app-config-recipe-analysis.ts";
+import { matchesRecipeExpression, recipePaths } from "./app-config-recipe-analysis.ts";
 
 /** Compare complete authoring expressions, not a matching substring. */
-export const matchesGenerated = (current: unknown, generated: unknown): boolean => {
+export const matchesGenerated = (
+  current: unknown,
+  generated: unknown,
+  services: ReadonlyMap<string, string> = new Map(),
+): boolean => {
   if (typeof current === "string" && typeof generated === "string" && generated.includes("{{")) {
-    const actual = parseLandofileValueEither(current, { filePath: ".lando.yml" });
     const expected = parseLandofileValueEither(generated, { filePath: ".lando.yml" });
-    return (
-      Result.isSuccess(actual) &&
-      Result.isSuccess(expected) &&
-      isDeepStrictEqual(actual.success, expected.success)
-    );
+    return Result.isSuccess(expected) && matchesRecipeExpression(current, expected.success, services);
   }
   return isDeepStrictEqual(current, generated);
+};
+
+/** Only publish a textual rewrite if parsing proves it changed exactly the intended path nodes. */
+export const mappedExpression = (value: unknown, services: ReadonlyMap<string, string>): unknown => {
+  if (
+    !services.size ||
+    typeof value !== "string" ||
+    !value.includes("{{") ||
+    matchesGenerated(value, value, services)
+  )
+    return value;
+  const candidate = value.replace(/\bservices\.([\w-]+)/gu, (read, name: string) => {
+    const mapped = services.get(name);
+    return mapped === undefined ? read : `services.${mapped}`;
+  });
+  return matchesGenerated(candidate, value, services) ? candidate : undefined;
 };
 
 const getBySegments = (root: unknown, segments: readonly (string | number)[]): unknown => {
@@ -63,13 +79,6 @@ const serviceRename = (hunk: RenameHunk) => {
   }
 };
 
-const mapOwner = (segments: Segments, serviceMap: RenameContext["serviceMap"]): Segments => {
-  const [root, owner, ...rest] = segments;
-  return root === "services" && typeof owner === "string"
-    ? [root, serviceMap.get(owner) ?? owner, ...rest]
-    : segments;
-};
-
 const visitRenameSites = (
   tree: unknown,
   visitors: {
@@ -79,8 +88,9 @@ const visitRenameSites = (
 ): void => {
   const visit = (value: unknown, segments: Segments): void => {
     if (inertLandofilePath(segments)) return;
+    const relative = landofilePolicyPath(segments);
     const isDependencyField =
-      segments.length === 3 && segments[0] === "services" && segments[2] === "depends_on";
+      relative.length === 3 && relative[0] === "services" && relative[2] === "depends_on";
     if (isDependencyField) {
       if (isPlainRecord(value)) visitors.dependencyMap(value, segments);
       else if (Array.isArray(value)) {
@@ -96,7 +106,7 @@ const visitRenameSites = (
       for (const [key, entry] of Object.entries(value)) visit(entry, [...segments, key]);
     } else if (typeof value === "string") {
       const isReference =
-        segments.at(-1) === "service" || (segments.length === 1 && segments[0] === "primary");
+        relative.at(-1) === "service" || (relative.length === 1 && relative[0] === "primary");
       if (isReference || value.includes("{{")) visitors.scalar(value, segments, isReference);
     }
   };
@@ -108,8 +118,10 @@ export const renameMigrationService = (
   hunk: RenameHunk,
   context: RenameContext,
 ): { readonly kind: "applied"; readonly document: unknown } | { readonly kind: "blocking" } => {
-  const source = applyServiceMap(hunk.old, context.serviceMap);
-  const target = applyServiceMap(hunk.new, context.serviceMap);
+  const paths = recipePaths(context.renderedOld, context.document, context.serviceMap);
+  const source = paths.path(hunk.old);
+  const target = paths.path(hunk.new);
+  if (source === undefined || target === undefined) return { kind: "blocking" };
   let document = context.document;
   let blocked = false;
   const rename = serviceRename(hunk);
@@ -122,7 +134,11 @@ export const renameMigrationService = (
   visitRenameSites(context.renderedOld, {
     dependencyMap(value, segments) {
       if (rename === undefined || !Object.hasOwn(value, rename.old)) return;
-      const mapped = mapOwner(segments, context.serviceMap);
+      const mapped = paths.segments(segments);
+      if (!mapped) {
+        blocked = true;
+        return;
+      }
       const oldKey = source.slice(9);
       const newKey = target.slice(9);
       const current = getBySegments(document, mapped);
@@ -145,15 +161,21 @@ export const renameMigrationService = (
     scalar(value, segments, isReference) {
       const next = getBySegments(context.renderedNew, afterSegments(segments));
       if (matchesGenerated(value, next)) return;
-      const mappedSegments = mapOwner(segments, context.serviceMap);
-      const current = getBySegments(document, mappedSegments);
-      const expected = isReference ? (context.serviceMap.get(value) ?? value) : value;
-      if (!matchesGenerated(current, expected) || next === undefined) {
+      const mappedSegments = paths.segments(segments);
+      if (!mappedSegments) {
         blocked = true;
         return;
       }
+      const current = getBySegments(document, mappedSegments);
+      const expected = isReference ? (context.serviceMap.get(value) ?? value) : value;
       const replacement =
-        isReference && typeof next === "string" ? (context.serviceMap.get(next) ?? next) : next;
+        isReference && typeof next === "string"
+          ? (context.serviceMap.get(next) ?? next)
+          : mappedExpression(next, context.serviceMap);
+      if (!matchesGenerated(current, expected, context.serviceMap) || replacement === undefined) {
+        blocked = true;
+        return;
+      }
       document = setBySegments(document, mappedSegments, replacement);
     },
   });
@@ -170,13 +192,20 @@ export const renameMigrationService = (
 export const renameAfterStateMatches = (hunk: RenameHunk, context: RenameContext): boolean => {
   let matches = true;
   const rename = serviceRename(hunk);
+  const paths = recipePaths(context.renderedOld, context.document, context.serviceMap);
   visitRenameSites(context.renderedOld, {
     dependencyMap(value, segments) {
       // The caller compares the whole renamed service against the new snapshot.
-      if (rename === undefined || segments[1] === rename.old || !Object.hasOwn(value, rename.old)) return;
+      if (
+        rename === undefined ||
+        landofilePolicyPath(segments)[1] === rename.old ||
+        !Object.hasOwn(value, rename.old)
+      )
+        return;
       const oldKey = context.serviceMap.get(rename.old) ?? rename.old;
       const newKey = context.serviceMap.get(rename.next) ?? rename.next;
-      const current = getBySegments(context.document, mapOwner(segments, context.serviceMap));
+      const mapped = paths.segments(segments);
+      const current = mapped && getBySegments(context.document, mapped);
       const next = getBySegments(context.renderedNew, [...segments, rename.next]);
       if (
         next === undefined ||
@@ -192,9 +221,9 @@ export const renameAfterStateMatches = (hunk: RenameHunk, context: RenameContext
       const path = dotPath(segments);
       if (path === hunk.old || path.startsWith(`${hunk.old}.`)) return;
       const next = getBySegments(context.renderedNew, segments);
-      const current = getBySegments(context.document, mapOwner(segments, context.serviceMap));
-      if (next === undefined || (!matchesGenerated(current, next) && !isDeepStrictEqual(current, next)))
-        matches = false;
+      const mapped = paths.segments(segments);
+      const current = mapped && getBySegments(context.document, mapped);
+      if (next === undefined || !matchesGenerated(current, next, context.serviceMap)) matches = false;
     },
   });
   if (rename !== undefined) {

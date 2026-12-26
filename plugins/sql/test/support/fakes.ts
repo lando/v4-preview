@@ -3,8 +3,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
 
+import { stageVerifiedStream } from "@lando/data-mover/staged-stream";
 import { DATABASE_FAMILY_DEFAULT_PORTS } from "@lando/sdk/database-creds";
-import { SnapshotNotFoundError, SqlRecoveryUnavailableError } from "@lando/sdk/errors";
+import {
+  CommandConfirmationError,
+  SnapshotNotFoundError,
+  SqlRecoveryUnavailableError,
+} from "@lando/sdk/errors";
 import type {
   DataEndpoint,
   DataTransferResult,
@@ -17,20 +22,24 @@ import {
   AbsolutePath,
   AppId,
   PortNumber,
+  PortablePath,
   ProviderId,
   ServiceName,
   SnapshotInfo,
   planAppIdentity,
 } from "@lando/sdk/schema";
-import type { LandoEvent } from "@lando/sdk/services";
+import type { CommandConfirmation, LandoEvent, ServiceRuntimeInfo } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { volumeInitialization } from "@lando/state-store/volume-initialization";
-import { DateTime, Effect, Stream, absurd } from "effect";
+import { type Context, DateTime, Effect, Stream, absurd } from "effect";
 import { familyFromServiceType } from "../../src/families.ts";
+import { makeDatabaseVolumeDeps } from "../../src/retained-target.ts";
 
 import type { SqlCommandDeps } from "../../src/run.ts";
 import type { SqlLandofile, SqlPlan } from "../../src/views.ts";
 import { FakeRestoreError, FakeStartError } from "./errors.ts";
+import { MARIADB_10_11, MYSQL_8_4 } from "./mysql-servers.ts";
 import {
   type RecordedExec,
   type RecordedSnapshot,
@@ -40,8 +49,105 @@ import {
   fixtureDataDestination,
 } from "./types.ts";
 
+/** The host's `CommandConfirmation.require` when this invocation does not approve the change. */
+export const refuseConfirmation: Context.Service.Shape<typeof CommandConfirmation>["require"] = ({ steps }) =>
+  Effect.fail(
+    new CommandConfirmationError({
+      reason: "declined",
+      commandId: "db:test",
+      flag: "yes",
+      message: "Command cancelled; nothing was changed.",
+      remediation: "Re-run and confirm, or pass --yes.",
+      ...(steps === undefined ? {} : { steps }),
+    }),
+  );
+
 export { FakeRestoreError } from "./errors.ts";
 export type * from "./types.ts";
+
+/** The production proof over the fake container and volume observations, so test overrides reach it. */
+const fakeVolumeDeps = (deps: SqlCommandDeps, volumeHolders: SqlTestOptions["volumeHolders"]) => {
+  const providerId = ProviderId.make(deps.providerId);
+  const root = AbsolutePath.make(deps.plan.root);
+  const identity = planAppIdentity({
+    root,
+    ...(deps.plan.identity === undefined
+      ? {}
+      : {
+          identity: {
+            ...deps.plan.identity,
+            appRoot: AbsolutePath.make(deps.plan.identity.appRoot),
+          },
+        }),
+  });
+  const plan = makeAppPlanFixture({
+    id: AppId.make(deps.plan.id),
+    root,
+    identity,
+    provider: providerId,
+    services: Object.fromEntries(
+      Object.values(deps.plan.services).map((service) => [
+        service.name,
+        makeServicePlanFixture({
+          name: ServiceName.make(service.name),
+          provider: providerId,
+          mounts: service.storage.map(({ store, target }) => ({
+            type: "volume",
+            store,
+            target: PortablePath.make(target ?? "/data"),
+            readOnly: false,
+          })),
+          ...(service.provenance === undefined ? {} : { provenance: service.provenance }),
+        }),
+      ]),
+    ),
+    primaryService: undefined,
+    stores: Object.values(deps.plan.services)
+      .flatMap(({ storage }) => storage)
+      .filter(({ store }, index, all) => all.findIndex((entry) => entry.store === store) === index)
+      .map(({ store }) => ({ name: store, scope: "service", kind: "data" })),
+  });
+  return makeDatabaseVolumeDeps({
+    plan,
+    registry: {},
+    provider: {
+      id: providerId,
+      inspect: ({ app, service }) =>
+        deps.inspect(service).pipe(
+          Effect.map(
+            ({ status, containerId, imageIdentity }): ServiceRuntimeInfo => ({
+              app,
+              appRoot: identity.appRoot,
+              service,
+              providerId,
+              status: status === "missing" ? "absent" : status === "running" ? "running" : "exited",
+              ...(containerId === undefined ? {} : { containerId }),
+              ...(imageIdentity === undefined ? {} : { imageIdentity }),
+              publications: { status: "unknown" },
+            }),
+          ),
+          Effect.orDie,
+        ),
+      locateVolume: () => Effect.die("The fixture only observes volumes through their container."),
+      observeBoundVolume: ({ service }, target) =>
+        deps
+          .inspectVolume(
+            service,
+            deps.plan.services[service]?.storage.find((entry) => entry.target === target)?.store ?? "",
+            target,
+          )
+          .pipe(
+            Effect.flatMap((volume) =>
+              volume === undefined
+                ? Effect.die("The fixture has no mounted volume.")
+                : Effect.succeed(volume),
+            ),
+            Effect.orDie,
+          ),
+      volumeHolders: () => Effect.sync(() => volumeHolders?.() ?? []),
+    },
+  });
+};
 
 const liveHarnesses: SqlTestHarness[] = [];
 
@@ -127,19 +233,22 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
     services,
   };
 
-  writeFileSync(join(plan.root, "dump.sql.gz"), gzipSync(Buffer.from("x")));
-  writeFileSync(join(plan.root, "dump.sql"), "x");
+  writeFileSync(join(plan.root, "dump.sql.gz"), gzipSync(Buffer.from("SELECT 1;\n")));
+  writeFileSync(join(plan.root, "dump.sql"), "SELECT 1;\n");
   writeFileSync(join(plan.root, "dump.bak"), "x");
 
   const deps: SqlCommandDeps = {
     landofile,
     plan,
+    planSource: "applied",
     invocationDirectory: Effect.succeed(AbsolutePath.make(root)),
     hostEnvironment: {},
     providerId: "test",
     environmentResolver: {
       openSession: () =>
         Effect.succeed({
+          resolveSecretFiles: () => Effect.succeed([]),
+          resolveBuildSecrets: () => Effect.succeed([]),
           resolveEnvironment: (environment) =>
             Effect.sync(() =>
               Object.fromEntries(
@@ -208,6 +317,28 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
         }
         return { accelerated: true, sizeBytes: 12 };
       }),
+    // Stages like the real mover; delivery goes through `transfer`, so overriding that covers both.
+    prepareServiceTransfer(input) {
+      const { stagingDir, privateFileAccess } = this;
+      const transfer = (spec: DataTransferSpec) => this.transfer(spec);
+      return Effect.gen(function* () {
+        const { path, verified } = yield* stageVerifiedStream({
+          body: input.body,
+          transferStagingDir: stagingDir,
+          prefix: "service",
+          privateFileAccess,
+        });
+        return {
+          sizeBytes: verified.sizeBytes,
+          digest: verified.sha256,
+          deliver: transfer({
+            from: { _tag: "hostPath", path: AbsolutePath.make(path), trusted: true },
+            to: input.to,
+            ...(input.overwrite === undefined ? {} : { overwrite: input.overwrite }),
+          }),
+        };
+      });
+    },
     read: (from) => {
       reads.push(from);
       const payload = options.readPayload ?? new TextEncoder().encode("dump");
@@ -231,11 +362,14 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
           ownerKey: owner.ownerKey,
         };
       }),
-    restore: (handle, store, opts) => {
-      restores.push({ id: handle.id, handle, store, ...(opts === undefined ? {} : { opts }) });
+    // Runs the caller's last check before it replaces anything, like the real mover.
+    restore: Effect.fnUntraced(function* (handle, store, { beforeCommit, onCommit, ...opts } = {}) {
+      if (beforeCommit !== undefined) yield* beforeCommit;
+      restores.push({ id: handle.id, handle, store, ...(Object.keys(opts).length === 0 ? {} : { opts }) });
       lifecycle.push("restore");
-      return options.restoreFails === true ? Effect.fail(new FakeRestoreError()) : Effect.void;
-    },
+      if (options.restoreFails === true) return yield* Effect.fail(new FakeRestoreError());
+      onCommit?.();
+    }),
     listSnapshots: (filter) =>
       Effect.sync(() => {
         snapshotFilters.push(filter);
@@ -278,6 +412,14 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
       }),
     exec: (_service, command, env) => {
       const joined = command.join(" ");
+      if (joined.includes("COLLATION_CHARACTER_SET_APPLICABILITY"))
+        return sqlResult({
+          exitCode: 0,
+          stdout:
+            options.serverAnswer ??
+            ((options.type ?? "mysql:8.0").startsWith("mariadb") ? MARIADB_10_11 : MYSQL_8_4),
+          stderr: "",
+        });
       const isVersion =
         joined.includes("SELECT VERSION()") ||
         joined.includes("SHOW server_version") ||
@@ -312,7 +454,7 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
         stderr: options.execStderr ?? "",
       });
     },
-    confirm: () => Effect.succeed(false),
+    confirm: () => Effect.void,
     waitForReady: () => Effect.void,
     resume: Effect.fnUntraced(function* () {
       lifecycle.push("resume");
@@ -346,6 +488,14 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
           origin: "created",
         },
       } satisfies VolumeInfo),
+    proveQuiet(input) {
+      return fakeVolumeDeps(this, options.volumeHolders).proveQuiet(input);
+    },
+    observeMounted(input) {
+      return fakeVolumeDeps(this, options.volumeHolders).observeMounted(input);
+    },
+    finishInterrupted: () => Effect.succeed({ kind: "none" }),
+    recordRestoredData: () => Effect.void,
     withVolumeLock: (_request, body) =>
       Effect.sync(() => {
         lifecycle.push("lock");

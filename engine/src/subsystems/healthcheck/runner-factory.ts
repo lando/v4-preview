@@ -1,16 +1,15 @@
 import { boundHealthcheckAttempt, runHealthcheckPhases } from "@lando/container-runtime/healthcheck-probe";
 import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
 import { FailureRoleAnnotation, mapDefectCause, mapFailures } from "@lando/sdk/command-result";
-import { HealthcheckError, HealthcheckTimeoutError } from "@lando/sdk/errors";
-import type { ProbeResult } from "@lando/sdk/probe";
-import type { ServiceName } from "@lando/sdk/schema";
-import type { Redactor } from "@lando/sdk/secrets";
 import {
-  HealthcheckRunner,
-  type HealthcheckRunnerShape,
-  type ProcessResult,
-  type RuntimeProviderShape,
-} from "@lando/sdk/services";
+  HealthcheckError,
+  type HealthcheckTargetUnsupportedError,
+  HealthcheckTimeoutError,
+} from "@lando/sdk/errors";
+import type { ProbeResult } from "@lando/sdk/probe";
+import type { AppId, AppPlanBase, HealthcheckPlan, ServiceName } from "@lando/sdk/schema";
+import type { Redactor } from "@lando/sdk/secrets";
+import type { ProcessResult, RuntimeProviderShape } from "@lando/sdk/services";
 import { Cause, Context, Effect, Exit } from "effect";
 import {
   type HostProbeRunners,
@@ -18,6 +17,27 @@ import {
   prepareHealthcheckAttempt,
   validateProbeTarget,
 } from "./attempt.ts";
+
+export interface HealthcheckResult {
+  readonly healthy: boolean;
+  readonly service: ServiceName;
+  readonly attempts: number;
+  readonly lastStatus?: string;
+}
+
+export type HealthcheckRunError =
+  | HealthcheckTimeoutError
+  | HealthcheckError
+  | HealthcheckTargetUnsupportedError;
+
+export interface HealthcheckRunner {
+  readonly run: (
+    plan: HealthcheckPlan,
+    appId: AppId,
+    service: ServiceName,
+    appPlan?: AppPlanBase,
+  ) => Effect.Effect<HealthcheckResult, HealthcheckRunError>;
+}
 
 type AttemptStatus =
   | { readonly _tag: "ok" }
@@ -35,9 +55,8 @@ interface TimeoutContext {
 
 const resolveRedactor = Effect.gen(function* () {
   const redaction = yield* Effect.serviceOption(RedactionService);
-  if (redaction._tag === "None")
-    return createStandaloneRedactor("secrets", { sourceEnv: { ...process.env } });
-  return yield* redaction.value.forProfile("secrets", { sourceEnv: { ...process.env } });
+  if (redaction._tag === "None") return createStandaloneRedactor("secrets", { hostEnv: { ...process.env } });
+  return yield* redaction.value.forProfile("secrets", { hostEnv: { ...process.env } });
 });
 
 const makeAttempt = Effect.fnUntraced(function* <E extends { readonly message: string }>(
@@ -102,97 +121,93 @@ export const makeHealthcheckRunner: (deps: {
   readonly exec: RuntimeProviderShape["exec"];
   readonly runners?: HostProbeRunners;
   readonly signal?: AbortSignal;
-}) => HealthcheckRunnerShape = (deps) =>
-  HealthcheckRunner.of({
-    id: "provider-exec",
-    run: Effect.fn("HealthcheckRunner.run")(function* (plan, appId, service, appPlan) {
-      if (deps.signal?.aborted === true) return yield* Effect.interrupt;
-      yield* validateProbeTarget(plan, service);
-      if (plan.kind === "none") return { healthy: true, service, attempts: 0, lastStatus: "skipped" };
+}) => HealthcheckRunner = (deps) => ({
+  run: Effect.fn("HealthcheckRunner.run")(function* (plan, appId, service, appPlan) {
+    if (deps.signal?.aborted === true) return yield* Effect.interrupt;
+    yield* validateProbeTarget(plan, service);
+    if (plan.kind === "none") return { healthy: true, service, attempts: 0, lastStatus: "skipped" };
 
-      const prepared = yield* prepareHealthcheckAttempt({
-        probe: plan,
-        app: appId,
-        service,
-        exec: deps.exec,
-        ...(appPlan === undefined ? {} : { plan: appPlan }),
-        ...(deps.runners === undefined ? {} : { runners: deps.runners }),
-        ...(deps.signal === undefined ? {} : { signal: deps.signal }),
-      });
-      const rendered = prepared.rendered;
-      const redactor = yield* resolveRedactor;
-      const safeRendered = redactor.redactString(rendered).slice(0, 512);
-      const renderedTarget =
-        plan.kind !== "command"
-          ? `${plan.kind} probe`
-          : plan.target === undefined
-            ? "custom probe"
-            : rendered
-                .split(" ")
-                .slice(1, 3)
-                .map((value) => redactor.redactString(value).slice(0, 192))
-                .join(" ");
+    const prepared = yield* prepareHealthcheckAttempt({
+      probe: plan,
+      app: appId,
+      service,
+      exec: deps.exec,
+      ...(appPlan === undefined ? {} : { plan: appPlan }),
+      ...(deps.runners === undefined ? {} : { runners: deps.runners }),
+      ...(deps.signal === undefined ? {} : { signal: deps.signal }),
+    });
+    const rendered = prepared.rendered;
+    const redactor = yield* resolveRedactor;
+    const safeRendered = redactor.redactString(rendered).slice(0, 512);
+    const renderedTarget =
+      plan.kind !== "command"
+        ? `${plan.kind} probe`
+        : plan.target === undefined
+          ? "custom probe"
+          : rendered
+              .split(" ")
+              .slice(1, 3)
+              .map((value) => redactor.redactString(value).slice(0, 192))
+              .join(" ");
 
-      const { result, last } = yield* interruptOnAbort(
-        runHealthcheckPhases(
-          { id: `healthcheck:${service}`, plan },
-          boundHealthcheckAttempt(plan, makeAttempt(prepared.run)).pipe(
-            Effect.map(
-              (exit): AttemptStatus => (exit._tag === "TimedOut" ? { _tag: "timeout" } : exit.value),
-            ),
-          ),
-          (attempt) => attempt._tag === "ok",
-        ).pipe(
-          Effect.catchCause((cause) =>
-            Effect.failCause(mapDefectCause(cause, () => "Healthcheck command defect.")),
-          ),
-          mapFailures(() => toProbeError(service, "Healthcheck attempt failed while settling.")),
+    const { result, last } = yield* interruptOnAbort(
+      runHealthcheckPhases(
+        { id: `healthcheck:${service}`, plan },
+        boundHealthcheckAttempt(plan, makeAttempt(prepared.run)).pipe(
+          Effect.map((exit): AttemptStatus => (exit._tag === "TimedOut" ? { _tag: "timeout" } : exit.value)),
         ),
-        deps.signal,
-      );
-      const finalStatus: AttemptStatus = last?.value ?? {
-        _tag: "provider",
-        message: "Healthcheck command did not run",
-      };
+        (attempt) => attempt._tag === "ok",
+      ).pipe(
+        Effect.catchCause((cause) =>
+          Effect.failCause(mapDefectCause(cause, () => "Healthcheck command defect.")),
+        ),
+        mapFailures(() => toProbeError(service, "Healthcheck attempt failed while settling.")),
+      ),
+      deps.signal,
+    );
+    const finalStatus: AttemptStatus = last?.value ?? {
+      _tag: "provider",
+      message: "Healthcheck command did not run",
+    };
 
-      if (result.outcome === "green")
-        return { healthy: true, service, attempts: result.attempts, lastStatus: "ok" };
+    if (result.outcome === "green")
+      return { healthy: true, service, attempts: result.attempts, lastStatus: "ok" };
 
-      switch (finalStatus._tag) {
-        case "timeout":
-          return yield* Effect.fail(
-            timeoutError({
-              service,
-              renderedCommand: safeRendered,
-              timeoutSeconds: plan.timeoutSeconds,
-              result,
-              redactor,
-            }),
-          );
-        case "exit":
-          return {
-            healthy: false,
+    switch (finalStatus._tag) {
+      case "timeout":
+        return yield* Effect.fail(
+          timeoutError({
             service,
-            attempts: result.attempts,
-            lastStatus: redactor
-              .redactString(
-                `exit ${finalStatus.code}; ${result.outcome}; attempts ${result.attempts}; elapsed ${result.elapsedMs}ms; ${renderedTarget}; ${redactor.redactString(finalStatus.stderr).slice(-1536)}`,
-              )
-              .slice(0, 2048),
-          };
-        case "provider":
-          return {
-            healthy: false,
-            service,
-            attempts: result.attempts,
-            lastStatus:
-              `${plan.executionTarget === "host" ? "host" : "provider"} failure; ${result.outcome}; attempts ${result.attempts}; elapsed ${result.elapsedMs}ms; ${renderedTarget}; ${redactor.redactString(finalStatus.message).slice(-1536)}`.slice(
-                0,
-                2048,
-              ),
-          };
-        case "ok":
-          return { healthy: false, service, attempts: result.attempts, lastStatus: "ok" };
-      }
-    }),
-  });
+            renderedCommand: safeRendered,
+            timeoutSeconds: plan.timeoutSeconds,
+            result,
+            redactor,
+          }),
+        );
+      case "exit":
+        return {
+          healthy: false,
+          service,
+          attempts: result.attempts,
+          lastStatus: redactor
+            .redactString(
+              `exit ${finalStatus.code}; ${result.outcome}; attempts ${result.attempts}; elapsed ${result.elapsedMs}ms; ${renderedTarget}; ${redactor.redactString(finalStatus.stderr).slice(-1536)}`,
+            )
+            .slice(0, 2048),
+        };
+      case "provider":
+        return {
+          healthy: false,
+          service,
+          attempts: result.attempts,
+          lastStatus:
+            `${plan.executionTarget === "host" ? "host" : "provider"} failure; ${result.outcome}; attempts ${result.attempts}; elapsed ${result.elapsedMs}ms; ${renderedTarget}; ${redactor.redactString(finalStatus.message).slice(-1536)}`.slice(
+              0,
+              2048,
+            ),
+        };
+      case "ok":
+        return { healthy: false, service, attempts: result.attempts, lastStatus: "ok" };
+    }
+  }),
+});

@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { ProviderId, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import { AbsolutePath, ProviderId, ServiceName, normalizeAppSlug } from "@lando/sdk/schema";
 import type { ServiceFeatureDefinition, ServiceTypeHostFacts } from "@lando/sdk/services";
 import { serviceFeatures } from "@lando/service-lando";
 import { Cause, Effect, Option, Schema } from "effect";
 
 import { L337_BASE_DEFAULT_FEATURE_IDS } from "../../src/services/base/l337.ts";
 import { LANDO_BASE_DEFAULT_FEATURE_IDS } from "../../src/services/base/lando.ts";
+import type { PreFinalizationServicePlan } from "../../src/services/draft.ts";
 import { type BaseSeed, type ComposeServiceInput, composeService } from "../../src/services/feature.ts";
 
 const DIGEST = "a".repeat(64);
@@ -59,7 +60,7 @@ const inputFor = (
   features: [],
 });
 
-const compose = (input: ComposeServiceInput): Promise<ServicePlan> =>
+const compose = (input: ComposeServiceInput): Promise<PreFinalizationServicePlan> =>
   Effect.runPromise(composeService(input));
 
 describe("lando base composition", () => {
@@ -175,15 +176,12 @@ describe("lando base composition", () => {
     expect(plan.environment.LANDO_MAIL_PORT).toBeUndefined();
   });
 
-  test("derives LANDO_APP_NAME from app root when app name is blank", async () => {
-    const plan = await compose({
-      ...inputFor("lando"),
-      appName: "",
-      appRoot: "/srv/apps/my-cool-app",
-    });
+  test("gives an app name without ASCII letters the app slug as its LANDO_PROJECT", async () => {
+    const input = { ...inputFor("lando"), appName: "日本語" };
+    const plan = await compose(input);
 
-    expect(plan.environment.LANDO_APP_NAME).toBe("my-cool-app");
-    expect(plan.environment.LANDO_PROJECT).toBe("my-cool-app");
+    expect(plan.environment.LANDO_APP_NAME).toBe("日本語");
+    expect(plan.environment.LANDO_PROJECT).toBe(normalizeAppSlug("日本語", AbsolutePath.make(input.appRoot)));
   });
 
   test("rejects user env that collides with reserved LANDO_* keys", async () => {

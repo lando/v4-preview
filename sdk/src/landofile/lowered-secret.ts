@@ -1,24 +1,24 @@
 import type { ExpressionTemplate } from "../expressions/ast.ts";
-import { shellContext } from "./shell-context.ts";
+import { type ShellDialect, shellContext } from "./shell-context.ts";
 import { type SafeShellInsertion, isSafeShellInsertion, shellInsertionRefusal } from "./shell-insertion.ts";
 
-type SecretInsertion =
+type BindingInsertion =
   | { readonly _tag: "Safe"; readonly insertion: SafeShellInsertion }
   | { readonly _tag: "Refused"; readonly context: string };
 
-export const secretInsertionAt = (text: string): SecretInsertion => {
-  const { insertion, dollar, refused } = shellContext(text);
+export const bindingInsertionAt = (text: string, dialect: ShellDialect = "posix"): BindingInsertion => {
+  const { insertion, dollar, refused } = shellContext(text, dialect);
   if (!isSafeShellInsertion(insertion)) return { _tag: "Refused", context: shellInsertionRefusal(insertion) };
   if (dollar || refused)
     return { _tag: "Refused", context: "a position preceded by an unescaped dollar sign" };
   return { _tag: "Safe", insertion };
 };
 
-export const loweredSecretText = (insertion: SafeShellInsertion, name: string): string => {
+export const loweredBindingText = (insertion: SafeShellInsertion, name: string): string => {
   switch (insertion) {
     case "unquoted":
       // Bun Shell drops a word that is only an empty quoted expansion; the trailing
-      // empty string keeps an empty secret as one argument, as sh -c already does.
+      // empty string keeps an empty value as one argument, as sh -c already does.
       return `"$${name}"""`;
     case "single":
       return `'"$${name}"'`;
@@ -33,8 +33,20 @@ export const loweredSecretText = (insertion: SafeShellInsertion, name: string): 
  * The shell context that refuses a direct reference in a command made only of literal text and
  * `${secret:...}` references, checked before anything runs. Undefined means every reference lowers.
  * Templates with `{{ ... }}` interpolations are checked when the command is bound instead.
+ * Unknown dialect (a template-valued service target) checks both dialects and refuses only when
+ * both refuse: every load refusal then holds for either resolved shell, and a dialect-dependent
+ * site defers to invocation binding, where the resolved service picks the dialect.
  */
-export const loweredSecretRefusal = (template: ExpressionTemplate): string | undefined => {
+export const loweredSecretRefusal = (
+  template: ExpressionTemplate,
+  dialect: ShellDialect | undefined,
+): string | undefined => {
+  if (dialect === undefined) {
+    const posix = loweredSecretRefusal(template, "posix");
+    if (posix === undefined) return undefined;
+    const bun = loweredSecretRefusal(template, "bun");
+    return bun === undefined ? undefined : posix;
+  }
   if (
     template.segments.some(
       (segment) => segment.kind === "InterpolationSegment" || segment.kind === "ShellParamSegment",
@@ -48,10 +60,10 @@ export const loweredSecretRefusal = (template: ExpressionTemplate): string | und
         text += segment.text;
         break;
       case "SecretRefSegment": {
-        const at = secretInsertionAt(text);
+        const at = bindingInsertionAt(text, dialect);
         if (at._tag === "Refused") return at.context;
         // The generated name does not change the shell structure the scan reads.
-        text += loweredSecretText(at.insertion, "LANDO_BOUND_SECRET");
+        text += loweredBindingText(at.insertion, "LANDO_BOUND_SECRET");
         break;
       }
       case "CommentSegment":

@@ -1,6 +1,8 @@
+import { isWholeReference } from "./env-placeholder.ts";
 import { inlineMountContentMask } from "./inline-content.ts";
 import { isPublicDefaultCredential } from "./public-default-credentials.ts";
 import { REDACTED } from "./redactor.ts";
+import { isReadableTokenCount } from "./secret-code.ts";
 
 /**
  * Structural knowledge about a runtime value that a schema-backed caller can
@@ -15,12 +17,23 @@ export interface ValueRedactionScope {
   readonly element: (index: number, length: number) => ValueRedactionScope | undefined;
   readonly stringIsExempt: (value: string) => boolean;
   /**
+   * True when `key` is a name the user chose (a service, a task, a package) and
+   * not a field name, so the secret-name rule does not judge it. False for a
+   * scalar the schema does not accept there.
+   */
+  readonly keyIsName?: ((key: string, value: object, field: unknown) => boolean) | undefined;
+  /**
    * True when every live schema candidate at this position that accepts the
    * value is a concrete number schema or a matching numeric literal. A number
    * is data under a secret-named key unless the schema types this position as
    * a number; an Unknown/Any/opaque candidate never proves that.
    */
   readonly numberIsExempt?: ((value: number) => boolean) | undefined;
+  /**
+   * True when the schema accepts free text at this position, so a number is that
+   * text written without quotes and is masked when its spelling would be.
+   */
+  readonly takesText?: (() => boolean) | undefined;
   /**
    * True when every live schema candidate at this position that accepts the
    * value's JSON kind is annotated as holding no credential bytes: a published
@@ -69,6 +82,27 @@ const isProvenHarmless = (scope: ValueRedactionScope | undefined, value: unknown
   }
 };
 
+/**
+ * True when a field's secret-looking name does not put its value under {@link redactSecretField}: the name counts
+ * tokens beside a count, or the user chose it to name something. Both walkers decide it here.
+ *
+ * With it, the rules for a number are, in order:
+ * 1. Under a secret-looking name without this exemption, or anywhere inside such a field, the number stays only
+ *    where the schema accepts a number and no free text. Anywhere else it is `[redacted]`.
+ * 2. Any other number is ordinary. Where the schema accepts free text it is text written without quotes, so it is
+ *    masked when its spelling is ({@link redactNumber}). Anywhere else it stays as written.
+ *
+ * A count whose spelling is masked, such as a registered number, has no exemption, so rule 1 judges it.
+ */
+export const isExemptSecretName = (
+  redactString: (text: string) => string,
+  key: string,
+  field: unknown,
+  parent: object,
+  scope: ValueRedactionScope | undefined,
+): boolean =>
+  isReadableTokenCount(key, field, redactString) || scope?.keyIsName?.(key, parent, field) === true;
+
 /** What the secret-named-field rule does with one value. */
 export type SecretFieldRedaction =
   /** Keep the value's own shape and apply the ordinary rules. */
@@ -88,6 +122,8 @@ export type SecretFieldRedaction =
  * position as a number, because masking it would turn a typed number into a
  * string and break schema decoding; without that proof it is data. Mask a
  * published development default whole if any of its bytes need redaction.
+ * A string that is wholly one reference names a secret instead of holding one,
+ * so it keeps the ordinary rules and only a registered value masks it.
  * Everything else is masked unless the schema proves the position holds no
  * credential bytes (`{_tag: "SecretRef", ...}`) or declares or indexes every
  * own key of the value.
@@ -104,7 +140,8 @@ export const redactSecretField = (
     // and patterns.
     if (isProvenHarmless(scope, value)) return { kind: "ordinary" };
     if (typeof value === "string") {
-      if (value.length === 0 || scope?.stringIsExempt(value) === true) return { kind: "ordinary" };
+      if (value.length === 0 || scope?.stringIsExempt(value) === true || isWholeReference(value))
+        return { kind: "ordinary" };
       if (isPublicDefaultCredential(value) && redactString(value) === value)
         return { kind: "replace", text: value };
       return { kind: "replace", text: REDACTED };
@@ -141,6 +178,17 @@ export const redactSecretField = (
   return { kind: "secret" };
 };
 
+/** The mask for a number that is text written without quotes, or the number when nothing in it is masked. */
+export const redactNumber = (
+  redactString: (text: string) => string,
+  value: number,
+  scope?: ValueRedactionScope,
+): number | string => {
+  if (scope?.takesText?.() !== true) return value;
+  const text = redactString(String(value));
+  return text === String(value) ? value : text;
+};
+
 /**
  * Which rule a position is walked under. A secret-keyed field keeps only the
  * structure `redactSecretField` proved harmless, so the same object visited
@@ -156,6 +204,70 @@ const readStringPart = (read: () => unknown): string => {
   } catch {
     return REDACTED;
   }
+};
+
+/**
+ * Choose a collision-free output key for an object property during redaction.
+ * Declared keys and keys unchanged by redaction keep their exact names; a key
+ * rewritten by redaction takes `candidate` unless an emitted or retained
+ * sibling key already claims it, in which case it tries suffix and prefix
+ * disambiguators starting at 2. When `redactKey` is supplied, every candidate
+ * is passed through `redactKey` and verified as a fixpoint
+ * (`redactKey(k) === k`) so disambiguation never leaks a secret and stays
+ * idempotent on re-redaction; if `redactKey` collapses every template to a
+ * single constant, it fails closed to `candidate`.
+ */
+export const resolveRedactedObjectKey = (
+  candidate: string,
+  originalKey: string,
+  isDeclared: boolean,
+  usedKeys: ReadonlySet<string>,
+  reservedKeys?: ReadonlySet<string>,
+  redactKey?: (text: string) => string,
+): string => {
+  if (isDeclared || candidate === originalKey) {
+    if (!usedKeys.has(candidate)) return candidate;
+  } else if (!usedKeys.has(candidate) && reservedKeys?.has(candidate) !== true) {
+    return candidate;
+  }
+  if (redactKey === undefined) {
+    for (let suffix = 2; ; suffix += 1) {
+      const disambiguated = `${candidate} (${suffix})`;
+      if (!usedKeys.has(disambiguated) && reservedKeys?.has(disambiguated) !== true) {
+        return disambiguated;
+      }
+    }
+  }
+  const templates: ReadonlyArray<(suffix: number) => string> = [
+    (suffix) => `${candidate} (${suffix})`,
+    (suffix) => `${candidate} ${suffix}`,
+    (suffix) => `(${suffix}) ${candidate}`,
+    (suffix) => `${suffix} ${candidate}`,
+    (suffix) => `${REDACTED} (${suffix})`,
+    (suffix) => `${REDACTED} ${suffix}`,
+  ];
+  const maxStagnant = 10;
+  for (const template of templates) {
+    const seen = new Set<string>();
+    let stagnant = 0;
+    for (let suffix = 2; stagnant < maxStagnant; suffix += 1) {
+      const disambiguated = redactKey(template(suffix));
+      if (seen.has(disambiguated)) {
+        stagnant += 1;
+        continue;
+      }
+      seen.add(disambiguated);
+      stagnant = 0;
+      if (
+        !usedKeys.has(disambiguated) &&
+        reservedKeys?.has(disambiguated) !== true &&
+        redactKey(disambiguated) === disambiguated
+      ) {
+        return disambiguated;
+      }
+    }
+  }
+  return candidate;
 };
 
 export const redactValueWith = (
@@ -186,6 +298,7 @@ export const redactValueWith = (
     if (current === null || current === undefined) return current;
     if (typeof current === "string")
       return currentScope?.stringIsExempt(current) === true ? current : redactString(current);
+    if (typeof current === "number") return redactNumber(redactString, current, currentScope);
     if (typeof current !== "object") return current;
     // A revoked proxy throws from `Array.isArray` and `instanceof`, and a proxy
     // may throw from a prototype trap; exotic input fails closed.
@@ -236,17 +349,53 @@ export const redactValueWith = (
         return result;
       }
       const output: Record<string, unknown> = Object.create(null);
-      for (const key of keys) {
+      let usedKeys: Set<string> | undefined;
+      let retainedKeys: Set<string> | undefined;
+      for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+        const key = keys[keyIndex];
+        if (key === undefined) continue;
         let childScope: ValueRedactionScope | undefined;
+        let isDeclared = false;
         let outputKey = key;
         if (currentScope !== undefined) {
           try {
             childScope = currentScope.child(key, current) ?? OPAQUE_SCOPE;
-            if (!currentScope.keyIsDeclared(key, current)) outputKey = redactString(key);
+            isDeclared = currentScope.keyIsDeclared(key, current);
+            if (!isDeclared) outputKey = redactString(key);
           } catch {
             childScope = OPAQUE_SCOPE;
             outputKey = redactString(key);
           }
+        }
+        if (outputKey !== key || Object.hasOwn(output, outputKey) || usedKeys !== undefined) {
+          if (usedKeys === undefined) {
+            usedKeys = new Set(Object.keys(output));
+            retainedKeys = new Set<string>();
+            for (let laterIndex = keyIndex + 1; laterIndex < keys.length; laterIndex += 1) {
+              const laterKey = keys[laterIndex];
+              if (laterKey === undefined) continue;
+              if (currentScope === undefined) {
+                retainedKeys.add(laterKey);
+                continue;
+              }
+              try {
+                if (currentScope.keyIsDeclared(laterKey, current) || redactString(laterKey) === laterKey) {
+                  retainedKeys.add(laterKey);
+                }
+              } catch {
+                if (redactString(laterKey) === laterKey) retainedKeys.add(laterKey);
+              }
+            }
+          }
+          outputKey = resolveRedactedObjectKey(
+            outputKey,
+            key,
+            isDeclared,
+            usedKeys,
+            retainedKeys,
+            redactString,
+          );
+          usedKeys.add(outputKey);
         }
         const inlineMask = inlineMountContentMask(current, key);
         if (inlineMask !== undefined) {
@@ -257,7 +406,11 @@ export const redactValueWith = (
           const field = Reflect.get(current, key);
           // Re-encoding sees the projected key, not the original.
           const fieldMode =
-            mode === "secret" || isSecretKey(key) || isSecretKey(outputKey) ? "secret" : "ordinary";
+            mode === "secret" ||
+            ((isSecretKey(key) || isSecretKey(outputKey)) &&
+              !isExemptSecretName(redactString, key, field, current, currentScope))
+              ? "secret"
+              : "ordinary";
           output[outputKey] = visit(field, childScope, fieldMode);
         } catch {
           output[outputKey] = REDACTED;

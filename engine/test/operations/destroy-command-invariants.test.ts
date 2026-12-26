@@ -31,8 +31,8 @@ test("the unattributable refusal keeps every root with the provider that recorde
   expect(error).toMatchObject({ _tag: "UninstallUnattributableRecordsError" });
   const remediation = (error as { readonly remediation: string }).remediation;
   assertDestroyCommandsPairProviders(remediation, ownership);
-  expect(remediation).toContain("`lando destroy --provider=docker --yes` from /apps/a");
-  expect(remediation).toContain("`lando destroy --provider=podman --yes` from /apps/b");
+  expect(remediation).toContain("`lando destroy --provider=docker --keep-data --yes` from /apps/a");
+  expect(remediation).toContain("`lando destroy --provider=podman --keep-data --yes` from /apps/b");
   expect(remediation).not.toContain("--provider=docker --yes` from /apps/b");
   expect(remediation).not.toContain("--provider=podman --yes` from /apps/a");
 });

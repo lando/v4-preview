@@ -30,7 +30,7 @@ const withTempApp = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-remote-handle-")));
   await writeFile(
     join(dir, ".lando.yml"),
-    `name: remote-handle\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nservices:\n  web:\n    type: node:lts\n`,
+    `name: remote-handle\nprovider: ${TestRuntimeProvider.id}\nservices:\n  web:\n    type: node:lts\n`,
   );
   const original = process.cwd();
   process.chdir(dir);
@@ -78,7 +78,7 @@ describe("App remote-sync handle surface", () => {
     await withTempApp(async (dir) => {
       await writeFile(
         join(dir, ".lando.yml"),
-        `name: remote-handle\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nservices:\n  web:\n    type: node:lts\nremotes:\n  test:\n    source: test\n`,
+        `name: remote-handle\nprovider: ${TestRuntimeProvider.id}\nservices:\n  web:\n    type: node:lts\nremotes:\n  test:\n    source: test\n`,
       );
       let confirms = 0;
       const interaction = InteractionService.of({

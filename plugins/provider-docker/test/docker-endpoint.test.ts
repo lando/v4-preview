@@ -27,6 +27,7 @@ afterEach(removeDockerConfigs);
 const COLIMA = "unix:///Users/alice/.colima/default/docker.sock";
 
 const PLAIN = { kind: "plain" } as const;
+const SOCKET = { kind: "socket" } as const;
 
 // A recognisable private-key body that is not a key.
 const MALFORMED_KEY_BODY = "U0VDUkVULUtFWS1CWVRFUy1NVVNULU5PVC1MRUFL";
@@ -45,7 +46,8 @@ const renderings = (error: unknown): ReadonlyArray<string> => [
 ];
 
 const materialOf = (endpoint: DockerEndpoint) => {
-  if (endpoint.transport.kind !== "tls") throw new Error(`expected a TLS endpoint, got ${endpoint.host}`);
+  if (endpoint.transport.kind !== "tls-material")
+    throw new Error(`expected a TLS endpoint, got ${endpoint.host}`);
   return endpoint.transport.material;
 };
 
@@ -89,7 +91,7 @@ describe("Docker endpoint precedence", () => {
     expect(resolved({ platform: "win32", env })).toEqual({
       host: "npipe://./pipe/win-test",
       source: { kind: "LANDO_TEST_WINDOWS_DOCKER_SOCKET" },
-      transport: PLAIN,
+      transport: SOCKET,
     });
     const generic = {
       host: "tcp://generic.example:2375",
@@ -122,7 +124,7 @@ describe("Docker endpoint precedence", () => {
     expect(resolved({ platform: "darwin", env: { DOCKER_CONFIG: config.dir, DOCKER_HOST: "" } })).toEqual({
       host: COLIMA,
       source: { kind: "context", name: "colima" },
-      transport: PLAIN,
+      transport: SOCKET,
     });
   });
 
@@ -137,7 +139,7 @@ describe("Docker endpoint precedence", () => {
     ).toEqual({
       host: `unix://${home}/.docker/desktop/docker.sock`,
       source: { kind: "LANDO_DOCKER_DESKTOP" },
-      transport: PLAIN,
+      transport: SOCKET,
     });
   });
 
@@ -147,13 +149,13 @@ describe("Docker endpoint precedence", () => {
       expect(resolved({ platform, env: { DOCKER_CONFIG: empty } })).toEqual({
         host: "unix:///var/run/docker.sock",
         source: { kind: "default" },
-        transport: PLAIN,
+        transport: SOCKET,
       });
     }
     expect(resolved({ platform: "win32", env: { DOCKER_CONFIG: empty } })).toEqual({
       host: "npipe://./pipe/docker_engine",
       source: { kind: "default" },
-      transport: PLAIN,
+      transport: SOCKET,
     });
   });
 });
@@ -166,7 +168,7 @@ describe("Docker CLI context", () => {
     expect(resolved({ platform: "darwin", env: { DOCKER_CONFIG: config.dir } })).toEqual({
       host: "unix:///Users/alice/.orbstack/run/docker.sock",
       source: { kind: "context", name: "orbstack" },
-      transport: PLAIN,
+      transport: SOCKET,
     });
   });
 
@@ -177,7 +179,7 @@ describe("Docker CLI context", () => {
       .current("orbstack");
     expect(
       resolved({ platform: "darwin", env: { DOCKER_CONFIG: config.dir, DOCKER_CONTEXT: "colima" } }),
-    ).toEqual({ host: COLIMA, source: { kind: "context", name: "colima" }, transport: PLAIN });
+    ).toEqual({ host: COLIMA, source: { kind: "context", name: "colima" }, transport: SOCKET });
   });
 
   test("finds the config under HOME on Unix and USERPROFILE on Windows", () => {
@@ -196,11 +198,11 @@ describe("Docker CLI context", () => {
     expect(resolved({ platform: "win32", env: { DOCKER_CONFIG: config.dir } })).toEqual({
       host: "npipe://./pipe/docker_engine",
       source: { kind: "default" },
-      transport: PLAIN,
+      transport: SOCKET,
     });
     expect(
       resolved({ platform: "linux", env: { DOCKER_CONFIG: config.dir, DOCKER_CONTEXT: "default" } }),
-    ).toEqual({ host: "unix:///var/run/docker.sock", source: { kind: "default" }, transport: PLAIN });
+    ).toEqual({ host: "unix:///var/run/docker.sock", source: { kind: "default" }, transport: SOCKET });
   });
 
   test("an unreadable config.json selects no context, as in the Docker CLI", () => {
@@ -218,7 +220,7 @@ describe("Docker CLI context", () => {
     expect(resolved({ platform: "win32", env: { DOCKER_CONFIG: config.dir } })).toEqual({
       host: "npipe://./pipe/dockerDesktopLinuxEngine",
       source: { kind: "context", name: "desktop-linux" },
-      transport: PLAIN,
+      transport: SOCKET,
     });
   });
 
@@ -469,13 +471,101 @@ describe("DOCKER_HOST and TLS", () => {
     );
   });
 
+  test.each(["https://remote.example:2376", "http://remote.example:2376"])(
+    "%s follows the same TLS policy as tcp://, so the scheme cannot downgrade it",
+    (host) => {
+      const certs = writeDockerTlsFiles(tempDir());
+      // DOCKER_TLS_VERIFY=0 still verifies: material is read, never an unverified connection.
+      const verified = resolved({
+        platform: "linux",
+        env: { DOCKER_HOST: host, DOCKER_TLS_VERIFY: "0", DOCKER_CERT_PATH: certs },
+      });
+      expect(materialOf(verified).directory).toBe(certs);
+      // Missing material refuses instead of connecting plain or unverified.
+      expect(
+        rejected({
+          platform: "linux",
+          env: { DOCKER_HOST: host, DOCKER_TLS_VERIFY: "0", DOCKER_CERT_PATH: tempDir() },
+        }).reason,
+      ).toBe("tls-files");
+      // DOCKER_TLS without verification is refused for every network scheme.
+      expect(rejected({ platform: "linux", env: { DOCKER_HOST: host, DOCKER_TLS: "1" } }).reason).toBe(
+        "skip-tls-verify",
+      );
+    },
+  );
+
+  test("an https:// DOCKER_HOST with no TLS variables is verified against the system CA roots", () => {
+    expect(
+      resolved({ platform: "linux", env: { DOCKER_HOST: "https://remote.example:2376" } }).transport,
+    ).toEqual({ kind: "system-ca" });
+    expect(
+      resolved({ platform: "linux", dockerHost: "HTTPS://remote.example:2376", env: {} }).transport,
+    ).toEqual({
+      kind: "system-ca",
+    });
+    expect(
+      resolved({ platform: "linux", env: { DOCKER_HOST: "http://remote.example:2375" } }).transport,
+    ).toEqual(PLAIN);
+  });
+
+  test.each(["TCP://remote.example:2376", "Http://remote.example:2376", "HTTPS://remote.example:2376"])(
+    "%s: scheme casing cannot bypass TLS policy",
+    (host) => {
+      expect(rejected({ platform: "linux", env: { DOCKER_HOST: host, DOCKER_TLS: "1" } }).reason).toBe(
+        "skip-tls-verify",
+      );
+      const certs = writeDockerTlsFiles(tempDir());
+      const endpoint = resolved({
+        platform: "linux",
+        env: { DOCKER_HOST: host, DOCKER_TLS_VERIFY: "1", DOCKER_CERT_PATH: certs },
+      });
+      expect(endpoint.host).toBe(host.toLowerCase());
+      expect(materialOf(endpoint).directory).toBe(certs);
+    },
+  );
+
+  test("a DOCKER_HOST that is neither a URL nor a socket path is refused before any connection", () => {
+    const error = rejected({ platform: "linux", env: { DOCKER_HOST: "engine.example:2375" } });
+    expect(error).toMatchObject({ source: { kind: "DOCKER_HOST" }, reason: "unsupported-endpoint" });
+    expect(error.message).toBe("DOCKER_HOST has an endpoint the docker provider cannot parse.");
+    expect(resolved({ platform: "linux", env: { DOCKER_HOST: "/run/docker.sock" } })).toEqual({
+      host: "unix:///run/docker.sock",
+      source: { kind: "DOCKER_HOST" },
+      transport: SOCKET,
+    });
+    expect(
+      resolved({ platform: "win32", env: { DOCKER_HOST: "\\\\.\\pipe\\docker_engine" } }).transport,
+    ).toEqual(SOCKET);
+  });
+
+  test("an unsupported DOCKER_HOST scheme is refused, naming only the scheme", () => {
+    const error = rejected({ platform: "linux", env: { DOCKER_HOST: "ssh://alice@build.example" } });
+    expect(error).toMatchObject({ source: { kind: "DOCKER_HOST" }, reason: "unsupported-endpoint" });
+    expect(error.message).toContain("ssh://");
+    expect(error.message).not.toContain("alice");
+  });
+
+  test("the explicit option follows the same TLS policy as DOCKER_HOST", () => {
+    expect(
+      rejected({
+        platform: "linux",
+        dockerHost: "https://remote.example:2376",
+        env: { DOCKER_TLS: "1" },
+      }),
+    ).toMatchObject({ source: { kind: "option" }, reason: "skip-tls-verify" });
+    expect(rejected({ platform: "linux", dockerHost: "ssh://alice@build.example", env: {} }).reason).toBe(
+      "unsupported-endpoint",
+    );
+  });
+
   test("TLS variables do not apply to a socket DOCKER_HOST, as in the Docker CLI", () => {
     expect(
       resolved({
         platform: "linux",
         env: { DOCKER_HOST: "unix:///tmp/docker.sock", DOCKER_TLS_VERIFY: "1" },
       }),
-    ).toEqual({ host: "unix:///tmp/docker.sock", source: { kind: "DOCKER_HOST" }, transport: PLAIN });
+    ).toEqual({ host: "unix:///tmp/docker.sock", source: { kind: "DOCKER_HOST" }, transport: SOCKET });
   });
 
   test("the resolved endpoint never renders the client key", () => {

@@ -140,7 +140,7 @@ describe("config.yml userDataRoot layer", () => {
 
   test("config.yml without userDataRoot falls back to the platform default", () => {
     setEnv({ HOME: "/home/test", XDG_DATA_HOME: "/xdg/data", LANDO_USER_CONF_ROOT: withConfRoot() });
-    writeConfig("defaultProviderId: lando\n");
+    writeConfig("defaultProvider: lando\n");
 
     expect(resolveUserDataRoot()).toBe("/xdg/data/lando");
   });
@@ -163,7 +163,7 @@ describe("config.yml userDataRoot layer", () => {
 
   test("invalid root indentation cannot select a data directory", () => {
     setEnv({ HOME: "/home/test", XDG_DATA_HOME: "/xdg/data", LANDO_USER_CONF_ROOT: withConfRoot() });
-    writeConfig("defaultProviderId: lando\n  userDataRoot: /indented\n");
+    writeConfig("defaultProvider: lando\n  userDataRoot: /indented\n");
 
     expect(() => resolveUserDataRoot()).toThrow(InvalidConfigFile);
     expect(() => resolveUserDataRoot()).toThrow(/Malformed YAML indentation at line 2, column 3/);

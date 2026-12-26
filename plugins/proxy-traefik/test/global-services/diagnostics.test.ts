@@ -23,10 +23,11 @@ test("reading the global diagnostic contribution leaves a fresh host root untouc
     expect(config.healthcheck).toMatchObject({ kind: "command" });
     expect(config.home).toBe(false);
     expect(config.routes).toEqual([]);
-    expect(buildTraefikServiceConfig({ http: 8080, https: 8443 }).depends_on).toEqual([
+    const ports = { http: 8080, https: 8443, advertised: { http: 8080, https: 8443 } };
+    expect(buildTraefikServiceConfig(ports).depends_on).toEqual([
       { service: "traefik-diagnostics", condition: "service_healthy", required: true },
     ]);
-    expect(buildTraefikServiceConfig({ http: 8080, https: 8443 }).home).toBe(false);
+    expect(buildTraefikServiceConfig(ports).home).toBe(false);
   } finally {
     if (previous === undefined) Reflect.deleteProperty(process.env, "LANDO_USER_DATA_ROOT");
     else process.env.LANDO_USER_DATA_ROOT = previous;

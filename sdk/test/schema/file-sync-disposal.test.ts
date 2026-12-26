@@ -65,13 +65,13 @@ describe("file sync disposal lifecycle table", () => {
     for (const phase of PHASES) expect(fileSyncInvalidationRequired(phase, true)).toBe(true);
   });
 
-  test("createSession is the only way back from completed", () => {
+  test("only a new session or a finished destroy leaves completed", () => {
     const returning = Object.entries(fileSyncDisposalTransitions.edges)
       .filter(
         ([, edge]) => edge.from.includes("completed") && edge.to !== undefined && edge.to !== "completed",
       )
       .map(([operation]) => operation);
-    expect(returning).toEqual(["createSession"]);
+    expect(returning).toEqual(["createSession", "forgetDisposal"]);
   });
 
   test("the lifecycle contract has nothing to hold an engine without appLifecycle to", async () => {

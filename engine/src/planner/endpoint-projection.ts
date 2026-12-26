@@ -44,13 +44,6 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
   readonly routes: ReadonlyMap<string, readonly NormalizedRoute[] | undefined>;
 }) {
   const rows = new Map<string, ServiceEndpointProjection>();
-  const featureOwners = new Map(
-    input.manifests.flatMap((manifest) =>
-      (manifest.contributes?.serviceFeatures ?? []).map(
-        (ref) => [typeof ref === "string" ? ref : ref.id, manifest.name] as const,
-      ),
-    ),
-  );
   const issues: PlannerIssue[] = [];
   const record = (error: LandofileValidationError) => {
     const reasons = error.issues.map((issue) =>
@@ -65,10 +58,10 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
   }
   for (const seed of input.services) {
     const { resolution, name, serviceType } = seed;
-    const loaded = yield* loadServiceFeatures(
-      input.pluginRegistry,
-      declaredServiceFeatures(resolution, input.gpgForward),
-    ).pipe(
+    const loaded = yield* loadServiceFeatures(input.pluginRegistry, {
+      ...declaredServiceFeatures(resolution, input.gpgForward),
+      serviceTypeId: serviceType.id,
+    }).pipe(
       mapFailures((error) => servicePlanError({ appRoot: input.appRoot, serviceName: name, cause: error })),
       Effect.result,
     );
@@ -78,15 +71,14 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
       continue;
     }
     const prepared = prepareServiceComposition({
-      ...loaded.success,
-      featureOwners,
+      features: loaded.success,
       base: {
         name: ServiceName.make(name),
         type: resolution.normalizedConfig.type ?? serviceType.id,
         serviceTypeId: serviceType.id,
         provider: input.provider,
         primary: name === input.primaryService,
-        defaultFeatures: loaded.success.defaultFeatures,
+        defaultFeatures: [],
         ...(resolution.connection === undefined ? {} : { connection: resolution.connection }),
         ...(resolution.nonSqlCreds === undefined ? {} : { nonSqlCreds: resolution.nonSqlCreds }),
         ...(resolution.normalizedConfig.environment === undefined
@@ -121,6 +113,7 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
           .filter((feature) => !substituted.has(feature.id))
           .flatMap((feature) => feature.validation?.handledServiceFields ?? []),
       );
+      const family = resolution.connection?.family;
       for (const field of [
         "webroot",
         "consolePort",
@@ -128,12 +121,22 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
         "bucket",
         "creds",
         "ini",
+        "cnf",
+        "conf",
+        "extensions",
+        "xhprof",
         "allowOverride",
         "framework",
       ] as const) {
         if (seed.authoredService[field] === undefined || claims.has(field)) continue;
         if (field === "uploadDirs" && seed.authoredService.uploadDirs?.length === 0) continue;
-        if (field === "ini" && Object.keys(seed.authoredService.ini ?? {}).length === 0) continue;
+        if (
+          (field === "ini" || field === "cnf" || field === "conf") &&
+          Object.keys(seed.authoredService[field] ?? {}).length === 0
+        )
+          continue;
+        if (field === "extensions" && seed.authoredService.extensions?.length === 0) continue;
+        if (field === "xhprof" && seed.authoredService.xhprof === false) continue;
         const { message, remediation } = {
           webroot: {
             message: `Service ${name} sets webroot, but nothing in this service uses it.`,
@@ -163,6 +166,37 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
             message: `Service ${name} sets ini, but its type does not render INI settings.`,
             remediation: "Remove ini, or mount your own file with mounts:.",
           },
+          cnf:
+            family === "postgres"
+              ? {
+                  message: `Service ${name} sets cnf, but cnf holds MySQL and MariaDB server options and this service runs PostgreSQL.`,
+                  remediation: "Set PostgreSQL settings under conf instead.",
+                }
+              : {
+                  message: `Service ${name} sets cnf, but its type does not render MySQL or MariaDB server options.`,
+                  remediation:
+                    "Set cnf on a mysql or mariadb service. Otherwise remove it, or mount your own file with mounts:.",
+                },
+          conf:
+            family === "mysql" || family === "mariadb"
+              ? {
+                  message: `Service ${name} sets conf, but conf holds PostgreSQL settings and this service runs ${family === "mysql" ? "MySQL" : "MariaDB"}.`,
+                  remediation: "Set server options under cnf instead.",
+                }
+              : {
+                  message: `Service ${name} sets conf, but its type does not take PostgreSQL settings.`,
+                  remediation:
+                    "Set conf on a postgres service. Otherwise remove it, or mount your own file with mounts:.",
+                },
+          extensions: {
+            message: `Service ${name} lists extensions, but its type does not install PHP extensions.`,
+            remediation:
+              "List extensions on a php service. Otherwise remove them, and install what this service needs with build: steps.",
+          },
+          xhprof: {
+            message: `Service ${name} sets xhprof, but its type does not profile PHP.`,
+            remediation: "Set xhprof: on the php service you want to profile, or remove it.",
+          },
           allowOverride: {
             message: `Service ${name} sets allowOverride, but Lando cannot configure Apache overrides on this service.`,
             remediation:
@@ -180,6 +214,25 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
             message,
             remediation,
             issues: [{ path: ["services", name, field], message, suggestion: remediation }],
+          }),
+        );
+      }
+      for (const slot of ["server", "dir", "php"] as const) {
+        if (seed.authoredService.configFiles?.[slot] === undefined || claims.has(`configFiles.${slot}`))
+          continue;
+        const users = {
+          server: "MySQL, MariaDB, PostgreSQL, and MongoDB services read",
+          dir: "Solr services read",
+          php: "PHP services read",
+        }[slot];
+        const message = `Service ${name} sets configFiles.${slot}, but its type does not use it.`;
+        const remediation = `Remove configFiles.${slot}, or mount your own file with mounts:. Only ${users} it.`;
+        record(
+          new LandofileValidationError({
+            file: input.appRoot,
+            message,
+            remediation,
+            issues: [{ path: ["services", name, "configFiles", slot], message, suggestion: remediation }],
           }),
         );
       }
@@ -229,7 +282,9 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
   // Bind exactly as planning will: only a service holding a generated certificate
   // can prefer its HTTPS listener, because only then can the router verify it.
   const generatedCertificates = new Set(
-    input.services.filter((seed) => seed.resolution.normalizedConfig.certs === true).map((seed) => seed.name),
+    input.services
+      .filter((seed) => seed.resolution.normalizedConfig.tls?.cert === true)
+      .map((seed) => seed.name),
   );
   const reported = new Set<ValidationIssue>();
   for (const [name, routes] of input.routes) {

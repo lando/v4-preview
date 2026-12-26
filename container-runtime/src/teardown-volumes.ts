@@ -7,25 +7,18 @@ import {
   type PhysicalVolumeLockTier,
   noVolumesRemoved,
 } from "@lando/sdk/schema";
-import { type ProviderError, StateStore } from "@lando/sdk/services";
+import { type ProviderError, StateStore, VolumeReceipts } from "@lando/sdk/services";
 import { withPhysicalVolumeLocks } from "@lando/state-store/volume-lock";
 import { Context, Effect, Option, Schema } from "effect";
 import type { EngineHttpRequest, EngineHttpResponse, ProviderErrorContext } from "./engine-api.ts";
-import {
-  isVolumeDeleteConflict,
-  isVolumeInUse,
-  listVolumeHolders,
-  volumeInUseMessage,
-  volumeInUseRemediation,
-} from "./ephemeral-data-helpers.ts";
+import { isVolumeInUse, volumeInUseMessage, volumeInUseRemediation } from "./ephemeral-data-helpers.ts";
 import type { HelperReclaimOptions } from "./helper-owner.ts";
 import { STORE_LABEL, VOLUME_INSTANCE_LABEL } from "./labels.ts";
 import { NativeVolumeSchema, volumeCoordinationKey } from "./native-volume-identity.ts";
 import type { VolumeSelectorClass } from "./podman/volume-prune.ts";
-import { redactDetails, redactorFor, withApiReason } from "./redact.ts";
-import { removeAllStaleVolumeHolders } from "./stale-data-helpers.ts";
-import { retireDeletedVolumeReceipt } from "./teardown-volume-receipts.ts";
+import { redactDetails, redactorFor } from "./redact.ts";
 import { hasSharedCacheOwnership } from "./volume-ownership.ts";
+import { removeExactVolume, teardownVolumeFailure, volumeRemovalHttpFailureOf } from "./volume-removal.ts";
 
 export interface TeardownVolumeRuntime {
   readonly request: (request: EngineHttpRequest) => Effect.Effect<EngineHttpResponse, ProviderError>;
@@ -61,15 +54,6 @@ export const matchesSharedCache = (
 ) => labels[STORE_LABEL] === name && hasSharedCacheOwnership(labels, providerId);
 
 const volumePath = (name: string): EngineHttpRequest["path"] => `/volumes/${encodeURIComponent(name)}`;
-
-export const teardownVolumeFailure = (ctx: ProviderErrorContext, message: string, details?: unknown) =>
-  new ProviderUnavailableError({
-    providerId: ctx.providerId,
-    operation: "bringDown.volume",
-    message: withApiReason(message, details, redactorFor(ctx)),
-    remediation: ctx.remediation,
-    ...(details === undefined ? {} : { details: redactDetails(details, redactorFor(ctx)) }),
-  });
 
 const inspect = Effect.fnUntraced(function* (runtime: TeardownVolumeRuntime, name: string) {
   const response = yield* runtime.request({ method: "GET", path: volumePath(name) });
@@ -111,55 +95,76 @@ const deleteCandidate = Effect.fnUntraced(function* (
   candidate: VolumeDeletionCandidate,
 ) {
   const { name, shared } = candidate;
-  const unchanged = inspect(runtime, name).pipe(
-    Effect.map(
-      (labels) =>
-        labels !== undefined &&
-        labels[VOLUME_INSTANCE_LABEL] === candidate.generation &&
-        candidate.matches(labels),
+  const recheck = inspect(runtime, name).pipe(
+    Effect.map((labels) =>
+      labels === undefined
+        ? ("absent" as const)
+        : labels[VOLUME_INSTANCE_LABEL] === candidate.generation && candidate.matches(labels)
+          ? ("matches" as const)
+          : ("differs" as const),
     ),
   );
-  if (!(yield* unchanged)) return "changed" as const;
-  const remove = runtime.request({ method: "DELETE", path: volumePath(name) });
-  let response = yield* remove;
-  if (shared && isVolumeDeleteConflict(response)) return "in use" as const;
-  if (isVolumeInUse(response)) {
-    const redactor = redactorFor(runtime.ctx);
-    let holders = yield* listVolumeHolders(runtime.request, name, runtime.ctx.providerId);
-    if (
-      !shared &&
-      (yield* removeAllStaleVolumeHolders(runtime.request, {
-        ...runtime,
-        providerId: runtime.ctx.providerId,
-        holders,
-        redactor,
-      }))
-    ) {
-      if (!(yield* unchanged)) return "changed" as const;
-      response = yield* remove;
-      if (isVolumeInUse(response))
-        holders = yield* listVolumeHolders(runtime.request, name, runtime.ctx.providerId);
-    }
-    if (isVolumeInUse(response))
+  const redactor = redactorFor(runtime.ctx);
+  const outcome = yield* removeExactVolume(
+    {
+      request: runtime.request,
+      providerId: runtime.ctx.providerId,
+      redactor,
+      ...(runtime.helperReclaim === undefined ? {} : { helperReclaim: runtime.helperReclaim }),
+    },
+    { name, recheck, reclaimStaleHolders: !shared },
+  ).pipe(
+    mapFailures((error) => {
+      if (!(error instanceof ProviderUnavailableError)) return error;
+      const http = volumeRemovalHttpFailureOf(error);
+      if (http === undefined) return error;
+      if (isVolumeInUse(http))
+        return new ProviderUnavailableError({
+          providerId: runtime.ctx.providerId,
+          operation: "bringDown.volume",
+          message: error.message,
+          remediation: error.remediation,
+          details: redactDetails({ name: http.name, status: http.status, body: http.body }, redactor),
+        });
+      return teardownVolumeFailure(
+        runtime.ctx,
+        `Could not remove volume ${http.name} (HTTP ${http.status}).`,
+        { name: http.name, body: http.body },
+      );
+    }),
+  );
+  switch (outcome.outcome) {
+    case "removed":
+      return "removed" as const;
+    case "absent":
+      return "absent" as const;
+    case "changed":
+      return "changed" as const;
+    case "in-use":
+      if (shared) return "in use" as const;
       return yield* new ProviderUnavailableError({
         providerId: runtime.ctx.providerId,
         operation: "bringDown.volume",
-        message: volumeInUseMessage(`Volume ${name} could not be removed.`, holders, response, redactor),
+        message: volumeInUseMessage(
+          `Volume ${name} could not be removed.`,
+          outcome.holders,
+          outcome.response,
+          redactor,
+        ),
         remediation: volumeInUseRemediation(redactor),
-        details: redactDetails({ name, status: response.status, body: response.body }, redactor),
+        details: redactDetails(
+          { name, status: outcome.response.status, body: outcome.response.body },
+          redactor,
+        ),
       });
+    default:
+      return outcome satisfies never;
   }
-  if (response.status === 200 || response.status === 204) return "removed" as const;
-  if (response.status === 404) return "absent" as const;
-  return yield* teardownVolumeFailure(
-    runtime.ctx,
-    `Could not remove volume ${name} (HTTP ${response.status}).`,
-    { name, body: response.body },
-  );
 });
 
 export const skippedVolume = (volume: VolumeDeletion, reason: string): SkippedVolume => ({
   appId: volume.appId,
+  kind: "volume",
   resource: volume.name,
   reason,
 });
@@ -180,6 +185,17 @@ export const deleteVolumeSnapshot = Effect.fnUntraced(function* (
   const skipped: SkippedVolume[] = [];
   if (snapshot.length === 0) return { volumesRemoved, retired, skipped };
   const state = yield* Effect.serviceOption(StateStore);
+  const receipts = yield* Effect.serviceOption(VolumeReceipts);
+  const settleGone = (candidate: VolumeDeletionCandidate) =>
+    Option.isSome(receipts)
+      ? receipts.value.settleGone({
+          coordinationKey: candidate.key,
+          nativeName: candidate.name,
+          generation: candidate.generation,
+          ownerRoot: candidate.ownerRoot,
+          origin: "created",
+        })
+      : Effect.void;
   const work = (candidates: ReadonlyArray<VolumeDeletionCandidate>) => {
     if (Option.isNone(state))
       return Effect.fail(
@@ -204,11 +220,11 @@ export const deleteVolumeSnapshot = Effect.fnUntraced(function* (
                   case "removed":
                     volumesRemoved[candidate.volumeClass] += 1;
                     retired.add(candidate.name);
-                    yield* retireDeletedVolumeReceipt(state.value, candidate);
+                    yield* settleGone(candidate);
                     break;
                   case "absent":
                     retired.add(candidate.name);
-                    yield* retireDeletedVolumeReceipt(state.value, candidate);
+                    yield* settleGone(candidate);
                     break;
                   case "changed":
                     skipped.push(skippedVolume(candidate, "volume changed after enumeration"));

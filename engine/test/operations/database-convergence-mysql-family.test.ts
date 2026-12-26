@@ -270,8 +270,8 @@ describe("mysqlFamily delta", () => {
       ["database"],
       ["user", "password"],
       ["user"],
-      ["user"],
-      ["user"],
+      [],
+      [],
     ]);
     const sql = stdinOf(steps).join("\n");
     expect(sql).toContain("CREATE DATABASE `appdb`;");
@@ -312,7 +312,7 @@ describe("mysqlFamily delta", () => {
     );
     const steps = await runAdmin(observedDelta(adapter, admin));
     expect(steps).toHaveLength(3);
-    expect(steps.map((step) => [...step.members])).toEqual([["user"], ["user"], ["user"]]);
+    expect(steps.map((step) => [...step.members])).toEqual([["user"], [], []]);
     expect(stdinOf(steps)[0]).toContain("GRANT ALL PRIVILEGES ON `appdb`.* TO `lando`@`%`;");
     expect(stdinOf(steps)[1]).toContain("GRANT ALL PRIVILEGES ON `appdb\\_test%`.* TO `lando`@`%`;");
     expect(stdinOf(steps)[2]).toContain("GRANT ALL PRIVILEGES ON `test\\_appdb%`.* TO `lando`@`%`;");
@@ -331,7 +331,7 @@ describe("mysqlFamily delta", () => {
     );
     const steps = await runAdmin(observedDelta(adapter, admin));
     expect(steps).toHaveLength(2);
-    expect(steps.map((step) => [...step.members])).toEqual([["user"], ["user"]]);
+    expect(steps.map((step) => [...step.members])).toEqual([[], []]);
     expect(stdinOf(steps)[0]).toContain("GRANT ALL PRIVILEGES ON `appdb\\_test%`.* TO `lando`@`%`;");
     expect(stdinOf(steps)[1]).toContain("GRANT ALL PRIVILEGES ON `test\\_appdb%`.* TO `lando`@`%`;");
   });
@@ -635,7 +635,7 @@ describe("mysqlFamily delta", () => {
     expect(calls.some((call) => JSON.stringify(call.argv).includes(SECRET))).toBe(false);
   });
 
-  test("mariadb TCP probes include skip-ssl-verify-server-cert; mysql does not", async () => {
+  test("every client states UTF-8, and only mariadb skips certificate verification", async () => {
     const mysqlCalls: string[] = [];
     const mariaCalls: string[] = [];
     const mysql = mysqlFamily(
@@ -664,6 +664,9 @@ describe("mysqlFamily delta", () => {
     expect(
       mariaCalls.some((argv) => argv.includes("127.0.0.1") && argv.includes("--skip-ssl-verify-server-cert")),
     ).toBe(true);
+    // A socket client that read names in another character set would manage another account.
+    for (const argv of [...mysqlCalls, ...mariaCalls])
+      expect(argv).toContain("--default-character-set=utf8mb4");
   });
 
   test("fail-closed when app password proof is unverified", async () => {

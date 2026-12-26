@@ -4,7 +4,7 @@ import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
 import { createProjectTool } from "../../src/recipes/builtin/source-php.ts";
-import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
 
 const {
   decomposer: lampDecomposer,
@@ -17,7 +17,11 @@ const defaults = { php: "8.4", database: "mariadb:11.4", composer: "2", webroot:
 const alternatives = { php: "8.1", database: "mysql:8.0", composer: false, webroot: "/app/web" };
 const validInput: RecipeDecomposeInput = { producer: lampProducer, options: defaults, secrets: {} };
 const decomposer = lampDecomposer({
-  redactor: { redactString: (text) => text, redactPrefix: (text) => text, redactValue: (value) => value },
+  redactor: {
+    redactString: (text) => text,
+    redactPrefix: (text) => ({ text, open: undefined }),
+    redactValue: (value) => value,
+  },
 });
 const expectedServices = {
   appserver: {
@@ -27,7 +31,7 @@ const expectedServices = {
     composer: "{{ recipe.composer }}",
     port: 80,
     depends_on: ["database"],
-    routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+    routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
   },
   database: { type: "{{ recipe.database }}" },
 };
@@ -59,20 +63,14 @@ describe("lamp decomposition", () => {
     const result = Effect.runSync(decomposer.decompose(validInput));
     // Then
     const provenance = { id: "lamp", version: "0.1.0", producer: lampProducer, options: defaults };
-    expect<unknown>(result).toEqual({
+    expect<unknown>({ ...result, fragment: selectedFragment(result.fragment) }).toEqual({
       provenance,
       fragment: {
-        runtime: 4,
+        lando: "^4",
         primary: "appserver",
         recipe: provenance,
         services: expectedServices,
         tooling: {
-          composer: {
-            service: "appserver",
-            description: "Run Composer inside the appserver service.",
-            cmds: ["composer"],
-            wrapper: true,
-          },
           "create-project": createProjectTool,
           php: phpTool,
         },
@@ -86,8 +84,8 @@ describe("lamp decomposition", () => {
     // When
     const { fragment, provenance } = Effect.runSync(decomposer.decompose(input));
     // Then
-    expect<unknown>(fragment).toEqual({
-      runtime: 4,
+    expect<unknown>(selectedFragment(fragment)).toEqual({
+      lando: "^4",
       primary: "appserver",
       recipe: provenance,
       services: expectedServices,
@@ -106,7 +104,7 @@ describe("lamp decomposition", () => {
     ["webroot", 42],
     ["webroot", "unsafe path"],
     ["webroot", "/app;bad"],
-  ] as const)("rejects %s=%s with a typed option path", (name, value) => {
+  ] as const)("rejects %s=%p with a typed option path", (name, value) => {
     // Given
     const input = { ...validInput, options: { ...defaults, [name]: value } };
     // When

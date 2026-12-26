@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -20,7 +21,7 @@ import { StateStore, type StateStoreShape, physicalVolumeLockKey } from "@lando/
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { volumeInitialization } from "@lando/state-store/volume-initialization";
-import { Effect, Schema } from "effect";
+import { Effect, Fiber, Schema } from "effect";
 import { CONTAINER_HELPER_TARGET } from "../src/container-helper.ts";
 import { dockerLifecycleDialect, libpodLifecycleDialect } from "../src/dialect.ts";
 import type { EngineHttpApi, EngineHttpRequest } from "../src/engine-api.ts";
@@ -60,6 +61,7 @@ const CreatePayload = Schema.Struct({
   HostConfig: Schema.Struct({
     NetworkMode: Schema.String,
     UsernsMode: Schema.optionalKey(Schema.String),
+    CapAdd: Schema.optionalKey(Schema.Array(Schema.String)),
     Binds: Schema.optionalKey(Schema.Array(Schema.String)),
     Mounts: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
   }),
@@ -67,14 +69,22 @@ const CreatePayload = Schema.Struct({
 
 const TargetSpec = Schema.Struct({
   targets: Schema.Array(
-    Schema.Struct({
-      path: Schema.String,
-      user: Schema.String,
-      mode: Schema.String,
-      recursive: Schema.Boolean,
-      mountParents: Schema.optionalKey(Schema.Array(Schema.String)),
-      settleMarker: Schema.optionalKey(Schema.String),
-    }),
+    Schema.Union([
+      Schema.Struct({
+        path: Schema.String,
+        user: Schema.String,
+        mode: Schema.String,
+        recursive: Schema.Boolean,
+        mountParents: Schema.optionalKey(Schema.Array(Schema.String)),
+        settleMarker: Schema.optionalKey(Schema.String),
+      }),
+      Schema.Struct({
+        path: Schema.String,
+        settleOnly: Schema.Literal(true),
+        decisiveOnly: Schema.Boolean,
+        settleMarker: Schema.optionalKey(Schema.String),
+      }),
+    ]),
   ),
 });
 
@@ -127,8 +137,13 @@ const makeHelperEngine = (
     readonly exitCodes?: ReadonlyArray<number>;
     readonly stderr?: string;
     readonly imageUsers?: Readonly<Record<string, string>>;
+    readonly imageVolumes?: Readonly<Record<string, string>>;
     readonly volumes?: Readonly<Record<string, VolumeIdentity>>;
     readonly onCreate?: (name: string) => void;
+    readonly running?: () => ReadonlyArray<string>;
+    readonly runningStatus?: number;
+    readonly createStatus?: number;
+    readonly startStatus?: number;
   } = {},
 ) => {
   const dialect = options.dialect ?? libpodLifecycleDialect;
@@ -160,24 +175,32 @@ const makeHelperEngine = (
             }),
           };
         }
+        if (options.running !== undefined && req.path.startsWith("/containers/json?")) {
+          const body = options.running().map((service) => ({ Labels: { "dev.lando.service": service } }));
+          return { status: options.runningStatus ?? 200, body: JSON.stringify(body) };
+        }
         if (req.method === "GET" && req.path.startsWith("/images/") && req.path.endsWith("/json")) {
           const ref = decodeURIComponent(req.path.slice("/images/".length, -"/json".length));
           const user = options.imageUsers?.[ref] ?? "";
+          const volume = options.imageVolumes?.[ref];
           return {
             status: 200,
-            body: JSON.stringify({ Id: `sha256:${ref}`, Config: { User: user } }),
+            body: JSON.stringify({
+              Id: `sha256:${ref}`,
+              Config: { User: user, ...(volume === undefined ? {} : { Volumes: { [volume]: {} } }) },
+            }),
           };
         }
         if (req.method === "POST" && req.path.startsWith("/containers/create?name=")) {
           const name = decodeURIComponent(req.path.slice("/containers/create?name=".length));
           creates.push({ name, body: req.body as Record<string, unknown> });
           options.onCreate?.(name);
-          return { status: 201, body: JSON.stringify({ Id: `id-${name}` }) };
+          return { status: options.createStatus ?? 201, body: JSON.stringify({ Id: `id-${name}` }) };
         }
         if (req.method === "POST" && req.path.endsWith("/start")) {
           const match = req.path.match(/^\/containers\/([^/?]+)\/start$/u);
           if (match?.[1] !== undefined) started.push(decodeURIComponent(match[1]));
-          return { status: 204, body: "" };
+          return { status: options.startStatus ?? 204, body: "" };
         }
         if (
           req.method === "POST" &&
@@ -863,7 +886,7 @@ describe("initializeFreshVolumeRoots", () => {
             helperTarget,
             onVolumeCreated: recordCreation,
           },
-        ).pipe(Effect.provideService(StateStore, stateStore)),
+        ).pipe(Effect.scoped, Effect.provideService(StateStore, stateStore)),
       );
 
       expect(order).toEqual([
@@ -1007,6 +1030,521 @@ describe("initializeFreshVolumeRoots", () => {
 
       expect(failure._tag).toBe("ProviderInternalError");
       expect(failure.remediation).toContain("newer Lando");
+    });
+  });
+
+  describe("volumes shared by services that claim no owner", () => {
+    const storeName = "rootinit-app--shared";
+    const sharing = (
+      name: string,
+      ref: string,
+      target: string,
+      extra: Partial<Parameters<typeof makeServicePlanFixture>[0]> = {},
+      mount: Partial<Extract<VolumeMountPlan, { type: "volume" }>> = {},
+    ): ServicePlan =>
+      makeServicePlanFixture({
+        name: ServiceName.make(name),
+        type: "lando",
+        provider: providerId,
+        artifact: { kind: "ref", ref },
+        mounts: [
+          {
+            type: "volume",
+            origin: "authored",
+            store: storeName,
+            target: PortablePath.make(target),
+            readOnly: false,
+            ...mount,
+          },
+        ],
+        ...extra,
+      });
+    const plain = (name: string) => sharing(name, "plain:1", "/data");
+
+    const start = async (
+      services: ReadonlyArray<ServicePlan>,
+      engineOptions: Parameters<typeof makeHelperEngine>[0] = {},
+    ) =>
+      withLiveStateStore(async (stateStore) => {
+        const identity = identityFor(storeName);
+        const handle = await Effect.runPromise(volumeInitialization(stateStore, identity));
+        await Effect.runPromise(handle.recordCreation);
+        const plan = makePlan([{ name: storeName, scope: "app", kind: "data" }], services);
+        const dialect = engineOptions.dialect ?? libpodLifecycleDialect;
+        const engine = makeHelperEngine({ volumes: { [storeName]: identity }, ...engineOptions });
+        const initialize = () =>
+          Effect.runPromise(
+            initializeFreshVolumeRoots({
+              plan,
+              stores: plan.stores,
+              api: engine.api,
+              ctx,
+              dialect,
+              endpointNamespace,
+              resolveContainerHelper,
+              helperTarget,
+              redactor: redactorFor(ctx),
+            }).pipe(Effect.provideService(StateStore, stateStore)),
+          );
+        await initialize();
+        expect((await Effect.runPromise(handle.read))?.root).toBe("initialized");
+        const afterFirst = engine.requests.length;
+        await initialize();
+        expect(engine.requests.length).toBe(afterFirst);
+        const helpers = engine.creates.map((entry) => Schema.decodeUnknownSync(CreatePayload)(entry.body));
+        return {
+          engine,
+          helpers,
+          tried: helpers.map((helper) => ({
+            image: helper.Image,
+            user: helper.User,
+            target: decodeTargets(helper).targets[0],
+          })),
+        };
+      });
+
+    const settleTarget = (path: string, decisiveOnly: boolean) => ({
+      path,
+      settleOnly: true as const,
+      decisiveOnly,
+      settleMarker: expect.stringMatching(/^\.lando-volinit-[0-9a-f]{12}-[0-9a-f]{12}$/),
+    });
+
+    for (const [owner, other] of [
+      ["aaa", "bbb"],
+      ["bbb", "aaa"],
+    ] as const) {
+      test(`the image that declares the VOLUME decides first when it is ${owner}`, async () => {
+        const { engine, helpers, tried } = await start(
+          [
+            sharing(owner, "database:1", "/var/lib/db"),
+            sharing(other, "worker:1", "/data", { user: "1000" }),
+          ],
+          { imageVolumes: { "database:1": "/var/lib/db" }, exitCodes: [10, 0] },
+        );
+        expect(tried).toEqual([
+          { image: "database:1", user: "0:0", target: settleTarget("/var/lib/db", true) },
+        ]);
+        expect(helpers[0]?.HostConfig.Binds).toEqual([`${storeName}:/var/lib/db:nocopy`]);
+        expect(engine.started).toHaveLength(2);
+        expect(engine.removed).toHaveLength(1);
+      });
+
+      test(`a non-root image decides as its own user before a root one when it is ${owner}`, async () => {
+        const { helpers, tried } = await start(
+          [sharing(owner, "jenkins:1", "/var/jenkins_home"), plain(other)],
+          { imageUsers: { "jenkins:1": "jenkins" }, exitCodes: [10, 0] },
+        );
+        expect(tried).toEqual([
+          { image: "jenkins:1", user: "jenkins", target: settleTarget("/var/jenkins_home", true) },
+        ]);
+        expect(helpers[0]?.HostConfig.CapAdd).toEqual(["DAC_OVERRIDE", "FOWNER"]);
+      });
+    }
+
+    test("passes the decision on when the first image leaves the root to root alone", async () => {
+      const { engine, tried } = await start([plain("aaa"), sharing("bbb", "drops-user:1", "/home/app")], {
+        exitCodes: [11, 10, 0],
+      });
+      expect(tried).toEqual([
+        { image: "plain:1", user: "0:0", target: settleTarget("/data", true) },
+        { image: "drops-user:1", user: "0:0", target: settleTarget("/home/app", false) },
+      ]);
+      expect(engine.removed).toHaveLength(2);
+    });
+
+    test("tries a dependency before its dependent", async () => {
+      const dependent = sharing("aaa", "plain:1", "/data", {
+        dependsOn: [{ service: ServiceName.make("bbb"), condition: "service_started", required: true }],
+      });
+      const { tried } = await start([dependent, sharing("bbb", "other:1", "/srv")], { exitCodes: [10, 0] });
+      expect(tried.map((entry) => entry.image)).toEqual(["other:1"]);
+    });
+
+    test("counts a read-only sharer but never lets it decide", async () => {
+      const reader = sharing("aaa", "reader:1", "/data", {}, { readOnly: true });
+      const { tried } = await start([reader, sharing("bbb", "writer:1", "/srv")], { exitCodes: [10, 0] });
+      expect(tried).toEqual([{ image: "writer:1", user: "0:0", target: settleTarget("/srv", false) }]);
+    });
+
+    test("settles a root service's derived claim the same way", async () => {
+      const claimed = sharing(
+        "aaa",
+        "plain:1",
+        "/var/cache",
+        {},
+        { initialization: { owner: "user", mode: 0o755 } },
+      );
+      const { tried } = await start([claimed, sharing("bbb", "worker:1", "/data", { user: "1000" })], {
+        exitCodes: [10, 0],
+      });
+      expect(tried).toEqual([{ image: "worker:1", user: "1000", target: settleTarget("/data", true) }]);
+    });
+
+    test("runs no helper for a volume only one service mounts, or on Docker", async () => {
+      expect((await start([plain("aaa")])).engine.creates).toEqual([]);
+      const docker = await start([plain("aaa"), plain("bbb")], { dialect: dockerLifecycleDialect });
+      expect(docker.engine.creates).toEqual([]);
+    });
+
+    const database = sharing("database", "database:1", "/var/lib/db");
+    const planFor = (services: ReadonlyArray<ServicePlan>) =>
+      makePlan([{ name: storeName, scope: "app", kind: "data" }], services);
+
+    /** Drive several starts of one app against one volume; `exits` scripts the helpers of each start. */
+    const withApp = (
+      body: (app: {
+        readonly start: (
+          names: ReadonlyArray<string>,
+          full: ReadonlyArray<ServicePlan>,
+          exits?: ReadonlyArray<number>,
+        ) => Promise<{
+          readonly requests: ReadonlyArray<string>;
+          readonly tried: ReadonlyArray<{ readonly image: string; readonly target: unknown }>;
+          readonly failed: boolean;
+        }>;
+        readonly receipt: () => Promise<string | undefined>;
+      }) => Promise<void>,
+      engineOptions: Parameters<typeof makeHelperEngine>[0] = {},
+      ensureImage: NonNullable<Parameters<typeof initializeFreshVolumeRoots>[0]["ensureImage"]> = () =>
+        Effect.succeed(undefined),
+    ) =>
+      withLiveStateStore(async (stateStore) => {
+        const identity = identityFor(storeName);
+        const handle = await Effect.runPromise(volumeInitialization(stateStore, identity));
+        await Effect.runPromise(handle.recordCreation);
+        const exitCodes: number[] = [];
+        const engine = makeHelperEngine({
+          volumes: { [storeName]: identity },
+          exitCodes,
+          running: () => [],
+          ...engineOptions,
+        });
+        await body({
+          receipt: async () => {
+            const record = await Effect.runPromise(handle.read);
+            if (record?.root !== "initialized") return record?.root;
+            return record.sharedRoot === "undecided" ? "deferred" : "settled";
+          },
+          start: async (names, full, exits = []) => {
+            exitCodes.splice(engine.waited.length, exitCodes.length, ...exits);
+            const requestsBefore = engine.requests.length;
+            const createsBefore = engine.creates.length;
+            const plan = planFor(full.filter((service) => names.includes(service.name)));
+            const exit = await Effect.runPromiseExit(
+              initializeFreshVolumeRoots({
+                plan,
+                fullPlan: planFor(full),
+                ensureImage,
+                stores: plan.stores,
+                api: engine.api,
+                ctx,
+                dialect: libpodLifecycleDialect,
+                endpointNamespace,
+                resolveContainerHelper,
+                helperTarget,
+                redactor: redactorFor(ctx),
+              }).pipe(Effect.provideService(StateStore, stateStore)),
+            );
+            return {
+              requests: engine.requests.slice(requestsBefore),
+              tried: engine.creates.slice(createsBefore).map((entry) => {
+                const helper = Schema.decodeUnknownSync(CreatePayload)(entry.body);
+                return { image: helper.Image, target: decodeTargets(helper).targets[0] };
+              }),
+              failed: exit._tag === "Failure",
+            };
+          },
+        });
+      });
+    const claimant = sharing(
+      "worker",
+      "worker:1",
+      "/data",
+      {},
+      { initialization: { owner: "user", user: "1000", mode: 0o755 } },
+    );
+    const lookup = `GET /volumes/${storeName}`;
+
+    test("leaves the decision to the whole app when the database starts alone first", () =>
+      withApp(
+        async ({ start, receipt }) => {
+          const full = [database, plain("other")];
+          expect((await start(["database"], full)).requests).toEqual([lookup]);
+          expect(await receipt()).toBe("deferred");
+          expect((await start(["database"], full)).requests).toEqual([]);
+
+          expect((await start(["database", "other"], full, [10, 0])).tried).toEqual([
+            { image: "database:1", target: settleTarget("/var/lib/db", true) },
+          ]);
+          expect(await receipt()).toBe("settled");
+          expect((await start(["database", "other"], full)).requests).toEqual([]);
+        },
+        { imageVolumes: { "database:1": "/var/lib/db" } },
+      ));
+
+    test("never re-owns what a lone service wrote when another service claims an owner", () =>
+      withApp(async ({ start, receipt }) => {
+        const full = [plain("root"), claimant];
+        await start(["root"], full);
+        expect((await start(["root", "worker"], full)).tried).toEqual([]);
+        expect(await receipt()).toBe("settled");
+      }));
+
+    test("never re-owns what a lone service wrote when the Landofile gains a claim later", () =>
+      withApp(async ({ start, receipt }) => {
+        await start(["root"], [plain("root"), plain("worker")]);
+        expect(await receipt()).toBe("deferred");
+        // The claiming service alone, as an ephemeral run starts it, then the whole app.
+        expect((await start(["worker"], [plain("root"), claimant])).tried).toEqual([]);
+        expect((await start(["root", "worker"], [plain("root"), claimant])).tried).toEqual([]);
+        expect(await receipt()).toBe("settled");
+      }));
+
+    test("lets the third sharer decide when two that leave the root to root start first", () =>
+      withApp(async ({ start, receipt }) => {
+        const full = [plain("aaa"), sharing("bbb", "tool:1", "/srv"), sharing("ccc", "drops:1", "/home/app")];
+        const partial = await start(["aaa", "bbb"], full, [11, 11]);
+        expect(partial.failed).toBe(false);
+        expect(partial.tried).toEqual([
+          { image: "plain:1", target: settleTarget("/data", true) },
+          { image: "tool:1", target: settleTarget("/srv", true) },
+        ]);
+        expect(await receipt()).toBe("deferred");
+        expect((await start(["aaa", "bbb"], full)).requests).toEqual([]);
+
+        expect((await start(["aaa", "bbb", "ccc"], full, [11, 11, 10, 0])).tried.at(-1)).toEqual({
+          image: "drops:1",
+          target: settleTarget("/home/app", false),
+        });
+        expect(await receipt()).toBe("settled");
+      }));
+
+    test("settles a partial start only on a decisive root, even for its last candidate", () =>
+      withApp(async ({ start, receipt }) => {
+        const full = [plain("aaa"), sharing("bbb", "drops:1", "/home/app"), plain("ccc")];
+        expect((await start(["aaa", "bbb"], full, [11, 10, 0])).tried).toEqual([
+          { image: "plain:1", target: settleTarget("/data", true) },
+          { image: "drops:1", target: settleTarget("/home/app", true) },
+        ]);
+        expect(await receipt()).toBe("settled");
+        expect((await start(["aaa", "bbb", "ccc"], full)).requests).toEqual([]);
+      }));
+
+    test("mounts no helper while any sharer runs, or when the engine cannot tell", async () => {
+      const full = [plain("aaa"), plain("bbb"), plain("job")];
+      for (const engineOptions of [{ running: () => ["aaa"] }, { runningStatus: 500 }]) {
+        await withApp(async ({ start, receipt }) => {
+          await start(["aaa"], full);
+          const next = await start(["aaa", "bbb", "job"], full);
+          expect(next.failed).toBe(false);
+          expect(next.tried).toEqual([]);
+          expect(await receipt()).toBe("settled");
+        }, engineOptions);
+      }
+    });
+
+    test("starts without a settle when no candidate's target is a real directory", () =>
+      withApp(
+        async ({ start, receipt }) => {
+          const full = [plain("aaa"), plain("bbb")];
+          const first = await start(["aaa", "bbb"], full, [1, 1]);
+          expect(first.failed).toBe(false);
+          expect(first.tried).toHaveLength(2);
+          expect(await receipt()).toBe("settled");
+          expect((await start(["aaa", "bbb"], full)).requests).toEqual([]);
+        },
+        { stderr: "init-volume-roots: /data: target is not a real directory" },
+      ));
+
+    for (const [step, engineOptions] of [
+      ["created", { createStatus: 500 }],
+      ["started", { startStatus: 500 }],
+    ] as const) {
+      test(`starts without a settle when the helper cannot be ${step}`, () =>
+        withApp(async ({ start, receipt }) => {
+          const first = await start(["aaa", "bbb"], [plain("aaa"), plain("bbb")]);
+          expect(first.failed).toBe(false);
+          expect(first.tried).toHaveLength(2);
+          expect(await receipt()).toBe("settled");
+        }, engineOptions));
+    }
+
+    test("lets the next service decide after one fails before writing its marker", () =>
+      withApp(async ({ start, receipt }) => {
+        const full = [plain("aaa"), plain("bbb")];
+        expect((await start(["aaa", "bbb"], full, [1, 10, 0])).tried).toHaveLength(2);
+        expect(await receipt()).toBe("settled");
+      }));
+
+    for (const [when, exits] of [
+      ["the second pass fails", [10, 1, 0]],
+      ["the first pass is killed", [137, 10, 0]],
+    ] as const) {
+      test(`removes the marker and fails the start when ${when}`, () =>
+        withApp(async ({ start, receipt }) => {
+          const full = [plain("aaa"), plain("worker")];
+          const first = await start(["aaa", "worker"], full, exits);
+          expect(first.failed).toBe(true);
+          expect(first.tried).toHaveLength(1);
+          expect(first.requests.filter((request) => request.endsWith("/start"))).toHaveLength(3);
+          expect(await receipt()).toBe("deferred");
+
+          expect((await start(["aaa", "worker"], [plain("aaa"), claimant])).tried).toEqual([]);
+          expect(await receipt()).toBe("settled");
+        }));
+    }
+
+    test("falls back to an indecisive service when the last one fails before its marker", () =>
+      withApp(async ({ start, receipt }) => {
+        const full = [plain("aaa"), sharing("bbb", "tool:1", "/srv")];
+        expect((await start(["aaa", "bbb"], full, [11, 1, 10, 0])).tried).toEqual([
+          { image: "plain:1", target: settleTarget("/data", true) },
+          { image: "tool:1", target: settleTarget("/srv", false) },
+          { image: "plain:1", target: settleTarget("/data", false) },
+        ]);
+        expect(await receipt()).toBe("settled");
+      }));
+
+    test("drops a service whose image cannot be resolved", () =>
+      withApp(
+        async ({ start, receipt }) => {
+          const full = [sharing("aaa", "missing:1", "/data"), plain("bbb")];
+          const first = await start(["aaa", "bbb"], full, [10, 0]);
+          expect(first.failed).toBe(false);
+          expect(first.tried).toEqual([{ image: "plain:1", target: settleTarget("/data", false) }]);
+          expect(await receipt()).toBe("settled");
+        },
+        {},
+        ({ ref }) =>
+          ref === "missing:1"
+            ? Effect.fail(
+                new ProviderUnavailableError({
+                  providerId,
+                  operation: "pullImage",
+                  message: "no such image",
+                  remediation: "Check the image name.",
+                }),
+              )
+            : Effect.succeed(undefined),
+      ));
+
+    test("removes the marker when the start is interrupted between the two passes", () =>
+      withLiveStateStore(async (stateStore) => {
+        const identity = identityFor(storeName);
+        const handle = await Effect.runPromise(volumeInitialization(stateStore, identity));
+        await Effect.runPromise(handle.recordCreation);
+        const plan = planFor([plain("aaa"), plain("bbb")]);
+        const engine = makeHelperEngine({ volumes: { [storeName]: identity }, exitCodes: [10, 0] });
+        const send = engine.api.request;
+        if (send === undefined) throw new Error("fake engine has no request");
+        const abort = new AbortController();
+        const secondStart = Promise.withResolvers<void>();
+        const api: EngineHttpApi = {
+          request: (req) =>
+            Effect.suspend(() => {
+              const second = req.path.endsWith("/start") && engine.started.length === 1;
+              if (!second || abort.signal.aborted) return send(req);
+              secondStart.resolve();
+              return Effect.never;
+            }),
+        };
+        const fiber = Effect.runFork(
+          initializeFreshVolumeRoots({
+            plan,
+            stores: plan.stores,
+            api,
+            ctx,
+            dialect: libpodLifecycleDialect,
+            endpointNamespace,
+            resolveContainerHelper,
+            helperTarget,
+            redactor: redactorFor(ctx),
+            signal: abort.signal,
+          }).pipe(Effect.provideService(StateStore, stateStore)),
+        );
+        await secondStart.promise;
+        abort.abort();
+        await Effect.runPromise(Fiber.interrupt(fiber));
+        expect(engine.started).toHaveLength(2);
+        expect(engine.waited).toHaveLength(2);
+        expect(engine.removed).toHaveLength(1);
+        expect((await Effect.runPromise(handle.read))?.sharedRoot).toBe("undecided");
+      }));
+
+    test("decides a global cache at once, because other apps share it unseen", async () => {
+      await withLiveStateStore(async (stateStore) => {
+        const identity = identityFor(storeName);
+        const handle = await Effect.runPromise(volumeInitialization(stateStore, identity));
+        await Effect.runPromise(handle.recordCreation);
+        const services = [plain("aaa"), plain("bbb")];
+        const plan = makePlan([{ name: storeName, scope: "global", kind: "cache", key: "shared" }], services);
+        const engine = makeHelperEngine({ volumes: { [storeName]: identity } });
+        await Effect.runPromise(
+          initializeFreshVolumeRoots({
+            plan,
+            services: services.slice(0, 1),
+            stores: plan.stores,
+            api: engine.api,
+            ctx,
+            dialect: libpodLifecycleDialect,
+            endpointNamespace,
+            resolveContainerHelper,
+            helperTarget,
+            redactor: redactorFor(ctx),
+          }).pipe(Effect.provideService(StateStore, stateStore)),
+        );
+        expect(await Effect.runPromise(handle.read)).toEqual({
+          identity,
+          state: { _tag: "fresh" },
+          root: "initialized",
+        });
+      });
+    });
+
+    test("bringUp judges sharing by the completion plan", async () => {
+      const undecidedAfter = (completionPlan?: AppPlan) =>
+        withLiveStateStore(async (stateStore) => {
+          const identity = identityFor(storeName);
+          const handle = await Effect.runPromise(volumeInitialization(stateStore, identity));
+          await Effect.runPromise(handle.recordCreation);
+          const selected = planFor([database]);
+          const engine = makeHelperEngine({ volumes: { [storeName]: identity } });
+          const send = engine.api.request;
+          if (send === undefined) throw new Error("fake engine has no request");
+          const api: EngineHttpApi = {
+            request: (req) =>
+              req.path.startsWith("/networks/")
+                ? Effect.succeed({
+                    status: 200,
+                    body: JSON.stringify(
+                      ownedNetworkInspection(
+                        selected,
+                        decodeURIComponent(req.path.slice("/networks/".length)),
+                      ),
+                    ),
+                  })
+                : req.path.startsWith("/containers/json")
+                  ? Effect.succeed({ status: 200, body: "[]" })
+                  : req.path === "/volumes/create"
+                    ? Effect.succeed({ status: 409, body: "{}" })
+                    : send(req),
+          };
+          await Effect.runPromiseExit(
+            bringUp(selected, {
+              ctx,
+              api,
+              endpointNamespace,
+              resolveContainerHelper,
+              helperTarget,
+              ...(completionPlan === undefined ? {} : { completionPlan }),
+            }).pipe(Effect.provideService(StateStore, stateStore)),
+          );
+          expect(engine.creates.map((create) => create.name)).toEqual(["lando-rootinit-app--database"]);
+          return (await Effect.runPromise(handle.read))?.sharedRoot;
+        });
+      expect(await undecidedAfter()).toBeUndefined();
+      expect(await undecidedAfter(planFor([database, plain("other")]))).toBe("undecided");
     });
   });
 });

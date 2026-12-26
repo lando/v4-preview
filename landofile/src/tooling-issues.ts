@@ -47,7 +47,8 @@ const rules = {
   },
   "reserved-env": {
     message: "Tooling env must not override reserved runtime keys.",
-    suggestion: "Remove the LANDO or LANDO_* environment entry; use a name outside that reserved namespace.",
+    suggestion:
+      "Rename the environment entry. Of the names that start with LANDO, a task may set only LANDO_EVENT_*.",
   },
   "wrapper-inputs": {
     message: "Wrapper tasks must not declare flags or args",
@@ -56,6 +57,16 @@ const rules = {
   "wrapper-arguments": {
     message: "Wrapper tasks must accept arguments",
     suggestion: "Remove arguments: false, or remove wrapper.",
+  },
+  "wrapper-destructive": {
+    message:
+      "A wrapper task passes every argument to its tool, so Lando could not tell whether a caller approved it.",
+    suggestion:
+      "Remove wrapper so Lando can ask before the task runs, or remove destructive if the tool asks for itself.",
+  },
+  "destructive-yes": {
+    message: "Lando provides the yes flag for a destructive task, so the task cannot declare its own.",
+    suggestion: "Remove or rename the declared yes input, or remove destructive.",
   },
   "service-flag": {
     message: "Service reference requires a declared non-boolean flag.",

@@ -22,7 +22,7 @@ import {
 } from "./machine-ssh-host.ts";
 import { withoutPodmanRedirectsDefined } from "./managed-invocation.ts";
 
-export type { MachineSshBridgeHost } from "./machine-ssh-host.ts";
+export { type MachineSshBridgeHost, findSshClient } from "./machine-ssh-host.ts";
 
 export interface MachineSshBridgeOptions {
   readonly podmanBin: string;
@@ -84,7 +84,7 @@ export const makeMachineSshBridge = (options: MachineSshBridgeOptions) => {
     if (machine === undefined || machine.Name !== options.machineName)
       throw new BridgeCommandError("The selected Podman machine is not running.");
     const knownHostsDir = join(options.stateDir, "host-proxy");
-    await mkdir(knownHostsDir, { recursive: true });
+    await mkdir(knownHostsDir, { recursive: true, mode: 0o700 });
     const generation = fingerprint(options.machineName + machine.Created, 20);
     const baseArgs = [
       "-F",

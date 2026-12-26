@@ -1,16 +1,19 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SqlDumpCompressionError } from "@lando/sdk/errors";
-import { Cause, Effect, Exit, Option } from "effect";
+import { Cause, Effect, Exit, Option, Stream } from "effect";
 
 import {
   collectDumpPrefix,
   compressionFromExportPath,
   detectDumpCompression,
-  writeDumpTransform,
+  transformDumpStream,
 } from "../src/compression.ts";
+import { publishFile } from "./support/publish-file.ts";
+
+const bytes = (text: string) => new TextEncoder().encode(text);
 
 describe("dump compression helpers", () => {
   let dir = "";
@@ -42,49 +45,36 @@ describe("dump compression helpers", () => {
     expect(compressionFromExportPath("database.sql.gz")).toBe("gzip");
   });
 
-  test("round-trips gzip through host CompressionStream", async () => {
-    const source = join(dir, "plain.sql");
-    const compressed = join(dir, "plain.sql.gz");
-    const restored = join(dir, "restored.sql");
-    await writeFile(source, "select 1;\n");
+  test.each([
+    ["gzip", Bun.gunzipSync, [0x1f, 0x8b]],
+    ["zstd", Bun.zstdDecompressSync, [0x28, 0xb5, 0x2f, 0xfd]],
+  ] as const)("a %s export decompresses to the dump", async (compression, decompress, magic) => {
+    const file = join(dir, "dump");
 
-    await Effect.runPromise(writeDumpTransform(source, compressed, "gzip", "compress"));
-    await Effect.runPromise(writeDumpTransform(compressed, restored, "gzip", "decompress"));
+    await Effect.runPromise(publishFile(file, Stream.make(bytes("select 1;\n")), compression));
 
-    expect(await readFile(restored, "utf8")).toBe("select 1;\n");
-    expect(new Uint8Array(await readFile(compressed)).subarray(0, 2)).toEqual(Uint8Array.from([0x1f, 0x8b]));
-  });
-
-  test("round-trips zstd through host CompressionStream", async () => {
-    const source = join(dir, "plain.sql");
-    const compressed = join(dir, "plain.sql.zst");
-    const restored = join(dir, "restored.sql");
-    await writeFile(source, "select 2;\n");
-
-    await Effect.runPromise(writeDumpTransform(source, compressed, "zstd", "compress"));
-    await Effect.runPromise(writeDumpTransform(compressed, restored, "zstd", "decompress"));
-
-    expect(await readFile(restored, "utf8")).toBe("select 2;\n");
-    expect(new Uint8Array(await readFile(compressed)).subarray(0, 4)).toEqual(
-      Uint8Array.from([0x28, 0xb5, 0x2f, 0xfd]),
-    );
+    const written = await readFile(file);
+    expect(new TextDecoder().decode(decompress(written))).toBe("select 1;\n");
+    expect([...written.subarray(0, magic.length)]).toEqual([...magic]);
   });
 
   test("fails with SqlDumpCompressionError when zstd magic is a lie", async () => {
-    const path = join(dir, "lie.sql.zst");
-    await writeFile(path, Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x00]));
+    const lie = Uint8Array.from([0x28, 0xb5, 0x2f, 0xfd, 0x00]);
 
     const exit = await Effect.runPromiseExit(
-      writeDumpTransform(path, join(dir, "out.sql"), "zstd", "decompress"),
+      Stream.runDrain(
+        transformDumpStream(Stream.make(lie), {
+          path: "lie.sql.zst",
+          compression: "zstd",
+          operation: "decompress",
+        }),
+      ),
     );
 
-    expect(Exit.isFailure(exit)).toBe(true);
     if (!Exit.isFailure(exit)) throw new Error("expected failure");
     const error = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
     expect(error).toBeInstanceOf(SqlDumpCompressionError);
-    if (!(error instanceof SqlDumpCompressionError)) return;
-    expect(error.compression).toBe("zstd");
-    expect(error.operation).toBe("decompress");
+    expect(error).toMatchObject({ compression: "zstd", operation: "decompress" });
   });
 
   const compressionLevels = [
@@ -96,19 +86,17 @@ describe("dump compression helpers", () => {
     "honors %s levels while preserving round-trip bytes",
     async (compression, highLevel) => {
       // Given
-      const source = join(dir, "levels.sql");
       const payload = Array.from(
         { length: 4000 },
         (_, id) => `INSERT INTO items VALUES (${id}, 'category-${id % 17}', 'value-${id % 113}');\n`,
       ).join("");
-      await writeFile(source, payload);
 
       // When
       const results = await Promise.all(
         [1, highLevel].map(async (level) => {
           const destination = join(dir, `level-${level}`);
           const result = await Effect.runPromise(
-            writeDumpTransform(source, destination, compression, "compress", level),
+            publishFile(destination, Stream.make(bytes(payload)), compression, level),
           );
           return { level, destination, ...result };
         }),
@@ -117,7 +105,7 @@ describe("dump compression helpers", () => {
       // Then: match the native level explicitly, not just two potentially identical defaults.
       for (const result of results) {
         const expected = await new Response(
-          Bun.file(source)
+          new Blob([payload])
             .stream()
             .pipeThrough(new CompressionStream(compression, { level: result.level })),
         ).bytes();
@@ -137,15 +125,14 @@ describe("dump compression helpers", () => {
     "keeps native %s default bytes when the level is omitted",
     async (compression) => {
       // Given
-      const source = join(dir, "default.sql");
+      const payload = "SELECT 1;\n".repeat(1000);
       const destination = join(dir, "default.compressed");
-      await writeFile(source, "SELECT 1;\n".repeat(1000));
       const expected = await new Response(
-        Bun.file(source).stream().pipeThrough(new CompressionStream(compression)),
+        new Blob([payload]).stream().pipeThrough(new CompressionStream(compression)),
       ).bytes();
 
       // When
-      await Effect.runPromise(writeDumpTransform(source, destination, compression, "compress"));
+      await Effect.runPromise(publishFile(destination, Stream.make(bytes(payload)), compression));
 
       // Then
       expect(new Uint8Array(await readFile(destination))).toEqual(new Uint8Array(expected));

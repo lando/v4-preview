@@ -192,7 +192,7 @@ test.each([
     expect(result.volumesRemoved.cache).toBe(held ? 0 : 1);
     expect(retained).toBe(held);
     expect(result.skipped).toEqual(
-      held ? [{ appId: consumer.id, resource: store.name, reason: "in use" }] : undefined,
+      held ? [{ appId: consumer.id, kind: "volume", resource: store.name, reason: "in use" }] : undefined,
     );
   },
 );
@@ -245,6 +245,59 @@ test("a late volume and a same-name replacement survive the locked snapshot", as
       const result = yield* Fiber.join(fiber);
       expect(result.volumesRemoved.data).toBe(0);
       expect([...volumes.keys()]).toEqual([store.name, late.name]);
+    }).pipe(Effect.provide(makeTestStateStore().layer)),
+  );
+});
+
+test("a volume removed after enumeration is retired without a skip", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const enumerated = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const store = { name: "old-data", scope: "app", kind: "data" } as const;
+      const volumes = new Map([[store.name as string, podmanVolumeCreationLabels(plan, store)]]);
+      const requests: string[] = [];
+      const fiber = yield* bringDown(
+        { ...plan, stores: [] },
+        {
+          ctx: { providerId: plan.provider, remediation: "Retry.", env: {} },
+          endpointNamespace: "test-daemon",
+          volumes: true,
+          api: {
+            request: ({ method, path }) =>
+              Effect.gen(function* () {
+                requests.push(`${method} ${path}`);
+                if (path === "/volumes")
+                  return {
+                    status: 200,
+                    body: JSON.stringify({
+                      Volumes: [...volumes].map(([Name, Labels]) => ({ Name, Labels })),
+                    }),
+                  };
+                if (path.startsWith("/containers/json?")) {
+                  yield* Deferred.succeed(enumerated, undefined);
+                  yield* Deferred.await(resume);
+                  return { status: 200, body: "[]" };
+                }
+                const name = path.slice("/volumes/".length);
+                const labels = path.startsWith("/volumes/") ? volumes.get(name) : undefined;
+                if (labels === undefined) return { status: 404, body: "{}" };
+                if (method === "DELETE") {
+                  volumes.delete(name);
+                  return { status: 204, body: "" };
+                }
+                return { status: 200, body: JSON.stringify({ Name: name, Labels: labels }) };
+              }),
+          },
+        },
+      ).pipe(Effect.forkChild);
+      yield* Deferred.await(enumerated);
+      volumes.delete(store.name);
+      yield* Deferred.succeed(resume, undefined);
+      const result = yield* Fiber.join(fiber);
+      expect(result.volumesRemoved.data).toBe(0);
+      expect(result.skipped ?? []).toEqual([]);
+      expect(requests.some((request) => request.startsWith("DELETE"))).toBe(false);
     }).pipe(Effect.provide(makeTestStateStore().layer)),
   );
 });

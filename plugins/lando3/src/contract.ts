@@ -7,7 +7,7 @@
  * rewrite them into authoring expressions.
  */
 import type { LegacySourceSpan } from "@lando/sdk/landofile";
-import type { ConfigTranslateSourceId, LandofileLayer } from "@lando/sdk/schema";
+import type { ConfigTranslateSourceId, LandofileLayer, RecipeSnapshot } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import type { RecipeDecomposerFactory } from "@lando/sdk/services";
 
@@ -115,6 +115,7 @@ export interface Lando3Source {
 export interface Lando3TranslatorPorts {
   readonly serviceFacts: Readonly<Record<string, Lando3ServiceFacts>>;
   readonly decomposers: ReadonlyMap<string, RecipeDecomposerFactory>;
+  readonly recipeOptions: ReadonlyMap<string, Pick<RecipeSnapshot, "optionTypes" | "defaults">>;
   readonly redactor: Redactor;
 }
 
@@ -123,7 +124,14 @@ export type Lando3ServiceFacts = {
   readonly listener?: { readonly port: number; readonly variable?: string };
   readonly httpPort?: number;
   readonly appMountTarget?: string;
-  readonly configTargets?: { readonly server?: string; readonly dir?: string };
+  readonly configTargets?: { readonly server?: string; readonly dir?: string; readonly php?: string };
+  readonly composer?: ComposerFacts;
+};
+
+export type ComposerFacts = {
+  readonly majors: Readonly<Record<string, string>>;
+  readonly defaultVersion: string;
+  readonly exactVersionsFor: (phpVersion: string | undefined) => readonly string[];
 };
 
 export const LANDO3_TRANSLATOR_ID = "lando3";

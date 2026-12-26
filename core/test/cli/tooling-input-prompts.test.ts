@@ -151,7 +151,7 @@ describe("askMissingToolingInput", () => {
         source,
         message: "Input for lando deploy was not given: the question was cancelled.",
         remediation:
-          "Run lando deploy again and answer, or pass --note=<value>, --token=<value>, --force, <target> on the command line.",
+          "Run lando deploy again and answer, or pass --note <value>, --token <value>, --force, <target> on the command line.",
       },
     });
   });
@@ -310,4 +310,30 @@ describe("withToolingInputPrompts", () => {
     expect(await offered({ human: true, context: embedded })).toBe(false);
     expect(await offered({ human: true, context: stdio }, false)).toBe(false);
   });
+});
+
+test("hides the answer to an input named for tokens unless the name counts them", async () => {
+  // Given
+  const names = ["github-tokens", "refresh-tokens", "session-tokens", "NPM_TOKENS", "max-tokens"];
+  const flags = Object.fromEntries(names.map((name) => [name, { prompt: { message: `${name}?` } }]));
+  const asked: string[] = [];
+  const interaction: InteractionServiceShape = InteractionService.of({
+    ...terminal([]).interaction,
+    isInteractive: Effect.succeed(true),
+    promptAll: (specs) =>
+      Effect.sync(() => {
+        for (const spec of specs) asked.push(`${spec.message} ${spec.type}`);
+        return {};
+      }),
+  });
+  // When
+  await Effect.runPromise(askMissingToolingInput(interaction)(request({ cmd: "login", flags })));
+  // Then
+  expect(asked).toEqual([
+    "github-tokens? secret",
+    "refresh-tokens? secret",
+    "session-tokens? secret",
+    "NPM_TOKENS? secret",
+    "max-tokens? text",
+  ]);
 });

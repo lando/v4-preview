@@ -29,7 +29,7 @@ Set either one in your shell before `lando start` and the app picks it up on the
 LANDO_NODE_VERSION=22 lando start
 ```
 
-The `web` service also carries the primary route, so `lando start` prints the app URL at `https://<app-name>.lndo.site`. `lando info` repeats it. The Node service stays idle until you add a server command. It supplies `PORT` from `port:` (default `3000`); read `process.env.PORT` in your server and bind all interfaces. An unequal or malformed authored `environment.PORT` fails planning, so change `port:` instead.
+The `web` service also carries the primary route, so `lando start` prints the app URL at `https://<app-name>.lndo.site`. `lando info` repeats it. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. The Node service stays idle until you add a server command. It supplies `PORT` from `port:` (default `3000`); read `process.env.PORT` in your server and bind all interfaces. An unequal or malformed authored `environment.PORT` fails planning, so change `port:` instead.
 
 Open the generated Landofile once the scaffold lands. It is short on purpose: one service, one route, two environment lookups. Copy the pattern when your own app needs config that changes between machines.
 
@@ -58,7 +58,7 @@ lando pnpm install
 install downloads your dependencies, so it does. See
 [Use your project's package manager](https://lando.github.io/v4-preview/guides/services/node/#use-your-projects-package-manager).
 
-`lando destroy -y` removes the app containers and networks and keeps its named volumes. See [Keep data across stop, restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
+To remove containers and networks but keep named data volumes, run `lando destroy --keep-data`. Without `--keep-data`, Lando deletes those volumes, including any databases stored there. See [Keep data across stop, restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
 
 ## 1. scaffold
 

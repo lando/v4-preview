@@ -16,7 +16,6 @@ import type {
 } from "@lando/sdk/services";
 import { Cause, Effect, Option, Schema } from "effect";
 
-import { tcpProbe } from "../src/services/_tcp-probe.ts";
 import { mariadbServiceType } from "../src/services/mariadb.ts";
 import { mysqlServiceType } from "../src/services/mysql.ts";
 import {
@@ -87,6 +86,7 @@ const unusedMutators = {
   setArtifact: () => undefined,
   setUser: () => undefined,
   setWorkingDirectory: () => undefined,
+  setDocumentRoot: () => undefined,
 } satisfies Omit<AppFeatureServiceMutators, "service" | "addEnv" | "addDependency">;
 
 type WireCapture = {
@@ -172,8 +172,8 @@ const applyWire = (views: ReadonlyArray<AppFeatureServiceView>) => {
     appRoot: "/srv/apps/myapp",
     config: {},
     selected: views,
-    forEachSelected: (mutate) => {
-      for (const view of views) mutate(mutatorsFor(view));
+    forEachMutable: (mutate) => {
+      for (const view of views) if (view.serviceType === "phpmyadmin") mutate(mutatorsFor(view));
     },
     select: (name) => {
       const view = views.find((candidate) => candidate.serviceName === name);
@@ -218,8 +218,7 @@ describe("phpmyadmin ServiceType", () => {
           { kind: "internal", port: 80, protocol: "http", name: "pma", primary: true },
         ]);
         expect(plan.healthcheck).toEqual({
-          kind: "command",
-          command: tcpProbe(80, 20).command,
+          kind: "tcp",
           target: { port: 80, transport: "tcp", names: [], primary: false },
           intervalSeconds: 10,
           timeoutSeconds: 5,
@@ -234,7 +233,7 @@ describe("phpmyadmin ServiceType", () => {
       test("enables certs by default", async () => {
         const resolution = await resolvePhpMyAdminService(serviceType, { type: id });
 
-        expect(resolution.normalizedConfig.certs).toBe(true);
+        expect(resolution.normalizedConfig.tls?.cert).toBe(true);
       });
 
       test("does not discover mysql siblings in resolve", async () => {

@@ -90,7 +90,7 @@ ports:
 
 The proxy answers a hostname like `web.external-access-demo.lndo.site`. Public DNS resolves `*.lndo.site` to `127.0.0.1`, and Lando does not write host DNS rules. On another device, that address points at the device itself, not your app host.
 
-The shared proxy has its own bind, separate from a service's `ports:` `host_ip`. It defaults to `127.0.0.1`. To share the proxy, set `router.bindAddress` to the host's LAN interface IP in the installation `config.yml`, or use `LANDO_ROUTER_BIND_ADDRESS`. A Landofile value is ignored and lint warns. Wildcard values `0.0.0.0` and `::` bind on every interface, subject to the host firewall.
+The shared proxy has its own bind, separate from a service's `ports:` `host_ip`. It defaults to `127.0.0.1`. To share the proxy, run `lando config set router.bindAddress <address>` with the host's LAN interface IP, or use `LANDO_ROUTER_BIND_ADDRESS`. Wildcard values `0.0.0.0` and `::` bind on every interface, subject to the host firewall.
 
 Run `lando start` from an app that uses the router, then check `lando global:info` and `lando doctor`. Non-default binds bypass the Linux/WSL loopback helper and may use fallback ports. Do not assume narrowing to loopback succeeded while doctor reports `bind-application-unconfirmed`. See [Set the shared router bind](./proxy-traefik.mdx#set-the-shared-router-bind).
 
@@ -104,8 +104,8 @@ When Lando records that your application, command, or custom image configures a
 typed service's listener, `lando info` adds a `listener` row. Application-owned
 listeners list the port variables Lando sets, such as `PORT` and
 `FLASK_RUN_PORT`. A replacement command gets the argument it must pass, such as
-`--port 27018`; a custom image gets the setting it must supply and its file when
-known. The row is configuration advice from the plan, not a socket observation
+`--port 27018`; a custom image, or a configuration file you mount over Lando's,
+gets the setting it must supply and its file when known. The row is configuration advice from the plan, not a socket observation
 or a readiness result. It is absent when no ownership advice was recorded.
 
 For the structured fields, run:
@@ -130,7 +130,7 @@ Many home and office resolvers/routers also drop DNS answers that map a public-l
 
 Lando has no flag that changes host DNS or turns that protection off. Choose the fix for your network:
 
-- Configure a local dnsmasq or OS resolver rule that maps `*.<domain>` to `127.0.0.1`, or add hosts entries for individual names. Use your `proxy.defaultDomain` (default `lndo.site`). See [Resolve lndo.site on this machine](./host-dns.mdx).
+- Configure a local dnsmasq or OS resolver rule that maps `*.<domain>` to `127.0.0.1`, or add hosts entries for individual names. Use your `router.defaultDomain` (default `lndo.site`). See [Resolve lndo.site on this machine](./host-dns.mdx).
 - If your resolver blocks loopback answers, allowlist the specific development zone, including `lndo.site` if you use it. Keep DNS-rebinding protection enabled for other zones.
 - From another device, use the LAN `IP:port` from the bind above, or configure that device's hostname resolution to the app host's LAN IP, not loopback.
 

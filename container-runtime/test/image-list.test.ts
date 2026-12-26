@@ -2,30 +2,28 @@ import { expect, test } from "bun:test";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { Effect } from "effect";
-import { listContainerArtifacts, normalizeImageRef } from "../src/image-list.ts";
+import { BUILT_ARTIFACT_STORE_LABEL } from "../src/image-build.ts";
+import { listContainerArtifacts, listImageSummaries, normalizeImageRef } from "../src/image-list.ts";
 import { FakeEngine } from "./support/fake-engine.ts";
 
 const ctx = { providerId: "podman", remediation: "Start the runtime and retry.", env: {} };
+const apiFor = (engine: FakeEngine) => ({
+  request: (input: Parameters<FakeEngine["request"]>[0]) =>
+    engine.request(input).pipe(
+      mapFailures((error) =>
+        error instanceof ProviderUnavailableError || error instanceof ProviderInternalError
+          ? error
+          : new ProviderInternalError({
+              ...ctx,
+              operation: "request",
+              message: error.message,
+              cause: error,
+            }),
+      ),
+    ),
+});
 const list = (engine: FakeEngine, labels: Readonly<Record<string, string>> = {}) =>
-  listContainerArtifacts(
-    {
-      request: (input) =>
-        engine.request(input).pipe(
-          mapFailures((error) =>
-            error instanceof ProviderUnavailableError || error instanceof ProviderInternalError
-              ? error
-              : new ProviderInternalError({
-                  ...ctx,
-                  operation: "request",
-                  message: error.message,
-                  cause: error,
-                }),
-          ),
-        ),
-    },
-    { labels },
-    ctx,
-  );
+  listContainerArtifacts(apiFor(engine), { labels }, ctx);
 
 test.each([
   ["docker.io/library/lando-build-a:latest", "lando-build-a"],
@@ -63,6 +61,33 @@ test("listing matches every label and preserves runtime IDs and normalized names
   expect(url.pathname).toBe("/images/json");
   expect(url.searchParams.has("all")).toBe(false);
   expect(JSON.parse(url.searchParams.get("filters") ?? "{}")).toEqual({ label: ["store=a", "owner=web"] });
+});
+
+test("dangling listing keeps the engine's Dangling verdict and requests dangling rows only", async () => {
+  const engine = new FakeEngine();
+  engine.fail("image.list", {
+    status: 200,
+    body: JSON.stringify([
+      { Id: "sha256:leaf", ParentId: "sha256:parent", RepoTags: ["<none>:<none>"], Dangling: true },
+      { Id: "sha256:parent", RepoTags: null },
+      { Id: "sha256:member", RepoTags: [] },
+    ]),
+  });
+  const rows = await Effect.runPromise(
+    listImageSummaries(apiFor(engine), undefined, ctx, { dangling: true }),
+  );
+  expect(rows).toEqual([
+    { Id: "sha256:leaf", ParentId: "sha256:parent", RepoTags: ["<none>:<none>"], Dangling: true },
+    { Id: "sha256:parent", RepoTags: null },
+    { Id: "sha256:member", RepoTags: [] },
+  ]);
+  const url = new URL(engine.httpRequests[0]?.path ?? "", "http://fake-engine");
+  expect(url.pathname).toBe("/images/json");
+  expect(url.searchParams.has("all")).toBe(false);
+  expect(JSON.parse(url.searchParams.get("filters") ?? "{}")).toEqual({
+    label: [],
+    dangling: ["true"],
+  });
 });
 
 test("an unknown label returns an empty listing", async () => {
@@ -121,4 +146,40 @@ test.each(["not JSON", '[{"Id":7}]'])("malformed listing %s is an internal error
     _tag: "Failure",
     failure: { _tag: "ProviderInternalError", operation: "listArtifacts" },
   });
+});
+
+test("a Docker listing of a build store includes images holding a killed build's temporary name", async () => {
+  const labeled = {
+    Id: "sha256:authored",
+    RepoTags: ["lando-build-abcd1234-docker-web-key:base-1"],
+    Labels: { [BUILT_ARTIFACT_STORE_LABEL]: "abcd1234" },
+  };
+  const requests: unknown[] = [];
+  const api = {
+    request: ({ path }: { readonly path: string }) =>
+      Effect.sync(() => {
+        const filters = JSON.parse(new URL(path, "http://engine").searchParams.get("filters") ?? "{}");
+        requests.push(filters);
+        const rows = [
+          labeled,
+          { Id: "sha256:pulled", RepoTags: ["alpine:3.20", "lando-build-abcd1234-docker-web-key:base-2"] },
+          { Id: "sha256:other-store", RepoTags: ["lando-build-ffff0000-docker-web-key:base-3"] },
+        ];
+        return { status: 200, body: JSON.stringify("reference" in filters ? rows : [labeled]) };
+      }),
+  };
+  const listing = await Effect.runPromise(
+    listContainerArtifacts(api, { labels: { [BUILT_ARTIFACT_STORE_LABEL]: "abcd1234" } }, ctx, {
+      buildBaseNames: true,
+    }),
+  );
+
+  expect(requests).toEqual([
+    { label: [`${BUILT_ARTIFACT_STORE_LABEL}=abcd1234`] },
+    { label: [], reference: ["lando-build-abcd1234-*:base-*"] },
+  ]);
+  expect(listing).toEqual([
+    { id: "sha256:authored", refs: ["lando-build-abcd1234-docker-web-key:base-1"] },
+    { id: "sha256:pulled", refs: ["lando-build-abcd1234-docker-web-key:base-2"] },
+  ]);
 });

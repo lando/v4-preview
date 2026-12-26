@@ -52,6 +52,13 @@ describe("Standard Schema views", () => {
     }
   });
 
+  test("a manifest without a version is not told that Landofile version was removed", async () => {
+    const { id, title, description } = contracts[3].input;
+    const result = await RecipeManifestStandardSchema["~standard"].validate({ id, title, description });
+    expect(result.issues).toEqual([expect.objectContaining({ path: ["version"] })]);
+    expect(result.issues?.[0]?.message).not.toContain("removed");
+  });
+
   test("reports invalid input paths", async () => {
     for (const { input, path } of invalidLandofiles) {
       // Given an invalid wire value, when validation runs with excess-key rejection.

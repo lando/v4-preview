@@ -19,7 +19,6 @@ const APP_ROOT = process.cwd();
 const planExit = (service: typeof ServiceConfig.Encoded, capabilities = TestRuntimeProvider.capabilities) => {
   const landofile = Schema.decodeUnknownSync(LandofileShape)({
     name: "mount-test",
-    runtime: 4,
     services: { web: { home: false, ...service } },
   });
   return Effect.runPromiseExit(
@@ -85,7 +84,7 @@ test.each([
     expectedCommand: [
       "sh",
       "-c",
-      'MYSQL_PWD="$MYSQL_PASSWORD" exec mysqladmin ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" --silent',
+      'MYSQL_PWD="$MYSQL_PASSWORD" exec mysqladmin ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" --default-character-set=utf8mb4 --silent',
       "mysql-healthcheck",
       "3306",
     ],
@@ -97,7 +96,7 @@ test.each([
     expectedCommand: [
       "sh",
       "-c",
-      'MYSQL_PWD="$MYSQL_PASSWORD" exec mysqladmin ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" --silent',
+      'MYSQL_PWD="$MYSQL_PASSWORD" exec mysqladmin ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" --default-character-set=utf8mb4 --silent',
       "mysql-healthcheck",
       "3306",
     ],
@@ -215,7 +214,7 @@ test("a moved tomcat appMount resolves its relative webroot", async () => {
   // Given
   const service = {
     type: "tomcat",
-    certs: false,
+    tls: { cert: false },
     webroot: "target/myapp",
     appMount: { target: "/workspace" },
   };
@@ -234,7 +233,7 @@ test.each(["tomcat", "tomcat:10"])(
   "%s leaves an authored Compose build's configuration untouched",
   async (type) => {
     // Given: a Compose build that replaces the catalog image.
-    const service = { type, certs: false, build: { context: "." } };
+    const service = { type, tls: { cert: false }, build: { context: "." } };
     // When: the full planner selects the authored artifact.
     const exit = await planExit(service, { ...TestRuntimeProvider.capabilities, artifactBuild: true });
     // Then: the build artifact is retained without a Lando-owned ROOT context.

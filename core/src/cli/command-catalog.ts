@@ -8,13 +8,17 @@ import {
 } from "@lando/engine/commands/ownership";
 import { commandDescriptorAliases } from "@lando/engine/commands/plugin-command-claims";
 import type { ManifestDiagnostic } from "@lando/engine/plugins/manifest-selection";
-import type { CommandContribution } from "@lando/sdk/schema";
 import { BUILT_IN_COMMAND_FACTS } from "./built-in-command-facts";
-import { BUILT_IN_COMMAND_META_BY_ID, type BuiltInUnavailablePlan } from "./built-in-command-meta";
+import {
+  BUILT_IN_COMMAND_META_BY_ID,
+  type BuiltInCommandMeta,
+  type BuiltInUnavailablePlan,
+} from "./built-in-command-meta";
 import { commandNames } from "./cold-help";
+import { destructivePolicyOf } from "./destructive-policy";
 import type { PluginCommandRow } from "./plugin-command-catalog";
+import { type ToolingAvailability, toolingAvailability } from "./tooling-availability";
 import type { CliAppCommandCacheReadResult } from "./tooling-cache-status";
-import { type ToolingAvailability, toolingAvailability } from "./tooling-route";
 
 interface CommandCatalogIdentity {
   readonly id: string;
@@ -25,6 +29,7 @@ interface CommandCatalogIdentity {
   readonly extras: readonly string[];
   readonly plugin?: PluginCommandRow;
   readonly mcpAllowed?: boolean;
+  readonly destructive?: true;
   readonly unavailable?: BuiltInUnavailablePlan;
 }
 export type CommandCatalogEntry = CommandCatalogIdentity &
@@ -48,7 +53,10 @@ export interface CommandCatalog {
   readonly resolve: (token: string) => CommandCatalogEntry | undefined;
   readonly namespace: CommandNamespace;
 }
-export const commandDescriptorNotice = (descriptor: CommandContribution, token: string) => {
+export const commandDescriptorNotice = (
+  descriptor: Pick<BuiltInCommandMeta, "id" | "aliases" | "topLevelAlias" | "deprecated">,
+  token: string,
+) => {
   if (token === descriptor.id) return descriptor.deprecated;
   const top = descriptor.topLevelAlias;
   const aliases = [
@@ -153,6 +161,7 @@ export const buildCommandCatalog = (
           source: "built-in",
           hidden: entry.hidden === true,
           ...(entry.mcpAllowed === undefined ? {} : { mcpAllowed: entry.mcpAllowed }),
+          ...(entry.destructive === undefined ? {} : { destructive: true }),
           ...(entry.unavailable === undefined ? {} : { unavailable: entry.unavailable }),
         };
       }
@@ -165,6 +174,7 @@ export const buildCommandCatalog = (
           source: "tooling",
           availability: toolingAvailability(entry),
           hidden: entry.visibility === "internal",
+          ...(entry.destructive === undefined ? {} : { destructive: true }),
         };
       }
       case "plugin": {
@@ -176,6 +186,7 @@ export const buildCommandCatalog = (
           source: "plugin",
           hidden: row.descriptor.hidden === true,
           plugin: row,
+          ...(destructivePolicyOf(row.descriptor.destructive) === undefined ? {} : { destructive: true }),
           ...(row.descriptor.mcpAllowed === undefined ? {} : { mcpAllowed: row.descriptor.mcpAllowed }),
         };
       }

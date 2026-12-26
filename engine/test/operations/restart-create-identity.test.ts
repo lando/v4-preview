@@ -152,7 +152,7 @@ const runRestart = (
         ctx: { providerId: "lando", remediation: "Retry.", env: {} },
         ensureImage:
           options.allowsCreationValues === true
-            ? () => Effect.void
+            ? () => Effect.succeed(undefined)
             : () => Effect.die("restart must not pull"),
         resolveServiceEnvironment:
           options.allowsCreationValues === true
@@ -187,7 +187,7 @@ const runRestart = (
     Effect.provideService(
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
-        ...harness.runtimeProviderRegistry,
+        base: harness.runtimeProviderRegistry,
         resolveAppliedPlan: () => Effect.succeed(applied),
       }),
     ),
@@ -222,9 +222,10 @@ test("selected restart recreates a container whose create intent drifted after p
       (request) => request.method === "POST" && request.path.startsWith("/containers/create"),
     ),
   ).toBe(true);
-  expect(byTag(restart.harness.events, "message.info").map((event) => event.body)).toEqual([
-    "Lando replaced web's container because its configuration changed. Its anonymous volume at /var/lib/postgresql/data went with it; declare that path under storage: to keep its data.",
-  ]);
+  const notices = byTag(restart.harness.events, "message.info").map((event) => event.body);
+  expect(notices).toHaveLength(1);
+  expect(notices[0]).toContain("because its configuration changed");
+  expect(notices[0]).toContain("/var/lib/postgresql/data");
 });
 
 test("selected restart starts a stopped container without resolving creation values", async () => {

@@ -8,6 +8,7 @@ import {
   AppId,
   type AppliedAppPlan,
   type LandofileShape,
+  type ProviderCapabilities,
   ProviderId,
   ServiceName,
   appliedPlanRecord,
@@ -29,10 +30,11 @@ import { Effect, Layer, Schema } from "effect";
 
 import { withCwd, withEnvVar } from "../_support/temp-cwd.ts";
 
-const testProviderLayers = (select?: RuntimeProviderRegistrySelect) => {
+const testProviderLayers = (select?: RuntimeProviderRegistrySelect, capabilities?: ProviderCapabilities) => {
   const plans = new Map<AbsolutePath, AppliedAppPlan>();
   const provider = RuntimeProvider.of({
     ...TestRuntimeProvider,
+    ...(capabilities === undefined ? {} : { capabilities }),
     appliedPlans: Effect.sync(() => [...plans.values()]),
     apply: (plan, options) =>
       TestRuntimeProvider.apply(plan, options).pipe(
@@ -86,8 +88,7 @@ const testProviderLayers = (select?: RuntimeProviderRegistrySelect) => {
     Layer.succeed(
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
-        resolveAppliedPlan: (root) => Effect.sync(() => plans.get(root)),
-        resolveTeardownEvidence: (root) =>
+        appliedState: (root) =>
           Effect.sync(() => {
             const plan = plans.get(root);
             return plan === undefined ? { kind: "absent" as const } : { kind: "applied" as const, plan };
@@ -105,16 +106,16 @@ const testProviderLayers = (select?: RuntimeProviderRegistrySelect) => {
 };
 
 const landofileYaml = (name = "embedded-app", tooling = false): string =>
-  `name: ${name}\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nprimary: web\nservices:\n  web:\n    image: node:lts\n    home: false\n${
+  `name: ${name}\nprovider: ${TestRuntimeProvider.id}\nprimary: web\nservices:\n  web:\n    image: node:lts\n    home: false\n${
     tooling ? "tooling:\n  build:\n    service: web\n    cmd: make build\n" : ""
   }`;
 
 type RuntimeProviderRegistrySelect = RuntimeProviderRegistry["Service"]["select"];
 
-const appLayer = (select?: RuntimeProviderRegistrySelect) =>
+const appLayer = (select?: RuntimeProviderRegistrySelect, capabilities?: ProviderCapabilities) =>
   makeLandoRuntime({
     bootstrap: "app",
-    plugins: { policy: "bundled-only", layers: testProviderLayers(select) },
+    plugins: { policy: "bundled-only", layers: testProviderLayers(select, capabilities) },
   });
 
 const withTempApp = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
@@ -244,7 +245,6 @@ describe("resolveApp", () => {
       );
       const landofile: LandofileShape = {
         name: "embedded-app",
-        runtime: 4,
         provider: ProviderId.make(TestRuntimeProvider.id),
         includes: ["fragment.yml"],
       };
@@ -269,7 +269,6 @@ describe("resolveApp", () => {
           resolveApp({
             landofile: {
               name: "embedded-app",
-              runtime: 4,
               provider: ProviderId.make(TestRuntimeProvider.id),
               lando: ">=99",
             },
@@ -527,17 +526,25 @@ describe("resolveApp", () => {
     expect(exit._tag).toBe("Failure");
   });
 
-  test("a decoded Landofile selector rejects the reserved global app id", async () => {
+  test.each([
+    ["global", "global Lando app"],
+    ["scratch-shop-a1b2c3", "used by scratch apps"],
+  ])("a decoded Landofile selector rejects the reserved app id %s", async (name, reason) => {
     await withTempApp(async (dir) => {
       const error = await Effect.runPromise(
-        resolveApp({ landofile: { name: "global" }, root: AbsolutePath.make(dir) }).pipe(
+        resolveApp({ landofile: { name }, root: AbsolutePath.make(dir) }).pipe(
           Effect.scoped,
           Effect.provide(appLayer()),
           Effect.flip,
         ),
       );
 
-      expect(error).toMatchObject({ _tag: "AppResolveError", reason: "not-found", detail: "reserved-id" });
+      expect(error).toMatchObject({
+        _tag: "AppResolveError",
+        reason: "not-found",
+        detail: "reserved-id",
+        message: expect.stringContaining(reason),
+      });
     });
   });
 
@@ -595,10 +602,7 @@ describe("resolveApp", () => {
   });
   test("an app naming an unreachable provider fails with AppResolveError(provider-unavailable)", async () => {
     await withTempApp(async (dir) => {
-      await Bun.write(
-        join(dir, ".lando.yml"),
-        "name: offline-app\nruntime: 4\nprovider: offline-engine\nservices: {}\n",
-      );
+      await Bun.write(join(dir, ".lando.yml"), "name: offline-app\nprovider: offline-engine\nservices: {}\n");
       const unavailable = new ProviderUnavailableError({
         providerId: "offline-engine",
         operation: "capabilities",
@@ -625,10 +629,10 @@ describe("resolveApp", () => {
 
   test("an app whose plan is refused fails with AppResolveError(plan-failed) and the refusal's remediation", async () => {
     await withTempApp(async (dir) => {
-      await Bun.write(join(dir, ".lando.yml"), `${landofileYaml()}    pull_policy: always\n`);
+      await Bun.write(join(dir, ".lando.yml"), `${landofileYaml()}    projectUser: "1000:1000"\n`);
       const provider = RuntimeProvider.of({
         ...TestRuntimeProvider,
-        capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: false },
+        capabilities: { ...TestRuntimeProvider.capabilities, projectUserMapping: "unsupported" },
       });
       const error = await Effect.runPromise(
         resolveApp({ root: AbsolutePath.make(dir) }).pipe(
@@ -639,8 +643,75 @@ describe("resolveApp", () => {
       );
 
       expect(error).toMatchObject({ _tag: "AppResolveError", reason: "plan-failed" });
-      expect(error.cause).toMatchObject({ _tag: "CapabilityError", capability: "artifactPull" });
+      expect(error.cause).toMatchObject({ _tag: "CapabilityError", capability: "projectUserMapping" });
       expect(error.cause).toMatchObject({ remediation: error.remediation });
+    });
+  });
+
+  test("a create-only refusal still resolves a handle for existing containers and start refuses it", async () => {
+    await withTempApp(async (dir) => {
+      await Bun.write(join(dir, ".lando.yml"), `${landofileYaml()}    pull_policy: always\n`);
+      const provider = RuntimeProvider.of({
+        ...TestRuntimeProvider,
+        capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: false },
+      });
+      const result = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const app = yield* resolveApp({ root: AbsolutePath.make(dir) });
+            const plan = yield* app.plan;
+            const start = yield* app.start().pipe(Effect.result);
+            return { plan, start };
+          }),
+        ).pipe(Effect.provide(appLayer(() => Effect.succeed(provider)))),
+      );
+
+      expect(result.plan.name).toBe("embedded-app");
+      expect(result.start).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          _tag: "CapabilityError",
+          capability: "artifactPull",
+        },
+      });
+    });
+  });
+
+  test("a handle resolves an app whose supervised stop signal only a create refuses, and start refuses it", async () => {
+    await withTempUserCache(async () => {
+      const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-resolve-plan-purpose-")));
+      try {
+        await Bun.write(
+          join(dir, ".lando.yml"),
+          `name: resolve-plan-purpose\nprovider: ${TestRuntimeProvider.id}\nservices:\n  web:\n    type: node:22\n    command: node server.mjs\n    stop_signal: SIGCHLD\n`,
+        );
+        const capabilities: ProviderCapabilities = {
+          ...TestRuntimeProvider.capabilities,
+          composeSpec: "native",
+          composeKnobs: { supported: ["stop_signal"] },
+        };
+        const result = await Effect.runPromise(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const app = yield* resolveApp({ root: AbsolutePath.make(dir) });
+              const plan = yield* app.plan;
+              const start = yield* app.start().pipe(Effect.result);
+              return { plan, start };
+            }),
+          ).pipe(Effect.provide(appLayer(undefined, capabilities))),
+        );
+
+        expect(result.plan.name).toBe("resolve-plan-purpose");
+        expect(result.start).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            _tag: "LandofileValidationError",
+            issues: [expect.objectContaining({ path: ["services", "web", "stop_signal"] })],
+          },
+        });
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
     });
   });
 

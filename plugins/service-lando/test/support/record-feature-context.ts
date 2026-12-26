@@ -11,6 +11,7 @@ export const recordFeatureContext = (
       calls.push([method, ...args]);
     };
   const ctx: ServiceFeatureContext = {
+    appName: "myapp",
     serviceName: "web",
     base: "lando",
     primary: true,
@@ -39,6 +40,7 @@ export const recordFeatureContext = (
     setArtifact: record("setArtifact"),
     setUser: record("setUser"),
     setWorkingDirectory: record("setWorkingDirectory"),
+    setDocumentRoot: record("setDocumentRoot"),
   };
   return { ctx, calls };
 };

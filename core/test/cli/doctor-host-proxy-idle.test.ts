@@ -95,7 +95,7 @@ test("idle report exposes host privacy and separately skips reachability without
       hostProxyTransportDoctorChecks({
         provider: TestRuntimeProvider,
         runtimeIdle: true,
-        sourceEnv: {},
+        hostEnv: {},
       }).pipe(Effect.provide(HostProxyDoctorFileSystem.layer), Effect.provideService(PathsService, paths)),
     );
     expect(
@@ -116,6 +116,69 @@ test("idle report exposes host privacy and separately skips reachability without
         reason: "Provider test is idle; host-proxy reachability was not probed.",
       },
     ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  {
+    label: "bridged guest-socket",
+    record: {
+      appId: "bridged",
+      transport: "unix-socket" as const,
+      socketPath: "/guest/run/host-proxy.sock",
+      url: "http://127.0.0.1:49152",
+      protocolVersion: 4,
+      pid: process.pid,
+      controlToken: "test-only",
+    },
+  },
+  {
+    label: "tcp-host-gateway",
+    record: {
+      appId: "tcp",
+      transport: "tcp-host-gateway" as const,
+      url: "http://127.0.0.1:49152",
+      protocolVersion: 4,
+      pid: process.pid,
+      controlToken: "test-only",
+    },
+  },
+])("idle $label worker still gets host run-directory privacy inspection", async ({ record }) => {
+  const root = await mkdtemp(join(tmpdir(), "lando-doctor-bridged-"));
+  try {
+    const inspected: string[] = [];
+    const result = await Effect.runPromise(
+      diagnoseHostProxyWorker({
+        current: false,
+        runDir: root,
+        maxProbeServices: 1,
+        record,
+        doctor: { provider: TestRuntimeProvider, runtimeIdle: true },
+      }).pipe(
+        Effect.provideService(
+          HostProxyDoctorFileSystem,
+          HostProxyDoctorFileSystem.of({
+            readRoot: () => Effect.die("not used"),
+            socketMetadata: () => Effect.die("guest socket must not be stat'ed"),
+            socketDirectoryPrivate: (socketPath) =>
+              Effect.sync(() => {
+                inspected.push(socketPath);
+                return false;
+              }),
+          }),
+        ),
+      ),
+    );
+    expect(inspected).toHaveLength(1);
+    expect(inspected[0]?.startsWith(root)).toBe(true);
+    if (!("status" in result)) throw new Error("expected a privacy finding");
+    expect(result.name).toBe("host-proxy-privacy");
+    expect(result.status).toBe("warn");
+    expect(result.context.privateRunDirectory).toBe("false");
+    expect(result.context.reachability).toBe("skipped");
+    expect(result.solutions).toHaveLength(1);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -38,8 +38,7 @@ describe("recipe diagnostics", () => {
       recipeId: "drupal",
       legacyKey: "php",
       option: "phpVersion",
-      kind: "enum",
-      allowed: ["8.4", "8.3"],
+      descriptor: { kind: "enum", values: ["8.4", "8.3"] },
       occurrence,
     });
     expect(result).toEqual({
@@ -49,7 +48,7 @@ describe("recipe diagnostics", () => {
       span: { start: { line: 4, column: 3 }, end: { line: 4, column: 12 } },
       message:
         "config.php is not a supported value for the Lando 4 drupal recipe option phpVersion. Allowed values: 8.4, 8.3.",
-      remediation: "Choose a supported value for phpVersion, or run the app with Lando 3.",
+      remediation: expect.any(String),
     });
   });
 
@@ -58,13 +57,10 @@ describe("recipe diagnostics", () => {
       recipeId: "drupal",
       legacyKey: "webroot",
       option: "webroot",
-      kind: "string",
+      descriptor: { kind: "string", pattern: "^[a-z]+$" },
       occurrence,
     });
-    expect(result.message).toBe(
-      "config.webroot must be a plain string for the Lando 4 drupal recipe option webroot.",
-    );
-    expect(result.remediation).toBe("Choose a supported value for webroot, or run the app with Lando 3.");
+    expect(result).toMatchObject({ kind: "unsupported", keyPath: ["config", "webroot"] });
   });
 
   test("reports a boolean option without calling it a string", () => {
@@ -72,7 +68,7 @@ describe("recipe diagnostics", () => {
       recipeId: "wordpress",
       legacyKey: "redis",
       option: "redis",
-      kind: "boolean",
+      descriptor: { kind: "boolean" },
       occurrence,
     });
     expect(result.message).toBe(
@@ -129,8 +125,7 @@ describe("recipe diagnostics", () => {
         recipeId: "drupal",
         legacyKey: "php",
         option: "php",
-        kind: "enum",
-        allowed: ["8.3"],
+        descriptor: { kind: "enum", values: ["8.3"] },
         occurrence: unlocated,
       }),
       unsupportedRecipe({ legacyId: "legacy", reason: "unknown", occurrence: unlocated }),

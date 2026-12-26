@@ -1,0 +1,4 @@
+name: add-mailpit-demo
+services:
+  web:
+    type: php:8.4

@@ -9,7 +9,7 @@ import { acquireLiveApp, acquireTempAppRoot, execUntil, writeFixture } from "./s
 
 /** Well away from the 151 the stock mysql:8.0 image reports on its own. */
 const MAX_CONNECTIONS = "314";
-const SLUG = "mysqlcfg638";
+const SLUG = `mysqlcfg638${crypto.randomUUID().slice(0, 8)}`;
 
 describe.each(["stock", "without-global-config"] as const)(
   "mysql service type — live integration: file-backed server config (%s)",
@@ -39,7 +39,7 @@ describe.each(["stock", "without-global-config"] as const)(
                 appRoot,
                 service: {
                   type: "mysql",
-                  config: { server: "config/my.cnf" },
+                  configFiles: { server: "config/my.cnf" },
                   // Ubuntu's host AppArmor profile can deny /etc/my.cnf reads.
                   // Remove it inside the container to test without its includes,
                   // without installing a host-wide security profile for the test.

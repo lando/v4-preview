@@ -41,7 +41,7 @@ lando bundle install
 
 `jekyll new` rewrites the Gemfile (Minima theme, `jekyll-feed`, and friends). `--skip-bundle` stops it from running Bundler on its own, so `lando bundle install` is what lands those gems before you build or serve.
 
-Bundler installs gems into `vendor/bundle/` (the service sets `BUNDLE_PATH`). That directory is a volume that belongs to the service, so the gems don't appear in your project directory. Anything else under `vendor/` is ordinary project content. `lando destroy` leaves the gems in place.
+Bundler installs gems into `vendor/bundle/` (the service sets `BUNDLE_PATH`). That directory is a volume that belongs to the service, so the gems don't appear in your project directory. Anything else under `vendor/` is ordinary project content. `lando destroy --keep-data` leaves the gems in place. Plain `lando destroy` removes them.
 
 Confirm a one-off build:
 
@@ -71,10 +71,10 @@ Init writes `.lando.yml` only. `lando bundle` and `lando jekyll` add the Gemfile
 | Piece | What you get |
 | --- | --- |
 | `builder` | `ruby:3.3`, port `4000`, command `bundle exec jekyll serve --host 0.0.0.0 --port {{ service.port }}`, build step installing `build-essential`, `libssl-dev`, and `zlib1g-dev` |
-| `web` | `static:nginx` serving `_site/` from the app mounted at `/app`, one route on both schemes |
+| `web` | `static:nginx` serving `_site/` from the app mounted at `/app`, one HTTPS route |
 | Tooling | `lando jekyll` (`bundle exec jekyll`) and `lando bundle` on `builder`, both set to `whenStopped: park` |
 
-`builder` is the day-to-day browse target while Jekyll serves. `web` is nginx on the app hostname and serves `_site/` out of the box. Its route answers on HTTP and HTTPS.
+`builder` is the day-to-day browse target while Jekyll serves. `web` is nginx on the app hostname and serves `_site/` out of the box. Its route answers on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too.
 
 <Guide>
   <Scenario id="tools-before-first-start" render={false} reason="Test provider proves the recipe tools park builder before the first start and lando start unparks it">
@@ -183,7 +183,7 @@ Init wrote `webroot: _site` on `web`, so the app hostname already points at the 
 lando info
 ```
 
-Open the `web` URL it prints (`jekyll-demo.lndo.site`, on HTTP or HTTPS). nginx serves the files in `_site` the way a plain web server would. While `builder` runs `jekyll serve`, `_site` holds the development build, and the server rewrites it on every save. Keep using the `builder` URL while you edit; it's Jekyll's own server.
+Open the `web` HTTPS URL it prints (`https://jekyll-demo.lndo.site`). nginx serves the files in `_site` the way a plain web server would. While `builder` runs `jekyll serve`, `_site` holds the development build, and the server rewrites it on every save. Keep using the `builder` URL while you edit; it's Jekyll's own server.
 
 ## Build for production
 
@@ -255,10 +255,10 @@ lando restart
 ## Destroy without surprises
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-That removes containers and networks. Volumes stay unless you pass `--volumes` or `--purge`.
+This removes containers and networks. Without `--keep-data`, Lando also deletes the app's named data volumes, including any databases stored there.
 
 ## Next
 

@@ -33,13 +33,13 @@ Your repository is mounted at `/app`. The default `webroot` is `.`, resolving to
 
 ## Open the URL
 
-The proxy derives an HTTPS hostname from the service's HTTP endpoint without a `proxy:` block. You'll get something like `web.<app>.lndo.site`.
+The proxy derives an HTTPS hostname from the service's HTTP endpoint, without any `routes:`. You'll get something like `web.<app>.lndo.site`.
 
 A stock service serves native HTTPS too. When a route needs HTTPS and Lando owns Apache, Lando declares both a plain listener and an HTTPS listener on `443` (`8443` when your plain `port:` is already `443`), loads the image's SSL modules during the build, and serves a generated certificate on the TLS listener. The HTTPS listener is not primary and is not published; `routes:` and `lando info` still describe the public URL. An HTTPS route prefers that listener; an HTTP route, or an explicit `endpoint:` naming the plain listener, keeps plain HTTP. A request for a directory without its trailing slash redirects to the same scheme, host, and port the browser used, with the slash added.
 
 Hidden paths, meaning any path segment that starts with `.` such as `/.git/config` or `/.env`, get a 403, so your repository's dotfiles stay private even though the app root is the default webroot. `/.well-known/` stays served.
 
-Set `webroot:` to an app-relative path when Apache should serve a subdirectory. Lando resolves it against `/app`, writes the absolute path into Apache's generated config, and exposes that resolved absolute path as `LANDO_WEBROOT` and `APACHE_DOCUMENT_ROOT`. Omit it or use `.` for the app root. An absolute container path is allowed when you need a very specific location outside the usual app layout:
+Set `webroot:` to an app-relative path when Apache should serve a subdirectory. Lando resolves it against `/app`, writes the absolute path into Apache's generated config, and exposes that resolved absolute path as `LANDO_WEBROOT` and `APACHE_DOCUMENT_ROOT`. Omit it or use `.` for the app root. An absolute container path is allowed when you need a very specific location outside the usual app layout. If a webroot below the app mount doesn't exist yet, Lando creates it before the service starts, owned by you:
 
 ```yaml
 services:
@@ -140,7 +140,7 @@ expect(lint.violations).toContainEqual(expect.objectContaining({
 
 ## Serve HTTPS from Apache
 
-A plain `type: apache` service with an HTTPS route gets a generated certificate and a TLS listener. Lando asks for the certificate because the route needs it, so the service needs no `certs:` key and adds no certificate-authority dependency to an HTTP-only service or an app with the router disabled. An explicit `certs: true` keeps its usual meaning and configures the TLS listener even without a route; `certs: false` or custom certificate material keeps plain Apache, with the router terminating TLS.
+A plain `type: apache` service with an HTTPS route gets a generated certificate and a TLS listener. Lando asks for the certificate because the route needs it, so the service needs no `tls.cert` key and adds no certificate-authority dependency to an HTTP-only service or an app with the router disabled. An explicit `tls.cert: true` keeps its usual meaning and configures the TLS listener even without a route; `tls.cert: false` or custom certificate material keeps plain Apache, with the router terminating TLS.
 
 The service's parent process runs as root by default and reads the certificate key before workers drop privileges. If you set `user:` to a non-root account, Lando keeps that account and the plain listener, because it will not weaken the key file's permissions or hand host material to a container user. HTTPS routes then terminate at the router and reach Apache as plain HTTP.
 

@@ -1,21 +1,13 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { serviceContainerName } from "@lando/container-runtime/plan";
 import { containerHelperTestOptions } from "@lando/container-runtime/testing/exec-supervision";
+import { withLiveDataRoot } from "@lando/container-runtime/testing/live-data-root";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
-import { bringUp, exec, makePodmanApiClient, pullImage } from "@lando/provider-lando";
-import {
-  AbsolutePath,
-  AppId,
-  type AppPlan,
-  PortablePath,
-  ProviderId,
-  type ServicePlan,
-  landoNetworkingPlan,
-  landoOwnedNetworkNames,
-} from "@lando/sdk/schema";
+import { bringUp, exec, makePodmanApiClient } from "@lando/provider-lando";
+import { AppId, type AppPlan, PortablePath, ProviderId, type ServicePlan } from "@lando/sdk/schema";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Schema } from "effect";
 
@@ -53,85 +45,81 @@ test.skipIf(socket === undefined)(
   async () => {
     // Given
     if (socket === undefined) throw new TypeError("LANDO_TEST_PODMAN_SOCKET required");
-    const root = await mkdtemp(join(tmpdir(), "lando-live-mounts-"));
-    const suffix = crypto.randomUUID().slice(0, 12);
-    const name = `mounts-${suffix}`;
-    const volume = `${name}-data`;
-    const nested = join(root, "nested");
-    const config = join(root, "config");
-    await writeFile(nested, "nested bind visible\n");
-    await writeFile(config, "private config bytes\n", { mode: 0o600 });
-    const service: ServicePlan = makeServicePlanFixture({
-      type: "alpine",
-      provider: ProviderId.make("lando"),
-      artifact: { kind: "ref", ref: "docker.io/library/alpine:3.20" },
-      command: ["sleep", "infinity"],
-      mounts: [
-        { type: "tmpfs", target: PortablePath.make("/scratch"), readOnly: false, origin: "authored" },
-        {
-          type: "tmpfs",
-          target: PortablePath.make("/readonly"),
-          readOnly: true,
-          options: "size=8m",
-          origin: "authored",
-        },
-        {
-          type: "volume",
-          store: volume,
-          target: PortablePath.make("/data"),
-          readOnly: false,
-          origin: "authored",
-        },
-        {
-          type: "bind",
-          source: nested,
-          target: PortablePath.make("/data/nested"),
-          readOnly: true,
-          realization: "passthrough",
-          createHostPath: false,
-          origin: "authored",
-        },
-        {
-          type: "bind",
-          source: config,
-          target: PortablePath.make("/config"),
-          readOnly: true,
-          realization: "passthrough",
-          createHostPath: false,
-          fileMode: 0o440,
-          origin: "authored",
-          relativeTo: "app",
-        },
-      ],
-    });
-    const plan: AppPlan = makeExecutableAppPlanFixture({
-      id: AppId.make(name),
-      name,
-      slug: name,
-      root: AbsolutePath.make(root),
-      provider: service.provider,
-      services: { [service.name]: service },
-      stores: [{ name: volume, scope: "app", kind: "data" }],
-      networking: landoNetworkingPlan({
-        slug: name,
-        serviceNames: [service.name],
-        sharedCrossAppNetwork: false,
-      }),
-      primaryService: undefined,
-    });
     const api = makePodmanApiClient(socket);
-    const helperOptions = await Effect.runPromise(containerHelperTestOptions(api));
-    const request = api.request;
-    if (request === undefined) throw new TypeError("Missing live API request");
-    const shell = (command: readonly string[]) =>
-      Effect.runPromise(
-        exec(plan, { app: plan.id, service: service.name }, { command }, { api, ...helperOptions }),
-      );
-    const container = serviceContainerName(plan, service.name);
-    try {
-      await Effect.runPromise(pullImage(api, "docker.io/library/alpine:3.20", { policy: "missing" }));
+    await withLiveDataRoot({ api, prefix: "lando-live-mounts-" }, async (live) => {
+      const root = live.appRoot;
+      const name = live.uniqueName("mounts");
+      const volume = `${name}-data`;
+      const nested = join(root, "nested");
+      const config = join(root, "config");
+      await writeFile(nested, "nested bind visible\n");
+      await writeFile(config, "private config bytes\n", { mode: 0o600 });
+      const service: ServicePlan = makeServicePlanFixture({
+        type: "alpine",
+        provider: ProviderId.make("lando"),
+        artifact: { kind: "ref", ref: "docker.io/library/alpine:3.20" },
+        command: ["sleep", "infinity"],
+        mounts: [
+          { type: "tmpfs", target: PortablePath.make("/scratch"), readOnly: false, origin: "authored" },
+          {
+            type: "tmpfs",
+            target: PortablePath.make("/readonly"),
+            readOnly: true,
+            options: "size=8m",
+            origin: "authored",
+          },
+          {
+            type: "volume",
+            store: volume,
+            target: PortablePath.make("/data"),
+            readOnly: false,
+            origin: "authored",
+          },
+          {
+            type: "bind",
+            source: nested,
+            target: PortablePath.make("/data/nested"),
+            readOnly: true,
+            realization: "passthrough",
+            createHostPath: false,
+            origin: "authored",
+          },
+          {
+            type: "bind",
+            source: config,
+            target: PortablePath.make("/config"),
+            readOnly: true,
+            realization: "passthrough",
+            createHostPath: false,
+            fileMode: 0o440,
+            origin: "authored",
+            relativeTo: "app",
+          },
+        ],
+      });
+      const plan: AppPlan = makeExecutableAppPlanFixture({
+        id: AppId.make(name),
+        name,
+        slug: name,
+        root,
+        identity: live.identityFor(),
+        provider: service.provider,
+        services: { [service.name]: service },
+        stores: [{ name: volume, scope: "app", kind: "data" }],
+        networking: live.networkingFor(name, [service.name], false),
+        primaryService: undefined,
+      });
+      const helperOptions = await Effect.runPromise(containerHelperTestOptions(api));
+      const request = api.request;
+      if (request === undefined) throw new TypeError("Missing live API request");
+      const shell = (command: readonly string[]) =>
+        Effect.runPromise(
+          exec(plan, { app: plan.id, service: service.name }, { command }, { api, ...helperOptions }),
+        );
+      const container = serviceContainerName(plan, service.name);
+      await Effect.runPromise(acquirePlanImages(plan, api));
       // When
-      await Effect.runPromise(bringUp(plan, { api, ...helperOptions, userDataRoot: join(root, "data") }));
+      await Effect.runPromise(bringUp(plan, { api, ...helperOptions, userDataRoot: live.dataRoot }));
       const response = await Effect.runPromise(
         request({ method: "GET", path: `/containers/${container}/json` }),
       );
@@ -177,23 +165,7 @@ test.skipIf(socket === undefined)(
           "touch /scratch/writable && test -f /scratch/writable && ! touch /readonly/rejected && ! echo changed >> /config",
         ]),
       ).toMatchObject({ exitCode: 0 });
-    } finally {
-      try {
-        const cleanup = [];
-        cleanup.push(
-          await Effect.runPromise(
-            request({ method: "DELETE", path: `/containers/${container}?force=true&v=true` }),
-          ),
-        );
-        cleanup.push(await Effect.runPromise(request({ method: "DELETE", path: `/volumes/${volume}` })));
-        for (const network of landoOwnedNetworkNames(plan)) {
-          cleanup.push(await Effect.runPromise(request({ method: "DELETE", path: `/networks/${network}` })));
-        }
-        for (const result of cleanup) expect([200, 204, 404]).toContain(result.status);
-      } finally {
-        await rm(root, { recursive: true, force: true });
-      }
-    }
+    });
   },
   120_000,
 );

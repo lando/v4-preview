@@ -39,6 +39,8 @@ export interface McpCallTarget {
   readonly toolId: string;
   /** Effective directory: `appPath` resolved against the session directory. */
   readonly cwd: string;
+  /** The session directory captured at startup; never derived from a call's `appPath`. */
+  readonly sessionCwd: string;
   readonly hostEnvironment: Readonly<Record<string, string | undefined>>;
   /** True when the call named an app explicitly. */
   readonly explicit: boolean;
@@ -147,6 +149,7 @@ export const selectCallOwner = Effect.fnUntraced(function* (
       message: `Tool ${toolId} is unavailable in the selected app (${generation.key}).`,
       remediation: `Pass an appPath whose app provides ${toolId}, or call a tool the selected app provides.`,
     });
+  if (owner._tag === "Unauthorized") return yield* Effect.fail(mcpToolNotAllowedError(toolId, session.deps));
   if (owner._tag === "Failed") {
     if (owner.owner === undefined || !isMcpEntryAuthorized(session.policy, owner.owner))
       return yield* Effect.fail(mcpToolNotAllowedError(toolId, session.deps));
@@ -173,7 +176,7 @@ export const selectCallOwner = Effect.fnUntraced(function* (
   );
   const nested = makeNestedExecute(
     Context.add(Context.add(callContext, ConfirmationPrompt, call.prompt), CommandStop, call.stop),
-    call.output,
+    { ...call.output, sessionCwd: call.sessionCwd },
     session.executor,
   );
   return {

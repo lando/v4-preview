@@ -1,6 +1,11 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigTranslateError } from "@lando/sdk/errors";
-import { emitLandofileYamlEither, parseLandofile, validateConfigTranslateInput } from "@lando/sdk/landofile";
+import {
+  emitLandofileYamlEither,
+  parseLandofile,
+  readLandofileLayout,
+  validateConfigTranslateInput,
+} from "@lando/sdk/landofile";
 import type {
   ConfigTranslateDetectInput,
   ConfigTranslateDiagnostic,
@@ -137,10 +142,9 @@ const detect = Effect.fn("Lando4ConfigTranslator.detect")(function* (
   for (const document of candidates) {
     const parsed = yield* parseDocument(document);
     if (Result.isFailure(parsed)) return [];
-    // `runtime: 4` is the one marker a Lando 3 document cannot carry, so it is
-    // the sole basis for `exact`. Anything else that survives strict v4
-    // authoring decoding is only `likely`.
-    marked ||= typeof parsed.success === "object" && Reflect.get(parsed.success, "runtime") === 4;
+    // `lando` is the only version marker, so it is the sole basis for `exact`. Anything
+    // else that survives strict v4 authoring decoding is only `likely`.
+    marked ||= typeof parsed.success === "object" && Reflect.has(parsed.success, "lando");
   }
   return [
     {
@@ -229,6 +233,7 @@ const translate = Effect.fn("Lando4ConfigTranslator.translate")(function* (
       targetLayer: entry.layer,
       fragment: entry.wire,
       sourceIds: [entry.document.sourceId],
+      layout: readLandofileLayout(new TextDecoder().decode(entry.document.bytes)),
     });
   }
 
@@ -289,7 +294,14 @@ const encode = Effect.fn("Lando4ConfigTranslator.encode")(function* (
       ),
     ),
   );
-  const emitted = emitLandofileYamlEither(record, { sortKeys: true, leadingCommentBlock: "editor-schema" });
+  const emitted = emitLandofileYamlEither(record, {
+    sortKeys: true,
+    compactLists: true,
+    blockText: true,
+    layout: input.layout,
+    leadingCommentBlock: "editor-schema",
+    recipeOptionTypes: input.recipeOptionTypes,
+  });
   if (Result.isFailure(emitted)) {
     return yield* Effect.fail(
       translateError(

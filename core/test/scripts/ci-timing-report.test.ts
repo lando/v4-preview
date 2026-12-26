@@ -222,7 +222,7 @@ test.each([
   [502, 5],
   [403, 1],
 ])(
-  "fails after bounded reads on HTTP %i, without publishing partial data",
+  "fails after bounded reads on HTTP %d, without publishing partial data",
   async (status, requests) => {
     const result = await runReport({ [runPath]: reply(status) });
 
@@ -238,7 +238,7 @@ test.each([
 test.each([
   [1_000, "1,000-run limit"],
   [2, "Incomplete or inconsistent pagination"],
-])("does not publish when the run listing is incomplete (total_count=%i)", async (total_count, error) => {
+])("does not publish when the run listing is incomplete (total_count=%d)", async (total_count, error) => {
   const result = await runReport({ [runPath]: reply([{ total_count, workflow_runs: [] }]) });
 
   expect(result.code).not.toBe(0);

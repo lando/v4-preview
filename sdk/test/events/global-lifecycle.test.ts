@@ -28,6 +28,7 @@ const servicePlanFixture: typeof ServicePlan.Encoded = {
   type: "compose",
   provider: "lando",
   environment: {},
+  processUser: { source: "image" },
   mounts: [],
   endpoints: [{ kind: "internal", port: 80, protocol: "http", name: "web" }],
   routes: [],

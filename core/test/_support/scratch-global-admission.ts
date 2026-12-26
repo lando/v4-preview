@@ -113,8 +113,7 @@ export const scratchGlobalAdmissionFixture = (scratchProvider: RuntimeProviderSh
   const registryLayer = Layer.succeed(
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
-      resolveAppliedPlan: (root) => Effect.sync(() => (applied?.root === root ? applied : undefined)),
-      resolveTeardownEvidence: (root) =>
+      appliedState: (root) =>
         Effect.sync(() =>
           applied?.root === root ? { kind: "applied" as const, plan: applied } : { kind: "absent" as const },
         ),

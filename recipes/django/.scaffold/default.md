@@ -17,7 +17,7 @@ lando start
 lando info
 ```
 
-The named init creates `my-django/`. Change into it before app commands. `--yes` skips the Celery worker. Pass `--answer` to add it.
+The named init creates `my-django/`. Change into it before app commands. `--yes` skips the Celery worker. Pass `--answer` to add it. After init, change an answer under `recipe.options` in `.lando.yml` and run `lando restart`. See [Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/).
 
 To choose a different stack, use this initialization command instead of the
 default one above. Run it from the parent directory, not inside the app:
@@ -55,15 +55,15 @@ database and `REDIS_URL` pointing at `cache`. Parse `DATABASE_URL` with
 PostgreSQL uses the `database` service. SQLite omits that service and
 uses `sqlite:////app/db.sqlite3` at the app root, matching Django's
 `BASE_DIR / "db.sqlite3"` after `django-admin startproject config .` creates
-`config/settings.py`. See [Use SQLite](../../../docs/guides/recipes/django-workflow.mdx#use-sqlite).
+`config/settings.py`. See [Use SQLite](https://lando.github.io/v4-preview/guides/recipes/django-workflow/#use-sqlite).
 
 Neither the recipe nor `framework: django` exports `DJANGO_SETTINGS_MODULE`, so `manage.py`, `pytest.ini`, and `config/celery.py` choose your settings module. `port:` on `web` sets the endpoint and `PORT` (default `8000`). Django `runserver` does not read `PORT`, so keep the `0.0.0.0:8000` argument aligned with `port:`. An authored `environment.PORT` must equal the planned port or planning fails; change `port:` instead.
 
-`lando start` keeps the web container running for project setup; it does not start Django's server. The route from `lando info` reaches your app only while the server is running.
+`lando start` keeps the web container running for project setup; it does not start Django's server. The HTTPS route from `lando info` reaches your app only while the server is running. Before you sign in to the admin or submit a form, set `ALLOWED_HOSTS` and `SECURE_PROXY_SSL_HEADER` as shown in [Run the Django recipe](https://lando.github.io/v4-preview/guides/recipes/django-workflow/#connect-django-to-postgres-and-redis). HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too.
 
-`lando destroy -y` removes the app containers and networks and keeps its named volumes. See [Keep data across stop, restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
+To remove containers and networks but keep named data volumes, run `lando destroy --keep-data`. Without `--keep-data`, Lando deletes those volumes, including any databases stored there. See [Keep data across stop, restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
 
-For the day-to-day path (`django-admin`, `DATABASE_URL` in settings, `runserver` bind), see [Run the Django recipe](/guides/recipes/django-workflow/).
+For the day-to-day path (`django-admin`, `DATABASE_URL` in settings, `runserver` bind), see [Run the Django recipe](https://lando.github.io/v4-preview/guides/recipes/django-workflow/).
 
 ## 1. scaffold
 

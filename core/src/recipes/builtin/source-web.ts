@@ -1,16 +1,9 @@
 import type { RecipeConfigLayer, RecipeSourceOption } from "@lando/sdk/schema";
 
-export const defaultRoutes = [
-  { hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" },
-] as const;
-
-export const databaseUrl = (scheme: string) =>
-  `${scheme}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}`;
-
-export const postgresUrl = databaseUrl("postgresql");
+export const defaultRoutes = [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }] as const;
 
 export const nodeOption = {
-  type: { kind: "enum", values: ["lts", "22"] },
+  type: { kind: "enum", values: ["lts", "22", "24", "26"] },
   default: "lts",
   prompt: { message: "Node version" },
 } as const satisfies RecipeSourceOption;
@@ -29,7 +22,7 @@ export const nodeWebService = (port: number, environment: Readonly<Record<string
 });
 
 export const optionalWebDatabase = {
-  when: '{{ ne(options.database, "none") }}',
+  when: '{{ ne(recipe.database, "none") }}',
   config: {
     services: {
       web: { depends_on: ["database"] },

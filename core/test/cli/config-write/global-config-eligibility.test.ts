@@ -107,7 +107,7 @@ beforeEach(async () => {
   planned = 0;
   await writeFile(
     join(root, ".lando.dist.yml"),
-    "name: global\nruntime: 4\nservices:\n  mailpit:\n    type: compose\n    image: alpine:3.21\n",
+    "name: global\nservices:\n  mailpit:\n    type: compose\n    image: alpine:3.21\n",
   );
   await writeFile(file(), original);
 });
@@ -158,7 +158,7 @@ test("validate, view and startup planning reject the same existing invalid depen
     _tag: "Failure",
     failure: { _tag: "GlobalAppError" },
   });
-  expect(await run(loadGlobalPlan().pipe(Effect.result))).toMatchObject({
+  expect(await run(loadGlobalPlan({ purpose: "create" }).pipe(Effect.result))).toMatchObject({
     _tag: "Failure",
     failure: { _tag: "GlobalAppError" },
   });
@@ -246,6 +246,6 @@ test("candidate validation retains exact deferred dependency sites through save,
   const result = await run(globalConfig());
   if (!("landofile" in result)) throw new Error("expected full global config view");
   expect(result.landofile.services).toHaveProperty("custom");
-  expect(await run(loadGlobalPlan())).toMatchObject({ materialized: true });
+  expect(await run(loadGlobalPlan({ purpose: "create" }))).toMatchObject({ materialized: true });
   expect(planned).toBe(1);
 });

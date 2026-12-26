@@ -1,9 +1,11 @@
 import { compiledValueError } from "@lando/landofile/compiled-sites";
 import type { LandofileProvenance } from "@lando/landofile/provenance";
+import { definesService } from "@lando/landofile/service";
 import { mapFailures } from "@lando/sdk/command-result";
 import { CapabilityError, LandofileValidationError, ServiceTypeCollisionError } from "@lando/sdk/errors";
 import type { ExpressionContext } from "@lando/sdk/expressions";
-import type { CompilationContext, LandofileShape, ServiceConfig } from "@lando/sdk/schema";
+import { valueOriginAt } from "@lando/sdk/landofile";
+import type { AbsolutePath, CompilationContext, NamedLandofile, ServiceConfig } from "@lando/sdk/schema";
 import { ServiceConfig as ServiceConfigSchema, validationIssue } from "@lando/sdk/schema";
 import type { FileSystem, PluginRegistry, ServiceTypeInput } from "@lando/sdk/services";
 import { type Context, Effect, Result, Schema } from "effect";
@@ -25,10 +27,11 @@ import {
   serviceTypeFor,
   unsupportedServiceType,
 } from "./service-types.ts";
+import { skippedServiceVariants } from "./skipped-variants.ts";
 import { authoredStorageScopes, rejectGlobalScope } from "./storage.ts";
 
 export interface ServiceSeedInput {
-  readonly landofile: LandofileShape;
+  readonly landofile: NamedLandofile;
   readonly provenance?: LandofileProvenance | undefined;
   readonly context: CompilationContext;
   readonly landofilePath: string;
@@ -37,7 +40,7 @@ export interface ServiceSeedInput {
   readonly deferredSites: DeferredExpressionSites;
   readonly pluginRegistry: Context.Service.Shape<typeof PluginRegistry>;
   readonly fileSystem: Context.Service.Shape<typeof FileSystem> | undefined;
-  readonly appRoot: string;
+  readonly appRoot: AbsolutePath;
   readonly appName: string;
   readonly dataName?: string;
   readonly nativeDataSlug?: string;
@@ -53,6 +56,28 @@ export interface ServiceSeedInput {
   readonly unavailableSites?: readonly PlanningUnavailableSite[];
   readonly mode?: "diagnostic";
 }
+
+const skippedServiceDefinition = (provenance: LandofileProvenance | undefined, name: string) => {
+  const skipped = skippedServiceVariants(provenance, name);
+  if (provenance === undefined || skipped === undefined) return undefined;
+  const path = ["services", name];
+  const source = valueOriginAt(provenance.origins, path).source;
+  const message = `Service ${name} has settings but no type, image or build. ${skipped.text}`;
+  const remediation =
+    "Define the service unconditionally, or put these settings in a variant with the same condition in this file.";
+  return new LandofileValidationError({
+    file: source.file,
+    message,
+    remediation,
+    issues: [
+      {
+        ...validationIssue(path, message, remediation),
+        source,
+        related: skipped.sources.map((source) => ({ path, source })),
+      },
+    ],
+  });
+};
 
 export const resolveSeed = Effect.fnUntraced(function* (
   input: ServiceSeedInput,
@@ -77,7 +102,12 @@ export const resolveSeed = Effect.fnUntraced(function* (
     materialized.document,
   ).pipe(
     mapFailures((cause) =>
-      compiledValueError(cause, { filePath: input.landofilePath, pendingSites: sites, pathPrefix }),
+      compiledValueError(cause, {
+        filePath: input.landofilePath,
+        value: materialized.document,
+        pendingSites: sites,
+        pathPrefix,
+      }),
     ),
   );
   const { pluginRegistry, fileSystem, appRoot, appName, appDefaults, registeredServiceTypeIds } = input;
@@ -102,9 +132,13 @@ export const resolveSeed = Effect.fnUntraced(function* (
       if (error instanceof ServiceTypeCollisionError) return serviceTypeCollision(appRoot, name, error);
       // A registered type that fails to load is a plugin problem, not an unknown type.
       const baseId = serviceTypeId.split(":")[0];
-      return registeredServiceTypeIds.some((id) => id === serviceTypeId || id === baseId)
-        ? servicePlanError({ appRoot, serviceName: name, cause: error })
-        : unsupportedServiceType(appRoot, name, serviceTypeId, registeredServiceTypeIds);
+      if (registeredServiceTypeIds.some((id) => id === serviceTypeId || id === baseId))
+        return servicePlanError({ appRoot, serviceName: name, cause: error });
+      if (!definesService(scopedService)) {
+        const skipped = skippedServiceDefinition(input.provenance, name);
+        if (skipped) return skipped;
+      }
+      return unsupportedServiceType(appRoot, name, serviceTypeId, registeredServiceTypeIds);
     }),
   );
   // A version on a type that publishes no matrix names a sibling type that does not exist, so
