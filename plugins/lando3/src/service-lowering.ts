@@ -103,7 +103,7 @@ import {
   withoutUnusedSetting,
 } from "./recipe-conflicts.ts";
 import { type RecipePrefixFacts, isDefaultRoute } from "./recipe-prefix-facts.ts";
-import { replacesImage } from "./service-config-mount.ts";
+import { phpSettingsMount, replacesImage } from "./service-config-mount.ts";
 import { droppedServiceKey, needsReviewServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
 import { lando4Text } from "./source-text.ts";
 import { absoluteWebroot, keepsAppInContainer, refusesWebroot, unmountedWebroot } from "./unmounted-app.ts";
@@ -802,6 +802,23 @@ export const lowerServiceViews = (
     const withoutAddress = new Set<string>();
     for (const [name, patch, held] of affected()) {
       const inherited = { ...below(name), ...held };
+      const { php } = mapping(established.get(name)?.configFiles);
+      const written = [name, "config", "php"];
+      // Beside an image of the app's own both are mounts, so nothing else compares them.
+      if (
+        php !== undefined &&
+        asList(patch.mounts).some((mount) => {
+          const { source, target } = mapping(mount);
+          return target === phpSettingsMount(String(php)).target && source !== php;
+        }) &&
+        provenance.occurrenceAt(["services", ...written])?.keyPath[0] === "config"
+      )
+        report(
+          "needs-review",
+          ["services", ...written],
+          `An earlier file already sets services.${name}.configFiles.php, and this value now replaces it. Lando 3 kept the earlier value unless it came from config too.`,
+          `If the earlier value should win, use ${php} as the source of this mount in services.${name}.mounts.`,
+        );
       for (const settle of [withoutPhpImageSettings, withOwnApacheSite]) {
         const settled = settle(services.get(name) ?? patch, inherited);
         if (settled !== undefined) services.set(name, settled);

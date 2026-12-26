@@ -1390,6 +1390,21 @@ test.each([
   expect(services.appserver).toMatchObject(expected);
 });
 
+test("a recipe option that replaces an earlier PHP file says so beside an image of the app's own too", async () => {
+  const below = await convert({
+    [ONE]: "name: app\nrecipe: lamp\nservices: {appserver: {config: {php: a.ini}}}\n",
+  });
+  const { diagnostics } = await convert(
+    {
+      [LOCAL]: "config: {config: {php: b.ini}}\nservices: {appserver: {overrides: {image: 'my/php:1'}}}\n",
+    },
+    below.outputs,
+  );
+  expect(diagnostics).toContainEqual(
+    expect.objectContaining({ kind: "needs-review", keyPath: ["config", "config", "php"] }),
+  );
+});
+
 test("the router serves HTTPS for an app's own Apache site, whichever file has it or ssl", async () => {
   const site = 'type: "php:8.3", config: {vhosts: site.conf}';
   for (const [main, local] of [
