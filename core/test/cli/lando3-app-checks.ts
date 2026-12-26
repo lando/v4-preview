@@ -868,6 +868,13 @@ export const checkApp = async (
                 !(
                   path === "recipe.options.php" && notes.some((note) => note.includes("names no PHP version"))
                 ) &&
+                // Without PHP the option means nothing, and that a service has another type is a difference itself.
+                !(
+                  path === "recipe.options.php" &&
+                  ![layered.document, whole.document].every(
+                    (document) => phpServices(mapping(document).services).length > 0,
+                  )
+                ) &&
                 // An app with a Drush task of its own gets no part of the recipe's.
                 path !== "tooling.drush.description" &&
                 !(path.startsWith("proxy.") && areLostWithNotes(values, notes)) &&

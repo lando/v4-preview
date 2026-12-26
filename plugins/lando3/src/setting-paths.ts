@@ -87,9 +87,21 @@ export interface ConvertedPlace {
   readonly depth: number;
 }
 
+/** Only `PORT` becomes the port. The entries of a list have numbers, and any of them can be it. */
+const isOtherVariable = (path: Lando3Path, from: Lando3Path, to: Lando3Path): boolean => {
+  const variable = path[from.length];
+  return (
+    from.at(-1) === "environment" &&
+    to.at(-1) === "port" &&
+    typeof variable === "string" &&
+    variable !== "PORT"
+  );
+};
+
 /** The other places a Lando 3 setting can have in the converted file, closest first. */
 export const convertedPlaces = (path: Lando3Path): readonly ConvertedPlace[] =>
   SETTINGS.flatMap(([from, to]) => {
+    if (isOtherVariable(path, from, to)) return [];
     const isWhole = path.length >= from.length || (path.length === from.length - 1 && from.at(-1) === ANY);
     const place = isWhole ? across(path, from, to) : undefined;
     return place === undefined ? [] : [{ path: place, depth: Math.min(path.length, from.length) }];
