@@ -3,6 +3,7 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  PortablePath,
   ProviderId,
   ServiceName,
   type ServicePlan,
@@ -161,7 +162,8 @@ describe("lifecycle dialect", () => {
         api: fake.api,
         ctx,
         dialect: dockerLifecycleDialect,
-        ensureImage: ({ force }) => Effect.sync(() => calls.push(`ensure:${force}`)).pipe(Effect.asVoid),
+        ensureImage: ({ force }) =>
+          Effect.sync(() => calls.push(`ensure:${force}`)).pipe(Effect.as(undefined)),
       }),
     );
 
@@ -206,6 +208,24 @@ describe("lifecycle dialect", () => {
       expect(create?.minimumApiVersions).toEqual(floors);
     },
   );
+
+  test("a create that mounts part of a volume asks for the API version that honors it", async () => {
+    const mount = {
+      type: "volume" as const,
+      store: "app-data",
+      target: PortablePath.make("/data"),
+      readOnly: false,
+    };
+    const floorsOf = async (mounts: ReadonlyArray<ServicePlan["mounts"][number]>) => {
+      const appliedPlan = { ...plan, services: { [serviceName]: { ...service, mounts } } };
+      const fake = makeBringUpApi([{ status: 201, body: "{}" }], { plan: appliedPlan });
+      await Effect.runPromise(bringUp(appliedPlan, { api: fake.api, ctx, dialect: libpodLifecycleDialect }));
+      return fake.requests.find((request) => request.path.startsWith("/containers/create?"))
+        ?.minimumApiVersions;
+    };
+    expect(await floorsOf([{ ...mount, subpath: "tenant" }])).toEqual(["1.45"]);
+    expect(await floorsOf([mount])).toBeUndefined();
+  });
 
   test.each([
     { dialect: libpodLifecycleDialect, logConfig: { Type: "k8s-file", Config: { "max-size": "30m" } } },
@@ -382,7 +402,7 @@ describe("lifecycle dialect", () => {
         api: fake.api,
         ctx,
         dialect: dockerLifecycleDialect,
-        ensureImage: ({ force }) => Effect.sync(() => forces.push(force)).pipe(Effect.asVoid),
+        ensureImage: ({ force }) => Effect.sync(() => forces.push(force)).pipe(Effect.as(undefined)),
         retryCreateOnMissingImage: true,
       }),
     );
@@ -414,7 +434,7 @@ describe("lifecycle dialect", () => {
           api: fake.api,
           ctx,
           dialect: dockerLifecycleDialect,
-          ensureImage: ({ force }) => Effect.sync(() => forces.push(force)).pipe(Effect.asVoid),
+          ensureImage: ({ force }) => Effect.sync(() => forces.push(force)).pipe(Effect.as(undefined)),
           retryCreateOnMissingImage: true,
         }),
       ),
@@ -454,7 +474,7 @@ describe("lifecycle dialect", () => {
         ctx,
         dialect: dockerLifecycleDialect,
         ensureImage: ({ ref, force }) =>
-          Effect.sync(() => calls.push(`ensure:${ref}:${force}`)).pipe(Effect.asVoid),
+          Effect.sync(() => calls.push(`ensure:${ref}:${force}`)).pipe(Effect.as(undefined)),
       }),
     );
 

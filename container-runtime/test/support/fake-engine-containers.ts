@@ -85,6 +85,7 @@ export class FakeContainers {
       : json(200, {
           Id: container.id,
           Name: `/${container.name}`,
+          ...(container.imageId === undefined ? {} : { Image: container.imageId }),
           Config: container.config,
           Mounts: container.mounts,
           State: {

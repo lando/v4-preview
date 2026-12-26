@@ -441,7 +441,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
     const withBuildInputs =
       source === undefined ? withArtifact : inheritDerivedBuildInputs(withArtifact, source);
     const servicePlanWithHome = realizeServiceMounts(
-      finalizeDataVersion(withBuildInputs, entry.dataVersionProcess),
+      finalizeDataVersion(withBuildInputs),
       input.providerCapabilities,
       accelerate,
     );

@@ -479,7 +479,11 @@ describe("recovery paths", () => {
     const run = await apply(
       planOf(),
       { imageVolumes: [{ "/data": {} }, { "/data": {}, "/logs": {} }], missingImageOnFirstCreate: true },
-      { dialect: dockerLifecycleDialect, retryCreateOnMissingImage: true, ensureImage: () => Effect.void },
+      {
+        dialect: dockerLifecycleDialect,
+        retryCreateOnMissingImage: true,
+        ensureImage: () => Effect.succeed(undefined),
+      },
     );
     expect(run.warned).toEqual(["warn /data created", "warn /logs created"]);
     const creates = run.timeline.flatMap((entry, at) =>

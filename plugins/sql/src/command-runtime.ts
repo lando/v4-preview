@@ -1,8 +1,18 @@
+import { sourceImagePull } from "@lando/container-runtime/image-ensure";
 import { finishInterruptedPublication } from "@lando/container-runtime/interrupted-publication";
 import { resolveInvocationDirectory } from "@lando/paths/host-directory";
 import { enginePlacementMismatch } from "@lando/sdk/engine-placement";
 import { FileIoError, PlanReplanRequiredError, SqlRecoveryUnavailableError } from "@lando/sdk/errors";
-import { AbsolutePath, AppId, PortablePath, ServiceName, isIdleRunStatus } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  PortablePath,
+  type ServiceDataVersion,
+  ServiceName,
+  type ServicePlan,
+  isIdleRunStatus,
+  stampDataVersionImage,
+} from "@lando/sdk/schema";
 import {
   AppPlanner,
   CommandConfirmation,
@@ -14,16 +24,19 @@ import {
   RuntimeCwd,
   RuntimeProvider,
   RuntimeProviderRegistry,
+  type RuntimeProviderShape,
   ServiceReadiness,
   StateStore,
   UserAppResolver,
 } from "@lando/sdk/services";
+import { recordDatabaseMigration } from "@lando/state-store/database-migration";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
 import { Effect, Option } from "effect";
 
 import { requireAppliedSqliteTargets } from "./applied-sqlite.ts";
 import { validateExportCompression } from "./command-input.ts";
+import type { UnreadImage } from "./command-types.ts";
 import { providerSqlExec } from "./dispatch.ts";
 import { type DbCommandInput, executeDbCommand } from "./execute.ts";
 import { makeDatabaseVolumeDeps, makeOfflineSeriesReader } from "./retained-target.ts";
@@ -33,6 +46,34 @@ import { toSqlAddressPlan, toSqlLandofile, toSqlPlan } from "./views.ts";
 import { failedSeedResetTarget } from "./volume-target.ts";
 
 const ADDRESS_ONLY_ACTIONS = new Set<DbCommandInput["action"]>(["restore", "snapshots", "prune"]);
+
+/** The version contract with the version of the image the service selects, or of a build's last image. */
+const imageDataVersion = (
+  provider: RuntimeProviderShape,
+  service: ServicePlan,
+  lastRan: ServicePlan | undefined,
+  policy: "missing" | "never",
+): Effect.Effect<ServiceDataVersion | undefined, UnreadImage> => {
+  const { artifact, dataVersion } = service;
+  if (dataVersion?.series === undefined || artifact === undefined) return Effect.succeed(dataVersion);
+  const { series } = dataVersion;
+  const built = artifact.kind === "build";
+  const known = built ? lastRan?.dataVersion?.series?.image : undefined;
+  if (known !== undefined) return Effect.succeed({ ...dataVersion, series: { ...series, image: known } });
+  const image = built ? lastRan?.artifact : artifact;
+  if (series.imageVersion === undefined || image?.kind !== "ref") return Effect.succeed(dataVersion);
+  const { ref } = image;
+  // Only a build makes its image, so there is nothing to download.
+  const pull = built || service.pullPolicy === "never" ? "never" : policy;
+  return provider.pullArtifact(sourceImagePull(service, ref, pull)).pipe(
+    Effect.map((read) => stampDataVersionImage(dataVersion, read)),
+    Effect.catch((cause) =>
+      built || series.image !== undefined
+        ? Effect.succeed(dataVersion)
+        : Effect.fail({ contract: dataVersion, ref, cause }),
+    ),
+  );
+};
 
 export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCommandInput) {
   yield* validateExportCompression(input);
@@ -144,10 +185,16 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
       ...(desiredPlan === undefined
         ? {}
         : {
-            desiredDataVersion: (service: string) =>
+            desiredDataVersion: (service: string, policy: "missing" | "never") =>
               desiredPlan.pipe(
-                Effect.map((desired) => desired.services[ServiceName.make(service)]?.dataVersion),
                 Effect.catch(() => Effect.succeed(undefined)),
+                Effect.flatMap((desired) => {
+                  const name = ServiceName.make(service);
+                  const selected = desired?.services[name];
+                  return selected === undefined
+                    ? Effect.succeed(undefined)
+                    : imageDataVersion(provider, selected, applied?.services[name], policy);
+                }),
               ),
             desiredImageRef: (service: string) =>
               desiredPlan.pipe(
@@ -273,6 +320,7 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
       ...makeDatabaseVolumeDeps({ provider, plan: activePlan, registry }),
       finishInterrupted: (volume) =>
         finishInterruptedPublication({ stateStore, provider, plan: activePlan, ...volume }),
+      recordRestoredData: (volume) => recordDatabaseMigration(stateStore, volume),
       readOfflineSeries: makeOfflineSeriesReader({ provider, plan: activePlan }),
       adoptVolume: (service, store, destination) => {
         const mount = activePlan.services[ServiceName.make(service)]?.mounts.find(

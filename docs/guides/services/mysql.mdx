@@ -451,30 +451,46 @@ lando mysql -N -e 'SELECT VERSION()'
 
 Lando stops the database for the copy, saves a restore point, and prints its ID. With `lando start --format=json`, look for `dataVersionChanges[0].restorePoint` in the final result. The version query should report 8.4. Check that your app can still read its data.
 
+Lando reads the server version from the image it pulled, not from the tag. A tag that names no version, such as `image: mysql:lts` or `mysql:latest`, gets the same check and the same restore point. So does a digest, or a copy of the image on your registry mirror. The version comes from the image's `MYSQL_VERSION` variable, which the official image sets. If an image doesn't set it, Lando can't compare the image with your data: it warns with `LANDO_DATABASE_VERSION_UNVERIFIED`, saves no restore point, and starts the service. An image you build from a Dockerfile based on the official image gets the same restore point: Lando reads the version once the image is built.
+
 Use `--no-snapshot` only if you have another backup or accept upgrading without one. Automatic retention leaves [upgrade restore points](../tooling/db-import-export.mdx#restore-points-before-version-upgrades) in place. Use `lando db:snapshots:prune --recovery` to remove them.
 
 ## Go back to the old version
 
-List the restore points for `db` and note the ID of the `upgrade` point for 8.0:
-
-```sh
-lando db:snapshots --service db
-```
-
-Pin the old series and restore the point. Replace `<id>` with the ID from the list. Restoring replaces your current database files, including changes made since the upgrade.
+Set the old version and start the app:
 
 ```sh
 lando app:config:set services.db.type mysql:8.0
-lando db:restore <id> --service db
 lando start
+```
+
+MySQL 8.0 can't open 8.4 data, so Lando offers the restore point it saved before the upgrade:
+
+```
+db holds MySQL 8.4 data, which 8.0 can't open. Go back to the restore point from Dec 25, 04:18? Changes made since then are saved as an undo point. (y/N):
+```
+
+Answer `y`. Lando restores the point, saves the 8.4 data as an undo point, and starts the app on 8.0. The rows you added on 8.4 are gone from the running database. They stay in the undo point, and the output prints its ID with the commands that return to it. Check the result:
+
+```sh
 lando mysql -N -e 'SELECT VERSION()'
 ```
 
-`db:restore` leaves the database stopped, and `lando start` brings it up on 8.0. Check that the server reports 8.0 and that your app can read the recovered data. The restore also saves the 8.4 data it replaced and prints the commands that [undo the restore](../tooling/db-import-export.mdx#restore-points-before-version-upgrades). To keep the upgraded data instead, restore `type: mysql:8.4` or your previous `image:` without running `db:restore`.
+If you answer `n`, nothing changes and the start fails with `ServiceDataVersionError`. To keep the upgraded data, set `type: mysql:8.4` again and run `lando start`.
 
-If you run `lando start` on 8.0 before restoring, Lando refuses with `ServiceDataVersionError`, leaves the 8.4 data untouched, and names the restore point to use. You get the same refusal when the database is stopped or its container is gone, for example after `lando destroy --keep-data`. Listing and restoring the point work in that state too, so you don't need a running database first.
+Lando can't ask in a script, in CI, or with `--no-interactive` or `--format=json`. It refuses with the same error instead, leaves the 8.4 data untouched, and prints the command that approves the restore:
+
+```sh
+lando start --restore-point <id>
+```
+
+`<id>` is the restore point's ID. The error names it, `lando db:snapshots --service db` lists it with the reason `upgrade`, and `--format=json` puts it in `error.restorePoint`. See [the fields of a refused start](../tooling/db-import-export.mdx#go-back-to-a-restore-point). `lando restart` and `lando rebuild` take the same flag. `--yes` doesn't approve a restore.
+
+You get the same offer when the database is stopped or its container is gone, for example after `lando destroy --keep-data`.
 
 If Lando can't check the version of the data, it warns with `LANDO_DATABASE_VERSION_UNVERIFIED`. When your app last used an older version, Lando still saves a restore point first, marked as unverified if the version stays unknown, and refuses to start if it can't save one. If it refuses because the database's container keeps restarting, run `lando stop --service db`, then retry. Without a known older version, Lando continues. MySQL's own downgrade refusal can then appear under `ServiceNotReadyError`.
+
+`lando start` doesn't offer a point that `lando db:snapshots` lists as unverified. See [how to restore an unverified point](../tooling/db-import-export.mdx#restore-points-before-version-upgrades).
 
 If you have no restore point, use a verified export taken before the upgrade. To make one before changing versions, run `lando db:export before-upgrade.sql.gz --service db` while 8.0 still runs. Importing an export made on 8.4 into 8.0 isn't guaranteed to work.
 
@@ -488,7 +504,7 @@ lando db:import before-upgrade.sql.gz --service db --yes
 
 Then check the version with `lando mysql -N -e 'SELECT VERSION()'` and that your app can read its data. Other services keep their data. See [Give one service fresh storage](../tutorial/app-lifecycle.mdx#give-one-service-fresh-storage).
 
-  <Scenario id="change-versions" layer="e2e" timeout={600000} render={false} reason="Verify MySQL upgrade, refusal and rollback with the container running, stopped, and removed, undo of the restore, and the export, reset, and import fallback">
+  <Scenario id="change-versions" layer="e2e" timeout={600000} render={false} reason="Verify MySQL upgrade, the refused downgrade and its restore point fields, going back with --restore-point after the container is removed, undo of that restore, the stopped-container refusal, and the export, reset, and import fallback">
     <Hidden reason="Start with an existing MySQL 8.0 database">
       <Step name="seed">
         <UseFixture name="mysql-demo" />
@@ -507,24 +523,29 @@ Then check the version with `lando mysql -N -e 'SELECT VERSION()'` and that your
     </Step>
     <Step name="refusal">
       <Run command="lando app:config:set services.db.type mysql:8.0" />
-      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceDataVersionError")(?=.*"direction":"downgrade")(?=.*lando db:restore [a-f0-9-]{36} --service db)' } }} />
+      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceDataVersionError")(?=.*"direction":"downgrade")(?=.*"restorePoint":\\{"id":"[a-f0-9-]{36}","createdAt":"[0-9T:.-]+Z","label":"MySQL","series":"8[.]0","command":"lando start --restore-point [a-f0-9-]{36}"\\})' } }} />
+      <Verify command="lando mysql -N -e 'SELECT body FROM notes'" expect={{ stdout: { regex: "added on 8[.]4" } }} />
     </Step>
-    <Hidden reason="With the container removed and the volume kept, start still refuses 8.0 from the data on disk, and the restore point lists and restores without a container or --any-series (#2998, #2829)">
-      <Step name="retained-roll-back">
+    <Hidden reason="With the container removed and the volume kept, start still refuses 8.0 from the data on disk and names the restore point, which lists and restores without a container (#2998, #2829, #4056)">
+      <Step name="retained-go-back">
         <Run command="lando destroy --keep-data -y" />
-        <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceDataVersionError")(?=.*"direction":"downgrade")(?=.*"dataVersion":"8[.]4")(?=.*"imageVersion":"8[.]0")(?=.*"evidence":"record")(?=.*lando db:restore [a-f0-9-]{36} --service db)' } }} />
+        <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceDataVersionError")(?=.*"direction":"downgrade")(?=.*"dataVersion":"8[.]4")(?=.*"imageVersion":"8[.]0")(?=.*"evidence":"record")(?=.*"command":"lando start --restore-point [a-f0-9-]{36}")' } }} />
         <Verify command="lando db:snapshots --service db --format=json" expect={{ stdout: { regex: '"recoveryReason":"upgrade"' } }} />
-        <Verify command="lando db:restore {{capture:restoreId}} --service db --yes --format=json" expect={{ stdout: { regex: '(?=[\\s\\S]*"databaseLeftStopped":\\s*true)(?=[\\s\\S]*"verified":\\s*true)(?=[\\s\\S]*"step":\\s*"select-data-series")(?=[\\s\\S]*"series":\\s*"8[.]4")(?=[\\s\\S]*lando app:config:set services[.]db[.]type mysql:8[.]4)' } }} />
-        <Run command="lando db:snapshots --service db --format=json" capture={{ name: "undoId", json: "snapshots.1.id" }} />
-        <Run command="lando start" />
+        <Verify command="lando start --restore-point {{capture:restoreId}} --format=json" expect={{ stdout: { regex: '"dataVersionChanges":\\[\\{"service":"db","from":"8[.]4","to":"8[.]0","restorePoint":"[a-f0-9-]{36}"\\}\\]' } }} />
         <Verify command="lando mysql -N -e 'SELECT VERSION()'" expect={{ stdout: { regex: "^8[.]0[.]" } }} />
         <Verify command="lando mysql -N -e 'SELECT body FROM notes'" expect={{ stdout: { regex: "still here", not: { regex: "added on 8[.]4" } } }} />
       </Step>
     </Hidden>
-    <Hidden reason="Undo the restore with the printed steps: the undo point records the 8.4 data it saved, so it needs no --any-series">
+    <Hidden reason="A restore point the start did not need is reported and left unused">
+      <Step name="restore-point-not-needed">
+        <Verify command="lando start --restore-point {{capture:restoreId}} --format=json" expect={{ stdout: { regex: '(?=.*"ok":true)(?=.*"code":"LANDO_RESTORE_POINT_NOT_NEEDED")', not: { regex: '"dataVersionChanges"' } } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Undo going back with the printed steps: the undo point records the 8.4 data it saved, so it needs no --any-series">
       <Step name="undo-restore">
+        <Run command="lando db:snapshots --service db --format=json" capture={{ name: "undoId", json: "snapshots.1.id" }} />
         <Run command="lando app:config:set services.db.type mysql:8.4" />
-        <Verify command="lando db:restore {{capture:undoId}} --service db --yes --format=json" expect={{ stdout: { regex: '"databaseLeftStopped":\\s*true' } }} />
+        <Verify command="lando db:restore {{capture:undoId}} --service db --yes --format=json" expect={{ stdout: { regex: '(?=[\\s\\S]*"databaseLeftStopped":\\s*true)(?=[\\s\\S]*"verified":\\s*true)(?=[\\s\\S]*"step":\\s*"select-data-series")(?=[\\s\\S]*"series":\\s*"8[.]0")(?=[\\s\\S]*lando app:config:set services[.]db[.]type mysql:8[.]0)' } }} />
         <Run command="lando start" />
         <Verify command="lando mysql -N -e 'SELECT VERSION()'" expect={{ stdout: { regex: "^8[.]4[.]" } }} />
         <Verify command="lando mysql -N -e 'SELECT body FROM notes'" expect={{ stdout: { regex: "added on 8[.]4" } }} />

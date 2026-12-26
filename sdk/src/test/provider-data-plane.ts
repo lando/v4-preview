@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect, Redacted, Schema, type Scope, Stream } from "effect";
+import { Effect, Exit, Redacted, Schema, type Scope, Stream } from "effect";
 import { mapFailures } from "../command-result/failure.ts";
 
 import {
@@ -36,6 +36,8 @@ import type {
   ProviderArtifactRef,
   ResolvedSecretFile,
   RuntimeProviderShape,
+  VolumeFill,
+  VolumeStagingMount,
 } from "../services/index.ts";
 import {
   CONTRACT_LONG_LINE,
@@ -124,10 +126,15 @@ const plannedFileBytes = (mount: MountPlan): Uint8Array | undefined => {
   }
 };
 
+const dataStoreTarget = Schema.decodeUnknownSync(PortablePath)("/data");
+
+/** How the test provider names the directories it stages volume contents in. */
+const STAGING_PREFIX = ".test-import-";
+
 const dataStoreMount = (store: string): VolumeMountPlan => ({
   type: "volume",
   store,
-  target: Schema.decodeUnknownSync(PortablePath)("/data"),
+  target: dataStoreTarget,
   readOnly: false,
 });
 
@@ -161,13 +168,20 @@ const writeMountedVolume = (
   owner: AppSelector,
   store: string,
   payload: Uint8Array,
+) => writeMount(provider, owner, dataStoreMount(store), payload);
+
+const writeMount = (
+  provider: RuntimeProviderShape,
+  owner: AppSelector,
+  mount: VolumeMountPlan,
+  payload: Uint8Array,
 ): Effect.Effect<void, unknown | ContractFailure, Scope.Scope> =>
   provider
     .run({
       owner,
       image: "alpine:3.20",
       command: ["sh", "-c", "cat > /data/payload"],
-      mounts: [dataStoreMount(store)],
+      mounts: [mount],
       stdinStream: streamBytes(payload),
       remove: true,
     })
@@ -404,6 +418,79 @@ export const runProviderDataPlaneContract = Effect.fnUntraced(function* (
     yield* requireContract(commits === 3, "a refused importVolume reports no commit", commits);
     yield* requirePayload(betaPayload, "a beforeCommit failure leaves volume contents unchanged");
 
+    let staged: VolumeStagingMount | undefined;
+    let fills = 0;
+    let gone = false;
+    const alphaFill: VolumeFill<unknown, Scope.Scope> = (staging) => {
+      staged = staging;
+      fills += 1;
+      return writeMount(provider, volumeOwner, { ...staging, target: dataStoreTarget }, alphaPayload).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            gone = true;
+          }),
+        ),
+      );
+    };
+    const target = { app: TEST_APP_ID, store };
+    if (provider.capabilities.volumeSubpath !== true) {
+      const refused = yield* Effect.result(
+        provider.importVolume({ target, fill: alphaFill, beforeCommit: Effect.void }),
+      );
+      yield* requireContract(
+        refused._tag === "Failure" && isSdkError(refused.failure, ProviderCapabilityError) && fills === 0,
+        "importVolume refuses a fill before it runs when the provider cannot mount a volume's directory",
+        refused,
+      );
+      yield* requirePayload(betaPayload, "a refused fill leaves volume contents unchanged");
+    } else {
+      const fillFailure = new DataTransferError({
+        message: "Synthetic fill failure.",
+        operation: "contract",
+        remediation: "Propagate the fill's own failure.",
+      });
+      const failedFill = yield* Effect.result(
+        provider.importVolume({
+          target,
+          fill: (staging) => alphaFill(staging).pipe(Effect.andThen(Effect.fail(fillFailure))),
+          beforeCommit: Effect.void,
+          onCommit,
+        }),
+      );
+      yield* requireContract(
+        failedFill._tag === "Failure" && failedFill.failure === fillFailure && commits === 3,
+        "a failing fill fails importVolume with its own error and reports no commit",
+        failedFill,
+      );
+      yield* requirePayload(betaPayload, "a failing fill leaves volume contents unchanged");
+      const abandoned = staged;
+      if (abandoned === undefined)
+        return yield* contractFailure("importVolume gives a fill its staging mount", failedFill);
+      const reused = yield* Effect.exit(
+        writeMount(provider, volumeOwner, { ...abandoned, target: dataStoreTarget }, alphaPayload),
+      );
+      yield* requireContract(Exit.isFailure(reused), "a failing fill leaves no staging directory", reused);
+
+      gone = false;
+      let writtenBeforeCheck = false;
+      yield* provider
+        .importVolume({
+          target,
+          fill: alphaFill,
+          beforeCommit: Effect.sync(() => {
+            writtenBeforeCheck = gone;
+          }).pipe(Effect.andThen(requirePayload(betaPayload, "a fill does not change live contents"))),
+          onCommit,
+        })
+        .pipe(mapFailures(mapProviderOrContractFailure("importVolume with a fill succeeds")));
+      yield* requireContract(
+        writtenBeforeCheck && commits === 4,
+        "importVolume runs beforeCommit after the fill and reports its commit once",
+        { writtenBeforeCheck, commits },
+      );
+      yield* requirePayload(alphaPayload, "importVolume publishes what a fill wrote");
+    }
+
     // Restore the fixture contents the snapshot section expects.
     yield* writeMountedVolume(provider, volumeOwner, store, volumePayload).pipe(
       mapFailures(mapProviderOrContractFailure("volume fixture restore via EphemeralRunSpec succeeds")),
@@ -541,10 +628,26 @@ const mountedVolumeRefForSpec = (spec: Parameters<RuntimeProviderShape["run"]>[0
 
 const runTestEphemeral = Effect.fnUntraced(function* (
   volumes: ReturnType<typeof makeTestProviderVolumes>,
+  testStaging: Map<string, Uint8Array>,
   spec: Parameters<RuntimeProviderShape["run"]>[0],
 ) {
   const command = spec.command.join(" ");
   const ref = mountedVolumeRefForSpec(spec);
+
+  const staging = spec.mounts?.find(({ subpath }) => subpath?.startsWith(STAGING_PREFIX))?.subpath;
+  if (staging !== undefined) {
+    if (!testStaging.has(staging))
+      return yield* Effect.fail(
+        new VolumeOperationError({
+          providerId: TEST_PROVIDER_ID,
+          operation: "run",
+          message: `The volume has no directory ${staging}.`,
+          remediation: "Mount a staging directory only while its import runs.",
+        }),
+      );
+    testStaging.set(staging, yield* collectAsyncBytes(spec.stdinStream));
+    return { exitCode: 0, stdout: "", stderr: "" };
+  }
 
   if (ref !== undefined && command === "sh -c cat > /data/payload") {
     const payload = yield* collectAsyncBytes(spec.stdinStream);
@@ -577,6 +680,8 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
     string,
     { readonly fileBytes: Uint8Array; readonly treeBytes: Uint8Array }
   >();
+  /** Payloads written into volume staging directories, by subpath. */
+  const testStaging = new Map<string, Uint8Array>();
   const testServicePathBytes = new Map<string, Uint8Array>();
   const testArtifactBytes = new Map<string, Uint8Array>();
   // Images the runtime has: pulled, or used by an applied container.
@@ -628,7 +733,7 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
         return image;
       });
     },
-    findArtifact: (ref) =>
+    findArtifact: ({ ref }) =>
       Effect.sync(
         () =>
           testImages.get(ref) ??
@@ -804,7 +909,7 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
         { kind: "stdout", chunk: new TextEncoder().encode(`${command.command.join(" ")}\n`) },
         { exitCode: 0 },
       ),
-    run: (spec) => runTestEphemeral(volumes, spec),
+    run: (spec) => runTestEphemeral(volumes, testStaging, spec),
     runStream: (spec) => {
       const command = spec.command.join(" ");
       const ref = mountedVolumeRefForSpec(spec);
@@ -819,7 +924,7 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
       }
 
       return Stream.unwrap(
-        runTestEphemeral(volumes, spec).pipe(
+        runTestEphemeral(volumes, testStaging, spec).pipe(
           Effect.map((result) => {
             const stdoutChunk: ExecChunk = {
               kind: "stdout",
@@ -948,6 +1053,22 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
     exportVolume: (ref) => Stream.sync(() => cloneBytes(volumes.get(ref)?.treeBytes ?? emptyVolumeArchive())),
     importVolume: (spec) =>
       Effect.gen(function* () {
+        const { fill } = spec;
+        if (fill !== undefined) {
+          const subpath = `${STAGING_PREFIX}${randomUUID()}`;
+          testStaging.set(subpath, utf8(""));
+          yield* fill({ type: "volume", store: spec.target.store, subpath, readOnly: false }).pipe(
+            Effect.andThen(spec.beforeCommit),
+            Effect.andThen(
+              Effect.sync(() => {
+                volumes.ensure({ ref: spec.target }).volume.fileBytes = testStaging.get(subpath) ?? utf8("");
+                spec.onCommit?.();
+              }),
+            ),
+            Effect.ensuring(Effect.sync(() => testStaging.delete(subpath))),
+          );
+          return;
+        }
         const payload = yield* collectByteStream(spec.archive);
         if (payload.byteLength === 0) {
           return yield* Effect.fail(

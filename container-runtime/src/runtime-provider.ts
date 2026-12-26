@@ -12,7 +12,7 @@ import type {
   ServiceExitResult,
   ServiceRuntimeInfo,
   ServiceSelector,
-  VolumeArchiveImportSpec,
+  VolumeImportSpec,
   WaitForExitOptions,
 } from "@lando/sdk/services";
 import { Effect, type Scope, Stream } from "effect";
@@ -269,7 +269,7 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
           ),
         ),
       ),
-    importVolume: <E, R>(spec: VolumeArchiveImportSpec<E, R>) =>
+    importVolume: <E, R>(spec: VolumeImportSpec<E, R>) =>
       requireDataPlane("importVolume").pipe(
         Effect.flatMap((dataPlane) =>
           beforeMutation(spec.target.app).pipe(

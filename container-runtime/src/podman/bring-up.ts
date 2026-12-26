@@ -117,6 +117,7 @@ import {
 import { validateDockerfileUser } from "../image-build-user.ts";
 import { type ImageConfig, inspectImageConfig } from "../image-config.ts";
 import { isProducedArtifact, producedImageMissing } from "../image-ensure.ts";
+import { sameImageId, textField } from "../image-pull.ts";
 import {
   type IncarnationSnapshot,
   compareIncarnations,
@@ -377,7 +378,7 @@ export interface BringUpOptions {
     readonly service: ServicePlan;
     readonly ref: string;
     readonly force: boolean;
-  }) => Effect.Effect<void, BringUpError>;
+  }) => Effect.Effect<string | undefined, BringUpError>;
   readonly eventService?: EventPublisher;
   readonly retryCreateOnMissingImage?: boolean;
   readonly signal?: AbortSignal;
@@ -411,8 +412,8 @@ interface BringUpDeps {
   readonly startExits: Map<string, DependencyExit>;
   /** Cached once per bringUp; never construct per failure/inspect line. */
   readonly redactor: ReturnType<typeof redactorFor>;
-  /** Services whose artifact image has already been ensured during this bringUp. */
-  readonly ensuredImages: Set<string>;
+  /** Services whose image this bringUp has already ensured, with the id the engine reported. */
+  readonly ensuredImages: Map<string, string | undefined>;
   /** Service and path pairs this bringUp already warned about. */
   readonly warnedVolumes: Set<string>;
 }
@@ -665,6 +666,7 @@ const inspectContainer = Effect.fnUntraced(function* (
       bindSources: inspectBindSources(body),
       networkNames: inspectNetworkNames(body),
       labels: inspectContainerLabels(body),
+      imageId: textField(body, "Image"),
       body,
     };
   }
@@ -676,6 +678,7 @@ const inspectContainer = Effect.fnUntraced(function* (
     networkNames: inspectNetworkNames(body),
     labels: inspectContainerLabels(body),
     imageRef: inspectImageRef(body),
+    imageId: textField(body, "Image"),
     body,
   };
 });
@@ -981,8 +984,10 @@ const prepareCreateImage = (
       deps.options.ensureImage !== undefined &&
       !deps.ensuredImages.has(service.name)
     ) {
-      yield* deps.options.ensureImage({ service, ref: service.artifact.ref, force: false });
-      deps.ensuredImages.add(service.name);
+      deps.ensuredImages.set(
+        service.name,
+        yield* deps.options.ensureImage({ service, ref: service.artifact.ref, force: false }),
+      );
     }
     return { config: yield* createImageConfig(deps, service) };
   });
@@ -1003,12 +1008,42 @@ const withImageVolumes = Effect.fnUntraced(function* (
   return { ...image, volumes: config?.volumes ?? [] };
 });
 
+/**
+ * Fails when the reference no longer names the image whose server version the engine checked against
+ * the data, for example after another terminal pulled a newer tag. The reference stays in the create
+ * request, so this runs before the old container is removed.
+ */
+const requireCheckedImage = (
+  deps: BringUpDeps,
+  service: ServicePlan,
+): Effect.Effect<void, ServiceStartError> => {
+  const checked = service.dataVersion?.series?.imageId;
+  const current = deps.ensuredImages.get(service.name);
+  if (
+    checked === undefined ||
+    current === undefined ||
+    service.artifact?.kind !== "ref" ||
+    sameImageId(checked, current)
+  )
+    return Effect.void;
+  return Effect.fail(
+    podmanFailure(deps, {
+      service,
+      operation: "bringUp.create",
+      message: `${service.artifact.ref} changed while Lando was starting ${service.name}, after its version was checked against the existing data.`,
+      details: { reference: service.artifact.ref, checked, current },
+      remediation: "Run the same command again. Lando checks the new image before it starts the service.",
+    }),
+  );
+};
+
 const prepareServiceImage = (
   deps: BringUpDeps,
   plan: AppPlanBase,
   service: ServicePlan,
 ): Effect.Effect<PreparedServiceImage, ProviderError> =>
   prepareCreateImage(deps, service).pipe(
+    Effect.tap(() => requireCheckedImage(deps, service)),
     Effect.flatMap((image) => withImageVolumes(deps, plan, service, image)),
   );
 
@@ -1204,7 +1239,11 @@ const createContainer = Effect.fnUntraced(function* (
         producedImageMissing(deps.options.ctx, String(service.name), service.artifact.ref),
       );
     }
-    yield* deps.options.ensureImage({ service, ref: service.artifact.ref, force: true });
+    deps.ensuredImages.set(
+      service.name,
+      yield* deps.options.ensureImage({ service, ref: service.artifact.ref, force: true }),
+    );
+    yield* requireCheckedImage(deps, service);
     // A forced pull can replace the image configuration.
     preparedImage = yield* withImageVolumes(deps, plan, service, {
       config: yield* createImageConfig(deps, service),
@@ -2107,7 +2146,7 @@ const bringUpDeps = (api: EngineHttpApi, options: BringUpOptions, plan: AppPlanB
   networkIds: new Map(),
   startExits: new Map(),
   redactor: redactorFor(options.ctx),
-  ensuredImages: new Set(),
+  ensuredImages: new Map(),
   warnedVolumes: new Set(),
 });
 
@@ -2976,7 +3015,7 @@ export const prepareEphemeralServiceRun = Effect.fn("RuntimeProvider.prepareEphe
     networkIds: new Map(),
     startExits: new Map(),
     redactor: redactorFor(options.ctx),
-    ensuredImages: new Set(),
+    ensuredImages: new Map(),
     warnedVolumes: new Set(),
   };
   // Before a volume is created: a missing secret must leave nothing behind.

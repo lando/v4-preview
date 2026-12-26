@@ -20,6 +20,10 @@ test.each([
     { kind: "persisted", target: "/root" },
   ],
   [
+    { type: "mariadb", image: "mariadb:10.3" },
+    { kind: "persisted", target: "/root" },
+  ],
+  [
     { type: "mariadb:11.4", user: "nobody:staff" },
     { kind: "not-persisted", reason: "undeclared-user", user: "nobody" },
   ],

@@ -316,3 +316,24 @@ test.each(["volume", "container"] as const)(
     });
   },
 );
+
+test("what a container proved before its removal identifies a volume that carries no labels", async () => {
+  const f = makeFixture();
+  const before = await f.prove({ kind: "none" });
+  if (before.kind !== "quiet") throw new Error("expected quiet");
+  const { identity } = before;
+  const unlabelled = (found: VolumeIdentity): Partial<QuietVolumeProvider> => ({
+    locateVolume: () =>
+      Effect.succeed({
+        nativeName: found.nativeName,
+        coordinationKey: found.coordinationKey,
+        presence: "present",
+        identity: { ...found, origin: "adopted" },
+      }),
+  });
+  const occupant = { kind: "none", proven: identity } as const;
+
+  expect((await f.prove(occupant, unlabelled(identity))).kind).toBe("quiet");
+  expect(await f.prove({ kind: "none" }, unlabelled(identity))).toMatchObject({ reason: "unproven-volume" });
+  expect((await f.prove(occupant, unlabelled({ ...identity, generation: "gen-2" }))).kind).toBe("refused");
+});

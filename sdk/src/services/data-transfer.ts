@@ -27,6 +27,7 @@ import type {
   VolumeSnapshotArtifact,
 } from "../schema/index.ts";
 import type { VolumeIdentity } from "../schema/volume-identity.ts";
+import type { VolumeFill } from "./provider.ts";
 import type { VolumeInitialization } from "./volume-initialization.ts";
 
 export type DataMoverError =
@@ -105,6 +106,25 @@ export class DataMover extends Context.Service<
         readonly onCommit?: () => void;
       },
     ) => Effect.Effect<void, DataMoverError | E, Scope.Scope | R>;
+    /**
+     * Replace the contents of an existing volume with what a version migration writes into a staging
+     * directory inside it, as one publication: the volume keeps its identity, and its contents stay
+     * unless `fill` succeeds and `beforeCommit` passes. Refuses a volume other than
+     * `expectedGeneration`. `onCommitting` runs right before the contents start to change, so any
+     * failure without it leaves them as they were. `onCommit` observes that the volume holds the new
+     * data, even if the caller fails or is interrupted before return. A failure after `onCommitting`
+     * without it proves nothing either way; the next activation finishes or discards the replacement.
+     */
+    readonly upgradeVolume: <E, R, CommitE = never, CommitR = never>(
+      target: VolumeRef,
+      fill: VolumeFill<E, R>,
+      opts: {
+        readonly expectedGeneration: string;
+        readonly beforeCommit?: Effect.Effect<void, CommitE, CommitR>;
+        readonly onCommitting?: Effect.Effect<void>;
+        readonly onCommit?: () => void;
+      },
+    ) => Effect.Effect<void, DataMoverError | E | CommitE, Scope.Scope | R | CommitR>;
     readonly listSnapshots: (
       filter: SnapshotFilter,
     ) => Effect.Effect<ReadonlyArray<SnapshotInfo>, DataMoverError>;

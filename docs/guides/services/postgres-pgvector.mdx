@@ -42,7 +42,7 @@ Each `db` line has a job:
 
 Lando sets `PGDATA` to `/var/lib/postgresql/data` and mounts the service's `lando-<data-name>--<service>--postgresql-data` volume there for every supported Postgres major, including 18 and 19. You don't need an environment override for this image.
 
-Use a fresh app for this example. Changing an existing database's image from another Postgres major does not upgrade its files. Export the data before changing the major, then restore into a fresh volume.
+A fresh app is the shortest way through this example. If `db` already holds data from an older Postgres major, Lando moves it to 18 on the next start. See [Change the Postgres version](#change-the-postgres-version).
 
 ## Start and check the server
 
@@ -166,7 +166,7 @@ Don't import this dump back into the populated sample database unless you've cle
 
 ## Rebuild without losing rows
 
-With the same app and Postgres major, `lando rebuild -y` and `lando destroy --keep-data` followed by `lando start` preserve the named database volume. Check the table after rebuilding:
+`lando rebuild -y` and `lando destroy --keep-data` followed by `lando start` preserve the named database volume. Check the table after rebuilding:
 
 ```sh
 lando rebuild -y
@@ -180,6 +180,14 @@ lando storage:reset -s db -y
 ```
 
 The new database has no `vector` extension or tables until you create them or import a dump. See [Give one service fresh storage](../tutorial/app-lifecycle.mdx#give-one-service-fresh-storage).
+
+## Change the Postgres version
+
+Set `type:` and the image's `pg` tag to the newer major, then run `lando start`. Lando reads the version from the image, saves a restore point, and moves the data, the same way it does for the stock image. Your `vector` columns and indexes come across, and the extension arrives at the version the new image ships.
+
+The move works in the other direction too: an app on stock `postgres:17` can change to `type: postgres:18` with `image: pgvector/pgvector:pg18` in one step. Going from a pgvector image to one without the extension doesn't work while a database still uses `vector`. Lando stops with `ServiceDataMigrationError`, leaves the data unchanged, and keeps the old database running.
+
+[Change versions](./postgres.mdx#change-versions) covers what the move keeps, how to go back, and each refusal.
 
 ## Check the Landofile config
 

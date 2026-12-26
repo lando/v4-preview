@@ -135,6 +135,7 @@ const launchSelectedStart = Effect.fnUntraced(function* (
                 record,
                 pendingStart,
                 prepareUpgrade: admitted.prepareUpgrade,
+                openData: admitted.openData,
                 prepareGpgHome,
                 notices: { created: false },
                 ...(resetOptions === undefined ? {} : { reset: resetOptions }),

@@ -3,6 +3,7 @@ import { CommandWarnings } from "@lando/engine/services/command-warnings";
 import { createStandaloneRedactor } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import {
+  DATABASE_NEXT_STEP_CONTEXT_KEY,
   type ProjectedFailure,
   annotateFailureContext,
   annotateFailureRole,
@@ -448,4 +449,14 @@ test.each([
   } else {
     expect(error.remediation).toBe(internalErrorRemediation);
   }
+});
+
+test("a cancel after a database restore names its next step instead of running it again", () => {
+  const cause = annotateFailureContext(Cause.interrupt(), {
+    [DATABASE_NEXT_STEP_CONTEXT_KEY]: "Run `lando start` to start the database.",
+  });
+  expect(commandFailureOutcome(cause).error).toMatchObject({
+    _tag: "CommandInterruptedError",
+    remediation: "Run `lando start` to start the database.",
+  });
 });
