@@ -191,7 +191,7 @@ describe("lando init Drupal recipe", () => {
     });
   });
 
-  test("Drupal 12 with default PHP promotes PHP to 8.5 without compatibility notices", async () => {
+  test("Drupal 12 with default PHP and MariaDB writes PHP 8.5 without compatibility notices", async () => {
     await withTempDir(async (dir) => {
       const result = await run(
         [

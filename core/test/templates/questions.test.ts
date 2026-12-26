@@ -873,11 +873,11 @@ questions:
 
   // Dropping drupal statically resolves its default ("11") so php/database constraints stay valid.
   expect(Result.getOrThrow(await run(dropDrupal, {})).root.scopes?.answers).toMatchObject({
-    php: "8.4",
+    php: "8.5",
     database: "mariadb:11.4",
   });
 
-  // Dropping php hides its constraint from describe, dynamically resolves promoted php=8.5 when drupal=12,
+  // Dropping php hides its constraint from describe, dynamically resolves dropped php against drupal,
   // and enforces composer's options.php constraint against that effective php default.
   const dropPhp = await Effect.runPromise(loadTemplate(dropPhpDir, root, root));
   const dropPhpDesc = await Effect.runPromise(describeTemplateQuestions(dropPhp));
@@ -895,10 +895,72 @@ questions:
     promptName: "composer",
     issue: expect.stringContaining('Composer "2.7.7" cannot run on PHP 8.5.'),
   });
+
+  // Also verify dynamic promotion of a dropped option whose unpromoted default (8.4) allows composer 2.7.7
+  // while its promoted default (8.5) rejects it.
+  const dynamicDropDir = join(root, "dynamic-drop-php");
+  mkdirSync(join(dynamicDropDir, "parent"), { recursive: true });
+  writeFileSync(
+    join(dynamicDropDir, "parent", "template.yml"),
+    `id: legacy-php-parent
+title: Legacy PHP Parent
+description: Inline recipe defaulting to PHP 8.4 and promoting to 8.5 for major 12
+version: 1.0.0
+lando:
+  recipe:
+    id: legacy-php-recipe
+    title: Legacy PHP Recipe
+    description: Tests dynamic promotion of dropped php
+    version: 1.0.0
+    options:
+      major:
+        type: { kind: enum, values: ["11", "12"] }
+        default: "11"
+        prompt: { message: "Major" }
+      php:
+        type: { kind: enum, values: ["8.4", "8.5"] }
+        default: "8.4"
+        constraints:
+          - when: '{{ eq(options.major, "12") }}'
+            exclude: ["8.4"]
+            message: "Major 12 needs PHP 8.5."
+        prompt: { message: "PHP" }
+      composer:
+        type: { kind: enum, values: ["2", "2.7.7"] }
+        default: "2"
+        constraints:
+          - when: '{{ eq(options.php, "8.5") }}'
+            exclude: ["2.7.7"]
+            message: 'Composer "2.7.7" cannot run on PHP {{ options.php }}.'
+        prompt: { message: "Composer" }
+    config:
+      lando: "^4"
+`,
+  );
+  writeFileSync(
+    join(dynamicDropDir, "template.yml"),
+    `id: legacy-php-drop
+title: Legacy PHP Drop
+description: Drops php from legacy-php-parent
+version: 1.0.0
+extends: ./parent
+questions:
+  - name: php
+    drop: true
+`,
+  );
+  const dynamicDropPhp = await Effect.runPromise(loadTemplate(dynamicDropDir, root, root));
   expect(
-    Result.getOrThrow(await run(dropPhp, { drupal: "11", composer: "2.7.7" })).root.scopes?.answers,
+    Result.getOrThrow(Result.flip(await run(dynamicDropPhp, { major: "12", composer: "2.7.7" }))),
   ).toMatchObject({
-    drupal: "11",
+    _tag: "PromptValidationError",
+    promptName: "composer",
+    issue: expect.stringContaining('Composer "2.7.7" cannot run on PHP 8.5.'),
+  });
+  expect(
+    Result.getOrThrow(await run(dynamicDropPhp, { major: "11", composer: "2.7.7" })).root.scopes?.answers,
+  ).toMatchObject({
+    major: "11",
     composer: "2.7.7",
   });
 });

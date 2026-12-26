@@ -3,9 +3,9 @@ import type { InlineFileMount } from "./_inline-mounts.ts";
 import { phpPinnedFileAcquisition } from "./php-file-acquisition.ts";
 
 export const PHP_WP_CLI = {
-  version: "2.12.0",
-  sha256: "ce34ddd838f7351d6759068d09793f26755463b4a4610a5a5c0a97b68220d85c",
-  url: "https://github.com/wp-cli/wp-cli/releases/download/v2.12.0/wp-cli-2.12.0.phar",
+  version: "3.0.1",
+  sha256: "9fa301a5a49818abc77f5a0c70656978487cefc53150c1abc3ac2562d733a161",
+  url: "https://github.com/wp-cli/wp-cli/releases/download/v3.0.1/wp-cli-3.0.1.phar",
 } as const;
 
 export const PHP_WP_CLI_STEP: ServiceBuildStepIntent = {

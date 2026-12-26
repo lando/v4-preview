@@ -26,7 +26,7 @@ lando wp-install --title="My Site" --admin_user=admin --admin_email=admin@exampl
 
 WP-CLI prints the generated admin password once, so save it. `lando info` prints the app's HTTPS URL. Add `/wp/wp-admin/` to it to sign in. HTTP requests redirect to HTTPS.
 
-`--yes` uses PHP 8.4, no Redis cache, and no scheduled cron. Pass `--answer` to change those. After init, change an answer under `recipe.options` in `.lando.yml` and run `lando restart`. See [Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/). Bedrock needs PHP 8.3 or newer, so `--answer=php=8.2` is rejected.
+`--yes` uses PHP 8.5, no Redis cache, and no scheduled cron. Pass `--answer` to change those. After init, change an answer under `recipe.options` in `.lando.yml` and run `lando restart`. See [Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/). Bedrock needs PHP 8.3 or newer, so `--answer=php=8.2` is rejected.
 
 Lando writes the database host, name, and user and `WP_ENV=development` into a block of `.env`. `DB_PASSWORD`, `WP_HOME`, and `WP_SITEURL` stay in the `appserver` environment, so the site URL always matches the one Lando publishes.
 

@@ -7,11 +7,11 @@ recipe:
   options:
     composer: "2"
     database: postgres:18
-    php: "8.4"
+    php: "8.5"
     redis: false
     webroot: public
   producer:
-    contentDigest: sha256:a7b40048bf1d5988711e36b3a38a04c1bd03430bd6dca985d9f85dd64e361934
+    contentDigest: sha256:74e805c7b2c5aa3f95b6a85a29f3e675036a062549840675c97db61e77534229
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-symfony"
     recipeId: symfony

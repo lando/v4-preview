@@ -8,6 +8,7 @@ import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import { metaRecipesValidateSpec } from "../../src/cli/command-specs/meta-recipes.ts";
 import type { RecipesValidateResult } from "../../src/cli/commands/recipes.ts";
 import { renderBuiltInHumanResult } from "../../src/cli/human-result-render.ts";
+import { DEFAULT_PHP_VERSION } from "../../src/recipes/builtin/source-php.ts";
 import { type RunResult, runSource } from "./subprocess-support.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
@@ -89,7 +90,7 @@ describe("meta:recipes:describe", () => {
       result: {
         id: "lamp",
         prompts: expect.arrayContaining([
-          expect.objectContaining({ name: "php", default: "8.4" }),
+          expect.objectContaining({ name: "php", default: DEFAULT_PHP_VERSION }),
           expect.objectContaining({ name: "composer", default: "2" }),
         ]),
       },
@@ -360,7 +361,9 @@ describe("meta:recipes:validate", () => {
     const variants = (envelope.result as { variants: ReadonlyArray<{ answers: Record<string, unknown> }> })
       .variants;
     expect(variants.some(({ answers }) => answers.php === "8.5" && answers.composer === "2.7.7")).toBe(false);
-    expect(variants.some(({ answers }) => answers.php === "8.5" && answers.composer === "2")).toBe(true);
+    expect(variants.some(({ answers }) => answers.php === "8.6" && answers.composer === "2.7.7")).toBe(false);
+    expect(variants.some(({ answers }) => answers.php === "8.6" && answers.composer === "2")).toBe(true);
+    expect(variants.some(({ answers }) => answers.php === "8.4" && answers.composer === "2.7.7")).toBe(true);
   }, 60_000);
 
   test("flags a recipe whose combined constraints leave zero choices for a reachable answer", async () => {

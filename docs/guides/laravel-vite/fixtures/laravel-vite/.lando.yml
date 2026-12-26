@@ -7,13 +7,13 @@ recipe:
   options:
     composer: "2"
     database: mariadb:11.4
-    php: "8.4"
+    php: "8.5"
     redis: false
     scheduler: false
     webroot: public
     worker: false
   producer:
-    contentDigest: sha256:810c21ee8987ad75737cf3798b59aa2f25555b5f239aca8b65863bab3855870f
+    contentDigest: sha256:e026052c853c4f847c542148f138d5b9020516715e26a6e30bc772fbb3764b93
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-laravel"
     recipeId: laravel

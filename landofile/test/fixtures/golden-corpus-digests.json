@@ -1290,7 +1290,7 @@
     },
     {
       "fixture": "docs/guides/laravel-vite/fixtures/laravel-vite",
-      "digest": "382eaa2c64fcdbee946a14eaef26c16c8d76edfd26d1a9c467228e2bc838a159"
+      "digest": "984dddb59da150ace33604994e7f2d7d977abe15ac2b9ffde406c329fb78edef"
     },
     {
       "fixture": "docs/guides/list-and-info/fixtures/scratch-info-web",
@@ -1813,7 +1813,7 @@
     },
     {
       "fixture": "docs/guides/php-ffmpeg-worker/fixtures/ffmpeg-demo",
-      "digest": "9a6d8324335ff63adfd426d537e12d3e1db9f78ee2b666c1c9b1ce0b76d73bf8"
+      "digest": "9e79a379d258e7625669d997634dd9d64f25018d812a0555148eca648832e152"
     },
     {
       "fixture": "docs/guides/php-security-updates/fixtures/php-patch-demo",
@@ -2347,7 +2347,7 @@
     },
     {
       "fixture": "docs/guides/symfony-messenger/fixtures/symfony-messenger",
-      "digest": "b90dbc1260ad3b6c9e1ca409eb56ddb80f818bf82dfa2f978c2aaf55119d4466"
+      "digest": "2caa805001c986093d2791ecc32637d47520e0d0e295c40f109ea84778eba8bd"
     },
     {
       "fixture": "docs/guides/task-events/fixtures/bracket-starts-target",
@@ -2542,7 +2542,7 @@
     },
     {
       "fixture": "docs/guides/wordpress-multisite/fixtures/wp-network",
-      "digest": "f5d3d384fc4943f27ab68f3e03469619fb0afae4f5e86ed42f6e7bbe4b9fcf30"
+      "digest": "10c1c736ba31bfdeb20d6d45d31de97338466512fcdfbd8e1aedd5b1f89d65bb"
     },
     {
       "fixture": "docs/guides/wordpress-vite/fixtures/wordpress-vite",
