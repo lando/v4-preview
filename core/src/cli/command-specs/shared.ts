@@ -32,6 +32,7 @@ export const configWriteOptionsFromInput = <F extends ResultFormat>(
   const selected = commandResultFormat(input);
   const format = options.formats.find((candidate) => candidate === selected) ?? options.defaultFormat;
   const path = stringFlag(flags, "path");
+  const valueFile = stringFlag(flags, "value-file");
   const editor = stringFlag(flags, "editor");
   return {
     ...(subcommand === undefined || subcommand.length === 0 ? {} : { subcommand }),
@@ -40,6 +41,7 @@ export const configWriteOptionsFromInput = <F extends ResultFormat>(
     ...(type === undefined ? {} : { type }),
     ...(format === undefined ? {} : { format }),
     ...(path === undefined ? {} : { path }),
+    ...(valueFile === undefined ? {} : { valueFile }),
     ...(editor === undefined ? {} : { editor }),
     ...(booleanFlag(flags, "dry-run") ? { dryRun: true } : {}),
   };

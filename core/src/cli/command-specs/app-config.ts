@@ -40,6 +40,7 @@ import {
 import { renderTranslateDiagnostics } from "../commands/app-config-translate-output";
 import { presentConfigKeyDescription } from "../commands/config-key-render";
 import { withMaskedSelection } from "../commands/config-redaction";
+import { resolveConfigSetValue } from "../commands/config-value-file";
 import { runAppConfig } from "../config-command-runtime";
 import { maskedResultText } from "../diagnostic-report";
 import { extractSpecFlags } from "../spec/command-boundary";
@@ -61,7 +62,17 @@ export const appConfigOptionsFromInput = (input: unknown): AppConfigOptions => {
 export const appConfigSpec: LandoCommandSpec<AppConfigResult> = withMaskedSelection<AppConfigResult>({
   ...builtInMeta("app:config"),
   resultSchema: AppConfigResultSchema,
-  run: (input) => runAppConfig(appConfigOptionsFromInput(input)),
+  run: Effect.fnUntraced(function* (input: unknown) {
+    const options = appConfigOptionsFromInput(input);
+    const resolved = yield* resolveConfigSetValue(options, {
+      command: "app:config",
+      label: "app:config",
+      subcommand: options.subcommand ?? "view",
+      key: options.key,
+      path: options.path,
+    });
+    return yield* runAppConfig(resolved);
+  }),
   documentOutput: {
     format: "yaml",
     reason:
@@ -228,7 +239,17 @@ const makeAppConfigVerbSpec = (
     ...builtInMeta(`app:config:${subcommand}`),
     resultSchema: AppConfigResultSchema,
     redactionTokens: appConfigRedactionTokens,
-    run: (input) => runAppConfig({ ...appConfigOptionsFromInput(input), subcommand }),
+    run: Effect.fnUntraced(function* (input: unknown) {
+      const options = appConfigOptionsFromInput(input);
+      const resolved = yield* resolveConfigSetValue(options, {
+        command: `app:config:${subcommand}`,
+        label: "app:config",
+        subcommand,
+        key: options.key,
+        path: options.path,
+      });
+      return yield* runAppConfig({ ...resolved, subcommand });
+    }),
     render: (result, input) =>
       presentAppConfigResult(result, appConfigOptionsFromInput(input).format ?? "table", false),
   });

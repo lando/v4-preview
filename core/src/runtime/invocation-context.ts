@@ -3,8 +3,9 @@ import type { PendingApprovals } from "@lando/engine/project-approval/store";
 import type { ColdConfigSnapshot } from "@lando/paths";
 import type { RendererIO } from "@lando/renderer/io";
 import { createStdioRendererIO } from "@lando/renderer/io";
+import type { CommandInputValidationError, CommandStdioError } from "@lando/sdk/errors";
 import type { LandoEvent, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { Context, type Layer } from "effect";
+import { Context, type Exit, type Layer } from "effect";
 
 export type AuthoringPhase = "kit-payload" | "kit-materialization";
 
@@ -31,6 +32,15 @@ export interface CliInvocationContext {
   readonly projectApprovalPrompt?: NonNullable<typeof ProjectApprovalPrompt.Service>;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly io: RendererIO;
+  /**
+   * A config `set --value-file -` value whose stdin read the dispatcher
+   * started before bootstrap (see `startConfigStdinCapture`); the command
+   * spec awaits it instead of attaching a reader after plugin bootstrap.
+   * It settles as an `Exit`, never a rejection, so an aborted capture keeps
+   * its interrupt cause instead of collapsing into a generic error the
+   * awaiting command could mistake for an unreadable value.
+   */
+  readonly configStdinValue?: Promise<Exit.Exit<string, CommandInputValidationError | CommandStdioError>>;
   readonly setExitCode: (code: number) => void;
   readonly providerRegistry?: Layer.Layer<RuntimeProviderRegistry>;
   readonly serviceLayers?: ReadonlyArray<Layer.Layer<never, unknown>>;
