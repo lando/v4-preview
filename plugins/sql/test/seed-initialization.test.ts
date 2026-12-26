@@ -23,7 +23,10 @@ const input = { action: "seed", file: "dump.sql.gz" } as const;
 
 test("seed failure persists quarantine and refuses another claim", async () => {
   const harness = setup();
-  const deps = { ...harness.deps, transfer: () => Effect.fail(new Error("import failed")) };
+  const deps = {
+    ...harness.deps,
+    prepareServiceTransfer: harness.prepareWithDelivery(() => Effect.fail(new Error("import failed"))),
+  };
   const exit = await Effect.runPromiseExit(executeDbCommand(deps, input));
   expect(Exit.isFailure(exit)).toBe(true);
   const volume = await Effect.runPromise(harness.deps.inspectVolume("database", "sql-app_database_data"));
@@ -117,7 +120,9 @@ test("interruption after claim persists failed quarantine", async () => {
         executeDbCommand(
           {
             ...harness.deps,
-            transfer: () => Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
+            prepareServiceTransfer: harness.prepareWithDelivery(() =>
+              Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
+            ),
           },
           input,
         ),

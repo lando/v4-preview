@@ -126,6 +126,9 @@ describe("family command builders", () => {
 
   test("mysql dump uses restore-oriented mysqldump flags without -p", () => {
     expect(dumpCommand("mysql", creds)).toEqual([
+      "sh",
+      "-c",
+      expect.any(String),
       "mysqldump",
       "-h",
       "127.0.0.1",
@@ -139,30 +142,40 @@ describe("family command builders", () => {
       "--max-allowed-packet=1G",
       "--set-gtid-purged=OFF",
       "--no-tablespaces",
+      "--skip-compact",
+      "--comments",
+      "--set-charset",
+      "--routines",
       "--",
       "appdb",
     ]);
   });
 
   test("mariadb dump uses restore-oriented dump flags without GTID", () => {
-    expect(dumpCommand("mariadb", creds)).toEqual(
-      mysqlFamilyToolArgv("mariadb", "dump", [
-        "-h",
-        "127.0.0.1",
-        "-P",
-        "43210",
-        "-u",
-        "alice",
-        "--skip-ssl-verify-server-cert",
-        "--default-character-set=utf8mb4",
-        "--single-transaction",
-        "--quick",
-        "--max-allowed-packet=1G",
-        "--no-tablespaces",
-        "--",
-        "appdb",
-      ]),
-    );
+    expect(dumpCommand("mariadb", creds)).toEqual([
+      "sh",
+      "-c",
+      expect.any(String),
+      "mariadb-dump",
+      "-h",
+      "127.0.0.1",
+      "-P",
+      "43210",
+      "-u",
+      "alice",
+      "--skip-ssl-verify-server-cert",
+      "--default-character-set=utf8mb4",
+      "--single-transaction",
+      "--quick",
+      "--max-allowed-packet=1G",
+      "--no-tablespaces",
+      "--skip-compact",
+      "--comments",
+      "--set-charset",
+      "--routines",
+      "--",
+      "appdb",
+    ]);
   });
 
   test("states the loopback TLS choice for mariadb clients only", () => {

@@ -10,6 +10,7 @@ import { spec as seedSpec } from "../src/commands/seed.ts";
 import { executeDbCommand } from "../src/execute.ts";
 import { dumpCommand } from "../src/families.ts";
 import { cleanupSqlTestDeps, makeSqlTestDeps, refuseConfirmation } from "./support/fakes.ts";
+import { MYSQL_DEFAULTS_STATEMENT, MYSQL_NATIVE_HEADER } from "./support/mysql-export.ts";
 
 afterEach(cleanupSqlTestDeps);
 
@@ -47,7 +48,16 @@ describe("db dump stdio", () => {
 
   test("exports exact bytes including a registered secret and invalid UTF-8 through granted stdout", async () => {
     // Given: payload mixes a secret substring and invalid UTF-8 bytes.
-    const payload = Uint8Array.from([...new TextEncoder().encode(`dump:${SECRET}:`), 0xff, 0xfe, 0x00]);
+    const encode = (text: string) => new TextEncoder().encode(text);
+    const body = Uint8Array.from([
+      ...encode(`INSERT INTO t VALUES ('${SECRET}:`),
+      0xff,
+      0xfe,
+      0x00,
+      ...encode("');\n-- Dump completed on 2026-12-25 00:00:00\n"),
+    ]);
+    const payload = Uint8Array.from([...encode(MYSQL_NATIVE_HEADER), ...body]);
+    const expected = Uint8Array.from([...encode(MYSQL_NATIVE_HEADER + MYSQL_DEFAULTS_STATEMENT), ...body]);
     const chunks: Uint8Array[] = [];
     const harness = makeSqlTestDeps({ password: SECRET, readPayload: payload });
     // When
@@ -66,9 +76,9 @@ describe("db dump stdio", () => {
     if (!Exit.isSuccess(exit)) return;
     expect(exit.value.file).toBe("-");
     expect(exit.value.accelerated).toBe(false);
-    expect(exit.value.sizeBytes).toBe(payload.byteLength);
+    expect(exit.value.sizeBytes).toBe(expected.byteLength);
     const written = Uint8Array.from(chunks.flatMap((chunk) => [...chunk]));
-    expect(written).toEqual(payload);
+    expect(written).toEqual(expected);
     expect(harness.transfers()).toEqual([]);
     expect(harness.reads()).toHaveLength(1);
     const from = harness.reads()[0];
@@ -84,7 +94,9 @@ describe("db dump stdio", () => {
     "export - --compression=%s compresses the stream on the host",
     async (compression) => {
       // Given
-      const payload = new TextEncoder().encode("-- MySQL dump\nCREATE TABLE t (id int);\n".repeat(2000));
+      const encode = (text: string) => new TextEncoder().encode(text);
+      const body = `${"INSERT INTO t VALUES (1);\n".repeat(2000)}-- Dump completed\n`;
+      const payload = encode(MYSQL_NATIVE_HEADER + body);
       const chunks: Uint8Array[] = [];
       const harness = makeSqlTestDeps({ password: SECRET, readPayload: payload });
       // When
@@ -103,7 +115,7 @@ describe("db dump stdio", () => {
       if (!Exit.isSuccess(exit)) throw new Error(`export failed: ${Cause.pretty(exit.cause)}`);
       const written = Uint8Array.from(chunks.flatMap((chunk) => [...chunk]));
       const decoded = compression === "gzip" ? Bun.gunzipSync(written) : Bun.zstdDecompressSync(written);
-      expect(new Uint8Array(decoded)).toEqual(payload);
+      expect(new Uint8Array(decoded)).toEqual(encode(MYSQL_NATIVE_HEADER + MYSQL_DEFAULTS_STATEMENT + body));
       expect(exit.value.sizeBytes).toBe(written.byteLength);
     },
   );
@@ -116,7 +128,10 @@ describe("db dump stdio", () => {
       ...harness.deps,
       read: () =>
         // A large first chunk makes the compressor emit output before the source stalls.
-        Stream.make(Uint8Array.from({ length: 1 << 20 }, (_, index) => (index * 2_654_435_761) >>> 24)).pipe(
+        Stream.make(
+          new TextEncoder().encode(MYSQL_NATIVE_HEADER),
+          Uint8Array.from({ length: 1 << 20 }, (_, index) => (index * 2_654_435_761) >>> 24),
+        ).pipe(
           Stream.concat(Stream.never),
           Stream.ensuring(
             Effect.sync(() => {
@@ -214,7 +229,7 @@ describe("db dump stdio", () => {
       let workingPath = "";
       const deps = {
         ...harness.deps,
-        transfer: (spec: Parameters<typeof harness.deps.transfer>[0]) =>
+        prepareServiceTransfer: harness.prepareWithDelivery((spec) =>
           Effect.gen(function* () {
             if (spec.from._tag === "hostPath") {
               workingPath = spec.from.path;
@@ -223,8 +238,9 @@ describe("db dump stdio", () => {
               expect(spec.from.trusted).toBe(true);
               expect(spec.from.path).not.toBe("-");
             }
-            return yield* harness.deps.transfer(spec);
+            return yield* harness.deliver(spec);
           }),
+        ),
       };
       // When
       const exit = await run(deps, {
@@ -250,13 +266,14 @@ describe("db dump stdio", () => {
     let stagedBytes: Uint8Array | undefined;
     const deps = {
       ...harness.deps,
-      transfer: (spec: Parameters<typeof harness.deps.transfer>[0]) =>
+      prepareServiceTransfer: harness.prepareWithDelivery((spec) =>
         Effect.gen(function* () {
           if (spec.from._tag === "hostPath") {
             stagedBytes = new Uint8Array(readFileSync(spec.from.path));
           }
-          return yield* harness.deps.transfer(spec);
+          return yield* harness.deliver(spec);
         }),
+      ),
     };
     // When
     const exit = await run(deps, {

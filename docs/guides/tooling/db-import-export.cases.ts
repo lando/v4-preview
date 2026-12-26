@@ -376,6 +376,156 @@ DELIMITER ;
       }),
   },
   {
+    id: "gzip-export-preserves-routine-defaults",
+    reason:
+      "A direct seed can retry after an unreadable source dump. Direct seed and gzip export both carry routines and database defaults across MySQL apps (#3980).",
+    tags: ["sql", "collation"],
+    layer: "e2e",
+    timeout: 600_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        type App = "source" | "target";
+        const root = (app: App) => join(context.testDir, app);
+        const run = (app: App, argv: ReadonlyArray<string>) =>
+          context.runCli(argv, { cwd: root(app) }).pipe(
+            Effect.map((result) => {
+              expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+              return result.stdout.trim();
+            }),
+          );
+        const query = (app: App, sql: string) =>
+          run(app, ["exec", app, "--", "mysql", `-u${app}_user`, "-plando", "-N", "-e", sql, `${app}_db`]);
+
+        for (const app of ["source", "target"] as const) {
+          const landofile = `name: routine-defaults-${app}-${crypto.randomUUID()}
+services:
+  ${app}:
+    type: mysql:8.4
+    creds:
+      user: ${app}_user
+      database: ${app}_db
+`;
+          yield* Effect.promise(async () => {
+            await mkdir(root(app));
+            await Bun.write(join(root(app), ".lando.yml"), landofile);
+          });
+          yield* Effect.addFinalizer(() =>
+            run(app, ["destroy", "--volumes", "--yes", "--format=json"]).pipe(Effect.orDie),
+          );
+          yield* run(app, ["start"]);
+        }
+
+        yield* query("source", "ALTER DATABASE CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+        yield* query(
+          "source",
+          "CREATE TABLE people (name varchar(20)); INSERT INTO people VALUES ('Ada'); " +
+            "CREATE PROCEDURE find_person(IN p varchar(20)) SELECT COUNT(*) FROM people WHERE name = p;",
+        );
+
+        const seed = ["db:seed", "--from-path", "../source", "--from-service", "source", "--format=json"];
+        yield* query(
+          "source",
+          "CREATE TABLE view_source (id int); " +
+            "CREATE VIEW broken_people AS SELECT id FROM view_source; DROP TABLE view_source;",
+        );
+        const failed = yield* context.runCli(seed, { cwd: root("target") });
+        expect(failed.exitCode, failed.stdout + failed.stderr).toBe(1);
+        expect(terminal(failed.stdout).error).toMatchObject({
+          _tag: "DataTransferError",
+          operation: "execStream",
+          reason: "exit",
+          stderrTail: expect.stringContaining("broken_people"),
+        });
+        expect(
+          yield* query(
+            "target",
+            "SELECT @@collation_database, (SELECT COUNT(*) FROM information_schema.TABLES " +
+              "WHERE TABLE_SCHEMA = DATABASE());",
+          ),
+        ).toBe("utf8mb4_0900_ai_ci\t0");
+
+        yield* query("source", "DROP VIEW broken_people");
+        const seeded = terminal(yield* run("target", seed));
+        expect(seeded.result).toMatchObject({
+          seedStatus: "seeded",
+          dumpAdjustments: expect.arrayContaining([{ kind: "definer", count: 1 }]),
+        });
+        expect(yield* query("target", "CALL find_person('ada')")).toBe("1");
+        expect(yield* query("target", "SELECT @@collation_database")).toBe("utf8mb4_unicode_ci");
+
+        // Clear the seed's results so the gzip import can't pass by leaving them in place.
+        yield* query(
+          "target",
+          "DROP PROCEDURE find_person; DROP TABLE people; " +
+            "ALTER DATABASE CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;",
+        );
+        const dump = join(root("source"), "people.sql.gz");
+        yield* run("source", ["db:export", dump, "--service", "source"]);
+        const prefix = yield* Effect.promise(() => Bun.file(dump).slice(0, 2).bytes());
+        expect([...prefix]).toEqual([0x1f, 0x8b]);
+        yield* run("target", ["db:import", dump, "--service", "target", "--yes"]);
+
+        expect(yield* query("target", "CALL find_person('ada')")).toBe("1");
+        expect(
+          yield* query(
+            "target",
+            "CREATE TABLE later_people (name varchar(20)); " +
+              "SELECT TABLE_COLLATION FROM information_schema.TABLES " +
+              "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'later_people';",
+          ),
+        ).toBe("utf8mb4_unicode_ci");
+      }),
+  },
+  {
+    id: "mysql97-export",
+    reason:
+      "Stock MySQL 9.7 exports a row as the app user without a masking-policy permission error (#4278).",
+    tags: ["sql"],
+    layer: "e2e",
+    timeout: 300_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const app = yield* context.fixtures.use("one-db");
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(app, ".lando.yml"),
+            `name: mysql97-export-${crypto.randomUUID()}\nservices:\n  database:\n    type: mysql:9.7\n`,
+          ),
+        );
+        yield* Effect.addFinalizer(() =>
+          context.runCli("lando destroy --volumes --yes --format=json").pipe(
+            Effect.tap((run) => Effect.sync(() => expect(run.exitCode, run.stderr).toBe(0))),
+            Effect.orDie,
+          ),
+        );
+        const started = yield* context.runCli("lando start --format=json");
+        expect(started.exitCode, started.stdout + started.stderr).toBe(0);
+        const inserted = yield* context.runCli([
+          "mysql",
+          "-e",
+          "CREATE TABLE people (id int); INSERT INTO people VALUES (4278);",
+        ]);
+        expect(inserted.exitCode, inserted.stdout + inserted.stderr).toBe(0);
+
+        const exported = yield* context.runCli("lando db:export dump.sql --format=json");
+        expect(exported.exitCode, exported.stdout + exported.stderr).toBe(0);
+        expect(terminal(exported.stdout)).toMatchObject({ ok: true });
+        const clientStderr = exported.stdout
+          .trimEnd()
+          .split("\n")
+          .flatMap((line) => {
+            const frame = decode(line);
+            return frame._tag === "stderr" && typeof frame.chunk === "string" ? [frame.chunk] : [];
+          })
+          .join("");
+        expect(clientStderr + exported.stderr).not.toContain("column_masking_policy");
+
+        const dump = yield* Effect.promise(() => Bun.file(join(app, "dump.sql")).text());
+        expect(dump).toMatch(/INSERT INTO `people` VALUES\s*\(4278\);/u);
+        expect(dump.trimEnd()).toMatch(/\n-- Dump completed(?: on [^\n]*)?$/u);
+      }),
+  },
+  {
     id: "collations-between-mysql-and-mariadb",
     reason:
       "Verify dumps load in both directions with the closest collations and without modes the server lacks or the source database's name, and leave row data alone.",

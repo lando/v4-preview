@@ -1,5 +1,5 @@
 import { SqlDumpIncompleteError } from "@lando/sdk/errors";
-import { Effect } from "effect";
+import { Effect, Stream } from "effect";
 import { makeMongoArchiveTracker } from "./mongo-archive.ts";
 
 export type DumpCompleteness = "complete" | "truncated" | "unrecognized";
@@ -8,6 +8,8 @@ export type DumpCompletenessTracker = {
   readonly verdict: () => DumpCompleteness;
 };
 export type DumpCompletenessRule = () => DumpCompletenessTracker;
+
+export const MYSQL_DUMP_SANDBOX_LINE = /^\/\*M?!999999\\- enable the sandbox mode \*\/ ?\r?\n$/u;
 
 const EDGE_BYTES = 512;
 // Keep one preceding byte to distinguish a whole line from a partial first line.
@@ -75,34 +77,43 @@ export const mongoDumpCompleteness: DumpCompletenessRule = () => {
   };
 };
 
-/** Emptiness is generic; only the target family's tracker judges tool completeness. */
-export const trackDumpCompleteness = (rule: DumpCompletenessRule | undefined) => {
-  const tracker = rule?.();
-  let size = 0;
-  return {
-    push: (chunk: Uint8Array) => {
-      size += chunk.byteLength;
-      tracker?.push(chunk);
-    },
-    requireComplete: (label: string, fromStdin: boolean) => {
-      if (size !== 0 && tracker?.verdict() !== "truncated") return Effect.void;
-      const reason = size === 0 ? "empty" : "truncated";
-      const source = fromStdin ? "the command feeding stdin" : "the dump file";
-      const truncatedRemediation = fromStdin
-        ? "Recreate the dump and check that the export command succeeded (in bash, set -o pipefail), then retry."
-        : "Recreate the dump file and check that the export command succeeded, then retry.";
-      return Effect.fail(
-        new SqlDumpIncompleteError({
-          message:
-            reason === "empty"
-              ? `The dump from ${label} is empty.`
-              : `The dump from ${label} ends before its completion marker, so the tool that wrote it stopped early.`,
-          path: label,
-          reason,
-          remediation:
-            reason === "empty" ? `Check that ${source} produced a dump, then retry.` : truncatedRemediation,
-        }),
-      );
-    },
-  };
+export type DumpCompletionCheck = {
+  readonly label: string;
+  readonly rule: DumpCompletenessRule | undefined;
+  readonly remediation: Readonly<Record<"empty" | "truncated", string>>;
 };
+
+/** Check EOF before reporting success; a failed producer keeps its original cause. */
+export const requireCompleteDump = <E, R>(
+  body: Stream.Stream<Uint8Array, E, R>,
+  { rule, label, remediation }: DumpCompletionCheck,
+): Stream.Stream<Uint8Array, E | SqlDumpIncompleteError, R> =>
+  Stream.suspend(() => {
+    const tracker = rule?.();
+    let size = 0;
+    return body.pipe(
+      Stream.tap((chunk) =>
+        Effect.sync(() => {
+          size += chunk.byteLength;
+          tracker?.push(chunk);
+        }),
+      ),
+      Stream.onEnd(
+        Effect.suspend(() => {
+          if (size !== 0 && tracker?.verdict() !== "truncated") return Effect.void;
+          const reason = size === 0 ? "empty" : "truncated";
+          return Effect.fail(
+            new SqlDumpIncompleteError({
+              message:
+                reason === "empty"
+                  ? `The dump from ${label} is empty.`
+                  : `The dump from ${label} ends before its completion marker, so the tool that wrote it stopped early.`,
+              path: label,
+              reason,
+              remediation: remediation[reason],
+            }),
+          );
+        }),
+      ),
+    );
+  });

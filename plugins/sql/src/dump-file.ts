@@ -17,10 +17,15 @@ import { Effect, Stream } from "effect";
 
 import type { SqlMover } from "./actions.ts";
 import type { DumpCompression } from "./compression.ts";
-import { type DumpAdjuster, adjustDumpStream } from "./dump-adjustments.ts";
-import { type DumpCompletenessRule, trackDumpCompleteness } from "./dump-completeness.ts";
+import type { DumpAdjuster } from "./dump-adjustments.ts";
+import {
+  type DumpCompletenessRule,
+  type DumpCompletionCheck,
+  requireCompleteDump,
+} from "./dump-completeness.ts";
 import { openDumpSource } from "./dump-source.ts";
 import { dumpTransferError } from "./dump-transfer-error.ts";
+import type { ServiceDump } from "./service-dump.ts";
 
 type DumpMiss = "missing" | "unreadable" | "directory";
 
@@ -74,19 +79,12 @@ type ImportDumpInput = {
 };
 
 /**
- * Opens an import or seed dump as plaintext: detects gzip or zstd from its bytes and decompresses,
- * then applies the target family's adjuster. `requireComplete` judges the bytes read so far, so run
- * it once the plaintext has been read to its end. The file itself is never changed.
+ * Opens a host-supplied dump as plaintext, detecting gzip or zstd from its bytes.
+ * The file itself is never changed.
  */
-const openPlaintextDump = Effect.fnUntraced(function* (
-  input: ImportDumpInput & {
-    readonly completeness: DumpCompletenessRule | undefined;
-    readonly adjuster?: DumpAdjuster | undefined;
-  },
-) {
+const openPlaintextDump = Effect.fnUntraced(function* (input: ImportDumpInput) {
   const fromStdin = input.stdin !== undefined;
   const label = fromStdin ? "stdin" : input.file;
-  const tracker = trackDumpCompleteness(input.completeness);
   // The scope owns the source reader: interruption at any point, even mid-peek, waits for the
   // source to cancel (closing the file or releasing stdin) before the import moves on.
   const { compression, body, stream, readFailure } = yield* openDumpSource(input);
@@ -97,17 +95,29 @@ const openPlaintextDump = Effect.fnUntraced(function* (
           try: () => body.pipeThrough(new DecompressionStream(compression)),
           catch: (cause) => decompressError(label, compression, cause),
         });
-  const adjuster = input.adjuster;
-  const adjusted = adjuster === undefined ? plaintext : plaintext.pipeThrough(adjustDumpStream(adjuster));
   return {
     // Only a plain file can be used where it is.
     authored: compression === "none" && !fromStdin,
-    plaintext: stream(adjusted, (cause) => {
-      if (cause instanceof SqlDumpIncompatibleError) return cause;
-      return compression === "none" ? readFailure(cause) : decompressError(label, compression, cause);
-    }).pipe(Stream.tap((chunk) => Effect.sync(() => tracker.push(chunk)))),
-    requireComplete: Effect.suspend(() => tracker.requireComplete(label, fromStdin)),
+    plaintext: stream(plaintext, (cause) =>
+      compression === "none" ? readFailure(cause) : decompressError(label, compression, cause),
+    ),
   };
+});
+
+const hostDumpCompletion = (input: ImportDumpInput, rule?: DumpCompletenessRule): DumpCompletionCheck => ({
+  label: input.stdin === undefined ? input.file : "stdin",
+  rule,
+  remediation:
+    input.stdin === undefined
+      ? {
+          empty: "Check that the dump file contains database data, then retry.",
+          truncated: "Recreate the dump file and check that the export command succeeded, then retry.",
+        }
+      : {
+          empty: "Check that the command feeding stdin produced a dump, then retry.",
+          truncated:
+            "Recreate the dump and check that the export command succeeded (in bash, set -o pipefail), then retry.",
+        },
 });
 
 export type PreparedDumpFile = {
@@ -129,22 +139,42 @@ export const prepareDumpFile = Effect.fn("Sql.prepareDumpFile")(function* (
     readonly privateFileAccess: PrivateFileAccess;
   },
 ) {
-  const dump = yield* openPlaintextDump({ ...input, completeness: undefined });
+  const dump = yield* openPlaintextDump(input);
+  const body = requireCompleteDump(dump.plaintext, hostDumpCompletion(input));
   if (dump.authored && (yield* HostFileScope) === undefined) {
     const hash = new Bun.CryptoHasher("sha256");
-    yield* Stream.runForEach(dump.plaintext, (chunk) => Effect.sync(() => hash.update(chunk)));
-    yield* dump.requireComplete;
+    yield* Stream.runForEach(body, (chunk) => Effect.sync(() => hash.update(chunk)));
     return { path: input.file, digest: hash.digest("hex") } satisfies PreparedDumpFile;
   }
   const staged = yield* stageVerifiedStream({
-    body: dump.plaintext,
+    body,
     transferStagingDir: input.stagingDir,
     prefix: "sql-dump",
     privateFileAccess: input.privateFileAccess,
   }).pipe(mapVerifiedStreamFailures((error) => dumpTransferError("persist", input.stagingDir, error)));
-  yield* dump.requireComplete;
   return { path: staged.path, digest: staged.verified.sha256 } satisfies PreparedDumpFile;
 });
+
+export const adjustDumpStream = <E, R>(
+  body: Stream.Stream<Uint8Array, E, R>,
+  adjuster: DumpAdjuster,
+  completion: DumpCompletionCheck,
+) => {
+  const adjust = (run: () => ReadonlyArray<Uint8Array>) =>
+    Effect.try({
+      try: run,
+      catch: (cause) => {
+        if (cause instanceof SqlDumpIncompatibleError) return cause;
+        throw cause;
+      },
+    });
+  const adjusted = body.pipe(
+    Stream.mapEffect((chunk) => adjust(() => adjuster.push(chunk))),
+    Stream.concat(Stream.fromEffect(adjust(adjuster.end))),
+    Stream.flattenIterable,
+  );
+  return requireCompleteDump(adjusted, completion).pipe(Stream.bufferArray({ capacity: 1 }));
+};
 
 /**
  * Prepares a dump for a database server: the whole dump is read, adjusted, checked for completeness,
@@ -152,23 +182,37 @@ export const prepareDumpFile = Effect.fn("Sql.prepareDumpFile")(function* (
  */
 export const prepareServiceDump = Effect.fn("Sql.prepareServiceDump")(function* (
   mover: Pick<SqlMover, "prepareServiceTransfer">,
-  input: ImportDumpInput & {
-    readonly completeness: DumpCompletenessRule | undefined;
+  input: (
+    | { readonly source: ServiceDump }
+    | (ImportDumpInput & {
+        readonly completeness: DumpCompletenessRule | undefined;
+      })
+  ) & {
     readonly adjuster?: DumpAdjuster | undefined;
     readonly to: ServiceTransferTarget;
   },
 ) {
-  const dump = yield* openPlaintextDump(input);
+  const dump =
+    "source" in input
+      ? { from: { _tag: "stream" as const }, ...input.source }
+      : {
+          from:
+            input.stdin === undefined
+              ? { _tag: "hostPath" as const, path: AbsolutePath.make(input.file), trusted: true }
+              : { _tag: "stream" as const },
+          body: (yield* openPlaintextDump(input)).plaintext,
+          completion: hostDumpCompletion(input, input.completeness),
+        };
+  const body =
+    input.adjuster === undefined
+      ? requireCompleteDump(dump.body, dump.completion)
+      : adjustDumpStream(dump.body, input.adjuster, dump.completion);
   const transfer = yield* mover.prepareServiceTransfer({
-    from:
-      input.stdin === undefined
-        ? { _tag: "hostPath", path: AbsolutePath.make(input.file), trusted: true }
-        : { _tag: "stream" },
-    body: dump.plaintext,
+    from: dump.from,
+    body,
     to: input.to,
     overwrite: true,
   });
-  yield* dump.requireComplete;
   return {
     transfer,
     adjustments: input.adjuster?.adjustments() ?? [],

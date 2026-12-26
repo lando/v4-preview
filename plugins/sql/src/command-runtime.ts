@@ -173,7 +173,6 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
       invocationDirectory,
       hostEnvironment,
       environmentResolver,
-      transfer: (spec) => Effect.scoped(mover.transfer(spec)),
       prepareServiceTransfer: (input) => mover.prepareServiceTransfer(input),
       read: (from) => mover.read(from),
       snapshot: (store, opts) => Effect.scoped(mover.snapshot(store, opts)),
@@ -228,7 +227,11 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
           : registry
               .appliedPlansFor(selector.root, { providerId: activePlan.provider })
               .pipe(Effect.map(([source]) => source)),
-      inspectSource: (target) => provider.inspect(target),
+      inspectSource: (target) => {
+        const mismatch = enginePlacementMismatch({ provider, kind: "user", records: [target.plan] });
+        return mismatch === undefined ? provider.inspect(target) : Effect.fail(mismatch);
+      },
+      execSource: (source) => providerSqlExec(provider, source),
       canonicalizeSourcePath: (path) =>
         Effect.tryPromise({
           try: () => resolveInvocationDirectory(path),

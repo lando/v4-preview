@@ -6,6 +6,7 @@ import { dbInputFromCommand, validateExportCompression } from "../src/command-in
 import { spec as exportSpec } from "../src/commands/export.ts";
 import { executeDbCommand } from "../src/execute.ts";
 import { cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";
+import { MYSQL_DEFAULTS_STATEMENT, MYSQL_NATIVE_HEADER } from "./support/mysql-export.ts";
 
 afterEach(cleanupSqlTestDeps);
 
@@ -123,7 +124,9 @@ describe("export compression level input", () => {
     test(`writes the requested ${compression} level through the export command pipeline`, async () => {
       // Given
       const harness = makeSqlTestDeps({ password: "secret" });
-      const payload = "INSERT INTO items VALUES (1, 'a repeatable database value');\n".repeat(1000);
+      const body = `${"INSERT INTO items VALUES (1, 'a repeatable database value');\n".repeat(1000)}-- Dump completed\n`;
+      const payload = MYSQL_NATIVE_HEADER + body;
+      const plain = MYSQL_NATIVE_HEADER + MYSQL_DEFAULTS_STATEMENT + body;
       const input = dbInputFromCommand("export", {
         argv: [],
         parsedArgv: [],
@@ -131,7 +134,7 @@ describe("export compression level input", () => {
         flags: { "compression-level": exportSpec.flags["compression-level"].parse(String(level)) },
       });
       const expected = await new Response(
-        new Blob([payload]).stream().pipeThrough(new CompressionStream(compression, { level })),
+        new Blob([plain]).stream().pipeThrough(new CompressionStream(compression, { level })),
       ).bytes();
 
       // When
@@ -153,7 +156,7 @@ describe("export compression level input", () => {
         await new Response(
           Bun.file(result.file).stream().pipeThrough(new DecompressionStream(compression)),
         ).text(),
-      ).toBe(payload);
+      ).toBe(plain);
     });
   }
 });
