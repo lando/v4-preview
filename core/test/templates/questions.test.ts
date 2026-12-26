@@ -1066,6 +1066,58 @@ lando:
       promptName: "app.php",
       issue: "Drupal 12 needs PHP 8.5 or newer.",
     });
+
+    // Case 4: Omitted optional authored text/secret questions sharing a statically mapped recipe option name
+    // must remain omitted rather than inheriting the recipe seed.
+    const optionalTextDir = join(root, "optional-text-seed");
+    const optionalSecretDir = join(root, "optional-secret-seed");
+    mkdirSync(optionalTextDir, { recursive: true });
+    mkdirSync(optionalSecretDir, { recursive: true });
+    writeFileSync(
+      join(optionalTextDir, "template.yml"),
+      `id: optional-text-seed
+title: Optional Text Seed
+description: Optional text question sharing statically mapped option name
+version: 1.0.0
+questions:
+  - name: drupal
+    type: text
+    message: Optional note
+    validate:
+      optional: true
+lando:
+  recipe: drupal
+  options:
+    drupal: "12"
+`,
+    );
+    writeFileSync(
+      join(optionalSecretDir, "template.yml"),
+      `id: optional-secret-seed
+title: Optional Secret Seed
+description: Optional secret question sharing statically mapped option name
+version: 1.0.0
+questions:
+  - name: drupal
+    type: secret
+    message: Optional token
+    validate:
+      optional: true
+lando:
+  recipe: drupal
+  options:
+    drupal: "12"
+`,
+    );
+    const optTextLoaded = await Effect.runPromise(loadTemplate(optionalTextDir, root, root));
+    const optTextResolved = Result.getOrThrow(await run(optTextLoaded, {}));
+    expect(Object.hasOwn(optTextResolved.root.scopes?.answers ?? {}, "drupal")).toBe(false);
+    expect(optTextResolved.root.scopes?.answers).toMatchObject({ php: "8.5" });
+
+    const optSecretLoaded = await Effect.runPromise(loadTemplate(optionalSecretDir, root, root));
+    const optSecretResolved = Result.getOrThrow(await run(optSecretLoaded, {}));
+    expect(Object.hasOwn(optSecretResolved.root.secrets, "drupal")).toBe(false);
+    expect(optSecretResolved.root.scopes?.answers).toMatchObject({ php: "8.5" });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

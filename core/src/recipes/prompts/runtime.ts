@@ -205,6 +205,7 @@ export const collectPrompts = async (options: CollectPromptsOptions): Promise<Pr
       }
       const { prompt: effectivePrompt, excluded } = evaluated;
       if (supplied === undefined && canOmitAnswer(effectivePrompt) && (yes || !interactive)) {
+        resolved.delete(effectivePrompt.name);
         cursor += 1;
         continue;
       }

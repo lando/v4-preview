@@ -579,15 +579,19 @@ const resolvePrompts = Effect.fnUntraced(function* (
     const pending = batch;
     batch = [];
     if (pending.length === 0) return;
+    const baseOptions: PromptBatchOptions = {
+      mode: input.mode,
+      yes: input.yes,
+      answers: stringExplicit,
+      cwd: base.destination.path,
+    };
+    const hasConstraints = pending.some(
+      ({ spec }) => spec.constraints !== undefined && spec.constraints.length > 0,
+    );
     const result = yield* interaction
       .promptAll(
         pending.map(({ spec }) => spec),
-        withPriorAnswers({
-          mode: input.mode,
-          yes: input.yes,
-          answers: stringExplicit,
-          cwd: base.destination.path,
-        }),
+        hasConstraints ? withPriorAnswers(baseOptions) : baseOptions,
       )
       .pipe(promptFailure(pending));
     yield* record(pending, result);
@@ -837,18 +841,18 @@ const resolvePrompts = Effect.fnUntraced(function* (
       value,
       origin: usingMapping ? "mapped" : ask ? "input" : "skipped",
     };
+    const standaloneOptions: PromptBatchOptions = {
+      mode: acceptingInput ? input.mode : "non-interactive",
+      yes: canOfferEditor ? false : input.yes,
+      answers: acceptingInput ? stringExplicit : {},
+      cwd: useEditor ? (input.editorCwd ?? base.destination.path) : base.destination.path,
+    };
     const result = yield* interaction
       .promptAll(
         [pending.spec],
-        withPriorAnswers(
-          {
-            mode: acceptingInput ? input.mode : "non-interactive",
-            yes: canOfferEditor ? false : input.yes,
-            answers: acceptingInput ? stringExplicit : {},
-            cwd: useEditor ? (input.editorCwd ?? base.destination.path) : base.destination.path,
-          },
-          constraintScope,
-        ),
+        pending.spec.constraints !== undefined && pending.spec.constraints.length > 0
+          ? withPriorAnswers(standaloneOptions, constraintScope)
+          : standaloneOptions,
       )
       .pipe(promptFailure([pending]));
     yield* record([pending], result);
