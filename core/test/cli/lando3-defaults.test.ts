@@ -751,6 +751,27 @@ test.each(["drupal7", "drupal9", "drupal10"])("%s runs the project's own Drush",
   }
 });
 
+test("a Drupal 7 app's own web server files are mounted for Apache, and get a note each with nginx", async () => {
+  const files = "config: {vhosts: site.conf, server: server.conf}";
+  const apache = await convert({ ".lando.yml": `name: app\nrecipe: drupal7\nconfig: {${files}}\n` });
+  expect(apache.services.appserver).toMatchObject({
+    mounts: [{ source: "site.conf", target: "/etc/apache2/sites-enabled/000-default.conf" }],
+    tls: { cert: false },
+  });
+  const nginx = await convert({
+    ".lando.yml": `name: app\nrecipe: drupal7\nconfig: {via: nginx, ${files}}\n`,
+  });
+  expect(JSON.stringify(nginx.services)).not.toContain(".conf");
+  for (const key of ["vhosts", "server"])
+    expect(nginx.diagnostics.filter(({ keyPath }) => keyPath.join(".") === `config.config.${key}`)).toEqual([
+      expect.objectContaining({
+        kind: "needs-review",
+        message: expect.stringContaining("isn't mounted"),
+        remediation: expect.stringContaining("appserver-nginx"),
+      }),
+    ]);
+});
+
 test("only an app that had Lando 3's own Drush hears about it, once, with the version it used", async () => {
   const about = async (text: string) =>
     (await convert({ ".lando.yml": `name: app\n${text}\n` })).diagnostics.filter(({ message }) =>
