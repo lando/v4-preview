@@ -1,5 +1,6 @@
-import { expect, test } from "bun:test";
-import { chmod, mkdir, mkdtempDisposable, symlink, writeFile } from "node:fs/promises";
+import { expect, spyOn, test } from "bun:test";
+import * as fsPromises from "node:fs/promises";
+import { chmod, mkdir, mkdtempDisposable, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -114,6 +115,62 @@ test("packBuildContext applies ordered dockerignore patterns and preserves tar m
   expect(entries.find((entry) => entry.name === "app-link")).toEqual(
     expect.objectContaining({ type: "2", linkName: "src/app.ts", content: "" }),
   );
+});
+
+test("packBuildContext reads an ignored directory only for what a negation can keep in it", async () => {
+  const root = makeProcessTestDir("lando-build-context-ignored-");
+  const files = [
+    "skipped/file",
+    "cache/a/keep.txt",
+    "cache/a/drop.txt",
+    "cache/b/drop.txt",
+    "deep/x/y/keep.md",
+  ];
+  for (const file of files) {
+    await mkdir(join(root, file, ".."), { recursive: true });
+    await writeFile(join(root, file), file);
+  }
+  await writeFile(
+    join(root, ".dockerignore"),
+    ["skipped", "cache", "!cache/a/keep.txt", "deep/", "!deep/**/*.md"].join("\n"),
+  );
+  // The walk fails on a directory it may not read, unless it never opens it.
+  const unread = [join(root, "skipped"), join(root, "cache/b")];
+  for (const directory of unread) await chmod(directory, 0o000);
+  try {
+    const { entries } = await packBuildContext(root);
+    expect(entries.map(({ name }) => name).sort()).toEqual([
+      ".dockerignore",
+      "cache/a/keep.txt",
+      "deep/x/y/keep.md",
+    ]);
+  } finally {
+    for (const directory of unread) await chmod(directory, 0o755);
+  }
+});
+
+test("packBuildContext leaves out what disappears while it reads, but needs the context itself", async () => {
+  const root = makeProcessTestDir("lando-build-context-vanish-");
+  await writeFile(join(root, "kept"), "kept");
+  await writeFile(join(root, "gone"), "gone");
+  await mkdir(join(root, "gone-directory"));
+  const readdir = fsPromises.readdir;
+  const listed = spyOn(fsPromises, "readdir").mockImplementation((async (
+    path: string,
+    options: { withFileTypes: true },
+  ) => {
+    const entries = await readdir(path, options);
+    await rm(join(root, "gone"), { force: true });
+    await rm(join(root, "gone-directory"), { recursive: true, force: true });
+    return entries;
+  }) as typeof fsPromises.readdir);
+  try {
+    const { entries } = await packBuildContext(root);
+    expect(entries.map(({ name }) => name)).toEqual(["kept"]);
+    await expect(packBuildContext(join(root, "missing"))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    listed.mockRestore();
+  }
 });
 
 test("packBuildContext retains a nested path beyond the name field", async () => {

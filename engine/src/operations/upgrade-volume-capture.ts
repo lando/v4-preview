@@ -10,7 +10,7 @@ import { isIdleRunStatus } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { coordinatedVolume } from "../lifecycle/volume-coordination.ts";
-import { movedDataNotice, requireNoMigrationHelper } from "./data-migration.ts";
+import { requireNoMigrationHelper } from "./data-migration.ts";
 import { judgeDataVersion } from "./data-version-judgment.ts";
 import { type ContainerDataUpgrade, mountShadowsRecords } from "./data-version-types.ts";
 import { databaseVolumeMount } from "./database-convergence/target.ts";
@@ -30,7 +30,7 @@ export const decideContainerCapture = Effect.fn("AppActivation.decideContainerCa
   context: CaptureContext,
   upgrade: ContainerDataUpgrade,
 ) {
-  const { plan, provider, mover, undos, handles, discarded } = context;
+  const { plan, provider, mover, addUndo, handles, discarded } = context;
   const { appliedPlan, service, target: destination, label, from, to } = upgrade;
   const app = plan.name;
   const fail = (failure: Parameters<typeof captureError>[2]) => captureError(app, upgrade, failure);
@@ -139,13 +139,12 @@ export const decideContainerCapture = Effect.fn("AppActivation.decideContainerCa
       ? `Left ${service} stopped: its previous version ${label} ${opened} cannot open the ${label} ${verdict.finding.dataVersion} data now on disk. Fix the reported error, then run \`lando start\`.`
       : undefined;
   };
-  undos.push(
+  addUndo(
+    service,
     Effect.gen(function* () {
       const handle = handles.get(service);
       const kept = (reason: string) =>
         handle === undefined ? undefined : `Kept restore point ${handle.id} for ${service}: ${reason}.`;
-      const phase = context.phases.get(service);
-      if (phase !== undefined) return movedDataNotice(upgrade, phase, handle?.id);
       const teardown = yield* UpgradeTeardown;
       if (teardown?.has(appliedPlan.id)) return kept("teardown of the original runtime has begun");
       const current = yield* inspect;

@@ -33,7 +33,8 @@ import { volumeCreationRecorder } from "../lifecycle/volume-initialization.ts";
 import { ephemeralStepsUnsupported } from "../planner/resource-capabilities.ts";
 import { recheckProjectExposure } from "../project-approval/exposure.ts";
 import { planAppKind } from "../providers/app-placement.ts";
-import { OperationBuildsRef, withBuildProvider } from "../services/build-orchestrator.ts";
+import { withBuildProvider } from "../services/build-orchestrator.ts";
+import { OperationImagesRef, noteEventSteps } from "../services/operation-images.ts";
 import { runEphemeralToolingInvocation } from "../services/tooling-engine.ts";
 import { gpgAgentEligibleServices } from "../subsystems/gpg-agent/overlay.ts";
 import { cleanupAppWorkers } from "./destroy-provider.ts";
@@ -86,7 +87,9 @@ const ephemeralServicePlan = Effect.fnUntraced(function* <P extends AppPlanBase>
       [service.name]: service,
     },
   };
-  const operation = yield* OperationBuildsRef;
+  // An earlier step of the same event can have changed the image.
+  yield* noteEventSteps;
+  const operation = yield* OperationImagesRef;
   const built = yield* withBuildProvider(
     builds.value.build(narrowed, { refresh: operation?.refresh ?? false }),
     provider,

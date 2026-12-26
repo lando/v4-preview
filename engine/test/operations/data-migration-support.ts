@@ -22,6 +22,7 @@ import {
   type ExecChunk,
   type RuntimeProviderShape,
   type ServiceRuntimeInfo,
+  ToolingEngine,
 } from "@lando/sdk/services";
 import { TestFileSyncEngine, makeAppPlanFixture } from "@lando/sdk/test";
 import { recordDatabaseMigration } from "@lando/state-store/database-migration";
@@ -42,6 +43,8 @@ import {
   unstamped,
   versionedPlan,
 } from "./data-version-support.ts";
+import { withAuthoredProjectEvents } from "./event-plan.ts";
+import { recordingEngine } from "./event-recording-engine.ts";
 import {
   plan as basePlan,
   harnessCapabilities,
@@ -297,6 +300,8 @@ export const makeMachine = (
     free: 1_000_000,
     /** The data lost its version record. */
     unreadable: false,
+    /** Why nothing can read the version while the current container is up. */
+    hidden: undefined as "no record" | "exec fails" | "restarting" | "paused" | undefined,
     /** Every look at the runtime. */
     asked: [] as string[],
     created: 0,
@@ -325,8 +330,24 @@ export const makeMachine = (
     readonly says?: { readonly dump?: readonly string[]; readonly load?: readonly string[] };
     /** How many pulls of the new image fail before one works. */
     readonly lateImage?: number;
+    /** An event step puts another version under the name of the new image. */
+    readonly retag?: {
+      readonly event: "post-stop" | "pre-start";
+      readonly to: string;
+      readonly removesContainer?: true;
+    };
   }) => {
-    const desired = beforeBuild(unstamped(planAt(options.to)));
+    const authored = beforeBuild(unstamped(planAt(options.to)));
+    const desired =
+      options.retag === undefined
+        ? authored
+        : withAuthoredProjectEvents(authored, { [options.retag.event]: ["retag"] });
+    /** The version that the image named `options.to` holds. */
+    let tagged = options.to;
+    const versionIn = (ref: string) => {
+      const version = ref.split(":").at(-1) ?? "";
+      return version === options.to ? tagged : version;
+    };
     const failure = new ProviderUnavailableError({
       providerId: basePlan.provider,
       operation: "fake",
@@ -357,6 +378,7 @@ export const makeMachine = (
         } = databaseRuntime(first, target.service);
         const published = {
           ...runtime,
+          app: target.app,
           publications: {
             status: "present" as const,
             bindings: [{ port: 3000, transport: "tcp" as const, bindAddress: "127.0.0.1", hostPort: 3000 }],
@@ -368,6 +390,8 @@ export const makeMachine = (
         if (container === undefined) return { ...published, status: "absent" };
         const own = { containerId: container.id, imageIdentity: imageIdOf(container.version) };
         if (container.status !== "running") return { ...published, ...own, status: "exited" };
+        if (world.hidden === "restarting" || world.hidden === "paused")
+          return { ...published, ...own, status: world.hidden };
         return options.at === "unhealthy" && container.id !== "old"
           ? { ...published, ...own, health: "unhealthy" }
           : { ...published, ...own };
@@ -430,7 +454,7 @@ export const makeMachine = (
         Stream.unwrap(
           loaded.pipe(
             Effect.map((rows) => {
-              world.staged = { version: NEW, rows };
+              world.staged = { version: tagged, rows };
               const cut = options.at === "load-cut" && !spent;
               if (cut) spent = true;
               return Stream.make<ExecChunk[]>(
@@ -567,11 +591,18 @@ export const makeMachine = (
         }),
       ),
       exec: () =>
-        Effect.sync(() => ({
-          exitCode: 0,
-          stdout: world.unreadable ? "-\0" : `+${world.data.version}.7-MariaDB\n\0`,
-          stderr: "",
-        })),
+        Effect.suspend(() =>
+          world.hidden === "exec fails"
+            ? Effect.fail(failure)
+            : Effect.succeed({
+                exitCode: 0,
+                stdout:
+                  world.unreadable || world.hidden !== undefined
+                    ? "-\0"
+                    : `+${world.data.version}.7-MariaDB\n\0`,
+                stderr: "",
+              }),
+        ),
       providerOverrides: {
         capabilities: {
           ...harnessCapabilities,
@@ -594,13 +625,20 @@ export const makeMachine = (
                 ...spec,
                 ref:
                   version === undefined
-                    ? spec.ref.replace("official/", "").replace("lando-build/web", "mariadb")
+                    ? spec.ref.includes("@")
+                      ? spec.ref
+                      : `mariadb:${versionIn(spec.ref)}`
                     : `mariadb:${version}`,
               },
               basePlan.provider,
             );
             return Effect.succeed({ ...pulled, ref: spec.ref });
           }),
+        findArtifact: (spec) =>
+          Effect.sync(() => ({
+            ...pulledDatabaseImage({ ...spec, ref: `mariadb:${versionIn(spec.ref)}` }, basePlan.provider),
+            ref: spec.ref,
+          })),
         observeBoundVolume: (target) =>
           target.expectedContainerId === world.container?.id
             ? Effect.succeed({ ref, identity })
@@ -742,8 +780,9 @@ export const makeMachine = (
           }
           yield* window("before-apply", "apply");
           if (next.artifact?.kind !== "ref") throw new Error("fixture requires an image");
-          const version = next.artifact.ref.split(":").at(-1) ?? "";
+          const version = versionIn(next.artifact.ref);
           world.created += 1;
+          world.hidden = undefined;
           world.container = { id: `new-${world.created}`, version, status: "exited" };
           yield* window("replacement");
           openData(version);
@@ -754,6 +793,16 @@ export const makeMachine = (
     const provider = (): RuntimeProviderShape => Effect.runSync(harness.selectProvider());
     return {
       ...harness,
+      layer: Layer.merge(
+        harness.layer,
+        Layer.succeed(
+          ToolingEngine,
+          recordingEngine([], undefined, () => {
+            tagged = options.retag?.to ?? tagged;
+            if (options.retag?.removesContainer === true) world.container = undefined;
+          }),
+        ),
+      ),
       target: {
         root: desired.root,
         plan: desired,
@@ -765,8 +814,16 @@ export const makeMachine = (
                 services: { [database]: { type: "mariadb", build: { context: "." } } },
               }),
             }
-          : {}),
+          : options.retag === undefined
+            ? {}
+            : { landofile: literalTestLandofile({ name: desired.name }, desired.root) }),
       },
+      warnings: () =>
+        harness.events.flatMap((event) =>
+          event._tag === "message.warn" && event.code === "LANDO_DATABASE_VERSION_UNVERIFIED"
+            ? [event.body]
+            : [],
+        ),
       infos: () => harness.events.flatMap((event) => (event._tag === "message.info" ? [event.body] : [])),
     };
   };

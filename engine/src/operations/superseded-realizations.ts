@@ -28,6 +28,7 @@ import {
 } from "./file-sync-acquire.ts";
 import { fileSyncBundle } from "./file-sync-bundle.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
+import { markStartMutation } from "./start-incomplete-notice.ts";
 import { withContainerReceipts } from "./stop-receipts.ts";
 import { markUpgradeTeardown } from "./upgrade-teardown-boundary.ts";
 
@@ -126,6 +127,7 @@ export const prepareSupersededRealizations = Effect.fn("AppOperation.prepareSupe
     >();
     return Effect.gen(function* () {
       yield* ensureConsistentRoot(String(target.root));
+      yield* markStartMutation(target.plan);
       const servicesRemoved = new Set<string>();
       let volumesRemoved: VolumeRemovalCounts = { ...noVolumesRemoved };
       const observations: Array<readonly ServiceShutdownObservation[] | undefined> = [];

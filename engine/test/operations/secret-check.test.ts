@@ -411,15 +411,28 @@ describe("a restart with a changed setting", () => {
     expect(actions).toEqual([]);
   });
 
-  test("of one service gets an image that is always pulled, then stops nothing", async () => {
-    const pulled = makeServicePlanFixture({ ...environmentOnly, pullPolicy: "always" });
+  const pulled = makeServicePlanFixture({ ...environmentOnly, pullPolicy: "always" });
+  const pulls = { capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: true } };
+
+  test.each(scopes)("of %s gets an image that is always pulled, then stops nothing", async (_, services) => {
     const { outcome, actions } = await run("restart", appWith([pulled]), {
-      services: [web.name],
+      services,
       containers: changedSince(pulled),
-      overrides: { capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: true } },
+      overrides: pulls,
     });
     expect(failureOf(outcome)).toMatchObject({ _tag: "SecretNotFoundError", secret: "PASSWORD" });
     expect(actions).toEqual(["build"]);
+  });
+
+  test.each(scopes)("of %s needs no secret when the pulled image is the same", async (_, services) => {
+    const { outcome, actions, reads } = await run("restart", appWith([pulled]), {
+      services,
+      containers: [{ service: pulled, image: "node:22-alpine" }],
+      overrides: pulls,
+    });
+    expect(failureOf(outcome)).toBeUndefined();
+    expect(actions).toContain("apply");
+    expect(reads).toEqual([]);
   });
 
   test.each(scopes)("of %s names every secret that is missing", async (_label, services) => {
