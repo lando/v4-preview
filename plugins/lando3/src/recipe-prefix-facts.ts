@@ -56,7 +56,7 @@ const definedServices = (views: readonly V4Wire[]): ReadonlySet<string> =>
     ),
   );
 
-const isDefaultRoute = (route: unknown): boolean => mapping(route).hostname === DEFAULT_HOSTNAME;
+export const isDefaultRoute = (route: unknown): boolean => mapping(route).hostname === DEFAULT_HOSTNAME;
 
 /** The service with only the default address, without the routes of its own beside it. */
 const withDefaultRoutes = (service: V4Wire): V4Wire => {

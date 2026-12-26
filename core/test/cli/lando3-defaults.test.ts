@@ -1231,6 +1231,39 @@ test("a later command of a MEAN app without Node.js says that nothing installs i
   );
 });
 
+test.each([
+  ["proxy", "proxy: {appserver: [a.lndo.site, b.lndo.site]}", "proxy:"],
+  ["proxy.appserver", "proxy: {appserver: [a.lndo.site, b.lndo.site]}", "proxy: {appserver: }"],
+  ["excludes", "excludes: [vendor]\nservices: {worker: {type: node:22}}", "excludes:"],
+])("an empty %s says that converted files still set it", async (setting, main, local) => {
+  const below = await convert({ [ONE]: `name: app\nrecipe: lamp\n${main}\n` });
+  const { diagnostics } = await convert({ [LOCAL]: `${local}\n` }, below.outputs);
+  expect(diagnostics.map(({ kind, keyPath }) => [kind, keyPath.join(".")])).toEqual([
+    ["needs-review", setting],
+  ]);
+});
+
+test("an empty proxy has nothing to drop when only the recipe gave the app an address", async () => {
+  const below = await convert({ [ONE]: "name: app\nrecipe: lamp\n" });
+  const { diagnostics } = await convert({ [LOCAL]: "proxy:\n" }, below.outputs);
+  expect(diagnostics.map(({ kind, keyPath }) => [kind, keyPath.join(".")])).toEqual([["dropped", "proxy"]]);
+});
+
+test("a recipe option that replaces an earlier service setting says so, whatever else the file sets", async () => {
+  const below = await convert({
+    [ONE]: "name: app\nrecipe: lamp\nservices: {appserver: {config: {php: a.ini}}}\n",
+  });
+  const { diagnostics } = await convert(
+    {
+      [LOCAL]: "config: {config: {php: b.ini}}\nservices: {appserver: {environment: {A: b}}}\n",
+    },
+    below.outputs,
+  );
+  expect(diagnostics).toContainEqual(
+    expect.objectContaining({ kind: "needs-review", keyPath: ["config", "config", "php"] }),
+  );
+});
+
 test("the router serves HTTPS for an app's own Apache site, whichever file has it or ssl", async () => {
   const site = 'type: "php:8.3", config: {vhosts: site.conf}';
   for (const [main, local] of [

@@ -756,7 +756,7 @@ Every `lando` app command (`info`, `start`, `exec`, `app:config:lint`) fails the
       <Run command="lando app:config:translate --from lando3 --write --format=json" />
       <Verify file=".lando.yml" expect={{ regex: "    database: mysql:8\\.0\n" }} />
       <Verify file=".lando.yml" expect={{ regex: "    webserver: nginx # apache or nginx\n    webroot: web\n" }} />
-      <Verify file=".lando.yml" expect={{ regex: "  database:\n    type: \"\\{\\{ recipe\\.database \\}\\}\"\n    creds:\n      database: drupal11\n      password: drupal11\n      user: drupal11\n    ports: \\[3307:3306\\]\n" }} />
+      <Verify file=".lando.yml" expect={{ regex: "  database:\n    type: \"\\{\\{ recipe\\.database \\}\\}\"\n    ports: \\[3307:3306\\]\n    creds:\n      database: drupal11\n      password: drupal11\n      user: drupal11\n" }} />
       <Verify file=".lando.yml" expect={{ regex: "  - when: '\\{\\{ eq\\(recipe\\.webserver, \"nginx\"\\) \\}\\}'\n    config:\n      tooling:\n        reload:\n          service: edge\n          cmd: \"nginx -s reload\"\n          wrapper: true\n" }} />
       <Verify command="lando app:config:lint --format=json --jq '.result.valid'" expect={{ stdout: "true\n" }} />
       <Verify command={`lando app:config --format=json --jq '.result.landofile | [(.services | keys), (.tooling | has("reload"))]'`} expect={{ stdout: "[[\"appserver\",\"database\",\"edge\"],true]\n" }} />

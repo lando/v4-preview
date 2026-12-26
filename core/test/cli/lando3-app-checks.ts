@@ -258,12 +258,20 @@ const annotated = (file: unknown): string => {
 const NEW_NAMES: Readonly<Record<string, readonly string[]>> = {
   healthcheck: ["readiness"],
   hogfrom: ["mailFrom"],
+  app_mount: ["appMount"],
+  config: ["configFiles", "mounts"],
+  composer_version: ["composer"],
+  core: ["cores"],
+  environment: ["port"],
+  portforward: ["ports"],
+  ssl: ["tls"],
   backends: ["backend"],
   build_as_root: ["build"],
   run: ["build"],
   "config.build": ["build"],
   "config.build_root": ["build"],
   "config.composer_version": ["composer"],
+  "config.config": ["configFiles", "mounts"],
   "config.via": ["webserver", "via"],
   "config.database": ["database", "type"],
 };
@@ -273,7 +281,7 @@ const NEW_SERVICES: Readonly<Record<string, readonly string[]>> = {
 };
 
 /** Whether a comment of the setting at `from` may be at `place`: on that setting, or on something that holds it. */
-const belongs = (from: Path, place: Path): boolean => {
+const belongs = (from: Path, place: Path, fragment: unknown): boolean => {
   const at = place[0] === "variants" ? place.slice(3) : place;
   // Lando 4 has the routes of an app's `proxy` on each service.
   if (from[0] === "proxy")
@@ -294,8 +302,16 @@ const belongs = (from: Path, place: Path): boolean => {
   const service = String(name);
   if (section !== "events" && ![service, ...(NEW_SERVICES[service] ?? [])].includes(String(at[1])))
     return false;
-  if (section !== "services" || at.length === 2) return true;
+  if (section !== "services") return true;
   const own = rest[0] === "overrides" || rest[0] === "services" ? rest.slice(1) : rest;
+  // It is above the service only when the setting itself is gone.
+  if (at.length === 2)
+    return !(
+      own.length === 1 &&
+      [String(own[0]), ...(NEW_NAMES[String(own[0])] ?? [])].some(
+        (key) => valueAt(fragment, [...place, key]) !== undefined,
+      )
+    );
   return at[2] === own[0] || (NEW_NAMES[String(own[0])] ?? []).includes(String(at[2]));
 };
 
@@ -556,7 +572,7 @@ const misplacedComments = (
           own.length === 0 ||
           [undefined, "LandofileReset"].includes(tagOf(valueAt(output?.fragment, path))) ||
           own.some((expected) => Bun.deepEquals(expected, path))) &&
-        belongs(from, path) &&
+        belongs(from, path, output?.fragment) &&
         isSameItem(item, output, { place: path, routes })
           ? []
           : [`${file} ${line}: on ${JSON.stringify(path)}`],

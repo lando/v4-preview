@@ -18,7 +18,7 @@ import {
 } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import type { UngatedReference } from "./conditional-settings.ts";
-import type { LegacyOccurrence, MergedLegacyValue } from "./contract.ts";
+import type { Lando3Path, LegacyOccurrence, MergedLegacyValue } from "./contract.ts";
 import { dedupeDiagnostics, toolingOrderOverride } from "./diagnostics.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
 import { type ConvertedLayer, followEstablishedVariants, settingsNow } from "./established-variants.ts";
@@ -38,6 +38,7 @@ import { type V4Wire, asList, isRecipeExpression, mapping } from "./lowering-con
 import type { EstablishedLayer, LoweredRecipes } from "./recipe-lowering.ts";
 import { spanOf } from "./service-diagnostics.ts";
 import type { LoweredServicePrefix } from "./service-lowering.ts";
+import { lando3Sources } from "./setting-paths.ts";
 
 interface RecipeLayerOutputPlan {
   readonly outputs: ReadonlyArray<ConfigTranslateOutput>;
@@ -133,48 +134,17 @@ const withRemovals = (fragment: V4Wire, removals: V4Wire): V4Wire => ({
   ),
 });
 
-const BUILD_HOOKS = ["build", "build_as_root", "build_internal", "build_as_root_internal"];
-const RUN_HOOKS = ["run", "run_as_root", "run_internal", "run_as_root_internal"];
-
-/** Where a Lando 3 service could have written this converted setting. */
-const legacySettings = (setting: readonly string[]): readonly (readonly string[])[] => {
-  const [field, phase] = setting;
-  switch (field) {
-    case "composer":
-      return [setting, ["composer_version"]];
-    case "ports":
-      return [setting, ["portforward"]];
-    case "build":
-      return phase === undefined
-        ? [setting]
-        : (phase === "app" ? RUN_HOOKS : BUILD_HOOKS).map((key) => [key]);
-    default:
-      return [setting];
-  }
-};
-
 /** One layer's Lando 3 file, with the Lando 3 names of the services it converted. */
 interface LegacyFile {
   readonly view: LegacyPrefixView | undefined;
   readonly names: ReadonlyMap<string, readonly string[]>;
 }
 
-const legacySpellings = (
-  path: readonly string[],
-  names: LegacyFile["names"],
-): readonly (readonly string[])[] => {
+/** Where the Lando 3 file could have written this converted setting. */
+const legacySpellings = (path: readonly string[], names: LegacyFile["names"]): readonly Lando3Path[] => {
   const [section = "", name, ...setting] = path;
-  if (name === undefined || section !== "services") return [path];
-  const [field, ...rest] = setting;
-  return [...(names.get(name) ?? []), name].flatMap((legacy) => {
-    if (field === undefined) return [[section, legacy]];
-    return field === "routes"
-      ? [["proxy", legacy, ...rest]]
-      : legacySettings(setting).flatMap((spelled) => [
-          [section, legacy, "overrides", ...spelled],
-          [section, legacy, ...spelled],
-        ]);
-  });
+  if (name === undefined || section !== "services") return lando3Sources(path);
+  return [...(names.get(name) ?? []), name].flatMap((legacy) => lando3Sources([section, legacy, ...setting]));
 };
 
 /** The closest setting the Lando 3 file wrote to this converted one. */

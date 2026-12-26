@@ -8,6 +8,7 @@ import type {
 import { Effect } from "effect";
 import { HOOK_KEYS } from "./build-hooks.ts";
 import { type Lando3Path, lando3SourceLayerOrder, lando3TargetLayer } from "./contract.ts";
+import { ANY, convertedPlaces } from "./setting-paths.ts";
 import { sourceLayerForDocument } from "./source-layers.ts";
 
 type LayoutEntry = NonNullable<ConfigTranslateOutput["layout"]>[number];
@@ -25,11 +26,6 @@ const valueAt = (root: unknown, path: Lando3Path): unknown =>
 
 /** `variants`, its index, `config`, and the section. */
 const SECTION_IN_VARIANT = 4;
-
-const TOOLING_INPUTS: ReadonlyMap<unknown, string> = new Map([
-  ["options", "flags"],
-  ["positionals", "args"],
-]);
 
 /** What only the whole conversion knows about where settings went. */
 export interface SourceMoves {
@@ -50,40 +46,53 @@ interface OutputMoves extends Pick<SourceMoves, "configSetting"> {
   readonly mountedService: string | undefined;
 }
 
-/** Where conversion always moves a setting, and how many leading keys name the setting that moved. */
-const movedPath = (
-  path: Lando3Path,
-  moves: OutputMoves,
-): { readonly target: Lando3Path; readonly depth: number } => {
+interface MovedSetting {
+  readonly target: Lando3Path;
+  /** How many leading keys name the setting that moved. */
+  readonly depth: number;
+  /** It only got another name, so it has the same neighbors. */
+  readonly isRenamed?: boolean;
+}
+
+/** Where conversion puts a setting: the first of these that the output has. */
+const movedPaths = (path: Lando3Path, moves: OutputMoves): readonly MovedSetting[] => {
   const { mountedService, names } = moves;
-  const [section, name, key, ...rest] = path;
-  const input = TOOLING_INPUTS.get(key);
-  if (section === "config") {
-    const setting = path.length === 1 ? undefined : moves.configSetting(path);
-    if (setting === undefined) return { target: ["recipe", "options", ...path.slice(1)], depth: 1 };
-    return { target: movedPath(setting.target, moves).target, depth: setting.depth };
+  const [section, name, key] = path;
+  if (section === "config" && path.length > 1) {
+    const setting = moves.configSetting(path);
+    if (setting !== undefined)
+      return movedPaths(setting.target, moves).map(({ target }) => ({ target, depth: setting.depth }));
   }
   const renamed = typeof name === "string" ? names.get(name) : undefined;
   if (renamed !== undefined && (section === "services" || section === "proxy"))
-    return movedPath([section, renamed, ...path.slice(2)], { ...moves, names: new Map() });
-  if (section === "services" && name !== undefined && key === "composer" && rest.length > 0)
-    return { target: [section, name, key, "packages", ...rest], depth: 3 };
-  // Compose's own healthcheck was under `overrides`, and keeps its name.
-  if (section === "services" && name !== undefined && key === "healthcheck")
-    return { target: [section, name, "readiness", ...rest], depth: 3 };
-  if (section === "env_file") return { target: ["serviceDefaults", ...path], depth: 1 };
-  if (section === "excludes" && mountedService !== undefined)
-    return { target: ["services", mountedService, "appMount", ...path], depth: 1 };
-  if (section === "proxy")
-    return {
-      target: name === undefined ? ["services"] : ["services", name, "routes", ...path.slice(2)],
-      depth: Math.min(path.length, 2),
-    };
-  if (section === "services" && name !== undefined && (key === "overrides" || key === "services"))
-    return { target: [section, name, ...rest], depth: 3 };
-  if (section === "tooling" && name !== undefined && input !== undefined)
-    return { target: [section, name, input, ...rest], depth: 3 };
-  return { target: path, depth: 0 };
+    return movedPaths([section, renamed, ...path.slice(2)], { ...moves, names: new Map() });
+  const own: MovedSetting = { target: path, depth: 0 };
+  // A build step is found by its text, because its list can be in two places.
+  if (section === "services" && HOOK_KEYS.has(key)) return [own];
+  return [
+    own,
+    ...convertedPlaces(path).flatMap(({ path: place, depth }): MovedSetting[] => {
+      const unnamed = place.indexOf(ANY);
+      if (unnamed < 0) {
+        const parent = path.slice(0, depth - 1);
+        const isRenamed =
+          section === "services" &&
+          depth > 2 &&
+          place.length >= path.length &&
+          parent.every((step, index) => step === place[index]);
+        // Its comment goes above the whole new setting, not above the part inside it.
+        return [
+          isRenamed && path.length === depth
+            ? { target: place.slice(0, depth), depth, isRenamed }
+            : { target: place, depth },
+        ];
+      }
+      if (section === "proxy") return [{ target: place.slice(0, unnamed), depth }];
+      return mountedService === undefined
+        ? []
+        : [{ target: place.map((step) => (step === ANY ? mountedService : step)), depth }];
+    }),
+  ];
 };
 
 /** Whether a converted path is a service's list of routes, or inside it. */
@@ -388,7 +397,14 @@ export const withSourceLayouts = (
         // Recipe options go under `recipe`, which takes the place `config` had.
         if (path[0] === "config" && path.length === 1 && resolve(["recipe"])) add({ path: ["recipe"] }, true);
         if (droppedPath?.every((key, index) => key === path[index])) continue;
-        const { target: moved, depth } = movedPath(path, moves);
+        const places = movedPaths(path, moves);
+        const place =
+          places.find(({ target }) => resolve(target) !== undefined) ??
+          places.find(({ depth, target }) => depth > 0 && resolve(target.slice(0, -1)) !== undefined) ??
+          places[1] ??
+          places[0];
+        if (place === undefined) continue;
+        const { target: moved, depth, isRenamed = false } = place;
         const item = path.findIndex((key) => typeof key === "number");
         const settled = resolve(moved);
         // What a later file made of the app can drop a setting that this one still has.
@@ -420,10 +436,23 @@ export const withSourceLayouts = (
             staysInList = same !== undefined || rewritten?.length !== undefined;
           }
         }
+        if (item < 0 && settled === undefined && typeof value === "string") {
+          // The file of a setting can be mounted by a list item now.
+          const found = places.flatMap(({ target }) => {
+            const list = target.length > 3 ? resolve(target.slice(0, -1)) : undefined;
+            const text =
+              list && Array.isArray(valueAt(output.fragment, list)) ? pathsOf(list, value).at(-1) : undefined;
+            return list === undefined || text === undefined ? [] : [text.slice(0, list.length + 1)];
+          })[0];
+          if (found !== undefined) {
+            add({ ...withoutBlankLines(entry), path: found }, false);
+            continue;
+          }
+        }
         const target = item < 0 ? settled : itemPath && [...itemPath, ...path.slice(item + 1)];
         if (target && valueAt(output.fragment, target) !== undefined) {
           // A setting that moved has new neighbors, so only what is inside it keeps its order and spacing.
-          const keepsPlace = item < 0 ? depth === 0 || path.length !== depth : staysInList;
+          const keepsPlace = item < 0 ? isRenamed || depth === 0 || path.length !== depth : staysInList;
           const isSection = target[0] === "variants" && target.length <= SECTION_IN_VARIANT;
           add({ ...(keepsPlace && !isSection ? entry : withoutBlankLines(entry)), path: target }, keepsPlace);
           continue;
