@@ -379,11 +379,14 @@ describe("template consent decisions", () => {
   });
 });
 
+const filesOnlyActions: TemplateConsentScope["actions"] = {
+  steps: [{ kind: "files" }],
+  environments: [],
+  hostExposures: [],
+};
+
 test("files-only source trust does not confer project host authority", () => {
-  const files: TemplateConsentScope = {
-    ...base,
-    actions: { steps: [{ kind: "files" }], environments: [], hostExposures: [] },
-  };
+  const files: TemplateConsentScope = { ...base, actions: filesOnlyActions };
   const decision = decideTemplateConsent(files, { hasFilesOnlyReceipt: true });
   expect(decision).toMatchObject({ kind: "allow", via: "stored" });
   expect(templateConsentCovers(decision, files)).toBe(false);
@@ -402,3 +405,29 @@ test("files-only source trust does not confer project host authority", () => {
     ),
   ).toMatchObject({ kind: "deny", trustReasons: ["existing-project"] });
 });
+
+test.each([
+  ["a message without files", { ...filesOnlyActions, steps: [{ kind: "message" }] }],
+  [
+    "a message alongside files",
+    { ...filesOnlyActions, steps: [...filesOnlyActions.steps, { kind: "message" }] },
+  ],
+  ["an environment without SSH forwarding", { ...filesOnlyActions, environments: base.actions.environments }],
+] satisfies Array<[string, TemplateConsentScope["actions"]]>)(
+  "a files-only receipt cannot approve %s",
+  (_label, actions) => {
+    const scope = { ...base, actions };
+    expect(decideTemplateConsent(scope, { hasFilesOnlyReceipt: true })).toEqual({
+      kind: "deny",
+      reason: "consent-required",
+      trustReasons: [],
+    });
+    expect(decideTemplateConsent(scope, { hasFilesOnlyReceipt: true, canPrompt: true })).toEqual({
+      kind: "prompt",
+      defaultAnswer: false,
+      binding: bindingFor(scope),
+      actions,
+      trustReasons: [],
+    });
+  },
+);
