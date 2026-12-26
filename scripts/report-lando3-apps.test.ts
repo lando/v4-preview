@@ -455,7 +455,7 @@ test("planning lint keeps a bad route invalid, reports missing files as incomple
   for (const [name, config] of [
     ["node", "services: {web: {api: 3, type: node}}\n"],
     ["files", "services: {web: {api: 3, type: nginx}}\ncompose: [compose.yml]\n"],
-    ["route", "services: {web: {api: 3, type: nginx}}\nproxy: {gone: ['web.example.test']}\n"],
+    ["route", "services: {web: {api: 3, type: nginx}}\nproxy: {web: ['a.*.example.test']}\n"],
   ] as const) {
     await mkdir(join(root, name));
     await writeFile(join(root, name, ".lando.yml"), `name: example\n${config}`);
@@ -464,7 +464,9 @@ test("planning lint keeps a bad route invalid, reports missing files as incomple
   expect(result.exitCode).toBe(0);
   const { lint } = JSON.parse(result.stdout.toString());
   expect(lint.outcomes).toEqual({ valid: 1, invalid: 1, incomplete: 1, failed: 0 });
-  expect(lint.invalidFindings).toEqual({ "error: landofile.route (services.<key>.routes.<index>)": 1 });
+  expect(lint.invalidFindings).toEqual({
+    "error: landofile.route (services.<key>.routes.<index>.hostname)": 1,
+  });
 });
 
 test("folds only complete byte-identical layer sets apart from the top-level name value", async () => {

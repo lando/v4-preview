@@ -154,8 +154,7 @@ const compareVersions = (left: string, right: string): number =>
 const clientVersionOf = ({ build, image, type }: V4Wire): string | undefined => {
   if (mapping(build).context !== undefined) return undefined;
   const reference = typeof image === "string" ? canonicalImageReference(image) : "";
-  const [, id, tag = ""] = /^docker\.io\/library\/(mysql|mariadb):([^@]+)$/u.exec(reference) ?? [];
-  const [series] = /^\d+\.\d+/u.exec(tag) ?? [];
+  const [, id, series] = /^docker\.io\/library\/(mysql|mariadb):(\d+\.\d+)?/u.exec(reference) ?? [];
   if (series !== undefined) return series;
   // A tag such as `lts` moves from one version to the next.
   return id === "mysql" ? undefined : String(type).split(":")[1];
