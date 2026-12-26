@@ -1,3 +1,4 @@
+import { maskedSelections, selectedValue } from "@lando/sdk/command-result";
 import { RecipeOptionValue, RecipeProducer } from "@lando/sdk/schema";
 import {
   type UiBlock,
@@ -50,7 +51,7 @@ export const ExplainReference = Schema.Struct({
 export const ExplainTakenOverSite = Schema.Struct({
   path: Schema.String,
   generatedExpression: Schema.String,
-  currentValue: Schema.optionalKey(Schema.Unknown),
+  currentValue: Schema.optionalKey(Schema.Unknown.annotate(selectedValue)),
 });
 
 export const ExplainOption = Schema.Struct({
@@ -116,7 +117,7 @@ export const AppConfigExplainResultSchema = Schema.Struct({
   bounds: ExplainBounds,
   services: Schema.Array(ExplainServiceMapping),
   options: Schema.Array(ExplainOption),
-});
+}).annotate(maskedSelections);
 
 export type AppConfigExplainResult = typeof AppConfigExplainResultSchema.Type;
 

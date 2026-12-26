@@ -13,7 +13,8 @@ import { admitsSecretReference } from "./secret-site-annotation.ts";
  * bytes: a published reference descriptor, a declared name/path/id, or a
  * Lando-authored diagnostic field. Structural redaction walks an annotated
  * position with the ordinary rules under a secret-named key, so registered
- * values and patterns still mask; any other position masks free text.
+ * values and patterns still mask; any other position masks free text. The mark is
+ * `true`, or a pattern a string must match.
  */
 export const SchemaNotCredentialAnnotationId = "lando/schema/NotCredential" as const;
 
@@ -32,23 +33,27 @@ export const SecretRef = Schema.Struct({
     description: "Secret reference discriminator.",
     expected: "a secret-reference discriminator",
   }),
-  reference: SecretReference.annotate({ description: "Raw SecretStore reference identifier." }),
+  reference: SecretReference.annotate({
+    description: "Raw SecretStore reference identifier.",
+    [SchemaNotCredentialAnnotationId]: true,
+  }),
 }).annotate({
   identifier: "SecretRef",
   description: "Deferred secret lookup descriptor; contains no decrypted value.",
-  [SchemaNotCredentialAnnotationId]: true,
 });
 export type SecretRef = typeof SecretRef.Type;
 
 export const BoundTextReference = Schema.Struct({
-  reference: SecretReference.annotate({ description: "Raw SecretStore reference identifier." }),
+  reference: SecretReference.annotate({
+    description: "Raw SecretStore reference identifier.",
+    [SchemaNotCredentialAnnotationId]: true,
+  }),
   encoding: Schema.Literals(["raw", "uri-component"]).annotate({
     description: "Explicit transformation applied after lookup.",
   }),
 }).annotate({
   identifier: "BoundTextReference",
   description: "One deferred reference in flat bound text.",
-  [SchemaNotCredentialAnnotationId]: true,
 });
 export type BoundTextReference = typeof BoundTextReference.Type;
 
@@ -73,7 +78,10 @@ export const PUBLIC_ROUTE_FACTS = ["url", ...ROUTE_URL_MEMBERS] as const;
 export type PublicRouteFact = (typeof PUBLIC_ROUTE_FACTS)[number];
 
 export const RouteUrlPart = Schema.Struct({
-  service: Schema.String.annotate({ description: "Name of the service whose public route is read." }),
+  service: Schema.String.annotate({
+    description: "Name of the service whose public route is read.",
+    [SchemaNotCredentialAnnotationId]: true,
+  }),
   member: Schema.optionalKey(
     Schema.Literals(ROUTE_URL_MEMBERS).annotate({
       description:
@@ -86,7 +94,6 @@ export const RouteUrlPart = Schema.Struct({
 }).annotate({
   identifier: "RouteUrlPart",
   description: "One deferred public service route fact; the URL when no member is named.",
-  [SchemaNotCredentialAnnotationId]: true,
 });
 export type RouteUrlPart = typeof RouteUrlPart.Type;
 

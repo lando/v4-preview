@@ -3,8 +3,9 @@ import { McpTransportError } from "@lando/sdk/errors";
 import type { Redactor, SecretFieldRedaction } from "@lando/sdk/secrets";
 import {
   inlineMountContentMask,
-  isReadableTokenCount,
+  isExemptSecretName,
   isSecretFieldName,
+  redactNumber,
   redactSecretField,
   resolveRedactedObjectKey,
 } from "@lando/sdk/secrets";
@@ -213,10 +214,13 @@ class BoundedJsonWriter {
         const child = scope?.child(key, value);
         const isDeclared = scope?.keyIsDeclared(key, value) === true;
         let projectedKey = isDeclared ? key : this.#projectString(key);
+        // Reject a proxy before the policy reads it; its traps must never run.
+        if (typeof fieldValue === "object" && fieldValue !== null && isRuntimeProxy(fieldValue))
+          throw serializationFailure(this.#context);
         const secretField =
           secret ||
           ((isSecretFieldName(key) || isSecretFieldName(projectedKey)) &&
-            !isReadableTokenCount(key, fieldValue, (text) => this.#projectString(text)));
+            !isExemptSecretName((text) => this.#projectString(text), key, fieldValue, value, scope));
         const inlineMask = inlineMountContentMask(value, key);
         const decision: SecretFieldRedaction | undefined =
           inlineMask !== undefined
@@ -282,7 +286,9 @@ class BoundedJsonWriter {
       return;
     }
     if (typeof value === "number") {
-      this.#append(Number.isFinite(value) ? String(value) : "null");
+      const shown = redactNumber((text) => this.#projectString(text), value, scope);
+      if (typeof shown === "string") this.#appendString(shown);
+      else this.#append(Number.isFinite(value) ? String(value) : "null");
       return;
     }
     if (typeof value === "boolean") {

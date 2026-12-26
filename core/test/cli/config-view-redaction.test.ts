@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { config } from "@lando/engine/operations/config";
+import { type ConfigResult, config } from "@lando/engine/operations/config";
 import { GlobalConfigSources } from "@lando/engine/services/config";
 import { RedactionService } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
@@ -293,31 +293,41 @@ test("a registered number under a count of tokens is masked in every config view
           source: "raw" as const,
           ...(key === undefined ? {} : { subcommand: "get" as const, key }),
         };
-        await runWithRendererHandling(
-          Effect.gen(function* () {
-            yield* (yield* RedactionService).registerValues(["128000"]);
-            return yield* config(selected);
-          }).pipe(withMaskedSelection),
-          {
-            // The boundary replaces this service with its own.
-            runtime: Layer.merge(
-              Layer.succeed(GlobalConfigSources, {
-                env: {},
-                rootOverrides: { userConfRoot: root },
-                sources: { user: true, env: false },
-              }),
-              RedactionService.layer,
-            ),
-            rendererMode: "plain",
-            resultFormat,
-            resultSchema: metaConfigSpec.resultSchema,
-            redactionTokens: configRedactionTokens,
-            render: renderConfigResult,
-            io,
-            formatError: ({ error }) => String(error),
-            setExitCode: (code) => expect(code).toBe(0),
-          },
-        );
+        const command = Effect.gen(function* () {
+          yield* (yield* RedactionService).registerValues(["128000"]);
+          return yield* config(selected);
+        });
+        const spec = withMaskedSelection<
+          ConfigResult,
+          Effect.Error<typeof command>,
+          Effect.Services<typeof command>
+        >({
+          id: metaConfigSpec.id,
+          namespace: metaConfigSpec.namespace,
+          summary: metaConfigSpec.summary,
+          bootstrap: metaConfigSpec.bootstrap,
+          resultSchema: metaConfigSpec.resultSchema,
+          run: () => command,
+        });
+        await runWithRendererHandling(spec.run({ args: {}, flags: {} }), {
+          // The boundary replaces this service with its own.
+          runtime: Layer.merge(
+            Layer.succeed(GlobalConfigSources, {
+              env: {},
+              rootOverrides: { userConfRoot: root },
+              sources: { user: true, env: false },
+            }),
+            RedactionService.layer,
+          ),
+          rendererMode: "plain",
+          resultFormat,
+          resultSchema: metaConfigSpec.resultSchema,
+          redactionTokens: configRedactionTokens,
+          render: renderConfigResult,
+          io,
+          formatError: ({ error }) => String(error),
+          setExitCode: (code) => expect(code).toBe(0),
+        });
         expect(io.stdout()).toContain("[redacted]");
         expect(io.stdout()).not.toContain("128000");
         if (key !== "pluginConfig.model.maxTokens") expect(io.stdout()).toContain("7");

@@ -56,7 +56,8 @@ const COMPLETE_REFERENCE_SOURCE = `(?:${ENV_REFERENCE_SOURCE}|${SECRET_REFERENCE
  * double-quoted form is read: YAML needs the quotes, and Lando writes them.
  */
 const EXPRESSION_PATH_SOURCE = `${ENV_PLACEHOLDER_IDENT_SOURCE}(?:\\.${ENV_PLACEHOLDER_IDENT_SOURCE})+`;
-const EXPRESSION_REFERENCES_SOURCE = `(?:\\{\\{-? *${EXPRESSION_PATH_SOURCE} *-?\\}\\})+`;
+const EXPRESSION_REFERENCE_SOURCE = `\\{\\{-? *${EXPRESSION_PATH_SOURCE} *-?\\}\\}`;
+const EXPRESSION_REFERENCES_SOURCE = `(?:${EXPRESSION_REFERENCE_SOURCE})+`;
 
 const COMPLETE_ENV_REFERENCE = new RegExp(
   String.raw`^(?:${COMPLETE_REFERENCE_SOURCE}|(\\*)"(?:${COMPLETE_REFERENCE_SOURCE}|${EXPRESSION_REFERENCES_SOURCE})\1")$`,
@@ -71,6 +72,20 @@ const COMPLETE_ENV_REFERENCE = new RegExp(
  * name a credential, they never carry its bytes.
  */
 export const isCompleteEnvReference = (value: string): boolean => COMPLETE_ENV_REFERENCE.test(value);
+
+const WHOLE_REFERENCE = new RegExp(
+  `^(?:${SECRET_REFERENCE_SOURCE}|\\$\\{${ENV_PLACEHOLDER_IDENT_SOURCE}\\}|${EXPRESSION_REFERENCE_SOURCE})$`,
+  "u",
+);
+
+/**
+ * True when a structured value is nothing but one reference: `${secret:REF}`,
+ * its escaped `$${secret:REF}`, `${NAME}`, or `{{ path.to.value }}`. Narrower
+ * than {@link isCompleteEnvReference}, which reads command text: a config value
+ * spelled `$ecret` can be a real password, and a default (`${NAME:-value}`) can
+ * hold one.
+ */
+export const isWholeReference = (value: string): boolean => WHOLE_REFERENCE.test(value);
 
 /**
  * Escape-aware double-quoted value: a backslash escapes the next character, so an
