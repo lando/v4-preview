@@ -1279,6 +1279,27 @@ test("Varnish waits for its new backend when the same file takes a service from 
   });
 });
 
+test.each([
+  ["a recipe's PHP", "recipe: lamp\n", { appMount: false }],
+  [
+    "a Compose service with the app",
+    "services: {appserver: {type: compose, services: {image: 'x:1'}}}\n",
+    { appMount: false },
+  ],
+  [
+    "another l337 service",
+    "services: {appserver: {api: 4, type: l337, image: 'x:1', volumes: ['./:/site']}}\n",
+    { appMount: { target: "/site" } },
+  ],
+])("an l337 service has no app mount of its own over %s", async (_, main, expected) => {
+  const below = await convert({ [ONE]: `name: app\n${main}` });
+  const { services } = await convert(
+    { [LOCAL]: "services: {appserver: {api: 4, type: l337, image: 'nginx:1.27'}}\n" },
+    below.outputs,
+  );
+  expect(services.appserver).toMatchObject(expected);
+});
+
 test("the router serves HTTPS for an app's own Apache site, whichever file has it or ssl", async () => {
   const site = 'type: "php:8.3", config: {vhosts: site.conf}';
   for (const [main, local] of [

@@ -3,6 +3,13 @@ import { serviceCursor } from "./claims.ts";
 import type { LoweringPatch, ServiceLoweringContext, V4Wire } from "./lowering-contract.ts";
 import { hasPlainObjectPrototype } from "./lowering-contract.ts";
 
+/** Whether an earlier file made it such a service, so it holds where the app is. Only another kind gets the app's `excludes`. */
+const isL337 = ({ type, appMount }: V4Wire = {}): boolean =>
+  type === "compose" &&
+  (appMount === false ||
+    typeof appMount === "string" ||
+    (hasPlainObjectPrototype(appMount) && appMount.excludes === undefined));
+
 export const lowerL337 = (
   service: V4Wire,
   lowered: LoweringPatch,
@@ -78,8 +85,7 @@ export const lowerL337 = (
     patch: {
       ...patch,
       type: "compose",
-      // Without a volumes list this only repeats the default, which the file that defines the service holds.
-      ...(ctx.inherited !== undefined && service.volumes === undefined ? {} : { appMount }),
+      ...(service.volumes === undefined && isL337(ctx.inherited) ? {} : { appMount }),
       ...(kept.length > 0 ? { volumes: kept } : {}),
     },
   };
