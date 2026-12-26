@@ -175,6 +175,10 @@ const withEarlierLists = (
   const isDefaultHost = equal(earlier?.hosts, ["database"]) && !isHostWritten;
   const joinedLists = Object.entries(patch).flatMap(([key, value]) => {
     const held = earlier?.[key];
+    if (key === "depends_on" && isPlainRecord(value) && Array.isArray(held)) {
+      const started = held.map((name) => [String(name), { condition: "service_started" }]);
+      return [[key, { ...Object.fromEntries(started), ...value }] as const];
+    }
     if (
       !Array.isArray(value) ||
       !Array.isArray(held) ||

@@ -1157,6 +1157,19 @@ test("a recipe option of a later file gives no PHP extensions to a type without 
   expect(services.appserver).not.toHaveProperty("extensions");
 });
 
+test("a dependency with a condition joins the ones of a recipe option", async () => {
+  const main = "recipe: symfony\nconfig: {cache: redis}\nservices: {mail: {type: mailpit}}\n";
+  const change =
+    "name: app\nservices: {appserver: {overrides: {depends_on: {mail: {condition: service_healthy}}}}}\n";
+  const recipe = await convert({ ".lando.base.yml": main });
+  const { services } = await convert({ [ONE]: change }, recipe.outputs);
+  expect(mapping(services.appserver).depends_on).toEqual([
+    { service: "cache", condition: "service_started" },
+    { service: "database", condition: "service_started" },
+    { service: "mail", condition: "service_healthy" },
+  ]);
+});
+
 test("the router serves HTTPS for an app's own Apache site, whichever file has it or ssl", async () => {
   const site = 'type: "php:8.3", config: {vhosts: site.conf}';
   for (const [main, local] of [
