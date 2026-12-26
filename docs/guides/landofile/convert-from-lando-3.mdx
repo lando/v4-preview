@@ -224,7 +224,7 @@ It converts to this, shortened to the parts that came from those lines:
 recipe:
   id: drupal
   options:
-    database: mysql:8.0 # mariadb:11.4, mysql:8.0, postgres:16 or postgres:18
+    database: mysql:8.0
     webroot: web
     webserver: nginx # apache or nginx
 services:
@@ -716,7 +716,7 @@ Every `lando` app command (`info`, `start`, `exec`, `app:config:lint`) fails the
       <Run command={`lando bun -e 'await Bun.write(".lando.yml", "name: my-site\\nrecipe: drupal11\\nconfig:\\n  via: nginx\\n  webroot: web\\nservices:\\n  database:\\n    portforward: 3307\\ntooling:\\n  reload:\\n    service: appserver_nginx\\n    cmd: nginx -s reload\\n")'`} />
       <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"rewritten\"[\\s\\S]*Lando 3's appserver_nginx is the edge service in Lando 4" } }} />
       <Run command="lando app:config:translate --from lando3 --write --format=json" />
-      <Verify file=".lando.yml" expect={{ regex: "    database: mysql:8\\.0 # mariadb:11\\.4, mysql:8\\.0, postgres:16 or postgres:18\n" }} />
+      <Verify file=".lando.yml" expect={{ regex: "    database: mysql:8\\.0\n" }} />
       <Verify file=".lando.yml" expect={{ regex: "    webserver: nginx # apache or nginx\n    webroot: web\n" }} />
       <Verify file=".lando.yml" expect={{ regex: "  database:\n    type: \"\\{\\{ recipe\\.database \\}\\}\"\n    creds:\n      database: drupal11\n      password: drupal11\n      user: drupal11\n    ports: \\[3307:3306\\]\n" }} />
       <Verify file=".lando.yml" expect={{ regex: "  - when: '\\{\\{ eq\\(recipe\\.webserver, \"nginx\"\\) \\}\\}'\n    config:\n      tooling:\n        reload:\n          service: edge\n          cmd: \"nginx -s reload\"\n          wrapper: true\n" }} />
