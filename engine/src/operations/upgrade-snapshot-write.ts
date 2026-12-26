@@ -41,14 +41,15 @@ export interface CaptureContext {
   readonly returning: ReturningServices;
   /** Absent when this activation only checks versions. */
   readonly mover: DataMover["Service"] | undefined;
-  readonly undos: UndoCapture[];
+  /** Keeps the first undo of a service: only its first capture saw the original run. */
+  readonly addUndo: (service: ServiceName, undo: UndoCapture) => void;
   readonly handles: Map<ServiceName, SnapshotHandle>;
   readonly discarded: Set<SnapshotId>;
   readonly warnedUnverified: Set<ServiceName>;
   /** Volumes proven to belong to their service, for a step that runs once its container is gone. */
   readonly proven: Map<ServiceName, VolumeIdentity>;
   /** How far each data move got once its replacement may have begun. */
-  readonly phases: Map<ServiceName, "committing" | "moved">;
+  readonly moves: Map<ServiceName, { readonly phase: "committing" | "moved"; readonly upgrade: DataUpgrade }>;
 }
 
 /** The final decision for one service, from the data on disk at capture time. */

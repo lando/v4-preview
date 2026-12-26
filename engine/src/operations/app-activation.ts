@@ -31,11 +31,8 @@ import { withArtifactOutcomes } from "../services/build-artifact-outcomes.ts";
 import { registerBuildRedaction } from "../services/build-redaction.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { realizesApp } from "../services/execution-identity.ts";
-import {
-  acquireDatabaseImages,
-  retryDatabaseImages,
-  withPrefetchedSourceArtifacts,
-} from "../services/source-artifact.ts";
+import { withOperationImages } from "../services/operation-images.ts";
+import { acquireDatabaseImages, retryDatabaseImages } from "../services/source-artifact.ts";
 import { resolvePendingAcceleratedStart } from "./accelerated-start-journal.ts";
 import { recordedStartCommand } from "./accelerated-start-record.ts";
 import { refuseTakenAppId, withIdCollisionAdvice } from "./app-id-collision.ts";
@@ -44,6 +41,7 @@ import { claimAppDataIdentity, claimDataIdentityBeforeRetirement } from "./data-
 import { reconcileDesiredDataIdentity } from "./data-identity-reconcile.ts";
 import { assessDataVersions } from "./data-version-admission.ts";
 import { type DataUpgrade, awaitsImage, withContracts } from "./data-version-types.ts";
+import { hasActiveStep } from "./event-step-availability.ts";
 import { runAppInitEvents } from "./events.ts";
 import { validateDesiredFileSyncEngine } from "./file-sync-acquire.ts";
 import { preflightSelectedStartFileSync } from "./file-sync-plan.ts";
@@ -78,11 +76,12 @@ import type { StorageResetSelection } from "./storage-reset-selection.ts";
 import { retireSupersededRealizations, validateSelectedRename } from "./superseded-realizations.ts";
 import {
   type JudgeAcquired,
+  type JudgeBuilt,
   type OpenData,
   type PrepareUpgrade,
   withUpgradeRestorePoints,
 } from "./upgrade-restore-points.ts";
-import { AuthoredServices, warnDatabaseVersionUnverified } from "./upgrade-restore-remediation.ts";
+import { AuthoredServices } from "./upgrade-restore-remediation.ts";
 import {
   publishPlacementVolumeTransitionNotices,
   withVolumeTransitionNotices,
@@ -104,6 +103,8 @@ interface AdmittedBase {
   readonly beforeStop: BeforeStop;
   /** Retries database images admission could not acquire and judges them, before anything stops. */
   readonly acquireImages: ReturnType<JudgeAcquired>;
+  /** Judges the database images a build made, before anything stops. */
+  readonly judgeBuilt: JudgeBuilt;
   readonly openData: OpenData;
   readonly dataVersionChanges: () => StartAppResult["dataVersionChanges"];
   /** Services an unfinished accelerated start removed when admission resumed it. */
@@ -139,9 +140,8 @@ const EVENTS_BEFORE_APPLY = ["pre-init", "post-init", "pre-start"] as const;
  * Whether an event step, or the build of a service that starts earlier, can still write the file of a
  * secret. The start then leaves files to its check after `pre-start`.
  */
-const startCanWriteFiles = ({ events }: AppPlan, waves: AdmittedBase["waves"]) =>
-  waves.length > 1 ||
-  EVENTS_BEFORE_APPLY.some((name) => events[name]?.some(({ status }) => status === "active") === true);
+const startCanWriteFiles = (plan: AppPlan, waves: AdmittedBase["waves"]) =>
+  waves.length > 1 || EVENTS_BEFORE_APPLY.some((event) => hasActiveStep(plan, event));
 
 const makeBeforeStop = Effect.fnUntraced(function* (input: {
   readonly plan: AppPlan;
@@ -161,7 +161,7 @@ const makeBeforeStop = Effect.fnUntraced(function* (input: {
   const unsettled = yield* secrets.changed({ ...projected, afterStop: true });
   return { plan, certificates, unsettled };
 });
-type BeforeStop = ReturnType<typeof makeBeforeStop>;
+export type BeforeStop = ReturnType<typeof makeBeforeStop>;
 
 interface StartActivation {
   readonly operation: "start";
@@ -430,16 +430,14 @@ function activate<A, E, R, TE, TR>(
           });
           // Rotation and retirement can replace the original too. Hold their volumes before capture.
           const { offlineChecks, dataUpgrades, unverified } = assessment;
-          for (const { service, reason } of unverified)
-            yield* warnDatabaseVersionUnverified({ service, reason, savesRestorePoint: false }).pipe(
-              withAuthoredServices,
-            );
           const hasAppliedState = placement.plan !== undefined || placement.superseded.length > 0;
           // An offline check of a relaunch can stop the services that use the volume.
           if (request.operation !== "start" && offlineChecks.length > 0) yield* beforeStop;
           const judgedLater = Object.values(selectedPlan.services).some(awaitsImage);
           const capture =
-            (hasAppliedState && (offlineChecks.length > 0 || judgedLater)) || dataUpgrades.length > 0;
+            (hasAppliedState && (offlineChecks.length > 0 || judgedLater)) ||
+            dataUpgrades.length > 0 ||
+            (request.operation !== "start" && unverified.length > 0);
           const retiredBeforeCapture = capture
             ? undefined
             : yield* prepareTransitions(Effect.void).pipe(withIdCollisionAdvice(target, provider));
@@ -449,13 +447,22 @@ function activate<A, E, R, TE, TR>(
             provider,
             upgrades: dataUpgrades,
             offlineChecks,
+            unverified,
+            stopsFirst: request.operation !== "start",
             assess,
             discardedStores,
             noSnapshot: request.noSnapshot,
             returning,
           });
           const launch = withRestorePoints(
-            Effect.fnUntraced(function* ({ prepareUpgrade, judgeAcquired, openData, changes, upgrades }) {
+            Effect.fnUntraced(function* ({
+              prepareUpgrade,
+              judgeAcquired,
+              judgeBuilt,
+              openData,
+              changes,
+              upgrades,
+            }) {
               const retired = capture ? yield* prepareTransitions(prepareUpgrade) : retiredBeforeCapture;
               yield* claimAppDataIdentity(target);
               // The claim makes the next start look like any other, so the warning cannot wait for this one.
@@ -537,6 +544,7 @@ function activate<A, E, R, TE, TR>(
                   services: images.failed,
                   options: sourceOptions,
                 }).pipe(Effect.flatMap(judgeAcquired)),
+                judgeBuilt,
                 openData,
                 dataVersionChanges,
                 waves,
@@ -589,15 +597,11 @@ function activate<A, E, R, TE, TR>(
                   (request.operation !== "start" || resetSelection !== undefined) &&
                   offlineChecks.length === 0,
               }).pipe(Effect.andThen(launch())),
-          }).pipe(
-            withIdCollisionAdvice(target, provider),
-            withPrefetchedSourceArtifacts(images.acquired),
-            withAuthoredServices,
-          );
+          }).pipe(withIdCollisionAdvice(target, provider), withAuthoredServices);
         }),
       ),
     ),
-  );
+  ).pipe(withOperationImages);
 }
 
 /**

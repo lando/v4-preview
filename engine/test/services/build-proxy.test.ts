@@ -25,6 +25,7 @@ import * as BuildOrchestratorLayer from "../../src/services/build-orchestrator.t
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { GlobalConfigSources } from "../../src/services/config.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
+import { withOperationImages } from "../../src/services/operation-images.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 
 const PASSWORD = "s3cret-proxy-word";
@@ -53,6 +54,8 @@ const build = async (input: {
   readonly outboundProxy?: unknown;
   readonly env?: Readonly<Record<string, string>>;
   readonly envSource?: boolean;
+  /** The same operation builds the app a second time, as a restart does after it stopped the app. */
+  readonly repeats?: true;
 }) => {
   const root = await mkdtemp(join(tmpdir(), "lando-build-proxy-"));
   try {
@@ -61,6 +64,8 @@ const build = async (input: {
     const config = Schema.decodeUnknownSync(GlobalConfig)({ outboundProxy: input.outboundProxy ?? {} });
     const provider = {
       ...TestRuntimeProvider,
+      findArtifact: ({ ref }: { readonly ref: string }) =>
+        Effect.succeed(requests.some((request) => request.ref === ref) ? { providerId, ref } : undefined),
       buildArtifact: (request: ArtifactBuildRequest) =>
         Effect.gen(function* () {
           requests.push(request);
@@ -96,14 +101,18 @@ const build = async (input: {
       ),
       Layer.succeed(StateStore, makeTestStateStore().service),
     );
-    const { built, events } = await Effect.runPromise(
+    const { built, events, repeated } = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const queue = yield* (yield* EventService).subscribeQueue;
-          const built = yield* (yield* BuildOrchestrator).build(plan);
-          return { built, events: yield* Queue.clear(queue) };
+          const builds = yield* BuildOrchestrator;
+          const built = yield* builds.build(plan);
+          const events = yield* Queue.clear(queue);
+          if (input.repeats === true) yield* builds.build(plan);
+          return { built, events, repeated: yield* Queue.clear(queue) };
         }),
       ).pipe(
+        withOperationImages,
         Effect.provideService(CommandWarnings, warnings),
         Effect.provide(
           Layer.mergeAll(dependencies, BuildOrchestratorLayer.layer.pipe(Layer.provide(dependencies))),
@@ -118,6 +127,7 @@ const build = async (input: {
     );
     return {
       requests,
+      repeated: [...repeated],
       warnings: await Effect.runPromise(warnings.list),
       persisted: JSON.stringify([
         built.plan,
@@ -178,6 +188,20 @@ test.each([
   });
   expect(JSON.stringify(warnings)).not.toContain(PASSWORD);
 });
+
+test.each([REMOTE, "http://127.0.0.1:3128"])(
+  "the second pass of an operation with the proxy %s builds nothing again and says nothing",
+  async (http) => {
+    const outboundProxy = { http, https: REMOTE };
+    const once = await build({ outboundProxy });
+    const twice = await build({ outboundProxy, repeats: true });
+
+    expect(once.requests).toHaveLength(2);
+    expect(twice.requests).toHaveLength(2);
+    expect(twice.repeated).toEqual([]);
+    expect(twice.warnings).toEqual(once.warnings);
+  },
+);
 
 test.each([
   [true, REMOTE],
