@@ -11,12 +11,16 @@ import {
   isStdioRendererIO,
 } from "@lando/renderer/io";
 import { Cause, Effect, Exit, Fiber, Result } from "effect";
+import { resolveBuiltInCommand } from "../../../src/cli/built-in-command-registry.ts";
+import { compiledCommandInputFromArgv } from "../../../src/cli/command-input.ts";
 import {
   CONFIG_VALUE_FILE_MAX_BYTES,
   type HostStdinSource,
+  type ValueFileSource,
   configStdinCaptureTarget,
   hostStdinSource,
   readBoundedStream,
+  readFileValue,
   readStdinConfigValue,
   resolveConfigSetValue,
   startConfigStdinCapture,
@@ -459,39 +463,26 @@ describe("readStdinConfigValue host selection", () => {
     await expect(pending).rejects.toThrow("interrupted");
   });
 
-  test("the Windows host source reads descriptor 0 synchronously, other platforms asynchronously", async () => {
-    // Every async stdin surface hung on a Windows pipe whose writer had
-    // already closed before bootstrap finished; the synchronous descriptor
-    // read is the one path that bypasses that machinery.
-    const syncChunks = [new TextEncoder().encode("sync\n")];
-    const syncFds: number[] = [];
-    const syncRead = (fd: number, buffer: Buffer, offset: number, length: number): number => {
-      syncFds.push(fd);
-      const chunk = syncChunks.shift();
-      if (chunk === undefined) return 0;
-      const count = Math.min(chunk.byteLength, length);
-      buffer.set(chunk.subarray(0, count), offset);
-      return count;
-    };
-    let asyncReads = 0;
-    const asyncRead = (): Promise<number> => {
-      asyncReads += 1;
-      return Promise.resolve(0);
-    };
-    const windows = await readStdin(
-      createBufferedRendererIO(),
-      hostStdinSource("win32", syncRead, asyncRead),
-    );
-    expect(Result.isSuccess(windows) && windows.success).toBe("sync");
-    expect(syncFds).toEqual([0, 0]);
-    expect(asyncReads).toBe(0);
-    const posixResult = await readStdin(
-      createBufferedRendererIO(),
-      hostStdinSource("linux", syncRead, asyncRead),
-    );
-    expect(Result.isSuccess(posixResult) && posixResult.success).toBe("");
-    expect(asyncReads).toBe(1);
-    expect(syncFds).toEqual([0, 0]);
+  test("the Windows host source reads descriptor 0 asynchronously, like every platform", async () => {
+    // The synchronous descriptor read hung the Windows guide scenario even
+    // with early capture and the pipe held open, falsifying it as a reader
+    // for a Windows named pipe in Bun. Windows must take the same async
+    // descriptor read as POSIX, with no platform branch to drift back.
+    for (const platform of ["win32", "linux"] as const) {
+      const chunks = [new TextEncoder().encode("async\n")];
+      let asyncReads = 0;
+      const asyncRead = (buffer: Buffer, offset: number, length: number): Promise<number> => {
+        asyncReads += 1;
+        const chunk = chunks.shift();
+        if (chunk === undefined) return Promise.resolve(0);
+        const count = Math.min(chunk.byteLength, length);
+        buffer.set(chunk.subarray(0, count), offset);
+        return Promise.resolve(count);
+      };
+      const result = await readStdin(createBufferedRendererIO(), hostStdinSource(platform, asyncRead));
+      expect(Result.isSuccess(result) && result.success, platform).toBe("async");
+      expect(asyncReads, platform).toBe(2);
+    }
   });
 
   test("interrupting settles even while a descriptor read is in flight", async () => {
@@ -537,6 +528,30 @@ describe("early stdin capture selection", () => {
     expect(configStdinCaptureTarget("meta:global:config:set", input({ key: "name" }))).toEqual({
       command: "meta:global:config:set",
       label: "global:config",
+    });
+  });
+
+  test("the guide scenario argv parses to a capture target under its entry id", () => {
+    // The exact set-value-file-stdin shape: quoted indexed key, --type
+    // yaml, --value-file -, --format=json. Capture selection must fire for
+    // the dispatcher's own parse of it, under the entry id the dispatcher
+    // passes, or the early read never starts and only the late read runs.
+    const entry = resolveBuiltInCommand("app:config:set");
+    expect(entry?.id).toBe("app:config:set");
+    if (entry === undefined) throw new Error("expected the app:config:set entry");
+    const parsed = compiledCommandInputFromArgv(entry.id, [
+      "services.web.schedule[0]",
+      "--type",
+      "yaml",
+      "--value-file",
+      "-",
+      "--format=json",
+    ]);
+    expect(parsed.args).toEqual({ key: "services.web.schedule[0]" });
+    expect(parsed.flags).toMatchObject({ type: "yaml", "value-file": "-", format: "json" });
+    expect(configStdinCaptureTarget(entry.id, parsed)).toEqual({
+      command: "app:config:set",
+      label: "app:config",
     });
   });
 
@@ -724,5 +739,116 @@ describe("early stdin capture selection", () => {
     dispatcher.abort();
     const exit = await Effect.runPromise(Fiber.await(fiber));
     expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+  });
+});
+
+describe("value-file path cancellation", () => {
+  const settlesWithin = async <T>(pending: Promise<T>, ms = 1_000): Promise<T> =>
+    Promise.race([
+      pending,
+      new Promise<never>((_resolve, reject) =>
+        setTimeout(() => reject(new Error("did not settle promptly")), ms),
+      ),
+    ]);
+
+  const fakeStat = { dev: 0n, ino: 999_999_999n, isFIFO: () => false, isDirectory: () => false };
+
+  test("aborting an EAGAIN-retrying read settles, closes the handle, and returns no partial value", async () => {
+    let reads = 0;
+    let closes = 0;
+    const source: ValueFileSource = {
+      stat: () => Promise.resolve(fakeStat),
+      open: () =>
+        Promise.resolve({
+          stat: () => Promise.resolve(fakeStat),
+          close: () => {
+            closes += 1;
+            return Promise.resolve();
+          },
+          read: (buffer, offset) => {
+            reads += 1;
+            if (reads === 1) {
+              buffer.write("partial", offset);
+              return Promise.resolve({ bytesRead: "partial".length });
+            }
+            return Promise.reject(Object.assign(new Error("again"), { code: "EAGAIN" }));
+          },
+        }),
+    };
+    const controller = new AbortController();
+    const pending = readFileValue(join(dir, "device"), "app:config:set", controller.signal, source);
+    setTimeout(() => controller.abort(new Error("interrupted")), 30);
+    await expect(settlesWithin(pending)).rejects.toThrow("interrupted");
+    expect(reads).toBeGreaterThan(2);
+    expect(closes).toBe(1);
+  });
+
+  test("aborting a blocked open settles promptly and closes the handle when it lands", async () => {
+    let closes = 0;
+    let landOpen: (handle: Awaited<ReturnType<ValueFileSource["open"]>>) => void = () => undefined;
+    const source: ValueFileSource = {
+      stat: () => Promise.resolve({ ...fakeStat, isFIFO: () => true }),
+      open: () =>
+        new Promise((resolveOpen) => {
+          landOpen = resolveOpen;
+        }),
+    };
+    const controller = new AbortController();
+    const pending = readFileValue(join(dir, "fifo"), "app:config:set", controller.signal, source);
+    setTimeout(() => controller.abort(new Error("interrupted")), 10);
+    await expect(settlesWithin(pending)).rejects.toThrow("interrupted");
+    landOpen({
+      stat: () => Promise.resolve(fakeStat),
+      read: () => Promise.resolve({ bytesRead: 0 }),
+      close: () => {
+        closes += 1;
+        return Promise.resolve();
+      },
+    });
+    await new Promise((resolveWait) => setTimeout(resolveWait, 0));
+    expect(closes).toBe(1);
+  });
+
+  test.skipIf(!posix)("aborting a writerless FIFO open settles instead of blocking forever", async () => {
+    const fifo = join(dir, "writerless.fifo");
+    execFileSync("mkfifo", [fifo]);
+    const controller = new AbortController();
+    const pending = readFileValue(fifo, "app:config:set", controller.signal);
+    setTimeout(() => controller.abort(new Error("interrupted")), 50);
+    try {
+      await expect(settlesWithin(pending)).rejects.toThrow("interrupted");
+    } finally {
+      // Pair a writer with the unrecallable blocking open so it lands and
+      // the late handle is closed instead of holding the test process.
+      await writeFile(fifo, "late\n").catch(() => undefined);
+      await new Promise((resolveWait) => setTimeout(resolveWait, 10));
+    }
+  });
+
+  test.skipIf(!posix)("interrupting resolution of a writerless FIFO settles as an interrupt", async () => {
+    const fifo = join(dir, "interrupted.fifo");
+    execFileSync("mkfifo", [fifo]);
+    const fiber = Effect.runFork(
+      resolveConfigSetValue(
+        { valueFile: "interrupted.fifo" },
+        { command: "app:config:set", label: "app:config", subcommand: "set", key: "name" },
+      ).pipe(
+        Effect.provideService(CliInvocation, {
+          cwd: dir,
+          env: {},
+          io: createBufferedRendererIO(),
+          setExitCode: () => undefined,
+        }),
+      ),
+    );
+    try {
+      await new Promise((resolveWait) => setTimeout(resolveWait, 50));
+      await settlesWithin(Effect.runPromise(Fiber.interrupt(fiber)));
+      const exit = await Effect.runPromise(Fiber.await(fiber));
+      expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+    } finally {
+      await writeFile(fifo, "late\n").catch(() => undefined);
+      await new Promise((resolveWait) => setTimeout(resolveWait, 10));
+    }
   });
 });

@@ -685,15 +685,15 @@ variants:
         // and with the dispatcher capturing stdin before plugin bootstrap:
         // the close lands before the compiled child has started far enough
         // to attach any reader, and that early write-plus-close is lost
-        // through the scenario parent's pipe. The child emits nothing until
-        // it finishes, so there is no readiness line to wait for (the MCP
-        // scenarios survive by waiting for stdout before closing); hold the
-        // pipe open for a bounded interval sized to cold Windows child
-        // startup to the dispatcher's capture instead. The result timeout
-        // only starts once `child.result` is awaited, so this does not eat
-        // into it. This still proves stdin-to-EOF behavior: a real shell
-        // producer keeps the pipe open until it finishes writing, and
-        // `printf ... | lando ...` data is in the OS pipe before exec.
+        // through the scenario parent's pipe. It then still hung with the
+        // pipe held open while the capture read synchronously, falsifying
+        // that reader; the capture now reads the descriptor asynchronously.
+        // Hold the pipe open for a bounded interval sized to cold Windows
+        // child startup to the dispatcher's capture, removing the writer-
+        // close variable while early capture plus the async reader is the
+        // combination under test. The result timeout only starts once
+        // `child.result` is awaited, so this does not eat into it, and a
+        // real shell producer keeps its pipe open until it finishes anyway.
         if (process.platform === "win32") yield* Effect.sleep("10 seconds");
         yield* child.closeInput;
         const fromStdin = yield* child.result;

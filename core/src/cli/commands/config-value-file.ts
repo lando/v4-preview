@@ -1,5 +1,5 @@
-import { constants, fstatSync, read as readFd, readSync } from "node:fs";
-import { type FileHandle, open, stat } from "node:fs/promises";
+import { constants, fstatSync, read as readFd } from "node:fs";
+import { open, stat } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { type RendererIO, isHostStdinStream, isStdioRendererIO } from "@lando/renderer/io";
 import { CommandInputValidationError, type CommandStdioError } from "@lando/sdk/errors";
@@ -24,7 +24,12 @@ import { stdinTerminalError } from "../command-stdio";
  * data and no EOF when its writer closed immediately after spawn, before
  * the child reached even this early capture, so the scenario now holds its
  * pipe open past cold child startup (see the
- * `set-value-file-stdin` guide case). Resolution awaits the captured read,
+ * `set-value-file-stdin` guide case). It still hung with the pipe held
+ * open while the capture read the descriptor synchronously, which falsified
+ * the synchronous-read claim; the capture now reads asynchronously on
+ * Windows too, and early capture plus the async reader plus the held-open
+ * pipe is the combination under test, not a proven fix. Resolution awaits
+ * the captured read,
  * with the same bounded reader, terminal refusal, and error taxonomy as
  * the late read it replaces, which remains the path for injected IO
  * (library, MCP, tests).
@@ -197,36 +202,37 @@ export interface HostStdinSource {
 }
 
 /**
- * Read descriptor 0 directly. Four reader variants hung identically in the
- * Windows guide scenario, with no data and no EOF, when the writer had
- * written and closed immediately after spawn: a `Bun.stdin.stream()`
- * reader, the `process.stdin` event adapter, an async descriptor read, and
- * a synchronous descriptor read, including with the dispatcher's capture
- * attaching before plugin bootstrap. No bootstrap site claims
- * stdin first that anyone has found (the renderer's key subscription is
- * terminal-only, the interaction service attaches only when a prompt runs,
- * and the IO's stdin getter is guarded at every pre-command site), so the
- * surface is not the variable; the remaining one is how early the writer
- * closes relative to child startup, which the scenario now controls by
- * holding its pipe open. Early capture stays because prompt consumption
- * is correct regardless, as MCP's reader does relative to its writer.
- * Windows still reads the descriptor synchronously:
- * a blocking read of the handle cannot spin on a nonblocking `EAGAIN` a
- * Windows pipe never reports. A terminal is refused before any read, so the
- * blocking read only ever waits on a pipe
- * or file, which always delivers data or EOF; it does block the event loop
- * meanwhile, so an interrupt lands only when the producer ends or closes,
- * which is the trade for a read that completes at all. Other platforms keep
- * the async descriptor read, which their guide scenarios prove and which
- * stays interruptible; a nonblocking descriptor with nothing ready is waited
- * on like the file reader waits. Either way nothing stays attached
- * afterwards: no flowing stream, paused handle, or listener keeps the
- * process alive past EOF. Cancellation cannot recall a descriptor read
- * already in flight, so it is raced: the value read settles as interrupted
- * while the abandoned read, bounded by the cap buffer, finishes against a
- * producer that is already gone or going.
+ * Read descriptor 0 directly, asynchronously, on every platform: one code
+ * path, so Windows cannot drift onto a reader the other platforms do not
+ * prove. The history that forces this: four reader variants hung
+ * identically in the Windows guide scenario, with no data and no EOF, when
+ * the writer had written and closed immediately after spawn: a
+ * `Bun.stdin.stream()` reader, the `process.stdin` event adapter, an async
+ * descriptor read, and a synchronous descriptor read, including with the
+ * dispatcher's capture attaching before plugin bootstrap. Holding the
+ * scenario pipe open past cold startup removed the writer-close variable,
+ * and the synchronous descriptor read still hung the full scenario timeout
+ * with empty output, so the claim that a blocking `readSync(0)` completes
+ * on a Windows named pipe in Bun is falsified; it may itself deadlock there,
+ * and it also blocked the event loop, so no interrupt could land while it
+ * waited. No bootstrap site claims stdin first that anyone has found (the
+ * renderer's key subscription is terminal-only, the interaction service
+ * attaches only when a prompt runs, and the IO's stdin getter is guarded at
+ * every pre-command site). The combination now under test on Windows is
+ * therefore early capture plus this async descriptor reader plus the
+ * scenario's held-open pipe; the async reader is the one the other
+ * platforms' guide scenarios prove, and choosing it over a
+ * `process.stdin` adapter keeps a single descriptor path instead of
+ * reintroducing a stream surface that claims the pipe. A terminal is
+ * refused before any read, so the read only ever waits on a pipe or file.
+ * A nonblocking descriptor with nothing ready is waited on like the file
+ * reader waits. Nothing stays attached afterwards: no flowing stream,
+ * paused handle, or listener keeps the process alive past EOF.
+ * Cancellation cannot recall a descriptor read already in flight, so it is
+ * raced: the value read settles as interrupted while the abandoned read,
+ * bounded by the cap buffer, finishes against a producer that is already
+ * gone or going.
  */
-type SyncDescriptorRead = (fd: number, buffer: Buffer, offset: number, length: number) => number;
 type AsyncDescriptorRead = (buffer: Buffer, offset: number, length: number) => Promise<number>;
 
 const readDescriptorAsync: AsyncDescriptorRead = (buffer, offset, length) =>
@@ -238,15 +244,13 @@ const readDescriptorAsync: AsyncDescriptorRead = (buffer, offset, length) =>
   });
 
 export const hostStdinSource = (
-  platform: NodeJS.Platform = process.platform,
-  syncRead: SyncDescriptorRead = (fd, buffer, offset, length) => readSync(fd, buffer, offset, length, null),
+  // The platform is named only so tests can pin that Windows takes the same
+  // async descriptor read as every other platform; it selects nothing.
+  _platform: NodeJS.Platform = process.platform,
   asyncRead: AsyncDescriptorRead = readDescriptorAsync,
 ): HostStdinSource => ({
   isTTY: process.stdin.isTTY === true,
-  read:
-    platform === "win32"
-      ? (buffer, offset, length) => Promise.resolve(syncRead(0, buffer, offset, length))
-      : asyncRead,
+  read: asyncRead,
 });
 
 const readBoundedHostStdin = async (
@@ -269,9 +273,8 @@ const readBoundedHostStdin = async (
     } catch (cause) {
       if (signal.aborted) throw cause;
       const code = (cause as NodeJS.ErrnoException)?.code;
-      // Only the async path can report this (a nonblocking descriptor whose
-      // producer is still alive); the Windows synchronous read blocks in the
-      // operating system instead, so this wait cannot spin there.
+      // A nonblocking descriptor whose producer is still alive reports
+      // this; wait briefly instead of spinning, still interruptible.
       if (code === "EAGAIN" || code === "EWOULDBLOCK") {
         await Promise.race([new Promise((resolveWait) => setTimeout(resolveWait, 5)), aborted]);
         continue;
@@ -389,10 +392,9 @@ export const configStdinCaptureTarget = (
  * failures keep their taxonomy when resolution awaits it. It settles as an
  * `Exit`, never a rejection: a failure nobody awaits (bootstrap refused
  * first) cannot surface as an unhandled rejection, and an abort keeps its
- * interrupt cause for resolution to replay as an interruption. On Windows
- * the synchronous descriptor read blocks until the producer closes, which
- * is the documented producer shape; other platforms read asynchronously
- * while bootstrap proceeds. `abort` settles a
+ * interrupt cause for resolution to replay as an interruption. The async
+ * descriptor read runs while bootstrap proceeds on every platform.
+ * `abort` settles a
  * read nobody awaited (the invocation ended first) so a slow producer
  * cannot keep the process alive past its result; aborting after the value
  * landed is a no-op.
@@ -459,24 +461,107 @@ const openError = (command: string, file: string, cause: unknown): CommandInputV
     : unreadableError(command, file);
 };
 
+/**
+ * The value-file source, injectable so cancellation of a blocked open or a
+ * retrying read is testable without a writerless FIFO or an `EAGAIN`
+ * device. The real source is `node:fs/promises` unchanged.
+ */
+export interface ValueFileStat extends FileIdentity {
+  readonly isFIFO: () => boolean;
+  readonly isDirectory: () => boolean;
+}
+
+export interface ValueFileHandle {
+  readonly read: (
+    buffer: Buffer,
+    offset: number,
+    length: number,
+    position: null,
+  ) => Promise<{ readonly bytesRead: number }>;
+  readonly stat: (options: { readonly bigint: true }) => Promise<ValueFileStat>;
+  readonly close: () => Promise<void>;
+}
+
+export interface ValueFileSource {
+  readonly stat: (file: string) => Promise<ValueFileStat>;
+  readonly open: (file: string, flags: number) => Promise<ValueFileHandle>;
+}
+
+const valueFileSource: ValueFileSource = {
+  stat: (file) => stat(file, { bigint: true }),
+  open: (file, flags) => open(file, flags),
+};
+
+/**
+ * Race one filesystem operation against the abort signal. The operation
+ * itself cannot be recalled once issued (a blocking FIFO open sits in the
+ * thread pool until a writer arrives), so cancellation settles the caller
+ * promptly and the abandoned operation's later result is discarded by the
+ * caller, never mistaken for a value: an aborted read fails with the abort
+ * reason, it does not succeed with the partial bytes read so far.
+ */
+const raceAbort = async <T>(operation: Promise<T>, signal: AbortSignal): Promise<T> => {
+  if (signal.aborted) {
+    operation.catch(() => undefined);
+    throw signal.reason;
+  }
+  let onAbort: () => void = () => undefined;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([operation, aborted]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+};
+
+const waitAbortable = (signal: AbortSignal, ms: number): Promise<void> =>
+  new Promise((resolveWait, rejectWait) => {
+    if (signal.aborted) {
+      rejectWait(signal.reason);
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolveWait();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      rejectWait(signal.reason);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+
 /** Read an opened handle only as far as the cap plus framing slack. */
-const readBoundedHandle = async (handle: FileHandle, command: string, file: string): Promise<string> => {
+const readBoundedHandle = async (
+  handle: Pick<ValueFileHandle, "read">,
+  command: string,
+  file: string,
+  signal: AbortSignal,
+): Promise<string> => {
   const buffer = Buffer.alloc(READ_LIMIT);
   let total = 0;
   while (total < READ_LIMIT) {
+    if (signal.aborted) throw signal.reason;
     let bytesRead: number;
     try {
-      ({ bytesRead } = await handle.read(buffer, total, READ_LIMIT - total, null));
+      ({ bytesRead } = await raceAbort(handle.read(buffer, total, READ_LIMIT - total, null), signal));
     } catch (cause) {
+      if (signal.aborted) throw signal.reason;
       const code = (cause as NodeJS.ErrnoException)?.code;
       // A nonblocking device with nothing ready yet is waited on, the way a
-      // blocking read would wait; the cap still bounds the total.
+      // blocking read would wait; the cap still bounds the total, and the
+      // wait is abortable so an `EAGAIN` device cannot retry forever past
+      // an interrupt.
       if (code === "EAGAIN" || code === "EWOULDBLOCK") {
-        await new Promise((resolveWait) => setTimeout(resolveWait, 5));
+        await waitAbortable(signal, 5);
         continue;
       }
       throw unreadableError(command, file);
     }
+    if (signal.aborted) throw signal.reason;
     if (bytesRead === 0) break;
     total += bytesRead;
   }
@@ -491,30 +576,49 @@ const readBoundedHandle = async (handle: FileHandle, command: string, file: stri
  * for; everything else opens nonblocking so a device cannot stall the open)
  * and to route stdin aliases before any open; the opened handle is then
  * fstatt'ed and its identity, kind, and bounded content are authoritative.
+ * Every step races `signal`: interrupting a writerless FIFO blocked in
+ * open, or a device retrying on `EAGAIN`, settles promptly with the abort
+ * reason instead of hanging, the handle is closed (a handle whose open
+ * lands after the abort is closed as soon as it arrives), and no partial
+ * value is ever returned.
  */
-const readFileValue = async (
+export const readFileValue = async (
   file: string,
   command: string,
+  signal: AbortSignal,
+  source: ValueFileSource = valueFileSource,
 ): Promise<{ readonly stdin: true } | { readonly value: string }> => {
+  if (signal.aborted) throw signal.reason;
   const stdin = stdinIdentity();
-  let listed: Awaited<ReturnType<typeof stat>>;
+  let listed: ValueFileStat;
   try {
-    listed = await stat(file, { bigint: true });
+    listed = await raceAbort(source.stat(file), signal);
   } catch (cause) {
+    if (signal.aborted) throw signal.reason;
     throw openError(command, file, cause);
   }
   if (isStdin(listed, stdin)) return { stdin: true };
   const nonblocking = constants.O_NONBLOCK ?? 0;
   let blocking = listed.isFIFO();
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    let handle: FileHandle;
+    if (signal.aborted) throw signal.reason;
+    let opening: Promise<ValueFileHandle> | undefined;
+    let handle: ValueFileHandle;
     try {
-      handle = await open(file, constants.O_RDONLY | (blocking ? 0 : nonblocking));
+      opening = source.open(file, constants.O_RDONLY | (blocking ? 0 : nonblocking));
+      handle = await raceAbort(opening, signal);
     } catch (cause) {
+      if (signal.aborted) {
+        // The blocking open cannot be recalled; close the handle the
+        // moment it eventually arrives so nothing leaks past the abort.
+        if (opening !== undefined) void opening.then((late) => late.close()).catch(() => undefined);
+        throw signal.reason;
+      }
       throw openError(command, file, cause);
     }
     try {
-      const stats = await handle.stat({ bigint: true });
+      if (signal.aborted) throw signal.reason;
+      const stats = await raceAbort(handle.stat({ bigint: true }), signal);
       if (isStdin(stats, stdin)) return { stdin: true };
       if (stats.isDirectory())
         throw inputError(
@@ -529,12 +633,16 @@ const readFileValue = async (
         blocking = true;
         continue;
       }
-      return { value: await readBoundedHandle(handle, command, file) };
+      return { value: await readBoundedHandle(handle, command, file, signal) };
     } catch (cause) {
+      if (signal.aborted) throw signal.reason;
       if (cause instanceof CommandInputValidationError) throw cause;
       throw unreadableError(command, file);
     } finally {
-      await handle.close().catch(() => undefined);
+      const closing = (async () => handle.close())().catch(() => undefined);
+      // On abort the close is initiated but not awaited: a close queued
+      // behind an unrecallable read must not delay the interrupt.
+      if (!signal.aborted) await closing;
     }
   }
   throw unreadableError(command, file);
@@ -627,7 +735,7 @@ export const resolveConfigSetValue: <
   const { cwd } = yield* CliInvocation;
   const file = isAbsolute(valueFile) ? valueFile : resolve(cwd, valueFile);
   const read = yield* Effect.tryPromise({
-    try: () => readFileValue(file, input.command),
+    try: (signal) => readFileValue(file, input.command, signal),
     catch: (cause) =>
       cause instanceof CommandInputValidationError ? cause : unreadableError(input.command, file),
   });
