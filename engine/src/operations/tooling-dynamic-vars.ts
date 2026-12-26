@@ -76,9 +76,7 @@ export const makeDynamicToolingVarResolver = (input: {
         ...(input.options.cwd === undefined ? {} : { cwd: input.options.cwd }),
         ...(input.options.user === undefined ? {} : { user: input.options.user }),
         ...(input.options.signal === undefined ? {} : { signal: input.options.signal }),
-        ...(input.options.agentEnvAllowlist === undefined
-          ? {}
-          : { agentEnvAllowlist: input.options.agentEnvAllowlist }),
+        agentEnvAllowlist: input.options.agentEnvAllowlist,
         tty: false,
         ...(variable.bindings === undefined ? {} : { env: variable.bindings }),
       },

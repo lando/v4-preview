@@ -338,7 +338,7 @@ export function parseTemplateSource(
   if (Result.isFailure(decoded)) {
     const [first, ...others] = validationIssuesFromSchemaIssue(decoded.failure.issue, {
       input: document.success,
-      landofileKeyRenames: false,
+      renamedKeys: "none",
     });
     return Result.fail(
       first === undefined

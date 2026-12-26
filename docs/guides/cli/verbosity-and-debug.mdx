@@ -32,7 +32,7 @@ Set the mode three ways. First match wins:
 
 - `--renderer=verbose`
 - `LANDO_RENDERER=verbose`
-- `renderer: verbose` in global config
+- `defaultRenderer: verbose` in global config
 
 The default is `lando`.
 
@@ -64,7 +64,7 @@ lando start --renderer=plain
 
 ## Turn on more output
 
-`--verbose` flips the default renderer to `verbose`. An explicit `--renderer`, `LANDO_RENDERER`, or `renderer:` config value stays put.
+`--verbose` flips the default renderer to `verbose`. An explicit `--renderer`, `LANDO_RENDERER`, or `defaultRenderer:` config value stays put.
 
 `--debug` also sets the log level to `debug`. Effect logs go to stderr. They are not command output. `meta:mcp` (except `--list`) and the host-proxy worker stay silent.
 

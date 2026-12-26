@@ -18,7 +18,7 @@ describe("public diagnostic contracts", () => {
       message: "remote redirect to private address forbidden",
       urlOrigin: "https://origin.test",
       reason: "private",
-      remediation: "Add the mirror host to network.redirects.allowPrivateHosts.",
+      remediation: "Add the mirror host to outboundRedirects.allowPrivateHosts.",
     };
 
     // When decoding a refusal with and without a target host, plus an unknown reason.

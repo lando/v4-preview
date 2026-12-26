@@ -301,7 +301,7 @@ test("what a report hides is said once in its item, and every line of a command 
   ]);
 });
 
-test("container settings, folders, sockets, agents and the router say what they give", async () => {
+test("container settings, folders, sockets and agents say what they give", async () => {
   await Bun.write(join(project, "../shared/docker.sock"), "");
   const items = await approved(`${services}    privileged: true
     cap_add: [SYS_ADMIN]
@@ -313,9 +313,7 @@ test("container settings, folders, sockets, agents and the router say what they 
       - ../shared/docker.sock:/s.sock:ro
       - /nowhere/app.sock:/app.sock
 sshAgent:
-  sidecar: false
-router:
-  bindAddress: 0.0.0.0
+  mode: host
 `);
   const shared = join(project, "../shared");
   expect(items).toEqual({
@@ -351,14 +349,9 @@ router:
       "  The service sees it as /app.sock.",
       "  This is a socket, so the service can talk to the program behind it.",
     ],
-    "sshAgent.sidecar": [
+    "sshAgent.mode": [
       "Let the app's services sign in with your SSH keys",
       "  They can sign in as you, but can't copy the keys.",
-    ],
-    "router.bindAddress": [
-      "Open the app to other computers on your network",
-      "    router.bindAddress: 0.0.0.0",
-      "  This has no effect here: only your own Lando config can do it.",
     ],
   });
 });

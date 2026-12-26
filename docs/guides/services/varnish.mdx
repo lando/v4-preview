@@ -118,4 +118,4 @@ Apply the change with `lando rebuild`, then open the Varnish URL from `lando inf
 
 Varnish listens on port `80` and gets the default hostname route. Point
 browsers at the Varnish URL from `lando info`, not at the backend service.
-Set `certs: false` if you do not want a leaf certificate on that route.
+Set `tls.cert: false` if you do not want a leaf certificate on that route.

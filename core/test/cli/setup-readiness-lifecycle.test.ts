@@ -26,7 +26,7 @@ test.each(["provider", "ca", "selection-failure", "selection-defect"] as const)(
   "setup readiness reflects an exit at %s",
   async (stopAt) => {
     const userDataRoot = await mkdtemp(join(tmpdir(), "lando-readiness-interrupt-"));
-    const config = Schema.decodeUnknownSync(GlobalConfig)({ userDataRoot, defaultProviderId: "podman" });
+    const config = Schema.decodeUnknownSync(GlobalConfig)({ userDataRoot, defaultProvider: "podman" });
     const downloader = Effect.runSync(makeTestDownloader());
     const provider = {
       ...TestRuntimeProvider,

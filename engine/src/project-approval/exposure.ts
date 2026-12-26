@@ -241,7 +241,6 @@ export const lintProjectHostAccess = Effect.fnUntraced(function* (
     const place = { reason: kind, path, source };
     switch (kind) {
       case "container-security":
-      case "router-bind":
       case "agent-forwarding":
       case "readiness-command": {
         const at = { file: "file" in source ? (source.file ?? file) : file, path: source.path };

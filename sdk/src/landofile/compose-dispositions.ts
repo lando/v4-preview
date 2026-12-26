@@ -687,7 +687,8 @@ export const composeTopLevelDispositions: Readonly<Record<string, ComposeDisposi
   },
   include: {
     disposition: "normalized",
-    rationale: "Normalizes into Lando includes.",
+    rationale:
+      "Accepted only in a Compose fragment, where each path becomes a Lando includes entry with kind: compose.",
   },
   version: {
     disposition: "normalized",

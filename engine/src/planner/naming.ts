@@ -2,7 +2,7 @@ import { sha256Hex } from "@lando/sdk/digest";
 
 export { normalizeAppSlug } from "@lando/sdk/schema";
 
-export const DEFAULT_PROXY_DOMAIN = "lndo.site";
+export const DEFAULT_ROUTER_DOMAIN = "lndo.site";
 
 export const shortHash = (input: string): string => sha256Hex(input).slice(0, 8);
 

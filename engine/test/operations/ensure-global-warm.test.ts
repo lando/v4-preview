@@ -196,8 +196,8 @@ const makeFixture = async (directory: string) => {
   let debuggerHost: string | undefined;
   const configFor = () =>
     Schema.decodeUnknownSync(GlobalConfig)({
-      defaultProviderId: "lando",
-      proxy: {},
+      defaultProvider: "lando",
+      router: {},
       ...(debuggerHost === undefined ? {} : { debugger: { host: debuggerHost } }),
     });
   const events: LandoEvent[] = [];

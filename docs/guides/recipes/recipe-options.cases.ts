@@ -194,7 +194,10 @@ services:
           ["includes:\n  - source: ./other.yml\n    when: true\n", true],
           ["includes:\n  - source: ./extra.yml\n    when: '{{ eq(recipe.other, \"red\") }}'\n", false],
           ["includes:\n  - source: ./nested.yml\n", false],
-          ["toolingIncludes:\n  tools:\n    file: ./missing.yml\n    when: false\n", false],
+          [
+            "includes:\n  - source: ./missing.yml\n    kind: tooling\n    namespace: tools\n    when: false\n",
+            false,
+          ],
           ["includes:\n  - source: ./extra.yml\n    kind: tooling\n    namespace: tools\n", false],
           ["", false],
         ] as const) {

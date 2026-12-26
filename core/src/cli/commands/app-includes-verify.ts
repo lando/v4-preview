@@ -127,15 +127,12 @@ export const appIncludesVerify = Effect.fn("AppIncludesVerify.verify")(function*
     recorder: runtime.recorder,
   };
   const includes = [];
-  const composeIncludes: string[] = [];
   for (const { landofile: overlay } of prepared) {
-    const landofile = includeAcquisitionView(overlay.value);
-    includes.push(...(landofile.includes ?? []));
-    composeIncludes.push(...(landofile.include ?? []));
+    includes.push(...(includeAcquisitionView(overlay.value).includes ?? []));
   }
   return yield* verifyLandofileIncludes({
     validate: validatePreparedAuthoringLayers(root, "all").pipe(Effect.asVoid),
-    landofile: { includes, include: composeIncludes },
+    landofile: { includes },
     loadScope,
     layers: prepared,
     appRoot,
@@ -170,6 +167,10 @@ const VERIFY_TONE: Readonly<Record<IncludeVerifyStatus, UiTone>> = {
   stale: "warn",
 };
 
+/** Escape a fix line by line: some print the YAML to write. */
+const fixText = (remediation: string, indent = ""): string =>
+  remediation.split("\n").map(escapeDiagnosticText).join(`\n${indent}`);
+
 export const renderIncludesVerifyResult = (
   report: IncludeVerifyReport,
   _format: AppIncludesVerifyFormat = "text",
@@ -191,7 +192,7 @@ export const renderIncludesVerifyResult = (
       tone: VERIFY_TONE[entry.status],
       value: entry.status,
       ...(entry.condition === "disabled" ? { detail: "disabled by when in this environment" } : {}),
-      ...(mismatch === undefined ? {} : { remedy: escapeDiagnosticText(mismatch.remediation) }),
+      ...(mismatch === undefined ? {} : { remedy: fixText(mismatch.remediation) }),
     };
   });
   const sections: UiSection[] =
@@ -204,7 +205,7 @@ export const renderIncludesVerifyResult = (
                 report.failures.map((failure) => ({
                   label: escapeDiagnosticText(failure.message),
                   tone: "error",
-                  remedy: escapeDiagnosticText(failure.remediation),
+                  remedy: fixText(failure.remediation),
                 })),
               ),
             ],
@@ -230,7 +231,7 @@ export const renderIncludesVerifyResult = (
       for (const failure of report.failures)
         lines.push(
           `  ${escapeDiagnosticText(failure.message)}`,
-          `    fix: ${escapeDiagnosticText(failure.remediation)}`,
+          `    fix: ${fixText(failure.remediation, "         ")}`,
         );
       for (const entry of report.entries) {
         lines.push(`  ${STATUS_GLYPH[entry.status]} ${escapeDiagnosticText(entry.source)}: ${entry.status}`);
@@ -238,7 +239,7 @@ export const renderIncludesVerifyResult = (
           lines.push("    note: disabled by when in this environment");
           if (entry.status === "missing") {
             const mismatch = report.mismatches.find((item) => item.source === entry.source);
-            if (mismatch !== undefined) lines.push(`    fix: ${escapeDiagnosticText(mismatch.remediation)}`);
+            if (mismatch !== undefined) lines.push(`    fix: ${fixText(mismatch.remediation, "         ")}`);
           }
         }
       }

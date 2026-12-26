@@ -37,7 +37,6 @@ import {
   StorageInput,
   ToolingArgShape,
   ToolingFlagShape,
-  ToolingIncludeShape,
   ToolingTaskShape,
 } from "./landofile.ts";
 import {
@@ -139,7 +138,6 @@ const rawPublicSchemaRegistry = schemaRegistry({
   ServiceConfig,
   ServiceConfigInput,
   IncludeEntry,
-  ToolingIncludeShape,
   // Documented Landofile & tooling sub-contracts
   AppMountInput,
   MountInput,

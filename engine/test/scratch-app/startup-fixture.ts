@@ -202,7 +202,7 @@ const makeFixture = async (
       }),
   });
   const config = Schema.decodeUnknownSync(GlobalConfig)(
-    defaultDomain === undefined ? {} : { proxy: { defaultDomain } },
+    defaultDomain === undefined ? {} : { router: { defaultDomain } },
   );
   const dependencies = Layer.mergeAll(
     PrivateFileAccessService.layer,

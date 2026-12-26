@@ -254,7 +254,7 @@ test.each([
   ["another loopback address", `postgres://app:${CANARY}@127.1.2.3/app`],
   ["the IPv6 loopback address", `postgres://app:${CANARY}@[::1]/app`],
   ["a host gateway", `postgres://app:${CANARY}@host.containers.internal/app`],
-  ["the proxy domain", `https://admin:${CANARY}@app.lndo.site/`],
+  ["the router domain", `https://admin:${CANARY}@app.lndo.site/`],
 ])("stays quiet for a URL password that only reaches %s", (_label, url) => {
   const document = {
     name: "demo",
@@ -548,7 +548,7 @@ describe("app config lint", () => {
   test("reports a literal in a local include and in a tooling include", async () => {
     await write(
       ".lando.yml",
-      "name: secret-lint\nincludes:\n  - ./services.yml\n  - source: ./more-tools.yml\n    kind: tooling\n    namespace: more\ntoolingIncludes:\n  ops:\n    file: ./tools.yml\nservices:\n  web:\n    type: compose\n    image: alpine\n    home: false\n",
+      "name: secret-lint\nincludes:\n  - ./services.yml\n  - source: ./more-tools.yml\n    kind: tooling\n    namespace: more\n  - source: ./tools.yml\n    kind: tooling\n    namespace: ops\nservices:\n  web:\n    type: compose\n    image: alpine\n    home: false\n",
     );
     await write("services.yml", `services:\n  web:\n    environment:\n      STRIPE_SECRET_KEY: ${CANARY}\n`);
     await write(

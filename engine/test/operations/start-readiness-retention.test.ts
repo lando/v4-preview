@@ -220,7 +220,7 @@ for (const phase of phases) {
               {
                 name: planned.name,
                 services: {},
-                sshAgent: { sidecar: false },
+                sshAgent: { mode: "host" },
                 gpgAgent: { forward: true },
               },
               planned.root,

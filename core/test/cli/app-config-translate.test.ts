@@ -147,13 +147,13 @@ describe("appConfigTranslate", () => {
           outputs: [
             {
               targetLayer: "canonical",
-              fragment: { name: "demo", services: { web: { security: { ca: ["/certs/a.pem"] } } } },
+              fragment: { name: "demo", services: { web: { build: { dockerfile: "Dockerfile" } } } },
               sourceIds,
             },
-            // Valid alone, but `ca` and `cas` are mutually exclusive once merged.
+            // Valid alone, but a merged build cannot name a Dockerfile and hold one.
             {
               targetLayer: "local",
-              fragment: { services: { web: { security: { cas: "/certs/b.pem" } } } },
+              fragment: { services: { web: { build: { dockerfile_inline: "FROM scratch" } } } },
               sourceIds,
             },
           ],

@@ -122,7 +122,7 @@ If you are looking for a public surface or policy:
 | Storage scopes, ownership proof and selection, labels, and cache volumes | 06 | §6.5 |
 | Image `VOLUME` paths without storage, type-owned storage, and `LANDO_IMAGE_VOLUME_UNMAPPED` | 06 | §6.5 |
 | `ServiceFeatureContext.addStorage` ownership intent (`planned-user`, `each-writer`) and shared-cache writer directories | 06 | §6.5.2 + §6.2.3 + §6.12.1 |
-| Logical endpoint identity, authored endpoint shorthand and `kind` objects, plan and applied `kind` discriminators, mandatory endpoint normalization with route-declared numeric HTTP listeners, hostnames, numeric-last-label route and default-domain policy, one-label `proxy.defaultDomain`, single-label HTTPS wildcard coverage, routes, `RouteFilter.kind`, and cross-app priority | 06 | §6.6 |
+| Logical endpoint identity, authored endpoint shorthand and `kind` objects, plan and applied `kind` discriminators, mandatory endpoint normalization with route-declared numeric HTTP listeners, hostnames, numeric-last-label route and default-domain policy, one-label `router.defaultDomain`, single-label HTTPS wildcard coverage, routes, `RouteFilter.kind`, and cross-app priority | 06 | §6.6 |
 | Independent native healthcheck and lifecycle readiness authoring, defaults, disabling, authored TCP follow-up override precedence, credential-driven SQL Server `unhealthy` startup rows, terminal dependency evidence, observed listener diagnosis, and start-failure retention | 06 | §6.7 |
 | Healthy-dependency exit watcher re-arming across an expected restart, 250 ms inspection cadence, `restarting` observation, the continuous-exit quiet window, terminal settlement, `dependencyExit` evidence (`restartCount`, `previousExitCode`, `exitCode`), and retained probe budget | 05 + 06 + 13 | §5.3 + §6.7 + §13.1 |
 | Supervision restart detection from a restart count or newer start time, barrier restart-policy re-verification before warning and final settlement, `startFailure` start-guard evidence, and the `LANDO_SERVICE_RESTARTING` `restartCount` context | 05 + 06 + 08 + 11 | §5.3 + §6.7 + §8.11.1 + §10.5.1 |
@@ -205,9 +205,11 @@ If you are looking for a public surface or policy:
 | Config translation contracts, diagnostics, and Lando 3 proxy selector lowering | 07 | §7.4.1 |
 | Translation sources, `translate:` refresh, and drift | 07 | §7.4.2 |
 | Global config keys, invocation-scoped source acquisition, runtime decoding, fresh reads, load warnings, and root resolution | 07 + 09 | §7.5 + §7.5.1 + §16.5 |
+| Renamed config keys and `key.renamed` suggestions | 07 + 16 | §7.5 + §7.8 + §18.1 |
+| Service `tls` and `outboundProxy`, and the global trust and proxy defaults they override | 06 + 11 | §6.8 + §10.3 |
 | Shared lexical and physical path containment, strict descendants, and native or explicit platform semantics | 07 | §7.5.1 |
 | Environment override naming and operation-lock timeout | 07 + 12 | §7.6 + §12.7.1 |
-| Includes, fragments, lockfile, cache, and security | 07 | §7.7 |
+| Includes, fragments, tooling include identity across layers, lockfile, cache, and security | 07 | §7.7 |
 | Project host approval for host code and host exposure | 07 | §7.9 |
 | Include-entry failure paths and declaring-file attribution | 07 | §7.7.2 |
 | Schema and generated-reference publication, build and environment input parity, encoded decoding-default metadata, indexed endpoint diagnostics, resolved `kind` encoding, and shared provider-free route listener derivation | 07 | §7.8 |
@@ -215,7 +217,7 @@ If you are looking for a public surface or policy:
 | Committed credential lint (`env.committed-secret-literal`), its git file-state port, public credential exclusions, and the docs-site root for remediation links | 03 + 07 | §3.7 + §7.8 |
 | Bare Compose variable lint (`landofile.literal-shell-parameter`) at environment values and service name and path fields, source coordinates, and quoted whole-value repairs | 07 | §7.8 |
 | Canonical authored key spelling, cross-service defaults, and unreleased spelling removals | 06 + 07 + 16 | §6.2 + §7.4–§7.6 + §7.8 + §18.1 |
-| Editor naming gate, exact debt ledger, and removed-spelling repairs | 07 + 13 | §7.8 + §13.2 |
+| Editor naming gate and removed-spelling repairs | 07 + 13 | §7.8 + §13.2 |
 | Authored HTTP route binding with route-declared listeners and TCP/UDP protocol conflicts, indexed provenance, incomplete endpoint facts, and no-realization coverage | 06 + 07 + 13 | §6.6 + §7.8 + §13.1 |
 | Node runtime inference versus package-manager selection, offline launchers, BYO toolchains, and project-file validation headlines | 06 + 07 + 12 + 13 | §6.11.0 + §6.12.1 + §6.13.3 + §7.8 + §12.1 + §13.1 |
 | Dependency environments: sharing, preparation, scheduling and cancellation, logs, storage and offline reuse, recipes, and scratch exclusion | 05 + 06 + 08 + 11 + 12 + 13 + 14 + 17 + 19 | §5.3 + §6.5.1 + §6.12.1 + §6.15 + §8.2 + §8.5 + §8.8.10 + §10.6 + §12.4 + §12.6 + §13.1 + §15.C + §15.E + §19.9 + §21.7 |
@@ -281,7 +283,7 @@ If you are looking for a public surface or policy:
 | In-network router listeners on published ports, HTTPS-upgrade companions, router port-pair rules, and app-network reconciliation when the router container changes | 07 + 11 | §7.5 + §10.2 |
 | Manifest-only router selection, static global-service requirements, and plan-cache identity | 04 + 10 + 11 | §4.3 + §9.5 + §10.2 |
 | Exact route-application acceptance, served-TLS proof, one-label default-domain certificates and proof hostnames, single-label HTTPS wildcard refusal, retained-route partition omission of uncoverable legacy HTTPS legs across selected stop/start/relaunch and global policy cleanup, router mutation lock, bounded convergence, warm-route reuse, and stopped-router withdrawal | 11 | §10.2.1 |
-| Certificate authority, proxy trust, Effect HTTP client, strict content decoding, redirect target policy (`network.redirects.allowPrivateHosts`), request policy, and downloads | 11 | §10.3 |
+| Certificate authority, proxy trust, Effect HTTP client, strict content decoding, redirect target policy (`outboundRedirects.allowPrivateHosts`), request policy, and downloads | 11 | §10.3 |
 | Shared certificate-pair preparation, router leaf renewal, current-root checks, issuer repair, and watched certificate reload | 11 | §10.3 + §10.2.1 |
 | `@lando/sdk/certificates` container leaf paths (`serviceLeafCertificatePaths`, `SERVICE_LEAF_CERTIFICATE_DIR`), direct and cloned `build.prepare` `LANDO_SERVICE_KEY` redaction scope | 03 + 06 + 11 | §3.7 + §6.8 + §10.3 |
 | External-tool egress exception and browser authorization | 11 | §10.3.1 + §10.3.5 |

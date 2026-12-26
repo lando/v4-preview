@@ -128,7 +128,10 @@ describe("AppPlanner home persistence and host reachability", () => {
       await withAppRoot(async (appRoot) => {
         const result = await plan(
           appRoot,
-          landofile({ web: { type, backend: "appserver", certs: false }, appserver: { type: "nginx" } }),
+          landofile({
+            web: { type, backend: "appserver", tls: { cert: false } },
+            appserver: { type: "nginx" },
+          }),
         );
         const web = result.services[ServiceName.make("web")];
         expect(web?.user).toBe("root");
@@ -146,7 +149,7 @@ describe("AppPlanner home persistence and host reachability", () => {
         const result = await plan(
           appRoot,
           landofile({
-            web: { type, user: "varnish", backend: "appserver", certs: false },
+            web: { type, user: "varnish", backend: "appserver", tls: { cert: false } },
             appserver: { type: "nginx" },
           }),
         );

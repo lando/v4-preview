@@ -103,10 +103,9 @@ describe.serial("bundled service listener matrix", () => {
                 proxy === undefined
                   ? undefined
                   : {
-                      network: {
-                        ca: { certs: [caFile] },
-                        proxy: { http: proxy.url, https: proxy.url, injectIntoServices: true },
-                      },
+                      tls: { ca: { certs: [caFile] } },
+                      outboundProxy: { http: proxy.url, https: proxy.url },
+                      serviceDefaults: { outboundProxy: { inherit: true } },
                     },
               );
               for (const [name, source] of Object.entries(item.fixture.files ?? {}))
@@ -115,15 +114,15 @@ describe.serial("bundled service listener matrix", () => {
                 subject: {
                   appMount: false,
                   home: false,
-                  certs: false,
+                  tls: { cert: false },
                   ...item.fixture.service,
                   ...(item.moved ? { port } : {}),
                   ...(family === "minio" && minioImage ? { image: minioImage } : {}),
                 },
                 ...(family === "varnish"
-                  ? { backend: { type: "nginx", appMount: "/app", home: false, certs: false } }
+                  ? { backend: { type: "nginx", appMount: "/app", home: false, tls: { cert: false } } }
                   : {}),
-                ...(family === "adminer" ? { db: { type: "postgres:16", certs: false } } : {}),
+                ...(family === "adminer" ? { db: { type: "postgres:16", tls: { cert: false } } } : {}),
               } satisfies NonNullable<typeof LandofileShape.Encoded.services>;
               // When: the compiled CLI plans and starts the service on its default or moved port.
               const started = yield* app.start({ services });

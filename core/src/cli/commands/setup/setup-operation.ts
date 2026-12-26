@@ -16,6 +16,7 @@ import {
   resolveProviderSelection,
 } from "@lando/engine/providers/precedence";
 import { GlobalConfigSources } from "@lando/engine/services/config";
+import { resolveServiceInherit } from "@lando/http-client/network-trust";
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
 import { AppPlacementError } from "@lando/sdk/errors";
@@ -88,7 +89,7 @@ export const runSetupOperation: (
         ? captured.value.env
         : {},
   );
-  const configRaw = globalConfig.defaultProviderId;
+  const configRaw = globalConfig.defaultProvider;
   const config = configRaw ?? undefined;
 
   const resolution = resolveProviderSelection({
@@ -219,7 +220,7 @@ export const runSetupOperation: (
     checked: checkedSwitch,
   }).pipe(Effect.tapError((cause) => recorder.recordFailure("provider", cause)));
   if (!inputBooleanFlag(input, "skip-provider") && shouldPersistProvider) {
-    yield* writeConfig({ subcommand: "set", key: "defaultProviderId", value: selectedProviderId }).pipe(
+    yield* writeConfig({ subcommand: "set", key: "defaultProvider", value: selectedProviderId }).pipe(
       Effect.tapError((cause) => recorder.recordFailure("provider", cause)),
     );
   }
@@ -269,14 +270,15 @@ export const runSetupOperation: (
     );
   }
 
-  const networkCaInjectionConfigured = network.ca.injectIntoServices && network.ca.loadedCerts.length > 0;
+  const caInheritConfigured =
+    resolveServiceInherit(globalConfig.serviceDefaults).tlsCa && network.tls.ca.loadedCerts.length > 0;
 
   return {
     dryRun: false,
     providerId: provider.id,
     installDir: inputInstallDir(input) ?? sourceInstallDir(),
     fileSyncStatus,
-    networkCaInjectionConfigured,
+    caInheritConfigured,
     ...(providerSwitch === undefined ? {} : { providerSwitch }),
     ...(trustStores === undefined ? {} : { trustStores }),
     hostChanges: hostChanges.outcomes(),

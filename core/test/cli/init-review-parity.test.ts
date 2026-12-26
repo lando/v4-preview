@@ -48,7 +48,7 @@ config:
           protocol: http
           port: 3000
       routes:
-        - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
+        - hostname: "{{ app.name }}.{{ router.defaultDomain }}"
           scheme: "{{ recipe.scheme }}"
           pathPrefix: "{{ recipe.path }}"
 variants:
@@ -83,7 +83,7 @@ variants:
             services: { web: { type: "node:22" }, worker: { type: "redis" } },
           });
           displayed = projectInitReviewRoutes(review, {
-            proxy: { defaultDomain: "custom.test" },
+            router: { defaultDomain: "custom.test", portHelper: true },
           }).candidates.map(({ url }) => url);
         }),
     });
@@ -103,7 +103,7 @@ variants:
         scopes: PLAN_IDENTITY_EXPRESSION_SCOPES,
         context: {
           app: { name: "summary-app", slug: "summary-app" },
-          proxy: { defaultDomain: "custom.test" },
+          router: { defaultDomain: "custom.test", portHelper: true },
           recipe: recipeOptionScope(loaded.document),
           env: {},
         },

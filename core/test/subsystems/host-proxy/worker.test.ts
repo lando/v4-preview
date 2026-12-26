@@ -1135,7 +1135,7 @@ console.log(JSON.stringify({
       await mkdir(join(localApp.root, "web"), { recursive: true });
       await writeFile(
         join(localApp.root, ".lando.yml"),
-        "name: demo\nservices:\n  appserver:\n    type: nginx\nproxy:\n  appserver:\n    - changed.lndo.site\n",
+        "name: demo\nservices:\n  appserver:\n    type: nginx\n    routes:\n      - changed.lndo.site\n",
       );
       const eventPath = join(root, "requests.jsonl");
       const options = {
@@ -1259,7 +1259,7 @@ console.log(JSON.stringify({
     await mkdir(localApp.root);
     await writeFile(
       join(localApp.root, ".lando.yml"),
-      "name: demo\nservices:\n  appserver:\n    type: nginx\nproxy:\n  appserver:\n    - demo.lndo.site\n",
+      "name: demo\nservices:\n  appserver:\n    type: nginx\n    routes:\n      - demo.lndo.site\n",
     );
     const eventPath = join(root, "generations.jsonl");
     const baseService = servicePlan("appserver", "/app");

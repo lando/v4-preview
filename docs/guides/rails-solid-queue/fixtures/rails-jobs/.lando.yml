@@ -5,7 +5,7 @@ recipe:
   options:
     database: postgres
   producer:
-    contentDigest: sha256:51fddc5f82984392baf0ac2399cdf67462ae322c47a069d8f586a2a09e0f4d0e
+    contentDigest: sha256:502e65b823d7e12e4b13ee1d6c0f5d42ebf497e8183578e1be5b0e91536a31a1
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-rails"
     recipeId: rails
@@ -35,7 +35,7 @@ services:
     framework: rails
     port: 3000
     routes:
-      - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
+      - hostname: "{{ app.name }}.{{ router.defaultDomain }}"
     type: ruby:3.3
     webroot: public
   worker:

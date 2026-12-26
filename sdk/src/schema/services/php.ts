@@ -19,7 +19,6 @@ export const PhpServiceConfig = catalogServiceConfig({
     "extensions",
     "xhprof",
     "dbClient",
-    "certs",
   ],
   type: Schema.optionalKey(
     Schema.String.pipe(

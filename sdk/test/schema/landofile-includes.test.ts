@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { IncludeEntry, ToolingIncludeShape } from "@lando/sdk/schema";
+import { IncludeEntry } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 
 test.each(
@@ -15,10 +15,10 @@ test.each(
   expect(Schema.encodeSync(IncludeEntry)(decoded)).toEqual(input);
 });
 
-test("tooling shorthand keeps condition and missing-file policy distinct", () => {
-  const input = { file: "./tasks.yml", when: false, optional: true };
-  const decoded = Schema.decodeUnknownSync(ToolingIncludeShape)(input, { onExcessProperty: "error" });
-  expect(Schema.encodeSync(ToolingIncludeShape)(decoded)).toEqual(input);
+test("a tooling include keeps condition and missing-file policy distinct", () => {
+  const input = { source: "./tasks.yml", kind: "tooling", when: false, optional: true } as const;
+  const decoded = Schema.decodeUnknownSync(IncludeEntry)(input, { onExcessProperty: "error" });
+  expect(Schema.encodeSync(IncludeEntry)(decoded)).toEqual(input);
 });
 
 test("include conditions reject numeric literals at the schema boundary", () => {

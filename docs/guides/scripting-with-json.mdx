@@ -894,7 +894,7 @@ lando config --format=json | jq ".error | {path, issues, remediation}"
 `message` on each issue says what the schema expected (`Expected a value
 between 1 and 65535`, `Expected string | null`, `Expected one of lando, json,
 plain, verbose.`) and never repeats the rejected input, so the envelope is
-safe to log. An invalid `renderer` or `logLevel` in a config layer is reported
+safe to log. An invalid `defaultRenderer` or `logLevel` in a config layer is reported
 the same way; the command falls back to the default renderer and log level to
 print it. `notify.commands` entries that match no canonical command id are
 issues too, with the closest id in `suggestion`.

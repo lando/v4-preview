@@ -119,13 +119,10 @@ export const acquireIncludeRequest = Effect.fnUntraced(
           kind: "cycle",
         }),
       );
-    let fragmentKind: "compose" | "landofile" | "tooling" = "landofile";
-    if (request.origin.path[0] === "include") fragmentKind = "compose";
-    else if (typeof request.entry !== "string") fragmentKind = request.entry.kind ?? "landofile";
     const parsed = yield* parseFragment(
       {
         ...fragment,
-        kind: fragmentKind,
+        kind: typeof request.entry === "string" ? "landofile" : (request.entry.kind ?? "landofile"),
       },
       ctx,
       request.origin.layer,

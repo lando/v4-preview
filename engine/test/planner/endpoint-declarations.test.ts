@@ -143,7 +143,7 @@ test("lint plans declared listeners without certificates, provider or cache", as
           web: {
             type: "declaration",
             image: "alpine:3.22",
-            certs: true,
+            tls: { cert: true },
             routes: [{ hostname: "app.lndo.site", endpoint: "late" }],
           },
         },

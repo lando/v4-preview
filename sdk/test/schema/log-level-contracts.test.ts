@@ -7,7 +7,7 @@ describe("log-level contracts baseline", () => {
   test("decodes GlobalConfig when logLevel is omitted", () => {
     const decoded = Schema.decodeUnknownSync(GlobalConfig)({});
     expect("logLevel" in decoded).toBe(false);
-    expect(decoded.renderer).toBeUndefined();
+    expect(decoded.defaultRenderer).toBeUndefined();
   });
 
   test("constructs RendererSelectionError with flag env and config sources", () => {

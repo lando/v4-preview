@@ -87,7 +87,7 @@ describe("resolveEventCommandTarget", () => {
     const lookup = (command: string, target = plan) =>
       Effect.runPromise(
         resolveEventCommandTarget(command, context, [builtInEntry], target).pipe(
-          Effect.provideService(InlineScratchInvocation, { plan, agentEnvAllowlist: [] }),
+          Effect.provideService(InlineScratchInvocation, plan),
           Effect.result,
         ),
       );

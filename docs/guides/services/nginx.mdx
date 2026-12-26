@@ -36,7 +36,7 @@ Stock nginx does not need an image build just to redirect its logs. Docker may s
 
 ## Open the URL
 
-Lando derives an HTTPS hostname from the nginx service's HTTP endpoint, such as `web.<app>.lndo.site`. Use the URL reported by `lando info`, including any fallback port. You only need a `proxy:` block to customize hostnames.
+Lando derives an HTTPS hostname from the nginx service's HTTP endpoint, such as `web.<app>.lndo.site`. Use the URL reported by `lando info`, including any fallback port. Add `routes:` to the service only to customize hostnames.
 
 Redirects nginx sends on its own, such as adding the trailing slash to a directory URL, are relative. The browser stays on the HTTPS URL and port it used.
 

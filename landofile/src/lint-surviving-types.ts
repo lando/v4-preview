@@ -46,7 +46,7 @@ export const survivingRootServiceTypes = (
     const root = document.document;
     if (!isPlainRecord(root)) break;
     const services = unwrap(root.services);
-    const hasIncludes = ["include", "includes", "toolingIncludes"].some((key) => Object.hasOwn(root, key));
+    const hasIncludes = Object.hasOwn(root, "includes");
     if (!isPlainRecord(services)) {
       if (hasIncludes || Object.hasOwn(root, "services")) break;
       continue;

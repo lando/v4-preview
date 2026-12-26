@@ -265,7 +265,7 @@ variants:
   }
 });
 
-test.each(["name", "runtime", "lando", "recipe", "include", "includes", "toolingIncludes", "variants"])(
+test.each(["name", "runtime", "lando", "recipe", "includes", "variants"])(
   "rejects %s in a disabled variant",
   async (field) => {
     await write(`name: demo\nvariants:\n  - when: false\n    config:\n      ${field}: bad\n`);

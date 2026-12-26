@@ -43,6 +43,7 @@ describe("definitions under a secret-looking name", () => {
         type: "node:22",
         command: "npm start --label registered-value",
         ports: ["8080"],
+        routes: ["tokens.lndo.site:8080", { hostname: "t.lndo.site", port: 80 }],
         environment: { DB_PASSWORD: "hunter2", TEAM: "web" },
         creds: { user: "app", password: "hunter2" },
         networks: { "auth-token": { aliases: ["tokens.internal"] } },
@@ -53,6 +54,7 @@ describe("definitions under a secret-looking name", () => {
         type: "node:22",
         command: `npm start --label ${REDACTED}`,
         ports: ["8080"],
+        routes: ["tokens.lndo.site:8080", { hostname: "t.lndo.site", port: 80 }],
         environment: { DB_PASSWORD: REDACTED, TEAM: "web" },
         creds: { user: "app", password: REDACTED },
         networks: { "auth-token": { aliases: ["tokens.internal"] } },
@@ -99,13 +101,7 @@ describe("definitions under a secret-looking name", () => {
     { key: "volumes", definition: { name: "shared", external: true } },
     { key: "networks", definition: { driver: "bridge" } },
     { key: "sync", definition: { service: "db", path: "/data" } },
-    { key: "proxy", definition: ["tokens.lndo.site:8080", { hostname: "t.lndo.site", port: 80 }] },
     { key: "events", definition: ["echo done", { cmd: "echo two" }] },
-    {
-      key: "toolingIncludes",
-      definition: { file: "./tasks.yml", aliases: ["t"], vars: { API_TOKEN: "hunter2" } },
-      reads: { file: "./tasks.yml", aliases: ["t"], vars: { API_TOKEN: REDACTED } },
-    },
     {
       key: "remotes",
       definition: { source: "acquia", site: "main", api_token: "hunter2" },
@@ -383,9 +379,9 @@ describe("values directly under a name the user chose", () => {
       { services: { password: { _tag: "LandofileOverride", value: REDACTED } } },
     ],
     [
-      "a list inside a list of routes",
-      { proxy: { password: ["tokens.lndo.site", ["hunter2"]] } },
-      { proxy: { password: [REDACTED, [REDACTED]] } },
+      "a list inside a list of addresses",
+      { services: { web: { extra_hosts: { password: ["10.0.0.5", ["hunter2"]] } } } },
+      { services: { web: { extra_hosts: { password: [REDACTED, [REDACTED]] } } } },
     ],
     [
       "a mapping in a list of addresses",
@@ -398,9 +394,9 @@ describe("values directly under a name the user chose", () => {
       { services: { web: { globals: { npm_token: REDACTED } } } },
     ],
     [
-      "a number in a list of routes",
-      { proxy: { password: ["tokens.lndo.site", 78_124_321] } },
-      { proxy: { password: [REDACTED, REDACTED] } },
+      "a number in a list of addresses",
+      { services: { web: { extra_hosts: { password: ["10.0.0.5", 78_124_321] } } } },
+      { services: { web: { extra_hosts: { password: [REDACTED, REDACTED] } } } },
     ],
   ])("masks %s, which the schema does not take", (_label, written, shown) => {
     expect(show(written)).toEqual(shown);
@@ -416,7 +412,7 @@ describe("values directly under a name the user chose", () => {
 
   test("keeps a list the schema takes", () => {
     const written = {
-      proxy: { "auth-token": ["tokens.lndo.site:8080"] },
+      services: { web: { extra_hosts: { "auth-token": ["10.0.0.5"] } } },
       events: { "post-reset-password": ["echo done"] },
     };
     expect(show(written)).toEqual(written);
@@ -680,7 +676,6 @@ const LANDOFILE_RECORDS = [
   "commandAliases.custom.*",
   "events.*",
   "networks.*",
-  "proxy.*",
   "recipe.services.*",
   "remotes.*",
   "services.*",
@@ -691,7 +686,6 @@ const LANDOFILE_RECORDS = [
   "services.*.networks.*",
   "sync.*",
   "tooling.*",
-  "toolingIncludes.*",
   "volumes.*",
 ];
 const PLAN_RECORDS = [

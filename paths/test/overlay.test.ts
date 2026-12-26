@@ -61,16 +61,16 @@ test("conflicting parent spellings withhold descendants and identify all declara
 
 test.each(["null", "false", "7", '["value"]'])("refuses child below JSON intermediate %s", (value) => {
   const overlay = envOverlayWithVariables({
-    LANDO_CONFIG__NETWORK__CA__TRUST_HOST: "true",
-    LANDO_CONFIG__NETWORK: `{"ca":${value},"proxy":{"injectIntoServices":false}}`,
+    LANDO_CONFIG__TRACING__OTLP__ENDPOINT: "http://collector.test",
+    LANDO_CONFIG__TRACING: `{"otlp":${value},"sampling":{"enabled":false}}`,
   });
-  expect(overlay.tree).toEqual({ network: { proxy: { injectIntoServices: false } } });
+  expect(overlay.tree).toEqual({ tracing: { sampling: { enabled: false } } });
   expect(overlay.rejected).toMatchObject([
     {
       reason: "env-conflict",
-      variable: "LANDO_CONFIG__NETWORK",
-      path: ["network", "ca"],
-      related: [{ variable: "LANDO_CONFIG__NETWORK__CA__TRUST_HOST", path: ["network", "ca", "trustHost"] }],
+      variable: "LANDO_CONFIG__TRACING",
+      path: ["tracing", "otlp"],
+      related: [{ variable: "LANDO_CONFIG__TRACING__OTLP__ENDPOINT", path: ["tracing", "otlp", "endpoint"] }],
     },
   ]);
 });
@@ -102,10 +102,7 @@ test.each([
   ],
   [{ LANDO_USER_DATA_ROOT: "", LANDO_CONFIG__USER_DATA_ROOT: "/data" }, { userDataRoot: "/data" }],
   [{ LANDO_USER_DATA_ROOT: "/data", LANDO_CONFIG__USER_DATA_ROOT: "" }, { userDataRoot: "/data" }],
-  [
-    { LANDO_CONFIG__DEFAULT_PROVIDER_ID: "", LANDO_CONFIG__default_provider_id: "null" },
-    { defaultProviderId: null },
-  ],
+  [{ LANDO_CONFIG__DEFAULT_PROVIDER: "", LANDO_CONFIG__default_provider: "null" }, { defaultProvider: null }],
   [
     {
       LANDO_CONFIG__ROUTER: '{"httpPort":8080,"portHelper":false}',
@@ -171,10 +168,10 @@ describe("envOverlay hostEvents drop", () => {
   test("drops LANDO_CONFIG__HOST_EVENTS at path length 1", () => {
     const overlay = envOverlay({
       LANDO_CONFIG__HOST_EVENTS: JSON.stringify({ "pre-start": ["echo host"] }),
-      LANDO_CONFIG__DEFAULT_PROVIDER_ID: "podman",
+      LANDO_CONFIG__DEFAULT_PROVIDER: "podman",
     });
     expect(overlay).not.toHaveProperty("hostEvents");
-    expect(overlay.defaultProviderId).toBe("podman");
+    expect(overlay.defaultProvider).toBe("podman");
   });
 
   test("drops a nested hostEvents env path", () => {
@@ -200,9 +197,9 @@ describe("whole-value and Landofile-only keys", () => {
       whole: "LANDO_CONFIG__COMMAND_ALIASES__CUSTOM",
     },
     {
-      variable: "LANDO_CONFIG__COMMAND_ALIASES__DISABLED__0",
-      path: ["commandAliases", "disabled", "0"],
-      whole: "LANDO_CONFIG__COMMAND_ALIASES__DISABLED",
+      variable: "LANDO_CONFIG__COMMAND_ALIASES__EXCLUDES__0",
+      path: ["commandAliases", "excludes", "0"],
+      whole: "LANDO_CONFIG__COMMAND_ALIASES__EXCLUDES",
     },
     {
       variable: "LANDO_CONFIG__SERVICE_DEFAULTS__ENVIRONMENT__TEAM",
@@ -233,13 +230,13 @@ describe("whole-value and Landofile-only keys", () => {
     // When
     const overlay = envOverlayWithVariables({
       LANDO_CONFIG__COMMAND_ALIASES__CUSTOM: '{"v4":"meta:version"}',
-      LANDO_CONFIG__COMMAND_ALIASES__DISABLED: '["list"]',
+      LANDO_CONFIG__COMMAND_ALIASES__EXCLUDES: '["list"]',
       LANDO_SERVICE_DEFAULTS_ENVIRONMENT: '{"TEAM":"platform"}',
       LANDO_CONFIG__SERVICE_DEFAULTS__LABELS: '{"team":"platform"}',
     });
     // Then
     expect(overlay.tree).toEqual({
-      commandAliases: { custom: { v4: "meta:version" }, disabled: ["list"] },
+      commandAliases: { custom: { v4: "meta:version" }, excludes: ["list"] },
       serviceDefaults: { environment: { TEAM: "platform" }, labels: { team: "platform" } },
     });
     expect(overlay.rejected).toEqual([]);

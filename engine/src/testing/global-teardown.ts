@@ -286,7 +286,7 @@ export const globalTeardownHarness = async (
               new ProxyError({
                 proxyId: "missing",
                 message: "Router service missing is not installed.",
-                remediation: "Configure `defaultRouterService` to an installed id.",
+                remediation: "Configure `defaultRouter` to an installed id.",
               }),
             )
           : Effect.succeed({ id: router.id, layer: routerLayer }),

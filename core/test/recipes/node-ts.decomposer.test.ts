@@ -60,7 +60,7 @@ describe("node-ts decomposition", () => {
         web: {
           type: 'node:{{ default(env.LANDO_NODE_VERSION, "lts") }}',
           environment: { LOG_LEVEL: '{{ default(env.LOG_LEVEL, "info") }}' },
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+          routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
         },
       },
     });

@@ -218,7 +218,7 @@ describe("public stop route withdrawal", () => {
     expect(warnings[0]).toMatchObject({
       code: "LANDO_ROUTES_NOT_WITHDRAWN",
       context: { owner: String(plan.id), cause: "no-router" },
-      remediation: "Install a RouterService plugin and set `defaultRouterService` to an installed router id.",
+      remediation: "Install a RouterService plugin and set `defaultRouter` to an installed router id.",
     });
     expect(warnings[0]?.body).toContain("were not withdrawn");
   });

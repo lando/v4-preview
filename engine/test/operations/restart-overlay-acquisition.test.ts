@@ -47,7 +47,7 @@ for (const outcome of ["success", "failure", "interrupted"] as const) {
         {
           name: desired.name,
           services: {},
-          sshAgent: { sidecar: false },
+          sshAgent: { mode: "host" },
           gpgAgent: { forward: true },
         },
         desired.root,

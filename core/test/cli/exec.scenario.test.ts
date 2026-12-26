@@ -893,14 +893,16 @@ describe("execApp — host agent-context env forwarding", () => {
     expect(calls[0]?.env).toEqual({ CLAUDECODE: "1", FOO_TOKEN: "tok" });
   });
 
-  test("Landofile agentEnv:false opts the app out of all forwarding", async () => {
+  test("Landofile agentEnv.enabled:false opts the app out of all forwarding", async () => {
     const plan = makePlan([makeService("appserver")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
 
     await withHostEnv({ CLAUDECODE: "1", CI: "true", AGENT: undefined }, () =>
       Effect.runPromise(
         execApp({ service: "appserver", command: ["env"] }).pipe(
-          Effect.provide(makeLayer({ landofile: { name: "scenario", agentEnv: false }, plan, provider })),
+          Effect.provide(
+            makeLayer({ landofile: { name: "scenario", agentEnv: { enabled: false } }, plan, provider }),
+          ),
         ),
       ),
     );
@@ -924,14 +926,14 @@ describe("execApp — host agent-context env forwarding", () => {
               root: AbsolutePath.make(process.cwd()),
               app: { kind: "user", id: plan.id, root: plan.root },
               landofile: literalLandofile(
-                { name: "scenario", ...(enabled ? {} : { agentEnv: false }) },
+                { name: "scenario", ...(enabled ? {} : { agentEnv: { enabled: false } }) },
                 plan.root,
               ),
             },
           ).pipe(
             Effect.provide(
               makeLayer({
-                landofile: { name: "scenario", agentEnv: !enabled },
+                landofile: { name: "scenario", agentEnv: { enabled: !enabled } },
                 plan,
                 provider,
                 onDiscover: () => {

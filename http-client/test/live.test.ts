@@ -17,7 +17,7 @@ import { RequestPolicy, type RequestPolicyShape, layer, layerWith } from "../src
 import { NetworkTrust, type ResolvedNetworkTrust } from "../src/network-trust.ts";
 
 const tempDirs: string[] = [];
-const envKeys = ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "LANDO_NETWORK_CA_CERTS"] as const;
+const envKeys = ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "LANDO_TLS_CA_CERTS"] as const;
 const envSnapshot = new Map<string, string | undefined>();
 
 afterEach(async () => {
@@ -425,7 +425,7 @@ describe("HttpClient network trust", () => {
     await writeFile(caPath, envCaPem);
 
     stashEnv("HTTPS_PROXY", "http://env-proxy:8080");
-    stashEnv("LANDO_NETWORK_CA_CERTS", JSON.stringify([caPath]));
+    stashEnv("LANDO_TLS_CA_CERTS", JSON.stringify([caPath]));
 
     const configLayer = Layer.effect(
       ConfigService,
@@ -460,16 +460,11 @@ describe("HttpClient network trust", () => {
     await writeFile(caPath, fromConfig);
 
     const config: GlobalConfig = {
-      defaultProviderId: ProviderId.make("lando"),
+      defaultProvider: ProviderId.make("lando"),
       telemetry: { enabled: false },
-      allowLoadOutsideRoot: false,
-      loadMaxFileBytes: 1_048_576,
-      loadMaxFilesPerExpression: 16,
-      loadMaxRecursionDepth: 4,
-      network: {
-        proxy: { https: "http://config-proxy:3128", noProxy: [], injectIntoServices: false },
-        ca: { certs: [caPath], trustHost: true, injectIntoServices: true },
-      },
+      landofileLoad: { allowOutsideRoot: false },
+      outboundProxy: { https: "http://config-proxy:3128", noProxy: [] },
+      tls: { ca: { certs: [caPath], trustHost: true } },
     };
     const configLayer = Layer.succeed(
       ConfigService,
@@ -516,13 +511,10 @@ describe("HttpClient network trust", () => {
   test("fails before fetch when a configured CA path is unreadable", async () => {
     const missing = join(await makeTempDir(), "missing-ca.pem");
     const config: GlobalConfig = {
-      defaultProviderId: ProviderId.make("lando"),
+      defaultProvider: ProviderId.make("lando"),
       telemetry: { enabled: false },
-      allowLoadOutsideRoot: false,
-      loadMaxFileBytes: 1_048_576,
-      loadMaxFilesPerExpression: 16,
-      loadMaxRecursionDepth: 4,
-      network: { ca: { certs: [missing], trustHost: true, injectIntoServices: true } },
+      landofileLoad: { allowOutsideRoot: false },
+      tls: { ca: { certs: [missing], trustHost: true } },
     };
     const configLayer = Layer.succeed(
       ConfigService,
@@ -554,22 +546,19 @@ describe("HttpClient network trust", () => {
     };
     expect(cause._tag).toBe("HttpTrustError");
     expect(cause.message).toContain(missing);
-    expect(cause.remediation).toContain("network.ca.certs");
-    expect(cause.remediation).toContain("LANDO_NETWORK_CA_CERTS");
-    expect(cause.remediation).toContain("security.ca");
+    expect(cause.remediation).toContain("tls.ca.certs");
+    expect(cause.remediation).toContain("LANDO_TLS_CA_CERTS");
+    expect(cause.remediation).toContain("services.<name>.tls.ca.certs");
     expect(fetchCalled).toBe(false);
   });
 
-  test("fails before fetch when LANDO_NETWORK_CA_CERTS is invalid JSON", async () => {
-    stashEnv("LANDO_NETWORK_CA_CERTS", "not-valid-json");
+  test("fails before fetch when LANDO_TLS_CA_CERTS is invalid JSON", async () => {
+    stashEnv("LANDO_TLS_CA_CERTS", "not-valid-json");
 
     const config: GlobalConfig = {
-      defaultProviderId: ProviderId.make("lando"),
+      defaultProvider: ProviderId.make("lando"),
       telemetry: { enabled: false },
-      allowLoadOutsideRoot: false,
-      loadMaxFileBytes: 1_048_576,
-      loadMaxFilesPerExpression: 16,
-      loadMaxRecursionDepth: 4,
+      landofileLoad: { allowOutsideRoot: false },
     };
     const configLayer = Layer.succeed(
       ConfigService,
@@ -597,7 +586,7 @@ describe("HttpClient network trust", () => {
     const cause = transportCause(error) as { _tag?: string; message?: string; remediation?: string };
     expect(cause._tag).toBe("HttpTrustError");
     // Parent surfaces a generic resolve message; remediation still names the env var.
-    expect(cause.remediation ?? cause.message ?? "").toContain("LANDO_NETWORK_CA_CERTS");
+    expect(cause.remediation ?? cause.message ?? "").toContain("LANDO_TLS_CA_CERTS");
     expect(fetchCalled).toBe(false);
   });
 

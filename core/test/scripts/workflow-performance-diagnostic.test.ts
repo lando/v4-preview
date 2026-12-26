@@ -14,7 +14,7 @@ const setupStdout = (input: { readonly ok: boolean; readonly fileSyncStatus?: st
             providerId: "lando",
             installDir: "/opt/lando",
             fileSyncStatus: input.fileSyncStatus,
-            networkCaInjectionConfigured: false,
+            caInheritConfigured: false,
             hostChanges: [],
           },
         }

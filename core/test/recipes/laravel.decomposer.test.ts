@@ -58,7 +58,7 @@ const expected = {
         },
       },
       environment: { DB_PASSWORD: "{{ services.database.creds.password }}" },
-      routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+      routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
     },
     database: { type: "{{ recipe.database }}" },
     node: { type: "node:22", endpoints: [] },

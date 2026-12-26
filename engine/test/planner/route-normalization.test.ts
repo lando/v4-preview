@@ -1,11 +1,16 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { LandofileValidationError, RouteInputError } from "@lando/sdk/errors";
 import { ServiceName } from "@lando/sdk/schema";
 import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Result } from "effect";
 
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
+import { loadLandofileLayers } from "../../src/services/landofile-live.ts";
 import * as AppPlannerLayer from "../../src/services/planner.ts";
+import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
 import { pathsServiceLayer } from "../paths-service.ts";
 
@@ -22,29 +27,13 @@ const plan = (input: unknown) =>
 for (const fixture of [
   { name: "absent", service: {}, expected: ["web.routes-app.lndo.site"] },
   { name: "empty service", service: { routes: [] }, expected: [] },
-  { name: "empty proxy", service: {}, proxy: { web: [] }, expected: [] },
-  { name: "unrelated proxy", service: {}, proxy: {}, expected: ["web.routes-app.lndo.site"] },
   { name: "authored service", service: { routes: ["service.test"] }, expected: ["service.test"] },
-  { name: "authored proxy", service: {}, proxy: { web: ["proxy.test"] }, expected: ["proxy.test"] },
-  {
-    name: "empty service with proxy",
-    service: { routes: [] },
-    proxy: { web: ["proxy.test"] },
-    expected: ["proxy.test"],
-  },
-  {
-    name: "service with empty proxy",
-    service: { routes: ["service.test"] },
-    proxy: { web: [] },
-    expected: ["service.test"],
-  },
 ]) {
   test(`plans only the intended routes when declarations are ${fixture.name}`, async () => {
     // Given
     const input = {
       name: "routes-app",
       services: { web: { type: "nginx", ...fixture.service } },
-      ...("proxy" in fixture ? { proxy: fixture.proxy } : {}),
     };
     // When
     const result = await Effect.runPromise(plan(input));
@@ -71,8 +60,7 @@ test("plans shorthand routes with endpoint and pathPrefix", async () => {
   // Given
   const input = {
     name: "routes-app",
-    services: { web: { type: "nginx", routes: ["web.example.test:80/api"] } },
-    proxy: { web: ["alias.example.test:80/other"] },
+    services: { web: { type: "nginx", routes: ["web.example.test:80/api", "alias.example.test:80/other"] } },
   };
   // When
   const result = await Effect.runPromise(plan(input));
@@ -113,12 +101,16 @@ test("keeps separate HTTP and HTTPS backends on the same host and path", async (
   ]);
 });
 
-test("rejects conflicting proxy and service declarations with authored source keys", async () => {
+test("rejects conflicting declarations of one route with authored source keys", async () => {
   // Given
   const input = {
     name: "conflicts",
-    services: { web: { type: "nginx", routes: ["same.test"] } },
-    proxy: { web: [{ hostname: "same.test", filters: [{ kind: "addPrefix", prefix: "/new" }] }] },
+    services: {
+      web: {
+        type: "nginx",
+        routes: ["same.test", { hostname: "same.test", filters: [{ kind: "addPrefix", prefix: "/new" }] }],
+      },
+    },
   };
   // When
   const result = await Effect.runPromise(Effect.result(plan(input)));
@@ -126,19 +118,18 @@ test("rejects conflicting proxy and service declarations with authored source ke
   if (Result.isSuccess(result)) throw new Error("expected conflict");
   expect(result.failure).toBeInstanceOf(RouteInputError);
   expect(result.failure).toMatchObject({
-    path: ["proxy", "web", 0],
+    path: ["services", "web", "routes", 1],
     otherPath: ["services", "web", "routes", 0],
   });
   expect(result.failure.message).toContain("services.web.routes[0]");
   expect(result.failure).toHaveProperty("file");
 });
 
-test("dedupes equivalent proxy and service declarations without duplicate service refs", async () => {
+test("dedupes equivalent declarations of one route without duplicate service refs", async () => {
   // Given
   const input = {
     name: "duplicates",
-    services: { web: { type: "nginx", routes: ["same.test:80"] } },
-    proxy: { web: [{ hostname: "same.test", filters: [] }] },
+    services: { web: { type: "nginx", routes: ["same.test:80", { hostname: "same.test", filters: [] }] } },
   };
   // When
   const result = await Effect.runPromise(plan(input));
@@ -191,25 +182,9 @@ test("rejects invalid route shorthand with field issues before any provider acti
   expect(result.failure).toMatchObject({ issues: [{ path: ["services", "web", "routes", 0] }] });
 });
 
-test("keys top-level proxy routes as proxy.<svc>[i]", async () => {
-  // Given
-  const input = {
-    name: "routes-app",
-    services: { web: { type: "nginx", routes: ["service.example.test"] } },
-    proxy: { web: ["alias.example.test", "ftp://bad.example.test"] },
-  };
-  // When
-  const result = await Effect.runPromise(Effect.result(plan(input)));
-  // Then
-  expect(Result.isFailure(result)).toBe(true);
-  if (Result.isSuccess(result)) throw new Error("expected route rejection");
-  expect(result.failure).toBeInstanceOf(LandofileValidationError);
-  expect(result.failure).toMatchObject({ issues: [{ path: ["proxy", "web", 1] }] });
-});
-
 test.each([
-  "{{ app.name }}.{{ proxy.defaultDomain }}",
-  { hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" },
+  "{{ app.name }}.{{ router.defaultDomain }}",
+  { hostname: "{{ app.name }}.{{ router.defaultDomain }}" },
 ])("plans slug-based hostname expressions once: %j", async (route) => {
   // Given
   const input = { name: "Routes Demo", services: { web: { type: "nginx", routes: [route] } } };
@@ -255,4 +230,58 @@ test("rejects expression-produced template text instead of evaluating it again",
     if (!(result.failure instanceof LandofileValidationError)) throw result.failure;
     expect(result.failure.issues[0]?.message).toContain("{{ app.name }}");
   }
+});
+
+describe("a .lando.local.yml route list", () => {
+  const planLayers = async (local: string) => {
+    const root = await mkdtemp(join(tmpdir(), "lando-route-layers-"));
+    try {
+      const file = join(root, ".lando.yml");
+      await writeFile(
+        file,
+        "name: layers\nservices:\n  web:\n    type: nginx\n    routes:\n      - app.test\n      - hostname: api.test\n        pathPrefix: /v1\n",
+      );
+      await writeFile(join(root, ".lando.local.yml"), local);
+      const planned = await Effect.runPromise(
+        loadLandofileLayers(root, file).pipe(
+          Effect.flatMap((landofile) => planWithCapabilities(landofile, TestRuntimeProvider.capabilities)),
+          Effect.provide(
+            AppPlannerLayer.layer.pipe(
+              Layer.provide(Layer.mergeAll(PluginRegistryLayer.layer, pathsServiceLayer())),
+            ),
+          ),
+          Effect.provide(makeTestStateStore().layer),
+        ),
+      );
+      return planned.routes.map(({ hostname, pathPrefix }) => `${hostname}${pathPrefix ?? ""}`);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  };
+
+  test("replaces every shared route with !override and nothing is left over", async () => {
+    expect(await planLayers("services:\n  web:\n    routes: !override\n      - mine.test\n")).toEqual([
+      "mine.test",
+    ]);
+  });
+
+  test("removes every shared route with an empty !override", async () => {
+    expect(await planLayers("services:\n  web:\n    routes: !override []\n")).toEqual([]);
+  });
+
+  test("changes the route it matches and adds the rest", async () => {
+    expect(
+      await planLayers(
+        "services:\n  web:\n    routes:\n      - hostname: app.test\n        endpoint: 80\n      - mine.test\n",
+      ),
+    ).toEqual(["app.test", "api.test/v1", "mine.test"]);
+  });
+
+  test("refuses routes outside the service, which no service list could replace", async () => {
+    await expect(
+      planLayers("services:\n  web:\n    routes: !override []\nproxy:\n  web:\n    - leftover.test\n"),
+    ).rejects.toMatchObject({
+      issues: [expect.objectContaining({ path: ["proxy"], reason: "key.renamed" })],
+    });
+  });
 });

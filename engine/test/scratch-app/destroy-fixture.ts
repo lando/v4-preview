@@ -537,7 +537,7 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
                       proxyId: "test",
                       message: "route failure",
                       remediation:
-                        "Install or repair the `test` router plugin and ensure `defaultRouterService` points at an installed id.",
+                        "Install or repair the `test` router plugin and ensure `defaultRouter` points at an installed id.",
                     }),
                   )
                 : Effect.void,

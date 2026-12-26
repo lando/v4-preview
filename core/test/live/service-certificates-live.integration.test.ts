@@ -23,7 +23,7 @@ import {
 const target = resolveRoutePodmanTarget();
 const prerequisite = routeCliPrerequisite(target);
 const paths = makeLandoPaths();
-const unselectableRouter = { LANDO_CONFIG__DEFAULT_ROUTER_SERVICE: "missing" };
+const unselectableRouter = { LANDO_CONFIG__DEFAULT_ROUTER: "missing" };
 
 const terminalEnvelope = Schema.decodeUnknownSync(
   Schema.fromJsonString(
@@ -93,7 +93,8 @@ describe.serial("generated service certificates and router-less teardown", () =>
             "services:",
             "  web:",
             "    type: nginx",
-            "    certs: true",
+            "    tls:",
+            "      cert: true",
             "",
           ].join("\n"),
         );

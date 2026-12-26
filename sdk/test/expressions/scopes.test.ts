@@ -7,7 +7,7 @@ import {
 import { Result } from "effect";
 
 const filePath = "/app/.lando.yml";
-const allowed = ["app", "proxy"] as const;
+const allowed = ["app", "router"] as const;
 
 const parse = (source: string) => {
   const parsed = parseExpressionEither(source, { filePath });
@@ -16,9 +16,9 @@ const parse = (source: string) => {
 };
 
 describe("expressionTouchesOnlyScopes", () => {
-  test("allows app and proxy interpolations with literal concat", () => {
+  test("allows app and router interpolations with literal concat", () => {
     // Given
-    const template = parse("{{ app.name }}.{{ proxy.defaultDomain }}");
+    const template = parse("{{ app.name }}.{{ router.defaultDomain }}");
 
     // When / Then
     expect(expressionTouchesOnlyScopes(template, allowed)).toBe(true);
@@ -93,7 +93,7 @@ describe("expressionInterpolationsTouchOnlyScopes", () => {
 
   test("agrees with the strict predicate when no shell or secret text is present", () => {
     // Given
-    const template = parse("{{ app.name }}.{{ proxy.defaultDomain }}");
+    const template = parse("{{ app.name }}.{{ router.defaultDomain }}");
 
     // When / Then
     expect(expressionInterpolationsTouchOnlyScopes(template, allowed)).toBe(true);

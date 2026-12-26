@@ -15,7 +15,7 @@ test.skipIf(socket === undefined || process.platform !== "linux")(
   "the project user owns what a PHP app writes on the managed provider",
   async () => {
     if (socket === undefined) throw new Error("A live Podman socket is required");
-    const providerId = process.env.LANDO_CONFIG__default_provider_id ?? "lando";
+    const providerId = process.env.LANDO_CONFIG__default_provider ?? "lando";
     expect(["lando", "podman"], "Run against the managed provider or rootless Podman").toContain(providerId);
     const hostOwnerId = `${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`;
     const root = await mkdtemp(join(tmpdir(), "lando-project-user-live-"));
@@ -204,7 +204,7 @@ test.skipIf(socket === undefined || process.platform !== "linux")(
   "a fresh PHP webroot and exclude shadow are host-owned before the container starts",
   async () => {
     if (socket === undefined) throw new Error("A live Podman socket is required");
-    const providerId = process.env.LANDO_CONFIG__default_provider_id ?? "lando";
+    const providerId = process.env.LANDO_CONFIG__default_provider ?? "lando";
     expect(["lando", "podman"], "Run against the managed provider or rootless Podman").toContain(providerId);
     const hostOwnerId = `${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`;
     const root = await mkdtemp(join(tmpdir(), "lando-project-user-webroot-"));

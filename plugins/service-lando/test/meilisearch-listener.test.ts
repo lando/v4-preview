@@ -76,7 +76,7 @@ test.each(["appEnv", "app-file", "service-file"])("rejects Meilisearch mismatch 
         search: {
           type: "meilisearch",
           port: 7701,
-          certs: false,
+          tls: { cert: false },
           ...(source === "service-file" ? { env_file: [file] } : {}),
         },
       },

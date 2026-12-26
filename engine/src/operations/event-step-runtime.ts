@@ -79,6 +79,7 @@ export interface EventRedactionSources {
 
 interface EventRuntimeOptions {
   readonly plan: AppPlan;
+  readonly agentEnvAllowlist: ReadonlyArray<string>;
   readonly event: LandofileEventName;
   /** Service a bare project `cmd` step inherits; undefined keeps the primary service. */
   readonly defaultService?: CompiledTooling["bracketService"];
@@ -213,7 +214,6 @@ const runInvocation = Effect.fnUntraced(function* (
   } = {},
 ) {
   const runtime = yield* toolingRuntime(tool);
-  const scratch = yield* inlineScratchInvocation(options.plan);
   const compiled =
     invocationOptions.compiled ??
     (yield* compileToolingInvocations({
@@ -229,7 +229,7 @@ const runInvocation = Effect.fnUntraced(function* (
         path: toolingSourcePathForPlan(options.plan, tool),
         task: tool,
       },
-      ...(scratch === undefined ? {} : { agentEnvAllowlist: scratch.agentEnvAllowlist }),
+      agentEnvAllowlist: options.agentEnvAllowlist,
       ...(invocationOptions.user === undefined ? {} : { user: invocationOptions.user }),
       ...(invocationOptions.env === undefined ? {} : { env: invocationOptions.env }),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
@@ -389,7 +389,7 @@ const runTask = Effect.fnUntraced(function* (
     task: client.task,
     yes: leaf.flags?.yes,
     source: { path: toolingSourcePathForPlan(options.plan, leaf.task), task: leaf.task },
-    ...(scratch === undefined ? {} : { agentEnvAllowlist: scratch.agentEnvAllowlist }),
+    agentEnvAllowlist: options.agentEnvAllowlist,
     ...(options.signal === undefined ? {} : { signal: options.signal }),
   };
   const runtime = yield* toolingRuntime(leaf.task);

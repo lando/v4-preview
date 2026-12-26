@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { AgentEnvConfig } from "./agent-env.ts";
 import { GpgAgentConfig, SshAgentConfig } from "./agent-forwarding.ts";
 import { BindAddress } from "./bind-address.ts";
 import { CommandAliasesShape } from "./command-aliases.ts";
@@ -16,11 +17,11 @@ import {
   APP_LABEL_VALUE_KIB,
 } from "./global-config-map-limits.ts";
 import { HostEvents } from "./host-events.ts";
-import { DomainName, domainWithoutNumericLastLabel } from "./hostname.ts";
+import { DomainName } from "./hostname.ts";
 import { ScannerConfig } from "./networking.ts";
 import { NotifyConfig } from "./notify-config.ts";
 import { AbsolutePath, ProviderId } from "./primitives.ts";
-import { RouterConfig } from "./proxy.ts";
+import { InstallationRouterConfig } from "./proxy.ts";
 
 export { CORE_SERVICE_ENV_KEYS, isCoreServiceEnvKey } from "./generated/core-service-env.ts";
 
@@ -113,7 +114,7 @@ export const TelemetryConfig = Schema.Struct({
 });
 export type TelemetryConfig = typeof TelemetryConfig.Type;
 
-export const NetworkProxyConfig = Schema.Struct({
+export const OutboundProxyConfig = Schema.Struct({
   http: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])).annotateKey({
     description:
       "Proxy URL for plain HTTP requests. Use null to disable proxying for HTTP instead of using the host environment.",
@@ -127,21 +128,10 @@ export const NetworkProxyConfig = Schema.Struct({
       description: "Host and optional port patterns that bypass the HTTP and HTTPS proxies.",
     }),
   ),
-  /**
-   * When true, write the resolved proxy env (`HTTP_PROXY` / `HTTPS_PROXY` /
-   * `NO_PROXY`) into `type: lando` service env layers. Default false — proxy
-   * URLs may embed credentials. Per-service override: `security.inheritNetworkProxy`.
-   */
-  injectIntoServices: Schema.Boolean.pipe(
-    withDefaultKey(false, {
-      description:
-        "When true, write resolved HTTP(S)_PROXY / NO_PROXY into type: lando services (default false).",
-    }),
-  ),
 });
-export type NetworkProxyConfig = typeof NetworkProxyConfig.Type;
+export type OutboundProxyConfig = typeof OutboundProxyConfig.Type;
 
-export const NetworkCaConfig = Schema.Struct({
+export const TlsCaConfig = Schema.Struct({
   trustHost: Schema.Boolean.pipe(
     withDefaultKey(true, {
       description:
@@ -153,48 +143,68 @@ export const NetworkCaConfig = Schema.Struct({
       description: "Host paths to readable PEM CA certificate files to trust for outbound TLS.",
     }),
   ),
-  /**
-   * When true (default), install `network.ca.certs` into every `type: lando`
-   * service trust store and runtime CA env (`NODE_EXTRA_CA_CERTS`, etc.) so
-   * in-container tools work behind corporate TLS interception without
-   * per-project Dockerfiles or Landofile edits. Per-service override:
-   * `security.inheritNetworkCa`.
-   */
-  injectIntoServices: Schema.Boolean.pipe(
-    withDefaultKey(true, {
-      description: "When true (default), install network.ca.certs into type: lando service trust stores.",
+});
+export type TlsCaConfig = typeof TlsCaConfig.Type;
+
+export const TlsConfig = Schema.Struct({
+  ca: Schema.optionalKey(TlsCaConfig).annotateKey({
+    description: "Certificate authorities used to verify Lando's outbound TLS connections.",
+  }),
+});
+export type TlsConfig = typeof TlsConfig.Type;
+
+/**
+ * `serviceDefaults` keys that config.yml and the Landofile share. A service's own key wins, then the
+ * app's `serviceDefaults`, then config.yml. The defaults differ because a proxy URL can hold credentials.
+ */
+export const ServiceInheritDefaults = Schema.Struct({
+  tls: Schema.optionalKey(
+    Schema.Struct({
+      ca: Schema.optionalKey(
+        Schema.Struct({
+          inherit: Schema.optionalKey(Schema.Boolean).annotate({
+            description:
+              "Whether services trust the global tls.ca.certs (default true). A service's own tls.ca.inherit wins.",
+          }),
+        }),
+      ).annotate({ description: "Certificate authorities services trust." }),
+    }),
+  ).annotate({ description: "TLS defaults for services." }),
+  outboundProxy: Schema.optionalKey(
+    Schema.Struct({
+      inherit: Schema.optionalKey(Schema.Boolean).annotate({
+        description:
+          "Whether services get the global outbound proxy as HTTP_PROXY, HTTPS_PROXY and NO_PROXY (default false). A service's own outboundProxy.inherit wins.",
+      }),
+    }),
+  ).annotate({ description: "Outbound proxy defaults for services." }),
+});
+export type ServiceInheritDefaults = typeof ServiceInheritDefaults.Type;
+
+export const OutboundRedirectsConfig = Schema.Struct({
+  allowPrivateHosts: Schema.Array(Schema.Union([DomainName, BindAddress])).pipe(
+    withDefaultKey([], {
+      description:
+        "Exact hostnames or private IP literals that remote redirects may target inside private networks; loopback and link-local targets stay forbidden.",
     }),
   ),
 });
-export type NetworkCaConfig = typeof NetworkCaConfig.Type;
+export type OutboundRedirectsConfig = typeof OutboundRedirectsConfig.Type;
 
-export const NetworkConfig = Schema.Struct({
-  proxy: Schema.optionalKey(NetworkProxyConfig).annotateKey({
-    description: "HTTP and HTTPS egress proxy policy for Lando's host-side network requests.",
-  }),
-  ca: Schema.optionalKey(NetworkCaConfig).annotateKey({
-    description:
-      "Certificate authorities used to verify Lando's outbound TLS connections, with optional installation into Lando-managed services.",
-  }),
-  redirects: Schema.optionalKey(
-    Schema.Struct({
-      allowPrivateHosts: Schema.Array(Schema.Union([DomainName, BindAddress])).pipe(
-        withDefaultKey([], {
-          description:
-            "Exact hostnames or private IP literals that remote redirects may target inside private networks; loopback and link-local targets stay forbidden.",
-        }),
-      ),
+export const LandofileLoadConfig = Schema.Struct({
+  allowOutsideRoot: Schema.Boolean.pipe(
+    withDefaultKey(false, {
+      description: "Allow Landofile load/import paths outside the app root (default false).",
     }),
-  ).annotateKey({
-    description:
-      "Redirect-following policy for outbound HTTP, including exact private-network mirror hostnames permitted as redirect targets.",
-  }),
+  ),
 });
-export type NetworkConfig = typeof NetworkConfig.Type;
+export type LandofileLoadConfig = typeof LandofileLoadConfig.Type;
 
 export const FileSyncSetupOptions = Schema.Struct({
   force: Schema.Boolean,
-  network: Schema.optionalKey(NetworkConfig),
+  tls: Schema.optionalKey(TlsConfig),
+  outboundProxy: Schema.optionalKey(OutboundProxyConfig),
+  outboundRedirects: Schema.optionalKey(OutboundRedirectsConfig),
 });
 export type FileSyncSetupOptions = typeof FileSyncSetupOptions.Type;
 
@@ -242,22 +252,6 @@ export const HostProxyConfig = Schema.Struct({
   }),
 });
 export type HostProxyConfig = typeof HostProxyConfig.Type;
-
-export const AgentEnvConfig = Schema.Struct({
-  enabled: Schema.optionalKey(Schema.Boolean).annotate({
-    default: true,
-    description:
-      "Master switch for host agent-context env forwarding; default true (global agentEnv.enabled).",
-  }),
-  allow: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
-    description:
-      "Additional exact env-var names forwarded beyond the built-in agent-context allowlist (global agentEnv.allow).",
-  }),
-  deny: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
-    description: "Built-in or allowed env-var names to suppress from forwarding (global agentEnv.deny).",
-  }),
-});
-export type AgentEnvConfig = typeof AgentEnvConfig.Type;
 
 /**
  * Optional OTLP export settings under global `tracing:`.
@@ -307,20 +301,10 @@ export const DebuggerConfig = Schema.Struct({
 });
 export type DebuggerConfig = typeof DebuggerConfig.Type;
 
-export const InstallationRouterConfig = Schema.Struct({
-  ...RouterConfig.fields,
-  portHelper: Schema.Boolean.pipe(
-    withDefaultKey(true, {
-      description: "Allow Lando to install and activate the host port helper for HTTP and HTTPS.",
-    }),
-  ),
-}).annotate({ identifier: "InstallationRouterConfig", title: "Installation Router Config" });
-export type InstallationRouterConfig = typeof InstallationRouterConfig.Type;
-
 /**
  * Global configuration resolved at the `global` bootstrap level.
  *
- * `renderer` selects the CLI output mode (`lando`/`json`/`plain`/`verbose`)
+ * `defaultRenderer` selects the CLI output mode (`lando`/`json`/`plain`/`verbose`)
  * with precedence flag > env > config > default.
  * `logLevel` is an optional string (`none`/`error`/`warn`/`info`/`debug`/`trace`).
  * `color` selects the color mode (`auto`/`always`/`never`) with precedence
@@ -364,10 +348,10 @@ export const GlobalConfig = Schema.Struct({
     description:
       "Plugin names removed before plugin resolution; applies to bundled, system, user, and app plugins alike.",
   }),
-  defaultProviderId: Schema.optionalKey(Schema.Union([ProviderId, Schema.Null])).annotate({
+  defaultProvider: Schema.optionalKey(Schema.Union([ProviderId, Schema.Null])).annotate({
     description: "Default container provider contribution id.",
   }),
-  defaultRouterService: Schema.optionalKey(Schema.String).annotate({
+  defaultRouter: Schema.optionalKey(Schema.String).annotate({
     description: "Globally selected RouterService contribution id.",
   }),
   defaultFileSyncEngine: Schema.optionalKey(Schema.String).annotate({
@@ -383,20 +367,21 @@ export const GlobalConfig = Schema.Struct({
         description:
           "Container-label defaults applied below each user-app service's authored labels (global serviceDefaults.labels).",
       }),
+      ...ServiceInheritDefaults.fields,
     }).annotate({
       identifier: "GlobalServiceDefaults",
       title: "Global Service Defaults",
       description:
-        "Cross-service defaults applied only to user-app services, below each service's own environment and labels.",
+        "Cross-service defaults, below each service's own values. environment and labels apply only to user apps; tls and outboundProxy apply to every app.",
     }),
   ).annotate({
     description:
-      "Cross-service defaults for user apps: environment and labels maps apply below each service's own values.",
+      "Cross-service defaults, below each service's own values. environment and labels apply only to user apps; tls and outboundProxy apply to every app.",
   }),
   telemetry: TelemetryConfig.pipe(
     withDefaultKey({ enabled: true }, { description: "CLI telemetry policy." }),
   ),
-  renderer: Schema.optionalKey(Schema.String).annotate({
+  defaultRenderer: Schema.optionalKey(Schema.String).annotate({
     description:
       "Default CLI renderer: lando, json, plain, or verbose. Config validation reports other values, and output falls back to the default renderer.",
   }),
@@ -408,45 +393,24 @@ export const GlobalConfig = Schema.Struct({
     description:
       "Default CLI color mode: auto, always, or never. Config validation reports other values, and output falls back to the host's color conventions.",
   }),
-  allowLoadOutsideRoot: Schema.Boolean.pipe(
-    withDefaultKey(false, {
-      description: "Allow Landofile load/import paths outside the app root (default false).",
-    }),
+  landofileLoad: LandofileLoadConfig.pipe(
+    withDefaultKey(
+      { allowOutsideRoot: false },
+      { description: "Which files Landofile load/import expressions may read." },
+    ),
   ),
-  loadMaxFileBytes: Schema.Number.pipe(
-    Schema.check(Schema.isInt()),
-    Schema.check(Schema.isGreaterThan(0)),
-  ).pipe(withDefaultKey(1_048_576, { description: "Maximum bytes read by one Landofile load/import call." })),
-  loadMaxFilesPerExpression: Schema.Number.pipe(
-    Schema.check(Schema.isInt()),
-    Schema.check(Schema.isGreaterThan(0)),
-  ).pipe(withDefaultKey(16, { description: "Maximum distinct files read by one Landofile expression." })),
-  loadMaxRecursionDepth: Schema.Number.pipe(
-    Schema.check(Schema.isInt()),
-    Schema.check(Schema.isGreaterThan(0)),
-  ).pipe(withDefaultKey(4, { description: "Maximum nested Landofile load/import call depth." })),
-  network: Schema.optionalKey(NetworkConfig).annotate({
-    description: "Outbound proxy and certificate trust policy.",
+  tls: Schema.optionalKey(TlsConfig).annotate({
+    description: "Certificate authorities Lando trusts for outbound TLS and installs into services.",
   }),
-  /**
-   * Ingress proxy settings (`proxy.defaultDomain`). Distinct from `network.proxy`
-   * (HTTP egress / HTTP_PROXY).
-   */
-  proxy: Schema.optionalKey(
-    Schema.Struct({
-      defaultDomain: DomainName.pipe(
-        Schema.check(domainWithoutNumericLastLabel),
-        withDefaultKey("lndo.site", {
-          description:
-            "Plain DNS domain used when routes omit a custom domain (global proxy.defaultDomain), without a scheme, port, path, or wildcard; its last label cannot be a number.",
-        }),
-      ),
-    }),
-  ).annotate({
-    description: "Global ingress proxy settings (global proxy). Distinct from network.proxy HTTP egress.",
+  outboundProxy: Schema.optionalKey(OutboundProxyConfig).annotate({
+    description: "HTTP and HTTPS proxy for Lando's own outbound requests, optionally shared with services.",
+  }),
+  outboundRedirects: Schema.optionalKey(OutboundRedirectsConfig).annotate({
+    description: "Private-network hosts that redirects from Lando's outbound requests may reach.",
   }),
   router: Schema.optionalKey(InstallationRouterConfig).annotate({
-    description: "Global shared-router bind address and port policy (global router).",
+    description:
+      "Global shared-router policy: default domain, bind address, ports, and port helper (global router).",
   }),
   scanner: Schema.optionalKey(ScannerConfig).annotate({
     description: "Global post-start URL scan settings, or false to skip scanning by default.",
@@ -465,27 +429,10 @@ export const GlobalConfig = Schema.Struct({
   }),
   commandAliases: Schema.optionalKey(CommandAliasesShape).annotate({
     description:
-      "Top-level command alias policy for every app and outside apps (global commandAliases). A Landofile's commandAliases layers over it: enabled overrides, custom merges per alias, and disabled replaces the inherited list. Custom targets must be built-in or plugin command ids.",
-  }),
-  events: Schema.optionalKey(
-    Schema.Struct({
-      deliveryQueueCapacity: Schema.optionalKey(
-        Schema.Number.pipe(
-          Schema.check(Schema.isInt()),
-          Schema.check(Schema.isGreaterThan(0)),
-          Schema.check(Schema.isLessThanOrEqualTo(65_536)),
-        ).annotate({
-          description:
-            "Positive per-subscriber event delivery queue capacity up to 65536 (global events.deliveryQueueCapacity; default 64).",
-        }),
-      ),
-    }),
-  ).annotate({
-    description: "Global event delivery policy (global events).",
+      "Top-level command alias policy for every app and outside apps (global commandAliases). A Landofile's commandAliases layers over it: enabled overrides, custom merges per alias, and excludes replaces the inherited list. Custom targets must be built-in or plugin command ids.",
   }),
   hostEvents: Schema.optionalKey(HostEvents).annotate({
-    description:
-      "Host-wide lifecycle steps from config.yml. Distinct from events (delivery policy) and never part of the global-app Landofile.",
+    description: "Host-wide lifecycle steps from config.yml, never part of the global-app Landofile.",
   }),
   tracing: Schema.optionalKey(TracingConfig).annotate({
     description: "Global tracing export policy (global tracing).",

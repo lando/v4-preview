@@ -118,7 +118,8 @@ services:
     type: compose
     image: alpine:3.22
     home: false
-    certs: false
+    tls:
+      cert: false
     mounts: ${JSON.stringify(mounts)}
 ${rest}`;
   const write = (mounts: readonly string[], rest = "", file = ".lando.yml") =>

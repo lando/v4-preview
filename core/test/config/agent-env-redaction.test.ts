@@ -42,7 +42,10 @@ describe("agent-context env forwarding is redaction-aware", () => {
   });
 
   test("the default identity-marker allowlist carries nothing a redactor treats as a secret", async () => {
-    const forwarded = resolveAgentContextEnv({ CI: "true", OPENCODE: "1", CLAUDECODE: "1", AGENT: "codex" });
+    const forwarded = resolveAgentContextEnv(
+      { CI: "true", OPENCODE: "1", CLAUDECODE: "1", AGENT: "codex" },
+      AGENT_CONTEXT_ENV_ALLOWLIST,
+    );
 
     const redactor = await redactorForForwardedEnv(forwarded);
     const rendered = redactor.redactString("CI=true OPENCODE=1 CLAUDECODE=1 AGENT=codex");

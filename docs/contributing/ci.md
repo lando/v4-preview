@@ -1009,7 +1009,7 @@ enable the managed-CLI suites under `core/test/live`:
 ```bash
 podman system service --time=0 unix:///tmp/podman.sock > /tmp/podman-service.log 2>&1 &
 export LANDO_TEST_PODMAN_SOCKET=/tmp/podman.sock
-export LANDO_CONFIG__default_provider_id=lando
+export LANDO_CONFIG__default_provider=lando
 export LANDO_TEST_DOCKER_SOCKET=/var/run/docker.sock
 LANDO_TEST_LIVE=1 LANDO_TEST_PODMAN_SOCKET=/tmp/podman.sock bun test plugins/service-lando/test/postgres-config.integration.test.ts
 ```

@@ -164,7 +164,7 @@ describe("framework: symfony front controller", () => {
     );
 
   test("sends unmatched paths to index.php on the plain and TLS listeners", async () => {
-    const { plan } = await planPhp({ framework: "symfony", webroot, certs: true });
+    const { plan } = await planPhp({ framework: "symfony", webroot, tls: { cert: true } });
     const directives = apacheLauncherDirectives(plan.command, "apache2-foreground");
     expect(directives.filter((directive) => directive.startsWith("<VirtualHost "))).toHaveLength(2);
     const blocks = webrootBlocks(directives);

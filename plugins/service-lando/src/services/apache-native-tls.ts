@@ -3,6 +3,7 @@ import {
   type EndpointDeclaration,
   type GeneratedCertificateEndpoint,
   PortNumber,
+  type ServiceConfig,
   isRootContainerUser,
   normalizeAppSlug,
   serviceInternalAlias,
@@ -32,8 +33,8 @@ export const generatedTlsServerName = (input: {
   serviceInternalAlias(input.serviceName, normalizeAppSlug(input.appName, AbsolutePath.make(input.appRoot)));
 
 /** Whether the effective service asks for a generated leaf certificate. */
-export const generatedCertificateRequested = (config: { readonly certs?: unknown }): boolean =>
-  config.certs === true;
+export const generatedCertificateRequested = (config: Pick<ServiceConfig, "tls">): boolean =>
+  config.tls?.cert === true;
 
 /**
  * Whether the Apache parent process runs as root, and can therefore read the
@@ -48,7 +49,7 @@ export const apacheRunsAsRootParent = (user: string | undefined): boolean =>
  */
 export const nativeTlsEligible = (input: {
   readonly owned: boolean;
-  readonly config: { readonly user?: string; readonly certs?: unknown };
+  readonly config: Pick<ServiceConfig, "user" | "tls">;
 }): boolean =>
   input.owned && apacheRunsAsRootParent(input.config.user) && generatedCertificateRequested(input.config);
 
