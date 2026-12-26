@@ -287,6 +287,12 @@ const configOf = ({ chance, pick }: Random, recipe: string): Mapping => {
         ["xdebug", pick([true, false])],
         ["build", ["composer install"]],
         ["config", { php: "php.ini" }],
+        ...(recipe === "laravel" || recipe === "symfony"
+          ? ([
+              ["cache", pick(["redis", "memcached", "redis:7"])],
+              ["cache", "redis"],
+            ] as const)
+          : []),
       ];
   return Object.fromEntries([pick(entries), ...(chance(0.5) ? [pick(entries)] : [])]);
 };

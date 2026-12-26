@@ -210,7 +210,6 @@ interface Fixture {
   readonly authored: (options: Options) => readonly Mapping[];
 }
 
-const mount = (source: string, target: string) => ({ type: "bind", source, target, readOnly: true });
 /** An app's own PHP settings file decides, so Lando 3's settings are not written over it. */
 const OWN_PHP_INI = { configFiles: { php: "conf/php.ini" }, environment: { PHP_MEMORY_LIMIT: "1G" } };
 const PHP_PATH =

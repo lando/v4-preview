@@ -328,6 +328,7 @@ const SETTING_OWNERS: Readonly<Record<string, readonly string[]>> = {
   xdebug: ["php"],
   composer: ["php"],
   framework: ["php"],
+  extensions: ["php"],
   globals: ["node"],
   cores: ["solr"],
   mailFrom: ["mailpit", "mailhog"],
@@ -339,7 +340,10 @@ const SETTING_OWNERS: Readonly<Record<string, readonly string[]>> = {
 const COMPOSE_SETTINGS = ["image", "command", "entrypoint"];
 const isCompose = ({ type }: V4Wire): boolean => ["compose", "lando"].includes(typeId(type));
 
-/** What to remove from a service that gets another type: the settings only the one it had takes. */
+/**
+ * What to remove from a service that gets another type: the settings only the one it had takes. One that got it
+ * from an earlier file can still inherit the PHP extensions of a recipe option this file turns on.
+ */
 export const leftBehind = (
   inherited: V4Wire,
   {
@@ -349,7 +353,9 @@ export const leftBehind = (
   }: { readonly type: unknown; readonly configFiles: unknown; readonly listenerPort: number | undefined },
 ): V4Wire => {
   const id = typeId(type);
-  if (inherited.type === undefined || typeId(inherited.type) === id) return {};
+  if (inherited.type === undefined) return {};
+  if (typeId(inherited.type) === id)
+    return id === "php" || inherited.extensions === undefined ? {} : { extensions: reset() };
   const keys = [
     ...Object.entries(SETTING_OWNERS)
       .filter(([, owners]) => !owners.includes(id))

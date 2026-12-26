@@ -1135,6 +1135,28 @@ test.each(["php", "php:8.3"])("a site config for type: %s is about the recipe's 
   );
 });
 
+test("a type without PHP takes the recipe's PHP extensions away, in the same file and in a later one", async () => {
+  const main = "name: app\nrecipe: laravel\nconfig: {cache: redis}\n";
+  const change = "services: {appserver: {type: node:22, command: npm start}}\n";
+  const recipe = await convert({ [ONE]: main });
+  expect(recipe.services.appserver).toHaveProperty("extensions");
+  for (const { services } of [
+    await convert({ [ONE]: `${main}${change}` }),
+    await convert({ [ONE]: main, [LOCAL]: change }),
+    await convert({ [LOCAL]: change }, recipe.outputs),
+  ])
+    expect(services.appserver).not.toHaveProperty("extensions");
+});
+
+test("a recipe option of a later file gives no PHP extensions to a type without PHP", async () => {
+  const below = await convert({
+    [ONE]: "name: app\nrecipe: symfony\nservices: {appserver: {type: node:22}}\n",
+  });
+  const { services } = await convert({ [LOCAL]: "config: {cache: redis}\n" }, below.outputs);
+  expect(services.cache).toBeDefined();
+  expect(services.appserver).not.toHaveProperty("extensions");
+});
+
 test("the router serves HTTPS for an app's own Apache site, whichever file has it or ssl", async () => {
   const site = 'type: "php:8.3", config: {vhosts: site.conf}';
   for (const [main, local] of [

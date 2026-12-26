@@ -957,7 +957,7 @@ export const lowerServiceViews = (
         fallback: defaultService,
         all: [service],
       }).includes(service);
-    for (const [name, patch] of services) {
+    for (const [name, patch] of affected()) {
       const oldType = kept.has(name) ? below(name).type : (established.get(name)?.type ?? below(name).type);
       const removed = leftBehind(
         { ...below(name), type: oldType },
