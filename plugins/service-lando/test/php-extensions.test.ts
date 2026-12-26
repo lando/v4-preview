@@ -170,6 +170,27 @@ describe("PHP extensions", () => {
     expect(command).toContain("--ini-name docker-php-ext-zz-event.ini event");
   });
 
+  test("build brotli from PECL without extra packages or APCu flags", async () => {
+    // Given / When
+    const alone = await extensionsCommand({ extensions: ["brotli"] });
+    const withApcu = await extensionsCommand({ extensions: ["brotli", "apcu"] });
+    const step = extensionsStep(await planWeb({ extensions: ["brotli"] }));
+    // Then
+    expect(alone).not.toContain("apt-get");
+    expect(alone).toContain("docker-php-ext-enable brotli");
+    expect(alone).not.toContain("--enable-apcu");
+    expect(alone).not.toContain("--disable-apcu");
+    expect(alone).not.toContain("--with-libbrotli");
+    expect(withApcu).not.toContain("--enable-apcu");
+    expect(withApcu).not.toContain("--disable-apcu");
+    expect(withApcu).not.toContain("--with-libbrotli");
+    const built = positions(withApcu, "/tmp/apcu-", "/tmp/brotli-");
+    expect(built).toEqual(ascending(built));
+    expect(step?.acquisitions?.map((file) => file.kind === "file" && file.url)).toEqual([
+      expect.stringContaining("https://pecl.php.net/get/brotli-"),
+    ]);
+  });
+
   test("take an extension from PHP's source or from PECL, depending on the version", async () => {
     expect(await extensionsCommand({ type: "php:8.3", extensions: ["imap"] })).toContain(
       'docker-php-ext-install -j"$(nproc)" imap',
