@@ -34,7 +34,7 @@ interface Conversion {
   readonly leftAlone?: readonly string[];
 }
 /** Files an app's settings name, which lint looks for. */
-const PROJECT_FILES = ["php.ini", "my.cnf", "site.conf", "server.conf", "docker/Dockerfile"];
+const PROJECT_FILES = ["php.ini", "other.ini", "my.cnf", "site.conf", "server.conf", "docker/Dockerfile"];
 
 /** Run `lando app:config:translate --from lando3 --write` in an app folder. A string says why it refused. */
 const runIn = async (app: string, files: readonly string[]): Promise<Conversion | string> => {
@@ -209,7 +209,7 @@ const alike = (services: Readonly<Record<string, unknown>>, proxy: Readonly<Reco
           // All of them is what a mail server tells by itself.
           ...(service.mailFrom !== undefined && tellsAll(service.mailFrom) ? { mailFrom: undefined } : {}),
           // Nothing listens there.
-          ...(service.via === "cli" ? { port: undefined } : {}),
+          ...(service.via === "cli" || service.via === "fpm" ? { port: undefined } : {}),
           // `comparable` has the other ones.
           routes:
             hasDefaultAddress(proxy[name]) || !listOf(service.routes).some(isDefaultRoute)
@@ -323,12 +323,19 @@ const valueAt = (value: unknown, path: Path): unknown =>
   }, value);
 
 /** The routes the app's files list, as `host:port/path`. */
-const writtenRoutes = (files: Readonly<Record<string, unknown>>): readonly string[] =>
-  Object.values(files).flatMap((file) =>
-    Object.values(mapping(mapping(file).proxy)).flatMap((routes) =>
-      Array.isArray(routes) ? routes.map(String) : [],
-    ),
-  );
+const writtenRoutes = (files: Readonly<Record<string, unknown>>): readonly string[] => {
+  let proxy: Readonly<Record<string, readonly string[]>> = {};
+  for (const file of Object.values(files).map(mapping)) {
+    // An empty one takes away what the files below it wrote.
+    if (file.proxy === null) proxy = {};
+    for (const [name, routes] of Object.entries(mapping(file.proxy)))
+      proxy = {
+        ...proxy,
+        [name]: Array.isArray(routes) ? [...(proxy[name] ?? []), ...routes.map(String)] : [],
+      };
+  }
+  return Object.values(proxy).flat();
+};
 
 /**
  * Whether a converted route is the one written as `host:port/path`. One without a port, or with port 80, can
@@ -439,6 +446,21 @@ const lostRoutes = (
   return [...new Set(written)]
     .filter((route) => !kept.some((other) => isRoute(route, other, written)) && !words.has(addressOf(route)))
     .map((route) => `lost without a note: ${route}`);
+};
+
+/** Whether an app's routes stand alone where Lando 3 added them to the address its recipe has, and no note says so. */
+const lostRecipeAddress = (document: unknown, notes: readonly string[]): readonly string[] => {
+  const { recipe, services } = mapping(document);
+  const served = Object.values(mapping(services)).flatMap((service) => listOf(mapping(service).routes));
+  const { appserver } = proxyOf(services);
+  return mapping(recipe).id === undefined ||
+    appserver === undefined ||
+    served.some((route) => isDefaultRoute(route) || String(mapping(route).hostname) === "app.lndo.site") ||
+    notes.some(
+      (note) => note.includes("no address with via: cli") || namedAddresses([note]).has("app.lndo.site"),
+    )
+    ? []
+    : ["lost the recipe's address"];
 };
 
 /** What the last file's notes say that the converted app shows is not so. */
@@ -695,12 +717,25 @@ const areLostWithNotes = (values: string, notes: readonly string[]): boolean => 
 /** Whether a note names the setting, or the service or task that has it. */
 const isNamed = (path: string, notes: readonly string[]): boolean => {
   const [section, name, setting] = path.split(".");
+  // An empty section says so for everything it held, and nothing else gave the service that port.
+  if (
+    (section === "proxy" || setting === "port" || setting === "routes") &&
+    notes.some((note) => note.includes(" proxy is empty here"))
+  )
+    return true;
+  // It signs in to the database, whose type is a difference itself.
+  if (path === "services.pma.creds.password" && isNamed("services.database.type", notes)) return true;
   // Notes name a route by the service that has it now.
   if (section === "proxy" && isNamed(["services", name, "routes"].join("."), notes)) return true;
   // Lando 3 called a mean app's server appserver.
   if (name === "api" && isNamed([section, "appserver", setting].join("."), notes)) return true;
   // A web server that comes back with another file gets a name of its own.
-  if ((name === "web" || name === "edge") && isNamed([section, "appserver-nginx", setting].join("."), notes))
+  if (
+    (name === "web" || name === "edge") &&
+    ["appserver-nginx", "appserver_nginx"].some((other) =>
+      isNamed([section, other, setting].join("."), notes),
+    )
+  )
     return true;
   // Its `config` files became mounts.
   if (setting === "mounts" && isNamed([section, name, "config"].join("."), notes)) return true;
@@ -756,7 +791,11 @@ export const checkApp = async (
       leftAlone.push(...errors);
       lastNotes = diagnostics.map(({ keyPath, message }) => `${keyPath.slice(0, 3).join(".")}: ${message}`);
       for (const { kind, keyPath, message, remediation } of diagnostics)
-        if ((kind === "needs-review" || kind === "dropped") && !ALWAYS_SAID.test(message))
+        if (
+          (kind === "needs-review" || kind === "dropped") &&
+          !ALWAYS_SAID.test(message) &&
+          !message.includes("so there is nothing to convert")
+        )
           notes.push(`${keyPath.slice(0, 3).join(".")} ${message} ${remediation}`);
     }
 
@@ -773,6 +812,10 @@ export const checkApp = async (
     problems.push(...whole.errors.map((error) => `lint: ${error}`));
     if (whole.document !== undefined)
       problems.push(
+        ...lostRecipeAddress(
+          whole.document,
+          full.diagnostics.map(({ message }) => message),
+        ),
         ...missingServices(
           app,
           whole.document,
@@ -804,7 +847,7 @@ export const checkApp = async (
                 !(
                   /^services\.[\w-]+\.routes$/u.test(path) &&
                   values.endsWith("instead of undefined") &&
-                  namedAddresses(notes).has("app.lndo.site")
+                  [...namedAddresses(notes)].some((address) => /^app\.lndo\.site(?::\d+)?$/u.test(address))
                 ) &&
                 // No senders means every PHP service, and that one of them has another type is a difference itself.
                 !(

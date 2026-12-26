@@ -149,10 +149,14 @@ const overridesOf = ({ pick }: Random, kind: Kind): Mapping =>
   ]);
 
 /** What the app's web server waits for. Only that one waits, so no two wait for each other. */
-const dependenciesOf = ({ chance, pick }: Random, names: readonly string[]): Mapping => {
+const dependenciesOf = (random: Random, names: readonly string[]): Mapping => {
+  const { chance } = random;
   const [first, ...rest] = names.filter((name) => !["one", "appserver", "appserver_nginx"].includes(name));
   if (first === undefined || names.includes("one") || names.includes("appserver") || !chance(0.4)) return {};
-  const name = pick([first, ...rest]);
+  return dependsOn(random, [first, ...rest]);
+};
+const dependsOn = ({ pick }: Random, names: readonly [string, ...string[]]): Mapping => {
+  const name = pick(names);
   return { depends_on: pick<unknown>([[name], { [name]: { condition: "service_started" } }]) };
 };
 
@@ -259,9 +263,16 @@ const composeService: Mapping = {
 
 const newService = (random: Random, name: string, names: readonly string[]): readonly [Kind, Mapping] => {
   const kind = kindFor(random, name);
-  return random.chance(0.04)
-    ? ["compose", composeService]
-    : [kind, { type: random.pick(TYPES[kind]), ...settingsOf(random, kind, names, 0) }];
+  if (random.chance(0.04)) return ["compose", composeService];
+  const service: Mapping = { type: random.pick(TYPES[kind]), ...settingsOf(random, kind, names, 0) };
+  // Varnish waits for its backend, and for these, which wait for nothing.
+  const [first, ...rest] = names.filter((other) => ["mail", "hog", "database"].includes(other));
+  return kind === "varnish" && first !== undefined && random.chance(0.6)
+    ? [
+        kind,
+        { ...service, overrides: { ...mapping(service.overrides), ...dependsOn(random, [first, ...rest]) } },
+      ]
+    : [kind, service];
 };
 
 const configOf = ({ chance, pick }: Random, recipe: string): Mapping => {
@@ -286,7 +297,7 @@ const configOf = ({ chance, pick }: Random, recipe: string): Mapping => {
         ["composer_version", pick<unknown>(["2.7.7", false])],
         ["xdebug", pick([true, false])],
         ["build", ["composer install"]],
-        ["config", { php: "php.ini" }],
+        ["config", { php: "other.ini" }],
         ...(recipe === "laravel" || recipe === "symfony"
           ? ([
               ["cache", pick(["redis", "memcached", "redis:7"])],
@@ -360,6 +371,8 @@ const fileOf = (
       1,
     );
   };
+  /** A PHP server of the app's own, which Lando 3 also ran with `via: cli`. */
+  const isOwnServer = recipe !== undefined && recipe !== "mean" && chance(0.05);
   if (isFirst && recipe === undefined) {
     for (const name of ["one", ...(chance(0.6) ? ["two"] : []), ...(chance(0.4) ? ["database"] : [])])
       add(name);
@@ -370,14 +383,23 @@ const fileOf = (
     if (chance(0.15)) add("three");
   }
   for (const name of ["mail", "hog", "pma"]) if (!names.has(name) && chance(0.12)) add(name);
+  if (isOwnServer)
+    services.appserver = {
+      ...mapping(services.appserver),
+      overrides: { command: "php -S 0.0.0.0:80 -t /app" },
+    };
   const [first = "one", ...rest] = known();
   const name = () => pick([first, ...rest]);
   const routed = name();
   const often = isFirst ? 0.3 : 0.2;
   return {
-    ...(recipe !== undefined && chance(isFirst ? 0.6 : 0.25) ? { config: configOf(random, recipe) } : {}),
+    ...(recipe !== undefined && (isOwnServer || chance(isFirst ? 0.6 : 0.25))
+      ? { config: { ...configOf(random, recipe), ...(isOwnServer ? { via: "cli" } : {}) } }
+      : {}),
     ...(Object.keys(services).length === 0 ? {} : { services }),
     ...(chance(often) ? { proxy: { [routed]: routesOf(random, routed) } } : {}),
+    // Empty, which takes the routes of the files below away.
+    ...(!isFirst && chance(0.05) ? { proxy: pick<unknown>([null, { [routed]: null }]) } : {}),
     ...(chance(often)
       ? {
           tooling: {
@@ -394,6 +416,40 @@ const fileOf = (
 };
 
 const RECIPE_SERVICES: ReadonlySet<string> = new Set(["appserver", "appserver_nginx", "database"]);
+
+/** Varnish waits for its backend, so a service that waits for Varnish could wait for itself. */
+const withoutWaitingForVarnish = (
+  files: Readonly<Record<string, Mapping>>,
+): Readonly<Record<string, Mapping>> => {
+  const varnish = new Set(
+    Object.values(files).flatMap(({ services }) =>
+      Object.entries(mapping(services)).flatMap(([name, service]) =>
+        String(mapping(service).type).startsWith("varnish") ? [name] : [],
+      ),
+    ),
+  );
+  if (varnish.size === 0) return files;
+  const waitsForOne = (dependencies: unknown) =>
+    (Array.isArray(dependencies) ? dependencies : Object.keys(mapping(dependencies))).some((name) =>
+      varnish.has(name),
+    );
+  return Object.fromEntries(
+    Object.entries(files).map(([file, app]) => [
+      file,
+      app.services === undefined
+        ? app
+        : {
+            ...app,
+            services: Object.fromEntries(
+              Object.entries(mapping(app.services)).map(([name, service]) => {
+                const { depends_on: dependencies, ...overrides } = mapping(mapping(service).overrides);
+                return [name, waitsForOne(dependencies) ? { ...mapping(service), overrides } : service];
+              }),
+            ),
+          },
+    ]),
+  );
+};
 
 /** The files of one app, lowest first. */
 export const generateApp = (seed: number): Readonly<Record<string, Mapping>> => {
@@ -421,30 +477,35 @@ export const generateApp = (seed: number): Readonly<Record<string, Mapping>> => 
   const typed = new Map<string, unknown>(
     recipe === undefined ? [] : [...names].map(([name]) => [name, recipe]),
   );
-  return Object.fromEntries(
-    files.map((file, index) => {
-      const own = fileOf(random, { recipe, names, isFirst: index === 0 });
-      const services = Object.entries(mapping(own.services)).map(([name, service]) => {
-        // A service that comes back after a file removed it needs a type again.
-        const settings =
-          isPlainRecord(service) && service.type === undefined && !typed.has(name)
-            ? { ...(names.get(name) === "compose" ? composeService : { type: names.get(name) }), ...service }
-            : service;
-        if (!isPlainRecord(settings) && (recipe === undefined || !RECIPE_SERVICES.has(name)))
-          typed.delete(name);
-        else typed.set(name, settings);
-        return [name, settings];
-      });
-      return [
-        file,
-        {
-          ...(file === ".lando.yml" ? { name: "app" } : {}),
-          ...(recipe !== undefined && file === naming ? { recipe } : {}),
-          ...own,
-          ...(services.length === 0 ? {} : { services: Object.fromEntries(services) }),
-        },
-      ];
-    }),
+  return withoutWaitingForVarnish(
+    Object.fromEntries(
+      files.map((file, index) => {
+        const own = fileOf(random, { recipe, names, isFirst: index === 0 });
+        const services = Object.entries(mapping(own.services)).map(([name, service]) => {
+          // A service that comes back after a file removed it needs a type again.
+          const settings =
+            isPlainRecord(service) && service.type === undefined && !typed.has(name)
+              ? {
+                  ...(names.get(name) === "compose" ? composeService : { type: names.get(name) }),
+                  ...service,
+                }
+              : service;
+          if (!isPlainRecord(settings) && (recipe === undefined || !RECIPE_SERVICES.has(name)))
+            typed.delete(name);
+          else typed.set(name, settings);
+          return [name, settings];
+        });
+        return [
+          file,
+          {
+            ...(file === ".lando.yml" ? { name: "app" } : {}),
+            ...(recipe !== undefined && file === naming ? { recipe } : {}),
+            ...own,
+            ...(services.length === 0 ? {} : { services: Object.fromEntries(services) }),
+          },
+        ];
+      }),
+    ),
   );
 };
 
