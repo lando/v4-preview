@@ -4,10 +4,16 @@
  * The scan of the text as written is the floor: it runs unchanged, and other
  * readings only add masked ranges to it, so reading more can never show a byte
  * the plain scan hides. They are each JSON string literal decoded and read as if
- * it were printed on its own, the whole of a shell word, a name without the
- * letter of the escape before it, and a key right after the opener of a message.
+ * it were printed on its own, the text without its terminal sequences, the whole
+ * of a shell word, a name without the letter of the escape before it, and a key
+ * right after the opener of a message.
  */
 import { replacePatternsBounded, replaceSpansBounded, retainWithinBytes } from "./bounded-redaction.ts";
+import {
+  CREDENTIAL_TOKEN_REPLACEMENT,
+  credentialTokenSpans,
+  redactCredentialTokens,
+} from "./credential-tokens.ts";
 import { type JsonLiteral, encodeInLiteral, jsonLiterals } from "./json-literals.ts";
 import { type LineMergeObserver, observeLineMerge } from "./line-merges.ts";
 import { type OpenSecretConstruct, moveOpenConstruct } from "./secret-constructs.ts";
@@ -29,9 +35,14 @@ import {
 } from "./secret-spans.ts";
 import { keepsReference } from "./secret-value-mask.ts";
 import { shellWordSpans } from "./shell-word-spans.ts";
+import { INTRODUCERS, readTerminalText } from "./terminal-text.ts";
 import { URL_USERINFO_REPLACEMENTS, redactUrlUserinfo, urlUserinfoSpans } from "./url-userinfo.ts";
 
-/** JSON inside JSON is read this many levels deep. */
+/** The two classes a pattern alone recognizes. They run before the scan, which reads their masks as opaque values. */
+const STAGED_REPLACEMENTS = [...URL_USERINFO_REPLACEMENTS, CREDENTIAL_TOKEN_REPLACEMENT];
+const redactStaged = (text: string): string => redactCredentialTokens(redactUrlUserinfo(text));
+
+/** JSON inside JSON, and terminal text inside either, is read this many levels deep. */
 const MAX_LITERAL_DEPTH = 6;
 const MAX_PASSES = 8;
 
@@ -87,13 +98,14 @@ const outsideOf = (ranges: readonly TextRange[], matches: Iterable<RegExpExecArr
 
 /** Everything the other readings of `text` mask. */
 const addedSpans = (text: string, scan: SecretScan, depth: number): readonly SecretSpan[] => {
+  const shown = depth > 0 ? terminalSpans(text, depth) : [];
   const escaped = text.includes("\\");
-  if (!escaped && !scan.triggered) return [];
+  if (!escaped && !scan.triggered) return shown;
   const literals =
     depth > 0 && escaped && (scan.triggered || ESCAPED_TRIGGER.test(text))
       ? jsonLiterals(text, maySpellTrigger)
       : [];
-  const spans = literals.flatMap((literal) => literalSpans(literal, depth));
+  const spans = [...shown, ...literals.flatMap((literal) => literalSpans(literal, depth))];
   if (!scan.triggered) return spans;
   spans.push(...shellWordSpans(text, scan.spans));
   if (scan.quotedKey)
@@ -106,14 +118,14 @@ const addedSpans = (text: string, scan: SecretScan, depth: number): readonly Sec
   return spans;
 };
 
-/** A literal that holds line breaks is a document, so its first line can start a YAML key. */
-const readDecoded = (decoded: string, depth: number): readonly SecretSpan[] => {
-  const lead = decoded.includes("\n") ? "" : MID_LINE;
+/** Every span of a decoded text, which `lead` stands before. */
+const readDecoded = (decoded: string, depth: number, lead: string): readonly SecretSpan[] => {
   const text = `${lead}${decoded}`;
   const scan = scanSecretText(text);
   const spans = mergeSecretSpans([
     ...finalSpans(text, scan),
     ...urlUserinfoSpans(text),
+    ...credentialTokenSpans(text),
     ...addedSpans(text, scan, depth - 1),
   ]);
   return spans.flatMap((span) => {
@@ -124,9 +136,37 @@ const readDecoded = (decoded: string, depth: number): readonly SecretSpan[] => {
   });
 };
 
-/** The ranges that hold a secret once `literal` is decoded, in the text around it. */
+/** The ranges that hold a secret once the terminal sequences are gone, in the text that holds them. */
+const terminalSpans = (text: string, depth: number): SecretSpan[] => {
+  const terminal = readTerminalText(text);
+  if (terminal === undefined) return [];
+  const { shown, sourceOffset } = terminal;
+  return readDecoded(shown, depth, "").map(({ start, end, replacement }) => ({
+    start: sourceOffset(start),
+    // From the last character, so a color code after the secret stays.
+    end: end > start ? sourceOffset(end - 1) + 1 : sourceOffset(start),
+    replacement,
+  }));
+};
+
+/** The leftmost construct later text could complete, as written or as a terminal shows it. */
+const openConstruct = (
+  text: string,
+  open: OpenSecretConstruct | undefined,
+): OpenSecretConstruct | undefined => {
+  const terminal = readTerminalText(text);
+  const hidden = terminal === undefined ? undefined : findOpenSecretConstruct(terminal.shown);
+  if (terminal === undefined || hidden === undefined) return open;
+  const shown = moveOpenConstruct(hidden, terminal.sourceOffset);
+  return open !== undefined && open.start <= shown.start ? open : shown;
+};
+
+/**
+ * The ranges that hold a secret once `literal` is decoded, in the text around it. A literal that holds line
+ * breaks is a document, so its first line can start a YAML key.
+ */
 const literalSpans = ({ decoded, sourceOffset }: JsonLiteral, depth: number): SecretSpan[] =>
-  readDecoded(decoded, depth).map((span) => ({
+  readDecoded(decoded, depth, decoded.includes("\n") ? "" : MID_LINE).map((span) => ({
     start: sourceOffset(span.start),
     end: sourceOffset(span.end),
     replacement: encodeInLiteral(span.replacement),
@@ -139,15 +179,18 @@ interface Pass {
   readonly unsettled: boolean;
 }
 
-/** Bare text or one plain quoted string: swapping one for the other leaves the quotes around it paired as before. */
-const PAIRS_ALONE = /^(["']?)[^"'\\\r\n]*\1$/u;
+/**
+ * Bare text or one plain quoted string: swapping one for the other leaves the quotes around it paired as before.
+ * It holds no terminal introducer either, because a mask that ends inside a color code leaves the rest as text.
+ */
+const READS_ALONE = new RegExp(`^(["']?)[^"'\\\\\\r\\n${INTRODUCERS}]*\\1$`, "u");
 
-/** True when a mask may change how the quotes around it pair up. */
-const changesPairing = (text: string, span: SecretSpan): boolean => {
+/** True when the text around a mask may read differently after it. */
+const changesReading = (text: string, span: SecretSpan): boolean => {
   const narrowed = narrowSpan(text, span);
   return (
     narrowed !== undefined &&
-    !(PAIRS_ALONE.test(text.slice(narrowed.start, narrowed.end)) && PAIRS_ALONE.test(narrowed.replacement))
+    !(READS_ALONE.test(text.slice(narrowed.start, narrowed.end)) && READS_ALONE.test(narrowed.replacement))
   );
 };
 
@@ -157,12 +200,12 @@ const readPass = (staged: string, scan: SecretScan, floor: readonly SecretSpan[]
   return {
     staged,
     spans: kept.length === 0 ? floor : mergeSecretSpans([...floor, ...kept]),
-    unsettled: kept.length > 0 || floor.some((span) => changesPairing(staged, span)),
+    unsettled: kept.length > 0 || floor.some((span) => changesReading(staged, span)),
   };
 };
 
 const readComplete = (text: string): Pass => {
-  const staged = redactUrlUserinfo(text);
+  const staged = redactStaged(text);
   const scan = scanSecretText(staged);
   return readPass(staged, scan, finalSpans(staged, scan), staged.length);
 };
@@ -204,16 +247,18 @@ export interface RedactedPrefix {
  * text from there on, and only the text before it settles.
  */
 export const redactSecretsPrefix = (text: string, onLineMerge?: LineMergeObserver): RedactedPrefix => {
-  const staged = redactUrlUserinfo(text);
+  const staged = redactStaged(text);
   const scan = scanSecretText(staged);
-  const { open, spans: floor } = scan;
+  const open = openConstruct(staged, scan.open);
   const openStart = open === undefined ? staged.length : Math.min(open.start, open.maskStart ?? open.start);
+  // As written, a color code can hide that the value goes on, so nothing in it is masked yet.
+  const floor = open === scan.open ? scan.spans : scan.spans.filter((span) => span.start < openStart);
   const held = floor.every((span) => span.end <= openStart) ? staged.length - openStart : 0;
   const readAgain = (output: string): Pass => {
     const settledEnd = output.length - held;
-    const next = `${redactUrlUserinfo(output.slice(0, settledEnd))}${output.slice(settledEnd)}`;
+    const next = `${redactStaged(output.slice(0, settledEnd))}${output.slice(settledEnd)}`;
     const nextScan = scanSecretText(next);
-    const limit = held > 0 ? next.length - held : (nextScan.open?.start ?? next.length);
+    const limit = held > 0 ? next.length - held : (openConstruct(next, nextScan.open)?.start ?? next.length);
     const spans = held > 0 ? nextScan.spans.filter((span) => span.end <= limit) : nextScan.spans;
     return readPass(next, nextScan, spans, limit);
   };
@@ -222,9 +267,12 @@ export const redactSecretsPrefix = (text: string, onLineMerge?: LineMergeObserve
     for (const pass of settled?.passes ?? [{ staged, spans: floor }])
       for (const span of [...pass.spans].reverse()) observeLineMerge(pass.staged, span, onLineMerge);
   const output = settled?.output ?? renderSecretSpans(staged, floor);
-  const result = { text: output, open: output === staged ? open : findOpenSecretConstruct(output) };
+  const result = {
+    text: output,
+    open: output === staged ? open : openConstruct(output, findOpenSecretConstruct(output)),
+  };
   if (open === undefined || held === 0) return result;
-  const moved = moveOpenConstruct(open, result.text.length - held - openStart);
+  const moved = moveOpenConstruct(open, (index) => index + result.text.length - held - openStart);
   return result.open !== undefined && result.open.start < moved.start ? result : { ...result, open: moved };
 };
 
@@ -232,7 +280,7 @@ export const redactSecretsPrefix = (text: string, onLineMerge?: LineMergeObserve
 export const redactSecretsBounded = (text: string, maxBytes: number): string | undefined => {
   let output = text;
   for (let count = 0; count <= MAX_PASSES; count += 1) {
-    const staged = replacePatternsBounded(output, URL_USERINFO_REPLACEMENTS, maxBytes);
+    const staged = replacePatternsBounded(output, STAGED_REPLACEMENTS, maxBytes);
     if (staged === undefined) return undefined;
     const scan = scanSecretText(staged);
     const pass = readPass(staged, scan, finalSpans(staged, scan), staged.length);

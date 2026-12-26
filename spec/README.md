@@ -78,7 +78,7 @@ If you are looking for a public surface or policy:
 | Host execution directory identity, environment snapshots, and PWD precedence | 03 | §3.4 |
 | Lifecycle event scopes, safe `flags` projection, sensitive flag registration, and names | 03 | §3.5 |
 | CLI and embedding imperative shells | 03 | §3.6 |
-| Canonical secret and PII redaction, colliding dynamic key disambiguation (`resolveRedactedObjectKey`), unified input secret collection (`collectSensitiveInputTokens`), host-environment value check, encoded-text readings (JSON strings, shell words, quoted messages), result documents (`ResultDocument`), and unified direct/event human result redaction | 03 | §3.7 |
+| Canonical secret and PII redaction, colliding dynamic key disambiguation (`resolveRedactedObjectKey`), unified input secret collection (`collectSensitiveInputTokens`), host-environment value check, vendor token formats, flag values, program text and token counts, other readings of the text (JSON strings, terminal sequences, shell words, quoted messages), result documents (`ResultDocument`), and unified direct/event human result redaction | 03 | §3.7 |
 | `EventService` operations and history | 03 | §11.1 |
 | Event payload schema family | 03 | §11.2 |
 | Subscriber priority, selectors, and factories | 03 | §11.3 |

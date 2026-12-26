@@ -262,7 +262,7 @@ export const renderGlobalConfigResult = (
   format: "json" | "table" = "table",
   ctx?: RenderContext,
 ): string => {
-  const masked = maskSelectionByName(result);
+  const masked = maskSelectionByName(result, panelRedactor(ctx));
   return renderConfigPresentation(
     presentGlobalConfigResult(masked, format, panelRedactor(ctx)),
     GlobalConfigResultSchema,
