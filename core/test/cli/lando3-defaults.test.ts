@@ -1313,6 +1313,47 @@ test("via: cli takes the nginx of a lemp app away, and says so once", async () =
   expect(JSON.stringify(mapping(services.appserver).routes)).toContain("router.defaultDomain");
 });
 
+test("a later command says that the one below it won in Lando 3 when it was under overrides", async () => {
+  const below = await convert({
+    [ONE]: "name: app\nservices: {web: {type: node:22, overrides: {command: npm run a}}}\n",
+  });
+  const { diagnostics } = await convert(
+    { [LOCAL]: "services: {web: {command: npm run b, build: [npm ci]}}\n" },
+    below.outputs,
+  );
+  expect(diagnostics).toContainEqual(
+    expect.objectContaining({ kind: "needs-review", keyPath: ["services", "web", "command"] }),
+  );
+});
+
+test("a note names an address that another port took, also when only a path of it stays", async () => {
+  const { diagnostics } = await convert({
+    [ONE]:
+      "name: app\nservices: {web: {type: php:8.3}}\nproxy: {web: [shop.lndo.site, shop.lndo.site/path, shop.lndo.site:3000]}\n",
+  });
+  expect(diagnostics.map(({ message }) => message)).toContainEqual(
+    expect.stringMatching(/Removed shop\.lndo\.site\b/u),
+  );
+});
+
+test("a recipe above a converted database says that it publishes the database's port", async () => {
+  const below = await convert({
+    [ONE]: "name: app\nservices: {database: {type: mysql:8.0, portforward: false}}\n",
+  });
+  const { diagnostics } = await convert({ [LOCAL]: "recipe: lamp\n" }, below.outputs);
+  expect(diagnostics.map(({ message }) => message)).toContainEqual(
+    expect.stringContaining("published the port of services.database"),
+  );
+});
+
+test("a recipe option still sets what a file turned off, because the recipe's service stays", async () => {
+  const { services } = await convert({
+    [ONE]: "name: app\nrecipe: lamp\nservices: {appserver: false}\n",
+    [LOCAL]: "config: {xdebug: true}\n",
+  });
+  expect(services.appserver).toMatchObject({ xdebug: true });
+});
+
 test("Varnish waits for its new backend when the same file takes a service from its list", async () => {
   const below = await convert({
     [ONE]:

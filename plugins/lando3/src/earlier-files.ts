@@ -182,6 +182,19 @@ export const reviewEarlierFiles = ({
         adminsOf().length === 0 ? "" : ` Check the login in ${unique(adminsOf())} too.`
       }`,
     );
+  const database = established.services.get("database");
+  if (
+    established.recipeId === undefined &&
+    isWritten(["recipe"]) &&
+    database !== undefined &&
+    typeId(database.type) !== "compose"
+  )
+    report(
+      "needs-review",
+      ["recipe"],
+      "In Lando 3 this recipe published the port of services.database, unless an earlier file set portforward: false. An earlier file already in Lando 4 form doesn't show whether it did, so the port is published.",
+      "If it did, set services.database.ports to !override with only the ports the app needs.",
+    );
   const name = newName("appserver");
   const below = established.services.get(name);
   if (below === undefined) return;
@@ -271,7 +284,7 @@ export const reviewEarlierFiles = ({
     );
   if (
     config.composer_version !== undefined &&
-    config.composer_version !== false &&
+    config.composer_version !== below.composer &&
     established.recipeId !== undefined &&
     !isRecipeValue(below.composer)
   )

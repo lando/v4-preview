@@ -1036,7 +1036,13 @@ test.each(["wordpress", "lemp"])(
     const local = result.outputs[0]?.fragment;
     expect(local).toHaveProperty("services.appserver.composer", false);
     expect(local).toHaveProperty("tooling.create-project._tag", "LandofileReset");
-    expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([]);
+    // The converted file looks the same when the pin was under services, and then Lando 3 kept Composer.
+    expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([
+      expect.objectContaining({
+        keyPath: ["config", "composer_version"],
+        message: expect.stringContaining("that won over this in Lando 3"),
+      }),
+    ]);
   },
 );
 

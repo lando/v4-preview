@@ -267,6 +267,7 @@ export const followChangedServices = (
             !kept.some(
               (other) =>
                 mapping(other).hostname === route.hostname &&
+                mapping(other).pathPrefix === route.pathPrefix &&
                 (portOf(other) ?? LANDO3_DEFAULT_PORT) === (portOf(route) ?? LANDO3_DEFAULT_PORT),
             ),
         );
