@@ -111,6 +111,7 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
     snapshotId: "snap-1",
     startedAt: ISO_TIMESTAMP,
   },
+  "database-migration": ['["endpoint:unix:///run/podman.sock","lando-demo--database--data"]'],
   "windows-sync-helper-receipt": {
     specDigest: SHA256_HEX,
     volumeNonce: "nonce-1",

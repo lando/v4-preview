@@ -7,6 +7,7 @@ import { refusedIssues } from "./support/refused-plan.ts";
 
 const db = ServiceName.make("db");
 const conf = { max_connections: 50 };
+const PRELOAD = "shared_preload_libraries=b,c";
 
 const planDb = async (input: Readonly<Record<string, unknown>>): Promise<ServicePlan> => {
   const plan = await planMysqlApp({
@@ -50,6 +51,45 @@ describe("postgres conf settings", () => {
         "work_mem=16MB",
       ].flatMap((setting) => ["-c", setting]),
     ]);
+  });
+
+  test.each([
+    [{}, []],
+    [{ conf: { work_mem: "8MB" }, extraArgs: ["--shared-preload-libraries=b,c"] }, ["work_mem=8MB", PRELOAD]],
+    [{ command: ["postgres", "-c", "Shared_Preload_Libraries=b,c"] }, [PRELOAD]],
+    [{ command: ["-cshared_preload_libraries=b,c"] }, [PRELOAD]],
+    [
+      { command: "exec postgres -c 'log_line_prefix=%m ' -c port=$PORT -c shared_preload_libraries=b,c" },
+      ["log_line_prefix=%m ", PRELOAD],
+    ],
+    [{ command: ["bash", "-c", "postgres -c shared_preload_libraries=b,c; echo -c a=b"] }, [PRELOAD]],
+    [{ command: ["pg_autoctl", "-c", "not=a setting"] }, []],
+    [
+      {
+        command: ["postgres", "-D", "/srv/postgres", "-c", "log_directory=/var/log/postgres", "-c", PRELOAD],
+      },
+      ["log_directory=/var/log/postgres", PRELOAD],
+    ],
+    [{ entrypoint: ["docker-entrypoint.sh", "postgres"], command: ["-c", PRELOAD] }, [PRELOAD]],
+    [{ entrypoint: ["/usr/local/bin/postgres", "-c", PRELOAD] }, [PRELOAD]],
+  ])("apply while data moves to a new version: %j", async (input, settings) => {
+    // Given / When
+    const upgrade = (await planDb(input)).dataVersion?.series?.upgrade;
+    // Then
+    if (typeof upgrade !== "object") throw new Error("PostgreSQL plans no data migration");
+    for (const side of [upgrade.dump, upgrade.load]) {
+      expect(side.command.slice(4)).toEqual(settings);
+      expect(side.mounts).toBeUndefined();
+    }
+  });
+
+  test("come from the file an authored command names while data moves to a new version", async () => {
+    // Given / When
+    const upgrade = (await planDb({ command: "postgres -c config_file=/etc/pg.conf" })).dataVersion?.series
+      ?.upgrade;
+    // Then
+    if (typeof upgrade !== "object") throw new Error("PostgreSQL plans no data migration");
+    expect([upgrade.dump.mounts, upgrade.load.mounts]).toEqual([["/etc/pg.conf"], ["/etc/pg.conf"]]);
   });
 
   test.each([

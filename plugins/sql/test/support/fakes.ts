@@ -495,6 +495,7 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
       return fakeVolumeDeps(this, options.volumeHolders).observeMounted(input);
     },
     finishInterrupted: () => Effect.succeed({ kind: "none" }),
+    recordRestoredData: () => Effect.void,
     withVolumeLock: (_request, body) =>
       Effect.sync(() => {
         lifecycle.push("lock");

@@ -11,6 +11,7 @@ import {
   type DataUpgrade,
   type OfflineDataVersionCheck,
   dataMount,
+  migrationField,
   mountShadowsRecords,
 } from "./data-version-types.ts";
 import { proveAbsentContainerVolume, proveStoppedContainerVolume } from "./offline-volume-proof.ts";
@@ -23,6 +24,7 @@ const resolveOneOfflineCheck = Effect.fnUntraced(function* (input: {
   readonly returning: ReturningServices;
   readonly check: OfflineDataVersionCheck;
   readonly warnedUnverified: Set<ServiceName>;
+  readonly noSnapshot: boolean | undefined;
 }): Effect.fn.Return<
   DataUpgrade | undefined,
   EventError | ServiceDataVersionError | VolumeOperationError,
@@ -59,7 +61,13 @@ const resolveOneOfflineCheck = Effect.fnUntraced(function* (input: {
         generation,
         containerState,
       });
-    if ("reason" in verdict) yield* warnDatabaseVersionUnverified(service, verdict.reason, warnedUnverified);
+    if ("reason" in verdict && !check.quiet)
+      yield* warnDatabaseVersionUnverified({
+        service,
+        reason: verdict.reason,
+        savesRestorePoint: verdict.kind === "upgrade" && input.noSnapshot !== true,
+        warned: warnedUnverified,
+      });
     if (verdict.kind !== "upgrade") return undefined;
     const upgrade = {
       service,
@@ -67,9 +75,10 @@ const resolveOneOfflineCheck = Effect.fnUntraced(function* (input: {
       store,
       label: contract.label,
       from: verdict.from,
-      to: series.image,
+      to: verdict.to,
       source: verdict.source,
       ...(generation === undefined ? {} : { admittedGeneration: generation }),
+      ...migrationField(series),
     };
     return containerState === "stopped" && appliedPlan !== undefined
       ? ({ ...upgrade, kind: "container", appliedPlan } satisfies DataUpgrade)

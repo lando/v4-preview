@@ -8,7 +8,7 @@ import {
   ServiceName,
   type VolumeRestoreSpec,
 } from "@lando/sdk/schema";
-import type { VolumeArchiveImportSpec } from "@lando/sdk/services";
+import type { VolumeImportSpec } from "@lando/sdk/services";
 import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Option, Stream } from "effect";
 import type { ProviderDataPlane } from "../src/data-plane.ts";
@@ -140,7 +140,7 @@ const makeDataPlane = (calls: Call[]): ProviderDataPlane => ({
     calls.push({ name: "exportVolume", args: [ref] });
     return Stream.make(new Uint8Array([3]));
   },
-  importVolume: <E, R>(spec: VolumeArchiveImportSpec<E, R>) => {
+  importVolume: <E, R>(spec: VolumeImportSpec<E, R>) => {
     calls.push({ name: "importVolume", args: [spec] });
     return Effect.void;
   },

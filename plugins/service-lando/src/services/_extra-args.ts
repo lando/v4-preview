@@ -76,7 +76,7 @@ export const firstReservedExtraArg = (
           }
           break;
         case "postgres-setting":
-          if (postgresSettingOf(token, args[index + 1]) === rule.name)
+          if (postgresSettingOf(token, args[index + 1])?.name === rule.name)
             return { index, remediation: rule.remediation };
           break;
         default:
@@ -87,14 +87,19 @@ export const firstReservedExtraArg = (
   return undefined;
 };
 
-/** The setting an argument names, spelled as the server reads it: any letter case, `-` as `_`. */
-const postgresSettingOf = (token: string, next: string | undefined): string | undefined => {
+/** The setting an argument gives, named as the server reads it: any letter case, `-` as `_`. */
+export const postgresSettingOf = (
+  token: string,
+  next: string | undefined,
+): { readonly name: string; readonly value: string } | undefined => {
   const assignment = token.startsWith("--")
     ? token.slice(2)
     : token === "-c"
       ? next
       : /^-c(.+)$/su.exec(token)?.[1];
-  return assignment?.split("=", 1)[0]?.trim().toLowerCase().replaceAll("-", "_");
+  if (assignment === undefined) return undefined;
+  const [name = "", ...value] = assignment.split("=");
+  return { name: name.trim().toLowerCase().replaceAll("-", "_"), value: value.join("=") };
 };
 
 export const PORT_EXTRA_ARGS_REMEDIATION = "Set port: instead of overriding the listen port in extraArgs.";

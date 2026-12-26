@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
 import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import { ServiceName } from "@lando/sdk/schema";
-import type { StateStoreShape, VolumeArchiveImportSpec } from "@lando/sdk/services";
+import type { StateStoreShape, VolumeImportSpec } from "@lando/sdk/services";
 import type { TestRuntimeProvider } from "@lando/sdk/test";
 import { withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
 import { Deferred, Effect, Fiber, Stream } from "effect";
 import { run, runScoped, store, withCatalog } from "./catalog-fixture.ts";
-import { tarArchive } from "./tar-fixture.ts";
+import { importedArchive, tarArchive } from "./tar-fixture.ts";
 
 test("two child imports under one holder serialize on the volume transaction gate", async () => {
   await withCatalog(async (f) => {
@@ -21,11 +21,11 @@ test("two child imports under one holder serialize on the volume transaction gat
     const provider = f.provider({
       listVolumes: () => Effect.succeed([]),
       exportVolume: () => Stream.make(archive),
-      importVolume: <E, R>(spec: VolumeArchiveImportSpec<E, R>) =>
+      importVolume: <E, R>(spec: VolumeImportSpec<E, R>) =>
         Effect.gen(function* () {
           active += 1;
           peak = Math.max(peak, active);
-          yield* Stream.runDrain(spec.archive);
+          yield* Stream.runDrain(importedArchive(spec));
           yield* spec.beforeCommit;
           yield* Effect.sleep("50 millis");
           active -= 1;
@@ -70,8 +70,8 @@ test("a lock holder's own transfer is not blocked by a non-holder waiting for th
     const provider = f.provider({
       listVolumes: () => Effect.succeed([]),
       exportVolume: () => Stream.make(archive),
-      importVolume: <E, R>(spec: VolumeArchiveImportSpec<E, R>) =>
-        Stream.runDrain(spec.archive).pipe(Effect.andThen(spec.beforeCommit)),
+      importVolume: <E, R>(spec: VolumeImportSpec<E, R>) =>
+        Stream.runDrain(importedArchive(spec)).pipe(Effect.andThen(spec.beforeCommit)),
     });
 
     await runScoped(
@@ -250,7 +250,7 @@ test.each(["copy", "native"] as const)(
       const provider = f.provider({
         importVolume: (spec) =>
           Effect.gen(function* () {
-            yield* Stream.runDrain(spec.archive);
+            yield* Stream.runDrain(importedArchive(spec));
             extracted = true;
             yield* spec.beforeCommit;
             published = true;
@@ -303,7 +303,7 @@ test.each(["copy", "native"] as const)(
       const provider = f.provider({
         importVolume: (spec) =>
           Effect.gen(function* () {
-            yield* Stream.runDrain(spec.archive);
+            yield* Stream.runDrain(importedArchive(spec));
             yield* spec.beforeCommit;
             published = true;
           }),

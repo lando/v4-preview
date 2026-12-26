@@ -65,7 +65,7 @@ import { TestClock } from "effect/testing";
 import { decodeArchiveStream, encodeArchiveStream } from "../src/archive-stream.ts";
 import * as BunDataMover from "./support.ts";
 import { fixtureOwnerKey, fixtureVolume, writeFixtureVolume } from "./support.ts";
-import { concatBytes, parseTarArchive, tarArchive } from "./tar-fixture.ts";
+import { concatBytes, importedArchive, parseTarArchive, tarArchive } from "./tar-fixture.ts";
 
 const stateStoreLayer = StateStoreLayer.layer.pipe(Layer.provide(BunProcessRunner.layer));
 
@@ -878,7 +878,7 @@ describe("BunDataMover.layer", () => {
             providerLayer({
               importVolume: (spec) =>
                 Effect.gen(function* () {
-                  yield* Stream.runForEach(spec.archive, (chunk) =>
+                  yield* Stream.runForEach(importedArchive(spec), (chunk) =>
                     Effect.sync(() => {
                       chunkSizes.push(chunk.byteLength);
                     }),

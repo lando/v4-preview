@@ -5,7 +5,8 @@ import { isValidImageReference } from "@lando/sdk/schema";
 import type { ArtifactPullPolicy } from "@lando/sdk/services";
 import { DateTime, Effect, Ref, Stream } from "effect";
 
-import type { PullDialect } from "./dialect.ts";
+import type { ImagePlatform, PullDialect } from "./dialect.ts";
+import { parseImagePlatform } from "./dialect.ts";
 import type { EngineHttpApi, EngineHttpRequest, ProviderErrorContext } from "./engine-api.ts";
 import { missingApi, parseEngineJson } from "./engine-errors.ts";
 import { parseJsonOrUndefined } from "./engine-json.ts";
@@ -106,6 +107,8 @@ export interface PullImageOptions<E = never> {
   readonly dialect: PullDialect;
   readonly platform?: string;
   readonly policy?: ArtifactPullPolicy;
+  /** Image environment variables to return; no other variable leaves the inspect response. */
+  readonly readEnv?: ReadonlyArray<string>;
   readonly publish?: (event: ImagePullProgressEvent) => Effect.Effect<void, E>;
 }
 
@@ -120,7 +123,97 @@ export const inspectRequest = (dialect: PullDialect, reference: string): EngineH
 export interface PulledImage {
   readonly ref: string;
   readonly digest?: string;
+  readonly imageId?: string;
+  readonly env?: Readonly<Record<string, string>>;
 }
+
+export const textField = (json: unknown, key: string): string | undefined => {
+  if (typeof json !== "object" || json === null || !(key in json)) return undefined;
+  const value = Reflect.get(json, key);
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+};
+
+export const inspectRepoDigests = (json: unknown): ReadonlyArray<string> => {
+  if (typeof json !== "object" || json === null || !("RepoDigests" in json)) return [];
+  const value = json.RepoDigests;
+  if (!Array.isArray(value)) return [];
+  return value.filter((entry): entry is string => typeof entry === "string" && entry.length > 0);
+};
+
+const ARCHITECTURE_ALIASES: Readonly<Record<string, string>> = { x86_64: "amd64", aarch64: "arm64" };
+
+const architectureName = (value: string): string => {
+  const name = value.toLowerCase();
+  return ARCHITECTURE_ALIASES[name] ?? name;
+};
+
+/** Podman's inspect never reports a variant, so an unreported one is unknown rather than different. */
+const inspectMatchesPlatform = (inspect: unknown, pin: ImagePlatform): boolean => {
+  const os = textField(inspect, "Os");
+  const architecture = textField(inspect, "Architecture");
+  if (os === undefined || architecture === undefined) return false;
+  if (os.toLowerCase() !== pin.os.toLowerCase()) return false;
+  if (architectureName(architecture) !== architectureName(pin.architecture)) return false;
+  const variant = textField(inspect, "Variant");
+  return (
+    pin.variant === undefined || variant === undefined || variant.toLowerCase() === pin.variant.toLowerCase()
+  );
+};
+
+/**
+ * Docker's containerd store names an image by its registry digest, its older stores by its config.
+ * Inspect also has a `Descriptor` there, but Docker drops it from answers below API 1.48.
+ */
+const inContainerdStore = (inspect: unknown): boolean => {
+  const id = textField(inspect, "Id");
+  return id !== undefined && inspectRepoDigests(inspect).some((digest) => digest.endsWith(`@${id}`));
+};
+
+/**
+ * Whether a local copy answers for the platform pin. Acquiring an image and creating its container
+ * both ask this, so a copy is replaced before anything is stopped. Docker's containerd store keeps
+ * every platform of a tag under one id but describes only one, so it is asked about the pinned one. A
+ * daemon too old to answer keeps its copy: pulling instead would repeat on every start, and creating
+ * the container reports a platform that is really missing.
+ */
+export const localImageMatchesPlatform = (
+  request: NonNullable<EngineHttpApi["request"]>,
+  input: {
+    readonly dialect: PullDialect;
+    readonly reference: string;
+    readonly inspect: unknown;
+    readonly pin: ImagePlatform;
+  },
+): Effect.Effect<boolean, ProviderUnavailableError | ProviderInternalError> => {
+  const { dialect, reference, inspect, pin } = input;
+  if (inspectMatchesPlatform(inspect, pin)) return Effect.succeed(true);
+  const platformRequest = dialect.inspect?.platformRequest;
+  if (platformRequest === undefined || !inContainerdStore(inspect)) return Effect.succeed(false);
+  return request(platformRequest(reference, pin)).pipe(Effect.map(({ status }) => status !== 404));
+};
+
+/** The image id as the engine's image inspect reports it. */
+export const inspectImageId = (json: unknown): string | undefined => textField(json, "Id");
+
+/** Whether two ids name the same image; engines differ on whether an id carries its algorithm. */
+export const sameImageId = (left: string, right: string): boolean =>
+  left.replace(/^sha256:/u, "") === right.replace(/^sha256:/u, "");
+
+const inspectEnv = (json: unknown, names: ReadonlyArray<string>): Readonly<Record<string, string>> => {
+  const config = typeof json === "object" && json !== null && "Config" in json ? json.Config : undefined;
+  const entries =
+    typeof config === "object" && config !== null && "Env" in config && Array.isArray(config.Env)
+      ? config.Env
+      : [];
+  const env: Record<string, string> = {};
+  for (const entry of entries) {
+    if (typeof entry !== "string") continue;
+    const separator = entry.indexOf("=");
+    const name = entry.slice(0, separator);
+    if (separator > 0 && names.includes(name)) env[name] = entry.slice(separator + 1);
+  }
+  return env;
+};
 
 export const classifyPullFailure = (message: string, status?: number): PullFailureKind => {
   const normalized = message.toLowerCase();
@@ -288,11 +381,32 @@ const pullFailureFromTransport = (
     : new ProviderUnavailableError(pullFailureFields(input, failureKind));
 };
 
-/** Reads the image the engine already has under `reference`; `undefined` when it has none. */
+const pulledImage = (
+  json: unknown,
+  reference: string,
+  inspect: NonNullable<PullDialect["inspect"]>,
+  readEnv: ReadonlyArray<string> | undefined,
+): PulledImage => {
+  const digest = inspect.decodeDigest(json, reference);
+  const imageId = inspectImageId(json);
+  return {
+    ref: reference,
+    ...(digest === undefined ? {} : { digest }),
+    ...(imageId === undefined ? {} : { imageId }),
+    ...(readEnv === undefined ? {} : { env: inspectEnv(json, readEnv) }),
+  };
+};
+
+type LocalImageOptions = Pick<PullImageOptions, "ctx" | "dialect" | "platform" | "readEnv">;
+
+/**
+ * Reads the image the engine already has under `reference`; `undefined` when it has none, or has one
+ * from a registry for another platform than the one asked for.
+ */
 const inspectLocalImage = Effect.fnUntraced(function* (
   api: EngineHttpApi,
   reference: string,
-  { ctx, dialect }: Pick<PullImageOptions, "ctx" | "dialect">,
+  { ctx, dialect, platform, readEnv }: LocalImageOptions,
   operation: "pullArtifact" | "findArtifact",
   redactor: ReturnType<typeof redactorFor>,
 ): Effect.fn.Return<
@@ -328,15 +442,22 @@ const inspectLocalImage = Effect.fnUntraced(function* (
     message: "Container engine API returned malformed JSON.",
     details: redactResponseDetails(response, redactor),
   });
-  const digest = inspect.decodeDigest(decoded, reference);
-  return { ref: reference, ...(digest === undefined ? {} : { digest }) };
+  const pin = platform === undefined ? undefined : parseImagePlatform(platform);
+  if (
+    pin !== undefined &&
+    // A locally built image exists in no registry; creating its container names the mismatch.
+    inspectRepoDigests(decoded).length > 0 &&
+    !(yield* localImageMatchesPlatform(request, { dialect, reference, inspect: decoded, pin }))
+  )
+    return undefined;
+  return pulledImage(decoded, reference, inspect, readEnv);
 });
 
 /** The engine's copy of an image, or `undefined`. Never contacts a registry. */
 export const findImage = Effect.fn("RuntimeProvider.findImage")(function* (
   api: EngineHttpApi,
   reference: string,
-  options: Pick<PullImageOptions, "ctx" | "dialect">,
+  options: LocalImageOptions,
 ) {
   if (!isValidImageReference(reference)) {
     return yield* Effect.fail(invalidImageReferenceError(options.ctx, "findArtifact", reference));
@@ -355,7 +476,14 @@ export const pullImage = Effect.fn("RuntimeProvider.pull")(function* <E = never>
   // Cache once per pull; never construct a redactor per progress/error line.
   const redactor = redactorFor(options.ctx);
   if (options.policy === "missing" || options.policy === "never") {
-    const local = yield* inspectLocalImage(api, reference, options, "pullArtifact", redactor);
+    const { platform: _platform, ...anyPlatform } = options;
+    const local = yield* inspectLocalImage(
+      api,
+      reference,
+      options.policy === "never" ? anyPlatform : options,
+      "pullArtifact",
+      redactor,
+    );
     if (local !== undefined) return local;
     if (options.policy === "never") {
       return yield* Effect.fail(
@@ -466,6 +594,5 @@ export const pullImage = Effect.fn("RuntimeProvider.pull")(function* <E = never>
     message: "Container engine API returned malformed JSON.",
     details: redactResponseDetails(response, redactor),
   });
-  const digest = inspect.decodeDigest(decoded, reference);
-  return { ref: reference, ...(digest === undefined ? {} : { digest }) };
+  return pulledImage(decoded, reference, inspect, options.readEnv);
 });

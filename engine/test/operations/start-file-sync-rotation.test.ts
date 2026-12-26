@@ -30,7 +30,12 @@ import {
 import { startApp } from "../../src/operations/start.ts";
 import { app } from "./accelerated-start-recovery-support.ts";
 import { emptySnapshots } from "./data-mover-support.ts";
-import { databaseRuntime, databaseVolume, versionedPlan } from "./data-version-support.ts";
+import {
+  databaseRuntime,
+  databaseVolume,
+  pulledDatabaseImage,
+  versionedPlan,
+} from "./data-version-support.ts";
 import {
   type FailurePoint,
   changedPlan,
@@ -236,8 +241,7 @@ test.each([
         ),
       providerOverrides: {
         capabilities: { ...harnessCapabilities, artifactPull: true },
-        pullArtifact: ({ ref }) =>
-          Effect.succeed({ ref, providerId: desired.provider, digest: ref.slice(ref.indexOf("@") + 1) }),
+        pullArtifact: (spec) => Effect.succeed(pulledDatabaseImage(spec, desired.provider)),
         run: () => Effect.succeed({ exitCode: 0, stdout: "populated\0+10.11.19-MariaDB\n\0", stderr: "" }),
         suspend: () =>
           Effect.sync(() => {

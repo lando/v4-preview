@@ -14,14 +14,17 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
+import { withContracts } from "../operations/data-version-types.ts";
 import { selectProcessUserChangedWarnings } from "../operations/process-user-warning.ts";
 import { commandStoppedDuringApply } from "../operations/service-not-ready.ts";
 import { redactorForReadiness } from "../operations/service-readiness-error.ts";
+import type { OpenData } from "../operations/upgrade-restore-points.ts";
 import { recheckProjectExposure } from "../project-approval/exposure.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import { publishProviderAdvisories } from "../providers/provider-advisories.ts";
 import { buildAppKind } from "../services/build-app-kind.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
+import { interruptOnAbort } from "../subsystems/healthcheck/attempt.ts";
 import { type ActivationCredentialWorker, makeActivationCredentialWorker } from "./activation-credentials.ts";
 import { takeUnreportedCreations } from "./created-volumes.ts";
 import { HostMountPoints, prepareHostMountPoints } from "./host-mount-points.ts";
@@ -38,7 +41,7 @@ export const openDatabaseCredentialSession = Effect.fnUntraced(function* (plan: 
   return yield* (yield* EnvironmentValueResolver).openSession();
 });
 
-export interface ActivationApply<E, R, JournalE = never, MountE = never> {
+export interface ActivationApply<E, R, JournalE = never, MountE = never, DataE = never> {
   readonly provider: PreparedRuntimeProvider;
   readonly plan: AppPlan;
   readonly certificates: PreparedCertificates;
@@ -57,6 +60,8 @@ export interface ActivationApply<E, R, JournalE = never, MountE = never> {
   /** Services outside `plan` that this operation applies or removes itself. */
   readonly alsoHandled?: ReadonlyArray<ServiceName>;
   readonly beforeApply?: Effect.Effect<void, E, R>;
+  /** Judges and moves database data, as the last step before the provider opens it. */
+  readonly openData?: OpenData<DataE> | undefined;
   /** Recheck workspace identity around host preparation; provider binding itself is not atomic. */
   readonly verifyWorkspaceMounts?: (plan: AppPlan) => Effect.Effect<void, MountE>;
   /** Journal only the provider apply, not its surrounding preparation or completion effects. */
@@ -77,8 +82,8 @@ export interface ActivationApply<E, R, JournalE = never, MountE = never> {
 }
 
 export const applyActivation = Effect.fn("Activation.apply")(
-  <E = never, R = never, JournalE = never, MountE = never>(
-    request: ActivationApply<E, R, JournalE, MountE>,
+  <E = never, R = never, JournalE = never, MountE = never, DataE = never>(
+    request: ActivationApply<E, R, JournalE, MountE, DataE>,
   ) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -149,14 +154,22 @@ export const applyActivation = Effect.fn("Activation.apply")(
             if (request.verifyWorkspaceMounts !== undefined) yield* request.verifyWorkspaceMounts(plan);
             yield* recheckProjectExposure(plan);
             yield* publishCommandWarnings(selectProcessUserChangedWarnings(plan, request.previousPlan));
+            const data =
+              request.openData === undefined
+                ? undefined
+                : yield* interruptOnAbort(request.openData(plan, session), request.signal);
+            const stamp = <P extends AppPlanBase>(target: P): P =>
+              data === undefined ? target : withContracts(target, data.contracts);
             const redactor = yield* redactorForReadiness;
             const failedPlan = request.completionPlan ?? plan;
             const apply = request.provider
-              .apply(plan, {
+              .apply(stamp(plan), {
                 reconcile: request.reconcile,
                 ...(complete === undefined ? {} : { complete }),
-                ...(recordedPlan === undefined ? {} : { recordedPlan }),
-                ...(request.completionPlan === undefined ? {} : { completionPlan: request.completionPlan }),
+                ...(recordedPlan === undefined ? {} : { recordedPlan: stamp(recordedPlan) }),
+                ...(request.completionPlan === undefined
+                  ? {}
+                  : { completionPlan: stamp(request.completionPlan) }),
                 ...(request.activationServices === undefined
                   ? {}
                   : { activationServices: request.activationServices }),
@@ -183,6 +196,7 @@ export const applyActivation = Effect.fn("Activation.apply")(
                       ) ?? error)
                     : error,
                 ),
+                Effect.tap(() => data?.opened ?? Effect.void),
               );
             const journal = request.applyJournal;
             if (journal === undefined) return yield* apply;

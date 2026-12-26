@@ -58,6 +58,7 @@ export const mailpitServiceType: ServiceType = {
   base: "lando",
   plannedPort: mailpitPlannedPort,
   extraArgsRemediation: IMAGE_DEFAULT_EXTRA_ARGS_REMEDIATION("Mailpit environment"),
+  artifacts: { default: MAILPIT_IMAGE },
   identity: rootIdentity(),
   schema: MailpitServiceConfig,
   resolve: (input) =>
