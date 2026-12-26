@@ -112,7 +112,7 @@ default one above. Run it from the parent directory, not inside the app:
 ```sh
 lando init --recipe laravel --name=my-laravel-app --yes \
   --answer=php=8.1 \
-  --answer=database=postgres:16 \
+  --answer=database=postgres:18 \
   --answer=composer=2.7.7 \
   --answer=webroot=public \
   --answer=redis=true \
@@ -166,14 +166,14 @@ For day-to-day tooling and DB/Redis hosts, see [Run the Laravel recipe](/guides/
   <Scenario id="non-default-options" render>
     <Step name="init">
       <Variable name="appName" value="laravel-worker" display="my-laravel-worker" />
-      <Run command="lando init --recipe laravel --name={{appName}} --yes --answer=php=8.1 --answer=database=postgres:16 --answer=composer=2.7.7 --answer=webroot=public --answer=redis=true --answer=worker=true --answer=scheduler=true" />
+      <Run command="lando init --recipe laravel --name={{appName}} --yes --answer=php=8.1 --answer=database=postgres:18 --answer=composer=2.7.7 --answer=webroot=public --answer=redis=true --answer=worker=true --answer=scheduler=true" />
     </Step>
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.1\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"node\":\\s*\\{[^}]*\"type\":\\s*\"node:22\"" } }} />
       <Verify command="lando help npm --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"node\"[\\s\\S]*\"program\":\\s*\"npm\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"postgres:16\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"postgres:18\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"composer\":\\s*\"2\\.7\\.7\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"webroot\":\\s*\"public\"" } }} />
       <Verify command={`lando app:config --jq '.result.landofile.services | [.cache.type, .appserver.extensions[0], .worker.extensions[0], .worker.dotenv.values.REDIS_HOST] | join(",")'`} expect={{ stdout: "redis,redis,redis,cache\n" }} />

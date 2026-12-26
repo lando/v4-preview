@@ -5,12 +5,12 @@ recipe:
   id: symfony
   options:
     composer: "2"
-    database: postgres:16
+    database: postgres:18
     php: "8.4"
     redis: false
     webroot: public
   producer:
-    contentDigest: sha256:1e484ca2e139053da24261ccd260d3194b87ae51beb9150d1fcf9dacc7d36249
+    contentDigest: sha256:df1faa03f4087d4777c244982cffef100357c10c9a4af34e709f9cc821e4837a
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-symfony"
     recipeId: symfony

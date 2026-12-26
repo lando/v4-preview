@@ -7,7 +7,7 @@ export const imagesFor = (laneId: WorkflowPerformanceLaneId): readonly string[] 
   if (laneId.startsWith("mysql-")) return ["mysql:8.0", dataHelperImage.ref];
   if (laneId.startsWith("postgres-")) return ["postgres:16", dataHelperImage.ref];
   if (laneId === "drupal-journey") return ["php:8.3-apache-bookworm", "mariadb:11.4", TRAEFIK_IMAGE];
-  if (laneId === "rails-journey") return ["ruby:3.3-slim", "postgres:16", "redis:7", TRAEFIK_IMAGE];
+  if (laneId === "rails-journey") return ["ruby:3.3-slim", "postgres:18", "redis:7", TRAEFIK_IMAGE];
   return ["node:22"];
 };
 
