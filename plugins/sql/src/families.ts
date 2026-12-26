@@ -1,13 +1,15 @@
+// allow: SIZE_OK — Declarative family switches keep client commands and dump policies together; streaming mechanics live in separate modules.
 import {
   DATABASE_FAMILY_LOCAL_CLIENT_ARGS,
   type DatabaseFamily,
   type MysqlFamily,
   mysqlFamilyToolArgv,
+  mysqlFamilyToolNames,
+  mysqlFamilyToolShellWord,
   quoteMysqlIdentifier,
   quotePostgresIdentifier,
 } from "@lando/sdk/database-creds";
 import { type DumpAdjuster, type MysqlDumpTarget, makeMysqlDumpAdjuster } from "./dump-adjustments.ts";
-// allow: SIZE_OK — Declarative family switches keep client commands and dump policies together; streaming mechanics live in separate modules.
 import {
   type DumpCompletenessRule,
   mongoDumpCompleteness,
@@ -166,7 +168,18 @@ export const dumpCommand = (
   switch (family) {
     case "mysql":
     case "mariadb":
-      return mysqlFamilyToolArgv(family, "dump", [
+      // MySQL 9.7 dumps server-wide policies even for one database. Older clients warn
+      // even with --loose-, so ask the actual tool in the same container invocation.
+      return [
+        "sh",
+        "-c",
+        `tool=${mysqlFamilyToolShellWord(family, "dump")}
+help=$("$tool" --no-defaults --help) || exit $?
+case "$help" in
+  *"  --masking-policies "*) set -- --skip-masking-policies "$@" ;;
+esac
+exec "$tool" "$@"`,
+        mysqlFamilyToolNames(family, "dump")[0],
         "-h",
         "127.0.0.1",
         "-P",
@@ -180,9 +193,14 @@ export const dumpCommand = (
         "--max-allowed-packet=1G",
         ...(family === "mysql" ? ["--set-gtid-purged=OFF"] : []),
         "--no-tablespaces",
+        // Preserve the native preamble even when client option files suppress it.
+        "--skip-compact",
+        "--comments",
+        "--set-charset",
+        "--routines",
         "--",
         creds.database,
-      ]);
+      ];
     case "postgres":
       return [
         "pg_dump",
@@ -297,6 +315,19 @@ export const readinessCommand = (family: SqlFamily, creds: SqlCommandCreds): Rea
 /** Asks the server an import goes to what it supports, as the load client connects to it. */
 export const mysqlServerCommand = (family: MysqlFamily, creds: SqlCommandCreds): ReadonlyArray<string> =>
   mysqlClient(family, creds, ["-N", "-B", "-e", MYSQL_SERVER_QUERY]);
+
+export const mysqlDatabaseDefaultsCommand = (
+  family: MysqlFamily,
+  creds: SqlCommandCreds,
+): ReadonlyArray<string> =>
+  mysqlClient(family, creds, [
+    "-D",
+    creds.database,
+    "-N",
+    "-B",
+    "-e",
+    "SELECT @@session.character_set_database, @@session.collation_database",
+  ]);
 
 export const versionCommand = (family: SqlFamily, creds: SqlCommandCreds): ReadonlyArray<string> => {
   switch (family) {

@@ -76,7 +76,9 @@ describe("automatic SQL recovery retention", () => {
           const restoreSource = yield* fixture.snapshot("manual");
           const deps = {
             ...fixture.deps,
-            transfer: () => Effect.fail(new FakeRestoreError()),
+            prepareServiceTransfer: fixture.harness.prepareWithDelivery(() =>
+              Effect.fail(new FakeRestoreError()),
+            ),
           };
 
           // When: the operation fails after taking its recovery snapshot.

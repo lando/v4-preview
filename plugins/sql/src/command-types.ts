@@ -1,15 +1,16 @@
-import type { FileIoError, SqlRecoveryUnavailableError } from "@lando/sdk/errors";
+import type { AppPlacementError, FileIoError, SqlRecoveryUnavailableError } from "@lando/sdk/errors";
 import type { ExecutableCommandStdio } from "@lando/sdk/plugins";
-import type { AbsolutePath, ServiceDataVersion } from "@lando/sdk/schema";
+import type { AbsolutePath, AppPlanBase, ServiceDataVersion } from "@lando/sdk/schema";
 import type {
   CommandConfirmation,
   EnvironmentValueResolver,
   ProviderError,
   RuntimeProvider,
+  ServiceRuntimeInfo,
 } from "@lando/sdk/services";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import type { Context, Effect } from "effect";
-import type { SqlExec, SqlMover } from "./actions.ts";
+import type { SqlConcreteExec, SqlMover } from "./actions.ts";
 import type { SqlPublisher } from "./progress.ts";
 import type { SqlRecoveryDeps } from "./recovery.ts";
 import type { SqliteSnapshotDeps } from "./sqlite-snapshot.ts";
@@ -57,11 +58,7 @@ export type SqlCommandDeps = SqlMover &
     readonly planSource: "applied" | "desired";
     readonly invocationDirectory: Effect.Effect<AbsolutePath, FileIoError>;
     readonly hostEnvironment: Readonly<Record<string, string | undefined>>;
-    readonly exec: (
-      service: string,
-      command: ReadonlyArray<string>,
-      env?: Readonly<Record<string, string>>,
-    ) => ReturnType<SqlExec>;
+    readonly exec: SqlConcreteExec;
     readonly environmentResolver: EnvironmentValueResolver["Service"];
     readonly providerId: string;
     /**
@@ -81,10 +78,13 @@ export type SqlCommandDeps = SqlMover &
     readonly findAppliedSource?: (
       selector: { readonly id: string } | { readonly root: AbsolutePath },
     ) => Effect.Effect<
-      import("@lando/sdk/schema").AppPlanBase | undefined,
+      AppPlanBase | undefined,
       ProviderError | import("@lando/sdk/errors").NoProviderInstalledError
     >;
-    readonly inspectSource: RuntimeProvider["Service"]["inspect"];
+    readonly inspectSource: (
+      target: Parameters<RuntimeProvider["Service"]["inspect"]>[0],
+    ) => Effect.Effect<ServiceRuntimeInfo, ProviderError | AppPlacementError>;
+    readonly execSource: (applied: AppPlanBase) => SqlConcreteExec;
     readonly canonicalizeSourcePath: (
       path: string,
     ) => Effect.Effect<AbsolutePath, SqlRecoveryUnavailableError>;
