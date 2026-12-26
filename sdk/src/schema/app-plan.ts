@@ -6,7 +6,7 @@ import { DatabaseConnection, KeyValueEndpoint, ServiceCreds } from "./database-c
 import { ServiceDotenvPlan } from "./dotenv-plan.ts";
 import { EngineIdentity } from "./engine-identity.ts";
 import { EQUALS_IN_ENVIRONMENT_NAME, isAssignableEnvironmentName } from "./environment-name.ts";
-import { Environment, SchemaNotCredentialAnnotationId } from "./environment-value.ts";
+import { Environment } from "./environment-value.ts";
 import { EventsPlan } from "./event-plan.ts";
 import { FileSyncSessionSpec } from "./file-sync-engine.ts";
 import { FileSyncPolicy } from "./file-sync-policy.ts";
@@ -46,6 +46,7 @@ import { BuildSecretPlan, SecretFilePlan } from "./secret-files.ts";
 import { ServiceDataVersion } from "./service-data-version.ts";
 import { SqliteTargetConfig } from "./sqlite.ts";
 import { SHA256_HEX_PATTERN, patternString } from "./string-forms.ts";
+import { userNamedKeys } from "./user-named-keys.ts";
 
 // ServicePlan + AppPlan — the frozen, schema-validated, provider-neutral
 // Description of what a provider must realize.
@@ -148,12 +149,10 @@ const ServicePlanFields = {
   secretFiles: Schema.optionalKey(Schema.Array(SecretFilePlan)).annotate({
     description:
       "Secrets written into the container as files before it first starts; names where each value comes from, never the value.",
-    [SchemaNotCredentialAnnotationId]: true,
   }),
   buildSecrets: Schema.optionalKey(Schema.Array(BuildSecretPlan)).annotate({
     description:
       "Secrets the service's image build can read, sorted by id; names where each value comes from, never the value.",
-    [SchemaNotCredentialAnnotationId]: true,
   }),
   endpoints: Schema.Array(EndpointPlan),
   plannedPort: Schema.optionalKey(PortNumber).annotate({
@@ -565,6 +564,7 @@ const appPlanBaseFields = {
   }),
   provider: ProviderId.annotate({ description: "Provider selected to realize this application." }),
   services: Schema.Record(ServiceName, ServicePlan).annotate({
+    ...userNamedKeys,
     description: "Service plans keyed by service name.",
   }),
   primaryService: Schema.optionalKey(ServiceName).annotate({

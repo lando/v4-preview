@@ -1,17 +1,26 @@
 import { Schema } from "effect";
 import { DeprecationNotice } from "./deprecation.ts";
+import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { ToolingVarLiteral } from "./primitives.ts";
+import { inputNamedKeys } from "./user-named-keys.ts";
 
 // ==== Authored input declarations
 const PROMPT_DESCRIPTION =
   "Ask for this value on an interactive terminal when the caller leaves it out: yes or no for a boolean, a list for choices, masked input for a sensitive value, text otherwise. A supplied value is never asked for, and other runs use the default or report the missing input.";
 const prompt = Schema.Struct({
-  message: Schema.String.annotate({ description: "Question shown when the value is asked for." }),
+  message: Schema.String.annotate({
+    description: "Question shown when the value is asked for.",
+    [SchemaNotCredentialAnnotationId]: true,
+  }),
 }).annotate({ description: PROMPT_DESCRIPTION });
 const promptKey = Schema.optionalKey(prompt).annotateKey({ description: PROMPT_DESCRIPTION });
 
+// A secret-named input keeps its help text readable; `default` and `choices` can hold the secret itself.
 export const ToolingFlagShape = Schema.Struct({
-  alias: Schema.optionalKey(Schema.String).annotateKey({ description: "Optional single-token flag alias." }),
+  alias: Schema.optionalKey(Schema.String).annotateKey({
+    description: "Optional single-token flag alias.",
+    [SchemaNotCredentialAnnotationId]: true,
+  }),
   choices: Schema.optionalKey(Schema.Array(Schema.String)).annotateKey({
     description: "Allowed flag values.",
   }),
@@ -26,6 +35,7 @@ export const ToolingFlagShape = Schema.Struct({
   }),
   description: Schema.optionalKey(Schema.String).annotateKey({
     description: "Help text shown for this flag.",
+    [SchemaNotCredentialAnnotationId]: true,
   }),
   default: Schema.optionalKey(ToolingVarLiteral).annotateKey({
     description: "Value used when the caller omits this flag.",
@@ -49,6 +59,7 @@ export const ToolingArgShape = Schema.Struct({
   }),
   description: Schema.optionalKey(Schema.String).annotateKey({
     description: "Help text shown for this positional argument.",
+    [SchemaNotCredentialAnnotationId]: true,
   }),
   required: Schema.optionalKey(Schema.Boolean).annotateKey({
     description: "Whether the caller must supply this positional argument.",
@@ -64,10 +75,14 @@ export const ToolingArgShape = Schema.Struct({
 export type ToolingArgShape = typeof ToolingArgShape.Type;
 
 export const ToolingAuthoredInputFields = {
-  flags: Schema.optionalKey(Schema.Record(Schema.String, ToolingFlagShape)).annotateKey({
+  flags: Schema.optionalKey(
+    Schema.Record(Schema.String, ToolingFlagShape).annotate(inputNamedKeys),
+  ).annotateKey({
     description: "Named flags accepted by tooling.",
   }),
-  args: Schema.optionalKey(Schema.Record(Schema.String, ToolingArgShape)).annotateKey({
+  args: Schema.optionalKey(
+    Schema.Record(Schema.String, ToolingArgShape).annotate(inputNamedKeys),
+  ).annotateKey({
     description: "Named positional arguments accepted by tooling.",
   }),
   arguments: Schema.optionalKey(Schema.Literal(false)).annotateKey({

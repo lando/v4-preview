@@ -41,6 +41,8 @@ export interface EmitLandofileOptions {
   readonly compactLists?: boolean;
   /** Write untagged multi-line strings as `|` or `|-` blocks when they read back unchanged. */
   readonly blockText?: boolean;
+  /** Write a removed key as `!reset null`, the spelling Compose documents, instead of a bare `!reset`. */
+  readonly explicitReset?: boolean;
   /**
    * Authored comments, blank lines and key order for the paths of this value. Never changes a parsed value.
    * Entries listed before the document entry (`[]`) carry comments without placing their key.
@@ -59,6 +61,7 @@ interface EmitState {
   readonly sortKeys: boolean;
   readonly compactLists: boolean;
   readonly blockText: boolean;
+  readonly explicitReset: boolean;
   readonly layout: EmitLayout | undefined;
   readonly recipeOptionTypes: EmitLandofileOptions["recipeOptionTypes"];
   /** Maps whose key order is meaning, which `sortKeys` and `layout` leave as written. */
@@ -338,7 +341,7 @@ const emitMember = (
       state.seen.delete(value);
       return;
     }
-    lines.push(`${prefix} !reset${inline}`);
+    lines.push(`${prefix} !reset${state.explicitReset ? " null" : ""}${inline}`);
     state.seen.delete(value);
   } else if (Array.isArray(value)) {
     if (value.length === 0) {
@@ -428,6 +431,7 @@ export const emitLandofileYaml = (value: Record<string, unknown>, options?: Emit
     sortKeys,
     compactLists: options?.compactLists ?? false,
     blockText: options?.blockText ?? false,
+    explicitReset: options?.explicitReset ?? false,
     layout: options?.layout && indexLayout(options.layout),
     recipeOptionTypes: options?.recipeOptionTypes,
     ordered: sortKeys || options?.layout ? orderedMaps(value) : new Set(),

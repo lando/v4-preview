@@ -1,3 +1,4 @@
+import { isWholeReference } from "./env-placeholder.ts";
 import { inlineMountContentMask } from "./inline-content.ts";
 import { isPublicDefaultCredential } from "./public-default-credentials.ts";
 import { REDACTED } from "./redactor.ts";
@@ -16,12 +17,23 @@ export interface ValueRedactionScope {
   readonly element: (index: number, length: number) => ValueRedactionScope | undefined;
   readonly stringIsExempt: (value: string) => boolean;
   /**
+   * True when `key` is a name the user chose (a service, a task, a package) and
+   * not a field name, so the secret-name rule does not judge it. False for a
+   * scalar the schema does not accept there.
+   */
+  readonly keyIsName?: ((key: string, value: object, field: unknown) => boolean) | undefined;
+  /**
    * True when every live schema candidate at this position that accepts the
    * value is a concrete number schema or a matching numeric literal. A number
    * is data under a secret-named key unless the schema types this position as
    * a number; an Unknown/Any/opaque candidate never proves that.
    */
   readonly numberIsExempt?: ((value: number) => boolean) | undefined;
+  /**
+   * True when the schema accepts free text at this position, so a number is that
+   * text written without quotes and is masked when its spelling would be.
+   */
+  readonly takesText?: (() => boolean) | undefined;
   /**
    * True when every live schema candidate at this position that accepts the
    * value's JSON kind is annotated as holding no credential bytes: a published
@@ -70,6 +82,27 @@ const isProvenHarmless = (scope: ValueRedactionScope | undefined, value: unknown
   }
 };
 
+/**
+ * True when a field's secret-looking name does not put its value under {@link redactSecretField}: the name counts
+ * tokens beside a count, or the user chose it to name something. Both walkers decide it here.
+ *
+ * With it, the rules for a number are, in order:
+ * 1. Under a secret-looking name without this exemption, or anywhere inside such a field, the number stays only
+ *    where the schema accepts a number and no free text. Anywhere else it is `[redacted]`.
+ * 2. Any other number is ordinary. Where the schema accepts free text it is text written without quotes, so it is
+ *    masked when its spelling is ({@link redactNumber}). Anywhere else it stays as written.
+ *
+ * A count whose spelling is masked, such as a registered number, has no exemption, so rule 1 judges it.
+ */
+export const isExemptSecretName = (
+  redactString: (text: string) => string,
+  key: string,
+  field: unknown,
+  parent: object,
+  scope: ValueRedactionScope | undefined,
+): boolean =>
+  isReadableTokenCount(key, field, redactString) || scope?.keyIsName?.(key, parent, field) === true;
+
 /** What the secret-named-field rule does with one value. */
 export type SecretFieldRedaction =
   /** Keep the value's own shape and apply the ordinary rules. */
@@ -89,6 +122,8 @@ export type SecretFieldRedaction =
  * position as a number, because masking it would turn a typed number into a
  * string and break schema decoding; without that proof it is data. Mask a
  * published development default whole if any of its bytes need redaction.
+ * A string that is wholly one reference names a secret instead of holding one,
+ * so it keeps the ordinary rules and only a registered value masks it.
  * Everything else is masked unless the schema proves the position holds no
  * credential bytes (`{_tag: "SecretRef", ...}`) or declares or indexes every
  * own key of the value.
@@ -105,7 +140,8 @@ export const redactSecretField = (
     // and patterns.
     if (isProvenHarmless(scope, value)) return { kind: "ordinary" };
     if (typeof value === "string") {
-      if (value.length === 0 || scope?.stringIsExempt(value) === true) return { kind: "ordinary" };
+      if (value.length === 0 || scope?.stringIsExempt(value) === true || isWholeReference(value))
+        return { kind: "ordinary" };
       if (isPublicDefaultCredential(value) && redactString(value) === value)
         return { kind: "replace", text: value };
       return { kind: "replace", text: REDACTED };
@@ -140,6 +176,17 @@ export const redactSecretField = (
     }
   }
   return { kind: "secret" };
+};
+
+/** The mask for a number that is text written without quotes, or the number when nothing in it is masked. */
+export const redactNumber = (
+  redactString: (text: string) => string,
+  value: number,
+  scope?: ValueRedactionScope,
+): number | string => {
+  if (scope?.takesText?.() !== true) return value;
+  const text = redactString(String(value));
+  return text === String(value) ? value : text;
 };
 
 /**
@@ -251,6 +298,7 @@ export const redactValueWith = (
     if (current === null || current === undefined) return current;
     if (typeof current === "string")
       return currentScope?.stringIsExempt(current) === true ? current : redactString(current);
+    if (typeof current === "number") return redactNumber(redactString, current, currentScope);
     if (typeof current !== "object") return current;
     // A revoked proxy throws from `Array.isArray` and `instanceof`, and a proxy
     // may throw from a prototype trap; exotic input fails closed.
@@ -359,7 +407,8 @@ export const redactValueWith = (
           // Re-encoding sees the projected key, not the original.
           const fieldMode =
             mode === "secret" ||
-            ((isSecretKey(key) || isSecretKey(outputKey)) && !isReadableTokenCount(key, field, redactString))
+            ((isSecretKey(key) || isSecretKey(outputKey)) &&
+              !isExemptSecretName(redactString, key, field, current, currentScope))
               ? "secret"
               : "ordinary";
           output[outputKey] = visit(field, childScope, fieldMode);

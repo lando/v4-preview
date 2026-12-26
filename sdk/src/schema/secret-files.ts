@@ -1,10 +1,11 @@
 import { Schema } from "effect";
-import { BoundText, SecretRef } from "./environment-value.ts";
+import { BoundText, SchemaNotCredentialAnnotationId, SecretRef } from "./environment-value.ts";
 import { AbsolutePath, PortablePath } from "./primitives.ts";
 
 // ==== Planned secret files ====================================================
 // A secret a service reads from a file. The plan names where the value comes
 // from and never holds it, so nothing here may carry bytes or a digest of them.
+// The one exception is the literal text around a reference, which is never annotated as safe to show.
 
 /** Largest secret file Lando delivers, in bytes. */
 export const SECRET_FILE_MAX_BYTES = 64 * 1024;
@@ -31,6 +32,7 @@ export const SecretFileSource = Schema.Union([
     kind: Schema.Literal("file").annotate({ description: "A file on the host." }),
     path: AbsolutePath.annotate({
       description: "Host file read when a container starts or an image is built.",
+      [SchemaNotCredentialAnnotationId]: true,
     }),
     relativeTo: Schema.optionalKey(Schema.Literal("app")).annotate({
       description: "app when the path was resolved from the app root, so isolation can rebase it.",
@@ -40,6 +42,7 @@ export const SecretFileSource = Schema.Union([
     kind: Schema.Literal("environment").annotate({ description: "A host environment variable." }),
     variable: Schema.NonEmptyString.annotate({
       description: "Host environment variable read when a container starts or an image is built.",
+      [SchemaNotCredentialAnnotationId]: true,
     }),
   }),
 ]).annotate({
@@ -64,8 +67,12 @@ const permissions = {
 export const SecretFilePlan = Schema.Struct({
   name: secretName.annotate({
     description: "Name of the top-level secrets entry or inline reference this file comes from.",
+    [SchemaNotCredentialAnnotationId]: true,
   }),
-  target: PortablePath.annotate({ description: "File path inside the container." }),
+  target: PortablePath.annotate({
+    description: "File path inside the container.",
+    [SchemaNotCredentialAnnotationId]: true,
+  }),
   ...permissions,
   source: SecretFileSource,
 }).annotate({
@@ -78,10 +85,12 @@ export type SecretFilePlan = typeof SecretFilePlan.Type;
 export const BuildSecretPlan = Schema.Struct({
   name: secretName.annotate({
     description: "Name of the top-level secrets entry or inline reference this build secret comes from.",
+    [SchemaNotCredentialAnnotationId]: true,
   }),
   id: secretName.annotate({
     description:
       "Id the image build reads it by, and its file name under /run/secrets in build.artifact steps.",
+    [SchemaNotCredentialAnnotationId]: true,
   }),
   ...permissions,
   source: SecretFileSource,

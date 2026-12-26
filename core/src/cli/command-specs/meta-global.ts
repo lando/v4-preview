@@ -45,7 +45,6 @@ import { Effect } from "effect";
 import { builtInMeta } from "../built-in-command-meta";
 import { presentConfigKeyDescription } from "../commands/config-key-render";
 import { configRedactionTokens, withMaskedSelection } from "../commands/config-redaction";
-import { panelRedactor } from "../commands/config-yaml";
 import {
   type GlobalConfigOptions,
   describeGlobalConfig,
@@ -116,23 +115,20 @@ export const globalPolicyOptionsFromInput = (input: unknown) => {
   };
 };
 
-export const globalConfigFormatFromInput = (input: unknown): "json" | "table" =>
-  commandResultFormatAmong(input, ["json", "table"], "table");
-
 export const globalConfigOptionsFromInput = (input: unknown): GlobalConfigOptions => {
   if (typeof input !== "object" || input === null) return {};
   const opts = configWriteOptionsFromInput(input, { formats: ["json", "table"], defaultFormat: "table" });
   return opts as GlobalConfigOptions;
 };
 
-export const metaGlobalConfigSpec: LandoCommandSpec<GlobalConfigResult> = {
-  ...builtInMeta("meta:global:config"),
-  resultSchema: GlobalConfigResultSchema,
-  redactionTokens: configRedactionTokens,
-  run: (input) => runGlobalConfig(globalConfigOptionsFromInput(input)).pipe(withMaskedSelection),
-  render: (result, input, ctx) =>
-    presentGlobalConfigResult(result, globalConfigFormatFromInput(input), panelRedactor(ctx)),
-};
+export const metaGlobalConfigSpec: LandoCommandSpec<GlobalConfigResult> =
+  withMaskedSelection<GlobalConfigResult>({
+    ...builtInMeta("meta:global:config"),
+    resultSchema: GlobalConfigResultSchema,
+    redactionTokens: configRedactionTokens,
+    run: (input) => runGlobalConfig(globalConfigOptionsFromInput(input)),
+    render: (result) => presentGlobalConfigResult(result),
+  });
 
 export const metaGlobalConfigDescribeSpec: LandoCommandSpec<
   ConfigDescribeResult,
@@ -147,15 +143,14 @@ export const metaGlobalConfigDescribeSpec: LandoCommandSpec<
 
 const makeGlobalConfigVerbSpec = (
   subcommand: "set" | "unset" | "edit" | "validate",
-): LandoCommandSpec<GlobalConfigResult> => ({
-  ...builtInMeta(`meta:global:config:${subcommand}`),
-  resultSchema: GlobalConfigResultSchema,
-  redactionTokens: configRedactionTokens,
-  run: (input) =>
-    runGlobalConfig({ ...globalConfigOptionsFromInput(input), subcommand }).pipe(withMaskedSelection),
-  render: (result, input, ctx) =>
-    presentGlobalConfigResult(result, globalConfigFormatFromInput(input), panelRedactor(ctx)),
-});
+): LandoCommandSpec<GlobalConfigResult> =>
+  withMaskedSelection<GlobalConfigResult>({
+    ...builtInMeta(`meta:global:config:${subcommand}`),
+    resultSchema: GlobalConfigResultSchema,
+    redactionTokens: configRedactionTokens,
+    run: (input) => runGlobalConfig({ ...globalConfigOptionsFromInput(input), subcommand }),
+    render: (result) => presentGlobalConfigResult(result),
+  });
 
 export const metaGlobalConfigSetSpec = makeGlobalConfigVerbSpec("set");
 export const metaGlobalConfigUnsetSpec = makeGlobalConfigVerbSpec("unset");

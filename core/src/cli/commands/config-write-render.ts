@@ -1,7 +1,7 @@
 import { type UiDiffEntry, type UiKvItem, uiCallout, uiVerdict } from "@lando/sdk/ui";
 import type { RedactComponent, ResultDocument } from "../diagnostic-report";
-import { type UiDocumentResult, renderDocumentOrText, uiDocumentResult } from "../renderer-boundary";
-import { resultValue } from "./config-text";
+import { type UiDocumentResult, uiDocumentResult } from "../renderer-boundary";
+import { resultPanel, resultValue } from "./config-text";
 
 const displayValue = (value: unknown): string => {
   const kind =
@@ -182,9 +182,5 @@ export const presentConfigWriteResult = (
       affectedPaths: input.affectedPaths?.map(redact),
       value: resultValue(result),
     });
-  return {
-    _tag: "ResultDocument",
-    serialize: (result, redact) => renderDocumentOrText(compose(result, redact)),
-    doc: (result, redact) => compose(result, redact).doc,
-  };
+  return resultPanel(compose);
 };

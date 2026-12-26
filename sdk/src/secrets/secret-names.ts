@@ -142,10 +142,12 @@ const COUNTED_TOKENS =
   "(?:max|min|total|num|prompt|completion|input|output|context|cached|reasoning|used|remaining|budget|limit|(?:max|min)\\.new)\\.tokens";
 const COUNT_INPUT_NAME = new RegExp(`(?:^|\\.)(?:${COUNTED_TOKENS}|${TOKENS_COUNTED})$`, "u");
 
+/** An input name known to count tokens, whatever its value: `max-tokens`, but not `github-tokens`. */
+export const isCountInputName = (name: string): boolean =>
+  COUNT_INPUT_NAME.test(nameSegments(name).join(".")) && !name.includes(DEFAULT_SECRET_ENV_PREFIX);
+
 /**
  * An input whose name alone makes every value secret. Its value is unknown when it is asked for, so only a name
- * known to count tokens is let through: `max-tokens`, but not `github-tokens`.
+ * known to count tokens is let through.
  */
-export const isSecretInputName = (name: string): boolean =>
-  isSecretEnvName(name) &&
-  (!COUNT_INPUT_NAME.test(nameSegments(name).join(".")) || name.includes(DEFAULT_SECRET_ENV_PREFIX));
+export const isSecretInputName = (name: string): boolean => isSecretEnvName(name) && !isCountInputName(name);

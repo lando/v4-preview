@@ -78,7 +78,10 @@ export const StartAppResult = Schema.Struct({
   credentialChanges: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
-        service: Schema.String.annotate({ description: "Service whose database credentials were verified." }),
+        service: Schema.String.annotate({
+          description: "Service whose database credentials were verified.",
+          [SchemaNotCredentialAnnotationId]: true,
+        }),
         family: Schema.Literals(["postgres", "mysql", "mariadb", "mongodb", "mssql"]).annotate({
           description: "Database family.",
         }),
@@ -86,7 +89,7 @@ export const StartAppResult = Schema.Struct({
           Schema.Literals(["user", "password", "database", "rootPassword"]),
         ).annotate({ description: "Credential members changed without exposing their values." }),
       }),
-    ).annotate({ [SchemaNotCredentialAnnotationId]: true }),
+    ),
   ).annotate({ description: "Verified database credential changes made during activation." }),
   app: Schema.String.annotate({ description: "Name of the started app." }),
   servicesStarted: Schema.Array(StartedService).annotate({
