@@ -349,6 +349,12 @@ describe("recipe option parity", () => {
       expected: "Drupal 12 needs PostgreSQL 18 or newer.",
     },
     {
+      drupal: "12",
+      php: "8.5",
+      database: "postgres:17",
+      expected: "Drupal 12 needs PostgreSQL 18 or newer.",
+    },
+    {
       drupal: "11",
       php: "8.2",
       database: "mariadb:11.4",
@@ -470,7 +476,7 @@ describe("recipe option parity", () => {
       expect(landofile.services?.[ServiceName.make("appserver")]?.type).toBe("php:8.4");
       expect(landofile.services?.[ServiceName.make("appserver")]?.composer).toBe("2");
       expect(String(landofile.services?.[ServiceName.make("appserver")]?.webroot ?? "")).toBe("public");
-      expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("postgres:16");
+      expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("postgres:18");
       expect(landofile.services?.[ServiceName.make("cache")]).toBeUndefined();
       expect(landofile.tooling?.console).toBeDefined();
       expect(landofile.tooling?.["create-project"]).toBeDefined();

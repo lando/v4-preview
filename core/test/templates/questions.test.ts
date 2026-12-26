@@ -769,6 +769,7 @@ lando:
     expect(seen.get("php")?.choices).toEqual(["8.5", "8.6"]);
     expect(seen.get("php")?.default).toBe("8.5");
     expect(seen.get("database")?.choices).not.toContain("postgres:16");
+    expect(seen.get("database")?.choices).not.toContain("postgres:17");
     expect(seen.get("composer")?.choices).not.toContain("2.7.7");
     expect(interactiveResolved.root.scopes?.answers).toMatchObject({
       major: "12",

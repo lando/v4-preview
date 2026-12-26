@@ -2,13 +2,9 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { environmentSettingsExtension } from "@lando/container-runtime/create-fingerprint";
-import { SERVICE_LABEL, VOLUME_INSTANCE_LABEL } from "@lando/container-runtime/labels";
-import { bringUp, previewBringUp } from "@lando/container-runtime/podman/bring-up";
-import {
-  fixtureContainerLabels,
-  fixtureHelperOptions,
-} from "@lando/container-runtime/testing/exec-supervision";
-import { type Seed, seededEngine } from "@lando/container-runtime/testing/seeded-engine";
+import { VOLUME_INSTANCE_LABEL } from "@lando/container-runtime/labels";
+import { fixtureContainerLabels } from "@lando/container-runtime/testing/exec-supervision";
+import type { Seed } from "@lando/container-runtime/testing/seeded-engine";
 import type { PreviewAppOptions } from "@lando/sdk/app";
 import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import {
@@ -27,13 +23,7 @@ import {
   type VolumeLocator,
   planAppIdentity,
 } from "@lando/sdk/schema";
-import {
-  type ApplyOptions,
-  PathsService,
-  type RuntimeProviderShape,
-  type SecretStoreShape,
-  type ServiceRuntimeInfo,
-} from "@lando/sdk/services";
+import { PathsService, type RuntimeProviderShape, type SecretStoreShape } from "@lando/sdk/services";
 import {
   TEST_CERTIFICATES,
   TestFileSyncEngine,
@@ -48,12 +38,9 @@ import { Effect, Layer, Option, Result } from "effect";
 import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
 import { serviceCertificatePaths } from "../../src/lifecycle/service-certificate-paths.ts";
 import { previewAppChanges } from "../../src/operations/preview-changes.ts";
-import { rebuildApp } from "../../src/operations/rebuild.ts";
-import { restartApp } from "../../src/operations/restart.ts";
 import { startApp } from "../../src/operations/start.ts";
 import { appDataIdentityLocation } from "../../src/planner/data-identity-location.ts";
 import { CertificateAuthorityResolver } from "../../src/plugins/certificate-authority-resolver.ts";
-import { makeEnvSecretStore } from "../../src/services/secret-store.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { leafBind } from "../lifecycle/service-certificates-support.ts";
 import {
@@ -62,8 +49,9 @@ import {
   recoveryHarness,
 } from "./accelerated-start-recovery-support.ts";
 import { imageIdOf, pulledDatabaseImage, unstamped, versionedPlan } from "./data-version-support.ts";
+import { appWith, db, makeWorld, service, web } from "./preview-world-support.ts";
 import { changedPlan, oldPlan, syncPlan } from "./start-file-sync-rotation-support.ts";
-import { web as fixtureWeb, makeHarness, plan } from "./start-progress-topology-support.ts";
+import { makeHarness, plan } from "./start-progress-topology-support.ts";
 
 const secretPath = join(plan.root, "preview-token.txt");
 const target = PortablePath.make("/run/secrets/token");
@@ -75,170 +63,8 @@ const tokenFile: SecretFilePlan = {
   mode: 0o444,
   source: { kind: "file", path: AbsolutePath.make(secretPath) },
 };
-const service = (name: string, overrides: Partial<ServicePlan> = {}) =>
-  makeServicePlanFixture({
-    ...fixtureWeb,
-    name: ServiceName.make(name),
-    artifact: { kind: "ref", ref: "fixture" },
-    command: ["serve"],
-    endpoints: [],
-    ...overrides,
-  });
-const web = service("web");
-const db = service("db");
-const appWith = (
-  services: ReadonlyArray<ServicePlan>,
-  stores: AppPlan["stores"] = [],
-  overrides: Partial<AppPlan> = {},
-): AppPlan =>
-  makeAppPlanFixture({
-    ...plan,
-    services: Object.fromEntries(services.map((planned) => [planned.name, planned])),
-    primaryService: undefined,
-    stores,
-    ...overrides,
-  });
-
-const operations = { start: startApp, restart: restartApp, rebuild: rebuildApp };
 const secret = (reference: string) =>
   ({ _tag: "SecretRef", reference: SecretReference.make(reference) }) as const;
-
-/** One fake engine that both the preview and the real operation see. */
-const makeWorld = (
-  planned: AppPlan,
-  options: {
-    readonly seeds?: ReadonlyArray<Seed>;
-    readonly applied?: AppPlan;
-    readonly secretStore?: SecretStoreShape;
-    readonly provider?: Partial<RuntimeProviderShape>;
-    readonly canPreview?: false;
-    readonly layer?: Layer.Layer<CertificateAuthorityResolver | PathsService>;
-    readonly records?: Pick<
-      NonNullable<Parameters<typeof makeHarness>[0]>,
-      "appliedPlans" | "locateVolume" | "resourceOwnership" | "resolveAppliedPlan" | "stateStore"
-    >;
-  } = {},
-) => {
-  const applied = options.applied;
-  const { api, engine } = seededEngine(applied ?? planned, options.seeds ?? []);
-  engine.assets.images.set("fixture", { Id: "sha256:image", Size: 1, Config: { Labels: {} } });
-  const ctx = { providerId: "lando", remediation: "Retry.", env: {} };
-  let reported: Awaited<ReturnType<typeof realReport>>["services"];
-  const realReport = (applyPlan: AppPlan, applyOptions: ApplyOptions) =>
-    Effect.runPromise(
-      bringUp(applyPlan, {
-        ...fixtureHelperOptions,
-        ...applyOptions,
-        api,
-        ctx,
-        platform: "linux",
-        probeBind: () => Effect.succeed({ kind: "success" }),
-      }),
-    );
-  const observe = (): ReadonlyArray<ServiceRuntimeInfo> =>
-    [...engine.containers.entries.values()].map((container) => ({
-      app: planned.id,
-      appRoot: planned.root,
-      service: ServiceName.make(container.config.Labels?.[SERVICE_LABEL] ?? "unknown"),
-      providerId: planned.provider,
-      containerId: container.id,
-      status: container.status,
-      labels: container.config.Labels ?? {},
-      publications: { status: "unknown" },
-    }));
-  const halt = (disposition: "stop" | "remove", id?: string) => {
-    for (const container of [...engine.containers.entries.values()]) {
-      if (id !== undefined && container.id !== id) continue;
-      if (disposition === "remove") engine.containers.remove(container.name);
-      else if (container.status === "running") container.status = "exited";
-    }
-  };
-  const previewApply: NonNullable<RuntimeProviderShape["previewApply"]> = (
-    previewed,
-    { reconcile, ...rest },
-  ) =>
-    previewBringUp(
-      previewed,
-      {
-        ...fixtureHelperOptions,
-        api,
-        ctx,
-        reconcile,
-        platform: "linux",
-        probeBind: () => Effect.succeed({ kind: "success" }),
-        ...(applied === undefined ? {} : { applied }),
-      },
-      rest,
-    );
-  const store = options.secretStore;
-  const harness = makeHarness({
-    plannedApp: planned,
-    providerCanInspectFileSync: false,
-    providerCanPrepareFileSync: false,
-    ...(applied === undefined ? { appliedPlans: [] } : { resolveAppliedPlan: () => Effect.succeed(applied) }),
-    ...options.records,
-    secretStore: store ?? makeEnvSecretStore({ env: { LANDO_SECRET_SET: "hunter2" } }),
-    apply: (applyPlan, applyOptions) =>
-      Effect.promise(async () => {
-        const result = await realReport(applyPlan, applyOptions);
-        reported = result.services;
-        return result;
-      }),
-    providerOverrides: {
-      getStatus: Effect.succeed({ state: "running" }),
-      pullArtifact: ({ ref }) => Effect.succeed({ providerId: planned.provider, ref }),
-      list: () => Effect.sync(observe),
-      bringDown: (_target, { containers }) =>
-        Effect.sync(() => {
-          halt(containers);
-          return containers === "stop"
-            ? { kind: "stopped" as const, containers: [] }
-            : { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
-        }),
-      bringDownObserved: (observed, containers) =>
-        Effect.sync(() => {
-          halt(containers, observed.containerId);
-          return {
-            service: observed.service,
-            action: containers === "stop" ? ("stopped" as const) : ("removed" as const),
-          };
-        }),
-      ...(options.canPreview === false ? {} : { previewApply }),
-      ...options.provider,
-    },
-  });
-  const appTarget = {
-    plan: planned,
-    root: planned.root,
-    app: { kind: "user" as const, id: planned.id, root: planned.root },
-  };
-  return {
-    engine,
-    harness,
-    preview: (request: PreviewAppOptions) =>
-      Effect.runPromise(
-        Effect.result(previewAppChanges(request, appTarget)).pipe(
-          Effect.provide(
-            options.layer === undefined ? harness.layer : Layer.merge(harness.layer, options.layer),
-          ),
-        ),
-      ),
-    run: async ({ operation, services, reconcile }: PreviewAppOptions) => {
-      const outcome = await Effect.runPromise(
-        Effect.result(
-          operations[operation](
-            {
-              ...(services === undefined ? {} : { services }),
-              ...(reconcile === undefined ? {} : { reconcile }),
-            },
-            appTarget,
-          ),
-        ).pipe(Effect.provide(harness.layer)),
-      );
-      return { result: Result.getOrThrow(outcome), services: reported };
-    },
-  };
-};
 
 /** What the start notice calls each definite answer. */
 const applied = { keep: "kept", start: "started", create: "created", replace: "replaced" } as const;
@@ -1017,6 +843,20 @@ describe("the stored data of a database is left to the real command", () => {
       named: "db (MariaDB 10.6 to 11.4)",
     },
     {
+      label: "that is newer than its image",
+      planned: before,
+      applied: after,
+      provider: databaseImages(oldTag),
+      named: "db",
+    },
+    {
+      label: "that its new server cannot upgrade",
+      planned: versionedPlan(appWith([web]), service("db"), "11.4", "unsupported"),
+      applied: before,
+      provider: databaseImages(newTag),
+      named: "db",
+    },
+    {
       label: "whose new image is not downloaded yet",
       planned: after,
       applied: before,
@@ -1138,6 +978,13 @@ describe("the stored data of a database is left to the real command", () => {
     { operation: "rebuild", ref: pinned, image: "downloaded", record: "without a version", noted: false },
     { operation: "rebuild", ref: "mariadb:lts", image: "never pulled", noted: false },
     { operation: "start", ref: "mariadb:lts", image: "downloaded", noted: false },
+    {
+      operation: "start",
+      ref: "mariadb:lts",
+      image: "downloaded",
+      record: "without a version",
+      noted: true,
+    },
     { operation: "start", ref: "mariadb:lts", image: "always pulled", noted: true },
     { operation: "start", ref: "mariadb:lts", image: "not downloaded", noted: true },
     { operation: "start", ref: pinned, image: "not downloaded", noted: false },

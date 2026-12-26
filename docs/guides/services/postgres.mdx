@@ -7,7 +7,7 @@ tags: [docs, postgres, service, database]
 
 # Add PostgreSQL
 
-Add `type: postgres` under `services` in `.lando.yml`. Lando pulls `postgres:16` and listens on `5432`:
+Add `type: postgres` under `services` in `.lando.yml`. Lando pulls `postgres:18` and listens on `5432`:
 
 ```yaml
 name: postgres-demo
@@ -345,7 +345,7 @@ If start warns that it couldn't update the credentials, follow [Keep database cr
 
 ## Pin a version
 
-Put the major in `type:` when `16` isn't the one you want. Lando ships Postgres 15, 16, 17, 18, and 19:
+A plain `type: postgres` runs PostgreSQL 18. Put the major in `type:` to choose another one or to stay on one. Lando ships Postgres 15, 16, 17, 18, and 19:
 
 ```yaml fixture="postgres-19/.lando.yml"
 name: postgres-19
@@ -353,6 +353,8 @@ services:
   db:
     type: postgres:19
 ```
+
+Without a version, your app follows Lando's default. When a new Lando release changes that default, the next `lando start` moves your data to the new major, the same way as [a version you change yourself](#change-versions). Earlier Lando 4 previews used 16. To keep an app on that version, set `type: postgres:16`.
 
 Any other version fails when Lando plans the app, before anything starts. Every major, including 18 and 19, keeps its data in the service's own `lando-<data-name>--<service>--postgresql-data` volume. That name follows the folder's data name across renames.
 
@@ -393,7 +395,7 @@ For vector search on Postgres 18, [use a pgvector image](./postgres-pgvector.mdx
 Set the newer version and start the app. Lando moves the data to it:
 
 ```sh
-lando app:config:set services.db.type postgres:17
+lando app:config:set services.db.type postgres:19
 lando start
 lando psql -c 'SHOW server_version;'
 ```
@@ -408,26 +410,34 @@ You can change the service's settings in the same edit. Both servers get what `c
 
 You can skip versions, such as 15 to 19 in one step, and change between the Debian and Alpine images. The new server builds its copy of the data next to the old one, inside the same volume. While it loads, that copy needs free disk space of up to about one and a half times the size of the data. The restore point needs up to the size of the data on top. `lando start --no-snapshot` skips the restore point, so use it only if you have another backup.
 
-Lando reads the version from the image it pulled, not from the tag, and compares it with the version recorded in the data. `image: postgres:latest`, an Alpine tag, a digest, a copy on your registry mirror, and `pgvector/pgvector:pg18` all work. So does an image you build from a Dockerfile based on the official image: Lando reads its version after the build. Settings that exist only in that Dockerfile's `CMD` aren't used for the move. The database can be stopped, or its container gone after `lando destroy --keep-data`.
+Lando reads the version from the image it pulled, not from the tag, and compares it with the version recorded in the data. `image: postgres:latest`, an Alpine tag, a digest, a copy on your registry mirror, and `pgvector/pgvector:pg18` all work. So does an image you build from a Dockerfile based on the official image: Lando reads its version after the build, before it stops the database. Settings that exist only in that Dockerfile's `CMD` aren't used for the move. The database can be stopped, or its container gone after `lando destroy --keep-data`.
 
 If you run `lando start --format=json`, the final result's `dataVersionChanges[0]` names the service, the versions it moved `from` and `to`, and the `restorePoint`. [Restore points before version upgrades](../tooling/db-import-export.mdx#restore-points-before-version-upgrades) covers listing and pruning them.
 
   <Scenario id="change-major" layer="e2e" timeout={600000} render>
-    <Hidden reason="Start the stock PostgreSQL 16 service with a row, a role, and a saved setting to carry across">
+    <Hidden reason="Start on PostgreSQL 16 with a row, a role, and a saved setting to carry across">
       <Step name="seed">
         <UseFixture name="postgres-demo" />
+        <Run command="lando app:config:set services.db.type postgres:16" />
         <Run command="lando start" />
         <Run command={`lando psql -c "CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('still here');"`} />
         <Run command={`lando psql -c "CREATE ROLE reporter LOGIN PASSWORD 'report-pass'; GRANT SELECT ON notes TO reporter;"`} />
         <Run command={`lando psql -c "ALTER SYSTEM SET work_mem = '9MB';"`} />
       </Step>
     </Hidden>
+    <Hidden reason="An app with no version, whose data an older default wrote, moves to today's default on its next start">
+      <Step name="follow-the-default">
+        <Run command="lando app:config:set services.db.type postgres" />
+        <Verify command="lando start --format=json" expect={{ stdout: { regex: '"dataVersionChanges":\\[\\{"service":"db","from":"16","to":"18","restorePoint":"[a-f0-9-]{36}"\\}\\]' } }} />
+        <Verify command="lando psql -tA -c 'SELECT body FROM notes'" expect={{ stdout: { regex: "^still here\\s*$" } }} />
+      </Step>
+    </Hidden>
     <Step name="change-version">
-      <Run command="lando app:config:set services.db.type postgres:17" />
+      <Run command="lando app:config:set services.db.type postgres:19" />
       <Run command="lando start" />
-      <Verify command="lando psql -c 'SHOW server_version;'" expect={{ stdout: { regex: "\\b17[.]" } }} />
+      <Verify command="lando psql -c 'SHOW server_version;'" expect={{ stdout: { regex: "\\b19[.]" } }} />
     </Step>
-    <Hidden reason="The row, the role with its password and grant, and the saved setting arrived on 17, and the move left an upgrade restore point">
+    <Hidden reason="The row, the role with its password and grant, and the saved setting arrived on 19, and the move left an upgrade restore point">
       <Step name="carried-across">
         <Verify command="lando psql -tA -c 'SELECT body FROM notes'" expect={{ stdout: { regex: "^still here\\s*$" } }} />
         <Verify command="lando psql -tA -c 'SHOW work_mem'" expect={{ stdout: { regex: "^9MB\\s*$" } }} />
@@ -442,6 +452,7 @@ If you run `lando start --format=json`, the final result's `dataVersionChanges[0
   <Scenario id="go-back-and-refusal" layer="e2e" timeout={900000} render={false} reason="A move to postgres:17 is reported in dataVersionChanges, start --restore-point goes back to 16, an extension that 17 lacks and a setting that 17 rejects each stop the move with 16 still answering, a setting only 17 knows moves with the data, and the export, reset, and import fallback loads into 17">
     <Step name="move">
       <UseFixture name="postgres-demo" />
+      <Run command="lando app:config:set services.db.type postgres:16" />
       <Run command="lando start" />
       <Run command={`lando psql -c "CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('still here');"`} />
       <Run command="lando app:config:set services.db.type postgres:17" />
@@ -501,11 +512,11 @@ If you run `lando start --format=json`, the final result's `dataVersionChanges[0
 Set the old version and start the app:
 
 ```sh
-lando app:config:set services.db.type postgres:16
+lando app:config:set services.db.type postgres:18
 lando start
 ```
 
-PostgreSQL 16 can't open the 17 data, so Lando offers the restore point it saved before the move and asks whether to go back to it. Answer `y`. Lando restores the point, saves the 17 data as an undo point, and starts the app on 16. Rows you added after the move are gone from the running database. They stay in the undo point, and the output prints its ID with the commands that return to it.
+PostgreSQL 18 can't open the 19 data, so Lando offers the restore point it saved before the move and asks whether to go back to it. Answer `y`. Lando restores the point, saves the 19 data as an undo point, and starts the app on 18. Rows you added after the move are gone from the running database. They stay in the undo point, and the output prints its ID with the commands that return to it.
 
 If you answer `n`, nothing changes and the start fails with `ServiceDataVersionError`. To keep the newer data, set the newer `type:` or `image:` again and run `lando start`.
 
@@ -545,7 +556,7 @@ When Lando can't move the data, the command fails with `ServiceDataMigrationErro
 For the refusals that point here, export on the old version and import on the new one. The reset in step 3 deletes everything in `db`'s data volume without a snapshot, so check the export before you run it. Other services keep their data.
 
 1. On the old version, export the database: `lando db:export dump.sql.gz --service db`
-2. Change `type:` to the version you want: `lando app:config:set services.db.type postgres:17`
+2. Change `type:` to the version you want: `lando app:config:set services.db.type postgres:19`
 3. Reset `db` and start it on a fresh data volume: `lando storage:reset -s db -y`
 4. Load the export: `lando db:import dump.sql.gz --service db --yes`
 

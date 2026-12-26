@@ -1,5 +1,6 @@
 import type { RecipeSource } from "@lando/sdk/schema";
 import {
+  defaultDrupalMajor,
   drupalSitePhpunitMessage,
   selectableDrupalMajors,
   withDrupalVersionConstraints,
@@ -18,7 +19,7 @@ export const source = {
   options: {
     drupal: {
       type: { kind: "enum", values: selectableDrupalMajors },
-      default: "11",
+      default: defaultDrupalMajor,
       prompt: {
         message: "Drupal major version",
         validationMessage: `Choose a supported Drupal major: ${selectableDrupalMajors.join(" or ")}.`,

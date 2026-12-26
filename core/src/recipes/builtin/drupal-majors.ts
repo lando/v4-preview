@@ -1,6 +1,6 @@
-import type { PromptChoiceConstraint, RecipeMessage } from "@lando/sdk/schema";
+import type { PromptChoiceConstraint, RecipeMessage, RecipeSourceOption } from "@lando/sdk/schema";
 import policy from "../../../container-helper/drupal-majors.json";
-import { drupalOptions, phpOption } from "./source-php.ts";
+import { mariaDatabases, mysqlDatabases, postgresDatabases } from "./source-database.ts";
 
 const supported = Object.entries(policy).flatMap(([major, row]) =>
   "endOfLife" in row ? [] : [{ major, ...row }],
@@ -14,34 +14,43 @@ const anyOf = (conditions: readonly string[]) =>
   conditions.length === 1 ? conditions[0] : `or(${conditions.join(", ")})`;
 const isMajor = (major: string) =>
   anyOf([`eq(options.drupal, "${major}")`, `startsWith(options.drupal, "${major}.")`]);
-const below = (version: string, minimum: string) => Number(version) < Number(minimum);
+const postgresBelow = (choice: string, minimum: string) =>
+  Number(choice.slice("postgres:".length)) < Number(minimum);
 const phpBelow = (version: string, minimum: string): boolean => {
   const [major, minor] = version.split(".").map(Number);
   const [reqMajor, reqMinor] = minimum.split(".").map(Number);
   return (major ?? 0) < (reqMajor ?? 0) || (major === reqMajor && (minor ?? 0) < (reqMinor ?? 0));
 };
-const postgresChoices = drupalOptions.database.type.values.flatMap((choice) =>
-  choice.startsWith("postgres:") ? [choice] : [],
+
+/** The major every Drupal recipe installs unless the user picks another; `drupal/cms` requires core 11. */
+export const defaultDrupalMajor = "11" satisfies keyof typeof policy;
+const drupalPostgres = postgresDatabases.filter(
+  (choice) => !postgresBelow(choice, policy[defaultDrupalMajor].postgres),
 );
 
-const drupalPhpConstraints: readonly PromptChoiceConstraint[] = supported.flatMap(({ major, php }) => {
-  const [first, ...rest] = phpOption.type.values.filter((version) => phpBelow(version, php));
-  return first === undefined
-    ? []
-    : [
-        {
-          when: `{{ ${isMajor(major)} }}`,
-          exclude: [first, ...rest],
-          message: `Drupal ${major} needs PHP ${php} or newer.`,
-        },
-      ];
-});
+/**
+ * The reviewed choices the default Drupal major accepts. Every reviewed MariaDB and MySQL version
+ * meets the minimums of Drupal 11 (10.6 and 8.0) and Drupal 12 (10.11 and 8.0).
+ */
+export const drupalDatabases = [...mariaDatabases, ...mysqlDatabases, ...drupalPostgres] as const;
+
+const drupalPhpConstraints = (phpVersions: readonly string[]): readonly PromptChoiceConstraint[] =>
+  supported.flatMap(({ major, php }) => {
+    const [first, ...rest] = phpVersions.filter((version) => phpBelow(version, php));
+    return first === undefined
+      ? []
+      : [
+          {
+            when: `{{ ${isMajor(major)} }}`,
+            exclude: [first, ...rest],
+            message: `Drupal ${major} needs PHP ${php} or newer.`,
+          },
+        ];
+  });
 
 const drupalDatabaseConstraints: readonly PromptChoiceConstraint[] = supported.flatMap(
   ({ major, postgres }) => {
-    const [first, ...rest] = postgresChoices.filter((choice) =>
-      below(choice.slice("postgres:".length), postgres),
-    );
+    const [first, ...rest] = drupalPostgres.filter((choice) => postgresBelow(choice, postgres));
     return first === undefined
       ? []
       : [
@@ -54,14 +63,18 @@ const drupalDatabaseConstraints: readonly PromptChoiceConstraint[] = supported.f
   },
 );
 
+type EnumOption = RecipeSourceOption & {
+  readonly type: { readonly kind: "enum"; readonly values: readonly string[] };
+};
+
 /** Apply supported Drupal major PHP and PostgreSQL constraints to shared Drupal recipe options. */
 export const withDrupalVersionConstraints = <
-  T extends { readonly php: typeof drupalOptions.php; readonly database: typeof drupalOptions.database },
+  T extends { readonly php: EnumOption; readonly database: RecipeSourceOption },
 >(
   options: T,
 ) => ({
   ...options,
-  php: { ...options.php, constraints: drupalPhpConstraints },
+  php: { ...options.php, constraints: drupalPhpConstraints(options.php.type.values) },
   database: { ...options.database, constraints: drupalDatabaseConstraints },
 });
 

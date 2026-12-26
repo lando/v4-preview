@@ -38,6 +38,7 @@ import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
 import { admitRecordedApp, planAppKind } from "../providers/app-placement.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { EventCommandExecutor } from "../services/event-command-executor.ts";
+import { noteEventSteps } from "../services/operation-images.ts";
 import { registerPlanRedaction } from "../services/plan-redaction.ts";
 import {
   type EventRuntimeError,
@@ -572,7 +573,11 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
             effectivePath: (site) => site.source.path,
           }),
         effectiveToolingForPlan(plan) ?? {},
-      ).pipe(mapFailureErrors((error) => eventError(error, event, first.step, redactor, first.source)));
+      ).pipe(
+        mapFailureErrors((error) => eventError(error, event, first.step, redactor, first.source)),
+        // Steps that ran before a failed one count too: a failed post-stop does not end the operation.
+        Effect.ensuring(noteEventSteps),
+      );
     }),
   );
 });

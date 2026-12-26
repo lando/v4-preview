@@ -116,7 +116,7 @@ describe("meta:recipes:describe", () => {
             name: "database",
             constraints: expect.arrayContaining([
               expect.objectContaining({
-                exclude: ["postgres:16"],
+                exclude: ["postgres:16", "postgres:17"],
                 message: "Drupal 12 needs PostgreSQL 18 or newer.",
               }),
             ]),

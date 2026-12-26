@@ -1,9 +1,9 @@
 # drupal
 
-Use this recipe to run Drupal with PHP, MariaDB or PostgreSQL, and Drush.
+Use this recipe to run Drupal with PHP, MariaDB, MySQL or PostgreSQL, and Drush.
 Choose Drupal 11 (the default) or Drupal 12 at init. The first `lando start`
 scaffolds Drupal and project-local Drush into the app root. Drupal 12 needs
-PHP 8.5 or newer and PostgreSQL 18 if you choose PostgreSQL. Its scaffold
+PHP 8.5 or newer and, if you choose PostgreSQL, 18 or newer. Its scaffold
 installs Drush `14.x-dev` for `site:install`, sets Composer's
 `minimum-stability` to `dev`, and defaults `prefer-stable` to `true`.
 
@@ -28,7 +28,7 @@ A later start with an intact site skips Composer. An existing checkout with
 ## Generated services
 
 - `appserver`: `php:8.4` by default (app-relative webroot `web`), with a first-start scaffold step.
-- `database`: `mariadb` or `postgres` (prompt: `database`).
+- `database` defaults to `mariadb:11.4`. Choose MariaDB (10.11, 11.4, 11.8), MySQL (8.0, 8.4, 9.7), or PostgreSQL (16 through 19). Drupal 12 rejects PostgreSQL 16 and 17.
 
 The PHP prompt accepts `8.1`, `8.2`, `8.3`, `8.4`, `8.5`, and `8.6`. These
 are accepted recipe inputs, not a guarantee that every application or framework

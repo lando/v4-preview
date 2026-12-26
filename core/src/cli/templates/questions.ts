@@ -631,12 +631,11 @@ const resolvePrompts = Effect.fnUntraced(function* (
     const typedExplicit = explicit !== undefined && typeof explicit !== "string" ? explicit : undefined;
     const specConstraints = recipeConstraints?.get(question.name);
     const hasHiddenConstraintDep =
-      specConstraints !== undefined &&
-      specConstraints.some((rule) =>
+      specConstraints?.some((rule) =>
         [...constraintRuleReferencedOptions(rule.when)].some(
           (ref) => hiddenOptionNames.has(ref) || deferredMappedDependents.has(ref),
         ),
-      );
+      ) === true;
     const independent =
       when === undefined &&
       choicesFrom === undefined &&

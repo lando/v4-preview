@@ -106,7 +106,7 @@ default one above. Run it from the parent directory, not inside the app:
 ```sh
 lando init --recipe laravel --name=my-laravel-app --yes \
   --answer=php=8.1 \
-  --answer=database=postgres:16 \
+  --answer=database=postgres:18 \
   --answer=composer=2.7.7 \
   --answer=webroot=public \
   --answer=redis=true \
@@ -139,7 +139,7 @@ lando info
 ## 4. init
 
 ```bash
-lando init --recipe laravel --name=my-laravel-worker --yes --answer=php=8.1 --answer=database=postgres:16 --answer=composer=2.7.7 --answer=webroot=public --answer=redis=true --answer=worker=true --answer=scheduler=true
+lando init --recipe laravel --name=my-laravel-worker --yes --answer=php=8.1 --answer=database=postgres:18 --answer=composer=2.7.7 --answer=webroot=public --answer=redis=true --answer=worker=true --answer=scheduler=true
 ```
 
 ## 5. inspect

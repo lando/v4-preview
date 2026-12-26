@@ -1,10 +1,5 @@
 import { annotateFailureRole, mapFailures } from "@lando/sdk/command-result";
-import {
-  type ServiceName,
-  type ServicePlan,
-  type StartedServiceArtifact,
-  clonedServiceParent,
-} from "@lando/sdk/schema";
+import { type ServicePlan, type StartedServiceArtifact, clonedServiceParent } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import {
   BuildOrchestrator,
@@ -26,6 +21,7 @@ import { ArtifactOutcomesRef, artifactOutcomesForPlan } from "./build-artifact-o
 import { projectArtifacts } from "./build-artifact-projection.ts";
 import { sweepBuiltArtifacts } from "./build-artifact-reclamation.ts";
 import { openArtifactBuildResults } from "./build-artifact-results.ts";
+import { reuseOperationBuilds } from "./build-artifact-reuse.ts";
 import { buildService } from "./build-artifact-service.ts";
 import {
   type PlannedServices,
@@ -42,35 +38,12 @@ import { BuildSourceStore } from "./build-source-store.ts";
 import { makeBuildTaskProgress } from "./build-task-progress.ts";
 import { sweepAppBuildTranscripts } from "./build-transcript-cleanup.ts";
 import { reportAllUnavailable } from "./needed-secrets.ts";
+import { type OperationBuild, OperationImagesRef, operationBuildKey } from "./operation-images.ts";
 
 const SelectedProvider = Context.Reference<RuntimeProviderShape | undefined>(
   "@lando/engine/SelectedBuildProvider",
   { defaultValue: (): RuntimeProviderShape | undefined => undefined },
 );
-
-/**
- * The artifact builds one lifecycle operation shares. A step that needs a service's image before
- * the operation's own build (an ephemeral `pre-start` step) builds it with the operation's
- * `refresh`; within the operation each service is refreshed once, and later builds reuse that
- * result instead of refreshing it again.
- */
-export interface OperationBuilds {
-  readonly refresh: boolean;
-  readonly built: Map<ServiceName, string>;
-}
-
-export const OperationBuildsRef = Context.Reference<OperationBuilds | undefined>(
-  "@lando/engine/OperationBuilds",
-  { defaultValue: (): OperationBuilds | undefined => undefined },
-);
-
-export const withOperationBuilds = <A, E, R>(
-  effect: Effect.Effect<A, E, R>,
-  options: { readonly refresh: boolean },
-): Effect.Effect<A, E, R> =>
-  Effect.suspend(() =>
-    effect.pipe(Effect.provideService(OperationBuildsRef, { refresh: options.refresh, built: new Map() })),
-  );
 
 export const withBuildProvider = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
@@ -119,14 +92,40 @@ export const layer = Layer.effect(
       build: Effect.fn("BuildOrchestrator.build")(function* (plan, options) {
         yield* validateHealthcheckExecution(plan, hostProbeRunners);
         const refresh = options?.refresh === true;
-        const operation = yield* OperationBuildsRef;
-        const operationKeys = operation?.refresh === refresh ? operation.built : undefined;
+        const operation = yield* OperationImagesRef;
+        const operationBuilds = operation?.refresh === refresh ? operation.built : undefined;
         const artifacts = artifactOutcomesForPlan(yield* ArtifactOutcomesRef, plan.id);
         const provider = (yield* SelectedProvider) ?? (yield* registry.select(plan));
         const buildProxy = yield* resolveBuildProxy(config);
         const redaction = yield* registerBuildRedaction(plan, buildProxy.proxy);
         const app = (yield* AppServices) ?? plan.services;
         const targets = artifactBuildTargets(plan.services, app);
+        const settle = (built: ReadonlyArray<OperationBuild & { readonly service: ServicePlan }>) => {
+          const realized = new Map<string, ServicePlan>();
+          for (const { service, outcome } of built) {
+            realized.set(service.name, service);
+            artifacts.set(service.name, outcome);
+          }
+          for (const service of Object.values(plan.services)) {
+            if (realized.has(service.name)) continue;
+            const source = buildPrepareJobConsumer(service) ?? sharedBuildSource(service, app);
+            if (source === undefined || !realized.has(source)) continue;
+            const inherited = artifacts.get(source);
+            if (inherited !== undefined) artifacts.set(service.name, inherited);
+          }
+          const services = withSharedArtifacts(plan.services, app, realized);
+          const snapshot = new Map<string, StartedServiceArtifact>();
+          for (const service of Object.values(plan.services)) {
+            const outcome = artifacts.get(service.name);
+            if (outcome !== undefined) snapshot.set(String(service.name), outcome);
+          }
+          return { plan: { ...plan, services }, artifacts: snapshot };
+        };
+        const reused =
+          operationBuilds === undefined
+            ? undefined
+            : yield* reuseOperationBuilds({ provider, plan, targets, refresh, built: operationBuilds });
+        if (reused !== undefined) return settle(reused);
         const progress = makeBuildTaskProgress(events, { ...plan, services: targets });
         const storeKey = yield* artifactBuildStoreKey(paths.roots.userCacheRoot).pipe(
           mapFailures((cause) => buildResultsError(provider.id, cause)),
@@ -151,7 +150,7 @@ export const layer = Layer.effect(
                   progress,
                   provider,
                   refresh,
-                  previousBuildKey: operationKeys?.get(service.name),
+                  previousBuildKey: operationBuilds?.get(operationBuildKey(plan, service))?.buildKey,
                   plan,
                   redaction,
                   buildProxy,
@@ -185,20 +184,8 @@ export const layer = Layer.effect(
               }),
             ),
           );
-          const realized = new Map<string, ServicePlan>();
-          for (const { service, buildKey, outcome } of built) {
-            realized.set(service.name, service);
-            artifacts.set(service.name, outcome);
-            operationKeys?.set(service.name, buildKey);
-          }
-          for (const service of Object.values(plan.services)) {
-            if (realized.has(service.name)) continue;
-            const source = buildPrepareJobConsumer(service) ?? sharedBuildSource(service, app);
-            if (source === undefined || !realized.has(source)) continue;
-            const inherited = artifacts.get(source);
-            if (inherited !== undefined) artifacts.set(service.name, inherited);
-          }
-          const services = withSharedArtifacts(plan.services, app, realized);
+          for (const { service, buildKey, source, artifact, outcome } of built)
+            operationBuilds?.set(operationBuildKey(plan, service), { buildKey, source, artifact, outcome });
           if (built.some((entry) => entry.dispatched))
             yield* sweepAppBuildTranscripts({
               providerId: provider.id,
@@ -208,12 +195,7 @@ export const layer = Layer.effect(
               stateStore,
               redact: (text) => redaction.redactor.redactString(text),
             });
-          const snapshot = new Map<string, StartedServiceArtifact>();
-          for (const service of Object.values(plan.services)) {
-            const outcome = artifacts.get(service.name);
-            if (outcome !== undefined) snapshot.set(String(service.name), outcome);
-          }
-          return { plan: { ...plan, services }, artifacts: snapshot };
+          return settle(built);
         }).pipe(
           Effect.scoped,
           Effect.onExit((exit) => {

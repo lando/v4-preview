@@ -165,8 +165,10 @@ If you set `drupal: "12"` and leave PHP at 8.4, the sync stops before it runs
 Composer and tells you to set `recipe.options.php` to 8.5 or newer. Fix the
 option and run `lando restart`.
 
-With PostgreSQL, Drupal 12 needs version 18. Choose `postgres:18` at init. The
-recipe's MariaDB and MySQL choices work with Drupal 12 as they are.
+With PostgreSQL, Drupal 12 needs version 18 or newer, so choose `postgres:18`
+or `postgres:19`. It rejects the `postgres:16` and `postgres:17` choices, which
+are there for Drupal 11. All the recipe's MariaDB and MySQL choices work with
+both majors.
 
 Drush 13 doesn't install on Drupal 12, and Drush 15 has no `site:install`, so
 for Drupal 12 the sync requires Drush from its unreleased 14.x branch. That
@@ -193,8 +195,11 @@ out core's test framework, so PHPUnit stops with
 
 Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass
 `--answer=php=8.5`, `--answer=webserver=nginx`, `--answer=database=mysql:8.0`,
-`--answer=database=postgres:16`, or `--answer=database=postgres:18` when you
-want those instead. For Drupal 12, pass `--answer=drupal=12` (init selects PHP 8.5 automatically unless you choose 8.5 or 8.6), and use `postgres:18` if you choose PostgreSQL. Init rejects incompatible PHP or PostgreSQL answers before writing `.lando.yml`. To change any of these after init,
+or `--answer=database=postgres:18` when you want those instead. The database
+choices are MariaDB 10.11, 11.4, and 11.8, MySQL 8.0, 8.4, and 9.7, and
+PostgreSQL 16 through 19. For Drupal 12, pass `--answer=drupal=12` (init selects
+PHP 8.5 automatically unless you choose 8.5 or 8.6), and see [what it needs](#check-what-drupal-12-needs).
+Init rejects incompatible PHP or PostgreSQL answers before writing `.lando.yml`. To change any of these after init,
 set the option under `recipe.options` in `.lando.yml` and run `lando restart`; see
 [Change recipe options after init](./recipe-options.mdx).
 
