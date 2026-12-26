@@ -102,7 +102,7 @@ export interface YamlValueHooks {
 export type YamlFlowProblem =
   | {
       readonly code: "flow";
-      readonly form: "malformed" | "unclosed" | "pair" | "key" | "value";
+      readonly form: "malformed" | "unclosed" | "pair" | "key" | "value" | "root-mapping";
       readonly opener: "[" | "{";
     }
   /** The span is the whole unquoted value holding `{{ }}`, the text to quote. */
@@ -769,6 +769,21 @@ class YamlDocumentReader {
       end: items.at(-1)?.value.end ?? first.start,
     };
   }
+  rootMapping(first: Line | undefined): YamlMapping {
+    if (first?.indent !== 0 || !first.body.startsWith("{")) return this.mapping(0, 1);
+    this.checkDepth(1, first.start);
+    try {
+      const node = this.flowCollection(first.body, first.start, 1);
+      if (node.kind === "mapping") {
+        this.index++;
+        return node;
+      }
+    } catch (error) {
+      if (!(error instanceof YamlReadError)) throw error;
+      // Keep the existing syntax error for malformed roots without exposing their contents.
+    }
+    return fail({ code: "line", at: this.at(first.start) });
+  }
   document(): YamlDocument {
     const first = this.peek();
     if (first?.body.startsWith("!") && Object.keys(this.policy.tags).length)
@@ -778,9 +793,11 @@ class YamlDocumentReader {
         form: "root",
         at: this.at(first.start),
       });
-    const root = this.mapping(0, 1);
+    const root = this.rootMapping(first);
     const extra = this.lines[this.index];
     if (extra) return fail({ code: extra.body === "-" ? "empty-item" : "line", at: this.at(extra.start) });
+    if (root.style === "flow" && root.entries.length > 0)
+      return this.flowFailure("root-mapping", "{", root.start);
     return {
       text: this.text,
       root,

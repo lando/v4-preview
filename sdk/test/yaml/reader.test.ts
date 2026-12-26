@@ -91,11 +91,30 @@ const problem = (text: string, limits?: YamlReadLimits) => {
   }
   throw new Error("Expected read failure");
 };
+test("an empty root flow mapping retains its span without expanding the document", () => {
+  const text = "\ufeff# local settings\r\n{ } # keep\r\n";
+  const doc = readYamlDocument(text, plain);
+  expect(doc.root.style).toBe("flow");
+  expect(text.slice(doc.root.start, doc.root.end)).toBe("{ }");
+  expect(yamlDocumentValue(doc)).toEqual({});
+});
+test("a populated flow mapping at the root reports the opener without authored content", () => {
+  expect(problem('# header\n{name: "private # value"} # trailing')).toEqual({
+    code: "flow",
+    form: "root-mapping",
+    opener: "{",
+    at: { line: 2, column: 1 },
+  });
+});
 test.each([
   ["a: True\n#\r", "line-break", 2, 2],
   ["a:\n \tb: 0", "tab", 2, 2],
   ["x: |\n  a\n \t\n\n    b", "tab", 3, 2],
   ["x: [a,,b]", "flow", 1, 4],
+  ["{name: shop", "line", 1, 1],
+  ["{name: }", "line", 1, 1],
+  ["{{ private }}", "line", 1, 1],
+  ["{}\nname: shop", "line", 2, 1],
   ["k:\n  malformed", "line", 2, 3],
   ["a: x\n  b: y", "indentation", 2, 3],
   ["x:y", "colon-space", 1, 3],
