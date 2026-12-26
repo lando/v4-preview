@@ -10,6 +10,14 @@ tags: [template, node-postgres, node, postgres]
 From the directory where you want the new project folder, run the create command.
 The bundled starter works before you run `lando setup`.
 
+After [provider setup](../../docs/guides/install/path-and-setup.mdx), run the
+remaining commands from `my-node-pg`. Open the `web` URL from `lando info` in a
+browser to see the welcome page. A default `curl` request to that URL gets
+`Hello from Lando` in plain text.
+
+When you're finished with the sample, the final command removes its containers
+and deletes its database volume without prompting.
+
 <Guide>
   <Scenario id="create-project" render>
     <Step name="write-starter">
@@ -19,15 +27,25 @@ The bundled starter works before you run `lando setup`.
       <Verify file="my-node-pg/server.js" expect={{ regex: "Hello from Lando" }} />
     </Step>
   </Scenario>
-  <Scenario id="serve-created-app" layer="e2e" timeout={600000} render={false} reason="Run the generated starter and verify both welcome responses through the router">
-    <Step name="create-and-start">
-      <Run command="lando create node-postgres node-postgres-starter --yes" enter="node-postgres-starter" />
-      <Run command="lando start --format=json" />
+  <Scenario id="serve-created-app" layer="e2e" timeout={600000} tags={["@smoke"]} render>
+    <Hidden reason="Create the same project in a fresh directory for the live walkthrough">
+      <Step name="create-project">
+        <Run command="lando create node-postgres my-node-pg --yes" enter="my-node-pg" />
+      </Step>
+    </Hidden>
+    <Step name="start-and-inspect">
+      <Run command="lando start" />
+      <Run command="lando info" />
     </Step>
-    <Step name="request-homepage">
-      <Fetch url="{{route:web}}/" expect={{ status: 200, headers: { "Content-Type": { regex: "^text/plain" } }, body: { regex: "^Hello from Lando\\n$" } }} />
-      <Fetch url="{{route:web}}/" headers={{ Accept: "text/html" }} expect={{ status: 200, headers: { "Content-Type": { regex: "^text/html" } }, body: { regex: "Node\\.js \\+ Postgres" } }} />
-    </Step>
+    <Hidden reason="Check running services and both welcome responses through the router">
+      <Step name="verify-running-services">
+        <Verify command="lando info --format=json --jq '.result.services | map(select(.status == &quot;running&quot;) | .service) | sort'" expect={{ stdout: '["database","web"]\n' }} />
+      </Step>
+      <Step name="request-homepage">
+        <Fetch url="{{route:web}}/" expect={{ status: 200, headers: { "Content-Type": { regex: "^text/plain" } }, body: { regex: "^Hello from Lando\\n$" } }} />
+        <Fetch url="{{route:web}}/" headers={{ Accept: "text/html" }} expect={{ status: 200, headers: { "Content-Type": { regex: "^text/html" } }, body: { regex: "Node\\.js \\+ Postgres" } }} />
+      </Step>
+    </Hidden>
     <Step name="destroy-app">
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
@@ -35,10 +53,9 @@ The bundled starter works before you run `lando setup`.
   </Scenario>
 </Guide>
 
-Add `--dry-run` to preview the files before creating the project. To start the
-app after provider setup, run `lando start` from `my-node-pg`. See the
-[Node + Postgres recipe](../../recipes/node-postgres/README.mdx) for the app URL
-and service configuration.
+Add `--dry-run` to preview the files before creating the project. See the
+[Node + Postgres recipe](../../recipes/node-postgres/README.mdx) for service
+configuration.
 
 Already have a Node project with a `server.js` entry point? Run
 `lando init . --recipe node-postgres --yes` from its root.

@@ -22,9 +22,8 @@ Open the `web` URL from `lando info` in a browser to see the welcome page.
 The starter serves HTML at `/` for requests that accept `text/html`. A default
 `curl` request gets `Hello from Lando` in plain text.
 
-The default provider is `lando` (managed Podman). If default setup fails and you
-have working system Docker, run `lando setup --provider=docker`. See
-[Pick a container provider](./setup/provider-selection.mdx).
+The default provider is `lando` (managed Podman). If default setup fails, see
+[Pick a container provider](./setup/provider-selection.mdx) for fallback options.
 
 <Guide>
   <Scenario id="invalid-service-type" render={false} reason="Regression coverage for invalid Landofile service type remediation">
