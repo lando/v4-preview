@@ -141,6 +141,27 @@ Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests r
       <Run command="lando destroy --keep-data -y" />
     </Step>
   </Scenario>
+  <Scenario id="create-postgres" layer="e2e" timeout={600000} render={false} reason="Check that Rails writes to the starter's PostgreSQL database and that the row survives destroy --keep-data">
+    <Step name="create">
+      <Run command="lando create rails rails-demo --yes" enter="rails-demo" />
+      <Run command="lando start" />
+      <Run command="lando info" />
+    </Step>
+    <Step name="prepare">
+      <Run command="lando rails new . --database=postgresql --force" />
+      <Run command="lando rails db:prepare" />
+      <Run command={`lando rails runner 'ActiveRecord::Base.connection.execute("CREATE TABLE starter_check AS SELECT current_database() AS db_name")'`} />
+    </Step>
+    <Step name="keep-data">
+      <Verify command="lando destroy --keep-data -y --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"destroyed\"[\\s\\S]*\"dataVolumesRemoved\":\\s*false" } }} />
+      <Run command="lando start" />
+      <Verify command={`lando psql -Atc 'SELECT db_name FROM starter_check'`} expect={{ stdout: { regex: "^app_development\\s*$" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --purge" />
+    </Step>
+  </Scenario>
 </Guide>
 
 ## Connect ActiveRecord and Redis
