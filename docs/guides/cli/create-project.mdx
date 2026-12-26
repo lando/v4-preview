@@ -816,6 +816,11 @@ yield* Effect.promise(() => Bun.write(join(starter, "template.yml"), [
   "  recipe: drupal",
   "",
 ].join("\n")));
+const described = yield* context.runCli("lando templates:describe ./drupal-starter --format=json");
+expect(described.exitCode, described.stderr).toBe(0);
+expect(
+  JSON.parse(described.stdout).result.questions.find((q: { name: string }) => q.name === "php").constraints.length,
+).toBeGreaterThan(0);
 const rejected = yield* context.runCli("lando create ./drupal-starter bad-site --answer drupal=12 --answer php=8.4 --yes --format=json");
 expect(rejected.exitCode).toBe(1);
 expect(JSON.parse(rejected.stdout).error).toMatchObject({
@@ -826,6 +831,28 @@ const created = yield* context.runCli("lando create ./drupal-starter good-site -
 expect(created.exitCode, created.stderr).toBe(0);
 const landofile = yield* Effect.promise(() => Bun.file(join(context.testDir, "good-site", ".lando.yml")).text());
 expect(landofile).toContain('php: "8.5"');
+const mapped = join(context.testDir, "drupal-mapped");
+yield* Effect.promise(() => Bun.write(join(mapped, "template.yml"), [
+  "id: drupal-mapped",
+  "title: Drupal Mapped",
+  "description: Maps Drupal major from a template question.",
+  "version: 1.0.0",
+  "questions:",
+  "  - name: major",
+  "    type: select",
+  "    message: Major",
+  '    choices: ["11", "12"]',
+  '    default: "12"',
+  "lando:",
+  "  recipe: drupal",
+  "  options:",
+  '    drupal: "{{ answers.major }}"',
+  "",
+].join("\n")));
+const mappedCreated = yield* context.runCli("lando create ./drupal-mapped mapped-site --yes");
+expect(mappedCreated.exitCode, mappedCreated.stderr).toBe(0);
+const mappedLandofile = yield* Effect.promise(() => Bun.file(join(context.testDir, "mapped-site", ".lando.yml")).text());
+expect(mappedLandofile).toContain('php: "8.5"');
 }`} />
     </Step>
   </Scenario>

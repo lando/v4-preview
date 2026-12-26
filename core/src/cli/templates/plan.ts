@@ -246,7 +246,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
   });
 
   const planStep = Effect.fnUntraced(function* (
-    { scopes, secrets, template, prefix, outputPrefix }: ResolvedTemplateApplication,
+    { scopes, secrets, template, prefix, outputPrefix, explicitAnswers }: ResolvedTemplateApplication,
     step: CompiledTemplateSource["steps"][number],
     index: number,
     rules: Effect.Success<ReturnType<typeof compileRules>>,
@@ -284,6 +284,10 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         existingFiles,
         existingLayers,
         admitOutput,
+        ...(explicitAnswers === undefined ? {} : { explicitAnswers }),
+        ...("expressionMappedDependents" in template && template.expressionMappedDependents !== undefined
+          ? { expressionMappedDependents: template.expressionMappedDependents }
+          : {}),
       });
       for (const [path, output] of lando.outputs) {
         fileOutputs.delete(path);

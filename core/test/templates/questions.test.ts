@@ -7,7 +7,11 @@ import { type PromptAnswer, type PromptSpec, TemplateQuestion } from "@lando/sdk
 import { InteractionService } from "@lando/sdk/services";
 import { Effect, Redacted, Result, Schema } from "effect";
 import type { LoadedTemplate } from "../../src/cli/templates/files.ts";
-import { recipeQuestions, resolveTemplateRecipe } from "../../src/cli/templates/lando-recipe.ts";
+import {
+  prepareTemplateRecipe,
+  recipeQuestions,
+  resolveTemplateRecipe,
+} from "../../src/cli/templates/lando-recipe.ts";
 import { describeTemplateQuestions, resolveTemplatePrompts } from "../../src/cli/templates/questions.ts";
 import { makeInteractionService } from "../../src/interaction/service.ts";
 import { makeTestSecretStore } from "../../src/testing/secret-store.ts";
@@ -455,11 +459,10 @@ test("only a question named like a lando create flag loses its own flag", async 
   expect(questions.map(({ flag }) => flag)).toEqual(["abort", "keep-failed", undefined, undefined]);
 });
 
-test("wrapped recipe templates preserve option constraints and narrow statically mapped recipe options", async () => {
+test("wrapped recipe templates carry option constraints, expose them in describe, enforce mapped/typed answers, and promote expression-mapped defaults", async () => {
   const compiled = await Effect.runPromise(resolveTemplateRecipe("drupal", tmpdir()));
-  const unmappedQuestions = await Effect.runPromise(recipeQuestions(compiled, { recipe: "drupal" }, []));
-  const phpQuestion = unmappedQuestions.find(({ name }) => name === "php");
-  expect(phpQuestion?.constraints?.length).toBeGreaterThan(0);
+  const unmapped = await Effect.runPromise(recipeQuestions(compiled, { recipe: "drupal" }, []));
+  expect(unmapped.recipeConstraints.get("php")?.length).toBeGreaterThan(0);
 
   const template: LoadedTemplate = {
     kind: "bundled",
@@ -471,11 +474,18 @@ test("wrapped recipe templates preserve option constraints and narrow statically
           "bundled",
         ),
       ),
-      questions: unmappedQuestions,
-      valueBatches: Array.from({ length: unmappedQuestions.length + 1 }, () => new Map()),
+      questions: unmapped.questions,
+      valueBatches: Array.from({ length: unmapped.questions.length + 1 }, () => new Map()),
     },
     directories: new Map(),
+    recipeConstraints: unmapped.recipeConstraints,
+    recipeInitialResolved: unmapped.recipeInitialResolved,
+    expressionMappedDependents: unmapped.expressionMappedDependents,
   };
+
+  const described = await Effect.runPromise(describeTemplateQuestions(template));
+  expect(described.questions.find(({ name }) => name === "php")?.constraints?.length).toBeGreaterThan(0);
+
   const runTemplate = (explicit: Readonly<Record<string, PromptAnswer>>) =>
     Effect.runPromise(
       resolveTemplatePrompts(
@@ -507,22 +517,185 @@ test("wrapped recipe templates preserve option constraints and narrow statically
     issue: expect.stringContaining("Drupal 12 needs PHP 8.5 or newer."),
   });
 
-  const mappedQuestions = await Effect.runPromise(
+  // Mapped child answers must fail validation rather than silently promoting an excluded choice.
+  const parentSource = Result.getOrThrow(
+    compileTemplateSource(
+      `id: drupal-parent
+title: Drupal Parent
+description: Applies a child wrapping drupal
+version: 1.0.0
+steps:
+  - id: app
+    template: drupal-wrapper
+    answers:
+      drupal: "12"
+      php: "8.4"
+`,
+      false,
+    ),
+  );
+  const childStep = parentSource.steps[0];
+  if (childStep === undefined || !("template" in childStep)) throw new Error("Expected template step");
+  const parentTemplate: LoadedTemplate = {
+    kind: "local",
+    root: join(tmpdir(), "drupal-parent"),
+    source: parentSource,
+    parent: undefined,
+    children: new Map([["app", { step: childStep, template }]]),
+  };
+  const mappedFailure = Result.getOrThrow(
+    Result.flip(
+      await Effect.runPromise(
+        resolveTemplatePrompts(
+          parentTemplate,
+          {
+            host: { os: process.platform, arch: process.arch },
+            template: { id: parentSource.id, version: parentSource.version },
+            mode: "new",
+            instance: "mapped-drupal",
+            destination: { path: tmpdir(), name: "mapped-drupal" },
+            project: {},
+          },
+          { explicit: {}, mode: "non-interactive", yes: true, preview: false },
+        ).pipe(
+          Effect.provideService(InteractionService, makeInteractionService()),
+          Effect.provide([makeTestSecretStore().layer, RedactionService.layer]),
+          Effect.scoped,
+          Effect.result,
+        ),
+      ),
+    ),
+  );
+  expect(mappedFailure).toMatchObject({
+    _tag: "PromptValidationError",
+    promptName: "app.php",
+    issue: expect.stringContaining("Drupal 12 needs PHP 8.5 or newer."),
+  });
+
+  // Static literal mapping narrows php/database up front and keeps composer's dynamic php constraint.
+  const mapped = await Effect.runPromise(
     recipeQuestions(compiled, { recipe: "drupal", options: { drupal: "12" } }, []),
   );
-  expect(mappedQuestions.find(({ name }) => name === "php")).toMatchObject({
+  expect(mapped.questions.find(({ name }) => name === "php")).toMatchObject({
     default: "8.5",
     choices: ["8.5", "8.6"],
   });
-  expect(mappedQuestions.find(({ name }) => name === "database")?.choices).not.toContain("postgres:16");
-  expect(mappedQuestions.find(({ name }) => name === "composer")?.constraints?.length).toBe(1);
+  expect(mapped.questions.find(({ name }) => name === "database")?.choices).not.toContain("postgres:16");
+  expect(mapped.recipeConstraints.get("composer")?.length).toBe(1);
 
-  expect(() =>
-    Schema.decodeUnknownSync(TemplateQuestion)({
-      name: "apiKey",
-      type: "secret",
-      message: "API key",
-      constraints: [{ when: "{{ true }}", exclude: ["x"] }],
+  // Dynamic expression mapping leaves omitted dependent defaults eligible for promotion during preparation.
+  const dynamic = await Effect.runPromise(
+    recipeQuestions(compiled, { recipe: "drupal", options: { drupal: "{{ answers.major }}" } }, []),
+  );
+  expect(dynamic.expressionMappedDependents.has("php")).toBe(true);
+  expect(dynamic.expressionMappedDependents.has("composer")).toBe(true);
+  const preparedDynamic = await Effect.runPromise(
+    prepareTemplateRecipe({
+      compiled,
+      options: { drupal: "{{ answers.major }}" },
+      scopes: {
+        host: { os: process.platform, arch: process.arch },
+        template: { id: "dyn", version: "1.0.0" },
+        mode: "new",
+        instance: "dyn-drupal",
+        destination: { path: tmpdir(), name: "dyn-drupal" },
+        project: {},
+        answers: { major: "12", php: "8.4" },
+        values: {},
+      },
+      appRoot: join(tmpdir(), "dyn-drupal"),
+      appName: "dyn-drupal",
+      explicitAnswers: new Set(["major"]),
+      expressionMappedDependents: dynamic.expressionMappedDependents,
     }),
+  );
+  expect(preparedDynamic.answers.php).toBe("8.5");
+
+  // Promptless recipe defaults are seeded into template constraint evaluation.
+  const promptlessCompiled = await Effect.runPromise(
+    resolveTemplateRecipe(
+      {
+        id: "promptless-wrap",
+        title: "Promptless Wrap",
+        description: "Constrained option reads earlier promptless optional default.",
+        version: "1.0.0",
+        options: {
+          strict: { type: { kind: "optional", inner: { kind: "boolean" } }, default: true },
+          major: { type: { kind: "enum", values: ["1", "2"] }, default: "1", prompt: { message: "Major" } },
+          php: {
+            type: { kind: "enum", values: ["8.4", "8.5"] },
+            default: "8.4",
+            constraints: [
+              {
+                when: '{{ or(eq(options.major, "2"), default(options.strict, false)) }}',
+                exclude: ["8.4"],
+                message: "Strict mode requires PHP 8.5.",
+              },
+            ],
+            prompt: { message: "PHP" },
+          },
+        },
+        config: { runtime: 4, services: { appserver: { type: "php:{{ recipe.php }}" } } },
+      },
+      tmpdir(),
+    ),
+  );
+  const promptlessWrapped = await Effect.runPromise(
+    recipeQuestions(promptlessCompiled, { recipe: "promptless-wrap" }, []),
+  );
+  expect(promptlessWrapped.recipeInitialResolved).toEqual({ strict: true });
+  const promptlessTemplate: LoadedTemplate = {
+    kind: "bundled",
+    source: {
+      ...Result.getOrThrow(
+        compileTemplateSource(
+          "id: strict-wrapper\ntitle: Strict Wrapper\ndescription: Wraps promptless recipe\nversion: 1.0.0\n",
+          false,
+          "bundled",
+        ),
+      ),
+      questions: promptlessWrapped.questions,
+      valueBatches: Array.from({ length: promptlessWrapped.questions.length + 1 }, () => new Map()),
+    },
+    directories: new Map(),
+    recipeConstraints: promptlessWrapped.recipeConstraints,
+    recipeInitialResolved: promptlessWrapped.recipeInitialResolved,
+    expressionMappedDependents: promptlessWrapped.expressionMappedDependents,
+  };
+  const promptlessPromoted = Result.getOrThrow(
+    await Effect.runPromise(
+      resolveTemplatePrompts(
+        promptlessTemplate,
+        {
+          host: { os: process.platform, arch: process.arch },
+          template: { id: "strict-wrapper", version: "1.0.0" },
+          mode: "new",
+          instance: "strict-app",
+          destination: { path: tmpdir(), name: "strict-app" },
+          project: {},
+        },
+        { explicit: {}, mode: "non-interactive", yes: true, preview: false },
+      ).pipe(
+        Effect.provideService(InteractionService, makeInteractionService()),
+        Effect.provide([makeTestSecretStore().layer, RedactionService.layer]),
+        Effect.scoped,
+        Effect.result,
+      ),
+    ),
+  );
+  expect(promptlessPromoted.root.scopes?.answers).toMatchObject({ major: "1", php: "8.5" });
+
+  // Authored template.yml questions strictly reject constraints (templates use when / choicesFrom / checks).
+  expect(() =>
+    Schema.decodeUnknownSync(TemplateQuestion)(
+      {
+        name: "php",
+        type: "select",
+        message: "PHP",
+        choices: ["8.4", "8.5"],
+        constraints: [{ when: "{{ true }}", exclude: ["8.4"] }],
+      },
+      { onExcessProperty: "error" },
+    ),
   ).toThrow();
 });

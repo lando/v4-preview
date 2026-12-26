@@ -612,7 +612,7 @@ That is why the two kinds of condition read different names:
 | Where | Reads | Decided |
 | --- | --- | --- |
 | `variants[].when` and `{{ recipe.<option> }}` in `config` | `recipe.<option>` | Every time Lando loads the generated Landofile |
-| `files[].when`, `.tmpl` files, and `messages` | `options.<option>` | Once, at init |
+| `options.<name>.constraints`, `files[].when`, `.tmpl` files, and `messages` | `options.<option>` | Once, at init |
 
 A variant `when` is checked when you validate the recipe:
 

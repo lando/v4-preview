@@ -101,19 +101,23 @@ export const prepareRecipeInit = Effect.fn("RecipeInit.prepare")(function* (
   const answers: Record<string, (typeof rawAnswers)[string]> = { ...rawAnswers };
   const promptNames = new Set((manifest.prompts ?? []).map(({ name }) => name));
   const missingSet = new Set(missing);
+  const unresolved = new Set(missing);
   const resolved: Record<string, (typeof rawAnswers)[string]> = Object.fromEntries(
     Object.entries(rawAnswers).filter(([name]) => !promptNames.has(name)),
   );
   for (const prompt of manifest.prompts ?? []) {
-    if (prompt.constraints !== undefined && prompt.constraints.length > 0 && missingSet.size > 0) {
-      let waitsOnMissing = false;
+    if (prompt.constraints !== undefined && prompt.constraints.length > 0 && unresolved.size > 0) {
+      let waitsOnUnresolved = false;
       for (const referenced of constraintReferencedOptions(prompt)) {
-        if (missingSet.has(referenced)) {
-          waitsOnMissing = true;
+        if (unresolved.has(referenced)) {
+          waitsOnUnresolved = true;
           break;
         }
       }
-      if (waitsOnMissing) continue;
+      if (waitsOnUnresolved) {
+        unresolved.add(prompt.name);
+        continue;
+      }
     }
     const evaluated = evaluatePromptConstraints(prompt, resolved);
     if (evaluated.kind === "empty" || evaluated.kind === "invalid") {
@@ -135,6 +139,7 @@ export const prepareRecipeInit = Effect.fn("RecipeInit.prepare")(function* (
       if (descriptor === undefined || !optionValueMatchesDescriptor(descriptor, undefined)) {
         missing.push(prompt.name);
         missingSet.add(prompt.name);
+        unresolved.add(prompt.name);
       }
       continue;
     }

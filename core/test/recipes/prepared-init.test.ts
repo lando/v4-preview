@@ -518,3 +518,48 @@ test("prepareRecipeInit blocks when a constraint condition resolves to a non-boo
     stage: "validate",
   });
 });
+
+test("prepareRecipeInit returns requires-input when a chained constraint transitively depends on a missing required option", async () => {
+  const f = await fixture();
+  const compiled = await compileTestSource(
+    {
+      ...testSource,
+      options: {
+        tier: {
+          type: { kind: "enum", values: ["standard", "next"] },
+          prompt: { message: "Tier" },
+        },
+        php: {
+          type: { kind: "enum", values: ["8.4", "8.5"] },
+          default: "8.4",
+          constraints: [{ when: '{{ eq(options.tier, "next") }}', exclude: ["8.4"] }],
+          prompt: { message: "PHP" },
+        },
+        composer: {
+          type: { kind: "enum", values: ["2", "2.7.7"] },
+          default: "2",
+          constraints: [{ when: '{{ eq(options.php, "8.5") }}', exclude: ["2.7.7"] }],
+          prompt: { message: "Composer" },
+        },
+      },
+      config: {
+        services: { appserver: { type: "php:{{ recipe.php }}", composer: "{{ recipe.composer }}" } },
+      },
+    },
+    f.sourceRoot,
+  );
+  const loader = plugin.configTranslators?.get("lando4");
+  if (loader === undefined) throw new Error("Missing encoder");
+  const encoder = await loader();
+
+  const missing = await Effect.runPromise(
+    prepareRecipeInit({
+      compiled,
+      appRoot: f.appRoot,
+      appName: "prepared",
+      answers: {},
+      encoder,
+    }),
+  );
+  expect(missing).toEqual({ status: "requires-input", missing: ["tier"], conflicts: [] });
+});

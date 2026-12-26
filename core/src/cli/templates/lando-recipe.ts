@@ -56,6 +56,13 @@ export const resolveTemplateRecipe = Effect.fn("Template.resolveRecipe")(functio
 
 export type ResolvedTemplateRecipe = Effect.Success<ReturnType<typeof resolveTemplateRecipe>>;
 
+export interface RecipeQuestionsResult {
+  readonly questions: readonly TemplateQuestion[];
+  readonly recipeConstraints: ReadonlyMap<string, readonly PromptChoiceConstraint[]>;
+  readonly recipeInitialResolved: Readonly<Record<string, PromptAnswer>>;
+  readonly expressionMappedDependents: ReadonlySet<string>;
+}
+
 export const recipeQuestions = Effect.fnUntraced(function* (
   compiled: ResolvedTemplateRecipe,
   part: LandoPart,
@@ -85,6 +92,8 @@ export const recipeQuestions = Effect.fnUntraced(function* (
     }
   }
   const added: TemplateQuestion[] = [];
+  const recipeConstraints = new Map<string, readonly PromptChoiceConstraint[]>();
+  const expressionMappedDependents = new Set<string>();
   for (const prompt of prompts) {
     if (Object.hasOwn(mappings, prompt.name)) continue;
     if (questions.some(({ name }) => name === prompt.name))
@@ -95,6 +104,7 @@ export const recipeQuestions = Effect.fnUntraced(function* (
     if (prompt.type === "secret")
       return yield* invalidManifest(`Recipe option ${prompt.name} needs an explicit option mapping.`);
     let effective = prompt;
+    let retained: readonly PromptChoiceConstraint[] = [];
     if (prompt.constraints !== undefined && prompt.constraints.length > 0) {
       const staticRules: PromptChoiceConstraint[] = [];
       const dynamicRules: PromptChoiceConstraint[] = [];
@@ -102,7 +112,12 @@ export const recipeQuestions = Effect.fnUntraced(function* (
         const refs = [...constraintRuleReferencedOptions(rule.when)];
         if (refs.every((ref) => Object.hasOwn(staticResolved, ref))) {
           staticRules.push(rule);
-        } else if (refs.every((ref) => !mappedNames.has(ref) || Object.hasOwn(staticResolved, ref))) {
+        } else if (refs.some((ref) => mappedNames.has(ref) && !Object.hasOwn(staticResolved, ref))) {
+          expressionMappedDependents.add(prompt.name);
+        } else {
+          if (refs.some((ref) => expressionMappedDependents.has(ref))) {
+            expressionMappedDependents.add(prompt.name);
+          }
           dynamicRules.push(rule);
         }
       }
@@ -118,21 +133,27 @@ export const recipeQuestions = Effect.fnUntraced(function* (
       const remaining = new Set(
         (effective.choices ?? []).map((choice) => (typeof choice === "object" ? choice.value : choice)),
       );
-      const retained: PromptChoiceConstraint[] = [];
+      const keptRules: PromptChoiceConstraint[] = [];
       for (const rule of dynamicRules) {
         const kept = rule.exclude.filter((value) => remaining.has(value));
         const [first, ...rest] = kept;
-        if (first !== undefined) retained.push({ ...rule, exclude: [first, ...rest] });
+        if (first !== undefined) keptRules.push({ ...rule, exclude: [first, ...rest] });
       }
-      const { constraints: _previous, ...withoutConstraints } = effective;
-      effective = retained.length > 0 ? { ...withoutConstraints, constraints: retained } : withoutConstraints;
+      retained = keptRules;
     }
-    const candidate = yield* Schema.decodeUnknownEffect(TemplateQuestion)(effective).pipe(
+    const { constraints: _dropped, ...withoutConstraints } = effective;
+    const candidate = yield* Schema.decodeUnknownEffect(TemplateQuestion)(withoutConstraints).pipe(
       mapFailures(() => invalidManifest(`Recipe option ${prompt.name} needs an explicit option mapping.`)),
     );
+    if (retained.length > 0) recipeConstraints.set(prompt.name, retained);
     added.push(candidate);
   }
-  return [...questions, ...added];
+  return {
+    questions: [...questions, ...added],
+    recipeConstraints,
+    recipeInitialResolved: staticResolved,
+    expressionMappedDependents,
+  } satisfies RecipeQuestionsResult;
 });
 
 export const prepareTemplateRecipe = Effect.fn("Template.prepareRecipe")(function* (input: {
@@ -141,6 +162,8 @@ export const prepareTemplateRecipe = Effect.fn("Template.prepareRecipe")(functio
   readonly scopes: TemplateScopes;
   readonly appRoot: string;
   readonly appName: string;
+  readonly explicitAnswers?: ReadonlySet<string>;
+  readonly expressionMappedDependents?: ReadonlySet<string>;
 }) {
   const mapped = yield* Effect.forEach(Object.entries(input.options ?? {}), ([name, value]) =>
     Effect.map(
@@ -155,6 +178,7 @@ export const prepareTemplateRecipe = Effect.fn("Template.prepareRecipe")(functio
     Object.entries(input.scopes.answers).flatMap(([name, value]) =>
       Object.hasOwn(input.compiled.snapshot.optionTypes, name) &&
       !Object.hasOwn(input.options ?? {}, name) &&
+      !(input.expressionMappedDependents?.has(name) && !input.explicitAnswers?.has(name)) &&
       Schema.is(TemplateQuestion.fields.default.schema)(value)
         ? [[name, value]]
         : [],

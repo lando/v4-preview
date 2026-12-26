@@ -1419,7 +1419,7 @@ Published schema contracts are `PromptType`, `PromptChoice`, `PromptChoiceConstr
 | `constraints` | Optional `PromptChoiceConstraint[]` (`{ when, exclude, message? }`) narrowing choices against earlier answers (§8.8.5) |
 | `choicesFrom` | Optional choice source: an expression that yields a list, or a plugin `templateChoices` source (§23.5, §23.14). It never runs a command |
 
-`RecipePrompt` extends `PromptSpec` with disposition and deprecation. `TemplateQuestion` extends it with `when` and `flag` (§23.5) and refuses `constraints` on `secret` questions. The eight `PromptType` values are frozen on ship.
+`RecipePrompt` extends `PromptSpec` with disposition and deprecation. `TemplateQuestion` covers template-authored questions (`when`, `choicesFrom`, `flag`; §23.5) and omits authored `constraints`; wrapped-recipe constraints are carried from the compiled recipe and reported on `meta:templates:describe`. The eight `PromptType` values are frozen on ship.
 
 #### 8.10.2 The service interface
 
