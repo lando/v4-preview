@@ -43,8 +43,8 @@ export const lowerLegacySsl = (service: V4Wire, ctx: ServiceLoweringContext, id:
       diagnostics.push(
         cursor.reviewTree(
           ["ssl"],
-          `Lando 3 published container port ${service.sport ?? 443} for SSL. Certificates or ports: alone do not configure a TLS listener in Lando 4; HTTPS uses proxy routes.`,
-          "Configure HTTPS proxy routes, or configure a TLS listener explicitly before publishing its port.",
+          `Lando 3 published container port ${service.sport ?? 443} for SSL. Certificates or ports: alone do not configure a TLS listener in Lando 4; HTTPS uses the routes of the service.`,
+          "Add an address under services.<name>.routes, or configure a TLS listener explicitly before publishing its port.",
         ),
       );
     }
@@ -56,7 +56,7 @@ export const lowerLegacySsl = (service: V4Wire, ctx: ServiceLoweringContext, id:
         cursor.dropTree(
           [key],
           "Lando 3 ignored this SSL setting because ssl was falsy.",
-          "Enable SSL and configure HTTPS proxy routes in Lando 4 if needed.",
+          "If you need HTTPS, enable SSL, or add an address under services.<name>.routes in Lando 4.",
         ),
       );
   }

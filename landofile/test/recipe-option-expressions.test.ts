@@ -355,12 +355,12 @@ describe("recipe option expressions in a loaded Landofile", () => {
     );
   });
 
-  test("fails closed when the Landofile records only a bare recipe id", async () => {
+  test("fails closed when the Landofile has no recipe provenance", async () => {
     await withApp(
       {
         ".lando.yml": [
           "name: recipeapp",
-          "recipe: lamp",
+          'lando: "^4"',
           "services:",
           "  appserver:",
           '    type: "php:{{ recipe.php }}"',

@@ -8,10 +8,11 @@
  * with `{service: command}` entries as service-targeted step objects.
  */
 import { isLegacyTagged } from "@lando/sdk/landofile";
+import type { ClaimReporter } from "./claims.ts";
 import type { Lando3Path } from "./contract.ts";
 import { lowerFlags, lowerPositionals } from "./lower-tooling-input.ts";
 import { type V4Wire, asStringArray, hasPlainObjectPrototype } from "./lowering-contract.ts";
-import { type Report, lowerText } from "./lowering-report.ts";
+import { lowerText } from "./lowering-report.ts";
 
 /** What the events lowerer needs to know about one converted task. */
 export interface LoweredTask {
@@ -34,14 +35,18 @@ interface Step {
   readonly service?: string;
 }
 
-const lowerCommands = (value: unknown, path: Lando3Path, report: Report): ReadonlyArray<Step> | undefined => {
+const lowerCommands = (
+  value: unknown,
+  path: Lando3Path,
+  { cursor, report }: ClaimReporter,
+): ReadonlyArray<Step> | undefined => {
   const items: readonly unknown[] = Array.isArray(value) ? value : [value];
   const steps: Step[] = [];
   let failed = false;
   items.forEach((item, index) => {
     const itemPath = Array.isArray(value) ? [...path, index] : path;
     if (hasPlainObjectPrototype(item) && !isLegacyTagged(item)) {
-      const [service, command, ...extra] = Object.entries(item).flat();
+      const [[service, command] = [], ...extra] = Object.entries(item);
       const cmd = lowerText(command, [...itemPath, String(service)], report);
       if (typeof service !== "string" || typeof cmd !== "string") {
         failed = true;
@@ -54,10 +59,11 @@ const lowerCommands = (value: unknown, path: Lando3Path, report: Report): Readon
         );
         return;
       }
-      for (let index = 0; index < extra.length; index += 2) {
+      cursor.take([...itemPath, service]);
+      for (const [ignored] of extra) {
         report(
           "dropped",
-          [...itemPath, String(extra[index])],
+          [...itemPath, ignored],
           "Lando 3 ran only the first service of a {service: command} entry and ignored this one.",
           "Add a separate command entry for this service if it should run.",
         );
@@ -65,6 +71,7 @@ const lowerCommands = (value: unknown, path: Lando3Path, report: Report): Readon
       steps.push({ cmd, service });
       return;
     }
+    cursor.take(itemPath);
     const cmd = lowerText(item, itemPath, report);
     if (typeof cmd !== "string") {
       failed = true;
@@ -93,16 +100,34 @@ const lowerCommands = (value: unknown, path: Lando3Path, report: Report): Readon
   return failed ? undefined : steps;
 };
 
-const lowerEnv = (value: unknown, path: Lando3Path, report: Report): V4Wire | undefined => {
-  const entries: Array<readonly [string, unknown]> = hasPlainObjectPrototype(value)
-    ? Object.entries(value)
-    : (asStringArray(value) ?? []).map((pair) => {
-        const equals = pair.indexOf("=");
-        return equals < 0 ? [pair, ""] : [pair.slice(0, equals), pair.slice(equals + 1)];
-      });
+const lowerEnv = (
+  value: unknown,
+  path: Lando3Path,
+  { cursor, report }: ClaimReporter,
+): V4Wire | undefined => {
+  cursor.take(path);
+  const pairs = asStringArray(value);
+  const entries: ReadonlyArray<readonly [string, unknown, Lando3Path]> =
+    hasPlainObjectPrototype(value) && !isLegacyTagged(value)
+      ? Object.entries(value).map(([key, entry]) => [key, entry, [...path, key]])
+      : (pairs ?? []).map((pair, index) => {
+          const equals = pair.indexOf("=");
+          const entryPath = Array.isArray(value) ? [...path, index] : path;
+          return equals < 0
+            ? [pair, "", entryPath]
+            : [pair.slice(0, equals), pair.slice(equals + 1), entryPath];
+        });
+  if (pairs === undefined && (!hasPlainObjectPrototype(value) || isLegacyTagged(value))) {
+    report(
+      "dropped",
+      path,
+      "Tooling env must be a mapping or a list of variable assignments.",
+      "Set environment variables in the generated Landofile.",
+    );
+  }
   const env: Record<string, unknown> = {};
-  for (const [key, entry] of entries) {
-    const entryPath = [...path, key];
+  for (const [key, entry, entryPath] of entries) {
+    cursor.take(entryPath);
     if (RESERVED_ENV.test(key)) {
       report(
         "dropped",
@@ -128,7 +153,24 @@ const lowerEnv = (value: unknown, path: Lando3Path, report: Report): V4Wire | un
   return Object.keys(env).length === 0 ? undefined : env;
 };
 
+const lowerTaskText = (path: Lando3Path, { cursor, report }: ClaimReporter): string | null | undefined => {
+  const value = cursor.take(path);
+  const text = lowerText(value, path, report);
+  if (value !== undefined && text === undefined)
+    report(
+      "dropped",
+      path,
+      "This tooling field requires text.",
+      "Supply a text value in the generated task.",
+    );
+  return text;
+};
+
 const DROPPED_TASK_KEYS: Readonly<Record<string, readonly [string, string]>> = {
+  stdio: [
+    "Lando 3 connected the command's input and output as this says. Lando 4 has no setting for it.",
+    "Redirect input or output inside cmd if the task needs it.",
+  ],
   level: [
     "Lando 4 has no tooling level; every task runs against the loaded app.",
     'Run app-independent helpers from a host script or a task with service: ":host".',
@@ -152,8 +194,10 @@ const lowerTask = (
   positionalTokens: string,
   entry: Record<string, unknown>,
   path: Lando3Path,
-  report: Report,
+  reporting: ClaimReporter,
+  inheritedTasks: ReadonlySet<string>,
 ): { readonly task: V4Wire; readonly facts: LoweredTask } | undefined => {
+  const { cursor, report } = reporting;
   const task: Record<string, unknown> = {};
   const options = hasPlainObjectPrototype(entry.options) ? entry.options : {};
   let service: string | undefined;
@@ -193,6 +237,7 @@ const lowerTask = (
     return `:${renamed}`;
   };
   if (typeof entry.service === "string") {
+    cursor.take([...path, "service"]);
     const target = lowerService(entry.service, [...path, "service"]);
     if (target === undefined) return undefined;
     task.service = target;
@@ -207,12 +252,14 @@ const lowerTask = (
     return undefined;
   }
 
-  const description = lowerText(entry.description, [...path, "description"], report);
+  const description = lowerTaskText([...path, "description"], reporting);
   if (typeof description === "string") task.description = description;
 
-  const commands = lowerCommands(entry.cmd ?? name, [...path, "cmd"], report);
+  cursor.take([...path, "cmd"]);
+  const inheritsCommand = entry.cmd === undefined && inheritedTasks.has(name);
+  const commands = inheritsCommand ? [] : lowerCommands(entry.cmd ?? name, [...path, "cmd"], reporting);
   if (commands === undefined) return undefined;
-  if (entry.cmd === undefined) {
+  if (entry.cmd === undefined && !inheritsCommand) {
     report(
       "generated",
       [...path, "cmd"],
@@ -234,7 +281,7 @@ const lowerTask = (
   }
   const [first] = loweredCommands;
   if (commands.length === 1 && first !== undefined && first.service === undefined) task.cmd = first.cmd;
-  else {
+  else if (!inheritsCommand) {
     task.cmds = loweredCommands.map((step) => (step.service === undefined ? step.cmd : { ...step }));
     report(
       "needs-review",
@@ -252,22 +299,29 @@ const lowerTask = (
     );
   }
 
-  const dir = lowerText(entry.dir, [...path, "dir"], report);
+  const dir = lowerTaskText([...path, "dir"], reporting);
   if (typeof dir === "string") task.dir = dir;
-  const env = entry.env === undefined ? undefined : lowerEnv(entry.env, [...path, "env"], report);
+  const env = entry.env === undefined ? undefined : lowerEnv(entry.env, [...path, "env"], reporting);
   if (env !== undefined) task.env = env;
-  const user = lowerText(entry.user, [...path, "user"], report);
+  const user = lowerTaskText([...path, "user"], reporting);
   if (typeof user === "string") {
     task.user = user;
     report("rewritten", [...path, "user"], "user moved to the task user.", "Review the task user.");
   }
   if (typeof entry.disabled === "boolean") {
+    cursor.take([...path, "disabled"]);
     task.disabled = entry.disabled;
     report("rewritten", [...path, "disabled"], "disabled moved to the task.", "Review the disabled task.");
-  }
-  const flags = lowerFlags(options, [...path, "options"], report, serviceFlags);
+  } else if (entry.disabled !== undefined)
+    report(
+      "dropped",
+      [...path, "disabled"],
+      "Tooling disabled must be true or false.",
+      "Set disabled: true to disable the task.",
+    );
+  const flags = lowerFlags(entry.options, [...path, "options"], reporting, serviceFlags);
   if (flags !== undefined) task.flags = flags;
-  const args = lowerPositionals(positionalTokens, entry.positionals, path, report);
+  const args = lowerPositionals(positionalTokens, entry.positionals, path, reporting);
   if (args === "invalid") return undefined;
   if (args !== undefined) task.args = args;
   if (commands.length === 1 && flags === undefined && args === undefined) {
@@ -285,10 +339,26 @@ const lowerTask = (
   return { task, facts: { service } };
 };
 
-export const lowerTooling = (value: unknown, report: Report): LoweredTooling => {
+/** `inheritedTasks` already have a command: one that names only other settings keeps it, as in Lando 3. */
+export const lowerTooling = (
+  value: unknown,
+  reporting: ClaimReporter,
+  inheritedTasks: ReadonlySet<string> = new Set(),
+): LoweredTooling => {
+  const { cursor, report } = reporting;
   const tooling: Record<string, V4Wire | false> = {};
   const tasks = new Map<string, LoweredTask>();
-  if (!hasPlainObjectPrototype(value)) return { tooling, tasks };
+  cursor.take(["tooling"]);
+  if (!hasPlainObjectPrototype(value) || isLegacyTagged(value)) {
+    if (value !== undefined)
+      report(
+        "dropped",
+        ["tooling"],
+        "Tooling must be an inline mapping.",
+        "List tasks by name under tooling.",
+      );
+    return { tooling, tasks };
+  }
   for (const [key, entry] of Object.entries(value)) {
     const path = ["tooling", key];
     const match = TASK_NAME.exec(key);
@@ -312,6 +382,7 @@ export const lowerTooling = (value: unknown, report: Report): LoweredTooling => 
       continue;
     }
     if (!hasPlainObjectPrototype(entry)) {
+      cursor.mapTo(path);
       tooling[name] = false;
       tasks.set(name, { service: undefined });
       if (entry === false) continue;
@@ -323,8 +394,12 @@ export const lowerTooling = (value: unknown, report: Report): LoweredTooling => 
       );
       continue;
     }
-    const lowered = lowerTask(name, match[2] ?? "", entry, path, report);
-    if (lowered === undefined) continue;
+    cursor.take(path);
+    const lowered = lowerTask(name, match[2] ?? "", entry, path, reporting, inheritedTasks);
+    if (lowered === undefined) {
+      cursor.mapTo(path);
+      continue;
+    }
     tooling[name] = lowered.task;
     tasks.set(name, lowered.facts);
   }

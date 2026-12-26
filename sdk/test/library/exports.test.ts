@@ -94,7 +94,7 @@ describe("@lando/sdk package exports", () => {
     expect(schema.ConfigTranslateInput).toBeDefined();
     expect(schema.ConfigTranslateResult).toBeDefined();
     expect(schema.RecipeProducer).toBeDefined();
-    expect(schema.LandofileRecipeField).toBeDefined();
+    expect(schema.LandofileRecipeProvenance).toBeDefined();
     expect(schema.LandofileRecipeProvenance).toBeDefined();
     expect(schema.RecipeSnapshot).toBeDefined();
     expect(schema.RecipeMigration).toBeDefined();

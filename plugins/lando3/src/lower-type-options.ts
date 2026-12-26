@@ -8,6 +8,7 @@ import {
   isInheritedServiceOverlay,
 } from "./lowering-contract.ts";
 import { droppedServiceKey, rewrittenServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
+import { lando3Webroot } from "./unmounted-app.ts";
 
 type MysqlRuntime = {
   /** Lando 4 refuses `cnf` on any other image, whose option files it cannot know. */
@@ -287,19 +288,20 @@ export const lowerTypeOptions = (
           droppedServiceKey({
             ctx,
             relative: ["backend_port"],
-            message: "backend_port has no typed Lando 4 Varnish option and was dropped.",
-            remediation: "Configure a custom Varnish configuration if the backend requires a different port.",
+            message:
+              "Lando 3 sent requests to the backend at this port. Lando 4 uses the port of the backend service.",
+            remediation: "Set port on the backend service if it listens somewhere else.",
           }),
         );
       }
       break;
     }
     case "nginx":
-      if (typeof service.webroot === "string") patch.webroot = service.webroot;
+      if (typeof service.webroot === "string") patch.webroot = lando3Webroot(service.webroot);
       cursor.take(["webroot"]);
       break;
     case "apache":
-      if (typeof service.webroot === "string") patch.webroot = service.webroot;
+      if (typeof service.webroot === "string") patch.webroot = lando3Webroot(service.webroot);
       if (typeof service.allowOverride === "boolean") patch.allowOverride = service.allowOverride;
       cursor.take(["webroot"]);
       cursor.take(["allowOverride"]);

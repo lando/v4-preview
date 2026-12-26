@@ -112,13 +112,13 @@ recipe.options.php: warning [landofile.recipe-option] Lando read the number 8.3 
   fix: Put the value in quotes: php: "8.3"
 ```
 
-`app:config:set` also warns when nothing in your Landofile reads the option, as in an app [translated from Lando 3](../landofile/config-translate.mdx). It saves the value, but your app doesn't change:
+`app:config:set` also warns when nothing in your Landofile reads the option. It saves the value, but your app doesn't change:
 
 ```text
 ⚠ Changing recipe.options.webserver has no effect. The option was only used at init; nothing in this Landofile reads recipe.webserver. Edit the generated configuration directly.
 ```
 
-Edit the service in `.lando.yml` instead.
+[Check whether your options are live](#check-whether-your-options-are-live) explains when that happens.
 
 Lando doesn't check options for a recipe that came from Git, npm, or a directory.
 
@@ -133,9 +133,8 @@ Lando doesn't check options for a recipe that came from Git, npm, or a directory
       <Verify command={`lando app:config:lint --format=json --jq '.result.violations[] | select(.rule == "landofile.recipe-option") | [.message, .suggestion] | join(" ")'`} expect={{ stdout: "Lando read the number 8.3 for recipe.options.php, but this option takes text. Put the value in quotes: php: \"8.3\"\n" }} />
     </Step>
     <Step name="unread-option">
-      <Run command={`lando bun -e 'await Bun.write(".lando.yml", "name: rejected-options\\nrecipe: drupal11\\nconfig:\\n  via: nginx\\n")'`} />
-      <Run command="lando app:config:translate --from lando3 --write" />
-      <Verify command={`lando app:config:set recipe.options.webserver apache --format=json --jq '.warnings[].message'`} expect={{ stdout: { regex: "^Changing recipe\\.options\\.webserver has no effect\\. The option was only used at init; nothing in this Landofile reads recipe\\.webserver\\." } }} />
+      <Run command={`lando bun -e 'const file = Bun.file(".lando.yml"); const text = await file.text(); await Bun.write(file, text.slice(0, text.indexOf("\\nvariants:")).replace("php: 8.3", "php: \\"8.3\\""))'`} />
+      <Verify command={`lando app:config:set recipe.options.webserver nginx --format=json --jq '.warnings[].message'`} expect={{ stdout: { regex: "^Changing recipe\\.options\\.webserver has no effect\\. The option was only used at init; nothing in this Landofile reads recipe\\.webserver\\." } }} />
     </Step>
   </Scenario>
 
@@ -242,10 +241,9 @@ variants:
 
 ## Check whether your options are live
 
-Open `.lando.yml` and look for a `variants:` block. Without one, options can't add or remove services, so edit `services:` and `tooling:` yourself. You'll see this in two cases:
+Open `.lando.yml` and look for a `variants:` block. `lando init` writes one, and so does [converting a Lando 3 recipe app](../landofile/convert-from-lando-3.mdx#recipe-options-stay-live).
 
-- A Landofile generated before Lando wrote `variants:` isn't rewritten. Values that read `{{ recipe.<option> }}` still follow the option.
-- An app [translated from Lando 3](../landofile/config-translate.mdx) gets the services its old recipe settings selected, with no `variants:` block.
+A Landofile generated before Lando wrote `variants:` isn't rewritten. Its values that read `{{ recipe.<option> }}` still follow the option, but options can't add or remove services there. Edit `services:` and `tooling:` yourself.
 
 ## Next
 

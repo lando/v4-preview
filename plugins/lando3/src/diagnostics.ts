@@ -4,17 +4,18 @@ import type { LegacyOccurrence } from "./contract.ts";
 import { spanOf } from "./service-diagnostics.ts";
 import { formatPath } from "./source.ts";
 
-export const droppedConfigKey = (args: {
-  readonly recipeId: string;
-  readonly legacyKey: string;
+export const recipeSetting = (args: {
+  readonly kind: "dropped" | "generated" | "needs-review";
+  readonly message: string;
+  readonly remediation: string;
   readonly occurrence: LegacyOccurrence;
 }): ConfigTranslateDiagnostic => ({
-  kind: "dropped",
+  kind: args.kind,
   sourceId: args.occurrence.sourceId,
-  keyPath: ["config", args.legacyKey],
+  keyPath: [...args.occurrence.keyPath],
   ...spanOf(args.occurrence),
-  message: `${formatPath(["config", args.legacyKey])} has no option on the Lando 4 ${args.recipeId} recipe.`,
-  remediation: "Set the equivalent value by hand in the generated Landofile after conversion.",
+  message: args.message,
+  remediation: args.remediation,
 });
 
 type InvalidOptionShape = {
@@ -137,13 +138,16 @@ export const orderDiagnostics = (
     })
     .map(({ diagnostic }) => diagnostic);
 
-/** Collapse diagnostics sharing (kind, sourceId, keyPath), keeping the first. */
+/**
+ * Drop what repeats an earlier diagnostic. One key can change several things, so two messages about it are
+ * two diagnostics.
+ */
 export const dedupeDiagnostics = (
   diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>,
 ): ReadonlyArray<ConfigTranslateDiagnostic> => {
   const seen = new Set<string>();
   const priority = (diagnostic: ConfigTranslateDiagnostic): number => {
-    if (diagnostic.message.startsWith("Unclaimed Lando 3 setting ")) return 0;
+    if (diagnostic.message.startsWith("Conversion has no rule for ")) return 0;
     if (diagnostic.message.includes("is not a Lando 3 key")) return 1;
     return 2;
   };
@@ -155,7 +159,8 @@ export const dedupeDiagnostics = (
   return diagnostics.filter((diagnostic) => {
     const location = JSON.stringify([diagnostic.sourceId, diagnostic.keyPath]);
     if (priority(diagnostic) !== maxPriorities.get(location)) return false;
-    const key = JSON.stringify([diagnostic.kind, diagnostic.sourceId, diagnostic.keyPath]);
+    const { kind, sourceId, keyPath, message } = diagnostic;
+    const key = JSON.stringify([kind, sourceId, keyPath, message]);
     if (seen.has(key)) return false;
     seen.add(key);
     return true;

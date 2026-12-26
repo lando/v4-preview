@@ -1,39 +1,28 @@
 import { landofileLayerRank } from "@lando/sdk/landofile";
-import type {
-  ConfigTranslateDocumentSetInput,
-  ConfigTranslateOutput,
-  ConfigTranslateResult,
-} from "@lando/sdk/schema";
-import { lando3TargetLayer } from "./contract.ts";
-import { isAppRootLando3Layer, sourceLayerForDocument } from "./detect.ts";
+import type { ConfigTranslateOutput, ConfigTranslateResult } from "@lando/sdk/schema";
+import { type Lando3Source, lando3TargetLayer } from "./contract.ts";
 
+/** Complete the outputs of the sources one conversion read, which are the only files it may replace. */
 export const completeLando3CommitSet = (
-  input: ConfigTranslateDocumentSetInput,
+  converted: readonly Lando3Source[],
   planned: readonly ConfigTranslateOutput[],
+  isBlocked: boolean,
 ): Pick<ConfigTranslateResult, "outputs" | "deletions"> => {
-  // With nothing converted below, an empty plan means lowering failed: completion must not write or delete.
-  // Above converted layers it means the selected file changes nothing, and its legacy bytes must still go.
-  if (planned.length === 0 && input.currentLowerV4Fragments.length === 0)
-    return { outputs: [], deletions: [] };
+  // A file with nothing to say in Lando 4 still loses its legacy bytes. One that failed to convert keeps them.
+  if (planned.length === 0 && isBlocked) return { outputs: [], deletions: [] };
 
-  const selected = input.documents.filter(
-    (document) =>
-      isAppRootLando3Layer(document) &&
-      (input.mode === "full" || input.selectedSourceIds.includes(document.sourceId)),
-  );
   const outputs = [...planned];
-  for (const document of selected) {
-    const sourceLayer = sourceLayerForDocument(document);
-    const targetLayer = lando3TargetLayer(sourceLayer);
+  for (const { layer, sourceId } of converted) {
+    const targetLayer = lando3TargetLayer(layer);
     // Empty deltas still replace legacy bytes; the recipe file is removed instead.
-    if (sourceLayer !== "recipe" && !outputs.some((output) => output.targetLayer === targetLayer)) {
-      outputs.push({ targetLayer, fragment: {}, sourceIds: [document.sourceId] });
+    if (layer !== "recipe" && !outputs.some((output) => output.targetLayer === targetLayer)) {
+      outputs.push({ targetLayer, fragment: {}, sourceIds: [sourceId] });
     }
   }
   return {
     outputs: outputs.sort((a, b) => landofileLayerRank(a.targetLayer) - landofileLayerRank(b.targetLayer)),
-    deletions: selected
-      .filter((document) => sourceLayerForDocument(document) === "recipe")
+    deletions: converted
+      .filter(({ layer }) => layer === "recipe")
       .map(({ sourceId }) => ({
         sourceId,
         reason: "Folded into .lando.dist.yml; the legacy recipe layer is no longer loaded.",

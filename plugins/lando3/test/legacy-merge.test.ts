@@ -180,6 +180,16 @@ describe("legacy foreign merge", () => {
     expect(lookupIdentityName(index, ["services", "7"])).toBe("db");
   });
 
+  test("indexes projected numeric keys at the authored entry span", () => {
+    const content = "services:\n  007: &db value\n";
+    const document = Effect.runSync(parseLegacyLandofile({ mode: "legacy", file: ".lando.yml", content }));
+    const index = indexLegacySpans(document.root);
+    const span = lookupSpan(index, ["services", "7"]);
+    expect(span?.start).toEqual({ line: 2, column: 3, offset: 12 });
+    expect(content.slice(span?.start.offset, span?.end.offset)).toBe("007: &db value");
+    expect(lookupIdentityName(index, ["services", "7"])).toBe("db");
+  });
+
   test("merges the same sources deterministically without mutating them", () => {
     const sources = [source("canonical", "items: [a, {x: 1}]\n"), source("local", "items: [a, {x: 1}]\n")];
     const result = mergeLegacySources(sources);

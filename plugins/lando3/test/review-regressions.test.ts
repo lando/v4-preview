@@ -139,7 +139,7 @@ describe("php.ini for a PHP service that doesn't run Lando's image", () => {
     const result = await Effect.runPromise(
       makeTestTranslator().translate({
         ...documentSet([
-          document(".lando.yml", "services: {}"),
+          document(".lando.yml", 'lando: "^4"'),
           { ...document(".lando.local.yml", `services: {web: {${php}}}`), layerId: "local" },
         ]),
         mode: "single-layer",
@@ -280,32 +280,39 @@ test("lowers API-4 string inline Dockerfiles and Dockerfile paths to build while
     return lowerApi4Service(service, { ...ctx, cursor: new ClaimCursor(service, ctx) });
   };
 
-  expect(lower("FROM alpine:3.22\nRUN echo ${FOO}").patch).toEqual({
+  expect(lower("FROM alpine:3.22\nRUN echo hi").patch).toEqual({
     type: "lando",
-    build: { context: ".", dockerfile_inline: "FROM alpine:3.22\nRUN echo $${FOO}" },
+    tls: { cert: true },
+    build: { context: ".", dockerfile_inline: "FROM alpine:3.22\nRUN echo hi" },
   });
   expect(lower("./docker/Dockerfile").patch).toEqual({
     type: "lando",
+    tls: { cert: true },
     build: { context: ".", dockerfile: "./docker/Dockerfile" },
   });
   expect(lower("./docker/app.dockerfile").patch).toEqual({
     type: "lando",
+    tls: { cert: true },
     build: { context: ".", dockerfile: "./docker/app.dockerfile" },
   });
   expect(lower("docker/App.dockerfile").patch).toEqual({
     type: "lando",
+    tls: { cert: true },
     build: { context: ".", dockerfile: "docker/App.dockerfile" },
   });
   expect(lower("ghcr.io/org/app.dockerfile").patch).toEqual({
     type: "lando",
+    tls: { cert: true },
     image: "ghcr.io/org/app.dockerfile",
   });
   expect(lower("team/app.dockerfile").patch).toEqual({
     type: "lando",
+    tls: { cert: true },
     image: "team/app.dockerfile",
   });
   expect(lower("localhost:5000/my-dockerfile:latest").patch).toEqual({
     type: "lando",
+    tls: { cert: true },
     image: "localhost:5000/my-dockerfile:latest",
   });
 });

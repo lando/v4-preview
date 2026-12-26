@@ -9,36 +9,43 @@ import {
 } from "../schema/landofile-directive-codec.ts";
 import { SNAPSHOT_RENDER_BUDGET } from "./snapshot-render.ts";
 
-/** Static view for init review and legacy translation. Never evaluate the payload's Landofile expressions. */
-export const selectRecipeVariants = (
-  fragment: unknown,
-  options: Readonly<Record<string, unknown>>,
-): Result.Result<Record<string, unknown>, string> => {
-  const decoded = decodeLandofileSourceValue(fragment);
-  if (!isPlainRecord(decoded)) return Result.fail("Expected a recipe mapping.");
-  const { variants = [], ...base } = decoded;
+type Mapping = Record<string, unknown>;
+type RecipeOptions = Readonly<Record<string, unknown>>;
+
+/** `undefined` when recipe options alone cannot decide the condition. */
+const conditionValue = (when: unknown, options: RecipeOptions): boolean | undefined => {
+  if (when === undefined) return true;
+  if (typeof when !== "string") return typeof when === "boolean" ? when : undefined;
+  const evaluated = Result.flatMap(parseExpressionEither(when, { filePath: "recipe" }), (template) =>
+    evaluateTemplateEither(template, { recipe: options }, { budget: SNAPSHOT_RENDER_BUDGET }),
+  );
+  return Result.isSuccess(evaluated) && typeof evaluated.success === "boolean"
+    ? evaluated.success
+    : undefined;
+};
+
+/** One file's base followed by each config its options select, in merge order with directives intact. */
+const selectedConfigs = (
+  layer: Readonly<Mapping>,
+  options: RecipeOptions,
+  undecidable: "reject" | "skip",
+): Result.Result<readonly Mapping[], string> => {
+  const { variants = [], ...base } = layer;
   if (!Array.isArray(variants)) return Result.fail("Expected a list of recipe variants.");
-  const layers = [base];
+  const configs: Mapping[] = [base];
   for (const [index, entry] of variants.entries()) {
     if (!isPlainRecord(entry) || !isPlainRecord(entry.config))
       return Result.fail(`Expected a mapping at variants[${index}].config.`);
-    let when: unknown = entry.when;
-    if (typeof when === "string") {
-      const parsed = parseExpressionEither(when, { filePath: "recipe" });
-      const evaluated = Result.flatMap(parsed, (template) =>
-        evaluateTemplateEither(template, { recipe: options }, { budget: SNAPSHOT_RENDER_BUDGET }),
-      );
-      when = Result.isSuccess(evaluated) ? evaluated.success : undefined;
-    }
-    if (entry.when !== undefined && typeof when !== "boolean")
+    const selected = conditionValue(entry.when, options);
+    if (selected === undefined && undecidable === "reject")
       return Result.fail(`variants[${index}].when must resolve to a boolean.`);
-    if (when !== false) layers.push(entry.config);
+    if (selected === true) configs.push(entry.config);
   }
-  const normalized = [];
-  for (const layer of layers) {
+  const normalized: Mapping[] = [];
+  for (const config of configs) {
     let error: string | undefined;
     const { value } = normalizeEnvironmentSites(
-      { value: layer, origins: { source: undefined, deleted: false, children: new Map() } },
+      { value: config, origins: { source: undefined, deleted: false, children: new Map() } },
       ({ path, invalid }) => {
         error ??= `${path.join(".")}[${invalid[0]}] requires a nonreserved KEY=value.`;
       },
@@ -47,6 +54,37 @@ export const selectRecipeVariants = (
     if (!isPlainRecord(value)) return Result.fail("Expected a recipe mapping.");
     normalized.push(value);
   }
-  const selected = encodeLandofileSourceValue(mergeLandofiles(normalized));
-  return isPlainRecord(selected) ? Result.succeed(selected) : Result.fail("Expected a recipe mapping.");
+  return Result.succeed(normalized);
+};
+
+/** Static view for init review and legacy translation. Never evaluate the payload's Landofile expressions. */
+export const selectRecipeVariants = (
+  fragment: unknown,
+  options: RecipeOptions,
+): Result.Result<Record<string, unknown>, string> => {
+  const decoded = decodeLandofileSourceValue(fragment);
+  if (!isPlainRecord(decoded)) return Result.fail("Expected a recipe mapping.");
+  return Result.flatMap(selectedConfigs(decoded, options, "reject"), (configs) => {
+    const selected = encodeLandofileSourceValue(mergeLandofiles(configs));
+    return isPlainRecord(selected) ? Result.succeed(selected) : Result.fail("Expected a recipe mapping.");
+  });
+};
+
+/**
+ * The document that native layers resolve to, with each layer's variants selected by the recipe
+ * options the layers merge to. A condition those options cannot decide, such as one that reads
+ * `env`, counts as not selected.
+ */
+export const mergeRecipeLayers = (
+  layers: readonly Readonly<Mapping>[],
+): Result.Result<Record<string, unknown>, string> => {
+  const { recipe } = mergeLandofiles(layers);
+  const options = isPlainRecord(recipe) && isPlainRecord(recipe.options) ? recipe.options : {};
+  const configs: Mapping[] = [];
+  for (const layer of layers) {
+    const selected = selectedConfigs(layer, options, "skip");
+    if (Result.isFailure(selected)) return Result.fail(selected.failure);
+    configs.push(...selected.success);
+  }
+  return Result.succeed(mergeLandofiles(configs));
 };

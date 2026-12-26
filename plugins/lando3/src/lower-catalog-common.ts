@@ -2,18 +2,25 @@ import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import {
   CATALOG,
   type CatalogResolution,
+  FIXED_PORT,
   LANDO3_CREDS_MEMBERS,
-  V4_CREDS_MEMBERS,
+  SERVES_FILES,
+  isServer,
+  leavesPort,
   resolveCatalogType,
+  typeId,
 } from "./catalog.ts";
 import { serviceCursor } from "./claims.ts";
 import type { Lando3Path } from "./contract.ts";
 import { lowerAssignments } from "./environment.ts";
 import { withoutHostIpVariable } from "./host-reachability.ts";
+import { isShellCommand, shellCommand } from "./lower-builder-options.ts";
 import { lowerCatalogConfig } from "./lower-catalog-config.ts";
 import { catalogVersionDiagnostics } from "./lower-catalog-version.ts";
 import {
   type ListenPortResolution,
+  keptPort,
+  lando3ReachedPort,
   lowerPortforward,
   numericPort,
   resolveListenPort,
@@ -25,15 +32,20 @@ import { lowerTomcatWebroot } from "./lower-tomcat-webroot.ts";
 import {
   type LoweringPatch,
   type ServiceLoweringContext,
+  hasOwnImage,
   hasPlainObjectPrototype,
+  isAppMountDisabled,
   isInheritedServiceOverlay,
+  mapping,
 } from "./lowering-contract.ts";
 import {
   droppedMoreHttpPorts,
+  generatedService,
   rewrittenMeUser,
   rewrittenServiceKey,
   unsupportedServiceKey,
 } from "./service-diagnostics.ts";
+import { lando3Webroot } from "./unmounted-app.ts";
 
 export interface CatalogCommonResult extends LoweringPatch {
   readonly resolution: CatalogResolution;
@@ -53,6 +65,11 @@ export const lowerCatalogCommon = (
     typeof service.type === "string" ? service.type : (inheritedType ?? ""),
     ctx.serviceFacts,
     inheritedType === undefined ? "legacy" : "established",
+    hasOwnImage(service) ||
+      hasOwnImage({
+        image: ctx.inherited?.image,
+        overrides: { build: mapping(ctx.inherited?.build).context },
+      }),
   );
   const patch: Record<string, unknown> = {};
   const diagnostics: ConfigTranslateDiagnostic[] = [];
@@ -104,11 +121,35 @@ export const lowerCatalogCommon = (
   }
   if (service.type !== undefined || inheritedType !== undefined)
     diagnostics.push(
-      ...catalogVersionDiagnostics(resolution, ctx, { supported: facts?.versions ?? [], inheritedType }),
+      ...catalogVersionDiagnostics(resolution, ctx, {
+        supported: facts?.versions ?? [],
+        inheritedType,
+      }),
     );
 
   const entry = Object.hasOwn(CATALOG, resolution.id) ? CATALOG[resolution.id] : undefined;
-  const listenPort = resolveListenPort(service, facts, ctx);
+  const reached =
+    entry?.isServer === true
+      ? lando3ReachedPort(service, {
+          routed: ctx.routedPorts ?? new Set(),
+          catalogPort: facts?.listener?.port,
+          isUsedByOthers: ctx.isUsedByOthers === true,
+          established: ctx.inherited,
+        })
+      : undefined;
+  const listenPort = resolveListenPort(service, facts, { ctx, reached });
+  // A file already converted holds the port, or leaves it to the service type.
+  const defaultPort =
+    reached?.isUsed === true &&
+    listenPort === undefined &&
+    !Object.hasOwn(service, "port") &&
+    ctx.inherited?.port === undefined &&
+    !(ctx.isReachedBelow === true && isServer(ctx.inherited?.type)) &&
+    reached.port !== facts?.listener?.port
+      ? reached.port
+      : undefined;
+  const { port: _port, ...inherited } = ctx.inherited ?? {};
+  const heldListener = ctx.serviceFacts[typeId(inherited.type)]?.listener?.port;
   const portforward = lowerPortforward(
     service,
     {
@@ -116,9 +157,11 @@ export const lowerCatalogCommon = (
       catalogPort:
         resolution._tag === "unsupported-version" && inheritedType !== undefined
           ? undefined
-          : facts?.listener?.port,
+          : (defaultPort ?? facts?.listener?.port),
     },
-    claimedContext,
+    leavesPort(ctx.inherited ?? {}, resolution.id, heldListener)
+      ? { ...claimedContext, inherited }
+      : claimedContext,
   );
   Object.assign(patch, portforward.patch);
   diagnostics.push(...portforward.diagnostics);
@@ -137,17 +180,14 @@ export const lowerCatalogCommon = (
     patch.environment = withoutHostIpVariable(environment.entries, ctx, diagnostics);
   }
 
-  for (const key of ["command", "user"] as const) {
-    if (service[key] !== undefined) patch[key] = cursor.mapTo([key]);
-  }
+  if (service.user !== undefined) patch.user = cursor.mapTo(["user"]);
+  if (service.command !== undefined && isShellCommand(resolution.id))
+    patch.command = shellCommand(resolution.id, cursor.mapTo(["command"]));
   if (service.creds !== undefined) {
     const creds = service.creds;
     if (hasPlainObjectPrototype(creds)) {
       const lowered: Record<string, string> = {};
       if (Object.keys(creds).length === 0) cursor.acceptNoOp(["creds"]);
-      const targetMembers = Object.hasOwn(V4_CREDS_MEMBERS, resolution.id)
-        ? V4_CREDS_MEMBERS[resolution.id]
-        : undefined;
       const legacyMembers = Object.hasOwn(LANDO3_CREDS_MEMBERS, resolution.id)
         ? LANDO3_CREDS_MEMBERS[resolution.id]
         : undefined;
@@ -174,20 +214,6 @@ export const lowerCatalogCommon = (
           );
           continue;
         }
-        if (
-          !targetMembers?.includes(key) ||
-          (resolution.id === "mssql" && key === "user" && value !== "sa") ||
-          (resolution.id === "phpmyadmin" && key === "user" && value !== "root")
-        ) {
-          diagnostics.push(
-            cursor.rejectTree(
-              ["creds", key],
-              `Credential member ${key} has no equivalent on the Lando 4 ${resolution.id} service.`,
-              "Author equivalent credentials by hand in the generated service; SQL Server requires creds.user: sa.",
-            ),
-          );
-          continue;
-        }
         lowered[key] = value;
         cursor.take(["creds", key]);
       }
@@ -209,19 +235,43 @@ export const lowerCatalogCommon = (
     patch.user = service.meUser;
     diagnostics.push(rewrittenMeUser({ ctx }));
   }
-  const appMountDisabled =
-    service.app_mount === false || service.app_mount === "disabled" || service.app_mount === "off";
+  const appMountDisabled = isAppMountDisabled(service);
   if (resolution.id === "tomcat") {
-    const webroot = lowerTomcatWebroot(service, claimedContext, appMountDisabled);
+    const webroot = lowerTomcatWebroot(service, claimedContext);
     Object.assign(patch, webroot.patch);
     diagnostics.push(...webroot.diagnostics);
-  } else if (service.webroot !== undefined) patch.webroot = cursor.mapTo(["webroot"]);
+  } else if (service.webroot !== undefined && !SERVES_FILES.has(resolution.id))
+    drop(
+      ["webroot"],
+      `Lando 3 only told ${ctx.serviceName} this folder as LANDO_WEBROOT. Lando 4 takes webroot on services that serve files.`,
+      `If something in ${ctx.serviceName} reads LANDO_WEBROOT, set it under services.${ctx.serviceName}.environment.`,
+    );
+  else if (service.webroot !== undefined) patch.webroot = lando3Webroot(cursor.mapTo(["webroot"]));
   const port = numericPort(service.port);
-  if (port !== undefined) patch.port = port;
-  else if (Object.hasOwn(service, "port"))
+  if (port !== undefined && FIXED_PORT.has(resolution.id)) {
+    // The variable of the server itself does move it.
+    const isMoved = listenPort?.kind === "literal" && listenPort.port === port;
+    if (port !== facts?.listener?.port && !isMoved)
+      drop(
+        ["port"],
+        `Lando 3 left ${resolution.id} on port ${facts?.listener?.port} whatever this said. Lando 4 would move it.`,
+        `To move the server on purpose, set services.${ctx.serviceName}.port, and the port in the app's connection settings.`,
+      );
+  } else if (port !== undefined) patch.port = port;
+  else if (defaultPort !== undefined) {
+    patch.port = defaultPort;
+    diagnostics.push(
+      generatedService({
+        ctx,
+        relative: ["type"],
+        ...keptPort(ctx.serviceName, defaultPort, facts?.listener?.variable),
+      }),
+    );
+  } else if (Object.hasOwn(service, "port"))
     drop(["port"], "This value is not a TCP port number; Lando 3 never ran a server there.");
   cursor.take(["port"]);
 
+  if (service.app_mount === true) cursor.take(["app_mount"]);
   if (appMountDisabled) {
     cursor.take(["app_mount"]);
     patch.appMount = false;
@@ -234,9 +284,6 @@ export const lowerCatalogCommon = (
   Object.assign(patch, config.patch);
   diagnostics.push(...config.diagnostics);
 
-  for (const key of ["path", "scriptsDir"] as const) {
-    if (Object.hasOwn(service, key)) drop([key], `${key} has no shared Lando 4 service setting.`);
-  }
   if (Object.hasOwn(service, "moreHttpPorts")) {
     cursor.acceptNoOp(["moreHttpPorts"]);
     diagnostics.push(droppedMoreHttpPorts({ ctx, relative: ["moreHttpPorts"] }));

@@ -17,7 +17,7 @@ test("recipes exports every public helper", () => {
       "deriveRecipeProducer",
       "fullRecipeMigratability",
       "generatedRecipeConfig",
-      "isBareRecipeReference",
+      "mergeRecipeLayers",
       "optionValueMatchesDescriptor",
       "recipeContentDigestProjection",
       "recipeFamilyKey",

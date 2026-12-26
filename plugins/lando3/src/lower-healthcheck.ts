@@ -10,6 +10,9 @@ import {
 } from "./lowering-contract.ts";
 import { unsupportedServiceKey } from "./service-diagnostics.ts";
 
+/** The words Lando 3 read as off. */
+const DISABLED = /^(?:0|false|off|disabled?)$/iu;
+
 export const lowerHealthcheck = (service: V4Wire, ctx: ServiceLoweringContext): LoweringPatch => {
   const cursor = serviceCursor(service, ctx);
   const patch: Record<string, unknown> = {};
@@ -37,11 +40,12 @@ export const lowerHealthcheck = (service: V4Wire, ctx: ServiceLoweringContext): 
     diagnostics.push(
       cursor.dropTree(
         ["healthcheck"],
-        "Lando 3 healthcheck: true supplied no command and had no effect.",
+        "healthcheck: true names no command, so Lando 3 checked nothing.",
         "Configure an explicit readiness command in Lando 4 if needed.",
       ),
     );
-  } else if (health === false) patch.readiness = false;
+  } else if (health === false || (typeof health === "string" && DISABLED.test(health)))
+    patch.readiness = false;
   else if (typeof health === "string" || Array.isArray(health)) {
     cursor.mapTo(["healthcheck"]);
     patch.readiness = health;

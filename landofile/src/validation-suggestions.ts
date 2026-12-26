@@ -328,6 +328,9 @@ const suggestionForLeaf = (
       return `Add the required "${key === undefined ? formatted : String(key)}" field.`;
     case "Type":
       return (
+        (formatted === "recipe" && typeof valueAtPath(parsed, path) === "string"
+          ? "Remove the recipe line. If you want to scaffold from a recipe, `lando init` writes the recipe block."
+          : undefined) ??
         issue.suggestion ??
         bareShellParameterSuggestion(literalSiteValue(parsed, path, authoredValueAt), path) ??
         planTimeTemplateSuggestion(expressionSiteValue(parsed, path)) ??

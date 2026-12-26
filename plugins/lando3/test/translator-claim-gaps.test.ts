@@ -8,6 +8,33 @@ const translate = (text: string) =>
   Effect.runPromise(makeTestTranslator().translate(documentSet([document(".lando.yml", text)])));
 
 test.each([
+  ["lando", "", "needs-review", { image: "node:20" }],
+  ["compose", "", "needs-review", { image: "node:20" }],
+  ["lando", ", services: {image: node:22}", "dropped", { image: "node:22" }],
+  ["compose", ", overrides: {build: ./app}", "dropped", { build: { context: "./app" } }],
+] as const)("converts the image intent for raw %s with %s", async (type, nested, kind, artifact) => {
+  const result = await translate(`services: {web: {type: ${type}, image: node:20${nested}}}\nexcludes: []\n`);
+  expect(result.outputs[0]?.fragment).toHaveProperty("services.web", { type: "compose", ...artifact });
+  expect(result.diagnostics.filter(({ keyPath }) => keyPath.join(".") === "services.web.image")).toEqual([
+    expect.objectContaining({ kind, sourceId: ".lando.yml", span: expect.any(Object) }),
+  ]);
+});
+
+test.each([
+  ["", true, false],
+  [", certs: true", true, false],
+  [", certs: false", false, false],
+  [", certs: /tls/server.crt", true, true],
+  [", certs: {cert: /tls/server.crt, key: /keys/server.key}", true, true],
+] as const)("preserves API-4 certificate generation for %s", async (certs, generated, review) => {
+  const result = await translate(`services: {web: {api: 4, image: nginx${certs}}}`);
+  expect(result.outputs[0]?.fragment).toHaveProperty("services.web.tls", { cert: generated });
+  expect(result.diagnostics.filter(({ keyPath }) => keyPath.join(".") === "services.web.certs")).toEqual(
+    review ? [expect.objectContaining({ kind: "needs-review", span: expect.any(Object) })] : [],
+  );
+});
+
+test.each([
   ["via", "nginx", "php"],
   ["xdebug", "true", "php"],
   ["composer_version", "false", "php"],

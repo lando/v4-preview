@@ -8,7 +8,7 @@ const output = (yaml: string, outputPath: readonly string[], value: unknown): Go
 const diagnostic = (
   yaml: string,
   keyPath: readonly (string | number)[],
-  kind: "dropped" | "needs-review" = "dropped",
+  kind: "dropped" | "needs-review" | "unsupported" = "dropped",
 ): Golden => ({
   name: `nested ${kind} ${keyPath.join(".")}`,
   yaml,
@@ -63,6 +63,39 @@ export const nestedDispositions: readonly DispositionEntry[] = [
       { okCodes: [200], timeoutMs: 3000, retries: 2, path: "/health" },
     ),
   ),
+  ...rows(
+    ["services", "*", "scanner"],
+    ["delay"],
+    "lower-runtime-intent",
+    diagnostic(catalog("scanner: {delay: 5000}"), ["services", "s", "scanner", "delay"]),
+    "drop",
+  ),
+  ...rows(
+    ["tooling", "*"],
+    ["stdio"],
+    "lower-tooling",
+    diagnostic("tooling: {task: {cmd: ls, stdio: pipe}}", ["tooling", "task", "stdio"]),
+    "drop",
+  ),
+  ...[
+    ["scripts", "[boot.sh]"],
+    ["dataHome", "shared"],
+    ["refreshCerts", "true"],
+    ["info", "{note: hi}"],
+    ["supported", "['99']"],
+    ["supportedIgnore", "true"],
+    ["pinPairs", "{'22': image}"],
+    ["dataDir", "/data"],
+    ["scriptsDir", "scripts"],
+  ].flatMap(([key = "", value]) =>
+    rows(
+      ["services", "*"],
+      [key],
+      "lower-builder-options",
+      diagnostic(catalog(`${key}: ${value}`), ["services", "s", key]),
+      "drop",
+    ),
+  ),
   {
     pattern: ["services", "*", "home"],
     owner: "lower-runtime-intent",
@@ -103,7 +136,7 @@ export const nestedDispositions: readonly DispositionEntry[] = [
   ...rows(
     ["services", "*", "image"],
     ["dockerfile"],
-    "lower-api4",
+    "lower-api4-image",
     output(service("image: {dockerfile: Dockerfile}"), ["services", "s", "build"], {
       context: ".",
       dockerfile: "Dockerfile",
@@ -111,23 +144,39 @@ export const nestedDispositions: readonly DispositionEntry[] = [
   ),
   ...rows(
     ["services", "*", "image", "context", "*"],
-    mountFields,
-    "lower-api4",
-    diagnostic(service(`image: {context: [${mount}]}`), ["services", "s", "image", "context", 0]),
-    "drop",
+    ["source", "src", "target", "destination", "dest", "perms", "group"],
+    "lower-api4-image-context",
+    output(
+      service(
+        "image: {imagefile: alpine, context: [{source: ./a, src: ./b, target: /file, destination: /unused, dest: /other, user: guest, group: staff, perms: '755'}]}",
+      ),
+      ["services", "s", "build", "dockerfile_inline"],
+      'FROM alpine\nCOPY --chown=guest:staff --chmod=755 ["a","/file"]',
+    ),
+  ),
+  ...rows(
+    ["services", "*", "image", "context", "*"],
+    ["instructions"],
+    "lower-api4-image-context",
+    diagnostic(
+      service("image: {imagefile: alpine, context: [{source: ./a, target: /file, instructions: RUN true}]}"),
+      ["services", "s", "image", "context", 0, "instructions"],
+      "unsupported",
+    ),
+    "unsupported",
   ),
   ...rows(
     ["services", "*", "image", "steps", "*"],
     ["instructions", "group", "weight", "user"],
-    "lower-api4",
-    diagnostic(service("image: {steps: [{instructions: echo ok, group: build, weight: 1, user: root}]}"), [
-      "services",
-      "s",
-      "image",
-      "steps",
-      0,
-    ]),
-    "drop",
+    "lower-api4-image",
+    diagnostic(
+      service(
+        "image: {imagefile: alpine, steps: [{instructions: RUN echo ok, group: build, weight: 1, user: root}]}",
+      ),
+      ["services", "s", "image", "steps"],
+      "unsupported",
+    ),
+    "unsupported",
   ),
   ...["mounts", "mount", "storage", "persistent-storage", "appMount", "appmount", "app-mount"].flatMap(
     (key) => {
@@ -162,10 +211,8 @@ export const nestedDispositions: readonly DispositionEntry[] = [
   ...rows(
     ["services", "*", "certs"],
     ["cert", "key"],
-    "lower-api4",
-    output(service("certs: {cert: cert.pem, key: key.pem}"), ["services", "s", "tls"], {
-      cert: { file: "cert.pem", key: "key.pem" },
-    }),
+    "lower-api4-certs",
+    output(service("certs: {cert: cert.pem, key: key.pem}"), ["services", "s", "tls"], { cert: true }),
   ),
   ...rows(
     ["services", "*", "security"],
@@ -176,7 +223,7 @@ export const nestedDispositions: readonly DispositionEntry[] = [
         "security: {ca: a.pem, cas: b.pem, certificate-authority: c.pem, certificate-authorities: d.pem}",
       ),
       ["services", "s", "tls"],
-      { ca: { certs: ["a.pem", "b.pem", "c.pem", "d.pem"] } },
+      { cert: true, ca: { certs: ["a.pem", "b.pem", "c.pem", "d.pem"] } },
     ),
   ),
   ...rows(

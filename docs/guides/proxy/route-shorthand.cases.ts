@@ -31,10 +31,19 @@ export const cases: readonly GuideCase[] = [
         expect(configured.exitCode, configured.stdout).toBe(0);
         expect(JSON.parse(configured.stdout).result.value).toEqual(["mine.lndo.site"]);
 
-        yield* write(".lando.yml", `${shared}proxy:\n  web:\n    - app.lndo.site\n`);
-        const refused = yield* context.runCli("lando app:config:lint --format=json");
-        expect(refused.exitCode, refused.stdout).toBe(1);
-        expect(JSON.parse(refused.stdout).result.violations).toEqual([
+        const refusal = Effect.fnUntraced(function* (text: string) {
+          yield* write(".lando.yml", `${text}proxy:\n  web:\n    - app.lndo.site\n`);
+          const refused = yield* context.runCli("lando app:config:lint --format=json");
+          expect(refused.exitCode, refused.stdout).toBe(1);
+          return JSON.parse(refused.stdout).result.violations;
+        });
+        // Only Lando 3 reads this file as it is. With `lando: "^4"`, the map is a mistake in a Lando 4 file.
+        expect(yield* refusal(shared)).toEqual([
+          expect.objectContaining({
+            suggestion: expect.stringContaining("app:config:translate --from lando3"),
+          }),
+        ]);
+        expect(yield* refusal(`lando: "^4"\n${shared}`)).toEqual([
           expect.objectContaining({
             path: ["proxy"],
             suggestion: expect.stringContaining("services.<name>.routes"),

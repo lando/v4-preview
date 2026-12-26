@@ -1,5 +1,8 @@
+import { join } from "node:path";
+import { LANDOFILE_LAYER_POSITIONS } from "@lando/landofile/layers";
+import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigTranslateError } from "@lando/sdk/errors";
-import { type ConfigTranslateDocument, ConfigTranslateSourceId, type PortablePath } from "@lando/sdk/schema";
+import { type ConfigTranslateDocument, ConfigTranslateSourceId, PortablePath } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { layerForSourcePath } from "./app-config-translate-document-set.ts";
 import { mediaTypeForSourcePath, resolveContainedSourcePath } from "./app-config-translate-sources.ts";
@@ -55,4 +58,34 @@ export const readTranslateDocuments = Effect.fnUntraced(function* (
     });
   }
   return documents;
+});
+
+const ROOT_LANDOFILES = [
+  ...LANDOFILE_LAYER_POSITIONS.map(({ basename }) => `${basename}.yml`),
+  ".lando.recipe.yml",
+];
+
+/** Stop when a Landofile of the app was skipped, because nobody can say which version it is for. */
+export const rejectUnreadLandofiles = Effect.fnUntraced(function* (
+  appRoot: string,
+  documents: ReadonlyArray<ConfigTranslateDocument>,
+): Effect.fn.Return<void, ConfigTranslateError> {
+  for (const file of ROOT_LANDOFILES) {
+    if (documents.some(({ path }) => path === file)) continue;
+    if (!(yield* Effect.promise(() => Bun.file(join(appRoot, file)).exists()))) continue;
+    yield* resolveContainedSourcePath(appRoot, PortablePath.make(file)).pipe(
+      mapFailures(
+        (cause) =>
+          new ConfigTranslateError({
+            message: `${file} is a link to a file outside the app, which conversion doesn't read.`,
+            cause,
+            remediation: `Replace ${file} with a copy of the file it links to, then run the command again.`,
+          }),
+      ),
+    );
+    return yield* new ConfigTranslateError({
+      message: `${file} is larger than 1 MiB, so Lando didn't read it.`,
+      remediation: `Make ${file} at most 1 MiB, then run the command again.`,
+    });
+  }
 });

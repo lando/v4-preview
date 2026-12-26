@@ -121,6 +121,10 @@ export interface Lando3TranslatorPorts {
 
 export type Lando3ServiceFacts = {
   readonly versions: readonly string[];
+  /** The version an unversioned type runs. */
+  readonly defaultVersion?: string;
+  /** The release `lts` runs. */
+  readonly lts?: string;
   readonly listener?: { readonly port: number; readonly variable?: string };
   readonly httpPort?: number;
   readonly appMountTarget?: string;

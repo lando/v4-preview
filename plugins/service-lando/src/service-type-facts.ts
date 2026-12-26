@@ -8,18 +8,19 @@ import { APP_MOUNT_TARGET as COMPOSE_APP_MOUNT } from "./services/compose.ts";
 import { DESKTOP_LISTENER } from "./services/desktop.ts";
 import { APP_MOUNT_TARGET as DOTNET_APP_MOUNT, DOTNET_LISTENER } from "./services/dotnet.ts";
 import { ELASTICSEARCH_LISTENER } from "./services/elasticsearch.ts";
+import { NODE_RELEASES } from "./services/generated/node-releases.ts";
 import { GO_LISTENER } from "./services/go.ts";
 import { APP_MOUNT_TARGET as LANDO_APP_MOUNT } from "./services/lando.ts";
 import { LOCALSTACK_LISTENER } from "./services/localstack.ts";
 import { MAILHOG_LISTENER } from "./services/mailhog.ts";
 import { MAILPIT_LISTENER } from "./services/mailpit.ts";
-import { MARIADB_CONFIG_TARGET, MARIADB_LISTENER } from "./services/mariadb.ts";
+import { MARIADB_CONFIG_TARGET, MARIADB_DEFAULT_VERSION, MARIADB_LISTENER } from "./services/mariadb.ts";
 import { MEILISEARCH_LISTENER } from "./services/meilisearch.ts";
 import { MEMCACHED_LISTENER } from "./services/memcached.ts";
 import { MINIO_LISTENER } from "./services/minio.ts";
-import { MONGODB_CONFIG_TARGET, MONGODB_LISTENER } from "./services/mongodb.ts";
+import { MONGODB_CONFIG_TARGET, MONGODB_DEFAULT_VERSION, MONGODB_LISTENER } from "./services/mongodb.ts";
 import { MSSQL_LISTENER } from "./services/mssql.ts";
-import { MYSQL_CONFIG_TARGET, MYSQL_LISTENER } from "./services/mysql.ts";
+import { MYSQL_CONFIG_TARGET, MYSQL_DEFAULT_VERSION, MYSQL_LISTENER } from "./services/mysql.ts";
 import { APP_MOUNT_TARGET as NGINX_APP_MOUNT, NGINX_LISTENER } from "./services/nginx.ts";
 import { APP_MOUNT_TARGET as NODE_APP_MOUNT, NODE_LISTENER } from "./services/node.ts";
 import { OPENSEARCH_LISTENER } from "./services/opensearch.ts";
@@ -28,10 +29,10 @@ import { phpComposerFacts } from "./services/php-prerequisites.ts";
 import { PHP_CONFIG_FILE_PATH } from "./services/php-settings.ts";
 import { PHP_LISTENERS } from "./services/php-via.ts";
 import { PHPMYADMIN_LISTENER } from "./services/phpmyadmin.ts";
-import { POSTGRES_CONFIG_TARGET, POSTGRES_LISTENER } from "./services/postgres.ts";
+import { POSTGRES_CONFIG_TARGET, POSTGRES_DEFAULT_VERSION, POSTGRES_LISTENER } from "./services/postgres.ts";
 import { PYTHON_LISTENERS } from "./services/python.ts";
 import { MANAGEMENT_PORT, RABBITMQ_LISTENER } from "./services/rabbitmq.ts";
-import { REDIS_LISTENER } from "./services/redis.ts";
+import { REDIS_DEFAULT_VERSION, REDIS_LISTENER } from "./services/redis.ts";
 import { RUBY_LISTENERS } from "./services/ruby.ts";
 import { SOLR_CONFIG_TARGET, SOLR_LISTENER } from "./services/solr.ts";
 import {
@@ -93,6 +94,10 @@ export const listenerContracts = (): Readonly<Record<string, ListenerContract>> 
 
 export type ServiceTypeFacts = {
   readonly versions: readonly string[];
+  /** The version an unversioned type runs. */
+  readonly defaultVersion?: string;
+  /** The release `lts` runs. */
+  readonly lts?: string;
   readonly listener?: { readonly port: number; readonly variable?: string };
   readonly httpPort?: number;
   readonly appMountTarget?: string;
@@ -126,15 +131,31 @@ export const buildServiceTypeFacts = (
     localstack: http(LOCALSTACK_LISTENER),
     mailhog: { listener: MAILHOG_LISTENER, httpPort: MAILPIT_WEB_PORT },
     mailpit: { listener: MAILPIT_LISTENER, httpPort: MAILPIT_WEB_PORT },
-    mariadb: { listener: MARIADB_LISTENER, configTargets: { server: MARIADB_CONFIG_TARGET } },
+    mariadb: {
+      listener: MARIADB_LISTENER,
+      defaultVersion: MARIADB_DEFAULT_VERSION,
+      configTargets: { server: MARIADB_CONFIG_TARGET },
+    },
     meilisearch: http(MEILISEARCH_LISTENER),
     memcached: { listener: MEMCACHED_LISTENER },
     minio: http(MINIO_LISTENER),
-    mongodb: { listener: MONGODB_LISTENER, configTargets: { server: MONGODB_CONFIG_TARGET } },
+    mongodb: {
+      listener: MONGODB_LISTENER,
+      defaultVersion: MONGODB_DEFAULT_VERSION,
+      configTargets: { server: MONGODB_CONFIG_TARGET },
+    },
     mssql: { listener: MSSQL_LISTENER },
-    mysql: { listener: MYSQL_LISTENER, configTargets: { server: MYSQL_CONFIG_TARGET } },
+    mysql: {
+      listener: MYSQL_LISTENER,
+      defaultVersion: MYSQL_DEFAULT_VERSION,
+      configTargets: { server: MYSQL_CONFIG_TARGET },
+    },
     nginx: { ...http(NGINX_LISTENER), appMountTarget: NGINX_APP_MOUNT },
-    node: { ...http(NODE_LISTENER), appMountTarget: NODE_APP_MOUNT },
+    node: {
+      ...http(NODE_LISTENER),
+      appMountTarget: NODE_APP_MOUNT,
+      lts: String(NODE_RELEASES.findLast(({ lts }) => lts !== null)?.major),
+    },
     opensearch: http(OPENSEARCH_LISTENER),
     php: {
       ...http(PHP_LISTENER),
@@ -144,10 +165,14 @@ export const buildServiceTypeFacts = (
     },
     adminer: { listener: ADMINER_LISTENER, httpPort: ADMINER_LISTENER.port },
     phpmyadmin: { listener: PHPMYADMIN_LISTENER, httpPort: PHPMYADMIN_LISTENER.port },
-    postgres: { listener: POSTGRES_LISTENER, configTargets: { server: POSTGRES_CONFIG_TARGET } },
+    postgres: {
+      listener: POSTGRES_LISTENER,
+      defaultVersion: POSTGRES_DEFAULT_VERSION,
+      configTargets: { server: POSTGRES_CONFIG_TARGET },
+    },
     python: { ...http(PYTHON_LISTENERS.none), appMountTarget: LANGUAGE_APP_MOUNT },
     rabbitmq: { listener: RABBITMQ_LISTENER, httpPort: MANAGEMENT_PORT },
-    redis: { listener: REDIS_LISTENER },
+    redis: { listener: REDIS_LISTENER, defaultVersion: REDIS_DEFAULT_VERSION },
     ruby: { ...http(RUBY_LISTENERS.none), appMountTarget: LANGUAGE_APP_MOUNT },
     solr: { ...http(SOLR_LISTENER), configTargets: { dir: SOLR_CONFIG_TARGET } },
     static: { ...http(STATIC_LISTENER), appMountTarget: STATIC_APP_MOUNT },

@@ -1,6 +1,7 @@
 import { LandofileLoadFailure } from "@lando/sdk/errors";
 import type { ParsedPendingSite } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
+import { checkCanonicalLandofile } from "./canonical-check.ts";
 import { captureCompilationContext } from "./compilation.ts";
 import { createIncludeResolutionSession, publishIncludeProposals } from "./include-session.ts";
 import { LANDOFILE_LAYER_POSITIONS, type PresentLandofileLayer } from "./layers.ts";
@@ -92,7 +93,7 @@ export const loadAuthoredDocuments = Effect.fn("Landofile.loadDocuments")(functi
   );
   const compiled = yield* finalizeLandofile(context.file, document, {
     ...context,
-    rootDocuments,
+    dialect: { appRoot: context.appRoot, documents: rootDocuments, inputs, checkCanonicalLandofile },
     env: compilationContext.env,
     pendingSites,
     recorder,

@@ -47,7 +47,8 @@ const ARTIFACTS = {
   "11.4": "mariadb:11.4",
   "11.8": "mariadb:11.8",
 } as const;
-const DEFAULT_IMAGE = ARTIFACTS["11.4"];
+export const MARIADB_DEFAULT_VERSION = "11.4";
+const DEFAULT_IMAGE = ARTIFACTS[MARIADB_DEFAULT_VERSION];
 export const MARIADB_LISTENER = {
   port: 3306,
   variables: ["MYSQL_TCP_PORT"],

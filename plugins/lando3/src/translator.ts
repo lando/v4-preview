@@ -1,6 +1,7 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigTranslateError } from "@lando/sdk/errors";
 import {
+  configTranslateOutputServices,
   decodeLandofileAuthoringLayer,
   isPlainRecord,
   landofileLayerRank,
@@ -8,9 +9,10 @@ import {
 } from "@lando/sdk/landofile";
 import type {
   ConfigTranslateDetectInput,
-  ConfigTranslateDocument,
+  ConfigTranslateDocumentSetInput,
   ConfigTranslateInput,
   ConfigTranslateResult,
+  ConfigTranslateSourceId,
   LandofileLayer,
 } from "@lando/sdk/schema";
 import { LandofileAuthoringFragment, LandofileAuthoringFragmentNative, ServiceName } from "@lando/sdk/schema";
@@ -31,23 +33,29 @@ import type { ConfigTranslatorShape } from "@lando/sdk/services";
  * kind determines whether conversion is blocked.
  */
 import { Effect, Schema } from "effect";
-
+import { typeId } from "./catalog.ts";
 import { completeLando3CommitSet } from "./commit-set.ts";
+import { configSettingOf, withConfigSettings, withLando3Versions } from "./config-settings.ts";
 import {
   LANDO3_TRANSLATOR_ID,
+  type Lando3Source,
   type Lando3TranslatorPorts,
-  lando3SourceLayerOrder,
   lando3TargetLayer,
 } from "./contract.ts";
-import { detectLando3, isAppRootLando3Layer, sourceLayerForDocument } from "./detect.ts";
+import { conversionScope } from "./conversion-scope.ts";
+import { detectLando3 } from "./detect.ts";
 import { dedupeDiagnostics, orderDiagnostics } from "./diagnostics.ts";
 import { foldToTargetLayers, legacyPrefixViews } from "./effective-views.ts";
+import { emptySectionDiagnostics } from "./empty-sections.ts";
 import { establishedRecipe } from "./established-recipe.ts";
+import { settingsNow } from "./established-variants.ts";
+import { readAppFiles } from "./file-dialects.ts";
 import { mergeLegacySources, mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { legacyReferenceDiagnostics } from "./legacy-references.ts";
 import { lowerAppNames } from "./lower-top-level.ts";
+import { mapping } from "./lowering-contract.ts";
 import { decodeLando3Landofile } from "./model.ts";
-import { withSourceLayouts } from "./output-layout.ts";
+import { type SourceMoves, withSourceLayouts } from "./output-layout.ts";
 import { recipeLayerOutputs } from "./recipe-layer-outputs.ts";
 import { type EstablishedLayer, lowerRecipeViews } from "./recipe-lowering.ts";
 import { recipePrefixFacts } from "./recipe-prefix-facts.ts";
@@ -64,31 +72,164 @@ const withoutAppName = (fragment: Readonly<Record<string, unknown>>): Readonly<R
   return rest;
 };
 
-const establishedLayers = (
-  fragments: ReadonlyArray<{ readonly layerId: LandofileLayer; readonly fragment: unknown }>,
-  layers: ReadonlyArray<ConfigTranslateDocument>,
-): ReadonlyArray<EstablishedLayer> =>
-  [...fragments]
-    .sort((left, right) => landofileLayerRank(left.layerId) - landofileLayerRank(right.layerId))
-    .flatMap((fragment): EstablishedLayer[] => {
-      if (!isPlainRecord(fragment.fragment)) return [];
-      return [
-        {
-          layer: fragment.layerId,
-          sourceIds: layers
-            .filter((document) => lando3TargetLayer(sourceLayerForDocument(document)) === fragment.layerId)
-            .map((document) => document.sourceId),
-          fragment: withoutAppName(fragment.fragment),
-        },
-      ];
-    });
+/** Convert these files on top of the Lando 4 files below them. */
+const convertFiles = Effect.fnUntraced(function* (
+  ports: Lando3TranslatorPorts,
+  input: ConfigTranslateDocumentSetInput,
+  sources: readonly Lando3Source[],
+  fallback: ConfigTranslateSourceId,
+): Effect.fn.Return<
+  { readonly result: ConfigTranslateResult; readonly moves: SourceMoves },
+  ConfigTranslateError
+> {
+  let lower: Readonly<Record<string, unknown>> = {};
+  const lowest = Math.min(...sources.map(({ layer }) => landofileLayerRank(lando3TargetLayer(layer))));
+  const established = yield* Effect.forEach(
+    input.currentLowerV4Fragments
+      .filter(({ layerId }) => landofileLayerRank(layerId) < lowest)
+      .toSorted((left, right) => landofileLayerRank(left.layerId) - landofileLayerRank(right.layerId)),
+    (entry) =>
+      Schema.decodeUnknownEffect(LandofileAuthoringFragment)(entry.fragment, {
+        onExcessProperty: "error",
+      }).pipe(
+        Effect.flatMap((value) =>
+          Schema.encodeEffect(LandofileAuthoringFragmentNative)(value, { onExcessProperty: "error" }),
+        ),
+        Effect.flatMap((value) => decodeLandofileAuthoringLayer(entry.layerId, value, lower)),
+        Effect.tap((value) =>
+          Effect.sync(() => {
+            lower = mergeLandofiles([lower, value]);
+          }),
+        ),
+        Effect.map(
+          (fragment): EstablishedLayer => ({
+            layer: entry.layerId,
+            fragment: withoutAppName(fragment),
+          }),
+        ),
+        mapFailures(
+          (cause) =>
+            new ConfigTranslateError({
+              message: "Invalid established Landofile fragment.",
+              cause,
+              remediation:
+                "Repair the established v4 Landofile fragment so it validates, then retry conversion.",
+            }),
+        ),
+      ),
+  );
+  const writable = new Set<LandofileLayer>(input.writableLayerIds);
+  const merged = mergeLegacySources(sources);
+  const prefixes = legacyPrefixViews(sources);
+  const establishedId = establishedRecipe(lower)?.provenance.id;
+  const versioned = withLando3Versions(
+    foldToTargetLayers(prefixes),
+    { recipeId: establishedId, settings: settingsNow(established.map(({ fragment }) => fragment)) },
+    ports,
+  );
+  const folded = versioned.views;
+  const lowered = yield* lowerRecipeViews(ports, folded, established);
+  const facts = new Map(
+    [...established.map(({ layer }) => layer), ...folded.map(({ targetLayer }) => targetLayer)].map(
+      (layer) => [layer, recipePrefixFacts(layer, established, lowered, ports.recipeOptions)] as const,
+    ),
+  );
+  const settled = withConfigSettings(folded, establishedId, ports.recipeOptions);
+  const authored = lowerServiceViews(settled.views, ports.serviceFacts, facts);
+  const decoded = decodeLando3Landofile(mergedToPlain(merged));
+
+  const planned = yield* recipeLayerOutputs(
+    settled.views,
+    lowered,
+    lowerAppNames(sources, writable),
+    established,
+    authored.prefixes,
+  );
+  const recipePresent = establishedId !== undefined || folded.some((view) => view.recipe !== undefined);
+  const diagnostics = [
+    ...topLevelDispositions(merged, fallback),
+    ...legacyReferenceDiagnostics(merged, fallback),
+    ...(recipePresent ? [] : orphanConfigDiagnostic(merged, fallback)),
+    ...emptySectionDiagnostics(prefixes, established, authored.prefixes),
+    ...planned.diagnostics,
+    ...versioned.diagnostics,
+    ...settled.diagnostics,
+    ...authored.diagnostics,
+    ...prefixes.flatMap(({ merged }) =>
+      unknownKeyDiagnostics(decodeLando3Landofile(mergedToPlain(merged)).ignoredKeys, merged, fallback),
+    ),
+    ...unknownKeyDiagnostics(decoded.ignoredKeys, merged, fallback),
+  ];
+
+  const { outputs, deletions } = completeLando3CommitSet(
+    sources,
+    planned.outputs,
+    diagnostics.some(({ kind }) => kind === "unsupported"),
+  );
+  const outputServices = configTranslateOutputServices(input.currentLowerV4Fragments, outputs);
+  const legacy = mergedToPlain(merged);
+  const authoredServices = isPlainRecord(legacy) && isPlainRecord(legacy.services) ? legacy.services : {};
+  const recipeSource = occurrencesAt(merged, ["recipe"]).at(-1)?.sourceId ?? fallback;
+  const expectations = [
+    ...authored.expectations,
+    ...[
+      ...new Set(
+        [...facts].flatMap(([layer, { services }]) =>
+          established.some((known) => known.layer === layer) ? [] : [...services.keys()],
+        ),
+      ),
+    ]
+      .filter((name) => !Object.hasOwn(authoredServices, name))
+      .map((name) => ({
+        _tag: "PersistedHome" as const,
+        sourceId: recipeSource,
+        keyPath: ["recipe"],
+        service: ServiceName.make(name),
+      })),
+  ].filter(({ service }) => outputServices.has(service));
+  const webServers = new Map<string, string[]>();
+  const addWebServer = (php: string, name: string) => {
+    const names = webServers.get(php) ?? [];
+    if (!names.includes(name)) webServers.set(php, [...names, name]);
+  };
+  for (const { nginxFrontends } of facts.values())
+    for (const [php, names] of nginxFrontends) for (const name of names) addWebServer(php, name);
+  for (const { fragment } of authored.prefixes)
+    for (const [name, service] of Object.entries(mapping(fragment.services))) {
+      const { backend, type } = mapping(service);
+      if (typeId(type) === "nginx" && typeof backend === "string") addWebServer(backend, name);
+    }
+  const moves: SourceMoves = {
+    webServers,
+    configSetting: configSettingOf(folded, establishedId, ports.recipeOptions),
+    renames: new Map(
+      authored.prefixes.map(({ targetLayer, legacyNames }) => [
+        targetLayer,
+        new Map(
+          [...legacyNames].flatMap(([name, [legacy]]) => (legacy === undefined ? [] : [[legacy, name]])),
+        ),
+      ]),
+    ),
+  };
+  return { result: { outputs, diagnostics, deletions, expectations }, moves };
+});
+
+/** Lando 4's php type has no default version of its own. The recipes' default is the one Lando 4 suggests. */
+const withPhpDefault = (ports: Lando3TranslatorPorts): Lando3TranslatorPorts => {
+  const { php } = ports.serviceFacts;
+  const defaultVersion = ports.recipeOptions.get("lamp")?.defaults.php;
+  return php === undefined || typeof defaultVersion !== "string"
+    ? ports
+    : { ...ports, serviceFacts: { ...ports.serviceFacts, php: { ...php, defaultVersion } } };
+};
 
 /**
  * Builds the frontend over host-supplied ports. Recipe decomposition arrives
  * this way so the package never grows a second recipe expansion, and redaction
  * arrives this way so a host can widen it with values only the host knows.
  */
-export const makeLando3ConfigTranslator = (ports: Lando3TranslatorPorts): ConfigTranslatorShape => {
+export const makeLando3ConfigTranslator = (host: Lando3TranslatorPorts): ConfigTranslatorShape => {
+  const ports = withPhpDefault(host);
   return {
     id: LANDO3_TRANSLATOR_ID,
     summary: "Lando 3 Landofile set decoder.",
@@ -108,126 +249,26 @@ export const makeLando3ConfigTranslator = (ports: Lando3TranslatorPorts): Config
         );
       }
 
-      const layers = input.documents.filter(isAppRootLando3Layer);
-      let lower: Readonly<Record<string, unknown>> = {};
-      const lowerFragments = yield* Effect.forEach(
-        input.currentLowerV4Fragments.toSorted(
-          (left, right) => landofileLayerRank(left.layerId) - landofileLayerRank(right.layerId),
-        ),
-        (entry) =>
-          Schema.decodeUnknownEffect(LandofileAuthoringFragment)(entry.fragment, {
-            onExcessProperty: "error",
-          }).pipe(
-            Effect.flatMap((value) =>
-              Schema.encodeEffect(LandofileAuthoringFragmentNative)(value, { onExcessProperty: "error" }),
-            ),
-            Effect.flatMap((value) => decodeLandofileAuthoringLayer(entry.layerId, value, lower)),
-            Effect.tap((value) =>
-              Effect.sync(() => {
-                lower = mergeLandofiles([lower, value]);
-              }),
-            ),
-            Effect.map((fragment) => ({ layerId: entry.layerId, fragment })),
-            mapFailures(
-              (cause) =>
-                new ConfigTranslateError({
-                  message: "Invalid established Landofile fragment.",
-                  cause,
-                  remediation:
-                    "Repair the established v4 Landofile fragment so it validates, then retry conversion.",
-                }),
-            ),
-          ),
-      );
-      const established = establishedLayers(lowerFragments, layers);
-      const establishedTargets = new Set(established.map((layer) => layer.layer));
-      const lastRank =
-        input.mode === "full"
-          ? Number.POSITIVE_INFINITY
-          : Math.max(...input.writableLayerIds.map(landofileLayerRank));
-      const legacyLayers = layers.filter((document) => {
-        const layer = lando3TargetLayer(sourceLayerForDocument(document));
-        return landofileLayerRank(layer) <= lastRank && !establishedTargets.has(layer);
-      });
-      const sources = yield* Effect.forEach(legacyLayers, parseSource(ports));
-      const merged = mergeLegacySources(sources);
-      const prefixes = legacyPrefixViews(sources);
-      const folded = foldToTargetLayers(prefixes);
-      const lowered = yield* lowerRecipeViews(ports, folded, established);
-      const facts = new Map(
-        folded.map(
-          ({ targetLayer }) => [targetLayer, recipePrefixFacts(targetLayer, established, lowered)] as const,
-        ),
-      );
-      const authored = lowerServiceViews(folded, ports.serviceFacts, (layer) => facts.get(layer));
-      const decoded = decodeLando3Landofile(mergedToPlain(merged));
-
-      const writable = new Set<LandofileLayer>(input.writableLayerIds);
-      const planned = yield* recipeLayerOutputs(
-        folded,
-        lowered,
-        lowerAppNames(sources, writable),
-        established,
-        authored.prefixes,
-      );
-      const missing = planned.required.filter((layer) => !writable.has(layer));
-      if (input.mode === "single-layer" && missing.length > 0) {
-        return yield* Effect.fail(
-          translateError(
-            "The conversion needs edits outside the writable layers.",
-            `This layer's conversion also needs edits to ${missing.join(", ")}; run the full conversion instead of --file.`,
-          ),
-        );
-      }
-      const { outputs, deletions } = completeLando3CommitSet(input, planned.outputs);
-
-      const fallback = layers[0]?.sourceId;
-      if (fallback === undefined) {
-        return { outputs: [], diagnostics: [], deletions: [] };
-      }
-
-      const ranks = new Map(sources.map((source) => [source.sourceId, lando3SourceLayerOrder(source.layer)]));
-      const recipePresent =
-        establishedRecipe(lower) !== undefined || folded.some((view) => view.recipe !== undefined);
-      const diagnostics = orderDiagnostics(
-        dedupeDiagnostics([
-          ...topLevelDispositions(merged, fallback),
-          ...legacyReferenceDiagnostics(merged, fallback),
-          ...(recipePresent ? [] : orphanConfigDiagnostic(merged, fallback)),
-          ...planned.diagnostics,
-          ...authored.diagnostics,
-          ...prefixes.flatMap(({ merged }) =>
-            unknownKeyDiagnostics(decodeLando3Landofile(mergedToPlain(merged)).unknownKeys, merged, fallback),
-          ),
-          ...unknownKeyDiagnostics(decoded.unknownKeys, merged, fallback),
-        ]),
-        (sourceId) => ranks.get(sourceId) ?? 0,
-      );
-
-      const outputServices = new Set(
-        outputs.flatMap(({ fragment }) =>
-          isPlainRecord(fragment) && isPlainRecord(fragment.services) ? Object.keys(fragment.services) : [],
-        ),
-      );
-      const legacy = mergedToPlain(merged);
-      const authoredServices = isPlainRecord(legacy) && isPlainRecord(legacy.services) ? legacy.services : {};
-      const recipeSource = occurrencesAt(merged, ["recipe"]).at(-1)?.sourceId ?? fallback;
-      const expectations = [
-        ...authored.expectations,
-        ...[...new Set([...facts.values()].flatMap(({ services }) => [...services.keys()]))]
-          .filter((name) => !Object.hasOwn(authoredServices, name))
-          .map((name) => ({
-            _tag: "PersistedHome" as const,
-            sourceId: recipeSource,
-            keyPath: ["recipe"],
-            service: ServiceName.make(name),
-          })),
-      ].filter(({ service }) => outputServices.has(service));
+      const files = yield* readAppFiles(input.documents);
+      const { convert, notes } = yield* conversionScope(files, input);
+      const [first] = convert;
+      if (first === undefined) return { outputs: [], diagnostics: notes, deletions: [] };
+      const sources = yield* Effect.forEach(convert, ({ document }) => parseSource(ports)(document));
+      const { result, moves } = yield* convertFiles(ports, input, sources, first.document.sourceId);
+      const ranks = new Map(files.map(({ document }, index) => [document.sourceId, index]));
       return {
-        outputs: withSourceLayouts(outputs, legacyLayers, diagnostics),
-        diagnostics,
-        deletions,
-        expectations,
+        ...result,
+        outputs: withSourceLayouts(
+          result.outputs,
+          convert.map(({ document }) => document),
+          // Another file's settings can make a setting mean nothing that this one uses.
+          dedupeDiagnostics(result.diagnostics),
+          moves,
+        ),
+        diagnostics: orderDiagnostics(
+          dedupeDiagnostics([...notes, ...result.diagnostics]),
+          (sourceId) => ranks.get(sourceId) ?? 0,
+        ),
       };
     }),
   };

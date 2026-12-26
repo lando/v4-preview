@@ -128,7 +128,8 @@ export const toMergedValue = (args: {
   return visit(args.document.value, []);
 };
 
-const mergeValue = (
+/** Lando 3's own merge: mappings merge deeply, sequences join, anything else is replaced by `fresh`. */
+export const mergeValue = (
   old: MergedLegacyValue | undefined,
   fresh: MergedLegacyValue | undefined,
 ): MergedLegacyValue | undefined => {

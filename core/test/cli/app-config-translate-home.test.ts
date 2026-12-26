@@ -46,7 +46,12 @@ test.each([
 
     if (result.mode !== "preview") throw new Error("Expected preview");
     expect(result.targets.map(({ layer }) => layer)).toEqual(["canonical"]);
-    expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([]);
+    // Versions, database logins, and what the app's own files need get their own notes.
+    expect(
+      result.diagnostics.filter(
+        ({ kind, message }) => kind === "needs-review" && message.includes("home directory"),
+      ),
+    ).toEqual([]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -88,11 +93,12 @@ test.each([
     // Then
     expect(result.mode).toBe("preview");
     if (result.mode !== "preview") throw new Error("Expected preview");
-    expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual(
-      needsReview
+    expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([
+      expect.objectContaining({ remediation: expect.stringContaining("services.database.creds") }),
+      ...(needsReview
         ? [expect.objectContaining({ remediation: expect.stringContaining("services.database.home.path") })]
-        : [],
-    );
+        : []),
+    ]);
     const json = Schema.encodeSync(AppConfigTranslateResultSchema)(result);
     expect(JSON.parse(JSON.stringify(json))).toMatchObject({
       mode: "preview",

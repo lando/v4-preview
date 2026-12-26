@@ -74,6 +74,26 @@ const askingOrder = (result: Awaited<ReturnType<typeof translate>>, task: string
     ),
     task,
   );
+test("locates a legacy non-forwarded option and an unusable task description", async () => {
+  const result = await translate(
+    "tooling:\n  php:\n    cmd: php\n    description: [not, text]\n    options:\n      format: {passthrough: false}\n",
+  );
+  expect(
+    result.diagnostics.filter(({ keyPath }) => keyPath.length > 3 || keyPath[2] === "description"),
+  ).toEqual([
+    expect.objectContaining({
+      kind: "dropped",
+      keyPath: ["tooling", "php", "description"],
+      span: expect.objectContaining({ start: expect.objectContaining({ line: 4 }) }),
+    }),
+    expect.objectContaining({
+      kind: "needs-review",
+      keyPath: ["tooling", "php", "options", "format", "passthrough"],
+      span: expect.objectContaining({ start: expect.objectContaining({ line: 6 }) }),
+    }),
+  ]);
+});
+
 const deployOptions = (...options: ReadonlyArray<string>) =>
   ["tooling:", "  deploy:", "    service: web", "    cmd: /app/deploy.sh", "    options:"]
     .concat(options.map((option) => `      ${option}`))
@@ -136,7 +156,6 @@ describe("tooling", () => {
     });
     expect(summary(result)).toEqual([
       "generated tooling.git.cmd",
-      "needs-review services.appserver.type",
       "generated tooling.git",
       "generated tooling.drush",
       "needs-review tooling.test.cmd",
@@ -201,7 +220,6 @@ describe("tooling", () => {
       },
     });
     expect(summary(result)).toEqual([
-      "needs-review services.appserver.type",
       "needs-review tooling.word.options",
       "dropped tooling.word.options.word.alias.1",
       "dropped tooling.word.options.env.default",
@@ -612,14 +630,16 @@ describe("tooling", () => {
     );
     // Then
     expect(section(result, "tooling")).toEqual({
-      fmt: { service: "web", cmd: "docker inspect -f '{{{{.Id}}' $NAME $HOME $1", wrapper: true },
+      fmt: { service: "web", cmd: "docker inspect -f '{{{{.Id}}' $${NAME} $HOME $${1}", wrapper: true },
+      dflt: { service: "web", cmd: "echo $${1:-core}", wrapper: true },
+      glued: { service: "web", cmd: "echo $${NAME}_x", wrapper: true },
     });
     expect(summary(result)).toEqual([
       "generated tooling.fmt",
-      "rewritten tooling.fmt.cmd",
       "needs-review tooling.fmt.cmd",
-      "unsupported tooling.dflt.cmd",
-      "unsupported tooling.glued.cmd",
+      "generated tooling.dflt",
+      "needs-review tooling.dflt.cmd",
+      "generated tooling.glued",
     ]);
   });
 
@@ -707,7 +727,6 @@ describe("events", () => {
       "post-restart": [{ cmd: "drush cr", service: "appserver" }],
     });
     expect(summary(result)).toEqual([
-      "needs-review services.appserver.type",
       "generated tooling.db-import",
       "generated events.pre-start.0",
       "needs-review events.pre-start.0",
@@ -800,7 +819,6 @@ describe("events", () => {
     );
     // Then
     expect(summary(result)).toEqual([
-      "needs-review services.appserver.type",
       "dropped events.pre-uninstall",
       "dropped events.post-db-import",
       "dropped events.post-pull",

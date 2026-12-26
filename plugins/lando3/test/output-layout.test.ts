@@ -196,6 +196,49 @@ proxy:
   });
 });
 
+test("a comment stays on a setting that has another name now, with its blank line", async () => {
+  const { comments } = await layoutOf(
+    {
+      ".lando.yml": `name: shop
+services:
+  web:
+    type: php:8.3
+
+    # the files
+    config:
+      # memory
+      php: php.ini
+      # the site
+      vhosts: site.conf
+
+    # secure
+    ssl: true
+    # is it up
+    healthcheck: curl localhost
+  database:
+    type: mysql:8.0
+    # tuning
+    config:
+      # buffers
+      database: my.cnf
+# not the vendor folder
+excludes: [vendor]
+`,
+    },
+    "canonical",
+  );
+  expect(Object.fromEntries(comments)).toEqual({
+    "services.web.configFiles": { above: ["", "# the files"] },
+    "services.web.configFiles.php": { above: ["# memory"] },
+    "services.web.mounts.0": { above: ["# the site"] },
+    "services.web.tls": { above: ["", "# secure"] },
+    "services.web.readiness": { above: ["# is it up"] },
+    "services.database.configFiles": { above: ["# tuning"] },
+    "services.database.configFiles.server": { above: ["# buffers"] },
+    "services.web.appMount.excludes": { above: ["# not the vendor folder"] },
+  });
+});
+
 test("comments from the recipe file join the dist output", async () => {
   const { comments } = await layoutOf(
     {
@@ -208,7 +251,7 @@ test("comments from the recipe file join the dist output", async () => {
   );
   expect(comments).toEqual([
     ["services", { above: ["# from dist", "# from recipe"] }],
-    ["services.cache", { above: ["# not a number", "# any"] }],
+    ["services.cache.ports", { above: ["# not a number"], inline: "# any" }],
   ]);
 });
 
@@ -248,6 +291,29 @@ test("lays out a near-limit file of comments and moved steps without a multi-sec
     })),
   );
 }, 30_000);
+
+test("a route keeps its own comment when another one to its address goes", async () => {
+  const { fragment, comments } = await layoutOf(
+    {
+      ".lando.yml": `name: shop
+services:
+  web:
+    type: php:8.3
+proxy:
+  web:
+    # the old admin port
+    - shop.lndo.site:4000
+    # the shop itself
+    - shop.lndo.site:3000
+`,
+    },
+    "canonical",
+  );
+  expect(fragment).toMatchObject({
+    services: { web: { routes: [{ hostname: "shop.lndo.site", endpoint: 3000 }] } },
+  });
+  expect(comments).toEqual([["services.web.routes.0", { above: ["# the shop itself"] }]]);
+});
 
 test("comments stay with the secrets and configs a Compose block reads", async () => {
   const { fragment, comments } = await layoutOf(

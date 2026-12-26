@@ -17,7 +17,7 @@ const failures = [
     canonicalFile: "/app/.lando.yml",
     conflictingLayer: "/app/.lando.local.yml",
     message: "Legacy layer .lando.local.yml",
-    remediation: "Run `lando app:config:translate --from lando3 --file .lando.local.yml --write`.",
+    remediation: "Run `lando app:config:translate --from lando3 --write`.",
   }),
 ];
 

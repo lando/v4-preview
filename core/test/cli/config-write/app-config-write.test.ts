@@ -306,7 +306,7 @@ describe("app config canonical write target", () => {
     const layers = [
       [".lando.base.ts", 'export default { name: "base" };\n'],
       [".lando.dist.yml", "name: dist\n"],
-      [".lando.local.ts", 'export default { recipe: "node" };\n'],
+      [".lando.local.ts", 'export default { "x-local": "node" };\n'],
       [".lando.user.yml", "x-user: true\n"],
     ] as const;
     for (const [file, content] of layers) await writeFile(join(dir, file), content, "utf8");

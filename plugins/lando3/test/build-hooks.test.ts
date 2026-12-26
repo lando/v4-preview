@@ -1,177 +1,79 @@
-import { describe, expect, it } from "bun:test";
-import { LEGACY_TAGGED, type LegacyTagged } from "@lando/sdk/landofile";
-import { lowerBuildHooks } from "../src/build-hooks.ts";
-import { type ServiceLoweringContext, emptyPatch } from "../src/lowering-contract.ts";
+import { expect, test } from "bun:test";
+import { createRedactor } from "@lando/sdk/secrets";
+import { Effect } from "effect";
+import { mapping } from "../src/lowering-contract.ts";
+import { document, documentSet, fakeDecomposers } from "./fixtures/fake-decomposers.ts";
+import { makeTestTranslator } from "./fixtures/test-ports.ts";
 
-const ctx: ServiceLoweringContext = {
-  serviceFacts: {},
-  serviceName: "appserver",
-  keyPath: ["services", "appserver"],
-  fallbackSourceId: "canonical",
-  occurrenceAt: () => undefined,
-  topLevel: { excludes: [], includes: [] },
+const convert = async (hooks: Readonly<Record<string, unknown>>) => {
+  const translator = makeTestTranslator({
+    decomposers: fakeDecomposers().decomposers,
+    redactor: createRedactor("secrets"),
+  });
+  const { outputs, diagnostics } = await Effect.runPromise(
+    translator.translate(
+      documentSet([
+        document(".lando.yml", JSON.stringify({ services: { web: { type: "node:22", ...hooks } } })),
+      ]),
+    ),
+  );
+  return {
+    build: mapping(mapping(mapping(outputs[0]?.fragment).services).web).build,
+    notes: diagnostics.map(({ kind, message }) => `${kind}: ${message}`),
+  };
 };
+const root = (...runs: readonly string[]) => runs.map((run) => ({ run, user: "root" }));
 
-describe("lowerBuildHooks", () => {
-  it("sends root build hooks to the image, build hooks to the prepare job, and run hooks to the service, root before user and internal before authored", () => {
-    // Given
-    const service = {
-      build: ["user build 1", "user build 2"],
-      build_internal: ["internal build 1", "internal build 2"],
-      build_as_root: ["root build 1", "root build 2"],
-      build_as_root_internal: ["internal root build 1", "internal root build 2"],
-      run: ["user run 1", "user run 2"],
-      run_internal: ["internal run 1", "internal run 2"],
-      run_as_root: ["root run 1", "root run 2"],
-      run_as_root_internal: ["internal root run 1", "internal root run 2"],
-    };
-    // When
-    const result = lowerBuildHooks(service, ctx, { meUser: "www-data" });
-    // Then
-    expect(result.patch.build).toEqual({
-      artifact: [
-        { run: "internal root build 1", user: "root" },
-        { run: "internal root build 2", user: "root" },
-        { run: "root build 1", user: "root" },
-        { run: "root build 2", user: "root" },
-      ],
-      prepare: [
-        { run: "internal build 1", user: "www-data" },
-        { run: "internal build 2", user: "www-data" },
-        { run: "user build 1", user: "www-data" },
-        { run: "user build 2", user: "www-data" },
-      ],
-      app: [
-        { run: "internal root run 1", user: "root" },
-        { run: "internal root run 2", user: "root" },
-        { run: "root run 1", user: "root" },
-        { run: "root run 2", user: "root" },
-        { run: "internal run 1", user: "www-data" },
-        { run: "internal run 2", user: "www-data" },
-        { run: "user run 1", user: "www-data" },
-        { run: "user run 2", user: "www-data" },
-      ],
-    });
-    expect(result.diagnostics).toEqual([
-      expect.objectContaining({ kind: "needs-review", keyPath: [...ctx.keyPath, "build"] }),
-    ]);
-    expect(result.blocked).toBeUndefined();
+test("a root build step that reads the project runs in the service, with the ones after it", async () => {
+  const { build, notes } = await convert({
+    build_as_root: ["apt-get update", "cp /app/my.ini /etc/", "echo done"],
+    build: ["npm ci"],
+    run_as_root: ["id"],
   });
-
-  it("marks run-only hooks rewritten, because Lando 3 also ran them after start", () => {
-    // Given / When
-    const result = lowerBuildHooks({ run_as_root: "root run", run: "run" }, ctx, { meUser: "www-data" });
-    // Then
-    expect(result.patch.build).toEqual({
-      app: [
-        { run: "root run", user: "root" },
-        { run: "run", user: "www-data" },
-      ],
-    });
-    expect(result.diagnostics).toEqual([
-      expect.objectContaining({ kind: "rewritten", keyPath: [...ctx.keyPath, "build"] }),
-    ]);
+  // Lando 3 ran build_as_root before build, and both before run_as_root.
+  expect(build).toEqual({
+    artifact: root("apt-get update"),
+    app: [...root("cp /app/my.ini /etc/", "echo done"), { run: "npm ci" }, ...root("id")],
   });
+  expect(notes).toEqual([expect.stringContaining("what it makes: cp /app/my.ini /etc/, echo done, npm ci.")]);
+});
 
-  it.each([{}, { meUser: "" }])(
-    "omits user on non-root steps when no nonempty user is supplied: %j",
-    (options) => {
-      // Given
-      const service = { build_as_root: "root build", build: "build", run_as_root: "root run", run: "run" };
-      // When
-      const result = lowerBuildHooks(service, ctx, options);
-      // Then
-      expect(result.patch.build).toStrictEqual({
-        artifact: [{ run: "root build", user: "root" }],
-        prepare: [{ run: "build" }],
-        app: [{ run: "root run", user: "root" }, { run: "run" }],
-      });
-    },
-  );
-
-  it("preserves multiline strings when an empty internal phase precedes them", () => {
-    // Given
-    const command = "printf 'hello\\n'\n  printf 'world\\n'\n";
-    // When
-    const result = lowerBuildHooks({ build_internal: [], build: [command] }, ctx, {});
-    // Then
-    expect(result.patch.build).toEqual({ prepare: [{ run: command }] });
+test("a step that reads the project moves every later hook, not only the ones beside it", async () => {
+  const { build, notes } = await convert({
+    build_as_root_internal: ["cp /app/tool /usr/local/bin/tool"],
+    build_as_root: ["tool --setup"],
+    build_internal: ["tool --internal"],
+    build: ["tool --user"],
   });
-
-  it.each(["!load", "!import"])("blocks a tagged entry at its exact index when the tag is %s", (tag) => {
-    // Given
-    const tagged: LegacyTagged = {
-      [LEGACY_TAGGED]: true,
-      tag,
-      value: "./never-read.sh",
-      span: {
-        start: { line: 5, column: 7, offset: 30 },
-        end: { line: 5, column: 28, offset: 51 },
-      },
-    };
-    // When
-    const result = lowerBuildHooks({ build: ["first", "second", tagged] }, ctx, {});
-    // Then
-    expect(result.blocked).toBe(true);
-    expect(result.diagnostics.filter((diagnostic) => diagnostic.kind === "unsupported")).toEqual([
-      expect.objectContaining({ keyPath: ["services", "appserver", "build", 2] }),
-    ]);
+  expect(build).toEqual({
+    app: [
+      ...root("cp /app/tool /usr/local/bin/tool", "tool --setup"),
+      { run: "tool --internal" },
+      { run: "tool --user" },
+    ],
   });
+  expect(notes).toHaveLength(1);
+});
 
-  it.each([null, 42, { run: "not a legacy string" }])(
-    "blocks a non-string hook when its value is %j",
-    (entry) => {
-      // Given / When
-      const result = lowerBuildHooks({ run_internal: [entry] }, ctx, {});
-      // Then
-      expect(result.blocked).toBe(true);
-      expect(result.patch).not.toHaveProperty("build");
-      expect(result.diagnostics).toEqual([
-        expect.objectContaining({ kind: "unsupported", keyPath: [...ctx.keyPath, "run_internal", 0] }),
-      ]);
-    },
-  );
+test.each([
+  ["bash /app", true],
+  ['sh "$LANDO_MOUNT/x.sh"', true],
+  ["cd $LANDO_MOUNT && ls", true],
+  ["cat </app/x", true],
+  ["mkdir /application", false],
+  ["mkdir /srv/app /opt/app-data", false],
+  ["mkdir /app-data", false],
+  ["curl https://example.com/app", false],
+])("whether %s reads the project: %s", async (run, reads) => {
+  const { build } = await convert({ build_as_root: [run] });
+  expect(build).toEqual({ [reads ? "app" : "artifact"]: root(run) });
+});
 
-  it("maps image and app when the API-4 build object contains strings", () => {
-    // Given / When
-    const result = lowerBuildHooks({ build: { image: "install", app: "configure" } }, ctx, {
-      meUser: "www-data",
-    });
-    // Then
-    expect(result.patch.build).toEqual({
-      artifact: [{ run: "install", user: "www-data" }],
-      app: [{ run: "configure", user: "www-data" }],
-    });
-  });
+test.each([null, "", []])("a hook set to %j is no hook, as in Lando 3", async (empty) => {
+  expect(await convert({ run_as_root: empty, build: empty })).toEqual({ build: undefined, notes: [] });
+});
 
-  it("preserves list order without user overrides when the API-4 build object contains lists", () => {
-    // Given / When
-    const result = lowerBuildHooks({ build: { image: ["a", "b"], app: ["c", "d"] } }, ctx, {});
-    // Then
-    expect(result.patch.build).toStrictEqual({
-      artifact: [{ run: "a" }, { run: "b" }],
-      app: [{ run: "c" }, { run: "d" }],
-    });
-  });
-
-  it("retains one dropped diagnostic when API-4 dockerfile is the only build key", () => {
-    // Given / When
-    const result = lowerBuildHooks({ build: { dockerfile: "Dockerfile" } }, ctx, {});
-    // Then
-    expect(result.patch).not.toHaveProperty("build");
-    expect(result.diagnostics).toEqual([
-      expect.objectContaining({ kind: "dropped", keyPath: [...ctx.keyPath, "build", "dockerfile"] }),
-    ]);
-  });
-
-  it.each([{}, { build_internal: [] }, { build: { image: [], app: [] } }])(
-    "returns emptyPatch when no hooks produce steps: %j",
-    (service) => {
-      // Given / When
-      const result = lowerBuildHooks(service, ctx, {});
-      // Then
-      expect(result).toBe(emptyPatch);
-      expect(result.patch).not.toHaveProperty("build");
-    },
-  );
+test("a command written as a list runs as its words joined, as in Lando 3", async () => {
+  const { build } = await convert({ run: [["npm", "run", "seed"]] });
+  expect(build).toEqual({ app: [{ run: "npm run seed" }] });
 });

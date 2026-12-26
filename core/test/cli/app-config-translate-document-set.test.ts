@@ -8,8 +8,8 @@ import { Cause, Effect, Exit, Option, Schema } from "effect";
 import {
   buildDocumentSetShape,
   layerForSourcePath,
-  lowerV4LayerFragments,
   orderSourcePaths,
+  readLando4Layers,
 } from "../../src/cli/commands/app-config-translate-document-set.ts";
 
 const dirs: string[] = [];
@@ -159,68 +159,40 @@ describe("translate document set", () => {
     expect(shape.selectedSourceIds).not.toBe(selected);
   });
 
-  test("parses present lower layers below the selected layer as v4 fragments", async () => {
-    // Given
-    const appRoot = await makeAppDir({ ".lando.base.yml": "name: demo\n", ".lando.yml": "lando: ^4\n" });
-    // When
-    const fragments = await Effect.runPromise(
-      lowerV4LayerFragments({
+  test("reads every root layer that is valid Lando 4 by itself, in layer order", async () => {
+    const files = {
+      ".lando.local.yml": "services:\n  web:\n    environment:\n      A: b\n",
+      ".lando.base.yml": "name: demo\n",
+      ".lando.yml": "lando: ^4\n",
+      ".lando.recipe.yml": "name: demo\n",
+    };
+    const appRoot = await makeAppDir(files);
+    const { fragments, unreadable } = await Effect.runPromise(
+      readLando4Layers({
         appRoot,
-        selectedSourceIds: [".lando.local.yml"],
-        documents: [
-          yamlDocument(".lando.base.yml", "name: demo\n"),
-          yamlDocument(".lando.yml", "lando: ^4\n"),
-        ],
+        documents: Object.entries(files).map(([name, text]) => yamlDocument(name, text)),
       }),
     );
-    // Then
     expect(fragments).toEqual([
       { layerId: "base", fragment: { name: "demo" } },
       { layerId: "canonical", fragment: { lando: "^4" } },
+      { layerId: "local", fragment: { services: { web: { environment: { A: "b" } } } } },
     ]);
-  });
-
-  test("ignores present layers at or above the selected layer", async () => {
-    // Given
-    const appRoot = await makeAppDir({
-      ".lando.local.yml": "recipe: lamp\n",
-      ".lando.user.yml": "recipe: lamp\n",
-    });
-    // When
-    const fragments = await Effect.runPromise(
-      lowerV4LayerFragments({
-        appRoot,
-        selectedSourceIds: [".lando.local.yml"],
-        documents: [
-          yamlDocument(".lando.local.yml", "recipe: lamp\n"),
-          yamlDocument(".lando.user.yml", "recipe: lamp\n"),
-        ],
-      }),
-    );
-    // Then
-    expect(fragments).toEqual([]);
+    expect(unreadable).toEqual([]);
   });
 
   test.each([
     'recipe: lamp\nconfig:\n  php: "7.4"\n',
+    "recipe: lamp\n",
     "services: [\n",
     "services:\n  web:\n    routes:\n      - hostname: !override web.test\n",
-  ])("fails closed naming a lower layer that is not valid v4", async (content) => {
-    // Given
+  ])("names a layer that is not valid Lando 4: %j", async (content) => {
     const appRoot = await makeAppDir({ ".lando.yml": content });
-    // When
-    const exit = await Effect.runPromiseExit(
-      lowerV4LayerFragments({
-        appRoot,
-        selectedSourceIds: [".lando.local.yml"],
-        documents: [yamlDocument(".lando.yml", content)],
-      }),
+    const { fragments, unreadable } = await Effect.runPromise(
+      readLando4Layers({ appRoot, documents: [yamlDocument(".lando.yml", content)] }),
     );
-    // Then
-    const failure = failureValue(exit);
-    expect(failure?._tag).toBe("ConfigTranslateError");
-    expect(failure?.message).toContain(".lando.yml is not a v4 Landofile fragment");
-    expect(failure?.remediation).toContain("--file .lando.yml");
+    expect(fragments).toEqual([]);
+    expect(unreadable).toMatchObject([{ layer: "canonical", file: ".lando.yml" }]);
   });
 
   test("surfaces a Landofile form conflict unchanged", async () => {
@@ -228,11 +200,7 @@ describe("translate document set", () => {
     const appRoot = await makeAppDir({ ".lando.yml": "lando: ^4\n", ".lando.ts": "export default {};" });
     // When
     const exit = await Effect.runPromiseExit(
-      lowerV4LayerFragments({
-        appRoot,
-        selectedSourceIds: [".lando.local.yml"],
-        documents: [yamlDocument(".lando.yml", "lando: ^4\n")],
-      }),
+      readLando4Layers({ appRoot, documents: [yamlDocument(".lando.yml", "lando: ^4\n")] }),
     );
     // Then
     expect(failureValue(exit)).toMatchObject({
@@ -243,80 +211,16 @@ describe("translate document set", () => {
     });
   });
 
-  test("rejects opaque TypeScript without executing it", async () => {
+  test("names an opaque TypeScript layer without executing it", async () => {
     // Given
     const appRoot = await makeAppDir({
       ".lando.ts":
         'await Bun.write(new URL("./executed", import.meta.url), "executed"); export default { lando: "^4" };',
     });
     // When
-    const exit = await Effect.runPromiseExit(
-      lowerV4LayerFragments({ appRoot, selectedSourceIds: [".lando.local.yml"], documents: [] }),
-    );
+    const { unreadable } = await Effect.runPromise(readLando4Layers({ appRoot, documents: [] }));
     // Then
-    expect(failureValue(exit)?._tag).toBe("ConfigTranslateError");
-    expect(failureValue(exit)?.message).toContain(".lando.ts is not a v4 Landofile fragment");
-    expect(failureValue(exit)?.remediation).toContain(".lando.ts");
+    expect(unreadable).toMatchObject([{ layer: "canonical", file: ".lando.ts" }]);
     expect(await Bun.file(join(appRoot, "executed")).exists()).toBe(false);
-  });
-
-  test("excludes selected lower sources from context", async () => {
-    // Given
-    const appRoot = await makeAppDir({ ".lando.base.yml": "name: demo\n", ".lando.yml": "recipe: lamp\n" });
-    // When
-    const fragments = await Effect.runPromise(
-      lowerV4LayerFragments({
-        appRoot,
-        selectedSourceIds: [".lando.yml", ".lando.local.yml"],
-        documents: [
-          yamlDocument(".lando.base.yml", "name: demo\n"),
-          yamlDocument(".lando.yml", "recipe: lamp\n"),
-        ],
-      }),
-    );
-    // Then
-    expect(fragments).toEqual([{ layerId: "base", fragment: { name: "demo" } }]);
-  });
-
-  test("returns no context for an empty selection", async () => {
-    // Given
-    const appRoot = await makeAppDir({ ".lando.yml": "recipe: lamp\n" });
-    // When
-    const fragments = await Effect.runPromise(
-      lowerV4LayerFragments({
-        appRoot,
-        selectedSourceIds: [],
-        documents: [yamlDocument(".lando.yml", "recipe: lamp\n")],
-      }),
-    );
-    // Then
-    expect(fragments).toEqual([]);
-  });
-
-  test("uses bounded snapshots instead of rereading lower YAML", async () => {
-    // Given: disk bytes are not valid v4, but the snapshot is.
-    const appRoot = await makeAppDir({ ".lando.yml": "recipe: lamp\n" });
-    // When
-    const fragments = await Effect.runPromise(
-      lowerV4LayerFragments({
-        appRoot,
-        selectedSourceIds: [".lando.local.yml"],
-        documents: [yamlDocument(".lando.yml", "name: demo\nlando: ^4\n")],
-      }),
-    );
-    // Then
-    expect(fragments).toEqual([{ layerId: "canonical", fragment: { name: "demo", lando: "^4" } }]);
-  });
-
-  test("fails closed when a present lower YAML has no snapshot", async () => {
-    // Given
-    const appRoot = await makeAppDir({ ".lando.yml": "name: demo\nlando: ^4\n" });
-    // When
-    const exit = await Effect.runPromiseExit(
-      lowerV4LayerFragments({ appRoot, selectedSourceIds: [".lando.local.yml"], documents: [] }),
-    );
-    // Then
-    expect(failureValue(exit)?._tag).toBe("ConfigTranslateError");
-    expect(failureValue(exit)?.message).toContain(".lando.yml");
   });
 });

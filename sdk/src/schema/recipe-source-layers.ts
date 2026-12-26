@@ -6,7 +6,7 @@ import { containsReservedBinding } from "../expressions/bindings.ts";
 import { expressionCauseText } from "../expressions/cause-text.ts";
 import { parseExpressionEither } from "../expressions/parser.ts";
 import { expressionScopeMemberPaths, expressionScopeMembers } from "../expressions/scopes.ts";
-import { resolveLayerMergeRule } from "../landofile/layer-merge-rules.ts";
+import { splitLayerConfig } from "../landofile/layer-split.ts";
 import { isLandofileOverride, isMergeDirective } from "../landofile/merge-directives.ts";
 import { mergeValuesWithOrigins } from "../landofile/overlay-merge.ts";
 import { type ValueWithOrigins, valueOriginAt, withValueOrigins } from "../landofile/overlay-origins.ts";
@@ -193,35 +193,6 @@ const prepareLayer = (
 type Mapping = Record<string, unknown>;
 type Entry = { readonly when?: string; readonly config: Mapping };
 
-// Only disjoint plain-map members commute. Fold those (including every root-only key)
-// through all earlier entries; leave collisions in place. A keyed collection (even map
-// form depends_on), whole-entry map, list, scalar or directive is one indivisible operation. Tooling
-// inputs are ordered: moving a new argument ahead of an earlier one changes its position.
-const split = (config: Mapping, earlier: readonly Mapping[], path: Path = []): [Mapping, Mapping] => {
-  const fold: Mapping = Object.create(null);
-  const retain: Mapping = Object.create(null);
-  for (const [key, value] of Object.entries(config)) {
-    const prior = earlier.filter((entry) => Object.hasOwn(entry, key)).map((entry) => entry[key]);
-    const at = [...path, key];
-    const rule = resolveLayerMergeRule(LandofileShape, at);
-    if (!prior.length) fold[key] = value;
-    else if (
-      isPlainRecord(value) &&
-      !isMergeDirective(value) &&
-      prior.every(isPlainRecord) &&
-      !prior.some(isMergeDirective) &&
-      !(path.length === 2 && path[0] === "tooling" && (key === "args" || key === "flags")) &&
-      rule.descriptor.kind !== "keyed" &&
-      !rule.replacesRecord
-    ) {
-      const [up, rest] = split(value, prior, at);
-      if (Object.keys(up).length || !Object.keys(rest).length) fold[key] = up;
-      if (Object.keys(rest).length) retain[key] = rest;
-    } else retain[key] = value;
-  }
-  return [fold, retain];
-};
-
 const includeIdentity = (entry: unknown): string => {
   const { source, path, kind, namespace } = isPlainRecord(entry) ? entry : { source: entry };
   return JSON.stringify(kind === "tooling" ? ["tooling", namespace ?? source] : [source, path]);
@@ -297,7 +268,7 @@ export const generatedRecipeConfig = (
     }
     if (!config) continue;
     if (layer.when === undefined) {
-      const [base, rest] = split(
+      const [base, rest] = splitLayerConfig(
         config,
         variants.map((entry) => entry.config),
       );

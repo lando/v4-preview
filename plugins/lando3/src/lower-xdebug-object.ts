@@ -9,6 +9,26 @@ import {
 import { droppedServiceKey, rewrittenServiceKey } from "./service-diagnostics.ts";
 import { hasAuthoredEnvironment } from "./service-option-environment.ts";
 
+const MODES = ["develop", "coverage", "debug", "gcstats", "profile", "trace"];
+
+/** Lando 3 passed the mode to Xdebug, which ran the ones it knows and was off without any. */
+export const xdebugMode = (mode: string): string | false =>
+  mode
+    .split(",")
+    .map((name) => name.trim())
+    .filter((name) => MODES.includes(name))
+    .join(",") || false;
+
+/** Ways to say no, which a mode Xdebug does not know came down to. */
+const isOff = (name: string): boolean => ["", "0", "false", "off", "no"].includes(name.trim().toLowerCase());
+
+/** The modes Xdebug did not know, for a value that asked for something. */
+export const unknownXdebugModes = (mode: string): readonly string[] =>
+  mode
+    .split(",")
+    .map((name) => name.trim())
+    .filter((name) => !MODES.includes(name) && !isOff(name));
+
 export const lowerXdebugObject = (
   service: Record<string, unknown>,
   xdebug: Record<string, unknown>,
@@ -17,13 +37,13 @@ export const lowerXdebugObject = (
   const cursor = serviceCursor(service, ctx);
   cursor.take(["xdebug", "mode"]);
   const patch: Record<string, unknown> = {
-    xdebug: typeof xdebug.mode === "string" && xdebug.mode.trim().length > 0 ? xdebug.mode : true,
+    xdebug: typeof xdebug.mode === "string" && xdebug.mode.trim().length > 0 ? xdebugMode(xdebug.mode) : true,
   };
   const diagnostics: ConfigTranslateDiagnostic[] = [
     rewrittenServiceKey({
       ctx,
       relative: ["xdebug"],
-      message: "The Xdebug object became a mode string or true.",
+      message: "The Xdebug object became a mode string, true, or false.",
       remediation: "Review the Xdebug mode in the generated service.",
     }),
   ];

@@ -18,7 +18,7 @@ lando info
 
 `--yes` uses PHP 8.4, MariaDB 11.4, Composer 2, and webroot `web`. Pass `--answer` to change those. After init, change an answer under `recipe.options` in `.lando.yml` and run `lando restart`. See [Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/). PHP 8.6 is a valid `--answer=php=8.6`. Craft 5 needs PHP 8.2 or newer, so `--answer=php=8.1` is rejected.
 
-Lando's stock PHP baseline gives the Craft CLI and web requests a 512M memory limit. To change it, set it under `ini:` on `appserver`, for example `lando app:config:set services.appserver.ini.memory_limit 1G`, then run `lando restart`.
+Lando's stock PHP baseline gives the Craft CLI and web requests a 1G memory limit. To change it, set it under `ini:` on `appserver`, for example `lando app:config:set services.appserver.ini.memory_limit 2G`, then run `lando restart`.
 
 After start, create Craft 5 from a terminal. `lando create-project` installs the starter in the app root and runs its Composer hooks, which start Craft's installer. Answer its prompts for the admin account and site name. Press Enter at `Site URL` to keep the URL Lando publishes:
 

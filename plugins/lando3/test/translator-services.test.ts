@@ -4,6 +4,7 @@ import { LandofileAuthoringFragment } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Result, Schema } from "effect";
 import { document, documentSet, fakeDecomposers } from "./fixtures/fake-decomposers.ts";
+import { LANDO3_NODE_PATH, LANDO3_PHP_APACHE } from "./fixtures/lando3-defaults.ts";
 import { makeTestTranslator as makeLando3ConfigTranslator } from "./fixtures/test-ports.ts";
 
 const translate = (text: string) => {
@@ -27,16 +28,21 @@ test("keeps only honored credentials when translating catalog services", async (
     {
       services: {
         cache: { type: "redis:7", creds: { password: "actual" } },
-        admin: { type: "phpmyadmin:5", creds: { user: "root", password: "kept" } },
-        db: { type: "mysql:8.0", creds: { password: "actual" } },
-        empty: { type: "mysql:8.0" },
+        // Lando 4 refuses phpMyAdmin over databases whose logins differ, and root's is the same everywhere.
+        admin: { type: "phpmyadmin:5", creds: { user: "root", password: "lando" } },
+        db: { type: "mysql:8.0", creds: { user: "mysql", password: "actual", database: "database" } },
+        empty: { type: "mysql:8.0", creds: { user: "mysql", password: "mysql", database: "database" } },
       },
     },
   ]);
   expect(result.diagnostics.map(({ kind, keyPath }) => [kind, keyPath])).toEqual([
     ["dropped", ["services", "cache", "creds", "user"]],
     ["dropped", ["services", "cache", "creds", "password"]],
+    ["dropped", ["services", "admin", "creds", "user"]],
+    ["dropped", ["services", "admin", "creds", "password"]],
     ["dropped", ["services", "admin", "creds", "database"]],
+    ["needs-review", ["services", "db", "creds"]],
+    ["needs-review", ["services", "empty", "creds"]],
   ]);
 });
 
@@ -102,19 +108,18 @@ test.each([
   },
 );
 
-test("does not activate a healthcheck ignored by the legacy catalog dialect", async () => {
+test("runs a catalog service healthcheck once at start, not as a container monitor", async () => {
   // Given
   const text = 'services: {web: {type: "php:8.3", healthcheck: {command: "exit 7", user: "root"}}}';
   // When
   const result = await translate(text);
   // Then
   expect(result.outputs[0]?.fragment).toMatchObject({ services: { web: { type: "php:8.3" } } });
-  expect(result.diagnostics).toContainEqual(
-    expect.objectContaining({ kind: "dropped", keyPath: ["services", "web", "healthcheck"] }),
-  );
   const fragment = Schema.decodeUnknownSync(LandofileAuthoringFragment)(result.outputs[0]?.fragment);
   expect(fragment).not.toHaveProperty("services.web.healthcheck");
-  expect(fragment).not.toHaveProperty("services.web.readiness");
+  expect(fragment).toMatchObject({
+    services: { web: { readiness: { command: "exit 7", user: "root" } } },
+  });
 });
 
 for (const service of ["api: 4, type: lando", "type: lando, services: {image: 'alpine:3.21'}"]) {
@@ -182,12 +187,17 @@ test("lowers catalog services when a document declares database and node", async
   expect(result.outputs.map(({ fragment }) => fragment)).toEqual([
     {
       services: {
-        database: { type: "mysql:8.0", ports: ["3306"] },
+        database: {
+          type: "mysql:8.0",
+          ports: ["3306"],
+          creds: { user: "mysql", password: "mysql", database: "database" },
+        },
         node: { type: "node:22", globals: { pnpm: "latest-10" } },
       },
     },
   ]);
   expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([
+    { kind: "needs-review", keyPath: ["services", "database"] },
     { kind: "rewritten", keyPath: ["services", "database", "portforward"] },
     { kind: "rewritten", keyPath: ["services", "node", "globals"] },
   ]);
@@ -274,6 +284,7 @@ test("sends root build hooks to the image and user build hooks to the prepare jo
       services: {
         node: {
           type: "node:22",
+          environment: { PATH: LANDO3_NODE_PATH },
           build: { artifact: [{ run: "mkdir /cache", user: "root" }], prepare: [{ run: "npm install" }] },
         },
       },
@@ -336,7 +347,10 @@ test("moves Compose includes and excludes when top-level settings are authored",
     {
       includes: [{ source: "docker-compose.yml", kind: "compose" }],
       services: {
-        node: { type: "node:22", appMount: { target: "/app", excludes: ["vendor"], includes: [] } },
+        node: {
+          type: "node:22",
+          appMount: { target: "/app", excludes: ["vendor"], includes: [] },
+        },
       },
     },
   ]);
@@ -355,10 +369,18 @@ test("overlays authored services while preserving recipe siblings", async () => 
   const fragment = result.outputs[0]?.fragment;
   expect(isPlainRecord(fragment) ? fragment.services : undefined).toEqual({
     appserver: { type: "compose", image: "custom:1", command: ["serve"] },
+    database: {
+      type: "mysql:8.0",
+      creds: { user: "wordpress", password: "wordpress", database: "wordpress" },
+      ports: ["3306"],
+    },
     redis: { image: "redis:7" },
   });
   expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([
     { kind: "generated", keyPath: ["recipe"] },
+    { kind: "needs-review", keyPath: ["recipe"] },
+    { kind: "needs-review", keyPath: ["recipe"] },
+    { kind: "needs-review", keyPath: ["recipe"] },
     { kind: "rewritten", keyPath: ["services", "appserver", "services", "command"] },
   ]);
 });
@@ -399,6 +421,7 @@ test("keeps diagnostics once when an authored key survives higher prefixes", asy
   expect(
     result.diagnostics.map(({ kind, keyPath, sourceId }) => ({ kind, keyPath, sourceId: String(sourceId) })),
   ).toEqual([
+    { kind: "needs-review", keyPath: ["services", "database"], sourceId: ".lando.base.yml" },
     { kind: "rewritten", keyPath: ["services", "database", "portforward"], sourceId: ".lando.base.yml" },
   ]);
 });
@@ -411,12 +434,14 @@ test("keeps authored services when a generated PHP companion collides", async ()
   // Then
   expect(result.outputs.map(({ fragment }) => fragment)).toEqual([
     {
-      services: { app: { type: "php:8.3", via: "fpm" }, "app-nginx": { type: "node:22" } },
+      services: {
+        app: { type: "php:8.3", via: "fpm" },
+        "app-nginx": { type: "node:22" },
+      },
     },
   ]);
   expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([
     { kind: "unsupported", keyPath: ["services", "app"] },
-    { kind: "needs-review", keyPath: ["services", "app", "type"] },
     { kind: "generated", keyPath: ["services", "app", "via"] },
     { kind: "needs-review", keyPath: ["services", "app", "via"] },
   ]);
@@ -436,6 +461,7 @@ test("dispatches API-4 services with hooks and Compose overrides", async () => {
           image: "alpine:3",
           build: { artifact: [{ run: "touch /ready" }] },
           command: ["serve"],
+          tls: { cert: true },
         },
       },
     },
@@ -457,16 +483,17 @@ test("stamps top-level excludes only on app-mounted services", async () => {
       services: {
         appserver: {
           type: "php:8.3",
+          ...LANDO3_PHP_APACHE,
           appMount: { target: "/app", excludes: ["vendor"], includes: ["vendor/keep"] },
         },
-        database: { type: "mysql:8.0" },
+        database: { type: "mysql:8.0", creds: { user: "mysql", password: "mysql", database: "database" } },
         cache: { type: "redis:7" },
       },
     },
   ]);
   expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([
     { kind: "rewritten", keyPath: ["excludes"] },
-    { kind: "needs-review", keyPath: ["services", "appserver", "type"] },
+    { kind: "needs-review", keyPath: ["services", "database"] },
   ]);
 });
 
@@ -482,14 +509,16 @@ test("keeps top-level excludes on API-4 default and string app mounts", async ()
         leet: {
           type: "lando",
           image: "custom:1",
+          tls: { cert: true },
           appMount: { target: "/app", excludes: ["vendor"] },
         },
         rooted: {
           type: "lando",
           image: "custom:1",
+          tls: { cert: true },
           appMount: { target: "/srv/app", excludes: ["vendor"] },
         },
-        quiet: { type: "lando", image: "custom:1", appMount: false },
+        quiet: { type: "lando", image: "custom:1", appMount: false, tls: { cert: true } },
       },
     },
   ]);
@@ -506,6 +535,7 @@ test("writes MySQL authentication into cnf beside authored build steps", async (
       services: {
         database: {
           type: "mysql:8.0",
+          creds: { user: "mysql", password: "mysql", database: "database" },
           cnf: { default_authentication_plugin: "mysql_native_password" },
           build: { prepare: [{ run: "echo user" }] },
         },
@@ -513,6 +543,7 @@ test("writes MySQL authentication into cnf beside authored build steps", async (
     },
   ]);
   expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([
+    { kind: "needs-review", keyPath: ["services", "database"] },
     { kind: "rewritten", keyPath: ["services", "database", "authentication"] },
     { kind: "needs-review", keyPath: ["services", "database", "build"] },
   ]);
@@ -551,6 +582,8 @@ test.each([
   { runs: "type: mysql:9.7", plugin: "mysql_native_password", kind: "dropped", cnf: undefined },
   { runs: "type: mysql:9.7", plugin: "caching_sha2_password", kind: "dropped", cnf: undefined },
   { runs: "type: mysql:9.7", plugin: "sha256_password", kind: "unsupported", cnf: undefined },
+  // Without a version, Lando 4 runs the release that conversion writes.
+  { runs: "type: mysql", plugin: "mysql_native_password", kind: "rewritten", cnf: legacyDefault },
   // The image wins over the type.
   {
     runs: "type: mysql:8.4\n    overrides: {image: 'mysql:5.7.44'}",
@@ -572,7 +605,7 @@ test.each([
   },
   // An unknown release gets an option every release starts with.
   ...[
-    "type: mysql",
+    "type: mysql\n    overrides: {image: 'mysql:8'}",
     "type: mysql:8.0\n    overrides: {image: 'mysql:8'}",
     "type: mysql:8.0\n    overrides: {image: 'mysql:lts'}",
   ].map((runs) => ({ runs, plugin: "mysql_native_password", kind: "rewritten", cnf: looseDefault })),
@@ -648,12 +681,11 @@ test("preserves app-relative webroots across a service and its companion", async
       services: {
         appserver: { type: "php:8.3", via: "fpm", webroot: "web" },
         "appserver-nginx": { type: "nginx", backend: "appserver", webroot: "web" },
-        legacy: { type: "apache", webroot: "./public/" },
+        legacy: { type: "apache", allowOverride: true, webroot: "./public/" },
       },
     },
   ]);
   expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([
-    { kind: "needs-review", keyPath: ["services", "appserver", "type"] },
     { kind: "generated", keyPath: ["services", "appserver", "via"] },
     { kind: "needs-review", keyPath: ["services", "appserver", "via"] },
   ]);
@@ -666,11 +698,10 @@ test("keeps the preview when a catalog service authors scanner, home, and meUser
   );
   // Then
   expect(result.outputs.map(({ fragment }) => fragment)).toEqual([
-    { services: { appserver: { type: "php:8.3", user: "www-data", scanner: false } } },
+    { services: { appserver: { type: "php:8.3", ...LANDO3_PHP_APACHE, user: "www-data", scanner: false } } },
   ]);
   expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([
     { kind: "dropped", keyPath: ["plugins"] },
-    { kind: "needs-review", keyPath: ["services", "appserver", "type"] },
     { kind: "rewritten", keyPath: ["services", "appserver", "meUser"] },
     { kind: "dropped", keyPath: ["services", "appserver", "home"] },
     { kind: "dropped", keyPath: ["services", "appserver", "moreHttpPorts"] },
@@ -713,4 +744,11 @@ test("gives raw Compose named volumes and networks without settings their defaul
   expect(() =>
     Schema.decodeUnknownSync(LandofileAuthoringFragment, { onExcessProperty: "error" })(fragment),
   ).not.toThrow();
+});
+
+test("a service with an image and no type says so instead of naming an empty type", async () => {
+  const { diagnostics } = await translate('services: {web: {overrides: {image: "example/web:1"}}}');
+  expect(diagnostics.map(({ kind, message }) => [kind, message])).toEqual([
+    ["needs-review", expect.stringContaining("names no type")],
+  ]);
 });

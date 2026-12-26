@@ -3,8 +3,9 @@ import { decodeLandofileAuthoringLayer, mergeLandofiles, parseLegacyLandofile } 
 import { LandofileAuthoringFragment, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import { isResidualDiagnostic } from "../src/claims.ts";
-import { sourceLayerForDocument } from "../src/detect.ts";
+import { readAppFiles } from "../src/file-dialects.ts";
 import { occurrencesAt, toMergedValue } from "../src/legacy-merge.ts";
+import { sourceLayerForDocument } from "../src/source-layers.ts";
 import expectations from "./fixtures/corpus-expectations.json";
 import { corpusSets, readCorpusInput } from "./fixtures/corpus-input.ts";
 import { makeTestTranslator } from "./fixtures/test-ports.ts";
@@ -86,9 +87,24 @@ test.each(corpusSets)(
       }
     }
     expect(missing).toEqual([]);
-    expect(result.diagnostics.filter(isResidualDiagnostic)).toEqual([]);
+    expect(
+      result.diagnostics.filter(isResidualDiagnostic).map(({ sourceId, keyPath }) => ({ sourceId, keyPath })),
+      "Every effective service, tooling, event, and proxy leaf in every prefix needs a disposition",
+    ).toEqual([]);
   },
 );
+
+test("never takes a real Lando 3 file for a Lando 4 one", async () => {
+  const files = await Promise.all(
+    corpusSets.map(async (set) => {
+      const { documents } = await readCorpusInput(set);
+      const read = await Effect.runPromise(readAppFiles(documents));
+      return read.map(({ name, dialect }) => ({ set: set.id, name, dialect }));
+    }),
+  );
+  expect(files.flat().length).toBeGreaterThan(300);
+  expect(files.flat().filter(({ dialect }) => dialect.endsWith("lando4"))).toEqual([]);
+});
 
 test("keeps every translation rejection attached to a tested document set", () => {
   // Given

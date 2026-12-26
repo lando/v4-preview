@@ -7,10 +7,16 @@ import {
   collectAuthoredRedactionTokens,
   registerLandofileRedaction,
 } from "@lando/engine/services/app-plan-redaction";
+import { lando3Failure } from "@lando/landofile/legacy-load-failure";
 import { parseLandofile } from "@lando/landofile/parser";
-import { type LandofileNotFoundError, LandofileParseError } from "@lando/sdk/errors";
+import { mapFailures } from "@lando/sdk/command-result";
+import {
+  type Lando3LandofileDetected,
+  type LandofileNotFoundError,
+  LandofileParseError,
+} from "@lando/sdk/errors";
 import { encodeLandofileSourceValue } from "@lando/sdk/landofile";
-import { isBareRecipeReference, validateLandofileRecipeProvenance } from "@lando/sdk/recipes";
+import { validateLandofileRecipeProvenance } from "@lando/sdk/recipes";
 import type { LandofileRecipeProvenance, RecipeOptionValue, RecipeSnapshot } from "@lando/sdk/schema";
 import { sameRecipeVersion } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
@@ -46,7 +52,7 @@ export interface AppConfigExplainOptions {
   readonly cwd?: string;
 }
 
-export type AppConfigExplainError = LandofileNotFoundError | LandofileParseError;
+export type AppConfigExplainError = LandofileNotFoundError | LandofileParseError | Lando3LandofileDetected;
 
 type ExplainComparison = AppConfigExplainResult["comparison"];
 type ExplainReference = AppConfigExplainResult["options"][number]["references"][number];
@@ -54,8 +60,6 @@ type ExplainTakenOverSite = AppConfigExplainResult["options"][number]["takenOver
 
 const REMEDIATION: Readonly<Record<ExplainBlockedReason, string>> = {
   "no-recipe": "Only a Landofile written by `lando init` from a recipe records provenance to explain.",
-  "bare-provenance":
-    "Re-run `lando init` with this recipe to record the producer identity and option values a comparison needs.",
   "invalid-provenance": "Correct the recipe identity, version, options, and service map in the Landofile.",
   "programmatic-landofile":
     "Provenance comparison never executes a programmatic Landofile. Inspect the recipe values in that file directly.",
@@ -208,6 +212,7 @@ const compareAgainstSnapshot = (
 
 const readProvenance = (
   raw: unknown,
+  lando3: Lando3LandofileDetected | undefined,
 ): {
   readonly form: AppConfigExplainResult["form"];
   readonly recipe: AppConfigExplainResult["recipe"];
@@ -236,17 +241,10 @@ const readProvenance = (
             ? { id: (raw as { readonly id: string }).id }
             : undefined,
       ...(facts === undefined ? {} : { provenance: facts }),
-      blockedComparison: blocked(reason, validated.failure.message),
-    };
-  }
-  if (isBareRecipeReference(validated.success)) {
-    return {
-      form: "bare",
-      recipe: { id: validated.success },
-      blockedComparison: blocked(
-        "bare-provenance",
-        "This Landofile records a recipe id with no producer identity or option values.",
-      ),
+      blockedComparison:
+        lando3 === undefined
+          ? blocked(reason, validated.failure.message)
+          : { status: "blocked", reason, detail: lando3.message, remediation: lando3.remediation },
     };
   }
   const provenance = validated.success;
@@ -318,14 +316,17 @@ export const appConfigExplain = Effect.fn("AppConfigExplain.explain")(function* 
     );
   }
   const content = new TextDecoder().decode(bytes);
-  const parsed = yield* parseLandofile({ file: landofilePath, content, cwd: appRoot });
+  const lando3 = yield* lando3Failure(landofilePath, content);
+  const parsed = yield* parseLandofile({ file: landofilePath, content, cwd: appRoot }).pipe(
+    mapFailures((error) => lando3 ?? error),
+  );
   const document = (typeof parsed === "object" && parsed !== null ? parsed : {}) as Record<string, unknown>;
 
   yield* registerLandofileRedaction(collectAuthoredRedactionTokens(document, undefined));
 
   const { recipe: recipeField, ...authoring } = document;
   const { sites: currentSites } = collectRecipeSites(authoring, landofilePath);
-  const read = readProvenance(recipeField);
+  const read = readProvenance(recipeField, lando3);
 
   const includes = document.includes !== undefined;
   const skipSemantic = programmatic || includes || read.blockedComparison !== undefined;

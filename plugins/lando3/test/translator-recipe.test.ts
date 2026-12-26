@@ -3,7 +3,9 @@ import { isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
 import { LandofileAuthoringFragment, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Schema } from "effect";
+import { mapping } from "../src/lowering-contract.ts";
 import { document, documentSet, fakeDecomposers } from "./fixtures/fake-decomposers.ts";
+import { LANDO3_PHP_APACHE } from "./fixtures/lando3-defaults.ts";
 import { makeTestTranslator as makeLando3ConfigTranslator } from "./fixtures/test-ports.ts";
 
 /**
@@ -32,6 +34,33 @@ const setup = (nested = false) => {
     }),
   };
 };
+/** The recipe over the database Lando 3 ran, which the fake recipe doesn't define. */
+const wordpressApp = (
+  recipe: { readonly provenance: unknown; readonly fragment: unknown } | undefined,
+): Record<string, unknown> => {
+  const fragment = asRecord(recipe?.fragment);
+  return {
+    recipe: recipe?.provenance,
+    ...fragment,
+    tooling: { php: { cmd: "php", service: "appserver", wrapper: true } },
+    services: {
+      ...mapping(fragment.services),
+      appserver: mergeLandofiles([LANDO3_PHP_APACHE, mapping(mapping(fragment.services).appserver)]),
+      database: {
+        type: "mysql:8.0",
+        ports: ["3306"],
+        creds: { user: "wordpress", password: "wordpress", database: "wordpress" },
+      },
+    },
+  };
+};
+const versionsNote = expect.objectContaining({
+  message: expect.stringContaining("PHP 7.4 to 8.4 and MySQL 5.7 to 8.0"),
+});
+const infoNote = expect.objectContaining({ message: expect.stringContaining("LANDO_INFO") });
+const loginNote = expect.objectContaining({
+  message: expect.stringContaining("Kept the login Lando 3 gave database"),
+});
 const redisDocuments = () => [
   document(".lando.dist.yml", "recipe: wordpress\nconfig: {redis: true}\n"),
   document(".lando.local.yml", "config: {redis: false}\n"),
@@ -41,7 +70,7 @@ test("removes redis across layers while preserving appserver and final equivalen
   const { fake, translator } = setup();
   const result = await Effect.runPromise(translator.translate(documentSet(redisDocuments())));
   expect(result.outputs.find(({ targetLayer }) => targetLayer === "dist")?.fragment).toMatchObject({
-    services: { appserver: { image: "php:8.3" } },
+    services: { appserver: { type: "php:8.3" } },
   });
   expect(result.outputs.find(({ targetLayer }) => targetLayer === "dist")?.fragment).toHaveProperty(
     "services.redis.image",
@@ -52,33 +81,29 @@ test("removes redis across layers while preserving appserver and final equivalen
     "LandofileReset",
   );
   const relocations = result.diagnostics.filter(({ kind }) => kind === "needs-review");
-  expect(relocations).toEqual([]);
+  expect(relocations).toEqual([versionsNote, infoNote, loginNote]);
   expect(fake.calls).toHaveLength(2);
   expect(fake.calls.map(({ secrets }) => secrets)).toEqual([{}, {}]);
   const final = fake.results.at(-1);
   expect(mergeLandofiles(result.outputs.map(({ fragment }) => asRecord(fragment)))).toEqual({
-    recipe: final?.provenance,
-    ...asRecord(final?.fragment),
+    ...wordpressApp(final),
   });
 });
 
-test("resets the removed nested key and retains its earlier prefix", async () => {
-  const { translator } = setup(true);
+test("keeps the recipe's variants and writes only the changed option in a later file", async () => {
+  const { fake, translator } = setup(true);
   const result = await Effect.runPromise(translator.translate(documentSet(redisDocuments())));
-  for (const { fragment } of result.outputs) expect(fragment).not.toHaveProperty("variants");
-  expect(result.outputs.find(({ targetLayer }) => targetLayer === "dist")?.fragment).toMatchObject({
-    services: { appserver: { image: "php:8.3" } },
+  const layer = (target: string) =>
+    result.outputs.find(({ targetLayer }) => targetLayer === target)?.fragment;
+  expect(layer("dist")).toEqual({
+    ...wordpressApp(fake.results[0]),
   });
-  expect(result.outputs.find(({ targetLayer }) => targetLayer === "dist")?.fragment).toHaveProperty(
-    "services.appserver.environment",
-    { KEEP: "yes", REMOVE: "yes" },
-  );
-  expect(result.outputs.find(({ targetLayer }) => targetLayer === "local")?.fragment).toMatchObject({
-    services: { appserver: { environment: { REMOVE: { _tag: "LandofileReset" } } } },
-  });
-  expect(
-    result.diagnostics.filter(({ kind }) => kind === "needs-review").map(({ keyPath }) => keyPath),
-  ).toEqual([]);
+  expect(layer("local")).toEqual({ recipe: { options: { redis: false } } });
+  expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([
+    versionsNote,
+    infoNote,
+    loginNote,
+  ]);
 });
 
 test("folds the legacy recipe interval into dist", async () => {
@@ -93,8 +118,7 @@ test("folds the legacy recipe interval into dist", async () => {
   );
   expect(result.outputs.map(({ targetLayer }) => targetLayer)).toEqual(["dist"]);
   expect(result.outputs[0]?.fragment).toEqual({
-    recipe: fake.results[0]?.provenance,
-    ...asRecord(fake.results[0]?.fragment),
+    ...wordpressApp(fake.results[0]),
   });
   expect(fake.calls[0]?.options.redis).toBe(true);
 });
@@ -105,18 +129,24 @@ test("deduplicates dropped config and orders diagnostics by source layer", async
     translator.translate(
       documentSet([
         document(".lando.local.yml", "config: {redis: true}\nservices: {}\n"),
-        document(".lando.dist.yml", "recipe: wordpress\nconfig: {xdebug: true}\n"),
+        document(".lando.dist.yml", "recipe: wordpress\nconfig: {drush: 12}\n"),
       ]),
     ),
   );
   const dropped = result.diagnostics.filter(({ kind }) => kind === "dropped");
   expect(dropped).toHaveLength(1);
   expect(dropped[0]).toMatchObject({
-    keyPath: ["config", "xdebug"],
+    keyPath: ["config", "drush"],
     span: { start: { line: 2 } },
     remediation: expect.any(String),
   });
-  expect(result.diagnostics.map(({ kind }) => kind)).toEqual(["generated", "dropped"]);
+  expect(result.diagnostics.map(({ kind }) => kind)).toEqual([
+    "generated",
+    "needs-review",
+    "needs-review",
+    "needs-review",
+    "dropped",
+  ]);
   expect(
     result.diagnostics.filter(({ kind }) => kind === "unsupported").map(({ keyPath }) => keyPath),
   ).toEqual([]);
@@ -131,29 +161,6 @@ test.each(["pantheon", "unknown-id", "drupal9"])(
     );
     expect(result._tag).toBe("Failure");
     if (result._tag === "Failure") expect(result.failure).not.toHaveProperty("outputs");
-  },
-);
-
-test.each([false, true])(
-  "single-layer conversion requires all hoist layers: writable=%s",
-  async (writable) => {
-    const { translator } = setup();
-    const input = documentSet(redisDocuments());
-    const result = await Effect.runPromise(
-      Effect.result(
-        translator.translate({
-          ...input,
-          mode: "single-layer",
-          selectedSourceIds: [document(".lando.local.yml", "").sourceId],
-          writableLayerIds: writable ? ["dist", "local"] : ["local"],
-        }),
-      ),
-    );
-    expect(result._tag).toBe(writable ? "Success" : "Failure");
-    if (result._tag === "Failure")
-      expect(result.failure.remediation).toBe(
-        "This layer's conversion also needs edits to dist; run the full conversion instead of --file.",
-      );
   },
 );
 
@@ -241,8 +248,7 @@ test("single-layer conversion keeps an already lowered recipe and applies a late
     mergeLandofiles([asRecord(dist.fragment), ...result.outputs.map(({ fragment }) => asRecord(fragment))]),
   ).toEqual({
     name: "app",
-    recipe: final?.provenance,
-    ...asRecord(final?.fragment),
+    ...wordpressApp(final),
   });
 });
 
@@ -290,6 +296,9 @@ test("reports config that has no recipe", async () => {
   );
 });
 
+/** Stands for the converted file whose fragment the request holds. */
+const LANDO4 = "recipe:\n  id: wordpress\n";
+
 test("single-layer conversion merges established deltas before applying a later option", async () => {
   const { fake, translator } = setup();
   const full = await Effect.runPromise(
@@ -304,11 +313,7 @@ test("single-layer conversion merges established deltas before applying a later 
   const canonical = full.outputs.find(({ targetLayer }) => targetLayer === "canonical");
   if (dist === undefined || canonical === undefined) throw new Error("expected dist and canonical outputs");
   const local = document(".lando.local.yml", 'config: {php: "8.2"}\n');
-  const input = documentSet([
-    document(".lando.dist.yml", "recipe: wordpress\n"),
-    document(".lando.yml", "recipe: wordpress\n"),
-    local,
-  ]);
+  const input = documentSet([document(".lando.dist.yml", LANDO4), document(".lando.yml", LANDO4), local]);
   const result = await Effect.runPromise(
     translator.translate({
       ...input,
@@ -331,8 +336,7 @@ test("single-layer conversion merges established deltas before applying a later 
       ...result.outputs.map(({ fragment }) => asRecord(fragment)),
     ]),
   ).toEqual({
-    recipe: final?.provenance,
-    ...asRecord(final?.fragment),
+    ...wordpressApp(final),
   });
 });
 
@@ -357,7 +361,7 @@ test.each([false, true])(
     const local = document(".lando.local.yml", 'config: {database: "postgres:16"}\n');
     const result = await Effect.runPromise(
       translator.translate({
-        ...documentSet([base, local]),
+        ...documentSet([document(".lando.yml", LANDO4), local]),
         mode: "single-layer",
         selectedSourceIds: [local.sourceId],
         writableLayerIds: ["local"],

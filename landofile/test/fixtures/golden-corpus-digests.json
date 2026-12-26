@@ -356,13 +356,6 @@
       "digest": "76fb0522f3df5f6464a156c1c710981c654a51d5b4910aeaa3adfb339906d033"
     },
     {
-      "fixture": "docs/guides/config-explain/fixtures/bare-recipe",
-      "invalid": {
-        "status": "invalid",
-        "tag": "LandofileLoadError"
-      }
-    },
-    {
       "fixture": "docs/guides/config-explain/fixtures/lando-3",
       "invalid": {
         "status": "invalid",
@@ -404,7 +397,7 @@
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-demo",
-      "digest": "92d7b634e4486ff193024c111432610bb4019d4616442692a56401b37a5c3759"
+      "digest": "c39fc33af8b259aa0babf2a8569dc6c93ab68de49c754aa661fec09ccbe76560"
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-dynamic-vars",
@@ -604,7 +597,7 @@
       "fixture": "docs/guides/config-translate/fixtures/lando3-compose-arguments",
       "invalid": {
         "status": "invalid",
-        "tag": "LandofileValidationError"
+        "tag": "Lando3LandofileDetected"
       }
     },
     {
@@ -695,6 +688,13 @@
       "invalid": {
         "status": "invalid",
         "tag": "Lando3LandofileDetected"
+      }
+    },
+    {
+      "fixture": "docs/guides/convert-from-lando-3/fixtures/lando3-web-server-files",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
       }
     },
     {
@@ -1417,13 +1417,6 @@
       "digest": "4f3cbf8669c5a6bcb5638abaf9a858f2525d75215d3d1c772542fd8fb9fce074"
     },
     {
-      "fixture": "docs/guides/migrating-recipes/fixtures/bare-recipe",
-      "invalid": {
-        "status": "invalid",
-        "tag": "LandofileLoadError"
-      }
-    },
-    {
       "fixture": "docs/guides/migrating-recipes/fixtures/includes-app",
       "digest": "d8b9334c2030eb6d9d0cdee13a3f04e2853eedb0500ef4acd36dbd6c622a456d"
     },
@@ -1828,7 +1821,7 @@
     },
     {
       "fixture": "docs/guides/php-settings/fixtures/php-ini-build",
-      "digest": "ca974048c655a592cabdf1237f49bad6084853ac04a33676f008654157e9d01a"
+      "digest": "7bb2ea8897b8595317ba61b5f31febf29222c17559c4e06ffaf3203d5842f29d"
     },
     {
       "fixture": "docs/guides/php-settings/fixtures/php-ini-local",

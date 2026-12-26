@@ -8,6 +8,6 @@ services:
         - "php -i | grep ^memory_limit > /opt/build-memory-limit"
         - "php -d memory_limit=3G -i | grep ^memory_limit > /opt/build-memory-limit-d"
     ini:
-      memory_limit: 1G
+      memory_limit: 4G
     configFiles:
       php: ./custom.ini

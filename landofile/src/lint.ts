@@ -1,6 +1,11 @@
 import { dirname } from "node:path";
-import type { LandofileFormConflictError, LandofileNotFoundError } from "@lando/sdk/errors";
-import { LandofileLoadFailure, landofileLoadFailures } from "@lando/sdk/errors";
+import type {
+  LandofileFormConflictError,
+  LandofileLoadFailure,
+  LandofileNotFoundError,
+} from "@lando/sdk/errors";
+import { landofileLoadFailures } from "@lando/sdk/errors";
+import { isMarkedLando4 } from "@lando/sdk/landofile";
 import {
   type ConfigLintResult,
   type ConfigLintSkip,
@@ -9,8 +14,9 @@ import {
   ServiceName,
   authoredProbeTargetError,
 } from "@lando/sdk/schema";
-import { Effect, Result, Schema, type Scope } from "effect";
+import { Effect, Result, type Scope } from "effect";
 import { folderAppName } from "./app-name.ts";
+import { checkCanonicalLandofile } from "./canonical-check.ts";
 import { createIncludeResolutionSession } from "./include-session.ts";
 import type { PresentLandofileLayer } from "./layers.ts";
 import { type LandofileLintDiagnostic, overlapsUnavailable } from "./lint-diagnostic.ts";
@@ -41,17 +47,22 @@ export { unavailableEntryPath } from "./validation-path.ts";
 import { attributeLintIssue } from "./lint-source.ts";
 import { type SurvivingServiceType, survivingRootServiceTypes } from "./lint-surviving-types.ts";
 import { appNameOf } from "./lint-violations.ts";
-import { prepareIncludeAcquisition } from "./load-acquisition.ts";
 import type { DeferredLoadRefusal, RecordedLoadFailure } from "./load-failures.ts";
 import { checkLocalOverrideGit } from "./local-override-git.ts";
 import { composePreparedLayers } from "./pipeline/compose.ts";
 import { finalizeLandofile } from "./pipeline/finalize.ts";
+import { classifyLoadFailure } from "./pipeline/legacy.ts";
 import type { LandofileRuntimeInputs, TemplateEngineInputs } from "./ports.ts";
 import type { AuthoredDocument, SourceDocument } from "./provenance.ts";
 import type { LandofileReplacement } from "./replacement.ts";
-import { inspectLandofileCandidate, inspectLandofileRootLayers } from "./root-compile.ts";
+import {
+  type LandofileLayerContents,
+  inspectLandofileCandidate,
+  inspectLandofileLayerContents,
+  inspectLandofileRootLayers,
+} from "./root-compile.ts";
+import { prepareRootSources } from "./root-sources.ts";
 import { findDiscoveredLandofilePath } from "./service.ts";
-import { prepareLandofileValue } from "./source.ts";
 import { pathsOverlap, probeTargetIsBlocked } from "./validation-path.ts";
 
 export { type LoadUnavailableSite, overlapsUnavailable } from "./lint-diagnostic.ts";
@@ -88,6 +99,8 @@ export interface LintLandofileOptions {
    * read, includes use only cached sources, and nothing is fetched or written.
    */
   readonly candidate?: LandofileReplacement;
+  /** Lint the app as if its root held exactly these YAML layers. Nothing is fetched or written. */
+  readonly layers?: LandofileLayerContents;
 }
 export interface LandofileLintSnapshot {
   readonly result: ConfigLintResult;
@@ -138,73 +151,52 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
   let skipped: readonly ConfigLintSkip[] | undefined;
   const includeSkips: UnavailableSkipFact[] = [];
   // A lint that never fetches skips an include its cache lacks; any other lint reports the failure.
-  const readOnly = candidate !== undefined || inputs?.readOnly === true;
+  const readOnly = candidate !== undefined || options.layers !== undefined || inputs?.readOnly === true;
   let refusedReads: ReadonlySet<string> = new Set();
   const unavailableInclude = (error: { readonly _tag: string }) =>
     readOnly ? unavailableIncludeOf(error, refusedReads) : undefined;
   const finalized = yield* Effect.gen(function* () {
     const layerInputs = templates === undefined ? inputs : { ...inputs, templates };
     const acquired =
-      candidate === undefined
-        ? yield* inspectLandofileRootLayers(dirname(file), layerInputs)
-        : yield* inspectLandofileCandidate(candidate, layerInputs);
+      candidate !== undefined
+        ? yield* inspectLandofileCandidate(candidate, layerInputs)
+        : options.layers !== undefined
+          ? yield* inspectLandofileLayerContents(dirname(file), options.layers, layerInputs)
+          : yield* inspectLandofileRootLayers(dirname(file), layerInputs);
     layers = acquired.layers;
     recordedFailures = acquired.runtime.recorder?.failures ?? [];
     refusedReads = acquired.runtime.recorder?.refusedReads ?? new Set();
     deferredRefusals = acquired.runtime.recorder?.deferredRefusals ?? [];
-    documents = acquired.sources.map(({ source, layer }) => ({
-      file: source.file,
-      form: source.form,
-      layer: layer.layer,
-      document: source.value,
-      content: source.content,
-      digest: source.digest,
-    }));
+    const { prepared, rootDocuments } = yield* prepareRootSources(acquired);
+    documents = rootDocuments;
     violations.push(...documents.flatMap(fragmentIssues));
     scope = "effective";
-    const prepared = yield* Effect.forEach(acquired.sources, ({ source, layer }) =>
-      prepareLandofileValue(source).pipe(
-        Effect.map(({ value }) => [
-          {
-            layer,
-            landofile:
-              acquired.runtime.recorder === undefined
-                ? value
-                : prepareIncludeAcquisition(value, {
-                    recorder: acquired.runtime.recorder,
-                    source: { file: layer.filePath, layer: layer.layer, path: [] },
-                  }),
-          },
-        ]),
-        Effect.catch((error) => {
-          if (!Schema.is(LandofileLoadFailure)(error)) return Effect.fail(error);
-          acquired.runtime.recorder?.record(error, { kind: "missing-content" });
-          return Effect.succeed([]);
-        }),
-      ),
-    );
     const session = yield* createIncludeResolutionSession({
       appRoot: dirname(file),
       ...inputs,
       readOnly,
     });
-    const { document: merged, scope: loadScope } = yield* composePreparedLayers(
-      prepared.flat(),
-      acquired.runtime,
-      {
-        session,
-        ...(inputs === undefined ? {} : { inputs }),
-      },
-    );
+    const { document: merged, scope: loadScope } = yield* composePreparedLayers(prepared, acquired.runtime, {
+      session,
+      ...(inputs === undefined ? {} : { inputs }),
+    });
     composed = merged.value;
     const roots = new Set(documents.map((document) => document.file));
     const retained = merged.provenance.documents;
     violations.push(...retained.filter((document) => !roots.has(document.file)).flatMap(fragmentIssues));
     documents = retained;
     knownDocuments = new Set(documents);
+    const dialect = {
+      appRoot: dirname(file),
+      documents: rootDocuments,
+      checkCanonicalLandofile,
+      runtime: acquired.runtime,
+      inputs: layerInputs,
+    };
     const effective = yield* finalizeLandofile(file, merged, {
       scope: loadScope,
       appRoot: dirname(file),
+      dialect,
       recorder: acquired.runtime.recorder,
       pendingSites: acquired.runtime.pendingSites,
       loadPolicy: acquired.runtime.policy,
@@ -219,7 +211,12 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
         blockedLoad = cause;
       },
       ...(templates?.context?.env === undefined ? {} : { env: templates.context.env }),
-    }).pipe(Effect.result);
+    }).pipe(
+      Effect.catchTag(["LandofileParseError", "LandofileValidationError"], (error) =>
+        classifyLoadFailure(error, dialect),
+      ),
+      Effect.result,
+    );
     if (Result.isFailure(effective) && blockedLoad?.kind === "missing-content" && assembled !== undefined)
       survivingServiceTypes = survivingRootServiceTypes(assembled, acquired.layers);
     const finalizedDocuments = merged.provenance.documents;
@@ -343,7 +340,29 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
       attributeLintIssue(deferredRefusalFinding(refusal), "fragment", documents),
     ),
   );
-  const unique = mergeLoadFindings(violations);
+  const failure = Result.isFailure(finalized) ? finalized.failure : undefined;
+  // Lando 4's rules don't apply to a file that has to be converted first.
+  const legacyFiles =
+    failure?._tag === "LandofileDialectMixError"
+      ? [failure.conflictingLayer]
+      : failure?._tag === "Lando3LandofileDetected"
+        ? documents
+            .filter(
+              // Conversion refuses a Lando 4 file with an error in it, so its errors have to show.
+              ({ include, content, document }) => include === undefined && !isMarkedLando4(content, document),
+            )
+            .map((source) => source.file)
+        : undefined;
+  const unique = mergeLoadFindings(
+    legacyFiles === undefined
+      ? violations
+      : violations.filter(
+          (violation) =>
+            !legacyFiles.some((source) => source === violationSourceFile(violation)) ||
+            violation.reason === failure?._tag ||
+            violation.severity !== "error",
+        ),
+  );
   const app = Result.isSuccess(finalized)
     ? finalized.success.document.name
     : (documents.map((source) => appNameOf(source.document)).findLast((name) => name !== undefined) ??

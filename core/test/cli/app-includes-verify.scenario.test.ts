@@ -477,7 +477,7 @@ describe("lando app:includes:verify (source dispatch)", () => {
   });
   test("a Landofile with no includes verifies ok and exits 0", async () => {
     await withTempCwd(async (dir) => {
-      await writeFile(join(dir, ".lando.yml"), "name: demo\nrecipe: lamp\n");
+      await writeFile(join(dir, ".lando.yml"), "name: demo\n");
       const result = await runCli(["app:includes:verify"], dir);
       expect(result.exitCode).toBe(0);
       expect(result.stdout).toContain("no remote includes");
@@ -591,7 +591,7 @@ describe("lando app:includes:verify (source dispatch)", () => {
 
   test("--format=json with no includes emits an ok report", async () => {
     await withTempCwd(async (dir) => {
-      await writeFile(join(dir, ".lando.yml"), "name: demo\nrecipe: lamp\n");
+      await writeFile(join(dir, ".lando.yml"), "name: demo\n");
       const result = await runCli(["app:includes:verify", "--format=json"], dir);
       expect(result.exitCode).toBe(0);
       const parsed = parseEnvelopeResult<IncludeVerifyReport>(result.stdout);

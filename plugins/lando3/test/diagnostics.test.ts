@@ -3,10 +3,10 @@ import { type ConfigTranslateDiagnostic, ConfigTranslateSourceId } from "@lando/
 import type { LegacyOccurrence } from "../src/contract.ts";
 import {
   dedupeDiagnostics,
-  droppedConfigKey,
   generatedRecipe,
   invalidOptionValue,
   orderDiagnostics,
+  recipeSetting,
   unsupportedRecipe,
 } from "../src/diagnostics.ts";
 
@@ -22,14 +22,14 @@ const occurrence: LegacyOccurrence = {
 };
 describe("recipe diagnostics", () => {
   test("reports a dropped config key", () => {
-    const result = droppedConfigKey({ recipeId: "drupal", legacyKey: "xdebug", occurrence });
+    const result = recipeSetting({ kind: "dropped", message: "Gone.", remediation: "Add it.", occurrence });
     expect(result).toEqual({
       kind: "dropped",
       sourceId: ConfigTranslateSourceId.make(".lando.yml"),
-      keyPath: ["config", "xdebug"],
+      keyPath: ["original"],
       span: { start: { line: 4, column: 3 }, end: { line: 4, column: 12 } },
-      message: "config.xdebug has no option on the Lando 4 drupal recipe.",
-      remediation: "Set the equivalent value by hand in the generated Landofile after conversion.",
+      message: "Gone.",
+      remediation: "Add it.",
     });
   });
 
@@ -120,7 +120,7 @@ describe("recipe diagnostics", () => {
   test("every constructor supplies remediation and single-line text without a span", () => {
     const unlocated = { ...occurrence, span: undefined };
     const results = [
-      droppedConfigKey({ recipeId: "drupal", legacyKey: "xdebug", occurrence: unlocated }),
+      recipeSetting({ kind: "dropped", message: "Gone.", remediation: "Add it.", occurrence: unlocated }),
       invalidOptionValue({
         recipeId: "drupal",
         legacyKey: "php",
@@ -195,10 +195,11 @@ describe("canonical diagnostics", () => {
     ]);
   });
 
-  test("deduplicates exact identity tuples while retaining the first and different kinds", () => {
-    const first = generatedRecipe({ recipeId: "drupal", occurrence });
+  test("drops exact repeats, and keeps another message, kind, or place", () => {
+    const first = recipeSetting({ kind: "dropped", message: "Gone.", remediation: "Add it.", occurrence });
     const { span: _span, ...unlocated } = first;
-    const duplicate = { ...unlocated, message: "Later message" };
+    const duplicate = { ...unlocated };
+    const otherMessage = { ...first, message: "Later message" };
     const otherKind = { ...first, kind: "unsupported" as const };
     const otherSource = { ...first, sourceId: ConfigTranslateSourceId.make("other") };
     const dotted = { ...first, keyPath: ["a.b"] };
@@ -206,9 +207,25 @@ describe("canonical diagnostics", () => {
     const numeric = { ...first, keyPath: [1] };
     const string = { ...first, keyPath: ["1"] };
     const result = dedupeDiagnostics(
-      Object.freeze([first, duplicate, otherKind, otherSource, dotted, nested, numeric, string]),
+      Object.freeze([
+        first,
+        duplicate,
+        otherMessage,
+        otherKind,
+        otherSource,
+        dotted,
+        nested,
+        numeric,
+        string,
+      ]),
     );
-    expect(result).toEqual([first, otherKind, otherSource, dotted, nested, numeric, string]);
+    expect(result).toEqual([first, otherMessage, otherKind, otherSource, dotted, nested, numeric, string]);
     expect(result[0]).toBe(first);
+  });
+
+  test("keeps each different thing one key generated", () => {
+    const recipe = generatedRecipe({ recipeId: "mean", occurrence });
+    const port = { ...recipe, message: "Kept port 80." };
+    expect(dedupeDiagnostics([recipe, port, { ...recipe }, { ...port }])).toEqual([recipe, port]);
   });
 });

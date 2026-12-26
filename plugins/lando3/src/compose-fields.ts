@@ -1,8 +1,9 @@
-import { splitComposeCommand } from "@lando/sdk/landofile";
+import { isLegacyTagged, splitComposeCommand } from "@lando/sdk/landofile";
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import { serviceCursor } from "./claims.ts";
 import { CAPABILITY_FRAGILE_KEYS, dispositionOf } from "./compose-disposition-of.ts";
 import { invalidKnobValue } from "./compose-knob-values.ts";
+import { withoutShellDirectory } from "./compose-volume-entries.ts";
 import type { Lando3Path } from "./contract.ts";
 import { type AssignmentPolicy, lowerAssignments } from "./environment.ts";
 import { withoutHostAlias, withoutHostIpVariable } from "./host-reachability.ts";
@@ -18,6 +19,7 @@ import {
   unsupportedBuildSsh,
   unsupportedServiceKey,
 } from "./service-diagnostics.ts";
+import { splitAround } from "./source-text.ts";
 
 export interface ComposeFieldOptions {
   readonly basePath: Lando3Path;
@@ -75,6 +77,21 @@ export const lowerComposeFields = (
     const relative = [...options.basePath, key];
     const input = key === "extra_hosts" ? withoutHostAlias(authored, ctx, relative, diagnostics) : authored;
     if (input === undefined) continue;
+    // Compose reads an empty setting as one the file never set.
+    if (input === null) {
+      cursor.acceptNoOp(relative);
+      // Lando 3 cleared only what earlier `overrides` set, which a converted file no longer tells apart.
+      if (ctx.inheritedFromRecipe !== true && ctx.inherited?.[key] !== undefined)
+        diagnostics.push(
+          needsReviewServiceKey({
+            ctx,
+            relative,
+            message: `An empty ${key} cleared what earlier files set under overrides. An earlier file is already converted, so its ${key} stays.`,
+            remediation: `Remove what you don't want from ${key} in the earlier file.`,
+          }),
+        );
+      continue;
+    }
     const disposition = dispositionOf(key);
     switch (disposition) {
       case "rejected":
@@ -102,8 +119,25 @@ export const lowerComposeFields = (
     }
 
     let output = input;
+    if (
+      (key === "command" || key === "entrypoint") &&
+      Array.isArray(input) &&
+      input.some((word: unknown) => typeof word !== "string" && !isLegacyTagged(word))
+    ) {
+      cursor.acceptNoOp(relative);
+      diagnostics.push(
+        unsupportedServiceKey({
+          ctx,
+          relative,
+          message: `Every word of ${key} has to be text, and Compose refused this one.`,
+          remediation: "Quote numbers, and remove words that hold nothing.",
+        }),
+      );
+      blocked = true;
+      continue;
+    }
     if ((key === "command" || key === "entrypoint") && typeof input === "string") {
-      const split = splitComposeCommand(input);
+      const { result: split, restore } = splitAround(input, splitComposeCommand);
       if (split === undefined) {
         diagnostics.push(
           unsupportedServiceKey({
@@ -117,7 +151,7 @@ export const lowerComposeFields = (
         blocked = true;
         continue;
       }
-      output = split.argv;
+      output = split.argv.map(restore);
       diagnostics.push(
         split.truncated
           ? needsReviewServiceKey({
@@ -201,6 +235,22 @@ export const lowerComposeFields = (
             return Object.fromEntries(Object.entries(entry).filter(([key]) => key !== "published"));
           }
           return entry;
+        });
+      }
+      if (key === "volumes") {
+        output = input.map((entry: unknown, index) => {
+          const spelled = withoutShellDirectory(entry);
+          if (spelled !== entry)
+            diagnostics.push(
+              rewrittenServiceKey({
+                ctx,
+                relative: [...relative, index],
+                message:
+                  "Compose filled in $PWD and $HOME. This now starts at the app root for $PWD, or ~ for $HOME.",
+                remediation: "Check the source if you ran lando from a directory below the app root.",
+              }),
+            );
+          return spelled;
         });
       }
       input.forEach((entry: unknown, index) => {

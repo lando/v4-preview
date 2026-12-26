@@ -374,7 +374,7 @@ describe("lando app:includes:update (source dispatch)", () => {
 
   test("a Landofile with no includes exits 0 with a no-remote-includes message", async () => {
     await withTempCwd(async (dir) => {
-      await writeFile(join(dir, ".lando.yml"), "name: demo\nrecipe: lamp\n");
+      await writeFile(join(dir, ".lando.yml"), "name: demo\n");
       const result = await runCli(["app:includes:update"], dir);
       expect(result.exitCode).toBe(0);
       expect(result.stdout).toContain("no remote includes");
@@ -563,7 +563,7 @@ describe("lando app:includes:update (source dispatch)", () => {
 
   test("--format=json with no includes emits a no-drift report", async () => {
     await withTempCwd(async (dir) => {
-      await writeFile(join(dir, ".lando.yml"), "name: demo\nrecipe: lamp\n");
+      await writeFile(join(dir, ".lando.yml"), "name: demo\n");
       const result = await runCli(["app:includes:update", "--format=json"], dir);
       expect(result.exitCode).toBe(0);
       const parsed = parseEnvelopeResult<IncludeUpdateReport>(result.stdout);
@@ -589,7 +589,7 @@ describe("lando app:includes:update (source dispatch)", () => {
 
   test("--no-network --format=json runs offline and reports the flag", async () => {
     await withTempCwd(async (dir) => {
-      await writeFile(join(dir, ".lando.yml"), "name: demo\nrecipe: lamp\n");
+      await writeFile(join(dir, ".lando.yml"), "name: demo\n");
       const result = await runCli(["app:includes:update", "--no-network", "--format=json"], dir);
       expect(result.exitCode).toBe(0);
       const parsed = parseEnvelopeResult<IncludeUpdateReport>(result.stdout);

@@ -21,7 +21,6 @@ import { type RenderContext, renderUiResult } from "../renderer-boundary";
 export const MigrateBlockedReason = Schema.Literals([
   "programmatic-landofile",
   "includes-present",
-  "bare-provenance",
   "invalid-provenance",
   "unknown-recipe",
   "invalid-service-map",

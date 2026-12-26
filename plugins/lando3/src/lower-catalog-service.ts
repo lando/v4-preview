@@ -1,5 +1,7 @@
 import { serviceCursor } from "./claims.ts";
+import { lowerBuilderOptions } from "./lower-builder-options.ts";
 import { lowerCatalogCommon } from "./lower-catalog-common.ts";
+import { lowerHealthcheck } from "./lower-healthcheck.ts";
 import { lowerListenPort } from "./lower-listen-port.ts";
 import { lowerPhpOptions } from "./lower-php.ts";
 import { lowerTypeOptions } from "./lower-type-options.ts";
@@ -15,10 +17,15 @@ import { missingImage, needsReviewServiceKey } from "./service-diagnostics.ts";
 export const lowerCatalogService = (
   service: Record<string, unknown>,
   ctx: ServiceLoweringContext,
-  shared: readonly LoweringPatch[],
+  { hooks, overrides }: { readonly hooks: LoweringPatch; readonly overrides: LoweringPatch },
 ): LoweringPatch => {
   const common = lowerCatalogCommon(service, ctx);
   const { resolution } = common;
+  const shared = [
+    lowerHealthcheck(service, ctx),
+    hooks,
+    lowerBuilderOptions(service, { id: resolution.id, raw: false }, ctx, { earlier: common, overrides }),
+  ];
   switch (resolution._tag) {
     case "resolved":
     case "unsupported-version": {
@@ -77,7 +84,10 @@ export const lowerCatalogService = (
         needsReviewServiceKey({
           ctx,
           relative: ["type"],
-          message: `Service type ${resolution.id} uses a Compose fallback with its explicit image.`,
+          message:
+            resolution.id === ""
+              ? "This service names no type, so it became a Compose service that runs its image."
+              : `Service type ${resolution.id} uses a Compose fallback with its explicit image.`,
           remediation: "Review the Compose service and its image before starting the app.",
         }),
       );

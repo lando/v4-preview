@@ -438,7 +438,7 @@ describe("lando app:config:lint (source dispatch)", () => {
 
   test("a clean Landofile exits 0 with a no-violations message", async () => {
     await withTempCwd(async (dir) => {
-      await writeFile(join(dir, ".lando.yml"), "name: clean-app\nrecipe: lamp\n");
+      await writeFile(join(dir, ".lando.yml"), "name: clean-app\n");
       const result = await runCli(["app:config:lint"], dir);
       expect(result.exitCode).toBe(0);
       expect(result.stdout).toContain("no config lint findings");
@@ -447,7 +447,7 @@ describe("lando app:config:lint (source dispatch)", () => {
 
   test("--format=json on a clean Landofile emits a valid ConfigLintResult", async () => {
     await withTempCwd(async (dir) => {
-      await writeFile(join(dir, ".lando.yml"), "name: json-app\nrecipe: lamp\n");
+      await writeFile(join(dir, ".lando.yml"), "name: json-app\n");
       const result = await runCli(["app:config:lint", "--format=json"], dir);
       expect(result.exitCode).toBe(0);
       const parsed = parseEnvelopeResult<ConfigLintResult>(result.stdout);

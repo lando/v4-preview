@@ -1,9 +1,16 @@
-import { isLegacyTagged, mergeLandofiles, parseRouteHostname } from "@lando/sdk/landofile";
-import { EndpointInput, type RouteFilter, type RouteObjectInput } from "@lando/sdk/schema";
+import {
+  isLandofileOverride,
+  isLegacyTagged,
+  mergeLandofiles,
+  parseRouteHostname,
+} from "@lando/sdk/landofile";
+import { EndpointInput, type RouteFilter, type RouteObjectInput, ServiceConfig } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
-import { resolveCatalogType } from "./catalog.ts";
+import { CATALOG, catalogTypeId, resolveCatalogType } from "./catalog.ts";
+import type { ClaimReporter } from "./claims.ts";
 import type { Lando3Path, Lando3TranslatorPorts } from "./contract.ts";
-import { type V4Wire, hasPlainObjectPrototype } from "./lowering-contract.ts";
+import { LANDO3_DEFAULT_PORT, numericPort } from "./lower-listen-port.ts";
+import { type V4Wire, hasPlainObjectPrototype, mapping } from "./lowering-contract.ts";
 import { type Report, lowerText } from "./lowering-report.ts";
 
 const expression = (text: string) => text.includes("{{") || text.includes("${");
@@ -41,6 +48,18 @@ const parseRoute = (value: unknown): RouteWire | undefined => {
   };
 };
 
+/** The container ports a service's routes name. `undefined` is a route that names none. */
+export const routedPorts = (
+  legacy: unknown,
+  established: readonly unknown[],
+): ReadonlySet<number | undefined> =>
+  new Set(
+    [
+      ...(Array.isArray(legacy) ? legacy.flatMap((entry: unknown) => parseRoute(entry) ?? []) : []),
+      ...established.flatMap((routes) => (Array.isArray(routes) ? routes : [])),
+    ].map((route: unknown) => numericPort(mapping(route).endpoint)),
+  );
+
 interface Middleware {
   readonly value: unknown;
   readonly path: Lando3Path;
@@ -50,7 +69,10 @@ interface RouteGroup {
   readonly middlewares: Map<string | symbol, Middleware>;
 }
 
-const lowerMiddleware = ({ value, path }: Middleware, report: Report): RouteFilter | undefined => {
+const lowerMiddleware = (
+  { value, path }: Middleware,
+  { cursor, report }: ClaimReporter,
+): RouteFilter | undefined => {
   const entry = hasPlainObjectPrototype(value) && !isLegacyTagged(value) ? value : {};
   const { name, key, value: raw } = entry;
   const match =
@@ -71,6 +93,9 @@ const lowerMiddleware = ({ value, path }: Middleware, report: Report): RouteFilt
     );
     return undefined;
   }
+  cursor.take([...path, "name"]);
+  cursor.take([...path, "key"]);
+  cursor.take([...path, "value"]);
   const text = lowerText(String(raw), [...path, "value"], report);
   if (typeof text !== "string") return undefined;
   return {
@@ -81,11 +106,11 @@ const lowerMiddleware = ({ value, path }: Middleware, report: Report): RouteFilt
   };
 };
 
-const emitRoutes = (group: RouteGroup, report: Report): readonly RouteWire[] => {
+const emitRoutes = (group: RouteGroup, reporting: ClaimReporter): readonly RouteWire[] => {
   const plain: RouteFilter[] = [...(group.route.filters ?? [])];
   const secured: RouteFilter[] = [];
   for (const middleware of group.middlewares.values()) {
-    const filter = lowerMiddleware(middleware, report);
+    const filter = lowerMiddleware(middleware, reporting);
     if (filter !== undefined) (filter.name?.endsWith("-secured") ? secured : plain).push(filter);
   }
   if (secured.length > 0)
@@ -99,13 +124,18 @@ const emitRoutes = (group: RouteGroup, report: Report): readonly RouteWire[] => 
 interface LoweredProxy {
   /** Top-level keys the authored switch becomes. */
   readonly fragment: V4Wire;
-  /** `services.<name>.routes` values, by service. */
-  readonly routes: ReadonlyMap<string, readonly RouteWire[]>;
+  /** The routes of each service, by its Lando 3 name. */
+  readonly routes: V4Wire;
 }
-const NO_ROUTES: LoweredProxy["routes"] = new Map();
 
-export const lowerProxy = (value: unknown, report: Report): LoweredProxy => {
-  if (value === undefined) return { fragment: {}, routes: NO_ROUTES };
+export const lowerProxy = (
+  value: unknown,
+  reporting: ClaimReporter,
+  unroutableAt: (service: string) => UnroutablePort | undefined,
+): LoweredProxy => {
+  const { cursor, report } = reporting;
+  cursor.take(["proxy"]);
+  if (value === undefined) return { fragment: {}, routes: {} };
   const toggle = typeof value === "string" ? value.toLowerCase() : value;
   if (toggle === false || toggle === "off") {
     report(
@@ -114,7 +144,7 @@ export const lowerProxy = (value: unknown, report: Report): LoweredProxy => {
       "Lando 4 keeps services and host ports but skips the shared router.",
       "Review router.enabled: false in the generated Landofile.",
     );
-    return { fragment: { router: { enabled: false } }, routes: NO_ROUTES };
+    return { fragment: { router: { enabled: false } }, routes: {} };
   }
   if (toggle === true || toggle === "on") {
     report(
@@ -123,7 +153,7 @@ export const lowerProxy = (value: unknown, report: Report): LoweredProxy => {
       "Lando 4 enables the router by default.",
       "No router setting is needed; configure routes under services.<name>.routes.",
     );
-    return { fragment: {}, routes: NO_ROUTES };
+    return { fragment: {}, routes: {} };
   }
   if (!hasPlainObjectPrototype(value) || isLegacyTagged(value)) {
     report(
@@ -132,10 +162,11 @@ export const lowerProxy = (value: unknown, report: Report): LoweredProxy => {
       "proxy must map services to route lists, or be an ON/OFF router switch.",
       "Inline the proxy mapping or choose ON or OFF before converting.",
     );
-    return { fragment: {}, routes: NO_ROUTES };
+    return { fragment: {}, routes: {} };
   }
   const lowered = new Map<string, readonly RouteWire[]>();
   for (const [service, entries] of Object.entries(value)) {
+    cursor.take(["proxy", service]);
     if (!Array.isArray(entries)) {
       report(
         "unsupported",
@@ -159,6 +190,19 @@ export const lowerProxy = (value: unknown, report: Report): LoweredProxy => {
         );
         return;
       }
+      const unroutable = unroutableAt(service);
+      if (unroutable !== undefined && route.endpoint === unroutable.port) {
+        report(
+          "dropped",
+          path,
+          unroutable.speaksHttp
+            ? `Lando 4 can't route ${route.hostname}:${route.endpoint} to ${service}, because it can't read the ports ${service} publishes.`
+            : `The route ${route.hostname}:${route.endpoint} never worked: Lando 3 routes carried HTTP, and ${service} does not speak HTTP on port ${route.endpoint}.`,
+          `To reach ${service} from your computer, publish its port under services.${service}.ports; lando info shows the address.`,
+        );
+        return;
+      }
+      cursor.take(path);
       report(
         "rewritten",
         path,
@@ -174,6 +218,10 @@ export const lowerProxy = (value: unknown, report: Report): LoweredProxy => {
         objects.set(identity, group);
       }
       if (object === undefined) return;
+      cursor.take([...path, "hostname"]);
+      cursor.take([...path, "port"]);
+      cursor.take([...path, "pathname"]);
+      cursor.take([...path, "middlewares"]);
       if (object.middlewares === undefined) return;
       if (!Array.isArray(object.middlewares)) {
         report(
@@ -187,50 +235,26 @@ export const lowerProxy = (value: unknown, report: Report): LoweredProxy => {
       object.middlewares.forEach((middleware: unknown, middlewareIndex) => {
         const name =
           hasPlainObjectPrototype(middleware) && !isLegacyTagged(middleware) ? middleware.name : undefined;
-        group.middlewares.set(typeof name === "string" ? name : Symbol(), {
+        const key = typeof name === "string" ? name : Symbol();
+        const previous = group.middlewares.get(key);
+        if (previous !== undefined) {
+          for (const field of ["name", "key", "value"]) cursor.mapTo([...previous.path, field]);
+        }
+        group.middlewares.set(key, {
           value: middleware,
           path: [...path, "middlewares", middlewareIndex],
         });
       });
     });
-    const routes = groups.flatMap((group) => emitRoutes(group, report));
+    const routes = groups.flatMap((group) => emitRoutes(group, reporting));
     if (routes.length > 0) lowered.set(service, routes);
   }
-  return { fragment: {}, routes: lowered };
+  return { fragment: {}, routes: Object.fromEntries(lowered) };
 };
 
-/** Lando 3 named the nginx it put in front of a PHP service `<service>_nginx`; its routes go to that nginx's new name. */
-export const routesByConvertedName = (
-  routes: LoweredProxy["routes"],
-  services: readonly (readonly [string, V4Wire])[],
-  report: Report,
-): LoweredProxy["routes"] => {
-  const renamed = new Map(routes);
-  for (const [name, list] of routes) {
-    if (!name.endsWith("_nginx") || services.some(([service]) => service === name)) continue;
-    const backend = name.slice(0, -"_nginx".length);
-    const [frontend, ...others] = new Set(
-      services.flatMap(([service, { type, backend: served }]) =>
-        served === backend && typeof type === "string" && type.split(":")[0] === "nginx" ? [service] : [],
-      ),
-    );
-    if (frontend === undefined || others.length > 0) continue;
-    renamed.delete(name);
-    renamed.set(frontend, [...(renamed.get(frontend) ?? []), ...list]);
-    report(
-      "rewritten",
-      ["proxy", name],
-      `Lando 3 added ${name} for the nginx in front of ${backend}. That is the ${frontend} service now, so its routes moved there.`,
-      `Review the routes of ${frontend}.`,
-    );
-  }
-  return renamed;
-};
-
-const LANDO3_DEFAULT_ROUTE_PORT = 80;
 const decodeEndpoint = Schema.decodeUnknownResult(EndpointInput, { onExcessProperty: "error" });
 
-const servedHttpPorts = (
+export const servedHttpPorts = (
   service: V4Wire,
   serviceFacts: Lando3TranslatorPorts["serviceFacts"],
 ): ReadonlySet<number> => {
@@ -243,7 +267,8 @@ const servedHttpPorts = (
     )
       ports.add(result.success.port);
   }
-  if (Array.isArray(service.endpoints)) return ports;
+  // PHP that only runs commands serves nothing by itself.
+  if (Array.isArray(service.endpoints) || service.via === "cli" || service.via === "fpm") return ports;
   const resolution =
     typeof service.type === "string" ? resolveCatalogType(service.type, serviceFacts) : undefined;
   if (resolution?._tag === "resolved" && resolution.id !== "compose" && resolution.id !== "lando") {
@@ -259,6 +284,137 @@ const servedHttpPorts = (
   return ports;
 };
 
+interface ServiceViews {
+  readonly authored: ReadonlyMap<string, V4Wire>;
+  readonly external: ReadonlyMap<string, V4Wire>;
+  readonly serviceFacts: Lando3TranslatorPorts["serviceFacts"];
+}
+
+type Views = Omit<ServiceViews, "authored">;
+
+/** Where PHP behind nginx listens, unless it sets a port. */
+const FPM_PORT = 9000;
+
+/** The port of a catalog service that Lando 4 declares as TCP, and whether the server answers HTTP there. */
+export const tcpListener = (
+  name: string,
+  { authored, external, serviceFacts }: ServiceViews,
+): { readonly port: number; readonly speaksHttp: boolean; readonly service: V4Wire } | undefined => {
+  const service = { ...external.get(name), ...authored.get(name) };
+  const resolution =
+    typeof service.type === "string" ? resolveCatalogType(service.type, serviceFacts) : undefined;
+  if (resolution?._tag !== "resolved") return undefined;
+  const facts = serviceFacts[resolution.id];
+  if (service.via === "fpm" && resolution.id === "php")
+    return { port: numericPort(service.port) ?? FPM_PORT, speaksHttp: false, service };
+  const port = numericPort(service.port) ?? facts?.listener?.port;
+  if (port === undefined || facts?.httpPort === facts?.listener?.port) return undefined;
+  if (facts?.httpPort === port || servedHttpPorts(service, serviceFacts).has(port)) return undefined;
+  return { port, speaksHttp: CATALOG[resolution.id]?.speaksHttp === true, service };
+};
+
+const decodePorts = Schema.decodeUnknownResult(ServiceConfig);
+
+/**
+ * Endpoints that declare a port as HTTP and keep every publication, since a list of them replaces what Lando
+ * reads from `ports`. `undefined` when Lando 4 does not take the ports as written.
+ */
+const httpEndpoints = (port: number, ports: unknown): readonly unknown[] | undefined => {
+  if (ports === undefined) return [`http:${port}`];
+  const published = publishedEndpoints(port, ports);
+  return published === undefined || published.some(({ protocol }) => protocol === "http")
+    ? published
+    : [`http:${port}`, ...published];
+};
+
+const publishedEndpoints = (httpPort: number | undefined, ports: unknown) => {
+  const decoded = decodePorts({ ports });
+  if (Result.isFailure(decoded)) return undefined;
+  return (decoded.success.ports ?? []).map(({ target, published: hostPort, hostIp, protocol }) => ({
+    kind: "published",
+    protocol: target === httpPort && protocol === "tcp" ? "http" : protocol,
+    port: target,
+    publication: {
+      ...(hostIp === undefined ? {} : { bindAddress: hostIp }),
+      ...(hostPort === undefined ? {} : { hostPort }),
+    },
+  }));
+};
+
+/** An earlier file's `endpoints` replace any `ports`, so ports a later file publishes join them there. */
+const withPortsAsEndpoints = (services: Map<string, V4Wire>, { external, serviceFacts }: Views): void => {
+  for (const [name, { ports, ...service }] of services) {
+    const held = external.get(name)?.endpoints;
+    if (!Array.isArray(ports) || !Array.isArray(held) || service.endpoints !== undefined) continue;
+    const http = [...servedHttpPorts({ endpoints: held }, serviceFacts)];
+    const added = ports.map((port: unknown) => {
+      const [endpoint] = publishedEndpoints(undefined, [port]) ?? [];
+      return endpoint !== undefined && endpoint.protocol === "tcp" && http.includes(endpoint.port)
+        ? { ...endpoint, protocol: "http" }
+        : endpoint;
+    });
+    if (added.includes(undefined)) continue;
+    const isPublished = (endpoint: unknown) =>
+      added.some((port) => port !== undefined && endpoint === `${port.protocol}:${port.port}`);
+    services.set(name, {
+      ...service,
+      endpoints: [...held.filter((endpoint) => !isPublished(endpoint)), ...added],
+    });
+  }
+};
+
+export interface UnroutablePort {
+  readonly port: number;
+  /** Whether the server answers HTTP there, but Lando 4 cannot be told so. */
+  readonly speaksHttp: boolean;
+}
+
+/** The port on which a service cannot take a route, for `lowerProxy`. */
+export const unroutablePort =
+  (views: ServiceViews) =>
+  (name: string): UnroutablePort | undefined => {
+    const listener = tcpListener(name, views);
+    return listener === undefined ||
+      (listener.speaksHttp && httpEndpoints(listener.port, listener.service.ports) !== undefined)
+      ? undefined
+      : listener;
+  };
+
+/** Declare HTTP where a route reaches a server that speaks it on a port Lando 4 treats as TCP. */
+export const declareHttpListeners = (
+  routed: V4Wire,
+  services: Map<string, V4Wire>,
+  report: Report,
+  views: Views,
+): void => {
+  withPortsAsEndpoints(services, views);
+  for (const [name, routes] of Object.entries(routed)) {
+    const listener = tcpListener(name, { ...views, authored: services });
+    if (listener?.speaksHttp !== true || !Array.isArray(routes)) continue;
+    if (!routes.some((route: unknown) => mapping(route).endpoint === listener.port)) continue;
+    const { ports: _published, ...service } = services.get(name) ?? {};
+    services.set(name, { ...service, endpoints: httpEndpoints(listener.port, listener.service.ports) });
+    report(
+      "generated",
+      ["proxy", name],
+      `Declared port ${listener.port} of ${name} as HTTP, so its route works. Lando 4 treats it as plain TCP otherwise.`,
+      `Keep the port under services.${name}.endpoints while a route uses it.`,
+    );
+  }
+};
+
+/** The port that portless routes must name, because beside a route to another port Lando 4 can't tell. */
+export const sharedHttpPort = (
+  routes: readonly unknown[],
+  facts: Lando3TranslatorPorts["serviceFacts"][string] | undefined,
+): number | undefined => {
+  const httpPort = facts?.httpPort;
+  return httpPort !== facts?.listener?.port &&
+    routes.some((entry) => ![undefined, httpPort].includes(numericPort(mapping(entry).endpoint)))
+    ? httpPort
+    : undefined;
+};
+
 /**
  * Lando 3 sent a route to any container port and spoke HTTP to it, defaulting
  * to port 80. Lando 4 binds routes with numeric selectors; when a known service
@@ -266,16 +422,17 @@ const servedHttpPorts = (
  * selectors stay on the route.
  */
 export const bindPortlessRouteDefaults = (
-  lowered: LoweredProxy["routes"],
+  routed: V4Wire,
   services: ReadonlyMap<string, V4Wire>,
   report: Report,
   options: {
     readonly external: ReadonlyMap<string, V4Wire>;
     readonly serviceFacts: Lando3TranslatorPorts["serviceFacts"];
   },
-): LoweredProxy["routes"] => {
-  const bound = new Map(lowered);
-  for (const [name, routes] of lowered) {
+): void => {
+  for (const [name, written] of Object.entries(routed)) {
+    const routes: unknown = isLandofileOverride(written) ? written.value : written;
+    if (!Array.isArray(routes)) continue;
     const authored = services.get(name);
     const recipe = options.external.get(name);
     // Unknown or blocked services keep existing diagnostics; do not guess a port.
@@ -287,22 +444,38 @@ export const bindPortlessRouteDefaults = (
     ]);
     const service = hasPlainObjectPrototype(effective) ? effective[name] : undefined;
     if (!hasPlainObjectPrototype(service)) continue;
+    if (CATALOG[catalogTypeId(String(service.type).split(":")[0] ?? "")]?.movedFromPort80 === true)
+      routes.forEach((entry, index) => {
+        if (mapping(entry).endpoint !== LANDO3_DEFAULT_PORT) return;
+        const { endpoint: _, ...route } = mapping(entry);
+        routes[index] = route;
+      });
+    const facts = options.serviceFacts[catalogTypeId(String(service.type).split(":")[0] ?? "")];
     const served = servedHttpPorts(service, options.serviceFacts);
     // Known HTTP(S) keeps portless selection on the catalog/authored default.
-    if (served.size > 0) continue;
-    if (routes.every((route) => route.endpoint !== undefined)) continue;
-    bound.set(
-      name,
-      routes.map((route) => ({ ...route, endpoint: route.endpoint ?? LANDO3_DEFAULT_ROUTE_PORT })),
-    );
+    if (served.size > 0) {
+      const httpPort = sharedHttpPort(routes, facts);
+      if (httpPort !== undefined)
+        routes.forEach((entry, index) => {
+          if (hasPlainObjectPrototype(entry) && entry.endpoint === undefined)
+            routes[index] = { ...entry, endpoint: httpPort };
+        });
+      continue;
+    }
+    let defaulted = false;
+    routes.forEach((entry, index) => {
+      if (!hasPlainObjectPrototype(entry) || entry.endpoint !== undefined) return;
+      routes[index] = { ...entry, endpoint: LANDO3_DEFAULT_PORT };
+      defaulted = true;
+    });
     // One diagnostic at the service proxy entry: split scheme halves share that owner,
     // and synthetic indices after a secure-filter split have no authored span.
-    report(
-      "generated",
-      ["proxy", name],
-      `Set portless route endpoints to port ${LANDO3_DEFAULT_ROUTE_PORT} on ${name}; Lando 3 defaulted portless routes to container port 80.`,
-      `Review services.${name}.routes endpoint values if the service listens on a different port.`,
-    );
+    if (defaulted)
+      report(
+        "generated",
+        ["proxy", name],
+        `Set portless route endpoints to port ${LANDO3_DEFAULT_PORT} on ${name}; Lando 3 defaulted portless routes to container port 80.`,
+        `Review services.${name}.routes endpoint values if the service listens on a different port.`,
+      );
   }
-  return bound;
 };

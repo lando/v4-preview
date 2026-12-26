@@ -129,7 +129,7 @@ export const recipeOptionFindings = Effect.fnUntraced(function* (
 });
 
 export const warnUnusedRecipeOption = (landofile: LoadScopedLandofile, key: string, file: string) => {
-  if (typeof landofile.document.recipe !== "object") return Effect.void;
+  if (landofile.document.recipe === undefined) return Effect.void;
   const parsed = parseConfigPath(key, file);
   const name = Result.isSuccess(parsed) ? optionName(parsed.success) : undefined;
   const sources = provenanceOf(landofile)?.documents;

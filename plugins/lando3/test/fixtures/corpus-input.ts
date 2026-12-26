@@ -1,7 +1,7 @@
 import { basename, join } from "node:path";
 import type { ConfigTranslateDocumentSetInput } from "@lando/sdk/schema";
 import { lando3SourceLayerOrder, lando3TargetLayer } from "../../src/contract.ts";
-import { sourceLayerForDocument } from "../../src/detect.ts";
+import { sourceLayerForDocument } from "../../src/source-layers.ts";
 import manifest from "./corpus/manifest.json";
 import { document, documentSet } from "./fake-decomposers.ts";
 

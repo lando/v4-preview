@@ -61,17 +61,7 @@ export const LandofileRecipeProvenance = Schema.Struct({
   .annotate(
     metadata(
       "LandofileRecipeProvenance",
-      "Inert object-form recipe provenance recorded in a generated Landofile.",
+      "Recipe provenance recorded by `lando init` or a recipe converter.",
     ),
   );
 export type LandofileRecipeProvenance = typeof LandofileRecipeProvenance.Type;
-
-/**
- * The `recipe:` Landofile value. The bare id string stays valid and inert; a
- * decomposing frontend writes the object form.
- */
-export const LandofileRecipeField = Schema.Union([
-  RecipeId.annotate({ description: "Bare recipe id with no recorded producer." }),
-  LandofileRecipeProvenance,
-]).annotate(metadata("LandofileRecipeField", "Bare recipe id or full object-form recipe provenance."));
-export type LandofileRecipeField = typeof LandofileRecipeField.Type;

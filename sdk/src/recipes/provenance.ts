@@ -1,7 +1,7 @@
 import { Result, Schema, SchemaIssue } from "effect";
 import { RecipeProvenanceError } from "../errors/recipe.ts";
 import { RecipeProducer } from "../schema/recipe-identity.ts";
-import { LandofileRecipeField } from "../schema/recipe-provenance.ts";
+import { LandofileRecipeProvenance } from "../schema/recipe-provenance.ts";
 
 export {
   recipeFamilyKey,
@@ -17,8 +17,8 @@ export {
  */
 export const validateLandofileRecipeProvenance = (
   value: unknown,
-): Result.Result<LandofileRecipeField, RecipeProvenanceError> =>
-  Schema.decodeUnknownResult(LandofileRecipeField)(value).pipe(
+): Result.Result<LandofileRecipeProvenance, RecipeProvenanceError> =>
+  Schema.decodeUnknownResult(LandofileRecipeProvenance)(value).pipe(
     Result.mapError((error) => {
       const message = error.message;
       let reason: RecipeProvenanceError["reason"];
@@ -48,10 +48,6 @@ export const validateLandofileRecipeProvenance = (
       });
     }),
   );
-
-/** Narrow the legacy inert id form without looking up its producer. */
-export const isBareRecipeReference = (field: LandofileRecipeField): field is string =>
-  typeof field === "string";
 
 /**
  * Construct and validate a producer from its five canonical coordinates.

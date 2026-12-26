@@ -98,6 +98,17 @@ test.each(["php:8.3", "nginx", "apache", "static:nginx", "tomcat"])(
   },
 );
 
+test.each(["nginx", "apache"])("%s runs a command of its own without an app mount", async (type) => {
+  // Given / When
+  const result = await Effect.runPromise(
+    plan({ type, appMount: false, webroot: "/srv/public", command: ["serve"] }).pipe(
+      Effect.provide(PluginRegistryLayer.layer),
+    ),
+  );
+  // Then
+  expect(result.services[ServiceName.make("web")]?.command).toEqual(["serve"]);
+});
+
 test.each([undefined, null, 7, "", "public"])(
   "does not infer support from feature config %j",
   async (webroot) => {

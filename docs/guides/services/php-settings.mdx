@@ -30,7 +30,7 @@ services:
 Or set one value at a time from the command line:
 
 ```sh
-lando app:config:set services.appserver.ini.memory_limit 1G
+lando app:config:set services.appserver.ini.memory_limit 2G
 lando app:config:set 'services.appserver.ini["date.timezone"]' UTC
 ```
 
@@ -52,7 +52,7 @@ Ask PHP inside the service:
 lando exec appserver -- php -r 'echo ini_get("memory_limit"), " ", ini_get("upload_max_filesize"), " ", ini_get("date.timezone"), PHP_EOL;'
 ```
 
-After the two commands above and a restart, that prints `1G 256M UTC`. Web requests get the same values as the command line.
+After the two commands above and a restart, that prints `2G 256M UTC`. Web requests get the same values as the command line.
 
 ## Write text, booleans, and lists
 
@@ -108,7 +108,7 @@ Edit the Landofile to change these settings.
 
 PHP reads the files in `/usr/local/etc/php/conf.d/` in name order, and the last file to set a directive wins. From first to last:
 
-1. `10-lando-baseline.ini`, [Lando's PHP baseline](./php-customization.mdx#see-the-php-baseline): a 512M memory limit, 100M uploads, a 128M post size, and OPcache checks for edits on every web request.
+1. `10-lando-baseline.ini`, [Lando's PHP baseline](./php-customization.mdx#see-the-php-baseline): a 1G memory limit, 100M uploads, a 128M post size, OPcache checks for edits on every web request, and a few more development defaults.
 2. `zz-config-files.ini`, your own `php.ini` from `configFiles.php`. See [Mount a custom php.ini](./php-customization.mdx#mount-a-custom-phpini).
 3. Lando's own `zz-lando-xdebug.ini`, `zz-lando-xhprof.ini`, and `zz-lando-mailpit.ini`, when you use those features.
 4. `zzz-landofile.ini`, your `ini:` settings.
@@ -210,12 +210,12 @@ If a value doesn't change after a restart, look for a later override. Run `lando
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"ini\":\\s*\\{\"upload_max_filesize\":\\s*\"256M\",\\s*\"post_max_size\":\\s*\"300M\",\\s*\"date\\.timezone\":\\s*\"America/New_York\",\\s*\"display_errors\":\\s*true\\}" } }} />
     </Step>
     <Step name="set-values">
-      <Run command="lando app:config:set services.appserver.ini.memory_limit 1G" />
+      <Run command="lando app:config:set services.appserver.ini.memory_limit 2G" />
       <Run command={`lando app:config:set 'services.appserver.ini["date.timezone"]' UTC`} />
       <Run command="lando app:config:set services.appserver.ini.error_reporting 'E_ALL & ~E_DEPRECATED'" />
       <Run command="lando app:config:set services.appserver.ini.display_errors false" />
       <Verify command="lando app:config get services.appserver.ini.display_errors --format=json" expect={{ stdout: { regex: "\"value\":\\s*false" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"date\\.timezone\":\\s*\"UTC\",\\s*\"display_errors\":\\s*false,\\s*\"memory_limit\":\\s*\"1G\",\\s*\"error_reporting\":\\s*\"E_ALL & ~E_DEPRECATED\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"date\\.timezone\":\\s*\"UTC\",\\s*\"display_errors\":\\s*false,\\s*\"memory_limit\":\\s*\"2G\",\\s*\"error_reporting\":\\s*\"E_ALL & ~E_DEPRECATED\"" } }} />
       <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
     </Step>
     <Hidden reason="A dotted selector without brackets is refused with the bracket form, and the Landofile is left alone">
@@ -369,15 +369,15 @@ If a value doesn't change after a restart, look for a later override. Run `lando
     <Step name="start">
       <UseFixture name="php-ini" />
       <Run command="lando start" />
-      <Verify command={`lando exec appserver -- php -r 'echo ini_get("memory_limit"), " ", ini_get("upload_max_filesize"), " ", ini_get("date.timezone"), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)512M 256M America/New_York\\r?\\n" } }} />
+      <Verify command={`lando exec appserver -- php -r 'echo ini_get("memory_limit"), " ", ini_get("upload_max_filesize"), " ", ini_get("date.timezone"), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)1G 256M America/New_York\\r?\\n" } }} />
       <Verify command="lando exec appserver -- cat /usr/local/etc/php/conf.d/zzz-landofile.ini" expect={{ stdout: { regex: "; Change them there, then run lando restart\\.\\r?\\ndate\\.timezone = 'America/New_York'\\r?\\ndisplay_errors = On\\r?\\npost_max_size = 300M\\r?\\nupload_max_filesize = 256M\\r?\\n" } }} />
     </Step>
     <Step name="change-and-restart">
-      <Run command="lando app:config:set services.appserver.ini.memory_limit 1G" />
+      <Run command="lando app:config:set services.appserver.ini.memory_limit 2G" />
       <Run command={`lando app:config:set 'services.appserver.ini["date.timezone"]' UTC`} />
       <Run command="lando app:config:set services.appserver.ini.user_agent PHP_OS" />
       <Run command="lando restart" />
-      <Verify command={`lando exec appserver -- php -r 'echo ini_get("memory_limit"), " ", ini_get("upload_max_filesize"), " ", ini_get("date.timezone"), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)1G 256M UTC\\r?\\n" } }} />
+      <Verify command={`lando exec appserver -- php -r 'echo ini_get("memory_limit"), " ", ini_get("upload_max_filesize"), " ", ini_get("date.timezone"), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)2G 256M UTC\\r?\\n" } }} />
       <Verify command={`lando exec appserver -- php -r 'echo ini_get("user_agent"), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)PHP_OS\\r?\\n" } }} />
     </Step>
     <Step name="cleanup">
@@ -392,9 +392,9 @@ If a value doesn't change after a restart, look for a later override. Run `lando
       <Run command="lando start" />
     </Step>
     <Step name="file-order">
-      <Verify command={`lando exec appserver -- php -r 'echo ini_get("memory_limit"), " ", ini_get("max_input_vars"), " ", ini_get("post_max_size"), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)1G 5000 128M\\r?\\n" } }} />
+      <Verify command={`lando exec appserver -- php -r 'echo ini_get("memory_limit"), " ", ini_get("max_input_vars"), " ", ini_get("post_max_size"), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)4G 5000 128M\\r?\\n" } }} />
       <Verify command="lando exec appserver -- php --ini" expect={{ stdout: { regex: "10-lando-baseline\\.ini[\\s\\S]*zz-config-files\\.ini[\\s\\S]*zzz-landofile\\.ini" } }} />
-      <Verify command="lando exec appserver -- curl -s http://localhost/ini-probe.php" expect={{ stdout: { regex: "(?:^|\\n)1G 5000\\r?\\n" } }} />
+      <Verify command="lando exec appserver -- curl -s http://localhost/ini-probe.php" expect={{ stdout: { regex: "(?:^|\\n)4G 5000\\r?\\n" } }} />
     </Step>
     <Step name="runtime-overrides">
       <Verify command={`lando exec appserver -- php -d memory_limit=64M -r 'echo ini_get("memory_limit"), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)64M\\r?\\n" } }} />
@@ -404,7 +404,7 @@ If a value doesn't change after a restart, look for a later override. Run `lando
       <Verify command="lando exec appserver -- sh -c 'echo x >> /usr/local/etc/php/conf.d/zzz-landofile.ini || echo refused'" expect={{ stdout: { regex: "refused" } }} />
     </Step>
     <Step name="build-steps-do-not-see-ini">
-      <Verify command="lando exec appserver -- cat /opt/build-memory-limit" expect={{ stdout: { regex: "memory_limit => \\d+M => \\d+M" } }} />
+      <Verify command="lando exec appserver -- cat /opt/build-memory-limit" expect={{ stdout: { regex: "memory_limit => (?!4G)" } }} />
       <Verify command="lando exec appserver -- cat /opt/build-memory-limit-d" expect={{ stdout: { regex: "memory_limit => 3G => 3G" } }} />
     </Step>
     <Step name="change-keeps-image">

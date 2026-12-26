@@ -1,14 +1,15 @@
 import { ConfigTranslateError } from "@lando/sdk/errors";
-import { landofileLayerRank, mergeLandofiles } from "@lando/sdk/landofile";
+import { decodeLandofileSourceValue, isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
 import type { ConfigTranslateDiagnostic, ConfigTranslateSourceId, LandofileLayer } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { withRecipeServiceComposer, withoutComposerTooling } from "./composer-version.ts";
 import type { Lando3TranslatorPorts } from "./contract.ts";
-import { droppedConfigKey, generatedRecipe, invalidOptionValue, unsupportedRecipe } from "./diagnostics.ts";
+import { generatedRecipe, invalidOptionValue, unsupportedRecipe } from "./diagnostics.ts";
 import { type LegacyPrefixView, requiredOptionViews } from "./effective-views.ts";
 import { establishedRecipe, reconcileEstablishedRecipe } from "./established-recipe.ts";
 import { record, sorted } from "./layer-delta-values.ts";
 import { occurrencesAt } from "./legacy-merge.ts";
+import { type V4Wire, mapping } from "./lowering-contract.ts";
 import {
   liveRecipeVariantMatcher,
   recipeFailure,
@@ -27,13 +28,32 @@ export interface LoweredRecipes {
   readonly prefixes: ReadonlyArray<LoweredPrefix>;
   readonly diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>;
   readonly decomposeCalls: number;
+  /**
+   * Whether these files name the recipe, so they hold it with its variants. Over a converted file that names
+   * it they hold only what changes, and each fragment includes the converted files below it.
+   */
+  readonly live: boolean;
+  /** What the established recipe defines at its options, once a file above it sets recipe config. */
+  readonly established: V4Wire | undefined;
 }
 /** A layer already validated as v4, not a legacy source. */
 export interface EstablishedLayer {
   readonly layer: LandofileLayer;
-  readonly sourceIds: ReadonlyArray<ConfigTranslateSourceId>;
   readonly fragment: Readonly<Record<string, unknown>>;
 }
+
+/** The recipe as `lando init` writes it: its base settings beside its variants, directives intact. */
+const liveRecipe = (
+  generated: V4Wire,
+): { readonly fragment: V4Wire; readonly variants?: readonly V4Wire[] } => {
+  const { variants, ...fragment } = mapping(decodeLandofileSourceValue(generated));
+  return { fragment, ...(Array.isArray(variants) ? { variants: variants.filter(isPlainRecord) } : {}) };
+};
+
+const withoutVariantComposer = (entry: V4Wire): V4Wire =>
+  isPlainRecord(entry.config) && isPlainRecord(entry.config.tooling)
+    ? { ...entry, config: withoutComposerTooling(entry.config) }
+    : entry;
 
 export const lowerRecipeViews = Effect.fnUntraced(function* (
   ports: Lando3TranslatorPorts,
@@ -43,11 +63,11 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
   const prefixes: LoweredPrefix[] = [];
   const diagnostics: ConfigTranslateDiagnostic[] = [];
   const generation = recipeGeneration(ports);
-  for (const view of established.length === 0 ? requiredOptionViews(folded) : folded) {
-    const rank = landofileLayerRank(view.targetLayer);
-    const layers = established.filter(({ layer }) => landofileLayerRank(layer) <= rank);
-    const establishedPrefix = mergeLandofiles(layers.map(({ fragment }) => fragment));
-    const current = establishedRecipe(establishedPrefix);
+  let establishedDefaults: V4Wire | undefined;
+  const layers = established.map(({ fragment }) => fragment);
+  const current = establishedRecipe(mergeLandofiles(layers));
+  const live = current === undefined && folded.some(({ recipe }) => recipe !== undefined);
+  for (const view of live ? requiredOptionViews(folded) : folded) {
     let classification = classifyRecipe(view.recipe);
     const serviceComposer = occurrencesAt(view.merged, ["services", "appserver", "composer_version"]).at(-1);
     if (
@@ -61,11 +81,12 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
         pinned: {},
       };
     }
-    if (classification === undefined) continue;
     const occurrence =
       occurrencesAt(view.recipe, []).at(-1) ?? occurrencesAt(view.config, []).at(-1) ?? serviceComposer;
     if (occurrence === undefined) continue;
-    switch (classification._tag) {
+    switch (classification?._tag) {
+      case undefined:
+        break;
       case "unsupported": {
         const diagnostic = unsupportedRecipe({ ...classification, occurrence });
         return yield* Effect.fail(
@@ -83,6 +104,7 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
       default:
         return classification satisfies never;
     }
+    if (classification === undefined) continue;
     const { recipeId } = classification;
     const oldMetadata = current === undefined ? undefined : ports.recipeOptions.get(current.provenance.id);
     const oldOptions =
@@ -93,7 +115,7 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
       current === undefined || oldOptions === undefined || !ports.decomposers.has(current.provenance.id)
         ? undefined
         : { recipeId: current.provenance.id, options: oldOptions };
-    const isLive = liveRecipeVariantMatcher(layers.map(({ fragment }) => fragment));
+    const isLive = liveRecipeVariantMatcher(layers);
     const switching = current !== undefined && recipeId !== current.provenance.id;
     const switchVariants =
       switching && oldInput !== undefined && isLive !== undefined
@@ -147,7 +169,8 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
             "Inline config as a mapping before converting, or run the app with Lando 3. File tags are not resolved during conversion.",
         }),
       );
-    for (const invalid of mapped.invalid) {
+    const invalid = mapped.invalid[0];
+    if (invalid !== undefined) {
       const diagnostic = invalidOptionValue({
         recipeId,
         legacyKey: invalid.legacyKey,
@@ -165,12 +188,10 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
         }),
       );
     }
-    for (const entry of mapped.dropped)
-      for (const authored of entry.occurrences) {
-        diagnostics.push(droppedConfigKey({ recipeId, legacyKey: entry.legacyKey, occurrence: authored }));
-      }
     diagnostics.push(...mapped.diagnostics);
     const priorGenerated = oldInput === undefined ? undefined : yield* generation.generate(oldInput, view);
+    if (priorGenerated !== undefined)
+      establishedDefaults = (yield* recipeViewWithLiveVariants(priorGenerated, undefined)).fragment;
     const before =
       current === undefined
         ? undefined
@@ -178,22 +199,29 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
           ? { provenance: current.provenance, fragment: {} }
           : yield* recipeViewWithLiveVariants(priorGenerated, isLive);
     const generated = yield* generation.generate({ recipeId, options: mapped.options }, view);
-    const recipe = yield* recipeViewWithLiveVariants(
-      generated,
-      current?.provenance.id === recipeId ? isLive : undefined,
-    );
+    // The files that name the recipe keep its variants live. A layer converted over a file that already
+    // holds the recipe is a delta against its variants, so the rest of its recipe is selected first.
+    const { variants, fragment: recipeBase } = live
+      ? liveRecipe(generated.fragment)
+      : {
+          variants: undefined,
+          fragment: (yield* recipeViewWithLiveVariants(
+            generated,
+            current?.provenance.id === recipeId ? isLive : undefined,
+          )).fragment,
+        };
     const composer =
       mapped.composer === undefined
         ? undefined
         : withRecipeServiceComposer(
-            { generated: recipe.fragment, current: current?.fragment },
+            { generated: recipeBase, current: current?.fragment },
             mapped.composer,
             composerFacts,
           );
     if (composer?.diagnostic !== undefined) diagnostics.push(composer.diagnostic);
-    const withComposer = composer?.fragment ?? recipe.fragment;
+    const withComposer = composer?.fragment ?? recipeBase;
     const after = {
-      provenance: recipe.provenance,
+      provenance: generated.provenance,
       fragment: mapped.composerOff ? withoutComposerTooling(withComposer) : withComposer,
     };
     const rebased =
@@ -201,25 +229,36 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
         ? undefined
         : reconcileEstablishedRecipe({
             established: current,
-            establishedVariants: layers.map(({ fragment }) => fragment.variants),
+            establishedVariants: layers.map(({ variants }) => variants),
             before,
             after,
             occurrence,
             optionOccurrences: mapped.optionOccurrences,
-            explicitComposer: withComposer !== recipe.fragment,
+            explicitComposer: withComposer !== recipeBase,
             composerOff: mapped.composerOff,
             composerFacts,
           });
     if (rebased !== undefined) diagnostics.push(...rebased.diagnostics);
+    // A recipe with its own "off" value keeps the tasks behind that option.
+    const stripVariants = mapped.composerOff && mapped.options.composer !== false;
     const newRecipe = { ...after.fragment, recipe: after.provenance };
     prefixes.push({
       targetLayer: view.targetLayer,
       sourceIds: view.sourceIds,
-      fragment:
-        rebased?.fragment ??
-        record(sorted(layers.length === 0 ? newRecipe : mergeLandofiles([establishedPrefix, newRecipe]))),
+      fragment: rebased?.fragment ?? {
+        ...record(sorted(newRecipe)),
+        ...(variants === undefined
+          ? {}
+          : { variants: stripVariants ? variants.map(withoutVariantComposer) : variants }),
+      },
     });
     diagnostics.push(generatedRecipe({ recipeId, occurrence }));
   }
-  return { prefixes, diagnostics, decomposeCalls: generation.decomposeCalls };
+  return {
+    prefixes,
+    diagnostics,
+    decomposeCalls: generation.decomposeCalls,
+    live,
+    established: establishedDefaults,
+  };
 });

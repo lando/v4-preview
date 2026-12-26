@@ -1,13 +1,13 @@
-import { posix } from "node:path";
-import { encodeExpressionLiteral } from "@lando/sdk/expressions";
 import { isLegacyTagged } from "@lando/sdk/landofile";
-import { type ConfigTranslateDiagnostic, isValidImageReference } from "@lando/sdk/schema";
+import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import { serviceCursor } from "./claims.ts";
 import { splitStringArgv } from "./compose-command.ts";
 import { lowerComposeFields } from "./compose-fields.ts";
 import type { Lando3Path } from "./contract.ts";
 import { lowerAssignments } from "./environment.ts";
 import { withoutHostIpVariable } from "./host-reachability.ts";
+import { lowerApi4Certs } from "./lower-api4-certs.ts";
+import { lowerApi4Image } from "./lower-api4-image.ts";
 import { lowerApi4Mounts } from "./lower-api4-mounts.ts";
 import { lowerHealthcheck } from "./lower-healthcheck.ts";
 import { lowerL337 } from "./lower-l337.ts";
@@ -16,33 +16,18 @@ import {
   type LoweringPatch,
   type ServiceLoweringContext,
   type V4Wire,
+  asList,
   hasPlainObjectPrototype,
+  mapping,
 } from "./lowering-contract.ts";
+import { isApi4Key } from "./model.ts";
 import {
   droppedMoreHttpPorts,
   rejectedComposeKey,
   rewrittenServiceKey,
-  unsupportedBuildSsh,
-  unsupportedRemoteContext,
   unsupportedServiceKey,
 } from "./service-diagnostics.ts";
-
-const entries = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
-
-const looksLikeDockerfilePath = (value: string): boolean =>
-  value.startsWith("./") ||
-  value.startsWith("../") ||
-  value.startsWith("/") ||
-  /(?:^|\/)Dockerfile(?:\.[^/]+)?$/u.test(value) ||
-  (!isValidImageReference(value) && /(?:^|\/)[^/]+\.dockerfile$/iu.test(value));
-
-/** Lando 3 read a bare `certs` path as the certificate and looked for `cert.key` beside it. */
-const lowerCerts = (certs: unknown): unknown => {
-  if (typeof certs === "string") return { file: certs, key: posix.join(posix.dirname(certs), "cert.key") };
-  if (!hasPlainObjectPrototype(certs)) return certs;
-  const { cert: file, ...rest } = certs;
-  return { ...(file === undefined ? {} : { file }), ...rest };
-};
+import { splitAround } from "./source-text.ts";
 
 /** Pure API-4 authoring translation; sibling lowerers own hooks and Compose overrides. */
 export const lowerApi4Service = (
@@ -64,11 +49,6 @@ export const lowerApi4Service = (
         "Review the generated service and configure the equivalent behavior manually.",
       ),
     );
-  };
-  const dropOwned = (item: Record<string, unknown>, relative: Lando3Path): void => {
-    for (const key of ["owner", "permissions", "user", "group", "contents", "content"] as const) {
-      if (item[key] !== undefined) drop([...relative, key]);
-    }
   };
   const rewrite = (relative: Lando3Path): void => {
     diagnostics.push(
@@ -92,70 +72,14 @@ export const lowerApi4Service = (
       }),
     );
   };
-  const remoteContext = (relative: Lando3Path): void => {
-    cursor.acceptNoOp(relative);
-    diagnostics.push(unsupportedRemoteContext({ ctx, relative }));
-    blocked = true;
-  };
-  const image = service.image;
-  cursor.take(["image"]);
-  if (typeof image === "string") {
-    const trimmed = image.trim();
-    if (trimmed.includes("\n") || /^from\s+/iu.test(trimmed)) {
-      patch.build = { context: ".", dockerfile_inline: encodeExpressionLiteral(image) };
-      rewrite(["image"]);
-    } else if (looksLikeDockerfilePath(trimmed)) {
-      patch.build = { context: ".", dockerfile: encodeExpressionLiteral(image) };
-      rewrite(["image"]);
-    } else {
-      patch.image = image;
-    }
-  } else if (hasPlainObjectPrototype(image) && !isLegacyTagged(image)) {
-    const build: Record<string, unknown> = { context: "." };
-    for (const [key, target] of [
-      ["imagefile", "dockerfile_inline"],
-      ["dockerfile", "dockerfile"],
-    ] as const) {
-      if (typeof image[key] === "string") {
-        cursor.take(["image", key]);
-        // Dockerfile text and paths are data: `${NAME}` there is a build argument, kept exactly.
-        build[target] = encodeExpressionLiteral(image[key]);
-        rewrite(["image", key]);
-      }
-    }
-    if (image.args !== undefined) {
-      const args = lowerAssignments(
-        image.args,
-        { ctx: { ...ctx, cursor }, relative: ["image", "args"] },
-        "build-args",
-      );
-      diagnostics.push(...args.diagnostics);
-      build.args = Object.fromEntries(args.entries.map(({ name, value }) => [name, value]));
-    }
-    if (Object.keys(build).length > 1) patch.build = build;
-    cursor.acceptNoOp(["image", "ssh"]);
-    if (image.ssh) {
-      diagnostics.push(unsupportedBuildSsh({ ctx, relative: ["image", "ssh"] }));
-      blocked = true;
-    }
-    for (const key of ["context", "groups", "steps"]) cursor.take(["image", key]);
-    entries(image.context).forEach((item, index) => {
-      if (hasPlainObjectPrototype(item)) dropOwned(item, ["image", "context", index]);
-      const source = hasPlainObjectPrototype(item) ? (item.source ?? item.src) : item;
-      if (typeof source === "string" && (source.includes("://") || source.startsWith("git@")))
-        remoteContext(["image", "context", index]);
-      else drop(["image", "context", index]);
-    });
-    for (const key of ["tag", "buildx", "buildkit"]) if (image[key] !== undefined) drop(["image", key]);
-    for (const key of ["groups", "steps"])
-      entries(image[key]).forEach((_, index) => {
-        drop(["image", key, index]);
-      });
-  }
+  const image = lowerApi4Image(service.image, { ...ctx, cursor });
+  Object.assign(patch, image.patch);
+  diagnostics.push(...image.diagnostics);
+  blocked ||= image.blocked === true;
   for (const key of ["command", "entrypoint"]) {
     const value = service[key];
     cursor.mapTo([key]);
-    if (isLegacyTagged(value) || entries(value).some(isLegacyTagged)) {
+    if (isLegacyTagged(value) || asList(value).some(isLegacyTagged)) {
       rejectTag([key]);
       blocked = true;
     } else if (service.type === "l337" && value !== undefined) {
@@ -165,7 +89,8 @@ export const lowerApi4Service = (
       blocked ||= lowered.blocked === true;
     } else if (typeof value === "string" && value.length > 0 && !value.includes("\n")) {
       // Lando 3 ran a multi-line value as a mounted script, so only a single line splits.
-      patch[key] = splitStringArgv(value);
+      const { result, restore } = splitAround(value, splitStringArgv);
+      patch[key] = result.map(restore);
       diagnostics.push(
         rewrittenServiceKey({
           ctx,
@@ -179,8 +104,10 @@ export const lowerApi4Service = (
   for (const key of ["user", "hostnames", "volumes", "networks"]) {
     if (service[key] !== undefined) patch[key] = cursor.mapTo([key]);
   }
-  const tls: { cert?: unknown; ca?: { readonly certs: readonly unknown[] } } = {};
-  if (service.certs !== undefined) tls.cert = lowerCerts(cursor.mapTo(["certs"]));
+  const certs = lowerApi4Certs(cursor, ctx, service.type === "l337");
+  Object.assign(patch, certs.patch);
+  diagnostics.push(...certs.diagnostics);
+  blocked ||= certs.blocked === true;
   if (service.working_dir !== undefined) {
     cursor.take(["working_dir"]);
     patch.working_dir = service.working_dir;
@@ -203,6 +130,13 @@ export const lowerApi4Service = (
     );
     diagnostics.push(...labels.diagnostics);
     patch.labels = Object.fromEntries(labels.entries.map(({ name, value }) => [name, value]));
+  }
+  if (service.type === "l337") {
+    const rest = Object.entries(service).filter(([key]) => !isApi4Key(key));
+    const lowered = lowerComposeFields(Object.fromEntries(rest), ctx, { basePath: [] });
+    Object.assign(patch, lowered.patch);
+    diagnostics.push(...lowered.diagnostics);
+    blocked ||= lowered.blocked === true;
   }
   const mountService =
     service.type === "l337"
@@ -239,7 +173,7 @@ export const lowerApi4Service = (
         else ca.push(item);
       });
     }
-    tls.ca = { certs: ca };
+    patch.tls = { ...mapping(patch.tls), ca: { certs: ca } };
   }
   if (hasPlainObjectPrototype(service.packages)) {
     cursor.take(["packages"]);
@@ -252,7 +186,7 @@ export const lowerApi4Service = (
   const endpoints: V4Wire[] = [];
   cursor.mapTo(["ports"]);
   const ports: unknown[] = [];
-  for (const port of entries(service.ports)) {
+  for (const port of asList(service.ports)) {
     const published =
       typeof port === "string"
         ? /^(?:(?:([^:]+|\[[^\]]+\]):)?(\d*):)?(\d+)(?:\/(https?|tcp|udp))?$/.exec(port)
@@ -275,13 +209,8 @@ export const lowerApi4Service = (
   }
   if (endpoints.length > 0) {
     patch.endpoints = endpoints;
-    // A translated HTTPS publication means the app serves TLS on that listener.
-    // Ask for a generated leaf unless the author already decided `certs`, so the
-    // router can verify the backend instead of rejecting a self-signed listener.
-    if (tls.cert === undefined && endpoints.some((entry) => entry.protocol === "https")) tls.cert = true;
     rewrite(["ports"]);
   }
-  if (Object.keys(tls).length > 0) patch.tls = tls;
   if (ports.length > 0) patch.ports = ports;
   if (service.moreHttpPorts !== undefined) {
     cursor.acceptNoOp(["moreHttpPorts"]);

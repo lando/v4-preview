@@ -34,7 +34,11 @@ export const documentSet = (
     writableLayerIds: ["base", "dist", "upstream", "canonical", "local", "user"],
   });
 
-export const fakeDecomposers = (nested = false, withEndpoint: boolean | "scalar" = false) => {
+export const fakeDecomposers = (
+  nested = false,
+  withEndpoint: boolean | "scalar" = false,
+  appserver: { readonly type: string } | { readonly image: string } = { type: "php:8.3" },
+) => {
   const calls: RecipeDecomposeInput[] = [];
   const receivedPorts: RecipeDecomposerPorts[] = [];
   const results: RecipeDecomposeResult[] = [];
@@ -63,7 +67,7 @@ export const fakeDecomposers = (nested = false, withEndpoint: boolean | "scalar"
                   ? {
                       services: {
                         appserver: {
-                          image: "php:8.3",
+                          ...appserver,
                           environment: { KEEP: "yes" },
                         },
                       },
@@ -77,7 +81,7 @@ export const fakeDecomposers = (nested = false, withEndpoint: boolean | "scalar"
                   : {
                       services: {
                         appserver: {
-                          image: "php:8.3",
+                          ...appserver,
                           ...(withEndpoint
                             ? {
                                 endpoints:
@@ -87,6 +91,7 @@ export const fakeDecomposers = (nested = false, withEndpoint: boolean | "scalar"
                               }
                             : {}),
                         },
+                        ...(recipeId === "lamp" ? { database: { type: "{{ recipe.database }}" } } : {}),
                         ...(input.options.redis === true ? { redis: { image: "redis:7" } } : {}),
                       },
                     };

@@ -3,7 +3,7 @@ import type { Lando3Path, LegacyOccurrence } from "./contract.ts";
 import type { ServiceLoweringContext } from "./lowering-contract.ts";
 
 type ServiceLocation = {
-  readonly ctx: ServiceLoweringContext;
+  readonly ctx: Pick<ServiceLoweringContext, "keyPath" | "occurrenceAt" | "fallbackSourceId">;
   readonly relative: Lando3Path;
 };
 
@@ -59,7 +59,7 @@ export const generatedService = (args: ServiceDiagnosticInput): ConfigTranslateD
 export const droppedMoreHttpPorts = (args: ServiceLocation): ConfigTranslateDiagnostic =>
   droppedServiceKey({
     ...args,
-    message: "moreHttpPorts has no Lando 4 target.",
+    message: "Lando 3 treated these extra ports as HTTP when it listed and scanned URLs.",
     remediation:
       "Declare each extra HTTP port as an endpoint on the service, and route it by hand if needed.",
   });
@@ -94,7 +94,8 @@ export const missingImage = (args: { readonly ctx: ServiceLoweringContext }): Co
     ...args,
     relative: [],
     message: `Service ${args.ctx.serviceName} has no image to convert.`,
-    remediation: "Add an image to this service before converting it.",
+    remediation:
+      "Add the service's Lando 3 type, such as type: php:8.3, or an image to this service, then convert again.",
   });
 
 export const rejectedComposeKey = (
@@ -112,9 +113,10 @@ export const rejectedComposeKey = (
 export const unsupportedRemoteContext = (args: ServiceLocation): ConfigTranslateDiagnostic =>
   unsupportedServiceKey({
     ...args,
-    message: "The build source cannot be converted safely: Lando 4 does not fetch remote build contexts.",
+    message:
+      "Lando 3 downloaded this image context entry with ADD; conversion does not fetch remote build inputs.",
     remediation:
-      "Use a local build source inside the app root, or add an image and configure the build by hand. If the image build needs a git repository, Lando can fetch it on your host and copy its files into the image: add it to the sources: list of a build.artifact step (git: git@github.com:acme/tool.git, path: /opt/tool). That copies a repository to an image directory; it is not a drop-in replacement for a remote Dockerfile build context.",
+      "Save the file inside the project and COPY it from a local path. For a Git repository, build.artifact sources: can acquire it, but that is not a drop-in replacement for a remote ADD.",
   });
 
 export const unsupportedBuildSsh = (args: ServiceLocation): ConfigTranslateDiagnostic =>

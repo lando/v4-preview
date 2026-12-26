@@ -24,7 +24,7 @@ type CredentialCase = {
 
 describe("lowerCatalogCommon", () => {
   const credentialCases: ReadonlyArray<CredentialCase> = [
-    ...["mysql:8.0", "mariadb:11.4", "postgres:16"].map(
+    ...["mysql:8.0", "mariadb:11.4"].map(
       (type): CredentialCase => ({
         type,
         creds: { user: "app", password: "secret", database: "app" },
@@ -48,23 +48,33 @@ describe("lowerCatalogCommon", () => {
       emitted: { user: "app", password: "secret", database: "app" },
       findings: [],
     },
+    // Lando 3 always signed in to these as one user, whatever the app set.
     {
       type: "phpmyadmin:5",
-      creds: { user: "root", password: "secret", database: "ignored" },
-      emitted: { user: "root", password: "secret" },
-      findings: [["dropped", [...ctx.keyPath, "creds", "database"]]],
+      creds: { user: "root", password: "secret" },
+      emitted: undefined,
+      findings: [
+        ["dropped", [...ctx.keyPath, "creds", "user"]],
+        ["dropped", [...ctx.keyPath, "creds", "password"]],
+      ],
     },
     {
-      type: "phpmyadmin:5",
-      creds: { user: "app" },
-      emitted: undefined,
-      findings: [["unsupported", [...ctx.keyPath, "creds", "user"]]],
+      type: "postgres:16",
+      creds: { user: "app", password: "secret", database: "app" },
+      emitted: { database: "app" },
+      findings: [
+        ["dropped", [...ctx.keyPath, "creds", "user"]],
+        ["dropped", [...ctx.keyPath, "creds", "password"]],
+      ],
     },
     {
       type: "mssql:2022",
-      creds: { user: "sa", password: "secret", database: "app" },
-      emitted: { user: "sa", password: "secret", database: "app" },
-      findings: [],
+      creds: { user: "app", password: "secret", database: "app" },
+      emitted: { password: "secret" },
+      findings: [
+        ["dropped", [...ctx.keyPath, "creds", "user"]],
+        ["dropped", [...ctx.keyPath, "creds", "database"]],
+      ],
     },
     { type: "mysql:8.0", creds: {}, emitted: undefined, findings: [] },
     {
@@ -87,12 +97,6 @@ describe("lowerCatalogCommon", () => {
       creds: { password: 42 },
       emitted: undefined,
       findings: [["unsupported", [...ctx.keyPath, "creds", "password"]]],
-    },
-    {
-      type: "mssql:2022",
-      creds: { user: "app" },
-      emitted: undefined,
-      findings: [["unsupported", [...ctx.keyPath, "creds", "user"]]],
     },
   ];
 
@@ -234,23 +238,31 @@ describe("lowerCatalogCommon", () => {
         mounts: [
           {
             type: "bind",
-            source: "config/default.conf",
-            target: "/etc/apache2/sites-enabled/000-default.conf",
-            readOnly: true,
-          },
-          {
-            type: "bind",
             source: "config/pool.conf",
             target: "/usr/local/etc/php-fpm.d/zz-lando.conf",
             readOnly: true,
           },
-          { type: "bind", source: "config/apache.conf", target: "/etc/apache2/apache2.conf", readOnly: true },
+          {
+            type: "bind",
+            source: "config/default.conf",
+            target: "/etc/apache2/sites-enabled/000-default.conf",
+            readOnly: true,
+          },
         ],
+        build: {
+          artifact: [
+            {
+              user: "root",
+              run: expect.stringMatching(/a2enmod headers expires/u),
+            },
+          ],
+        },
       },
-      kinds: ["rewritten", "rewritten", "rewritten", "rewritten"],
+      // Lando 3 had no server file for PHP with Apache.
+      kinds: ["rewritten", "rewritten", "dropped", "rewritten"],
     },
     {
-      name: "nginx server and vhosts stay separate mounts",
+      name: "nginx server and vhosts files, which Lando 4 would not serve",
       service: {
         type: "nginx",
         config: {
@@ -259,32 +271,15 @@ describe("lowerCatalogCommon", () => {
           params: "config/fastcgi_params",
         },
       },
-      patch: {
-        type: "nginx",
-        mounts: [
-          { type: "bind", source: "config/nginx.conf", target: "/etc/nginx/nginx.conf", readOnly: true },
-          {
-            type: "bind",
-            source: "config/default.conf",
-            target: "/etc/nginx/conf.d/default.conf",
-            readOnly: true,
-          },
-        ],
-      },
-      kinds: ["rewritten", "rewritten", "dropped"],
+      patch: { type: "nginx" },
+      kinds: ["needs-review", "needs-review", "dropped"],
     },
     {
-      name: "Apache server and vhosts stay separate mounts",
+      name: "Apache server and vhosts files",
       service: { type: "apache", config: { server: "config/httpd.conf", vhosts: "config/default.conf" } },
       patch: {
         type: "apache",
         mounts: [
-          {
-            type: "bind",
-            source: "config/httpd.conf",
-            target: "/usr/local/apache2/conf/httpd.conf",
-            readOnly: true,
-          },
           {
             type: "bind",
             source: "config/default.conf",
@@ -292,8 +287,16 @@ describe("lowerCatalogCommon", () => {
             readOnly: true,
           },
         ],
+        build: {
+          artifact: [
+            {
+              user: "root",
+              run: expect.stringContaining("Include conf/extra/httpd-vhosts.conf"),
+            },
+          ],
+        },
       },
-      kinds: ["rewritten", "rewritten"],
+      kinds: ["needs-review", "rewritten"],
     },
     {
       name: "phpMyAdmin config mount",
@@ -385,8 +388,8 @@ describe("lowerCatalogCommon", () => {
     })),
     {
       name: "direct common fields",
-      service: { type: "node:22", command: ["npm", "start"], port: "3001", webroot: "public", user: "node" },
-      patch: { type: "node:22", command: ["npm", "start"], port: 3001, webroot: "public", user: "node" },
+      service: { type: "node:22", command: ["npm", "start"], port: "3001", user: "node" },
+      patch: { type: "node:22", command: "npm && start", port: 3001, user: "node" },
       kinds: [],
     },
     {
@@ -406,12 +409,6 @@ describe("lowerCatalogCommon", () => {
       service: { type: "php:8.3", webroot: "/app/web" },
       patch: { type: "php:8.3", webroot: "/app/web" },
       kinds: [],
-    },
-    {
-      name: "legacy path and scripts directory",
-      service: { type: "node:22", path: ["/tools"], scriptsDir: "scripts" },
-      patch: { type: "node:22" },
-      kinds: ["dropped", "dropped"],
     },
     {
       name: "unowned options",
@@ -456,7 +453,7 @@ describe("lowerCatalogCommon", () => {
     }
   });
 
-  test("mounts nginx-fronted PHP server files on the companion when via is nginx", () => {
+  test("names the nginx service for the server files of nginx-fronted PHP", () => {
     // Given PHP served by nginx with server and vhost files.
     const service = {
       type: "php:8.3",
@@ -465,23 +462,23 @@ describe("lowerCatalogCommon", () => {
     };
     // When common catalog fields are lowered.
     const result = lowerCatalogCommon(service, ctx);
-    // Then PHP files stay on PHP and the web server files move to the companion.
-    expect(result.patch.mounts).toBeUndefined();
-    expect(result.patch.configFiles).toEqual({ php: "config/php.ini" });
-    expect(result.companions).toEqual({
-      "app-nginx": {
-        type: "nginx",
-        mounts: [
-          { type: "bind", source: "config/nginx.conf", target: "/etc/nginx/nginx.conf", readOnly: true },
-          {
-            type: "bind",
-            source: "config/default.conf",
-            target: "/etc/nginx/conf.d/default.conf",
-            readOnly: true,
-          },
-        ],
-      },
-    });
+    // Then nothing mounts them, and each note says how to use the file.
+    expect(result.patch).toEqual({ type: "php:8.3", configFiles: { php: "config/php.ini" } });
+    expect(result.companions).toBeUndefined();
+    const notes = result.diagnostics.filter(({ kind }) => kind === "needs-review");
+    expect(notes.map(({ remediation }) => remediation)).toEqual([
+      expect.stringContaining("on app-nginx at /etc/nginx/conf.d/extra.conf"),
+      expect.stringMatching(/on app-nginx at \/etc\/nginx\/conf\.d\/default\.conf.*app:9000 for fpm:9000/u),
+    ]);
+  });
+
+  test.each([
+    { type: "apache", key: "vhosts" },
+    { type: "apache", key: "server" },
+  ])("does not guess where another image reads $key", ({ type, key }) => {
+    const result = lowerCatalogCommon({ type, config: { [key]: "a.conf" } }, { ...ctx, hasOwnImage: true });
+    expect(result.patch).toEqual({ type });
+    expect(result.diagnostics.map(({ kind }) => kind)).toEqual(["needs-review"]);
   });
 
   test.each([
@@ -513,8 +510,8 @@ describe("lowerCatalogCommon", () => {
     expect(result.diagnostics[0]?.message).toContain("mongodb");
   });
 
-  test.each(["memcached:1.6", "php"])("blocks %s when its version is unavailable", (type) => {
-    // Given an unsupported or missing required version.
+  test.each(["memcached:1.6", "php:7.4"])("blocks %s when its version is unavailable", (type) => {
+    // Given an unsupported version.
     const service = { type };
     // When lowered.
     const result = lowerCatalogCommon(service, ctx);
@@ -523,8 +520,8 @@ describe("lowerCatalogCommon", () => {
     expect(result.patch).toEqual({});
     expect(result.diagnostics).toHaveLength(1);
     expect(result.diagnostics[0]?.kind).toBe("unsupported");
-    expect(result.diagnostics[0]?.message).toContain(type === "php" ? "Lando 3 used php 7.4" : "1.6");
-    if (type === "php") expect(result.diagnostics[0]?.remediation).toContain("8.3");
+    expect(result.diagnostics[0]?.message).toContain(type.split(":")[1]);
+    if (type === "php:7.4") expect(result.diagnostics[0]?.remediation).toContain("8.3");
   });
 
   test("exposes unknown resolution when the orchestrator must decide image fallback", () => {

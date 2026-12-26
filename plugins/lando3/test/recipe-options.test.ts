@@ -32,16 +32,16 @@ test("applies a configured Drupal version over the alias pin", async () => {
   expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.drupal", "12");
 });
 
-test("retains typed false and reports unrecognized recipe keys at their authored locations", async () => {
+test("retains typed false and reports the recipe keys Lando 3 ignored at their authored locations", async () => {
   const result = await Effect.runPromise(
     translate(
       "lamp",
-      "config: {composer: false, constructor: unused, __proto__: unused, drush: 12, via: nginx}\n",
+      "config: {composer_version: false, composer: false, constructor: unused, __proto__: unused, drush: 12, via: nginx}\n",
     ),
   );
   expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.composer", false);
   expect(result.diagnostics.filter(({ kind }) => kind === "dropped")).toEqual(
-    ["constructor", "__proto__", "drush", "via"].map((key) =>
+    ["composer", "constructor", "__proto__", "drush"].map((key) =>
       expect.objectContaining({ keyPath: ["config", key], sourceId: ".lando.yml", span: expect.any(Object) }),
     ),
   );

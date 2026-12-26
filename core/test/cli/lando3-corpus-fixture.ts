@@ -24,29 +24,22 @@ export const readCorpusSets = async () =>
   Schema.decodeUnknownSync(CorpusManifest)(await Bun.file(join(corpusRoot, "manifest.json")).json())
     .documentSets;
 
-export const loadCorpusTranslator = async () => {
-  const ports = await loadLando3TranslatorPorts(serviceTypeFacts, undefined, {});
-  const loader = makeConfigTranslators(ports).get("lando3");
-  if (loader === undefined) throw new Error("Missing production lando3 translator");
-  return loader();
-};
+type LegacyFile = { readonly sourceId: string; readonly name: string; readonly bytes: Uint8Array };
 
-export const readCorpusInput = async (set: typeof CorpusSet.Type) => {
-  const documents = await Promise.all(
-    set.files.map(async (path) => {
-      const bytes = await Bun.file(join(corpusRoot, path)).bytes();
-      const name = basename(path);
-      const layer = /^\.lando\.(base|dist|upstream|local|user)\.yml$/.exec(name)?.[1] ?? "canonical";
-      return {
-        sourceId: path,
-        path: name,
-        layerId: Schema.decodeUnknownSync(LandofileLayer)(layer),
-        mediaType: "application/yaml",
-        contentDigest: `sha256:${new Bun.CryptoHasher("sha256").update(bytes).digest("hex")}`,
-        bytes: Buffer.from(bytes).toString("base64"),
-      };
-    }),
-  );
+/** Every Lando 3 file of one app, as the full conversion reads it. */
+export const legacyDocumentSet = (files: readonly LegacyFile[]) => {
+  const documents = files.map(({ sourceId, name, bytes }) => {
+    const file = /^\.lando\.(base|dist|recipe|upstream|local|user)\.yml$/.exec(name)?.[1] ?? "canonical";
+    const layer = file === "recipe" ? "dist" : file;
+    return {
+      sourceId,
+      path: name,
+      layerId: Schema.decodeUnknownSync(LandofileLayer)(layer),
+      mediaType: "application/yaml",
+      contentDigest: `sha256:${new Bun.CryptoHasher("sha256").update(bytes).digest("hex")}`,
+      bytes: Buffer.from(bytes).toString("base64"),
+    };
+  });
   documents.sort((a, b) => landofileLayerRank(a.layerId) - landofileLayerRank(b.layerId));
   return Schema.decodeUnknownSync(ConfigTranslateDocumentSetInput)({
     _tag: "landofile-document-set",
@@ -58,8 +51,40 @@ export const readCorpusInput = async (set: typeof CorpusSet.Type) => {
   });
 };
 
-export const makeCorpusHarness = async () => {
-  const translator = await loadCorpusTranslator();
+export const readCorpusFiles = (set: typeof CorpusSet.Type) =>
+  Promise.all(
+    set.files.map(async (path) => ({
+      sourceId: path,
+      name: basename(path),
+      bytes: await Bun.file(join(corpusRoot, path)).bytes(),
+    })),
+  );
+
+export const convertedFileName = (layer: LandofileLayer) =>
+  layer === "canonical" ? ".lando.yml" : `.lando.${layer}.yml`;
+
+export const emitConverted = (fragment: unknown) => {
+  const decoded = Schema.decodeUnknownSync(LandofileAuthoringFragment)(fragment, {
+    onExcessProperty: "error",
+  });
+  const native = Schema.encodeSync(LandofileAuthoringFragmentNative)(decoded, { onExcessProperty: "error" });
+  return emitLandofileYamlEither(
+    Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(native),
+  );
+};
+
+export const readCorpusInput = async (set: typeof CorpusSet.Type) =>
+  legacyDocumentSet(await readCorpusFiles(set));
+
+export const loadCorpusTranslator = async () => {
+  const ports = await loadLando3TranslatorPorts(serviceTypeFacts, undefined, {});
+  const loader = makeConfigTranslators(ports).get("lando3");
+  if (loader === undefined) throw new Error("Missing production lando3 translator");
+  return loader();
+};
+
+/** `lando app:config:lint` for the apps of one test run. */
+export const makeLinter = () => {
   const runtime = ManagedRuntime.make(
     Layer.mergeAll(
       pluginRegistryLayer({ user: false, app: false }),
@@ -67,8 +92,20 @@ export const makeCorpusHarness = async () => {
       BunFileSystem.layer,
     ),
   );
-  const run = async (set: typeof CorpusSet.Type) => {
-    const input = await readCorpusInput(set);
+  return {
+    /** What `lando` runs with here, for a command that lints. */
+    run: runtime.runPromise,
+    lint: (cwd: string) => runtime.runPromise(appConfigLint({ cwd }).pipe(Effect.result)),
+    dispose: () => runtime.dispose(),
+  };
+};
+
+export const makeCorpusHarness = async () => {
+  const translator = await loadCorpusTranslator();
+  const linter = makeLinter();
+  /** How far an app's Lando 3 files get: refused, or converted and linted. */
+  const runFiles = async (files: readonly LegacyFile[]) => {
+    const input = legacyDocumentSet(files);
     const translated = await Effect.runPromise(translator.translate(input).pipe(Effect.result));
     if (Result.isFailure(translated))
       return { stage: "translate", tag: translated.failure._tag, reason: translated.failure.message };
@@ -86,21 +123,12 @@ export const makeCorpusHarness = async () => {
     const root = await mkdtemp(join(tmpdir(), "lando3-corpus-"));
     try {
       for (const output of translated.success.outputs) {
-        const decoded = Schema.decodeUnknownSync(LandofileAuthoringFragment)(output.fragment, {
-          onExcessProperty: "error",
-        });
-        const native = Schema.encodeSync(LandofileAuthoringFragmentNative)(decoded, {
-          onExcessProperty: "error",
-        });
-        const emitted = emitLandofileYamlEither(
-          Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(native),
-        );
+        const emitted = emitConverted(output.fragment);
         if (Result.isFailure(emitted))
           return { stage: "encode", tag: emitted.failure._tag, reason: emitted.failure.message };
-        const name = output.targetLayer === "canonical" ? ".lando.yml" : `.lando.${output.targetLayer}.yml`;
-        await Bun.write(join(root, name), emitted.success);
+        await Bun.write(join(root, convertedFileName(output.targetLayer)), emitted.success);
       }
-      const lint = await runtime.runPromise(appConfigLint({ cwd: root }).pipe(Effect.result));
+      const lint = await linter.lint(root);
       if (Result.isFailure(lint))
         return {
           stage: "lint",
@@ -119,5 +147,6 @@ export const makeCorpusHarness = async () => {
       await rm(root, { recursive: true, force: true });
     }
   };
-  return { run, dispose: () => runtime.dispose() };
+  const run = async (set: typeof CorpusSet.Type) => runFiles(await readCorpusFiles(set));
+  return { run, runFiles, dispose: linter.dispose };
 };

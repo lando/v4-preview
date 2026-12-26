@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { readlink } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { withConfigRootResolution } from "@lando/engine/config/roots";
 import { landofileLayerPaths } from "@lando/landofile/layers";
@@ -39,6 +40,18 @@ export const writeTranslateTargets = Effect.fnUntraced(function* ({
         remediation: "Use --to lando4 to write.",
       }),
     );
+  const written = (receipt: {
+    readonly written: readonly string[];
+    readonly backups: readonly string[];
+    readonly removed: readonly string[];
+  }) => ({
+    mode: "write" as const,
+    inputPath: preview.inputPath,
+    target: preview.target,
+    ...receipt,
+    diagnostics: preview.diagnostics,
+    deletions: preview.deletions,
+  });
   const blocking = preview.diagnostics.filter(
     (diagnostic) => diagnostic.kind === "unsupported" || diagnostic.kind === "non-portable",
   );
@@ -52,6 +65,8 @@ export const writeTranslateTargets = Effect.fnUntraced(function* ({
       }),
     );
   }
+  if (preview.targets.length === 0 && preview.deletions.length === 0)
+    return written({ written: [], backups: [], removed: [] });
   const writable = landofileLayerPaths(appRoot).filter((layer) =>
     shape.writableLayerIds.includes(layer.layer),
   );
@@ -85,6 +100,17 @@ export const writeTranslateTargets = Effect.fnUntraced(function* ({
           remediation: `Select it explicitly with --file ${unselected}.`,
         }),
       );
+  }
+  for (const path of [
+    ...preview.targets.map((target) => target.path),
+    ...preview.deletions.map(({ sourceId }) => join(appRoot, String(sourceId))),
+  ]) {
+    const target = yield* Effect.promise(() => readlink(path).catch(() => undefined));
+    if (target !== undefined)
+      return yield* new ConfigTranslateError({
+        message: `${relative(appRoot, path)} is a link to ${target}, and conversion doesn't write through a link.`,
+        remediation: `Replace ${relative(appRoot, path)} with a copy of the file it links to, then run the command again.`,
+      });
   }
   const expectedBefore = new Map(
     documents.map((document) => [
@@ -132,14 +158,9 @@ export const writeTranslateTargets = Effect.fnUntraced(function* ({
           }),
       ),
     );
-  return {
-    mode: "write" as const,
-    inputPath: preview.inputPath,
-    target: preview.target,
+  return written({
     written: receipt.written.map((path) => join(appRoot, path)),
     backups: receipt.backups.map((path) => join(appRoot, path)),
     removed: receipt.removed.map((path) => join(appRoot, path)),
-    diagnostics: preview.diagnostics,
-    deletions: preview.deletions,
-  };
+  });
 });

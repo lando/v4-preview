@@ -1,12 +1,13 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LandofileParseError, ManagedFileTransactionError } from "@lando/sdk/errors";
+import { LANDOFILE_EDITOR_SCHEMA_URL } from "@lando/sdk/schema";
 import { LandofileService, StateStore } from "@lando/sdk/services";
 import { Cause, Effect, Layer, Result } from "effect";
-import * as legacyKeys from "../src/legacy-keys.ts";
 import { legacyLoadFailure } from "../src/legacy-load-failure.ts";
+import { lintLandofile } from "../src/lint.ts";
 import { composeLandofileRootLayers } from "../src/root-compile.ts";
 import { layer, loadLandofileLayers } from "../src/service.ts";
 import { snapshotBoundaryWithReadiness } from "./snapshot-boundary-fixture.ts";
@@ -20,6 +21,26 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 const load = () => loadLandofileLayers(root, join(root, ".lando.yml"));
+
+const nativeRecipe = `name: native
+recipe:
+  id: example
+  version: 1.0.0
+  producer:
+    sourceKind: bundled
+    packageName: "@lando/recipe-example"
+    recipeId: example
+    manifestVersion: 1.0.0
+    contentDigest: sha256:${"0".repeat(64)}
+  options:
+    enabled: true
+variants:
+  - when: "{{ recipe.enabled }}"
+    config:
+      services:
+        web:
+          type: php:8.3
+`;
 
 test.each([1, 2])("legacy canonical detection dominates %d missing includes", async (count) => {
   await writeFile(
@@ -79,6 +100,10 @@ test.each([
   "services:\n  web:\n    api: 3\n",
   "services:\n  web:\n    portforward: true\n",
   "services:\n  web:\n    build_as_root: []\n",
+  "services:\n  web:\n    run_as_root: []\n",
+  "services:\n  web:\n    build_internal: []\n",
+  "services:\n  web:\n    run_internal: []\n",
+  "services:\n  web:\n    overrides: {}\n",
   "tooling:\n  php:\n    options: {}\n",
   "compose: []\n",
   "pluginDirs: []\n",
@@ -95,7 +120,8 @@ test.each([
     _tag: "Lando3LandofileDetected",
     appRoot: root,
     sourceFile,
-    remediation: "Run `lando app:config:translate --from lando3 --write`.",
+    remediation:
+      "Run `lando app:config:translate --from lando3 --write`. Leave out --write to preview the result first.",
   });
 });
 
@@ -115,15 +141,43 @@ test.each(["base", "dist", "upstream", "local", "user"])(
       appRoot: root,
       canonicalFile,
       conflictingLayer: join(root, filename),
-      remediation: `Run \`lando app:config:translate --from lando3 --file ${filename} --write\`.`,
+      remediation:
+        "Run `lando app:config:translate --from lando3 --write`. Leave out --write to preview the result first.",
     });
   },
 );
 
 test.each([
+  "services:\n  web:\n    overrides:\n      environment:\n        A: local\n",
+  "services:\n  web: {xdebug: true, overrides: {environment: {A: b}}}\n",
+  "config: {xdebug: true}\n",
+  "config:\n  xdebug: true\n",
+])("recognizes a legacy local layer beside live canonical variants (%#)", async (content) => {
+  const canonicalFile = join(root, ".lando.yml");
+  const conflictingLayer = join(root, ".lando.local.yml");
+  await writeFile(canonicalFile, nativeRecipe);
+  await writeFile(conflictingLayer, content);
+
+  const result = await Effect.runPromise(Effect.result(load()));
+
+  expect(Result.isFailure(result) && result.failure).toMatchObject({
+    _tag: "LandofileDialectMixError",
+    canonicalFile,
+    conflictingLayer,
+  });
+});
+
+test.each([
   "unknown: true\n",
-  "recipe: lamp\nunknown: true\n",
+  "lando: ^4\nrecipe: lamp\nunknown: true\n",
   "services:\n  web:\n    api: 4\nunknown: true\n",
+  "services:\n  web:\n    type: php:8.3\n    api: 4\nunknown: true\n",
+  "services:\n  web:\n    environment:\n      overrides: yes\nunknown: true\n",
+  "x-note: |\n  recipe: lamp\n  config: {}\nunknown: true\n",
+  "lando: ^4\nproxy:\n  web:\n    - web.lndo.site\n",
+  "services:\n  web:\n    type: nginx\n    routes: [web.test]\nproxy:\n  web:\n    - web.lndo.site\n",
+  "config:\n  xdebug: true\n",
+  "lando: ^4\nservices:\n  web:\n    type: php:8.3\n    prot: 80\n",
 ])("preserves the v4 error when content is ambiguous: %s", async (content) => {
   // Given
   await writeFile(join(root, ".lando.yml"), content);
@@ -133,20 +187,85 @@ test.each([
   expect(Result.isFailure(result) && result.failure._tag).toBe("LandofileValidationError");
 });
 
+test.each([
+  ["name: native\n", "config:\n  xdebug: true\n", "LandofileValidationError"],
+  ["name: native\nunknown: true\n", "services: {web: {overrides: {}}}\n", "LandofileValidationError"],
+  ["name: native\n", "services:\n  web:\n    image: alpine\n      overrides: yes\n", "LandofileParseError"],
+  [nativeRecipe, "config: {xdebug: true}\ninvalid: [\n", "LandofileParseError"],
+] as const)("keeps the native error without a valid dialect pair (%#)", async (base, local, tag) => {
+  await writeFile(join(root, ".lando.yml"), base);
+  await writeFile(join(root, ".lando.local.yml"), local);
+
+  const result = await Effect.runPromise(Effect.result(load()));
+
+  expect(Result.isFailure(result) && result.failure._tag).toBe(tag);
+});
+
+test.each([
+  [
+    "the header Lando writes",
+    `# yaml-language-server: $schema=${LANDOFILE_EDITOR_SCHEMA_URL}\nname: native\n`,
+  ],
+  ["a recipe id", "name: native\nrecipe:\n  id: lamp\n"],
+])("keeps the native error of a Lando 4 file with %s", async (_name, marked) => {
+  const broken = `${marked}services:\n  web:\n    overrides: {}\n`;
+  await writeFile(join(root, ".lando.yml"), broken);
+  const canonical = await Effect.runPromise(Effect.result(load()));
+  expect(Result.isFailure(canonical) && canonical.failure._tag).toBe("LandofileValidationError");
+
+  await writeFile(join(root, ".lando.yml"), "name: native\n");
+  await writeFile(join(root, ".lando.local.yml"), broken);
+  const local = await Effect.runPromise(Effect.result(load()));
+  expect(Result.isFailure(local) && local.failure._tag).toBe("LandofileValidationError");
+});
+
+test.each([
+  ["the only file", { ".lando.dist.yml": "name: a\nrecipe: lamp\n" }, ".lando.dist.yml"],
+  [
+    "settings in another file",
+    { ".lando.yml": "name: a\nrecipe: lamp\n", ".lando.local.yml": "config:\n  php: '8.3'\n" },
+    ".lando.yml",
+  ],
+  [
+    "a name in another file",
+    { ".lando.yml": "name: a\nconfig:\n  php: '8.3'\n", ".lando.local.yml": "recipe: lamp\n" },
+    ".lando.local.yml",
+  ],
+  ["an unsupported recipe", { ".lando.yml": "name: a\nrecipe: pantheon\n" }, ".lando.yml"],
+])("a recipe name makes the app Lando 3: %s", async (_name, files, sourceFile) => {
+  for (const [name, content] of Object.entries(files)) await writeFile(join(root, name), content);
+  const result = await Effect.runPromise(Effect.result(load()));
+  expect(Result.isFailure(result) && result.failure).toMatchObject({
+    _tag: "Lando3LandofileDetected",
+    sourceFile: join(root, sourceFile),
+  });
+});
+
+test.each(["lando: ^4\n", `# yaml-language-server: $schema=${LANDOFILE_EDITOR_SCHEMA_URL}\n`])(
+  "a recipe name in a Lando 4 file is a mistake in that file (%#)",
+  async (marked) => {
+    const content = `${marked}name: a\nrecipe: lamp\n`;
+    for (const name of [".lando.yml", ".lando.local.yml"]) {
+      await writeFile(join(root, ".lando.yml"), "name: native\n");
+      await writeFile(join(root, name), content);
+      const result = await Effect.runPromise(Effect.result(load()));
+      expect(Result.isFailure(result) && result.failure).toMatchObject({
+        _tag: "LandofileValidationError",
+        issues: [{ path: ["recipe"], suggestion: expect.stringContaining("Remove the recipe line.") }],
+      });
+      await rm(join(root, name));
+    }
+  },
+);
+
 test("loads v4 catalog types even when a legacy recipe filename exists", async () => {
   // Given
   await writeFile(join(root, ".lando.yml"), "name: native\nservices:\n  web:\n    type: php:8.3\n");
   await writeFile(join(root, ".lando.recipe.yml"), "not yaml");
   // When
-  const check = spyOn(legacyKeys, "hasLegacyRawKeys");
-  try {
-    const result = await Effect.runPromise(load());
-    // Then
-    expect(result.document.services).toMatchObject({ web: { type: "php:8.3" } });
-    expect(check).not.toHaveBeenCalled();
-  } finally {
-    check.mockRestore();
-  }
+  const result = await Effect.runPromise(load());
+  // Then
+  expect(result.document.services).toMatchObject({ web: { type: "php:8.3" } });
 });
 
 test("detects the recipe filename only after canonical v4 failure", async () => {
@@ -162,14 +281,27 @@ test("detects the recipe filename only after canonical v4 failure", async () => 
 test.each([
   ["#".repeat(1024 * 1024), "LandofileParseError"],
   ["# é".repeat(262144), "LandofileParseError"],
-  ["#\n".repeat(10000), "LandofileValidationError"],
-] as const)("does not inspect signals beyond its byte or line budget (%#)", async (padding, tag) => {
+  ["#\n".repeat(10000), "Lando3LandofileDetected"],
+] as const)("bounds legacy parsing by bytes, not lines (%#)", async (padding, tag) => {
   // Given
-  await writeFile(join(root, ".lando.yml"), `${padding}\nrecipe: lamp\nconfig: {}\n`);
+  await writeFile(join(root, ".lando.yml"), `${padding}\nplugins: []\n`);
   // When
   const result = await Effect.runPromise(Effect.result(load()));
   // Then
   expect(Result.isFailure(result) && result.failure._tag).toBe(tag);
+});
+
+test("does not classify a service api value split by the parser's byte cap", async () => {
+  const start = "services:\n  web:\n";
+  const end = "    api: 30\n";
+  await writeFile(
+    join(root, ".lando.yml"),
+    `${start}#${"x".repeat(1024 * 1024 - start.length - end.length)}\n${end}`,
+  );
+
+  const result = await Effect.runPromise(Effect.result(load()));
+
+  expect(Result.isFailure(result) && result.failure._tag).toBe("LandofileParseError");
 });
 
 test("preserves a recovery conflict instead of classifying legacy content", async () => {
@@ -210,6 +342,44 @@ test("detects legacy raw keys after a native syntax error", async () => {
   expect(Result.isFailure(result) && result.failure._tag).toBe("Lando3LandofileDetected");
 });
 
+const TEXT_ROUTE = "proxy:\n  web:\n    - x.lndo.site\nservices:\n  web:\n    type: php:8.3\n    nope: 1\n";
+test("lint shows the errors of a Lando 4 file beside one that has to be converted", async () => {
+  await writeFile(join(root, ".lando.yml"), "name: app\nrecipe: lamp\n");
+  const local = "services:\n  web:\n    prot: 3000\n";
+  const findings = async (content: string) => {
+    await writeFile(join(root, ".lando.local.yml"), content);
+    const { violations } = await Effect.runPromise(lintLandofile({ cwd: root }));
+    return violations.map(({ reason, path }) => reason ?? path.join("."));
+  };
+  expect(await findings(`lando: ^4\n${local}`)).toEqual(["services.web.prot", "Lando3LandofileDetected"]);
+  // Conversion reads this one as Lando 3.
+  expect(await findings(local)).toEqual(["Lando3LandofileDetected"]);
+});
+
+test("a top-level proxy says a file is for Lando 3", async () => {
+  await writeFile(join(root, ".lando.yml"), TEXT_ROUTE);
+  expect(await Effect.runPromise(load().pipe(Effect.flip))).toMatchObject({
+    _tag: "Lando3LandofileDetected",
+  });
+  await writeFile(join(root, ".lando.yml"), "name: app\n");
+  await writeFile(join(root, ".lando.local.yml"), TEXT_ROUTE);
+  expect(await Effect.runPromise(load().pipe(Effect.flip))).toMatchObject({
+    _tag: "LandofileDialectMixError",
+  });
+});
+
+test.each([
+  ["lando: ^4", `lando: ^4\n${TEXT_ROUTE}`],
+  ["the header", `# yaml-language-server: $schema=${LANDOFILE_EDITOR_SCHEMA_URL}\n${TEXT_ROUTE}`],
+  ["a recipe mapping", nativeRecipe.replace("php:8.3", "php:8.3\n          nope: 1") + TEXT_ROUTE],
+])("a top-level proxy in a file with %s is a mistake in Lando 4", async (_name, text) => {
+  await writeFile(join(root, ".lando.yml"), text);
+  const failure = await Effect.runPromise(load().pipe(Effect.flip));
+  expect(failure).toMatchObject({ _tag: "LandofileValidationError" });
+  expect(JSON.stringify(failure)).toContain("services.<name>.routes");
+  expect(JSON.stringify(failure)).not.toContain("Lando 3");
+});
+
 test("preserves a syntax error without legacy evidence", async () => {
   // Given
   await writeFile(join(root, ".lando.yml"), "mounts:\n  - {a: 1\n");
@@ -231,7 +401,7 @@ test("preserves the exact original failure object when the hint is ambiguous", a
   });
   // When
   const result = await Effect.runPromise(
-    Effect.result(legacyLoadFailure(original, "recipe: lamp\n", { appRoot: root, sourceFile })),
+    Effect.result(legacyLoadFailure(original, "name: native\n", { appRoot: root, sourceFile })),
   );
   // Then
   expect(Result.isFailure(result) && result.failure).toBe(original);

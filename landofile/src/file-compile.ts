@@ -1,5 +1,6 @@
 import { dirname } from "node:path";
 import { Effect } from "effect";
+import { checkCanonicalLandofile } from "./canonical-check.ts";
 import { createIncludeResolutionSession, publishIncludeProposals } from "./include-session.ts";
 import { LANDOFILE_LAYER_POSITIONS, type PresentLandofileLayer } from "./layers.ts";
 import { type LandofileLoadContext, withConsistentRootRead } from "./load-context.ts";
@@ -39,10 +40,12 @@ export const compileLandofileFile = Effect.fn("Landofile.loadPreparedFile")(func
       ...(inputs === undefined ? {} : { inputs }),
     },
   );
-  const landofile = yield* finalizeLandofile(file, merged, {
+  const dialect = {
     appRoot,
-    recorder,
-    rootDocuments: [
+    checkCanonicalLandofile,
+    inputs,
+    runtime: source.context,
+    documents: [
       {
         file: source.file,
         form: source.form,
@@ -52,12 +55,17 @@ export const compileLandofileFile = Effect.fn("Landofile.loadPreparedFile")(func
         document: source.value,
       },
     ],
+  };
+  const landofile = yield* finalizeLandofile(file, merged, {
+    appRoot,
+    recorder,
+    dialect,
     scope: loadScope,
     loadPolicy: source.context.policy,
     logger: source.context.logger,
   }).pipe(
     Effect.catchTag(["LandofileParseError", "LandofileValidationError"], (error) =>
-      classifyLoadFailure(error, appRoot, merged.provenance.documents),
+      classifyLoadFailure(error, dialect),
     ),
   );
   yield* publishIncludeProposals(session, inputs?.stateStore);

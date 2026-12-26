@@ -7,17 +7,16 @@
  * have honored and reports it. An option's `interactive` question becomes the
  * flag's `prompt`.
  */
+import { isLegacyTagged } from "@lando/sdk/landofile";
+import type { ClaimReporter } from "./claims.ts";
 import type { Lando3Path } from "./contract.ts";
-import { applyQuestion, readQuestion } from "./lower-tooling-prompt.ts";
+import { applyQuestion, isScalar, readQuestion } from "./lower-tooling-prompt.ts";
 import { type V4Wire, asStringArray, hasPlainObjectPrototype } from "./lowering-contract.ts";
 import { type Report, lowerText } from "./lowering-report.ts";
 
 const POSITIONAL_TOKEN = /\[([^\]\s]+)\]|<([^>\s]+)>/gu;
 /** A flag name an expression can read as `flags.<name>`; any other needs `flags["<name>"]`. */
 const FLAG_MEMBER = /^[A-Za-z_][A-Za-z0-9_]*$/u;
-
-const isScalar = (value: unknown): value is string | number | boolean =>
-  typeof value === "string" || typeof value === "number" || typeof value === "boolean";
 
 const scalarChoices = (value: unknown): ReadonlyArray<string> | undefined =>
   Array.isArray(value) && value.every(isScalar) ? value.map(String) : undefined;
@@ -28,18 +27,28 @@ const lowerCommonInput = (
   value: unknown,
   out: Record<string, unknown>,
   path: Lando3Path,
-  report: Report,
+  { cursor, report }: ClaimReporter,
 ): boolean => {
+  const fieldPath = [...path, key];
   switch (key) {
     case "describe":
     case "description": {
-      const text = lowerText(value, [...path, key], report);
+      const text = lowerText(cursor.take(fieldPath), fieldPath, report);
       if (typeof text === "string") out.description = text;
+      else if (text === undefined)
+        report(
+          "dropped",
+          fieldPath,
+          "The input description must be text.",
+          "Supply a description for the converted input.",
+        );
       return true;
     }
     case "default":
-      if (isScalar(value)) out.default = value;
-      else
+      if (isScalar(value)) {
+        cursor.take(fieldPath);
+        out.default = value;
+      } else
         report(
           "dropped",
           [...path, key],
@@ -49,8 +58,10 @@ const lowerCommonInput = (
       return true;
     case "choices": {
       const choices = scalarChoices(value);
-      if (choices !== undefined) out.choices = choices;
-      else
+      if (choices !== undefined) {
+        cursor.mapTo(fieldPath);
+        out.choices = choices;
+      } else
         report(
           "dropped",
           [...path, key],
@@ -67,7 +78,7 @@ const lowerCommonInput = (
           `Lando 4 input carries string or boolean values, not ${String(value)}.`,
           "Validate the value inside the command instead.",
         );
-      }
+      } else cursor.take(fieldPath);
       return true;
     default:
       return false;
@@ -104,18 +115,25 @@ const reconcile = (
 };
 
 export const lowerFlags = (
-  options: Record<string, unknown>,
+  options: unknown,
   path: Lando3Path,
-  report: Report,
+  reporting: ClaimReporter,
   serviceFlags: ReadonlyMap<string, string>,
 ): V4Wire | undefined => {
+  const { cursor, report } = reporting;
+  cursor.take(path);
+  if (options === undefined) return undefined;
+  if (!hasPlainObjectPrototype(options) || isLegacyTagged(options)) {
+    report("dropped", path, "Tooling options must be a mapping.", "Declare each option as a flag.");
+    return undefined;
+  }
   const flags: Record<string, unknown> = {};
   // Lando 4 asks in declaration order, so flags are written in the order Lando 3 asked.
   const weights = new Map<string, number>();
   for (const [name, spec] of Object.entries(options)) {
     const flagPath = [...path, name];
     const target = serviceFlags.get(name);
-    if (!hasPlainObjectPrototype(spec)) {
+    if (!hasPlainObjectPrototype(spec) || isLegacyTagged(spec)) {
       report(
         "dropped",
         flagPath,
@@ -124,15 +142,27 @@ export const lowerFlags = (
       );
       continue;
     }
+    cursor.take(flagPath);
     const out: Record<string, unknown> = {};
-    const question = readQuestion(name, spec, flagPath, report);
+    const question = readQuestion(name, spec, flagPath, reporting);
     const boolean = spec.boolean === true || spec.type === "boolean" || question?.kind === "confirm";
     if (boolean) out.boolean = true;
     for (const [key, value] of Object.entries(spec)) {
-      if (lowerCommonInput(key, value, out, flagPath, report)) continue;
+      if (lowerCommonInput(key, value, out, flagPath, reporting)) continue;
+      const fieldPath = [...flagPath, key];
       switch (key) {
         case "alias": {
-          const aliases = asStringArray(value) ?? [];
+          const aliases = asStringArray(value);
+          if (aliases === undefined) {
+            report(
+              "dropped",
+              fieldPath,
+              "A flag alias must be text.",
+              "Set a single alias on the converted flag.",
+            );
+            break;
+          }
+          cursor.mapTo(fieldPath);
           if (aliases[0] !== undefined) out.alias = aliases[0];
           aliases.slice(1).forEach((_alias, index) => {
             report(
@@ -145,8 +175,10 @@ export const lowerFlags = (
           break;
         }
         case "boolean":
+          cursor.take(fieldPath);
           break;
         case "passthrough":
+          cursor.take(fieldPath);
           if (value === true && target !== undefined) {
             const read = FLAG_MEMBER.test(target) ? `flags.${target}` : `flags[${JSON.stringify(target)}]`;
             report(
@@ -155,6 +187,13 @@ export const lowerFlags = (
               `Lando 3 chose the service from this option and also passed it to the command as --${name}=<value>. Lando 4 only chooses the service from it.`,
               `Add --${name}={{ ${read} }} to every command that reads the option.`,
             );
+          } else if (value === false && target === undefined) {
+            report(
+              "needs-review",
+              fieldPath,
+              `Lando 3 did not pass --${name} to the command; Lando 4 forwards declared flags unless the task uses their values.`,
+              "Review whether the command accepts this flag. Remove the flag if the task does not need it.",
+            );
           }
           break;
         // readQuestion and applyQuestion own the question.
@@ -162,6 +201,7 @@ export const lowerFlags = (
           break;
         case "demandOption":
         case "required":
+          cursor.take(fieldPath);
           if (value === true) out.required = true;
           break;
         default:
@@ -175,7 +215,7 @@ export const lowerFlags = (
     }
     const flag = target ?? name;
     if (question !== undefined) {
-      applyQuestion(name, question, out, flagPath, report);
+      applyQuestion(name, question, out, flagPath, reporting);
       if (out.prompt !== undefined) weights.set(flag, question.weight);
     }
     if (boolean) {
@@ -224,14 +264,24 @@ export const lowerPositionals = (
   tokenText: string,
   positionals: unknown,
   taskPath: Lando3Path,
-  report: Report,
+  reporting: ClaimReporter,
 ): V4Wire | undefined | "invalid" => {
+  const { cursor, report } = reporting;
   const tokens = [...tokenText.matchAll(POSITIONAL_TOKEN)].map((token) => ({
     name: (token[1] ?? token[2] ?? "").replace(/\.\.\.?$/u, ""),
     required: token[2] !== undefined,
     variadic: /\.\.\.?$/u.test(token[1] ?? token[2] ?? ""),
   }));
-  const specs = hasPlainObjectPrototype(positionals) ? positionals : {};
+  const path = [...taskPath, "positionals"];
+  cursor.take(path);
+  const specs = hasPlainObjectPrototype(positionals) && !isLegacyTagged(positionals) ? positionals : {};
+  if (positionals !== undefined && specs !== positionals)
+    report(
+      "dropped",
+      path,
+      "Tooling positionals must be a mapping.",
+      "Declare positional arguments by name.",
+    );
   const names = [...new Set([...tokens.map(({ name }) => name), ...Object.keys(specs)])];
   if (names.length === 0) return undefined;
   const args: Record<string, unknown> = {};
@@ -261,9 +311,10 @@ export const lowerPositionals = (
     }
     const spec = specs[name];
     const specPath = [...taskPath, "positionals", name];
-    if (hasPlainObjectPrototype(spec)) {
+    if (hasPlainObjectPrototype(spec) && !isLegacyTagged(spec)) {
+      cursor.take(specPath);
       for (const [key, value] of Object.entries(spec)) {
-        if (lowerCommonInput(key, value, out, specPath, report)) continue;
+        if (lowerCommonInput(key, value, out, specPath, reporting)) continue;
         if (key === "interactive") {
           report(
             "dropped",
@@ -281,7 +332,13 @@ export const lowerPositionals = (
         );
       }
       reconcile(out, spec, specPath, report);
-    }
+    } else if (Object.hasOwn(specs, name))
+      report(
+        "dropped",
+        specPath,
+        "A positional argument's settings must be a mapping.",
+        "Declare the argument's settings in the generated Landofile.",
+      );
     args[name] = out;
   }
   report(

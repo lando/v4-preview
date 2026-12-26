@@ -8,6 +8,7 @@
  * option with a default never asked and gets no prompt.
  */
 import { isSecretInputName } from "@lando/sdk/secrets";
+import type { ClaimReporter } from "./claims.ts";
 import type { Lando3Path } from "./contract.ts";
 import { hasPlainObjectPrototype } from "./lowering-contract.ts";
 import { type Report, lowerText } from "./lowering-report.ts";
@@ -34,7 +35,7 @@ const QUESTION_KINDS: Readonly<Record<string, QuestionKind>> = {
 
 const HANDLED_KEYS: ReadonlySet<string> = new Set(["type", "message", "default", "choices", "weight"]);
 
-const isScalar = (value: unknown): value is string | number | boolean =>
+export const isScalar = (value: unknown): value is string | number | boolean =>
   typeof value === "string" || typeof value === "number" || typeof value === "boolean";
 
 /** Inquirer choices are plain values or `{name, value}` entries; Lando 4 lists the values. */
@@ -65,7 +66,7 @@ export const readQuestion = (
   name: string,
   spec: Readonly<Record<string, unknown>>,
   flagPath: Lando3Path,
-  report: Report,
+  { cursor, report }: ClaimReporter,
 ): LoweredQuestion | undefined => {
   if (!Object.hasOwn(spec, "interactive")) return undefined;
   const path = [...flagPath, "interactive"];
@@ -92,6 +93,7 @@ export const readQuestion = (
   const asked =
     typeof type === "string" && Object.hasOwn(QUESTION_KINDS, type) ? QUESTION_KINDS[type] : undefined;
   if (asked === undefined) {
+    cursor.mapTo(path);
     report(
       "dropped",
       [...path, "type"],
@@ -100,6 +102,8 @@ export const readQuestion = (
     );
     return undefined;
   }
+  cursor.take([...path, "type"]);
+  cursor.take([...path, "weight"]);
   const boolean = spec.boolean === true || spec.type === "boolean";
   if (boolean && asked !== "confirm") {
     report(
@@ -133,7 +137,7 @@ export const applyQuestion = (
   question: LoweredQuestion,
   out: Record<string, unknown>,
   flagPath: Lando3Path,
-  report: Report,
+  { cursor, report }: ClaimReporter,
 ): void => {
   const { kind, interactive } = question;
   const path = [...flagPath, "interactive"];
@@ -147,15 +151,25 @@ export const applyQuestion = (
     );
   }
   const message = lowerText(interactive.message, [...path, "message"], report);
-  if (message === null) return;
+  if (message === null) {
+    cursor.mapTo(path);
+    return;
+  }
   if (message === undefined) {
+    if (interactive.message !== undefined)
+      report(
+        "dropped",
+        [...path, "message"],
+        "A prompt message must be text.",
+        "Set the converted flag's prompt.message.",
+      );
     report(
       "generated",
       path,
       `The question had no message, so Lando 4 asks with the option name ${name}.`,
       "Review the generated prompt.message.",
     );
-  }
+  } else cursor.take([...path, "message"]);
   const prompt = { message: message ?? name };
   if (kind === "secret") {
     out.sensitive = true;
@@ -179,6 +193,7 @@ export const applyQuestion = (
     return;
   }
   if (Object.hasOwn(interactive, "choices")) {
+    cursor.mapTo([...path, "choices"]);
     const offered = readChoices(interactive.choices);
     if (kind !== "list") {
       report(
@@ -222,6 +237,7 @@ export const applyQuestion = (
       "List the allowed values under the flag's choices.",
     );
   }
+  cursor.take([...path, "default"]);
   adoptDefault(kind, interactive, out, path, report);
   out.prompt = prompt;
 };

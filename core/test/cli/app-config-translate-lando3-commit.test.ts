@@ -61,7 +61,7 @@ test("full write folds recipe content and backs up every overwritten or removed 
     expect(await Effect.runPromise(lintLandofile({ cwd: root }))).toMatchObject({ valid: true });
   }));
 
-test("a layered recipe removal emits native tags without relocation diagnostics", () =>
+test("turning a recipe option off in a later file changes only that option", () =>
   withFixture(async ({ root, run, translators }) => {
     await Bun.write(
       join(root, ".lando.yml"),
@@ -82,12 +82,53 @@ test("a layered recipe removal emits native tags without relocation diagnostics"
     );
     expect(result.mode).toBe("preview");
     if (result.mode !== "preview") throw new Error("Expected a translation preview.");
-    const local = result.targets.find(({ path }) => basename(path) === ".lando.local.yml");
-    expect(local?.content).toContain("!reset");
-    expect(local?.content).toContain("!override");
+    const target = (name: string) => result.targets.find(({ path }) => basename(path) === name);
+    expect(target(".lando.yml")?.content).toContain("    redis: true # true or false\n");
+    expect(target(".lando.yml")?.content).toMatch(
+      /\n# Edit the recipe options above [^\n]+\n# Matching entries [^\n]+\nvariants:\n/u,
+    );
+    const local = target(".lando.local.yml");
+    expect(local?.content).toContain("redis: false # true or false");
+    expect(local?.content).not.toContain("services:");
     expect(
-      result.diagnostics.filter(({ kind }) => kind === "needs-review").map(({ keyPath }) => keyPath),
-    ).toEqual([["recipe"]]);
+      result.diagnostics
+        .filter(({ kind }) => kind === "needs-review")
+        .map(({ sourceId, keyPath, message }) => [
+          sourceId,
+          keyPath,
+          message.split(" ").slice(0, 3).join(" "),
+        ]),
+    ).toEqual([
+      [".lando.yml", ["recipe"], "Lando 4 doesn't"],
+      [".lando.yml", ["recipe"], "Lando 4 doesn't"],
+      [".lando.yml", ["recipe"], "Kept the login"],
+    ]);
+  }));
+
+test("comments each converted layer's options for its own recipe", () =>
+  withFixture(async ({ root, run, translators }) => {
+    await Bun.write(join(root, ".lando.yml"), "name: switched\nrecipe: drupal11\nconfig: {webroot: web}\n");
+    await Bun.write(join(root, ".lando.local.yml"), "recipe: lemp\n");
+    await Bun.write(join(root, ".lando.recipe.yml"), "services: {}\n");
+    const load = makeConfigTranslators({
+      serviceFacts: serviceTypeFacts(),
+      decomposers: new Map([
+        ["drupal", bundledRecipe("drupal").decomposer],
+        ["lemp", bundledRecipe("lemp").decomposer],
+      ]),
+      recipeOptions: BUILTIN_RECIPE_SNAPSHOTS,
+      redactor: createRedactor("secrets"),
+    }).get("lando3");
+    if (load === undefined) throw new Error("Expected the Lando 3 translator.");
+    const lando3 = await load();
+    const result = await Effect.runPromise(
+      run({ translators: [lando3, ...translators.filter(({ id }) => id !== "lando3")] }),
+    );
+    if (result.mode !== "preview") throw new Error("Expected a translation preview.");
+    const canonical = result.targets.find(({ layer }) => layer === "canonical")?.content;
+    expect(canonical).toContain("webserver: apache # apache or nginx");
+    expect(canonical).toContain("testing: false # true or false");
+    expect(result.targets.find(({ layer }) => layer === "local")?.content).toContain("id: lemp");
   }));
 
 const boundaries: readonly (readonly [BatchCheckpoint, number, "unchanged" | "converted"])[] = [

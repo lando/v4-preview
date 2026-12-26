@@ -24,7 +24,7 @@ export const composePreparedLayers = Effect.fn("Landofile.compose")(function* (
   context: Omit<LandofileLoadContext, "layer">,
   evaluation: {
     readonly session: IncludeResolutionSession;
-    readonly inputs?: LandofileEvaluationInputs;
+    readonly inputs?: Partial<Pick<LandofileEvaluationInputs, "ports" | "stateStore">> | undefined;
     readonly scope?: LandofileLoadScope | undefined;
     readonly projectFiles?: ProjectIncludeReader;
     readonly onSkipNonLocalInclude?: () => void;

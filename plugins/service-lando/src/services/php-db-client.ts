@@ -155,6 +155,23 @@ const installsFor = (selection: PhpDbClientSelection, detected: ReadonlyArray<Cl
   }
 };
 
+/** An unsupported `dbClient` is the app's mistake, not Lando's. */
+const selectionFor = (feature: string, { serviceName, normalizedConfig }: AppFeatureServiceView) =>
+  Effect.try({
+    try: () => resolvePhpDbClient(normalizedConfig.dbClient),
+    catch: (cause) => {
+      if (!(cause instanceof ServiceConfigIssue)) throw cause;
+      const { message, suggestion = PHP_DB_CLIENT_REMEDIATION } = cause;
+      return new ServiceFeatureError({
+        feature,
+        service: serviceName,
+        message,
+        remediation: suggestion,
+        issues: [{ path: ["services", serviceName, ...cause.path], message }],
+      });
+    },
+  });
+
 const list = (type: "conjunction" | "disjunction", values: ReadonlyArray<string>) =>
   new Intl.ListFormat("en", { type }).format(values);
 
@@ -207,7 +224,7 @@ const applyPhpDbClient = Effect.fn("PhpDbClient.apply")(function* (ctx: AppFeatu
     if (!service.featureIds.includes(PHP_FEATURE_ID)) continue;
     const policy = yield* readPhpRuntimePolicy(service, ctx.featureId);
     if (policy.artifactSource === "stock")
-      selections.set(service.serviceName, resolvePhpDbClient(service.normalizedConfig.dbClient));
+      selections.set(service.serviceName, yield* selectionFor(ctx.featureId, service));
   }
   const automatic = [...selections]
     .filter(([, selection]) => selection.mode === "auto")

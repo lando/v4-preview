@@ -1,15 +1,14 @@
 import { LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import { type LoadFailureRecorder, finishLoadStage } from "../load-failures.ts";
-import type { SourceDocument } from "../provenance.ts";
 import { validationErrorFromCause } from "../validation.ts";
-import { classifyLoadFailure } from "./legacy.ts";
+import { type DialectLoadContext, classifyLoadFailure } from "./legacy.ts";
 
 /** Ordinary loads retain dialect precedence when load failures prevent strict decoding. */
 export const finishClassifiedLoadStage = Effect.fnUntraced(function* (
   file: string,
   recorder: LoadFailureRecorder,
-  roots: { readonly appRoot: string; readonly documents: readonly SourceDocument[] },
+  roots: DialectLoadContext,
 ) {
   if (recorder.failures.length > 0) {
     for (const source of roots.documents) {
@@ -20,8 +19,7 @@ export const finishClassifiedLoadStage = Effect.fnUntraced(function* (
       if (Result.isSuccess(decoded)) continue;
       yield* classifyLoadFailure(
         validationErrorFromCause(source.file, source.document, decoded.failure),
-        roots.appRoot,
-        roots.documents,
+        roots,
       ).pipe(Effect.catchTag(["LandofileParseError", "LandofileValidationError"], () => Effect.void));
     }
   }

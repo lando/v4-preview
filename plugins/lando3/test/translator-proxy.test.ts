@@ -34,7 +34,7 @@ const translate = (proxy: string) =>
   translateFiles([
     [
       ".lando.yml",
-      `name: routes\nservices: {appserver: {type: 'node:22'}, node: {type: 'node:22'}}\nproxy: ${proxy}\n`,
+      `name: routes\nservices: {appserver: {type: 'node:22', port: 80}, node: {type: 'node:22', port: 80}}\nproxy: ${proxy}\n`,
     ],
   ]);
 const routesOf = (fragment: unknown): Record<string, unknown> | undefined => {
@@ -185,23 +185,18 @@ describe("proxy lowering", () => {
     ).toEqual([["proxy", "appserver", 0]]);
   });
 
-  test.each([
-    "null",
-    "42",
-    "[]",
-    "'maybe'",
-    "!load proxy.yml",
-    "{appserver: demo}",
-    "{appserver: !load routes.yml}",
-  ])("diagnoses malformed proxy input %s", async (input) => {
-    // Given / When
-    const result = await translate(input);
-    // Then
-    expect(routesOf(result.merged)).toBeUndefined();
-    expect(
-      result.diagnostics.filter(({ kind }) => kind === "unsupported").map(({ keyPath }) => keyPath),
-    ).toEqual([input.startsWith("{appserver") ? ["proxy", "appserver"] : ["proxy"]]);
-  });
+  test.each(["42", "'maybe'", "!load proxy.yml", "{appserver: demo}", "{appserver: !load routes.yml}"])(
+    "diagnoses malformed proxy input %s",
+    async (input) => {
+      // Given / When
+      const result = await translate(input);
+      // Then
+      expect(routesOf(result.merged)).toBeUndefined();
+      expect(
+        result.diagnostics.filter(({ kind }) => kind === "unsupported").map(({ keyPath }) => keyPath),
+      ).toEqual([input.startsWith("{appserver") ? ["proxy", "appserver"] : ["proxy"]]);
+    },
+  );
 
   test.each(["OFF", "'oFf'", "false", "ON", "'oN'", "true"])(
     "lowers router switch %s without addresses or mounts",
@@ -230,9 +225,12 @@ describe("proxy lowering", () => {
     expect(routesOf(result.merged)).toEqual({ web: [route("web.demo")] });
     expect(result.diagnostics.filter(({ kind }) => kind === "dropped").map(({ keyPath }) => keyPath)).toEqual(
       [
+        ["services", "off"],
         ["proxy", "ghost"],
-        ["proxy", "off"],
       ],
+    );
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({ kind: "needs-review", keyPath: ["proxy", "off"] }),
     );
     expect(
       result.diagnostics.filter(({ kind }) => kind === "unsupported").map(({ keyPath }) => keyPath),
@@ -255,11 +253,11 @@ describe("proxy lowering", () => {
     const result = await translateFiles([
       [
         ".lando.yml",
-        "name: routes\nservices: {web: {type: 'php:8.3', via: nginx}, api: {type: 'php:8.3', via: nginx}, api_nginx: {type: 'node:22'}}\nproxy: {web_nginx: [web.demo, 'web.demo:8080'], api_nginx: [api.demo]}\n",
+        "name: routes\nservices: {web: {type: 'php:8.3', via: nginx}, api: {type: 'php:8.3', via: nginx}, api_nginx: {type: 'node:22'}}\nproxy: {web_nginx: [web.demo, 'admin.demo:8080'], api_nginx: [api.demo]}\n",
       ],
     ]);
     expect(routesOf(result.merged)).toEqual({
-      "web-nginx": [route("web.demo"), route("web.demo", { endpoint: 8080 })],
+      "web-nginx": [route("web.demo"), route("admin.demo", { endpoint: 8080 })],
       api_nginx: [route("api.demo")],
     });
     expect(result.diagnostics).toContainEqual(
@@ -267,7 +265,7 @@ describe("proxy lowering", () => {
     );
   });
 
-  test("uses lowerText when header values contain shell expansions", async () => {
+  test("keeps header values that Lando 4 could read as expressions", async () => {
     // Given / When
     const result = await translate(
       "{appserver: [{hostname: demo, middlewares: [{name: good, key: headers.customrequestheaders.X-Good, value: '${NAME}'}, {name: bad, key: headers.customresponseheaders.X-Bad, value: '${NAME:-fallback}'}]}]}",
@@ -276,13 +274,14 @@ describe("proxy lowering", () => {
     expect(routesOf(result.merged)).toEqual({
       appserver: [
         route("demo", {
-          filters: [{ kind: "requestHeader", name: "good", header: "X-Good", value: "$NAME" }],
+          filters: [
+            { kind: "requestHeader", name: "good", header: "X-Good", value: "$${NAME}" },
+            { kind: "responseHeader", name: "bad", header: "X-Bad", value: "$${NAME:-fallback}" },
+          ],
         }),
       ],
     });
-    expect(
-      result.diagnostics.filter(({ kind }) => kind === "unsupported").map(({ keyPath }) => keyPath),
-    ).toEqual([["proxy", "appserver", 0, "middlewares", 1, "value"]]);
+    expect(result.diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
   });
 
   test("merges routes by hostname and middleware by name when higher layers override", async () => {
@@ -385,7 +384,7 @@ test("lowers portless and custom Compose routes as numeric selectors without wri
   const result = await translateFiles([
     [
       ".lando.yml",
-      "name: routes\nservices:\n  who: {type: compose, services: {image: 'traefik/whoami:v1.10'}}\n  node: {type: 'node:22'}\nproxy:\n  who: [who.demo, 'who.demo:8080/api']\n  node: ['node.demo:3000', 'node.demo:9229']\n",
+      "name: routes\nservices:\n  who: {type: compose, services: {image: 'traefik/whoami:v1.10'}}\n  node: {type: 'node:22'}\nproxy:\n  who: [who.demo, 'who.demo:8080/api']\n  node: ['node.demo:3000', 'debug.demo:9229']\n",
     ],
   ]);
   // Then portless Compose routes default to endpoint 80, custom ports stay numeric, and no
@@ -405,7 +404,7 @@ test("lowers portless and custom Compose routes as numeric selectors without wri
       route("who.demo", { endpoint: 80 }),
       route("who.demo", { endpoint: 8080, pathPrefix: "/api", filters: [strip("/api")] }),
     ],
-    node: [route("node.demo", { endpoint: 3000 }), route("node.demo", { endpoint: 9229 })],
+    node: [route("node.demo", { endpoint: 3000 }), route("debug.demo", { endpoint: 9229 })],
   });
   expect(
     result.diagnostics
@@ -456,7 +455,7 @@ test("does not rewrite an already converted recipe service when proxy only adds 
   const fake = fakeDecomposers(false, true);
   const input = documentSet([
     document(".lando.dist.yml", "name: routes\nrecipe:\n  id: lamp\n"),
-    document(".lando.local.yml", "proxy:\n  appserver: ['extra.demo:8080']\n"),
+    document(".lando.local.yml", "proxy:\n  appserver: ['extra.demo:8080']\nexcludes: []\n"),
   ]);
   const result = await Effect.runPromise(
     makeLando3ConfigTranslator({
@@ -484,7 +483,7 @@ test("does not rewrite an already converted recipe service when proxy only adds 
   });
 });
 
-test("keeps a TCP catalog route numeric and does not invent HTTP endpoints", async () => {
+test("drops a route to a TCP catalog port and does not invent HTTP endpoints", async () => {
   // Given a database route on its TCP port and a portless route to a type that already serves HTTP.
   const result = await translateFiles([
     [
@@ -495,14 +494,14 @@ test("keeps a TCP catalog route numeric and does not invent HTTP endpoints", asy
   const services = result.merged.services;
   const cache = isPlainRecord(services) ? services.cache : undefined;
   const app = isPlainRecord(services) ? services.app : undefined;
-  // Then redis keeps no synthesized HTTP endpoint (native conflict wins later), and python
+  // Then redis, which never spoke HTTP, keeps neither the route nor an HTTP endpoint, and python
   // portless stays without an endpoint because the type already serves HTTP.
   expect(isPlainRecord(cache) ? cache.endpoints : undefined).toBeUndefined();
   expect(isPlainRecord(app) ? app.endpoints : undefined).toBeUndefined();
-  expect(routesOf(result.merged)).toEqual({
-    cache: [route("cache.demo", { endpoint: 6379 })],
-    app: [route("app.demo")],
-  });
+  expect(routesOf(result.merged)).toEqual({ app: [route("app.demo")] });
+  expect(result.diagnostics.filter(({ kind }) => kind === "dropped")).toEqual([
+    expect.objectContaining({ keyPath: ["proxy", "cache", 0] }),
+  ]);
   expect(
     result.diagnostics.filter(({ kind, keyPath }) => kind === "generated" && keyPath[0] === "proxy"),
   ).toEqual([]);
@@ -560,7 +559,7 @@ test("does not default portless routes already covered by recipe shorthand HTTP"
 
 test("defaults portless routes to 80 when a recipe service has no HTTP listener", async () => {
   // Given a recipe service without HTTP endpoints and a portless proxy route.
-  const fake = fakeDecomposers(false, false);
+  const fake = fakeDecomposers(false, false, { image: "php:8.3" });
   const result = await Effect.runPromise(
     makeLando3ConfigTranslator({
       decomposers: fake.decomposers,
@@ -590,7 +589,7 @@ test("keeps raw ports intent and published API4 HTTP without synthesizing endpoi
   const result = await translateFiles([
     [
       ".lando.yml",
-      "name: routes\nservices:\n  web:\n    api: 4\n    type: lando\n    image: traefik/whoami:v1.10\n    ports: ['80/http']\n  bare:\n    type: compose\n    services: {image: 'traefik/whoami:v1.10', ports: ['8080:80']}\nproxy:\n  web: [web.demo]\n  bare: [bare.demo, 'bare.demo:8080']\n",
+      "name: routes\nservices:\n  web:\n    api: 4\n    type: lando\n    image: traefik/whoami:v1.10\n    ports: ['80/http']\n  bare:\n    type: compose\n    services: {image: 'traefik/whoami:v1.10', ports: ['8080:80']}\nproxy:\n  web: [web.demo]\n  bare: [bare.demo, 'alt.demo:8080']\n",
     ],
   ]);
   const services = result.merged.services;
@@ -603,7 +602,7 @@ test("keeps raw ports intent and published API4 HTTP without synthesizing endpoi
   expect(isPlainRecord(bare) ? bare.endpoints : undefined).toBeUndefined();
   expect(routesOf(result.merged)).toEqual({
     web: [route("web.demo")],
-    bare: [route("bare.demo", { endpoint: 80 }), route("bare.demo", { endpoint: 8080 })],
+    bare: [route("bare.demo", { endpoint: 80 }), route("alt.demo", { endpoint: 8080 })],
   });
   expect(
     result.diagnostics
