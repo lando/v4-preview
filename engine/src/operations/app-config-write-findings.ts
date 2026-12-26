@@ -1,3 +1,4 @@
+import { writeSync } from "node:fs";
 import {
   type ConfigLintViolation,
   type ValidationIssue,
@@ -9,6 +10,24 @@ import { Effect, Option } from "effect";
 import { captureCommandWarnings, publishCommandWarnings } from "../services/command-warnings.ts";
 import { withReadOnlyLandofile } from "../services/landofile-live.ts";
 import { appConfigLint } from "./app-config-lint.ts";
+
+/**
+ * TEMPORARY diagnostic tracing for the Windows `set-value-file-stdin` hang
+ * (PR #4295), mirroring `valueFileDebug` in core's config-value-file.ts,
+ * which engine cannot import. Env-gated, synchronous fd-2 writes, stage
+ * names and counts only. Remove with the core tracing once diagnosed.
+ */
+export const configWriteDebug = (stage: string, detail = ""): void => {
+  if (process.env.LANDO_VALUE_FILE_DEBUG !== "1") return;
+  try {
+    writeSync(
+      2,
+      `[lando-value-file-debug] elapsedMs=${Math.round(performance.now())} stage=${stage}${detail === "" ? "" : ` ${detail}`}\n`,
+    );
+  } catch {
+    // A diagnostic line must never break or hang the command it observes.
+  }
+};
 
 /** The write already succeeded, so a slow lint gives up instead of holding the command open. */
 const LINT_BUDGET = "5 seconds";
@@ -64,13 +83,24 @@ const findingsWarning = (
  */
 export const warnSavedConfigFindings = Effect.fnUntraced(function* (saved: SavedAppConfig) {
   const registry = yield* Effect.serviceOption(PluginRegistry);
+  // TEMPORARY value-file diagnostic (see configWriteDebug).
+  configWriteDebug("lint-findings-entry", `registry=${Option.isSome(registry) ? "yes" : "no"}`);
   if (Option.isNone(registry)) return;
+  configWriteDebug("lint-findings-lint-start");
   const linted = yield* withReadOnlyLandofile(
     captureCommandWarnings(appConfigLint({ cwd: saved.root })),
   ).pipe(
     Effect.provideService(PluginRegistry, registry.value),
     Effect.timeoutOption(LINT_BUDGET),
     Effect.catchCause(() => Effect.succeedNone),
+  );
+  // TEMPORARY value-file diagnostic (see configWriteDebug): outcome=none
+  // means the lint timed out, failed, or was interrupted inside its budget.
+  configWriteDebug(
+    "lint-findings-lint-settled",
+    Option.isNone(linted)
+      ? "outcome=none"
+      : `outcome=linted violations=${linted.value.value.violations.length}`,
   );
   if (Option.isNone(linted)) return;
   const changed = new Set(saved.changedPaths);
@@ -85,6 +115,8 @@ export const warnSavedConfigFindings = Effect.fnUntraced(function* (saved: Saved
     .filter(({ severity }) => severity === "error")
     .toSorted((a, b) => Number(atChange(b)) - Number(atChange(a)));
   const warnings = findings.filter((finding) => finding.severity === "warning" && atChange(finding));
+  // TEMPORARY value-file diagnostic (see configWriteDebug).
+  configWriteDebug("lint-findings-exit", `errors=${errors.length} warnings=${warnings.length}`);
   yield* publishCommandWarnings([
     ...(errors.length === 0 ? [] : [findingsWarning(saved.file, "error", errors)]),
     ...(warnings.length === 0 ? [] : [findingsWarning(saved.file, "warning", warnings)]),

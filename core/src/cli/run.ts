@@ -705,9 +705,15 @@ const runCompiledCli = async (
           });
           valueFileDebug("bootstrap-run-built-in-command-end", `command=${entry.id}`);
         } finally {
+          // TEMPORARY value-file diagnostic (see valueFileDebug).
+          valueFileDebug(
+            "dispatcher-finally-entry",
+            `command=${entry.id} capture=${stdinCapture === undefined ? "no" : "yes"}`,
+          );
           // Settle a capture nobody awaited so a slow producer cannot hold
           // the process open past a bootstrap refusal or other early exit.
           stdinCapture?.abort();
+          valueFileDebug("dispatcher-finally-exit", `command=${entry.id}`);
         }
       };
 

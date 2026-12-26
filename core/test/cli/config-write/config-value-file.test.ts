@@ -498,6 +498,41 @@ describe("readStdinConfigValue host selection", () => {
     const exit = await Effect.runPromise(Fiber.await(fiber));
     expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
   });
+
+  test("the host stdin handle is released once the value is read to EOF", async () => {
+    // After EOF nothing downstream may wait on, or be held open by, the
+    // consumed pipe (the Windows post-resolve hang, PR #4295): the reader
+    // releases the host handle before returning the value.
+    let releases = 0;
+    const host: HostStdinSource = {
+      isTTY: false,
+      read: (buffer, offset) => {
+        if (offset > 0) return Promise.resolve(0);
+        buffer.write("value\n", offset);
+        return Promise.resolve(6);
+      },
+      release: () => {
+        releases += 1;
+      },
+    };
+    const result = await readStdin(createBufferedRendererIO(), host);
+    expect(Result.isSuccess(result) && result.success).toBe("value");
+    expect(releases).toBe(1);
+  });
+
+  test("the host stdin handle is not released when the read fails", async () => {
+    let releases = 0;
+    const host: HostStdinSource = {
+      isTTY: false,
+      read: () => Promise.reject(new Error("boom")),
+      release: () => {
+        releases += 1;
+      },
+    };
+    const result = await readStdin(createBufferedRendererIO(), host);
+    expect(Result.isFailure(result)).toBe(true);
+    expect(releases).toBe(0);
+  });
 });
 
 describe("early stdin capture selection", () => {

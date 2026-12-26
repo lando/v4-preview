@@ -705,6 +705,10 @@ variants:
         // the tracing once the Windows hang is diagnosed.
         expect(fromStdin.stderr).toContain("stage=capture-settled");
         expect(fromStdin.stderr).toContain("stage=resolve-stdin-complete");
+        expect(fromStdin.stderr).toContain("stage=stdin-released");
+        expect(fromStdin.stderr).toContain("stage=write-complete");
+        expect(fromStdin.stderr).toContain("stage=run-app-config-exit");
+        expect(fromStdin.stderr).toContain("stage=terminal-commit-end");
         expect(JSON.parse(fromStdin.stdout).result.value).toEqual({
           name: "weekly",
           every: "0 3 * * 0",

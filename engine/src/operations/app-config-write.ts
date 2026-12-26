@@ -37,7 +37,7 @@ import {
   loadLandofileLayers,
   validateLandofileReplacement,
 } from "../services/landofile-live.ts";
-import { warnSavedConfigFindings } from "./app-config-write-findings.ts";
+import { configWriteDebug, warnSavedConfigFindings } from "./app-config-write-findings.ts";
 import { withAppMutationLock } from "./app-mutation-lock.ts";
 import { canonicalAppRoot } from "./app-root-identity.ts";
 import { checkRecipeOptionEdit, warnUnusedRecipeOption } from "./recipe-options.ts";
@@ -165,12 +165,22 @@ const warnMutationFindings = (
   },
 ) =>
   outcome.changed && !outcome.dryRun
-    ? warnSavedConfigFindings({
-        root,
-        file,
-        changedPaths: outcome.affectedPaths,
-        reported: outcome.remainingIssues ?? [],
-      })
+    ? Effect.sync(() =>
+        // TEMPORARY value-file diagnostic (see configWriteDebug).
+        configWriteDebug("write-findings-start", `changedPaths=${outcome.affectedPaths.length}`),
+      ).pipe(
+        Effect.andThen(
+          warnSavedConfigFindings({
+            root,
+            file,
+            changedPaths: outcome.affectedPaths,
+            reported: outcome.remainingIssues ?? [],
+          }),
+        ),
+        Effect.onExit((exit) =>
+          Effect.sync(() => configWriteDebug("write-findings-end", `outcome=${exit._tag}`)),
+        ),
+      )
     : Effect.void;
 
 export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppConfigWriteOptions) {
@@ -178,6 +188,8 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
   if (key === undefined || options.value === undefined) return yield* Effect.fail(missingKey("set"));
   const { value: raw, type } = options;
   const root = yield* mutationRoot(options.cwd);
+  // TEMPORARY value-file diagnostic (see configWriteDebug).
+  configWriteDebug("write-root-resolved", "verb=set");
   const store = appConfigStore(root, "set");
   const dryRun = options.dryRun === true;
   const outcome = yield* mutateConfig(store, { verb: "set", dryRun }, (attempt) =>
@@ -202,7 +214,14 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
       });
     }),
   );
+  // TEMPORARY value-file diagnostic (see configWriteDebug): the mutation
+  // (lock, read, validate, write) is complete; findings lint is next.
+  configWriteDebug(
+    "write-mutation-complete",
+    `verb=set changed=${outcome.changed ? "yes" : "no"} dryRun=${outcome.dryRun ? "yes" : "no"}`,
+  );
   yield* warnMutationFindings(root, store.file, outcome);
+  configWriteDebug("write-complete", "verb=set");
   const value = yield* Schema.decodeUnknownEffect(LandofileSourceValue)(
     encodeLandofileSourceValue(outcome.value),
   ).pipe(Effect.orDie);

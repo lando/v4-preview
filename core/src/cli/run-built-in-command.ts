@@ -191,8 +191,12 @@ export const runBuiltInCommand = (
                 },
               }),
         });
+        // TEMPORARY value-file diagnostic (see valueFileDebug).
+        valueFileDebug("compiled-command-end", `command=${spec.id}`);
       } finally {
         await finish?.(exitCode);
+        // TEMPORARY value-file diagnostic (see valueFileDebug).
+        valueFileDebug("run-built-in-command-end", `command=${spec.id}`);
       }
     },
     parentSignal === undefined ? {} : { signal: parentSignal },

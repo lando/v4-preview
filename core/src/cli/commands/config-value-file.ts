@@ -55,8 +55,29 @@ import { stdinTerminalError } from "../command-stdio";
  * names only, never value content. Remove this helper and every call site
  * once the hang is diagnosed.
  */
+let valueFileDebugExitHooksInstalled = false;
 export const valueFileDebug = (stage: string, detail = ""): void => {
   if (process.env.LANDO_VALUE_FILE_DEBUG !== "1") return;
+  if (!valueFileDebugExitHooksInstalled) {
+    valueFileDebugExitHooksInstalled = true;
+    // TEMPORARY: distinguishes "command finished, process held open by a
+    // ref'd handle" (beforeExit never fires / fires late) from a hang inside
+    // the command. Handle/request counts only; guarded because these are
+    // runtime internals Bun may not expose identically.
+    const counts = (): string => {
+      try {
+        const internals = process as unknown as {
+          _getActiveHandles?: () => unknown[];
+          _getActiveRequests?: () => unknown[];
+        };
+        return `handles=${internals._getActiveHandles?.().length ?? -1} requests=${internals._getActiveRequests?.().length ?? -1}`;
+      } catch {
+        return "handles=-1 requests=-1";
+      }
+    };
+    process.on("beforeExit", () => valueFileDebug("process-before-exit", counts()));
+    process.on("exit", (code) => valueFileDebug("process-exit", `code=${code} ${counts()}`));
+  }
   try {
     writeSync(
       2,
@@ -222,6 +243,17 @@ export const readBoundedStream = async (
 export interface HostStdinSource {
   readonly isTTY: boolean;
   readonly read: (buffer: Buffer, offset: number, length: number) => Promise<number>;
+  /**
+   * Release the host stdin handle once the value has been read to EOF (or
+   * refused as oversize): pause and unref `process.stdin` so a stream surface
+   * some other layer claimed over the same pipe cannot keep the process
+   * alive, or be waited on, after the value is consumed. The descriptor read
+   * itself leaves nothing attached, but on Windows the post-resolve hang
+   * (PR #4295) sits after EOF with no output, so the consumed pipe must not
+   * remain a live handle for later layers, child spawns, or process exit.
+   * Injected test sources omit it; nothing of theirs needs releasing.
+   */
+  readonly release?: () => void;
 }
 
 /**
@@ -279,6 +311,23 @@ export const hostStdinSource = (
 ): HostStdinSource => ({
   isTTY: process.stdin.isTTY === true,
   read: asyncRead,
+  // Only the real descriptor reader releases the real stdin; an injected
+  // reader in tests must not pause the test runner's own stdin.
+  ...(asyncRead === readDescriptorAsync
+    ? {
+        release: () => {
+          try {
+            process.stdin.pause();
+            (process.stdin as { unref?: () => void }).unref?.();
+            // TEMPORARY value-file diagnostic (see valueFileDebug).
+            valueFileDebug("stdin-released", `paused=${process.stdin.isPaused() ? "yes" : "no"}`);
+          } catch {
+            // Releasing is best-effort; the value is already read.
+            valueFileDebug("stdin-release-failed");
+          }
+        },
+      }
+    : {}),
 });
 
 const readBoundedHostStdin = async (
@@ -338,6 +387,9 @@ const readBoundedHostStdin = async (
     if (bytesRead === 0) break;
     total += bytesRead;
   }
+  // The value source is exhausted (EOF) or refused (oversize): release the
+  // pipe before returning so nothing downstream waits on or is held by it.
+  host.release?.();
   if (total >= READ_LIMIT) throw tooLargeError(command, "stdin");
   return decodeValueBytes(buffer.subarray(0, total), command, "stdin");
 };
@@ -517,6 +569,7 @@ export const startConfigStdinCapture = (
       valueFileDebug("capture-abort-requested", `command=${target.command}`);
       signal?.removeEventListener("abort", abortFromSignal);
       controller.abort();
+      valueFileDebug("capture-abort-returned", `command=${target.command}`);
     },
   };
 };
