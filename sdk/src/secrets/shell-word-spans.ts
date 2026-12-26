@@ -5,7 +5,7 @@
  * A quote after a closed value is just as often the end of the message or JSON
  * string around it, so a part joins the word only when nothing says otherwise.
  */
-import { SENTINEL, countBackslashes, isBlank, isQuoteCode, isWordCode } from "./secret-lexeme.ts";
+import { SENTINEL, countBackslashes, isQuoteCode, isWordCode } from "./secret-lexeme.ts";
 import type { SecretSpan } from "./secret-spans.ts";
 
 const DOUBLE = 34;
@@ -112,18 +112,12 @@ const wordEnd = (text: string, start: number, limit: number, { open, doubleAbove
   return cursor;
 };
 
-const followsEquals = (text: string, position: number): boolean => {
-  let index = position - 1;
-  while (index > 0 && isBlank(text.charCodeAt(index))) index -= 1;
-  return text.charCodeAt(index) === EQUALS;
-};
-
-/** Longer spans for the masked `=` values in `spans` whose word continues past what was masked. */
+/** Longer spans for the masked `=` and flag values in `spans` whose word continues past what was masked. */
 export const shellWordSpans = (text: string, spans: readonly SecretSpan[]): SecretSpan[] => {
   const enclosingAt = enclosingQuotes(text);
   return spans.flatMap((span, index) => {
     if (span.replacement !== SENTINEL || !isQuoteCode(text.charCodeAt(span.start))) return [];
-    if (endsWord(text.charCodeAt(span.end)) || !followsEquals(text, span.start)) return [];
+    if (endsWord(text.charCodeAt(span.end))) return [];
     const limit = spans[index + 1]?.start ?? text.length;
     const end = wordEnd(text, span.start, limit, enclosingAt(span.start));
     return end > span.end ? [{ start: span.start, end, replacement: SENTINEL }] : [];

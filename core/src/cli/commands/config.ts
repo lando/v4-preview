@@ -149,7 +149,7 @@ export const presentConfigResult = (
 };
 
 export const renderConfigResult = (result: ConfigResult, ctx?: RenderContext): string => {
-  const masked = maskSelectionByName(result);
+  const masked = maskSelectionByName(result, panelRedactor(ctx));
   return renderConfigPresentation(
     presentConfigResult(masked, panelRedactor(ctx)),
     ConfigResultSchema,

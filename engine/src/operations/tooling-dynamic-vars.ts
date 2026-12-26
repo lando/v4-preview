@@ -5,7 +5,7 @@ import { planRedactionValues } from "@lando/redaction/plan-values";
 import { mapFailures } from "@lando/sdk/command-result";
 import { type HostApprovalRequiredError, ToolingCompileError, ToolingExecError } from "@lando/sdk/errors";
 import type { AppPlan } from "@lando/sdk/schema";
-import { createRedactor, isSecretEnvName } from "@lando/sdk/secrets";
+import { createRedactor, isSecretInputName } from "@lando/sdk/secrets";
 import { type RuntimeProvider, RuntimeProviderRegistry, StreamFrameSink } from "@lando/sdk/services";
 import { Deferred, Effect } from "effect";
 import { checkToolingService, toolingServiceSelection } from "../tooling/service-target.ts";
@@ -26,7 +26,7 @@ export const makeDynamicToolingVarResolver = (input: {
     const explicitTarget = typeof definition === "object" ? definition.service : undefined;
     const authoredEnv = typeof definition === "object" ? definition.env : undefined;
     const sensitive =
-      isSecretEnvName(variable.name) || (typeof definition === "object" && definition.sensitive === true);
+      isSecretInputName(variable.name) || (typeof definition === "object" && definition.sensitive === true);
     const normalized = yield* Effect.fromResult(
       normalizeToolingTask(
         input.options.lookupKey,

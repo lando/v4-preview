@@ -441,6 +441,16 @@ describe("how much of a value is masked", () => {
     expect(await literals()).toBe("/app/drupal-core [redacted] lando [redacted]-x");
   });
 
+  test("a token count is no secret", async () => {
+    const h = harness([
+      { id: "counts", service: "web", image: "app", env: ["MAX_TOKENS=128000", "API_TOKEN=drupal"] },
+    ]);
+
+    expect(await h.shown("logs", "limit 128000 drupal", { plan: h.plan({ web: {} }) })).toBe(
+      "limit 128000 [redacted]",
+    );
+  });
+
   test("a literal a plan names keeps that plan's tier", async () => {
     expect(
       await literals(
@@ -878,6 +888,7 @@ describe("a value the image itself ships", () => {
 
     expect(await run(PHP)).toEqual(["image shared"]);
     expect(await run(["X=walnut-harp-2203", "PHP_VERSION=8.4.1"])).toEqual([]);
+    expect(await run(["MAX_TOKENS=128000"])).toEqual([]);
     expect(await run(["API_TOKEN=literal-0042"], { environment: { API_TOKEN: "literal-0042" } })).toEqual([]);
   });
 });

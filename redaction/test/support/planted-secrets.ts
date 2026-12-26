@@ -46,6 +46,7 @@ export interface PlantedSecret {
 const ASSIGNMENT_NAMES = ["password", "DB_PASSWORD", "API_TOKEN", "secret", "auth", "api_key"] as const;
 const COLON_NAMES = ["password", "db_password", "api_key", "token", "client_secret"] as const;
 const QUERY_NAMES = ["sig", "signature", "token", "access_token", "api_key"] as const;
+const FLAG_NAMES = ["--password", "--db-password", "--api-key", "--auth-token"] as const;
 const NOISE_LINES = ["x: 1", "service: web", "host: db", "done in 3s", "step 2 of 5"] as const;
 const NOISE_PARTS = [
   "it's ",
@@ -66,6 +67,21 @@ const NOISE_PARTS = [
   ": ",
   "=",
 ] as const;
+
+/** A vendor token whose body repeats the secret, so its letters are the secret's own. */
+const vendorToken = (secret: string, rng: Rng): string => {
+  const [prefix, length] = rng.pick([
+    ["ghp_", 36],
+    ["ghs_1234_", 60],
+    ["glpat-", 20],
+    ["xoxb-1234567890-", 24],
+    ["sk_live_", 24],
+    ["npm_", 36],
+    ["sk-ant-api03-", 95],
+    ["AIza", 35],
+  ] as const);
+  return `${prefix}${secret.repeat(16).slice(0, length)}`;
+};
 
 interface Spelling {
   readonly name: string;
@@ -151,6 +167,66 @@ const SPELLINGS: readonly Spelling[] = [
       ] as const);
       return `Invalid ${outer}${r.pick(COLON_NAMES)}: ${inner}${s}${inner}${outer}`;
     },
+  },
+  {
+    name: "vendor-token",
+    lineStart: false,
+    write: (s, r) => {
+      const token = vendorToken(s, r);
+      return r.pick([
+        `pushed with ${token} ok`,
+        `https://${token}@h.test/r`,
+        `NOTIFY=${token}`,
+        `(${token})`,
+      ]);
+    },
+  },
+  { name: "flag-bare", lineStart: false, write: (s, r) => `tool ${r.pick(FLAG_NAMES)} ${s} db` },
+  {
+    name: "flag-quoted",
+    lineStart: false,
+    write: (s, r) =>
+      `tool ${r.pick(FLAG_NAMES)}  ${r.pick([`"two words ${s}"`, `'${s}'`, `'it'\\''s ${s}'`, `"abc"'${s}'`])} db`,
+  },
+  {
+    name: "colored",
+    lineStart: true,
+    write: (s, r) =>
+      r.pick([
+        `\u001b[34m"password"\u001b[0m: \u001b[32m"${s}"\u001b[0m`,
+        `\u001b[34m"password"\u001b[0m: \u001b[32m"first\n${s}"\u001b[0m`,
+        `\u001b[32mtoken: ${s} more`,
+        `\u001b[1mauth\u001b[0m=\u001b[32m${s}\u001b[0m`,
+        `Bearer \u001b[32m${s}\u001b[0m`,
+        `\u001b[32mhttps://u:${s}@h.test`,
+        `\u001b[2K\u001b[1G${vendorToken(s, r)}`,
+        `tool --password\u001b[0m ${s} db`,
+      ]),
+  },
+  // Each value is one edit away from the program text, counts, and literals that stay readable.
+  {
+    name: "code-lookalike",
+    lineStart: false,
+    write: (s, r) =>
+      r.pick([
+        `DB_PASSWORD==${s}`,
+        `password = [${s}, 1]`,
+        `password = aB3(${s}!k`,
+        `password = aB3(${s}#1)`,
+        `password = read(${s}).9`,
+        `password=read(${s})`,
+        `token = new${s}`,
+        `token = null${s}`,
+        `tokens=12${s}`,
+        `password="!${s}"`,
+        `password="!"'${s}'`,
+      ]),
+  },
+  {
+    name: "yaml-lookalike",
+    lineStart: true,
+    write: (s, r) =>
+      `${r.pick(COLON_NAMES)}: ${r.pick([`string${s}`, `string ${s}`, `[${s}]`, `!reset ${s}`, `12${s}`, `{ ${s}`])}`,
   },
 ];
 
