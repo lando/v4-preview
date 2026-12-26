@@ -6,6 +6,7 @@
  * what makes the app pass.
  */
 import { appConfigLint } from "@lando/engine/operations/app-config-lint";
+import { LANDOFILE_LAYER_POSITIONS } from "@lando/landofile/layers";
 import type { ConfigTranslateError } from "@lando/sdk/errors";
 import {
   type ConfigTranslateDiagnostic,
@@ -17,12 +18,7 @@ import {
 } from "@lando/sdk/schema";
 import { FileSystem, PluginRegistry } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
-import {
-  type DocumentSetShape,
-  type UnreadableLayer,
-  layerForSourcePath,
-  layerOrder,
-} from "./app-config-translate-document-set.ts";
+import type { DocumentSetShape, UnreadableLayer } from "./app-config-translate-document-set.ts";
 
 export interface Translation {
   readonly shape: DocumentSetShape;
@@ -30,7 +26,9 @@ export interface Translation {
 }
 
 const sourceOf = (document: ConfigTranslateDocument): string => String(document.path ?? document.sourceId);
-const layerOf = (document: ConfigTranslateDocument): LandofileLayer => layerForSourcePath(sourceOf(document));
+/** The layer whose file this is. The documents are every YAML and JSON file of the app, so most have none. */
+const layerOf = (document: ConfigTranslateDocument): LandofileLayer | undefined =>
+  LANDOFILE_LAYER_POSITIONS.find(({ basename }) => sourceOf(document) === `${basename}.yml`)?.layer;
 
 const isBlocked = ({ result }: Translation): boolean =>
   result.diagnostics.some(({ kind }) => kind === "unsupported");
@@ -68,13 +66,13 @@ export const settleLeftAloneFiles = Effect.fnUntraced(function* (
         Effect.option,
         Effect.map(Option.filter((translation) => !isBlocked(translation) && isConverted(translation, file))),
       );
-  const left = (yield* Effect.filter(
+  const left = yield* Effect.filter(
     documents.filter(
       (document) =>
         !converted.includes(document) && lando4Layers.some(({ layerId }) => layerId === layerOf(document)),
     ),
     (document) => convertible(converted, document).pipe(Effect.map(Option.isSome)),
-  )).toSorted((one, other) => layerOrder(layerOf(one)) - layerOrder(layerOf(other)));
+  );
 
   /** Whether the app passes lint without the files in `omitted`. */
   const passes = ({ result }: Translation, omitted: readonly ConfigTranslateDocument[]) =>
@@ -85,11 +83,10 @@ export const settleLeftAloneFiles = Effect.fnUntraced(function* (
       const kept = lando4Layers.filter(({ layerId }) => isKept(layerId));
       const decoder = new TextDecoder();
       const layers = new Map([
-        ...documents.flatMap((document) =>
-          kept.some(({ layerId }) => layerId === layerOf(document))
-            ? [[layerOf(document), decoder.decode(document.bytes)] as const]
-            : [],
-        ),
+        ...kept.flatMap(({ layerId }) => {
+          const document = documents.find((item) => layerOf(item) === layerId);
+          return document === undefined ? [] : [[layerId, decoder.decode(document.bytes)] as const];
+        }),
         ...(result.outputs.length === 0 ? [] : yield* args.encode(result, kept)),
       ]);
       return (yield* appConfigLint({ cwd: appRoot, layers })).valid;

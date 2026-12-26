@@ -133,7 +133,13 @@ test.each<[string, Files, readonly string[]]>([
 ])("a file valid in both converts when the app needs that, over %s", async (_name, below, changed) => {
   const start = below[MAIN] === undefined ? below : (await translate(below, [])).after;
   const local = "services:\n  appserver:\n    type: node:22\n    command: npm start\n";
-  const { outcomes, after } = await translate({ [MAIN]: lando3Recipe, ...start, [LOCAL]: local }, [], []);
+  // An app's other YAML files say nothing about its Landofiles.
+  const others = { "docker-compose.yml": "services: {}\n", "config/.lando.yml": "name: other\n" };
+  const { outcomes, after } = await translate(
+    { [MAIN]: lando3Recipe, ...start, ...others, [LOCAL]: local },
+    [],
+    [],
+  );
   expect(outcomes[0]?.changed).toEqual(changed);
   // The recipe's web root stops the app from loading on Node.js.
   expect(after[LOCAL]).toContain("webroot: !reset");
