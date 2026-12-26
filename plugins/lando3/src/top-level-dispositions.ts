@@ -116,7 +116,11 @@ export const TOP_LEVEL_DISPOSITIONS: Readonly<Record<string, Disposition>> = {
   envPrefix: runtime,
   product: runtime,
   hyperdrive: runtime,
-  runtime,
+  runtime: {
+    kind: "dropped",
+    message: "Lando 4 has no runtime setting.",
+    remediation: 'To limit which Lando versions can run this app, set lando: "^4".',
+  },
   version: runtime,
   cli: runtime,
   coreBase: runtime,

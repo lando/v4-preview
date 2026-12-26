@@ -253,7 +253,7 @@ export const cases: readonly GuideCase[] = [
     run: (context) =>
       Effect.gen(function* () {
         yield* Effect.promise(() =>
-          Bun.write(join(context.testDir, ".lando.yml"), "name: my-site\nruntime: 4\n"),
+          Bun.write(join(context.testDir, ".lando.yml"), "name: my-site\nlando: ^4\n"),
         );
         yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.local.yml"), "recipe: lamp\n"));
         const info = yield* context.runCli("lando info --format=json");
@@ -312,7 +312,7 @@ export const cases: readonly GuideCase[] = [
         yield* Effect.promise(() =>
           Bun.write(
             join(context.testDir, ".lando.yml"),
-            "name: my-site\nruntime: 4\nservices:\n  cache:\n    type: redis\nrecipe: lamp\n",
+            "name: my-site\nlando: ^4\nservices:\n  cache:\n    type: redis\nrecipe: lamp\n",
           ),
         );
         const info = yield* context.runCli("lando info --format=json");

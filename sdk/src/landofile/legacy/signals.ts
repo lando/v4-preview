@@ -33,6 +33,10 @@ const isMapping = (value: unknown): value is Readonly<Record<string, unknown>> =
   isPlainRecord(value) && !isLegacyTagged(value);
 const mappings = (value: unknown) => (isMapping(value) ? Object.values(value).filter(isMapping) : []);
 
+/** Lando 3 had no `lando` version range. A number is a range someone forgot to quote. */
+const hasVersionRange = ({ lando }: Readonly<Record<string, unknown>>): boolean =>
+  typeof lando === "string" || typeof lando === "number";
+
 /** Only Lando 4 services have `routes`. */
 const hasServiceRoutes = (root: Readonly<Record<string, unknown>>): boolean =>
   mappings(root.services).some((service) => Object.hasOwn(service, "routes"));
@@ -63,6 +67,7 @@ export const legacyLandofileSignals = ({
   if (!isMapping(root)) return { signals: [], hasConfig: false };
   const signals = new Set<LegacySignal>();
   const hasConfig = isMapping(root.config);
+  const isMarked = hasVersionRange(root);
   for (const service of mappings(root.services)) {
     if (service.api === 3) signals.add("service-api-3");
     // The schema takes any type name, but Lando 4 has no service type called l337.
@@ -76,7 +81,7 @@ export const legacyLandofileSignals = ({
       signals.add("nested-services");
     // Lando 3 named the protocol a published port speaks. In a file marked as Lando 4 it is a mistake.
     if (
-      root.runtime !== 4 &&
+      !isMarked &&
       Array.isArray(service.ports) &&
       service.ports.some((port) => typeof port === "string" && /\/https?$/u.test(port))
     )
@@ -90,20 +95,20 @@ export const legacyLandofileSignals = ({
   }
   for (const [key, signal] of ROOT_KEYS) if (Object.hasOwn(root, key)) signals.add(signal);
   // Lando 4 has routes on each service. In a Lando 4 file the old key is a mistake.
-  if (root.runtime !== 4 && Object.hasOwn(root, "proxy") && !hasServiceRoutes(root)) signals.add("proxy");
-  // Lando 4 records a recipe as a mapping. Beside `runtime: 4` alone, the name is a mistake in a Lando 4 file.
-  if (typeof root.recipe === "string" && (root.runtime !== 4 || hasConfig || signals.size > 0))
+  if (!isMarked && Object.hasOwn(root, "proxy") && !hasServiceRoutes(root)) signals.add("proxy");
+  // Lando 4 records a recipe as a mapping. Beside a `lando` range alone, the name is a mistake in a Lando 4 file.
+  if (typeof root.recipe === "string" && (!isMarked || hasConfig || signals.size > 0))
     signals.add("recipe-name");
   return { signals: [...signals], hasConfig };
 };
 
 /**
- * `runtime: 4`, or routes on a service beside `proxy`, with nothing from Lando 3 beside it. A plain recipe name
- * or `proxy` there is a mistake, not Lando 3.
+ * A `lando` version range, or routes on a service beside `proxy`, with nothing from Lando 3 beside it. A plain
+ * recipe name or `proxy` there is a mistake, not Lando 3.
  */
 export const isLando4WithoutSignals = (root: unknown): boolean => {
   if (!isMapping(root)) return false;
-  if (root.runtime !== 4 && !(Object.hasOwn(root, "proxy") && hasServiceRoutes(root))) return false;
+  if (!hasVersionRange(root) && !(Object.hasOwn(root, "proxy") && hasServiceRoutes(root))) return false;
   const { signals, hasConfig } = legacyLandofileSignals({ value: root });
   return !hasConfig && signals.length === 0;
 };

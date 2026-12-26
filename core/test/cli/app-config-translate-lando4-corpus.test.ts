@@ -48,9 +48,9 @@ const marked = (content: string): string | undefined => {
   if (Result.isFailure(value)) return undefined;
   // One fixture has a name that Lando 4 refuses on purpose, which only a whole app shows.
   if (content.includes("expect-invalid app:config:lint landofile.validation@name")) return undefined;
-  if (value.success.runtime === 4 || isPlainRecord(value.success.recipe)) return content;
-  const withRuntime = `runtime: 4\n${content}`;
-  return Result.isSuccess(read(withRuntime)) ? withRuntime : undefined;
+  if (value.success.lando !== undefined || isPlainRecord(value.success.recipe)) return content;
+  const withRange = `lando: ^4\n${content}`;
+  return Result.isSuccess(read(withRange)) ? withRange : undefined;
 };
 
 const convert = async (app: App) => {

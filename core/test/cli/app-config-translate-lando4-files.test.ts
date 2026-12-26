@@ -2,6 +2,7 @@
 import { expect, test } from "bun:test";
 import { rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
+import { loadLandofileLayers } from "@lando/landofile/service";
 import { GlobalConfig, LANDOFILE_EDITOR_SCHEMA_URL } from "@lando/sdk/schema";
 import { ConfigService } from "@lando/sdk/services";
 import { Effect, Result, Schema } from "effect";
@@ -260,7 +261,7 @@ test("a Lando 4 file with an error is never converted as Lando 3", async () => {
   }
 });
 
-test("routes under a service are Lando 4, and top-level `proxy` is Lando 3 unless the file says `runtime: 4`", async () => {
+test("routes under a service are Lando 4, and top-level `proxy` is Lando 3 unless the file has a `lando` range", async () => {
   const lines = "    - a.lndo.site\n    - a.lndo.site:3000/api\n";
   const routed = `${both}    routes:\n${lines.replaceAll("    -", "      -")}`;
   expect(await detected({ [MAIN]: `name: a\n${routed}` })).toEqual([]);
@@ -270,7 +271,7 @@ test("routes under a service are Lando 4, and top-level `proxy` is Lando 3 unles
   expect((await translate({ [MAIN]: `name: a\n${web}` }, [])).changed).toEqual([MAIN]);
   expect((await translate({ [MAIN]: lando4, [LOCAL]: web }, [])).changed).toEqual([LOCAL]);
   const withRoutes = `name: a\nservices: {web: {type: "node:24", routes: [web.test]}}\nproxy: {web: [old.test]}\n`;
-  for (const broken of [`name: a\nruntime: 4\n${web}`, withRoutes]) {
+  for (const broken of [`name: a\nlando: ^4\n${web}`, withRoutes]) {
     expect(await detected({ [MAIN]: broken })).toEqual([]);
     const refused = await translate({ [MAIN]: broken }, []);
     expect(refused.changed).toEqual([]);
@@ -278,14 +279,65 @@ test("routes under a service are Lando 4, and top-level `proxy` is Lando 3 unles
   }
 });
 
-test("`runtime: 4` with a mistake is a broken Lando 4 file unless something in it is Lando 3", async () => {
-  const typo = "name: a\nruntime: 4\nservices:\n  web:\n    type: node:24\n    prot: 3000\n";
+test("`lando: ^4` with a mistake is a broken Lando 4 file unless something in it is Lando 3", async () => {
+  const typo = "name: a\nlando: ^4\nservices:\n  web:\n    type: node:24\n    prot: 3000\n";
   const { changed, notes, text } = await translate({ [MAIN]: typo }, []);
   expect({ changed, notes }).toEqual({ changed: [], notes: ["failed"] });
   expect(text).toContain(`${MAIN} is already Lando 4, but it has an error. services.web.prot: `);
   expect(await detected({ [MAIN]: typo })).toEqual([]);
   for (const legacy of ["    overrides: {environment: {A: b}}\n", "recipe: lamp\nconfig: {php: '8.3'}\n"])
     expect((await translate({ [MAIN]: typo + legacy }, [])).changed).toEqual([MAIN]);
+});
+
+/** What loading the app says about its main file. */
+const loadError = async (content: string) => {
+  let text = "";
+  await withFixture(
+    async ({ root }) => {
+      const result = await Effect.runPromise(
+        Effect.result(loadLandofileLayers(root, join(root, MAIN)).pipe(Effect.scoped)),
+      );
+      if (Result.isFailure(result)) text = JSON.stringify(result.failure);
+    },
+    { [MAIN]: content },
+  );
+  return text;
+};
+
+const API4 = "services:\n  web:\n    api: 4\n    type: lando\n    image: nginx\n";
+const OVERRIDES = `${both}    overrides: {environment: {FOO: bar}}\n`;
+const ROUTED = `${both}    routes: [a.lndo.site]\n`;
+
+test.each([
+  ["`runtime: 4` alone", "name: a\nruntime: 4\n", "lando3", "Remove runtime"],
+  ["`runtime: 4` with a plain recipe", "name: a\nruntime: 4\nrecipe: lamp\n", "lando3", COMMAND],
+  ["`runtime: 4` with a Lando 3 setting", `name: a\nruntime: 4\n${OVERRIDES}`, "lando3", COMMAND],
+  ["`runtime: 4` with an API 4 service", `name: a\nruntime: 4\n${API4}`, "lando3", "Remove runtime"],
+  ["an API 4 service", `name: a\n${API4}`, "lando3", "Remove api"],
+  ["`runtime: 4` with Lando 4 routes", `name: a\nruntime: 4\n${ROUTED}`, "lando4", "Remove runtime"],
+  ["`api: 4` with Lando 4 routes", `name: a\n${ROUTED}    api: 4\n`, "lando4", "Remove api"],
+  ["`api: 4` on a catalog type", `name: a\n${both}    api: 4\n`, "lando4", "Remove api"],
+  [
+    "a version range with a plain recipe",
+    "name: a\nlando: ^4\nrecipe: lamp\n",
+    "lando4",
+    "Remove the recipe",
+  ],
+  ["a version range with a Lando 3 setting", `name: a\nlando: ^4\n${OVERRIDES}`, "lando3", COMMAND],
+])("loading and converting %s agree on which Lando it is for", async (_name, content, dialect, advice) => {
+  const { changed, text, after } = await translate({ [MAIN]: content }, []);
+  const load = await loadError(content);
+  expect(load).toContain(advice);
+  if (dialect === "lando3") {
+    expect(changed).toEqual([MAIN]);
+    expect(Bun.YAML.parse(after[MAIN] ?? "")).not.toHaveProperty("runtime");
+    expect(await loadError(after[MAIN] ?? "")).toBe("");
+  } else {
+    expect(changed).toEqual([]);
+    expect(text).toContain(`${MAIN} is already Lando 4, but it has an error.`);
+    // Loading must not send the author to a conversion that refuses the file.
+    expect(load).not.toContain(COMMAND);
+  }
 });
 
 test("the refusal for a Lando 4 file with an error names the error, so fixing it is enough", async () => {

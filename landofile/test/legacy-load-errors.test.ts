@@ -169,15 +169,15 @@ test.each([
 
 test.each([
   "unknown: true\n",
-  "runtime: 4\nrecipe: lamp\nunknown: true\n",
+  "lando: ^4\nrecipe: lamp\nunknown: true\n",
   "services:\n  web:\n    api: 4\nunknown: true\n",
   "services:\n  web:\n    type: php:8.3\n    api: 4\nunknown: true\n",
   "services:\n  web:\n    environment:\n      overrides: yes\nunknown: true\n",
   "x-note: |\n  recipe: lamp\n  config: {}\nunknown: true\n",
-  "runtime: 4\nproxy:\n  web:\n    - web.lndo.site\n",
+  "lando: ^4\nproxy:\n  web:\n    - web.lndo.site\n",
   "services:\n  web:\n    type: nginx\n    routes: [web.test]\nproxy:\n  web:\n    - web.lndo.site\n",
   "config:\n  xdebug: true\n",
-  "runtime: 4\nservices:\n  web:\n    type: php:8.3\n    prot: 80\n",
+  "lando: ^4\nservices:\n  web:\n    type: php:8.3\n    prot: 80\n",
 ])("preserves the v4 error when content is ambiguous: %s", async (content) => {
   // Given
   await writeFile(join(root, ".lando.yml"), content);
@@ -241,7 +241,7 @@ test.each([
   });
 });
 
-test.each(["runtime: 4\n", `# yaml-language-server: $schema=${LANDOFILE_EDITOR_SCHEMA_URL}\n`])(
+test.each(["lando: ^4\n", `# yaml-language-server: $schema=${LANDOFILE_EDITOR_SCHEMA_URL}\n`])(
   "a recipe name in a Lando 4 file is a mistake in that file (%#)",
   async (marked) => {
     const content = `${marked}name: a\nrecipe: lamp\n`;
@@ -351,7 +351,7 @@ test("lint shows the errors of a Lando 4 file beside one that has to be converte
     const { violations } = await Effect.runPromise(lintLandofile({ cwd: root }));
     return violations.map(({ reason, path }) => reason ?? path.join("."));
   };
-  expect(await findings(`runtime: 4\n${local}`)).toEqual(["services.web.prot", "Lando3LandofileDetected"]);
+  expect(await findings(`lando: ^4\n${local}`)).toEqual(["services.web.prot", "Lando3LandofileDetected"]);
   // Conversion reads this one as Lando 3.
   expect(await findings(local)).toEqual(["Lando3LandofileDetected"]);
 });
@@ -369,7 +369,7 @@ test("a top-level proxy says a file is for Lando 3", async () => {
 });
 
 test.each([
-  ["runtime: 4", `runtime: 4\n${TEXT_ROUTE}`],
+  ["lando: ^4", `lando: ^4\n${TEXT_ROUTE}`],
   ["the header", `# yaml-language-server: $schema=${LANDOFILE_EDITOR_SCHEMA_URL}\n${TEXT_ROUTE}`],
   ["a recipe mapping", nativeRecipe.replace("php:8.3", "php:8.3\n          nope: 1") + TEXT_ROUTE],
 ])("a top-level proxy in a file with %s is a mistake in Lando 4", async (_name, text) => {

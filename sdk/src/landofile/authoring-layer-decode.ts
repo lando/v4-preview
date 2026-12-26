@@ -60,7 +60,7 @@ export const authoredRecipeId = (landofile: unknown): string | undefined => {
 
 /**
  * Whether a file says it is Lando 4, valid or not: it has the header Lando writes, a recipe mapping, or
- * `runtime: 4` or service `routes` beside `proxy` without a Lando 3 signal.
+ * a `lando` version range or service `routes` beside `proxy` without a Lando 3 signal.
  */
 export const isMarkedLando4 = (content: string, value: unknown): boolean =>
   content.startsWith(`# yaml-language-server: $schema=${LANDOFILE_EDITOR_SCHEMA_URL}`) ||

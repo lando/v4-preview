@@ -58,7 +58,7 @@ const convert = async (
     established.map(({ targetLayer, fragment }) => [
       convertedFileName(targetLayer),
       // Without a recipe, only this tells the file from one Lando 3 could read.
-      Result.getOrThrow(emitConverted({ runtime: 4, ...mapping(fragment) })),
+      Result.getOrThrow(emitConverted({ lando: "^4", ...mapping(fragment) })),
     ]),
   );
   const result = await Effect.runPromise(
