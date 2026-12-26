@@ -174,6 +174,12 @@ export const SETUP_COMMAND_FLAGS: FlagDefinitions = Object.freeze({
 const indexUrlFlag = () =>
   Flags.string({ description: "Select a reviewed index at a credential-free HTTPS URL." });
 
+/** The `--value-file` flag shared by every config `set` surface. */
+const VALUE_FILE_FLAG = Flags.string({
+  description:
+    "Read the set value from this file instead of the value argument; - reads stdin. Relative paths resolve against the invocation working directory.",
+});
+
 const templateArg = () =>
   Args.string({
     description:
@@ -281,13 +287,14 @@ const RAW_BUILT_IN_COMMAND_META = [
         required: false,
       }),
       key: Args.string({ description: "Dot-path key for get/set/unset/describe.", required: false }),
-      value: Args.string({ description: "Value for set.", required: false }),
+      value: Args.string({ description: "Value for set; omit when using --value-file.", required: false }),
     },
     flags: {
       type: Flags.string({
         description: "Value type for set; inferred from the config schema when omitted.",
         options: ["string", "number", "boolean", "json", "yaml"],
       }),
+      "value-file": VALUE_FILE_FLAG,
       path: Flags.string({
         description: 'Key selector with dots, [0] for indices, and ["key.with.dots"] for literal keys.',
       }),
@@ -370,13 +377,14 @@ const RAW_BUILT_IN_COMMAND_META = [
     topLevelAlias: false,
     args: {
       key: Args.string({ description: "Dot-path key.", required: true }),
-      value: Args.string({ description: "Value to set.", required: true }),
+      value: Args.string({ description: "Value to set; omit when using --value-file.", required: false }),
     },
     flags: {
       type: Flags.string({
         description: "Value type for set; inferred from the config schema when omitted.",
         options: ["string", "number", "boolean", "json", "yaml"],
       }),
+      "value-file": VALUE_FILE_FLAG,
       "dry-run": Flags.boolean({ description: "Report the change without writing.", default: false }),
     },
   },
@@ -1387,7 +1395,7 @@ const RAW_BUILT_IN_COMMAND_META = [
         required: false,
       }),
       key: Args.string({ description: "Dot-path key for get/set/unset/describe.", required: false }),
-      value: Args.string({ description: "Value for set.", required: false }),
+      value: Args.string({ description: "Value for set; omit when using --value-file.", required: false }),
     },
     flags: {
       source: Flags.string({
@@ -1398,6 +1406,7 @@ const RAW_BUILT_IN_COMMAND_META = [
         description: "Value type for set; inferred from the config schema when omitted.",
         options: ["string", "number", "boolean", "json", "yaml"],
       }),
+      "value-file": VALUE_FILE_FLAG,
       path: Flags.string({
         description: 'Key selector with dots, [0] for indices, and ["key.with.dots"] for literal keys.',
       }),
@@ -1503,13 +1512,14 @@ const RAW_BUILT_IN_COMMAND_META = [
         required: false,
       }),
       key: Args.string({ description: "Key selector for get/set/unset/describe.", required: false }),
-      value: Args.string({ description: "Value for set.", required: false }),
+      value: Args.string({ description: "Value for set; omit when using --value-file.", required: false }),
     },
     flags: {
       type: Flags.string({
         description: "Value type for set; inferred from the config schema when omitted.",
         options: ["string", "number", "boolean", "json", "yaml"],
       }),
+      "value-file": VALUE_FILE_FLAG,
       path: Flags.string({
         description: 'Key selector with dots, [0] for indices, and ["key.with.dots"] for literal keys.',
       }),
@@ -1550,13 +1560,14 @@ const RAW_BUILT_IN_COMMAND_META = [
     topLevelAlias: "global:config:set",
     args: {
       key: Args.string({ description: "Dot-path key.", required: true }),
-      value: Args.string({ description: "Value to set.", required: true }),
+      value: Args.string({ description: "Value to set; omit when using --value-file.", required: false }),
     },
     flags: {
       type: Flags.string({
         description: "Value type for set; inferred from the config schema when omitted.",
         options: ["string", "number", "boolean", "json", "yaml"],
       }),
+      "value-file": VALUE_FILE_FLAG,
       "dry-run": Flags.boolean({ description: "Report the change without writing.", default: false }),
     },
   },

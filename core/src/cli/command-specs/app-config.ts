@@ -40,6 +40,7 @@ import {
 import { renderTranslateDiagnostics } from "../commands/app-config-translate-output";
 import { presentConfigKeyDescription } from "../commands/config-key-render";
 import { withMaskedSelection } from "../commands/config-redaction";
+import { resolveConfigSetValue } from "../commands/config-value-file";
 import { panelRedactor } from "../commands/config-yaml";
 import { runAppConfig } from "../config-command-runtime";
 import { maskedResultText } from "../diagnostic-report";
@@ -62,7 +63,17 @@ export const appConfigOptionsFromInput = (input: unknown): AppConfigOptions => {
 export const appConfigSpec: LandoCommandSpec<AppConfigResult> = {
   ...builtInMeta("app:config"),
   resultSchema: AppConfigResultSchema,
-  run: (input) => runAppConfig(appConfigOptionsFromInput(input)).pipe(withMaskedSelection),
+  run: Effect.fnUntraced(function* (input: unknown) {
+    const options = appConfigOptionsFromInput(input);
+    const resolved = yield* resolveConfigSetValue(options, {
+      command: "app:config",
+      label: "app:config",
+      subcommand: options.subcommand ?? "view",
+      key: options.key,
+      path: options.path,
+    });
+    return yield* runAppConfig(resolved).pipe(withMaskedSelection);
+  }),
   documentOutput: {
     format: "yaml",
     reason:
@@ -244,7 +255,17 @@ const makeAppConfigVerbSpec = (
   ...builtInMeta(`app:config:${subcommand}`),
   resultSchema: AppConfigResultSchema,
   redactionTokens: appConfigRedactionTokens,
-  run: (input) => runAppConfig({ ...appConfigOptionsFromInput(input), subcommand }).pipe(withMaskedSelection),
+  run: Effect.fnUntraced(function* (input: unknown) {
+    const options = appConfigOptionsFromInput(input);
+    const resolved = yield* resolveConfigSetValue(options, {
+      command: `app:config:${subcommand}`,
+      label: "app:config",
+      subcommand,
+      key: options.key,
+      path: options.path,
+    });
+    return yield* runAppConfig({ ...resolved, subcommand }).pipe(withMaskedSelection);
+  }),
   render: (result, input, ctx) =>
     presentAppConfigResult(
       result,

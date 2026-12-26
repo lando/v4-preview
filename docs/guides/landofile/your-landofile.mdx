@@ -518,6 +518,15 @@ The first line says what the key takes, for example `` `services.web.port` takes
 
 Under `recipe.options`, `set` takes the type from the option when the recipe ships with Lando. For any other recipe, it keeps the type of the value already in `.lando.yml`: `lando app:config set recipe.options.testing true` changes `false` to `true`, but it changes `"false"` to `"true"`. There, use `--type boolean` to turn text into a boolean.
 
+For a value that is long, multiline, or awkward to quote, read it from a file instead of the argument. `--value-file <path>` reads that file, and `--value-file -` reads stdin:
+
+```sh
+printf 'name: nightly\nevery: 0 2 * * *\nrun: echo nightly\n' | lando app:config:set 'services.web.schedule[0]' --type yaml --value-file -
+lando app:config:set 'services.web.schedule[0]' --type yaml --value-file schedule.yml
+```
+
+The content goes through the same `--type` reading and the same refusals as an argument. One trailing newline is dropped, so a file written by `echo` or a heredoc means the same as the argument without it. End the file with a blank line when the value itself must end in a newline. Relative paths resolve against the directory you run the command from, and a path naming stdin itself, such as `/dev/stdin`, reads stdin just like `-`. Pass either the argument or `--value-file`, not both. The same flag works on `lando config set` and `lando global:config set`.
+
 ### Check and edit remotes
 
 Run `lando app:remote:list --format=json` to see your effective remotes with credentials masked. The list reflects your includes, matching variants, local layers, and expression values. All remote commands that use these settings see the same remotes. Pull and push also use the effective `sync` settings.

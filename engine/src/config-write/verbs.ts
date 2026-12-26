@@ -54,6 +54,8 @@ export const runSetVerb = Effect.fnUntraced(function* <
     readonly raw: string;
     readonly checkedValue?: unknown;
     readonly type?: ValueType | undefined;
+    /** The raw text came from a file or stdin; parse failures must not echo it. */
+    readonly redactValue?: boolean | undefined;
     readonly dryRun: boolean;
     readonly policy?: StructuralRedactionNode;
   },

@@ -588,6 +588,38 @@ describe("config write verbs", () => {
     expect(writes).toEqual([]);
   });
 
+  test.each([
+    ["---\nname: nightly", "document without"],
+    ["!custom value", "cannot carry a YAML tag"],
+    ["count: .inf", "not finite"],
+  ])("refuses a file-sourced yaml value exactly like an argument: %s", async (raw, message) => {
+    const { io, writes } = fixture();
+    const result = await Effect.runPromise(
+      Effect.result(runSetVerb({ ...io, key: "name", raw, type: "yaml", redactValue: true, dryRun: false })),
+    );
+    expect(Result.isFailure(result)).toBe(true);
+    if (Result.isFailure(result)) expect(result.failure.message).toContain(message);
+    expect(writes).toEqual([]);
+  });
+
+  test.each(["number", "boolean", "json"] as const)(
+    "a file-sourced %s failure never echoes the value",
+    async (type) => {
+      const { io } = fixture();
+      const secret = "s3cr3t-value-that-must-not-echo";
+      const result = await Effect.runPromise(
+        Effect.result(
+          runSetVerb({ ...io, key: "port", raw: secret, type, redactValue: true, dryRun: false }),
+        ),
+      );
+      expect(Result.isFailure(result)).toBe(true);
+      if (Result.isFailure(result)) {
+        expect(JSON.stringify(result.failure)).not.toContain(secret);
+        expect(result.failure.message).toContain("The value is not");
+      }
+    },
+  );
+
   test("unset rejects new issues without blaming unrelated pre-existing issues", async () => {
     // Given
     const { io, writes } = fixture();

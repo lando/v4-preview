@@ -45,6 +45,8 @@ import { countLabel } from "./panel-counts";
 export { type AppConfigResult, AppConfigResultSchema };
 export type AppConfigSubcommand = NonNullable<AppConfigViewOptions["subcommand"]>;
 export interface AppConfigOptions extends AppConfigViewOptions, Writes.AppConfigWriteOptions {
+  /** `--value-file <path>` (`-` for stdin); resolved to `value` by the command spec. */
+  readonly valueFile?: string;
   readonly format?: "json" | "yaml" | "table";
   readonly editor?: string;
 }

@@ -72,6 +72,7 @@ import {
 } from "../commands/bun";
 import { presentConfigResult } from "../commands/config";
 import { configRedactionTokens, withMaskedSelection } from "../commands/config-redaction";
+import { resolveConfigSetValue } from "../commands/config-value-file";
 import { panelRedactor } from "../commands/config-yaml";
 import {
   ShellenvInstallRecordError,
@@ -135,7 +136,15 @@ export const metaConfigSpec: LandoCommandSpec<ConfigResult> = {
   resultSchema: ConfigResultSchema,
   redactionTokens: configRedactionTokens,
   run: Effect.fn("ConfigCommand.run")(function* (input: unknown) {
-    return yield* runConfig(metaConfigOptionsFromInput(input, yield* CliInvocation));
+    const options = metaConfigOptionsFromInput(input, yield* CliInvocation);
+    const resolved = yield* resolveConfigSetValue(options, {
+      command: "meta:config",
+      label: "config",
+      subcommand: options.subcommand ?? "view",
+      key: options.key,
+      path: options.path,
+    });
+    return yield* runConfig(resolved);
   }, withMaskedSelection),
   render: (result, _input, ctx) => presentConfigResult(result, panelRedactor(ctx)),
 };

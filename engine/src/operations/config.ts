@@ -68,6 +68,10 @@ export interface ConfigOptions {
   readonly subcommand?: Exclude<(typeof CONFIG_SUBCOMMANDS)[number], "describe">;
   readonly key?: string;
   readonly value?: string;
+  /** `--value-file <path>` (`-` for stdin); resolved to `value` by the command spec. */
+  readonly valueFile?: string;
+  /** The value was read from a file or stdin (`--value-file`); failures must not echo it. */
+  readonly redactValue?: boolean;
   readonly type?: ValueType;
   readonly format?: "json" | "yaml" | "table";
   readonly path?: string;
@@ -299,7 +303,8 @@ const metaConfigSet = Effect.fnUntraced(function* (
         message: "`lando config set` requires a <key.path> and a <value>.",
         file: "",
         issues: [validationIssue([], "Missing key path or value.")],
-        remediation: "Usage: `lando config set <key.path> <value> [--type string|number|boolean|json|yaml]`.",
+        remediation:
+          "Usage: `lando config set <key.path> <value> [--type string|number|boolean|json|yaml]`, or --value-file <path> instead of <value>.",
       }),
     );
   }
@@ -325,6 +330,7 @@ const metaConfigSet = Effect.fnUntraced(function* (
       },
       raw,
       type: options.type,
+      redactValue: options.redactValue === true,
       dryRun,
       policy: structuralRedaction(GlobalConfigView),
     }),
