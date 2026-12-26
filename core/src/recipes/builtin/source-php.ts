@@ -1,9 +1,24 @@
 import type { RecipeConfigLayer, RecipeSourceOption } from "@lando/sdk/schema";
 import { defaultRoutes } from "./source-web.ts";
 
+export const SUPPORTED_RECIPE_PHP_VERSIONS = ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"] as const;
+type SupportedRecipePhpVersion = (typeof SUPPORTED_RECIPE_PHP_VERSIONS)[number];
+export const DEFAULT_PHP_VERSION: SupportedRecipePhpVersion = "8.5";
+
+export const phpOptionFrom = (min: SupportedRecipePhpVersion): RecipeSourceOption => {
+  const start = SUPPORTED_RECIPE_PHP_VERSIONS.indexOf(min);
+  const [first, ...rest] = SUPPORTED_RECIPE_PHP_VERSIONS.slice(start);
+  if (first === undefined) throw new Error(`Unsupported minimum PHP version: ${min}`);
+  return {
+    type: { kind: "enum", values: [first, ...rest] },
+    default: DEFAULT_PHP_VERSION,
+    prompt: { message: "PHP version" },
+  };
+};
+
 export const phpOption = {
-  type: { kind: "enum", values: ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"] },
-  default: "8.5",
+  type: { kind: "enum", values: SUPPORTED_RECIPE_PHP_VERSIONS },
+  default: DEFAULT_PHP_VERSION,
   prompt: { message: "PHP version" },
 } as const satisfies RecipeSourceOption;
 

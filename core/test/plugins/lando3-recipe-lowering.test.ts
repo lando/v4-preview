@@ -4,6 +4,7 @@ import { ConfigTranslateInput, LandofileAuthoringFragment } from "@lando/sdk/sch
 import { Effect, Schema } from "effect";
 
 import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
+import { DEFAULT_PHP_VERSION } from "../../src/recipes/builtin/source-php.ts";
 
 const digest = (text: string): string =>
   `sha256:${new Bun.CryptoHasher("sha256").update(text).digest("hex")}`;
@@ -53,7 +54,7 @@ describe("bundled lando3 recipe lowering", () => {
     expect(services).not.toHaveProperty("cache");
     expect(asRecord(services.appserver).depends_on).toEqual(["database"]);
     expect(asRecord(services.database).type).toBe("mariadb");
-    expect(asRecord(merged.recipe).options).toMatchObject({ redis: false, php: "8.5" });
+    expect(asRecord(merged.recipe).options).toMatchObject({ redis: false, php: DEFAULT_PHP_VERSION });
     expect(result.outputs.find(({ targetLayer }) => targetLayer === "dist")?.fragment).toHaveProperty(
       "services.cache",
     );

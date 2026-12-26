@@ -6,6 +6,7 @@ export const PHP_VIA_MODES = ["apache", "fpm", "cli"] as const;
 export type PhpVia = (typeof PHP_VIA_MODES)[number];
 export const SUPPORTED_PHP_VERSIONS = ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"] as const;
 export type SupportedPhpVersion = (typeof SUPPORTED_PHP_VERSIONS)[number];
+export const DEFAULT_PHP_VERSION: SupportedPhpVersion = "8.5";
 // Last day of upstream security support, inclusive (UTC).
 // https://www.php.net/eol.php and https://www.php.net/supported-versions.php
 export const PHP_SECURITY_SUPPORT_THROUGH = {

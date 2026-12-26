@@ -7,6 +7,7 @@ import { Effect } from "effect";
 import { metaRecipesValidateSpec } from "../../src/cli/command-specs/meta-recipes.ts";
 import type { RecipesValidateResult } from "../../src/cli/commands/recipes.ts";
 import { renderBuiltInHumanResult } from "../../src/cli/human-result-render.ts";
+import { DEFAULT_PHP_VERSION } from "../../src/recipes/builtin/source-php.ts";
 import { type RunResult, runSource } from "./subprocess-support.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
@@ -88,7 +89,7 @@ describe("meta:recipes:describe", () => {
       result: {
         id: "lamp",
         prompts: expect.arrayContaining([
-          expect.objectContaining({ name: "php", default: "8.5" }),
+          expect.objectContaining({ name: "php", default: DEFAULT_PHP_VERSION }),
           expect.objectContaining({ name: "composer", default: "2" }),
         ]),
       },

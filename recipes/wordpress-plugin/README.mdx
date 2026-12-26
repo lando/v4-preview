@@ -155,6 +155,8 @@ volumes, including the WordPress site at `/app`.
     </Step>
     <Step name="start">
       <Run command="lando start" />
+      <Verify command="lando wp --version" expect={{ stdout: { regex: "^WP-CLI \\d+\\.\\d+\\.\\d+\\s*$" } }} />
+      <Verify command="lando wp core version" expect={{ stdout: { regex: "^\\d+\\.\\d+(?:\\.\\d+)?\\s*$" } }} />
       <Verify command="lando wp plugin list" expect={{ stdout: { regex: "example\\s+active" } }} />
       <Verify command="lando wp theme list" expect={{ stdout: { regex: "\\bactive\\b" } }} />
       <Fetch url="{{route:appserver}}/" expect={{ status: 200, body: { regex: "<!-- example-plugin-active -->" } }} />

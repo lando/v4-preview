@@ -1,4 +1,5 @@
-import type { RecipeSource, RecipeSourceOption } from "@lando/sdk/schema";
+import type { RecipeSource } from "@lando/sdk/schema";
+import { phpOptionFrom } from "../source-php.ts";
 import {
   wordpressAppserver,
   wordpressCronSchedule,
@@ -7,12 +8,8 @@ import {
   wordpressTooling,
 } from "../source-wordpress.ts";
 
-/** Bedrock requires PHP >=8.3, so this enum omits the older shared phpOption choices. */
-const bedrockPhpOption = {
-  type: { kind: "enum", values: ["8.3", "8.4", "8.5", "8.6"] },
-  default: "8.5",
-  prompt: { message: "PHP version" },
-} as const satisfies RecipeSourceOption;
+/** Bedrock requires PHP >=8.3, so this enum omits older shared phpOption choices. */
+const bedrockPhpOption = phpOptionFrom("8.3");
 
 // Settings in the .env block stay overridable by the project and by a test runner.
 // The password stays a runtime binding because a secret reference cannot be written

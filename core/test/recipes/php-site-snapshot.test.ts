@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import { ServiceName } from "@lando/sdk/schema";
+import { DEFAULT_PHP_VERSION } from "../../src/recipes/builtin/source-php.ts";
 import { loadBuiltinRecipe } from "../_support/recipe-output.ts";
+
+const defaultPhp = `php:${DEFAULT_PHP_VERSION}`;
 
 test.each(["drupal", "drupal-cms", "drupal-contrib"])(
   "%s preserves Apache/FPM variants through shared compilation",
@@ -10,13 +13,13 @@ test.each(["drupal", "drupal-cms", "drupal-contrib"])(
     const first = apache.document.services?.[ServiceName.make("appserver")];
     const second = fpm.document.services?.[ServiceName.make("appserver")];
     expect(first).toMatchObject({
-      type: "php:8.5",
+      type: defaultPhp,
       composer: "2",
       port: 80,
       allowOverride: true,
     });
     expect(first?.framework).toBeUndefined();
-    expect(second).toMatchObject({ type: "php:8.5", composer: "2", via: "fpm" });
+    expect(second).toMatchObject({ type: defaultPhp, composer: "2", via: "fpm" });
     expect(second?.framework).toBeUndefined();
     expect(second?.routes).toBeUndefined();
     expect(second?.port).toBeUndefined();
@@ -36,13 +39,13 @@ test("wordpress-plugin preserves Apache/FPM variants through shared compilation"
   const first = apache.document.services?.[ServiceName.make("appserver")];
   const second = fpm.document.services?.[ServiceName.make("appserver")];
   expect(first).toMatchObject({
-    type: "php:8.5",
+    type: defaultPhp,
     framework: "wordpress",
     composer: "2",
     port: 80,
     allowOverride: true,
   });
-  expect(second).toMatchObject({ type: "php:8.5", framework: "wordpress", composer: "2", via: "fpm" });
+  expect(second).toMatchObject({ type: defaultPhp, framework: "wordpress", composer: "2", via: "fpm" });
   expect(second?.routes).toBeUndefined();
   expect(second?.port).toBeUndefined();
   expect(fpm.document.services?.[ServiceName.make("edge")]).toMatchObject({

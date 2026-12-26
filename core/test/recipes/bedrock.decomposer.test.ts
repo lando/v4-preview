@@ -4,6 +4,7 @@ import { fullRecipeMigratability, renderRecipeSnapshot, selectRecipeVariants } f
 import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
+import { DEFAULT_PHP_VERSION } from "../../src/recipes/builtin/source-php.ts";
 import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
 
 const {
@@ -16,7 +17,7 @@ const {
 } = bundledRecipe("bedrock");
 const validInput: RecipeDecomposeInput = {
   producer,
-  options: { php: "8.5", redis: false, cron: false },
+  options: { php: DEFAULT_PHP_VERSION, redis: false, cron: false },
   secrets: {},
 };
 
@@ -102,6 +103,6 @@ describe("bedrock decomposition", () => {
   test("publishes a self-consistent migratable snapshot", async () => {
     expect(await recompiledBundledDigest(manifest)).toBe(contentDigest);
     expect(fullRecipeMigratability(manifest, "bundled").status).toBe("migratable");
-    expect(defaults).toEqual({ php: "8.5", redis: false, cron: false });
+    expect(defaults).toEqual({ php: DEFAULT_PHP_VERSION, redis: false, cron: false });
   });
 });

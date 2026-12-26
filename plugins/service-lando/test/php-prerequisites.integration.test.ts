@@ -1,8 +1,22 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
+import type { ServiceType } from "@lando/sdk/services";
 import { Schema } from "effect";
-import { PHP_COMMON_EXTENSIONS, php82ServiceType } from "../src/services/php.ts";
+import {
+  DEFAULT_PHP_VERSION,
+  SUPPORTED_PHP_VERSIONS,
+  type SupportedPhpVersion,
+} from "../src/services/default-images.ts";
+import {
+  PHP_COMMON_EXTENSIONS,
+  php81ServiceType,
+  php82ServiceType,
+  php83ServiceType,
+  php84ServiceType,
+  php85ServiceType,
+  php86ServiceType,
+} from "../src/services/php.ts";
 import { PHP_COMPOSER_PHAR } from "../src/services/php-composer-cache.ts";
 import { PHP_COMPOSER, PHP_COMPOSER_RELEASES } from "../src/services/php-prerequisites.ts";
 import { PHP_WP_CLI } from "../src/services/php-wp-cli.ts";
@@ -11,6 +25,23 @@ import { loadedPhpModules } from "./support/php-modules.ts";
 import { runBuiltImage } from "./support/run-built-image.ts";
 
 const socket = resolveLiveProviderSocket();
+
+const PHP_DIAGNOSTIC_NOISE = /(?:Deprecated|Warning|Notice|Fatal error):/iu;
+
+const PHP_SERVICE_TYPES: Readonly<Record<SupportedPhpVersion, ServiceType>> = {
+  "8.1": php81ServiceType,
+  "8.2": php82ServiceType,
+  "8.3": php83ServiceType,
+  "8.4": php84ServiceType,
+  "8.5": php85ServiceType,
+  "8.6": php86ServiceType,
+};
+
+const LATEST_PHP_VERSION: SupportedPhpVersion =
+  SUPPORTED_PHP_VERSIONS[SUPPORTED_PHP_VERSIONS.length - 1] ?? DEFAULT_PHP_VERSION;
+const TOOL_COMPAT_PHP_VERSIONS: readonly SupportedPhpVersion[] = [
+  ...new Set([DEFAULT_PHP_VERSION, LATEST_PHP_VERSION]),
+];
 
 describe.skipIf(socket === undefined)("stock PHP prerequisites — live provider", () => {
   let built: BuiltServiceImage | undefined;
@@ -204,7 +235,9 @@ describe.skipIf(socket === undefined)("stock PHP prerequisites — live provider
 
     // Then
     expect(wp.exitCode, wp.stderr).toBe(0);
-    expect(wp.stdout).toContain(`WP-CLI ${PHP_WP_CLI.version}`);
+    expect(wp.stdout.trim()).toBe(`WP-CLI ${PHP_WP_CLI.version}`);
+    expect(wp.stderr).toBe("");
+    expect(wp.stdout).not.toMatch(PHP_DIAGNOSTIC_NOISE);
   }, 60_000);
 
   test("compiles Xdebug from the pinned source tarball and removes the tarball", async () => {
@@ -218,3 +251,51 @@ describe.skipIf(socket === undefined)("stock PHP prerequisites — live provider
     expect(leftovers.stdout.trim()).toBe("0");
   }, 60_000);
 });
+
+describe.skipIf(socket === undefined)(
+  "WordPress WP-CLI and Composer on default and latest PHP — live provider",
+  () => {
+    test.each(TOOL_COMPAT_PHP_VERSIONS)(
+      "php:%s runs pinned WP-CLI and Composer without PHP deprecation or warning noise",
+      async (version) => {
+        if (socket === undefined) return;
+        const built = await buildServiceImage({
+          socketPath: socket.socketPath,
+          serviceType: PHP_SERVICE_TYPES[version],
+          slug: `php-wp-cli-${version.replace(".", "")}`,
+          service: { type: `php:${version}`, framework: "wordpress" },
+          source: "php-prerequisites.integration.test",
+        });
+        try {
+          const [wpVersion, wpInfo, composer] = await Promise.all([
+            runBuiltImage(socket.socketPath, built.ref, ["wp", "--allow-root", "--version"], {
+              offline: true,
+            }),
+            runBuiltImage(socket.socketPath, built.ref, ["wp", "--allow-root", "cli", "info"], {
+              offline: true,
+            }),
+            runBuiltImage(socket.socketPath, built.ref, ["composer", "--version"], { offline: true }),
+          ]);
+
+          expect(wpVersion.exitCode, wpVersion.stderr).toBe(0);
+          expect(wpVersion.stdout.trim()).toBe(`WP-CLI ${PHP_WP_CLI.version}`);
+          expect(wpVersion.stderr).toBe("");
+          expect(wpVersion.stdout).not.toMatch(PHP_DIAGNOSTIC_NOISE);
+
+          expect(wpInfo.exitCode, wpInfo.stderr).toBe(0);
+          expect(wpInfo.stdout).toContain(`WP-CLI version:\t${PHP_WP_CLI.version}`);
+          expect(wpInfo.stdout).not.toMatch(PHP_DIAGNOSTIC_NOISE);
+          expect(wpInfo.stderr).not.toMatch(PHP_DIAGNOSTIC_NOISE);
+
+          expect(composer.exitCode, composer.stderr).toBe(0);
+          expect(composer.stdout).toContain(`Composer version ${PHP_COMPOSER.version}`);
+          expect(composer.stdout).not.toMatch(PHP_DIAGNOSTIC_NOISE);
+          expect(composer.stderr).not.toMatch(PHP_DIAGNOSTIC_NOISE);
+        } finally {
+          expect(await built.remove()).toBe("removed");
+        }
+      },
+      300_000,
+    );
+  },
+);

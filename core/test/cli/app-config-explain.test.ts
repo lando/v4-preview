@@ -16,6 +16,7 @@ import {
 } from "../../src/cli/commands/app-config-explain.ts";
 import { renderBuiltInHumanResult } from "../../src/cli/human-result-render.ts";
 import type { RenderContext } from "../../src/cli/renderer-boundary.ts";
+import { DEFAULT_PHP_VERSION } from "../../src/recipes/builtin/source-php.ts";
 import { bundledRecipe } from "../_support/bundled-recipe.ts";
 
 const { producer: lampProducer } = bundledRecipe("lamp");
@@ -57,7 +58,7 @@ const landofile = (parts: LandofileParts = {}): string => {
       '    composer: "2"',
       "    database: mariadb:11.4",
       "    name: explain-demo",
-      `    php: "${parts.php ?? "8.5"}"`,
+      `    php: "${parts.php ?? DEFAULT_PHP_VERSION}"`,
       "    webroot: .",
       PRODUCER_YAML(),
       `  version: ${lampProducer.manifestVersion}`,
@@ -129,8 +130,8 @@ describe("appConfigExplain", () => {
       expect(result.recipe?.producer).toEqual(lampProducer);
 
       const php = optionNamed(result, "php");
-      expect(php.value).toBe("8.5");
-      expect(php.default).toBe("8.5");
+      expect(php.value).toBe(DEFAULT_PHP_VERSION);
+      expect(php.default).toBe(DEFAULT_PHP_VERSION);
       expect(php.status).toBe("accepted-by-value");
       expect(php.references.map((site) => site.path)).toEqual(["services.appserver.type"]);
       expect(php.takenOver).toEqual([]);
@@ -181,7 +182,7 @@ describe("appConfigExplain", () => {
 
   it("masks what the file holds after comparing it, and prints the same text everywhere", async () => {
     // Given: secrets that hide or uncover the text around them once the value is JSON text.
-    const taken = "export API_TOKEN=abc\\nPASSWORD='second-value\\nlast-value";
+    const taken = "export API_TOKEN=first-value\\nPASSWORD='second-value\\nlast-value";
     const recipeBlock = [
       "recipe:",
       "  id: lamp",
@@ -192,7 +193,7 @@ describe("appConfigExplain", () => {
       '    composer: "2"',
       "    database: mariadb:11.4",
       "    name: explain-demo",
-      '    php: "8.4"',
+      `    php: "${DEFAULT_PHP_VERSION}"`,
       "    webroot: .",
       PRODUCER_YAML(),
       `  version: ${lampProducer.manifestVersion}`,
@@ -263,7 +264,14 @@ describe("appConfigExplain", () => {
         expect(text).toContain(
           'now {"API_TOKEN":"[redacted]","cmd":"npm run seed","note":"[redacted]","maxTokens":"[redacted]","input_tokens":4096}',
         );
-        for (const secret of ["abc", "second-value", "last-value", "site-value", "named-value", "12345"])
+        for (const secret of [
+          "first-value",
+          "second-value",
+          "last-value",
+          "site-value",
+          "named-value",
+          "12345",
+        ])
           expect(text, secret).not.toContain(secret);
       }
     });
@@ -461,7 +469,7 @@ describe("appConfigExplain", () => {
       expect(result.form).toBe("declarative");
       expect(blockedReason(result)).toBe("programmatic-landofile");
       expect(result.recipe?.producer).toEqual(lampProducer);
-      expect(optionNamed(result, "php").value).toBe("8.5");
+      expect(optionNamed(result, "php").value).toBe(DEFAULT_PHP_VERSION);
       expect(optionNamed(result, "php").takenOver).toEqual([]);
     });
   });
@@ -542,7 +550,7 @@ describe("appConfigExplain", () => {
         const result = await explain(cwd);
         // Then
         expect(result.comparison.status).toBe("matched");
-        expect(optionNamed(result, "php").value).toBe("8.5");
+        expect(optionNamed(result, "php").value).toBe(DEFAULT_PHP_VERSION);
       } finally {
         for (const key of Object.keys(process.env)) if (key.startsWith("LANDO_")) delete process.env[key];
         for (const [key, value] of previous) process.env[key] = value;

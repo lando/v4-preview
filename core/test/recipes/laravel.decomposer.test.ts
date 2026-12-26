@@ -5,7 +5,7 @@ import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
 import { mysqlDatabases } from "../../src/recipes/builtin/source-database.ts";
-import { createProjectTool } from "../../src/recipes/builtin/source-php.ts";
+import { DEFAULT_PHP_VERSION, createProjectTool } from "../../src/recipes/builtin/source-php.ts";
 import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
 
 const {
@@ -16,7 +16,7 @@ const {
 } = bundledRecipe("laravel");
 
 const defaults = {
-  php: "8.5",
+  php: DEFAULT_PHP_VERSION,
   database: "mariadb:11.4",
   composer: "2",
   webroot: "public",

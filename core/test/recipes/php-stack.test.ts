@@ -2,18 +2,61 @@ import { describe, expect, test } from "bun:test";
 import * as Registry from "@lando/engine/plugins/registry";
 import { PortablePath, ServiceName } from "@lando/sdk/schema";
 import { PluginRegistry } from "@lando/sdk/services";
+import { DEFAULT_PHP_VERSION as SERVICE_DEFAULT_PHP_VERSION } from "@lando/service-lando/services/default-images";
 import { Effect } from "effect";
+import { DEFAULT_PHP_VERSION, SUPPORTED_RECIPE_PHP_VERSIONS } from "../../src/recipes/builtin/source-php.ts";
 import { bundledRecipe } from "../_support/bundled-recipe.ts";
 import { loadBuiltinRecipe } from "../_support/recipe-output.ts";
 
 describe("compiled PHP source behavior", () => {
-  test("publishes all PHP versions with the intended default", () => {
+  test("publishes all PHP versions with the intended default and stays synced with the php service catalog", async () => {
+    expect(DEFAULT_PHP_VERSION).toBe("8.5");
+    expect(DEFAULT_PHP_VERSION).toBe(SERVICE_DEFAULT_PHP_VERSION);
+    const service = await Effect.runPromise(
+      PluginRegistry.pipe(
+        Effect.flatMap((registry) => registry.loadServiceType(`php:${DEFAULT_PHP_VERSION}`)),
+        Effect.provide(Registry.layer),
+      ),
+    );
+    const catalogVersions = Object.keys(service.artifacts ?? {});
+    expect(catalogVersions).toEqual([...SUPPORTED_RECIPE_PHP_VERSIONS]);
+
     const { snapshot } = bundledRecipe("lamp");
     expect(snapshot.optionTypes.php).toEqual({
       kind: "enum",
-      values: ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"],
+      values: [...SUPPORTED_RECIPE_PHP_VERSIONS],
     });
-    expect(snapshot.defaults).toEqual({ php: "8.5", database: "mariadb:11.4", composer: "2", webroot: "." });
+    expect(snapshot.defaults).toEqual({
+      php: DEFAULT_PHP_VERSION,
+      database: "mariadb:11.4",
+      composer: "2",
+      webroot: ".",
+    });
+
+    for (const recipe of [
+      "lamp",
+      "lemp",
+      "drupal",
+      "drupal-cms",
+      "drupal-contrib",
+      "laravel",
+      "symfony",
+      "wordpress",
+      "wordpress-plugin",
+      "backdrop",
+      "joomla",
+      "bedrock",
+      "craft",
+    ]) {
+      const recipeSnapshot = bundledRecipe(recipe).snapshot;
+      expect(recipeSnapshot.defaults.php, recipe).toBe(DEFAULT_PHP_VERSION);
+      const option = recipeSnapshot.optionTypes.php;
+      expect(option?.kind, recipe).toBe("enum");
+      if (option?.kind === "enum") {
+        const expectedSuffix = catalogVersions.slice(catalogVersions.length - option.values.length);
+        expect([...option.values], recipe).toEqual(expectedSuffix);
+      }
+    }
   });
   test.each(["/app", "/app/web", "/app/public", ".", "web", "./public/"])(
     "retains supported webroot %s",
@@ -38,7 +81,7 @@ describe("compiled PHP source behavior", () => {
     expect(loaded.document.primary).toBe(ServiceName.make("appserver"));
     const app = loaded.document.services?.[ServiceName.make("appserver")];
     expect(app).toMatchObject({
-      type: "php:8.5",
+      type: `php:${DEFAULT_PHP_VERSION}`,
       allowOverride: true,
       port: 80,
       composer: "2",

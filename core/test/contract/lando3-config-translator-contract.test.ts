@@ -17,6 +17,7 @@ import {
 import type { ConfigTranslatorShape } from "@lando/sdk/services";
 import { type ConfigTranslatorContractHarness, runConfigTranslatorContractSuite } from "@lando/sdk/test";
 import { Effect, Schema } from "effect";
+import { DEFAULT_PHP_VERSION } from "../../src/recipes/builtin/source-php.ts";
 
 const digest = (text: string): string =>
   `sha256:${new Bun.CryptoHasher("sha256").update(text).digest("hex")}`;
@@ -151,7 +152,7 @@ test.each(["drupal", "wordpress", "lamp", "lemp", "laravel", "symfony", "backdro
   "converts %s with the shipped PHP default",
   async (recipe) => {
     const result = await convertRecipe(recipe);
-    expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.php", "8.5");
+    expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.php", DEFAULT_PHP_VERSION);
   },
 );
 
