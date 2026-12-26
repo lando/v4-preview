@@ -2,6 +2,7 @@ import { basename, dirname, resolve } from "node:path";
 import type { StateStoreError } from "@lando/sdk/errors";
 import { type AbsolutePath, ProviderId } from "@lando/sdk/schema";
 import {
+  type LandoRoots,
   type StateBucket,
   type StateBucketSpec,
   type StateLockOptions,
@@ -19,6 +20,8 @@ import { validateBucketSpec } from "./spec.ts";
 import { requireExclusiveVolumeLock, withPhysicalVolumeLock } from "./volume-lock.ts";
 import { type VolumePublicationBeginInput, volumePublication } from "./volume-publication.ts";
 import { type StateWriterOptions, resolveStateWriter } from "./writer.ts";
+
+type TestStateStoreOptions = StateWriterOptions & { readonly roots?: LandoRoots };
 
 const textEncoder = new TextEncoder();
 
@@ -85,13 +88,13 @@ const makeMemoryBucketBackend = (
 
 const makeInMemoryStateStore = (
   files: Map<string, Uint8Array>,
-  options: StateWriterOptions,
+  options: TestStateStoreOptions,
 ): StateStoreShape => {
   const withInMemoryAdvisoryLock = makeMemoryLocks();
   return StateStore.of({
     open: Effect.fn("StateStore.open")(
       <A, I>(spec: StateBucketSpec<A, I>): Effect.Effect<StateBucket<A>, StateStoreError> =>
-        resolveStatePath(spec.root, spec.namespace, spec.key, "open").pipe(
+        resolveStatePath(spec.root, spec.namespace, spec.key, "open", options.roots).pipe(
           Effect.tap(() => validateBucketSpec(spec)),
           Effect.flatMap((resolved) =>
             Effect.map(resolveStateWriter(options), (writer) =>
@@ -121,7 +124,7 @@ export interface TestStateStore {
   readonly snapshot: () => ReadonlyMap<string, Uint8Array>;
 }
 
-export const makeTestStateStore = (options: StateWriterOptions = {}): TestStateStore => {
+export const makeTestStateStore = (options: TestStateStoreOptions = {}): TestStateStore => {
   const files = new Map<string, Uint8Array>();
   const service = makeInMemoryStateStore(files, options);
 
