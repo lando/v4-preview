@@ -1,0 +1,44 @@
+---
+id: node-postgres-template
+provider: test
+timeout: 60000
+tags: [template, node-postgres, node, postgres]
+---
+
+# Create a Node + Postgres project
+
+From the directory where you want the new project folder, run the create command.
+The bundled starter works before you run `lando setup`.
+
+<Guide>
+  <Scenario id="create-project" render>
+    <Step name="write-starter">
+      <Run command="lando create node-postgres my-node-pg --yes" />
+      <Verify file="my-node-pg/.lando.yml" expect={{ regex: "recipe:\\s*\\n\\s+id: node-postgres" }} />
+      <Verify file="my-node-pg/package.json" expect={{ regex: '"name":\\s*"my-node-pg"' }} />
+      <Verify file="my-node-pg/server.js" expect={{ regex: "Hello from Lando" }} />
+    </Step>
+  </Scenario>
+  <Scenario id="serve-created-app" layer="e2e" timeout={600000} render={false} reason="Run the generated starter and verify both welcome responses through the router">
+    <Step name="create-and-start">
+      <Run command="lando create node-postgres node-postgres-starter --yes" enter="node-postgres-starter" />
+      <Run command="lando start --format=json" />
+    </Step>
+    <Step name="request-homepage">
+      <Fetch url="{{route:web}}/" expect={{ status: 200, headers: { "Content-Type": { regex: "^text/plain" } }, body: { regex: "^Hello from Lando\\n$" } }} />
+      <Fetch url="{{route:web}}/" headers={{ Accept: "text/html" }} expect={{ status: 200, headers: { "Content-Type": { regex: "^text/html" } }, body: { regex: "Node\\.js \\+ Postgres" } }} />
+    </Step>
+    <Step name="destroy-app">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+</Guide>
+
+Add `--dry-run` to preview the files before creating the project. To start the
+app after provider setup, run `lando start` from `my-node-pg`. See the
+[Node + Postgres recipe](../../recipes/node-postgres/README.mdx) for the app URL
+and service configuration.
+
+Already have a Node project with a `server.js` entry point? Run
+`lando init . --recipe node-postgres --yes` from its root.
