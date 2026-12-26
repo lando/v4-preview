@@ -1,5 +1,5 @@
 /** Settings a recipe or service type brings that the app's own services make Lando 4 refuse. */
-import { isLandofileReset, isPlainRecord, reset } from "@lando/sdk/landofile";
+import { isLandofileOverride, isLandofileReset, isPlainRecord, override, reset } from "@lando/sdk/landofile";
 import { typeId } from "./catalog.ts";
 import { type V4Wire, asList, definesService, mapping } from "./lowering-contract.ts";
 import { phpSettingsMount } from "./service-config-mount.ts";
@@ -109,13 +109,14 @@ export const withStartedBackend = (
   if (!/^(?:nginx|varnish)(?::|$)/u.test(String(type)) || typeof backend !== "string") return undefined;
   const service = serviceNamed(backend);
   if (service === undefined || isChecked(service)) return undefined;
-  const existing = own ?? inherited.depends_on;
+  // A file that takes a service out of the list writes the rest whole, or removes the list.
+  const isWhole = isLandofileOverride(own) || isLandofileReset(own);
+  const written = isLandofileOverride(own) ? own.value : isWhole ? undefined : own;
+  const existing = written ?? (isWhole ? undefined : inherited.depends_on);
   if (Array.isArray(existing) ? existing.includes(backend) : Object.hasOwn(mapping(existing), backend))
     return undefined;
-  return {
-    ...patch,
-    depends_on: isPlainRecord(own)
-      ? { ...own, [backend]: { condition: "service_started" } }
-      : [...(Array.isArray(own) ? own : []), backend],
-  };
+  const added = isPlainRecord(written)
+    ? { ...written, [backend]: { condition: "service_started" } }
+    : [...asList(written), backend];
+  return { ...patch, depends_on: isWhole ? override(added) : added };
 };

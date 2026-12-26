@@ -1264,6 +1264,21 @@ test("a recipe option that replaces an earlier service setting says so, whatever
   );
 });
 
+test("Varnish waits for its new backend when the same file takes a service from its list", async () => {
+  const below = await convert({
+    [ONE]:
+      "name: app\nservices:\n  api: {type: node:22}\n  api2: {type: node:22}\n  extra: {type: node:22}\n  cache: {type: varnish, backends: [api], overrides: {depends_on: [extra]}}\n",
+  });
+  const { services } = await convert(
+    { [LOCAL]: "services: {extra: false, cache: {backends: [api2]}}\n" },
+    below.outputs,
+  );
+  expect(services.cache).toMatchObject({
+    backend: "api2",
+    depends_on: [{ service: "api" }, { service: "api2" }],
+  });
+});
+
 test("the router serves HTTPS for an app's own Apache site, whichever file has it or ssl", async () => {
   const site = 'type: "php:8.3", config: {vhosts: site.conf}';
   for (const [main, local] of [
