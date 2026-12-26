@@ -1,13 +1,16 @@
 export * from "@lando/state-store/testing";
 export { recordCreatedVolume } from "../lifecycle/volume-initialization.ts";
 
-import { type RuntimeProviderShape, VolumeReceipts } from "@lando/sdk/services";
+import { type LandoRoots, type RuntimeProviderShape, VolumeReceipts } from "@lando/sdk/services";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect, Layer, Option } from "effect";
 import { volumeReceiptsLayer } from "../lifecycle/volume-removal.ts";
 
-export const withTestVolumeLocks = (provider: RuntimeProviderShape): RuntimeProviderShape => {
-  const { layer: storeLayer } = makeTestStateStore();
+export const withTestVolumeLocks = (
+  provider: RuntimeProviderShape,
+  roots?: LandoRoots,
+): RuntimeProviderShape => {
+  const { layer: storeLayer } = makeTestStateStore(roots === undefined ? {} : { roots });
   const provideTestServices = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.serviceOption(VolumeReceipts).pipe(
       Effect.flatMap((port) =>
