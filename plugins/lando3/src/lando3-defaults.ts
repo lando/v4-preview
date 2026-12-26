@@ -8,8 +8,9 @@
  */
 import { DATABASE_FAMILY_ENV_KEYS, type DatabaseFamily } from "@lando/sdk/database-creds";
 import { isLandofileReset, isMergeDirective, reset } from "@lando/sdk/landofile";
-import { canonicalImageReference } from "@lando/sdk/schema";
+import { LandofileRecipeProvenance, canonicalImageReference } from "@lando/sdk/schema";
 import { DEFAULT_PASSWORD } from "@lando/sdk/secrets";
+import { Schema } from "effect";
 import { LANDO3_CREDS_MEMBERS, SERVES_FILES, leavesPort, readsConfigFile, typeId } from "./catalog.ts";
 import { equal } from "./layer-delta-values.ts";
 import { LANDO3_PATH } from "./lower-builder-options.ts";
@@ -27,8 +28,17 @@ export const recipeServices = (recipe: string | undefined): readonly string[] =>
 /** Whether the service catches the mail of the ones its `mailFrom` lists. */
 export const isMailServer = ({ type }: V4Wire): boolean => ["mailpit", "mailhog"].includes(typeId(type));
 
+/** A PHP version Lando 4 doesn't have, and what the app runs instead where the recipe's default is too new. */
+interface PhpMove {
+  readonly to: string;
+  /** What the app needs for it. */
+  readonly needs: string;
+}
 interface RecipeDefaults {
   readonly php?: string;
+  readonly phpMove?: PhpMove;
+  /** Why an app can't move to the PHP versions Lando 4 has. */
+  readonly phpRefusal?: { readonly message: string; readonly remediation: string };
   readonly node?: string;
   readonly database: string;
   /** What a bare version name meant, where the recipe differs from the service type's own default. */
@@ -54,8 +64,58 @@ export const LANDO3_RECIPES: Readonly<Record<string, RecipeDefaults>> = {
     bare: { mysql: "8.0", mariadb: "10.6", postgres: "16" },
     tasks: PHP_TASK,
   },
+  drupal7: {
+    php: "7.4",
+    phpMove: { to: "8.1", needs: "Drupal 7 supports PHP 8.1 since 7.92, so update an older site first." },
+    database: "mysql",
+  },
+  drupal8: {
+    php: "7.3",
+    phpRefusal: {
+      message: "Drupal 8 doesn't run on PHP 8, and Lando 4 has no PHP 7.",
+      remediation:
+        'Keep this app on Lando 3, or upgrade the site to Drupal 9.4 or later there. Once it runs on PHP 8.1, set php: "8.1" under config in this file, and convert again.',
+    },
+    database: "mysql",
+  },
+  drupal9: {
+    php: "8.0",
+    phpMove: { to: "8.1", needs: "Drupal 9 recommends PHP 8.1 since 9.4, so update an older site first." },
+    database: "mysql",
+  },
+  drupal10: { php: "8.1", database: "mysql", bare: { postgres: "12" } },
   mean: { node: "18", database: "mongodb:7.0", tasks: { yarn: "npx --yes yarn" } },
 };
+
+/** The Drupal majors that convert to the lamp recipe, because the Lando 4 Drupal recipe starts at 11. */
+export const LAMP_DRUPALS: ReadonlySet<string> = new Set(["drupal7", "drupal8", "drupal9", "drupal10"]);
+/** An app on the lamp recipe that was `lamp` or one of `LAMP_DRUPALS` in Lando 3, and doesn't show which. */
+export const UNKNOWN_LAMP = "lamp or drupal";
+/** The task the Lando 4 Drupal recipe has, for the ones on lamp. */
+const DRUSH_TASK = {
+  service: "appserver",
+  description: "Run Drush inside the appserver service.",
+  cmd: [":drupal-local", "drush"],
+  wrapper: true,
+} as const;
+const drushOf = ({ tooling }: V4Wire): unknown => mapping(tooling).drush;
+const runsDrush = (app: V4Wire): boolean => asList(mapping(drushOf(app)).cmd)[0] === DRUSH_TASK.cmd[0];
+const withDrush = (fragment: V4Wire): V4Wire => ({
+  ...fragment,
+  tooling: { ...mapping(fragment.tooling), drush: DRUSH_TASK },
+});
+
+/** What the recipe generates, with the task Lando 4 has only on another one, unless `below` has its own. */
+export const withRecipeTasks = (fragment: V4Wire, lando3Id: string, below: V4Wire): V4Wire => {
+  const isDrupal = LAMP_DRUPALS.has(lando3Id);
+  const hasDrush =
+    drushOf(below) === undefined ? isDrupal : runsDrush(below) && (isDrupal || lando3Id === UNKNOWN_LAMP);
+  return hasDrush ? withDrush(fragment) : fragment;
+};
+
+/** What the recipe generated for a converted lamp app, with that task if the app has it. */
+export const withEstablishedTasks = (fragment: V4Wire, below: V4Wire): V4Wire =>
+  runsDrush(below) ? withDrush(fragment) : fragment;
 
 export interface Lando3Login {
   readonly creds: Readonly<Record<string, string>>;
@@ -304,13 +364,42 @@ export const lando3Defaults = (name: string, service: V4Wire, world: Lando3World
   };
 };
 
-/** The recipe whose name conversion gave a database, which the login still shows. */
+/** The recipe whose name conversion gave a database, if the login still shows it. */
+const recipeInLogin = (id: string, { creds }: V4Wire): string | undefined => {
+  // An app can call its database anything, so that name decides only when the rest says nothing.
+  const { user, password, database } = mapping(creds);
+  return [user, password, database]
+    .map(String)
+    .find(
+      (value) =>
+        (id === "lamp" && LAMP_DRUPALS.has(value)) ||
+        (value.startsWith(id) && /^\d*$/u.test(value.slice(id.length))),
+    );
+};
 export const spelledRecipe = (id: string | undefined, database: V4Wire): string | undefined =>
-  id === undefined
-    ? undefined
-    : (Object.values(mapping(database.creds))
-        .map(String)
-        .find((value) => value.startsWith(id) && /^\d*$/u.test(value.slice(id.length))) ?? id);
+  id === undefined ? undefined : (recipeInLogin(id, database) ?? id);
+
+/** A recipe by its Lando 4 id, and by the one that the tables of Lando 3 recipes have. */
+export interface AppRecipe {
+  readonly recipeId: string;
+  readonly lando3Id: string;
+}
+
+/** The recipe of an app that is already converted. `named` is the one a file above it says it has. */
+export const establishedAppRecipe = (
+  { recipe, services, tooling }: V4Wire,
+  named: string | undefined,
+): AppRecipe | undefined => {
+  if (!Schema.is(LandofileRecipeProvenance)(recipe)) return undefined;
+  const { id } = recipe;
+  if (id !== "lamp") return { recipeId: id, lando3Id: id };
+  const spelled = recipeInLogin(id, mapping(mapping(services).database));
+  if (spelled !== undefined && (LAMP_DRUPALS.has(spelled) || !runsDrush({ tooling })))
+    return { recipeId: id, lando3Id: spelled };
+  // Every converted Drupal has a drush task, so only an app without one shows what it was.
+  const wasLamp = drushOf({ tooling }) === undefined && (named === id || LAMP_DRUPALS.has(named ?? ""));
+  return { recipeId: id, lando3Id: wasLamp ? id : UNKNOWN_LAMP };
+};
 
 /** The login conversion gave a recipe's database. */
 export const lando3LoginOf = (database: V4Wire, recipeId: unknown): Readonly<Record<string, string>> => {

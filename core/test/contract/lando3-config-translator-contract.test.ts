@@ -1373,6 +1373,11 @@ const settingCases: readonly (readonly [recipe: string, config: string, services
     "appserver: {overrides: {environment: {DRUSH_OPTIONS_URI: 'https://a.test'}}}",
   ],
   [
+    "drupal9",
+    "drush_uri: 'https://a.test'",
+    "appserver: {overrides: {environment: {DRUSH_OPTIONS_URI: 'https://a.test'}}}",
+  ],
+  [
     "lemp",
     `${PHP_CONFIG}, via: nginx, webroot: web, database: "mysql:8.0", composer: {phpunit/phpunit: "^11"}`,
     `appserver: {${PHP_SERVICES}, webroot: web, composer: {phpunit/phpunit: "^11"}}, database: {type: "mysql:8.0", ${PHP_DATABASE}}`,
@@ -1467,6 +1472,7 @@ test.each([
   ["lamp", "drush: 8", ["drush"], "did nothing with config.drush"],
   ["lamp", "ssl: true", ["ssl"], "did nothing with config.ssl"],
   ["drupal11", "drush: 13", ["drush"], "did nothing with config.drush"],
+  ["drupal10", "drush: 12", ["drush"], "Lando 3's drupal10 recipe did nothing with config.drush"],
   ["mean", "via: nginx", ["via"], "did nothing with config.via"],
   ["mean", "config: {php: php.ini}", ["config", "php"], "did nothing with config.config.php"],
   ["laravel", "cache: none", ["cache"], "did nothing with config.cache"],
@@ -1483,6 +1489,14 @@ test.each([
     expect.objectContaining({ keyPath: ["config", ...path], message: expect.stringContaining(message) }),
   ]);
   expect(outputs[0]?.fragment).toEqual((await convertRecipe(recipe)).outputs[0]?.fragment);
+});
+
+test("a lemp app asked for Apache keeps its nginx, so what runs there converts", async () => {
+  const task =
+    'tooling: {greet: {service: ":s", cmd: echo hi, options: {s: {default: appserver_nginx, describe: Where}}}}\n';
+  const { diagnostics, outputs } = await convertRecipe("lemp", `config: {via: apache}\n${task}`);
+  expect(diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
+  expect(loadedSettings(outputs[0]?.fragment)).toHaveProperty("tooling.greet.flags.s.default", "web");
 });
 
 test("a PHP service moved behind nginx takes the recipe's route and URL with it", async () => {
@@ -1643,6 +1657,9 @@ test.each([
   ["wordpress", { php: "8.4", database: "mysql:8.0" }, ["PHP 7.4 to 8.4", "MySQL 5.7 to 8.0"]],
   ["backdrop", { php: "8.2", database: "mariadb:11.4", webroot: "." }, ["MariaDB 10.6 to 11.4"]],
   ["joomla", { php: "8.4", database: "mysql:8.0", webroot: "." }, ["PHP 7.4 to 8.4", "MySQL 5.7 to 8.0"]],
+  ["drupal7", { php: "8.1", database: "mysql:8.0", webroot: "." }, ["PHP 7.4 to 8.1", "MySQL 5.7 to 8.0"]],
+  ["drupal9", { php: "8.1", database: "mysql:8.0", webroot: "." }, ["PHP 8.0 to 8.1", "MySQL 5.7 to 8.0"]],
+  ["drupal10", { php: "8.1", database: "mysql:8.0", webroot: "." }, ["MySQL 5.7 to 8.0"]],
   ["drupal11", { php: "8.3", database: "mysql:8.0", webroot: "." }, []],
   ["mean", { node: "lts", database: "mongodb:7" }, ["Node.js 18 to 26 (lts)"]],
 ] as const)("a bare %s app keeps what Lando 3 ran, or says what changes", async (recipe, runs, changes) => {
@@ -1678,6 +1695,9 @@ test.each([
   ["lamp", "postgres", "postgres:18", "PostgreSQL 10 to 18"],
   ["wordpress", "mariadb", "mariadb:11.4", "MariaDB 10.3 to 11.4"],
   ["laravel", "postgres", "postgres:18", "PostgreSQL 10 to 18"],
+  ["drupal7", "postgres", "postgres:18", "PostgreSQL 10 to 18"],
+  ["drupal9", "mariadb", "mariadb:11.4", "MariaDB 10.3 to 11.4"],
+  ["drupal10", "postgres", "postgres:18", "PostgreSQL 12 to 18"],
   ["drupal11", "mysql", "mysql:8.0", undefined],
   ["drupal11", "mariadb", "mariadb:11.4", "MariaDB 10.6 to 11.4"],
   ["drupal11", "postgres", "postgres:16", undefined],
@@ -1890,7 +1910,7 @@ test.each([
 
 test.each([
   ["pantheon", /pantheon is a hosting-platform recipe/u],
-  ["drupal7", /drupal7/u],
+  ["drupal6", /drupal6/u],
 ])("a later file that names %s is refused as in a full conversion", async (recipe, message) => {
   await expect(convertOver(`recipe: ${recipe}\n`)).rejects.toMatchObject({
     _tag: "ConfigTranslateError",

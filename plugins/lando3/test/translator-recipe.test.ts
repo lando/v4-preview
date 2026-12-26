@@ -152,7 +152,7 @@ test("deduplicates dropped config and orders diagnostics by source layer", async
   ).toEqual([]);
 });
 
-test.each(["pantheon", "unknown-id", "drupal9"])(
+test.each(["pantheon", "unknown-id", "drupal6"])(
   "rejects unsupported recipe %s without outputs",
   async (recipe) => {
     const { translator } = setup();

@@ -63,19 +63,23 @@ export interface VersionChange {
   readonly isDatabase: boolean;
   /** The software the recipe's own database option does not offer. */
   readonly notOffered?: string;
+  /** What the app has to have for the new version. */
+  readonly needs?: string;
 }
 export interface SettledVersions {
   /** Recipe `config` values to use instead of what the app wrote, or `undefined` to leave a key out. */
   readonly config: Readonly<Record<string, string | undefined>>;
   readonly databaseType: string | undefined;
   readonly changes: readonly VersionChange[];
+  /** Why the app can't run on any version Lando 4 has. */
+  readonly refusal?: { readonly message: string; readonly remediation: string };
 }
 
 const enumValues = (type: RecipeOptionType | undefined): readonly string[] =>
   type?.kind === "enum" ? type.values.filter((value) => typeof value === "string") : [];
 
 export const settleVersions = (
-  recipeId: string,
+  lando3Id: string,
   app: {
     readonly config: V4Wire;
     readonly services: V4Wire;
@@ -92,7 +96,7 @@ export const settleVersions = (
   },
 ): SettledVersions => {
   const { optionTypes, defaults } = ports.snapshot;
-  const lando3 = LANDO3_RECIPES[recipeId];
+  const lando3 = LANDO3_RECIPES[lando3Id];
   const config: Record<string, string | undefined> = {};
   const changes: VersionChange[] = [];
   if (lando3 === undefined) return { config, databaseType: undefined, changes };
@@ -109,16 +113,35 @@ export const settleVersions = (
   };
   const isUnset = (key: string): boolean => app.isNamed && !Object.hasOwn(app.config, key);
 
+  const { phpMove, phpRefusal } = lando3;
+  /** Whether the app names a PHP version Lando 4 has, or brings an image of its own. */
+  const keepsPhp = (): boolean => {
+    const { type, image, overrides } = mapping(app.services.appserver);
+    if (image !== undefined || mapping(overrides).image !== undefined) return true;
+    if (type === undefined) return accepts("php", String(app.config.php));
+    const resolved = resolveCatalogType(String(type), ports.serviceFacts);
+    return resolved._tag === "resolved" && !isVersionChange(resolved);
+  };
+  const refusal = app.isNamed && phpRefusal !== undefined && !keepsPhp() ? phpRefusal : undefined;
+  // Nothing is written then, so no other message is about this version.
+  const refused = refusal === undefined ? {} : { refusal };
+  if (refusal !== undefined) config.php = String(defaults.php);
+
   for (const key of ["php", "node"] as const) {
     const from = lando3[key];
-    if (from === undefined || !isUnset(key)) continue;
+    if (from === undefined || !isUnset(key) || (key === "php" && refusal !== undefined)) continue;
     if (accepts(key, from)) config[key] = from;
-    else if (!decides("appserver"))
-      changes.push({
-        setting: `recipe.options.${key}`,
-        text: `${nameOf(key)} ${from} to ${nameVersion(ports.serviceFacts, key, String(defaults[key]))}`,
-        isDatabase: false,
-      });
+    else {
+      const move = key === "php" ? phpMove : undefined;
+      if (move !== undefined) config[key] = move.to;
+      if (!decides("appserver"))
+        changes.push({
+          setting: `recipe.options.${key}`,
+          text: `${nameOf(key)} ${from} to ${move?.to ?? nameVersion(ports.serviceFacts, key, String(defaults[key]))}`,
+          isDatabase: false,
+          ...(move === undefined ? {} : { needs: move.needs }),
+        });
+    }
   }
   // Every Lando 3 recipe served the app root unless `config` named a folder.
   if (hasOption("webroot") && isUnset("webroot")) config.webroot = ".";
@@ -154,7 +177,7 @@ export const settleVersions = (
     if (app.optionBelow !== undefined) return app.optionBelow;
     const { database: _database, ...unset } = app.config;
     return settleVersions(
-      recipeId,
+      lando3Id,
       { ...app, config: unset, services: { ...app.services, database: undefined } },
       ports,
     ).config.database;
@@ -165,6 +188,7 @@ export const settleVersions = (
       config: database === undefined ? config : { ...config, database },
       databaseType: undefined,
       changes,
+      ...refused,
     };
   };
   if (typeof requested !== "string" || id === undefined || label === undefined) return unsettled();
@@ -173,7 +197,7 @@ export const settleVersions = (
   const isExact = requested !== lando3.database && named !== undefined;
   // An image the app picked has its own version, and a type with a version refuses it.
   if (mapping(mapping(app.services.database).overrides).image !== undefined && !isExact)
-    return { config: { ...config, database: optionFor(id) }, databaseType: id, changes };
+    return { config: { ...config, database: optionFor(id) }, databaseType: id, changes, ...refused };
   const shipped = ports.serviceFacts[id]?.versions ?? [];
   const recipeDefault = typeof defaults.database === "string" ? defaults.database.split(":") : [];
   const to =
@@ -204,6 +228,7 @@ export const settleVersions = (
     config,
     databaseType: hasOption("database") && (!isOffered || isShadowed) ? type : undefined,
     changes,
+    ...refused,
   };
 };
 
@@ -212,12 +237,14 @@ export const versionNote = (
   changes: readonly VersionChange[],
 ): { readonly message: string; readonly remediation: string } => {
   const missing = changes.find(({ notOffered }) => notOffered !== undefined)?.notOffered;
+  const needs = changes.flatMap(({ needs }) => needs ?? []);
   return {
     message: `Lando 4 doesn't have every version this app ran in Lando 3, so these change: ${list(
       [...new Set(changes.map(({ text }) => text))],
       "and",
     )}.`,
     remediation: [
+      ...new Set(needs),
       ...(changes.some(({ isDatabase }) => isDatabase)
         ? ["Export the database with Lando 3 before you start this app in Lando 4."]
         : []),

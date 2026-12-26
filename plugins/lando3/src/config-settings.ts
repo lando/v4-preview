@@ -9,14 +9,16 @@
 import { landofileLayerRank } from "@lando/sdk/landofile";
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import { isServer } from "./catalog.ts";
+import { recipePhpVersion } from "./composer-version.ts";
 import type { Lando3TranslatorPorts, LegacyOccurrence, MergedLegacyValue } from "./contract.ts";
 import { recipeSetting } from "./diagnostics.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
-import { LANDO3_RECIPES } from "./lando3-defaults.ts";
+import { establishedRecipe } from "./established-recipe.ts";
+import { type AppRecipe, LANDO3_RECIPES, UNKNOWN_LAMP } from "./lando3-defaults.ts";
 import { mergeValue, mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { keptPort, lando3ReachedPort } from "./lower-listen-port.ts";
 import { routedPorts } from "./lower-proxy.ts";
-import { type V4Wire, mapping } from "./lowering-contract.ts";
+import { type V4Wire, hasOwnImage, mapping } from "./lowering-contract.ts";
 import type { SourceMoves } from "./output-layout.ts";
 import { classifyRecipe, configOption } from "./recipe-options.ts";
 import { type VersionChange, serviceVersionChanges, settleVersions, versionNote } from "./recipe-versions.ts";
@@ -29,9 +31,14 @@ interface Setting {
 /** Something Lando 3 did with a key that Lando 4 has no setting for. */
 interface Lost {
   readonly message: string;
-  readonly remediation: string;
+  /** The app's own value decides some of them. */
+  readonly remediation: string | ((value: unknown) => string);
   /** What to say about `false`, where that told Lando 3 not to do it. */
-  readonly unwanted?: Pick<Lost, "message" | "remediation">;
+  readonly unwanted?: Note;
+}
+interface Note {
+  readonly message: string;
+  readonly remediation: string;
 }
 type ConfigKeys = Readonly<Record<string, Setting | Lost>>;
 
@@ -126,6 +133,46 @@ const PHP: ConfigKeys = {
     remediation: "To serve another service, give it a route under services.<name>.routes.",
   },
 };
+const DRUPAL: ConfigKeys = {
+  ...PHP,
+  drush_uri: to("services.appserver.overrides.environment.DRUSH_OPTIONS_URI"),
+};
+const lando3Drush = (command: string): Note => ({
+  message: "Lando 3 installed Drush 8 for this app. Lando 4 runs the project's own, vendor/bin/drush.",
+  remediation: `If the project has none, start the app and run ${command}`,
+});
+/** The command that adds the Drush version `config` names, or the last Drush 8, which Lando 3 installed. */
+const installDrush = (named?: unknown): string => {
+  const text = String(named);
+  // Drush before 8.3.3 is a syntax error on PHP 8, and Composer reads a lone 8 as 8.0.0.
+  const isTooOld = /^v?(?:[0-7](?:\.[\d.]+)?|8(?:\.[0-2](?:\.\d+)?|\.3(?:\.[0-2])?)?)$/u.test(text);
+  const version = /^[\w.^~<>=|*, -]*\d[\w.^~<>=|*, -]*$/u.test(text) && !isTooOld ? text : "~8.5";
+  const requirement = `drush/drush:${version}`;
+  const quoted = /[^\w./:~-]/u.test(requirement) ? `"${requirement}"` : requirement;
+  // Composer refuses the packages these need, because of their security advisories.
+  return Number(/\d+/u.exec(version)?.[0]) > 10
+    ? `lando composer require ${quoted}.`
+    : `lando composer require --no-security-blocking ${quoted}. Without that flag, Composer refuses the old packages this Drush needs.`;
+};
+const DRUSH: Lost = {
+  message:
+    "Lando 3 installed the Drush version this names. Lando 4 runs the project's own, vendor/bin/drush.",
+  remediation: (value) => `If the project has none, start the app and run ${installDrush(value)}`,
+  unwanted: {
+    message: "This told Lando 3 not to install Drush, so nothing is lost.",
+    remediation: "No action is needed.",
+  },
+};
+/** Drupal 8 converts only once the site is on 9.4 or later, where the version it named may not run. */
+const DRUPAL8_DRUSH = "lando composer require drush/drush.";
+const DRUPAL_CONSOLE: Lost = {
+  message: "Lando 3 used this to install Drupal Console. Lando 4 has no setting for it.",
+  remediation: "If the app still uses it, add drupal/console to the project with Composer.",
+  unwanted: {
+    message: "This told Lando 3 not to install Drupal Console, so nothing is lost.",
+    remediation: "No action is needed.",
+  },
+};
 const CACHE: ConfigKeys = { cache: to("services.cache", cacheService) };
 
 /** Every `config` key each Lando 3 recipe read, besides the ones that are Lando 4 recipe options. */
@@ -142,7 +189,36 @@ const CONFIG_KEYS: Readonly<Record<string, ConfigKeys>> = {
     drush: optional("Drush"),
     backdrush: optional("Backdrush"),
   },
-  drupal: { ...PHP, drush_uri: to("services.appserver.overrides.environment.DRUSH_OPTIONS_URI") },
+  drupal7: { ...DRUPAL, drush: DRUSH },
+  drupal8: {
+    ...DRUPAL,
+    drush: { ...DRUSH, remediation: lando3Drush(DRUPAL8_DRUSH).remediation },
+    drupal: DRUPAL_CONSOLE,
+  },
+  drupal9: DRUPAL,
+  drupal10: DRUPAL,
+  drupal: DRUPAL,
+  // Only some of these recipes read the last two.
+  [UNKNOWN_LAMP]: {
+    ...DRUPAL,
+    drush: {
+      ...DRUSH,
+      message:
+        "Lando 4 doesn't install the Drush version this names. It runs the project's own, vendor/bin/drush.",
+      unwanted: {
+        message: "Lando 4 doesn't install Drush, so nothing is lost.",
+        remediation: "No action is needed.",
+      },
+    },
+    drupal: {
+      ...DRUPAL_CONSOLE,
+      message: "Lando 4 has no setting to install Drupal Console.",
+      unwanted: {
+        message: "Lando 4 doesn't install Drupal Console, so nothing is lost.",
+        remediation: "No action is needed.",
+      },
+    },
+  },
   mean: {
     ...SHARED,
     build: to("services.appserver.build_internal"),
@@ -153,7 +229,7 @@ const CONFIG_KEYS: Readonly<Record<string, ConfigKeys>> = {
   },
 };
 
-const unused = (recipeId: string, path: readonly string[], value: MergedLegacyValue): Lost => {
+const unused = (lando3Id: string, path: readonly string[], value: MergedLegacyValue): Note => {
   const key = ["config", ...path].join(".");
   if (value.kind === "tagged")
     return {
@@ -163,17 +239,17 @@ const unused = (recipeId: string, path: readonly string[], value: MergedLegacyVa
   return {
     message: isEmpty(value)
       ? `${key} has no value, so there is nothing to convert.`
-      : `Lando 3's ${recipeId} recipe did nothing with ${key}, so nothing is lost.`,
+      : `Lando 3's ${lando3Id === UNKNOWN_LAMP ? "" : `${lando3Id} `}recipe did nothing with ${key}, so nothing is lost.`,
     remediation: "Remove it, or set what you meant on the service in the converted Landofile.",
   };
 };
 
 const settingsOf = (
   config: MergedLegacyValue,
-  { recipeId, options }: { readonly recipeId: string; readonly options: Readonly<Record<string, unknown>> },
+  { recipeId, lando3Id, options }: AppRecipe & { readonly options: Readonly<Record<string, unknown>> },
   diagnostics: ConfigTranslateDiagnostic[],
 ): MergedLegacyValue | undefined => {
-  const keys = CONFIG_KEYS[recipeId] ?? {};
+  const keys = CONFIG_KEYS[lando3Id] ?? {};
   let settings: MergedLegacyValue | undefined;
   const visit = (value: MergedLegacyValue, path: readonly string[]) => {
     const name = path.join(".");
@@ -185,13 +261,19 @@ const settingsOf = (
     const setting = known !== undefined && "path" in known ? known : undefined;
     const converted = isEmpty(value) ? undefined : setting?.as === undefined ? value : setting.as(value);
     if (setting === undefined || converted === undefined) {
-      const { unwanted, ...reported } =
-        known === undefined || "path" in known
-          ? { ...unused(recipeId, path, value), unwanted: undefined }
-          : known;
-      const lost = mergedToPlain(value) === false ? (unwanted ?? reported) : reported;
+      const lost = known === undefined || "path" in known ? unused(lando3Id, path, value) : known;
+      const plain = mergedToPlain(value);
+      const { message, remediation } =
+        (plain === false && "unwanted" in lost ? lost.unwanted : undefined) ?? lost;
       for (const occurrence of locationsOf(value))
-        diagnostics.push(recipeSetting({ kind: "dropped", ...lost, occurrence }));
+        diagnostics.push(
+          recipeSetting({
+            kind: "dropped",
+            message,
+            remediation: typeof remediation === "string" ? remediation : remediation(plain),
+            occurrence,
+          }),
+        );
       return;
     }
     settings = mergeValue(settings, nested(setting.path, converted));
@@ -223,7 +305,7 @@ const setsPort = (merged: MergedLegacyValue | undefined): boolean => {
 /** What a Lando 3 recipe set up without a word in the file, and the Lando 4 recipe does not. */
 const recipeDefaults = (
   view: LegacyPrefixView,
-  recipeId: string,
+  lando3Id: string,
   diagnostics: ConfigTranslateDiagnostic[],
 ): MergedLegacyValue | undefined => {
   const { merged } = view;
@@ -236,11 +318,11 @@ const recipeDefaults = (
   const add = (path: readonly string[], value: string | number | boolean) => {
     defaults = mergeValue(defaults, nested(path, scalarAt(value, occurrence)));
   };
-  for (const [task, command] of Object.entries(LANDO3_RECIPES[recipeId]?.tasks ?? {})) {
+  for (const [task, command] of Object.entries(LANDO3_RECIPES[lando3Id]?.tasks ?? {})) {
     add(["tooling", task, "service"], "appserver");
     add(["tooling", task, "cmd"], command);
   }
-  if (recipeId !== "mean") return defaults;
+  if (lando3Id !== "mean") return defaults;
   const { appserver } = mapping(app.services);
   const note = (text: { readonly message: string; readonly remediation: string }) =>
     diagnostics.push(recipeSetting({ kind: "generated", ...text, occurrence }));
@@ -305,10 +387,10 @@ const withSettings = (authored: MergedLegacyValue | undefined, added: MergedLega
 /** Lando 3 built one recipe from every file: the last one named, whichever file configured it. */
 const lastRecipe = (
   folded: readonly LegacyPrefixView[],
-  establishedId: string | undefined,
-): string | undefined => {
+  established: AppRecipe | undefined,
+): AppRecipe | undefined => {
   const named = classifyRecipe(folded.at(-1)?.recipe);
-  return named?._tag === "supported" ? named.recipeId : establishedId;
+  return named?._tag === "supported" ? named : established;
 };
 
 const lando3Info = (file: string) => ({
@@ -317,9 +399,18 @@ const lando3Info = (file: string) => ({
     "If it does, write them there: host database, with the user, password, and name under services.database.creds.",
 });
 
+interface RecipeNote extends Note {
+  /** The `config` key that says it instead. */
+  readonly unlessSet?: string;
+}
+
 /** What an app on this recipe can depend on in files that conversion never reads. */
-const RECIPE_NOTES: Readonly<Record<string, readonly { message: string; remediation: string }[]>> = {
+const RECIPE_NOTES: Readonly<Record<string, readonly RecipeNote[]>> = {
   backdrop: [lando3Info("settings.php")],
+  drupal7: [lando3Info("settings.php"), { ...lando3Drush(installDrush()), unlessSet: "drush" }],
+  drupal8: [lando3Info("settings.php"), { ...lando3Drush(DRUPAL8_DRUSH), unlessSet: "drush" }],
+  drupal9: [lando3Info("settings.php")],
+  drupal10: [lando3Info("settings.php")],
   drupal: [lando3Info("settings.php")],
   wordpress: [lando3Info("wp-config.php")],
   laravel: [
@@ -335,21 +426,26 @@ const RECIPE_NOTES: Readonly<Record<string, readonly { message: string; remediat
 /** Each view with the versions and the web root that its recipe's `config` left to Lando 3. */
 export const withLando3Versions = (
   folded: readonly LegacyPrefixView[],
-  below: { readonly recipeId: string | undefined; readonly settings: V4Wire },
+  below: { readonly recipe: AppRecipe | undefined; readonly settings: V4Wire },
   ports: Pick<Lando3TranslatorPorts, "recipeOptions" | "serviceFacts">,
 ): {
   readonly views: readonly LegacyPrefixView[];
   readonly diagnostics: readonly ConfigTranslateDiagnostic[];
 } => {
-  const recipeId = lastRecipe(folded, below.recipeId);
+  const recipe = lastRecipe(folded, below.recipe);
+  const recipeId = recipe?.recipeId;
   const databaseType = mapping(mapping(below.settings.services).database).type;
   const snapshot = recipeId === undefined ? undefined : ports.recipeOptions.get(recipeId);
   const changes = new Map<string, VersionChange>();
   let noteAt: LegacyOccurrence | undefined;
+  let refusal: ConfigTranslateDiagnostic | undefined;
   // A later file can pick the version, but a local one does so for one person only.
   const shared = folded.findLast(
     ({ targetLayer }) => landofileLayerRank(targetLayer) <= landofileLayerRank("canonical"),
   );
+  const lando3Id = recipe?.lando3Id === UNKNOWN_LAMP ? recipe.recipeId : (recipe?.lando3Id ?? "");
+  const isNewApp = recipeId !== below.recipe?.recipeId;
+  let stays: readonly Note[] = [];
   let optionBelow: string | undefined;
   const views = folded.map((view) => {
     const isEffective = view === shared || view === folded.at(-1);
@@ -363,7 +459,7 @@ export const withLando3Versions = (
       for (const change of serviceVersionChanges(mapping(services), ports.serviceFacts))
         note(change, occurrencesAt(view.merged, ["services", change.service, "type"]).at(-1));
     };
-    if (recipeId === undefined || snapshot === undefined) {
+    if (recipe === undefined || snapshot === undefined) {
       noteServices();
       return view;
     }
@@ -378,18 +474,18 @@ export const withLando3Versions = (
     const authored = view.config?.kind === "mapping" ? view.config : undefined;
     const services = mapping(mapping(mergedToPlain(view.merged)).services);
     const settled = settleVersions(
-      recipeId,
+      lando3Id,
       {
         config: mapping(mergedToPlain(authored)),
         services:
-          below.recipeId === undefined && typeof databaseType === "string"
+          below.recipe === undefined && typeof databaseType === "string"
             ? { ...services, database: { type: databaseType, ...mapping(services.database) } }
             : services,
         // Over an app already on this recipe, its files hold the versions.
-        isNamed: view.recipe !== undefined && recipeId !== below.recipeId,
+        isNamed: view.recipe !== undefined && isNewApp,
         // Without a recipe, an earlier file set its database's type itself, which wins as in Lando 3.
         databaseBelow:
-          below.recipeId !== undefined && typeof databaseType === "string" && !databaseType.includes("{{")
+          below.recipe !== undefined && typeof databaseType === "string" && !databaseType.includes("{{")
             ? databaseType
             : undefined,
         optionBelow,
@@ -398,6 +494,8 @@ export const withLando3Versions = (
     );
     optionBelow = settled.config.database;
     for (const change of settled.changes) note(change, fallback);
+    if (isEffective && settled.refusal !== undefined)
+      refusal ??= recipeSetting({ kind: "unsupported", ...settled.refusal, occurrence: fallback });
     noteServices();
     const entries = new Map(authored?.entries);
     const at = (key: string) => occurrencesAt(view.config, [key]).at(-1) ?? fallback;
@@ -420,8 +518,7 @@ export const withLando3Versions = (
             } as const,
           }),
       merged:
-        settled.databaseType === undefined ||
-        (below.recipeId === undefined && typeof databaseType === "string")
+        settled.databaseType === undefined || (below.recipe === undefined && typeof databaseType === "string")
           ? view.merged
           : withSettings(
               view.merged,
@@ -430,11 +527,54 @@ export const withLando3Versions = (
     };
   });
   const naming = folded.findLast(({ recipe }) => recipe !== undefined);
-  const namedAt = recipeId === below.recipeId ? undefined : occurrencesAt(naming?.recipe, []).at(-1);
-  const notes = namedAt === undefined || recipeId === undefined ? [] : (RECIPE_NOTES[recipeId] ?? []);
+  const namedAt =
+    recipe?.lando3Id === below.recipe?.lando3Id ? undefined : occurrencesAt(naming?.recipe, []).at(-1);
+  const setKeys = folded.at(-1)?.config;
+  if (namedAt !== undefined && recipe !== undefined && snapshot !== undefined && !isNewApp) {
+    // The app stays on its Lando 4 recipe, and which of its versions the author picked no longer shows.
+    const config = mapping(mergedToPlain(setKeys));
+    const services = mapping(mapping(mergedToPlain(folded.at(-1)?.merged)).services);
+    const alone = settleVersions(
+      lando3Id,
+      { config, services, isNamed: true, databaseBelow: undefined },
+      { snapshot, serviceFacts: ports.serviceFacts },
+    );
+    const held = recipePhpVersion(
+      below.settings,
+      establishedRecipe(below.settings)?.provenance.options ?? {},
+    );
+    const php = alone.config.php ?? String(snapshot.defaults.php);
+    const isOwn =
+      config.php !== undefined ||
+      mapping(services.appserver).type !== undefined ||
+      hasOwnImage(mapping(services.appserver));
+    if (alone.refusal !== undefined && below.recipe?.lando3Id !== UNKNOWN_LAMP)
+      refusal = recipeSetting({ kind: "unsupported", ...alone.refusal, occurrence: namedAt });
+    else if (held !== undefined && !isOwn && alone.refusal !== undefined)
+      stays = [
+        {
+          message: `Drupal 8 doesn't run on PHP 8. An earlier file of this app has PHP ${held}, which stays.`,
+          remediation: "If the site is still on Drupal 8, upgrade it to 9.4 or later in Lando 3 first.",
+        },
+      ];
+    else if (held !== undefined && !isOwn && held !== php)
+      stays = [
+        {
+          message: `A ${recipe.lando3Id} app that names no PHP version gets PHP ${php}. An earlier file of this one has PHP ${held}, which stays.`,
+          remediation: `If the app never named ${held}, set services.appserver.type to php:${php} here.`,
+        },
+      ];
+  }
+  const notes = [
+    ...stays,
+    ...(namedAt === undefined || recipe === undefined ? [] : (RECIPE_NOTES[recipe.lando3Id] ?? [])).filter(
+      ({ unlessSet }) => unlessSet === undefined || occurrencesAt(setKeys, [unlessSet]).length === 0,
+    ),
+  ];
   return {
     views,
     diagnostics: [
+      ...(refusal === undefined ? [] : [refusal]),
       ...(noteAt === undefined
         ? []
         : [
@@ -446,7 +586,9 @@ export const withLando3Versions = (
           ]),
       ...(namedAt === undefined
         ? []
-        : notes.map((text) => recipeSetting({ kind: "needs-review", ...text, occurrence: namedAt }))),
+        : notes.map(({ message, remediation }) =>
+            recipeSetting({ kind: "needs-review", message, remediation, occurrence: namedAt }),
+          )),
     ],
   };
 };
@@ -455,17 +597,18 @@ export const withLando3Versions = (
 export const configSettingOf =
   (
     folded: readonly LegacyPrefixView[],
-    establishedId: string | undefined,
+    established: AppRecipe | undefined,
     recipeOptions: Lando3TranslatorPorts["recipeOptions"],
   ): SourceMoves["configSetting"] =>
   ([_config, key, ...rest]) => {
-    const recipeId = lastRecipe(folded, establishedId);
-    if (recipeId === undefined || typeof key !== "string") return undefined;
+    const recipe = lastRecipe(folded, established);
+    if (recipe === undefined || typeof key !== "string") return undefined;
+    const { recipeId, lando3Id } = recipe;
     const option = configOption(recipeId, key, recipeOptions.get(recipeId)?.optionTypes ?? {});
     if (option !== undefined) return { target: ["recipe", "options", option, ...rest], depth: 1 };
     const depth = key === "config" ? 3 : 2;
     const name = key === "config" ? `config.${rest[0]}` : key;
-    const keys = CONFIG_KEYS[recipeId] ?? {};
+    const keys = CONFIG_KEYS[lando3Id] ?? {};
     const setting = Object.hasOwn(keys, name) ? keys[name] : undefined;
     return setting !== undefined && "path" in setting
       ? { target: [...setting.path, ...rest.slice(depth - 2)], depth }
@@ -475,25 +618,26 @@ export const configSettingOf =
 /** Each view with its recipe's `config` settings merged under the sections the author wrote. */
 export const withConfigSettings = (
   folded: readonly LegacyPrefixView[],
-  establishedId: string | undefined,
+  established: AppRecipe | undefined,
   recipeOptions: Lando3TranslatorPorts["recipeOptions"],
 ): {
   readonly views: readonly LegacyPrefixView[];
   readonly diagnostics: readonly ConfigTranslateDiagnostic[];
 } => {
   const diagnostics: ConfigTranslateDiagnostic[] = [];
-  const recipeId = lastRecipe(folded, establishedId);
-  if (recipeId === undefined) return { views: folded, diagnostics };
+  const recipe = lastRecipe(folded, established);
+  if (recipe === undefined) return { views: folded, diagnostics };
+  const { recipeId, lando3Id } = recipe;
   const options = recipeOptions.get(recipeId)?.optionTypes ?? {};
   const views = folded.map((view) => {
     const settings =
-      view.config === undefined ? undefined : settingsOf(view.config, { recipeId, options }, diagnostics);
+      view.config === undefined ? undefined : settingsOf(view.config, { ...recipe, options }, diagnostics);
     const under = (above: LegacyPrefixView, added: MergedLegacyValue | undefined): LegacyPrefixView =>
       added === undefined ? above : { ...above, merged: withSettings(above.merged, added) };
     const settled = under(view, settings);
     // Over an app already on this recipe, its files hold all of this, whatever it is.
-    return recipeId !== establishedId
-      ? under(settled, recipeDefaults(settled, recipeId, diagnostics))
+    return lando3Id !== established?.lando3Id
+      ? under(settled, recipeDefaults(settled, lando3Id, diagnostics))
       : settled;
   });
   return { views, diagnostics };

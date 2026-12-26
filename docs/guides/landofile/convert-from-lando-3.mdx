@@ -140,6 +140,8 @@ A Lando 3 recipe name becomes the matching bundled Lando 4 recipe block, and any
 | Lando 3 recipe | Lando 4 recipe |
 | --- | --- |
 | `drupal11` | `drupal` (with `drupal: "11"` pinned) |
+| `drupal7`, `drupal9`, `drupal10` | `lamp` with a `drush` task. See [Drupal 7 to 10](#drupal-7-to-10) |
+| `drupal8` | The same, but only on PHP 8.1 or later |
 | `wordpress` | `wordpress` |
 | `lamp` | `lamp` |
 | `lemp` | `lemp` |
@@ -195,7 +197,29 @@ Relative Lando 3 webroots carry over unchanged: `webroot: web` stays `web`. A le
 
 For Tomcat, conversion sets Lando 4 `webroot` to `<webroot>/webapps/ROOT` (`webapps/ROOT` when Lando 3 used the default), matching the path Lando 3 served at `/`. It reports that other webapps or WAR files under `webapps/` are not deployed.
 
-Hosting-platform recipes (`pantheon`, `platformsh`, `upsun`, `lagoon`, `acquia`), `drupal7` through `drupal10`, and any recipe Lando 4 does not bundle are rejected. The preview is empty, `--write` refuses, and your files do not change. Keep those apps on Lando 3 or replace the recipe with explicit v4 services first.
+Hosting-platform recipes (`pantheon`, `platformsh`, `upsun`, `lagoon`, `acquia`), `drupal6`, and any other recipe Lando 4 does not bundle are rejected. The preview is empty, `--write` refuses, and your files do not change. Keep those apps on Lando 3 or replace the recipe with explicit v4 services first.
+
+### Drupal 7 to 10
+
+The Lando 4 `drupal` recipe starts at Drupal 11, so older sites convert to `lamp`, with the same web root and database login as before and `lando drush`. PHP moves only when it has to:
+
+| Lando 3 recipe | PHP in Lando 3 | PHP in Lando 4 | What the site needs |
+| --- | --- | --- | --- |
+| `drupal7` | 7.4 | 8.1 | Drupal 7.92 or later |
+| `drupal8` | 7.3 | None that works | An upgrade to Drupal 9.4 or later |
+| `drupal9` | 8.0 | 8.1 | Drupal 9.4 or later |
+| `drupal10` | 8.1 | 8.1 | Nothing |
+
+Update an older site in Lando 3 before you convert. Drupal 8 doesn't run on PHP 8, so conversion stops for `recipe: drupal8` and changes no files. Once the upgraded site runs on PHP 8.1 in Lando 3, with `php: "8.1"` under `config`, it converts.
+
+`lando drush` runs the Drush in your project, `vendor/bin/drush`. Lando 3 installed Drush 8 itself for `drupal7` and `drupal8`, so those projects may not have one. After the first start, add it to a Drupal 7 site from the app directory:
+
+```sh
+lando composer require --no-security-blocking drush/drush:~8.5
+lando drush status
+```
+
+Drush 8 is the last version for Drupal 7. It needs old Symfony packages with known security advisories, and Composer refuses to install those without `--no-security-blocking`. For an upgraded site, run `lando composer require drush/drush` instead. If a `drupal7` file names a version under `config.drush`, the note gives the command for that one.
 
 ### Recipe options stay live
 
@@ -389,7 +413,8 @@ Nothing falls through silently. When a key has both a supported form and a rejec
 | `api: 4` remote `image.context` source, such as an `https://` URL or `git@host:repo` | `unsupported`. Lando 4 doesn't fetch remote build contexts. For a git repository the image build needs, `sources:` on a `build.artifact` step copies it into the image; that isn't a drop-in replacement for a remote Dockerfile context. See [Copy a repository into the image](../services/build-steps.mdx#copy-a-repository-into-the-image) | Yes |
 | Compose `tty`, `stdin_open`, `links`, `network_mode`, or `container_name`; Varnish with several backends; Elasticsearch or OpenSearch `plugins` | `unsupported` | Yes |
 | `lando pull`, `lando push`, or `lando share` in a command | `unsupported` | Yes |
-| Hosting-platform recipes, `drupal7` through `drupal10`, and unbundled recipes | Rejected with `ConfigTranslateError` | Yes |
+| `drupal8` on PHP 7 | `unsupported`. See [Drupal 7 to 10](#drupal-7-to-10) | Yes |
+| Hosting-platform recipes, `drupal6`, and unbundled recipes | Rejected with `ConfigTranslateError` | Yes |
 
 The versions that convert are exactly the ones listed in [Service type versions](../../reference/service-types.mdx). Lando 4 never builds an image for a version it doesn't ship. Bump the version in your Lando 3 file first, check the app still works on Lando 3, then convert.
 
@@ -441,7 +466,7 @@ A converted app starts on Lando 4's terms in a few places. Most need nothing fro
 
 These can need a change in your project:
 
-- **`LANDO_INFO`.** App code can't read it, and `settings.php` and `wp-config.php` often do. Write the values out: the host is the service's name, such as `database`, and the user, password, and database name are under `services.database.creds` in the converted file. The `LANDO_DB_*` variables hold the same login, but Lando 4 sets them only in the database's own container. A `drupal11`, `backdrop`, or `wordpress` app gets a `needs-review` note.
+- **`LANDO_INFO`.** App code can't read it, and `settings.php` and `wp-config.php` often do. Write the values out: the host is the service's name, such as `database`, and the user, password, and database name are under `services.database.creds` in the converted file. The `LANDO_DB_*` variables hold the same login, but Lando 4 sets them only in the database's own container. A `drupal7` through `drupal11`, `backdrop`, or `wordpress` app gets a `needs-review` note.
 - **`LANDO_MOUNT` and Lando 3's Composer variables.** Lando 4 doesn't set `LANDO_MOUNT`. Write `/app`. It doesn't set `COMPOSER_ALLOW_SUPERUSER` or `COMPOSER_MEMORY_LIMIT` either; add one under `services.appserver.environment` if a script needs it.
 - **Laravel's `.env`.** Lando 4 writes the app's database settings into `.env` at each start, with a `needs-review` note. To keep Lando out of the file, set `services.appserver.dotenv` to `!reset` in `.lando.local.yml`.
 - **Laravel's `node` service.** Lando 4's recipe builds front-end assets there. If you don't, delete the service and its tasks from the converted file.
@@ -669,7 +694,7 @@ When Lando leaves the file alone and can still convert it, it prints the command
 lando app:config:translate --from lando3 --file .lando.local.yml --write
 ```
 
-Your file can switch the app to a different recipe only from a recipe with no optional services, such as `lemp` to `lamp`. From others, such as `lamp` to `lemp`, Lando stops. Remove the `recipe:` line, or create the other app with `lando init --recipe <recipe>`.
+Your file can switch the app to a different recipe only from a recipe with no optional services, such as `lemp` to `lamp`. From others, such as `lamp` to `lemp`, Lando stops. Remove the `recipe:` line, or create the other app with `lando init --recipe <recipe>`. `lamp` and `drupal7` to `drupal10` all run as `lamp`, so your file can name any of them over another. The PHP version stays, and a note says so when the recipe you name would get another one.
 
 An explicit service value still takes precedence over a recipe option. If Lando reports that a value no longer follows the option, remove the override to use the recipe setting. Review the preview before writing, especially if the bundled recipe definition has changed or a retained Composer pin isn't supported by the new PHP version.
 
@@ -783,6 +808,24 @@ Every `lando` app command (`info`, `start`, `exec`, `app:config:lint`) fails the
       <Verify command={`lando app:config --format=json --jq '.result.landofile.services | [.appserver.webroot, .web.webroot, .database.type, .appserver.xdebug, .appserver.configFiles.php]'`} expect={{ stdout: { regex: "^\\[\"web\",\"web\",\"mysql:8\\.0\",true,\"[^\"]*conf/php\\.ini\"\\]\\n$" } }} />
     </Step>
     <Step name="recipe-config-cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="drupal7-drush-live" layer="e2e" timeout={600000} render={false} reason="A converted Drupal 7 app starts on PHP 8.1, and the command its note gives installs a Drush that runs there">
+    <Step name="convert-and-start-drupal7">
+      <Run command={`lando bun -e 'await Bun.write(".lando.yml", "name: convert-drupal7\\nrecipe: drupal7\\n"); await Bun.write("index.php", "<?php echo PHP_VERSION;")'`} />
+      <Run command="lando app:config:translate --from lando3 --write --format=json" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="add-drush-8">
+      <Verify command="lando drush status" expectExit={1} />
+      <Run command="lando composer require --no-security-blocking drush/drush:~8.5" />
+      <Run command="lando drush status" />
+      <Verify command="lando drush status --format=json" expect={{ stdout: { regex: "drush-version[^\\n]*8\\.5\\." } }} />
+    </Step>
+    <Step name="drupal7-cleanup">
+      <Run command="lando destroy -y" />
       <Cleanup />
     </Step>
   </Scenario>
