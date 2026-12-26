@@ -33,6 +33,37 @@ test("seed failure persists quarantine and refuses another claim", async () => {
   expect(await Effect.runPromise(state.begin("retry"))).toBe(false);
 });
 
+test.each([
+  ["mysql:8.4", "1\n", "8.4"],
+  ["mariadb:10.11", "1\n", "10.11-MariaDB"],
+  ["mariadb:10.11", "0\n1\n", "10.11-MariaDB"],
+  ["mysql:8.4", "warning 0\n", "8.4"],
+  ["postgres:16", "1\n", "16.6"],
+  ["postgres:16", "0\n1\n", "16.6"],
+])("%s refuses a seed when the locked routine check reports %j", async (type, stdout, version) => {
+  const harness = setup(type, version);
+  const result = await Effect.runPromise(
+    executeDbCommand(
+      {
+        ...harness.deps,
+        exec: (service, command, env) =>
+          harness.lifecycle().includes("lock") &&
+          /information_schema\.routines|pg_catalog\.pg_proc/iu.test(command.join(" "))
+            ? sqlResult({ exitCode: 0, stdout, stderr: "" })
+            : harness.deps.exec(service, command, env),
+      },
+      input,
+    ).pipe(Effect.result),
+  );
+
+  expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "SqlSeedStateError", status: "fresh" } });
+  expect(harness.transfers()).toEqual([]);
+  const volume = await Effect.runPromise(harness.deps.inspectVolume("database", "sql-app_database_data"));
+  if (!volume?.identity) throw new Error("fixture identity missing");
+  const state = await Effect.runPromise(harness.deps.initialization(volume.identity));
+  expect((await Effect.runPromise(state.read))?.state._tag).toBe("fresh");
+});
+
 test("zero tables do not authorize seeding when shared state is absent", async () => {
   const harness = setup();
   const deps = {
@@ -148,8 +179,7 @@ test.each([
       harness.deps.resume(...args).pipe(Effect.tap(() => Effect.sync(() => steps.push("resume")))),
     exec: (...args: Parameters<typeof harness.deps.exec>) => {
       const [, command] = args;
-      if (!steps.includes("resume") || !/COUNT\(\*\)|information_schema/u.test(command.join(" ")))
-        return harness.deps.exec(...args);
+      if (!steps.includes("resume") || !command.includes("SELECT 1")) return harness.deps.exec(...args);
       if (notReady > 0) {
         notReady -= 1;
         steps.push("not-ready");

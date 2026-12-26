@@ -21,7 +21,7 @@ test.each([{ action: "import" as const }, { action: "seed" as const }])(
         {
           ...harness.deps,
           exec: (service, command, env) =>
-            command.some((argument) => argument.includes("COUNT(*)"))
+            command.some((argument) => argument.includes("information_schema.tables"))
               ? sqlResult({
                   exitCode: 23,
                   stdout: "PRIVATE COUNT PAYLOAD",

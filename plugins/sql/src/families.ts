@@ -229,22 +229,40 @@ export const loadCommand = (
   }
 };
 
+// Keep the catalog lookup by schema, but don't let a case-insensitive metadata collation
+// match a different database on a server where schema names are case-sensitive.
+const mysqlHasObject = (kind: "table" | "routine" | "event") =>
+  `EXISTS (SELECT 1 FROM information_schema.${kind}s WHERE ${kind}_schema=DATABASE() ` +
+  `AND (@@lower_case_table_names <> 0 OR ${kind}_schema=CAST(DATABASE() AS BINARY)))`;
+
+const MYSQL_OCCUPANCY_QUERY =
+  `SELECT ${mysqlHasObject("table")} OR ${mysqlHasObject("routine")} OR ${mysqlHasObject("event")} ` +
+  "FROM DUAL WHERE DATABASE() IS NOT NULL";
+
+// Object OIDs are local to each catalog. Match both parts of the address when
+// excluding extension members, even when the extension lives in a user schema.
+const POSTGRES_OCCUPANCY_QUERY = `SELECT EXISTS (
+  SELECT 1 FROM (
+    SELECT 'pg_catalog.pg_class'::regclass AS classid, oid AS objid, relnamespace AS nsp
+    FROM pg_catalog.pg_class WHERE relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+    UNION ALL
+    SELECT 'pg_catalog.pg_proc'::regclass, oid, pronamespace FROM pg_catalog.pg_proc
+  ) obj
+  JOIN pg_catalog.pg_namespace n ON n.oid = obj.nsp
+  WHERE n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
+    AND NOT EXISTS (
+      SELECT 1 FROM pg_catalog.pg_depend d
+      WHERE d.classid = obj.classid AND d.objid = obj.objid AND d.deptype = 'e'
+    )
+)::int`;
+
 export const countCommand = (family: SqlFamily, creds: SqlCommandCreds): ReadonlyArray<string> => {
   switch (family) {
     case "mysql":
     case "mariadb":
-      return mysqlClient(family, creds, [
-        "-D",
-        creds.database,
-        "-N",
-        "-e",
-        "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_type='BASE TABLE'",
-      ]);
+      return mysqlClient(family, creds, ["-D", creds.database, "-N", "-e", MYSQL_OCCUPANCY_QUERY]);
     case "postgres":
-      return postgresClient(creds, [
-        "-tAc",
-        "SELECT COUNT(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S') AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_' AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d WHERE d.classid = 'pg_catalog.pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')",
-      ]);
+      return postgresClient(creds, ["-tAc", POSTGRES_OCCUPANCY_QUERY]);
     case "mongodb":
       return mongoShell("db.getCollectionNames().length");
     case "mssql":
@@ -256,6 +274,21 @@ export const countCommand = (family: SqlFamily, creds: SqlCommandCreds): Readonl
         "-h",
         "-1",
       ]);
+    default:
+      return assertNever(family);
+  }
+};
+
+export const readinessCommand = (family: SqlFamily, creds: SqlCommandCreds): ReadonlyArray<string> => {
+  switch (family) {
+    case "mysql":
+    case "mariadb":
+      return mysqlClient(family, creds, ["-D", creds.database, "-N", "-e", "SELECT 1"]);
+    case "postgres":
+      return postgresClient(creds, ["-tAc", "SELECT 1"]);
+    case "mongodb":
+    case "mssql":
+      return countCommand(family, creds);
     default:
       return assertNever(family);
   }

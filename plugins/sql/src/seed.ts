@@ -67,7 +67,7 @@ export const executeSeed = Effect.fn("Sql.seed")(function* (
     env: input.env,
     secrets: input.secrets,
   });
-  const count = parseCount(counted.stdout);
+  const count = parseCount(input.family, counted.stdout);
   if (count !== 0) {
     return yield* Effect.fail(reject(status));
   }

@@ -33,7 +33,7 @@ A command that can delete or overwrite data you would miss asks first. `lando de
 lando destroy --yes
 ```
 
-Some commands ask on every run. Others ask only after they find something to delete: `lando poweroff` asks when scratch apps exist, `lando plugin:remove` when the plugin is installed, `lando snapshots:gc --prune` when it found orphaned snapshots, `lando db:import` when the database has tables, and `lando global:rebuild` when it would replace containers. A run with nothing to delete finishes without a question.
+Some commands ask on every run. Others ask only after they find something to delete: `lando poweroff` asks when scratch apps exist, `lando plugin:remove` when the plugin is installed, `lando snapshots:gc --prune` when it found orphaned snapshots, and `lando global:rebuild` when it would replace containers. [`lando db:import`](../tooling/db-import-export.mdx#confirm-destructive-work) skips the question only for a file going into a server database that Lando can confirm is empty.
 
 `--yes` answers the question and nothing else. It never widens what a command deletes: flags such as `--purge` and `--prune` still choose that. `--no-interactive` isn't an answer either. `lando pull --no-interactive` without `--yes` fails before it transfers anything, and `lando rebuild --no-interactive` fails before it stops a service.
 

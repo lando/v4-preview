@@ -88,7 +88,7 @@ test("shares one scoped memo across count, version, readiness retries and import
     environmentResolver,
     exec: (service: string, command: readonly string[], env?: Readonly<Record<string, string>>) => {
       commands.push({ command, ...(env === undefined ? {} : { env }) });
-      if (initialCount && command.some((argument) => argument.includes("COUNT(*)"))) {
+      if (initialCount && command.some((argument) => argument.includes("pg_catalog.pg_class"))) {
         initialCount = false;
         return sqlResult({ exitCode: 0, stdout: "0", stderr: "" });
       }

@@ -577,7 +577,7 @@ test("stopped snapshot registers the target before readiness and reuses it for v
       { action: "snapshot" },
     ),
   );
-  expect(commands[0]?.join(" ")).toContain("SELECT COUNT(*)");
+  expect(commands[0]).toContain("SELECT 1");
   expect(commands[1]?.join(" ")).toContain("SELECT VERSION()");
   expect(values.reads).toEqual(["APP"]);
   expect(values.environments.filter((environment) => "credential0" in environment)).toHaveLength(1);
