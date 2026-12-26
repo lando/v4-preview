@@ -190,17 +190,22 @@ test("private owner borrows existing minimal services, rejects ungranted paths, 
         yield* Effect.forkScoped(owner.handle.invoke({ name: "park" }, "park"));
         yield* Deferred.await(owner.ready);
         const close = yield* Effect.forkScoped(Scope.close(scope, Exit.void));
-        yield* Deferred.await(owner.finalizing);
-        expect(lifecycle).toEqual(["runtime-acquired"]);
-        yield* Deferred.succeed(owner.release, undefined);
+        const expectClosed = Effect.gen(function* () {
+          expect(yield* Effect.flip(owner.handle.invoke({ name: "late" }, "failure"))).toMatchObject({
+            _tag: "ExecutionSessionClosedError",
+          });
+          expect(yield* Effect.flip(owner.handle.observations)).toMatchObject({
+            _tag: "ExecutionSessionClosedError",
+          });
+        });
+        yield* Effect.gen(function* () {
+          yield* Deferred.await(owner.finalizing);
+          expect(lifecycle).toEqual(["runtime-acquired"]);
+          yield* expectClosed;
+        }).pipe(Effect.ensuring(Deferred.succeed(owner.release, undefined)));
         yield* Fiber.join(close);
-        expect(yield* Effect.flip(owner.handle.observations)).toMatchObject({
-          _tag: "ExecutionSessionClosedError",
-        });
         expect(lifecycle).toEqual(["runtime-acquired", "invocation-finalized", "runtime-released"]);
-        expect(yield* Effect.flip(owner.handle.invoke({ name: "failure" }, "failure"))).toMatchObject({
-          _tag: "ExecutionSessionClosedError",
-        });
+        yield* expectClosed;
       }),
     ),
   );
