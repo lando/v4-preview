@@ -8,7 +8,7 @@ import { MARIADB_VERSIONS } from "./mariadb.ts";
 import { mongodbServiceType } from "./mongodb.ts";
 import { MYSQL_VERSIONS } from "./mysql.ts";
 import { phpDbClientBuildStepsForSources } from "./php-db-client-sources.ts";
-import { POSTGRES_VERSIONS } from "./postgres.ts";
+import { POSTGRES_DEFAULT_VERSION, POSTGRES_VERSIONS } from "./postgres.ts";
 
 export { PHP_MONGOSH_RELEASE } from "./php-db-client-sources.ts";
 
@@ -32,7 +32,7 @@ export const PHP_DB_CLIENT_VERSIONS = {
 export const PHP_DB_CLIENT_DEFAULTS = {
   mysql: "8.0",
   mariadb: "11.4",
-  postgres: "16",
+  postgres: POSTGRES_DEFAULT_VERSION,
   mongodb: "7",
 } as const;
 

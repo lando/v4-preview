@@ -67,9 +67,9 @@ Each prints `200`. Anything else means Drupal didn't render the page, so check `
 | `database` | `type: mariadb:11.4` |
 | Tooling | `lando drush`, `lando dr`, `lando composer`, `lando phpcs`, `lando phpcbf`, `lando phpstan`, and `lando drupal-cms-install` on `appserver`, plus `lando mariadb` from the database service |
 
-Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass `--answer=php=8.6`, `--answer=webserver=nginx`, `--answer=database=mysql:8.0`, `--answer=database=postgres:16`, or `--answer=database=postgres:18` when you want those instead. After init, set the same option under `recipe.options` in `.lando.yml` and restart; see [Change recipe options after init](./recipe-options.mdx).
+Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass `--answer=php=8.6`, `--answer=webserver=nginx`, `--answer=database=mysql:8.0`, or `--answer=database=postgres:18` when you want those instead. The `database` option offers MariaDB 10.11, 11.4, and 11.8, MySQL 8.0, 8.4, and 9.7, and PostgreSQL 16 through 19. After init, set the same option under `recipe.options` in `.lando.yml` and restart; see [Change recipe options after init](./recipe-options.mdx).
 
-Nginx answers add an `edge` service in front of `appserver` (`via: fpm`). Both webserver choices set `uploadDirs: [sites/*/files]` on the service serving PHP to keep code out of Drupal's uploads. For `mysql:8.0`, use `lando mysql` instead of `lando mariadb`. For a PostgreSQL choice, use `lando psql` instead of `lando mariadb`.
+Nginx answers add an `edge` service in front of `appserver` (`via: fpm`). Both webserver choices set `uploadDirs: [sites/*/files]` on the service serving PHP to keep code out of Drupal's uploads. For MySQL, use `lando mysql` instead of `lando mariadb`. For a PostgreSQL choice, use `lando psql` instead of `lando mariadb`.
 
 Scaffold creates Drupal CMS in a private staging directory. Git is installed automatically in `appserver`. A first-priority package repository pins the upstream SVG Image security patch from [merge request 65](https://git.drupalcode.org/project/svg_image/-/merge_requests/65) at commit `c788b1e2f2be29f62c9812b2b0558472afa61d6d`. The declared `3.x-dev` build uses the fixed `enshrined/svg-sanitize` 1.0 release; it does not claim to be a tagged SVG Image release or disable security checks.
 
@@ -77,7 +77,7 @@ It also requires the `drupal_cms_starter` recipe that install uses, since `drupa
 
 ## Connect Drupal to the database
 
-`lando drupal-cms-install` writes these into `<webroot>/sites/default/settings.php`, or `web/sites/default/settings.php` with the default webroot. Use the same values when you bring an existing project's settings. They cover MariaDB and `mysql:8.0` answers:
+`lando drupal-cms-install` writes these into `<webroot>/sites/default/settings.php`, or `web/sites/default/settings.php` with the default webroot. Use the same values when you bring an existing project's settings. They cover MariaDB and MySQL answers:
 
 | Setting | Value |
 | --- | --- |
@@ -268,20 +268,20 @@ lando exec appserver -- php -v
   <Scenario id="nginx-postgres" render>
     <Step name="init">
       <Variable name="appName" value="drupal-cms-nginx" display="drupal-cms-nginx" />
-      <Run command="lando init --recipe drupal-cms --name={{appName}} --yes --answer=php=8.6 --answer=webserver=nginx --answer=database=postgres:16 --answer=composer=2 --answer=webroot=docroot" />
+      <Run command="lando init --recipe drupal-cms --name={{appName}} --yes --answer=php=8.6 --answer=webserver=nginx --answer=database=postgres:18 --answer=composer=2 --answer=webroot=docroot" />
     </Step>
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.6\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"via\":\\s*\"fpm\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"nginx\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"postgres:16\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"postgres:18\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "LANDO_DRUPAL_CMS_DB_URL" } }} />
     </Step>
   </Scenario>
   <Scenario id="serve-docroot" layer="e2e" timeout={1200000} tags={["@smoke"]} render={false} reason="Install and serve Drupal CMS from its chosen webroot">
     <Step name="start">
-      <Run command="lando init --recipe drupal-cms --name=cms-docroot --yes --answer=webroot=docroot --answer=webserver=nginx --answer=database=postgres:16" />
+      <Run command="lando init --recipe drupal-cms --name=cms-docroot --yes --answer=webroot=docroot --answer=webserver=nginx --answer=database=postgres:18" />
       <Run command="lando start" />
       <Verify command="lando exec appserver -- test -f docroot/index.php" />
     </Step>

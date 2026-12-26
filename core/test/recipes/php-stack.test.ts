@@ -115,7 +115,7 @@ describe("compiled PHP source behavior", () => {
   });
   test("keeps each framework's database default", () => {
     expect(bundledRecipe("laravel").snapshot.defaults.database).toBe("mariadb:11.4");
-    expect(bundledRecipe("symfony").snapshot.defaults.database).toBe("postgres:16");
+    expect(bundledRecipe("symfony").snapshot.defaults.database).toBe("postgres:18");
   });
 });
 
@@ -145,6 +145,10 @@ describe("PHP database choices", () => {
     }
     check("laravel", [...maria, ...postgres, "sqlite", ...mysql]);
     check("symfony", [...maria, ...postgres, ...mysql]);
+    // Drupal 11, which these recipes install by default, needs PostgreSQL 16 or newer.
+    for (const recipe of ["drupal", "drupal-cms", "drupal-contrib"]) {
+      check(recipe, [...maria, ...mysql, "postgres:16", "postgres:17", "postgres:18", "postgres:19"]);
+    }
   });
 
   test.each([

@@ -1,4 +1,5 @@
 import type { RecipeConfigLayer, RecipeSourceOption } from "@lando/sdk/schema";
+import { drupalDatabases } from "./drupal-majors.ts";
 import { defaultRoutes } from "./source-web.ts";
 
 export const SUPPORTED_RECIPE_PHP_VERSIONS = ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"] as const;
@@ -86,7 +87,7 @@ export const drupalOptions = {
     prompt: { message: "Web server" },
   },
   database: {
-    type: { kind: "enum", values: ["mariadb:11.4", "mysql:8.0", "postgres:16", "postgres:18"] },
+    type: { kind: "enum", values: drupalDatabases },
     default: "mariadb:11.4",
     prompt: { message: "Database" },
   },

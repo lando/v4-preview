@@ -15,7 +15,7 @@ cd symfony-demo
 lando start
 ```
 
-The named init creates `symfony-demo/` and writes only `.lando.yml` there. Change into it before app commands. `--yes` keeps PHP 8.5, PostgreSQL 16, Composer 2, webroot `public`, and no Redis. Apache is up after start. Drop a Symfony app in so `bin/console` exists.
+The named init creates `symfony-demo/` and writes only `.lando.yml` there. Change into it before app commands. `--yes` keeps PHP 8.5, PostgreSQL 18, Composer 2, webroot `public`, and no Redis. Apache is up after start. Drop a Symfony app in so `bin/console` exists.
 
 Default PHP is 8.5, so `symfony new` / `symfony/skeleton` can install the current 8.x line. Pass `--answer=php=8.3` if you want the 7.4 LTS line.
 
@@ -44,7 +44,7 @@ lando psql
 | Piece | What you get |
 | --- | --- |
 | `appserver` | `php:8.5`, `framework: symfony`, webroot `public`, Composer `2`, Apache on port `80`, depends on `database`, gets `DATABASE_URL` |
-| `database` | `type: postgres:16` |
+| `database` | `type: postgres:18` |
 | `cache` (optional) | `type: redis` with `--answer=redis=true`, plus phpredis and `REDIS_URL` on `appserver` |
 | Tooling | `lando console` (`php bin/console` from the app root, wherever you run it) and `lando composer` on `appserver` |
 
@@ -63,7 +63,7 @@ Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests r
     <Step name="confirm-defaults">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.5\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"postgres:16\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"postgres:18\"" } }} />
       <Verify command={`lando app:config --jq '.result.landofile.services | [has("cache"), (.appserver.environment | has("REDIS_URL"))] | map(tostring) | join(",")'`} expect={{ stdout: "false,false\n" }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"console\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
       <Verify command="lando help composer --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"appserver\"[\\s\\S]*\"program\":\\s*\"composer\"" } }} />
@@ -181,7 +181,7 @@ yield* context.runCli("lando destroy -y");
 
 | Variable | Postgres default | With `--answer=database=mariadb:11.4` |
 | --- | --- | --- |
-| `DATABASE_URL` | `postgresql://lando:<password>@database:5432/symfony-demo?serverVersion=16&charset=utf8` | `mysql://lando:lando@database:3306/symfony-demo?serverVersion=11.4.0-MariaDB&charset=utf8mb4` |
+| `DATABASE_URL` | `postgresql://lando:<password>@database:5432/symfony-demo?serverVersion=18&charset=utf8` | `mysql://lando:lando@database:3306/symfony-demo?serverVersion=11.4.0-MariaDB&charset=utf8mb4` |
 
 The minimal `symfony/skeleton` project does not include Doctrine. From the app root, install the ORM pack before using Doctrine configuration or commands:
 
@@ -191,7 +191,7 @@ lando composer require symfony/orm-pack
 
 Doctrine reads `DATABASE_URL`, so its `config/packages/doctrine.yaml` can use the injected connection settings. Symfony's Dotenv never overrides a real environment variable, so the injected value wins over whatever `.env` ships with. Leave the `DATABASE_URL` line in `.env` alone or delete it; either way `appserver` uses Lando's.
 
-Do not paste the Postgres password into `.env.local`. The Landofile fills it from the database service's resolved credentials, so it follows an authored `creds:` block and survives a rebuild. `lando info` shows the user and database name and redacts the password. `lando exec appserver -- printenv DATABASE_URL` masks the user and password in what it prints, so the Postgres default shows as `postgresql://[redacted]@database:5432/symfony-demo?serverVersion=16&charset=utf8`. Symfony inside `appserver` still gets the real value.
+Do not paste the Postgres password into `.env.local`. The Landofile fills it from the database service's resolved credentials, so it follows an authored `creds:` block and survives a rebuild. `lando info` shows the user and database name and redacts the password. `lando exec appserver -- printenv DATABASE_URL` masks the user and password in what it prints, so the Postgres default shows as `postgresql://[redacted]@database:5432/symfony-demo?serverVersion=18&charset=utf8`. Symfony inside `appserver` still gets the real value.
 
 ## Use Redis
 

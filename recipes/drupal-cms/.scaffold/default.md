@@ -81,7 +81,7 @@ To choose a different stack, use this initialization command instead of the
 default one above. Run it from the parent directory, not inside the app:
 
 ```sh
-lando init --recipe drupal-cms --name=my-drupal-cms-app --yes --answer=php=8.6 --answer=webserver=nginx --answer=database=postgres:16 --answer=composer=2
+lando init --recipe drupal-cms --name=my-drupal-cms-app --yes --answer=php=8.6 --answer=webserver=nginx --answer=database=postgres:18 --answer=composer=2
 ```
 
 Run that optional command from the parent directory, then `cd my-drupal-cms-app` before `lando start`.
@@ -119,7 +119,7 @@ lando drush --version
 ## 5. init
 
 ```bash
-lando init --recipe drupal-cms --name=my-drupal-cms-nginx --yes --answer=php=8.6 --answer=webserver=nginx --answer=database=postgres:16 --answer=composer=2 --answer=webroot=docroot
+lando init --recipe drupal-cms --name=my-drupal-cms-nginx --yes --answer=php=8.6 --answer=webserver=nginx --answer=database=postgres:18 --answer=composer=2 --answer=webroot=docroot
 ```
 
 ## 6. inspect

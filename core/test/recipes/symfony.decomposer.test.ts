@@ -15,7 +15,7 @@ const {
 
 const defaults = {
   php: DEFAULT_PHP_VERSION,
-  database: "postgres:16",
+  database: "postgres:18",
   composer: "2",
   webroot: "public",
   redis: false,
