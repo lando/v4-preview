@@ -2,9 +2,14 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  SchemaDeclarationInputAnnotationId,
+  redactValueWithPolicy,
+  structuralRedaction,
+} from "@lando/sdk/command-result";
 import { override, withValueOrigins } from "@lando/sdk/landofile";
-import { AbsolutePath } from "@lando/sdk/schema";
-import { Effect } from "effect";
+import { AbsolutePath, LandofileShape } from "@lando/sdk/schema";
+import { SchemaAST as AST, Effect, type Schema } from "effect";
 import {
   authoredLiteralAt,
   authoredSourceDocument,
@@ -203,6 +208,105 @@ test.each([
     }),
   );
   expect([...committedSensitiveLiterals(prepared.value, prepared.provenance)]).toEqual([...committed]);
+});
+
+test("a name the author gives a task, package, or alias does not make its text a secret", () => {
+  const definitions = {
+    tooling: {
+      "reset-password": "sleep",
+      "login-token": override("drush uli"),
+      seed: { password: "nested" },
+    },
+    commandAliases: { custom: { token: "app:info" } },
+    services: {
+      web: { globals: { "auth-token": "^4.2.1" }, composer: { packages: { "acme/token": "^2.0" } } },
+    },
+  };
+  const values = (document: unknown) =>
+    Array.from(sensitiveLandofileOccurrences(document), ({ value }) => value);
+  expect(values(definitions)).toEqual(["nested"]);
+  expect(values({ variants: [{ config: definitions }] })).toEqual(["nested"]);
+  expect(values({ "x-data": { tooling: { password: "kept" } }, token: "top" })).toEqual(["kept", "top"]);
+});
+
+/** Every map in a schema, as a path to one of its entries. */
+const mapEntries = (root: Schema.Top): ReadonlySet<string> => {
+  const found = new Set<string>();
+  const seen = new Set<string>();
+  const ids = new Map<AST.AST, number>();
+  const members = (ast: AST.AST): readonly AST.AST[] => {
+    if (ast.encoding !== undefined) return members(AST.toEncoded(ast));
+    if (AST.isSuspend(ast)) return members(ast.thunk());
+    if (AST.isUnion(ast)) return ast.types.flatMap(members);
+    const input = ast.annotations?.[SchemaDeclarationInputAnnotationId];
+    return AST.isAST(input) ? members(input) : [ast];
+  };
+  const walk = (ast: AST.AST, path: readonly string[]): void => {
+    if (path.length > 6) return;
+    for (const member of members(ast)) {
+      ids.set(member, ids.get(member) ?? ids.size);
+      const visit = `${ids.get(member)} ${path.join(" ")}`;
+      if (seen.has(visit)) continue;
+      seen.add(visit);
+      if (AST.isArrays(member))
+        for (const item of [...member.elements, ...member.rest]) walk(item, [...path, "0"]);
+      if (!AST.isObjects(member)) continue;
+      for (const { name, type } of member.propertySignatures) walk(type, [...path, String(name)]);
+      for (const { parameter, type } of member.indexSignatures) {
+        const entry = [...path, AST.isTemplateLiteral(parameter) ? "x-auth-token" : "auth-token"];
+        found.add(JSON.stringify(entry));
+        walk(type, entry);
+      }
+    }
+  };
+  walk(root.ast, []);
+  return found;
+};
+
+test("text under a secret-looking key is collected exactly where the schema masks it", () => {
+  const maps = mapEntries(LandofileShape);
+  const policy = structuralRedaction(LandofileShape);
+  const readable: string[] = [];
+  const disagreeing = [...maps].filter((entry) => {
+    const path: readonly string[] = JSON.parse(entry);
+    const document = path.reduceRight<unknown>(
+      (value, key) => (key === "0" ? [value] : { [key]: value }),
+      "planted",
+    );
+    const shown = JSON.stringify(redactValueWithPolicy({ redactString: (text) => text }, policy, document));
+    if (shown.includes("planted")) readable.push(path.join("."));
+    return shown.includes("planted") === Array.from(sensitiveLandofileOccurrences(document)).length > 0;
+  });
+  expect(disagreeing).toEqual([]);
+  expect(readable.sort()).toEqual([
+    "commandAliases.custom.auth-token",
+    "recipe.services.auth-token",
+    "services.auth-token.composer.packages.auth-token",
+    "services.auth-token.extra_hosts.auth-token",
+    "services.auth-token.globals.auth-token",
+    "tooling.auth-token",
+  ]);
+  expect(maps.size).toBeGreaterThan(readable.length + 10);
+});
+
+test("build arguments are collected in both forms, and never as committed literals", async () => {
+  const build = (args: unknown) => ({ services: { web: { build: { context: ".", args } } } });
+  const args = { NPM_TOKEN: "a b private", MYSQL_PASS: "private-pass", TEAM: "ops" };
+  for (const document of [build(args), build(Object.entries(args).map((entry) => entry.join("=")))]) {
+    const values = Array.from(sensitiveLandofileOccurrences(document), ({ value }) => value);
+    expect(values).toEqual(["a b private", "private-pass"]);
+    const prepared = await Effect.runPromise(
+      authoredSourceDocument({
+        file: "/app/.lando.yml",
+        form: "yaml",
+        layer: "canonical",
+        document,
+        content: "",
+        digest: landofileSourceDigest(new Uint8Array()),
+      }),
+    );
+    expect([...committedSensitiveLiterals(prepared.value, prepared.provenance)]).toEqual([]);
+  }
 });
 
 test("a count of tokens is no sensitive occurrence, as a map or as a list", () => {

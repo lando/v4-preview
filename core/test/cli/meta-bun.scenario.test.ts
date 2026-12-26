@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import { createBufferedRendererIO } from "@lando/renderer/io";
-import { ProcessRunner } from "@lando/sdk/services";
+import { makePlainRenderer } from "@lando/renderer/runtime";
+import { ProcessRunner, Renderer } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 import { ChildOutput, makeChildOutputPolicy } from "../../src/cli/child-output.ts";
 import { metaBunSpec, metaXSpec } from "../../src/cli/command-specs/meta-basic.ts";
@@ -129,15 +130,15 @@ describe("meta:x command", () => {
         return { exitCode: 0 };
       }),
     );
-    const banners: string[] = [];
+    const io = createBufferedRendererIO();
     const result = await Effect.runPromise(
       metaX({
         spec: "prettier",
         argv: ["--write", "."],
         execPath: "/x/bun",
-        onBanner: (line) => banners.push(line),
       }).pipe(
         Effect.provideService(ProcessRunner, runner),
+        Effect.provideService(Renderer, makePlainRenderer(io)),
         Effect.provideService(
           ChildOutput,
           makeChildOutputPolicy({ native: true, stdin: true, stream: undefined }),
@@ -147,7 +148,7 @@ describe("meta:x command", () => {
     expect(result.exitCode).toBe(0);
     expect(result.spec).toBe("prettier");
     expect(seen[0]?.cmd).toEqual(["/x/bun", "x", "prettier", "--write", "."]);
-    expect(banners[0]).toBe("Running prettier");
+    expect(io.stderr()).toContain("Running prettier\n");
   });
 });
 

@@ -187,6 +187,7 @@ describe("appConfigExplain", () => {
       "  options:",
       "    api_token: named-value",
       "    pin_password: 12345",
+      "    max_tokens: 128000",
       '    composer: "2"',
       "    database: mariadb:11.4",
       "    name: explain-demo",
@@ -201,11 +202,12 @@ describe("appConfigExplain", () => {
       extra: "tooling:\n  seed:\n    service: appserver\n    cmd: echo named-value",
     }).replace(
       '    webroot: "{{ recipe.webroot }}"',
-      "    webroot:\n      API_TOKEN: site-value\n      cmd: npm run seed\n      note: named-value",
+      "    webroot:\n      API_TOKEN: site-value\n      cmd: npm run seed\n      note: named-value\n      maxTokens: 128000\n      input_tokens: 4096",
     );
     await withApp(content, async (cwd) => {
       // When
       const service = makeRedactionService();
+      await Effect.runPromise(service.registerValues(["128000"]));
       const value = await Effect.runPromise(
         appConfigExplain({ cwd }).pipe(Effect.provideService(RedactionService, service)),
       );
@@ -242,7 +244,10 @@ describe("appConfigExplain", () => {
         API_TOKEN: "[redacted]",
         cmd: "npm run seed",
         note: "[redacted]",
+        maxTokens: "[redacted]",
+        input_tokens: 4096,
       });
+      expect(optionNamed(result, "max_tokens").value).toBe("[redacted]");
       expect(optionNamed(result, "api_token").value).toBe("[redacted]");
       expect(optionNamed(result, "pin_password").value).toBe("[redacted]");
       const base = { format: "text", columns: 400 } as const;
@@ -254,7 +259,9 @@ describe("appConfigExplain", () => {
         if (write?.channel !== "stdout") throw new Error("Expected text output.");
         const text = stripAnsi(String(write.text));
         expect(text).toContain(String.raw`now "export API_TOKEN=[redacted]\nPASSWORD=[redacted]"`);
-        expect(text).toContain('now {"API_TOKEN":"[redacted]","cmd":"npm run seed","note":"[redacted]"}');
+        expect(text).toContain(
+          'now {"API_TOKEN":"[redacted]","cmd":"npm run seed","note":"[redacted]","maxTokens":"[redacted]","input_tokens":4096}',
+        );
         for (const secret of ["abc", "second-value", "last-value", "site-value", "named-value", "12345"])
           expect(text, secret).not.toContain(secret);
       }

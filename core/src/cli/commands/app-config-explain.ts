@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { getAtPath } from "@lando/engine/config-write/dot-path";
-import { selectConfigValue } from "@lando/engine/config-write/selector";
+import { authoredMasking, selectConfigValue } from "@lando/engine/config-write/selector";
 import { collectRecipeSites } from "@lando/engine/landofile/recipe-sites";
 import {
   collectAuthoredRedactionTokens,
@@ -27,7 +27,7 @@ import {
   recipePaths,
   renderForDocument,
 } from "./app-config-recipe-analysis.ts";
-import { invocationRedactor, maskNamedField, readMasked } from "./config-redaction.ts";
+import { maskNamedField, readMasked } from "./config-redaction.ts";
 
 export {
   AppConfigExplainResultSchema,
@@ -109,7 +109,6 @@ const compareAgainstSnapshot = (
   provenance: LandofileRecipeProvenance,
   document: Record<string, unknown>,
   filePath: string,
-  redact: (text: string) => string,
 ): SemanticComparison => {
   const empty = new Map<string, ReadonlyArray<ExplainTakenOverSite>>();
   const snapshot = lookupRecipeSnapshot(provenance.id);
@@ -184,7 +183,9 @@ const compareAgainstSnapshot = (
     const shown =
       path === undefined
         ? undefined
-        : Result.getOrUndefined(selectConfigValue(document, path, filePath, readMasked(redact)));
+        : Result.getOrUndefined(
+            selectConfigValue(document, path, filePath, (tree, at) => readMasked(tree, at, authoredMasking)),
+          );
     for (const option of site.options) {
       const entries = takenOver.get(option) ?? [];
       entries.push({
@@ -266,7 +267,6 @@ export const appConfigExplain = Effect.fn("AppConfigExplain.explain")(function* 
   options: AppConfigExplainOptions = {},
 ): Effect.fn.Return<AppConfigExplainResult, AppConfigExplainError, never> {
   const cwd = options.cwd ?? (yield* CliInvocation).cwd;
-  const { redact } = yield* invocationRedactor;
   const discovered = yield* discoverRecipeAnalysisRoot(cwd);
   const { appRoot, dualForm } = discovered;
 
@@ -332,7 +332,7 @@ export const appConfigExplain = Effect.fn("AppConfigExplain.explain")(function* 
   const semantic =
     skipSemantic || read.provenance === undefined
       ? undefined
-      : compareAgainstSnapshot(read.provenance, document, landofilePath, redact);
+      : compareAgainstSnapshot(read.provenance, document, landofilePath);
 
   const comparison: ExplainComparison = programmatic
     ? blocked(
@@ -371,8 +371,8 @@ export const appConfigExplain = Effect.fn("AppConfigExplain.explain")(function* 
     );
     return {
       name,
-      ...(value === undefined ? {} : { value: maskNamedField(name, value, redact) }),
-      ...(declaredDefault === undefined ? {} : { default: maskNamedField(name, declaredDefault, redact) }),
+      ...(value === undefined ? {} : { value: maskNamedField(name, value) }),
+      ...(declaredDefault === undefined ? {} : { default: maskNamedField(name, declaredDefault) }),
       ...(matched && value !== undefined
         ? {
             status: isDeepStrictEqual(value, declaredDefault)
