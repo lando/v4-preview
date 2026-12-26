@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
 import { encodeLandofileSourceValue, isLandofileOverride, override, reset } from "@lando/sdk/landofile";
+import * as publicSchemas from "@lando/sdk/schema";
 import {
   AppPlan,
   BoundTextReference,
@@ -636,6 +637,31 @@ test("an error keeps the objects in its other fields and masks the secrets insid
     additionalErrors: [{ ...error(detail), role: "cleanup" }],
   });
   expect(masked).toEqual({ ...error(shown), additionalErrors: [{ ...error(shown), role: "cleanup" }] });
+});
+
+test("no list or mapping carries the mark that a field holds no credential, because there it does nothing", () => {
+  const misplaced = new Set<string>();
+  const seen = new Set<AST.AST>();
+  const walk = (ast: AST.AST, path: string): void => {
+    for (const member of normalizeCandidates([ast], "encoded")) {
+      if (seen.has(member)) continue;
+      seen.add(member);
+      if (!AST.isArrays(member) && !AST.isObjects(member)) continue;
+      const marks = [member.annotations, AST.resolve(member), member.context?.annotations];
+      if (marks.some((annotations) => annotations?.[SchemaNotCredentialAnnotationId] !== undefined))
+        misplaced.add(path);
+      if (AST.isArrays(member))
+        for (const item of [...member.elements, ...member.rest]) walk(item, `${path}[]`);
+      else {
+        for (const { name, type } of member.propertySignatures) walk(type, `${path}.${String(name)}`);
+        for (const { type } of member.indexSignatures) walk(type, `${path}.*`);
+      }
+    }
+  };
+  for (const [name, schema] of Object.entries(publicSchemas))
+    if (Schema.isSchema(schema)) walk(schema.ast, name);
+  expect(seen.size).toBeGreaterThan(1000);
+  expect([...misplaced]).toEqual([]);
 });
 
 /** Every record of user-chosen names in a schema, as the path to one of its entries; `*` stands for any name. */
