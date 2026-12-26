@@ -108,7 +108,7 @@ export const runScheduleJob = Effect.fn("Schedule.runJob")(function* (input: {
   ) {
     return yield* Effect.fail(
       new PlanReplanRequiredError({
-        app: document.name ?? appRoot,
+        app: document.name,
         providerId: "unobserved",
         operation: "schedule run",
         message: "No applied plan is available for this app.",
@@ -126,7 +126,7 @@ export const runScheduleJob = Effect.fn("Schedule.runJob")(function* (input: {
   if ("refusal" in admission) {
     return yield* Effect.fail(
       new PlanReplanRequiredError({
-        app: document.name ?? appRoot,
+        app: document.name,
         providerId: planned.provider,
         operation: "schedule run",
         message: admission.refusal,

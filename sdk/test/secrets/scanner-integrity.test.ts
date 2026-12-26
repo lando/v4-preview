@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import {
   continueSecretValue,
   createRedactor,
-  findOpenSecretConstruct,
   maskOpenSecretConstruct,
   startSecretContinuation,
 } from "@lando/sdk/secrets";
@@ -86,7 +85,7 @@ describe("empty assignment and query inside enclosing strings (#2994)", () => {
     ];
     for (const [input, expected] of cases) {
       expectCompleteBoundedAndIdempotent(input, expected);
-      expect(findOpenSecretConstruct(redactor.redactPrefix(input))).toBeUndefined();
+      expect(redactor.redactPrefix(input).open).toBeUndefined();
     }
     expect(JSON.parse(redactor.redactString('{"cmd":"export TOKEN=","password":"hunter2"}'))).toEqual({
       cmd: "export TOKEN=",
@@ -258,7 +257,7 @@ describe("YAML block scalar secrets (#2993)", () => {
 
   test("keeps YAML block continuation suppressed across fragment splits", () => {
     const opener = "  db_password: |\n";
-    const open = findOpenSecretConstruct(redactor.redactPrefix(opener));
+    const { open } = redactor.redactPrefix(opener);
     expect(open).toBeDefined();
     if (open === undefined) return;
     const continuation = startSecretContinuation(opener, open);
@@ -286,8 +285,7 @@ describe("open multiline constructs adjacent to Bearer or signed queries (#3012)
       '?sig=password="first',
     ];
     for (const prefix of cases) {
-      const prefixOut = redactor.redactPrefix(prefix);
-      const open = findOpenSecretConstruct(prefixOut);
+      const { text: prefixOut, open } = redactor.redactPrefix(prefix);
       expect(open, prefix).toBeDefined();
       if (open === undefined) continue;
       expect(open.quote).toBe('"');
@@ -296,5 +294,19 @@ describe("open multiline constructs adjacent to Bearer or signed queries (#3012)
       expect(redactor.redactString(closed)).toBe(closed);
       expect(redactor.redactString(prefix)).toBe(closed);
     }
+  });
+});
+
+describe("linear reading of escaped text", () => {
+  test.each([
+    ["a run of backslashes", `password=${"\\".repeat(200_000)}"x"`],
+    ["repeated encoded assignments", `"${"a\\npassword='b' ".repeat(12_000)}"`],
+    ["repeated shell words", `password='abc'"def" `.repeat(10_000)],
+    ["repeated quoted messages on one line", `"password: 'x'" `.repeat(100_000)],
+    ["repeated YAML apostrophes", `password: 'a${"''b\n".repeat(50_000)}`],
+  ])("masks %s in linear time", (_, input) => {
+    const started = performance.now();
+    expect(createRedactor("secrets").redactString(input)).toContain("[redacted]");
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 });

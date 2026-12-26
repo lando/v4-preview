@@ -119,9 +119,10 @@ describe.skipIf(prerequisite !== undefined)("compiled CLI TTY exec cancellation"
         `name: ${name}`,
         "runtime: 4",
         `provider: ${target?.provider ?? "lando"}`,
-        "agentEnv: false",
+        "agentEnv:",
+        "  enabled: false",
         "sshAgent:",
-        "  sidecar: true",
+        "  mode: managed",
         "gpgAgent:",
         "  forward: false",
         "router:",
@@ -152,13 +153,12 @@ describe.skipIf(prerequisite !== undefined)("compiled CLI TTY exec cancellation"
 
   afterAll(async () => {
     if (root.current !== "") {
-      const destroyed = await run(["destroy", "--volumes", "--yes"], 120_000).catch((cause: unknown) => {
-        console.log("TTY_EXEC_CANCELLATION_DESTROY", String(cause));
-        return undefined;
-      });
-      if (destroyed !== undefined && destroyed.exitCode !== 0)
-        console.log("TTY_EXEC_CANCELLATION_DESTROY", destroyed.exitCode, destroyed.stderr);
-      await rm(root.current, { recursive: true, force: true });
+      try {
+        const destroyed = await run(["destroy", "--volumes", "--yes"], 120_000);
+        expect(destroyed.exitCode, destroyed.stdout + destroyed.stderr).toBe(0);
+      } finally {
+        await rm(root.current, { recursive: true, force: true });
+      }
     }
   }, 180_000);
 

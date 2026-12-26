@@ -123,7 +123,7 @@ const PHP: ConfigKeys = {
   proxyService: {
     message:
       "Lando 3 used this to pick the service its default URL reached. Lando 4 routes to the web service.",
-    remediation: "To serve another service, give it a route under proxy.",
+    remediation: "To serve another service, give it a route under services.<name>.routes.",
   },
 };
 const CACHE: ConfigKeys = { cache: to("services.cache", cacheService) };

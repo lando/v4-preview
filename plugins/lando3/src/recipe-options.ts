@@ -28,6 +28,7 @@ const LEGACY_RECIPE_IDS: ReadonlySet<string> = new Set([
   "joomla",
   "mean",
 ]);
+const LEGACY_CACHE_RECIPES: ReadonlySet<string> = new Set(["laravel", "symfony"]);
 const HOSTER_RECIPE_IDS: ReadonlySet<string> = new Set([
   "pantheon",
   "platformsh",
@@ -176,6 +177,13 @@ export const mapConfigOptions = (
       if (legacyKey === "composer_version" && Object.hasOwn(optionTypes, "php")) {
         const occurrence = occurrences.at(-1);
         if (occurrence !== undefined) legacyComposer = { value: mergedToPlain(value), occurrence };
+        continue;
+      }
+      // Lando 3 Laravel and Symfony took "redis", "memcached", or either with a version, and "none" by default.
+      if (legacyKey === "cache" && LEGACY_CACHE_RECIPES.has(recipeId)) {
+        options.redis = String(mergedToPlain(value)).includes("redis");
+        const occurrence = occurrences.at(-1);
+        if (occurrence !== undefined) optionOccurrences.set("redis", occurrence);
         continue;
       }
       const option = configOption(recipeId, legacyKey, optionTypes);

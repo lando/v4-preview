@@ -18,7 +18,5 @@ export const VARIANT_EXCLUDED_FIELDS = [
   "lando",
   "recipe",
   "includes",
-  "include",
-  "toolingIncludes",
   "variants",
 ] as const;

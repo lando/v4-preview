@@ -1,5 +1,5 @@
 import { ServiceTypeError } from "@lando/sdk/errors";
-import { PortNumber, ServiceName, parseShortVolume } from "@lando/sdk/schema";
+import { PortNumber, ServiceName, parseShortVolume, withDefaultTlsCert } from "@lando/sdk/schema";
 import { VarnishServiceConfig } from "@lando/sdk/schema/services/varnish";
 import type { ServiceFeatureContext, ServiceFeatureDefinition, ServiceType } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
@@ -14,7 +14,6 @@ import {
 } from "./_port-helpers.ts";
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
 import { tcpProbe } from "./_tcp-probe.ts";
-import { resolveBindSource } from "./_volume-helpers.ts";
 import { VARNISH_IMAGES } from "./default-images.ts";
 
 export const DEFAULT_PORT = Schema.decodeUnknownSync(PortNumber)(80);
@@ -33,23 +32,20 @@ const VERSIONS = Object.keys(VARNISH_IMAGES);
 export const VARNISH_FEATURE_ID = "service-lando.varnish";
 export const VARNISH_VCL_TARGET = VCL_TARGET;
 
-const vclOverrideBindSource = (
-  service: ServiceFeatureContext["normalizedConfig"],
-  appRoot: string,
-): string | undefined => {
-  for (const mount of service.mounts ?? []) {
-    if (typeof mount === "string") {
-      const parsed = parseShortVolume(mount);
-      if (parsed.target === VCL_TARGET && parsed.source !== undefined) {
-        return resolveBindSource(parsed.source, appRoot);
-      }
-      continue;
-    }
-    if (mount.target === VCL_TARGET && mount.source !== undefined) {
-      return resolveBindSource(mount.source, appRoot);
-    }
-  }
-  return undefined;
+/** Whether a mount puts a file at the VCL path. `mounts`, `storage` and `tmpfs` replace `volumes` and `configs` there. */
+const suppliesVcl = (service: ServiceFeatureContext["normalizedConfig"]): boolean => {
+  const mount = service.mounts
+    ?.map((entry) => (typeof entry === "string" ? parseShortVolume(entry) : entry))
+    .find(({ target }) => target === VCL_TARGET);
+  if (mount !== undefined) return mount.type === "inline" || mount.source !== undefined;
+  const replaced =
+    service.storage?.some((entry) => (typeof entry === "string" ? entry : entry.target) === VCL_TARGET) ||
+    service.tmpfs?.some((entry) => entry.split(":", 1)[0] === VCL_TARGET);
+  if (replaced) return false;
+  return (
+    (service.configs ?? []).some(({ target }) => target === VCL_TARGET) ||
+    (service.volumes ?? []).some(({ source, target }) => target === VCL_TARGET && source !== undefined)
+  );
 };
 
 const varnishdCommand = (vclFile: string, listenPort: number): string =>
@@ -90,15 +86,13 @@ const applyVarnishFeature = (ctx: ServiceFeatureContext): void => {
   // Root plus `-j none` is required to bind :80 under rootless Podman.
   ctx.setUser(service.user ?? "root");
 
-  const vclSource = vclOverrideBindSource(service, ctx.appRoot);
-
   if (ownsLandoLauncher(service)) {
     ctx.setEntrypoint(["/bin/sh", "-c"]);
-    if (vclSource === undefined) {
+    if (suppliesVcl(service)) {
+      ctx.setCommand([varnishdCommand(VCL_TARGET, port)]);
+    } else {
       ctx.addEnv("VARNISH_VCL_FILE", GENERATED_VCL_PATH);
       ctx.setCommand([generatedVclCommand(port)]);
-    } else {
-      ctx.setCommand([varnishdCommand(VCL_TARGET, port)]);
     }
   } else {
     ctx.setListenerAuthority(launcherAuthority(VARNISH_LISTENER, port));
@@ -169,11 +163,10 @@ const makeVarnishServiceType = (id: string, image: string): ServiceType => ({
     return Effect.succeed({
       base: "lando",
       normalizedConfig: {
-        ...input.service,
+        ...withDefaultTlsCert(input.service),
         type: "varnish",
         image: input.service.image ?? image,
         backend,
-        certs: input.service.certs ?? true,
       },
       features: [{ id: VARNISH_FEATURE_ID }],
     });

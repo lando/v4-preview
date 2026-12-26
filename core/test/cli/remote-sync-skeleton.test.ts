@@ -282,6 +282,7 @@ describe("remote sync command skeleton", () => {
             return { id: "cli-remote-snapshot", store, ownerKey: appIdentityKey("owner", dir) };
           }),
         restore: () => Effect.void,
+        upgradeVolume: () => Effect.void,
         listSnapshots: () => Effect.succeed([]),
         resolveSnapshot: (reference) =>
           Effect.fail(
@@ -824,6 +825,7 @@ describe("remote sync command skeleton", () => {
             };
           }),
         restore: () => Effect.void,
+        upgradeVolume: () => Effect.void,
         listSnapshots: () => Effect.succeed([]),
         resolveSnapshot: (reference) =>
           Effect.fail(

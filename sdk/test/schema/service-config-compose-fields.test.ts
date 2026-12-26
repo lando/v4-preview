@@ -131,6 +131,17 @@ describe("ServiceConfig Compose preserved fields", () => {
     },
   );
 
+  test("a secret grant takes its owner as a number or numeric text", () => {
+    const decoded = decodeService({
+      image: "nginx:alpine",
+      secrets: [{ source: "key", target: "/etc/key", uid: 33, gid: "33", mode: "0400" }],
+    });
+
+    expect(decoded.secrets).toEqual([
+      { source: "key", target: "/etc/key", uid: 33, gid: "33", mode: "0400" },
+    ]);
+  });
+
   test("Given ServiceConfig fields, when enumerated, then named fields remain inspectable without an x-* pseudo-field", () => {
     // Given / When
     const fields = Object.keys(ServiceConfig.fields);

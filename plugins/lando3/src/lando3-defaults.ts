@@ -8,6 +8,7 @@
  */
 import { DATABASE_FAMILY_ENV_KEYS, type DatabaseFamily } from "@lando/sdk/database-creds";
 import { isLandofileReset, isMergeDirective, reset } from "@lando/sdk/landofile";
+import { canonicalImageReference } from "@lando/sdk/schema";
 import { DEFAULT_PASSWORD } from "@lando/sdk/secrets";
 import { LANDO3_CREDS_MEMBERS, SERVES_FILES, leavesPort, typeId } from "./catalog.ts";
 import { equal } from "./layer-delta-values.ts";
@@ -149,24 +150,35 @@ const ownImageOf = ({ build, image }: V4Wire): unknown => mapping(build).context
 const compareVersions = (left: string, right: string): number =>
   left.localeCompare(right, "en", { numeric: true });
 
+/** The version whose client Lando 4 picks for a database, or undefined where nothing tells it one. */
+const clientVersionOf = ({ build, image, type }: V4Wire): string | undefined => {
+  if (mapping(build).context !== undefined) return undefined;
+  const reference = typeof image === "string" ? canonicalImageReference(image) : "";
+  const [, id, tag = ""] = /^docker\.io\/library\/(mysql|mariadb):([^@]+)$/u.exec(reference) ?? [];
+  const [series] = /^\d+\.\d+/u.exec(tag) ?? [];
+  if (series !== undefined) return series;
+  // A tag such as `lts` moves from one version to the next.
+  return id === "mysql" ? undefined : String(type).split(":")[1];
+};
+
 /**
- * The database client PHP gets where Lando 4 can't choose one: beside MySQL or MariaDB from an image of the
- * app's own, and beside more than one version of MySQL. The newest one works with older servers too.
+ * The database client PHP gets where Lando 4 can't choose one: beside a MySQL or MariaDB of the app's own whose
+ * version it can't tell or has no client for, and beside more than one version of MySQL. The newest one works
+ * with older servers too.
  */
 const clientFor = ({ services, versionsOf }: Lando3World): string | undefined => {
-  const servers = [...services.values()].flatMap(({ image, type }) => {
-    const id = typeId(type);
+  const servers = [...services.values()].flatMap((service) => {
+    const id = typeId(service.type);
     if (id !== "mysql" && id !== "mariadb") return [];
-    const [, tag] = /:(\d+(?:\.\d+)?)/u.exec(String(image ?? type)) ?? [];
-    return [{ id, version: tag, isOwn: image !== undefined }];
+    const known = clientVersionOf(service);
+    const [, tag] = /:(\d+(?:\.\d+)?)/u.exec(String(service.image ?? service.type)) ?? [];
+    const isShipped = known === undefined ? id === "mariadb" : versionsOf(id).includes(known);
+    return [{ id, version: known ?? tag, isUndecided: ownImageOf(service) !== undefined && !isShipped }];
   });
   const ofMysql = servers.filter(({ id }) => id === "mysql");
   const isMixed = new Set(ofMysql.map(({ version }) => version)).size > 1;
-  const chosen = ofMysql.some(({ isOwn }) => isOwn) || isMixed ? ofMysql : [];
-  const unshipped = servers.filter(
-    ({ id, isOwn, version }) =>
-      id === "mariadb" && isOwn && version !== undefined && !versionsOf(id).includes(version),
-  );
+  const chosen = ofMysql.some(({ isUndecided }) => isUndecided) || isMixed ? ofMysql : [];
+  const unshipped = servers.filter(({ id, isUndecided }) => id === "mariadb" && isUndecided);
   const [first] = chosen.length > 0 ? chosen : unshipped;
   if (first === undefined) return undefined;
   const wanted = (chosen.length > 0 ? chosen : unshipped)
@@ -527,14 +539,14 @@ const reviewOtherType = (
       `Converting that file left out what Lando 3 ignored there, which ${id} may use.`,
     ].join(" "),
     [
-      `Compare ${[`services.${name}`, `proxy.${name}`, ...users].join(", ")} with the app's Lando 3 files.`,
+      `Compare ${[`services.${name}`, ...users].join(", ")} with the app's Lando 3 files.`,
       ...(kept.length === 0
         ? []
         : [`Remove what ${id} doesn't need from ${list(kept.map((key) => `services.${name}.${key}`))}.`]),
       ...(companions.length === 0 ? [] : [`Set services.${name}.port if ${name} doesn't listen on port 80.`]),
       ...(id === "php"
         ? [
-            `If one set via: nginx, set it here again, which adds services.${name}-nginx and moves these addresses to proxy.${name}-nginx.`,
+            `If one set via: nginx, set it here again, which adds services.${name}-nginx and moves these addresses to services.${name}-nginx.routes.`,
           ]
         : []),
     ].join(" "),
@@ -557,7 +569,7 @@ const reviewOtherType = (
     report(
       "needs-review",
       "type",
-      `An earlier file set services.${name}.port, which routes under proxy.${name} go to.`,
+      `An earlier file set services.${name}.port, which services.${name}.routes go to.`,
       `Remove it if ${id} listens on another port, and give the routes that one.`,
     );
   if (

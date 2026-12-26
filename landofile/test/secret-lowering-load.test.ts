@@ -239,7 +239,7 @@ test("include fragments, conditional bodies, and tooling fragments admit D1 site
   try {
     await writeFile(
       join(root, ".lando.yml"),
-      "name: probe\nincludes:\n  - source: ./fragment.yml\n    when: true\ntoolingIncludes:\n  extra:\n    file: ./task.yml\n",
+      "name: probe\nincludes:\n  - source: ./fragment.yml\n    when: true\n  - source: ./task.yml\n    kind: tooling\n    namespace: extra\n",
     );
     await writeFile(join(root, "fragment.yml"), 'tooling:\n  deploy:\n    cmd: "echo ${secret:A}"\n');
     await writeFile(join(root, "task.yml"), 'tooling:\n  hello:\n    cmd: "echo ${secret:B}"\n');

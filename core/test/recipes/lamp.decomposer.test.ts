@@ -17,7 +17,11 @@ const defaults = { php: "8.4", database: "mariadb:11.4", composer: "2", webroot:
 const alternatives = { php: "8.1", database: "mysql:8.0", composer: false, webroot: "/app/web" };
 const validInput: RecipeDecomposeInput = { producer: lampProducer, options: defaults, secrets: {} };
 const decomposer = lampDecomposer({
-  redactor: { redactString: (text) => text, redactPrefix: (text) => text, redactValue: (value) => value },
+  redactor: {
+    redactString: (text) => text,
+    redactPrefix: (text) => ({ text, open: undefined }),
+    redactValue: (value) => value,
+  },
 });
 const expectedServices = {
   appserver: {
@@ -27,7 +31,7 @@ const expectedServices = {
     composer: "{{ recipe.composer }}",
     port: 80,
     depends_on: ["database"],
-    routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+    routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
   },
   database: { type: "{{ recipe.database }}" },
 };

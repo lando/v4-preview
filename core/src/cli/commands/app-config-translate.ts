@@ -34,6 +34,7 @@ import { encodeTranslateOutputs } from "./app-config-translate-encode.ts";
 import { validateTranslatedIncludeTargets } from "./app-config-translate-includes.ts";
 import { checkKeptIncludes } from "./app-config-translate-kept-includes.ts";
 import { maskOutputLayouts } from "./app-config-translate-layout.ts";
+import { reservedTranslatedNameDiagnostics } from "./app-config-translate-name.ts";
 import type { AppConfigTranslateResult } from "./app-config-translate-output.ts";
 import { renderTranslateTargets } from "./app-config-translate-output.ts";
 import { readTranslateDocuments, rejectUnreadLandofiles } from "./app-config-translate-read.ts";
@@ -202,7 +203,7 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
     writableLayerIds: shape.writableLayerIds,
   });
 
-  const { redactor } = yield* resolveSecretsRedactor({ sourceEnv: (yield* CliInvocation).env });
+  const { redactor } = yield* resolveSecretsRedactor({ hostEnv: (yield* CliInvocation).env });
   const encoded =
     outputs.length === 0 || frontendDiagnostics.some((diagnostic) => diagnostic.kind === "unsupported")
       ? []
@@ -225,6 +226,7 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
     });
   const encodingDiagnostics = [...frontendDiagnostics, ...encoded.flatMap((result) => result.diagnostics)];
   const includeDiagnostics = yield* validateTranslatedIncludeTargets(appRoot, outputs);
+  const nameDiagnostics = yield* reservedTranslatedNameDiagnostics(appRoot, { outputs, deletions });
   // Reading a TypeScript Landofile runs it, which conversion never does. One below the outputs is refused.
   const unchecked: ConfigTranslateDiagnostic[] = (encoded.length === 0 ? [] : unreadable)
     .filter(({ file }) => file.endsWith(".ts"))
@@ -235,7 +237,7 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
       message: `${file} loads after the converted files, and conversion didn't run it to check them together. Check the app with: lando app:config:lint`,
     }));
   const diagnostics = orderTranslateDiagnostics(
-    [...encodingDiagnostics, ...includeDiagnostics, ...unchecked],
+    [...encodingDiagnostics, ...includeDiagnostics, ...nameDiagnostics, ...unchecked],
     files,
   ).map((diagnostic) => ({
     ...diagnostic,

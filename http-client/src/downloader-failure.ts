@@ -63,15 +63,15 @@ const failureRemediation = (
     case "timeout":
     case "dns-temporary":
     case "network-unreachable":
-      return "Check the network, VPN, or proxy (HTTPS_PROXY or network.proxy).";
+      return "Check the network, VPN, or proxy (HTTPS_PROXY or outboundProxy).";
     case "connection-refused":
     case "host-not-found":
-      return `Couldn't reach ${source.origin} or the proxy; check DNS, VPN, and proxy settings (HTTPS_PROXY or network.proxy).`;
+      return `Couldn't reach ${source.origin} or the proxy; check DNS, VPN, and proxy settings (HTTPS_PROXY or outboundProxy).`;
     case "tls-handshake":
-      return "A proxy or firewall may be intercepting HTTPS; set HTTPS_PROXY or network.proxy if your network requires a proxy.";
+      return "A proxy or firewall may be intercepting HTTPS; set HTTPS_PROXY or outboundProxy if your network requires a proxy.";
     case "http-status":
       if (error.status === 407)
-        return "The proxy requires authentication; check HTTPS_PROXY or network.proxy credentials.";
+        return "The proxy requires authentication; check HTTPS_PROXY or outboundProxy credentials.";
       if (error.status === 511)
         return "The network requires authentication (HTTP 511); sign in through your network's captive portal or check proxy settings.";
       if (error.status === 404 || error.status === 410)

@@ -2,13 +2,13 @@ import { captureHostExecutionContext } from "@lando/engine/services/host-executi
 import { withPreparedProcess } from "@lando/engine/services/process-runner";
 import {
   RedactionService,
-  collectUrlCredentialValues,
+  collectProxyCredentialValues,
   createStandaloneRedactor,
 } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
 import { BunSelfReentryError, FileIoError, ProcessExecError, ProcessTimeoutError } from "@lando/sdk/errors";
 import type { NetworkTrustPlan } from "@lando/sdk/network-trust";
-import { isSecretEnvName } from "@lando/sdk/secrets";
+import { isSecretEnvName, isTokenCountField } from "@lando/sdk/secrets";
 import { type ProcessSpawnOptions, Renderer } from "@lando/sdk/services";
 import { DateTime, Effect, Stream } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
@@ -78,13 +78,19 @@ export const bunSelfRun = Effect.fn("BunSelfRunner.run")(function* (inputOptions
   if (service._tag === "Some")
     yield* service.value.registerValues(
       Object.entries(captured.explicitEnv)
-        .filter(([key]) => isSecretEnvName(key))
+        .filter(([key, value]) => isSecretEnvName(key) && !isTokenCountField(key, value))
         .map(([, value]) => value),
     );
   let redactor =
     service._tag === "None"
-      ? createStandaloneRedactor("secrets", { sourceEnv: captured.env })
-      : yield* service.value.forProfile("secrets", { sourceEnv: captured.env });
+      ? createStandaloneRedactor("secrets", {
+          hostEnv: captured.env,
+          declaredEnv: captured.explicitEnv,
+        })
+      : yield* service.value.forProfile("secrets", {
+          hostEnv: captured.env,
+          declaredEnv: captured.explicitEnv,
+        });
   if (blocked !== undefined && blocked !== "" && blocked !== "0")
     return yield* Effect.fail(
       new BunSelfReentryError({
@@ -109,12 +115,19 @@ export const bunSelfRun = Effect.fn("BunSelfRunner.run")(function* (inputOptions
     parentEnv: captured.env,
     ...(options.networkPlan === undefined ? {} : { plan: options.networkPlan }),
   });
-  const proxyValues = collectUrlCredentialValues([projected.plan.proxy.http, projected.plan.proxy.https]);
+  const proxyValues = collectProxyCredentialValues([projected.plan.proxy.http, projected.plan.proxy.https]);
   if (service._tag === "Some") yield* service.value.registerValues(proxyValues);
   redactor =
     service._tag === "None"
-      ? createStandaloneRedactor("secrets", { sourceEnv: projected.env, authoritativeTokens: proxyValues })
-      : yield* service.value.forProfile("secrets", { sourceEnv: projected.env });
+      ? createStandaloneRedactor("secrets", {
+          hostEnv: projected.env,
+          declaredEnv: captured.explicitEnv,
+          authoritativeTokens: proxyValues,
+        })
+      : yield* service.value.forProfile("secrets", {
+          hostEnv: projected.env,
+          declaredEnv: captured.explicitEnv,
+        });
   const childArgv = [...projected.argv];
   const input: ProcessSpawnOptions = {
     cmd: execPath,

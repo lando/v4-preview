@@ -86,9 +86,6 @@ export const reviewEarlierFiles = ({
       const kept = [
         `services.${name}`,
         ...frontendsOf(name).map((frontend) => `services.${frontend}`),
-        ...[name, ...frontendsOf(name)].flatMap((holder) =>
-          established.proxy[holder] === undefined && holder !== name ? [] : [`proxy.${holder}`],
-        ),
         ...(name === "database" && established.recipeId !== undefined ? ["recipe.options.database"] : []),
         ...(name === "database" ? adminsOf() : []),
       ];
@@ -99,9 +96,9 @@ export const reviewEarlierFiles = ({
         `In Lando 3 this undid what earlier files set for ${name} and left the recipe's. Here ${list(kept)} ${kept.length === 1 ? "stays as an earlier file has it" : "stay as an earlier file has them"}.`,
         `Remove from that file what the app doesn't need.${
           frontend !== undefined
-            ? ` Without services.${frontend}, addresses go under proxy.${name}.`
+            ? ` Without services.${frontend}, addresses go under services.${name}.routes.`
             : below.via === "cli"
-              ? ` If the recipe had a web server, set via on services.${name} again, which adds ${[...frontends, `${name}-nginx`].slice(0, 1).map((added) => `services.${added} and proxy.${added}`)}.`
+              ? ` If the recipe had a web server, set via on services.${name} again, which adds services.${frontends[0] ?? `${name}-nginx`} for the addresses.`
               : ""
         }`,
       );
@@ -193,7 +190,7 @@ export const reviewEarlierFiles = ({
       "needs-review",
       ["config", "via"],
       `An earlier file is already in Lando 4 form, so this changes only what the recipe makes. If that file set via under services.${name}, it won over this in Lando 3. Routes it added for another web server don't move.`,
-      `Check ${unique([`services.${name}`, ...[...frontends, ...frontendsOf(name)].flatMap((frontend) => [`services.${frontend}`, `proxy.${frontend}`, ...usersOf(established, frontend)]), `proxy.${name}`])}.`,
+      `Check ${unique([`services.${name}`, ...[...frontends, ...frontendsOf(name)].flatMap((frontend) => [`services.${frontend}`, ...usersOf(established, frontend)])])}.`,
     );
   if (config.command !== undefined && established.recipeId === "mean" && typeId(below.type) !== "node")
     report(

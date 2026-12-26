@@ -77,7 +77,7 @@ written: a recorded answer such as `site: "{{ docs }}"` under
 At a typed field the expression gets parsed. Whole means one interpolation
 and no surrounding text, so `"  {{ recipe.flag }}  "` fails there.
 `{{-` / `-}}` inside the braces is still whole. Plan-time scopes (`app`,
-`proxy`, `services`) fail there because they only ever fill text:
+`router`, `services`) fail there because they only ever fill text:
 `packageCache: "{{ app.name }}"` reports `Plan-time scope "app" can only
 fill text fields.` Helpers with a known return type must match the site, so
 `name: "{{ number(env.PORT) }}"` fails too, with `The expression returns a

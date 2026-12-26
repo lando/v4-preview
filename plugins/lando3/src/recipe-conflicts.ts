@@ -26,6 +26,14 @@ export const withoutApacheSettings = (patch: V4Wire, inherited: V4Wire): V4Wire 
     : undefined;
 };
 
+/** Lando 4 installs `extensions` only in its own PHP image. An app's own image brings the ones it needs. */
+export const withoutExtensions = (patch: V4Wire, inherited: V4Wire): V4Wire | undefined => {
+  const { build = inherited.build, image = inherited.image, type = inherited.type } = patch;
+  return typeId(type) === "php" && definesService({ build, image }) && inherited.extensions !== undefined
+    ? { ...patch, extensions: reset() }
+    : undefined;
+};
+
 /** Settings Lando makes part of the server's own command, so they do nothing beside another one. */
 const IN_COMMAND: Readonly<
   Record<string, { readonly key: string; readonly message: string; readonly remediation: string }>

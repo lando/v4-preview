@@ -60,7 +60,7 @@ that would select different plugins, without importing them to check.
 
 ## Choose a copy or a shared tree
 
-By default a fork uses `--isolate=full`: Lando copies your project, loads the Landofile from that copy, and mounts the copy. Edits inside the fork stay in the copy, and edits to your project after startup don't reach the fork. See [Control a full fork copy](./mount-and-share-flags.mdx#control-a-full-fork-copy) for which files Lando copies.
+By default a fork uses `--isolate=full`: Lando copies your project, loads the Landofile from that copy, and mounts the copy. Edits inside the fork stay in the copy, and edits to your project after startup don't reach the fork. A scratch app always mounts its files directly, on every platform, even when the original app uses [accelerated file sync](../setup/file-sync-mutagen.mdx). See [Control a full fork copy](./mount-and-share-flags.mdx#control-a-full-fork-copy) for which files Lando copies.
 
 On macOS, Lando marks scratch directories for exclusion from Time Machine when the filesystem supports it.
 
@@ -94,6 +94,27 @@ primary service. `--mount-cwd` never changes the isolation mode, and
 `--isolate` never adds a bind, so you can combine any mode with a bind. See
 [Mount `$PWD` at a path](./mount-and-share-flags.mdx#mount-pwd-at-a-path) for
 the path rules.
+
+## Fork an app that uses files outside its folder
+
+If your Landofile mounts a folder from outside the app, or reads a [secret file](../config/secret-files.mdx) from there, approve the app once. Run this in the app you want to fork:
+
+```sh
+lando app:trust
+lando scratch --fork --detach
+```
+
+Forks use that approval in every isolation mode, so Lando doesn't ask again. The approval covers what you reviewed. If the copy asks for something else, or a link now leads to another folder, Lando asks about it. Without a terminal to ask in, the start fails with `HostApprovalRequiredError` and shows what each item would do.
+
+To approve one fork without approving the app, pass `--trust-project`:
+
+```sh
+lando scratch --fork --detach --trust-project
+```
+
+This covers everything the fork uses, including a TypeScript Landofile and the Git credentials of a private include. Lando saves none of it, so the next command in the app still asks. The same goes for a question you answer while the fork starts.
+
+A full fork reads its Landofile from the copy, and your app's approval doesn't cover Git credentials there. If that fork has to sign in to fetch a private include, pass `--trust-project`.
 
 ## Leave the same paths out of every fork
 
@@ -957,7 +978,7 @@ yield* Effect.scoped(Effect.gen(function* () {
   const runtime = yield* LandoCore.openLandoRuntime({
     cwd: app,
     config: {
-      defaultProviderId: "test",
+      defaultProvider: "test",
       userDataRoot: join(context.testDir, "data"),
       userConfRoot: join(context.testDir, "config"),
       userCacheRoot: join(context.testDir, "cache"),

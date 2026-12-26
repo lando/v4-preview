@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runAppEvent } from "@lando/engine/operations/events";
 import { FileSyncResolver } from "@lando/engine/plugins/file-sync-resolver";
+import { askAboutEventSteps } from "@lando/engine/project-approval/plan-exposure";
 import { HostMaintenanceRegistry } from "@lando/engine/runtime/host-maintenance";
 import { EventCommandExecutor } from "@lando/engine/services/event-command-executor";
 import { ServiceNotReadyError } from "@lando/sdk/errors";
@@ -151,7 +152,8 @@ describe("bootstrap plugin services", () => {
 
     try {
       const run = (projectHostApproval?: LandoRuntimeOptions["projectHostApproval"], selectedPlan = plan) =>
-        runAppEvent(selectedPlan, "post-stop").pipe(
+        askAboutEventSteps(selectedPlan, ["post-stop"]).pipe(
+          Effect.andThen(runAppEvent(selectedPlan, "post-stop")),
           Effect.provide(
             makeLandoRuntime({
               bootstrap: "scratch",

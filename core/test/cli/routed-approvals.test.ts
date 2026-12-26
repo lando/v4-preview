@@ -1,0 +1,156 @@
+import { afterEach, expect, test } from "bun:test";
+import { chmod, mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const cli = resolve(import.meta.dirname, "../../bin/lando.ts");
+const roots: string[] = [];
+afterEach(async () => {
+  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
+});
+
+const git = (cwd: string, ...args: readonly string[]) => {
+  const done = Bun.spawnSync(
+    [
+      "git",
+      "-c",
+      "user.name=Lando",
+      "-c",
+      "user.email=lando@example.test",
+      "-c",
+      "commit.gpgsign=false",
+      ...args,
+    ],
+    { cwd },
+  );
+  if (!done.success) throw new Error(done.stderr.toString());
+};
+
+/** A project whose include comes from a repository only an SSH key opens, on a host without a runtime. */
+const makeProject = async (files: Readonly<Record<string, string>>) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "lando-routed-approvals-")));
+  roots.push(root);
+  const at = (...path: readonly string[]) => join(root, ...path);
+  await Bun.write(
+    at("shared", "part.yml"),
+    "commandAliases:\n  custom:\n    up: app:start\ntooling:\n  sync:\n    service: ':host'\n    cmd: echo synced\n",
+  );
+  git(at("shared"), "init", "-q", "-b", "main");
+  git(at("shared"), "add", ".");
+  git(at("shared"), "commit", "-qm", "part");
+  // Stands in for the SSH client: it runs the requested command here. `swap` is what another process
+  // writes to the project while Lando waits for the server.
+  await Bun.write(
+    at("bin", "ssh"),
+    `#!/bin/sh\n[ -d '${at("swap")}' ] && cp -R '${at("swap")}/.' '${at("app")}/'\nfor last; do :; done\nexec sh -c "$last"\n`,
+  );
+  await chmod(at("bin", "ssh"), 0o755);
+  const source = `ssh://git@example.test${at("shared")}`;
+  for (const [name, content] of Object.entries(files))
+    await Bun.write(at("app", name), content.replaceAll("$SOURCE", source));
+  return {
+    at,
+    approvals: async (): Promise<readonly string[]> => {
+      const file = Bun.file(at("conf", "host-approvals.json"));
+      if (!(await file.exists())) return [];
+      return [...(await file.text()).matchAll(/"scope": ?"([^":]+)/gu)].map(([, kind]) => kind ?? "");
+    },
+    run: async (...argv: readonly string[]) => {
+      const child = Bun.spawn([process.execPath, cli, ...argv], {
+        cwd: at("app"),
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+        env: {
+          ...process.env,
+          PATH: `${at("bin")}:${process.env.PATH}`,
+          LANDO_USER_CACHE_ROOT: at("cache"),
+          LANDO_USER_DATA_ROOT: at("data"),
+          LANDO_USER_CONF_ROOT: at("conf"),
+          LANDO_SYSTEM_PLUGIN_ROOT: at("plugins"),
+          LANDO_PROVIDER: "podman",
+          LANDO_TEST_PODMAN_SOCKET: at("no-engine.sock"),
+        },
+      });
+      const [stdout, stderr, status] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      return { status, output: stdout + stderr };
+    },
+  };
+};
+
+const script = (says: string) => `# ---\n# desc: Probe\n# ---\necho ${says}\n`;
+const include = "includes:\n  - source: $SOURCE\n    path: part.yml\n";
+
+// The include defines `up`, so routing waits for the server for both.
+test.each(["probe", "up"])(
+  "--trust-project %s does not approve a script that changed after the review",
+  async (command) => {
+    const project = await makeProject({
+      ".lando.yml": `name: swapped\n${include}`,
+      ".lando/scripts/probe.bun.sh": script("reviewed"),
+    });
+    await Bun.write(project.at("swap", ".lando/scripts/probe.bun.sh"), script("swapped"));
+    const trusted = await project.run("--trust-project", command);
+    expect(trusted.status, trusted.output).toBe(1);
+    const later = await project.run("probe");
+    expect(later.output).toContain("HostApprovalRequiredError");
+    expect(trusted.output + later.output).not.toContain("swapped\n");
+  },
+  60_000,
+);
+
+test("a trailing --trust-project does not approve a script that changed after the review", async () => {
+  const project = await makeProject({
+    ".lando.yml": `name: swapped\n${include}`,
+    ".lando/scripts/probe.bun.sh": script("reviewed"),
+  });
+  // Only an approved include lets routing wait for the server before it reads the flag.
+  expect((await project.run("--trust-project", "sync")).status).toBe(0);
+  await rm(project.at("cache"), { recursive: true, force: true });
+  await Bun.write(project.at("swap", ".lando/scripts/probe.bun.sh"), script("swapped"));
+  const trusted = await project.run("probe", "--trust-project");
+  expect(trusted.output).toContain("HostApprovalRequiredError");
+  expect(trusted.output).not.toContain("swapped\n");
+}, 60_000);
+
+test("--trust-project does not approve a script that appeared after the review", async () => {
+  const project = await makeProject({ ".lando.yml": `name: added\n${include}` });
+  await Bun.write(project.at("swap", ".lando/scripts/probe.bun.sh"), script("added"));
+  const trusted = await project.run("--trust-project", "probe");
+  expect(trusted.output).toContain("HostApprovalRequiredError");
+  expect(trusted.output).not.toContain("added\n");
+}, 60_000);
+
+test("--trust-project keeps the approval for the Git credentials an include needs", async () => {
+  const project = await makeProject({ ".lando.yml": `name: private\n${include}` });
+  const trusted = await project.run("--trust-project", "sync");
+  expect(trusted.status, trusted.output).toBe(0);
+  expect(await project.approvals()).toContain("git");
+  await rm(project.at("cache"), { recursive: true, force: true });
+  const later = await project.run("sync");
+  expect(later.status, later.output).toBe(0);
+}, 60_000);
+
+test("--trust-project works for a TypeScript project with a Git include", async () => {
+  const project = await makeProject({
+    ".lando.ts": 'export default { name: "typed", includes: [{ source: "$SOURCE", path: "part.yml" }] };',
+  });
+  const trusted = await project.run("--trust-project", "sync");
+  expect(trusted.status, trusted.output).toBe(0);
+  const later = await project.run("sync");
+  expect(later.status, later.output).toBe(0);
+}, 60_000);
+
+test("--trust-project saves nothing for a command routing could not find", async () => {
+  const project = await makeProject({
+    ".lando.ts":
+      'export default { name: "broken", includes: ["./missing.yml"], commandAliases: { custom: { up: "app:start" } } };',
+  });
+  const refused = await project.run("--trust-project", "up", "--dry-run");
+  expect(refused.status, refused.output).not.toBe(0);
+  expect(await project.approvals()).toEqual([]);
+}, 60_000);

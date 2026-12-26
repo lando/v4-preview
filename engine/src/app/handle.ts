@@ -10,6 +10,7 @@ import type {
   InfoAppOptions,
   LandoRuntimeServices,
   LogsAppOptions,
+  PreviewAppOptions,
   PruneStorageOptions,
   PullAppOptions,
   PushAppOptions,
@@ -112,6 +113,9 @@ export const makeAppHandle = (
           )
           .pipe(provide),
       ),
+    previewChanges: Effect.fn("App.previewChanges")((options: PreviewAppOptions) =>
+      ops.previewAppChanges(options, target).pipe(provide),
+    ),
     restart: Effect.fn("App.restart")(function* (options?: RestartAppOptions) {
       if (options?.services !== undefined && options.services.length > 0) {
         return yield* ops.restartApp(options, target).pipe(provide);

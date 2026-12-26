@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { join, relative } from "node:path";
+import type { PendingApproval } from "@lando/landofile/approval-text";
 import { provenanceOf } from "@lando/landofile/provenance";
 import { isPathWithin } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
@@ -22,10 +23,11 @@ import {
 } from "../templates/consent-policy.ts";
 import { type RootPin, verifyNativeProjectRootPin } from "./authorize.ts";
 import {
-  type Exposure,
   collectBindExposures,
   collectConfigurationExposures,
+  collectSecretFileExposures,
   exposureGrant,
+  exposureItem,
   physicalBind,
   refused,
 } from "./exposure-facts.ts";
@@ -38,7 +40,8 @@ type TemplateFinalFile = {
 
 interface PreparedTemplateExposure {
   readonly fingerprint: string;
-  readonly locations: readonly Pick<Exposure, "kind" | "file" | "path">[];
+  readonly items: readonly PendingApproval[];
+  /** Where each item is. A consent covers these, so they hold no wording and nothing masked. */
   readonly hostExposures: readonly string[];
 }
 
@@ -114,20 +117,25 @@ const projectTemplateFacts = Effect.fnUntraced(function* (
   const file = provenance.landofilePath ?? join(root, ".lando.yml");
   const exposure = [
     ...collectConfigurationExposures(input, file),
-    ...(yield* collectBindExposures(input, root, file)),
+    ...(yield* collectBindExposures(input, [root], file)),
+    ...(yield* collectSecretFileExposures(input, [root], file)).exposures,
   ];
   if (
     exposure.some(
       ({ kind, unresolved }) =>
         unresolved === true ||
         kind === "readiness-command" ||
-        !["bind-mount", "container-security", "router-bind", "agent-forwarding"].includes(kind),
+        !["bind-mount", "secret-file", "container-security", "agent-forwarding"].includes(kind),
     )
   )
     return yield* refusal;
   return {
-    grants: exposure.map((item) => exposureGrant(root, input, item)),
-    locations: exposure.map(({ kind, path, file }) => ({ kind, path, file })),
+    grants: (yield* Effect.forEach(exposure, exposureGrant)).map(({ scope, digest }) => ({
+      canonicalRoot: root,
+      scope,
+      digest,
+    })),
+    items: exposure.map(exposureItem),
     checks: exposure.flatMap(({ verifyUnchanged }) =>
       verifyUnchanged === undefined ? [] : [verifyUnchanged],
     ),
@@ -167,7 +175,7 @@ export const prepareTemplateProjectExposures = Effect.fnUntraced(function* (inpu
     )
   )
     return yield* refusal;
-  const { grants, locations } = yield* projectTemplateFacts(root, input.projectedLandofile, finalFiles);
+  const { grants, items } = yield* projectTemplateFacts(root, input.projectedLandofile, finalFiles);
   const fingerprint = coveredContentDigest("template-exposure", [
     input.actionFingerprint,
     rootIdentity,
@@ -175,9 +183,9 @@ export const prepareTemplateProjectExposures = Effect.fnUntraced(function* (inpu
     grants,
   ]);
   const hostExposures = Object.freeze(
-    locations.map(({ kind, file, path }) => escapeDiagnosticText(`${kind}: ${file}#${JSON.stringify(path)}`)),
+    items.map(({ kind, file, path }) => escapeDiagnosticText(`${kind}: ${file}#${JSON.stringify(path)}`)),
   );
-  const review = Object.freeze({ fingerprint, locations, hostExposures });
+  const review = Object.freeze({ fingerprint, items, hostExposures });
   templateExposureReviews.set(review, {
     rootPin: input.rootPin,
     rootIdentity,

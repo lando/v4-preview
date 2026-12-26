@@ -65,6 +65,7 @@ export const restartApp = Effect.fn("AppOperation.restart")(
         operation: "restart",
         target: initialTarget,
         services: options.services,
+        reconcile: options.reconcile,
         signal: options.signal,
         noSnapshot: options.noSnapshot,
         managed,

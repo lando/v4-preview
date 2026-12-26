@@ -27,8 +27,9 @@ import {
   makeDockerApiClient as makeRuntimeDockerApiClient,
 } from "@lando/container-runtime/docker/api-client";
 import { compareDockerApiVersion } from "@lando/container-runtime/docker/api-version";
-import type { ProviderErrorContext } from "@lando/container-runtime/engine-api";
+import type { DockerFeatureApiVersion, ProviderErrorContext } from "@lando/container-runtime/engine-api";
 import { dockerEngineIdentity } from "@lando/container-runtime/engine-identity";
+import { isEngineSilent } from "@lando/container-runtime/engine-liveness";
 import { makeEnsureImage } from "@lando/container-runtime/image-ensure";
 import type { ResolveContainerHelper } from "@lando/container-runtime/log-source-binding";
 import {
@@ -79,7 +80,11 @@ import {
 import { dockerEndpointCheck } from "./docker-endpoint-check.ts";
 import { makeIptablesForwardCheck } from "./iptables-forward-check.ts";
 import { plaintextEndpointWarning } from "./plaintext-endpoint.ts";
-import { dockerRuntimeForEndpoint, unreachableDockerRemediation } from "./runtime-hint.ts";
+import {
+  dockerRuntimeForEndpoint,
+  dockerSocketAccessRemediation,
+  unreachableDockerRemediation,
+} from "./runtime-hint.ts";
 
 export type {
   DockerApiClient,
@@ -128,6 +133,7 @@ export interface ProviderLayerOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly eventService?: BringUpOptions["eventService"];
   readonly logFileAccess?: LogFileAccess;
+  readonly locateContainerHelper?: ResolveContainerHelper;
   readonly resolveContainerHelper?: ResolveContainerHelper;
   readonly appliedPlanState?: PluginStateStore;
   readonly appliedPlanStateDir?: string;
@@ -180,6 +186,11 @@ export interface DockerEngineFacts {
    * Omitted when no live endpoint answered, so the declaration cannot know yet.
    */
   readonly healthStartInterval?: boolean;
+  /**
+   * The request API version in use reaches 1.45, where Docker mounts a volume's `Subpath`. Older
+   * engines ignore the field and mount the volume's root.
+   */
+  readonly volumeSubpath?: boolean;
 }
 
 const healthStartIntervalLiveRemediation =
@@ -230,6 +241,7 @@ export const dockerCapabilitiesForHost = (
     serializesVolumeCopyUp: false,
     volumeSnapshot: "none",
     dataRootResources: true,
+    ...(facts.volumeSubpath === true ? { volumeSubpath: true } : {}),
     serviceFileCopy: "native",
     artifactExport: true,
     artifactImport: true,
@@ -241,6 +253,7 @@ export const dockerCapabilitiesForHost = (
     architectureEmulation: platform === "darwin" || platform === "win32",
     composeSpec: "native",
     composeKnobs: { supported: composeKnobsForDialect("docker") },
+    secretFiles: "writable-root",
     composeServiceFields: { supported: ["labels", "configs"] },
     authoredNetworks: true,
     appNetworkAttach: true,
@@ -283,14 +296,16 @@ const inspectEngine = (api: DockerApiClient, platform: HostPlatform, dockerHost 
     ),
     Effect.map((info) => {
       const engineArch = engineInfoArchitecture(info);
-      const startIntervalVersion = api.requestApiVersion?.(["1.44"]);
+      const speaks = (floor: DockerFeatureApiVersion): boolean => {
+        const version = api.requestApiVersion?.([floor]);
+        return version !== undefined && (compareDockerApiVersion(version, floor) ?? -1) >= 0;
+      };
       const capabilities = dockerCapabilitiesForHost(platform, dockerHost, {
         containerTargets: hostProxyContainerTargets(engineArch),
         rootless: engineInfoRootless(info) ?? false,
         usernsRemap: engineInfoUsernsRemap(info) ?? false,
-        healthStartInterval:
-          startIntervalVersion !== undefined &&
-          (compareDockerApiVersion(startIntervalVersion, "1.44") ?? -1) >= 0,
+        healthStartInterval: speaks("1.44"),
+        volumeSubpath: speaks("1.45"),
       });
       return { capabilities, engineIdentity: dockerEngineIdentity(info, dockerHost) };
     }),
@@ -389,6 +404,9 @@ const makeRuntimeProviderWithContext = (
   const DOCKER_CTX: ProviderErrorContext = {
     ...diagnosticCtx,
     unreachableRemediation: unreachableDockerRemediation(resolvedDockerHost, platform),
+    ...(endpoint.success.transport.kind === "socket"
+      ? { socketAccessRemediation: dockerSocketAccessRemediation(resolvedDockerHost, platform) }
+      : {}),
   };
   const dockerApi =
     options.dockerApi ??
@@ -442,6 +460,9 @@ const makeRuntimeProviderWithContext = (
       env: effectiveEnv,
       ...(options.eventService === undefined ? {} : { eventService: options.eventService }),
       ...(options.logFileAccess === undefined ? {} : { logFileAccess: options.logFileAccess }),
+      ...(options.locateContainerHelper === undefined
+        ? {}
+        : { locateContainerHelper: options.locateContainerHelper }),
       ...(options.resolveContainerHelper === undefined
         ? {}
         : { resolveContainerHelper: options.resolveContainerHelper }),
@@ -469,7 +490,10 @@ const makeRuntimeProviderWithContext = (
       isAvailable: dockerApi.info.pipe(
         Effect.as(true),
         Effect.catch((error) =>
-          isDockerApiVersionError(error) ? Effect.fail(error) : Effect.succeed(false),
+          isDockerApiVersionError(error) ||
+          (error instanceof ProviderUnavailableError && isEngineSilent(error))
+            ? Effect.fail(error)
+            : Effect.succeed(false),
         ),
       ),
       appliedPlans:
@@ -572,12 +596,20 @@ export const plugin = definePlugin({
         readAppliedPlanStrict: (ctx, appId) => loadAppliedPlanStrict(ctx.stateStore, appId),
         pruneAppliedPlan: (ctx, target) => pruneAppliedPlan(ctx.stateStore, target),
         make: Effect.fn("RuntimeProvider.make")(function* (ctx) {
-          const { paths, platform, env, resolveContainerHelper, sanitizeAppliedPlan, eventService } =
-            yield* providerHostInputs;
+          const {
+            paths,
+            platform,
+            env,
+            locateContainerHelper,
+            resolveContainerHelper,
+            sanitizeAppliedPlan,
+            eventService,
+          } = yield* providerHostInputs;
           return yield* makeRuntimeProvider({
             platform,
             env,
             ...(eventService === undefined ? {} : { eventService }),
+            locateContainerHelper,
             resolveContainerHelper,
             appliedPlanState: ctx.stateStore,
             appliedPlanStateDir: paths.pluginStateDir(PLUGIN_NAME),

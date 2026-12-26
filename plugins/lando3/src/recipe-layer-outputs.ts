@@ -164,15 +164,17 @@ const legacySpellings = (
   names: LegacyFile["names"],
 ): readonly (readonly string[])[] => {
   const [section = "", name, ...setting] = path;
-  if (name === undefined || (section !== "services" && section !== "proxy")) return [path];
-  return [...(names.get(name) ?? []), name].flatMap((legacy) =>
-    section === "proxy" || setting.length === 0
-      ? [[section, legacy, ...setting]]
+  if (name === undefined || section !== "services") return [path];
+  const [field, ...rest] = setting;
+  return [...(names.get(name) ?? []), name].flatMap((legacy) => {
+    if (field === undefined) return [[section, legacy]];
+    return field === "routes"
+      ? [["proxy", legacy, ...rest]]
       : legacySettings(setting).flatMap((spelled) => [
           [section, legacy, "overrides", ...spelled],
           [section, legacy, ...spelled],
-        ]),
-  );
+        ]);
+  });
 };
 
 /** The closest setting the Lando 3 file wrote to this converted one. */
@@ -214,9 +216,9 @@ const conflicts = (
   if (isLandofileOverride(other)) return conflicts(value, other.value, path);
   if (value === undefined || other === undefined || isLandofileReset(value) || isLandofileReset(other))
     return [];
-  if (isPlainRecord(value) && isPlainRecord(other))
-    return Object.entries(value).flatMap(([key, child]) => conflicts(child, other[key], [...path, key]));
   const rule = resolveLayerMergeRule(LandofileShape, path);
+  if (!rule.replacesRecord && isPlainRecord(value) && isPlainRecord(other))
+    return Object.entries(value).flatMap(([key, child]) => conflicts(child, other[key], [...path, key]));
   const items = rule.descriptor.kind === "keyed" ? rule.entries(value) : undefined;
   const others = items === undefined ? undefined : rule.entries(other);
   if (items === undefined || others === undefined) return equal(value, other, path) ? [] : [path];

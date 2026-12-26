@@ -24,7 +24,9 @@ import { loadContext, withConsistentRootRead } from "./load-context.ts";
 import { DEFAULT_LANDOFILE_LOAD_POLICY, type LandofileLoadPolicy } from "./load-expression-file.ts";
 import { finishLoadStage } from "./load-failures.ts";
 import { composePreparedLayers } from "./pipeline/compose.ts";
+import { type LandofileFinalizeOverrides, generatedLayerAt } from "./pipeline/finalize-overrides.ts";
 import { classifyLoadFailure } from "./pipeline/legacy.ts";
+import { finishClassifiedLoadStage } from "./pipeline/load-stage.ts";
 import { materializeLandofileLayer, mergeRecipeLayers } from "./pipeline/materialize.ts";
 import type { LandofileEvaluationInputs, LandofileRuntimeInputs } from "./ports.ts";
 import { hostExpressionEnvironment } from "./recipe-expressions.ts";
@@ -40,7 +42,9 @@ export { loadAuthoredDocuments } from "./authored-documents.ts";
 
 const acquireRootSources = Effect.fn("Landofile.acquireSources")(function* (
   appRoot: string,
-  inputs?: Partial<LandofileEvaluationInputs>,
+  inputs?: Partial<LandofileEvaluationInputs> & {
+    readonly overrides?: LandofileFinalizeOverrides | undefined;
+  },
   selection?: {
     readonly layers?: readonly PresentLandofileLayer[];
     readonly contained: boolean;
@@ -61,15 +65,14 @@ const acquireRootSources = Effect.fn("Landofile.acquireSources")(function* (
       }
     : context;
   const layers = selection?.layers ?? (yield* presentLandofileLayers(appRoot));
+  const templates = inputs?.templates ?? { modules: [] };
   const results = yield* Effect.forEach(layers, (layer) =>
     prepareLandofileSource(
       layer.filePath,
       { ...runtime, layer: layer.layer },
       selection?.replacement?.targetFile === layer.filePath
-        ? { templates: inputs?.templates ?? { modules: [] }, sourceReplacement: selection.replacement }
-        : inputs?.templates === undefined
-          ? undefined
-          : { templates: inputs.templates },
+        ? { templates, sourceReplacement: selection.replacement }
+        : { templates, sourceReplacement: generatedLayerAt(layer.filePath, inputs?.overrides) },
     ).pipe(
       Effect.result,
       Effect.map((result) => ({ layer, result })),
@@ -288,7 +291,8 @@ export const evaluateLandofileRootLayers = Effect.fn("Landofile.evaluateLayers")
   evaluation: {
     readonly session: IncludeResolutionSession;
     readonly inputs?: LandofileEvaluationInputs &
-      Pick<LandofileRuntimeInputs, "snapshotBoundary" | "readOnly">;
+      Pick<LandofileRuntimeInputs, "snapshotBoundary" | "readOnly"> &
+      Parameters<typeof acquireRootSources>[1];
     readonly selection?: Parameters<typeof acquireRootSources>[2];
   },
 ) {
@@ -327,7 +331,12 @@ export const composeLandofileRootLayers = Effect.fn("Landofile.composeLayers")(f
     ...(inputs === undefined ? {} : { inputs }),
   });
   if (evaluated.runtime.recorder !== undefined) {
-    yield* finishLoadStage(join(appRoot, ".lando.yml"), evaluated.runtime.recorder);
+    yield* finishClassifiedLoadStage(join(appRoot, ".lando.yml"), evaluated.runtime.recorder, {
+      appRoot,
+      documents: evaluated.rootDocuments,
+      checkCanonicalLandofile,
+      runtime: evaluated.runtime,
+    });
     yield* Effect.forEach(evaluated.runtime.recorder.effectiveChecks, (check) => check);
   }
   return evaluated;

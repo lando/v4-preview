@@ -15,7 +15,8 @@ function override(remediation: string | undefined) {
 }
 
 const constructors = [
-  (remediation?: string) => new AppIdReservedError({ reserved: "global", ...override(remediation) }),
+  (remediation?: string) =>
+    new AppIdReservedError({ reserved: "global", suggested: "app-global", ...override(remediation) }),
   (remediation?: string) =>
     new GlobalAutoStartError({
       message: "Global start failed.",

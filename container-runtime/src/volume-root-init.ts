@@ -115,8 +115,9 @@ export interface VolumeRootInitOptions {
     readonly service: ServicePlan;
     readonly ref: string;
     readonly force: boolean;
-  }) => Effect.Effect<void, ProviderError>;
-  readonly ensuredImages?: Set<string>;
+  }) => Effect.Effect<string | undefined, ProviderError>;
+  /** Each service whose image is ensured, with the id it resolved to when the engine reported one. */
+  readonly ensuredImages?: Map<string, string | undefined>;
   readonly redactor: Redactor;
   readonly signal?: AbortSignal;
 }
@@ -660,17 +661,18 @@ export const initializeFreshVolumeRoots = Effect.fn("RuntimeProvider.initializeF
 
   const dataId = planDataId(options.plan);
   const pendingItems: PendingVolumeWork[] = [];
-  const ensured = options.ensuredImages ?? new Set<string>();
+  const ensured = options.ensuredImages ?? new Map<string, string | undefined>();
   const pendingSettles: PendingSettle[] = [];
   const imageConfigs = new Map<string, ImageConfig | undefined>();
 
   const ensureServiceImage = Effect.fnUntraced(function* (service: ServicePlan) {
     if (service.artifact?.kind !== "ref") return;
     if (ensured.has(service.name)) return;
-    if (options.ensureImage !== undefined) {
-      yield* options.ensureImage({ service, ref: service.artifact.ref, force: false });
-    }
-    ensured.add(service.name);
+    ensured.set(
+      service.name,
+      yield* options.ensureImage?.({ service, ref: service.artifact.ref, force: false }) ??
+        Effect.succeed(undefined),
+    );
   });
 
   const serviceImageConfig = Effect.fnUntraced(function* (service: ServicePlan) {

@@ -71,7 +71,7 @@ services:
 ```
 
 The service listens on `80`, gets a default hostname route, and turns on
-`lando.certs`. Set `certs: false` if you do not want a leaf certificate.
+`lando.certs`. Set `tls.cert: false` if you do not want a leaf certificate.
 
 A `hosts:` entry that names a sibling `mysql` or `mariadb` service reuses that sibling's `creds:` and planned port. A host that is not a sibling connects on `3306` and has no credentials to reuse, so set both `creds.user` and `creds.password` on the phpMyAdmin service:
 

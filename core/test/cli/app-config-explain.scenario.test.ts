@@ -58,10 +58,10 @@ const decodeResult = (stdout: string) => {
   return Schema.decodeUnknownSync(AppConfigExplainResultSchema)(envelope.result);
 };
 
-const takenOver: Readonly<Record<string, string[][]>> = {
-  delete: [["variants[0].when", "(absent)"]],
+const takenOver: Readonly<Record<string, (string | undefined)[][]>> = {
+  delete: [["variants[0].when", undefined]],
   // An app that already has its code gets no step that creates it. Two options choose that step.
-  convert: Array.from({ length: 2 }, () => ["services.appserver.build.app[0].run", "(absent)"]),
+  convert: Array.from({ length: 2 }, () => ["services.appserver.build.app[0].run", undefined]),
 };
 
 describe("lando app:config:explain CLI", () => {

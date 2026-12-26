@@ -7,7 +7,7 @@ tags: [docs, tooling, includes]
 
 # Include tooling fragments
 
-Add tooling fragment references to `.lando.yml` through `includes:` with `kind: tooling`. The example below expects `docs/.lando.tasks.yml` and `api/.lando.tasks.yml` to exist under your app root; each supplies the tooling tasks you want to include. The `toolingIncludes:` shorthand uses the same machinery. Inside a tooling fragment, only `toolingIncludes:` nests further fragments. A bare `includes:` key in a fragment fails closed with tagged `LandofileIncludeError`.
+Add tooling fragment references to `.lando.yml` through `includes:` with `kind: tooling`. The example below expects `docs/.lando.tasks.yml` and `api/.lando.tasks.yml` to exist under your app root; each supplies the tooling tasks you want to include. A tooling fragment holds only `tooling:` and its own `includes:` list, and every entry in that list must be `kind: tooling`. Anything else in the fragment fails the load.
 
 ```yaml
 name: tooling-includes-demo
@@ -20,9 +20,9 @@ includes:
     excludes: [publish]
     vars:
       DOCS_PORT: 4321
-toolingIncludes:
-  api:
-    file: ./api/.lando.tasks.yml
+  - source: ./api/.lando.tasks.yml
+    kind: tooling
+    namespace: api
     internal: true
 primary: web
 services:
@@ -45,24 +45,96 @@ Save the Landofile and referenced files, then run `lando app:config --format=jso
     <Step name="alias-the-namespace">
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"documentation:build\"" } }} />
     </Step>
-    <Step name="shorthand-produces-the-same-commands">
+    <Step name="load-the-second-fragment">
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"api:lint\"" } }} />
     </Step>
     <Step name="cleanup-tooling-includes">
       <Cleanup />
     </Step>
   </Scenario>
+
+## Change an include on your machine
+
+Your team commits `.lando.yml`. To change its tooling includes for yourself, list only
+the entries you want to change in `.lando.local.yml`. Lando matches each one to
+the committed entry with the same `namespace`.
+
+```yaml
+includes:
+  - source: ./.lando.my-tasks.yml
+    kind: tooling
+    namespace: mine
+  - source: ./drafts/.lando.tasks.yml
+    kind: tooling
+    namespace: docs
+  - source: ./api/.lando.tasks.yml
+    kind: tooling
+    namespace: api
+    when: false
+```
+
+This file makes three changes:
+
+- `mine` is a new namespace, so its tasks are added.
+- `docs` is already included, so its tasks now come from your file. The entry keeps
+  the `aliases`, `excludes`, and `vars` your team set, unless you set them too.
+- `api` is turned off. Repeat the committed `source`: `when: false` turns off only the
+  entry with the same `namespace` and `source`.
+  `when` can also be an expression, as in the next section.
+
+An entry with `flatten: true` and no `namespace` is matched by its `source` instead.
+The same rules apply in [every Landofile layer](../landofile/your-landofile.mdx).
+
+  <Scenario id="change-a-tooling-include-locally" render={false} reason="Runs the local file shown above and checks each of its three changes">
+    <Step name="override-from-the-local-file">
+      <UseFixture name="tooling-includes-demo" />
+      <Run runtime="library" displayCode="lando app:config --format=json" code={`{
+const write = (path: string, lines: readonly string[]) => Effect.promise(() => Bun.write(join(context.testDir, "tooling-includes-demo", path), lines.join("\n") + "\n"));
+const tasks = Effect.gen(function* () {
+  const run = yield* context.runCli("lando app:config --format=json");
+  expect(run.exitCode, run.stdout).toBe(0);
+  const tooling: Record<string, { cmd: string }> = JSON.parse(run.stdout).result.landofile.tooling;
+  return Object.fromEntries(Object.entries(tooling).map(([id, task]) => [id, task.cmd]));
+});
+const docs = { "docs:build": "bun run docs:build", "docs:serve": "bun run docs:serve", "documentation:build": "bun run docs:build", "documentation:serve": "bun run docs:serve" };
+expect(yield* tasks).toEqual({ build: "bun run build", ...docs, "api:lint": "bun run api:lint" });
+yield* write(".lando.my-tasks.yml", ["tooling:", "  hello:", "    service: web", "    cmd: echo hello"]);
+yield* write("drafts/.lando.tasks.yml", ["tooling:", "  build:", "    service: web", "    cmd: echo draft", "  publish:", "    service: web", "    cmd: echo publish"]);
+yield* write(".lando.local.yml", [
+  "includes:",
+  "  - source: ./.lando.my-tasks.yml",
+  "    kind: tooling",
+  "    namespace: mine",
+  "  - source: ./drafts/.lando.tasks.yml",
+  "    kind: tooling",
+  "    namespace: docs",
+  "  - source: ./api/.lando.tasks.yml",
+  "    kind: tooling",
+  "    namespace: api",
+  "    when: false",
+]);
+expect(yield* tasks).toEqual({
+  build: "bun run build",
+  "mine:hello": "echo hello",
+  "docs:build": "echo draft",
+  "documentation:build": "echo draft",
+});
+}`} />
+    </Step>
+    <Step name="cleanup-local-tooling-includes"><Cleanup /></Step>
+  </Scenario>
 </Guide>
 
 ## Know the resolution contract
 
-Both `kind: tooling` entries and the `toolingIncludes:` shorthand accept `when`.
-For example, enable a namespace with an optional environment flag:
+An entry accepts `when`. For example, enable a namespace with an optional
+environment flag:
 
 ```yaml
-toolingIncludes:
-  docs:
-    file: ./docs/.lando.tasks.yml
+includes:
+  - source: ./docs/.lando.tasks.yml
+    kind: tooling
+    namespace: docs
     when: "{{ boolean(default(env.DOCS_TOOLS, '0')) }}"
 ```
 
@@ -78,7 +150,7 @@ for failure attribution and lockfile rules.
 
 Included tasks register as `app:<namespace>:<task>`. `flatten: true` drops the namespace prefix. `internal: true` hides tasks from command listings while leaving them callable; `lando help <task>` and `lando <task> --help` still answer for a hidden task you name. `aliases: [documentation]` aliases the include namespace. `excludes: [publish]` removes tasks before flattening or namespace registration.
 
-Include-level `vars:` apply to every included task unless the task defines the same var. They hold literals only; a task inside the fragment can still compute its own var with `vars.<name>.sh` (see [Compute a value with a shell command](./flags-and-args.mdx#compute-a-value-with-a-shell-command)), and that task var wins over the include value. `optional: true` suppresses missing-fragment errors. Fragments that include each other fail closed with `LandofileIncludeError` (`kind: "cycle"`), the same error a Landofile include cycle raises. Every tooling include failure names the entry that declared it: `path` is `["includes", <index>]` or `["toolingIncludes", <namespace>]`, next to the file and layer that hold it, so `lando app:config:lint` reports the problem at that entry.
+Include-level `vars:` apply to every included task unless the task defines the same var. They hold literals only; a task inside the fragment can still compute its own var with `vars.<name>.sh` (see [Compute a value with a shell command](./flags-and-args.mdx#compute-a-value-with-a-shell-command)), and that task var wins over the include value. `optional: true` suppresses missing-fragment errors. Fragments that include each other fail closed with `LandofileIncludeError` (`kind: "cycle"`), the same error a Landofile include cycle raises. Every tooling include failure names the entry that declared it: `path` is `["includes", <index>]`, next to the file and layer that hold it, so `lando app:config:lint` reports the problem at that entry.
 
 Independent tooling and Landofile load failures are reported together. A single
 failure keeps its original tagged error; two or more produce `LandofileLoadError`

@@ -48,7 +48,7 @@ export const TOP_LEVEL_DISPOSITIONS: Readonly<Record<string, Disposition>> = {
   landoFile: custom,
   preLandoFiles: custom,
   postLandoFiles: custom,
-  domain: equivalent("Lando 4 global config proxy.defaultDomain"),
+  domain: equivalent("Lando 4 global config router.defaultDomain"),
   bindAddress: equivalent("Lando 4 global config router.bindAddress"),
   proxyBindAddress: equivalent("Lando 4 global config router.bindAddress"),
   proxyHttpPort: equivalent("Lando 4 router settings for HTTP ports"),

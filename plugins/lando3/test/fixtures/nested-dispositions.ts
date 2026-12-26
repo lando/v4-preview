@@ -212,7 +212,7 @@ export const nestedDispositions: readonly DispositionEntry[] = [
     ["services", "*", "certs"],
     ["cert", "key"],
     "lower-api4-certs",
-    output(service("certs: {cert: cert.pem, key: key.pem}"), ["services", "s", "certs"], true),
+    output(service("certs: {cert: cert.pem, key: key.pem}"), ["services", "s", "tls"], { cert: true }),
   ),
   ...rows(
     ["services", "*", "security"],
@@ -222,8 +222,8 @@ export const nestedDispositions: readonly DispositionEntry[] = [
       service(
         "security: {ca: a.pem, cas: b.pem, certificate-authority: c.pem, certificate-authorities: d.pem}",
       ),
-      ["services", "s", "security"],
-      { ca: ["a.pem", "b.pem", "c.pem", "d.pem"] },
+      ["services", "s", "tls"],
+      { cert: true, ca: { certs: ["a.pem", "b.pem", "c.pem", "d.pem"] } },
     ),
   ),
   ...rows(
@@ -250,7 +250,11 @@ export const nestedDispositions: readonly DispositionEntry[] = [
     ["proxy", "*", "*"],
     ["hostname", "port", "pathname"],
     "lower-proxy",
-    output("proxy: {s: [{hostname: example.test, port: 8080, pathname: /api}]}", ["proxy", "s"], undefined),
+    output(
+      "services: {s: {type: 'node:22'}}\nproxy: {s: [{hostname: example.test, port: 8080, pathname: /api}]}",
+      ["services", "s", "routes"],
+      undefined,
+    ),
   ),
   ...rows(
     ["proxy", "*", "*", "middlewares", "*"],

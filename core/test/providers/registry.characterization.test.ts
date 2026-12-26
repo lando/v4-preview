@@ -40,7 +40,7 @@ const notRegistered = (id: string): PluginLoadError =>
 
 interface FakeRegistryOptions {
   readonly manifests: ReadonlyArray<PluginManifest>;
-  readonly defaultProviderId?: string | null;
+  readonly defaultProvider?: string | null;
 }
 
 /** Builds the exact dependency set `RuntimeProviderRegistryLayer.layer` requires, fully faked. */
@@ -59,7 +59,7 @@ const buildDependencyLayer = (
 > => {
   const config = Schema.decodeUnknownSync(GlobalConfig)({
     telemetry: { enabled: false },
-    ...(options.defaultProviderId === undefined ? {} : { defaultProviderId: options.defaultProviderId }),
+    ...(options.defaultProvider === undefined ? {} : { defaultProvider: options.defaultProvider }),
   });
   const load = Effect.succeed(config);
   const configService: Context.Service.Shape<typeof ConfigService> = ConfigService.of({
@@ -94,7 +94,10 @@ const buildDependencyLayer = (
     Layer.succeed(HttpClient.HttpClient, httpClient),
     Layer.succeed(
       ContainerHelperAssets,
-      ContainerHelperAssets.of({ resolve: () => Effect.die("unused helper") }),
+      ContainerHelperAssets.of({
+        locate: () => Effect.die("unused helper"),
+        resolve: () => Effect.die("unused helper"),
+      }),
     ),
     Layer.succeed(ManagedFileService, managedFileHandle.service),
     Layer.succeed(PathsService, landoPaths),
@@ -195,9 +198,9 @@ describe("RuntimeProviderRegistry.select (contract: an uninstalled provider id f
 describe("RuntimeProviderRegistry.select(undefined) (contract: env > config > capability-default precedence)", () => {
   const manifests = [manifestWithProviders([])];
 
-  test('falls back to the capability default ("lando") when neither LANDO_PROVIDER nor config defaultProviderId is set', async () => {
+  test('falls back to the capability default ("lando") when neither LANDO_PROVIDER nor config defaultProvider is set', async () => {
     await withEnvProvider(undefined, async () => {
-      const result = await runSelectEither({ manifests, defaultProviderId: null });
+      const result = await runSelectEither({ manifests, defaultProvider: null });
 
       expect(result._tag).toBe("Failure");
       if (result._tag === "Failure") {
@@ -206,9 +209,9 @@ describe("RuntimeProviderRegistry.select(undefined) (contract: env > config > ca
     });
   });
 
-  test("prefers the config defaultProviderId over the capability default when LANDO_PROVIDER is unset", async () => {
+  test("prefers the config defaultProvider over the capability default when LANDO_PROVIDER is unset", async () => {
     await withEnvProvider(undefined, async () => {
-      const result = await runSelectEither({ manifests, defaultProviderId: "custom-config-provider" });
+      const result = await runSelectEither({ manifests, defaultProvider: "custom-config-provider" });
 
       expect(result._tag).toBe("Failure");
       if (result._tag === "Failure") {
@@ -219,7 +222,7 @@ describe("RuntimeProviderRegistry.select(undefined) (contract: env > config > ca
 
   test("prefers LANDO_PROVIDER over the configured default provider id", async () => {
     await withEnvProvider("custom-env-provider", async () => {
-      const result = await runSelectEither({ manifests, defaultProviderId: "custom-config-provider" });
+      const result = await runSelectEither({ manifests, defaultProvider: "custom-config-provider" });
 
       expect(result._tag).toBe("Failure");
       if (result._tag === "Failure") {

@@ -59,7 +59,7 @@ What each option changes on a site that already exists:
 
 - `php` and `composer` move `appserver` to that version. Your Drupal major sets the minimum PHP: 8.3 for Drupal 11 and 8.5 for Drupal 12.
 - `webserver: nginx` runs `appserver` as PHP-FPM and adds an `edge` service on nginx. The site URL moves from `appserver` to `edge`, and `lando info` shows it after the restart.
-- `database` changes the `database` service's type. It doesn't migrate data: see [Switch the database engine](../services/switching-databases.mdx) before changing engines, and "Change versions" for [MariaDB](../services/mariadb.mdx#change-versions), [MySQL](../services/mysql.mdx#change-versions), or [PostgreSQL](../services/postgres.mdx#change-versions) before changing versions. Drupal's own `settings.php` still names the old driver until you change it.
+- `database` changes the `database` service's type. Lando doesn't convert data between engines: see [Switch the database engine](../services/switching-databases.mdx) before changing engines. A newer version of the same engine keeps its data: see "Change versions" for [MariaDB](../services/mariadb.mdx#change-versions), [MySQL](../services/mysql.mdx#change-versions), or [PostgreSQL](../services/postgres.mdx#change-versions). Drupal's own `settings.php` still names the old driver until you change it.
 - `webroot` changes the directory the web server serves. Lando doesn't move your files.
 - `testing` and `cron` are `true` or `false`. See [Run Drupal tests](./drupal-testing.mdx) and [Run Drupal cron on a schedule](./drupal-workflow.mdx#run-drupal-cron-on-a-schedule).
 - `drupal` picks the major the first start scaffolds. Changing it later doesn't upgrade a site that exists; use Composer for that.
@@ -98,7 +98,7 @@ lando app:config:set services.database.type mysql:8.4
 lando restart
 ```
 
-This replaces `type: "{{ recipe.database }}"`, so the `database` option no longer picks the server. Starting the new one doesn't migrate old data.
+This replaces `type: "{{ recipe.database }}"`, so the `database` option no longer picks the server. A newer version of the same engine keeps its data. Another engine starts empty.
 
 To run an image of your own, set `image` too. Lando can't tell from a custom image which client works with it, so name one with `dbClient`:
 
@@ -191,29 +191,36 @@ With `cron: true`, the cron entry in `variants:` sets `DRUSH_OPTIONS_URI` too an
     </Hidden>
   </Scenario>
 
-## Bind-mount PHP and database config
+## Change PHP and database settings
 
-To change individual PHP settings, set them under `ini:` on `appserver`. See [Change PHP settings](../services/php-settings.mdx). To use a whole `php.ini` or database config file, mount it from your project.
+To change individual PHP settings, set them under `ini:` on `appserver`. See [Change PHP settings](../services/php-settings.mdx). Database server options go under `cnf:` on `database` the same way. This raises MariaDB's packet limit:
 
-Create the files in your app's `config/` directory, then mount them:
+```sh
+lando app:config:set services.database.cnf.max_allowed_packet 64M
+```
+
+See [Change server settings](../services/mariadb.mdx#change-server-settings) for what `cnf:` accepts and how to read a value back from the running server.
+
+To use a whole `php.ini` of your own instead, create it in your app's `config/` directory and mount it:
 
 ```sh
 lando app:config:set 'services.appserver.volumes[+]' ./config/custom-php.ini:/usr/local/etc/php/conf.d/zzz-custom.ini:ro
-lando app:config:set 'services.database.volumes[+]' ./config/custom-mariadb.cnf:/etc/mysql/conf.d/zzz-custom.cnf:ro
 ```
 
-To check the mounts before you start, run `lando app:cache:refresh`, then `lando info --format=json`, and look for each target under `services[].mounts`.
+To check both before you start, run `lando app:cache:refresh`, then `lando info --format=json`, and look under `services[].mounts` for the `zzz-custom.ini` target and for `/etc/mysql/conf.d/zz-lando-settings.cnf`, the file Lando writes from `cnf:`.
 
   <Scenario id="bind-mounted-config" render>
-    <Hidden reason="The page starts from a generated app with both files in config/">
+    <Hidden reason="The page starts from a generated app with the ini file in config/">
       <Step name="init">
         <Run command="lando init --recipe drupal --name=bind-mounted-config --yes" />
-        <Run command={`lando bun -e 'await Bun.write("config/custom-php.ini", "memory_limit = 512M\\n"); await Bun.write("config/custom-mariadb.cnf", "[mysqld]\\nmax_allowed_packet = 64M\\n")'`} />
+        <Run command={`lando bun -e 'await Bun.write("config/custom-php.ini", "memory_limit = 512M\\n")'`} />
       </Step>
     </Hidden>
+    <Step name="set-database-option">
+      <Run command="lando app:config:set services.database.cnf.max_allowed_packet 64M" />
+    </Step>
     <Step name="mount">
       <Run command="lando app:config:set 'services.appserver.volumes[+]' ./config/custom-php.ini:/usr/local/etc/php/conf.d/zzz-custom.ini:ro" />
-      <Run command="lando app:config:set 'services.database.volumes[+]' ./config/custom-mariadb.cnf:/etc/mysql/conf.d/zzz-custom.cnf:ro" />
     </Step>
     <Step name="lint">
       <Run command="lando app:config:lint --format=json" />
@@ -222,13 +229,13 @@ To check the mounts before you start, run `lando app:cache:refresh`, then `lando
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{.*\"target\":\\s*\"/usr/local/etc/php/conf\\.d/zzz-custom\\.ini\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{.*\"target\":\\s*\"/etc/mysql/conf\\.d/zzz-custom\\.cnf\"" } }} />
+      <Verify command="lando app:config --jq .result.landofile.services.database.cnf" expect={{ stdout: "{\"max_allowed_packet\":\"64M\"}\n" }} />
     </Step>
     <Step name="plan">
       <Run command="lando app:cache:refresh" />
       <Run command="lando info --format=json" />
       <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"bind\",\\s*\"target\":\\s*\"/usr/local/etc/php/conf\\.d/zzz-custom\\.ini\",\\s*\"source\":\\s*\"[^\"]*(?:/|\\\\\\\\)bind-mounted-config(?:/|\\\\\\\\)config(?:/|\\\\\\\\)custom-php\\.ini\",\\s*\"readOnly\":\\s*true" } }} />
-      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"bind\",\\s*\"target\":\\s*\"/etc/mysql/conf\\.d/zzz-custom\\.cnf\",\\s*\"source\":\\s*\"[^\"]*(?:/|\\\\\\\\)bind-mounted-config(?:/|\\\\\\\\)config(?:/|\\\\\\\\)custom-mariadb\\.cnf\",\\s*\"readOnly\":\\s*true" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"target\":\\s*\"/etc/mysql/conf\\.d/zz-lando-settings\\.cnf\"" } }} />
     </Step>
   </Scenario>
   <Scenario id="adopt-docroot" layer="e2e" timeout={600000} render={false} reason="Serve the existing front controller from the adopted docroot">

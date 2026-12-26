@@ -48,6 +48,29 @@ describe("line continuation: a released Bearer introducer", () => {
     expect(stream.push("public")).toEqual(["public"]);
   });
 
+  test("holds a colored value over a doubled quote that would close it as written", () => {
+    // Given
+    const lines = ["\u001b[1mdb_password: 'first", "it''s hunter2", "end'", "service: web\u001b[0m"];
+    // When / Then
+    const redactor = createRedactor("secrets");
+    const output = redactLineSequence({ redactor, payloadValues: () => [] }, lines);
+    expect(output.filter((line) => line !== undefined)).toEqual([
+      "\u001b[1mdb_password: [redacted]",
+      "service: web\u001b[0m",
+    ]);
+  });
+
+  test("masks a token after a colored introducer was released", () => {
+    // Given a color code right before the introducer.
+    const time = clock();
+    const stream = createLineStreamRedactor(createRedactor("secrets"), { timeBound: time.timeBound });
+    expect(stream.push("\u001b[32mBearer\u001b[0m")).toEqual([]);
+    time.advance(500);
+    expect(stream.expire()).toEqual(["\u001b[32mBearer\u001b[0m"]);
+    // When / Then
+    expect(stream.push("eyJhbGciOi.abc-123 rest")).toEqual(["[redacted] rest"]);
+  });
+
   test("a prose word after a released Bearer introducer ends suppression untouched", () => {
     // Given an introducer released fail-closed.
     const time = clock();
@@ -123,7 +146,42 @@ describe("line continuation: a released Bearer introducer", () => {
   });
 });
 
+describe("line continuation: a quote right after another secret's name", () => {
+  const released = (first: string) => {
+    const time = clock();
+    const stream = createLineStreamRedactor(createRedactor("secrets"), { timeBound: time.timeBound });
+    expect(stream.push(first)).toEqual([]);
+    time.advance(500);
+    return { stream, expired: stream.expire() };
+  };
+
+  test("opens that secret's value when text follows it, so both values stay hidden", () => {
+    // Given a value whose closer never came, released at the time bound.
+    const { stream, expired } = released("password: 'abc");
+    expect(expired).toEqual(["password: '[redacted]'"]);
+    // When the next quote belongs to another assignment, that value is masked too.
+    expect(stream.push("API_TOKEN='hunter2' ok")).toEqual(["API_TOKEN=[redacted] ok"]);
+    expect(stream.push("public")).toEqual(["public"]);
+  });
+
+  test("closes the value when nothing follows it, so later output still prints", () => {
+    // Given a value whose own last line ends like an assignment.
+    const { stream, expired } = released('DB_PASSWORD="line1');
+    expect(expired).toEqual(["DB_PASSWORD=[redacted]"]);
+    expect(stream.push('MySecret="')).toEqual([]);
+    expect(stream.push("public")).toEqual(["public"]);
+  });
+});
+
 describe("line continuation: a cut piece that opens a value", () => {
+  test("holds a value whose name a mask before it would hide from a second look", () => {
+    // Given a cut piece whose first mask ends in a quote that pairs with the second value's opener.
+    const stream = createLineStreamRedactor(createRedactor("secrets"));
+    expect(stream.releaseFragment(`?sig=x1'x1/secret='hunter2`)).toBe("?sig=[redacted]'x1/secret=[redacted]");
+    // Then the pieces that follow are still inside that value.
+    expect(stream.releaseFragment("tail' next")).toBe(" next");
+  });
+
   test("a real line boundary consumes the trailing backslash, so the next quote closes", () => {
     // Given a released value whose continuation ends a line with a backslash.
     const time = clock();
@@ -198,5 +256,20 @@ describe("line continuation: a cut piece that opens a value", () => {
     const output = drain(channel).join("");
     expect(output).toBe("Authorization: Bearer[redacted] rest\npublic\n");
     expect(output).not.toContain("eyJhbGciOi");
+  });
+});
+
+describe("line continuation: a released YAML value", () => {
+  test("a doubled apostrophe does not end the value of a key that starts its line", () => {
+    // Given a value whose hold expired before the line with the apostrophe arrived.
+    const time = clock();
+    const stream = createLineStreamRedactor(createRedactor("secrets"), { timeBound: time.timeBound });
+    expect(stream.push("password: 'abc")).toEqual([]);
+    time.advance(500);
+    expect(stream.expire()).toEqual(["password: '[redacted]'"]);
+    // Then the value goes on until its own closer.
+    expect(stream.push("it''s hunter2")).toEqual([]);
+    expect(stream.push("end'")).toEqual([]);
+    expect(stream.push("service: web")).toEqual(["service: web"]);
   });
 });

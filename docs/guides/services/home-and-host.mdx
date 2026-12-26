@@ -64,7 +64,8 @@ Catalog service types declare the users inside the image they ship and where eac
 | `type: apache` with `user: www-data` | Home persists at `/home/www-data` |
 | `type: nginx` or `type: static` using the `nginx` account | No home store, whether selected as the project user or set with `user: nginx`. Root's home path remains `/root` |
 | `type: compose` | No home store; set `home.path` to keep one |
-| `type: "node:22"` with a different `image:` | No home store; set `home.path` to keep one |
+| `type: "node:22"` with `image: node:22-alpine` or another official `node` tag or digest | Same home as without `image:` |
+| `type: "node:22"` with an `image:` from another repository | No home store; set `home.path` to keep one |
 | A catalog type with a `user:` it does not document | No home store; set `home.path` to keep one |
 | Anything with `home: false` | No automatic home store; storage and mounts you declare still apply |
 
@@ -82,7 +83,7 @@ Before applying a changed plan, `lando start`, `lando rebuild`, and `lando resta
 
 The notice names the previous and replacement volumes and their container targets. If you remove a data mount without replacing it at that target, the notice says it is no longer mounted. Lando leaves the previous volume untouched. If your Landofile no longer declares it, the notice points you to `lando storage:list` to find it under **Unused volumes** and [lando storage:prune](../cli/storage.mdx#remove-volumes-your-landofile-no-longer-uses) to delete it once nothing mounts it. With `--format=json`, each notice is a warning with code `LANDO_DATA_VOLUME_NOT_CARRIED`, and its `context` names the `service`, the container `target`, and the previous volume as `store`. Selected-service rebuilds and restarts report only the services selected for that command. Cache volumes, global-scope stores, and host-directory binds do not produce these notices. An excluded directory that returns to the app mount gets [its own warning](../setup/file-sync-excludes.mdx#when-a-directory-moves-back-to-the-app-mount).
 
-For a persisted home, Lando also warns when it can no longer determine the home path, for example after you add your own `image:`. The notice explains why. A `user:` or `home.path` change can move the home to another volume or target. You get no automatic-home warning for `home: false` or when you mount something at the home path yourself.
+For a persisted home, Lando also warns when it can no longer determine the home path, for example after you switch to an `image:` from another repository. The notice explains why. A `user:` or `home.path` change can move the home to another volume or target. You get no automatic-home warning for `home: false` or when you mount something at the home path yourself.
 
 When the service type stays the same, the notice includes a `storage:` declaration to reattach the previous volume at its previous target. If you change the service type, export the data from the old service first and import it using the new service's supported tools. Mounting one database engine's data directory into another is not a data conversion, so Lando does not suggest reattachment for a type change.
 
@@ -119,9 +120,17 @@ To recover the files, add the warning's `storage:` entry to the existing service
 
 ## When Lando doesn't know where home is
 
-The moment you supply the image yourself, whether through `type: compose`, an `image:` other than the one the service type ships, or a Compose `build:` with a `context`, the service type's metadata stops describing your container. Lando will not guess a path and mount a volume over it, so it plans no home store for that service. That alone never fails planning; caches and credentials inside that home just don't survive a rebuild unless you declare storage for them.
+The moment you supply the image yourself, whether through `type: compose`, an `image:` from another repository than the service type's, or a Compose `build:` with a `context`, the service type's metadata stops describing your container. Lando will not guess a path and mount a volume over it, so it plans no home store for that service. That alone never fails planning; caches and credentials inside that home just don't survive a rebuild unless you declare storage for them.
 
-Image references compare canonically, so repeating the image a versioned type already ships is not a custom image. With `type: "mariadb:11.4"`, both `image: mariadb:11.4` and `image: docker.io/library/mariadb:11.4` keep catalog behavior, home included. Without a version in `type:`, any `image:` counts as your own.
+Another tag or digest of the service type's own image is different: root's home is `/root` in all of them, so Lando keeps that home. With `type: mariadb` or `type: "mariadb:11.4"`, `image: mariadb:latest`, `image: docker.io/library/mariadb:10.11`, and a `mariadb@sha256:...` digest all keep the `/root` volume. The same path on another registry, such as `ghcr.io/library/mariadb`, is another repository.
+
+Some homes aren't the same in every tag, so Lando keeps them only on the image the type ships:
+
+- The account of an image that doesn't run as root: `adminer`, `elasticsearch`, `mailhog`, `memcached`, `mssql`, `opensearch`, and `solr`. For Elasticsearch and OpenSearch, that home is also the install directory, and an old volume there would hide the new version's files.
+- PHP's `www-data`. It lives in `/var/www` in Debian images and `/home/www-data` in Alpine ones. A PHP service that runs commands as root still keeps `/root`.
+- Every home on `type: apache`, because `www-data` moves between the `httpd` images too.
+
+Only the home carries over. Any `image:` other than the exact one a versioned type ships still counts as your own for everything else that depends on the image, such as the [project user](./file-ownership.mdx) and Node's [shared package cache](./node.mdx#share-package-downloads-across-apps).
 
 The same thing happens when a catalog service runs as a user the image does not document, for example `user: lando-nonexistent` on `type: apache`. Lando also leaves `/var/cache/nginx` out of home persistence even when the `nginx` account is the default for user commands. Root processes still use `/root`, but Lando plans no automatic `/root` volume when `nginx` is the project user. `lando info` tells you which case you hit; see [Check what Lando keeps](#check-what-lando-keeps).
 

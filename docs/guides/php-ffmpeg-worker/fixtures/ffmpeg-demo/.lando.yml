@@ -7,9 +7,10 @@ recipe:
     composer: "2"
     database: postgres:16
     php: "8.4"
+    redis: false
     webroot: public
   producer:
-    contentDigest: sha256:252c606997bba91dacca5c5cd4eea9dbebb9427ff76c008dc32114179fb050de
+    contentDigest: sha256:1e484ca2e139053da24261ccd260d3194b87ae51beb9150d1fcf9dacc7d36249
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-symfony"
     recipeId: symfony
@@ -27,21 +28,18 @@ services:
         - run: "apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*"
           user: root
     composer: "{{ recipe.composer }}"
-    depends_on: [database, cache]
+    depends_on: [database]
     environment:
       DATABASE_URL: '{{ services.database.connectionUrl }}?serverVersion={{ split(recipe.database, ":")[1] }}{{ startsWith(recipe.database, "postgres:") ? "&charset=utf8" : startsWith(recipe.database, "mariadb:") ? ".0-MariaDB&charset=utf8mb4" : ".0&charset=utf8mb4" }}'
-      REDIS_URL: "{{ services.cache.connectionUrl }}"
     framework: symfony
     ini:
       post_max_size: 300M
       upload_max_filesize: 256M
     port: 80
     routes:
-      - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
+      - hostname: "{{ app.name }}.{{ router.defaultDomain }}"
     type: "php:{{ recipe.php }}"
     webroot: "{{ recipe.webroot }}"
-  cache:
-    type: redis
   database:
     type: "{{ recipe.database }}"
   worker:

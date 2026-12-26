@@ -19,13 +19,14 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Effect, Result } from "effect";
+import { Effect, Exit, Result } from "effect";
 
 import {
   type ResolvedAppTarget,
   resolveDesiredAppTarget,
   resolveDesiredAppTargetAtRoot,
 } from "../landofile/app-resolution.ts";
+import { runAllAndMergeFailures } from "../lifecycle/failure-compensation.ts";
 import { routeOwnerFromPlan, routeOwnerFromRoot } from "../lifecycle/route-owner.ts";
 import { withdrawOwnerRoutes } from "../lifecycle/route-withdrawal.ts";
 import {
@@ -34,12 +35,13 @@ import {
 } from "../lifecycle/volume-coordination.ts";
 import { planUsesEphemeralSteps } from "../planner/resource-capabilities.ts";
 import {
+  ProjectApprovalPrompt,
   ProjectApprovalRootPin,
-  ReserveProjectApprovalPrompt,
   missingProjectApproval,
   pinProjectApprovalRoot,
   verifyNativeProjectRootPin,
 } from "../project-approval/authorize.ts";
+import { STOP_EVENTS, askAboutEventSteps } from "../project-approval/plan-exposure.ts";
 import { TeardownProvider, requireOwningEngine, resolveAppPlacement } from "../providers/app-placement.ts";
 import { readDiscardableStart } from "./accelerated-start-disposal.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
@@ -51,11 +53,16 @@ import {
   teardownResolutionAtRoot,
   validateResolvedAppTarget,
 } from "./applied-state-target.ts";
-import { landofilePresentAt, prepareLandofileEventPlan } from "./landofile-events.ts";
+import {
+  type PreparedLandofileEventPlan,
+  landofilePresentAt,
+  prepareLandofileEventPlan,
+} from "./landofile-events.ts";
 import { listLeftovers } from "./owned-containers.ts";
 import { validateRequested } from "./service-selection.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
 import {
+  type StoppedRuntime,
   preflightStopApp,
   resolveStopEvidence,
   runStopPlan,
@@ -127,8 +134,6 @@ const withSuperseded = (result: StopAppResult, superseded: StoppedRealizations |
         result.shutdownObservations,
       );
 
-type StoppedRuntime = { readonly result: StopAppResult; readonly plan: AppPlanBase };
-
 /** Shared stop body; callers hold the app mutation lock and decide what happens to routes. */
 const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
   options: StopAppOptions | undefined,
@@ -138,6 +143,7 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
   const registry = yield* RuntimeProviderRegistry;
   const stateStore = yield* StateStore;
   let superseded: StoppedRealizations | undefined;
+  let events: PreparedLandofileEventPlan | undefined;
   const requestedTarget = execution.revalidate ? yield* validateResolvedAppTarget(target) : target;
   const placement = yield* resolveAppPlacement(
     execution.reconcileApp ?? requestedTarget.app,
@@ -211,6 +217,10 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
       placement.plan ?? placement.superseded[0] ?? validatedTarget.plan,
     );
     yield* requireOwningEngine(previousProvider, target.app.kind, placement.superseded);
+    if (placement.plan !== undefined && execution.runInitEvents !== false) {
+      events = yield* prepareLandofileEventPlan(eventTarget);
+      yield* askAboutEventSteps(events.resolved.plan, STOP_EVENTS);
+    }
     superseded = yield* stopSupersededRealizations(placement.superseded, previousProvider);
     // The kept earlier names stay applied until the next start or destroy retires them, and
     // without a realization under the current name nothing else runs at this root.
@@ -295,8 +305,8 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
         // The Landofile can mount a volume the applied plan lacks. An ephemeral step's one-off
         // needs it under these locks, so it is taken here in order with the rest. Its skip notice
         // waits for the preflight, which must refuse an untrusted stop before anything is published.
-        const events = yield* prepareLandofileEventPlan(eventTarget);
-        const eventPlan = events.resolved.plan;
+        const prepared = events ?? (yield* prepareLandofileEventPlan(eventTarget));
+        const eventPlan = prepared.resolved.plan;
         return yield* withPlanVolumeCoordination({
           plan: validatedTarget.plan,
           additionalPlans: [
@@ -316,7 +326,7 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
               ...stopOptions,
               prepared: preflight,
               eventTarget,
-              events,
+              events: prepared,
             });
           }),
         });
@@ -333,10 +343,13 @@ const stopAppWithResolvedPlan = (
   withAppMutationLock(
     appLockTarget(target.plan),
     stopResolvedRuntime(options, target, execution).pipe(
-      Effect.tap(({ plan }) =>
+      Effect.tap(({ plan, completion = Exit.void }) =>
         requestedStopServices(options) === undefined
-          ? withdrawOwnerRoutes(routeOwnerFromPlan(plan))
-          : Effect.void,
+          ? runAllAndMergeFailures<SdkStopAppError, StopAppServices>([
+              completion,
+              withdrawOwnerRoutes(routeOwnerFromPlan(plan)),
+            ])
+          : completion,
       ),
     ),
   );
@@ -345,7 +358,10 @@ const haltResolvedRuntime = <E>(
   target: ResolvedAppTarget,
   execution: StopExecution<E>,
 ): Effect.Effect<StoppedRuntime, SdkStopAppError | E, StopAppServices> =>
-  withAppMutationLock(appLockTarget(target.plan), stopResolvedRuntime({}, target, execution));
+  withAppMutationLock(
+    appLockTarget(target.plan),
+    stopResolvedRuntime({}, target, execution).pipe(Effect.tap(({ completion = Exit.void }) => completion)),
+  );
 
 /**
  * Halts the app runtime for restart and rebuild. Containers are stopped and kept, and published
@@ -572,7 +588,7 @@ const stopAtRoot = Effect.fnUntraced(function* <E, R>(
       });
       return yield* stop.pipe(
         Effect.provideService(ProjectApprovalRootPin, pin),
-        Effect.provideService(ReserveProjectApprovalPrompt, () => false),
+        Effect.provideService(ProjectApprovalPrompt, { allowed: false }),
       );
     }),
   );

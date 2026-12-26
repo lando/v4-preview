@@ -43,7 +43,7 @@ const providerWithComposeServiceFields = {
   id: "lando",
   capabilities: {
     ...TestRuntimeProvider.capabilities,
-    composeServiceFields: { supported: ["configs", "secrets", "profiles", "labels"] },
+    composeServiceFields: { supported: ["configs", "profiles", "labels"] },
   },
 } satisfies typeof TestRuntimeProvider;
 
@@ -92,7 +92,7 @@ const buildConfigService = (
   overrides: Partial<GlobalConfig> = {},
 ): Context.Service.Shape<typeof ConfigService> => {
   const config: GlobalConfig = {
-    defaultProviderId: ProviderId.make("lando"),
+    defaultProvider: ProviderId.make("lando"),
     telemetry: { enabled: false },
     ...overrides,
   } as GlobalConfig;
@@ -380,7 +380,7 @@ describe("meta:doctor command", () => {
     };
     const result = await Effect.runPromise(
       doctorWithoutPluginChecks({ env: {} }).pipe(
-        Effect.provide(buildLayers(provider, { defaultProviderId: ProviderId.make("docker") })),
+        Effect.provide(buildLayers(provider, { defaultProvider: ProviderId.make("docker") })),
       ),
     );
     const text = renderDoctorReport(asReport(result));
@@ -523,7 +523,6 @@ describe("meta:doctor command", () => {
         ...TestRuntimeProvider.capabilities,
         sharedCrossAppNetwork: false,
         bindMountPerformance: "slow" as const,
-        copyMounts: false,
         fileSyncTargets: "prepared-volume" as const,
       },
       getVersions: Effect.succeed({ provider: "0.0.0-test", runtime: "0.0.0-test", bundle: "0.1.0-test" }),
@@ -546,7 +545,6 @@ describe("meta:doctor command", () => {
         ...TestRuntimeProvider.capabilities,
         sharedCrossAppNetwork: false,
         bindMountPerformance: "slow" as const,
-        copyMounts: false,
       },
       getVersions: Effect.succeed({ provider: "0.0.0-test", runtime: "0.0.0-test", bundle: "0.1.0-test" }),
     };
@@ -608,7 +606,7 @@ describe("meta:doctor command", () => {
           Effect.provide(
             Layer.mergeAll(
               Layer.succeed(RuntimeProviderRegistry, buildRegistry(provider)),
-              Layer.succeed(ConfigService, ConfigService.of(buildConfigService({ defaultProviderId: null }))),
+              Layer.succeed(ConfigService, ConfigService.of(buildConfigService({ defaultProvider: null }))),
               doctorPathsLayer,
             ),
           ),
@@ -628,11 +626,11 @@ describe("meta:doctor command", () => {
       expect(result.provider?.selection.inputs.config).toBe("lando");
     });
 
-    test("reports leftover defaultProviderId: docker as the selected provider", async () => {
+    test("reports leftover defaultProvider: docker as the selected provider", async () => {
       const provider = { ...TestRuntimeProvider, id: "docker" };
       const result = await Effect.runPromise(
         doctorWithoutPluginChecks({ env: {} }).pipe(
-          Effect.provide(buildLayers(provider, { defaultProviderId: ProviderId.make("docker") })),
+          Effect.provide(buildLayers(provider, { defaultProvider: ProviderId.make("docker") })),
         ),
       );
       expect(result.provider?.id).toBe("docker");

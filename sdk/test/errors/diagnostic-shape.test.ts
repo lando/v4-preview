@@ -5,6 +5,7 @@ import { Result, Schema, SchemaAST } from "effect";
 
 const diagnosticHelpers: Readonly<Record<string, readonly string[]>> = {
   CertificateAuthorityCandidate: ["id", "pluginName", "source"],
+  HostApprovalRequest: ["detail", "file", "kind", "outside", "path"],
   PublishRefusal: ["hostPorts", "reason", "unprivilegedPortStart"],
   RouterPortFailure: ["engineVerdict", "hostBind", "port", "reason", "scheme"],
 };
@@ -17,7 +18,7 @@ describe("public diagnostic contracts", () => {
       message: "remote redirect to private address forbidden",
       urlOrigin: "https://origin.test",
       reason: "private",
-      remediation: "Add the mirror host to network.redirects.allowPrivateHosts.",
+      remediation: "Add the mirror host to outboundRedirects.allowPrivateHosts.",
     };
 
     // When decoding a refusal with and without a target host, plus an unknown reason.

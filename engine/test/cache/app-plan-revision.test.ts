@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import { serialize } from "node:v8";
 import { AbsolutePath, AppId, AppPlan, PluginName, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
 import { DateTime, Effect, Schema } from "effect";
+import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import {
   APP_PLAN_CACHE_HEADER_BYTES,
   APP_PLAN_CACHE_MAGIC,
@@ -52,7 +52,7 @@ test("changes the cache key when the host provider changes", () => {
 
 test("changes the cache key when only the resolved proxy default domain changes", () => {
   // Given
-  const defaults = { sshAgentMode: "sidecar" as const, defaultDomain: "lndo.site" };
+  const defaults = { sshAgentMode: "managed" as const, defaultDomain: "lndo.site" };
   const original = deriveAppPlanCacheKey({
     ...runtimeLandofileInput,
     config: cacheInput(true, undefined, defaults),
@@ -80,7 +80,7 @@ const runWithCache = <A, E>(effect: Effect.Effect<A, E, import("@lando/sdk/servi
 
 test("reads a current cache containing the retired networks field", async () => {
   // Given an old wire plan in an otherwise current cache envelope.
-  const cacheRoot = await mkdtemp(join(tmpdir(), "lando-app-plan-legacy-networks-"));
+  const cacheRoot = makeProcessTestDir("lando-app-plan-legacy-networks-");
   const appName = runtimeAppPlan.slug;
   const appRoot = runtimeAppPlan.root;
   const key = "legacy-networks";
@@ -115,7 +115,7 @@ test.each([6, 27, 28, 31, 38, 39, 44, 52, 64, 75, 76, 77, 78, 79, 80, 81, 85])(
   "ignores desired-plan revision %d without deleting it",
   async (revision) => {
     // Given
-    const cacheRoot = await mkdtemp(join(tmpdir(), `lando-app-plan-v${revision}-`));
+    const cacheRoot = makeProcessTestDir(`lando-app-plan-v${revision}-`);
     const appRoot = "/workspace/redirect-app";
     const appName = "redirect-app";
     const key = `revision-${revision}-key`;
@@ -246,7 +246,7 @@ test("changes the app-plan cache key when env-file content or resolved path chan
 
 test("keeps the app-plan cache key and hits plan.bin when planning runtime and Landofile are unchanged", async () => {
   // Given
-  const cacheRoot = await mkdtemp(join(tmpdir(), "lando-app-plan-runtime-hit-"));
+  const cacheRoot = makeProcessTestDir("lando-app-plan-runtime-hit-");
   const appRoot = runtimeLandofileInput.appRoot;
   const appName = "runtime-key";
   const first = deriveAppPlanCacheKey({ ...runtimeLandofileInput, planningRuntime: "runtime-a" });
@@ -273,7 +273,7 @@ test("keeps the app-plan cache key and hits plan.bin when planning runtime and L
 
 test("misses plan.bin when the planning runtime fingerprint changes", async () => {
   // Given
-  const cacheRoot = await mkdtemp(join(tmpdir(), "lando-app-plan-runtime-miss-"));
+  const cacheRoot = makeProcessTestDir("lando-app-plan-runtime-miss-");
   const appRoot = runtimeLandofileInput.appRoot;
   const appName = "runtime-key";
   const writtenKey = deriveAppPlanCacheKey({ ...runtimeLandofileInput, planningRuntime: "runtime-a" });
@@ -356,7 +356,7 @@ for (const router of [undefined, { enabled: true }, { enabled: false }] as const
   const label = router === undefined ? "omits router" : `sets router.enabled ${router.enabled}`;
   test(`preserves declared requirements when a cached plan ${label}`, async () => {
     // Given: a persisted plan that declares a route but no global-service requirement.
-    const cacheRoot = await mkdtemp(join(tmpdir(), "lando-app-plan-router-"));
+    const cacheRoot = makeProcessTestDir("lando-app-plan-router-");
     const appRoot = "/workspace/router-cache";
     const service = ServiceName.make("web");
     const routedPlan = makeExecutableAppPlanFixture({

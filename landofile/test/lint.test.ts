@@ -58,7 +58,7 @@ describe("lintLandofile", () => {
   test("retains route shorthand for resolved planner validation", async () => {
     // Given
     await write(
-      'name: routes\nservices:\n  web:\n    routes:\n      - "http://app.lndo.site"\nproxy:\n  api:\n    - "api.lndo.site"\n    - "api:65536"\n',
+      'name: routes\nservices:\n  web:\n    routes:\n      - "http://app.lndo.site"\n  api:\n    routes:\n      - "api.lndo.site"\n      - "api:65536"\n',
     );
     // When
     const result = await Effect.runPromise(lintLandofile({ cwd: dir }));
@@ -70,7 +70,7 @@ describe("lintLandofile", () => {
   test("accepts filters on object routes", async () => {
     // Given
     await write(
-      "name: routes\nservices:\n  web:\n    routes:\n      - hostname: app.lndo.site\n        filters:\n          - kind: requestHeader\n            name: identity\n            header: X-Test\n            value: yes\nproxy:\n  api:\n    - hostname: api.lndo.site\n      filters:\n        - kind: stripPrefix\n          prefix: /api\n",
+      "name: routes\nservices:\n  web:\n    routes:\n      - hostname: app.lndo.site\n        filters:\n          - kind: requestHeader\n            name: identity\n            header: X-Test\n            value: yes\n  api:\n    routes:\n      - hostname: api.lndo.site\n        filters:\n          - kind: stripPrefix\n            prefix: /api\n",
     );
     // When
     const result = await Effect.runPromise(lintLandofile({ cwd: dir }));
@@ -262,8 +262,9 @@ describe("lintLandofile", () => {
         "secrets:",
         "  db_password:",
         "    file: ./.secrets/db-password",
-        "include:",
-        "  - ./compose.yml",
+        "includes:",
+        "  - source: ./compose.yml",
+        "    kind: compose",
         "x-team:",
         "  owner: platform",
         "",
@@ -440,8 +441,8 @@ describe("lintLandofile", () => {
     }
   });
 
-  test("sshAgent.sidecar false lints clean", async () => {
-    await write("name: myapp\nsshAgent:\n  sidecar: false\n");
+  test("sshAgent.mode host lints clean", async () => {
+    await write("name: myapp\nsshAgent:\n  mode: host\n");
     const exit = await lint(dir);
     expect(Exit.isSuccess(exit)).toBe(true);
     if (Exit.isSuccess(exit)) {

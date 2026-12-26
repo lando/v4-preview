@@ -19,6 +19,7 @@ test("dispatches typed invocation credentials as concrete provider exec environm
   );
   const service = await Effect.runPromise(
     composeService({
+      appName: "myapp",
       base: {
         name: ServiceName.make("db"),
         type: "postgres",

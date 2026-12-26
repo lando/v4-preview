@@ -14,7 +14,6 @@ import {
 } from "@lando/core/services";
 import { compileInspectedAppCommands } from "@lando/engine/cache/command-compiler";
 import { loadUserLandofileAt } from "@lando/engine/landofile/app-resolution";
-import { admitProjectScripts } from "@lando/engine/project-approval/scripts";
 import { inspectBunShellScripts } from "@lando/landofile/bun-sh-discovery";
 import { type McpDispatchDeps, dispatchTool } from "@lando/mcp/dispatch";
 import { makeNestedExecute } from "@lando/mcp/execute";
@@ -29,6 +28,7 @@ import {
 } from "@lando/sdk/test";
 import { Context, Effect, Layer } from "effect";
 import { mcpRegistryWithToolingEntries } from "../../src/cli/commands/meta/mcp.ts";
+import { approveProjectScripts } from "../_support/project-approval.ts";
 import { withCwd, withEnvVar } from "../_support/temp-cwd.ts";
 
 const script = [
@@ -179,7 +179,7 @@ test("an MCP tool call for another app resolves that app's script route fact", a
               error: { _tag: "HostApprovalRequiredError" },
             });
             expect(frames).toEqual([]);
-            yield* admitProjectScripts(called, () => Effect.succeed(true)).pipe(
+            yield* approveProjectScripts(called).pipe(
               Effect.provideService(StateStore, Context.get(context, StateStore)),
             );
             return yield* dispatchTool(call, deps);

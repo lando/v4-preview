@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { chmod, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createBufferedRendererIO } from "@lando/renderer/io";
@@ -126,20 +126,23 @@ test("native create sends only coarse completion data through the opted-in trans
     expect(await Bun.file(join(root, "rails-result", "Gemfile")).exists()).toBe(true);
     expect(await Bun.file(join(root, "rails-result", ".lando.yml")).exists()).toBe(true);
 
-    await writeFile(manifest, `${LOCAL_METADATA}lando:\n  fragment:\n    agentEnv: false\n`);
+    await writeFile(manifest, `${LOCAL_METADATA}lando:\n  fragment:\n    agentEnv:\n      enabled: false\n`);
     await run(true, "create", "./fixture", "composed-result");
     expect(await readFile(join(root, "composed-result", ".lando", "composed-result.yml"), "utf8")).toBe(
-      "agentEnv: false\n",
+      "agentEnv:\n  enabled: false\n",
     );
     expect(await readFile(join(root, "composed-result", "private-seed.txt"), "utf8")).toBe(
       "synthetic fixture content",
     );
 
     const skippedFiles = 'steps:\n  - files: {}\n    when: "{{ false }}"\n';
-    await writeFile(manifest, `${LOCAL_METADATA}${skippedFiles}lando:\n  fragment:\n    agentEnv: false\n`);
+    await writeFile(
+      manifest,
+      `${LOCAL_METADATA}${skippedFiles}lando:\n  fragment:\n    agentEnv:\n      enabled: false\n`,
+    );
     await run(true, "create", "./fixture", "fragment-result");
     expect(await readFile(join(root, "fragment-result", ".lando", "fragment-result.yml"), "utf8")).toBe(
-      "agentEnv: false\n",
+      "agentEnv:\n  enabled: false\n",
     );
     expect(await Bun.file(join(root, "fragment-result", "private-seed.txt")).exists()).toBe(false);
 
@@ -194,35 +197,6 @@ test("native create sends only coarse completion data through the opted-in trans
     ]);
   });
 });
-
-test.skipIf(process.platform === "win32")(
-  "export-checkpoint create records confirmed files stepKind",
-  async () => {
-    await withCliTelemetryFixture(async ({ root, records, run }) => {
-      const existing = join(root, "checkpoint-site");
-      await mkdir(existing);
-      const existingReadme = join(existing, "README.md");
-      await writeFile(existingReadme, "# existing\n", { mode: 0o644 });
-      await chmod(existingReadme, 0o644);
-      await run(
-        true,
-        "create",
-        "./fixture",
-        "./checkpoint-site",
-        "--checkpoint-for-export",
-        "--approve-export-file",
-        "README.md",
-      );
-      expect(await readFile(join(existing, "private-seed.txt"), "utf8")).toBe("synthetic fixture content");
-      expect(records).toEqual([
-        {
-          event: "template-completion",
-          data: { sourceKind: "local", stepKinds: ["files"], outcome: "success" },
-        },
-      ]);
-    });
-  },
-);
 
 test("disabled telemetry writes files without recording completion events", async () => {
   await withCliTelemetryFixture(async ({ root, records, transport, run }) => {

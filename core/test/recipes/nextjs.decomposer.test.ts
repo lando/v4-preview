@@ -60,7 +60,7 @@ describe("nextjs decomposition", () => {
           type: "node:{{ recipe.node }}",
           port: 3000,
           environment: { NEXTAUTH_PROVIDER: "{{ recipe.auth }}" },
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+          routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
           depends_on: ["database"],
         },
         database: { type: "{{ recipe.database }}" },

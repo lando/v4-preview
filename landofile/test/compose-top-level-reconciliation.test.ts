@@ -9,19 +9,23 @@ import {
 } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 
+// Compose names its fragments with `include`; a Landofile names them with `includes`.
+const COMPOSE_FRAGMENT_ONLY_KEYS = ["include"];
+
 describe("Compose top-level classification reconciliation", () => {
-  test("COMPOSE_TOP_LEVEL_KEYS equals the accepted top-level disposition classification", () => {
+  test("the matrix accepts the Landofile's Compose keys plus the fragment-only ones", () => {
     // Given
     const expected = new Set(
       Object.entries(composeTopLevelDispositions)
         .filter(([, entry]) => entry.disposition === "normalized" || entry.disposition === "preserved")
         .map(([key]) => key)
+        .filter((key) => !key.includes("."))
         .filter((key) => key !== COMPOSE_EXTENSION_TOP_LEVEL_PATTERN)
         .filter((key) => COMPOSE_DEPRECATED_TOP_LEVEL_KEYS.every((deprecatedKey) => deprecatedKey !== key)),
     );
 
     // When
-    const actual = new Set<string>(COMPOSE_TOP_LEVEL_KEYS);
+    const actual = new Set<string>([...COMPOSE_TOP_LEVEL_KEYS, ...COMPOSE_FRAGMENT_ONLY_KEYS]);
 
     // Then
     expect(actual).toEqual(expected);
@@ -38,7 +42,10 @@ describe("Compose top-level classification reconciliation", () => {
     expect(rejectedKeys.length).toBeGreaterThan(0);
     for (const key of rejectedKeys) {
       // When
-      const decoded = decode({ [key]: {} }, { onExcessProperty: "error" });
+      const value = key
+        .split(".")
+        .reduceRight<unknown>((child, part) => ({ [part === "*" ? "any" : part]: child }), {});
+      const decoded = decode(value, { onExcessProperty: "error" });
 
       // Then
       expect(Result.isFailure(decoded), key).toBe(true);
@@ -63,7 +70,6 @@ describe("Compose top-level classification reconciliation", () => {
       networks: {},
       configs: {},
       secrets: {},
-      include: [],
     };
     const decode = Schema.decodeUnknownResult(LandofileShape);
 
@@ -75,5 +81,10 @@ describe("Compose top-level classification reconciliation", () => {
       // Then
       expect(Result.isSuccess(decoded), key).toBe(true);
     }
+  });
+
+  test.each(COMPOSE_FRAGMENT_ONLY_KEYS)("a Landofile rejects the fragment-only key %s", (key) => {
+    const decoded = Schema.decodeUnknownResult(LandofileShape)({ [key]: [] }, { onExcessProperty: "error" });
+    expect(Result.isFailure(decoded)).toBe(true);
   });
 });

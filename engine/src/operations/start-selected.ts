@@ -30,7 +30,12 @@ import { refuseRetainedRouteConsumers, retainedRouteReferences } from "./selecte
 import { observeServices } from "./service-observation.ts";
 import type { StartManagedScope } from "./start-file-sync.ts";
 import { markStartMutation } from "./start-incomplete-notice.ts";
-import { announceAppLaunch, preflightAppLaunch, publishAppLaunchComplete } from "./start-internal.ts";
+import {
+  announceAppLaunch,
+  checkStartSecrets,
+  preflightAppLaunch,
+  publishAppLaunchComplete,
+} from "./start-internal.ts";
 import { projectDebuggerOverlay, withAcquiredStartOverlays } from "./start-overlays.ts";
 import { withStepRelayHandoff } from "./step-relay-handoff.ts";
 import { type ResetApplyOptions, withStorageResetExecution } from "./storage-reset-execution.ts";
@@ -65,6 +70,14 @@ const launchSelectedStart = Effect.fnUntraced(function* (
     reusePolicy: "adopt",
     ...(managed === undefined ? {} : { managed }),
     use: Effect.fnUntraced(function* (applyPlan: AppPlan, prepareGpgHome) {
+      // A storage reset deletes data before its apply, and builds before that.
+      if (storageReset !== undefined) yield* admitted.secrets.all(selectedPlan, { images: "none" });
+      else
+        yield* checkStartSecrets(
+          admitted,
+          projectDebuggerOverlay(applyPlan, overlays),
+          resolvedOptions.reconcile === true,
+        );
       const { plan: builtPlan, artifacts } = yield* withBuildProvider(builds.build(applyPlan), provider);
       const runtimePlan = projectDebuggerOverlay(builtPlan, overlays);
       const readinessPlan: AppPlanBase = {
@@ -96,7 +109,8 @@ const launchSelectedStart = Effect.fnUntraced(function* (
               proof: routeUrls,
               operation: "start",
             });
-            const environment = yield* openDatabaseCredentialSession(runtimePlan);
+            const environment =
+              admitted.secrets.session() ?? (yield* openDatabaseCredentialSession(runtimePlan));
             const { pendingStart } = yield* prepareAcceleratedStart(builtPlan, provider, {
               app: target.app,
               events,
@@ -121,6 +135,7 @@ const launchSelectedStart = Effect.fnUntraced(function* (
                 record,
                 pendingStart,
                 prepareUpgrade: admitted.prepareUpgrade,
+                openData: admitted.openData,
                 prepareGpgHome,
                 notices: { created: false },
                 ...(resetOptions === undefined ? {} : { reset: resetOptions }),

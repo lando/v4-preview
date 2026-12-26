@@ -98,7 +98,8 @@ export const violationsFromSchema = (
         !covered.emptied.some((path) => samePath(violation.path, path)),
     );
 
-export const appNameOf = (parsed: unknown): string => {
-  if (!Predicate.isObject(parsed)) return "";
-  return typeof parsed.name === "string" ? parsed.name : "";
+export const appNameOf = (parsed: unknown): string | undefined => {
+  if (!Predicate.isObject(parsed)) return undefined;
+  const name = isLandofileOverride(parsed.name) ? parsed.name.value : parsed.name;
+  return typeof name === "string" && name.trim() !== "" ? name : undefined;
 };

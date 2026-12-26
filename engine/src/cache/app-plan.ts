@@ -19,7 +19,7 @@ import { sha256Hex } from "@lando/sdk/digest";
 import { CacheError, type LandofileFormConflictError, isErrnoCode } from "@lando/sdk/errors";
 import {
   CurrentExecutableAppPlan,
-  type LandofileShape,
+  type NamedLandofile,
   type PluginManifest,
   type ProviderCapabilities,
 } from "@lando/sdk/schema";
@@ -41,7 +41,7 @@ export const AppPlanCachePayloadPlan = CurrentExecutableAppPlan;
 export const APP_PLAN_CACHE_MAGIC = Buffer.from("LCAP");
 export const APP_PLAN_CACHE_HEADER_BYTES = 44;
 // Bump for serialized-shape or planner-output semantic changes, independently of the package version.
-export const APP_PLAN_CACHE_SCHEMA_VERSION = 95n;
+export const APP_PLAN_CACHE_SCHEMA_VERSION = 103n;
 
 interface AppPlanCachePayload {
   readonly schemaVersion: number;
@@ -62,7 +62,7 @@ export interface AppPlanCacheKeyInput {
   readonly appRoot: string;
   /** Invoking host identity; its ids enter the key only when planning renumbers to them. */
   readonly host?: { readonly uid: string; readonly gid: string } | undefined;
-  readonly landofile: LandofileShape;
+  readonly landofile: NamedLandofile;
   readonly providerCapabilities?: ProviderCapabilities;
   readonly pluginManifests: ReadonlyArray<PluginManifest>;
   readonly pluginImplementations?: readonly {
@@ -217,7 +217,7 @@ export const deriveAppPlanCacheKey = (input: AppPlanCacheKeyInput): string => {
       hostHome: input.hostHome ?? homedir(),
       appRoot: input.appRoot,
       dataRoot: input.dataRoot,
-      dataName: input.dataName ?? input.landofile.name ?? "app",
+      dataName: input.dataName ?? input.landofile.name,
       kind: input.kind ?? "user",
       hostProvider: input.hostProvider,
       landofile: input.landofile,

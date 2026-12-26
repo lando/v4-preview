@@ -97,10 +97,8 @@ export const cases: readonly GuideCase[] = [
         const text = yield* Effect.promise(() => readFile(file, "utf8"));
         yield* Effect.promise(() => writeFile(file, text.replace(/^ +worker: true.*\n/m, "")));
         const untyped = yield* context.runCli("lando app:config:set recipe.options.worker true");
-        expect(untyped.exitCode).toBe(1);
-        expect(untyped.stderr).toContain('recipe.worker is the text "true"');
-        const typed = yield* context.runCli("lando app:config:set recipe.options.worker true --type boolean");
-        expect(typed.exitCode, typed.stderr).toBe(0);
+        expect(untyped.exitCode, untyped.stderr).toBe(0);
+        expect(yield* Effect.promise(() => readFile(file, "utf8"))).toMatch(/^ +worker: true$/m);
       }),
   },
   {
@@ -193,7 +191,10 @@ services:
           ["includes:\n  - source: ./other.yml\n    when: true\n", true],
           ["includes:\n  - source: ./extra.yml\n    when: '{{ eq(recipe.other, \"red\") }}'\n", false],
           ["includes:\n  - source: ./nested.yml\n", false],
-          ["toolingIncludes:\n  tools:\n    file: ./missing.yml\n    when: false\n", false],
+          [
+            "includes:\n  - source: ./missing.yml\n    kind: tooling\n    namespace: tools\n    when: false\n",
+            false,
+          ],
           ["includes:\n  - source: ./extra.yml\n    kind: tooling\n    namespace: tools\n", false],
           ["", false],
         ] as const) {

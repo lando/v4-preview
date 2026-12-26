@@ -2,10 +2,11 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { type LandofileShape, ServiceName } from "@lando/sdk/schema";
 import type { GitTransport } from "@lando/source-acquisition";
 import { Effect } from "effect";
+import { makeProcessTestDir } from "../../scripts/test-preload-teardown.ts";
 import type { ResolveIncludesError } from "../src/includes.ts";
 import {
   authoredRecipe,
@@ -398,9 +399,10 @@ describe("resolveLandofileIncludes", () => {
         "services:",
         "  api:",
         "    type: node",
-        "    security:",
+        "    tls:",
         "      ca:",
-        "        - \"{{ load('./corp.pem') }}\"",
+        "        certs:",
+        "          - \"{{ load('./corp.pem') }}\"",
         "",
       ].join("\n"),
       "utf8",
@@ -590,6 +592,7 @@ describe("resolveLandofileIncludes", () => {
     const result = await runResolve({ includes: ["./parent.yml"] }, appRoot, cacheRoot);
 
     expect(result.document).toEqual({
+      name: basename(appRoot),
       primary: ServiceName.make("api"),
       services: { [ServiceName.make("api")]: { type: "node" } },
     });
@@ -633,7 +636,7 @@ describe("resolveLandofileIncludes", () => {
   });
 
   test("rejects local includes outside the app root", async () => {
-    const outside = join(await mkdtemp(join(tmpdir(), "lando-outside-")), "fragment.yml");
+    const outside = join(makeProcessTestDir("lando-outside-"), "fragment.yml");
     await writeFile(outside, "services:\n  web:\n    type: node\n", "utf8");
 
     const error = await Effect.runPromise(

@@ -72,7 +72,7 @@ const fixture = (
   let loads = 0;
   let live: LandofileShape = {
     name: "captured",
-    agentEnv: false,
+    agentEnv: { enabled: false },
     tooling: { probe: { service: "web", cmd: "echo {{ app.name }}" } },
   };
   let failure: LandofileParseError | undefined;
@@ -183,7 +183,7 @@ test("direct tooling instantiates authored vars without activating copied data a
     runTooling({ name: "probe" }, { ...f.target, landofile }).pipe(Effect.provide(f.layer)),
   );
   // Then
-  expect(f.calls[0]?.command[2]).toBe('{{ event.CANARY }} "$@"');
+  expect(f.calls[0]?.command[2]).toBe("{{ event.CANARY }}");
   expect(f.calls[0]?.env?.COUNT).toBe("17");
 });
 
@@ -209,7 +209,7 @@ for (const [name, invoke] of Object.entries(operations)) {
         expect(f.loads()).toBe(2);
         f.setLive({
           name: "captured",
-          agentEnv: true,
+          agentEnv: { enabled: true },
           tooling: { probe: { service: "web", cmd: "echo fresh" } },
         });
         yield* invoke();

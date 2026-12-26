@@ -11,12 +11,12 @@ import { mergeLandofiles } from "./overlay-merge.ts";
 import { type ParseOptions, parseLandofile } from "./parser.ts";
 import { isPlainRecord } from "./record.ts";
 
-const invalid = (file: string) => (cause: unknown) =>
+const invalid = (file: string, input: unknown) => (cause: unknown) =>
   new LandofileValidationError({
     file,
     message: "Invalid Landofile authoring layer.",
     remediation: "Fix each listed authored value.",
-    issues: validationIssuesFromCause(cause),
+    issues: validationIssuesFromCause(cause, { input }),
   });
 
 const decodeFragment = (file: string, input: unknown) =>
@@ -27,7 +27,7 @@ const decodeFragment = (file: string, input: unknown) =>
     }).pipe(
       Effect.flatMap(Schema.encodeEffect(LandofileAuthoringFragmentNative)),
       Effect.flatMap(Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Unknown))),
-      mapFailures(invalid(file)),
+      mapFailures(invalid(file, plain)),
     ),
   );
 
@@ -38,12 +38,13 @@ export const decodeLandofileAuthoringLayer = (
   lower: Readonly<Record<string, unknown>> = {},
 ) =>
   decodeFragment(file, input).pipe(
-    Effect.tap((layer) =>
-      Schema.decodeUnknownEffect(LandofileAuthoringShape)(mergeLandofiles([lower, layer]), {
+    Effect.tap((layer) => {
+      const merged = mergeLandofiles([lower, layer]);
+      return Schema.decodeUnknownEffect(LandofileAuthoringShape)(merged, {
         onExcessProperty: "error",
         errors: "all",
-      }).pipe(mapFailures(invalid(file))),
-    ),
+      }).pipe(mapFailures(invalid(file, merged)));
+    }),
   );
 
 /** Read one file as a Lando 4 layer by itself, so a value other files complete is not an error. */

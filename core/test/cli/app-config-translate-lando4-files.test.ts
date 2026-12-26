@@ -260,16 +260,20 @@ test("a Lando 4 file with an error is never converted as Lando 3", async () => {
   }
 });
 
-test("a string route is not Lando 3, so `runtime: 4` beside one stays", async () => {
-  const web = `${both}proxy:\n  web:\n    - a.lndo.site\n    - a.lndo.site:3000/api\n`;
+test("routes under a service are Lando 4, and top-level `proxy` is Lando 3 unless the file says `runtime: 4`", async () => {
+  const lines = "    - a.lndo.site\n    - a.lndo.site:3000/api\n";
+  const routed = `${both}    routes:\n${lines.replaceAll("    -", "      -")}`;
+  expect(await detected({ [MAIN]: `name: a\n${routed}` })).toEqual([]);
+  expect(await translate({ [MAIN]: `name: a\n${routed}` }, [])).toMatchObject({ changed: [], notes: [] });
+  const web = `${both}proxy:\n  web:\n${lines}`;
+  expect(await detected({ [MAIN]: `name: a\n${web}` })).toEqual([["exact", [MAIN]]]);
+  expect((await translate({ [MAIN]: `name: a\n${web}` }, [])).changed).toEqual([MAIN]);
+  expect((await translate({ [MAIN]: lando4, [LOCAL]: web }, [])).changed).toEqual([LOCAL]);
   const marked = `name: a\nruntime: 4\n${web}`;
   expect(await detected({ [MAIN]: marked })).toEqual([]);
-  expect(await translate({ [MAIN]: marked }, [])).toMatchObject({ changed: [], notes: [] });
-  // Without `runtime: 4` both versions can read it.
-  expect(await detected({ [MAIN]: `name: a\n${web}` })).toEqual([["possible", [MAIN]]]);
-  const beside = await translate({ [MAIN]: lando4, [LOCAL]: web }, []);
-  expect(beside.changed).toEqual([]);
-  expect(beside.notes).toEqual([expect.stringContaining("works in both Lando 3 and Lando 4")]);
+  const refused = await translate({ [MAIN]: marked }, []);
+  expect(refused.changed).toEqual([]);
+  expect(refused.text).toContain("each service's routes");
 });
 
 test("`runtime: 4` with a mistake is a broken Lando 4 file unless something in it is Lando 3", async () => {
@@ -365,7 +369,7 @@ test("a Lando 4 file that includes a missing file stops the conversion", async (
 });
 
 test.each([
-  ["the include shorthand", { [LOCAL]: "include:\n  - ./absent.yml\n" }],
+  ["an include", { [LOCAL]: "includes:\n  - ./absent.yml\n" }],
   [
     "a tooling include",
     { [LOCAL]: "includes:\n  - source: ./absent.yml\n    kind: tooling\n    flatten: true\n" },
@@ -450,7 +454,7 @@ test("a kept file's include may read outside the app when the global config allo
     async ({ root, run }) => {
       const outside = join(root, "..", "outside-name.txt");
       await Bun.write(outside, "./part.yml");
-      const config = Schema.decodeUnknownSync(GlobalConfig)({ allowLoadOutsideRoot: true });
+      const config = Schema.decodeUnknownSync(GlobalConfig)({ landofileLoad: { allowOutsideRoot: true } });
       const attempt = run({ write: true });
       const refused = await Effect.runPromise(Effect.result(attempt));
       const allowed = await Effect.runPromise(
@@ -522,7 +526,7 @@ const detected = async (files: Files) => {
 };
 test.each([
   ["the team case", { [MAIN]: lando4, [LOCAL]: lando3 }, [["exact", [LOCAL]]]],
-  ["a Lando 4 file with a shorthand route", { [MAIN]: `${lando4}proxy:\n  web:\n    - a.lndo.site\n` }, []],
+  ["a Lando 4 file with a shorthand route", { [MAIN]: `${lando4}    routes:\n      - a.lndo.site\n` }, []],
   ["both valid beside Lando 3", { [MAIN]: `name: a\n${both}`, [LOCAL]: lando3 }, [["exact", [MAIN, LOCAL]]]],
   ["both valid beside Lando 4", { [MAIN]: lando4, [LOCAL]: both }, []],
   ["both valid alone", { [MAIN]: `name: a\n${both}` }, [["possible", [MAIN]]]],

@@ -25,7 +25,7 @@ const sorted = (value: unknown): void => {
 describe("layer deltas", () => {
   test("keeps unrelated both route additions authored during delta replay", () => {
     // Given a recipe-shaped both route and a new both route in the desired prefix.
-    const inherited = { hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" };
+    const inherited = { hostname: "{{ app.name }}.{{ router.defaultDomain }}", scheme: "both" };
     const added = { hostname: "extra.test", scheme: "both" };
     // When the translator computes the minimal higher-layer fragment.
     const result = check([prefix("dist", routes([inherited])), prefix("local", routes([inherited, added]))]);
@@ -326,4 +326,12 @@ describe("layer deltas", () => {
       }),
     ]);
   });
+});
+
+test("a changed config entry is written whole, because a higher layer replaces it", () => {
+  const plan = check([
+    prefix("dist", { configs: { a: { file: "./a", name: "x" }, b: { file: "./b" } } }),
+    prefix("local", { configs: { a: { file: "./a2", name: "x" }, b: { file: "./b" } } }),
+  ]);
+  expect(plan[1]?.fragment).toEqual({ configs: { a: { file: "./a2", name: "x" } } });
 });

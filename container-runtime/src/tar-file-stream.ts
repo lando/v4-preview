@@ -8,10 +8,18 @@ type Member =
   | { readonly kind: "file" | "global"; remaining: number }
   | { readonly kind: "x" | "L"; remaining: number; readonly bytes: Uint8Array };
 
+/**
+ * `not-a-file`: the archive says that its path holds something other than a regular file, or nothing.
+ * `damaged`: the archive is incomplete or malformed, so it says nothing about the path.
+ */
+export type TarFileFault = "not-a-file" | "damaged";
+
+class NotAFile extends RangeError {}
+
 /** Stream one regular file, then verify the padding and archive end before reporting success. */
 export const extractFirstTarFile = <E, R, E2>(
   source: Stream.Stream<Uint8Array, E, R>,
-  extractionError: (cause: RangeError) => E2,
+  extractionError: (cause: RangeError, fault: TarFileFault) => E2,
 ): Stream.Stream<Uint8Array, E | E2, R> =>
   Stream.suspend(() => {
     const header = new Uint8Array(TAR_BLOCK_SIZE);
@@ -37,12 +45,12 @@ export const extractFirstTarFile = <E, R, E2>(
         if (size > MAX_METADATA_BYTES) throw new RangeError("Tar metadata entry is too large.");
         return { kind: type, remaining: size, bytes: new Uint8Array(size) };
       }
-      if (!regular) throw new RangeError("Tar archive member is not a regular file.");
+      if (!regular) throw new NotAFile("Tar archive member is not a regular file.");
       const name = paxPath ?? longName ?? fieldText(header, 0, 100);
+      if (name.length === 0 || name.includes("\0"))
+        throw new RangeError("Tar archive member has no valid name.");
       // A legacy NUL type flag with a trailing slash is also used for directories.
-      if (name.length === 0 || name.includes("\0") || name.endsWith("/")) {
-        throw new RangeError("Tar archive member does not name a regular file.");
-      }
+      if (name.endsWith("/")) throw new NotAFile("Tar archive member does not name a regular file.");
       seenFile = true;
       return { kind: "file", remaining: size };
     };
@@ -112,7 +120,8 @@ export const extractFirstTarFile = <E, R, E2>(
             return output;
           },
           catch: (cause) => {
-            if (cause instanceof RangeError) return extractionError(cause);
+            if (cause instanceof NotAFile) return extractionError(cause, "not-a-file");
+            if (cause instanceof RangeError) return extractionError(cause, "damaged");
             throw cause;
           },
         }),
@@ -124,10 +133,12 @@ export const extractFirstTarFile = <E, R, E2>(
       Stream.fromEffect(
         Effect.suspend(() =>
           endBlocks !== 2
-            ? Effect.fail(extractionError(new RangeError("Truncated tar archive.")))
+            ? Effect.fail(extractionError(new RangeError("Truncated tar archive."), "damaged"))
             : seenFile
               ? Effect.void
-              : Effect.fail(extractionError(new RangeError("Tar archive contains no regular file."))),
+              : Effect.fail(
+                  extractionError(new NotAFile("Tar archive contains no regular file."), "not-a-file"),
+                ),
         ),
       ).pipe(Stream.drain),
     );

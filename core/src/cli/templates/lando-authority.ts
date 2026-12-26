@@ -1,11 +1,12 @@
 import { join } from "node:path";
 import { installedPluginCommands } from "@lando/engine/plugins/contribution-graph";
+import type { ApprovalGrant } from "@lando/engine/project-approval/authorize";
 import {
   bindStaysInProject,
   exposedValues,
   sourceStaysInProject,
 } from "@lando/engine/project-approval/exposure-facts";
-import { type HostCodeGrant, projectHostCodeGrants } from "@lando/engine/project-approval/host-code";
+import { projectHostCodeGrants } from "@lando/engine/project-approval/host-code";
 import { findOutsideFiles } from "@lando/engine/project-approval/outside-files";
 import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
 import { type ProjectHostItem, inventoryProjectHostAccess } from "@lando/landofile/project-host-inventory";
@@ -49,14 +50,14 @@ const exposureRefused = (hostExposures: readonly string[]) =>
     hostExposures: [...new Set(hostExposures)],
   });
 
-/** Refuse host access, except a mount from inside the project, which containers already see. */
+/** Refuse host access, except a mount or secret file from inside the project, which containers already see. */
 const refuseHostAccess = Effect.fnUntraced(function* (
   root: string,
   document: AuthoredDocument,
   items: readonly ProjectHostItem[],
 ) {
   const refused = yield* Effect.filter(items, (item) =>
-    item.kind === "bind-mount"
+    item.kind === "bind-mount" || item.kind === "secret-file"
       ? Effect.map(bindStaysInProject(root, document.value, item), (inside) => !inside)
       : Effect.succeed(true),
   );
@@ -101,7 +102,7 @@ export const checkAuthoredAuthority = Effect.fnUntraced(function* (
     return yield* refuseAuthority("Shell variables in tooling defaults need an explicit non-host service.");
   const document = authoredDocumentFrom(value, { file, layer: "canonical", path: [] });
   yield* refuseHostAccess(root, document, yield* hostItems(root, document));
-  if (["includes", "include", "toolingIncludes"].some((key) => Object.hasOwn(value, key)))
+  if (Object.hasOwn(value, "includes"))
     return yield* refuseAuthority(
       "An authored include in the Lando part requires inspection of the included files.",
     );
@@ -119,14 +120,20 @@ export const checkFragmentAuthority = Effect.fnUntraced(function* (
       "Choose what to write with template expressions, and leave out variants.",
     );
   yield* checkAuthoredAuthority(root, fragment, file);
-  // The project may mount a config of this name from a place no offline check can see.
-  for (const config of Object.values(isPlainRecord(fragment.configs) ? fragment.configs : {}))
-    if (
-      isPlainRecord(config) &&
-      config.file !== undefined &&
-      !(yield* sourceStaysInProject(root, config.file))
-    )
-      return yield* exposureRefused(["bind-mount: configs.<redacted>.file"]);
+  // The project may use a config or secret of this name from a place no offline check can see.
+  for (const [kind, key] of [
+    ["bind-mount", "configs"],
+    ["secret-file", "secrets"],
+  ] as const) {
+    const definitions = fragment[key];
+    for (const definition of Object.values(isPlainRecord(definitions) ? definitions : {}))
+      if (
+        isPlainRecord(definition) &&
+        definition.file !== undefined &&
+        !(yield* sourceStaysInProject(root, definition.file))
+      )
+        return yield* exposureRefused([`${kind}: ${key}.<redacted>.file`]);
+  }
 });
 
 export const checkRecipeAuthority = Effect.fnUntraced(function* (
@@ -161,10 +168,10 @@ export interface PlannedFragmentInfo {
 }
 
 /** A task is the same while its content is, an event step while its authored line is: others can move it. */
-const hostCodeKey = ({ scope, digest, items }: HostCodeGrant) =>
+const hostCodeKey = ({ scope, digest, items }: ApprovalGrant) =>
   scope.startsWith("event:") ? canonicalJson(items) : `${scope} ${digest}`;
 
-const introducedHostCode = (after: HostCodeGrant, before: readonly HostCodeGrant[]) => {
+const introducedHostCode = (after: ApprovalGrant, before: readonly ApprovalGrant[]) => {
   const [kind = "", name = ""] = after.scope.split(":");
   if (kind === "event")
     return `A "${name}" event step in the Lando fragment reaches the host, directly or through a task, script, or hook.`;
@@ -198,7 +205,8 @@ const refuseAddedHostAccess = Effect.fnUntraced(function* (
   const pluginCommands = yield* installedPluginCommands;
   const grants = Effect.fnUntraced(function* (document: AuthoredDocument) {
     return projectHostCodeGrants({
-      document,
+      // Templates are checked before planning, so nothing is captured yet.
+      document: { ...document, sites: [], environmentSites: [] },
       pluginCommands,
       file: join(root, ".lando.yml"),
       scripts: scripts.map(({ absolutePath }) => absolutePath),

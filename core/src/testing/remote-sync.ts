@@ -491,6 +491,7 @@ export const makeTestDataset = () =>
           ownerKey: planAppIdentity(plan).ownerKey,
         }),
       restore: () => Effect.void,
+      upgradeVolume: () => Effect.void,
       listSnapshots: () => Effect.succeed([]),
       resolveSnapshot: (reference, _scope) =>
         Effect.fail(

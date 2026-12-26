@@ -246,7 +246,7 @@ jobs:
           LANDO_GUIDE_E2E: "1"
           LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"
           LANDO_SCENARIO_E2E_BINARY: ${{ github.workspace }}/dist/lando
-          LANDO_CONFIG__default_provider_id: lando
+          LANDO_CONFIG__default_provider: lando
 
       - name: Collect guide e2e diagnostics
         if: failure()
@@ -324,7 +324,7 @@ jobs:
       - name: Run live integration suites
         run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run test:selection nightly-provider-e2e
         env:
-          LANDO_CONFIG__default_provider_id: lando
+          LANDO_CONFIG__default_provider: lando
 
       - name: Run Homebrew CA trust suite
         if: ${{ matrix.platform == 'linux-x64' }}
@@ -588,7 +588,7 @@ jobs:
       - name: Run native ARM MySQL client tests
         run: bun run test:selection mysql-arm-client
         env:
-          LANDO_CONFIG__default_provider_id: lando
+          LANDO_CONFIG__default_provider: lando
       - name: Teardown managed Lando runtime
         if: always()
         run: |
@@ -629,6 +629,62 @@ jobs:
         uses: ./.github/actions/upload-test-results
         with:
           job-index: ${{ strategy.job-index }}
+
+  # Compiles from source, so it needs more time than provider-lando-e2e has left. The ARM cell is the
+  # only regular proof that the catalog builds there.
+  php-extensions:
+    needs: [container-helper, runtime-bundle-linux-x64, runtime-bundle-linux-arm64]
+    # See guide-e2e: a failed runtime bundle fails only its own platform.
+    if: ${{ !cancelled() && needs.container-helper.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux-x64, linux-arm64]
+        include:
+          - platform: linux-x64
+            runs-on: ubuntu-26.04
+          - platform: linux-arm64
+            runs-on: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-ci
+        with:
+          isolate-roots: 'true'
+          codegen: 'true'
+          container-helper: 'true'
+          compile-target: bun-${{ matrix.platform }}
+          compile-outfile: dist/lando
+      - uses: ./.github/actions/setup-linux-provider
+        with:
+          bundle-mode: artifact
+          bundle-platform: ${{ matrix.platform }}
+          setup-lando: 'true'
+          verify-socket: 'true'
+      - name: Build every PHP extension
+        run: bun run test:selection nightly-php-extensions
+      - name: Collect PHP extension diagnostics
+        if: failure()
+        run: |
+          mkdir -p php-extensions-diagnostics
+          cp "$LANDO_USER_DATA_ROOT/runtime/run/service.log" php-extensions-diagnostics/podman-service.log || true
+          cp -r "$LANDO_USER_CACHE_ROOT/logs" php-extensions-diagnostics/lando-logs || true
+      - name: Teardown Lando runtime
+        if: always()
+        run: dist/lando poweroff --yes || true
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
+      - name: Upload PHP extension diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: php-extensions-diagnostics-${{ matrix.platform }}
+          path: php-extensions-diagnostics
 
   source-store-acceptance-linux-x64:
     needs: [container-helper]
@@ -783,7 +839,7 @@ jobs:
           retention-days: 14
 
   report-failure:
-    needs: [container-helper, runtime-bundle-linux-x64, runtime-bundle-linux-arm64, runtime-bundle-reproducibility-linux-x64, runtime-bundle-reproducibility-linux-arm64, file-sync-contract-linux-x64, file-sync-contract-darwin-arm64, file-sync-contract-darwin-x64, file-sync-contract-windows-x64, guide-e2e, provider-lando-e2e, service-listeners-linux-x64, service-listener-matrix-linux-x64, published-manifest-setup-linux-x64, mysql-arm-client-linux-arm64, source-store-acceptance-linux-x64, source-store-acceptance-darwin-arm64, source-store-acceptance-windows-x64, nightly-tier-unit-tests-linux-x64, runtime-bundle-manifest-live, distribution-rehearsal-linux-x64]
+    needs: [container-helper, runtime-bundle-linux-x64, runtime-bundle-linux-arm64, runtime-bundle-reproducibility-linux-x64, runtime-bundle-reproducibility-linux-arm64, file-sync-contract-linux-x64, file-sync-contract-darwin-arm64, file-sync-contract-darwin-x64, file-sync-contract-windows-x64, guide-e2e, provider-lando-e2e, service-listeners-linux-x64, service-listener-matrix-linux-x64, published-manifest-setup-linux-x64, mysql-arm-client-linux-arm64, php-extensions, source-store-acceptance-linux-x64, source-store-acceptance-darwin-arm64, source-store-acceptance-windows-x64, nightly-tier-unit-tests-linux-x64, runtime-bundle-manifest-live, distribution-rehearsal-linux-x64]
     if: ${{ !cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

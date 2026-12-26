@@ -9,7 +9,7 @@ import { testCaPem } from "@lando/sdk/test";
 import { Context, Effect, Schema } from "effect";
 import {
   loadCaPems,
-  resolveServiceNetworkInject,
+  resolveServiceInherit,
   resolveTrust,
   withWindowsHostTrust,
 } from "../src/network-trust.ts";
@@ -110,103 +110,35 @@ describe("core network trust", () => {
       expect(result.failure._tag).toBe("CaPemLoadError");
       expect(result.failure.path).toBe(missingPath);
       expect(result.failure.message).toContain(missingPath);
-      expect(result.failure.remediation).toContain("network.ca.certs");
-      expect(result.failure.remediation).toContain("LANDO_NETWORK_CA_CERTS");
-      expect(result.failure.remediation).toContain("security.ca");
+      expect(result.failure.remediation).toContain("tls.ca.certs");
+      expect(result.failure.remediation).toContain("LANDO_TLS_CA_CERTS");
+      expect(result.failure.remediation).toContain("services.<name>.tls.ca.certs");
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
   });
 
-  test("uses asymmetric defaults when decoded config omits network parents", () => {
-    const config = Schema.decodeUnknownSync(GlobalConfig)({});
-
-    const resolved = resolveServiceNetworkInject({ network: config.network, env: {} });
-
-    expect(resolved).toEqual({
-      injectCa: true,
-      injectProxy: false,
-      caPaths: [],
-      landofileCaPaths: [],
-      proxy: { noProxy: [] },
-    });
-  });
-
-  test("preserves defaults when decoded config explicitly has an empty CA cert list", () => {
-    const config = Schema.decodeUnknownSync(GlobalConfig)({
-      network: { ca: { certs: [] } },
-    });
-
-    const resolved = resolveServiceNetworkInject({ network: config.network, env: {} });
-
-    expect(resolved).toEqual({
-      injectCa: true,
-      injectProxy: false,
-      caPaths: [],
-      landofileCaPaths: [],
-      proxy: { noProxy: [] },
-    });
-  });
-
-  test("returns global and Landofile CA paths in their separate ordered inputs", () => {
-    const config = Schema.decodeUnknownSync(GlobalConfig)({
-      network: { ca: { certs: ["/global-first.pem", "/global-second.pem"] } },
-    });
-
-    const resolved = resolveServiceNetworkInject({
-      network: config.network,
-      env: {},
-      security: { ca: ["./project.pem"] },
-    });
-
-    expect(resolved.caPaths).toEqual(["/global-first.pem", "/global-second.pem"]);
-    expect(resolved.landofileCaPaths).toEqual(["./project.pem"]);
-  });
-
-  test("uses configured global inject flags when service overrides are absent", () => {
-    const config = Schema.decodeUnknownSync(GlobalConfig)({
-      network: {
-        ca: { certs: ["/global.pem"], injectIntoServices: false },
-        proxy: { https: "http://proxy.example:3128", injectIntoServices: true },
-      },
-    });
-
-    const resolved = resolveServiceNetworkInject({ network: config.network, env: {} });
-
-    expect(resolved).toEqual({
-      injectCa: false,
-      injectProxy: true,
-      caPaths: [],
-      landofileCaPaths: [],
-      proxy: { https: "http://proxy.example:3128", noProxy: [] },
-    });
-  });
-
-  test("applies service overrides without dropping Landofile CA paths", () => {
-    const config = Schema.decodeUnknownSync(GlobalConfig)({
-      network: {
-        ca: { certs: ["/global.pem"], injectIntoServices: true },
-        proxy: { https: "http://proxy.example:3128", injectIntoServices: true },
-      },
-    });
-
-    const resolved = resolveServiceNetworkInject({
-      network: config.network,
-      env: {},
-      security: {
-        ca: ["./service.pem"],
-        inheritNetworkCa: false,
-        inheritNetworkProxy: false,
-      },
-    });
-
-    expect(resolved).toEqual({
-      injectCa: false,
-      injectProxy: false,
-      caPaths: [],
-      landofileCaPaths: ["./service.pem"],
-      proxy: { https: "http://proxy.example:3128", noProxy: [] },
-    });
+  const inherits = (inherit: boolean) => ({ tls: { ca: { inherit } }, outboundProxy: { inherit } });
+  test.each([
+    ["nothing set", [], { tlsCa: true, outboundProxy: false }],
+    ["config.yml", [undefined, undefined, inherits(false)], { tlsCa: false, outboundProxy: false }],
+    [
+      "the app over config.yml",
+      [undefined, inherits(true), inherits(false)],
+      { tlsCa: true, outboundProxy: true },
+    ],
+    [
+      "the service over both",
+      [inherits(false), inherits(true), inherits(true)],
+      { tlsCa: false, outboundProxy: false },
+    ],
+    [
+      "each key on its own",
+      [{ tls: { ca: { inherit: false } } }, { outboundProxy: { inherit: true } }, inherits(false)],
+      { tlsCa: false, outboundProxy: true },
+    ],
+  ] as const)("service inheritance follows %s", (_name, layers, expected) => {
+    expect(resolveServiceInherit(...layers)).toEqual(expected);
   });
 });
 
@@ -238,6 +170,21 @@ describe("resolveTrust", () => {
     expect(resolved).toBeUndefined();
   });
 
+  test("refuses an unusable LANDO_TLS_CA_CERTS and says how to write it", async () => {
+    const config = Schema.decodeUnknownSync(GlobalConfig)({});
+    const context = Context.make(
+      ConfigService,
+      ConfigService.of({ load: Effect.succeed(config), get: (key) => Effect.succeed(config[key]) }),
+    );
+    const failure = await Effect.runPromise(
+      Effect.flip(resolveTrust(context, undefined, { LANDO_TLS_CA_CERTS: "/corp.pem" })),
+    );
+    expect(failure).toMatchObject({
+      _tag: "HttpTrustError",
+      remediation: expect.stringContaining("Set LANDO_TLS_CA_CERTS to a JSON array"),
+    });
+  });
+
   test("loads plan from ConfigService and CA PEMs from disk", async () => {
     const directory = await mkdtemp(join(tmpdir(), "lando-resolve-trust-"));
     const caPath = join(directory, "custom.pem");
@@ -245,10 +192,8 @@ describe("resolveTrust", () => {
     try {
       await writeFile(caPath, pem, "utf-8");
       const config = Schema.decodeUnknownSync(GlobalConfig)({
-        network: {
-          ca: { certs: [caPath], trustHost: false },
-          proxy: { https: "http://cfg-proxy:8080" },
-        },
+        tls: { ca: { certs: [caPath], trustHost: false } },
+        outboundProxy: { https: "http://cfg-proxy:8080" },
       });
       const context = Context.make(
         ConfigService,
@@ -273,7 +218,7 @@ describe("resolveTrust", () => {
     const missing = join(directory, "missing.pem");
     try {
       const config = Schema.decodeUnknownSync(GlobalConfig)({
-        network: { ca: { certs: [missing] } },
+        tls: { ca: { certs: [missing] } },
       });
       const context = Context.make(
         ConfigService,

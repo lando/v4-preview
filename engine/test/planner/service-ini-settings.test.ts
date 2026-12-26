@@ -91,4 +91,19 @@ describe("service ini settings", () => {
       },
     ]);
   });
+
+  test("report a mount that hides the generated file under the service rule", async () => {
+    // Given / When
+    const violations = await lint(
+      "    type: php:8.3\n    mounts: ['./conf:/usr/local/etc/php/conf.d']\n    ini:\n      memory_limit: 1G\n",
+    );
+    // Then
+    expect(violations).toEqual([
+      expect.objectContaining({
+        path: ["services", "appserver", "ini"],
+        rule: "landofile.service",
+        reason: "settings.reserved-mount",
+      }),
+    ]);
+  });
 });

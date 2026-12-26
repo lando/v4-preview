@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { Cause, Effect, Exit, Fiber } from "effect";
 import {
   makeHttpDockerApiClient,
-  makeNamedPipeDockerApiClient,
-  makeUnixDockerApiClient,
+  makeSocketDockerApiClient,
+  resetDockerApiPrefixCache,
 } from "../src/docker/api-client.ts";
 import { makePodmanApiClient } from "../src/podman/api-client.ts";
 import { connectSocket, socketHttpConnection } from "../src/transport.ts";
@@ -36,11 +36,11 @@ const makeClient = (provider: Provider, endpoint: string, tcpPort: number) => {
     case "podman":
       return makePodmanApiClient(endpoint, ctx);
     case "docker-unix":
-      return makeUnixDockerApiClient(endpoint, ctx, dockerOptions);
+      return makeSocketDockerApiClient(endpoint, ctx, dockerOptions);
     case "docker-http":
       return makeHttpDockerApiClient(`http://127.0.0.1:${tcpPort}`, { kind: "plain" }, ctx, dockerOptions);
     case "docker-npipe":
-      return makeNamedPipeDockerApiClient("\\\\.\\pipe\\test", ctx, dockerOptions, async () => {
+      return makeSocketDockerApiClient("\\\\.\\pipe\\test", ctx, dockerOptions, async () => {
         const socket = createConnection({ path: endpoint });
         await connectSocket(socket);
         return socketHttpConnection(socket);
@@ -185,7 +185,7 @@ test.each([...providers])(
       expect(sockets.size).toBe(0);
     } finally {
       clearTimeout(timer);
-      // Force transport completion even on the red path; never leave a curl/socket hanging.
+      // Force transport completion even on the red path; never leave a socket hanging.
       for (const socket of sockets) socket.destroy();
       await Effect.runPromise(Fiber.interrupt(fiber));
       await Promise.all([
@@ -296,3 +296,145 @@ test.each([...providers])(
   },
   3000,
 );
+
+test("cancelling a stalled wait or negotiation closes its connection before the request settles", async () => {
+  // Given: an engine that never answers the first settle probe or any wait.
+  resetDockerApiPrefixCache();
+  const root = await mkdtemp(join(tmpdir(), "lando-docker-cancel-"));
+  const endpoint =
+    process.platform === "win32"
+      ? `\\\\.\\pipe\\lando-docker-cancel-${crypto.randomUUID()}`
+      : join(root, "engine.sock");
+  const lines: string[] = [];
+  let arrived = Promise.withResolvers<void>();
+  const server = createServer((socket) => {
+    socket.on("error", () => undefined);
+    socket.once("data", (data) => {
+      const line = data.toString().split("\r\n")[0] ?? "";
+      lines.push(line);
+      if (lines.length > 1 && !isWaitRequestLine(line)) {
+        socket.end("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
+      }
+      arrived.resolve();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(endpoint, resolve));
+  const opened: Socket[] = [];
+  const { request } = makeSocketDockerApiClient(endpoint, ctx, { env: {} }, async (path) => {
+    const socket = createConnection({ path });
+    opened.push(socket);
+    await connectSocket(socket);
+    return socketHttpConnection(socket);
+  });
+  if (request === undefined) throw new TypeError("Expected request API");
+  const wait = request({ method: "POST", path: "/containers/test/wait" });
+  const cancel = async () => {
+    const fiber = Effect.runFork(wait);
+    await arrived.promise;
+    await Effect.runPromise(Fiber.interrupt(fiber));
+    return opened.map((socket) => socket.destroyed);
+  };
+  try {
+    // When / Then: the negotiation probe is cancelled, and its connection is already closed.
+    expect(await cancel()).toEqual([true]);
+    expect(lines).toEqual(["GET /v1.43/info HTTP/1.1"]);
+
+    // And: a later request still negotiates and completes.
+    arrived = Promise.withResolvers<void>();
+    const inspect = request({ method: "GET", path: "/containers/test/json" });
+    expect(await Effect.runPromise(inspect)).toMatchObject({ status: 200, body: "{}" });
+
+    // And: the same holds for the wait itself.
+    arrived = Promise.withResolvers<void>();
+    expect(await cancel()).toEqual([true, true, true]);
+    expect(lines.at(-1)).toBe("POST /v1.43/containers/test/wait HTTP/1.1");
+    expect(await Effect.runPromise(inspect)).toMatchObject({ status: 200, body: "{}" });
+  } finally {
+    for (const socket of opened) socket.destroy();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
+    resetDockerApiPrefixCache();
+  }
+}, 3000);
+
+test("a request waiting for another request's negotiation settles as soon as it is aborted", async () => {
+  // Given: an engine that never answers the request that owns the negotiation.
+  resetDockerApiPrefixCache();
+  const asked = Promise.withResolvers<void>();
+  const closed = Promise.withResolvers<void>();
+  let connections = 0;
+  const { request } = makeSocketDockerApiClient("/var/run/docker.sock", ctx, { env: {} }, async () => {
+    connections += 1;
+    return {
+      async *[Symbol.asyncIterator]() {
+        await closed.promise;
+        yield* [];
+      },
+      write: () => asked.resolve(),
+      end: () => undefined,
+      destroy: () => closed.resolve(),
+    };
+  });
+  if (request === undefined) throw new TypeError("Expected request API");
+  const owner = Effect.runFork(request({ method: "GET", path: "/info" }));
+  try {
+    await asked.promise;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const waiters = [
+      request({ method: "GET", path: "/containers/a/json", signal }),
+      request({ method: "POST", path: "/containers/a/wait", signal }),
+    ].map((waiter) => Effect.runPromise(Effect.flip(waiter)));
+
+    // When
+    controller.abort();
+    const failures = await Promise.race([
+      Promise.all(waiters),
+      Bun.sleep(1000).then(() => {
+        throw new TypeError("an aborted waiter stayed behind the negotiation");
+      }),
+    ]);
+
+    // Then: neither waited for the owner or opened a connection of its own.
+    expect(failures.map(({ cause }) => cause)).toEqual([
+      expect.objectContaining({ name: "AbortError" }),
+      expect.objectContaining({ name: "AbortError" }),
+    ]);
+    expect(connections).toBe(1);
+  } finally {
+    await Effect.runPromise(Fiber.interrupt(owner));
+    resetDockerApiPrefixCache();
+  }
+}, 3000);
+
+test.each(providers)("%s HEAD ends with the headers, though they state a body length", async (provider) => {
+  const root = await mkdtemp(join(tmpdir(), `lando-head-${provider}-`));
+  const endpoint =
+    process.platform === "win32"
+      ? `\\\\.\\pipe\\lando-head-${provider}-${crypto.randomUUID()}`
+      : join(root, "engine.sock");
+  const sockets = new Set<Socket>();
+  // The connection stays open, as the engine keeps it for the next request.
+  const server = createServer((socket) => {
+    sockets.add(socket);
+    socket.on("error", () => undefined);
+    socket.once("data", () => socket.write("HTTP/1.1 404 Not Found\r\nContent-Length: 69\r\n\r\n"));
+  });
+  await new Promise<void>((resolve) =>
+    provider === "docker-http" ? server.listen(0, "127.0.0.1", resolve) : server.listen(endpoint, resolve),
+  );
+  try {
+    const address = server.address();
+    const port = typeof address === "object" && address !== null ? address.port : 0;
+    const request = makeClient(provider, endpoint, port).request;
+    if (request === undefined) throw new TypeError(`${provider} has no request`);
+    const response = await Effect.runPromise(
+      request({ method: "HEAD", path: "/containers/test/archive?path=%2F" }).pipe(Effect.timeout(1500)),
+    );
+    expect(response).toMatchObject({ status: 404, body: "" });
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
+  }
+});

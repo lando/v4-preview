@@ -11,6 +11,7 @@ import {
   ProviderUnavailableError,
   ProxySetupError,
   ServiceStartError,
+  TemplatePolicyError,
 } from "@lando/sdk/errors";
 
 import {
@@ -73,10 +74,10 @@ describe("buildBugReport: envelope extraction", () => {
       "download advice followed by the managed artifact repair command",
       "Couldn't download runtime.tar.gz from https://update.test: the connection was reset.",
       "Couldn't download runtime.tar.gz from https://update.test: the connection was reset.",
-      "Check the network, VPN, or proxy (HTTPS_PROXY or network.proxy). Then run `lando setup` to finish installing the Lando runtime.",
-      "Check the network, VPN, or proxy (HTTPS_PROXY or network.proxy).",
+      "Check the network, VPN, or proxy (HTTPS_PROXY or outboundProxy). Then run `lando setup` to finish installing the Lando runtime.",
+      "Check the network, VPN, or proxy (HTTPS_PROXY or outboundProxy).",
       "Couldn't download runtime.tar.gz from https://update.test: the connection was reset.",
-      "Check the network, VPN, or proxy (HTTPS_PROXY or network.proxy). Then run `lando setup` to finish installing the Lando runtime.",
+      "Check the network, VPN, or proxy (HTTPS_PROXY or outboundProxy). Then run `lando setup` to finish installing the Lando runtime.",
     ],
   ])(
     "keeps outer-first failure text for %s",
@@ -892,5 +893,44 @@ describe("a refused confirmation in human output", () => {
     expect(JSON.parse(refused("non-interactive", ["Reset database"], "json"))).toMatchObject({
       steps: "Reset database",
     });
+  });
+});
+
+describe("a template's host exposure in a human report", () => {
+  const report = (location: string) =>
+    Bun.stripANSI(
+      formatBugReport({
+        error: new TemplatePolicyError({
+          message: "The Lando part requires project approval for its host exposure.",
+          remediation: "Review the listed declarations before applying the fragment.",
+          hostExposures: [location],
+        }),
+        additionalErrors: [],
+        context: ctx({ commandId: "apps:create" }),
+        rendererMode: "plain",
+      }),
+    );
+
+  test.each([
+    "secret-file: services.<redacted>.secrets",
+    "secret-file: services.<redacted>.secrets.0",
+    "secret-file: services.<redacted>.build.secrets",
+    "secret-file: services.<redacted>.build.secrets.0",
+    "secret-file: secrets.<redacted>.file",
+    "bind-mount: configs.<redacted>.file",
+  ])("names %s", (location) => {
+    expect(report(location)).toContain(`  - ${location}`);
+    expect(report(location)).not.toContain("Additional exposure locations omitted.");
+  });
+
+  test.each([
+    "secret-file: secrets.deploy-key.file",
+    "bind-mount: configs.deploy-key.file",
+    "secret-file: secrets.<redacted>.file.deploy-key",
+    "secret-file: services.<redacted>.secrets.deploy-key",
+    "secret-file: secrets.<redacted>.file: /home/me/deploy-key",
+  ])("leaves out %s, which holds a real name", (location) => {
+    expect(report(location)).not.toContain("deploy-key");
+    expect(report(location)).toContain("Additional exposure locations omitted.");
   });
 });

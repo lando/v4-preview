@@ -1,7 +1,7 @@
 import { readdir } from "node:fs/promises";
 import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
 import { ScratchAppError, isErrnoCode } from "@lando/sdk/errors";
-import type { AbsolutePath, AppPlanBase } from "@lando/sdk/schema";
+import { type AbsolutePath, type AppPlanBase, isLandoScratchSlug } from "@lando/sdk/schema";
 import { PathsService, RuntimeProviderRegistry, type ScratchAppPaths, StateStore } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { canonicalMissingAppRoot } from "../operations/app-mutation-lock.ts";
@@ -9,7 +9,7 @@ import { withBuiltImageCleanupBatch } from "../services/build-image-cleanup.ts";
 import { makeScratchBuildTranscriptDir } from "../services/build-transcript.ts";
 import type { makeScratchReaper } from "./destroy.ts";
 import { scratchGcCandidates } from "./gc-candidates.ts";
-import { isCanonicalScratchId, scratchIdForInstanceRoot } from "./identity.ts";
+import { scratchIdForInstanceRoot } from "./identity.ts";
 import type { makeScratchLifecycleLock } from "./lifecycle-lock.ts";
 import { ScratchRegistry } from "./registry.ts";
 import { ScratchResourceScanner, type SkippedScratchResource } from "./scanner.ts";
@@ -80,7 +80,7 @@ export const makeScratchGc = Effect.fnUntraced(function* (services: {
         ...(yield* scanner.listScratchIds),
         ...(yield* directoryScratchIds(
           makeScratchBuildTranscriptDir(configuredPaths.roots.userDataRoot),
-          isCanonicalScratchId,
+          isLandoScratchSlug,
         )),
         ...(yield* ownershipScratchIds),
       ],
@@ -96,7 +96,7 @@ export const makeScratchGc = Effect.fnUntraced(function* (services: {
     yield* withBuiltImageCleanupBatch(
       Effect.gen(function* () {
         for (const id of candidates) {
-          if (!isCanonicalScratchId(id)) {
+          if (!isLandoScratchSlug(id)) {
             errors.push(`${id}: unsafe scratch id`);
             continue;
           }

@@ -82,7 +82,7 @@ export const registryLayer = (provider: RuntimeProviderShape, options: RegistryO
       ]),
     },
   ];
-  const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProviderId: id });
+  const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProvider: id });
   const unsupported = (name: string) =>
     Effect.fail(
       new PluginLoadError({
@@ -101,7 +101,10 @@ export const registryLayer = (provider: RuntimeProviderShape, options: RegistryO
       loadAppFeature: unsupported,
     }),
     Layer.succeed(Downloader, Effect.runSync(makeTestDownloader()).service),
-    Layer.succeed(ContainerHelperAssets, { resolve: () => Effect.die("unused helper") }),
+    Layer.succeed(ContainerHelperAssets, {
+      locate: () => Effect.die("unused helper"),
+      resolve: () => Effect.die("unused helper"),
+    }),
     Layer.succeed(ManagedFileService, Effect.runSync(makeTestManagedFileStore()).service),
     Layer.succeed(
       PathsService,

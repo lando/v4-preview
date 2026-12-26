@@ -143,3 +143,45 @@ test("round-trips effective sensitivity and ordered parsing semantics", () => {
   expect(roundTrip).toEqual(input);
   expect(roundTrip.flags.map((flag) => flag.sensitive)).toEqual([true, true]);
 });
+
+test("an input whose name counts tokens is never a secret, and its values are not judged", () => {
+  // Given
+  const authored: ToolingTaskShape = {
+    flags: {
+      "max-tokens": { alias: "m", default: "unlimited", choices: ["unlimited", "4096"] },
+      "token-count": {},
+      token: {},
+    },
+    args: { promptTokens: { default: "all" } },
+  };
+  const counts = Result.getOrThrow(normalizeToolingInput("ask", authored));
+  const forced = Result.getOrThrow(
+    normalizeToolingInput("ask", { flags: { "max-tokens": { sensitive: true } } }),
+  );
+  const argv = ["--max-tokens", "unlimited", "--token-count=many", "-m", "4096", "all"];
+  const flags = { "max-tokens": "unlimited", "token-count": "many" };
+  // When / Then
+  expect(counts.flags.map((flag) => flag.sensitive)).toEqual([false, false, true]);
+  expect(counts.args.map((arg) => arg.sensitive)).toEqual([false]);
+  expect(toolingInputRedactionTokens([counts], { _tag: "RawArgv", argv })).toEqual([]);
+  expect(toolingInputRedactionTokens([counts], { _tag: "NamedMaps", flags, args: {} })).toEqual([]);
+  expect(toolingInputRedactionTokens([forced], { _tag: "RawArgv", argv })).toEqual(["unlimited"]);
+  expect(toolingInputRedactionTokens([forced], { _tag: "NamedMaps", flags, args: {} })).toEqual([
+    "unlimited",
+  ]);
+});
+
+test.each(["github-tokens", "refresh-tokens", "session-tokens", "NPM_TOKENS", "api-tokens", "tokens"])(
+  "%s stays sensitive whatever its value",
+  (name) => {
+    const declaration = Result.getOrThrow(normalizeToolingInput("login", { flags: { [name]: {} } }));
+    expect(declaration.flags.map((flag) => flag.sensitive)).toEqual([true]);
+    expect(
+      toolingInputRedactionTokens([declaration], { _tag: "RawArgv", argv: [`--${name}`, "4096"] }),
+    ).toEqual(["4096"]);
+    expect(normalizeToolingInput("login", { flags: { [name]: { default: "4096" } } })).toMatchObject({
+      _tag: "Failure",
+      failure: { issues: [{ reason: "sensitive-default" }] },
+    });
+  },
+);

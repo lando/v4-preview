@@ -3,10 +3,8 @@ import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import {
   type AppPlanBase,
   type DataStorePlan,
-  type VolumeCreationFact,
   type VolumeLocator,
   type VolumeRef,
-  planAppIdentity,
   planDataId,
 } from "@lando/sdk/schema";
 import {
@@ -31,15 +29,17 @@ import { readVolumePublication } from "@lando/state-store/volume-publication";
 import { Clock, Context, Effect } from "effect";
 
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
+import { createdVolumes, withCreatedVolumes } from "./created-volumes.ts";
 import {
   type LocatedPlanVolume,
-  coordinationFailure,
   isGlobalCache,
   keySetOf,
   locateCoordinatedVolumes,
   sameKeySet,
+  sameVolumeLocation,
   uniqueByCoordinationKey,
   verifyLocatedVolumes,
+  volumeChanged,
 } from "./volume-location.ts";
 
 export interface VolumeCoordination {
@@ -47,12 +47,33 @@ export interface VolumeCoordination {
   readonly verify: Effect.Effect<void, ProviderError>;
 }
 
+/** The bindings as located; read them through `activeLocatedVolumes`. */
 export const ActiveLocatedVolumes = Context.Reference<ReadonlyArray<LocatedPlanVolume>>(
   "@lando/engine/ActiveLocatedVolumes",
   {
     defaultValue: (): ReadonlyArray<LocatedPlanVolume> => [],
   },
 );
+
+/**
+ * Binds a volume that was absent when located to the exact generation this operation created since.
+ * A volume that was present keeps the generation it had, so any other change still fails.
+ */
+const withOwnCreations = (
+  volumes: ReadonlyArray<LocatedPlanVolume>,
+): Effect.Effect<ReadonlyArray<LocatedPlanVolume>> =>
+  Effect.map(createdVolumes, (created) =>
+    volumes.map((volume): LocatedPlanVolume => {
+      const { locator } = volume;
+      const identity = created.get(locator.coordinationKey);
+      return locatorIsPresent(locator) || identity === undefined || !sameVolumeLocation(identity, locator)
+        ? volume
+        : { ...volume, locator: { ...locator, presence: "present", identity } };
+    }),
+  );
+
+/** The active coordination's volumes, including those this operation has created since. */
+export const activeLocatedVolumes = Effect.flatMap(ActiveLocatedVolumes, withOwnCreations);
 
 /** Proven present: explicit present, or identity with no absent proof. */
 const locatorIsPresent = (locator: VolumeLocator): boolean =>
@@ -124,12 +145,12 @@ export const verifyActiveVolumeCoordination = (
   provider: Pick<RuntimeProviderShape, "id" | "locateVolume">,
   allowedAbsent?: (volume: LocatedPlanVolume) => boolean,
 ): Effect.Effect<void, ProviderError> =>
-  ActiveLocatedVolumes.pipe(
+  activeLocatedVolumes.pipe(
     Effect.flatMap((volumes) => verifyLocatedVolumes(volumes, provider, allowedAbsent)),
   );
 
 export const coordinatedServiceVolume = (plan: AppPlanBase, store: string) =>
-  ActiveLocatedVolumes.pipe(
+  activeLocatedVolumes.pipe(
     Effect.map((volumes) => {
       const app = planDataId(plan);
       return volumes.find(({ ref }) => ref.app === app && ref.scope === "service" && ref.store === store)
@@ -139,7 +160,7 @@ export const coordinatedServiceVolume = (plan: AppPlanBase, store: string) =>
 
 /** The binding of `store` in any scope, as the active coordination currently observes it. */
 export const coordinatedVolume = (plan: AppPlanBase, store: string) =>
-  ActiveLocatedVolumes.pipe(
+  activeLocatedVolumes.pipe(
     Effect.map((volumes) => {
       const app = planDataId(plan);
       return volumes.find(({ ref }) => ref.app === app && ref.store === store)?.locator;
@@ -160,33 +181,6 @@ export const rebindVolume = (
       ? { ...candidate, locator }
       : candidate,
   );
-
-/** A later apply under the same admission lock must verify the generation just created, not
- * the original absence or an arbitrary fresh observation of a potentially replaced volume. */
-export const bindCreatedVolumes = (
-  bindings: readonly LocatedPlanVolume[],
-  plan: AppPlanBase,
-  created: readonly VolumeCreationFact[],
-): readonly LocatedPlanVolume[] => {
-  const owner = planAppIdentity(plan).appRoot;
-  const app = planDataId(plan);
-  return bindings.map((binding) => {
-    const { locator, ref } = binding;
-    if (ref.app !== app || locator.identity !== undefined) return binding;
-    const fact = created.find(
-      (entry) => entry.nativeName === locator.nativeName && entry.ownerRoot === owner,
-    );
-    if (fact === undefined) return binding;
-    return {
-      ...binding,
-      locator: {
-        ...locator,
-        presence: "present",
-        identity: { ...fact, coordinationKey: locator.coordinationKey, origin: "created" },
-      },
-    };
-  });
-};
 
 export const withPlanVolumeCoordination = Effect.fn("Lifecycle.withPlanVolumeCoordination")(function* <
   A,
@@ -215,7 +209,8 @@ export const withPlanVolumeCoordination = Effect.fn("Lifecycle.withPlanVolumeCoo
   const runBody = (
     volumes: ReadonlyArray<LocatedPlanVolume>,
     body: Effect.Effect<A, E, R>,
-  ): Effect.Effect<A, E, R> => body.pipe(Effect.provideService(ActiveLocatedVolumes, volumes));
+  ): Effect.Effect<A, E, R> =>
+    withCreatedVolumes(body).pipe(Effect.provideService(ActiveLocatedVolumes, volumes));
 
   // Re-observe after acquire; if the locked key set changed, release and retry.
   while (true) {
@@ -224,10 +219,7 @@ export const withPlanVolumeCoordination = Effect.fn("Lifecycle.withPlanVolumeCoo
       for (const volume of located) {
         const expected = boundAtAdmission(volume);
         if (expected !== undefined && expected.locator.coordinationKey !== volume.locator.coordinationKey) {
-          return yield* coordinationFailure(
-            input.provider.id,
-            `Volume ${expected.locator.nativeName} changed during lifecycle coordination.`,
-          );
+          return yield* volumeChanged(input.provider.id, expected, volume.locator);
         }
       }
     }
@@ -235,10 +227,9 @@ export const withPlanVolumeCoordination = Effect.fn("Lifecycle.withPlanVolumeCoo
     const requests = lockRequestsFor(located, sharedCaches, exclusiveCaches);
     const coordination = (volumes: ReadonlyArray<LocatedPlanVolume>): VolumeCoordination => ({
       locators: volumes.map((volume) => volume.locator),
-      verify: verifyLocatedVolumes(
+      verify: withOwnCreations(
         input.cachePolicy === "apply" ? volumes.map((volume) => boundAtAdmission(volume) ?? volume) : volumes,
-        input.provider,
-      ),
+      ).pipe(Effect.flatMap((expected) => verifyLocatedVolumes(expected, input.provider))),
     });
 
     if (input.cachePolicy !== "apply" && requests.every((request) => holdsVolumeLock(held, request))) {

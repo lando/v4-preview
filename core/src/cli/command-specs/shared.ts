@@ -106,7 +106,7 @@ export const redactLogLineStreams = Effect.fnUntraced(function* (result: LogsApp
   const lines = result.lines;
   const redaction = yield* Effect.serviceOption(RedactionService);
   if (lines === undefined || lines.length === 0 || Option.isNone(redaction)) return result;
-  const scopeOptions = { sourceEnv: (yield* CliInvocation).env };
+  const scopeOptions = { hostEnv: (yield* CliInvocation).env };
   const scope = {
     redactor: yield* redaction.value.forProfile("secrets", scopeOptions),
     payloadValues: yield* redaction.value.payloadValues(scopeOptions),

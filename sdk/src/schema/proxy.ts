@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 
+import { withDefaultKey } from "./default-key.ts";
 import { DomainName, RouteHostname, domainWithoutNumericLastLabel } from "./hostname.ts";
 import { RoutePlan } from "./networking.ts";
 import { AppId, PortNumber } from "./primitives.ts";
@@ -131,12 +132,14 @@ export const ProxyCapabilities = Schema.Struct({
 });
 export type ProxyCapabilities = typeof ProxyCapabilities.Type;
 
+const bindAddress = Schema.optionalKey(Schema.String).annotate({
+  description: "Host address the shared router binds to.",
+});
+
+/** Router settings an app may state for itself; `InstallationRouterConfig` adds the ones only this machine sets. */
 export const RouterConfig = Schema.Struct({
   enabled: Schema.optionalKey(Schema.Boolean).annotate({
     description: "Whether the shared host router is enabled.",
-  }),
-  bindAddress: Schema.optionalKey(Schema.String).annotate({
-    description: "Host address the shared router binds to.",
   }),
   httpPort: Schema.optionalKey(PortNumber).annotate({
     description: "Preferred host HTTP port for the shared router.",
@@ -153,12 +156,30 @@ export const RouterConfig = Schema.Struct({
 }).annotate({ identifier: "RouterConfig", title: "Router Config" });
 export type RouterConfig = typeof RouterConfig.Type;
 
+export const InstallationRouterConfig = Schema.Struct({
+  ...RouterConfig.fields,
+  defaultDomain: DomainName.pipe(
+    Schema.check(domainWithoutNumericLastLabel),
+    withDefaultKey("lndo.site", {
+      description:
+        "Plain DNS domain used when routes omit a custom domain (global router.defaultDomain), without a scheme, port, path, or wildcard; its last label cannot be a number.",
+    }),
+  ),
+  bindAddress,
+  portHelper: Schema.Boolean.pipe(
+    withDefaultKey(true, {
+      description: "Allow Lando to install and activate the host port helper for HTTP and HTTPS.",
+    }),
+  ),
+}).annotate({ identifier: "InstallationRouterConfig", title: "Installation Router Config" });
+export type InstallationRouterConfig = typeof InstallationRouterConfig.Type;
+
 export const ProxyConfig = Schema.Struct({
   defaultDomain: DomainName.pipe(Schema.check(domainWithoutNumericLastLabel)).annotateKey({
     description:
       "Plain DNS domain used when routes omit a custom domain, without a scheme, port, path, or wildcard; its last label cannot be a number.",
   }),
-  router: Schema.optionalKey(RouterConfig).annotate({
+  router: Schema.optionalKey(Schema.Struct({ ...RouterConfig.fields, bindAddress })).annotate({
     description: "Shared host-router bind address and port policy.",
   }),
   portHelper: Schema.optionalKey(Schema.Boolean).annotate({

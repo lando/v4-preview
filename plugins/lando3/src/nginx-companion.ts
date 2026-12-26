@@ -8,7 +8,7 @@
  */
 import { typeId } from "./catalog.ts";
 import type { Lando3Path } from "./contract.ts";
-import { type V4Wire, hasPlainObjectPrototype, mapping } from "./lowering-contract.ts";
+import { type V4Wire, asList, hasPlainObjectPrototype, mapping } from "./lowering-contract.ts";
 import type { Report } from "./lowering-report.ts";
 import { legacyConfigKey } from "./recipe-options.ts";
 import type { RecipePrefixFacts } from "./recipe-prefix-facts.ts";
@@ -223,7 +223,7 @@ export const withoutFrontendVia = (
   report(
     "dropped",
     [...path, "via"],
-    `The converted app still serves PHP with nginx, through ${names}, not with Apache, so services.${path.at(-1)} and services.${names} stay as they are, and addresses are under proxy.${names}, not proxy.${path.at(-1)}. nginx ignores .htaccess files.`,
+    `The converted app still serves PHP with nginx, through ${names}, not with Apache, so services.${path.at(-1)} and services.${names} stay as they are, and addresses are under services.${names}.routes, not services.${path.at(-1)}.routes. nginx ignores .htaccess files.`,
     "Move the rewrite and access rules in .htaccess to an nginx config file, or start from a recipe that uses Apache, such as lamp.",
   );
   return rest;
@@ -337,15 +337,13 @@ export const renameEvents = (events: V4Wire, companions: NginxCompanions): V4Wir
 };
 
 /** Routes for a companion join the routes written for its Lando 4 name. */
-export const renameRoutes = (fragment: V4Wire, companions: NginxCompanions): V4Wire => {
-  if (!hasPlainObjectPrototype(fragment.proxy)) return fragment;
-  const proxy: Record<string, unknown> = {};
-  for (const [service, routes] of Object.entries(fragment.proxy)) {
+export const renameRoutes = (routed: V4Wire, companions: NginxCompanions): V4Wire => {
+  const renamed: Record<string, unknown> = {};
+  for (const [service, routes] of Object.entries(routed)) {
     const target = companions.get(service) ?? service;
-    const existing = proxy[target];
-    proxy[target] = Array.isArray(existing) && Array.isArray(routes) ? [...existing, ...routes] : routes;
+    renamed[target] = [...asList(renamed[target]), ...asList(routes)];
   }
-  return { ...fragment, proxy };
+  return renamed;
 };
 
 /** Report every converted use of a legacy companion name once, at the place the author wrote it. */

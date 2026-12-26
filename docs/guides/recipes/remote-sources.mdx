@@ -500,13 +500,13 @@ A variant `when` is checked when you validate the recipe:
 - It can't read a secret option.
 - An `optional` option with no default needs a fallback: `{{ default(recipe.<option>, false) }}`.
 
-A variant's `config` can set services, tooling, and the other keys a Landofile merges. It can't declare `name`, `runtime`, `lando`, `recipe`, `includes`, `include`, `toolingIncludes`, or `variants`. To include a file for some answers only, declare the include in the base `config` and put the condition on that entry, as in [Include a fragment only when a condition holds](../landofile/includes-and-lockfile.mdx#include-a-fragment-only-when-a-condition-holds).
+A variant's `config` can set services, tooling, and the other keys a Landofile merges. It can't declare `name`, `runtime`, `lando`, `recipe`, `includes`, or `variants`. To include a file for some answers only, declare the include in the base `config` and put the condition on that entry, as in [Include a fragment only when a condition holds](../landofile/includes-and-lockfile.mdx#include-a-fragment-only-when-a-condition-holds).
 
 Lando applies the base `config` first and then each matching variant in the order you list them, so a later variant wins. Add as many variants as the recipe needs.
 
 ## Use a secret in a recipe command
 
-A recipe can write `${secret:NAME}` wherever the generated Landofile resolves it: at the [secret binding sites](../config/secret-stores.mdx#where-references-resolve), such as a service `environment` value or a tooling `env` value, and straight in the text of a tooling command, an event step, or a tooling var's `sh` command. Lando writes the reference into `.lando.yml` as is and substitutes the secret when the command runs; see [Use a secret in a command or build](../config/secret-stores.mdx#use-a-secret-in-a-command-or-build).
+A recipe can write `${secret:NAME}` wherever the generated Landofile resolves it: at the [secret binding sites](../config/secret-stores.mdx#where-references-resolve), such as a service `environment` value or a tooling `env` value, and straight in the text of a tooling command, an event step, or a tooling var's `sh` command. Lando writes the reference into `.lando.yml` as is and substitutes the secret when the command runs; see [Use a secret in a command](../config/secrets-in-commands.mdx).
 
 ```yaml
 id: deployer

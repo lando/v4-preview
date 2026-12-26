@@ -178,6 +178,9 @@ describe("project host inventory", () => {
       { command: "app:disabled" },
       { command: "app:looped" },
       { command: "app:config" },
+      { cmd: "fixture-data", service: "{{ event.name }}" },
+      { defer: "fixture-data", service: "{{ item }}", for: ["web", "db"] },
+      { cmd: "fixture-data", service: "{{ item == 'a' ? env.TARGET : 'web' }}", for: ["a"] },
     ])("%j stays off the host", (entry) => {
       expect(step(entry)).toEqual([]);
     });
@@ -186,7 +189,10 @@ describe("project host inventory", () => {
       [{ task: "selected" }, "task"],
       [{ task: "{{ event.name }}" }, "task"],
       [{ command: "app:{{ event.name }}" }, "command"],
-      [{ cmd: "fixture-data", service: "{{ event.name }}" }, "service"],
+      [{ cmd: "fixture-data", service: "{{ ':host' }}" }, "service"],
+      [{ defer: "fixture-data", service: "{{ env.TARGET }}" }, "service"],
+      [{ cmd: "fixture-data", service: "${TARGET}" }, "service"],
+      [{ cmd: "fixture-data", service: ":{{ app.name }}" }, "service"],
     ])("%j is unresolved", (entry, field) => {
       expect(step(entry)).toEqual([["unavailable-authority", "unresolved", field]]);
     });
@@ -278,6 +284,85 @@ describe("project host inventory", () => {
     expect(inspect({ document }).every((item) => item.status === "unresolved")).toBe(true);
   });
 
+  test("reports secrets read from host files outside the project, and none that read no file", () => {
+    const document = authored({
+      secrets: {
+        inside: { file: "./token" },
+        outside: { file: "~/token" },
+        content: { content: "${secret:TOKEN}" },
+        variable: { environment: "TOKEN" },
+        unused: { file: "/other/unused" },
+      },
+      services: {
+        app: {
+          secrets: [
+            "inside",
+            { source: "outside" },
+            "content",
+            "variable",
+            "undeclared",
+            "${secret:outside}",
+            "{{ secrets.outside }}",
+            "{{ env.SECRET_NAME }}",
+          ],
+        },
+        builder: {
+          build: {
+            secrets: [
+              "inside",
+              "outside",
+              "content",
+              { source: "${secret:op://team/npm/token}", target: "npm" },
+              { source: "{{ secrets['op://team/npm/token'] }}", target: "other" },
+            ],
+            artifact: "true",
+          },
+        },
+      },
+    });
+    const items = inspect({
+      document,
+      evidence: {
+        identity: "fixture-snapshot",
+        acquisition: "complete",
+        validation: "complete",
+        binds: {
+          canonicalAppRoot,
+          observations: new Map([
+            observation(["services", "app", "secrets", 0], "/fixture/project/token"),
+            observation(["services", "app", "secrets", 1], "/fixture/home/token"),
+            observation(["services", "builder", "build", "secrets", 0], "/fixture/project/token"),
+            observation(["services", "builder", "build", "secrets", 1], "/fixture/home/token"),
+          ]),
+        },
+      },
+    });
+    expect(items.map(({ kind, status, path }) => [kind, status, path])).toEqual([
+      ["secret-file", "effective", ["services", "app", "secrets", 1]],
+      ["secret-file", "unresolved", ["services", "app", "secrets", 4]],
+      ["secret-file", "unresolved", ["services", "app", "secrets", 7]],
+      ["secret-file", "effective", ["services", "builder", "build", "secrets", 1]],
+    ]);
+    expect(items[0]?.related?.[0]?.source.path).toEqual(["secrets", "outside", "file"]);
+  });
+
+  test("text written in the Landofile exposes no host item", () => {
+    const items = inspect({
+      document: authored({
+        configs: { text: { content: "hello" }, both: { content: "hello", file: "/host/file" } },
+        services: {
+          app: {
+            mounts: [{ type: "inline", target: "/etc/a", content: "hello" }],
+            configs: ["text", { source: "both", target: "/both" }],
+          },
+        },
+      }),
+    });
+    expect(items.map(({ kind, path }) => [kind, path])).toEqual([
+      ["bind-mount", ["services", "app", "configs", 1]],
+    ]);
+  });
+
   test("reports non-exempt authority even for a contained project and inert files", () => {
     const items = inspect({
       document: authored({
@@ -292,9 +377,8 @@ describe("project host inventory", () => {
             deploy: { resources: { reservations: { devices: [{ capabilities: ["fixture"] }] } } },
           },
         },
-        sshAgent: { sidecar: false, socket: "fixture-agent-address" },
+        sshAgent: { mode: "host", socket: "fixture-agent-address" },
         gpgAgent: { forward: true },
-        router: { bindAddress: "0.0.0.0" },
         agent: {
           sandboxes: { example: { mount: "ro", egress: { credentials: [{ secret: "fixture-reference" }] } } },
         },
@@ -315,7 +399,6 @@ describe("project host inventory", () => {
       "container-security",
       "agent-forwarding",
       "agent-forwarding",
-      "router-bind",
       "agent-sandbox",
       "typescript",
       "script",
@@ -596,19 +679,17 @@ describe("project host inventory", () => {
   });
 
   test("ordinary container configuration and explicit managed or disabled agent modes stay quiet", () => {
-    for (const bindAddress of ["localhost", "127.12.34.56", "[0:0:0:0:0:0:0:1]", "::ffff:127.0.0.1"]) {
-      expect(
-        inspect({
-          document: authored({
-            tooling: { task: { service: "app", cmd: "fixture-data" } },
-            services: { app: { privileged: false, cap_add: [], devices: [], volumes: ["appdata:/data"] } },
-            router: { bindAddress },
-            sshAgent: { sidecar: true, socket: "unused" },
-            gpgAgent: { forward: false, socket: "unused" },
-          }),
+    expect(
+      inspect({
+        document: authored({
+          tooling: { task: { service: "app", cmd: "fixture-data" } },
+          services: { app: { privileged: false, cap_add: [], devices: [], volumes: ["appdata:/data"] } },
+          router: { enabled: false, httpPort: 8080 },
+          sshAgent: { mode: "managed", socket: "unused" },
+          gpgAgent: { forward: false, socket: "unused" },
         }),
-      ).toEqual([]);
-    }
+      }),
+    ).toEqual([]);
     expect(
       inspect({
         document: authored({ sshAgent: { socket: "fixture-address" } }),

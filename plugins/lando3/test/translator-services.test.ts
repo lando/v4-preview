@@ -239,7 +239,7 @@ test("flattens a raw service when nested Compose fields are authored", async () 
           command: ["nginx"],
           ports: ["8080:80"],
           user: "www-data",
-          certs: true,
+          tls: { cert: true },
         },
       },
     },
@@ -461,7 +461,7 @@ test("dispatches API-4 services with hooks and Compose overrides", async () => {
           image: "alpine:3",
           build: { artifact: [{ run: "touch /ready" }] },
           command: ["serve"],
-          certs: true,
+          tls: { cert: true },
         },
       },
     },
@@ -509,22 +509,22 @@ test("keeps top-level excludes on API-4 default and string app mounts", async ()
         leet: {
           type: "lando",
           image: "custom:1",
-          certs: true,
+          tls: { cert: true },
           appMount: { target: "/app", excludes: ["vendor"] },
         },
         rooted: {
           type: "lando",
           image: "custom:1",
-          certs: true,
+          tls: { cert: true },
           appMount: { target: "/srv/app", excludes: ["vendor"] },
         },
-        quiet: { type: "lando", image: "custom:1", appMount: false, certs: true },
+        quiet: { type: "lando", image: "custom:1", appMount: false, tls: { cert: true } },
       },
     },
   ]);
 });
 
-test("writes MySQL authentication into 99-lando.cnf ahead of authored build steps", async () => {
+test("writes MySQL authentication into cnf beside authored build steps", async () => {
   // Given / When
   const result = await translate(
     "services:\n  database:\n    type: mysql:8.0\n    authentication: mysql_native_password\n    build:\n      - echo user\n",
@@ -536,15 +536,8 @@ test("writes MySQL authentication into 99-lando.cnf ahead of authored build step
         database: {
           type: "mysql:8.0",
           creds: { user: "mysql", password: "mysql", database: "database" },
-          build: {
-            artifact: [
-              {
-                user: "root",
-                run: "mkdir -p /etc/mysql/conf.d && printf '%s\\n' '[mysqld]' 'default_authentication_plugin=mysql_native_password' > /etc/mysql/conf.d/99-lando.cnf",
-              },
-            ],
-            prepare: [{ run: "echo user" }],
-          },
+          cnf: { default_authentication_plugin: "mysql_native_password" },
+          build: { prepare: [{ run: "echo user" }] },
         },
       },
     },
@@ -554,6 +547,127 @@ test("writes MySQL authentication into 99-lando.cnf ahead of authored build step
     { kind: "rewritten", keyPath: ["services", "database", "authentication"] },
     { kind: "needs-review", keyPath: ["services", "database", "build"] },
   ]);
+});
+
+const translateDatabase = async (text: string) => {
+  const result = await translate(`services:\n  database:\n${text}`);
+  const { services } = Schema.decodeUnknownSync(
+    Schema.Struct({ services: Schema.Struct({ database: Schema.Record(Schema.String, Schema.Unknown) }) }),
+  )(result.outputs[0]?.fragment);
+  return {
+    cnf: services.database.cnf,
+    build: services.database.build,
+    authentication: result.diagnostics.filter(({ keyPath }) => keyPath.at(-1) === "authentication"),
+  };
+};
+const legacyDefault = { default_authentication_plugin: "mysql_native_password" };
+const looseDefault = { loose_default_authentication_plugin: "mysql_native_password" };
+
+test.each([
+  { runs: "type: mysql:8.0", plugin: "mysql_native_password", kind: "rewritten", cnf: legacyDefault },
+  {
+    runs: "type: mysql:8.0",
+    plugin: "caching_sha2_password",
+    kind: "rewritten",
+    cnf: { default_authentication_plugin: "caching_sha2_password" },
+  },
+  {
+    runs: "type: mysql:8.4",
+    plugin: "mysql_native_password",
+    kind: "rewritten",
+    cnf: { mysql_native_password: true },
+  },
+  { runs: "type: mysql:8.4", plugin: "caching_sha2_password", kind: "dropped", cnf: undefined },
+  { runs: "type: mysql:8.4", plugin: "sha256_password", kind: "unsupported", cnf: undefined },
+  { runs: "type: mysql:9.7", plugin: "mysql_native_password", kind: "dropped", cnf: undefined },
+  { runs: "type: mysql:9.7", plugin: "caching_sha2_password", kind: "dropped", cnf: undefined },
+  { runs: "type: mysql:9.7", plugin: "sha256_password", kind: "unsupported", cnf: undefined },
+  // Without a version, Lando 4 runs the release that conversion writes.
+  { runs: "type: mysql", plugin: "mysql_native_password", kind: "rewritten", cnf: legacyDefault },
+  // The image wins over the type.
+  {
+    runs: "type: mysql:8.4\n    overrides: {image: 'mysql:5.7.44'}",
+    plugin: "mysql_native_password",
+    kind: "rewritten",
+    cnf: legacyDefault,
+  },
+  {
+    runs: "type: mysql:8.0\n    overrides: {image: 'mysql:8.4.3-oraclelinux9'}",
+    plugin: "mysql_native_password",
+    kind: "rewritten",
+    cnf: { mysql_native_password: true },
+  },
+  {
+    runs: "type: mysql:8.0\n    overrides: {image: 'mysql:9'}",
+    plugin: "mysql_native_password",
+    kind: "dropped",
+    cnf: undefined,
+  },
+  // An unknown release gets an option every release starts with.
+  ...[
+    "type: mysql\n    overrides: {image: 'mysql:8'}",
+    "type: mysql:8.0\n    overrides: {image: 'mysql:8'}",
+    "type: mysql:8.0\n    overrides: {image: 'mysql:lts'}",
+  ].map((runs) => ({ runs, plugin: "mysql_native_password", kind: "rewritten", cnf: looseDefault })),
+])("converts authentication: $plugin on $runs to options that release accepts", async (row) => {
+  // Given / When
+  const converted = await translateDatabase(`    ${row.runs}\n    authentication: ${row.plugin}\n`);
+  // Then
+  expect(converted).toEqual({
+    cnf: row.cnf,
+    build: undefined,
+    authentication: [expect.objectContaining({ kind: row.kind })],
+  });
+});
+
+test("writes authentication into a custom MySQL image as an option any release starts with", async () => {
+  // Given / When: the tag of an unofficial image proves nothing, and Lando 4 refuses cnf on it.
+  const converted = await translateDatabase(
+    "    type: mysql:8.4\n    overrides: {image: 'bitnamilegacy/mysql:8.0.36'}\n    authentication: mysql_native_password\n",
+  );
+  // Then
+  expect(converted.cnf).toBeUndefined();
+  expect(converted.build).toEqual({
+    artifact: [
+      {
+        user: "root",
+        run: "mkdir -p /etc/mysql/conf.d && printf '%s\\n' '[mysqld]' 'loose_default_authentication_plugin=mysql_native_password' > /etc/mysql/conf.d/99-lando.cnf",
+      },
+    ],
+  });
+});
+
+test("replaces the inherited authentication option when a higher layer changes the MySQL release", async () => {
+  // Given
+  const fake = fakeDecomposers();
+  const translator = makeLando3ConfigTranslator({
+    decomposers: fake.decomposers,
+    redactor: createRedactor("secrets"),
+  });
+  // When
+  const result = await Effect.runPromise(
+    translator.translate(
+      documentSet([
+        document(
+          ".lando.yml",
+          "services:\n  database:\n    type: mysql:8.0\n    authentication: mysql_native_password\n",
+        ),
+        {
+          ...document(".lando.local.yml", "services:\n  database:\n    type: mysql:8.4\n"),
+          layerId: "local",
+        },
+      ]),
+    ),
+  );
+  // Then
+  expect(result.outputs.at(-1)?.fragment).toEqual({
+    services: {
+      database: {
+        type: "mysql:8.4",
+        cnf: { default_authentication_plugin: { _tag: "LandofileReset" }, mysql_native_password: true },
+      },
+    },
+  });
 });
 
 test("preserves app-relative webroots across a service and its companion", async () => {

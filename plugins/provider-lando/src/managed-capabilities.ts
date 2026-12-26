@@ -4,6 +4,7 @@ import { podmanEngineIdentity } from "@lando/container-runtime/engine-identity";
 import { resolveManagedRuntimeDir } from "@lando/container-runtime/podman/managed-runtime-dir";
 import type { ResolvedProviderOperation } from "@lando/container-runtime/runtime-provider";
 import type { ProviderCapabilityError, ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
+import type { HostTeardownResult } from "@lando/sdk/plugins";
 import type { RetryPolicy } from "@lando/sdk/probe";
 import {
   type AppPlanBase,
@@ -212,7 +213,7 @@ export const makeManagedRuntimeEnsure = (deps: ManagedRuntimeLifecycleDeps): Man
       case "restoreVolume":
       case "importArtifact":
         return ensureEffect;
-      case "readAppEnvironment":
+      case "readContainerSecrets":
       case "suspend":
       case "waitForExit":
       case "exec":
@@ -379,7 +380,7 @@ const probeRuntimeSocketStatus = (podmanApi?: PodmanApiClient): Effect.Effect<Ru
 
 export interface ManagedRuntimeControls {
   readonly getRuntimeServiceStatus: Effect.Effect<RuntimeServiceStatus>;
-  readonly teardownRuntimeService: Effect.Effect<{ readonly terminated: boolean; readonly pid?: number }>;
+  readonly teardownRuntimeService: Effect.Effect<HostTeardownResult>;
   readonly statusManagedPaths?: {
     readonly runtimeBinDir: string;
     readonly providerSocketPath: string;
@@ -462,7 +463,7 @@ export const resolveManagedRuntimeControls = Effect.fnUntraced(function* (input:
           },
           ...(env === undefined ? {} : { env }),
         })
-      : Effect.succeed({ terminated: false });
+      : Effect.succeed<HostTeardownResult>({ state: "idle" });
 
   const statusManagedPaths =
     canEnsure &&

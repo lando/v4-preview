@@ -332,9 +332,9 @@ const testPaths = makeLandoPaths({ userDataRoot: "/tmp/applied-state-registry" }
 const registryLayer = (
   modules: ReadonlyArray<LandoPluginModule>,
   store: StateStore["Service"],
-  defaultProviderId = "podman",
+  defaultProvider = "podman",
 ) => {
-  const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProviderId });
+  const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProvider });
   const unsupported = (name: string) =>
     Effect.fail(
       new PluginLoadError({
@@ -365,7 +365,10 @@ const registryLayer = (
     Layer.succeed(HttpClient.HttpClient, httpClient),
     Layer.succeed(
       ContainerHelperAssets,
-      ContainerHelperAssets.of({ resolve: () => Effect.die("unused helper") }),
+      ContainerHelperAssets.of({
+        locate: () => Effect.die("unused helper"),
+        resolve: () => Effect.die("unused helper"),
+      }),
     ),
     Layer.succeed(ManagedFileService, Effect.runSync(makeTestManagedFileStore()).service),
     Layer.succeed(PathsService, testPaths),

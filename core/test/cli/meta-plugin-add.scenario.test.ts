@@ -1657,7 +1657,7 @@ describe("meta:plugin:add command", () => {
           HOME: userDataRoot,
           NPM_CONFIG_REGISTRY: registry.url.href,
           NPM_CONFIG_USERCONFIG: join(userDataRoot, "absent.npmrc"),
-          LANDO_NETWORK_CA_CERTS: JSON.stringify([caPath]),
+          LANDO_TLS_CA_CERTS: JSON.stringify([caPath]),
           LANDO_USER_DATA_ROOT: userDataRoot,
           LANDO_USER_CONF_ROOT: join(userDataRoot, "conf"),
           LANDO_USER_CACHE_ROOT: join(userDataRoot, "cache"),
@@ -2083,7 +2083,6 @@ test.skipIf(process.platform !== "linux").each([
         await expect(stat(join(pluginsRoot, "@fixture"))).rejects.toMatchObject({ code: "ENOENT" });
         await expect(stat(destination)).rejects.toMatchObject({ code: "ENOENT" });
       }
-      await expect(stat(join(userDataRoot, "template-runs"))).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
       proc.terminal?.close();
       if (proc.exitCode === null) proc.kill("SIGKILL");

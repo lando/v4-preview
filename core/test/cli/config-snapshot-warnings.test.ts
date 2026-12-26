@@ -12,7 +12,7 @@ test.each(["plain", "json"] as const)(
   "flushes retained config warnings once after %s consumers attach",
   async (mode) => {
     const root = await mkdtemp(join(tmpdir(), "lando-config-warnings-"));
-    await writeFile(join(root, "config.yml"), "defaultProvidreId: docker\n");
+    await writeFile(join(root, "config.yml"), "defaultProvidre: docker\n");
     try {
       await Effect.runPromise(
         Effect.scoped(
@@ -28,9 +28,9 @@ test.each(["plain", "json"] as const)(
             expect(snapshot.warnings).toEqual([
               {
                 code: "LANDO_CONFIG_UNKNOWN_KEY",
-                message: 'Unknown config.yml key "defaultProvidreId".',
-                remediation: 'Did you mean "defaultProviderId"?',
-                context: { path: "defaultProvidreId", file: join(root, "config.yml") },
+                message: 'Unknown config.yml key "defaultProvidre".',
+                remediation: 'Did you mean "defaultProvider"?',
+                context: { path: "defaultProvidre", file: join(root, "config.yml") },
               },
             ]);
             const outputs: { readonly stdout: string; readonly stderr: string }[] = [];
@@ -42,7 +42,7 @@ test.each(["plain", "json"] as const)(
                   rendererMode: mode,
                   resultFormat: mode === "json" ? "json" : "text",
                   command: "config-warning-fixture",
-                  sourceEnv: {},
+                  hostEnv: {},
                   io,
                   resultSchema: Schema.Struct({ done: Schema.Boolean }),
                   formatError: ({ error }) => String(error),

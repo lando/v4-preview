@@ -139,7 +139,7 @@ describe("makeRouterFileWatcherCheck", () => {
     const record = matchingRecord({ providerId: "lando" });
     const readRecord = () => Effect.succeed(record);
 
-    // When: doctor selected docker because setup --provider=docker wrote defaultProviderId.
+    // When: doctor selected docker because setup --provider=docker wrote defaultProvider.
     const reports = await runCheck(readRecord, baseInput({ providerId: "docker" }));
 
     // Then: still report the watcher failure; context keeps the observing provider.

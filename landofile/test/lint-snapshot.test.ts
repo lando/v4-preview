@@ -37,13 +37,6 @@ describe("retained lint snapshot", () => {
   test.each([
     {
       declaration:
-        "toolingIncludes:\n  frag:\n    file: tasks.yml\n    vars:\n      WHO:\n        sh: echo inc\n",
-      path: ["toolingIncludes", "frag", "vars", "WHO"],
-      line: 6,
-      column: 7,
-    },
-    {
-      declaration:
         "includes:\n  - source: tasks.yml\n    kind: tooling\n    namespace: frag\n    vars:\n      WHO:\n        sh: echo inc\n",
       path: ["includes", 0, "vars", "WHO"],
       line: 7,
@@ -145,9 +138,10 @@ describe("retained lint snapshot", () => {
         "  t:",
         "    cmd: echo hi",
         "    deps: [other]",
-        "toolingIncludes:",
-        "  frag:",
-        "    file: frag.yml",
+        "includes:",
+        "  - source: frag.yml",
+        "    kind: tooling",
+        "    namespace: frag",
         "",
       ].join("\n"),
     );
@@ -235,9 +229,9 @@ describe("retained lint snapshot", () => {
     ]);
   });
 
-  test("reports rejected keys inside a Compose file pulled in by top-level include", async () => {
+  test("reports rejected keys inside an included Compose file", async () => {
     // Given
-    await write(".lando.yml", "name: snapshot\ninclude:\n  - compose.yaml\n");
+    await write(".lando.yml", "name: snapshot\nincludes:\n  - source: compose.yaml\n    kind: compose\n");
     await write(
       "compose.yaml",
       'services:\n  web:\n    image: alpine:3.20\n    umask: "0027"\njobs:\n  cleanup:\n    image: alpine:3.20\n',
@@ -343,7 +337,7 @@ describe("retained lint snapshot", () => {
 
   test("reports a rejection under an accepted parent once in an override layer and an included Compose file", async () => {
     // Given
-    await write(".lando.yml", `${composeWeb}include:\n  - compose.yaml\n`);
+    await write(".lando.yml", `${composeWeb}includes:\n  - source: compose.yaml\n    kind: compose\n`);
     await write(".lando.local.yml", "services:\n  web:\n    env_file:\n      - path: ./a.env\n");
     await write(
       "compose.yaml",

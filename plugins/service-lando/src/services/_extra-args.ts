@@ -1,6 +1,7 @@
-import { type ServiceConfig, sameImageReference } from "@lando/sdk/schema";
+import type { ServiceConfig } from "@lando/sdk/schema";
 import type { LauncherCommandOptions } from "@lando/sdk/services";
 import { absurd } from "effect";
+import { type Repository, hasKnownLauncher } from "./_data-version.ts";
 
 export type ExtraArgsOffending = {
   readonly index: number;
@@ -30,9 +31,9 @@ export type ReservedArgRule =
       readonly remediation: string;
     }
   | {
-      /** Postgres-style `-c key=value` (key may be the next token). */
-      readonly form: "postgres-c";
-      readonly key: string;
+      /** A PostgreSQL setting, as `-c name=value` (the assignment may be the next token) or `--name=value`. */
+      readonly form: "postgres-setting";
+      readonly name: string;
       readonly remediation: string;
     };
 
@@ -74,14 +75,10 @@ export const firstReservedExtraArg = (
             return { index, remediation: rule.remediation };
           }
           break;
-        case "postgres-c": {
-          if (!token.startsWith("-c")) break;
-          const assignment = token === "-c" ? args[index + 1] : token.slice(2);
-          if (assignment !== undefined && assignmentStartsWithKey(assignment, rule.key)) {
+        case "postgres-setting":
+          if (postgresSettingOf(token, args[index + 1])?.name === rule.name)
             return { index, remediation: rule.remediation };
-          }
           break;
-        }
         default:
           return absurd(rule);
       }
@@ -90,9 +87,19 @@ export const firstReservedExtraArg = (
   return undefined;
 };
 
-const assignmentStartsWithKey = (assignment: string, key: string): boolean => {
-  if (assignment === key) return true;
-  return assignment.startsWith(`${key}=`) || assignment.startsWith(`${key} `);
+/** The setting an argument gives, named as the server reads it: any letter case, `-` as `_`. */
+export const postgresSettingOf = (
+  token: string,
+  next: string | undefined,
+): { readonly name: string; readonly value: string } | undefined => {
+  const assignment = token.startsWith("--")
+    ? token.slice(2)
+    : token === "-c"
+      ? next
+      : /^-c(.+)$/su.exec(token)?.[1];
+  if (assignment === undefined) return undefined;
+  const [name = "", ...value] = assignment.split("=");
+  return { name: name.trim().toLowerCase().replaceAll("-", "_"), value: value.join("=") };
 };
 
 export const PORT_EXTRA_ARGS_REMEDIATION = "Set port: instead of overriding the listen port in extraArgs.";
@@ -120,28 +127,17 @@ export const MYSQL_FAMILY_EXTRA_ARGS = extraArgsCommandOptions([
   },
 ]);
 
-/** True when the author replaced the catalog image or used a contextual Compose build. */
-export const isNonCatalogArtifact = (
-  service: Pick<ServiceConfig, "image" | "build">,
-  catalogImages: readonly string[],
-): boolean => {
-  if (service.build !== undefined && "context" in service.build) return true;
-  const image = service.image?.trim();
-  if (image === undefined || image.length === 0) return false;
-  return !catalogImages.some((catalog) => sameImageReference(image, catalog));
-};
-
 export const CUSTOM_DB_EXTRA_ARGS_REMEDIATION =
-  "extraArgs requires the catalog image so Lando can forward CMD to the daemon. Remove image: or build.context, or put the flags in command:.";
+  "extraArgs requires the official image so Lando can forward CMD to the daemon. Remove image: or build.context, or put the flags in command:.";
 
-export const catalogDbExtraArgsRemediation =
-  (catalogImages: readonly string[], idleRemediation: string) =>
+export const databaseExtraArgsRemediation =
+  (repository: Repository, idleRemediation: string) =>
   (config: ServiceConfig): string =>
-    isNonCatalogArtifact(config, catalogImages) ? CUSTOM_DB_EXTRA_ARGS_REMEDIATION : idleRemediation;
+    hasKnownLauncher(config, repository) ? idleRemediation : CUSTOM_DB_EXTRA_ARGS_REMEDIATION;
 
-export const configFileDbExtraArgsRemediation = (catalogImages: readonly string[], daemon: string) =>
-  catalogDbExtraArgsRemediation(
-    catalogImages,
+export const configFileDbExtraArgsRemediation = (repository: Repository, daemon: string) =>
+  databaseExtraArgsRemediation(
+    repository,
     `Put ${daemon} flags in command:, set config.server for a config file, or remove extraArgs.`,
   );
 

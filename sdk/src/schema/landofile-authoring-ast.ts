@@ -7,19 +7,22 @@ import {
 } from "./authoring-issue-metadata.ts";
 import { authoringSemanticSite } from "./authoring-semantic-site.ts";
 import { secretShellFreeTextPattern, shellFreeTextPattern } from "./authoring-text-pattern.ts";
+import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { executionSiteSources } from "./execution-site-source.ts";
 import {
   type AuthoringExpressionExpectedType,
+  type SecretAdmission,
   isPlainAuthoringString,
 } from "./landofile-authoring-expression.ts";
 import { authoringJsonContainer } from "./landofile-authoring-wire.ts";
 import { SchemaExtensionValueAnnotationId, directiveMember } from "./landofile-directive-codec.ts";
 import { isInertLandofileValue } from "./landofile-inert-fields.ts";
-import { isSecretReferenceSite } from "./secret-site-annotation.ts";
+import { getSecretReferenceSite } from "./secret-site-annotation.ts";
+import { SchemaUserNamedKeysAnnotationId } from "./user-named-keys.ts";
 
 export interface DeriveAuthoringOptions {
   readonly partial: boolean;
-  readonly slotFor: (kind: AuthoringExpressionExpectedType, admitSecrets?: boolean) => AST.AST;
+  readonly slotFor: (kind: AuthoringExpressionExpectedType, admitSecrets?: SecretAdmission) => AST.AST;
   readonly rootExpression?: boolean;
   /** Read every value as data: each field keeps its own schema, with no expression arm or plain-text check. */
   readonly inert?: boolean;
@@ -52,11 +55,19 @@ const union = (members: readonly AST.AST[], annotations?: Schema.Annotations.Ann
     annotations,
   );
 
+/** Marks redaction reads. Resolving a checked schema gives its last check's annotations, so read both. */
+const redactionMarks = (ast: AST.AST): Schema.Annotations.Annotations =>
+  Object.fromEntries(
+    [SchemaUserNamedKeysAnnotationId, SchemaNotCredentialAnnotationId].flatMap((id) => {
+      const mark = AST.resolve(ast)?.[id] ?? ast.annotations?.[id];
+      return mark === undefined ? [] : [[id, mark]];
+    }),
+  );
+
 const authoringAnnotations = (ast: AST.AST, partial: boolean): Schema.Annotations.Annotations | undefined => {
   const identifier = AST.resolveIdentifier(ast);
-  const annotations = AST.resolve(ast);
-  if (annotations === undefined) return undefined;
-  const authored = { ...annotations };
+  const authored = { ...AST.resolve(ast), ...redactionMarks(ast) };
+  if (Reflect.ownKeys(authored).length === 0) return undefined;
   // The strict runtime projection cannot represent fragment expressions or merge directives.
   if (partial) authored.jsonSchemaProjection = undefined;
   if (identifier !== undefined)
@@ -159,7 +170,7 @@ const deriveTree = (
       ? Schema.optionalKey(schema).ast
       : schema.ast;
   };
-  const slot = (kind: AuthoringExpressionExpectedType, admitSecrets = false): AST.AST => {
+  const slot = (kind: AuthoringExpressionExpectedType, admitSecrets?: SecretAdmission): AST.AST => {
     const ast = options.slotFor(kind, admitSecrets);
     recordExpressionSlot(ast);
     return ast;
@@ -218,7 +229,9 @@ const deriveTree = (
     if (kind) {
       if (mode === "inert") return node;
       if (kind !== "string") return mode === "expression" ? union([node, slot(kind)]) : node;
-      const secretSite = isSecretReferenceSite(node);
+      const referenceSite = getSecretReferenceSite(node);
+      const admission =
+        referenceSite === undefined ? undefined : referenceSite === "grant" ? "whole" : "anywhere";
       const plainText = Schema.makeFilter(isPlainAuthoringString, {
         identifier: AST.resolveIdentifier(node),
         title: AST.resolveTitle(node),
@@ -229,14 +242,25 @@ const deriveTree = (
           ? {}
           : {
               toJsonSchema: () => ({
-                pattern: (secretSite ? secretShellFreeTextPattern : shellFreeTextPattern).source,
+                pattern: (admission === "anywhere" ? secretShellFreeTextPattern : shellFreeTextPattern)
+                  .source,
               }),
             }),
       });
-      const leaf = Schema.make<Schema.Codec<string>>(node).check(plainText).ast;
+      // The authoring forms drop or cover a leaf's own checks, so a mark that sits on one moves to the text itself.
+      const text =
+        AST.isString(node) && node.checks !== undefined
+          ? new AST.String(
+              { ...node.annotations, ...redactionMarks(node) },
+              node.checks,
+              node.encoding,
+              node.context,
+            )
+          : node;
+      const leaf = Schema.make<Schema.Codec<string>>(text).check(plainText).ast;
       if (mode === "plain") return leaf;
       recordPlainTextAlternative(plainText);
-      return union([leaf, slot(kind, secretSite)]);
+      return union([leaf, slot(kind, admission)]);
     }
     switch (node._tag) {
       case "Declaration": {

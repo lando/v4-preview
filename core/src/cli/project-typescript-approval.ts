@@ -1,16 +1,16 @@
 import { existsSync } from "node:fs";
 import { configRootFailure } from "@lando/engine/config/roots";
 import {
+  ProjectApprovalPrompt,
   ProjectApprovalRootPin,
-  ProjectApprovalWrites,
-  ReserveProjectApprovalPrompt,
   confirmProjectHostApproval,
   missingProjectApproval,
   pinProjectApprovalRoot,
+  saveHeldProjectApprovals,
   verifyNativeProjectRootPin,
-  withProjectApprovalTransaction,
 } from "@lando/engine/project-approval/authorize";
-import { admitProjectScripts } from "@lando/engine/project-approval/scripts";
+import { projectScriptDigests } from "@lando/engine/project-approval/scripts";
+import { type PendingApprovals, PendingProjectApprovals } from "@lando/engine/project-approval/store";
 import { admitProjectTypeScript } from "@lando/engine/project-approval/typescript";
 import { layer as processRunnerLayer } from "@lando/engine/services/process-runner";
 import { CORE_VERSION } from "@lando/engine/version";
@@ -26,6 +26,13 @@ import type { CliInvocationContext } from "../runtime/invocation-context.ts";
 import { preCommandOutputMode, staticDispatcherSplit } from "./failure-output.ts";
 import type { InvocationHead } from "./invocation-parse.ts";
 import { projectApprovalPromptEligible } from "./project-approval-interaction.ts";
+
+/** Save what routing held, once the command it is for is known. */
+export const saveRoutedProjectApprovals = (held: PendingApprovals, context: CliInvocationContext) =>
+  saveHeldProjectApprovals(held).pipe(
+    Effect.provideService(ProjectApprovalRootPin, context.projectApprovalRootPin),
+    Effect.provide(layerAt(makeLandoPaths(context).roots, { writer: CORE_VERSION })),
+  );
 
 /** Native routing can read TypeScript while resolving aliases, even for help. */
 export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function* (input: {
@@ -68,7 +75,13 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
   const split = staticDispatcherSplit(argv, head);
   const globals = input.dispatcherGlobals ?? head.headGlobals;
   const explicit = globals.includes("--trust-project");
-  if (files.length === 0 && !explicit) return { pin, root, explicit };
+  // Routing doesn't know the command yet. Any of the scripts can be it, and the flag can follow it.
+  const separator = argv.indexOf("--");
+  const trusts = argv.slice(0, separator === -1 ? undefined : separator).includes("--trust-project");
+  const trustedScripts =
+    trusts && context.heldProjectApprovals !== undefined ? yield* projectScriptDigests(root) : undefined;
+  const reviewed = { pin, root, explicit, trustedScripts };
+  if (files.length === 0) return reviewed;
   const output = preCommandOutputMode({
     argv: globals,
     env: context.env,
@@ -80,25 +93,16 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
   const interaction =
     (!nonInteractive && getInteractionServiceOverride()) ||
     makeInteractionService({ defaultMode: nonInteractive ? "non-interactive" : "auto" });
-  const typeScript = admitProjectTypeScript(root, files, (request) =>
+  const roots = (globalPaths ?? makeLandoPaths(context)).roots;
+  yield* admitProjectTypeScript(root, files, (request) =>
     explicit
       ? Effect.succeed(true)
-      : confirmProjectHostApproval(request).pipe(
-          Effect.provideService(InteractionService, interaction),
-          Effect.provideService(ReserveProjectApprovalPrompt, context.reserveProjectApprovalPrompt),
-        ),
-  );
-  const roots = (globalPaths ?? makeLandoPaths(context)).roots;
-  yield* withProjectApprovalTransaction(
-    Effect.gen(function* () {
-      yield* typeScript;
-      if (explicit && !input.targetGlobalLandofile)
-        yield* admitProjectScripts(root, () => Effect.succeed(true));
-    }),
+      : confirmProjectHostApproval(request).pipe(Effect.provideService(InteractionService, interaction)),
   ).pipe(
+    Effect.provideService(ProjectApprovalPrompt, context.projectApprovalPrompt),
     Effect.provideService(ProjectApprovalRootPin, pin),
-    Effect.provideService(ProjectApprovalWrites, context.observeProjectApprovalWrite),
+    Effect.provideService(PendingProjectApprovals, context.heldProjectApprovals),
     Effect.provide(Layer.merge(processRunnerLayer, layerAt(roots, { writer: CORE_VERSION }))),
   );
-  return { pin, root, explicit };
+  return reviewed;
 });

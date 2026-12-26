@@ -4,6 +4,7 @@ import { volumeUsers } from "@lando/container-runtime/ephemeral-data-helpers";
 import {
   finishInterruptedPublication,
   interruptedPublicationRefusalText,
+  publicationAction,
 } from "@lando/container-runtime/interrupted-publication";
 import type { QuietVolumeHolder } from "@lando/container-runtime/quiet-volume";
 import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
@@ -24,7 +25,7 @@ import { ownedContainers } from "../operations/owned-containers.ts";
 import { markStartMutation } from "../operations/start-incomplete-notice.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import { buildAppKind } from "../services/build-app-kind.ts";
-import { ActiveLocatedVolumes } from "./volume-coordination.ts";
+import { activeLocatedVolumes } from "./volume-coordination.ts";
 
 /**
  * The command that brings back what this operation stopped. Set from its stop until its create, so
@@ -53,9 +54,6 @@ interface InterruptedRestore {
   /** Absent when only the volume shows the interruption. */
   readonly record: VolumePublicationRecord | undefined;
 }
-
-const actionOf = (record: VolumePublicationRecord | undefined) =>
-  record === undefined ? "restore or import" : record.operation === "import" ? "import" : "restore";
 
 /** The service whose data this is, or the volume when no single service stands for it. */
 const subjectOf = (plans: readonly AppPlanBase[], store: string): string => {
@@ -140,7 +138,7 @@ const settleInterruptedRestore = Effect.fnUntraced(function* (
   { plan, ref, coordinationKey, record }: InterruptedRestore,
 ): Effect.fn.Return<void, VolumeOperationError> {
   const { provider, stateStore, plans, returning } = scope;
-  const action = actionOf(record);
+  const action = publicationAction(record?.operation);
   const subject = subjectOf(plans, ref.store);
   const unfinished = (why: {
     readonly reason: string;
@@ -240,7 +238,7 @@ export const finishInterruptedRestores = Effect.fn("Lifecycle.finishInterruptedR
   },
 ) {
   const settling: SettleScope = { ...scope, startAgain: yield* commandAfterStop };
-  for (const { ref, locator } of yield* ActiveLocatedVolumes) {
+  for (const { ref, locator } of yield* activeLocatedVolumes) {
     const plan = scope.plans.find(
       (candidate) =>
         planDataId(candidate) === ref.app &&

@@ -1,0 +1,9 @@
+name: secret-commands
+primary: app
+services:
+  app:
+    type: "node:22"
+tooling:
+  deploy:
+    service: app
+    cmd: "printf '%s\\n' 'Bearer ${secret:DEPLOY_TOKEN}'; printf %s 'Bearer ${secret:DEPLOY_TOKEN}' | wc -c"

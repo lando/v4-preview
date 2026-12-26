@@ -10,6 +10,6 @@ export const resolveStartSshAgentIntent = resolveStartAgentIntent({
   error: SshAgentTransportError,
   eligibleServices: sshAgentEligibleServices,
   planExtension: sshAgentPlanExtension,
-  fallbackLandofile: (extension) => ({ sshAgent: { sidecar: extension.mode !== "host" } }),
+  fallbackLandofile: (extension) => ({ sshAgent: { mode: extension.mode } }),
   resolveIntent: resolveSshAgentIntent,
 });

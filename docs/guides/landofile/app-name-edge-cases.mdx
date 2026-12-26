@@ -7,14 +7,171 @@ tags: [docs, landofile, naming]
 
 # Name an app
 
-Choose a lowercase kebab-case name such as `my-app` when running `lando init`. Spaces and uppercase letters fail validation. For a hand-authored app, set `name:` in `.lando.yml`, then run `lando app:config --format=json` from that directory to read the name back.
+You can leave `name:` out of a Landofile. Lando then names the app after the folder that holds the Landofile. Save this as `.lando.yml` in a folder called `client-site`:
 
-A hand-authored Landofile can still use a display name that `init` would reject. Lando keeps that display name and derives a safe runtime slug for networks, hostnames, aliases, caches, and provider labels.
+```yaml fixture="client-site/.lando.yml"
+services:
+  web:
+    type: node:22
+```
+
+Run these from that folder on your host:
+
+```sh
+lando app:config --format=json
+lando start
+lando info
+```
+
+`result.app` reads `client-site`, and `lando info` lists `web.client-site.lndo.site`. Containers, hostnames, URLs, and `LANDO_APP_NAME` all use the folder's name. Lando reads the folder's real name, so if you reach the folder through a symlink, the app is named after the folder the link points to.
+
+A folder name with spaces or capitals works too. A folder called `My Client Site` gives an app named `My Client Site`, served at `web.my-client-site.lndo.site`.
+
+`lando app:config` shows the name Lando worked out. It doesn't write that name into your Landofile.
+
+## Set a name in the Landofile
+
+Set `name:` when the folder's name isn't the name you want:
+
+- Everyone who clones the repo should get the same URLs, whatever they call their folder.
+- The folder's name is one Lando reserves, such as `global`. See [Avoid reserved names](#avoid-reserved-names).
+- Another app on your machine already uses the folder's name. See [Fix a name that's already in use](#fix-a-name-thats-already-in-use).
+
+Add the key at the top of `.lando.yml`:
+
+```yaml
+name: shop
+```
+
+Or let Lando write it for you:
+
+```sh
+lando app:config set name shop
+```
+
+Then run `lando app:config --format=json` and read `result.app` to check it.
+
+A name you write by hand can have spaces and capitals, such as `My App`. Lando keeps it as the display name and derives a lowercase machine name, here `my-app`, for networks, hostnames, and container names. [Read the planner naming rules](#read-the-planner-naming-rules) has the details. A blank `name: ""` is refused. Remove the key to go back to the folder's name.
+
+## Use a different name in one checkout
+
+To rename the app on your machine only, save the name in `.lando.local.yml` next to `.lando.yml`:
+
+```yaml
+name: shop-feature
+```
+
+`.lando.local.yml` wins over `.lando.yml`, and it [stays out of Git](./config-lint.mdx#keep-local-overrides-out-of-git), so the committed Landofile and your teammates' names stay as they are. A second checkout of one repo is the usual reason to do this. [Run a git worktree as its own Lando app](../tooling/git-worktrees.mdx) walks through it.
+
+`name:` also takes a load-time expression. `name: "shop-{{ env.CI_JOB_ID }}"` reads the job id from the host environment, which suits a machine that runs several copies of one repo. See [Run several jobs on one runner](../install/ci-github-actions.mdx#run-several-jobs-on-one-runner).
+
+## Fix a name that's already in use
+
+A container engine holds one app per name. Lando names an app's containers, networks, and volumes after the app, so two folders can't both run as `shop` on one engine. When another folder's app has the name, every command that would start yours (`start`, `restart`, `rebuild`, `storage:reset`, and tooling that starts the app first) stops with `AppIdCollisionError` before it changes anything. A `--dry-run` of `start`, `restart`, or `rebuild` gives the same error. The other app keeps running:
+
+```text
+The app name "shop" is already used by the app in /home/me/a/shop. This app has no `name:`, so it uses its folder's name.
+  ↳ Give this app its own name: add this line to .lando.local.yml, then run `lando start` again.
+  ↳ name: b-shop
+```
+
+Pick the fix that matches what you want:
+
+- **Run both apps.** Save the line Lando prints in the file it names, then run `lando start` again. Lando suggests a name that no other app on the engine uses. Any other free name works too.
+- **Replace the other app.** Run `lando destroy` in the other app's folder. That deletes its containers and its data and frees the name. Stopping it isn't enough. An app holds its name until you destroy it, even when it is stopped or its containers were removed outside Lando.
+
+An app also holds its name while only its data is left, for example after `lando destroy --keep-data`. The error then reads `The app in /home/me/a/shop already keeps its data under the name "shop", which this app would use too.` Give your app its own name the same way, or run `lando destroy --volumes` in the other folder to delete that data and free the name.
+
+### When the other folder no longer exists
+
+If the folder that has the name is gone, Lando can't tell whether you deleted that app or moved it here, so it offers three ways out and suggests none of them:
+
+```text
+  ↳ That folder no longer exists. If you moved or renamed this app's folder, or its drive is not mounted, put it back to keep its data.
+  ↳ If this is a different app, give it its own name: add this line to .lando.local.yml, then run `lando start` again.
+  ↳ name: b-shop
+  ↳ To delete what the app in that folder left behind, including its data, run `lando destroy --root /home/me/a/shop --volumes`. Then run `lando start` again.
+```
+
+- **You moved or renamed the app's folder.** Put it back, or its data stays behind. [Move or rename an app's folder](#move-or-rename-an-apps-folder) shows how to take the data along.
+- **This is a different app.** Give it the name Lando prints.
+- **The old app is gone for good.** Run the `lando destroy --root` command from the error. It deletes that app's leftovers and its data, and frees the name.
+
+If you moved the folder and left a symlink at the old path, the error starts with `That path now leads to …` instead. Remove the link before you put the folder back or run the `lando destroy --root` command.
+
+### Read the error as JSON
+
+With `--format=json`, the error carries `appId` (the name in dispute), `appRoot` (your folder), `ownerRoot` (the folder that has the name), and `resource` (`container` or `volume`, whichever holds the name). `suggested` is a free name, and it is set only when a new name alone fixes the problem. It is absent when the other folder no longer exists.
+
+### Two installations or two users on one engine
+
+Names aren't scoped to a Lando installation. Two installations with different data roots, or two OS users, that share one engine also share its names. The default `lando` provider runs its own engine under each data root, so this comes up when both use the same Docker or Podman.
+
+When the name belongs to an app in another folder, the error adds `That app belongs to another Lando installation, with data root /d.` and the JSON error carries `ownerDataRoot`. Give your app its own name as above. To manage the other app instead, run Lando in its folder with that installation's data root:
+
+```sh
+LANDO_USER_DATA_ROOT=/d lando destroy
+```
+
+Opening the same folder from two installations is different. Both read the same Landofile, so a new name would reach both, and Lando offers none:
+
+```text
+This folder's app "shop" already has containers from another Lando installation, with data root /d.
+  ↳ To use that installation, run `lando start` with LANDO_USER_DATA_ROOT=/d set.
+  ↳ To run this folder's app here instead, first run `lando destroy` with LANDO_USER_DATA_ROOT=/d set, which deletes its data. Then run `lando start` again.
+```
+
+### Two apps that share a `store:`
+
+A new name doesn't help when two differently named apps both declare storage with the same explicit `store:`. An explicit `store:` is the volume's whole name, so the second app fails with `VolumeOperationError`. Change that `store:` in one of the apps, then run `lando start` again.
+
+## Name an app during `lando init`
+
+`lando init` asks for a name and writes it into the new Landofile. It takes lowercase kebab-case names such as `my-app`. Spaces and uppercase letters fail validation there, even though a hand-written Landofile accepts them.
 
 The interactive name prompt shows the machine name as you type. It does not guess
 a URL before you finish choosing the recipe options.
 
 <Guide>
+  <Scenario id="folder-names-the-app" render>
+    <Step name="load-a-landofile-without-a-name">
+      <UseFixture name="client-site" />
+    </Step>
+    <Step name="read-the-name">
+      <Run command="lando app:config --format=json" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"app\":\\s*\"client-site\"" } }} />
+    </Step>
+    <Step name="start-and-read-the-url">
+      <Run command="lando start --format=json" />
+      <Verify event="post-start" />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"host\":\\s*\"web\\.client-site\\.lndo\\.site\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="name-already-in-use" render>
+    <Step name="start-the-first-app">
+      <UseFixture name="shop" />
+      <Run command="lando start --format=json" />
+      <Verify event="post-start" />
+    </Step>
+    <Step name="start-a-second-folder-with-the-same-name">
+      <UseFixture name="shop-checkout" />
+      <Run command="lando start --format=json" expectExit={1} />
+      <Verify errorTag="AppIdCollisionError" expect={{ regex: "is already used by the app in " }} />
+      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: "\"resource\":\\s*\"container\",\\s*\"suggested\":\\s*\"shop-checkout\"" } }} />
+    </Step>
+    <Step name="the-first-app-keeps-running">
+      <UseFixture name="shop" />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"app\":\\s*\"shop\",\\s*\"service\":\\s*\"web\"[\\s\\S]*?\"status\":\\s*\"running\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
   <Scenario id="init-validates-app-names" render>
     <Step name="reject-non-kebab-name">
       <Variable name="invalidName" value="My App" display="My App" />
@@ -40,7 +197,49 @@ a URL before you finish choosing the recipe options.
       <Cleanup />
     </Step>
   </Scenario>
+
+  <Scenario id="reserved-app-names" render>
+    <Step name="init-refuses-a-scratch-id">
+      <Run command="lando init --recipe node-api --name scratch-old-facade --yes --format=json" expectExit={1} />
+      <Verify errorTag="AppIdReservedError" expect={{ regex: "used by scratch apps" }} />
+    </Step>
+    <Hidden reason="The reserved name global is refused the same way at init.">
+      <Step name="init-refuses-global">
+        <Run command="lando init --recipe node-api --name global --yes --format=json" expectExit={1} />
+        <Verify errorTag="AppIdReservedError" expect={{ regex: "reserved for the global Lando app" }} />
+      </Step>
+    </Hidden>
+    <Step name="landofile-refuses-a-scratch-id">
+      <UseFixture name="scratch-id-name" />
+      <Run command="lando start --format=json" expectExit={1} />
+      <Verify errorTag="AppIdReservedError" expect={{ regex: "used by scratch apps" }} />
+      <Verify command="lando app:config --format=json" expectExit={1} expect={{ stdout: { regex: "\"suggested\":\\s*\"old-facade\"" } }} />
+    </Step>
+    <Step name="folder-named-global">
+      <UseFixture name="global" />
+      <Run command="lando start --format=json" expectExit={1} />
+      <Verify errorTag="AppIdReservedError" expect={{ regex: "reserved for the global Lando app" }} />
+      <Verify command="lando app:config --format=json" expectExit={1} expect={{ stdout: { regex: "named after its folder, \\\\\"global\\\\\"[\\s\\S]*\"suggested\":\\s*\"app-global\"" } }} />
+    </Step>
+  </Scenario>
 </Guide>
+
+## Avoid reserved names
+
+Two kinds of names belong to Lando, and an app that uses one fails with `AppIdReservedError`:
+
+- `global`, and `global-` followed by 16 hex digits, belong to the [global app](../global/install-and-bundled-services.mdx).
+- `scratch-<name>-<6 hex digits>` is how Lando names [scratch apps](../scratch/fork-existing-app.mdx). An app with the same name would share their containers and volumes.
+
+Lando checks the machine name, so `Scratch Old Facade` is refused too: it becomes `scratch-old-facade`, and `facade` happens to be six hex digits. The error suggests a name you can use, here `old-facade`. Every `AppIdReservedError` carries one, as `suggested` in JSON. Other names that start with `scratch-`, such as `scratch-pad`, are fine.
+
+The rule covers folder names too. An app with no `name:` in a folder called `global` fails the same way, and the error tells you to set a name, for example `name: app-global`.
+
+`lando init`, `lando create`, and changes made with `lando app:config` refuse a reserved name before writing anything, and `lando app:config:lint` reports one that is already in a Landofile. To rename an app that has one, set the suggested name:
+
+```sh
+lando app:config set name old-facade
+```
 
 ## Read the initialization summary
 
@@ -50,7 +249,7 @@ candidates from those completed answers. A normal initialization then continues
 without another approval prompt.
 
 URL candidates describe the authored configuration, not a running app. They use
-your configured `proxy.defaultDomain` and preferred router ports. Recipe-authored
+your configured `router.defaultDomain` and preferred router ports. Recipe-authored
 routes can use a hostname such as `my-app.lndo.test` without a service prefix.
 If routing is disabled or a URL cannot be determined yet, the summary explains
 that instead of inventing a hostname. After initialization, run `lando start` and
@@ -69,23 +268,25 @@ inventory and publication receipt.
 
 ## Read the planner naming rules
 
-The planner keeps the Landofile `name` as the user-facing display name. It derives the runtime slug by lowercasing ASCII letters, replacing each run of non-alphanumeric characters with one hyphen, and removing edge hyphens. A name with no ASCII letters or digits falls back to a stable hash of the app root.
+The planner keeps the app's name, from the Landofile `name` or from the folder, as the user-facing display name. It derives the runtime slug by lowercasing ASCII letters, replacing each run of non-alphanumeric characters with one hyphen, and removing edge hyphens. A name with no ASCII letters or digits falls back to a stable hash of the app root.
 
 Runtime slugs are capped at 57 characters. The `lando-` prefix consumes six characters, so a per-app network name stays within the DNS limit of 63 characters. For example, `c,o,m,m,a` becomes `c-o-m-m-a`, `bad name!` becomes `bad-name`, and `UPPER` becomes `upper`.
 
 Use dot-separated labels for service keys, with at most 63 characters per label and 253 overall. Labels can contain letters, digits, underscores, and hyphens, but cannot start or end with a hyphen. Your editor can flag an invalid key as you type. `lando app:config:lint` also checks that `<service>.<slug>.internal` fits within 253 characters. Both diagnostics point to `services.<name>`. Shorten the service key, or shorten the app name if only the full internal name is too long.
 
-Default routes use `<service-part>.<slug>.<domain>`, where `<domain>` is `proxy.defaultDomain` from global config (`lndo.site` unless you change it). Lando lowercases the key for the route. If it contains underscores, Lando makes a single web hostname label from it. For example, `pma_theme` in app `Demo` gets `pma-theme.demo.lndo.site`. The key peers use on the app network is still `pma_theme`.
+Default routes use `<service-part>.<slug>.<domain>`, where `<domain>` is `router.defaultDomain` from global config (`lndo.site` unless you change it). Lando lowercases the key for the route. If it contains underscores, Lando makes a single web hostname label from it. For example, `pma_theme` in app `Demo` gets `pma-theme.demo.lndo.site`. The key peers use on the app network is still `pma_theme`.
 
 This changes only the generated route. Authored routes, including recipe routes, keep their configured hostnames. Shared-network aliases still use `<service>.<slug>.internal`.
 
-Set `proxy.defaultDomain` to a plain DNS domain like `lndo.test`, without a scheme, port, path, or wildcard. `lando config set` rejects other values with an issue naming `proxy.defaultDomain`. See [Change the default domain](../subsystems/proxy-traefik.mdx#change-the-default-domain).
+Set `router.defaultDomain` to a plain DNS domain like `lndo.test`, without a scheme, port, path, or wildcard. `lando config set` rejects other values with an issue naming `router.defaultDomain`. See [Change the default domain](../subsystems/proxy-traefik.mdx#change-the-default-domain).
 
 A 100-character lowercase name is preserved in `lando app:config`, but its runtime slug is the first 57 characters. The network and route stay valid instead of producing an overlong label.
 
 ## Change an app's name
 
-In the same app folder, edit `name:` in `.lando.yml` (or `.lando.local.yml`), then start the app:
+This section renames an app that stays in its folder. If the folder itself moves or gets a new name, see [Move or rename an app's folder](#move-or-rename-an-apps-folder).
+
+In the same app folder, edit `name:` in `.lando.yml` (or `.lando.local.yml`), then start the app. Adding `name:` to an app that had none, or removing it, renames the app the same way:
 
 ```sh
 lando start
@@ -96,8 +297,32 @@ Your data comes along. Lando replaces the old name's containers and networks, an
 
 A whole-app `lando restart` or `lando rebuild` also handles the rename. If you select services with `--service`, first run `lando start` for the whole app. Changing providers still requires explicit teardown on the previous provider. If an accelerated start was interrupted, finish that start with the recorded app name and settings before renaming; the error identifies the app to restore.
 
-Renaming doesn't free the original name for another folder. A second app folder whose name matches this folder's data name is refused when it starts, because its volumes would collide with this folder's data; give it a different name.
+Renaming doesn't free the original name for another folder. This folder's data still holds it, so an app in another folder that uses that name is refused with `AppIdCollisionError` when it starts. Give that app a different name; see [Fix a name that's already in use](#fix-a-name-thats-already-in-use).
 
 To keep this folder's data volumes and data name during teardown, use `lando destroy --keep-data`. To start over, back up any data you need first. Plain `lando destroy` deletes the volumes and forgets the data name, so the next `lando start` uses the current name.
 
 `lando info` lists URLs built from the new name, like `web.new-name.lndo.site`. Routes and certificates belong to the app folder, not the name, so `lando start` replaces the folder's earlier routes and hostnames built from the old name stop routing; you don't restart the proxy after a rename. Hostnames you authored without the app name keep routing because they're still in your Landofile. Earlier development builds named route files after the app instead. Lando automatically removes files it recognizes as that generated output on the next routed app start, or when you run `lando setup`; files it cannot identify stay in place. If `lando doctor` reports `legacy-route-files`, see [Read the legacy route files check](../global/doctor-walkthrough.mdx#read-the-legacy-route-files-check).
+
+## Move or rename an app's folder
+
+The folder identifies the app. Move or rename it and Lando sees a new app, and it never carries the old app's data to the new folder by itself. What happens on the next `lando start` depends on the name:
+
+- **The app still claims its old name**, because the Landofile sets `name:` or the folder kept its name under a new parent. The start is refused with `AppIdCollisionError`, since the old folder still holds that name. See [When the other folder no longer exists](#when-the-other-folder-no-longer-exists).
+- **The app has no `name:` and the folder's name changed.** The app takes the new folder's name and starts with no data. If a folder beside it is gone and its app was also named after its folder, the first start warns you:
+
+```text
+⚠ This app takes its folder's name, "kept-renamed", and starts with no data. An app in a folder that no longer exists may still have some: /home/me/sites/kept. If you renamed that folder to this one, run `lando destroy`, then rename this folder back to keep using that data. Otherwise run `lando apps:gc` to see what the missing folders left behind.
+```
+
+With `--format=json`, the warning's code is `LANDO_APP_FOLDER_RENAMED`. Lando looks only in the new folder's parent, so a folder you renamed and moved elsewhere starts empty without the warning. If several folders are gone, the warning names three and counts the rest; `lando apps:gc` lists them all.
+
+To undo a move or rename, do what the message says: run `lando destroy` in the new folder if you started it there, put the folder back where it was, and run `lando start`. The app has its data again.
+
+To move an app and keep its database, take the data out before the move:
+
+1. In the old folder, export each database with `lando db:export`. [Import and export app databases](../tooling/db-import-export.mdx) covers the file names and flags.
+2. Still in the old folder, run `lando destroy`. This deletes the app's containers and data and frees its name.
+3. Move or rename the folder, with the dump file in it.
+4. In the new folder, run `lando start`, then load the dump with `lando db:import <file> --yes`.
+
+Already moved it? Put the folder back first, then start at step 1.

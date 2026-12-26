@@ -1,4 +1,4 @@
-# lando-lint: expect-invalid router.portHelper is installation config, not a Landofile key
+# lando-lint: expect-invalid router.portHelper is a setting for this machine, not a Landofile key
 name: proxy-port-helper-landofile
 primary: app
 services:

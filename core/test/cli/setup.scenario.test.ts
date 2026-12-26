@@ -105,7 +105,7 @@ const makeSetupLayer = async (sink: EventSink, stateDir: string) => {
 
 const makeConfigServiceLayer = () => {
   const config = Schema.decodeUnknownSync(GlobalConfig)({
-    defaultProviderId: ProviderId.make("lando"),
+    defaultProvider: ProviderId.make("lando"),
     telemetry: { enabled: false },
   });
   const load = Effect.succeed(config);
@@ -128,7 +128,7 @@ describe("meta:setup task tree progress", () => {
     http_proxy: process.env.http_proxy,
     https_proxy: process.env.https_proxy,
     no_proxy: process.env.no_proxy,
-    LANDO_NETWORK_CA_CERTS: process.env.LANDO_NETWORK_CA_CERTS,
+    LANDO_TLS_CA_CERTS: process.env.LANDO_TLS_CA_CERTS,
   };
 
   beforeEach(() => {

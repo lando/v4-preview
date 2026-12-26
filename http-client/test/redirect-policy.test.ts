@@ -183,7 +183,7 @@ test.each(["10.0.0.5", "192.168.1.10", "fd00::1"])(
       message: "remote redirect to private address forbidden",
       reason: "private",
       targetHost: "mirror.internal",
-      remediation: expect.stringContaining("network.redirects.allowPrivateHosts"),
+      remediation: expect.stringContaining("outboundRedirects.allowPrivateHosts"),
     });
     expect(calls).toEqual(["http://remote.test/"]);
   },
@@ -215,7 +215,7 @@ test.each(["10.0.0.5", "[fd00::1]"])(
       message: "remote redirect to private address forbidden",
       reason: "private",
       targetHost: host,
-      remediation: expect.stringContaining("network.redirects.allowPrivateHosts"),
+      remediation: expect.stringContaining("outboundRedirects.allowPrivateHosts"),
     });
     expect(calls).toEqual(["http://remote.test/"]);
     expect(lookups).toEqual(["remote.test"]);
@@ -281,7 +281,7 @@ test("allows an exact allowlisted private mirror and refuses its redirect to ano
     message: "remote redirect to private address forbidden",
     reason: "private",
     targetHost: "other.internal",
-    remediation: expect.stringContaining("network.redirects.allowPrivateHosts"),
+    remediation: expect.stringContaining("outboundRedirects.allowPrivateHosts"),
   });
   expect(calls).toEqual(["http://remote.test/", "http://mirror.internal/"]);
 });

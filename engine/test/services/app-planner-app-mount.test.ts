@@ -215,7 +215,7 @@ test("a moved tomcat appMount resolves its relative webroot", async () => {
   // Given
   const service = {
     type: "tomcat",
-    certs: false,
+    tls: { cert: false },
     webroot: "target/myapp",
     appMount: { target: "/workspace" },
   };
@@ -234,7 +234,7 @@ test.each(["tomcat", "tomcat:10"])(
   "%s leaves an authored Compose build's configuration untouched",
   async (type) => {
     // Given: a Compose build that replaces the catalog image.
-    const service = { type, certs: false, build: { context: "." } };
+    const service = { type, tls: { cert: false }, build: { context: "." } };
     // When: the full planner selects the authored artifact.
     const exit = await planExit(service, { ...TestRuntimeProvider.capabilities, artifactBuild: true });
     // Then: the build artifact is retained without a Lando-owned ROOT context.

@@ -1,7 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
-import { PluginAuthoringError, StateStoreError, causeMessage } from "@lando/sdk/errors";
+import { type FileIoError, PluginAuthoringError, StateStoreError, causeMessage } from "@lando/sdk/errors";
 import { withAdvisoryLockUsing } from "@lando/state-store/lock";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
@@ -10,7 +10,13 @@ import { KIT_LOCK_FILE } from "./catalog.ts";
 import type { KitDescriptor } from "./descriptor.ts";
 import { inspectInstalledKit } from "./inspect.ts";
 import { installAuthoringKit } from "./install.ts";
-import { authoringError, readManagedProject, sdkPinMismatch, validateDeclaredPins } from "./manifest.ts";
+import {
+  authoringError,
+  readManagedProject,
+  refusedWrite,
+  sdkPinMismatch,
+  validateDeclaredPins,
+} from "./manifest.ts";
 import { decideKitInstall, verifyVendorArchive } from "./project.ts";
 import { type AuthoringKitSource, loadAuthoringKitSource } from "./source.ts";
 
@@ -28,19 +34,18 @@ export interface AuthoringKitOptions {
   readonly source?: AuthoringKitSource;
 }
 
+const attemptError = (pluginRoot: string, action: string, cause: unknown) =>
+  cause instanceof PluginAuthoringError
+    ? cause
+    : authoringError({
+        pluginRoot,
+        message: `Unable to ${action} for ${pluginRoot}: ${causeMessage(cause)}`,
+        remediation:
+          "Check that the plugin directory and its node_modules are readable and writable, then rerun the command.",
+      });
+
 const attempt = <A>(pluginRoot: string, action: string, run: () => Promise<A>) =>
-  Effect.tryPromise({
-    try: run,
-    catch: (cause: unknown) =>
-      cause instanceof PluginAuthoringError
-        ? cause
-        : authoringError({
-            pluginRoot,
-            message: `Unable to ${action} for ${pluginRoot}: ${causeMessage(cause)}`,
-            remediation:
-              "Check that the plugin directory and its node_modules are readable and writable, then rerun the command.",
-          }),
-  });
+  Effect.tryPromise({ try: run, catch: (cause) => attemptError(pluginRoot, action, cause) });
 
 interface ResolvedProject {
   readonly pluginRoot: string;
@@ -129,7 +134,7 @@ const lockPathFor = async (pluginRoot: string): Promise<string> =>
 export const preparePluginAuthoring = (
   pluginRoot: string,
   options: AuthoringKitOptions = {},
-): Effect.Effect<AuthoringProjectState, PluginAuthoringError, never> =>
+): Effect.Effect<AuthoringProjectState, FileIoError | PluginAuthoringError, never> =>
   Effect.gen(function* () {
     const project = yield* resolveProject(pluginRoot, options);
     const source = project.source;
@@ -160,29 +165,36 @@ export const preparePluginAuthoring = (
         // this effect yields again; the advisory lock therefore outlives every write it
         // protects. Payload resolution and the lock wait stay interruptible.
         yield* Effect.uninterruptible(
-          attempt(pluginRoot, "install the authoring dependencies", () =>
-            installAuthoringKit({
-              pluginRoot,
-              descriptor: probe.descriptor,
-              payload,
-              packages: decision.packages,
-              writeVendor: decision.writeVendor,
-              writeShim: decision.writeShim,
-            }),
-          ),
+          Effect.tryPromise({
+            try: () =>
+              installAuthoringKit({
+                pluginRoot,
+                descriptor: probe.descriptor,
+                payload,
+                packages: decision.packages,
+                writeVendor: decision.writeVendor,
+                writeShim: decision.writeShim,
+              }),
+            catch: (cause) =>
+              refusedWrite(pluginRoot, cause) ??
+              attemptError(pluginRoot, "install the authoring dependencies", cause),
+          }),
         );
         return managed(pluginRoot, probe.descriptor, true);
       }),
     );
   }).pipe(
-    mapFailures((cause) =>
-      cause instanceof StateStoreError
-        ? authoringError({
-            pluginRoot,
-            message: `Could not lock the authoring dependencies in ${pluginRoot}: ${cause.message}`,
-            remediation: "Wait for the other Lando command using this plugin project to finish, then rerun.",
-          })
-        : cause,
-    ),
+    mapFailures((cause) => {
+      if (!(cause instanceof StateStoreError)) return cause;
+      // The lock is a file in the project, so a full or read-only disk stops it first.
+      return (
+        refusedWrite(pluginRoot, cause.cause) ??
+        authoringError({
+          pluginRoot,
+          message: `Could not lock the authoring dependencies in ${pluginRoot}: ${cause.message}`,
+          remediation: "Wait for the other Lando command using this plugin project to finish, then rerun.",
+        })
+      );
+    }),
     Effect.provide(PrivateFileAccessService.layer),
   );

@@ -12,7 +12,7 @@ export type UnmovableAliasRule = "reserved-alias" | "fixed-alias";
 export interface UnmovableAliasEntry {
   readonly path:
     | readonly ["commandAliases", "custom", string]
-    | readonly ["commandAliases", "disabled", number];
+    | readonly ["commandAliases", "excludes", number];
   readonly token: string;
   readonly rule: UnmovableAliasRule;
   /** The built-in the token always runs. */
@@ -48,7 +48,7 @@ export const describeUnmovableAlias = (
   const [setting, refusal, removal] =
     entry.path[1] === "custom"
       ? ["commandAliases.custom", "remap", `Remove commandAliases.custom.${token}`]
-      : ["commandAliases.disabled", "disable", `Remove ${token} from commandAliases.disabled`];
+      : ["commandAliases.excludes", "disable", `Remove ${token} from commandAliases.excludes`];
   switch (entry.rule) {
     case "reserved-alias":
       return {
@@ -67,11 +67,11 @@ export const describeUnmovableAlias = (
 
 /**
  * Every entry in one policy layer that names a token no alias setting moves: `custom` keys, then
- * `disabled` entries. Each is refused even under `enabled: false`.
+ * `excludes` entries. Each is refused even under `enabled: false`.
  */
 export const unmovableAliasFindings = (
   policy:
-    | { readonly custom?: Readonly<Record<string, string>>; readonly disabled?: ReadonlyArray<string> }
+    | { readonly custom?: Readonly<Record<string, string>>; readonly excludes?: ReadonlyArray<string> }
     | undefined,
   builtIns: Pick<BuiltInCommandFacts, "aliases">,
 ): ReadonlyArray<UnmovableAliasFinding> => {
@@ -80,9 +80,9 @@ export const unmovableAliasFindings = (
       const held = unmovableAliasOwner(builtIns, token);
       return held === undefined ? [] : [{ path: ["commandAliases", "custom", token], token, ...held }];
     }),
-    ...(policy?.disabled ?? []).flatMap((token, index): UnmovableAliasEntry[] => {
+    ...(policy?.excludes ?? []).flatMap((token, index): UnmovableAliasEntry[] => {
       const held = unmovableAliasOwner(builtIns, token);
-      return held === undefined ? [] : [{ path: ["commandAliases", "disabled", index], token, ...held }];
+      return held === undefined ? [] : [{ path: ["commandAliases", "excludes", index], token, ...held }];
     }),
   ];
   return entries.map((entry) => ({ ...entry, ...describeUnmovableAlias(entry) }));

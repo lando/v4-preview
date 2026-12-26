@@ -32,7 +32,13 @@ describe("API-4 service lowering", () => {
     // Then
     expect(result).toEqual({
       claims: [["api"], ["image"], ["command", 0], ["command", 1], ["certs"], ["app-mount"]],
-      patch: { type: "lando", image: service.image, command: service.command, appMount: false, certs: false },
+      patch: {
+        type: "lando",
+        image: service.image,
+        command: service.command,
+        appMount: false,
+        tls: { cert: false },
+      },
       diagnostics: [],
     });
   });
@@ -242,14 +248,14 @@ describe("API-4 service lowering", () => {
       { kind: "published", protocol: "tcp", port: 80, publication: {} },
     ]);
     expect(result.patch.ports ?? []).toEqual([]);
-    expect(result.patch.certs).toBe(true);
+    expect(result.patch.tls).toEqual({ cert: true });
     expect(paths(result, "rewritten")).toEqual([path("ports")]);
   });
   test.each([false, "custom.crt", { cert: "custom.crt", key: "custom.key" }] as const)(
     "preserves generation intent for certs (%j) with a translated HTTPS publication",
     (certs) => {
       const result = lowerApi4Service({ certs, ports: ["8443/https"] }, ctx);
-      expect(result.patch.certs).toBe(certs !== false);
+      expect(result.patch.tls).toEqual({ cert: certs !== false });
     },
   );
   test("converts healthcheck timing and preserves its user", () => {
@@ -271,7 +277,7 @@ describe("API-4 service lowering", () => {
   });
   test("canonicalizes CA aliases when cas is supplied", () => {
     const result = lowerApi4Service({ security: { cas: ["./ca.pem"] } }, ctx);
-    expect(result.patch.security).toEqual({ ca: ["./ca.pem"] });
+    expect(result.patch.tls).toEqual({ cert: true, ca: { certs: ["./ca.pem"] } });
     expect(paths(result, "rewritten")).toEqual([path("security", "cas")]);
   });
   test("rejects tagged commands and CA entries without reading references", () => {
@@ -285,7 +291,7 @@ describe("API-4 service lowering", () => {
       path("entrypoint"),
       path("security", "ca", 1),
     ]);
-    expect(result.patch.security).toEqual({ ca: ["./ca.pem"] });
+    expect(result.patch.tls).toEqual({ cert: true, ca: { certs: ["./ca.pem"] } });
     expect(result.patch.command).toBeUndefined();
     expect(result.blocked).toBe(true);
   });
@@ -300,7 +306,7 @@ describe("API-4 service lowering", () => {
   });
   test("keeps scanner false as the typed scanner switch", () => {
     const result = lowerApi4Service({ scanner: false }, ctx);
-    expect(result.patch).toEqual({ type: "lando", certs: true, scanner: false });
+    expect(result.patch).toEqual({ type: "lando", tls: { cert: true }, scanner: false });
     expect(result.diagnostics).toEqual([]);
   });
   test("drops home true and moreHttpPorts without blocking", () => {
@@ -312,7 +318,7 @@ describe("API-4 service lowering", () => {
   });
   test("removes an authored LANDO_HOST_IP so capability decides it", () => {
     const result = lowerApi4Service({ environment: { LANDO_HOST_IP: "10.0.2.2", KEEP: "1" } }, ctx);
-    expect(result.patch).toEqual({ type: "lando", certs: true, environment: { KEEP: "1" } });
+    expect(result.patch).toEqual({ type: "lando", tls: { cert: true }, environment: { KEEP: "1" } });
     expect(paths(result, "rewritten")).toEqual([path("environment", "LANDO_HOST_IP")]);
   });
   test("preserves ordinary fields and ignores fields owned by other lowerers", () => {
@@ -343,7 +349,7 @@ describe("API-4 service lowering", () => {
       environment: { A: "x=y" },
       volumes: ["data:/data"],
       networks: ["default"],
-      certs: true,
+      tls: { cert: true },
       ports: ["8080:80"],
     });
     expect(() => Schema.decodeUnknownSync(ServiceConfig)(result.patch)).not.toThrow();

@@ -199,6 +199,23 @@ test.each([
   expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.database", database);
 });
 
+test.each([
+  ["laravel", "redis", true, ["rewritten"]],
+  ["symfony", "redis:6", true, ["unsupported", "rewritten"]],
+  ["laravel", "none", false, ["dropped"]],
+  ["symfony", "false", false, ["dropped"]],
+  ["laravel", "memcached:1.5.12", false, ["unsupported", "rewritten"]],
+])("converts %p cache %p to redis %p with %p notes", async (recipe, cache, redis, kinds) => {
+  const result = await convertRecipe(recipe, `config: {cache: "${cache}"}\n`);
+  expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.redis", redis);
+  expect(
+    result.diagnostics
+      .filter(({ keyPath }) => keyPath?.join(".") === "config.cache")
+      .map(({ kind }) => String(kind))
+      .toSorted(),
+  ).toEqual(kinds.toSorted());
+});
+
 for (const recipe of ["wordpress", "lemp"]) {
   test.each(["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"])(
     `preserves PHP %s when converting ${recipe}`,
@@ -581,8 +598,14 @@ test("a recipe's nginx companion converts under its Lando 4 name everywhere the 
   );
   const fragment = loadedSettings(result.outputs[0]?.fragment);
   expect(fragment).toMatchObject({
-    services: { edge: { type: "nginx", environment: { FOO: "bar" } }, worker: { depends_on: ["edge"] } },
-    proxy: { edge: [{ hostname: "mine.lndo.site" }] },
+    services: {
+      edge: {
+        type: "nginx",
+        environment: { FOO: "bar" },
+        routes: expect.arrayContaining([expect.objectContaining({ hostname: "mine.lndo.site" })]),
+      },
+      worker: { depends_on: ["edge"] },
+    },
     tooling: {
       reload: { service: "edge" },
       pick: { service: ":site", flags: { site: { default: "edge" } } },
@@ -793,8 +816,8 @@ test("keeps an established non-recipe service and its HTTP endpoint when adding 
     ],
   );
   const local = result.outputs[0]?.fragment;
-  expect(local).toHaveProperty("services.docs", { environment: { MODE: "dev" } });
-  expect(local).toHaveProperty("proxy.docs", [{ hostname: "docs.lndo.site", scheme: "both" }]);
+  expect(local).toHaveProperty("services.docs.environment", { MODE: "dev" });
+  expect(local).toHaveProperty("services.docs.routes", [{ hostname: "docs.lndo.site", scheme: "both" }]);
 });
 
 test.each([
@@ -1206,7 +1229,7 @@ describe("ConfigTranslator contract — bundled lando3", () => {
           redacted += 1;
           return text;
         },
-        redactPrefix: (text: string) => text,
+        redactPrefix: (text: string) => ({ text, open: undefined }),
         redactValue: (value: unknown) => value,
       },
     });
@@ -1354,7 +1377,6 @@ const PHP_CONFIG =
 const PHP_SERVICES =
   "xdebug: true, build_as_root_internal: [apt-get update], build_internal: [composer install], run_as_root_internal: [date], config: {php: php.ini, server: server.conf, vhosts: vhosts.conf}";
 const PHP_DATABASE = "config: {database: my.cnf}";
-const REDIS = "cache: {type: redis, portforward: true, persist: true}";
 const settingCases: readonly (readonly [recipe: string, config: string, services: string])[] = [
   ...["lamp", "laravel", "symfony", "backdrop", "joomla", "wordpress"].map(
     (recipe) =>
@@ -1381,8 +1403,6 @@ const settingCases: readonly (readonly [recipe: string, config: string, services
     'webroot: web, database: "mysql:8.0"',
     'appserver: {webroot: web}, database: {type: "mysql:8.0"}',
   ],
-  ["laravel", "cache: redis", REDIS],
-  ["symfony", "cache: redis", REDIS],
   ["symfony", "cache: memcached", "cache: {type: memcached, portforward: true}"],
   [
     "mean",
@@ -1391,6 +1411,20 @@ const settingCases: readonly (readonly [recipe: string, config: string, services
   ],
   ["lamp", "services: {mail: {type: mailhog}}", "mail: {type: mailhog}"],
 ];
+
+test.each(["laravel", "symfony"])(
+  "%s config {cache: redis} turns on the recipe's Redis with the settings Lando 3 gave it",
+  async (recipe) => {
+    const { outputs } = await convertRecipe(recipe, "config: {cache: redis}\n");
+    expect(outputs[0]?.fragment).toHaveProperty("recipe.options.redis", true);
+    expect(loadedSettings(outputs[0]?.fragment)).toMatchObject({
+      services: {
+        appserver: { extensions: ["redis"], depends_on: expect.arrayContaining(["cache"]) },
+        cache: { type: "redis:7", ports: ["6379"], persist: true },
+      },
+    });
+  },
+);
 
 test.each(settingCases)(
   "%s config {%s} converts as the service settings Lando 3 made of it",
@@ -1484,10 +1518,12 @@ test("a PHP service moved behind nginx takes the recipe's route and URL with it"
       "appserver-nginx": {
         type: "nginx",
         backend: "appserver",
-        routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+        routes: [
+          { hostname: "{{ app.name }}.{{ router.defaultDomain }}" },
+          expect.objectContaining({ hostname: "mine.lndo.site" }),
+        ],
       },
     },
-    proxy: { "appserver-nginx": [{ hostname: "mine.lndo.site" }] },
     tooling: { "wp-install": { cmd: ["wp", "core", "install", `--url=${url}`] } },
   });
   for (const key of ["routes", "port", "allowOverride"])
@@ -1503,8 +1539,12 @@ test("the service a MEAN app called appserver is api everywhere the file names i
   expect(diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
   const app = loadedSettings(outputs[0]?.fragment);
   expect(app).toMatchObject({
-    services: { api: { port: 8080 } },
-    proxy: { api: [{ hostname: "a.lndo.site" }] },
+    services: {
+      api: {
+        port: 8080,
+        routes: expect.arrayContaining([expect.objectContaining({ hostname: "a.lndo.site" })]),
+      },
+    },
     tooling: { t: { service: "api" } },
   });
   expect(app).not.toHaveProperty("services.appserver");
@@ -1834,7 +1874,7 @@ test("a service another file defines keeps its own API 4 defaults", async () => 
       layerId: "canonical",
       fragment: {
         services: {
-          web: { type: "lando", image: "nginx:1.27", certs: false },
+          web: { type: "lando", image: "nginx:1.27", tls: { cert: false } },
           raw: { type: "compose", image: "nginx:1.27", appMount: "/app" },
         },
       },
@@ -2048,14 +2088,18 @@ test.each([
     expect(diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
     const native = outputs.map(({ fragment }) => decodeLandofileSourceValue(fragment)).filter(isPlainRecord);
     const nginx = {
-      services: { "appserver-nginx": { type: "nginx", environment: { FOO: "bar" } } },
-      proxy: { "appserver-nginx": [{ hostname: "mine.lndo.site" }] },
+      services: {
+        "appserver-nginx": {
+          type: "nginx",
+          environment: { FOO: "bar" },
+          routes: expect.arrayContaining([expect.objectContaining({ hostname: "mine.lndo.site" })]),
+        },
+      },
     };
     const states = [native.slice(0, 1), native].map((layers) => Result.getOrThrow(mergeRecipeLayers(layers)));
     const [on, off] = low === "nginx" ? states : states.toReversed();
     expect(on).toMatchObject(nginx);
     expect(off).not.toHaveProperty(["services", "appserver-nginx"]);
-    expect(off).not.toHaveProperty(["proxy", "appserver-nginx"]);
   },
 );
 
@@ -2131,7 +2175,7 @@ test.each(["", "config: {via: nginx}\n"])(
     const url = '{{ services["edge"].url }}';
     expect(app).toHaveProperty("services.appserver.environment.WP_HOME", url);
     expect(app).toHaveProperty("tooling.wp-install.cmd", ["wp", "core", "install", `--url=${url}`]);
-    expect(JSON.stringify(app.services)).not.toContain("proxy.defaultDomain");
+    expect(JSON.stringify(app.services)).not.toContain("router.defaultDomain");
   },
 );
 
@@ -2214,6 +2258,7 @@ test.each([
     expect(loadedSettings(outputs[0]?.fragment)).toHaveProperty("services.edge2", {
       type: "varnish:6",
       backend,
+      routes: [{ hostname: "app.example.test", scheme: "both" }],
       ...(waits === undefined ? {} : { depends_on: waits }),
     });
   },

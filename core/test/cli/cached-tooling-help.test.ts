@@ -28,28 +28,25 @@ const withCachedTasks = async (run: (root: string, cacheRoot: string) => Promise
   try {
     // Invalid source prevents help from silently falling back to a live planner.
     await writeFile(join(root, ".lando.yml"), "name: [invalid\n");
-    const landofile = withInternalToolingTasks(
-      Schema.decodeUnknownSync(LandofileShape)({
-        name: "cached-tasks",
-        tooling: {
-          "db:wait": { cmd: "echo must-not-run", arguments: false },
-          "docs:build": { cmd: "echo must-not-run", arguments: false },
-          retired: { cmd: "echo must-not-run", disabled: true },
-          removed: false,
-          protected: { cmd: "help-token-secret", service: "help-token-secret" },
-          login: {
-            cmd: "echo",
-            description: "Log in with password=hunter2",
-            flags: {
-              password: { description: "The account password." },
-              query: { description: "Send token=hunter2.", default: "api_key=hunter2" },
-            },
+    const tasks = Schema.decodeUnknownSync(LandofileShape)({
+      tooling: {
+        "db:wait": { cmd: "echo must-not-run", arguments: false },
+        "docs:build": { cmd: "echo must-not-run", arguments: false },
+        retired: { cmd: "echo must-not-run", disabled: true },
+        removed: false,
+        protected: { cmd: "help-token-secret", service: "help-token-secret" },
+        login: {
+          cmd: "echo",
+          description: "Log in with password=hunter2",
+          flags: {
+            password: { description: "The account password." },
+            query: { description: "Send token=hunter2.", default: "api_key=hunter2" },
           },
-          broken: { cmd: "echo", flags: { first: { alias: "q" }, second: { alias: "q" } } },
         },
-      }),
-      ["docs:build"],
-    );
+        broken: { cmd: "echo", flags: { first: { alias: "q" }, second: { alias: "q" } } },
+      },
+    });
+    const landofile = withInternalToolingTasks({ ...tasks, name: "cached-tasks" }, ["docs:build"]);
     await Effect.runPromise(
       writeAppCommandCacheStrict({
         cwd: root,

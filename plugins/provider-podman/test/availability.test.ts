@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { layer as makeProviderLayer } from "@lando/provider-podman";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { RuntimeProvider } from "@lando/sdk/services";
@@ -108,5 +111,55 @@ describe("provider-podman isAvailable", () => {
       ),
     );
     expect(await Effect.runPromise(provider.isAvailable)).toBe(false);
+  });
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "a socket this user may not open says how to use one they can",
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), "lando-podman-denied-"));
+      const socketPath = join(root, "podman.sock");
+      try {
+        await writeFile(socketPath, "", { mode: 0o000 });
+        const error = await Effect.runPromise(
+          RuntimeProvider.pipe(
+            Effect.provide(makeProviderLayer({ platform: "linux", env: {}, socketPath })),
+            Effect.flip,
+          ),
+        );
+        expect(error.remediation).toStartWith("Your user can't open the Podman socket.");
+        expect(error.remediation).not.toContain("systemctl");
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  test("fails with the engine's own message when a connected Podman stops answering", async () => {
+    const silent = new ProviderUnavailableError({
+      providerId: "podman",
+      operation: "engine-liveness",
+      message: "Podman stopped answering: no reply for 60 seconds while checking the engine.",
+      remediation: "Restart Podman.",
+    });
+    let infoCalls = 0;
+    const info = Effect.suspend(() =>
+      infoCalls++ === 0 ? Effect.succeed({ version: { Version: "6.0.2" } }) : Effect.fail(silent),
+    );
+    const provider = await Effect.runPromise(
+      RuntimeProvider.pipe(
+        Effect.provide(makeProviderLayer({ platform: "linux", podmanApi: withPing({ info }) })),
+      ),
+    );
+    expect(await Effect.runPromise(provider.isAvailable.pipe(Effect.flip))).toEqual(silent);
+
+    const connecting = await Effect.runPromise(
+      RuntimeProvider.pipe(
+        Effect.provide(
+          makeProviderLayer({ platform: "linux", podmanApi: withPing({ info: Effect.fail(silent) }) }),
+        ),
+        Effect.flip,
+      ),
+    );
+    expect(connecting).toEqual(silent);
   });
 });

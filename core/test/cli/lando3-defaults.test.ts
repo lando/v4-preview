@@ -33,24 +33,40 @@ beforeAll(async () => {
 });
 afterAll(() => rm(root, { recursive: true, force: true }));
 
+/** The routes of each service that has any. */
+const routesOf = (services: Mapping): Mapping =>
+  Object.fromEntries(
+    Object.entries(services).flatMap(([name, value]) => {
+      const { routes } = mapping(value);
+      return routes === undefined ? [] : [[name, routes]];
+    }),
+  );
 /** Convert Lando 3 files over ones that are already Lando 4, and load the app the two make. */
 const convert = async (files: Files, established: readonly ConfigTranslateOutput[] = []) => {
-  const texts = (outputs: readonly ConfigTranslateOutput[]): Files =>
+  const texts = (outputs: readonly ConfigTranslateOutput[], marker: Mapping = {}): Files =>
     Object.fromEntries(
       outputs.map(({ targetLayer, fragment }) => [
         convertedFileName(targetLayer),
-        Result.getOrThrow(emitConverted(fragment)),
+        Result.getOrThrow(emitConverted({ ...marker, ...mapping(fragment) })),
       ]),
     );
   const { outputs, diagnostics } = await Effect.runPromise(
     translator.translate({
       ...legacyDocumentSet(
-        Object.entries({ ...texts(established), ...files }).map(([name, text]) => ({
+        // Without a recipe, only the marker tells a converted file from one Lando 3 could read.
+        Object.entries({ ...texts(established, { runtime: 4 }), ...files }).map(([name, text]) => ({
           sourceId: name,
           name,
           bytes: new TextEncoder().encode(text),
         })),
       ),
+      // Naming the files, as `--file` does, converts one that Lando 4 can read as it is.
+      ...(established.length === 0
+        ? {}
+        : {
+            mode: "single-layer" as const,
+            selectedSourceIds: Object.keys(files).map((name) => ConfigTranslateSourceId.make(name)),
+          }),
       currentLowerV4Fragments: established.map(({ targetLayer, fragment }) => ({
         layerId: targetLayer,
         fragment,
@@ -595,7 +611,11 @@ test.each(["image: 'my/image:1'", "overrides: {image: 'my/image:1'}", "overrides
       ["node", "node:lts"],
       ["mysql", "mysql"],
     ]) {
-      const { type: written, notes } = await service(`services: {web: {type: ${type}, ${own}}}`, "web");
+      // With excludes, no file here is one that Lando 4 could read as it is.
+      const { type: written, notes } = await service(
+        `services: {web: {type: ${type}, ${own}}}\nexcludes: []`,
+        "web",
+      );
       expect(written).toBe(converted);
       expect(notes.filter((note) => /version|Lando 3 used/u.test(note))).toEqual([]);
     }
@@ -760,19 +780,25 @@ test("the default address of an app behind nginx is no news", async () => {
       "name: app\nrecipe: lamp\nconfig: {via: nginx}\nproxy: {appserver_nginx: [app.lndo.site]}\n",
   });
   expect(services.appserver).not.toHaveProperty("routes");
-  expect(mapping(services["appserver-nginx"]).routes).toHaveLength(1);
+  expect(mapping(services["appserver-nginx"]).routes).toEqual([
+    { hostname: "{{ app.name }}.{{ router.defaultDomain }}" },
+    { hostname: "app.lndo.site", scheme: "both" },
+  ]);
   expect(diagnostics.filter(({ message }) => message.includes(moved))).toEqual([]);
 });
 
 test("routes to a PHP service reach the nginx service that answers for it", async () => {
-  const { outputs, services, diagnostics } = await convert({
+  const { outputs, diagnostics } = await convert({
     ".lando.yml":
       "name: app\nrecipe: lemp\nconfig: {via: apache}\nproxy: {appserver: [app.lndo.site, own.lndo.site]}\n",
   });
-  const proxy = mapping(mapping(outputs[0]?.fragment).proxy);
+  const proxy = routesOf(mapping(mapping(outputs[0]?.fragment).services));
   expect(Object.keys(proxy)).toEqual(["web"]);
-  expect(proxy.web).toMatchObject([{ hostname: "app.lndo.site" }, { hostname: "own.lndo.site" }]);
-  expect(mapping(services.web).routes).toHaveLength(1);
+  expect(proxy.web).toMatchObject([
+    { hostname: "{{ app.name }}.{{ router.defaultDomain }}" },
+    { hostname: "app.lndo.site" },
+    { hostname: "own.lndo.site" },
+  ]);
   expect(diagnostics.filter(({ message }) => message.includes(moved))).toEqual([]);
 });
 
@@ -905,6 +931,42 @@ test("steps around db-import have no place in Lando 4, and the note says what to
   ]);
 });
 
+test("routes of a via: cli service go to what its own command serves, or away", async () => {
+  const app = (settings: string) =>
+    `name: app\nproxy: {web: ["x.lndo.site:8000"]}\nservices: {web: {type: "php:8.3", via: cli${settings}}}\n`;
+  const own = await convert({ ".lando.yml": app(', command: "php -S 0.0.0.0:8000 -t /app"') });
+  expect(own.services.web).toMatchObject({
+    via: "apache",
+    port: 8000,
+    routes: [{ hostname: "x.lndo.site", endpoint: 8000 }],
+  });
+  expect(own.notes).toContainEqual(expect.stringContaining("so web has via: apache"));
+  const idle = await convert({ ".lando.yml": app("") });
+  expect(idle.services.web).toMatchObject({ via: "cli" });
+  expect(idle.services.web).not.toHaveProperty("routes");
+  expect(idle.notes).toContainEqual(expect.stringContaining("Removed the routes of web"));
+  // The same when a later file is the one with via: cli.
+  const base = await convert({ ".lando.yml": app("").replace(", via: cli", "") });
+  const later = await convert({ ".lando.local.yml": "services: {web: {via: cli}}\n" }, base.outputs);
+  expect(mapping(later.services.web).routes ?? []).toEqual([]);
+});
+
+test.each([
+  ["image", "overrides: {image: acme/php:1}"],
+  ["Dockerfile", "overrides: {build: ./docker}"],
+])("PHP from an %s of the app's own gets no extensions, whichever file has it", async (_name, own) => {
+  const cache = "config: {cache: redis}\n";
+  const image = `services: {appserver: {${own}}}\n`;
+  for (const { services } of [
+    await convert({ [ONE]: `name: app\nrecipe: laravel\n${cache}${image}` }),
+    ...(await bothWays(`name: app\nrecipe: laravel\n${cache}`, image)),
+    ...(await bothWays(`name: app\nrecipe: laravel\n${image}`, cache)),
+  ]) {
+    expect(services.cache).toMatchObject({ type: "redis:7" });
+    expect(services.appserver).not.toHaveProperty("extensions");
+  }
+});
+
 test("PHP that only runs commands keeps no web server settings, and its command can serve port 80", async () => {
   const harness = await makeCorpusHarness();
   const stage = async (files: Files) =>
@@ -958,7 +1020,9 @@ test.each(["tomcat:10", "mailpit", "mailhog"])(
   async (type) => {
     const text = `name: app\nservices: {web: {type: "${type}"}}\nproxy: {web: ["a.lndo.site:80"]}\n`;
     const { document } = await convert({ ".lando.yml": text });
-    expect(mapping(document.proxy)).toEqual({ web: [{ hostname: "a.lndo.site", scheme: "both" }] });
+    expect(routesOf(mapping(document.services))).toEqual({
+      web: [{ hostname: "a.lndo.site", scheme: "both" }],
+    });
   },
 );
 
@@ -1012,7 +1076,7 @@ const oneByOne = async (first: string, second: string) => {
 };
 /** Where the routes of a service go, as `host:port`. */
 const ports = (document: Mapping, name: string): readonly string[] => {
-  const routes = mapping(document.proxy)[name];
+  const routes = routesOf(mapping(document.services))[name];
   return [
     ...new Set(
       (Array.isArray(routes) ? routes : []).map(
@@ -1028,14 +1092,28 @@ const bothWays = async (first: string, second: string) => [
 ];
 
 test.each([
-  ["services: {db: {type: 'mysql:8.0', overrides: {image: 'mysql:8.0.35'}}, web: {type: php}}", "db", "web"],
-  ["recipe: lamp\nservices: {database: {overrides: {image: 'mysql:5.7'}}}", "database", "appserver"],
+  // Lando 4 reads the release from an official tag, or from the type beside an image it doesn't know.
+  ["services: {db: {type: 'mysql:8.0', overrides: {image: 'mysql:8.0.35'}}, web: {type: php}}", "mysql:8.0"],
+  ["services: {db: {type: 'mysql:8.0', overrides: {image: 'acme/db:1'}}, web: {type: php}}", "mysql:8.0"],
+  [
+    "services: {db: {type: 'mysql:8.0', overrides: {image: 'mysql:lts'}}, web: {type: php}}",
+    "mysql:8.0",
+    "mysql:8.0",
+  ],
+  [
+    "services: {db: {type: 'mysql:8.0', overrides: {build: ./docker}}, web: {type: php}}",
+    "mysql:8.0",
+    "mysql:8.0",
+  ],
+  ["services: {db: {type: mysql, overrides: {image: 'mysql:5.7'}}, web: {type: php}}", "mysql", "mysql:8.0"],
+  ["recipe: lamp\nservices: {database: {overrides: {image: 'mysql:5.7'}}}", "mysql", "mysql:8.0"],
 ])(
-  "a MySQL image of the app's own goes without a version, and PHP gets a client: %s",
-  async (text, db, web) => {
-    const { services } = await convert({ [ONE]: `name: app\n${text}\n` });
-    expect(services[db]).toMatchObject({ type: "mysql", image: expect.stringMatching(/^mysql:/u) });
-    expect(services[web]).toMatchObject({ dbClient: "mysql:8.0" });
+  "PHP gets a client for a MySQL image of the app's own where Lando 4 can't pick one: %s",
+  async (...row) => {
+    const [text, type, client] = row;
+    const { services } = await convert({ [ONE]: `name: app\n${text}\nexcludes: []\n` });
+    expect(services.db ?? services.database).toMatchObject({ type });
+    expect(mapping(services.web ?? services.appserver).dbClient).toBe(client);
   },
 );
 
@@ -1159,12 +1237,11 @@ test("a Redis command of the app's own replaces the one persist was part of", as
 });
 
 test("an address that one service lists twice goes to the port listed last", async () => {
-  for (const { document, services } of await bothWays(
+  for (const { document } of await bothWays(
     "name: app\nrecipe: lamp\nproxy: {appserver: [app.lndo.site]}\n",
     "proxy: {appserver: ['app.lndo.site:3000']}\n",
   )) {
     expect(ports(document, "appserver")).toEqual(["app.lndo.site:3000"]);
-    expect(services.appserver).not.toHaveProperty("routes");
   }
 });
 
@@ -1279,9 +1356,10 @@ test("tasks and event steps of a removed service go with it", async () => {
 });
 
 test("a converted Symfony app gets the routes and connection URLs of a new one", async () => {
-  const { services } = await convert({ [ONE]: "name: app\nrecipe: symfony\n" });
+  const { services } = await convert({ [ONE]: "name: app\nrecipe: symfony\nconfig: {cache: redis}\n" });
   expect(services.appserver).toMatchObject({
     framework: "symfony",
+    extensions: ["redis"],
     environment: {
       DATABASE_URL: expect.stringContaining("services.database.connectionUrl"),
       REDIS_URL: "{{ services.cache.connectionUrl }}",
@@ -1448,7 +1526,9 @@ test("nginx takes the route listed last for an address, and the other is named",
   expect(ports(document, "web")).toEqual(["x.lndo.site:3000"]);
   expect(ports(document, "web-nginx")).toEqual(["y.lndo.site:undefined"]);
   expect(diagnostics.map(({ message }) => message)).toContainEqual(
-    expect.stringMatching(/^Two routes under proxy\.web share an address.* Removed x\.lndo\.site\.$/u),
+    expect.stringMatching(
+      /^Two routes under services\.web\.routes share an address.* Removed x\.lndo\.site\.$/u,
+    ),
   );
 });
 

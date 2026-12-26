@@ -2,4 +2,5 @@ name: certificate-leaf
 services:
   cache:
     type: redis
-    certs: true
+    tls:
+      cert: true

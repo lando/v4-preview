@@ -153,9 +153,9 @@ test("materializes app and proxy expressions before service resolution and tooli
             },
           },
           tooling: {
-            install: { service: "database", cmd: "install {{ app.name }}.{{ proxy.defaultDomain }}" },
+            install: { service: "database", cmd: "install {{ app.name }}.{{ router.defaultDomain }}" },
           },
-          "x-expression": "{{ app.slug }}.{{ proxy.defaultDomain }}",
+          "x-expression": "{{ app.slug }}.{{ router.defaultDomain }}",
         },
         root,
       ),

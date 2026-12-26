@@ -43,11 +43,6 @@ import {
 } from "../../engine/src/scratch-app/registry.ts";
 import { PULL_CHECK_VERSION, PullChecks } from "../../engine/src/services/artifact-refresh.ts";
 import {
-  TEMPLATE_RUN_JOURNAL_VERSION,
-  TemplateRunJournal,
-  templateRunTransitions,
-} from "../../engine/src/template-run/journal-state.ts";
-import {
   TEMPLATE_CONSENTS_VERSION,
   TemplateConsents,
   templateConsentTransitions,
@@ -87,6 +82,11 @@ import { SqliteSnapshotInfo } from "../../plugins/sql/src/sqlite-snapshot.ts";
 import { SNAPSHOT_INFO_VERSION, SnapshotInfo } from "../../sdk/src/schema/data-transfer.ts";
 import { HostChangeReceipts } from "../../sdk/src/schema/host-change.ts";
 import { VolumeInitializationRecord } from "../../sdk/src/schema/volume-initialization.ts";
+import {
+  DATABASE_MIGRATION_VERSION,
+  DatabaseMigrations,
+  transitions as databaseMigrationTransitions,
+} from "../../state-store/src/database-migration.ts";
 import {
   VOLUME_INITIALIZATION_VERSION,
   transitions as volumeInitializationTransitions,
@@ -186,17 +186,6 @@ export const INTERNAL_PERSISTED_STORES = [
     source: { file: "engine/src/templates/consent-receipts.ts", schema: "TemplateConsents" },
     lifecycle: { membership: { of: "[]", transitions: templateConsentTransitions } },
     appOwnership: "not-per-app",
-  },
-  {
-    id: "template-run",
-    schema: TemplateRunJournal,
-    version: TEMPLATE_RUN_JOURNAL_VERSION,
-    source: { file: "engine/src/template-run/journal.ts", schema: "TemplateRunJournal" },
-    lifecycle: templateRunTransitions,
-    appOwnership: {
-      retiredBy: "the run's own cleanup; an unfinished run and a capture hold the user's files",
-      foundBy: { notNeeded: "doctor lists template runs" },
-    },
   },
   {
     id: "runtime-shutdown",
@@ -362,6 +351,14 @@ export const INTERNAL_PERSISTED_STORES = [
     appOwnership: { retiredBy: "deletion of the volume it describes", foundBy: "runtimeResources" },
   },
   {
+    id: "database-migration",
+    schema: Schema.NullOr(DatabaseMigrations),
+    version: DATABASE_MIGRATION_VERSION,
+    source: { file: "state-store/src/database-migration.ts", schema: "Schema.NullOr(DatabaseMigrations)" },
+    lifecycle: { membership: { of: "[]", transitions: databaseMigrationTransitions } },
+    appOwnership: { retiredBy: "deletion of the volume it describes", foundBy: "runtimeResources" },
+  },
+  {
     id: "windows-sync-helper-receipt",
     schema: WindowsSyncHelperReceipt,
     version: WINDOWS_SYNC_HELPER_RECEIPT_VERSION,
@@ -420,7 +417,7 @@ export const INTERNAL_PERSISTED_STORES = [
     },
     lifecycle: "none",
     appOwnership: {
-      retiredBy: "the next container published for that service; destroy leaves it",
+      retiredBy: "teardown, once the container is removed, or the next container published for that service",
       foundBy: { notNeeded: "it names an app id and address, not a folder" },
     },
   },

@@ -329,7 +329,7 @@ describe("lowerCatalogCommon", () => {
     {
       name: "internal SSL port",
       service: { type: "nginx", ssl: 3000, sslExpose: false },
-      patch: { type: "nginx", certs: true },
+      patch: { type: "nginx", tls: { cert: true } },
       kinds: [],
     },
     {
@@ -337,7 +337,7 @@ describe("lowerCatalogCommon", () => {
       service: { type: "nginx", ssl: 3000, sslExpose: true },
       patch: {
         type: "nginx",
-        certs: true,
+        tls: { cert: true },
       },
       kinds: ["needs-review"],
     },
@@ -352,20 +352,20 @@ describe("lowerCatalogCommon", () => {
       service: { type: "nginx", ssl: 3000, sport: "8443", sslExpose: true },
       patch: {
         type: "nginx",
-        certs: true,
+        tls: { cert: true },
       },
       kinds: ["needs-review"],
     },
     {
       name: "enabled certificates",
       service: { type: "nginx", ssl: true },
-      patch: { type: "nginx", certs: true },
+      patch: { type: "nginx", tls: { cert: true } },
       kinds: ["needs-review"],
     },
     {
       name: "disabled certificates",
       service: { type: "nginx", ssl: false },
-      patch: { type: "nginx", certs: false },
+      patch: { type: "nginx", tls: { cert: false } },
       kinds: [],
     },
     {

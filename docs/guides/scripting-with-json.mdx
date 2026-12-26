@@ -766,7 +766,7 @@ envelope does not carry app-wide `rollback` entries. Other commands still
 can: role `rollback` means that command tried to undo partial work.
 Acquisition-local cleanup can still fail and show up with role `cleanup`.
 Whatever start established stays in place. The human report adds one warning
-after the error. It lists running, created/stopped, and unverified services,
+after the error. It lists running, paused, created/stopped, and unverified services,
 and says agent forwarding and file sync stay active where they were
 established. That warning is not in the JSON or YAML envelope. Call
 `lando info --format=json` to see what is there, then `lando start` again
@@ -894,7 +894,7 @@ lando config --format=json | jq ".error | {path, issues, remediation}"
 `message` on each issue says what the schema expected (`Expected a value
 between 1 and 65535`, `Expected string | null`, `Expected one of lando, json,
 plain, verbose.`) and never repeats the rejected input, so the envelope is
-safe to log. An invalid `renderer` or `logLevel` in a config layer is reported
+safe to log. An invalid `defaultRenderer` or `logLevel` in a config layer is reported
 the same way; the command falls back to the default renderer and log level to
 print it. `notify.commands` entries that match no canonical command id are
 issues too, with the closest id in `suggestion`.
@@ -902,7 +902,7 @@ issues too, with the closest id in `suggestion`.
 A `config.yml` with broken YAML syntax also fails with `ConfigError`, but
 without `error.issues`, because there is no decoded tree to report paths into.
 `error.message` is `Invalid YAML in config file <path>: <detail>`, where the
-detail is a location such as `Unsupported YAML value at line 2, column 13` or
+detail is a location such as `Unclosed inline list at line 2, column 13` or
 `Malformed YAML at line 1, column 1`, never the offending text. Read the
 one-based `error.line` and `error.column` fields directly. `--source raw`
 fails with the same message and coordinates. A duplicate key points to its
@@ -922,6 +922,13 @@ listing every remaining issue and its fix in that warning's `issues` array.
 `app:config` and `global:config`
 set/unset use the same rule. `telemetry off` applies it to `telemetry.enabled`.
 `config edit` still validates the whole edited file.
+
+After `app:config` `set`, `unset`, or `edit` saves a change, Lando lints the app.
+Findings arrive as `LANDO_CONFIG_LINT_FINDINGS` warnings, one for errors and one
+for warnings, while the command still exits 0. `context.severity` tells them
+apart, `context.total` counts every finding, and `issues` lists up to five with
+their paths and fixes. Treat `error` as a change the app can't fully run with,
+unless your script's next command finishes the edit.
 
 A problem in another layer does not block the write. Once the candidate file
 is valid, the successful envelope carries a warning

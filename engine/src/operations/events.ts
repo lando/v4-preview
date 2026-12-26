@@ -1,3 +1,5 @@
+import { sitesUnder } from "@lando/landofile/compiled-sites";
+import { isTemplated } from "@lando/landofile/host-code";
 import {
   RedactionService,
   collectSecretStructuralValues,
@@ -29,9 +31,10 @@ import {
 } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Option } from "effect";
+import { resolvePlanAgentEnvAllowlist } from "../config/agent-env-policy.ts";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
-import { invocationAuthorityForPlan, sitesUnder } from "../planner/invocation-authority.ts";
-import { missingEventApproval, requireProjectEvent } from "../project-approval/events.ts";
+import { effectiveToolingForPlan } from "../planner/effective-tooling.ts";
+import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
 import { admitRecordedApp, planAppKind } from "../providers/app-placement.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { EventCommandExecutor } from "../services/event-command-executor.ts";
@@ -41,10 +44,10 @@ import {
   isEventBoundaryError,
   isEventRuntimeError,
 } from "../tooling/event-errors.ts";
+import { eventExpressionContext } from "../tooling/event-expression-context.ts";
 import { EventStepCompileError, compileEventStepProgram } from "../tooling/step-compiler.ts";
 import type { ToolingCommandStepLeaf } from "../tooling/step-program.ts";
 import { runToolingStepProgram } from "../tooling/step-runner.ts";
-import type { ApproveHostEvent } from "./event-host-admission.ts";
 import { EventInvocationSignal, runCanonicalCommand, withinEventInvocation } from "./event-invocation.ts";
 import { isEphemeralStep, isTeardownPreEvent } from "./event-step-availability.ts";
 import { eventStepFailure, eventStepFailureSource, rememberEventStepSource } from "./event-step-failure.ts";
@@ -134,7 +137,7 @@ export type UnavailableTeardownStep = {
   | { readonly cause: "down"; readonly status: string }
   /** The app has no such service, so starting the app would not help. */
   | { readonly cause: "unknown-service"; readonly remediation: string }
-  /** The step's `service` can't be evaluated. `service` and `reason` are redacted. */
+  /** The step's `service` has no value, or an expression picked `:host`. `service` and `reason` are redacted. */
   | { readonly cause: "unresolved-service"; readonly reason: string; readonly remediation: string }
 );
 
@@ -198,7 +201,9 @@ const resolveCompiledSteps = Effect.fnUntraced(function* (
       continue;
     }
     const teardown = isTeardownPreEvent(event);
-    if (authoredStepKind(entry.step) !== "cmd" || (selection === undefined && !teardown)) {
+    const templated =
+      typeof entry.step !== "string" && "service" in entry.step && isTemplated(entry.step.service ?? "");
+    if (authoredStepKind(entry.step) !== "cmd" || (selection === undefined && !teardown && !templated)) {
       resolved.push(entry);
       continue;
     }
@@ -209,6 +214,11 @@ const resolveCompiledSteps = Effect.fnUntraced(function* (
     for (const { target } of services ?? []) {
       const step = { event, index: entry.sourceIndex };
       if (target.kind === "unresolved") {
+        // Reported before the event's first step starts, except when the app must still come down.
+        if (target.refusal !== undefined && event !== "pre-stop" && event !== "pre-destroy")
+          return yield* Effect.fail(
+            eventError(target.refusal, event, entry.step, context.redactor, "project", entry.sourceIndex),
+          );
         // Teardown must not stop on a step that can never run; any other event reports its failure.
         if (!teardown) continue;
         skipped.add(target);
@@ -250,7 +260,11 @@ const resolveCompiledSteps = Effect.fnUntraced(function* (
         );
       else stepUnavailable.push({ ...step, service, cause: "down", status });
     }
-    const partial = skipped.size > 0 && skipped.size < (services?.length ?? 0);
+    // No item of a refused step runs.
+    const refused = services?.some(
+      ({ target }) => target.kind === "unresolved" && target.refusal !== undefined,
+    );
+    const partial = refused !== true && skipped.size > 0 && skipped.size < (services?.length ?? 0);
     const label = skippedStepLabel({ event, index: entry.sourceIndex, partial });
     for (const notice of notices) yield* publishInfo(`${label}: ${notice}`);
     unavailable.push(...stepUnavailable.map((step) => (partial ? { ...step, partial } : step)));
@@ -269,7 +283,7 @@ const inspectRedactorFor = Effect.fnUntraced(function* (plan: AppPlan) {
   const planValues = yield* registerPlanRedaction(plan);
   return Option.isSome(redaction)
     ? yield* redaction.value.forProfile("secrets", {
-        sourceEnv: process.env,
+        hostEnv: process.env,
         redactionTokens: planValues.substring,
         wholeTokenValues: planValues.wholeToken,
       })
@@ -301,7 +315,7 @@ const publishUnavailableTeardownSteps = (plan: AppPlan, steps: ReadonlyArray<Una
         case "unresolved-service":
           return {
             code,
-            message: `${label}: Lando can't tell which service it runs in. ${step.reason}`,
+            message: `${label}: Lando can't use its \`service\`. ${step.reason}`,
             remediation: step.remediation,
             context: { ...context, status: step.cause },
           };
@@ -437,7 +451,7 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
       const appPlanRedactionTokens = planValues.substring;
       const publicValues = planValues.publicValues;
       const redactor = yield* redactionOption.value.forProfile("secrets", {
-        sourceEnv: process.env,
+        hostEnv: process.env,
         redactionTokens: appPlanRedactionTokens,
       });
       const collectRecords = (records: EventRedactionSources["env"]): string[] =>
@@ -466,7 +480,7 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
           ...collectRecords(sources.input),
         ];
         yield* redactionOption.value.registerValues(redactionTokens);
-        const scopeOptions = { sourceEnv: process.env, redactionTokens };
+        const scopeOptions = { hostEnv: process.env, redactionTokens };
         const redactor = yield* redactionOption.value.forProfile("secrets", scopeOptions);
         const payloadValues = yield* redactionOption.value.payloadValues(scopeOptions);
         return { redactor, redactionTokens, payloadValues };
@@ -496,54 +510,42 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
                     });
                   const detail = cause instanceof Error ? cause.message : String(cause);
                   const remediation = (cause as { readonly remediation?: unknown } | null)?.remediation;
-                  const suffix =
-                    typeof remediation === "string" && remediation.length > 0 ? ` ${remediation}` : "";
                   return new ToolingCompileError({
-                    message: `Failed to validate canonical command ${leaf.command}: ${detail}${suffix}`,
+                    message: `Failed to validate ${leaf.command}: ${detail}`,
                     tool: leaf.command,
+                    remediation:
+                      typeof remediation === "string" && /\S/u.test(remediation)
+                        ? remediation
+                        : `Correct the ${leaf.command} event step, then retry the command.`,
                     cause,
                   });
                 }),
               )
           : undefined;
+      const planSites = invocationAuthorityForPlan(plan)?.sites ?? [];
       const program = yield* compileEventStepProgram(
         runnable.map((entry) => entry.step),
         validateCommand,
         runnable.map((entry) => ({
           authoredIndex: entry.sourceIndex,
           source: entry.source,
-          invocationSites: sitesUnder(invocationAuthorityForPlan(plan)?.sites ?? [], [
+          invocationSites: sitesUnder(planSites, [
             entry.source === "host" ? "hostEvents" : "events",
             event,
             entry.sourceIndex,
           ]),
         })),
       ).pipe(mapFailureErrors((error) => eventError(error, event, first.step, redactor, first.source)));
-      const context: ExpressionContext = payload === undefined ? {} : { event: payload };
+      const context = eventExpressionContext(payload);
       const environmentResolver = yield* Effect.serviceOption(EnvironmentValueResolver);
       const processRunner = yield* Effect.serviceOption(ProcessRunner);
       const builds = yield* Effect.serviceOption(BuildOrchestrator);
-      const authorize = yield* requireProjectEvent;
-      const approveHostEvent: ApproveHostEvent = (index, reached) => {
-        const entry = runnable.find(
-          (candidate) => candidate.source === "project" && candidate.sourceIndex === index,
-        );
-        const at = {
-          appRoot: String(plan.root),
-          file: eventStepFile("project", plan.metadata.source),
-          event,
-          index,
-        };
-        return authorize === undefined || entry === undefined
-          ? Effect.fail(missingEventApproval(at, reached))
-          : authorize({ ...at, step: entry.step, ...(reached === undefined ? {} : { reached }) });
-      };
-
       yield* runToolingStepProgram(
         program,
         context,
         makeEventStepRunners({
           plan,
+          agentEnvAllowlist: yield* resolvePlanAgentEnvAllowlist(plan),
           event,
           skippedItems: resolution.skippedItems,
           ...(options.defaultService === undefined ? {} : { defaultService: options.defaultService }),
@@ -559,7 +561,6 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
           ...(Option.isSome(shellRunner) ? { hostRunner: shellRunner.value } : {}),
           redactor,
           redactorFor,
-          approveHostEvent,
           runCanonical: (leaf, redactionTokens) => runCanonicalCommand(plan, leaf, redactionTokens, signal),
         }),
         // Event steps have no defaults expansion, so a site's authored path is its effective path.
@@ -570,6 +571,7 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
             sites,
             effectivePath: (site) => site.source.path,
           }),
+        effectiveToolingForPlan(plan) ?? {},
       ).pipe(mapFailureErrors((error) => eventError(error, event, first.step, redactor, first.source)));
     }),
   );
@@ -589,7 +591,7 @@ export const runPostAppEvent = Effect.fn("AppOperation.runPostEvent")(function* 
         const service = yield* Effect.serviceOption(RedactionService);
         const tokens = yield* registerPlanRedaction(plan);
         const options = {
-          sourceEnv: process.env,
+          hostEnv: process.env,
           redactionTokens: tokens.substring,
           wholeTokenValues: tokens.wholeToken,
         };

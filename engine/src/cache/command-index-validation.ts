@@ -183,7 +183,7 @@ const isAliasPolicy = (value: unknown): boolean => {
   const custom = own(value, "custom");
   return (
     (!Object.hasOwn(value, "enabled") || typeof own(value, "enabled") === "boolean") &&
-    (!Object.hasOwn(value, "disabled") || isStrings(own(value, "disabled"))) &&
+    (!Object.hasOwn(value, "excludes") || isStrings(own(value, "excludes"))) &&
     (!Object.hasOwn(value, "custom") || (isCacheMapping(custom) && Object.values(custom).every(isString)))
   );
 };

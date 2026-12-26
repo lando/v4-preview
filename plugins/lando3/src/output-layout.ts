@@ -74,12 +74,21 @@ const movedPath = (
   if (section === "env_file") return { target: ["serviceDefaults", ...path], depth: 1 };
   if (section === "excludes" && mountedService !== undefined)
     return { target: ["services", mountedService, "appMount", ...path], depth: 1 };
+  if (section === "proxy")
+    return {
+      target: name === undefined ? ["services"] : ["services", name, "routes", ...path.slice(2)],
+      depth: Math.min(path.length, 2),
+    };
   if (section === "services" && name !== undefined && (key === "overrides" || key === "services"))
     return { target: [section, name, ...rest], depth: 3 };
   if (section === "tooling" && name !== undefined && input !== undefined)
     return { target: [section, name, input, ...rest], depth: 3 };
   return { target: path, depth: 0 };
 };
+
+/** Whether a converted path is a service's list of routes, or inside it. */
+const isRoutes = ([section, name, key]: Lando3Path): boolean =>
+  section === "services" && name !== undefined && key === "routes";
 
 const MAIL_LISTS: ReadonlySet<unknown> = new Set(["hogfrom", "mailFrom", "sendFrom"]);
 
@@ -307,9 +316,9 @@ export const withSourceLayouts = (
     const movedList = (path: Lando3Path, moved: Lando3Path, value: unknown): Lando3Path | undefined => {
       const [first] = Array.isArray(value) ? value : [value];
       const isHook = moved[0] === "services" && moved.length === 3 && HOOK_KEYS.has(moved[2]);
-      if (moved[0] === "proxy" && moved.length === 2)
+      if (isRoutes(moved) && moved.length === 3)
         return (webServers.get(String(moved[1])) ?? [])
-          .map((name) => resolve(["proxy", name]))
+          .map((name) => resolve(["services", name, "routes"]))
           .find((place) => place !== undefined);
       if (!isHook) return undefined;
       return listHolding(rewrittenItem([...path, 0], [...moved, 0], first, moves.names));
@@ -325,7 +334,7 @@ export const withSourceLayouts = (
       const service = String(moved[1]);
       const places = [service, ...(webServers.get(service) ?? [])].flatMap((name) =>
         bases.flatMap((base) => {
-          const list = [...base, "proxy", name];
+          const list = [...base, "services", name, "routes"];
           const routes = valueAt(output.fragment, list);
           return (Array.isArray(routes) ? routes : []).flatMap((converted, index) => {
             const found = addressOf(unwrap(converted));
@@ -392,12 +401,12 @@ export const withSourceLayouts = (
           // An index only means the same item when the item is unchanged: conversion can merge lists.
           const same =
             settled !== undefined &&
-            moved[0] !== "proxy" &&
+            !isRoutes(moved) &&
             JSON.stringify(value) === JSON.stringify(valueAt(output.fragment, settled)) &&
             claim(settled)
               ? settled
               : undefined;
-          if (moved[0] === "proxy") {
+          if (isRoutes(moved)) {
             itemPath = claimRoute(moved, value, valueAt(source.value, path.slice(0, -1)));
             staysInList = true;
             if (itemPath === undefined) {

@@ -9,6 +9,7 @@ import {
   LandofileEventLifecycleReentryError,
   LandofileEventStepFailedError,
   ProviderInternalError,
+  SecretNotFoundError,
   ServiceExecError,
   ServiceNotFoundError,
   ToolingCommandLookupError,
@@ -33,6 +34,7 @@ import {
   EventService,
   type ExecChunk,
   LandofileService,
+  type ProviderError,
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
   ShellRunner,
@@ -175,7 +177,7 @@ test("publishes a post event and warns instead of failing when its step fails", 
       const events = yield* EventService;
       yield* publishAndRunPostAppEvent(plan, "post-start", event);
       return { post: yield* events.query("post-start"), warnings: yield* events.query("message.warn") };
-    }).pipe(Effect.provide(eventRuntime(invocations, [], new Set(['fatal "$@"'])))),
+    }).pipe(Effect.provide(eventRuntime(invocations, [], new Set(["fatal"])))),
   );
   // Then the warning says why the step failed, not just which one
   expect(observed.post).toEqual([event]);
@@ -551,7 +553,7 @@ describe("runAppEvent tooling-step kernel", () => {
     await Effect.runPromise(runAppEvent(plan, "pre-build").pipe(Effect.provide(eventRuntime(invocations))));
     // Then
     expect(invocations).toHaveLength(1);
-    expect(invocations[0]?.commands[0]?.[2]).toBe('echo build "$@"');
+    expect(invocations[0]?.commands[0]?.[2]).toBe("echo build");
   });
 
   test("preserves the resolved user and working directory on direct command event steps", async () => {
@@ -608,7 +610,7 @@ describe("runAppEvent tooling-step kernel", () => {
       expect(binding).toBeDefined();
       expect(invocation?.commands[0]?.[2]).toContain(binding?.[0] ?? "<missing>");
     }
-    expect(invocations[2]?.commands[0]?.[2]).toBe('cleanup "$@"');
+    expect(invocations[2]?.commands[0]?.[2]).toBe("cleanup");
   });
 
   test("publishes resolved task output only after redacting task variables", async () => {
@@ -806,11 +808,11 @@ describe("runAppEvent tooling-step kernel", () => {
 
     // Then
     expect(invocations.map(({ commands }) => commands.map((argv) => argv[2] ?? argv[0]).join("|"))).toEqual([
-      'body "$@"',
-      'named-one "$@"',
-      'named-two "$@"',
-      'cleanup-second "$@"',
-      'cleanup-first "$@"',
+      "body",
+      "named-one",
+      "named-two",
+      "cleanup-second",
+      "cleanup-first",
     ]);
     expect(canonical).toHaveLength(1);
     expect(canonical[0]).toMatchObject({ command: "info", args: { target: "one" } });
@@ -1006,7 +1008,7 @@ describe("runAppEvent tooling-step kernel", () => {
     });
   });
 
-  test("preserves lookup detail and remediation in the failure message", async () => {
+  test("preserves lookup detail and gives its remediation as the advice", async () => {
     // Given
     const invocations: ToolingInvocation[] = [];
     const plan = withProjectEvents(eventPlan(), {
@@ -1032,7 +1034,7 @@ describe("runAppEvent tooling-step kernel", () => {
     expect(error).toBeInstanceOf(LandofileEventStepFailedError);
     if (error._tag !== "LandofileEventStepFailedError") throw error;
     expect(error.message).toContain("Unknown canonical command app:confgi.");
-    expect(error.message).toContain("Did you mean app:config?");
+    expect(error.remediation).toBe("Did you mean app:config?");
   });
 
   test("reports a :host step refused at compile time with its diagnostic and no exit code", async () => {
@@ -1087,7 +1089,7 @@ describe("runAppEvent tooling-step kernel", () => {
       "pre-start": ["echo earlier", { command: "app:info", flags: { bogus: true } }],
     });
     const literalFailure = new ToolingCompileError({
-      message: "Unknown flag bogus for canonical command app:info.",
+      message: "Unknown flag bogus for app:info.",
       tool: "app:info",
     });
 
@@ -1102,6 +1104,60 @@ describe("runAppEvent tooling-step kernel", () => {
 
     // Then
     expect(invocations).toEqual([]);
+  });
+
+  test("gives a step the event's times as text, the same in every run", async () => {
+    // Given
+    const timestamp = "2026-08-16T01:02:03.456Z";
+    const resolvedAt = "2026-08-15T00:00:00.000Z";
+    const invocations: ToolingInvocation[] = [];
+    const canonical: EventCommandExecutorInput[] = [];
+    const app = eventPlan();
+    const plan = await compileAuthoredEventPlan(
+      { ...app, metadata: { ...app.metadata, resolvedAt: DateTime.makeUnsafe(resolvedAt) } },
+      {
+        "pre-start": [
+          { for: ["a", "b"], cmd: "{{ event.timestamp }}" },
+          { cmd: "{{ event.plan.metadata.resolvedAt }}" },
+          { cmd: "later", if: "{{ event.timestamp > '2026-08-16' && event.timestamp < '2026-08-17' }}" },
+          { cmd: "earlier", if: "{{ event.timestamp < '2026-08-16' }}" },
+          {
+            command: "app:info",
+            args: {
+              file: "backups/{{ replace(event.timestamp, ':', '-') }}.sql",
+              at: "{{ event.timestamp }}",
+            },
+          },
+        ],
+      },
+    );
+    const event = PreStartEvent.make({
+      scope: "app",
+      triggeredBy: "app:start",
+      app: { kind: "user", id: plan.id, root: plan.root },
+      plan,
+      timestamp: DateTime.makeUnsafe(timestamp),
+    });
+
+    // When
+    const published = await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* publishAndRunAppEvent(plan, "pre-start", event);
+        return yield* (yield* EventService).query("pre-start");
+      }).pipe(Effect.provide(eventRuntime(invocations, canonical))),
+    );
+
+    // Then
+    expect(invocations.map(({ commands, env }) => env?.LANDO_BOUND_VALUE_0 ?? commands[0]?.[2])).toEqual([
+      timestamp,
+      timestamp,
+      resolvedAt,
+      "later",
+    ]);
+    expect(canonical.map(({ args }) => args)).toEqual([
+      { file: "backups/2026-08-16T01-02-03.456Z.sql", at: timestamp },
+    ]);
+    expect(published).toEqual([event]);
   });
 
   test("rejects an invalid canonical input after its expression resolves and before invocation", async () => {
@@ -1142,7 +1198,7 @@ describe("runAppEvent tooling-step kernel", () => {
       // When
       const error = await Effect.runPromise(
         Effect.flip(
-          runAppEvent(plan, "pre-start").pipe(Effect.provide(eventRuntime([], [], new Set(['fatal "$@"'])))),
+          runAppEvent(plan, "pre-start").pipe(Effect.provide(eventRuntime([], [], new Set(["fatal"])))),
         ),
       );
 
@@ -1167,7 +1223,7 @@ describe("runAppEvent tooling-step kernel", () => {
     const error = await Effect.runPromise(
       Effect.flip(
         runAppEvent(plan, "pre-start").pipe(
-          Effect.provide(eventRuntime(invocations, [], new Set(['ignored "$@"', 'fatal "$@"']))),
+          Effect.provide(eventRuntime(invocations, [], new Set(["ignored", "fatal"]))),
         ),
       ),
     );
@@ -1199,7 +1255,7 @@ describe("runAppEvent tooling-step kernel", () => {
         const events = yield* EventService;
         yield* Effect.flip(runAppEvent(plan, "pre-start"));
         return yield* events.query("task.detail");
-      }).pipe(Effect.provide(eventRuntime(invocations, [], new Set(['quiet-fail "$@"'])))),
+      }).pipe(Effect.provide(eventRuntime(invocations, [], new Set(["quiet-fail"])))),
     );
 
     // Then
@@ -1292,9 +1348,7 @@ describe("hostEvents runtime", () => {
     const plan = hostPlan({ "pre-stop": [{ cmd: "fatal", service: ":host" }] });
     const error = await Effect.runPromise(
       Effect.flip(
-        runAppEvent(plan, "pre-stop").pipe(
-          Effect.provide(eventRuntime(invocations, [], new Set(['fatal "$@"']))),
-        ),
+        runAppEvent(plan, "pre-stop").pipe(Effect.provide(eventRuntime(invocations, [], new Set(["fatal"])))),
       ),
     );
     expect(error).toBeInstanceOf(LandofileEventStepFailedError);
@@ -1897,6 +1951,15 @@ describe("events that run while a service may be down", () => {
       expect(run).toEqual({ failure: undefined, warnings: [], notices: [], ran: ["worker"] });
     });
 
+    test("runs in the service a comparison with the event's time picks", async () => {
+      const run = await runAuthored(
+        event,
+        { cmd: "backup", service: "{{ event.timestamp > '2020' ? 'worker' : 'web' }}" },
+        { payload: { timestamp: DateTime.makeUnsafe("2026-08-16T01:02:03.456Z") } },
+      );
+      expect(run).toEqual({ failure: undefined, warnings: [], notices: [], ran: ["worker"] });
+    });
+
     test("is skipped by its resolved name when that service is down", async () => {
       const run = await runAuthored(event, step, { payload: { target: "worker" }, down: true });
       expect(run.ran).toEqual([]);
@@ -1934,6 +1997,29 @@ describe("events that run while a service may be down", () => {
       ]);
     });
 
+    test("is skipped whole when an item names the host, so the app can still come down", async () => {
+      const looped = {
+        ...step,
+        for: ["web", "{{ event.target }}"],
+        service: "{{ item }}",
+        ignoreError: true,
+      };
+      const run = await runAuthored(event, looped, { payload: { target: ":host" } });
+      expect(run).toEqual({
+        failure: undefined,
+        ran: [],
+        notices: [],
+        warnings: [
+          {
+            body: expect.stringContaining(
+              `Skipped events.${event}[0]: Lando can't use its \`service\`. events.${event}[0].service: An expression`,
+            ),
+            remediation: expect.stringContaining('Write `service: ":host"` as text'),
+          },
+        ],
+      });
+    });
+
     test("is skipped with the reason when Lando can't tell which service it runs in", async () => {
       const run = await runAuthored(event, step);
       expect(run).toEqual({
@@ -1942,7 +2028,7 @@ describe("events that run while a service may be down", () => {
         notices: [],
         warnings: [
           {
-            body: `Skipped events.${event}[0]: Lando can't tell which service it runs in. event.target is not available.`,
+            body: `Skipped events.${event}[0]: Lando can't use its \`service\`. event.target is not available.`,
             remediation: `Change events.${event}[0].service to one of: web, worker, ":host", or to an expression Lando can resolve when ${event} runs.`,
           },
         ],
@@ -1958,7 +2044,7 @@ describe("events that run while a service may be down", () => {
       expect(run.failure).toBeUndefined();
       expect(run.ran).toEqual(["web", "worker"]);
       expect(run.warnings.map(({ body }) => body)).toEqual([
-        `Skipped part of events.${event}[0]: Lando can't tell which service it runs in. event.target is not available.`,
+        `Skipped part of events.${event}[0]: Lando can't use its \`service\`. event.target is not available.`,
       ]);
     });
 
@@ -1972,7 +2058,7 @@ describe("events that run while a service may be down", () => {
       expect(run.ran).toEqual([]);
       expect(run.warnings).toEqual([
         {
-          body: `Skipped events.${event}[0]: Lando can't tell which service it runs in. event.target is not available.`,
+          body: `Skipped events.${event}[0]: Lando can't use its \`service\`. event.target is not available.`,
           remediation: `Change events.${event}[0].for to values Lando can resolve when ${event} runs.`,
         },
       ]);
@@ -2155,6 +2241,8 @@ describe("ephemeral event steps", () => {
     options: {
       readonly exitCode?: number;
       readonly capable?: boolean;
+      /** What the provider reports instead of running the one-off. */
+      readonly refusal?: ProviderError;
       /** Services the runtime reports as exited. */
       readonly down?: ReadonlyArray<string>;
     } = {},
@@ -2180,6 +2268,7 @@ describe("ephemeral event steps", () => {
           Effect.map(heldVolumeLocks, (held) => {
             oneOffs.push({ target, command });
             heldLocks.push([...held.keys()]);
+            if (options.refusal !== undefined) return Stream.fail(options.refusal);
             return Stream.make<ReadonlyArray<ExecChunk>>(
               { kind: "stdout", chunk: new TextEncoder().encode("ran") },
               { exitCode: options.exitCode ?? 0 },
@@ -2240,7 +2329,7 @@ describe("ephemeral event steps", () => {
       artifact: { kind: "ref", ref: "built/web" },
       mounts: [{ type: "bind", source: "/tmp/ephemeral-app", target: "/app", realization: "passthrough" }],
     });
-    expect(oneOff?.command.command).toEqual(["sh", "-c", 'composer install "$@"', "lando-tooling"]);
+    expect(oneOff?.command.command).toEqual(["sh", "-c", "composer install", "lando-tooling"]);
   });
 
   test("a pre-start one-off holds the physical lock of each volume its service mounts", async () => {
@@ -2291,6 +2380,27 @@ describe("ephemeral event steps", () => {
     );
     expect(error).toBeInstanceOf(LandofileEventStepFailedError);
     expect(error).toMatchObject({ event: "pre-start", index: 0, exitCode: 4, service: "worker" });
+  });
+
+  test("a step that cannot get a secret says which one, how to supply it, and that it did not run", async () => {
+    const plan = appWith({ "pre-start": [{ cmd: "composer install", service: "web", ephemeral: true }] });
+    const refusal = new SecretNotFoundError({
+      secret: "composer_auth",
+      message: "Secret composer_auth reads ./auth.json, which does not exist.",
+      remediation: "Create ./auth.json on this machine.",
+    });
+    const error = await Effect.runPromise(
+      runAppEvent(plan, "pre-start").pipe(Effect.provide(harness({ refusal }).layer), Effect.flip),
+    );
+    expect(error).toMatchObject({
+      _tag: "LandofileEventStepFailedError",
+      message:
+        "Event pre-start step 1 did not run: Secret composer_auth reads ./auth.json, which does not exist.",
+      outputTail: "",
+      remediation: "Create ./auth.json on this machine.",
+      cause: { _tag: "SecretNotFoundError", secret: "composer_auth" },
+    });
+    expect(error).not.toHaveProperty("exitCode");
   });
 
   test("a provider without one-off service containers fails the step with a capability error", async () => {
@@ -2616,7 +2726,7 @@ describe("ephemeral event steps with the app runtime", () => {
                       discover: compileTestLandofile(
                         {
                           name: plan.name,
-                          sshAgent: { sidecar: true },
+                          sshAgent: { mode: "managed" },
                           gpgAgent: { forward: true },
                         },
                         root,
@@ -2667,7 +2777,7 @@ describe("ephemeral event steps with the app runtime", () => {
     expect(command?.slice(0, 2)).toEqual(["sh", "-c"]);
     expect(command?.[2]).toContain('ln -sf "$LANDO_GPG_AGENT_SOCKET" "$GNUPGHOME/S.gpg-agent"');
     expect(command?.[2]).toEndWith('exec "$@"');
-    expect(command?.slice(4)).toEqual(["sh", "-c", 'composer install "$@"', "lando-tooling"]);
+    expect(command?.slice(4)).toEqual(["sh", "-c", "composer install", "lando-tooling"]);
   });
 
   test("relays a step started for a stopped app are stopped after it, unless its launch adopts them", async () => {

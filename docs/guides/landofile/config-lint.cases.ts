@@ -3,7 +3,117 @@ import { join } from "node:path";
 import { Effect } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 
+interface EventFinding {
+  readonly rule: string;
+  readonly reason: string;
+  readonly path: readonly (string | number)[];
+}
+
 export const cases: readonly GuideCase[] = [
+  {
+    id: "disabled-task-input",
+    reason: "A disabled task refuses the step whatever its input, so lint and refresh report only that.",
+    tags: ["lint"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const declared = `tooling:
+  report:
+    service: web
+    cmd: "true"
+    flags:
+      level:
+        choices: [short]
+`;
+        const layers = [
+          { base: declared, main: "", local: "tooling:\n  report: false\n", task: "report", level: "short" },
+          { base: "", main: "tooling:\n  report: false\n", local: "", task: "report", level: "short" },
+          { base: "", main: "tooling:\n  mysql: false\n", local: "", task: "mysql", level: "short" },
+          { base: "", main: `${declared}    disabled: true\n`, local: "", task: "report", level: "wrong" },
+        ];
+        for (const { base, main, local, task, level } of layers) {
+          const files = {
+            ".lando.base.yml": `name: disabled-task-input\n${base}`,
+            ".lando.yml": `name: disabled-task-input
+services:
+  web:
+    type: nginx
+  db:
+    type: mariadb
+${main}events:
+  post-start:
+    - command: app:${task}
+      flags:
+        level: ${level}
+`,
+            ".lando.local.yml": `name: disabled-task-input\n${local}`,
+          };
+          for (const [name, text] of Object.entries(files))
+            yield* Effect.promise(() => Bun.write(join(context.testDir, name), text));
+          const lint = yield* context.runCli("lando app:config:lint --format=json");
+          const violations: readonly EventFinding[] = JSON.parse(lint.stdout).result.violations;
+          expect(
+            violations.filter(({ rule }) => rule === "landofile.event").map(({ reason }) => reason),
+            lint.stdout,
+          ).toEqual(["disabled-task"]);
+          const refresh = yield* context.runCli("lando app:cache:refresh --format=json");
+          const warnings: readonly {
+            readonly code: string;
+            readonly context: { readonly reason?: string };
+          }[] = JSON.parse(refresh.stdout).warnings;
+          expect(
+            warnings
+              .filter(({ code }) => code === "LANDO_EVENT_TARGET_INVALID")
+              .map((warning) => warning.context.reason),
+            refresh.stdout,
+          ).toEqual(["disabled-task"]);
+        }
+      }),
+  },
+  {
+    id: "command-input-left-to-the-run",
+    reason: "Lint skips each value only the run can judge, and still checks what is beside it.",
+    tags: ["lint"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(context.testDir, ".lando.yml"),
+            `name: command-input-left-to-the-run
+services:
+  web:
+    type: nginx
+events:
+  post-start:
+    - command: meta:recipes:describe
+      args:
+        ref: "{{ event.app.id }}"
+    - command: apps:list
+      flags:
+        status: "{{ event.app.id }}"
+        nope: true
+    - command: db:snapshots:prune
+      flags:
+        yes: true
+        keep-latest: -1
+        nope: true
+`,
+          ),
+        );
+        const lint = yield* context.runCli("lando app:config:lint --format=json");
+        expect(lint.exitCode, lint.stdout).toBe(1);
+        const violations: readonly EventFinding[] = JSON.parse(lint.stdout).result.violations;
+        expect(
+          violations
+            .filter(({ rule }) => rule === "landofile.event")
+            .map(({ reason, path }) => [reason, path.slice(2)]),
+        ).toEqual([
+          ["unknown-input", [1, "flags", "nope"]],
+          ["unknown-input", [2, "flags", "nope"]],
+        ]);
+      }),
+  },
   {
     id: "literal-shell-parameter",
     reason: "Verify environment-value warnings keep lint valid and apply only to whole bare values.",

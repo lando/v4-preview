@@ -35,7 +35,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -133,12 +132,14 @@ const registryLayer = Layer.effect(
 
 const landofileYaml = `name: shared-event-resolution
 runtime: 4
-toolingIncludes:
-  ops:
-    file: ./ops/.lando.tasks.yml
+includes:
+  - source: ./ops/.lando.tasks.yml
+    kind: tooling
+    namespace: ops
     internal: true
-  docs:
-    file: ./docs/.lando.tasks.yml
+  - source: ./docs/.lando.tasks.yml
+    kind: tooling
+    namespace: docs
 services:
   web:
     type: ${serviceType.id}

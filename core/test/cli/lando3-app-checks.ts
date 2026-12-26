@@ -105,7 +105,27 @@ const routesOf = (value: unknown, routes: unknown): unknown => {
     .sort();
 };
 
-/** Whether a route gives a service the app's default address, which its `routes` spell another way. */
+/** How the recipes and conversion write the app's default address. */
+const DEFAULT_HOSTNAME = "{{ app.name }}.{{ router.defaultDomain }}";
+const isDefaultRoute = (route: unknown): boolean => mapping(route).hostname === DEFAULT_HOSTNAME;
+
+/** A list, also one that replaces the lists below it. */
+const listOf = (value: unknown): readonly unknown[] => {
+  const { _tag, value: overriding } = mapping(value);
+  const items = _tag === "LandofileOverride" ? overriding : value;
+  return Array.isArray(items) ? items : [];
+};
+
+/** The routes each service has beside the default address, which are the ones an app's `proxy` lists. */
+const proxyOf = (services: unknown): Readonly<Record<string, readonly unknown[]>> =>
+  Object.fromEntries(
+    Object.entries(mapping(services)).flatMap(([name, service]) => {
+      const routes = listOf(mapping(service).routes).filter((route) => !isDefaultRoute(route));
+      return routes.length === 0 ? [] : [[name, routes]];
+    }),
+  );
+
+/** Whether a route gives a service the app's default address, which the recipes spell another way. */
 const hasDefaultAddress = (routes: unknown): boolean =>
   Array.isArray(routes) &&
   routes.some((route) => {
@@ -179,7 +199,11 @@ const alike = (services: Readonly<Record<string, unknown>>, proxy: Readonly<Reco
           ...(service.mailFrom !== undefined && tellsAll(service.mailFrom) ? { mailFrom: undefined } : {}),
           // Nothing listens there.
           ...(service.via === "cli" ? { port: undefined } : {}),
-          routes: hasDefaultAddress(proxy[name]) ? undefined : routesOf(service, service.routes),
+          // `comparable` has the other ones.
+          routes:
+            hasDefaultAddress(proxy[name]) || !listOf(service.routes).some(isDefaultRoute)
+              ? undefined
+              : routesOf(service, listOf(service.routes).filter(isDefaultRoute)),
         },
       ];
     }),
@@ -240,6 +264,9 @@ const NEW_SERVICES: Readonly<Record<string, readonly string[]>> = {
 /** Whether a comment of the setting at `from` may be at `place`: on that setting, or on something that holds it. */
 const belongs = (from: Path, place: Path): boolean => {
   const at = place[0] === "variants" ? place.slice(3) : place;
+  // Lando 4 has the routes of an app's `proxy` on each service.
+  if (from[0] === "proxy")
+    return at.length === 0 || (at[0] === "services" && (at.length < 3 || at[2] === "routes"));
   if (at.length < 2) return at.length === 0 || at[0] === from[0] || from[0] === "config";
   const [section, name, ...rest] = from;
   if (section === "config") {
@@ -255,7 +282,7 @@ const belongs = (from: Path, place: Path): boolean => {
   if (section !== at[0]) return section === "excludes" || section === "env_file";
   const service = String(name);
   if (section !== "events" && ![service, ...(NEW_SERVICES[service] ?? [])].includes(String(at[1])))
-    return section === "proxy";
+    return false;
   if (section !== "services" || at.length === 2) return true;
   const own = rest[0] === "overrides" || rest[0] === "services" ? rest.slice(1) : rest;
   return at[2] === own[0] || (NEW_NAMES[String(own[0])] ?? []).includes(String(at[2]));
@@ -307,7 +334,7 @@ const missingServices = (
   document: unknown,
   notes: readonly string[],
 ): readonly string[] => {
-  const { services, proxy, tooling, events } = mapping(document);
+  const { services, tooling, events } = mapping(document);
   const list = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
   const runs = (where: string, steps: unknown) =>
     list(steps).map((step) => [where, mapping(step).service] as const);
@@ -325,7 +352,6 @@ const missingServices = (
       return [...steps, ...chosen];
     }),
     ...Object.entries(mapping(events)).flatMap(([event, steps]) => runs(`events.${event}`, steps)),
-    ...Object.keys(mapping(proxy)).map((name) => ["proxy", name] as const),
     ...Object.entries(mapping(services)).flatMap(([name, value]) => {
       const { backend, depends_on: dependencies, hosts, mailFrom } = mapping(value);
       return [
@@ -341,7 +367,13 @@ const missingServices = (
       ].map((other) => [`services.${name}`, other] as const);
     }),
   ];
-  return uses.flatMap(([where, name]) =>
+  // A service with nothing but routes is one that only a route names.
+  const routedOnly = Object.entries(mapping(services)).flatMap(([name, service]) =>
+    Bun.deepEquals(Object.keys(mapping(service)), ["routes"])
+      ? [`routes name ${name}, which the app doesn't have`]
+      : [],
+  );
+  const missing = uses.flatMap(([where, name]) =>
     typeof name !== "string" ||
     name.startsWith(":") ||
     name.includes("{{") ||
@@ -349,17 +381,18 @@ const missingServices = (
       ? []
       : [`${where} names ${name}, which the app doesn't have`],
   );
+  return [...routedOnly, ...missing];
 };
 
 /** Whether a converted file has the route, at any recipe option. */
 const hasRoute = (fragment: unknown, written: string, all: readonly string[]): boolean => {
-  const { proxy, variants } = mapping(fragment);
+  const { services, variants } = mapping(fragment);
   return [
-    proxy,
-    ...(Array.isArray(variants) ? variants.map((variant) => mapping(mapping(variant).config).proxy) : []),
+    services,
+    ...(Array.isArray(variants) ? variants.map((variant) => mapping(mapping(variant).config).services) : []),
   ]
-    .flatMap((routed) => Object.values(mapping(routed)))
-    .some((routes) => Array.isArray(routes) && routes.some((route) => isRoute(written, route, all)));
+    .flatMap((defined) => Object.values(proxyOf(defined)).flat())
+    .some((route) => isRoute(written, route, all));
 };
 
 /** Routes the app's files list that the converted app doesn't have and no note names. */
@@ -368,9 +401,7 @@ const lostRoutes = (
   document: unknown,
   diagnostics: readonly ConfigTranslateDiagnostic[],
 ): readonly string[] => {
-  const kept = Object.values(mapping(mapping(document).proxy)).flatMap((routes) =>
-    Array.isArray(routes) ? routes : [],
-  );
+  const kept = Object.values(proxyOf(mapping(document).services)).flat();
   const written = writtenRoutes(files);
   const words = new Set(diagnostics.flatMap(({ message }) => message.split(/[\s,]+|\.(?=\s|$)/u)));
   return [...new Set(written)]
@@ -388,8 +419,8 @@ const falseNotes = (
   notes: readonly string[],
 ): readonly string[] => {
   const written = writtenRoutes(files);
-  const { services, proxy } = mapping(document);
-  const routes = Object.values(mapping(proxy)).flatMap((list) => (Array.isArray(list) ? list : []));
+  const { services } = mapping(document);
+  const routes = Object.values(proxyOf(services)).flat();
   return notes.filter((note) => {
     const [, kept = ""] = /([^.]*(?:\.[^\s.][^.]*)*) (?:stays?|still set)\b/u.exec(note) ?? [];
     const [, gone = ""] = /Removed the routes? (.*?) under/u.exec(note) ?? [];
@@ -414,7 +445,7 @@ const isSameItem = (
   // Another item can take the place of one that Lando 4 has no use for.
   if (place.includes("mailFrom")) return true;
   if (typeof item !== "string" || index < (place[0] === "variants" ? 2 : 0)) return true;
-  if (place.includes("proxy"))
+  if (place.includes("routes"))
     return isRoute(item, valueAt(output?.fragment, place.slice(0, index + 1)), routes);
   // Escaping can change the rest, and a route becomes a mapping.
   const [text = ""] = /[\w.*-]+/u.exec(item) ?? [];
@@ -444,10 +475,12 @@ const ownPlaces = (from: Path, output: ConfigTranslateOutput | undefined): reado
           (isRenamed && field !== undefined && own.length === 0)
         ? []
         : isRenamed
-          ? (mapping(mapping(output?.fragment)[section])[name] === undefined
+          ? (mapping(mapping(output?.fragment).services)[name] === undefined
               ? [name, ...(NEW_SERVICES[name] ?? [])]
               : [name]
-            ).map((service) => [section, service, ...own])
+            ).map((service) =>
+              section === "proxy" ? ["services", service, "routes", ...own] : [section, service, ...own],
+            )
           : [from];
   const variants = mapping(output?.fragment).variants;
   const bases: readonly Path[] = [
@@ -568,7 +601,8 @@ const evaluate = async (
 
 /** What two conversions of the same app may order differently without a difference. */
 const comparable = (document: unknown): unknown => {
-  const { services, proxy, tooling, recipe, ...rest } = mapping(document);
+  const { services, tooling, recipe, ...rest } = mapping(document);
+  const proxy = proxyOf(services);
   const database = String(mapping(mapping(services).database).type);
   // The option means nothing beside a database the recipe doesn't offer.
   const isUnread = /^(?:mongodb|mssql|compose)\b/u.test(database);
@@ -581,10 +615,10 @@ const comparable = (document: unknown): unknown => {
         .filter(([, task]) => mapping(task).disabled !== true)
         .map(([name, task]) => [name, plainTask(task)]),
     ),
-    services: alike(mapping(services), mapping(proxy)),
+    services: alike(mapping(services), proxy),
     // Routes rank by hostname and path.
     proxy: Object.fromEntries(
-      Object.entries(mapping(proxy)).map(([service, routes]) => [
+      Object.entries(proxy).map(([service, routes]) => [
         service,
         routesOf(mapping(services)[service], routes),
       ]),

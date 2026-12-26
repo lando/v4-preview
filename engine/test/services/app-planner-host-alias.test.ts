@@ -21,7 +21,7 @@ const planWithFeature = (feature: ServiceFeatureDefinition) => {
         type: "alias-type",
         image: "busybox",
         home: false,
-        certs: false,
+        tls: { cert: false },
         routes: [],
       } satisfies typeof ServiceConfig.Encoded,
     },

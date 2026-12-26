@@ -36,6 +36,10 @@ export class ToolingInputError extends Schema.TaggedError<ToolingInputError>()("
   message: Schema.String,
   tool: Schema.String,
   field: Schema.optional(Schema.String),
+  /** What is wrong, in the words of `CommandInputValidationError.reason`. */
+  reason: Schema.optional(Schema.Literals(["unknown", "required", "type", "option", "strict"])),
+  /** The input at fault. `raw` means the arguments passed without a name. */
+  kind: Schema.optional(Schema.Literals(["flag", "arg", "raw"])),
   source: Schema.optional(Schema.Struct({ path: Schema.String, task: Schema.String })),
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
 }) {}

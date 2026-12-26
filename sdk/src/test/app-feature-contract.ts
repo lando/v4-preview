@@ -47,7 +47,7 @@ const selectionInput = (
   services: AppFeatureSelectionInput["services"],
   env: AppFeatureContractHarness["env"],
 ): AppFeatureSelectionInput => ({
-  appName: input.appName,
+  appName: input.appName ?? "myapp",
   appRoot: input.appRoot ?? "/srv/apps/myapp",
   services,
   env: env ?? {},

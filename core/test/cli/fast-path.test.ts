@@ -333,7 +333,7 @@ describe("exhaustive level-none fast paths", () => {
     try {
       await Bun.write(
         join(confRoot, "config.yml"),
-        "commandAliases:\n  disabled:\n    - version\n    - recipes\n  custom:\n    shellenv: meta:version\n",
+        "commandAliases:\n  excludes:\n    - version\n    - recipes\n  custom:\n    shellenv: meta:version\n",
       );
       const [version, recipes, shellenv, control, canonical] = await Promise.all([
         run(["version"]),

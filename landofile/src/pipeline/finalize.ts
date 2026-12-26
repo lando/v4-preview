@@ -1,13 +1,24 @@
 import { isPlainRecord, mergeValuesWithOrigins, valueOriginAt } from "@lando/sdk/landofile";
-import { AbsolutePath, LandofileShape, LoadScopedLandofile, type ParsedPendingSite } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  LandofileShape,
+  LoadScopedLandofile,
+  type NamedLandofile,
+  type ParsedPendingSite,
+} from "@lando/sdk/schema";
 import type { Logger } from "@lando/sdk/services";
 import { type Context, Effect, Result } from "effect";
+import { folderAppName, folderNameOrigin } from "../app-name.ts";
 import { captureCompilationContext, composedCarrier } from "../compilation.ts";
 import { survivingSites } from "../compiled-sites.ts";
 import { composeKeyRejectedError, firstComposeRejection } from "../compose/rejections.ts";
 import { decodedPendingSites } from "../decoded-sites.ts";
 import { validateDerivedServices } from "../derived-services.ts";
-import { unionEnvironmentDependencies } from "../environment-dependencies.ts";
+import {
+  readsServices,
+  unionEnvironmentDependencies,
+  writtenServiceValues,
+} from "../environment-dependencies.ts";
 import { prepareDeferredExtraHosts } from "../extra-host-sites.ts";
 import type { LandofileRelaxedRead } from "../include-context.ts";
 import { ownVersionConstraintEntries } from "../include-fragment.ts";
@@ -53,6 +64,8 @@ export const finalizeLandofile = Effect.fn("Landofile.finalize")(function* (
   context: {
     readonly recorder?: LoadFailureRecorder | undefined;
     readonly appRoot: string;
+    /** Name for a document that sets none, when `appRoot` is a copy. Defaults to `appRoot`'s folder. */
+    readonly folderName?: string | undefined;
     readonly dialect?: DialectLoadContext;
     readonly overrides?: LandofileFinalizeOverrides | undefined;
     readonly pendingSites?: ParsedPendingSite[] | undefined;
@@ -156,7 +169,7 @@ export const finalizeLandofile = Effect.fn("Landofile.finalize")(function* (
     },
   );
   const tasks = isPlainRecord(merged.value) ? merged.value.tooling : undefined;
-  const { include: _include, includes: _includes, toolingIncludes: _toolingIncludes, ...rest } = value.value;
+  const { includes: _includes, ...rest } = value.value;
   const children = new Map(ownOrigins.children);
   const toolingOrigins = merged.origins.children.get("tooling");
   if (toolingOrigins !== undefined) children.set("tooling", toolingOrigins);
@@ -246,26 +259,50 @@ export const finalizeLandofile = Effect.fn("Landofile.finalize")(function* (
       effective: effectiveOrigins,
     });
     const decoded = defaults.document;
+    let document: NamedLandofile;
+    let origins = defaults.origins;
+    if (decoded.name === undefined) {
+      const reset = origins.children.get("name")?.source;
+      const layer =
+        assembled.provenance.documents.find((source) => source.file === file)?.layer ?? "canonical";
+      document = { ...decoded, name: context.folderName ?? (yield* folderAppName(context.appRoot)) };
+      origins = {
+        ...origins,
+        children: new Map(origins.children).set(
+          "name",
+          folderNameOrigin(reset ?? { file, layer }, reset !== undefined),
+        ),
+      };
+    } else document = { ...decoded, name: decoded.name };
+    const decodedSites = (sites: readonly ParsedPendingSite[]) => [
+      ...decodedPendingSites(extraHosts.value, decoded, {
+        sites: survivingSites(effectiveOrigins, sites),
+        extraHosts: extraHosts.prepared,
+      }),
+      ...survivingSites(defaults.addedOrigins, sites),
+    ];
+    const environmentSites = decodedSites(scope.environmentRecorder?.sites ?? []);
+    const pendingSites = decodedSites(scope.pendingSites ?? []);
+    const serviceValues = writtenServiceValues(decoded.services, environmentSites);
     const compiled = LoadScopedLandofile.make({
       stage: "load-scoped",
-      document: decoded,
-      pendingSites: [
-        ...decodedPendingSites(extraHosts.value, decoded, {
-          sites: effectiveSites,
-          extraHosts: extraHosts.prepared,
-        }),
-        ...survivingSites(defaults.addedOrigins, scope.pendingSites ?? []),
-      ],
+      document,
+      pendingSites,
       context: { appRoot: AbsolutePath.make(context.appRoot), env: scope.env },
       provenance: {
         ...assembled.provenance,
         landofilePath: file,
-        origins: defaults.origins,
+        origins,
         appRoot: context.appRoot,
         environmentDependencies: unionEnvironmentDependencies(
           assembled.provenance.environmentDependencies,
           ...(scope.environmentRecorder === undefined ? [] : [scope.environmentRecorder.dependencies()]),
         ),
+        environmentSites:
+          serviceValues === undefined
+            ? environmentSites
+            : [...environmentSites, ...pendingSites.filter(({ template }) => readsServices(template))],
+        serviceValues,
       } satisfies LandofileProvenance,
     });
     return compiled;

@@ -101,7 +101,7 @@ const bomLayouts = [
   [
     "tooling include",
     {
-      ".lando.yml": "toolingIncludes:\n  ns:\n    file: ./tasks.yml\n",
+      ".lando.yml": "includes:\n  - source: ./tasks.yml\n    kind: tooling\n    namespace: ns\n",
       "tasks.yml": "tooling:\n  task: echo hi\n",
     },
     "tasks.yml",

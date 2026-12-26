@@ -7,7 +7,6 @@ import { catalogServiceConfig, catalogServiceType } from "./_catalog.ts";
 // ============================================================================
 
 export const VarnishServiceConfig = catalogServiceConfig({
-  extraKeys: ["certs"],
   type: catalogServiceType(
     Schema.Literals(["varnish", "varnish:6", "varnish:7"]),
     "Varnish catalog service type and supported major-version aliases.",

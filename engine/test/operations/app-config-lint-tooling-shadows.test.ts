@@ -142,12 +142,12 @@ test.each([
   ]);
   const [finding] = result.violations;
   expect(finding?.message).toContain(command);
-  expect(finding?.suggestion?.includes("commandAliases.disabled")).toBe(aliasFixes);
+  expect(finding?.suggestion?.includes("commandAliases.excludes")).toBe(aliasFixes);
   expect(finding?.suggestion?.includes("commandAliases.custom")).toBe(aliasFixes);
 });
 
 test.each([
-  { label: "the alias is disabled", policy: "  disabled: [poweroff]\n" },
+  { label: "the alias is disabled", policy: "  excludes: [poweroff]\n" },
   { label: "aliases are off", policy: "  enabled: false\n" },
   { label: "the name maps to the task", policy: "  custom:\n    poweroff: app:poweroff\n" },
 ])("does not warn when $label", async ({ policy }) => {
@@ -158,7 +158,7 @@ test.each([
 });
 
 test.each([
-  { label: "a global disabled entry", global: { disabled: ["poweroff"] } },
+  { label: "a global disabled entry", global: { excludes: ["poweroff"] } },
   { label: "global aliases switched off", global: { enabled: false } },
 ])("does not warn for a task a built-in alias would take when $label frees the name", async ({ global }) => {
   // When
@@ -169,8 +169,8 @@ test.each([
 
 test("warns again when the app's own disabled list replaces the global one", async () => {
   // When
-  const { result } = await lint(`name: shadow\n${task("poweroff")}commandAliases:\n  disabled: []\n`, {
-    disabled: ["poweroff"],
+  const { result } = await lint(`name: shadow\n${task("poweroff")}commandAliases:\n  excludes: []\n`, {
+    excludes: ["poweroff"],
   });
   // Then
   expect(result.violations).toEqual([
@@ -226,7 +226,7 @@ test.each([
       }),
     );
     expect(finding?.suggestion).toStartWith(`Set tooling.${name}: false to drop service type`);
-    expect(finding?.suggestion?.includes("commandAliases.disabled")).toBe(aliasFixes);
+    expect(finding?.suggestion?.includes("commandAliases.excludes")).toBe(aliasFixes);
   },
 );
 
@@ -268,8 +268,8 @@ test.each([
 });
 
 test.each([
-  { label: "built-in alias", policy: "  disabled: [version]\n", name: "version" },
-  { label: "task's own name", policy: "  disabled: [lint]\n", name: "lint" },
+  { label: "built-in alias", policy: "  excludes: [version]\n", name: "version" },
+  { label: "task's own name", policy: "  excludes: [lint]\n", name: "lint" },
 ])("does not warn when the app disables the $label", async ({ policy, name }) => {
   // When
   const { result } = await lint(`name: shadow\n${task(name)}commandAliases:\n${policy}`);
@@ -285,7 +285,7 @@ test.each([true, false])(
     try {
       await writeFile(
         join(root, ".lando.yml"),
-        `name: shadow\ntoolingIncludes:\n  share:\n    file: ./tasks.yml\n    internal: ${internal}\n`,
+        `name: shadow\nincludes:\n  - source: ./tasks.yml\n    kind: tooling\n    namespace: share\n    internal: ${internal}\n`,
       );
       await writeFile(
         join(root, "tasks.yml"),

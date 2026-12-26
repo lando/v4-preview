@@ -89,7 +89,7 @@ test.each([
   {
     reason: "connection-reset",
     message: "The connection was reset (ECONNRESET).",
-    remediation: "Check the network, VPN, or proxy (HTTPS_PROXY or network.proxy).",
+    remediation: "Check the network, VPN, or proxy (HTTPS_PROXY or outboundProxy).",
   },
 ] as const)("update preserves downloader failure text for $reason", async (failure) => {
   const cause = new DownloadFetchError({ ...failure, urlOrigin: "https://update.test" });

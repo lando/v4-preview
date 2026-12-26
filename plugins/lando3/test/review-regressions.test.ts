@@ -225,37 +225,37 @@ test("lowers API-4 string inline Dockerfiles and Dockerfile paths to build while
 
   expect(lower("FROM alpine:3.22\nRUN echo hi").patch).toEqual({
     type: "lando",
-    certs: true,
+    tls: { cert: true },
     build: { context: ".", dockerfile_inline: "FROM alpine:3.22\nRUN echo hi" },
   });
   expect(lower("./docker/Dockerfile").patch).toEqual({
     type: "lando",
-    certs: true,
+    tls: { cert: true },
     build: { context: ".", dockerfile: "./docker/Dockerfile" },
   });
   expect(lower("./docker/app.dockerfile").patch).toEqual({
     type: "lando",
-    certs: true,
+    tls: { cert: true },
     build: { context: ".", dockerfile: "./docker/app.dockerfile" },
   });
   expect(lower("docker/App.dockerfile").patch).toEqual({
     type: "lando",
-    certs: true,
+    tls: { cert: true },
     build: { context: ".", dockerfile: "docker/App.dockerfile" },
   });
   expect(lower("ghcr.io/org/app.dockerfile").patch).toEqual({
     type: "lando",
-    certs: true,
+    tls: { cert: true },
     image: "ghcr.io/org/app.dockerfile",
   });
   expect(lower("team/app.dockerfile").patch).toEqual({
     type: "lando",
-    certs: true,
+    tls: { cert: true },
     image: "team/app.dockerfile",
   });
   expect(lower("localhost:5000/my-dockerfile:latest").patch).toEqual({
     type: "lando",
-    certs: true,
+    tls: { cert: true },
     image: "localhost:5000/my-dockerfile:latest",
   });
 });

@@ -76,7 +76,7 @@ A reference counts only when the site still holds the complete generated express
 lando app:config:explain --format=json
 ```
 
-The JSON envelope's `result` carries `landofilePath`, `form`, `recipe`, `comparison`, and an `options` array. Each option has `name`, `value`, optional `default`, `status`, `references` (`path` + `expression`), and `takenOver` (`path`, `generatedExpression`, `currentValue`). Scripts and agents should read this instead of scraping the text.
+The JSON envelope's `result` carries `landofilePath`, `form`, `recipe`, `comparison`, and an `options` array. Each option has `name`, `value`, optional `default`, `status`, `references` (`path` + `expression`), and `takenOver` (`path`, `generatedExpression`, `currentValue`). `currentValue` is the value your file holds now, with its own type and with secrets masked; it's missing when the site is gone from the file. Scripts and agents should read this instead of scraping the text.
 
 ## When the comparison is blocked
 
@@ -120,9 +120,21 @@ Each blocked report carries a `detail` and a `remediation` line telling you what
       <Run command="lando init . --recipe drupal --name=explain-variants --yes --answer=webserver=nginx" />
       <Verify command={`lando app:config:explain --format=json --jq '.result.options[] | select(.name == "webroot") | [([.references[].path] | index("variants[1].config.services.edge.webroot") != null), .takenOver]'`} expect={{ stdout: "[true,[]]\n" }} />
       <Run command="lando app:config:set services.edge.webroot docroot" />
-      <Verify command={`lando app:config:explain --format=json --jq '.result.options[] | select(.name == "webroot") | .takenOver[] | [.path, .currentValue]'`} expect={{ stdout: "[\"variants[1].config.services.edge.webroot\",\"\\\"docroot\\\"\"]\n" }} />
+      <Verify command={`lando app:config:explain --format=json --jq '.result.options[] | select(.name == "webroot") | .takenOver[] | [.path, .currentValue]'`} expect={{ stdout: "[\"variants[1].config.services.edge.webroot\",\"docroot\"]\n" }} />
     </Step>
     <Step name="variant-cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="masked-site" render={false} reason="A password in the value a taken-over site holds now is masked in text and JSON">
+    <Step name="take-over-with-a-password">
+      <Run command="lando init . --recipe drupal-contrib --name=explain-masked --yes" />
+      <Run command="lando app:config:set services.appserver.environment.SIMPLETEST_DB mysql://drupal:hunter2@database:3306/drupal" />
+      <Verify command={`lando app:config:explain --format=json --jq '.result.options[] | select(.name == "database") | .takenOver[] | [.path, .currentValue]'`} expect={{ stdout: "[\"services.appserver.environment.SIMPLETEST_DB\",\"mysql://[redacted]@database:3306/drupal\"]\n" }} />
+      <Verify command="lando app:config:explain" expect={{ stdout: { not: { regex: "hunter2" } } }} />
+    </Step>
+    <Step name="masked-cleanup">
       <Cleanup />
     </Step>
   </Scenario>

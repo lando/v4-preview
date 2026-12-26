@@ -6,7 +6,12 @@ import { makeConfigTranslators } from "@lando/lando3";
 import { loadLandofileLayers } from "@lando/landofile/service";
 import { isPlainRecord, mergeLandofiles, override, reset } from "@lando/sdk/landofile";
 import { selectRecipeVariants } from "@lando/sdk/recipes";
-import type { ConfigTranslateOutput, RecipeOptionType, RecipeOptionValue } from "@lando/sdk/schema";
+import {
+  type ConfigTranslateOutput,
+  ConfigTranslateSourceId,
+  type RecipeOptionType,
+  type RecipeOptionValue,
+} from "@lando/sdk/schema";
 import type { RecipeDecomposerFactory } from "@lando/sdk/services";
 import { serviceTypeFacts } from "@lando/service-lando";
 import { Effect, Result } from "effect";
@@ -237,8 +242,10 @@ const edgeUses = ({ webserver }: Options): readonly Mapping[] => [
     events: { "post-start": [{ service: "appserver", cmd: "echo a" }] },
   },
   when(webserver === "nginx", {
-    services: { edge: { environment: { FOO: "bar" } }, worker: { depends_on: ["edge"] } },
-    proxy: { edge: [route("mine.lndo.site")] },
+    services: {
+      edge: { environment: { FOO: "bar" }, routes: [route("mine.lndo.site")] },
+      worker: { depends_on: ["edge"] },
+    },
     tooling: { reload: { service: "edge", cmd: "nginx -s reload", wrapper: true } },
     events: {
       "post-start": [
@@ -318,8 +325,7 @@ proxy: {appserver_nginx: [low.lndo.site]}
     },
     authored: ({ webserver }) => [
       when(webserver === "nginx", {
-        services: { edge: { environment: { FOO: "high", LOW: "a" } } },
-        proxy: { edge: [route("low.lndo.site")] },
+        services: { edge: { environment: { FOO: "high", LOW: "a" }, routes: [route("low.lndo.site")] } },
       }),
     ],
   },
@@ -394,8 +400,10 @@ events: {post-start: [{appserver_nginx: nginx -t}]}
       return [
         { services: { worker: { ...NODE_WORKER, depends_on: ["database"] } } },
         when(nginx, {
-          services: { edge: { environment: { FOO: "bar" } }, worker: { depends_on: ["edge"] } },
-          proxy: { edge: [route("mine.lndo.site")] },
+          services: {
+            edge: { environment: { FOO: "bar" }, routes: [route("mine.lndo.site")] },
+            worker: { depends_on: ["edge"] },
+          },
           tooling: { reload: { service: "edge", cmd: "nginx -s reload", wrapper: true } },
           events: { "post-start": [{ service: "edge", cmd: "nginx -t" }] },
         }),
@@ -546,7 +554,7 @@ config: {webroot: web, database: "mysql:8.0", xdebug: true, config: {php: conf/p
               type: "nginx",
               backend: "appserver",
               uploadDirs: ["wp-content/uploads"],
-              routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+              routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
             },
           },
           tooling: {
@@ -756,10 +764,9 @@ events: {post-start: [{appserver_nginx: nginx -t}]}
       },
       when(webserver === "nginx", {
         services: {
-          edge: { environment: { FOO: "bar" }, ports: ["8080:80"] },
+          edge: { environment: { FOO: "bar" }, ports: ["8080:80"], routes: [route("mine.lndo.site")] },
           worker: { depends_on: ["edge"] },
         },
-        proxy: { edge: [route("mine.lndo.site")] },
         tooling: { reload: { service: "edge", cmd: "nginx -s reload", wrapper: true } },
         events: { "post-start": [{ service: "edge", cmd: "nginx -t" }] },
       }),
@@ -784,8 +791,12 @@ events: {post-start: [{appserver_nginx: nginx -t}]}
       "services: {appserver_nginx: {overrides: {environment: {FOO: high}}}}\nproxy: {appserver_nginx: [high.lndo.site]}\n",
     authored: ({ webserver }) => [
       when(webserver === "nginx", {
-        services: { edge: { environment: { FOO: "high", LOW: "a" } } },
-        proxy: { edge: [route("low.lndo.site"), route("high.lndo.site")] },
+        services: {
+          edge: {
+            environment: { FOO: "high", LOW: "a" },
+            routes: [route("low.lndo.site"), route("high.lndo.site")],
+          },
+        },
       }),
     ],
   },
@@ -836,8 +847,9 @@ services: {chrome: {overrides: {environment: {FOO: bar}}}}
     local: "services: {mail: {overrides: {environment: {FOO: bar}}}}\nproxy: {mail: [mail.lndo.site]}\n",
     authored: ({ php }) => [
       when(php === "8.3", {
-        services: { mail: { type: "mailpit", environment: { FOO: "bar" } } },
-        proxy: { mail: [route("mail.lndo.site")] },
+        services: {
+          mail: { type: "mailpit", environment: { FOO: "bar" }, routes: [route("mail.lndo.site")] },
+        },
       }),
     ],
   },
@@ -926,6 +938,9 @@ test.each(layerFixtures)(
     );
     const outputs = await convert({
       ...legacy({ ...edited(established, {}), ".lando.local.yml": local }),
+      // Naming the file, as `--file` does, converts one that Lando 4 can read as it is.
+      mode: "single-layer",
+      selectedSourceIds: [ConfigTranslateSourceId.make(".lando.local.yml")],
       currentLowerV4Fragments: established.map(({ targetLayer, fragment }) => ({
         layerId: targetLayer,
         fragment,

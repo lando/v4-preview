@@ -163,7 +163,7 @@ export const hostFixture = async ({ global, owners = [] }: Host) => {
   };
 
   const modules = providerIds.map(moduleFor);
-  const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProviderId: "docker" });
+  const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProvider: "docker" });
   const unsupported = (name: string) =>
     Effect.fail(new PluginLoadError({ message: "unused", pluginName: name, remediation: "Unused." }));
   const dependencies = Layer.mergeAll(
@@ -187,7 +187,10 @@ export const hostFixture = async ({ global, owners = [] }: Host) => {
       HttpClient.HttpClient,
       HttpClient.make((request) => Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null)))),
     ),
-    Layer.succeed(ContainerHelperAssets, ContainerHelperAssets.of({ resolve: () => Effect.die("unused") })),
+    Layer.succeed(
+      ContainerHelperAssets,
+      ContainerHelperAssets.of({ locate: () => Effect.die("unused"), resolve: () => Effect.die("unused") }),
+    ),
     Layer.succeed(ManagedFileService, Effect.runSync(makeTestManagedFileStore()).service),
     Layer.succeed(PathsService, paths),
     Layer.succeed(StateStore, store),

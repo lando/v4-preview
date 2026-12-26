@@ -24,7 +24,11 @@ const missingRecipeInput: RecipeDecomposeInput = {
   producer: { ...lempProducer, recipeId: "missing" },
 };
 const decomposer = lempDecomposer({
-  redactor: { redactString: (text) => text, redactPrefix: (text) => text, redactValue: (value) => value },
+  redactor: {
+    redactString: (text) => text,
+    redactPrefix: (text) => ({ text, open: undefined }),
+    redactValue: (value) => value,
+  },
 });
 const authoring = {
   runtime: 4,
@@ -34,7 +38,7 @@ const authoring = {
       type: "nginx",
       backend: "appserver",
       webroot: ".",
-      routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+      routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
     },
     appserver: {
       type: "php:{{ recipe.php }}",
@@ -73,7 +77,7 @@ describe("lemp decomposition", () => {
       type: "nginx",
       backend: "appserver",
       webroot: ".",
-      routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+      routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
     });
     expect(fragment.services?.web).not.toHaveProperty("uploadDirs");
     expect(fragment.services?.appserver).toMatchObject({ via: "fpm", webroot: "." });

@@ -44,7 +44,7 @@ export const gatherSelectionInputs = Effect.fnUntraced(function* (
   options: DoctorSelectionOptions,
 ): Effect.fn.Return<GatheredSelectionInputs, never, ConfigService> {
   const configService = yield* ConfigService;
-  const config = (yield* configService.get("defaultProviderId")) ?? undefined;
+  const config = (yield* configService.get("defaultProvider")) ?? undefined;
 
   const flag = branded(options.flagProviderId);
   const landofile = branded(options.landofileProviderId);

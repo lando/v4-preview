@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-writer";
 import { installEngineComposition } from "@lando/engine/composition";
+import { renderGlobalDist } from "@lando/engine/global-app/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { Effect } from "effect";
 import { runCli } from "../../src/cli/run.ts";
@@ -68,15 +69,12 @@ test.each(["explicit", "interactive"])(
       if (mode === "explicit") expect(JSON.parse(failed.io.stdout())).toMatchObject({ ok: false });
       const grants = JSON.parse(await Bun.file(join(env.LANDO_USER_CONF_ROOT, "host-approvals.json")).text());
       expect(JSON.stringify(grants)).toContain("typescript:.lando.ts");
-      expect(JSON.stringify(grants).includes("script:probe.bun.sh")).toBe(mode === "explicit");
-      expect(failed.io.stderr()).toContain("typescript:.lando.ts");
-      expect(failed.io.stderr().includes("script:probe.bun.sh")).toBe(mode === "explicit");
-      expect(failed.io.stderr()).toContain("Lando saved these approval scopes");
-      expect(failed.io.stderr()).not.toContain("--trust-project saved");
+      // Nothing ran the script, so nobody approved it.
+      expect(JSON.stringify(grants)).not.toContain("script:probe.bun.sh");
 
       const alreadySaved = await withInteractionServiceOverride(interaction, () => invoke(args));
       expect(alreadySaved.status).toBe(1);
-      expect(alreadySaved.io.stderr()).not.toContain("Lando saved these approval scopes");
+      expect(prompts).toBe(mode === "interactive" ? 1 : 0);
       await rm(later);
       const reused = await invoke(["app:config", "--format=json"]);
       expect(reused.status).toBe(0);
@@ -414,6 +412,13 @@ test("the managed global Landofile needs explicit approval at its own root", asy
     expect(await invoke(global, "app:trust")).toMatchObject({ code: 0 });
     expect(await invoke(root, validate)).toMatchObject({ code: 0, output: { result: { valid: true } } });
     expect(await Bun.file(marker).text()).toBe("read\nread\n");
+
+    // A generated file from before a config key was renamed no longer loads as written.
+    const olderDist = renderGlobalDist({
+      mailpit: { type: "compose", image: "mailpit", routes: ["mailpit.{{ proxy.defaultDomain }}"] },
+    });
+    await Bun.write(join(global, ".lando.dist.yml"), olderDist);
+    expect(await invoke(global, "app:trust")).toMatchObject({ code: 0 });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -466,8 +471,14 @@ includes:
     });
     if ((statuses.at(-1) ?? 0) !== 0) throw new Error(io.stderr() + io.stdout());
     expect(admitted).toBe(1);
-    expect(io.stdout()).toContain("Approved project host access");
-    expect(io.stdout()).toContain(".lando.yml");
+    expect(io.stdout()).toStartWith("Approved for ");
+    expect(io.stdout()).toContain(
+      [
+        "  Use your SSH keys to download this repository",
+        "      git@example.test:team/assets.git",
+        "    from .lando.yml, includes[0]",
+      ].join("\n"),
+    );
     expect(await Bun.file(join(env.LANDO_USER_CONF_ROOT, "host-approvals.json")).text()).toContain('"git:');
   } finally {
     installEngineComposition(composition);

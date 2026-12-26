@@ -35,6 +35,7 @@ const CATALOG_FAMILIES = [
   "tomcat",
   "valkey",
   "varnish",
+  "xhgui",
 ] as const;
 
 const ALLOWED_EXTRA_FAMILIES = ["lando"] as const;

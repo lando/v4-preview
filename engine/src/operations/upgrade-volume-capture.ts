@@ -1,18 +1,23 @@
 import type { DataVersionRead } from "@lando/container-runtime/data-version-records";
-import { matchesServiceContainer, observeBoundContainerVolume } from "@lando/container-runtime/quiet-volume";
-import { mapFailures } from "@lando/sdk/command-result";
+import {
+  matchesServiceContainer,
+  observeBoundContainerVolume,
+  observeWithinLimit,
+} from "@lando/container-runtime/quiet-volume";
+import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
 import { ServiceRestorePointError } from "@lando/sdk/errors";
 import { isIdleRunStatus } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { coordinatedVolume } from "../lifecycle/volume-coordination.ts";
+import { movedDataNotice, requireNoMigrationHelper } from "./data-migration.ts";
 import { judgeDataVersion } from "./data-version-judgment.ts";
 import { type ContainerDataUpgrade, mountShadowsRecords } from "./data-version-types.ts";
 import { databaseVolumeMount } from "./database-convergence/target.ts";
 import { markStartMutation } from "./start-incomplete-notice.ts";
 import {
   type CaptureContext,
-  STORAGE_REMEDIATION,
+  STORAGE_RETRY,
   acquireCaptureHelper,
   captureError,
   decideCapture,
@@ -28,7 +33,7 @@ export const decideContainerCapture = Effect.fn("AppActivation.decideContainerCa
   const { plan, provider, mover, undos, handles, discarded } = context;
   const { appliedPlan, service, target: destination, label, from, to } = upgrade;
   const app = plan.name;
-  const fail = (reason: string, remediation?: string) => captureError(app, upgrade, reason, remediation);
+  const fail = (failure: Parameters<typeof captureError>[2]) => captureError(app, upgrade, failure);
   const rollbackError = (message: string, remediation: string, cause: unknown) =>
     new ServiceRestorePointError({
       app,
@@ -53,34 +58,46 @@ export const decideContainerCapture = Effect.fn("AppActivation.decideContainerCa
     store === undefined ||
     locked?.identity === undefined
   )
-    return yield* fail("the provider could not prove the coordinated database storage.", STORAGE_REMEDIATION);
-  const inspect = provider.inspect(target).pipe(
-    Effect.timeout("2 seconds"),
-    mapFailures(() => fail("the applied database container could not be observed.")),
+    return yield* fail({
+      problem: "the provider could not prove the coordinated database storage.",
+      retry: STORAGE_RETRY,
+    });
+  const inspect = observeWithinLimit(provider.inspect(target), {
+    providerId: provider.id,
+    what: "the database container",
+  }).pipe(
+    mapFailures((cause) =>
+      fail({
+        reason: "container-unobserved",
+        problem: "the applied database container could not be observed.",
+        cause,
+      }),
+    ),
   );
   const runtime = yield* inspect;
   const { containerId, imageIdentity } = runtime;
+  // A selected stop only knows the app's current name.
+  const stop = `lando stop${appliedPlan.id === plan.id ? ` --service ${service}` : ""}`;
   // A lifecycle state the user can end. Neither can be stopped and resumed around a copy.
   if (
     (runtime.status === "restarting" || runtime.status === "paused") &&
     matchesServiceContainer(appliedPlan, provider.id, service, runtime)
   )
-    return yield* fail(
-      `its container is ${runtime.status}.`,
-      `${
-        runtime.status === "paused"
-          ? "Unpause it with your container runtime"
-          : // A selected stop only knows the app's current name.
-            `Run \`lando stop${appliedPlan.id === plan.id ? ` --service ${service}` : ""}\``
-      }, then retry, or pass \`--no-snapshot\` only if you have another backup.`,
-    );
+    return yield* fail({
+      reason: "container-not-ready",
+      problem: `its container is ${runtime.status}.`,
+      retry: `${runtime.status === "paused" ? "Unpause it with your container runtime" : `Run \`${stop}\``}, then retry`,
+    });
   if (
     containerId === undefined ||
     imageIdentity === undefined ||
     !matchesServiceContainer(appliedPlan, provider.id, service, runtime) ||
     (runtime.status !== "running" && !isIdleRunStatus(runtime.status))
   )
-    return yield* fail("the applied database container, image, or run state could not be proven.");
+    return yield* fail({
+      reason: "container-not-ready",
+      problem: "the applied database container, image, or run state could not be proven.",
+    });
   const identity = { containerId, imageIdentity };
   if (
     runtime.mounts?.status === "present" &&
@@ -90,7 +107,7 @@ export const decideContainerCapture = Effect.fn("AppActivation.decideContainerCa
       desired.dataVersion.series?.records.map(({ path }) => path) ?? [],
     )
   )
-    return yield* fail("a nested mount hides a database version record.", STORAGE_REMEDIATION);
+    return yield* fail({ problem: "a nested mount hides a database version record.", retry: STORAGE_RETRY });
   // Prove the mount before stopping anything; the quiet proof below repeats it once stopped.
   const expected = yield* lockedBinding(app, upgrade, locked);
   const bound = yield* observeBoundContainerVolume({
@@ -127,6 +144,8 @@ export const decideContainerCapture = Effect.fn("AppActivation.decideContainerCa
       const handle = handles.get(service);
       const kept = (reason: string) =>
         handle === undefined ? undefined : `Kept restore point ${handle.id} for ${service}: ${reason}.`;
+      const phase = context.phases.get(service);
+      if (phase !== undefined) return movedDataNotice(upgrade, phase, handle?.id);
       const teardown = yield* UpgradeTeardown;
       if (teardown?.has(appliedPlan.id)) return kept("teardown of the original runtime has begun");
       const current = yield* inspect;
@@ -139,6 +158,17 @@ export const decideContainerCapture = Effect.fn("AppActivation.decideContainerCa
         const left = unopenable();
         if (left !== undefined)
           return [left, kept("the original database was not resumed")].filter(Boolean).join(" ");
+        // A helper that outlived its removal may still run the old server on this volume.
+        if (upgrade.migration !== undefined)
+          yield* requireNoMigrationHelper(provider, appliedPlan, service, upgrade.store).pipe(
+            mapFailures((cause) =>
+              rollbackError(
+                `The original database ${service} was not resumed. ${cause.message}`,
+                causeRemediation(cause) ?? "Run `lando start` once the helper has ended.",
+                cause,
+              ),
+            ),
+          );
         yield* resume(target, identity).pipe(
           mapFailures((cause) =>
             rollbackError(
@@ -167,10 +197,17 @@ export const decideContainerCapture = Effect.fn("AppActivation.decideContainerCa
   );
   if (wasRunning) {
     if (suspend === undefined || resume === undefined)
-      return yield* fail("the provider cannot safely stop and resume this exact container.");
+      return yield* fail({
+        reason: "container-not-ready",
+        problem: "the provider cannot safely stop and resume this exact container.",
+      });
     yield* markStartMutation(plan).pipe(
       Effect.andThen(
-        suspend(target, identity).pipe(mapFailures(() => fail("the database could not be stopped."))),
+        suspend(target, identity).pipe(
+          mapFailures(() =>
+            fail({ reason: "container-not-ready", problem: "the database could not be stopped." }),
+          ),
+        ),
       ),
       Effect.uninterruptible,
     );

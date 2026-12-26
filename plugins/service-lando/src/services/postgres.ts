@@ -4,29 +4,30 @@ import type { ServiceFeatureContext, ServiceFeatureDefinition, ServiceType } fro
 import { Effect, Schema } from "effect";
 import { dataNameFor } from "../app-name.ts";
 import { connectionFor } from "./_connection-helpers.ts";
-import { claimsCreds, familyEnvFor, landoDbEnvFor, resolveServiceCreds } from "./_creds-helpers.ts";
+import { familyEnvFor, landoDbEnvFor, resolveServiceCreds } from "./_creds-helpers.ts";
 import {
   POSTGRES_DATA as DATA_TARGET,
   applyDatabaseVersion,
   databaseClientVersionMetadata,
-  databaseVersionFeature,
+  hasKnownLauncher,
+  postgresVersionFeature,
 } from "./_data-version.ts";
 import {
   DATA_DIRECTORY_EXTRA_ARGS_REMEDIATION,
   PORT_EXTRA_ARGS_REMEDIATION,
-  RESERVED_LONG_PORT,
   configFileDbExtraArgsRemediation,
   extraArgsCommandOptions,
-  isNonCatalogArtifact,
 } from "./_extra-args.ts";
 import {
   addEnvRecord,
   commandHealthcheck,
   rootIdentity,
   serviceFeatureApply,
+  serviceFeatureValidateEffective,
   serviceTypeResolve,
 } from "./_feature-helpers.ts";
 import { assertListenerConfig, primaryPortSelector, servicePortEndpoints } from "./_port-helpers.ts";
+import { postgresConfArgs, postgresServerSettings, validatePostgresConf } from "./_postgres-conf.ts";
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
 import { addServerConfigMount } from "./_volume-helpers.ts";
 
@@ -49,8 +50,44 @@ export const POSTGRES_LISTENER = {
 export const POSTGRES_FEATURE_ID = "service-lando.postgres";
 export const POSTGRES_CONFIG_TARGET = PortablePath.make("/etc/lando/postgresql.conf");
 
+/**
+ * A setting the server rejects stops its first start halfway, and later starts accept the
+ * data directory it leaves behind without ever creating the app's user and database there.
+ * Check the settings before the entrypoint creates that directory.
+ * PostgreSQL 15 and later also size shared memory for the check, which loads the preload
+ * libraries and settles limits that depend on each other. That needs a data directory, so
+ * the check makes a throwaway one with the image's default initdb options.
+ */
+const FIRST_START_SETTINGS_CHECK_SCRIPT = `drop=
+if [ ! -s "$PGDATA/PG_VERSION" ] &&
+  { [ "$(id -u)" != 0 ] || drop=$(command -v gosu || command -v su-exec); } &&
+  scratch=$(mktemp -d 2>/dev/null); then
+  as_postgres() { if [ -n "$drop" ]; then "$drop" postgres "$@"; else "$@"; fi; }
+  refuse() { rm -rf "$scratch"; exit 1; }
+  : > "$scratch/postgresql.conf"
+  : > "$scratch/postgresql.auto.conf"
+  [ -z "$drop" ] || chown -R postgres "$scratch"
+  as_postgres postgres -D "$scratch" -C data_directory "$@" > /dev/null || refuse
+  data="$scratch/data"
+  if [ "\${PG_MAJOR%%.*}" -ge 15 ] 2>/dev/null && [ -z "$POSTGRES_INITDB_ARGS" ] &&
+    as_postgres initdb --no-sync -U postgres -A trust -D "$data" > /dev/null 2>&1; then
+    as_postgres postgres -D "$data" -c "data_directory=$data" -C shared_memory_size "$@" > /dev/null || refuse
+  fi
+  rm -rf "$scratch"
+fi
+exec docker-entrypoint.sh postgres "$@"`;
+
+const CONFIG_FILE_REMEDIATION = "Set config.server instead of setting config_file in extraArgs.";
+const POSTGRES_EXTRA_ARGS = extraArgsCommandOptions([
+  { form: "short", name: "p", remediation: PORT_EXTRA_ARGS_REMEDIATION, takesValue: true },
+  { form: "short", name: "D", remediation: DATA_DIRECTORY_EXTRA_ARGS_REMEDIATION, takesValue: true },
+  { form: "postgres-setting", name: "port", remediation: PORT_EXTRA_ARGS_REMEDIATION },
+  { form: "postgres-setting", name: "data_directory", remediation: DATA_DIRECTORY_EXTRA_ARGS_REMEDIATION },
+  { form: "postgres-setting", name: "config_file", remediation: CONFIG_FILE_REMEDIATION },
+]);
+
 const credsFor = (input: {
-  readonly appName?: string | undefined;
+  readonly appName: string;
   readonly dataName?: string | undefined;
   readonly appRoot: string;
   readonly service: ServiceConfig;
@@ -90,52 +127,21 @@ const applyPostgresFeature = (ctx: ServiceFeatureContext): void => {
     ),
   );
 
-  const catalogImages = Object.values(ARTIFACTS);
-  const custom = isNonCatalogArtifact(service, catalogImages);
+  const knownLauncher = hasKnownLauncher(service, "postgres");
   const processOwned = service.command !== undefined || service.entrypoint !== undefined;
   const serverConfig = addServerConfigMount(ctx, POSTGRES_CONFIG_TARGET);
+  const confArgs = postgresConfArgs(service.conf);
   const hasExtraArgs = (service.extraArgs?.length ?? 0) > 0;
-  if (!processOwned && (serverConfig || (!custom && hasExtraArgs))) {
+  if (!processOwned && (serverConfig || (knownLauncher && (confArgs.length > 0 || hasExtraArgs)))) {
     ctx.setCommand(
       [
-        "postgres",
+        ...(knownLauncher ? ["sh", "-c", FIRST_START_SETTINGS_CHECK_SCRIPT, "lando-postgres"] : ["postgres"]),
         ...(serverConfig ? ["-c", `config_file=${POSTGRES_CONFIG_TARGET}`] : []),
+        ...confArgs,
         "-c",
         `port=${port}`,
       ],
-      custom
-        ? undefined
-        : extraArgsCommandOptions([
-            RESERVED_LONG_PORT,
-            {
-              form: "long",
-              name: "config-file",
-              remediation: "Set config.server instead of --config-file in extraArgs.",
-            },
-            {
-              form: "long",
-              name: "config_file",
-              remediation: "Set config.server instead of --config_file in extraArgs.",
-            },
-            { form: "short", name: "p", remediation: PORT_EXTRA_ARGS_REMEDIATION, takesValue: true },
-            {
-              form: "short",
-              name: "D",
-              remediation: DATA_DIRECTORY_EXTRA_ARGS_REMEDIATION,
-              takesValue: true,
-            },
-            { form: "postgres-c", key: "data_directory", remediation: DATA_DIRECTORY_EXTRA_ARGS_REMEDIATION },
-            {
-              form: "postgres-c",
-              key: "port",
-              remediation: PORT_EXTRA_ARGS_REMEDIATION,
-            },
-            {
-              form: "postgres-c",
-              key: "config_file",
-              remediation: "Set config.server instead of -c config_file= in extraArgs.",
-            },
-          ]),
+      knownLauncher ? POSTGRES_EXTRA_ARGS : undefined,
     );
   }
 
@@ -147,7 +153,9 @@ export const postgresServiceFeature: ServiceFeatureDefinition = {
   id: POSTGRES_FEATURE_ID,
   schema: Schema.Unknown,
   priority: 600,
-  validateEffective: claimsCreds(POSTGRES_FEATURE_ID),
+  validateEffective: serviceFeatureValidateEffective(POSTGRES_FEATURE_ID, () => ({
+    handledServiceFields: ["creds", "conf"],
+  })),
   declareEndpoints: (ctx) =>
     Effect.sync(() => servicePortEndpoints(ctx, { port: connectionFor(ctx).port, protocol: "tcp" })),
   apply: serviceFeatureApply(
@@ -185,7 +193,7 @@ export const postgresServiceType: ServiceType = {
   name: "postgres",
   base: "lando",
   plannedPort: selectPort,
-  extraArgsRemediation: configFileDbExtraArgsRemediation(Object.values(ARTIFACTS), "Postgres"),
+  extraArgsRemediation: configFileDbExtraArgsRemediation("postgres", "Postgres"),
   versions: POSTGRES_VERSIONS,
   artifacts: ARTIFACTS,
   identity: rootIdentity(),
@@ -196,6 +204,7 @@ export const postgresServiceType: ServiceType = {
       const creds = credsFor(input);
       const port = selectPort(input.service);
       assertListenerConfig(input.service, POSTGRES_LISTENER);
+      validatePostgresConf(input.service);
       const clientVersionMetadata = databaseClientVersionMetadata("postgres", input.service);
       return {
         base: "lando",
@@ -210,11 +219,10 @@ export const postgresServiceType: ServiceType = {
           },
         },
         features: [
-          databaseVersionFeature("postgres", {
-            id: POSTGRES_FEATURE_ID,
-            service: input.service,
-            image: input.service.image ?? DEFAULT_IMAGE,
-          }),
+          postgresVersionFeature(
+            POSTGRES_FEATURE_ID,
+            postgresServerSettings(input.service, POSTGRES_CONFIG_TARGET),
+          ),
         ],
         tooling: postgresToolingForConnection(ServiceName.make(input.name), {
           family: "postgres",

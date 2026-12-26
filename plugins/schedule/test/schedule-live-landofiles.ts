@@ -103,9 +103,10 @@ const IDLE_COMMAND = `    command: ["sh", "-c", "trap 'exit 0' TERM WINCH; while
 const APP_HEADER = (appName: string): ReadonlyArray<string> => [
   `name: ${appName}`,
   "runtime: 4",
-  "agentEnv: false",
+  "agentEnv:",
+  "  enabled: false",
   "sshAgent:",
-  "  sidecar: true",
+  "  mode: managed",
   "gpgAgent:",
   "  forward: false",
   "router:",

@@ -2,10 +2,6 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rename, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { makeLandoPaths } from "@lando/paths";
-import { PathsService, StateStore } from "@lando/sdk/services";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { makeStateStore } from "@lando/state-store/service";
 import { Effect } from "effect";
 import { admitDestination, resolveDestination, verifyDestination } from "../../src/cli/templates/destination";
 import { inspectTemplate } from "../../src/cli/templates/git-source";
@@ -85,22 +81,10 @@ test("blocks traversal and links in the subdir, template tree, and destination",
     occupancy: "occupied",
     root,
   });
-  const paths = makeLandoPaths({ userDataRoot: join(root, "data") });
-  const resolved = Effect.gen(function* () {
-    const access = yield* PrivateFileAccessService;
-    return yield* Effect.result(
-      resolveDestination(root, root, {
-        fallback: "site",
-        picking: false,
-        policy: "strict",
-        onOccupied: "refuse",
-      }),
-    ).pipe(
-      Effect.provideService(PathsService, paths),
-      Effect.provideService(StateStore, makeStateStore({ privateFileAccess: access, roots: paths.roots })),
-    );
-  }).pipe(Effect.provide(PrivateFileAccessService.layer), Effect.provide(makeTestInteractionService().layer));
-  expect(await Effect.runPromise(Effect.scoped(resolved))).toMatchObject({
+  const resolved = Effect.result(
+    resolveDestination(root, root, { fallback: "site", picking: false, policy: "strict" }),
+  ).pipe(Effect.provide(makeTestInteractionService().layer), Effect.scoped);
+  expect(await Effect.runPromise(resolved)).toMatchObject({
     _tag: "Failure",
     failure: { _tag: "TemplateTargetError", destination: root },
   });

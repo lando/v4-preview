@@ -24,6 +24,7 @@ type LegacySignal =
   | "service-api-3"
   | "nested-services"
   | "http-port"
+  | "proxy"
   | "tooling-options"
   | "tooling-service-commands"
   | "l337";
@@ -84,6 +85,8 @@ export const legacyLandofileSignals = ({
       signals.add("tooling-service-commands");
   }
   for (const [key, signal] of ROOT_KEYS) if (Object.hasOwn(root, key)) signals.add(signal);
+  // Lando 4 has routes on each service. In a file marked as Lando 4 the old key is a mistake.
+  if (root.runtime !== 4 && Object.hasOwn(root, "proxy")) signals.add("proxy");
   // Lando 4 records a recipe as a mapping. Beside `runtime: 4` alone, the name is a mistake in a Lando 4 file.
   if (typeof root.recipe === "string" && (root.runtime !== 4 || hasConfig || signals.size > 0))
     signals.add("recipe-name");

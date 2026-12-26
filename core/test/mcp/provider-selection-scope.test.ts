@@ -67,7 +67,7 @@ test("MCP tool calls under an outer command scope start a fresh provider selecti
       ]),
     },
   ];
-  const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProviderId: "podman" });
+  const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProvider: "podman" });
   const load = Effect.succeed(config);
   const unsupported = (name: string) =>
     Effect.fail(
@@ -99,7 +99,10 @@ test("MCP tool calls under an outer command scope start a fresh provider selecti
     ),
     Layer.succeed(
       ContainerHelperAssets,
-      ContainerHelperAssets.of({ resolve: () => Effect.die("unused helper") }),
+      ContainerHelperAssets.of({
+        locate: () => Effect.die("unused helper"),
+        resolve: () => Effect.die("unused helper"),
+      }),
     ),
     Layer.succeed(ManagedFileService, Effect.runSync(makeTestManagedFileStore()).service),
     Layer.succeed(PathsService, makeLandoPaths({ userDataRoot: "/tmp/mcp-scope" })),

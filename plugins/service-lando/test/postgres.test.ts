@@ -9,6 +9,7 @@ import {
   postgresServiceType,
 } from "../src/services/postgres.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
+import { CHECKED_POSTGRES_LAUNCHER } from "./support/postgres-launcher.ts";
 
 const metadata = {
   resolvedAt: "2026-05-15T08:00:00Z",
@@ -123,21 +124,17 @@ describe("postgres ServiceType", () => {
     expect(plan.artifact).toEqual({ kind: "ref", ref: "postgres:16" });
   });
 
-  test("treats postgres:19 as a catalog image for extraArgs", async () => {
-    const plan = await planPostgres({
-      type: "postgres",
-      image: "postgres:19",
-      extraArgs: ["-c", "max_connections=200"],
-    });
-    const customPlan = await planPostgres({
-      type: "postgres",
-      image: "postgres:14",
-      extraArgs: ["-c", "max_connections=200"],
-    });
+  test("owns the launcher for extraArgs on an official image, but not on a custom one", async () => {
+    const [plan, pinned, custom] = await Promise.all(
+      ["postgres:19", "postgres:16.4-alpine", "example/postgres:16"].map((image) =>
+        planPostgres({ type: "postgres", image, extraArgs: ["-c", "max_connections=200"] }),
+      ),
+    );
 
-    expect(plan.artifact).toEqual({ kind: "ref", ref: "postgres:19" });
-    expect(plan.command).toEqual(["postgres", "-c", "port=5432"]);
-    expect(customPlan.command).toBeUndefined();
+    expect(plan?.artifact).toEqual({ kind: "ref", ref: "postgres:19" });
+    expect(plan?.command).toEqual([...CHECKED_POSTGRES_LAUNCHER, "-c", "port=5432"]);
+    expect(pinned?.command).toEqual(plan?.command);
+    expect(custom?.command).toBeUndefined();
   });
 
   test.each(["postgres:18", "postgres:19"] as const)(
@@ -286,7 +283,7 @@ describe("postgres ServiceType", () => {
     ]);
   });
 
-  test("mounts config.server read-only and sets postgres -c config_file when no authored command", async () => {
+  test("mounts config.server read-only and passes config_file when no authored command", async () => {
     const plan = await planPostgres({
       type: "postgres",
       config: { server: "config/postgresql.conf" },
@@ -302,7 +299,7 @@ describe("postgres ServiceType", () => {
       realization: "passthrough",
     });
     expect(plan.command).toEqual([
-      "postgres",
+      ...CHECKED_POSTGRES_LAUNCHER,
       "-c",
       "config_file=/etc/lando/postgresql.conf",
       "-c",
@@ -310,20 +307,30 @@ describe("postgres ServiceType", () => {
     ]);
   });
 
-  test("keeps an authored port ahead of config.server", async () => {
+  test("keeps an authored port ahead of config.server, with conf between them", async () => {
     const plan = await planPostgres({
       type: "postgres",
       port: 5433,
       config: { server: "config/postgresql.conf" },
+      conf: { max_connections: 50 },
     });
 
     expect(plan.command).toEqual([
-      "postgres",
+      ...CHECKED_POSTGRES_LAUNCHER,
       "-c",
       "config_file=/etc/lando/postgresql.conf",
       "-c",
+      "max_connections=50",
+      "-c",
       "port=5433",
     ]);
+    // Moving the data to a new version uses the same file and settings.
+    const upgrade = plan.dataVersion?.series?.upgrade;
+    if (typeof upgrade !== "object") throw new Error("PostgreSQL plans no data migration");
+    for (const side of [upgrade.dump, upgrade.load]) {
+      expect(side.command.slice(4)).toEqual(["config_file=/etc/lando/postgresql.conf", "max_connections=50"]);
+      expect(side.mounts).toEqual(["/etc/lando/postgresql.conf"]);
+    }
   });
 
   test("mounts config.server but keeps an authored command", async () => {

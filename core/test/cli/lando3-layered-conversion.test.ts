@@ -13,11 +13,12 @@ import { join } from "node:path";
 import { makeConfigTranslators } from "@lando/lando3";
 import { loadLandofileLayers } from "@lando/landofile/service";
 import { isPlainRecord } from "@lando/sdk/landofile";
-import type {
-  ConfigTranslateDiagnostic,
-  ConfigTranslateOutput,
-  RecipeOptionType,
-  RecipeOptionValue,
+import {
+  type ConfigTranslateDiagnostic,
+  type ConfigTranslateOutput,
+  ConfigTranslateSourceId,
+  type RecipeOptionType,
+  type RecipeOptionValue,
 } from "@lando/sdk/schema";
 import { serviceTypeFacts } from "@lando/service-lando";
 import { Effect, Result } from "effect";
@@ -56,7 +57,8 @@ const convert = async (
   const lando4: Files = Object.fromEntries(
     established.map(({ targetLayer, fragment }) => [
       convertedFileName(targetLayer),
-      Result.getOrThrow(emitConverted(fragment)),
+      // Without a recipe, only this tells the file from one Lando 3 could read.
+      Result.getOrThrow(emitConverted({ runtime: 4, ...mapping(fragment) })),
     ]),
   );
   const result = await Effect.runPromise(
@@ -69,6 +71,13 @@ const convert = async (
             bytes: new TextEncoder().encode(text),
           })),
         ),
+        // Naming the files, as `--file` does, converts one that Lando 4 can read as it is.
+        ...(established.length === 0
+          ? {}
+          : {
+              mode: "single-layer" as const,
+              selectedSourceIds: Object.keys(files).map((name) => ConfigTranslateSourceId.make(name)),
+            }),
         currentLowerV4Fragments: established.map(({ targetLayer, fragment }) => ({
           layerId: targetLayer,
           fragment,
@@ -93,13 +102,20 @@ const load = async (outputs: readonly Converted[]): Promise<unknown> => {
   const { document } = await Effect.runPromise(loadLandofileLayers(app, join(app, ".lando.yml")));
   const loaded = mapping(JSON.parse(JSON.stringify(document).replaceAll(app, "<app>")));
   // Routes rank by hostname and path, so their order in the list means nothing.
-  const proxy = Object.entries(mapping(loaded.proxy)).map(([service, routes]) => [
-    service,
-    Array.isArray(routes)
-      ? routes.toSorted((left, right) => Bun.inspect(left).localeCompare(Bun.inspect(right)))
-      : routes,
-  ]);
-  return { ...loaded, proxy: Object.fromEntries(proxy) };
+  const services = Object.entries(mapping(loaded.services)).map(([name, value]) => {
+    const service = mapping(value);
+    const { routes } = service;
+    return [
+      name,
+      Array.isArray(routes)
+        ? {
+            ...service,
+            routes: routes.toSorted((left, right) => Bun.inspect(left).localeCompare(Bun.inspect(right))),
+          }
+        : value,
+    ];
+  });
+  return { ...loaded, services: Object.fromEntries(services) };
 };
 
 const mapping = (value: unknown): Readonly<Record<string, unknown>> => (isPlainRecord(value) ? value : {});
@@ -114,7 +130,9 @@ const CHANGES: Readonly<Record<string, readonly Change[]>> = {
     ["worker", true],
     ["scheduler", true],
     ["database", "sqlite"],
+    ["redis", true],
   ],
+  symfony: [["redis", true]],
   wordpress: [
     ["cron", true],
     ["redis", true],

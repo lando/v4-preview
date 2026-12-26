@@ -63,7 +63,7 @@ describe("node-api decomposition", () => {
             API_FRAMEWORK: "{{ recipe.framework }}",
             DATABASE_URL: "{{ services.database.connectionUrl }}",
           },
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+          routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
           depends_on: ["database"],
         },
         database: { type: "{{ recipe.database }}" },

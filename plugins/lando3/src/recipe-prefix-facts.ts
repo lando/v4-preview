@@ -7,9 +7,10 @@ import { isPlainRecord, landofileLayerRank, mergeLandofiles } from "@lando/sdk/l
 import type { LandofileLayer, RecipeOptionType, RecipeOptionValue } from "@lando/sdk/schema";
 import type { Lando3TranslatorPorts } from "./contract.ts";
 import { establishedRecipe } from "./established-recipe.ts";
+import { DEFAULT_HOSTNAME } from "./frontend-move.ts";
 import { fragmentDelta } from "./layer-delta.ts";
 import { equal } from "./layer-delta-values.ts";
-import { type V4Wire, definesService, mapping } from "./lowering-contract.ts";
+import { type V4Wire, asList, definesService, mapping } from "./lowering-contract.ts";
 import type { EstablishedLayer, LoweredRecipes } from "./recipe-lowering.ts";
 
 export interface FrontendOption {
@@ -39,8 +40,8 @@ export interface RecipePrefixFacts {
   readonly establishedEvents: V4Wire;
   /** Services only the recipe being converted defines; one the Lando 3 files add is not inherited. */
   readonly recipeServices: ReadonlySet<string>;
-  /** Routes of the established files and the recipe, by service. */
-  readonly proxy: V4Wire;
+  /** Routes other than the default address, which `services` holds, by service. */
+  readonly ownRoutes: V4Wire;
   readonly hasRecipe: boolean;
   readonly recipeId: string | undefined;
   readonly primary: string | undefined;
@@ -53,6 +54,23 @@ const definedServices = (views: readonly V4Wire[]): ReadonlySet<string> =>
         isPlainRecord(service) && definesService(service) ? [name] : [],
       ),
     ),
+  );
+
+const isDefaultRoute = (route: unknown): boolean => mapping(route).hostname === DEFAULT_HOSTNAME;
+
+/** The default address of a service, without the routes of its own beside it. */
+const defaultRoutes = (routes: unknown): V4Wire => {
+  if (!Array.isArray(routes) || routes.every(isDefaultRoute)) return {};
+  const kept = routes.filter(isDefaultRoute);
+  return { routes: kept.length === 0 ? undefined : kept };
+};
+
+const ownRoutes = (services: V4Wire): V4Wire =>
+  Object.fromEntries(
+    Object.entries(services).flatMap(([name, service]) => {
+      const own = asList(mapping(service).routes).filter((route) => !isDefaultRoute(route));
+      return own.length === 0 ? [] : [[name, own]];
+    }),
   );
 
 /** `null` marks a setting as present but unknown, so nothing falls back to a catalog default for it. */
@@ -196,6 +214,7 @@ export const recipePrefixFacts = (
           ...service,
           ...(typeof type === "string" ? { type } : {}),
           ...(typeof port === "number" ? { port } : {}),
+          ...defaultRoutes(service.routes),
         };
         const other = view === effective ? undefined : services.get(name);
         services.set(name, other === undefined ? facts : agreedSettings(other, facts));
@@ -244,7 +263,7 @@ export const recipePrefixFacts = (
     establishedServices,
     establishedEvents: mapping(establishedNow.events),
     recipeServices,
-    proxy: mapping(effective.proxy),
+    ownRoutes: ownRoutes(mapping(effective.services)),
     hasRecipe: establishedRecipe(effective) !== undefined,
     recipeId: establishedRecipe(effective)?.provenance.id,
     primary: typeof effective.primary === "string" ? effective.primary : undefined,

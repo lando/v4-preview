@@ -356,7 +356,7 @@ const withRegistry = async <A>(
       loadServiceFeature: () => Effect.die("not used"),
       loadAppFeature: () => Effect.die("not used"),
     });
-    const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProviderId: "test" });
+    const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProvider: "test" });
     const layer = Layer.mergeAll(
       makeTestStateStore().layer,
       Layer.succeed(

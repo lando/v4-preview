@@ -275,6 +275,7 @@ export const nginxServiceType: ServiceType = {
     "nginx",
     "Put flags in command: or configure the generated server block through type settings.",
   ),
+  artifacts: { default: NGINX_DEFAULT_IMAGE },
   identity: stockNginxIdentity,
   schema: Schema.Unknown,
   resolve: (input) =>

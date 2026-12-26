@@ -78,7 +78,7 @@ test("init --registry-url acquires an npm recipe from the selected registry", as
           ...process.env,
           npm_config_registry: "https://unreachable.invalid/",
           NPM_CONFIG_USERCONFIG: join(root, "absent-config"),
-          LANDO_NETWORK_CA_CERTS: JSON.stringify([join(root, "ca.pem")]),
+          LANDO_TLS_CA_CERTS: JSON.stringify([join(root, "ca.pem")]),
           LANDO_USER_CACHE_ROOT: join(root, "cache"),
           LANDO_USER_DATA_ROOT: join(root, "data"),
           LANDO_USER_CONF_ROOT: join(root, "conf"),
