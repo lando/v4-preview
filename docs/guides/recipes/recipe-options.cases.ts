@@ -322,7 +322,7 @@ services:
         yield* Effect.promise(() =>
           writeFile(
             local,
-            "recipe:\n  options:\n    webserver: ngnix\n    database: mariadb:11.8\n    databse: mysql:8.0\n",
+            "recipe:\n  options:\n    webserver: ngnix\n    database: postgres:15\n    databse: mysql:8.0\n",
           ),
         );
         const lint = yield* context.runCli("lando app:config:lint --format=json");
