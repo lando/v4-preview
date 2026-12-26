@@ -365,7 +365,13 @@ export const lowerServiceViews = (
     const reporting = claimReporter(sections, report);
     const inherited = facts.get(view.targetLayer);
     const recipe = recipeAt(view);
-    const { companions, missing } = nginxCompanions(doc, recipe, report, elsewhere);
+    const { companions, missing } = nginxCompanions(
+      doc,
+      recipe,
+      report,
+      elsewhere,
+      (path) => provenance.occurrenceAt(path)?.sourceId === fallbackSourceId,
+    );
     const appserver = renamedAppserver(doc, recipe, report);
     const renames = new Map([...companions, ...appserver]);
     const tooling = lowerTooling(
@@ -398,7 +404,7 @@ export const lowerServiceViews = (
     );
     const movedTasks = new Map(renamedTasks);
     const tasks: Record<string, V4Wire | false> = Object.fromEntries(
-      Object.entries(renameTasks(tooling.tooling, renames)).map(([name, written]) => {
+      Object.entries(renameTasks(tooling.tooling, renames, missing)).map(([name, written]) => {
         if (written === false) return [name, written];
         const task = withEarlierSteps(written, movedTasks.get(name) ?? establishedBelow?.tasks.get(name));
         const flags = Object.keys(mapping(establishedBelow?.tasks.get(name)?.flags));

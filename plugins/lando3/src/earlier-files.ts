@@ -192,10 +192,14 @@ export const reviewEarlierFiles = ({
       `An earlier file is already in Lando 4 form, so this changes only what the recipe makes. If that file set via under services.${name}, it won over this in Lando 3. Routes it added for another web server don't move.`,
       `Check ${unique([`services.${name}`, ...[...frontends, ...frontendsOf(name)].flatMap((frontend) => [`services.${frontend}`, ...usersOf(established, frontend)])])}.`,
     );
-  if (config.command !== undefined && established.recipeId === "mean" && typeId(below.type) !== "node")
+  const command = [
+    ["config", "command"],
+    ["services", "appserver", "command"],
+  ].find((path) => isWritten(path));
+  if (command !== undefined && established.recipeId === "mean" && typeId(below.type) !== "node")
     report(
       "needs-review",
-      ["config", "command"],
+      command,
       `Lando 3 ran npm install before a MEAN app's command when config set no build. An earlier file runs ${name} as ${typeId(below.type)}, so nothing does here.`,
       `If the command needs it, add npm install under services.${name}.build.prepare.`,
     );

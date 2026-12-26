@@ -117,12 +117,15 @@ export const nginxCompanions = (
   facts: RecipePrefixFacts | undefined,
   report: Report,
   elsewhere: NginxCompanions = new Map(),
+  /** Whether the last of the files wrote what is at a path. */
+  isOwn: (path: Lando3Path) => boolean = () => false,
 ): CompanionDecisions => {
   const services = mapping(doc.services);
   const missing = new Set<string>();
   const companions = new Map<string, string>();
   const decided = new Set<string>();
-  for (const { name: legacy, path } of serviceUses(doc)) {
+  const uses = serviceUses(doc);
+  for (const { name: legacy, path } of uses) {
     if (decided.has(legacy)) continue;
     decided.add(legacy);
     const base = COMPANION.exec(legacy)?.[1];
@@ -130,13 +133,12 @@ export const nginxCompanions = (
     const own = mapping(services[legacy]);
     if (definesItself(own) || definesItself(mapping(facts?.services.get(legacy)))) continue;
     const { via, type } = mapping(services[base]);
-    // `via: nginx` on a service that already has a frontend asks for the one it has.
+    // `via` changes nothing on a service that already has a frontend.
     const inherits =
       via === undefined ||
-      (isNginxVia(via) &&
-        (type === undefined ||
-          facts?.establishedServices.has(base) === true ||
-          (typeId(type) === "php" && facts?.recipeServices.has(base) === true)));
+      type === undefined ||
+      facts?.establishedServices.has(base) === true ||
+      (typeId(type) === "php" && facts?.recipeServices.has(base) === true);
     const [frontend, ...others] = inherits ? (facts?.nginxFrontends.get(base) ?? []) : [];
     // Lando 3 added nginx only for PHP, whatever via said.
     if (frontend === undefined && isNginxVia(via) && (typeId(type) || "php") === "php") {
@@ -151,7 +153,17 @@ export const nginxCompanions = (
       if (placed !== undefined) {
         // The recipe can hold its settings under the option; otherwise they go where nginx is added.
         if (optional?.service === placed) companions.set(legacy, placed);
-        else missing.add(legacy);
+        else {
+          missing.add(legacy);
+          for (const use of uses)
+            if (use.name === legacy && use.path[0] !== "services" && isOwn(use.path))
+              report(
+                "dropped",
+                use.path,
+                `${legacy} is only there while ${base} has via: nginx, which another file changes, so this was left out.`,
+                `Use ${base} instead of ${legacy}, or set via: nginx on ${base} in this file.`,
+              );
+        }
         continue;
       }
       const instead = `use ${base} instead of ${legacy}, or define a service named ${legacy} with its own type, then convert again.`;
@@ -280,8 +292,16 @@ export const renameServiceReferences = (service: V4Wire, companions: NginxCompan
 export const renameTasks = (
   tasks: Readonly<Record<string, V4Wire | false>>,
   companions: NginxCompanions,
+  /** Services the app doesn't have, which no option can choose. */
+  missing: ReadonlySet<string> = new Set(),
 ): Readonly<Record<string, V4Wire | false>> => {
   const rename = (name: string) => companions.get(name) ?? name;
+  const known = (value: unknown): unknown =>
+    Array.isArray(value)
+      ? value.filter((name) => !missing.has(String(name)))
+      : missing.has(String(value))
+        ? undefined
+        : value;
   return Object.fromEntries(
     Object.entries(tasks).map(([name, task]) => {
       if (task === false) return [name, task];
@@ -305,16 +325,14 @@ export const renameTasks = (
                 flags: Object.fromEntries(
                   Object.entries(flags).map(([flag, value]) => {
                     if (!selectors.has(flag) || !hasPlainObjectPrototype(value)) return [flag, value];
+                    const { default: chosen, choices, ...rest } = value;
+                    const [first, all] = [known(chosen), known(choices)];
                     return [
                       flag,
                       {
-                        ...value,
-                        ...(value.default === undefined
-                          ? {}
-                          : { default: renamedKeys(value.default, rename) }),
-                        ...(value.choices === undefined
-                          ? {}
-                          : { choices: renamedKeys(value.choices, rename) }),
+                        ...rest,
+                        ...(first === undefined ? {} : { default: renamedKeys(first, rename) }),
+                        ...(all === undefined ? {} : { choices: renamedKeys(all, rename) }),
                       },
                     ];
                   }),

@@ -1170,6 +1170,67 @@ test("a dependency with a condition joins the ones of a recipe option", async ()
   ]);
 });
 
+test("a task in the nginx of a lemp app keeps it when a file asks for apache, which changes nothing", async () => {
+  const { document } = await convert({
+    [ONE]: "name: app\nrecipe: lemp\nservices: {appserver_nginx: {overrides: {environment: {A: b}}}}\n",
+    [LOCAL]: "config: {via: apache}\n",
+    ".lando.user.yml": "tooling: {reload: {service: appserver_nginx, cmd: nginx -s reload}}\n",
+  });
+  expect(document.tooling?.reload).toMatchObject({ service: "web" });
+});
+
+test("a task in an nginx that another file takes away goes, with a note where the app wrote it", async () => {
+  const files = (task: string) => ({
+    [ONE]:
+      "name: app\nrecipe: lamp\nconfig: {via: nginx}\nservices: {appserver_nginx: {overrides: {environment: {A: b}}}}\n",
+    [LOCAL]: "config: {via: apache}\n",
+    ".lando.user.yml": `tooling: {reload: ${task}}\n`,
+  });
+  const dropped = ({ diagnostics }: Awaited<ReturnType<typeof convert>>) =>
+    diagnostics.flatMap(({ kind, keyPath }) =>
+      kind === "dropped" && keyPath[0] === "tooling" ? [keyPath.join(".")] : [],
+    );
+  const plain = await convert(files("{service: appserver_nginx, cmd: ls}"));
+  expect(plain.document.tooling ?? {}).not.toHaveProperty("reload");
+  expect(dropped(plain)).toEqual(["tooling.reload.service"]);
+  const chosen = await convert(
+    files('{service: ":at", cmd: ls, options: {at: {default: appserver_nginx, describe: Where}}}'),
+  );
+  expect(JSON.stringify(chosen.document.tooling?.reload)).not.toContain("appserver_nginx");
+  expect(dropped(chosen)).toEqual(["tooling.reload.options.at.default"]);
+});
+
+test("Composer packages stay out where a file turns Composer off, with a note", async () => {
+  const main = 'name: app\nservices: {web: {type: "php:8.3", composer_version: false}}\n';
+  const packages = 'services: {web: {composer: {phpunit/phpunit: "*"}}}\n';
+  const below = await convert({ [ONE]: main });
+  for (const result of [
+    await convert({ [ONE]: main, [LOCAL]: packages }),
+    await convert({ [LOCAL]: packages }, below.outputs),
+  ]) {
+    expect(result.services.web).toMatchObject({ composer: false });
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({ kind: "dropped", keyPath: ["services", "web", "composer"] }),
+    );
+  }
+});
+
+test("a later command of a MEAN app without Node.js says that nothing installs its packages", async () => {
+  const below = await convert({
+    [ONE]: "name: app\nrecipe: mean\nservices: {appserver: {type: php:8.4}}\n",
+  });
+  const { diagnostics } = await convert(
+    { [LOCAL]: "services: {appserver: {command: npm start}}\n" },
+    below.outputs,
+  );
+  expect(diagnostics).toContainEqual(
+    expect.objectContaining({
+      keyPath: ["services", "appserver", "command"],
+      message: expect.stringContaining("npm install"),
+    }),
+  );
+});
+
 test("the router serves HTTPS for an app's own Apache site, whichever file has it or ssl", async () => {
   const site = 'type: "php:8.3", config: {vhosts: site.conf}';
   for (const [main, local] of [
