@@ -114,12 +114,40 @@ test("a file valid in both versions converts unless another file is Lando 4", as
     MAIN,
   ]);
   const command = `${COMMAND} --file ${LOCAL} --write`;
-  const beside = await translate({ [MAIN]: lando4, [LOCAL]: both }, [], [LOCAL], []);
+  const newerPhp = "services:\n  web:\n    type: php:8.4\n";
+  const beside = await translate({ [MAIN]: lando4, [LOCAL]: newerPhp }, [], [LOCAL], []);
   expect(beside.changed).toEqual([]);
   expect(beside.notes).toEqual([expect.stringContaining(command)]);
   expect(beside.text.split("\n").filter((line) => line.includes(command))).toHaveLength(1);
   expect(beside.outcomes[1]?.changed).toEqual([LOCAL]);
   expect(beside.outcomes[2]).toMatchObject({ changed: [], notes: [] });
+});
+
+test.each<[string, Files, readonly string[]]>([
+  ["a converted .lando.yml", { [MAIN]: lando3Recipe }, [LOCAL]],
+  [
+    "the .lando.yml that converts in the same run",
+    { [DIST]: "services:\n  cache:\n    type: redis:7\n    ports: [6379]\n" },
+    [LOCAL, MAIN],
+  ],
+])("a file valid in both converts when the app needs that, over %s", async (_name, below, changed) => {
+  const start = below[MAIN] === undefined ? below : (await translate(below, [])).after;
+  const local = "services:\n  appserver:\n    type: node:22\n    command: npm start\n";
+  const { outcomes, after } = await translate({ [MAIN]: lando3Recipe, ...start, [LOCAL]: local }, [], []);
+  expect(outcomes[0]?.changed).toEqual(changed);
+  // The recipe's web root stops the app from loading on Node.js.
+  expect(after[LOCAL]).toContain("webroot: !reset");
+  expect(outcomes[0]?.notes.filter((text) => text.includes("left alone"))).toEqual([]);
+  expect(outcomes[1]).toMatchObject({ changed: [], notes: [], text: expect.stringContaining(NOTHING) });
+});
+
+test("a file valid in both stays as written when converting it would not make the app pass lint", async () => {
+  const broken = `${lando4}    env_file: [missing.env]\n`;
+  for (const local of ["services:\n  web:\n    type: node:24\n", "services:\n  web:\n    type: php:8.4\n"]) {
+    const { changed, notes } = await translate({ [MAIN]: broken, [LOCAL]: local }, []);
+    expect(changed).toEqual([]);
+    expect(notes).toContainEqual(expect.stringContaining("The app doesn't pass lint"));
+  }
 });
 
 test("a service's healthcheck is Lando 3 unless it has the form only Lando 4 reads", async () => {
@@ -545,7 +573,7 @@ test("the note for a file valid in both only gives a command that works", async 
   for (const main of [recipe, lando3Recipe]) {
     const files = { [DIST]: redis, [MAIN]: main, [LOCAL]: lando4.replace(/^name.*\n/u, "") };
     const { notes } = await translate(files, []);
-    expect(notes.filter((text) => text.includes("works in both"))).toEqual([
+    expect(notes.filter((text) => text.includes("is valid in both"))).toEqual([
       expect.stringMatching(/change it by hand/u),
     ]);
   }

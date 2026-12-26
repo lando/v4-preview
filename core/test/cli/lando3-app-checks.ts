@@ -21,12 +21,17 @@ const lando3 = await loadCorpusTranslator();
 const lando4 = await configTranslators.get("lando4")?.();
 if (lando4 === undefined) throw new Error("Missing production lando4 translator");
 
+const linter = makeLinter();
+export const disposeChecks = linter.dispose;
+
 interface Conversion {
   readonly outputs: readonly ConfigTranslateOutput[];
   readonly diagnostics: readonly ConfigTranslateDiagnostic[];
   readonly deleted: readonly string[];
   /** The converted files' text. */
   readonly texts: Files;
+  /** What lint found wrong while files both versions can read were still as written. */
+  readonly leftAlone?: readonly string[];
 }
 /** Files an app's settings name, which lint looks for. */
 const PROJECT_FILES = ["php.ini", "my.cnf", "site.conf", "server.conf", "docker/Dockerfile"];
@@ -45,7 +50,7 @@ const runIn = async (app: string, files: readonly string[]): Promise<Conversion 
         ),
       ),
   };
-  const result = await Effect.runPromise(
+  const result = await linter.run(
     appConfigTranslate({ cwd: app, from: "lando3", files, translators: [recording, lando4] }).pipe(
       Effect.result,
     ),
@@ -74,6 +79,8 @@ const convertIn = async (app: string): Promise<Conversion | string> => {
     ...first,
     diagnostics: first.diagnostics.filter((diagnostic) => !alone.includes(diagnostic)),
   };
+  // It stays only where the app works with it as it is, or where converting it doesn't help.
+  const leftAlone = alone.length === 0 ? [] : (await evaluate(app)).errors;
   for (const { sourceId, message } of alone) {
     if (!message.includes("--file")) continue;
     const next = await runIn(app, [sourceId]);
@@ -85,7 +92,8 @@ const convertIn = async (app: string): Promise<Conversion | string> => {
       texts: { ...all.texts, ...next.texts },
     };
   }
-  return all;
+  const isFixed = leftAlone.length > 0 && (await evaluate(app)).errors.length === 0;
+  return isFixed ? { ...all, leftAlone } : all;
 };
 
 /** A route as the pair it stands for, with port 80 left out where that is the port the service serves. */
@@ -158,11 +166,14 @@ const hasOwnTargets = (mounts: unknown): boolean => {
   return targets.every((target) => typeof target === "string") && new Set(targets).size === targets.length;
 };
 
-/** The order of these lists means nothing, nor does the version of a type beside an image of the app's own. */
-const alike = (services: Readonly<Record<string, unknown>>, proxy: Readonly<Record<string, unknown>>) => {
-  const php = Object.entries(services).flatMap(([name, service]) =>
+const phpServices = (services: unknown): readonly string[] =>
+  Object.entries(mapping(services)).flatMap(([name, service]) =>
     /^php\b/u.test(String(mapping(service).type)) ? [name] : [],
   );
+
+/** The order of these lists means nothing, nor does the version of a type beside an image of the app's own. */
+const alike = (services: Readonly<Record<string, unknown>>, proxy: Readonly<Record<string, unknown>>) => {
+  const php = phpServices(services);
   const tellsAll = (mailFrom: unknown) =>
     Array.isArray(mailFrom) ? php.every((name) => mailFrom.includes(name)) : php.length === 0;
   return Object.fromEntries(
@@ -574,9 +585,6 @@ const unclearRefusal = (files: Readonly<Record<string, unknown>>, result: Conver
 const isRefused = (result: Conversion | string): result is string =>
   typeof result === "string" || result.diagnostics.some(({ kind }) => kind === "unsupported");
 
-const linter = makeLinter();
-export const disposeChecks = linter.dispose;
-
 /** The app as Lando 4 reads it, and what lint finds wrong with it. */
 const evaluate = async (
   app: string,
@@ -716,6 +724,7 @@ export const checkApp = async (
 
     const apart = await folder("apart");
     const notes: string[] = [];
+    const leftAlone: string[] = [];
     let lastNotes: readonly string[] = [];
     let refusal: Conversion | string | undefined;
     // Conversion writes a recipe file and a dist file as one, so they go together.
@@ -727,7 +736,8 @@ export const checkApp = async (
         refusal = converted;
         break;
       }
-      const { diagnostics } = converted as Conversion;
+      const { diagnostics, leftAlone: errors = [] } = converted as Conversion;
+      leftAlone.push(...errors);
       lastNotes = diagnostics.map(({ keyPath, message }) => `${keyPath.slice(0, 3).join(".")}: ${message}`);
       for (const { kind, keyPath, message, remediation } of diagnostics)
         if ((kind === "needs-review" || kind === "dropped") && !ALWAYS_SAID.test(message))
@@ -736,7 +746,10 @@ export const checkApp = async (
 
     if (isRefused(full) || typeof full === "string")
       return { converts: false, problems: unclearRefusal(app, full) };
-    const problems = [...misplacedComments(files, full).map((problem) => `comment: ${problem}`)];
+    const problems = [
+      ...misplacedComments(files, full).map((problem) => `comment: ${problem}`),
+      ...leftAlone.map((error) => `left alone: ${error}`),
+    ];
     const again = await convertIn(together);
     if (typeof again === "string" || Object.keys(again.texts).length > 0)
       problems.push(`second run: ${typeof again === "string" ? again : Object.keys(again.texts).join(", ")}`);
@@ -776,6 +789,14 @@ export const checkApp = async (
                   /^services\.[\w-]+\.routes$/u.test(path) &&
                   values.endsWith("instead of undefined") &&
                   namedAddresses(notes).has("app.lndo.site")
+                ) &&
+                // No senders means every PHP service, and that one of them has another type is a difference itself.
+                !(
+                  path.endsWith(".mailFrom") &&
+                  /^(?:undefined instead of false|false instead of undefined)$/u.test(values) &&
+                  ![layered.document, whole.document].every(
+                    (document) => phpServices(mapping(document).services).length > 0,
+                  )
                 ) &&
                 !(path.endsWith(".dbClient") && isSameClient(values, layered.document, whole.document)) &&
                 // Tasks read the URL of the web server that a note says stays or goes.

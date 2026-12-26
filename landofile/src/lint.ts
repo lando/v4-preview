@@ -55,7 +55,12 @@ import { classifyLoadFailure } from "./pipeline/legacy.ts";
 import type { LandofileRuntimeInputs, TemplateEngineInputs } from "./ports.ts";
 import type { AuthoredDocument, SourceDocument } from "./provenance.ts";
 import type { LandofileReplacement } from "./replacement.ts";
-import { inspectLandofileCandidate, inspectLandofileRootLayers } from "./root-compile.ts";
+import {
+  type LandofileLayerContents,
+  inspectLandofileCandidate,
+  inspectLandofileLayerContents,
+  inspectLandofileRootLayers,
+} from "./root-compile.ts";
 import { prepareRootSources } from "./root-sources.ts";
 import { findDiscoveredLandofilePath } from "./service.ts";
 import { pathsOverlap, probeTargetIsBlocked } from "./validation-path.ts";
@@ -94,6 +99,8 @@ export interface LintLandofileOptions {
    * read, includes use only cached sources, and nothing is fetched or written.
    */
   readonly candidate?: LandofileReplacement;
+  /** Lint the app as if its root held exactly these YAML layers. Nothing is fetched or written. */
+  readonly layers?: LandofileLayerContents;
 }
 export interface LandofileLintSnapshot {
   readonly result: ConfigLintResult;
@@ -144,16 +151,18 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
   let skipped: readonly ConfigLintSkip[] | undefined;
   const includeSkips: UnavailableSkipFact[] = [];
   // A lint that never fetches skips an include its cache lacks; any other lint reports the failure.
-  const readOnly = candidate !== undefined || inputs?.readOnly === true;
+  const readOnly = candidate !== undefined || options.layers !== undefined || inputs?.readOnly === true;
   let refusedReads: ReadonlySet<string> = new Set();
   const unavailableInclude = (error: { readonly _tag: string }) =>
     readOnly ? unavailableIncludeOf(error, refusedReads) : undefined;
   const finalized = yield* Effect.gen(function* () {
     const layerInputs = templates === undefined ? inputs : { ...inputs, templates };
     const acquired =
-      candidate === undefined
-        ? yield* inspectLandofileRootLayers(dirname(file), layerInputs)
-        : yield* inspectLandofileCandidate(candidate, layerInputs);
+      candidate !== undefined
+        ? yield* inspectLandofileCandidate(candidate, layerInputs)
+        : options.layers !== undefined
+          ? yield* inspectLandofileLayerContents(dirname(file), options.layers, layerInputs)
+          : yield* inspectLandofileRootLayers(dirname(file), layerInputs);
     layers = acquired.layers;
     recordedFailures = acquired.runtime.recorder?.failures ?? [];
     refusedReads = acquired.runtime.recorder?.refusedReads ?? new Set();

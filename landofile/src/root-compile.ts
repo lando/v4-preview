@@ -5,6 +5,7 @@ import { containsExpressionOpener } from "@lando/sdk/expressions";
 import { isLandofileOverride, isPlainRecord } from "@lando/sdk/landofile";
 import {
   LandofileAuthoringFragmentNative,
+  type LandofileLayer,
   LandofileShape,
   authoringExpressionSlot,
   deriveAuthoringAst,
@@ -40,6 +41,14 @@ import { landofileValidationError, validationErrorFromCause } from "./validation
 
 export { loadAuthoredDocuments } from "./authored-documents.ts";
 
+/** The YAML text of root layers. */
+export type LandofileLayerContents = ReadonlyMap<LandofileLayer, string>;
+
+const layerContent = ({ layer }: PresentLandofileLayer, contents: LandofileLayerContents | undefined) => {
+  const content = contents?.get(layer);
+  return content === undefined ? undefined : { content };
+};
+
 const acquireRootSources = Effect.fn("Landofile.acquireSources")(function* (
   appRoot: string,
   inputs?: Partial<LandofileEvaluationInputs> & {
@@ -49,6 +58,8 @@ const acquireRootSources = Effect.fn("Landofile.acquireSources")(function* (
     readonly layers?: readonly PresentLandofileLayer[];
     readonly contained: boolean;
     readonly replacement?: LandofileReplacement;
+    /** Content read in place of what the files of `layers` hold on disk. */
+    readonly contents?: LandofileLayerContents;
   },
 ) {
   const context = yield* loadContext(appRoot, inputs?.templates?.context?.env);
@@ -72,7 +83,11 @@ const acquireRootSources = Effect.fn("Landofile.acquireSources")(function* (
       { ...runtime, layer: layer.layer },
       selection?.replacement?.targetFile === layer.filePath
         ? { templates, sourceReplacement: selection.replacement }
-        : { templates, sourceReplacement: generatedLayerAt(layer.filePath, inputs?.overrides) },
+        : {
+            templates,
+            sourceReplacement:
+              layerContent(layer, selection?.contents) ?? generatedLayerAt(layer.filePath, inputs?.overrides),
+          },
     ).pipe(
       Effect.result,
       Effect.map((result) => ({ layer, result })),
@@ -146,6 +161,18 @@ export const inspectLandofileCandidate = Effect.fn("Landofile.inspectCandidate")
     contained: true,
     replacement: candidate,
   });
+});
+
+/** Acquire an app root as if its layers were exactly these, whatever its files hold. */
+export const inspectLandofileLayerContents = Effect.fn("Landofile.inspectLayerContents")(function* (
+  appRoot: string,
+  contents: LandofileLayerContents,
+  inputs?: Pick<LandofileRuntimeInputs, "templates">,
+) {
+  const layers = landofileLayerPaths(appRoot)
+    .filter(({ layer }) => contents.has(layer))
+    .map((position) => ({ ...position, filePath: position.yamlPath }));
+  return yield* acquireRootSources(appRoot, inputs, { layers, contained: false, contents });
 });
 
 export const inspectLandofileRootLayers = Effect.fn("Landofile.inspectLayers")(function* (

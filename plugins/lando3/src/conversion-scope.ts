@@ -59,7 +59,7 @@ const blockedBy = (
   const upper = convert.filter((file) => rank(file) > rank(first));
   const are = lower.length > 1 ? "which are" : "which is";
   const isEither = blocking.every(({ dialect }) => dialect === "both");
-  const state = isEither ? "works in both Lando 3 and Lando 4" : "is already Lando 4";
+  const state = isEither ? "is valid in both Lando 3 and Lando 4" : "is already Lando 4";
   const message =
     first.recipe?.isLando4 === true
       ? `${first.name} ${state} and names the ${first.recipe.name} recipe. It loads after ${list(lower)}, ${are} still Lando 3.`
@@ -151,7 +151,7 @@ const eitherNote = (
   const canConvert = [files, converted].every((state) => blockedBy([file], state) === undefined);
   return note(
     file,
-    `${file.name} works in both Lando 3 and Lando 4, so it was left alone. ${
+    `${file.name} is valid in both Lando 3 and Lando 4, so it was left alone. ${
       canConvert
         ? `To convert it anyway, run: ${convertCommand([file])}`
         : "Lando can't convert it below a Lando 4 recipe, so change it by hand if the app needs it."

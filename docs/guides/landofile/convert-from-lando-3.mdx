@@ -661,7 +661,9 @@ A Lando 4 file you keep has to load with the converted ones, so Lando also reads
 
 Conversion never runs a TypeScript Landofile. If `.lando.local.ts` loads after the converted files, Lando prints a note asking you to check the app with `lando app:config:lint`.
 
-A small file can be valid in both versions, such as one that only sets a service's `type`. Beside a Lando 4 file, Lando leaves it alone. If the file can still be converted, Lando prints the command:
+A small file can be valid in both versions, such as one that only sets a service's `type`. Beside a Lando 4 file, Lando leaves it alone as long as the app passes `lando app:config:lint` with it. If the app fails and converting the file fixes that, Lando converts it. An example is a `.lando.local.yml` that changes a Laravel app's `appserver` to `node:22`: the recipe's PHP settings have to go with it.
+
+When Lando leaves the file alone and can still convert it, it prints the command:
 
 ```sh
 lando app:config:translate --from lando3 --file .lando.local.yml --write

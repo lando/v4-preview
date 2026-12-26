@@ -342,6 +342,17 @@ const fileOf = (
       add(name);
       return;
     }
+    if (!isFirst && chance(0.15)) {
+      // A small file that is valid in both versions.
+      const kind = kindFor(random, name);
+      names.set(name, kind);
+      services[name] = {
+        type: pick(TYPES[kind]),
+        ...(chance(0.4) ? { command: "npm start" } : {}),
+        ...(chance(0.2) ? { port: 3000 } : {}),
+      };
+      return;
+    }
     services[name] = settingsOf(
       random,
       before,

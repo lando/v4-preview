@@ -93,6 +93,8 @@ export const makeLinter = () => {
     ),
   );
   return {
+    /** What `lando` runs with here, for a command that lints. */
+    run: runtime.runPromise,
     lint: (cwd: string) => runtime.runPromise(appConfigLint({ cwd }).pipe(Effect.result)),
     dispose: () => runtime.dispose(),
   };
