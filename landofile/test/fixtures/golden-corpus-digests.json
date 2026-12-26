@@ -2160,6 +2160,10 @@
       "digest": "32aab66b1ed4889c23c6fc6daaca1304d236f706d590ff019903845d848d89ea"
     },
     {
+      "fixture": "docs/guides/secret-stores/fixtures/secret-stores-committed-token",
+      "digest": "c20102e8ed9806738ccfbced25b5064f72cadfb40ffce6a842a7e8727af919e2"
+    },
+    {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-demo",
       "digest": "a65825abc62264747a407eb9d6e0049b8f5a0ee6f8d481a9222df7f6afb690aa"
     },

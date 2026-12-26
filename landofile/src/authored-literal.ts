@@ -6,7 +6,12 @@ import {
   valueOriginAt,
 } from "@lando/sdk/landofile";
 import type { ValidationIssuePath } from "@lando/sdk/schema";
-import { collectPublicCredentialValues, isSecretEnvName, isSecretStructuralName } from "@lando/sdk/secrets";
+import {
+  collectPublicCredentialValues,
+  isSecretEnvName,
+  isSecretStructuralName,
+  isTokenCountField,
+} from "@lando/sdk/secrets";
 import { Effect } from "effect";
 import { prepareOverlay } from "./pipeline/prepare.ts";
 import { type LandofileProvenance, type SourceDocument, emptyProvenance } from "./provenance.ts";
@@ -120,8 +125,9 @@ export function* sensitiveLandofileOccurrences(
     for (const [index, entry] of document.entries()) {
       if (isEnvMap(path) && typeof entry === "string") {
         const equals = entry.indexOf("=");
-        if (equals >= 0 && isSecretEnvName(entry.slice(0, equals)))
-          yield { path: [...path, index], value: entry.slice(equals + 1) };
+        const name = entry.slice(0, Math.max(equals, 0));
+        const value = entry.slice(equals + 1);
+        if (isSecretEnvName(name) && !isTokenCountField(name, value)) yield { path: [...path, index], value };
       } else yield* sensitiveLandofileOccurrences(entry, [...path, index]);
     }
     return;
@@ -135,7 +141,7 @@ export function* sensitiveLandofileOccurrences(
   const key = path.at(-1);
   if (typeof key !== "string") return;
   const sensitive = isEnvMap(path.slice(0, -1)) ? isSecretEnvName(key) : isSecretStructuralName(key);
-  if (sensitive) yield { path, value: String(document) };
+  if (sensitive && !isTokenCountField(key, document)) yield { path, value: String(document) };
 }
 
 export const committedSensitiveLiterals = (

@@ -300,6 +300,13 @@ describe("live channel piece-cap boundary splits (#2995)", () => {
       suffix: ',"password": hunter2sekret}\n',
     },
     { label: "colon-quoted cut after colon", prefixLen: 65_525, suffix: ' password: "hunter2sekret" done\n' },
+    { label: "flag cut before its value", prefixLen: 65_524, suffix: " --password hunter2sekret done\n" },
+    { label: "flag cut inside its value", prefixLen: 65_518, suffix: " --password hunter2sekret done\n" },
+    {
+      label: "vendor token straddling the 64 KiB cap",
+      prefixLen: 65_510,
+      suffix: ` pushed ghp_${"aB1".repeat(10)}hunter2sekret done\n`,
+    },
     { label: "Bearer cut inside introducer", prefixLen: 65_532, suffix: " Bearer hunter2sekret done\n" },
     {
       label: "Bearer cut after prose-like prefix",

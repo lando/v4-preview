@@ -393,6 +393,29 @@ test("withholds all diagnostics of a failing sensitive var", async () => {
   expect(JSON.stringify(result)).not.toContain("unknown-secret");
 });
 
+test("only a var whose name counts tokens shows why it failed", async () => {
+  const failed = async (name: string, sensitive?: true) =>
+    JSON.stringify(
+      await run({
+        service: ":host",
+        cmd: "echo body",
+        vars: {
+          [name]: {
+            sh: "printf unknown-secret 1>&2; exit 7",
+            ...(sensitive === undefined ? {} : { sensitive }),
+          },
+        },
+      }),
+    );
+  expect(await failed("MAX_TOKENS")).toContain("unknown-secret");
+  expect(await failed("MAX_TOKENS", true)).not.toContain("unknown-secret");
+  for (const name of ["github-tokens", "refresh-tokens", "session-tokens", "NPM_TOKENS"]) {
+    const failure = await failed(name);
+    expect(failure).toContain("withheld");
+    expect(failure).not.toContain("unknown-secret");
+  }
+});
+
 test("cancels an endless producer when stdout crosses 64 KiB", async () => {
   const result = await run({
     service: ":host",

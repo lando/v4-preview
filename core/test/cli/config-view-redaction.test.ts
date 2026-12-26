@@ -4,13 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { config } from "@lando/engine/operations/config";
 import { GlobalConfigSources } from "@lando/engine/services/config";
+import { RedactionService } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { GlobalConfig } from "@lando/sdk/schema";
-import { Layer, Schema } from "effect";
+import { createRedactor } from "@lando/sdk/secrets";
+import { Effect, Layer, Schema } from "effect";
 import { metaConfigSpec } from "../../src/cli/command-specs/meta-basic.ts";
 import { renderAppConfigResult } from "../../src/cli/commands/app-config.ts";
 import { renderConfigResult } from "../../src/cli/commands/config.ts";
-import { configRedactionTokens } from "../../src/cli/commands/config-redaction.ts";
+import { configRedactionTokens, withMaskedSelection } from "../../src/cli/commands/config-redaction.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 
 const secret = "canary-config-opaque-value-626";
@@ -241,6 +243,9 @@ test("a host without an output boundary gets config text and panels masked", () 
 
   const named = { app: "demo", sources: [], subcommand: "get" as const, key: "x-data.tokens[0].id" };
   expect(renderAppConfigResult({ ...named, source: "resolved", value: 80_000_001 })).toBe("[redacted]");
+  expect(renderAppConfigResult({ ...named, key: "x-data.tokens", source: "resolved", value: 4096 })).toBe(
+    "4096",
+  );
   const layer = { layer: "canonical" as const, file: ".lando.yml", form: "yaml" as const };
   const raw = {
     ...named,
@@ -262,4 +267,84 @@ test("a host without an output boundary gets config text and panels masked", () 
   expect(panel).toContain("uses [redacted]");
   expect(panel).toContain("platform");
   expect(panel).not.toContain(canary);
+});
+
+test("a count of tokens stays readable in a config view and collects no value", () => {
+  const environment = { MAX_TOKENS: "128000", ACCESS_TOKEN: "128001" };
+  expect(configRedactionTokens({ config: { services: { web: { environment } } } })).toEqual(["128001"]);
+  expect(configRedactionTokens({ key: "services.web.environment.MAX_TOKENS", value: "128000" })).toEqual([]);
+  expect(configRedactionTokens({ key: "services.web.environment.ACCESS_TOKEN", value: "128001" })).toEqual([
+    "128001",
+  ]);
+  expect(configRedactionTokens({ key: "plugin.tokens", value: { main: "128002" } })).toEqual(["128002"]);
+});
+
+test("a registered number under a count of tokens is masked in every config view", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-count-redaction-"));
+  try {
+    await writeFile(
+      join(root, "config.yml"),
+      "pluginConfig:\n  model:\n    maxTokens: 128000\n    max_tokens: 7\n",
+    );
+    for (const key of [undefined, "pluginConfig.model", "pluginConfig.model.maxTokens"]) {
+      for (const resultFormat of ["json", "text"] as const) {
+        const io = createBufferedRendererIO();
+        const selected = {
+          source: "raw" as const,
+          ...(key === undefined ? {} : { subcommand: "get" as const, key }),
+        };
+        await runWithRendererHandling(
+          Effect.gen(function* () {
+            yield* (yield* RedactionService).registerValues(["128000"]);
+            return yield* config(selected);
+          }).pipe(withMaskedSelection),
+          {
+            // The boundary replaces this service with its own.
+            runtime: Layer.merge(
+              Layer.succeed(GlobalConfigSources, {
+                env: {},
+                rootOverrides: { userConfRoot: root },
+                sources: { user: true, env: false },
+              }),
+              RedactionService.layer,
+            ),
+            rendererMode: "plain",
+            resultFormat,
+            resultSchema: metaConfigSpec.resultSchema,
+            redactionTokens: configRedactionTokens,
+            render: renderConfigResult,
+            io,
+            formatError: ({ error }) => String(error),
+            setExitCode: (code) => expect(code).toBe(0),
+          },
+        );
+        expect(io.stdout()).toContain("[redacted]");
+        expect(io.stdout()).not.toContain("128000");
+        if (key !== "pluginConfig.model.maxTokens") expect(io.stdout()).toContain("7");
+      }
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a host's redactor decides whether a selected count of tokens is readable", () => {
+  const result = {
+    app: "demo",
+    sources: [],
+    subcommand: "get" as const,
+    key: "x-data.tokens",
+    source: "resolved" as const,
+  };
+  const { redactString } = createRedactor("secrets", { values: ["128000"] });
+  const ctx = {
+    mode: "plain",
+    format: "text",
+    columns: 80,
+    isTTY: false,
+    colorMode: "never",
+    redact: redactString,
+  } as const;
+  expect(renderAppConfigResult({ ...result, value: 128_000 }, "table", ctx)).toBe("[redacted]");
+  expect(renderAppConfigResult({ ...result, value: 4096 }, "table", ctx)).toBe("4096");
 });

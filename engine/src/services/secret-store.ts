@@ -1,6 +1,5 @@
-import { DEFAULT_SECRET_ENV_PREFIX } from "@lando/redaction/service";
 import { SecretNotFoundError, SecretReferenceInvalidError } from "@lando/sdk/errors";
-import { parseSecretReference } from "@lando/sdk/secrets";
+import { DEFAULT_SECRET_ENV_PREFIX, parseSecretReference } from "@lando/sdk/secrets";
 import { SecretStore } from "@lando/sdk/services";
 import { type Context, Effect, Layer, Result } from "effect";
 import { resolveScopedHostEnv } from "./host-execution-context.ts";
