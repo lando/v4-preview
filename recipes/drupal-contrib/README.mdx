@@ -68,8 +68,9 @@ for example `drupal: "12"`.
 
 Drupal 12 needs PHP 8.5 or newer, which is the recipe default. Pass
 `--answer=drupal=12`. With PostgreSQL it needs version 18 or newer, so
-it rejects the `postgres:16` and `postgres:17` choices. `lando phpunit` doesn't run on Drupal 12 yet.
-Follow [issue #3596](https://github.com/lando/v4-preview/issues/3596).
+it rejects the `postgres:16` and `postgres:17` choices. Init rejects incompatible
+PHP or PostgreSQL answers before writing `.lando.yml`. `lando phpunit` doesn't
+run on Drupal 12 yet. Follow [issue #3596](https://github.com/lando/v4-preview/issues/3596).
 
 This example keeps Drupal 11 on its 11.4 minor:
 

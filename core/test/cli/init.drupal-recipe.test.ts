@@ -137,7 +137,7 @@ describe("lando init Drupal recipe", () => {
     });
   });
 
-  test("accepts Drupal 12 with PHP 8.4 at init", async () => {
+  test("rejects Drupal 12 with PHP 8.4 at init without writing a Landofile", async () => {
     await withTempDir(async (dir) => {
       const result = await run(
         [
@@ -156,13 +156,38 @@ describe("lando init Drupal recipe", () => {
         { LANDO_USER_DATA_ROOT: join(dir, "lando-data") },
       );
 
-      expect(result.exitCode).toBe(0);
-      const output = JSON.parse(result.stdout) as { ok: boolean; result: { messages: string[] } };
-      expect(output.ok).toBe(true);
-      expect(output.result.messages).toContainEqual(expect.stringContaining("recipe.options.php"));
-      const landofile = await Bun.file(join(dir, "drupal-12-php84", ".lando.yml")).text();
-      expect(landofile).toContain("lando-drupal-scaffold {{ recipe.drupal }}");
-      expect(landofile).toMatch(/drupal:\s*["']?12["']?/);
+      expect(result.exitCode).not.toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({ ok: false });
+      expect(result.stdout).toContain("PromptValidationError");
+      expect(result.stdout).toContain("Drupal 12 needs PHP 8.5 or newer.");
+      expect(await Bun.file(join(dir, "drupal-12-php84", ".lando.yml")).exists()).toBe(false);
+    });
+  });
+
+  test("rejects Drupal 11 with PHP 8.2 at init without writing a Landofile", async () => {
+    await withTempDir(async (dir) => {
+      const result = await run(
+        [
+          process.execPath,
+          cliEntry,
+          "--format=json",
+          "init",
+          "drupal-11-php82",
+          "--recipe=drupal",
+          "--no-interactive",
+          "--answer=name=drupal-11-php82",
+          "--answer=drupal=11",
+          "--answer=php=8.2",
+        ],
+        dir,
+        { LANDO_USER_DATA_ROOT: join(dir, "lando-data") },
+      );
+
+      expect(result.exitCode).not.toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({ ok: false });
+      expect(result.stdout).toContain("PromptValidationError");
+      expect(result.stdout).toContain("Drupal 11 needs PHP 8.3 or newer.");
+      expect(await Bun.file(join(dir, "drupal-11-php82", ".lando.yml")).exists()).toBe(false);
     });
   });
 
@@ -195,7 +220,7 @@ describe("lando init Drupal recipe", () => {
     });
   });
 
-  test("emits both PostgreSQL and PHPUnit notices when Drupal 12 opts into testing on postgres:16", async () => {
+  test("rejects Drupal 12 on postgres:16 at init without writing a Landofile", async () => {
     await withTempDir(async (dir) => {
       const result = await run(
         [
@@ -216,10 +241,37 @@ describe("lando init Drupal recipe", () => {
         { LANDO_USER_DATA_ROOT: join(dir, "lando-data") },
       );
 
+      expect(result.exitCode).not.toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({ ok: false });
+      expect(result.stdout).toContain("PromptValidationError");
+      expect(result.stdout).toContain("Drupal 12 needs PostgreSQL 18 or newer.");
+      expect(await Bun.file(join(dir, "drupal-12-pg16", ".lando.yml")).exists()).toBe(false);
+    });
+  });
+
+  test("emits the PHPUnit notice when Drupal 12 opts into testing on postgres:18", async () => {
+    await withTempDir(async (dir) => {
+      const result = await run(
+        [
+          process.execPath,
+          cliEntry,
+          "--format=json",
+          "init",
+          "drupal-12-pg18-testing",
+          "--recipe=drupal",
+          "--no-interactive",
+          "--answer=name=drupal-12-pg18-testing",
+          "--answer=drupal=12",
+          "--answer=database=postgres:18",
+          "--answer=testing=true",
+        ],
+        dir,
+        { LANDO_USER_DATA_ROOT: join(dir, "lando-data") },
+      );
+
       expect(result.exitCode).toBe(0);
       const output = JSON.parse(result.stdout) as { ok: boolean; result: { messages: string[] } };
       expect(output.ok).toBe(true);
-      expect(output.result.messages).toContainEqual(expect.stringContaining("postgres:18"));
       expect(output.result.messages).toContainEqual(
         expect.stringContaining("https://github.com/lando/v4-preview/issues/3596"),
       );
