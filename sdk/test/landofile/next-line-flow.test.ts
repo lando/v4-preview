@@ -119,7 +119,11 @@ describe("next-line Landofile flow collections", () => {
     failure(`value:\n  ${child}\n`);
   });
 
-  test.each(["[]\n", "{}\n", "- []\n"])("keeps root mappings required for %j", (content) => {
+  test("accepts an empty flow mapping at the root", () => {
+    expect(parse("{}\n")).toEqual({});
+  });
+
+  test.each(["[]\n", "- []\n"])("rejects a root sequence in %j", (content) => {
     failure(content);
   });
 
