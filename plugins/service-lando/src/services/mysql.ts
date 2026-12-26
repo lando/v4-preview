@@ -225,13 +225,7 @@ export const mysqlServiceType: ServiceType = {
           environment: { ...input.service.environment, ...familyEnvFor("mysql", creds) },
         },
         logSources: MYSQL_LOG_SOURCES,
-        features: [
-          databaseVersionFeature("mysql", {
-            id: MYSQL_FEATURE_ID,
-            service: input.service,
-            image: input.service.image ?? DEFAULT_IMAGE,
-          }),
-        ],
+        features: [databaseVersionFeature("mysql", MYSQL_FEATURE_ID)],
         tooling: mysqlToolingForConnection(ServiceName.make(input.name), { family: "mysql", creds, port }),
         ...(clientVersionMetadata === undefined ? {} : { metadata: clientVersionMetadata }),
       };

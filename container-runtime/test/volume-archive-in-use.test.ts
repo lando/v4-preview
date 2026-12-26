@@ -26,7 +26,7 @@ const helper = container("lando-helper", "running", {
 });
 
 const run = async (
-  operation: "exportVolume" | "importVolume" | "snapshotVolume" | "restoreVolume",
+  operation: (typeof operations)[number],
   list: { readonly status: number; readonly body: string },
   exitCode: number,
 ) => {
@@ -40,14 +40,16 @@ const run = async (
   const plane = makeProviderDataPlane({
     providerId: "lando",
     api: engine.api,
-    capabilities: { volumeSnapshot: "native", volumeArchive: true },
+    capabilities: { volumeSnapshot: "native", volumeArchive: true, volumeSubpath: true },
     redactor: identityRedactor,
     pullHelperImage: (ref) => Effect.succeed({ ref, digest: dataHelperImage.digest }),
   });
-  const operations = {
+  const runs = {
     exportVolume: () => Stream.runDrain(plane.exportVolume(volume)),
     importVolume: () =>
       plane.importVolume({ target: volume, archive: Stream.make(archive), beforeCommit: Effect.void }),
+    "importVolume with a fill": () =>
+      plane.importVolume({ target: volume, fill: () => Effect.void, beforeCommit: Effect.void }),
     snapshotVolume: () => Effect.asVoid(plane.snapshotVolume({ volume })),
     restoreVolume: () =>
       plane.restoreVolume({
@@ -62,7 +64,7 @@ const run = async (
         },
       }),
   };
-  const exit = await Effect.runPromiseExit(Effect.scoped(operations[operation]()));
+  const exit = await Effect.runPromiseExit(Effect.scoped(runs[operation]()));
   return {
     error: Exit.isFailure(exit) ? failureOutcomeFromCause(exit.cause).error : undefined,
     volumeLists: engine.requests.filter(
@@ -76,7 +78,13 @@ const run = async (
 };
 const listed = (...containers: unknown[]) => ({ status: 200, body: JSON.stringify(containers) });
 
-const operations = ["exportVolume", "importVolume", "snapshotVolume", "restoreVolume"] as const;
+const operations = [
+  "exportVolume",
+  "importVolume",
+  "importVolume with a fill",
+  "snapshotVolume",
+  "restoreVolume",
+] as const;
 
 test.each(operations)("%s names who keeps it from finishing an earlier restore", async (operation) => {
   const users = listed(
@@ -88,10 +96,10 @@ test.each(operations)("%s names who keeps it from finishing an earlier restore",
   const { error, volumeLists } = await run(operation, users, VOLUME_ARCHIVE_SWAP_HELD_EXIT);
   expect(error).toMatchObject({
     _tag: "VolumeOperationError",
-    operation,
+    operation: operation.replace(" with a fill", ""),
     store: "data",
     message:
-      "An earlier restore or import of volume data was cut short, and jobs and web are using the volume.",
+      "An earlier restore, import, or upgrade of volume data was cut short, and jobs and web are using the volume.",
     remediation: "Stop jobs and web, then retry.",
   });
   expect(volumeLists).toBe(1);

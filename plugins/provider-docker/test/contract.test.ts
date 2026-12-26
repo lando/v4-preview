@@ -20,7 +20,9 @@ import { installSecretFileArchives } from "@lando/container-runtime/testing/secr
 import {
   inspectNamedVolumeBinds,
   makeVolumeArchiveFakeState,
+  volumeArchiveFakeFill,
   volumeArchiveFakeReadsStdin,
+  volumeArchiveFakeRefusesMount,
   volumeArchiveFakeStart,
   volumeArchiveFakeStdin,
 } from "@lando/container-runtime/testing/volume-archive-fake";
@@ -557,6 +559,8 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
         }
         if (request.path.startsWith("/containers/create?name=")) {
           const name = decodeURIComponent(request.path.slice("/containers/create?name=".length));
+          if (volumeArchiveFakeRefusesMount(volumeArchive, request.body))
+            return { status: 500, body: JSON.stringify({ message: "no such file or directory" }) };
           const createBody = request.body as { Cmd?: ReadonlyArray<string> } | undefined;
           let resolveStdin: (() => void) | undefined;
           const stdinDone = volumeArchiveFakeReadsStdin(createBody?.Cmd ?? [])
@@ -773,6 +777,8 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
             const volume = body?.HostConfig?.Binds?.[0]?.split(":")[0];
             const stdinBytes =
               request.stdin === undefined ? undefined : await collectAsyncBytes(request.stdin);
+            if (stdinBytes !== undefined)
+              volumeArchiveFakeFill({ state: volumeArchive, create: container?.body, bytes: stdinBytes });
             if (volume !== undefined && stdinBytes !== undefined) {
               if (body?.Cmd?.join(" ") === "sh -c cat > /data/payload") {
                 volumes.set(volume, stdinBytes);
@@ -1195,7 +1201,7 @@ describe("provider-docker RuntimeProvider contract", () => {
     ).toEqual(["cache-data:/data"]);
   });
 
-  test("runs the provider data-plane contract through the Docker Engine API", async () => {
+  test.each(["1.43", "1.45"])("runs the provider data-plane contract at Docker API %s", async (version) => {
     const fake = makeDataPlaneFakeApi();
     const appliedPlanState = makePluginStateStore(
       makeTestStateStore().service,
@@ -1206,7 +1212,12 @@ describe("provider-docker RuntimeProvider contract", () => {
     await Effect.runPromise(
       runProviderDataPlaneContract({
         providerName: "docker",
-        factory: () => makeRuntimeProvider({ platform: "linux", dockerApi: fake.api, appliedPlanState }),
+        factory: () =>
+          makeRuntimeProvider({
+            platform: "linux",
+            dockerApi: { ...fake.api, requestApiVersion: () => version },
+            appliedPlanState,
+          }),
         observations: {
           usedNativeServiceFileCopy: () =>
             fake.calls.some(

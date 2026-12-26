@@ -27,7 +27,7 @@ import { warnStaleSecretFiles } from "./stale-secret-files.ts";
 import { flushFileSyncSessions } from "./start-file-sync.ts";
 import { withApplyProgress } from "./start-progress-phases.ts";
 import type { ResetApplyOptions } from "./storage-reset-execution.ts";
-import type { PrepareUpgrade } from "./upgrade-restore-points.ts";
+import type { OpenData, PrepareUpgrade } from "./upgrade-restore-points.ts";
 
 type Applied = Effect.Success<ReturnType<typeof applyActivation>>;
 type Start = {
@@ -39,6 +39,7 @@ type Launch<E, R, RetireR> = Pick<
   ActivationApply<never, never>,
   "plan" | "provider" | "certificates" | "previousPlan" | "routeUrls" | "reconcile" | "environment" | "signal"
 > & {
+  readonly openData: OpenData;
   readonly waves: Waves;
   readonly prepareGpgHome: (applied: AppPlanBase) => Effect.Effect<void, GpgAgentTransportError>;
   readonly landofileRouter?: RouterConfig;
@@ -186,6 +187,7 @@ export const activateUserServices = Effect.fn("AppOperation.activateUserServices
           ...(environment === undefined ? {} : { environment }),
           ...(signal === undefined ? {} : { signal }),
           beforeApply,
+          openData: input.openData,
           ...reset,
           ...(reset === undefined || pending === undefined
             ? {}

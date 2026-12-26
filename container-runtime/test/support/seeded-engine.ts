@@ -27,6 +27,8 @@ export interface Seed {
   readonly held?: string;
   readonly without?: string;
   readonly image?: string;
+  /** The id of the image it runs. */
+  readonly imageId?: string;
 }
 
 /** A fake engine that already has containers of `plan`. */
@@ -38,13 +40,14 @@ export const seededEngine = (plan: AppPlan, seeds: ReadonlyArray<Seed>) => {
       .map(({ name }) => serviceContainerName(plan, name)),
   );
   engine.assets.images.set("fixture", { Id: "sha256:image", Size: 1, Config: { Labels: {} } });
-  for (const { service: seeded, status = "running", exitCode, held, without, image } of seeds) {
+  for (const { service: seeded, status = "running", exitCode, held, without, image, imageId } of seeds) {
     const name = serviceContainerName(plan, seeded.name);
     const { [without ?? ""]: _omitted, ...labels } = commonContainerLabels(plan, seeded);
     engine.seedContainer(name, { Image: image ?? "fixture", Labels: labels });
     const container = engine.containers.get(name);
     if (container === undefined) throw new TypeError(`Missing ${name}`);
     container.status = status;
+    if (imageId !== undefined) container.imageId = imageId;
     if (exitCode !== undefined) Object.assign(container.behavior, { exitCode });
     if (held !== undefined)
       container.archives.set("//seeded", tarOf(seeded.secretFiles?.[0]?.target ?? "", held));

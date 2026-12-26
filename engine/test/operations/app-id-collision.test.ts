@@ -29,9 +29,10 @@ import { startApp } from "../../src/operations/start.ts";
 import { haltAppRuntime } from "../../src/operations/stop.ts";
 import { resetAppStorage } from "../../src/operations/storage-reset-app.ts";
 import { readAppDataIdentity, recordAppDataIdentity } from "../../src/planner/data-identity.ts";
+import { unstamped, versionedPlan } from "./data-version-support.ts";
 import { landofileNamed } from "./landofile-name-support.ts";
 import { changedPlan, rotationHarness, targetFor } from "./start-file-sync-rotation-support.ts";
-import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
+import { harnessCapabilities, makeHarness, plan, web } from "./start-progress-topology-support.ts";
 import { resetProvider } from "./storage-reset-app-support.ts";
 
 const base = makeProcessTestDir("lando-id-collision-");
@@ -148,6 +149,11 @@ const collide = async (options: {
         if (mutations.length === 0) listsBeforeFirstEvent += 1;
         return provider.list(filter);
       },
+      capabilities: { ...harnessCapabilities, artifactPull: true },
+      pullArtifact: (spec) => {
+        if (spec.policy !== "never") mutations.push(`pull ${spec.ref}`);
+        return provider.pullArtifact(spec);
+      },
     },
   });
   const run = <A, E>(
@@ -223,6 +229,22 @@ test.each(
   expect(await app.engineState()).toEqual(app.before);
   expect(await app.dataIdentity()).toBeNull();
 });
+
+test.each(Object.keys(operations) as Operation[])(
+  "%s refuses a taken name before it downloads a database image",
+  async (operation) => {
+    const parent = workspace();
+    const owner = appPlan({ root: directory(parent, "shop") });
+    const mine = appPlan({ root: directory(parent, "shop-feature") });
+    const database = unstamped(versionedPlan(mine, web, "11.8"));
+    const app = await collide({ mine: database, owner, named: { name: "shop" } });
+
+    const error = await app.run(Effect.flip(operations[operation](app.target)));
+
+    expect(error).toBeInstanceOf(AppIdCollisionError);
+    expect(app.mutations).toEqual([]);
+  },
+);
 
 test.each(
   (["start", "restart", "rebuild"] as const).flatMap((operation) =>

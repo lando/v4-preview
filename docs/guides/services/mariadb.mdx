@@ -342,30 +342,36 @@ Changing the MariaDB version keeps the data volume. Lando sets `MARIADB_AUTO_UPG
 
 On later starts with the same version, the image skips the upgrade. To stop the image from running `mariadb-upgrade` automatically, override Lando's default with `MARIADB_AUTO_UPGRADE: "0"` under the service's `environment:`. If you run `lando start --format=json` for the upgrade, the final result's `dataVersionChanges[0].restorePoint` identifies the snapshot. The transition itself doesn't prove that the image rewrote any files. An unchanged version record doesn't prove a downgrade is safe.
 
+Lando reads the server version from the image it pulled, not from the tag. A tag that names no version, such as `image: mariadb:latest` or `mariadb:lts`, gets the same check and the same restore point. So does a digest, or a copy of the image on your registry mirror. The version comes from the image's `MARIADB_VERSION` variable, which the official image sets. If an image doesn't set it, Lando can't compare the image with your data: it warns with `LANDO_DATABASE_VERSION_UNVERIFIED`, saves no restore point, and starts the service. An image you build from a Dockerfile based on the official image gets the same restore point: Lando reads the version once the image is built.
+
 Use `--no-snapshot` only if you have another backup or accept upgrading without one. Automatic retention leaves [upgrade restore points](../tooling/db-import-export.mdx#restore-points-before-version-upgrades) in place. Use `lando db:snapshots:prune --recovery` to remove them.
 
 ## Go back to the old version
 
-List the restore points for `db` and note the ID of the `upgrade` point for 10.11:
-
-```sh
-lando db:snapshots --service db
-```
-
-If the point is listed as unverified, see [how to restore an unverified point](../tooling/db-import-export.mdx#restore-points-before-version-upgrades) before continuing.
-
-Pin the old series and restore the point. Replace `<id>` with the ID from the list. Restoring replaces the current database files, including changes made since the upgrade.
+Set the old version and start the app:
 
 ```sh
 lando app:config:set services.db.type mariadb:10.11
-lando db:restore <id> --service db
 lando start
+```
+
+MariaDB 10.11 can't open data from a newer version, so Lando offers the restore point it saved before the upgrade and asks whether to go back to it. Answer `y`. Lando restores the point, saves the newer data as an undo point, and starts the app on 10.11. Rows you added after the upgrade are gone from the running database. They stay in the undo point, and the output prints its ID with the commands that return to it. Check the result:
+
+```sh
 lando mariadb -N -e 'SELECT VERSION()'
 ```
 
-`db:restore` leaves the database stopped, and `lando start` brings it up on 10.11. Check that the server reports 10.11 and that your app can read the recovered data. The restore also saves the newer data it replaced and prints the commands that [undo the restore](../tooling/db-import-export.mdx#restore-points-before-version-upgrades). To keep the upgraded data instead, restore the newer `type:` or your previous `image:` without running `db:restore`.
+If you answer `n`, nothing changes and the start fails with `ServiceDataVersionError`. To keep the upgraded data, set the newer `type:` or your previous `image:` again and run `lando start`.
 
-If you run `lando start` on the old series before restoring, Lando refuses with `ServiceDataVersionError`, leaves the newer data untouched, and names the restore point to use. You get the same refusal when the database is stopped or its container is gone, for example after `lando destroy --keep-data`. Listing and restoring the point work in that state too, so you don't need a running database first.
+Lando can't ask in a script, in CI, or with `--no-interactive` or `--format=json`. It refuses with the same error instead, leaves the newer data untouched, and prints the command that approves the restore:
+
+```sh
+lando start --restore-point <id>
+```
+
+`<id>` is the restore point's ID. The error names it, `lando db:snapshots --service db` lists it with the reason `upgrade`, and `--format=json` puts it in `error.restorePoint`. See [the fields of a refused start](../tooling/db-import-export.mdx#go-back-to-a-restore-point). `lando restart` and `lando rebuild` take the same flag. `--yes` doesn't approve a restore.
+
+You get the same offer when the database is stopped or its container is gone, for example after `lando destroy --keep-data`. `lando start` doesn't offer a point that `lando db:snapshots` lists as unverified. See [how to restore an unverified point](../tooling/db-import-export.mdx#restore-points-before-version-upgrades).
 
 If Lando can't check the version of the data, it warns with `LANDO_DATABASE_VERSION_UNVERIFIED`. When your app last used an older version, Lando still saves a restore point first, marked as unverified if the version stays unknown, and refuses to start if it can't save one. If it refuses because the database's container keeps restarting, run `lando stop --service db`, then retry. Without a known older version, Lando continues. The official image's Lando launcher still checks the files before starting MariaDB, and that refusal appears as `ServiceNotReadyError` (or `ServiceStartError` when a dependent service is blocked). A custom `command:`, `entrypoint:`, or `build:` skips the launcher check.
 
@@ -399,29 +405,32 @@ Other services keep their data. See [Give one service fresh storage](../tutorial
     <Step name="cleanup"><Cleanup /><Run command="lando destroy -y --volumes" /></Step>
   </Scenario>
 
-  <Scenario id="upgrade-rollback" layer="e2e" timeout={600000} render={false} reason="Restore a named upgrade point on an older desired series">
+  <Scenario id="upgrade-rollback" layer="e2e" timeout={600000} render={false} reason="An upgrade to mariadb:latest keeps the data and saves a restore point, the older version is refused with the restore point's fields, and start --restore-point goes back to it (#2837, #4056)">
     <Step name="upgrade">
       <UseFixture name="mariadb-pinned" />
       <Run command="lando start" />
       <Verify command="lando exec db -- printenv MARIADB_AUTO_UPGRADE" expect={{ stdout: { regex: "^1\\s*$" } }} />
       <Run command={`lando mariadb -e "CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('still here');"`} />
-      <Run command="lando app:config:set services.db.type mariadb:11.4" />
+      <Run command="lando app:config:set services.db.image mariadb:latest" />
       <Run command='lando app:config:set events.post-restart "[\"exit 7\"]"' />
       <Verify command="lando restart --format=json" expectExit={1} expect={{ stdout: { regex: '"error":\\{"_tag":"LandofileEventStepFailedError"[^\\n]*"context":\\{"restorePointIds":\\["[a-f0-9-]{36}"\\]\\}' } }} />
       <Run command="lando app:config:unset events.post-restart" />
-      <Verify command="lando exec db -- cat /var/lib/mysql/mariadb_upgrade_info" expect={{ stdout: { regex: "^11[.]4[.]" } }} />
+      <Verify command="lando exec db -- cat /var/lib/mysql/mariadb_upgrade_info" expect={{ stdout: { regex: "^(?!10[.]11[.])\\d+[.]\\d+[.]" } }} />
+      <Verify command="lando mariadb -N -e 'SELECT body FROM notes'" expect={{ stdout: { regex: "still here" } }} />
+      <Run command={`lando mariadb -e "INSERT INTO notes VALUES ('added after the upgrade');"`} />
       <Verify command="lando db:snapshots --service db --format=json" expect={{ stdout: { regex: '"recoveryReason":"upgrade"' } }} />
       <Run command="lando db:snapshots --service db --format=json" capture={{ name: "restoreId", json: "snapshots.0.id" }} />
     </Step>
     <Step name="refused">
-      <Run command="lando app:config:set services.db.type mariadb:10.11" />
-      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceDataVersionError")(?=.*"direction":"downgrade")(?=.*lando db:restore [a-f0-9-]{36} --service db)' } }} />
+      <Run command="lando app:config:set services.db.image mariadb:10.11" />
+      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceDataVersionError")(?=.*"direction":"downgrade","dataVersion":"(?!10[.]11")\\d+[.]\\d+","imageVersion":"10[.]11")(?=.*"restorePoint":\\{"id":"[a-f0-9-]{36}","createdAt":"[0-9T:.-]+Z","label":"MariaDB","series":"10[.]11","command":"lando start --restore-point [a-f0-9-]{36}"\\})' } }} />
+      <Verify command="lando mariadb -N -e 'SELECT body FROM notes'" expect={{ stdout: { regex: "added after the upgrade" } }} />
     </Step>
-    <Step name="roll-back">
-      <Verify command="lando db:restore {{capture:restoreId}} --service db --yes --format=json" expect={{ stdout: { regex: '"nextStep":"Run `lando start`' } }} />
-      <Run command="lando start" />
+    <Step name="go-back">
+      <Verify command="lando start --restore-point {{capture:restoreId}} --format=json" expect={{ stdout: { regex: '"dataVersionChanges":\\[\\{"service":"db","from":"\\d+[.]\\d+","to":"10[.]11","restorePoint":"[a-f0-9-]{36}"\\}\\]' } }} />
       <Verify command="lando mariadb -N -e 'SELECT VERSION()'" expect={{ stdout: { regex: "^10[.]11[.]" } }} />
-      <Verify command="lando mariadb -N -e 'SELECT body FROM notes'" expect={{ stdout: { regex: "still here" } }} />
+      <Verify command="lando mariadb -N -e 'SELECT body FROM notes'" expect={{ stdout: { regex: "still here", not: { regex: "added after the upgrade" } } }} />
+      <Verify command="lando db:snapshots --service db --format=json" expect={{ stdout: { regex: '"recoveryReason":"restore"' } }} />
     </Step>
     <Step name="prune">
       <Verify command="lando db:snapshots --service db --format=json" expect={{ stdout: { regex: '"recoveryReason":"upgrade"' } }} />

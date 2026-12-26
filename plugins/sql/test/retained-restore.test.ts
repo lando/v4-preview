@@ -48,6 +48,7 @@ import {
   makeServicePlanFixture,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
+import { databaseMigrationUnsettled } from "@lando/state-store/database-migration";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as DiskStateStore from "@lando/state-store/service";
 import { requireExclusiveVolumeLock, withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
@@ -178,6 +179,7 @@ const makePlan = (
       ? {
           ...contract,
           series: {
+            imageId: "sha256:unversioned",
             depth: contract.series.depth,
             records: contract.series.records,
             upgrade: contract.series.upgrade,
@@ -295,6 +297,28 @@ const makePlan = (
   });
 };
 
+/** The plan before anyone read the version of its database image, which a Dockerfile may still have to build. */
+const readingImage = (plan: ReturnType<typeof makePlan>, built: boolean): ReturnType<typeof makePlan> => {
+  const service = plan.services[serviceName];
+  if (service?.dataVersion?.series === undefined) throw new Error("fixture requires a version contract");
+  const { image: _unread, ...series } = service.dataVersion.series;
+  return makeExecutableAppPlanFixture({
+    ...plan,
+    services: {
+      ...plan.services,
+      [serviceName]: {
+        ...service,
+        ...(built ? { artifact: { kind: "build" as const, context: plan.root } } : {}),
+        dataVersion: {
+          ...service.dataVersion,
+          series: { ...series, imageVersion: { env: "PG_MAJOR", pattern: "^(\\d+)" } },
+        },
+      },
+    },
+    primaryService: plan.primaryService,
+  });
+};
+
 const makeVolumeLocator = (
   plan: ReturnType<typeof makePlan>,
   options: {
@@ -342,6 +366,10 @@ const makeHarness = async (
     /** The Landofile's own `image:`. The plan carries an image either way. */
     readonly authoredImage?: string;
     readonly appliedSeries?: string;
+    /** The Landofile builds the database image from a Dockerfile, so no plan states its version. */
+    readonly built?: boolean;
+    /** What the image states about its version, or why it can't be read. Undefined: nothing. */
+    readonly image?: { readonly PG_MAJOR?: string } | ProviderUnavailableError;
     readonly onDiskRecord?: string;
     readonly generation?: string;
     readonly volumePresence?: "present" | "absent";
@@ -369,7 +397,11 @@ const makeHarness = async (
     userCacheRoot: join(root, "cache"),
     env: {},
   });
-  const stateStore = await Effect.runPromise(StateStore.pipe(Effect.provide(DiskStateStore.layer)));
+  const stateStore = await Effect.runPromise(
+    StateStore.pipe(
+      Effect.provide(DiskStateStore.layer.pipe(Layer.provide(Layer.succeed(PathsService, paths)))),
+    ),
+  );
   const privateFileAccess = await Effect.runPromise(
     Effect.scoped(PrivateFileAccessService.pipe(Effect.provide(PrivateFileAccessService.layer))),
   );
@@ -406,7 +438,13 @@ const makeHarness = async (
     ...(options.sharedWithService === undefined ? {} : { sharedWithService: options.sharedWithService }),
     ...(options.scheduled === undefined ? {} : { scheduled: options.scheduled }),
   };
-  let currentPlan = makePlan(root, desiredSeries, planOpts);
+  const planDesired = () => {
+    const planned = makePlan(root, desiredSeries, planOpts);
+    return options.built === true || options.image !== undefined
+      ? readingImage(planned, options.built === true)
+      : planned;
+  };
+  let currentPlan = planDesired();
   const applied =
     options.appliedSeries === undefined
       ? undefined
@@ -428,7 +466,16 @@ const makeHarness = async (
       volumeSnapshot: "native",
       volumeArchive: false,
     },
-    pullArtifact: ({ ref }) => Effect.succeed({ ref, providerId, digest: ref.slice(ref.indexOf("@") + 1) }),
+    pullArtifact: ({ ref }) => {
+      const { image } = options;
+      if (image !== undefined && "_tag" in image) return Effect.fail(image);
+      return Effect.succeed({
+        ref,
+        providerId,
+        digest: ref.slice(ref.indexOf("@") + 1),
+        ...(image === undefined ? {} : { imageId: "sha256:read", env: image }),
+      });
+    },
     inspect: () => {
       calls.push("inspect");
       return Effect.succeed({
@@ -551,18 +598,20 @@ const makeHarness = async (
     );
 
   const run = (input: DbCommandInput) => {
-    currentPlan = makePlan(root, desiredSeries, planOpts);
+    currentPlan = planDesired();
     const landofile = LoadScopedLandofile.make({
       stage: "load-scoped",
       document: Schema.decodeUnknownSync(NamedLandofile)({
         name: "sql-app",
         services: {
           database:
-            options.sqlite === undefined
-              ? options.authoredImage === undefined
-                ? { type: `${options.family ?? "mysql"}:${desiredSeries}` }
-                : { type: options.family ?? "mysql", image: options.authoredImage }
-              : { type: "php:8.3", sqlite: options.sqlite },
+            options.built === true
+              ? { type: options.family ?? "mysql", build: { context: "." } }
+              : options.sqlite === undefined
+                ? options.authoredImage === undefined
+                  ? { type: `${options.family ?? "mysql"}:${desiredSeries}` }
+                  : { type: options.family ?? "mysql", image: options.authoredImage }
+                : { type: "php:8.3", sqlite: options.sqlite },
         },
       }),
       pendingSites: [],
@@ -667,6 +716,8 @@ const makeHarness = async (
     },
     hasInterruptedRestore: async () =>
       (await Effect.runPromise(readVolumePublication(stateStore, coordinationKey))) !== null,
+    /** Whether the next start has to read the data's version. */
+    nextStartChecks: () => Effect.runPromise(databaseMigrationUnsettled(stateStore, storeName)),
     seenScopes,
     restored,
     captured,
@@ -756,9 +807,9 @@ test("restores a series snapshot with no applied plan, tags undo metadata, and r
   expect(nextSection).not.toContain("lando db:restore");
   expect(nextSection).not.toContain("lando app:config:set");
   expect(beforeNext).toContain(
-    `To undo this restore: \`lando app:config:set services.database.type mysql:8.4\`, then \`lando db:restore ${result.recoverySnapshotId} --service database --yes\`.`,
+    `To undo this restore instead, run \`lando db:restore ${result.recoverySnapshotId} --service database --yes --any-series\`.`,
   );
-  expect(beforeNext).not.toContain("Run `lando start` to start the database on the restored series.");
+  expect(beforeNext).not.toContain("Run `lando start` to start the database.");
   expect(result.nextStep).toContain("lando start");
 
   const undoList = await Effect.runPromise(
@@ -814,6 +865,47 @@ test("restores a series snapshot with an applied plan when the container is abse
   expect(h.calls).not.toContain("resume");
   expect(h.calls).not.toContain("readiness");
   expect(h.calls).not.toContain("openSession");
+});
+
+describe("what a restore leaves for the next start", () => {
+  const families = [
+    ["mysql", "MySQL", "8.0", "8.4"],
+    ["mariadb", "MariaDB", "10.11", "11.4"],
+    ["postgres", "PostgreSQL", "14", "19"],
+  ] as const;
+
+  test.each(families)("%s data of another version has to be checked", async (family, label, old, applied) => {
+    const h = await makeHarness({ family, desiredSeries: applied, appliedSeries: applied });
+    const point = await h.seedSnapshot({
+      ...seriesPoint,
+      family,
+      dataVersion: { label, series: old, source: "record" },
+    });
+    expect(await h.nextStartChecks()).toBe(false);
+    const outcome = await h.run({ action: "restore", snapshotId: point.id, anySeries: true });
+    expect(outcome._tag).toBe("Success");
+    expect(await h.nextStartChecks()).toBe(true);
+  });
+
+  test.each(families)("%s data of the applied version does not", async (family, label, _old, applied) => {
+    const h = await makeHarness({ family, desiredSeries: applied, appliedSeries: applied });
+    const point = await h.seedSnapshot({
+      ...seriesPoint,
+      family,
+      dataVersion: { label, series: applied, source: "record" },
+    });
+    const outcome = await h.run({ action: "restore", snapshotId: point.id });
+    expect(outcome._tag).toBe("Success");
+    expect(await h.nextStartChecks()).toBe(false);
+  });
+
+  test("is already there when the replacement is cut off", async () => {
+    const h = await makeHarness({ desiredSeries: "8.4", appliedSeries: "8.4", replacement: "fails" });
+    const point = await h.seedSnapshot(seriesPoint);
+    const outcome = await h.run({ action: "restore", snapshotId: point.id, anySeries: true });
+    expect(outcome._tag).toBe("Failure");
+    expect(await h.nextStartChecks()).toBe(true);
+  });
 });
 
 test("an authored image is what the undo instructions tell the user to change", async () => {
@@ -1536,7 +1628,7 @@ test("an interrupted restore that can't be settled refuses the next one until it
     failure: {
       _tag: "SqlRecoveryUnavailableError",
       message:
-        "An earlier restore or import of the database volume for database was cut short and couldn't be finished.",
+        "An earlier restore, import, or upgrade of the database volume for database was cut short and couldn't be finished.",
       reason: "Lando could not finish it: Lando's storage helper failed: No space left on device.",
       remediation: "Check that the container runtime has free disk space, then retry.",
     },
@@ -1558,4 +1650,151 @@ test("an interrupted restore that can't be settled refuses the next one until it
   h.setRepair({ exitCode: 0, stdout: "lando-volume-reconcile:finished-swap", stderr: "" });
   expect((await h.run(restore))._tag).toBe("Success");
   expect(await h.hasInterruptedRestore()).toBe(false);
+});
+
+describe("a database whose version Lando does not read from the Landofile", () => {
+  const postgresPoint = {
+    ...seriesPoint,
+    family: "postgres",
+    dataVersion: { label: "PostgreSQL", series: "16", source: "record" },
+  } as const;
+  const base = { family: "postgres", onDiskRecord: "17" } as const;
+  const unreachable = new ProviderUnavailableError({
+    providerId,
+    operation: "pullArtifact",
+    message: "registry.test did not answer.",
+    remediation: "Check the network, then retry.",
+  });
+  const refuse = async (options: Parameters<typeof makeHarness>[0]) => {
+    const h = await makeHarness({ ...base, ...options });
+    const point = await h.seedSnapshot(postgresPoint);
+    h.captured.length = 0;
+    const outcome = await h.run({ action: "restore", snapshotId: point.id });
+    expect(h.captured).toEqual([]);
+    expect(h.restored).toEqual([]);
+    return { outcome, anyway: `\`lando db:restore ${point.id} --service database --any-series\`` };
+  };
+  const restore = async (options: Parameters<typeof makeHarness>[0], input: Partial<DbCommandInput> = {}) => {
+    const h = await makeHarness({ ...base, ...options });
+    const point = await h.seedSnapshot(postgresPoint);
+    const outcome = await h.run({ action: "restore", snapshotId: point.id, ...input });
+    if (outcome._tag === "Failure") throw outcome.failure;
+    const result: DbCommandResult = outcome.success;
+    expect(result.restoredSeries).toBe("16");
+    return { h, result };
+  };
+
+  test("a Dockerfile build is refused by the version it last ran, with the flag that works", async () => {
+    const { outcome, anyway } = await refuse({ built: true, desiredSeries: "17", appliedSeries: "17" });
+    expect(outcome).toMatchObject({
+      failure: {
+        message: expect.stringContaining("holds PostgreSQL 16 data, but database last ran PostgreSQL 17."),
+        remediation: `Select PostgreSQL 16 in the Dockerfile of database, then run ${anyway}.`,
+      },
+    });
+  });
+
+  test("a Dockerfile build that last ran the snapshot's version needs no flag", async () => {
+    const { result } = await restore({
+      built: true,
+      desiredSeries: "16",
+      appliedSeries: "16",
+      onDiskRecord: "16",
+    });
+    expect(result.startCommands).toEqual(["lando start"]);
+    expect(result.undoPrerequisite).toBeUndefined();
+  });
+
+  test("a Dockerfile build whose record has no version is read from the image that ran", async () => {
+    const { result } = await restore({
+      built: true,
+      desiredSeries: "16",
+      appliedSeries: "16",
+      appliedOmitSeriesImage: true,
+      image: { PG_MAJOR: "16" },
+    });
+    expect(result.startCommands).toEqual(["lando start"]);
+  });
+
+  test("a Dockerfile build that never ran is refused with the flag", async () => {
+    const { outcome, anyway } = await refuse({ built: true, desiredSeries: "16" });
+    expect(outcome).toMatchObject({
+      failure: {
+        message: "Lando can't tell which PostgreSQL version database is set to.",
+        remediation: `The snapshot holds PostgreSQL 16 data. Check that database is set to the same version, then run ${anyway}.`,
+      },
+    });
+  });
+
+  test.each([["17"], [undefined]])(
+    "--any-series restores a Dockerfile build that last ran %s, and says to edit the Dockerfile",
+    async (appliedSeries) => {
+      const { h, result } = await restore(
+        { built: true, desiredSeries: "17", ...(appliedSeries === undefined ? {} : { appliedSeries }) },
+        { anySeries: true },
+      );
+      expect(await h.nextStartChecks()).toBe(true);
+      expect(result.undoPrerequisite).toEqual({ verified: true, step: "select-data-series", series: "17" });
+      const hint = renderRecoveryHint(result);
+      expect(hint).toContain("lando start");
+      expect(hint).not.toContain("app:config:set");
+      expect(hint).toContain(`${result.recoverySnapshotId} --service database --yes --any-series`);
+      if (appliedSeries !== undefined)
+        expect(result.nextStep).toBe(
+          "Check that the Dockerfile of database selects PostgreSQL 16, then run `lando start`.",
+        );
+    },
+  );
+
+  test.each([
+    ["a Dockerfile build that last ran another version", { built: true, appliedSeries: "17" }],
+    ["a Dockerfile build that never ran", { built: true }],
+    ["an image that can't be pulled", { image: unreachable }],
+    ["an image that states no version", { image: {} }],
+  ])(
+    "--any-series restores a running server's snapshot by its own version into %s",
+    async (_what, options) => {
+      const h = await makeHarness({ ...base, desiredSeries: "17", ...options });
+      const point = await h.seedSnapshot({ ...manualPoint, family: "postgres", version: "16.4" });
+      const input = { action: "restore", snapshotId: point.id } as const;
+      expect(await h.run(input)).toMatchObject({
+        failure: {
+          remediation: expect.stringContaining(
+            `lando db:restore ${point.id} --service database --any-series`,
+          ),
+        },
+      });
+      expect(h.restored).toEqual([]);
+      expect(await h.run({ ...input, anySeries: true })).toMatchObject({ success: { restoredSeries: "16" } });
+    },
+  );
+
+  test("an image that can't be pulled is reported as that, and --any-series goes on without it", async () => {
+    const offline = { desiredSeries: "16", image: unreachable } as const;
+    const { outcome, anyway } = await refuse(offline);
+    expect(outcome).toMatchObject({
+      failure: {
+        message: "Lando could not get postgres:16 to check which version database is set to.",
+        reason: "registry.test did not answer.",
+        remediation: `Check the network, then retry. If you know that database is set to the version of the snapshot, run ${anyway}.`,
+      },
+    });
+    await restore(offline, { anySeries: true });
+  });
+
+  test("an image that is here states its version", async () => {
+    await restore({ desiredSeries: "16", image: { PG_MAJOR: "16" } });
+    const { outcome } = await refuse({ desiredSeries: "17", image: { PG_MAJOR: "17" } });
+    expect(outcome).toMatchObject({
+      failure: { remediation: expect.stringContaining("services.database.type postgres:16") },
+    });
+  });
+
+  test("listing snapshots does not need the image", async () => {
+    const h = await makeHarness({ ...base, desiredSeries: "16", image: unreachable });
+    await h.seedSnapshot(postgresPoint);
+    expect(await h.run({ action: "snapshots" })).toMatchObject({
+      success: { restoreMatch: "version-series" },
+    });
+  });
 });

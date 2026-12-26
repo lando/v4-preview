@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { environmentSettingsExtension } from "@lando/container-runtime/create-fingerprint";
-import { SERVICE_LABEL } from "@lando/container-runtime/labels";
+import { SERVICE_LABEL, VOLUME_INSTANCE_LABEL } from "@lando/container-runtime/labels";
 import { bringUp, previewBringUp } from "@lando/container-runtime/podman/bring-up";
 import {
   fixtureContainerLabels,
@@ -41,6 +41,8 @@ import {
   makeAppPlanFixture,
   makeServicePlanFixture,
 } from "@lando/sdk/test";
+import { recordDatabaseMigration } from "@lando/state-store/database-migration";
+import { withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
 import { Effect, Layer, Option, Result } from "effect";
 
 import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
@@ -59,7 +61,7 @@ import {
   target as recovered,
   recoveryHarness,
 } from "./accelerated-start-recovery-support.ts";
-import { versionedPlan } from "./data-version-support.ts";
+import { imageIdOf, pulledDatabaseImage, unstamped, versionedPlan } from "./data-version-support.ts";
 import { changedPlan, oldPlan, syncPlan } from "./start-file-sync-rotation-support.ts";
 import { web as fixtureWeb, makeHarness, plan } from "./start-progress-topology-support.ts";
 
@@ -786,6 +788,15 @@ test("a renamed app with an unfinished start is refused as the real start refuse
   expect<unknown>(previewed).toEqual(started);
 });
 
+/** A runtime that has the named database images. It can pull any other, which a preview must not do. */
+const databaseImages = (...local: readonly string[]): Partial<RuntimeProviderShape> => ({
+  capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: true },
+  findArtifact: (spec) =>
+    Effect.succeed(local.includes(spec.ref) ? pulledDatabaseImage(spec, plan.provider) : undefined),
+  pullArtifact: () => Effect.die("the preview pulled an image"),
+  exec: () => Effect.die("the preview ran a command in a container"),
+});
+
 const noted = async (world: ReturnType<typeof makeWorld>) =>
   Result.getOrThrow(await world.preview({ operation: "start" })).notes.map(({ code }) => code);
 
@@ -801,8 +812,9 @@ test.each([
 ] as const)(
   "a database whose stored data no record covers says so: volume $volume, applied $applied",
   async ({ volume, applied, notes }) => {
-    const planned = versionedPlan(appWith([web]), service("db"), "11.4");
+    const planned = unstamped(versionedPlan(appWith([web]), service("db"), "11.4"));
     const world = makeWorld(planned, {
+      provider: databaseImages("mariadb:11.4"),
       ...(applied === "nothing" ? {} : { applied: appWith([web]) }),
       records: {
         locateVolume: ({ store }) => {
@@ -949,15 +961,252 @@ test.each(["start", "restart", "rebuild"] as const)(
   },
 );
 
-test("a changed database version is left to the real command, which reads the stored data", async () => {
-  const before = versionedPlan(appWith([web]), service("db"), "10.6");
-  const after = versionedPlan(appWith([web]), service("db"), "11.4");
-  const world = makeWorld(after, {
-    applied: before,
-    provider: { exec: () => Effect.die("the preview ran a command in a container") },
+describe("the stored data of a database is left to the real command", () => {
+  const database = (version: string) => versionedPlan(appWith([web]), service("db"), version);
+  const withArtifact = (
+    planned: AppPlan,
+    artifact: NonNullable<ServicePlan["artifact"]>,
+    pullPolicy?: ServicePlan["pullPolicy"],
+  ): AppPlan => {
+    const existing = planned.services[db.name];
+    if (existing === undefined) throw new Error("the fixture needs its database");
+    return makeAppPlanFixture({
+      ...planned,
+      services: {
+        ...planned.services,
+        [db.name]: makeServicePlanFixture({
+          ...existing,
+          artifact,
+          ...(pullPolicy === undefined ? {} : { pullPolicy }),
+        }),
+      },
+      primaryService: planned.primaryService,
+    });
+  };
+  const [before, after] = [database("10.6"), database("11.4")];
+  const [oldTag, newTag] = ["mariadb:10.6", "mariadb:11.4"];
+  test.each<{
+    readonly label: string;
+    readonly planned: AppPlan;
+    readonly applied: AppPlan;
+    readonly provider: Partial<RuntimeProviderShape>;
+    readonly operation?: PreviewAppOptions["operation"];
+    readonly unsettled?: true;
+    readonly named: string | undefined;
+  }>([
+    {
+      label: "that keeps its version",
+      planned: after,
+      applied: after,
+      provider: databaseImages(newTag),
+      named: undefined,
+    },
+    {
+      label: "that keeps its version in a rebuild",
+      planned: after,
+      applied: after,
+      provider: databaseImages(newTag),
+      operation: "rebuild",
+      named: undefined,
+    },
+    {
+      label: "whose image changed version",
+      planned: after,
+      applied: before,
+      provider: databaseImages(oldTag, newTag),
+      named: "db (MariaDB 10.6 to 11.4)",
+    },
+    {
+      label: "whose new image is not downloaded yet",
+      planned: after,
+      applied: before,
+      provider: databaseImages(oldTag),
+      named: "db",
+    },
+    {
+      label: "whose new image is not downloaded yet and that ran an image Lando built",
+      planned: after,
+      applied: withArtifact(before, { kind: "ref", ref: "lando-build-db", origin: "build" }),
+      provider: databaseImages(oldTag),
+      named: "db",
+    },
+    {
+      label: "whose unchanged image has to be downloaded again",
+      planned: after,
+      applied: after,
+      provider: databaseImages(),
+      named: undefined,
+    },
+    {
+      label: "whose earlier start recorded no image",
+      planned: after,
+      applied: unstamped(after),
+      provider: databaseImages(newTag),
+      named: undefined,
+    },
+    {
+      label: "after a restore or an unfinished move",
+      planned: after,
+      applied: after,
+      provider: databaseImages(newTag),
+      unsettled: true,
+      named: "db",
+    },
+    {
+      label: "whose image Lando builds first",
+      planned: withArtifact(after, { kind: "build", context: AbsolutePath.make(plan.root) }),
+      applied: withArtifact(after, { kind: "ref", ref: "lando-build-db", origin: "build" }),
+      provider: databaseImages(),
+      named: "db",
+    },
+    {
+      label: "with another tag, on a runtime that is not running",
+      planned: after,
+      applied: before,
+      provider: { ...databaseImages(), getStatus: Effect.succeed({ state: "idle" }) },
+      named: "db",
+    },
+    {
+      label: "with the same tag, on a runtime that is not running",
+      planned: after,
+      applied: after,
+      provider: { ...databaseImages(), getStatus: Effect.succeed({ state: "idle" }) },
+      named: undefined,
+    },
+    {
+      label: "on a provider that cannot read images",
+      planned: after,
+      applied: before,
+      provider: { capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: false } },
+      named: undefined,
+    },
+  ])("$label", async ({ planned, applied, provider, operation = "start", unsettled, named }) => {
+    const world = makeWorld(unstamped(planned), { applied, provider });
+    if (unsettled === true) {
+      const store = planned.stores.at(-1)?.name ?? "";
+      const states = world.harness.stateStore.service;
+      await Effect.runPromise(
+        withPhysicalVolumeLock(
+          states,
+          { key: store, name: store, mode: "exclusive" },
+          recordDatabaseMigration(states, { nativeName: store, coordinationKey: store }),
+        ),
+      );
+    }
+    const { notes } = Result.getOrThrow(await world.preview({ operation }));
+    const [note] = notes.filter(({ code }) => code === "data-version-unchecked");
+    expect(note?.message.match(/stored data of (.+), and it /u)?.[1]).toBe(named);
   });
-  const previewed = Result.getOrThrow(await world.preview({ operation: "start" }));
-  expect(previewed.notes.map(({ code }) => code)).toEqual(["data-version-unchecked"]);
+
+  const pinned = `mariadb@sha256:${"f".repeat(64)}`;
+  test.each<{
+    readonly ref: string;
+    readonly operation: PreviewAppOptions["operation"];
+    readonly image: "downloaded" | "not downloaded" | "always pulled" | "never pulled";
+    /** The applied plan is from before Lando recorded which version a service ran. */
+    readonly record?: "without a version";
+    readonly noted: boolean;
+  }>([
+    { operation: "rebuild", ref: "mariadb:lts", image: "downloaded", noted: true },
+    { operation: "rebuild", ref: "mariadb", image: "downloaded", noted: true },
+    { operation: "rebuild", ref: "mariadb:11", image: "downloaded", noted: true },
+    { operation: "rebuild", ref: "mariadb:11.4", image: "downloaded", noted: false },
+    { operation: "rebuild", ref: "mariadb:11.4.5-noble", image: "downloaded", noted: false },
+    { operation: "rebuild", ref: "example.test:5000/db:v2-mariadb11.4", image: "downloaded", noted: false },
+    { operation: "rebuild", ref: pinned, image: "downloaded", noted: false },
+    {
+      operation: "rebuild",
+      ref: "mariadb:lts",
+      image: "downloaded",
+      record: "without a version",
+      noted: true,
+    },
+    {
+      operation: "rebuild",
+      ref: "mariadb:11",
+      image: "downloaded",
+      record: "without a version",
+      noted: true,
+    },
+    {
+      operation: "rebuild",
+      ref: "mariadb:11.4",
+      image: "downloaded",
+      record: "without a version",
+      noted: false,
+    },
+    { operation: "rebuild", ref: pinned, image: "downloaded", record: "without a version", noted: false },
+    { operation: "rebuild", ref: "mariadb:lts", image: "never pulled", noted: false },
+    { operation: "start", ref: "mariadb:lts", image: "downloaded", noted: false },
+    { operation: "start", ref: "mariadb:lts", image: "always pulled", noted: true },
+    { operation: "start", ref: "mariadb:lts", image: "not downloaded", noted: true },
+    { operation: "start", ref: pinned, image: "not downloaded", noted: false },
+  ])(
+    "a registry can answer a tag with another version: $operation, $ref, $image",
+    async ({ operation, ref, image, record, noted }) => {
+      const pullPolicy =
+        image === "always pulled" ? "always" : image === "never pulled" ? "never" : undefined;
+      const planned = withArtifact(after, { kind: "ref", ref }, pullPolicy);
+      const world = makeWorld(unstamped(planned), {
+        applied: record === undefined ? planned : unstamped(planned),
+        provider: {
+          ...databaseImages(),
+          findArtifact: (spec) =>
+            Effect.succeed(
+              image === "not downloaded"
+                ? undefined
+                : pulledDatabaseImage({ ...spec, ref: newTag }, plan.provider),
+            ),
+        },
+      });
+      const { notes } = Result.getOrThrow(await world.preview({ operation }));
+      expect(notes.map(({ code }) => code)).toEqual(noted ? ["data-version-unchecked"] : []);
+    },
+  );
+
+  test("a tag that now names another image replaces the container, as the command does", async () => {
+    const planned = withArtifact(after, { kind: "ref", ref: newTag });
+    const newDb = planned.services[db.name];
+    if (newDb === undefined) throw new Error("the fixture needs its database");
+    const moved = `sha256:${"e".repeat(64)}`;
+    const local: RuntimeProviderShape["findArtifact"] = (spec) => {
+      const { digest: _digest, ...image } = pulledDatabaseImage(spec, plan.provider);
+      return Effect.succeed(spec.ref === newTag ? { ...image, imageId: moved } : { ...image, ref: spec.ref });
+    };
+    const world: ReturnType<typeof makeWorld> = makeWorld(unstamped(planned), {
+      applied: planned,
+      records: {
+        locateVolume: ({ store }) =>
+          Effect.sync(() => {
+            const names = { nativeName: store, coordinationKey: store };
+            const generation = world.engine.assets.volumes.get(store)?.Labels?.[VOLUME_INSTANCE_LABEL];
+            return generation === undefined
+              ? { ...names, presence: "absent" }
+              : {
+                  ...names,
+                  presence: "present",
+                  identity: { ...names, generation, ownerRoot: planned.root, origin: "created" },
+                };
+          }),
+      },
+      seeds: seeded([web, newDb], { imageId: imageIdOf("11.4") }),
+      provider: {
+        capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: true },
+        findArtifact: local,
+        pullArtifact: (spec) =>
+          Effect.map(local(spec), (image) => image ?? { ...spec, providerId: plan.provider }),
+      },
+    });
+    world.engine.assets.images.set(newTag, { Id: moved, Size: 1 });
+    const previewed = Result.getOrThrow(await world.preview({ operation: "start" }));
+    expect<unknown>(previewed.services).toEqual([
+      { service: "web", action: "keep" },
+      { service: "db", action: "replace", reason: "config" },
+    ]);
+    expect(previewed.notes).toEqual([]);
+    const real = await world.run({ operation: "start" });
+    expect<unknown>(real.services).toEqual(answers(previewed));
+  });
 });
 
 test("a changed accelerated file sync replaces every container, and stops no sync worker", async () => {

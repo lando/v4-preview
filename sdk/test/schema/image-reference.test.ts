@@ -101,19 +101,25 @@ describe("selecting another version of an image", () => {
     ["postgres:17.2-alpine3.20", "16", "postgres:16-alpine3.20"],
     ["docker.io/library/mysql:8.4.3-oraclelinux9", "8.0", "docker.io/library/mysql:8.0-oraclelinux9"],
     ["localhost:5000/team/mariadb:11.4-noble", "10.11.8", "localhost:5000/team/mariadb:10.11.8-noble"],
+    ["postgres", "16", "postgres:16"],
+    ["postgres:latest", "16", "postgres:16"],
+    ["postgres:latest-alpine", "16", "postgres:16-alpine"],
+    ["postgres:alpine", "16", "postgres:16-alpine"],
+    ["postgres:bookworm", "16", "postgres:16-bookworm"],
+    ["localhost:5000/team/postgres", "16", "localhost:5000/team/postgres:16"],
+    ["pgvector/pgvector:pg18", "16", "pgvector/pgvector:pg16"],
+    ["pgvector/pgvector:0.8.1-pg18-trixie", "16", "pgvector/pgvector:0.8.1-pg16-trixie"],
+    ["postgis/postgis:17-3.5-alpine", "16", "postgis/postgis:16-3.5-alpine"],
     // The digest names the old version's bytes.
     [`postgres:17-alpine@sha256:${"a".repeat(64)}`, "16", "postgres:16-alpine"],
   ])("%s at %s is %s", (image, version, expected) => {
     expect(imageReferenceWithVersion(image, version)).toBe(expected);
   });
 
-  test.each([
-    "postgres",
-    "postgres:latest",
-    "postgres:alpine",
-    "localhost:5000/team/postgres",
-    `postgres@sha256:${"a".repeat(64)}`,
-  ])("%s names no version to replace", (image) => {
-    expect(imageReferenceWithVersion(image, "16")).toBeUndefined();
-  });
+  test.each(["mysql:lts", `postgres@sha256:${"a".repeat(64)}`])(
+    "%s does not say which variant it is",
+    (image) => {
+      expect(imageReferenceWithVersion(image, "16")).toBeUndefined();
+    },
+  );
 });

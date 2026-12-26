@@ -1,14 +1,11 @@
+import { selectVersionThen } from "@lando/container-runtime/data-version-diagnostic";
+import { confirmedSeries, snapshotDataSeries } from "@lando/container-runtime/snapshot-data-series";
 import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
 import { type SnapshotInfo, type VolumeRef, compareDataSeries } from "@lando/sdk/schema";
 import { Effect } from "effect";
 
 import type { SqlRecoveryContext } from "./recovery.ts";
-import {
-  type DesiredSeriesCheck,
-  confirmedSeries,
-  selectVersionCommand,
-  snapshotDataSeries,
-} from "./restore-data-series.ts";
+import type { RestoreMatch } from "./restore-data-series.ts";
 
 export const requireRestoreVolumeIdentity = (input: {
   readonly source: SnapshotInfo | undefined;
@@ -64,12 +61,26 @@ export const requireSeedCompatibleSnapshot = (
 export const requireRestoreCompatibleSnapshot = (
   source: SnapshotInfo | undefined,
   context: SqlRecoveryContext,
-  desiredSeries?: DesiredSeriesCheck,
+  match: RestoreMatch,
 ) =>
-  (desiredSeries === undefined
-    ? requireSeedCompatibleSnapshot(source, context)
+  (match.kind === "exact"
+    ? requireSeedCompatibleSnapshot(source, context).pipe(
+        Effect.catch((error) =>
+          Effect.fail(
+            source === undefined || !match.takesAnySeries || !hasCompatibleOwner(source, context)
+              ? error
+              : new SqlRecoveryUnavailableError({
+                  service: error.service,
+                  message: error.message,
+                  reason: error.reason,
+                  remediation: `If ${error.service} is set to the version that the snapshot holds, run \`lando db:restore ${source.id} --service ${error.service} --any-series\`.`,
+                }),
+          ),
+        ),
+      )
     : Effect.suspend(() => {
         const { service, family } = context.metadata;
+        const { desiredSeries } = match.plan;
         const id = source?.id ?? "(missing)";
         const resolved = snapshotDataSeries(source?.metadata, desiredSeries.depth);
         const refuse = (message: string, reason: string, remediation: string) =>
@@ -84,24 +95,28 @@ export const requireRestoreCompatibleSnapshot = (
             "A snapshot restores only into the app, service, and kind of database it was taken from.",
             `Run \`lando db:snapshots --service ${service}\` and choose one of its snapshots.`,
           );
-        if (desiredSeries.anySeries) return Effect.void;
+        const { anySeries, image, label, versionSource } = desiredSeries;
+        // `planSeriesRestore` already refused an unknown version without the flag.
+        if (anySeries || image === undefined) return Effect.void;
         const restore = `lando db:restore ${id} --service ${service}`;
         const series = confirmedSeries(resolved);
         const order =
-          series === undefined
-            ? undefined
-            : compareDataSeries(series, desiredSeries.image, desiredSeries.depth);
+          series === undefined ? undefined : compareDataSeries(series, image, desiredSeries.depth);
         if (order === 0) return Effect.void;
         if (series === undefined || order === undefined)
           return refuse(
-            `Lando can't confirm which ${desiredSeries.label} version snapshot ${id} holds.`,
+            `Lando can't confirm which ${label} version snapshot ${id} holds.`,
             "Its files didn't show their version when the snapshot was taken.",
-            `If you have checked that it holds ${desiredSeries.label} ${desiredSeries.image} data, run \`${restore} --any-series\`.`,
+            `If you have checked that it holds ${label} ${image} data, run \`${restore} --any-series\`.`,
           );
+        const built = versionSource.key === "build";
+        const step = selectVersionThen(service, versionSource, { family, label }, series);
         return refuse(
-          `Snapshot ${id} holds ${desiredSeries.label} ${series} data, but ${service} is set to ${desiredSeries.label} ${desiredSeries.image}.`,
-          "The database version in the Landofile must match the snapshot. Nothing was changed.",
-          `Run \`${selectVersionCommand(service, desiredSeries.versionSource, family, series)}\`, then \`${restore}\`.`,
+          `Snapshot ${id} holds ${label} ${series} data, but ${service} ${built ? "last ran" : "is set to"} ${label} ${image}.`,
+          built
+            ? "The Dockerfile's version must match the snapshot, and Lando learns it only by building it. Nothing was changed."
+            : "The database version in the Landofile must match the snapshot. Nothing was changed.",
+          `${step.charAt(0).toUpperCase()}${step.slice(1)} \`${restore}${built ? " --any-series" : ""}\`.`,
         );
       })
   ).pipe(

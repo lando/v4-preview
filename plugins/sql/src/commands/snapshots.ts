@@ -1,10 +1,11 @@
+import { confirmedSeries, snapshotDataSeries } from "@lando/container-runtime/snapshot-data-series";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import type { SnapshotMetadata } from "@lando/sdk/schema";
 import { Renderer } from "@lando/sdk/services";
 import { type UiDocument, type UiTableCell, formatPlainUiDocument, uiDocument, uiTable } from "@lando/sdk/ui";
 import { ByteSize, Clock, DateTime, Effect } from "effect";
 
-import { confirmedSeries, familySeriesDepth, snapshotDataSeries } from "../restore-data-series.ts";
+import { familySeriesDepth } from "../restore-data-series.ts";
 import { dbCommandRedactionTokens, dbInputFromCommand, runDbCommand } from "../run.ts";
 import { type DbSnapshotsResult, DbSnapshotsResult as DbSnapshotsResultSchema } from "../schemas.ts";
 

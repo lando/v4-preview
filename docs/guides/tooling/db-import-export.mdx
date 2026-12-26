@@ -334,7 +334,7 @@ Import and seed stop with the same diagnostics if their emptiness query fails.
 
 Snapshots land in Lando's snapshot store, not next to your dump files. Lando briefly stops a running database before copying or restoring its volume, then starts it and waits until it accepts a SQL command. A database that was already stopped stays stopped. After a restore, a running one also stays stopped when its version doesn't match the snapshot's or Lando couldn't confirm that it does. The output says so and tells you what to do next.
 
-Restoring a snapshot builds the replacement inside the volume before anything live changes. Lando reads the whole snapshot, checks it, and extracts it into a private staging directory. Only then does it move your old data aside and the new data in, while the database is stopped. Until that swap, your database keeps its current data: a failed restore or Ctrl+C leaves your data alone, removes the staging copy, and starts the database again if Lando had stopped it. Lando then says `database is running again. Its data is unchanged.` If the swap has begun, Lando finishes it before it reports a failure or stops for Ctrl+C. The database then stays stopped, and Lando says `database is stopped and holds the snapshot's data.` with the commands to run next. If Lando can't finish the swap, it says that the data may be incomplete; `lando start` then finishes or discards the restore. If something removed or replaced the volume during the restore, Lando says that instead and leaves the database stopped. If you press Ctrl+C while the restored database starts, Lando says `database is running on the snapshot's data.` An error says all this in its message and remediation, so `--format=json` includes it. Ctrl+C has no error, so Lando prints a line instead. `db:import` is as careful: Lando reads and checks the whole dump before it changes the database.
+Restoring a snapshot builds the replacement inside the volume before anything live changes. Lando reads the whole snapshot, checks it, and extracts it into a private staging directory. Only then does it move your old data aside and the new data in, while the database is stopped. Until that swap, your database keeps its current data: a failed restore or Ctrl+C leaves your data alone, removes the staging copy, and starts the database again if Lando had stopped it. Lando then says `database is running again. Its data is unchanged.` If the swap has begun, Lando finishes it before it reports a failure or stops for Ctrl+C. The database then stays stopped, and Lando says `database is stopped and holds the snapshot's data.` with the commands to run next. If a Ctrl+C kept Lando from removing the old copy, it adds that the old data takes up disk space until the next `lando start`. If Lando can't finish the swap, it says that the data may be incomplete and tells you to run `lando start`, which finishes or discards the restore. If something removed or replaced the volume during the restore, Lando says that instead and leaves the database stopped. If you press Ctrl+C while the restored database starts, Lando says `database is running on the snapshot's data.` and that the restore is finished, so there is nothing to run again. An error says all this in its message and remediation, so `--format=json` includes it. After Ctrl+C, Lando prints the state as a line and gives the next step where a cancelled command would otherwise tell you to run it again. `db:import` is as careful: Lando reads and checks the whole dump before it changes the database.
 
 If Lando is killed during a restore, for example because your computer shut down, you don't need to repair anything. Run `lando start`. It leaves you with either your old data or the snapshot's data, never a mix, and prints a line when it had work to do:
 
@@ -369,7 +369,7 @@ To list or preview pruning snapshots from another app folder, pass `--from-path 
 
 A snapshot restores only into the database volume it came from, for the same app folder, service, and database type. If that volume was deleted, the snapshot can't be restored. Snapshots from another app or checkout don't restore, even when they show up in `db:snapshots --from-app`. A snapshot stored as an image also can't restore through another provider. Move data across providers with `db:export` on the source, then `db:import` or `db:seed <file>` on the destination.
 
-The database version has to fit too. For MySQL, MariaDB, and PostgreSQL, set the service to the snapshot's version series, such as MySQL 8.0 or PostgreSQL 16. `db:snapshots` shows it under `RESTORES INTO`, or `same image` when Lando can't tell which version your service runs, as with a custom image or your own `build:`, `command:`, or `entrypoint:`. The image can have been updated since, and you don't need a container, so this works after `lando destroy --keep-data`. Lando refuses a MySQL or MariaDB release it knows is older than the snapshot's. MongoDB, SQL Server, and images whose tag names no version need a container with the same server version and image.
+The database version has to fit too. For MySQL, MariaDB, and PostgreSQL, set the service to the snapshot's version series, such as MySQL 8.0 or PostgreSQL 16. `db:snapshots` shows it under `RESTORES INTO`. Lando reads your service's version from its image, so the tag doesn't have to name one: `mysql:lts`, a digest, or a copy on a registry mirror all work. The image can have been updated since, and you don't need a container, so this works after `lando destroy --keep-data`. Lando refuses a MySQL or MariaDB release it knows is older than the snapshot's. `RESTORES INTO` shows `same image` when the image doesn't say which version it holds. Those images, MongoDB, and SQL Server need a container with the same server version and image.
 
 Restore replaces the whole volume, so it refuses when another service in your app uses the same one. A database's own `schedule:` jobs don't count. It also refuses while any other running container uses the volume, and names that container. Stop it and retry.
 
@@ -415,19 +415,37 @@ Prune and purge delete native data through the recording provider before removin
 
 ## Restore points before version upgrades
 
-Before an in-place [MariaDB](../services/mariadb.mdx#change-versions) or [MySQL](../services/mysql.mdx#change-versions) upgrade, Lando saves the original data and prints the restore point ID. `lando db:snapshots --service db` lists it with the reason `upgrade`. Automatic retention keeps three non-upgrade recovery snapshots and leaves upgrade points alone. Explicit `lando db:snapshots:prune --recovery` includes upgrade points. Preview before deleting.
+Before a [MariaDB](../services/mariadb.mdx#change-versions), [MySQL](../services/mysql.mdx#change-versions), or [PostgreSQL](../services/postgres.mdx#change-versions) service starts on a newer version, Lando saves the original data and prints the restore point ID. `lando db:snapshots --service db` lists it with the reason `upgrade`. Automatic retention keeps three non-upgrade recovery snapshots and leaves upgrade points alone. Explicit `lando db:snapshots:prune --recovery` includes upgrade points. Preview before deleting.
+
+To see whether a start would open a database with another version, run [`lando start --dry-run`](../tutorial/app-lifecycle.mdx#see-what-a-command-would-change) first. It names each such service and changes nothing.
 
 Lando won't copy the data while a running container from outside your app uses the volume. The error names the container; stop it, then run the command again. Other services in your app, scheduled jobs, and stopped containers don't get in the way.
 
-`--no-snapshot` skips the copy but not the version check. Lando still stops the database to read its data, and still refuses data that the new version can't open.
-
-Restoring replaces changes made since capture. Set the service to the point's series in your Landofile, run `lando db:restore <id> --service db` with the listed ID, then run `lando start`. Restore leaves the database stopped so the newer server can't reopen the older files. Check that your app can read the recovered data.
+`--no-snapshot` skips the copy but not the version check. Lando still stops the database to read its data, still refuses data that the new version can't open, and still moves PostgreSQL data to the new version.
 
 You can list, restore, and prune restore points while the database is stopped or its container is gone, for example after `lando destroy --keep-data`.
 
-Before it replaces anything, restore saves the current data as an undo point and records the version of that data. The output prints the undo commands in order: set that version, then `lando db:restore <undo-id>`. The first command changes `image` if your Landofile sets one for the service, and `type` otherwise. It keeps your image's registry and variant: with `image: postgres:17-alpine`, it sets `postgres:16-alpine`. With `--format=json`, `undoPrerequisite.command` holds the first command and `recoverySnapshotId` the undo point.
+## Go back to a restore point
 
-If Lando couldn't read the version of the data it saved, `lando db:snapshots` marks the point `(unverified)` and restore refuses it. Add `--any-series` only after checking the series yourself. Ownership and volume checks still apply.
+Set the service back to the old version and run `lando start`. That's the `type:` or `image:` in your Landofile, or the Dockerfile when the service builds its image. `lando restart` and `lando rebuild` work the same way. The old version can't open the upgraded data, so Lando asks whether to go back to the restore point. If you say yes, it saves the current data as an undo point, restores the point, and starts the app. Going back replaces the changes made since the upgrade, so check that your app can read the recovered data. The pages for [MySQL](../services/mysql.mdx#go-back-to-the-old-version), [MariaDB](../services/mariadb.mdx#go-back-to-the-old-version), and [PostgreSQL](../services/postgres.mdx#go-back-to-the-old-version) show the commands.
+
+When Lando can't ask, it refuses with `ServiceDataVersionError` and changes nothing. That covers a run without a terminal and any run with `--no-interactive` or `--format=json`. The error's remediation gives the command that approves the restore, and `--format=json` adds the same facts as fields under `error.restorePoint`:
+
+| Field | Value |
+| --- | --- |
+| `id` | The restore point's snapshot ID. |
+| `createdAt` | When Lando saved it, as an ISO 8601 UTC time. |
+| `label` | The database's name, such as `MySQL`. |
+| `series` | The version of the data in the restore point, such as `8.0`. |
+| `command` | The command to run, such as `lando start --restore-point <id>`. |
+
+`--restore-point <id>` approves going back to that one restore point without a prompt. Repeat the flag when more than one database has to go back. `--yes` doesn't approve it, because `--yes` never agreed to replace data. The error names the newest restore point. To go back to another state, pass the ID of any snapshot of the same data volume that holds data of the version you selected: one you took with `db:snapshot`, or one Lando saved before an import or a reset. Lando refuses an ID that doesn't fit, such as a snapshot of another data volume, and leaves one the start didn't need alone with the warning `LANDO_RESTORE_POINT_NOT_NEEDED`. `error.restorePoint` is absent when Lando has no verified restore point for the volume. The remediation then explains how to keep the data or move it with an export.
+
+A start that went back reports it in `dataVersionChanges`, with the undo point's ID as `restorePoint`. To return to the newer data, set the newer version again, run `lando db:restore <undo-id> --service db`, then run `lando start`. The output of the start prints those commands. With a Dockerfile, add `--any-series` to that `db:restore`: Lando learns the Dockerfile's version only by building it, and the next `lando start` checks the restored data. If going back fails partway, for example after one of two databases was restored, `error.context.undoPoints` lists the undo points already saved.
+
+You can also restore a point yourself: set the service to the point's version, run `lando db:restore <id> --service db`, then run `lando start`. Restore leaves the database stopped so the newer server can't reopen the older files. Before it replaces anything, restore saves the current data as an undo point and prints the command that undoes the restore. With `--format=json`, `recoverySnapshotId` holds the undo point and `undoPrerequisite.command` the command that selects its version. That command changes `image` if your Landofile sets one for the service, and `type` otherwise. It keeps your image's registry and variant: with `image: postgres:17-alpine`, it sets `postgres:16-alpine`.
+
+If Lando couldn't read the version of the data it saved, `lando db:snapshots` marks the point `(unverified)`. `lando start` doesn't offer it and `db:restore` refuses it. `db:restore` also refuses when it doesn't know which version a Dockerfile build last ran, or can't pull the selected image, and its error says so. Add `--any-series` to `db:restore` only after checking the version yourself. Ownership and volume checks still apply. The next `lando start` then checks the restored data like any other version change: it moves PostgreSQL data to a newer selected version, saves a restore point before a MySQL or MariaDB upgrade, and refuses data that is newer than the selected version.
 
 ## Confirm destructive work
 
@@ -777,6 +795,16 @@ expect(envelope).toMatchObject({ ok: false, error: { _tag: "SqlDumpNotFoundError
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="restore-point-not-needed" render={false} reason="A --restore-point ID the start has no use for is left alone and reported as a warning">
+    <Step name="start">
+      <UseFixture name="one-db" />
+      <Verify command="lando start --restore-point 00000000-0000-4000-8000-000000000000 --format=json" expect={{ stdout: { regex: '(?=[\\s\\S]*"ok":\\s*true)(?=[\\s\\S]*"code":\\s*"LANDO_RESTORE_POINT_NOT_NEEDED")(?=[\\s\\S]*"restorePoint":\\s*"00000000-0000-4000-8000-000000000000")', not: { regex: '"dataVersionChanges"' } } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
     </Step>
   </Scenario>
 

@@ -113,7 +113,10 @@ describe("command help page", () => {
       "lando exec [--service SERVICE | SERVICE] -- [COMMAND...]",
     );
     expect(commandStructureExample("app:start")).toBe(
-      "lando start [--service SERVICE] [--park] [--dry-run] [--web]",
+      "lando start [--service SERVICE] [--no-snapshot] [--restore-point ID] [--park] [--dry-run] [--web]",
+    );
+    expect(commandStructureExample("app:restart")).toBe(
+      "lando restart [--service SERVICE] [--no-snapshot] [--restore-point ID] [--dry-run]",
     );
     expect(commandStructureExample("app:stop")).toBe("lando stop [--service SERVICE]");
   });

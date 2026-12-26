@@ -965,6 +965,18 @@ describe("EventCommandExecutorLayer.layer", () => {
 
     // Then
     expect(result).toEqual({ exitCode: 0, stdout: "", stderr: "" });
+    // A result can hold secrets, so only a caller that asks for it gets it.
+    const asked = await Effect.runPromise(
+      executor.run({
+        command: "meta:version",
+        flags: {},
+        args: {},
+        argv: [],
+        cwd: process.cwd(),
+        returnValue: true,
+      }),
+    );
+    expect(asked.value).toMatchObject({ core: expect.any(String) });
   });
 
   test("runs an app command reentrantly beneath an outer non-current resolved cwd", async () => {

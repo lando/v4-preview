@@ -41,7 +41,9 @@ export const UndoPrerequisite = Schema.Union([
     verified: Schema.Literal(true),
     step: Schema.Literal("select-data-series"),
     series: Schema.String,
-    command: Schema.String,
+    command: Schema.optionalKey(Schema.String).annotate({
+      description: "Selects that series. Absent when a Dockerfile decides it, which the user has to edit.",
+    }),
   }),
 ]);
 export type UndoPrerequisite = typeof UndoPrerequisite.Type;

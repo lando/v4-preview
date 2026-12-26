@@ -66,15 +66,17 @@ export const StartAppResult = Schema.Struct({
   dataVersionChanges: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
-        service: Schema.String.annotate({ description: "Service whose database data upgrades in place." }),
-        from: Schema.String.annotate({ description: "Previous on-disk version series." }),
-        to: Schema.String.annotate({ description: "Selected server version series." }),
+        service: Schema.String.annotate({ description: "Service whose database data changed version." }),
+        from: Schema.String.annotate({ description: "Version of the data before the change." }),
+        to: Schema.String.annotate({ description: "Version of the data after the change." }),
         restorePoint: Schema.optionalKey(Schema.String).annotate({
-          description: "Id of the snapshot saved before the upgrade.",
+          description: "Id of the snapshot of the data before the change.",
         }),
       }),
     ),
-  ).annotate({ description: "In-place database data version changes identified before activation." }),
+  ).annotate({
+    description: "Databases whose data this command upgraded or took back to a restore point.",
+  }),
   credentialChanges: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({

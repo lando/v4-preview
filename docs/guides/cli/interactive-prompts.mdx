@@ -35,7 +35,9 @@ lando destroy --yes
 
 Some commands ask on every run. Others ask only after they find something to delete: `lando poweroff` asks when scratch apps exist, `lando plugin:remove` when the plugin is installed, `lando snapshots:gc --prune` when it found orphaned snapshots, `lando db:import` when the database has tables, and `lando global:rebuild` when it would replace containers. A run with nothing to delete finishes without a question.
 
-`--yes` answers the question and nothing else. It never widens what a command deletes: flags such as `--purge` and `--prune` still choose that. `--no-interactive` isn't an answer either. `lando pull --no-interactive` without `--yes` fails before it transfers anything.
+`--yes` answers the question and nothing else. It never widens what a command deletes: flags such as `--purge` and `--prune` still choose that. `--no-interactive` isn't an answer either. `lando pull --no-interactive` without `--yes` fails before it transfers anything, and `lando rebuild --no-interactive` fails before it stops a service.
+
+One question takes its own flag. When `lando start`, `lando restart`, or `lando rebuild` offers to [go back to a database restore point](../tooling/db-import-export.mdx#go-back-to-a-restore-point), `--yes` doesn't accept the offer. `--restore-point <id>` does.
 
 ### When nobody can answer
 
@@ -91,6 +93,7 @@ A command that asks only sometimes reads `Asks when it finds something to delete
     <Step name="refuse">
       <Verify command="lando destroy --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"CommandConfirmationError\"[\\s\\S]*\"steps\":\\s*\\[\"Delete [\\s\\S]*\"reason\":\\s*\"non-interactive\",\\s*\"commandId\":\\s*\"app:destroy\",\\s*\"flag\":\\s*\"yes\"" } }} />
       <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"confirm-demo\"" } }} />
+      <Verify command="lando rebuild --no-interactive --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"CommandConfirmationError\"[\\s\\S]*\"reason\":\\s*\"non-interactive\",\\s*\"commandId\":\\s*\"app:rebuild\"" } }} />
     </Step>
     <Step name="help">
       <Verify command="lando help destroy --format=json" expect={{ stdout: { regex: "\"destructive\":\\s*true[\\s\\S]*\"confirmation\":\\s*\\{\\s*\"asks\":\\s*\"always\",\\s*\"flag\":\\s*\"yes\"\\s*\\}" } }} />

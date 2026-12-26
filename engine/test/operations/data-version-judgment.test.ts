@@ -48,9 +48,9 @@ const verdictFor = (expected: Expected, name: string, read: DataVersionRead): Da
     case "unsupported":
       return refuse("upgrade");
     case "from the data":
-      return { kind: "upgrade", from: version, source: "record" };
+      return { kind: "upgrade", from: version, to: TO, source: "record" };
     case "from the plan":
-      return { kind: "upgrade", from: APPLIED.older, source: "applied-plan", reason };
+      return { kind: "upgrade", from: APPLIED.older, to: TO, source: "applied-plan", reason };
     case "unverified":
       return { kind: "unverified", reason };
     default:
@@ -91,7 +91,7 @@ describe("judging a database version", () => {
         appliedSeries: version,
         series: { image: TO, depth: 2, upgrade: "in-place" },
       });
-    expect(judge("8.0")).toEqual({ kind: "upgrade", from: "8.0", source: "running-image" });
+    expect(judge("8.0")).toEqual({ kind: "upgrade", from: "8.0", to: TO, source: "running-image" });
     expect(judge("9.0")).toMatchObject({ kind: "refuse", finding: { evidence: "running-image" } });
   });
 });

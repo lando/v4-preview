@@ -516,6 +516,10 @@ export const ProviderCapabilities = Schema.Struct({
     description:
       "Whether the provider streams whole-volume archives and replaces volume contents in one staged operation; omission means unsupported.",
   }),
+  volumeSubpath: Schema.optionalKey(Schema.Boolean).annotate({
+    description:
+      "Whether a container can mount a directory inside a volume, which lets a volume's new contents be built in place before they are swapped in; omission means unsupported.",
+  }),
   serviceFileCopy: Schema.Literals(["native", "exec", "none"]),
   artifactExport: Schema.Boolean,
   artifactImport: Schema.Boolean,

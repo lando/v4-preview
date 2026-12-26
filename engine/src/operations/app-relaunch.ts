@@ -36,6 +36,7 @@ export const haltAndRelaunchApp = Effect.fn("AppOperation.haltAndRelaunch")(func
   const stateStore = yield* StateStore;
 
   const { unsettled } = yield* admitted.beforeStop;
+  yield* admitted.acquireImages;
   const { result: halted } = yield* haltAppRuntime(
     target,
     admitted.prepareUpgrade.pipe(Effect.andThen(markStartMutation(plan))),
