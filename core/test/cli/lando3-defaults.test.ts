@@ -1573,7 +1573,7 @@ test("a recipe above a converted database says that it publishes the database's 
     expect(await notes(`services: {database: {portforward: ${portforward}}}\n`)).toEqual([]);
 });
 
-test.each([true, 443])("an Apache site file hears about its certificates with ssl: %s", async (ssl) => {
+test.each([true, 443])("an Apache site file hears about its certificates with ssl: %p", async (ssl) => {
   const { diagnostics } = await convert({
     [ONE]: `name: app\nservices: {web: {type: apache, ssl: ${ssl}, config: {vhosts: site.conf}}}\n`,
   });
