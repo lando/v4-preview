@@ -105,7 +105,6 @@ export const acquireListenerApp = Effect.fnUntraced(function* (
         join(root, ".lando.yml"),
         emitLandofileYaml({
           name,
-          runtime: 4,
           provider: "podman",
           router: { enabled: false },
           ...config,

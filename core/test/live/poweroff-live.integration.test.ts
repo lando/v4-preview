@@ -90,7 +90,6 @@ const writeLandofile = (
 ) => {
   // A PID 1 TERM trap keeps each stop from waiting out the grace period.
   const base = `name: ${app.id}
-runtime: 4
 provider: lando
 router:
   enabled: ${options.routed ?? false}

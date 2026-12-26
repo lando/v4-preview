@@ -341,7 +341,7 @@ test("the managed global Landofile needs explicit approval at its own root", asy
     const data = join(root, "data");
     const global = join(data, "global");
     const marker = join(root, "global-evaluations");
-    await Bun.write(join(global, ".lando.yml"), "name: global\nruntime: 4\n");
+    await Bun.write(join(global, ".lando.yml"), "name: global\n");
     await Bun.write(join(global, ".lando.local.ts"), countingLandofile(marker));
     const env = {
       ...process.env,

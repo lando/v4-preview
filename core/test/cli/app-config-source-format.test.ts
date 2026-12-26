@@ -9,7 +9,7 @@ import { appConfigOptionsFromInput } from "../../src/cli/command-specs/app-confi
 const landofile = Schema.decodeUnknownSync(LandofileShape)({
   name: "test-app-config",
   recipe: "node",
-  services: { web: { api: 4, type: "node" } },
+  services: { web: { type: "node" } },
 });
 
 const resolvedResult: AppConfigResult = {
@@ -53,7 +53,7 @@ describe("app config yaml", () => {
         },
         options: { php: "8.3" },
       },
-      services: { web: { api: 4, type: "php:8.3" } },
+      services: { web: { type: "php:8.3" } },
     });
     const table = renderAppConfigResult(
       { app: "test-app-config", source: "resolved", landofile: provenanceLandofile },
@@ -142,7 +142,7 @@ describe("app config yaml", () => {
     const source = {
       name: "test-app-config",
       recipe: "node",
-      services: { web: { api: 4, type: "node", environment } },
+      services: { web: { type: "node", environment } },
     };
     const landofile = Schema.decodeUnknownSync(LandofileShape)(source);
 

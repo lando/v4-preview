@@ -12,7 +12,7 @@ const acceptedSteps = [
   { cmd: "npm ci", service: "web", ephemeral: true },
   { task: "prepare", vars: { MODE: "fast", RETRIES: 2, ENABLED: true }, if: true, silent: false },
   {
-    command: "app:info",
+    lando: "app:info",
     flags: { format: "json" },
     args: { service: "appserver", depth: 2, ready: true },
     raw: ["--verbose"],
@@ -23,10 +23,10 @@ const acceptedSteps = [
   { defer: "php artisan down", service: "appserver", if: true, silent: true },
   { defer: true, task: "cleanup", vars: { MODE: "safe" } },
   { task: "reset", flags: { yes: true } },
-  { defer: true, command: "app:info", raw: ["--json"], ignoreError: true },
+  { defer: true, lando: "app:info", raw: ["--json"], ignoreError: true },
   { for: ["one", "two"], cmd: "echo {{ item }}" },
   { for: { var: "TARGETS" }, task: "build" },
-  { for: { matrix: { PHP: ["8.3", "8.4"], DEBUG: [true, false] } }, command: "app:info" },
+  { for: { matrix: { PHP: ["8.3", "8.4"], DEBUG: [true, false] } }, lando: "app:info" },
   { for: { sources: true }, cmd: "echo {{ item }}" },
   { for: { generates: true }, defer: "rm {{ item }}" },
 ] as const;
@@ -35,7 +35,7 @@ describe("EventStep", () => {
   const commandKeys = [
     "cmd",
     "task",
-    "command",
+    "lando",
     "defer",
     "for",
     "flags",
@@ -48,7 +48,7 @@ describe("EventStep", () => {
   const taskKeys = [
     "cmd",
     "task",
-    "command",
+    "lando",
     "defer",
     "for",
     "vars",
@@ -60,7 +60,7 @@ describe("EventStep", () => {
   const cmdKeys = [
     "cmd",
     "task",
-    "command",
+    "lando",
     "defer",
     "for",
     "service",
@@ -107,11 +107,11 @@ describe("EventStep", () => {
     // Given
     const overlapping = [
       { cmd: "echo bad", task: "also-bad" },
-      { task: "bad", command: "app:info" },
-      { command: "app:info", cmd: "echo bad" },
+      { task: "bad", lando: "app:info" },
+      { lando: "app:info", cmd: "echo bad" },
       { defer: "echo later", task: "bad" },
       { defer: true, cmd: "echo later", task: "bad" },
-      { for: ["one"], cmd: "echo", command: "app:info" },
+      { for: ["one"], cmd: "echo", lando: "app:info" },
     ] as const;
 
     // When / Then
@@ -153,7 +153,7 @@ describe("EventStep", () => {
 
   test("rejects positional arrays for canonical command arguments", () => {
     // Given
-    const input = { command: "app:info", args: ["appserver"] };
+    const input = { lando: "app:info", args: ["appserver"] };
 
     // When
     const decoded = Schema.decodeUnknownResult(EventStep)(input, { onExcessProperty: "error" });

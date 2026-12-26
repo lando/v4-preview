@@ -109,6 +109,7 @@ export interface FakeHttpRequest {
   readonly method: string;
   readonly redirect?: "follow" | "manual" | "error";
   readonly callerId?: string;
+  readonly direct?: boolean;
 }
 
 export interface FakeHttp {
@@ -128,6 +129,7 @@ export const requestSequence = (
       method: request.method,
       ...(policy.redirect === undefined ? {} : { redirect: policy.redirect }),
       ...(policy.callerId === undefined ? {} : { callerId: policy.callerId }),
+      ...(policy.direct === undefined ? {} : { direct: policy.direct }),
     });
     const scripted = results[Math.min(attempt, results.length - 1)] ?? results[0];
     attempt += 1;

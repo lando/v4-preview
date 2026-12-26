@@ -34,10 +34,10 @@ test("reports event violations alongside masked fragment findings from the retai
   // Given
   const root = await mkdtemp(join(tmpdir(), "lando-event-lint-fragment-"));
   try {
-    await writeFile(join(root, ".lando.base.yml"), "runtime: wrong\n");
+    await writeFile(join(root, ".lando.base.yml"), "name: 3\n");
     await writeFile(
       join(root, ".lando.yml"),
-      "name: events\nruntime: 4\nevents:\n  pre-unknown-task:\n    - echo wrong\n",
+      "name: events\nevents:\n  pre-unknown-task:\n    - echo wrong\n",
     );
     // When
     const result = await Effect.runPromise(
@@ -47,7 +47,7 @@ test("reports event violations alongside masked fragment findings from the retai
     expect(result.valid).toBe(false);
     expect(result.file).toBe(join(root, ".lando.base.yml"));
     expect(result.violations).toEqual([
-      expect.objectContaining({ path: ["runtime"], scopes: ["fragment"] }),
+      expect.objectContaining({ path: ["name"], scopes: ["fragment"] }),
       expect.objectContaining({
         rule: "landofile.event",
         path: ["events", "pre-unknown-task"],

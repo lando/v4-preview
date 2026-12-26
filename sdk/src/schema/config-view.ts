@@ -25,6 +25,7 @@ export const GlobalConfigView = Schema.toType(
       "tls",
       "outboundProxy",
       "outboundRedirects",
+      "registryMirrors",
       "router",
       "scanner",
       "mcp",

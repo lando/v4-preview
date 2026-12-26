@@ -77,7 +77,6 @@ test.skipIf(!liveEnabled)(
     const landofile = (extra: readonly string[]) =>
       [
         `name: ${name}`,
-        "runtime: 4",
         "provider: lando",
         "router:",
         "  enabled: false",

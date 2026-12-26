@@ -183,7 +183,7 @@ describe("EventCommandExecutorLayer.layer", () => {
     async (event) => {
       const harness = makeHarness();
       const plan = withProjectEvents(eventPlan(), {
-        [event]: [{ command: "db:creds:apply", flags: { yes: true } }],
+        [event]: [{ lando: "db:creds:apply", flags: { yes: true } }],
       });
       const exit = await Effect.runPromiseExit(
         runAppEvent(plan, event).pipe(
@@ -204,7 +204,7 @@ describe("EventCommandExecutorLayer.layer", () => {
 
   test("an event step that names a native-only command says what to run instead", async () => {
     const harness = makeHarness();
-    const plan = withProjectEvents(eventPlan(), { "post-start": [{ command: "meta:setup" }] });
+    const plan = withProjectEvents(eventPlan(), { "post-start": [{ lando: "meta:setup" }] });
     const error = await Effect.runPromise(
       Effect.flip(runAppEvent(plan, "post-start")).pipe(
         Effect.provideService(
@@ -298,7 +298,7 @@ describe("EventCommandExecutorLayer.layer", () => {
     const harness = makeHarness();
     const plan = withProjectEvents(
       { ...eventPlan(), root: AbsolutePath.make(tmpdir()) },
-      { "pre-stop": [{ command: "meta:test:second" }] },
+      { "pre-stop": [{ lando: "meta:test:second" }] },
     );
     let secondRan = false;
     const first = {
@@ -626,7 +626,7 @@ describe("EventCommandExecutorLayer.layer", () => {
       const plan = withProjectEvents(
         { ...eventPlan(), root: AbsolutePath.make(tmpdir()) },
         {
-          "post-start": [{ command: "meta:test:quiet" }, { command: "meta:test:event-command", ...step }],
+          "post-start": [{ lando: "meta:test:quiet" }, { lando: "meta:test:event-command", ...step }],
         },
       );
       return {
@@ -1357,7 +1357,7 @@ describe("EventCommandExecutorLayer.layer", () => {
     const plan = attachEffectiveTooling(
       withProjectEvents(
         { ...eventPlan(), root: AbsolutePath.make(process.cwd()) },
-        { "pre-start": [{ command: "app:inspect", raw: [secret] }] },
+        { "pre-start": [{ lando: "app:inspect", raw: [secret] }] },
       ),
       { inspect: { cmd: "inspect" } },
     );
@@ -1405,7 +1405,7 @@ describe("EventCommandExecutorLayer.layer", () => {
     const plan = attachEffectiveTooling(
       withProjectEvents(
         { ...eventPlan(), root: AbsolutePath.make(process.cwd()) },
-        { "pre-start": [{ command: "app:inspect" }] },
+        { "pre-start": [{ lando: "app:inspect" }] },
       ),
       { inspect: { cmd: "inspect", env: { API_TOKEN: secret } } },
     );
@@ -1980,7 +1980,7 @@ test("an event step validates a recipe in its step directory, never with the par
     );
     await Bun.write(
       join(root, "small", "recipe.yml"),
-      "id: small\ntitle: Small\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  runtime: 4\n  services:\n    web:\n      type: lando\n      image: busybox:1.37\n      command: sleep infinity\n",
+      "id: small\ntitle: Small\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  services:\n    web:\n      type: lando\n      image: busybox:1.37\n      command: sleep infinity\n",
     );
     const harness = makeHarness();
     const paths = makeLandoPaths({
@@ -2041,7 +2041,7 @@ test("an event step inside an app generation validates with the host's plugins, 
     );
     await Bun.write(
       join(root, "small", "recipe.yml"),
-      "id: small\ntitle: Small\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  runtime: 4\n  services:\n    web:\n      type: app-thing\n",
+      "id: small\ntitle: Small\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  services:\n    web:\n      type: app-thing\n",
     );
     const resolution = await Effect.runPromise(
       resolvePluginManifests({ bundled: [], directories: [], cwd: app }),
@@ -2121,7 +2121,7 @@ test("an app that shadows a user plugin's certificate authority does not change 
     await Bun.write(join(app, ".lando.yml"), "name: incumbent\n");
     await Bun.write(
       join(root, "tls", "recipe.yml"),
-      "id: tls\ntitle: TLS\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  runtime: 4\n  services:\n    web:\n      type: lando\n      image: busybox:1.37\n      tls:\n        cert: true\n",
+      "id: tls\ntitle: TLS\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  services:\n    web:\n      type: lando\n      image: busybox:1.37\n      tls:\n        cert: true\n",
     );
     const paths = makeLandoPaths({
       userDataRoot: data,
@@ -2216,7 +2216,7 @@ const importThroughEvent = async (swap: boolean) => {
         root: AbsolutePath.make(root),
         services: {},
       }),
-      { "post-start": [{ command: "db:import", args: { file: "dump.sql" } }] },
+      { "post-start": [{ lando: "db:import", args: { file: "dump.sql" } }] },
     );
     const imported: string[] = [];
     const spec: LandoCommandSpec = {

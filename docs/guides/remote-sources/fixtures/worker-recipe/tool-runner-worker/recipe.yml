@@ -10,7 +10,6 @@ options:
     prompt:
       message: Add a worker service?
 config:
-  runtime: 4
   services:
     tools:
       type: lando

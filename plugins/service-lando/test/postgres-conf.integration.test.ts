@@ -67,7 +67,7 @@ const planFor = Effect.fnUntraced(function* (
       type: "postgres",
       image: target.image,
       ...(conf === undefined ? {} : { conf }),
-      ...(serverFile === undefined ? {} : { config: { server: "config/postgresql.conf" } }),
+      ...(serverFile === undefined ? {} : { configFiles: { server: "config/postgresql.conf" } }),
     },
     source: "postgres-conf.integration.test",
   });
@@ -85,7 +85,7 @@ const live = describe.skipIf(resolveLiveProviderSocket() === undefined);
 
 live("conf settings through real PostgreSQL servers", () => {
   test.each([...IMAGES, ...DERIVED])(
-    "%s reads every value literally, after config.server",
+    "%s reads every value literally, after configFiles.server",
     async (image) => {
       // Given
       const literals = Object.fromEntries(LITERALS.map((text, index) => [literalKey(index), text]));

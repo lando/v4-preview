@@ -218,9 +218,11 @@ interface IssuedX509Leaf {
   readonly privateKey: string;
 }
 
-export const createX509Authority = (): X509Authority => {
+export const createX509Authority = (
+  name = `Lando in-memory test CA ${randomBytes(4).toString("hex")}`,
+): X509Authority => {
   const key = generateKey();
-  const rootSubject = commonName(`Lando in-memory test CA ${randomBytes(4).toString("hex")}`);
+  const rootSubject = commonName(name);
   const identifier = keyIdentifier(key);
   const der = signCertificate({
     issuer: rootSubject,

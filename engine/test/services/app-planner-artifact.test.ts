@@ -88,7 +88,6 @@ const plan = async (
         literalTestLandofile(
           {
             name: "artifact-repro",
-            runtime: 4,
             services: { [ServiceName.make("web")]: { type: "bare", home: false, ...service } },
           },
           root,

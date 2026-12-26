@@ -87,6 +87,7 @@ const WHOLE_VALUE_KEYS = [
   [["serviceDefaults", "labels"], "object"],
   [["commandAliases", "custom"], "object"],
   [["commandAliases", "excludes"], "array"],
+  [["registryMirrors"], "object"],
 ] as const;
 
 export const isWholeValuePath = (path: readonly string[]): boolean =>

@@ -33,7 +33,7 @@ const writeMinimalRecipeYaml = (dir: string, id: string): void => {
       "description: Test recipe.",
       "version: 0.0.1",
       "config:",
-      "  runtime: 4",
+      "  lando: ^4",
       "",
     ].join("\n"),
   );
@@ -167,7 +167,7 @@ describe("meta:recipes:describe", () => {
         '  title: "Executable",',
         '  description: "Must not execute during describe.",',
         '  version: "0.0.1",',
-        "  config: { runtime: 4 },",
+        '  config: { lando: "^4" },',
         "};",
         "",
       ].join("\n"),
@@ -347,7 +347,7 @@ describe("meta:recipes:validate", () => {
           "    prompt:",
           "      message: Database",
           "config:",
-          "  runtime: 4",
+          '  lando: "^4"',
           "",
         ].join("\n"),
       );
@@ -401,7 +401,7 @@ describe("meta:recipes:validate", () => {
           "      - when: '{{ eq(options.mode, \"b\") }}'",
           "        exclude: [y]",
           "config:",
-          "  runtime: 4",
+          '  lando: "^4"',
           "",
         ].join("\n"),
       );

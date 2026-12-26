@@ -36,7 +36,6 @@ test("Given a cached plan with profiles, when support is omitted, then the cache
   process.env.LANDO_USER_CACHE_ROOT = cacheRoot;
   const landofile = Schema.decodeUnknownSync(LandofileShape)({
     name: "cached-compose-field",
-    runtime: 4,
     services: { web: { image: "node:lts", home: false } },
   });
   const plannerLayer = AppPlannerLayer.layer.pipe(

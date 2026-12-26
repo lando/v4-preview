@@ -1,0 +1,7 @@
+name: php-customization-config-file
+primary: app
+services:
+  app:
+    type: "php:8.3"
+    configFiles:
+      php: ./php.ini

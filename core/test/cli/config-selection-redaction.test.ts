@@ -252,7 +252,7 @@ const withRoot = async (run: (root: string) => Promise<void>) => {
 };
 const writeDocument = async (root: string, document: Record<string, unknown>) => {
   await writeFile(join(root, ".lando.yml"), emitLandofileYaml({ name: "selection", ...document }));
-  await writeFile(join(root, "global/.lando.dist.yml"), emitLandofileYaml({ name: "global", runtime: 4 }));
+  await writeFile(join(root, "global/.lando.dist.yml"), emitLandofileYaml({ name: "global", lando: "^4" }));
   await writeFile(join(root, "global/.lando.yml"), emitLandofileYaml(document));
   await writeFile(join(root, "conf/config.yml"), emitLandofileYaml(document));
 };

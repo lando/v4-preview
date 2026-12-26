@@ -309,7 +309,7 @@ describe("appConfigTranslate", () => {
         Effect.succeed({
           outputs: [
             { targetLayer: "canonical", fragment: { name: "demo" }, sourceIds },
-            { targetLayer: "local", fragment: { runtime: 4 }, sourceIds },
+            { targetLayer: "local", fragment: { lando: "^4" }, sourceIds },
           ],
           diagnostics: [],
           deletions: [],
@@ -332,7 +332,7 @@ describe("appConfigTranslate", () => {
         Effect.succeed({
           outputs: [
             { targetLayer: "canonical", fragment: { name: "demo" }, sourceIds },
-            { targetLayer: "local", fragment: { runtime: 4 }, sourceIds },
+            { targetLayer: "local", fragment: { lando: "^4" }, sourceIds },
           ],
           diagnostics: [],
           deletions: [],
@@ -347,7 +347,7 @@ describe("appConfigTranslate", () => {
     expect(result.backups[0]).toMatch(/\.lando\.yml\.bak\.[0-9a-f]{64}$/);
     expect(existsSync(join(cwd, ".lando.yml.bak"))).toBe(false);
     expect(await Bun.file(join(cwd, ".lando.yml")).text()).toBe("name: demo\n");
-    expect(await Bun.file(join(cwd, ".lando.local.yml")).text()).toBe("runtime: 4\n");
+    expect(await Bun.file(join(cwd, ".lando.local.yml")).text()).toBe('lando: "^4"\n');
   });
   test("orders frontend diagnostics before encoder diagnostics and redacts both", async () => {
     const cwd = await makeAppDir("name: demo\n");
@@ -418,7 +418,7 @@ describe("appConfigTranslate", () => {
   test("encodes every output through the --to target encoder", async () => {
     const cwd = await makeAppDir("name: old\n");
     const inputs: ConfigTranslateEncodeInput[] = [];
-    const canonical = { name: "demo", runtime: 4 } as const;
+    const canonical = { name: "demo", lando: "^4" } as const;
     const local = { services: { web: { port: "{{ env.PORT }}" } } };
     const translator: ConfigTranslatorShape = {
       ...makeTranslator("v3", canonical),
@@ -467,7 +467,7 @@ describe("appConfigTranslate", () => {
     const result = await Effect.runPromise(
       appConfigTranslate({
         cwd,
-        translators: withEncoder([makeTranslator("v3", { name: "demo", runtime: 4 })]),
+        translators: withEncoder([makeTranslator("v3", { name: "demo", lando: "^4" })]),
       }),
     );
     if (result.mode !== "preview") throw new Error("expected preview");
@@ -475,7 +475,7 @@ describe("appConfigTranslate", () => {
     expect(result.content).not.toContain("config");
   });
   test("--file switches to single-layer mode with lower v4 layers as context", async () => {
-    const cwd = await makeAppDir("name: demo\nruntime: 4\n");
+    const cwd = await makeAppDir("name: demo\nlando: ^4\n");
     await Bun.write(join(cwd, ".lando.local.yml"), "services: {}\n");
     const inputs: ConfigTranslateInput[] = [];
     const translator: ConfigTranslatorShape = {
@@ -504,17 +504,17 @@ describe("appConfigTranslate", () => {
     expect(input.selectedSourceIds.map(String)).toEqual([".lando.local.yml"]);
     expect(input.writableLayerIds).toEqual(["local"]);
     expect(input.currentLowerV4Fragments).toEqual([
-      { layerId: "canonical", fragment: { name: "demo", runtime: 4 } },
+      { layerId: "canonical", fragment: { name: "demo", lando: "^4" } },
     ]);
     expect(input.documents.map((d) => String(d.sourceId))).toEqual([".lando.yml", ".lando.local.yml"]);
   });
   test("invokes the frontend once with the canonically ordered full document set", async () => {
     // Given: canonical, foreign and local source documents.
-    const cwd = await makeAppDir("name: demo\nruntime: 4\n");
+    const cwd = await makeAppDir("name: demo\nlando: ^4\n");
     await Bun.write(join(cwd, ".lando.local.yml"), "services: {}\n");
     await Bun.write(join(cwd, "docker-compose.yml"), "services: {}\n");
     const inputs: ConfigTranslateInput[] = [];
-    const base = makeTranslator("v3", { name: "demo", runtime: 4 });
+    const base = makeTranslator("v3", { name: "demo", lando: "^4" });
     // When: translating the full set.
     await Effect.runPromise(
       appConfigTranslate({
@@ -748,9 +748,9 @@ describe("appConfigTranslate", () => {
   });
   // Preview is the target encoder's complete frontend output, not raw-input merging.
   test("previews the canonical Landofile without writing by default", async () => {
-    const cwd = await makeAppDir("name: demo\nruntime: 4\n");
+    const cwd = await makeAppDir("name: demo\nlando: ^4\n");
     const translators = withEncoder([
-      makeTranslator("v3", { name: "demo", runtime: 4, services: { db: { type: "mysql:8.0" } } }),
+      makeTranslator("v3", { name: "demo", lando: "^4", services: { db: { type: "mysql:8.0" } } }),
     ]);
     const result = await Effect.runPromise(appConfigTranslate({ cwd, translators }));
     expect(result.mode).toBe("preview");
@@ -769,12 +769,12 @@ describe("appConfigTranslate", () => {
     )) as Record<string, unknown>;
     expect(parsed).toEqual({
       name: "demo",
-      runtime: 4,
+      lando: "^4",
       services: { db: { type: "mysql:8.0" } },
     });
 
     const input = await readFile(join(cwd, ".lando.yml"), "utf8");
-    expect(input).toBe("name: demo\nruntime: 4\n");
+    expect(input).toBe("name: demo\nlando: ^4\n");
   });
 
   test("--list enumerates registered translators, id and source format", async () => {
@@ -844,7 +844,7 @@ describe("appConfigTranslate", () => {
   });
 
   test("--detect reports translator matches without translating", async () => {
-    const cwd = await makeAppDir("name: demo\nruntime: 4\n");
+    const cwd = await makeAppDir("name: demo\nlando: ^4\n");
     let translated = false;
     const translators: ReadonlyArray<ConfigTranslatorShape> = [
       {
@@ -869,7 +869,7 @@ describe("appConfigTranslate", () => {
   });
 
   test("autodetection discovers in-root symlinked source files", async () => {
-    const cwd = await makeAppDir("name: demo\nruntime: 4\n");
+    const cwd = await makeAppDir("name: demo\nlando: ^4\n");
     await mkdir(join(cwd, "compose"), { recursive: true });
     await Bun.write(join(cwd, "compose", "docker-compose.yml"), "services: {}\n");
     await symlink(join(cwd, "compose", "docker-compose.yml"), join(cwd, "docker-compose.yml"));
@@ -883,7 +883,7 @@ describe("appConfigTranslate", () => {
   });
 
   test("autodetection skips source files whose real path escapes the app root", async () => {
-    const cwd = await makeAppDir("name: demo\nruntime: 4\n");
+    const cwd = await makeAppDir("name: demo\nlando: ^4\n");
     const targetDir = await mkdtemp(join(tmpdir(), "lando-translate-symlink-target-"));
     dirs.push(targetDir);
     const targetFile = join(targetDir, "docker-compose.yml");
@@ -899,7 +899,7 @@ describe("appConfigTranslate", () => {
   });
 
   test("autodetection prunes node_modules, .git, vendor and tmp trees", async () => {
-    const cwd = await makeAppDir("name: demo\nruntime: 4\n");
+    const cwd = await makeAppDir("name: demo\nlando: ^4\n");
     await mkdir(join(cwd, "node_modules", "some-dep"), { recursive: true });
     await Bun.write(join(cwd, "node_modules", "some-dep", "docker-compose.yml"), "services: {}\n");
     await mkdir(join(cwd, ".git", "objects"), { recursive: true });
@@ -919,7 +919,7 @@ describe("appConfigTranslate", () => {
   });
 
   test("--from forces a specific translator", async () => {
-    const cwd = await makeAppDir("name: demo\nruntime: 4\n");
+    const cwd = await makeAppDir("name: demo\nlando: ^4\n");
     const translators = withEncoder([
       makeTranslator("v3", { name: "demo", services: { db: { type: "mysql:8.0" } } }),
       makeTranslator("compose", { name: "demo", services: { cache: { type: "redis:7" } } }),
@@ -933,7 +933,7 @@ describe("appConfigTranslate", () => {
   });
 
   test("--from with an unknown id fails with remediation listing available translators", async () => {
-    const cwd = await makeAppDir("name: demo\nruntime: 4\n");
+    const cwd = await makeAppDir("name: demo\nlando: ^4\n");
     const translators = withEncoder([makeTranslator("v3", {}), makeTranslator("compose", {})]);
     const exit = await runExit(appConfigTranslate({ cwd, from: "nope", translators }));
     expect(Exit.isFailure(exit)).toBe(true);
@@ -944,7 +944,7 @@ describe("appConfigTranslate", () => {
   });
 
   test("--file scopes translator input", async () => {
-    const cwd = await makeAppDir("name: demo\nruntime: 4\n");
+    const cwd = await makeAppDir("name: demo\nlando: ^4\n");
     await Bun.write(join(cwd, "docker-compose.yml"), "services: {}\n");
     const translators = withEncoder([
       makeTranslator("v3", { name: "demo", services: { db: { type: "mysql:8.0" } } }),
@@ -958,7 +958,7 @@ describe("appConfigTranslate", () => {
   });
 
   test("--file accepts ./prefixed discovered paths", async () => {
-    const cwd = await makeAppDir("name: demo\nruntime: 4\n");
+    const cwd = await makeAppDir("name: demo\nlando: ^4\n");
     await Bun.write(join(cwd, ".lando.local.yml"), "services: {}\n");
     const inputs: ConfigTranslateInput[] = [];
     const translator: ConfigTranslatorShape = {
@@ -988,7 +988,7 @@ describe("appConfigTranslate", () => {
   });
 
   test("--file rejects paths outside the app root", async () => {
-    const cwd = await makeAppDir("name: demo\nruntime: 4\n");
+    const cwd = await makeAppDir("name: demo\nlando: ^4\n");
     const translators = withEncoder([makeTranslator("v3", {})]);
 
     const absoluteExit = await runExit(appConfigTranslate({ cwd, files: ["/tmp/compose.yml"], translators }));
@@ -1025,7 +1025,7 @@ describe("appConfigTranslate", () => {
   });
 
   test("ambiguous autodetection fails with remediation listing --from choices", async () => {
-    const cwd = await makeAppDir("name: demo\nruntime: 4\n");
+    const cwd = await makeAppDir("name: demo\nlando: ^4\n");
     const translators = withEncoder([
       makeTranslator("v3", { services: { db: { type: "mysql:8.0" } } }),
       makeTranslator("compose", { services: { cache: { type: "redis:7" } } }),
@@ -1039,7 +1039,7 @@ describe("appConfigTranslate", () => {
   });
 
   test("autodetection with no matching translator fails with remediation", async () => {
-    const cwd = await makeAppDir("name: demo\nruntime: 4\n");
+    const cwd = await makeAppDir("name: demo\nlando: ^4\n");
     const translators = withEncoder([makeTranslator("v3", {}, { detects: false })]);
     const exit = await runExit(appConfigTranslate({ cwd, translators }));
     expect(Exit.isFailure(exit)).toBe(true);
@@ -1048,7 +1048,7 @@ describe("appConfigTranslate", () => {
   });
 
   test("fails with a plugin-install remediation when no translators are registered", async () => {
-    const cwd = await makeAppDir("name: demo\nruntime: 4\n");
+    const cwd = await makeAppDir("name: demo\nlando: ^4\n");
     const exit = await runExit(appConfigTranslate({ cwd }));
     expect(Exit.isFailure(exit)).toBe(true);
     expect(failureTag(exit)).toBe("ConfigTranslateNoTranslatorsError");
@@ -1056,10 +1056,10 @@ describe("appConfigTranslate", () => {
   });
 
   test("--write overwrites the input and keeps a digest-named backup of the original", async () => {
-    const original = "name: demo\nruntime: 4\n";
+    const original = "name: demo\nlando: ^4\n";
     const cwd = await makeAppDir(original);
     const translators = withEncoder([
-      makeTranslator("v3", { name: "demo", runtime: 4, services: { cache: { type: "redis:7" } } }),
+      makeTranslator("v3", { name: "demo", lando: "^4", services: { cache: { type: "redis:7" } } }),
     ]);
     const result = await Effect.runPromise(appConfigTranslate({ cwd, write: true, translators }));
     expect(result.mode).toBe("write");
@@ -1080,18 +1080,18 @@ describe("appConfigTranslate", () => {
     )) as Record<string, unknown>;
     expect(parsed).toEqual({
       name: "demo",
-      runtime: 4,
+      lando: "^4",
       services: { cache: { type: "redis:7" } },
     });
   });
 
   test("--write preserves an edit made after translation read its source snapshot", async () => {
-    const original = "name: before\nruntime: 4\n";
-    const concurrent = "name: concurrent\nruntime: 4\n";
+    const original = "name: before\nlando: ^4\n";
+    const concurrent = "name: concurrent\nlando: ^4\n";
     const cwd = await makeAppDir(original);
     const encoder = makeLando4Encoder();
     const translators = [
-      makeTranslator("v3", { name: "translated", runtime: 4 }),
+      makeTranslator("v3", { name: "translated", lando: "^4" }),
       {
         ...encoder,
         encode: (input: ConfigTranslateEncodeInput) => {
@@ -1114,7 +1114,7 @@ describe("appConfigTranslate", () => {
     const translators = withEncoder([
       makeTranslator("v3", {
         name: "demo",
-        runtime: 4,
+        lando: "^4",
         tooling: { echo: { cmd: "echo hi", args: { target: { order: -1 } } } },
       }),
     ]);
@@ -1136,7 +1136,7 @@ describe("appConfigTranslate", () => {
   });
 
   test("renderConfigTranslateResult prints the Landofile and the schema encodes each mode", async () => {
-    const cwd = await makeAppDir("name: demo\nruntime: 4\n");
+    const cwd = await makeAppDir("name: demo\nlando: ^4\n");
     const translators = withEncoder([
       makeTranslator("v3", { name: "demo", services: { db: { type: "mysql:8.0" } } }),
     ]);
@@ -1223,7 +1223,7 @@ describe("appConfigTranslate contract-suite fixtures", () => {
 
   // The command resolves a target encoder even for detect; listing includes that target.
   test("the translate command drives the contract-valid fixture through list/detect/from/file", async () => {
-    const cwd = await makeAppDir("name: demo\nruntime: 4\n");
+    const cwd = await makeAppDir("name: demo\nlando: ^4\n");
     await Bun.write(join(cwd, "docker-compose.yml"), "services: {}\n");
     const translators = withEncoder([composeTranslator]);
 
@@ -1264,7 +1264,7 @@ describe("appConfigTranslate contract-suite fixtures", () => {
   });
 
   test("--file rejects application sources that discovery excludes", async () => {
-    const cwd = await makeAppDir("name: demo\nruntime: 4\n");
+    const cwd = await makeAppDir("name: demo\nlando: ^4\n");
     await Bun.write(join(cwd, "application.ts"), "export default 1;\n");
     let calls = 0;
     const base = makeTranslator("v3", { name: "demo" });
@@ -1292,7 +1292,7 @@ describe("appConfigTranslate contract-suite fixtures", () => {
       appConfigTranslate({
         cwd,
         write: true,
-        translators: withEncoder([makeTranslator("v3", { name: "demo", runtime: 4 })]),
+        translators: withEncoder([makeTranslator("v3", { name: "demo", lando: "^4" })]),
       }),
     );
     expect(failureTag(exit)).toBe("ConfigTranslateError");

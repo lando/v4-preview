@@ -15,7 +15,7 @@ events:
   pre-start:
     - cmd: echo step
     - task: check
-    - command: app:check
+    - lando: app:check
 `;
 
 /** The agent variables each kind of event step puts in its container command, in step order. */

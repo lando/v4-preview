@@ -9,7 +9,7 @@ import { planHostCode } from "../project-approval/plan-exposure.ts";
 import type { ResolvedToolingCommandStepLeaf, ResolvedToolingTaskStepLeaf } from "../tooling/step-runner.ts";
 
 /**
- * Approve a project `task:` or `command:` step, and everything it reaches on the host, before any of it
+ * Approve a project `task:` or `lando:` step, and everything it reaches on the host, before any of it
  * runs. Approving a task is not enough: that covers running it by hand, not on every event.
  *
  * Containers can change the project while a step runs, so a command that reads or writes a file gets the
@@ -27,7 +27,7 @@ export const withHostStepApproval = Effect.fnUntraced(function* <
   const step =
     leaf.kind === "task"
       ? { task: leaf.task }
-      : { command: leaf.command, flags: leaf.flags, args: leaf.args, raw: leaf.raw };
+      : { lando: leaf.command, flags: leaf.flags, args: leaf.args, raw: leaf.raw };
   const code = yield* planHostCode(plan, step);
   const { outsideFiles } = code.targets;
   const authored = code.authored(event, leaf.authoredIndex);

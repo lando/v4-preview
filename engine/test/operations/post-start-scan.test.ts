@@ -295,7 +295,7 @@ describe("runPostStartScan causes", () => {
     if (warning?._tag !== "message.warn") throw new Error("Expected a warning");
     expect(warning.remediation).toContain("app.example.test");
     expect(warning.remediation).toContain("lando doctor");
-    expect(warning.remediation).toContain("NO_PROXY");
+    expect(warning.remediation).not.toContain("NO_PROXY");
     expect(warning.remediation).not.toContain("Make web listen");
   });
 

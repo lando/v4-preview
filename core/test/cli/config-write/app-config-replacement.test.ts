@@ -51,7 +51,7 @@ describe("authored source replacement", () => {
       // Given
       const original = "name: stable\n";
       await write(".lando.yml", original);
-      await write(".lando.local.yml", "runtime: wrong\n");
+      await write(".lando.local.yml", "provider: 3\n");
       // When
       const result = await run(appConfigSet({ cwd: dir, key: "name", value: "changed", dryRun }));
       // Then
@@ -62,8 +62,8 @@ describe("authored source replacement", () => {
 
   test("rejects invalid candidate values even when a higher layer masks them", async () => {
     await write(".lando.yml", "name: stable\n");
-    await write(".lando.local.yml", "runtime: 4\n");
-    const result = await exit(appConfigSet({ cwd: dir, key: "runtime", value: "invalid" }));
+    await write(".lando.local.yml", 'lando: "^4"\n');
+    const result = await exit(appConfigSet({ cwd: dir, key: "lando", value: "invalid" }));
     expect(tag(result)).toBe("LandofileWriteValidationError");
     expect(await readFile(file(), "utf8")).toBe("name: stable\n");
   });
@@ -71,7 +71,7 @@ describe("authored source replacement", () => {
   test("validates an unchanged unset against the effective stack without creating a target", async () => {
     // Given
     await write(".lando.base.yml", "name: absent\n");
-    await write(".lando.local.yml", "runtime: wrong\n");
+    await write(".lando.local.yml", "provider: 3\n");
     // When
     const result = await run(appConfigUnset({ cwd: dir, key: "recipe" }));
     // Then
@@ -98,7 +98,7 @@ describe("authored source replacement", () => {
         appConfigEdit({
           cwd: dir,
           dryRun,
-          editorRunner: async () => ({ kind: "edited", content: "runtime: invalid\n" }),
+          editorRunner: async () => ({ kind: "edited", content: "provider: 3\n" }),
         }),
       );
       expect(tag(result)).toBe("LandofileWriteValidationError");
@@ -128,7 +128,7 @@ describe("authored source replacement", () => {
     expect(content).toContain("{{ eq(1, 1) }}");
     expect(content).toContain("!override");
     expect(content).not.toContain("AuthoringExpression");
-    expect(content).not.toContain("runtime:");
+    expect(content).not.toContain("provider: 3");
   });
 
   test("keeps the exact template directive and authored expression text", async () => {

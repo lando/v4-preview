@@ -154,11 +154,13 @@ describe("meta:setup task tree progress", () => {
 
       expect(setupSpec.render?.(result)).toContain("setup complete: Lando runtime (lando)");
 
-      const tags = sink.events.map((event) => event._tag);
+      // Setup checks its network before the tree starts.
+      const events = sink.events.filter((event) => event._tag.startsWith("task."));
+      const tags = events.map((event) => event._tag);
       expect(tags[0]).toBe("task.tree.start");
       expect(tags[tags.length - 1]).toBe("task.tree.complete");
 
-      const treeStart = sink.events[0];
+      const treeStart = events[0];
       if (treeStart?._tag !== "task.tree.start") {
         throw new Error("expected task.tree.start as first event");
       }
@@ -179,7 +181,7 @@ describe("meta:setup task tree progress", () => {
       expect(childTaskCompletes.length).toBe(4);
       expect(sink.events.some((event) => event._tag === "task.fail")).toBe(false);
 
-      const treeComplete = sink.events[sink.events.length - 1];
+      const treeComplete = events[events.length - 1];
       if (treeComplete?._tag !== "task.tree.complete") {
         throw new Error("expected task.tree.complete as last event");
       }
@@ -251,7 +253,9 @@ describe("meta:setup task tree progress", () => {
       );
       expect(exit._tag).toBe("Failure");
 
-      const tags = sink.events.map((event) => event._tag);
+      // Setup checks its network before the tree starts.
+      const events = sink.events.filter((event) => event._tag.startsWith("task."));
+      const tags = events.map((event) => event._tag);
       expect(tags[0]).toBe("task.tree.start");
       expect(tags).toContain("task.fail");
       expect(tags[tags.length - 1]).toBe("task.tree.complete");
@@ -259,7 +263,7 @@ describe("meta:setup task tree progress", () => {
       const socketFail = sink.events.find((event) => event._tag === "task.fail" && event.taskId === "socket");
       expect(socketFail).toBeDefined();
 
-      const treeComplete = sink.events[sink.events.length - 1];
+      const treeComplete = events[events.length - 1];
       if (treeComplete?._tag !== "task.tree.complete") {
         throw new Error("expected task.tree.complete as last event");
       }

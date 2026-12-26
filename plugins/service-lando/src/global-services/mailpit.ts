@@ -28,7 +28,6 @@ import {
 } from "../mailpit-constants.ts";
 
 const mailpitServiceConfig = Schema.decodeUnknownSync(ServiceConfig)({
-  api: 4,
   type: "compose",
   image: MAILPIT_IMAGE,
   readiness: {

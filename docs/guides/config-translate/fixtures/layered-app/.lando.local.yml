@@ -1,4 +1,4 @@
-runtime: 4
+lando: "^4"
 services:
   web:
     port: 8080

@@ -15,7 +15,7 @@ import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { makeGitRecipeTransport, withRecipeSources } from "../_support/recipe-source-session.ts";
 
 const MANIFEST =
-  "id: remote\ntitle: Remote\ndescription: Ref fixture\nversion: 1.0.0\nconfig:\n  runtime: 4\n";
+  "id: remote\ntitle: Remote\ndescription: Ref fixture\nversion: 1.0.0\nconfig:\n  lando: ^4\n";
 const SHA = "a".repeat(40);
 const withRoot = async (body: (root: string) => Promise<void>): Promise<void> => {
   const root = await mkdtemp(join(tmpdir(), "lando-recipe-refs-"));
@@ -209,7 +209,7 @@ describe("recipe git ref propagation", () => {
                 description: "c",
                 version: "1.0.0",
                 extends: "github:owner/repo@v9",
-                config: { runtime: 4 },
+                config: { lando: "^4" },
               },
               { sources: session, recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized") },
             ),

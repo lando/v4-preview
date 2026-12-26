@@ -157,7 +157,7 @@ test("warns about container steps in events that run while their service is down
         "    - cmd: cleanup",
         "      service: web",
         "  post-destroy:",
-        "    - command: app:info",
+        "    - lando: app:info",
         "",
       ].join("\n"),
     );

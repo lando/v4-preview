@@ -358,7 +358,6 @@ describe("ScratchAppServiceLayer.layer recipe acquire", () => {
 });
 
 const toolsConfig = {
-  runtime: 4,
   services: { tools: { type: "lando", image: "busybox:1.37", command: "sleep infinity" } },
 };
 
@@ -372,7 +371,6 @@ const writeLocalRecipe = async (cwd: string, id: string, format: "yml" | "ts") =
       : [
           ...Object.entries(metadata).map(([key, value]) => `${key}: ${value}`),
           "config:",
-          "  runtime: 4",
           "  services:",
           "    tools:",
           "      type: lando",

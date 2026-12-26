@@ -74,6 +74,7 @@ test.each([
   ["services.web.volumes.0.subpath", "services.web.volumes.0.volume.subpath"],
   ["services.web.build.dockerfileInline", "services.web.build.dockerfile_inline"],
   ["services.web.db_client", "services.web.dbClient"],
+  ["services.web.config", "services.web.configFiles"],
   ["services.web.scanner.timeout", "services.web.scanner.timeoutMs"],
   ["services.web.healthcheck.startInterval", "services.web.healthcheck.startIntervalSeconds"],
   ["services.web.readiness.startInterval", "services.web.readiness.startIntervalSeconds"],
@@ -135,6 +136,44 @@ test("each document names only its own renamed keys", () => {
   expect(proxy?.reason).toBeUndefined();
   const renderer = issuesFor(LandofileShape, { renderer: "json" }).find(({ path }) => path[0] === "renderer");
   expect(renderer?.reason).toBeUndefined();
+});
+
+test.each([
+  { command: "app:info" },
+  { command: "app:info", flags: { format: "json" }, ignoreError: true },
+  { command: "app:info", for: ["a"] },
+])("an event step with command: reports only the rename: %j", (step) => {
+  const input = { name: "renamed-keys", events: { "post-start": ["echo hi", step] } };
+  for (const schema of [LandofileAuthoringFragment, LandofileShape])
+    expect(issuesFor(schema, input)).toEqual([
+      expect.objectContaining({
+        path: ["events", "post-start", 1, "command"],
+        reason: "key.renamed",
+        suggestion: "Rename command to lando.",
+      }),
+    ]);
+});
+
+const pin = 'To limit which Lando versions can run this app, set lando: "^4"';
+test.each([
+  [{ runtime: 4 }, ["runtime"], '"runtime" was removed.', `Remove runtime. ${pin}.`],
+  [
+    { version: "3.9" },
+    ["version"],
+    '"version" was removed. Only a Compose file has one.',
+    `Remove version. ${pin}.`,
+  ],
+  [
+    { services: { web: { api: 4, type: "node" } } },
+    ["services", "web", "api"],
+    '"api" was removed. Lando 4 has one service format.',
+    `Remove api. ${pin} at the top level.`,
+  ],
+])("an old version marker reports only its removal: %j", (input, path, message, suggestion) => {
+  for (const schema of [LandofileAuthoringFragment, LandofileShape])
+    expect(issuesFor(schema, input)).toEqual([
+      expect.objectContaining({ path, reason: "key.renamed", message, suggestion }),
+    ]);
 });
 
 test("a dependency object in a list suggests a Compose condition map", () => {

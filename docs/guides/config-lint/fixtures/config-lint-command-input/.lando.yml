@@ -12,18 +12,18 @@ tooling:
     cmd: echo report
 events:
   post-start:
-    - command: app:config:unset
+    - lando: app:config:unset
       flags:
         nope: true
-    - command: app:logs
+    - lando: app:logs
       flags:
         timestamps: "yes"
-    - command: app:info
+    - lando: app:info
       raw: [extra]
-    - command: app:report
+    - lando: app:report
       flags:
         level: verbose
-    - command: app:logs
+    - lando: app:logs
       for: [db]
       flags:
         service: "{{ item }}"

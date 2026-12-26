@@ -36,7 +36,6 @@ const withApp = async <A>(
   try {
     const input = {
       name: "configmounts",
-      runtime: 4,
       configs: { first: { file: "./config.txt" }, second: { file: "./config.txt" } },
       services: { web: { type: "compose", image: "alpine", appMount: false, home: false, ...service } },
     };

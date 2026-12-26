@@ -29,7 +29,7 @@ const replacement = () => ({
   appRoot: join(directory, "app"),
   targetFile: join(directory, "app", ".lando.dist.yml"),
   content:
-    "name: global\nruntime: 4\nincludes:\n  - source: github:acme/shared\n    path: fragment.yml\n    version: main\n",
+    "name: global\nincludes:\n  - source: github:acme/shared\n    path: fragment.yml\n    version: main\n",
 });
 const inputs = () => {
   const cacheRoot = join(directory, "cache");

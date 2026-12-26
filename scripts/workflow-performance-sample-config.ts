@@ -25,5 +25,5 @@ export const landofileFor = (laneId: WorkflowPerformanceLaneId, name: string): s
     : laneId.startsWith("postgres-")
       ? "postgres:16"
       : "node:22";
-  return `name: ${name}\nruntime: 4\nservices:\n  ${type === "node:22" ? "app" : "database"}:\n    type: ${type}\n`;
+  return `name: ${name}\nservices:\n  ${type === "node:22" ? "app" : "database"}:\n    type: ${type}\n`;
 };

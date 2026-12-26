@@ -637,7 +637,7 @@ steps:
             prompt: { message: "PHP" },
           },
         },
-        config: { runtime: 4, services: { appserver: { type: "php:{{ recipe.php }}" } } },
+        config: { lando: "^4", services: { appserver: { type: "php:{{ recipe.php }}" } } },
       },
       tmpdir(),
     ),
@@ -1015,7 +1015,7 @@ lando:
             message: "Pro prod requires large."
         prompt: { message: "Size" }
     config:
-      runtime: 4
+      lando: "^4"
   options:
     tier: "pro"
 `,

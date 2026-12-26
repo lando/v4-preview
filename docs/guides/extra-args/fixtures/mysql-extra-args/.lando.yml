@@ -6,7 +6,7 @@ services:
     creds:
       user: guide_db
       database: guide_db
-    config:
+    configFiles:
       server: ./my.cnf
     extraArgs:
       - --max-connections=77

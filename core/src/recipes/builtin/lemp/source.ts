@@ -11,7 +11,7 @@ export const source = {
   tags: ["lemp", "php", "nginx", "mariadb"],
   options: { php: phpOption },
   config: {
-    runtime: 4,
+    lando: "^4",
     primary: "appserver",
     services: {
       web: { type: "nginx", backend: "appserver", webroot: ".", routes: defaultRoutes },

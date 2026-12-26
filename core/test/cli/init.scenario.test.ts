@@ -210,7 +210,7 @@ describe("lando init --recipe (non-node-postgres)", () => {
       await mkdir(recipeDir, { recursive: true });
       await writeFile(
         join(recipeDir, "recipe.yml"),
-        "id: my-recipe\ntitle: My Recipe\ndescription: A test local recipe.\nversion: 0.1.0\nconfig:\n  runtime: invalid\n",
+        "id: my-recipe\ntitle: My Recipe\ndescription: A test local recipe.\nversion: 0.1.0\nconfig:\n  lando: invalid\n",
       );
 
       const { initAppWithOwnerOnlyFileAccess: initApp } = await import("../_support/private-file-access.ts");

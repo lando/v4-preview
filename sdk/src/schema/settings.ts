@@ -118,7 +118,7 @@ const nestedCnfMessage = (key: string, value: object): string => {
   const fix = `Write ${first}: <value>${others} under cnf, or run: lando app:config:set ${selector} <value>`;
   return serverGroup
     ? `cnf options go directly under cnf, without a [${key}] section. ${fix}`
-    : `cnf holds server options as flat names, so ${first} is one key, not a nested map. ${fix}. Settings for other programs, such as a [client] section, belong in your own file, set with config.server.`;
+    : `cnf holds server options as flat names, so ${first} is one key, not a nested map. ${fix}. Settings for other programs, such as a [client] section, belong in your own file, set with configFiles.server.`;
 };
 
 export const CnfSettings = flatSettingsMap(

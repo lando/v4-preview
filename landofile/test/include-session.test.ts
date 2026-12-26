@@ -101,7 +101,7 @@ test.each([false, true])(
     // Given: both layers request the same moving source, without an existing pin.
     const { inputs, acquisitions, includePublications } = fixture();
     await writeFile(join(root, ".lando.yml"), "name: original\n");
-    await writeFile(join(root, ".lando.local.yml"), `${source}${invalid ? "runtime: wrong\n" : ""}`);
+    await writeFile(join(root, ".lando.local.yml"), `${source}${invalid ? "provider: 3\n" : ""}`);
     // When
     const result = await Effect.runPromise(
       validateLandofileReplacement(
@@ -241,8 +241,8 @@ for (const entry of ["root", "file", "authored", "direct"] as const) {
       // Given: acquisition succeeds, but the effective runtime can still be invalid.
       const { inputs, includePublications } = fixture();
       const file = join(root, ".lando.yml");
-      const value = { name: "publication", includes, ...(invalid ? { runtime: "wrong" } : {}) };
-      await writeFile(file, `name: publication\n${source}${invalid ? "runtime: wrong\n" : ""}`);
+      const value = { name: "publication", includes, ...(invalid ? { provider: 3 } : {}) };
+      await writeFile(file, `name: publication\n${source}${invalid ? "provider: 3\n" : ""}`);
       const load = () => {
         switch (entry) {
           case "root":

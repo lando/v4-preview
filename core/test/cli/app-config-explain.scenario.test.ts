@@ -40,7 +40,6 @@ const MANAGED_LANDOFILE = [
   `    recipeId: ${lampProducer.recipeId}`,
   `    sourceKind: ${lampProducer.sourceKind}`,
   `  version: ${lampProducer.manifestVersion}`,
-  "runtime: 4",
   "services:",
   "  appserver:",
   '    type: "php:{{ recipe.php }}"',
@@ -137,7 +136,7 @@ describe("lando app:config:explain CLI", () => {
     await withTempCwd(async (dir) => {
       await writeFile(
         join(dir, ".lando.yml"),
-        'name: explain-demo\nrecipe: lamp\nruntime: 4\nservices:\n  appserver:\n    type: "php:{{ recipe.php }}"\n',
+        'name: explain-demo\nrecipe: lamp\nservices:\n  appserver:\n    type: "php:{{ recipe.php }}"\n',
       );
       const result = await runCli(["app:config:explain", "--format=json"], dir);
 

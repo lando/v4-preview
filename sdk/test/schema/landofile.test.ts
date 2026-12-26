@@ -277,7 +277,6 @@ describe("LandofileShape — schema gate", () => {
       "sshAgent",
       "sync",
       "tooling",
-      "version",
       "volumes",
     ] as const) {
       expect(properties).toHaveProperty(key);
@@ -291,7 +290,6 @@ describe("LandofileShape — schema gate", () => {
     const result = Schema.decodeUnknownResult(LandofileShape)(
       {
         name: "myapp",
-        version: "3.9",
         services: { web: { image: "node:20" } },
         volumes: { data: { name: "myapp-data" } },
         networks: { frontend: { name: "myapp-frontend" } },

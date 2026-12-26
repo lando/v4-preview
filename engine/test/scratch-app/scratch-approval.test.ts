@@ -109,7 +109,6 @@ const makeApp = async (
   await writeFile(join(outside, "token"), "a token");
   await writeFile(join(outside, "other-token"), "another token");
   const text = (mounts: readonly string[], rest = "") => `name: source
-runtime: 4
 provider: test
 router:
   enabled: false

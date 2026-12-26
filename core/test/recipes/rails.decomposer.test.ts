@@ -85,7 +85,7 @@ describe("rails decomposition", () => {
       options: { database: "postgres" },
     });
     expect(authoringOf(defaults)).toEqual({
-      runtime: 4,
+      lando: "^4",
       services: {
         web: {
           type: "ruby:3.3",
@@ -134,7 +134,7 @@ describe("rails decomposition", () => {
       },
     });
     expect<unknown>(selectedFragment(result.fragment)).toEqual({
-      runtime: 4,
+      lando: "^4",
       recipe: result.provenance,
       ...authoringOf(defaults),
     });

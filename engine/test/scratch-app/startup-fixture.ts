@@ -107,7 +107,7 @@ const makeFixture = async (
 ) => {
   const sourceRoot = AbsolutePath.make(join(root, "source"));
   await mkdir(sourceRoot);
-  await writeFile(join(sourceRoot, ".lando.yml"), "name: source\nruntime: 4\nservices: {}\n");
+  await writeFile(join(sourceRoot, ".lando.yml"), "name: source\nservices: {}\n");
   await writeFile(join(sourceRoot, "keep.txt"), "source survives");
   const entries = new Map<string, ScratchRegistryEntry>();
   const events: LandoEvent[] = [];

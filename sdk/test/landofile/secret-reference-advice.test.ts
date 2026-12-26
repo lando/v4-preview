@@ -166,7 +166,7 @@ test.each([
     extra: "",
     suggestion: expect.stringContaining("$${secret:...}"),
   },
-  ...[["command"], ["raw", 0], ["flags", "TOKEN"], ["args", "TOKEN"]].map((suffix) => ({
+  ...[["lando"], ["raw", 0], ["flags", "TOKEN"], ["args", "TOKEN"]].map((suffix) => ({
     path: ["events", "post-start", 0, ...suffix],
     extra: "",
     suggestion:

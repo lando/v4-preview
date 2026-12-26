@@ -1,5 +1,6 @@
 import { withConfigRootResolution } from "@lando/engine/config/roots";
 import * as BunFileSystem from "@lando/engine/services/file-system";
+import { defaultStoreOmitsHostRoots } from "@lando/http-client/network-trust";
 import { makeLandoPaths } from "@lando/paths";
 import {
   type NetworkTrustPlan,
@@ -24,6 +25,7 @@ export interface BunChildNetworkProjectionInput {
   readonly verb: string;
   readonly plan?: NetworkTrustPlan;
   readonly parentEnv?: Readonly<Record<string, string | undefined>>;
+  readonly platform?: string;
 }
 
 const resolvePlan = Effect.fnUntraced(function* (input: BunChildNetworkProjectionInput) {
@@ -82,6 +84,10 @@ export const projectBunChildNetwork = Effect.fn("BunChildNetwork.project")(funct
   const applied = yield* applyBunCaMode(env, input.argv, mode);
   return {
     ...applied,
+    env:
+      plan.trustHost && defaultStoreOmitsHostRoots(input.platform)
+        ? { ...applied.env, NODE_USE_SYSTEM_CA: "1" }
+        : applied.env,
     plan,
     ...(bundle === undefined ? {} : { bundlePath: bundle.bundlePath, bundleDigest: bundle.digest }),
   };

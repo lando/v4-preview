@@ -165,7 +165,7 @@ const runCanonical = async (
   const { context, redaction } = harness(root, onScript);
   const approvals = await Effect.runPromise(Effect.scoped(Layer.build(approvedScriptFixtureLayer(root))));
   const target = withProjectEvents(plan(root), {
-    [event]: [{ command: "app:smoke", ignoreError: true }],
+    [event]: [{ lando: "app:smoke", ignoreError: true }],
   });
   return Effect.runPromise(
     runAppEvent(target, event).pipe(

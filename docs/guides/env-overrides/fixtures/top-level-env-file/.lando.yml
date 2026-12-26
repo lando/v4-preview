@@ -1,5 +1,4 @@
 name: env-overrides-shared
-runtime: 4
 serviceDefaults:
   env_file:
     - shared.env

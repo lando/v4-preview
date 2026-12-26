@@ -70,7 +70,6 @@ test.skipIf(provider === undefined)(
                 join(scenario.testDir, ".lando.yml"),
                 [
                   `name: ${name}`,
-                  "runtime: 4",
                   "services:",
                   "  web:",
                   "    type: nginx",

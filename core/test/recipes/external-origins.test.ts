@@ -33,7 +33,7 @@ test("inherited files read their declaring parent rather than child shadows", as
   const child = externalRecipeSource();
   await Bun.write(
     join(root, "parent/recipe.yml"),
-    "id: parent\ntitle: Parent\ndescription: Parent\nversion: 1.0.0\nconfig:\n  runtime: 4\nfiles:\n  - src: asset.txt\n    dest: notice.txt\n",
+    "id: parent\ntitle: Parent\ndescription: Parent\nversion: 1.0.0\nconfig:\n  lando: ^4\nfiles:\n  - src: asset.txt\n    dest: notice.txt\n",
   );
   await Bun.write(join(root, "parent/asset.txt"), "parent bytes");
   await Bun.write(join(recipe, "asset.txt"), "child shadow");
@@ -60,14 +60,14 @@ test("remote initial local-parent hop is jailed to its published acquisition roo
   const { root, options } = await fixture();
   await Bun.write(
     join(root, "parent/recipe.yml"),
-    "id: parent\ntitle: Parent\ndescription: Parent\nversion: 1.0.0\nconfig:\n  runtime: 4\n",
+    "id: parent\ntitle: Parent\ndescription: Parent\nversion: 1.0.0\nconfig:\n  lando: ^4\n",
   );
   await withRecipeSources(
     {
       root: join(root, "sources"),
       git: makeGitRecipeTransport({
         commitSha: "a".repeat(40),
-        manifest: `id: external\ntitle: External\ndescription: Jailed\nversion: 1.0.0\nconfig:\n  runtime: 4\nextends: ${join(root, "parent")}\n`,
+        manifest: `id: external\ntitle: External\ndescription: Jailed\nversion: 1.0.0\nconfig:\n  lando: ^4\nextends: ${join(root, "parent")}\n`,
       }),
     },
     async ({ session, store }) => {
@@ -93,7 +93,7 @@ test("remote initial local-parent hop never executes recipe.ts", async () => {
         fetch: async ({ dest }) => {
           await Bun.write(
             join(dest, "recipe.yml"),
-            "id: external\ntitle: External\ndescription: Jailed\nversion: 1.0.0\nconfig:\n  runtime: 4\nextends: ./parent\n",
+            "id: external\ntitle: External\ndescription: Jailed\nversion: 1.0.0\nconfig:\n  lando: ^4\nextends: ./parent\n",
           );
           await Bun.write(join(dest, "parent/recipe.ts"), "throw new Error('must not run');");
           return { commit: "b".repeat(40) };
@@ -162,7 +162,7 @@ test("remote subpath can inherit YAML siblings within the published acquisition 
           await Bun.write(join(dest, "recipes/external/recipe.yml"), `${child}extends: ../parent\n`);
           await Bun.write(
             join(dest, "recipes/parent/recipe.yml"),
-            "id: parent\ntitle: Parent\ndescription: Parent\nversion: 1.0.0\nconfig:\n  runtime: 4\n",
+            "id: parent\ntitle: Parent\ndescription: Parent\nversion: 1.0.0\nconfig:\n  lando: ^4\n",
           );
           return { commit: "c".repeat(40) };
         },

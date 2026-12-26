@@ -25,7 +25,6 @@ const lint = (root: string) =>
 
 const dualListenerDocument = (certs?: boolean) => ({
   name: "listener-preference",
-  runtime: 4,
   services: {
     web: {
       type: "node:22",
@@ -60,7 +59,6 @@ test("keeps generated Apache native TLS on the HTTPS listener with a verified ba
       cacheRoot: join(root, "cache"),
       landofile: Schema.decodeUnknownSync(LandofileShape)({
         name: "apache-preference",
-        runtime: 4,
         services: { web: { type: "php:8.3" } },
       }),
     });

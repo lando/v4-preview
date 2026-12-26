@@ -12,7 +12,7 @@ type Conf = NonNullable<ServiceConfig["conf"]>;
 /** Settings that would break the parts of the service Lando runs, and what to do instead. */
 const MANAGED_SETTINGS: ReadonlyMap<string, string> = new Map([
   ["port", "Remove it from conf and set port: on the service."],
-  ["config_file", "Remove it. To load your own postgresql.conf, set config.server."],
+  ["config_file", "Remove it. To load your own postgresql.conf, set configFiles.server."],
   ["data_directory", "Remove it. Lando keeps the database volume at /var/lib/postgresql/data."],
   [
     "listen_addresses",
@@ -82,7 +82,7 @@ const settingIssues = (conf: Conf): ReadonlyArray<ServiceConfigIssue> => {
           `${key} contains a newline or another character that cannot be passed to the server.`,
           {
             reason: "settings.unrepresentable",
-            suggestion: `Remove control characters and unpaired surrogates from ${key}. For a value on several lines, load your own postgresql.conf with config.server.`,
+            suggestion: `Remove control characters and unpaired surrogates from ${key}. For a value on several lines, load your own postgresql.conf with configFiles.server.`,
           },
         ),
       ];
@@ -125,7 +125,7 @@ export const postgresServerSettings = (service: ServiceConfig, configFile: strin
   const args = ownsProcess
     ? [...serverArgs(service.entrypoint), ...serverArgs(service.command)]
     : [
-        ...((service.config?.server?.length ?? 0) > 0 ? ["-c", `config_file=${configFile}`] : []),
+        ...((service.configFiles?.server?.length ?? 0) > 0 ? ["-c", `config_file=${configFile}`] : []),
         ...postgresConfArgs(service.conf),
         ...(service.extraArgs ?? []),
       ];

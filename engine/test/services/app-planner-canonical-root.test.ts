@@ -32,7 +32,7 @@ test("uses the canonical Windows root when planning a teardown target", async ()
   const canonicalRoot = AbsolutePath.make("C:\\Users\\runneradmin\\AppData\\Local\\Temp\\embedded-app");
   const realpath = spyOn(fs, "realpath").mockResolvedValue(canonicalRoot);
   const landofile = literalTestLandofile(
-    { name: "embedded-app", runtime: 4 as const, provider: ProviderId.make("test") },
+    { name: "embedded-app", provider: ProviderId.make("test") },
     discoveredRoot,
   );
   const authored = structuredClone(landofile);
@@ -80,7 +80,6 @@ test("plans file-sync sessions and bind mounts on the canonical Windows root", a
   const landofile = literalTestLandofile(
     {
       name: "embedded-app",
-      runtime: 4,
       provider: ProviderId.make("test"),
       services: {
         [ServiceName.make("web")]: { image: "nginx:1.27", home: false },

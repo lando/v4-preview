@@ -25,8 +25,8 @@ describe("service config file sources", () => {
     await rm(root, { recursive: true, force: true });
   });
 
-  const resolveConfig = (config: Parameters<typeof resolveServiceConfigSources>[0]["config"]) =>
-    resolveServiceConfigSources({ appRoot, serviceName: "database", config });
+  const resolveConfig = (config: Parameters<typeof resolveServiceConfigSources>[0]["configFiles"]) =>
+    resolveServiceConfigSources({ appRoot, serviceName: "database", configFiles: config });
 
   test.each([undefined, {}])("returns no sources when config is %j", async (config) => {
     // Given an app without file-backed config; when resolving it.
@@ -87,10 +87,10 @@ describe("service config file sources", () => {
     if (Result.isFailure(result)) {
       expect(result.failure._tag).toBe("LandofileValidationError");
       expect(result.failure.issues.map((issue) => formatValidationIssuePath(issue.path))).toContain(
-        `services.database.config.${key}`,
+        `services.database.configFiles.${key}`,
       );
       expect(result.failure.file).toBe(appRoot);
-      expect(result.failure.message).toContain(`services.database.config.${key}`);
+      expect(result.failure.message).toContain(`services.database.configFiles.${key}`);
       expect(result.failure.issues.every((issue) => !issue.message.startsWith("services."))).toBe(true);
     }
   });
@@ -105,7 +105,7 @@ describe("service config file sources", () => {
     if (Result.isFailure(result)) {
       expect(result.failure._tag).toBe("LandofileValidationError");
       expect(result.failure.issues.map((issue) => formatValidationIssuePath(issue.path))).toContain(
-        "services.database.config.server",
+        "services.database.configFiles.server",
       );
     }
   });
@@ -129,7 +129,7 @@ describe("service config file sources", () => {
     if (Result.isFailure(result)) {
       expect(result.failure._tag).toBe("LandofileValidationError");
       expect(result.failure.issues.map((issue) => formatValidationIssuePath(issue.path))).toContain(
-        "services.database.config.dir",
+        "services.database.configFiles.dir",
       );
       expect(result.failure.message).toContain("nested/bad-link");
     }

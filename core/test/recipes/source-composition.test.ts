@@ -309,7 +309,6 @@ variants:
       services:
         web:
           image: nginx
-      runtime: 4
       includes: []
       lando: "*"
   - when: "{{ options.flag }}"
@@ -339,14 +338,13 @@ variants:
   expect(failure.issues).toEqual(
     expect.arrayContaining([
       at(11, "defined only by a variant", "base config"),
-      at(28, "cannot declare runtime", "cannot be conditional"),
-      at(29, "cannot declare includes", "when:"),
-      at(30, "cannot declare lando", "cannot be conditional"),
-      at(31, "recipe.<option>, not options.<option>"),
-      at(33, "enclosed in {{ and }}"),
-      at(35, "secret option 'token'"),
-      at(37, "optional option 'flag'", "default(recipe.flag"),
-      at(39, "cannot resolve to a boolean"),
+      at(28, "cannot declare includes", "when:"),
+      at(29, "cannot declare lando", "cannot be conditional"),
+      at(30, "recipe.<option>, not options.<option>"),
+      at(32, "enclosed in {{ and }}"),
+      at(34, "secret option 'token'"),
+      at(36, "optional option 'flag'", "default(recipe.flag"),
+      at(38, "cannot resolve to a boolean"),
     ]),
   );
 });

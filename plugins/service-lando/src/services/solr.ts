@@ -133,7 +133,7 @@ const applySolrFeature = (ctx: ServiceFeatureContext): void => {
   assertListenerConfig(service, solrListener(service));
   const port = selectPort(service);
   const cores = service.cores ?? [];
-  const configDir = service.config?.dir;
+  const configDir = service.configFiles?.dir;
   const hasConfigDir = typeof configDir === "string" && configDir.length > 0;
 
   ctx.setArtifact({ kind: "ref", ref: service.image ?? DEFAULT_IMAGE });
@@ -179,7 +179,7 @@ export const solrServiceFeature: ServiceFeatureDefinition = {
   priority: 600,
   validateEffective: serviceFeatureValidateEffective(SOLR_FEATURE_ID, (ctx) => {
     assertListenerConfig(ctx.normalizedConfig, solrListener(ctx.normalizedConfig));
-    return { handledServiceFields: [] };
+    return { handledServiceFields: ["configFiles.dir"] };
   }),
   declareEndpoints: (ctx) =>
     Effect.sync(() =>

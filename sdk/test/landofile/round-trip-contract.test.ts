@@ -25,7 +25,7 @@ const roundTrip = async (value: Record<string, unknown>): Promise<unknown> => {
 
 describe("@lando/sdk/landofile — round-trip law over the supported domain", () => {
   test("scalars: string, number, boolean, null", async () => {
-    const value = { name: "my-app", runtime: 4, enabled: true, disabled: false, nothing: null };
+    const value = { name: "my-app", enabled: true, disabled: false, nothing: null };
     expect(await roundTrip(value)).toEqual(value);
   });
 
@@ -180,7 +180,6 @@ describe("@lando/sdk/landofile — merged fragment preview re-decodes after emit
   test("a merged LandofileShape fragment re-decodes through the published surface", async () => {
     const merged = {
       name: "translated-app",
-      runtime: 4 as const,
       services: { db: { type: "mysql:8.0" }, cache: { type: "redis:7" } },
       tooling: { migrate: { service: "db", cmd: "echo migrate" } },
     };
@@ -199,7 +198,6 @@ describe("@lando/sdk/landofile — merged fragment preview re-decodes after emit
   test("a translator fragment carrying a ${secret:…} reference re-decodes after emit", async () => {
     const fragment = {
       name: "secretful-app",
-      runtime: 4 as const,
       services: { db: { type: "mysql:8.0" } },
       tooling: { migrate: { service: "db", cmd: "migrate --token=${secret:MIGRATE_TOKEN}" } },
     };
@@ -216,7 +214,6 @@ describe("@lando/sdk/landofile — emitted output is deterministic for a fixed i
   test("emitting the same input twice yields byte-identical YAML", () => {
     const value = {
       name: "app",
-      runtime: 4,
       services: { web: { type: "php:8.3", webroot: "web" }, db: { type: "mysql:8.0" } },
       tooling: { migrate: { service: "db", cmd: "echo migrate" } },
       tags: ["c", "a", "b"],

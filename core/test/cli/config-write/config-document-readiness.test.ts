@@ -74,7 +74,7 @@ for (const adapter of adapters) {
                 expect(content).toBe(original);
                 opened++;
                 if (blockAt === 2) await interrupt();
-                return { kind: "edited", content: "name: repaired\nruntime: 4\n" };
+                return { kind: "edited", content: "name: repaired\n" };
               },
               dryRun,
             ),
@@ -100,7 +100,7 @@ for (const adapter of adapters) {
     const cwd = await root();
     const file = join(cwd, ".lando.yml");
     await writeFile(file, "name: [malformed\n");
-    const edited = "# repaired\nname: repaired\nruntime: 4\n\n";
+    const edited = "# repaired\nname: repaired\n\n";
     // When the editor returns a valid exact buffer.
     const result = await Effect.runPromise(
       adapter
@@ -125,5 +125,5 @@ test("saving the unchanged global seed creates an absent document", async () => 
   );
   // Then seed equality does not hide a real creation.
   expect(result.changed).toBe(true);
-  expect(await Bun.file(file).text()).toBe("name: global\nruntime: 4\n");
+  expect(await Bun.file(file).text()).toBe("name: global\n");
 });

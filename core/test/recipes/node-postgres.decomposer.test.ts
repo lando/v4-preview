@@ -56,7 +56,7 @@ describe("node-postgres decomposition", () => {
     const provenance = { id: "node-postgres", version: "0.1.0", producer: nodePostgresProducer, options: {} };
     expect(result.provenance).toEqual(provenance);
     expect(result.fragment).toEqual({
-      runtime: 4,
+      lando: "^4",
       recipe: provenance,
       services: {
         web: {

@@ -37,7 +37,6 @@ options:
       kind: string
     default: /default
 config:
-  runtime: 4
   router:
     httpPort: 8000
   services:

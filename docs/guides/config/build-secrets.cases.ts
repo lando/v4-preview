@@ -18,7 +18,6 @@ const SECOND = {
 const BUILD_APP = "build-secrets-live";
 
 const buildLandofile = (reference: string) => `name: ${BUILD_APP}
-runtime: 4
 primary: steps
 secrets:
   api_key:

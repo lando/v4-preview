@@ -35,7 +35,6 @@ export const cases: readonly GuideCase[] = [
           context,
           ".lando.yml",
           `name: shop
-runtime: 4
 services:
   assets:
     type: node:22
@@ -72,7 +71,7 @@ services:
         const { root, run } = yield* appWith(
           context,
           ".lando.yml",
-          "name: shop\nruntime: 4\nservices:\n  web:\n    type: node:22\n",
+          "name: shop\nservices:\n  web:\n    type: node:22\n",
         );
         const named = [[], ["--name", "sessions"]];
         for (const name of named) yield* run(0, "create", "redis", "--add", ...name);
@@ -117,7 +116,7 @@ services:
     layer: "scenario",
     run: (context) =>
       Effect.gen(function* () {
-        const landofile = "name: shop\nruntime: 4\nservices:\n  redis:\n    type: node:22\n";
+        const landofile = "name: shop\nservices:\n  redis:\n    type: node:22\n";
         const { root, run } = yield* appWith(context, ".lando.yml", landofile);
         expect(yield* run(1, "create", "redis", "--add")).toMatchObject({
           _tag: "TemplateRequirementError",
@@ -144,7 +143,7 @@ services:
         const { root, run } = yield* appWith(
           context,
           ".lando.yml",
-          "name: shop\nruntime: 4\nservices:\n  api:\n    type: node:22\n",
+          "name: shop\nservices:\n  api:\n    type: node:22\n",
         );
         // `job-queue` sorts before `redis`, so the first add-on's service must not become the second's default.
         yield* run(0, "create", "redis", "--add");
@@ -184,7 +183,6 @@ services:
           context,
           ".lando.yml",
           `name: shop
-runtime: 4
 services:
   web:
     type: node:22
@@ -209,7 +207,7 @@ services:
         const { root, run } = yield* appWith(
           context,
           ".lando.ts",
-          'export default { name: "shop", runtime: 4, services: { web: { type: "node:22" } } };\n',
+          'export default { name: "shop", services: { web: { type: "node:22" } } };\n',
         );
         const alone = yield* run(0, "create", "redis", "--add");
         expect(alone.lando.fragments).toEqual([{ path: ".lando/redis.yml", included: false }]);
@@ -235,7 +233,7 @@ services:
     layer: "scenario",
     run: (context) =>
       Effect.gen(function* () {
-        const { run } = yield* appWith(context, ".lando.yml", "name: shop\nruntime: 4\n");
+        const { run } = yield* appWith(context, ".lando.yml", "name: shop\n");
         const added = yield* run(0, "create", "redis", "--add");
         expect(added.answers).toEqual({ service: "" });
         expect((yield* run(0, "app:config")).landofile.services).toEqual({ redis: { type: "redis" } });

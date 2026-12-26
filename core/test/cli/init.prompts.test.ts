@@ -233,7 +233,7 @@ describe("lando init — answers and prompting", () => {
           "    prompt:",
           "      message: PHP version",
           "config:",
-          "  runtime: 4",
+          '  lando: "^4"',
           "  services:",
           "    appserver:",
           '      type: "php:{{ recipe.php }}"',

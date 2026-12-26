@@ -60,7 +60,7 @@ const planFailure = async (appRoot: string, landofile: LandofileShape) => {
 };
 
 const landofile = (services: Record<string, unknown>): LandofileShape =>
-  Schema.decodeUnknownSync(LandofileShape)({ name: "data-tree-app", runtime: 4, services });
+  Schema.decodeUnknownSync(LandofileShape)({ name: "data-tree-app", services });
 
 const mountInitialization = (appPlan: Awaited<ReturnType<typeof plan>>, service: string, target: string) => {
   const planned = appPlan.services[ServiceName.make(service)];

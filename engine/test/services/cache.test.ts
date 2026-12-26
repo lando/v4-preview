@@ -355,7 +355,7 @@ describe("AppCacheService.layer", () => {
     const base = {
       appRoot: "/workspace/load-cache",
       hostProvider: "lando",
-      landofile: { name: "load-cache", runtime: 4 as const },
+      landofile: { name: "load-cache" },
       pluginManifests: [],
       sourceFingerprint: {
         landofileContentHashes: [],

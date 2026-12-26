@@ -23,7 +23,7 @@ export const source = {
     },
   },
   config: {
-    runtime: 4,
+    lando: "^4",
     services: { web: nodeWebService(3000, { NEXTAUTH_PROVIDER: "{{ recipe.auth }}" }) },
     tooling: {
       next: {

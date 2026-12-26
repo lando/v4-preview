@@ -17,7 +17,7 @@ title: Remote Recipe
 description: A git sourced recipe.
 version: 0.1.0
 config:
-  runtime: 4
+  lando: "^4"
 `;
 
 describe("resolveGitRecipeSource bare-repo cache", () => {

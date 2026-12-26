@@ -65,7 +65,6 @@ test.skipIf(socket === undefined || process.platform !== "linux")(
 
     const landofile = [
       `name: ${name}`,
-      "runtime: 4",
       `provider: ${providerId}`,
       "router:",
       "  enabled: false",
@@ -254,7 +253,6 @@ test.skipIf(socket === undefined || process.platform !== "linux")(
       );
     const landofile = [
       `name: ${name}`,
-      "runtime: 4",
       `provider: ${providerId}`,
       "router:",
       "  enabled: false",

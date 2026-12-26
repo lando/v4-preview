@@ -9,37 +9,50 @@ import { testCaPem } from "@lando/sdk/test";
 import { Context, Effect, Schema } from "effect";
 import {
   loadCaPems,
+  readHostCaPems,
   resolveServiceInherit,
   resolveTrust,
-  withWindowsHostTrust,
+  withHostTrust,
 } from "../src/network-trust.ts";
 
-describe("Windows host CA trust", () => {
+describe("host CA trust", () => {
   const configured = {
     proxy: { https: "http://proxy.example:3128", noProxy: ["localhost"] },
     caPems: ["custom-root"],
     trustHost: true,
   } as const;
+  const stores = { default: ["public-root", "shared-root"], system: ["shared-root", "host-root"] };
 
-  test("passes Windows system roots explicitly alongside configured roots", () => {
-    expect(withWindowsHostTrust(configured, ["system-root"], "win32")).toEqual({
-      proxy: configured.proxy,
-      caPems: ["system-root", "custom-root"],
-      trustHost: false,
-    });
-    expect(withWindowsHostTrust(undefined, ["system-root"], "win32")).toEqual({
-      proxy: { noProxy: [] },
-      caPems: ["system-root"],
-      trustHost: false,
-    });
+  test.each(["darwin", "win32"])(
+    "on %s, trusts and passes on roots only the host store holds",
+    (platform) => {
+      expect(readHostCaPems(platform, (store) => stores[store])).toEqual([
+        "public-root",
+        "shared-root",
+        "host-root",
+      ]);
+      expect(withHostTrust(configured, ["host-root"], platform)).toEqual({
+        proxy: configured.proxy,
+        caPems: ["host-root", "custom-root"],
+        trustHost: false,
+      });
+      expect(withHostTrust(undefined, ["host-root"], platform)).toEqual({
+        proxy: { noProxy: [] },
+        caPems: ["host-root"],
+        trustHost: false,
+      });
+    },
+  );
+
+  test("on Linux, keeps the default store, which leaves out CAs the distribution turned off", () => {
+    expect(readHostCaPems("linux", (store) => stores[store])).toEqual(stores.default);
+    expect(withHostTrust(configured, ["host-root"], "linux")).toBe(configured);
   });
 
-  test("keeps explicit host opt-out and other platforms unchanged", () => {
+  test("keeps the host opt-out, and the default store when the host has no roots", () => {
     const isolated = { ...configured, trustHost: false };
-    expect(withWindowsHostTrust(isolated, ["system-root"], "win32")).toBe(isolated);
-    expect(withWindowsHostTrust(configured, ["system-root"], "linux")).toBe(configured);
-    expect(withWindowsHostTrust(undefined, ["system-root"], "darwin")).toBeUndefined();
-    expect(withWindowsHostTrust(undefined, [], "win32")).toBeUndefined();
+    expect(withHostTrust(isolated, ["host-root"], "darwin")).toBe(isolated);
+    expect(withHostTrust(undefined, [], "win32")).toBeUndefined();
   });
 });
 

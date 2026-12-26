@@ -22,7 +22,6 @@ test.each([{ webroot: "public" }, { appMount: "relative" }])(
     process.env.LANDO_USER_CACHE_ROOT = root;
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "cached-webroot",
-      runtime: 4,
       services: { web: { type: "python:3.12", home: false } },
     });
     const runPlan = (input: LandofileShape) =>

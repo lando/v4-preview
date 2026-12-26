@@ -21,6 +21,8 @@ interface ConfigView {
 }
 
 export interface ColdConfigSnapshot {
+  /** Epoch milliseconds just before the sources were read, so no later change can be in them. */
+  readonly readAt: number;
   readonly [reuse]: (request: ConfigSourceInputs) => ConfigView | undefined;
 }
 
@@ -81,8 +83,12 @@ export const acquireColdConfig = (
   const match = previous?.[reuse](inputs);
   if (previous && match) return { ...match, coldConfig: previous };
   const key = { ...inputs, host: structuredClone(inputs.host) };
+  const readAt = Date.now();
   const layers = readGlobalConfigSources({ ...key, host: structuredClone(key.host) });
   const merged = mergeGlobalConfigSources(layers);
   const view = { platform, layers, merged, setting: coldSettings(layers, merged) };
-  return { ...view, coldConfig: { [reuse]: (other) => (isDeepStrictEqual(key, other) ? view : undefined) } };
+  return {
+    ...view,
+    coldConfig: { readAt, [reuse]: (other) => (isDeepStrictEqual(key, other) ? view : undefined) },
+  };
 };

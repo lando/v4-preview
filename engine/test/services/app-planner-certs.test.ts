@@ -27,7 +27,6 @@ test("plans a generated leaf certificate with the documented SAN coverage withou
       resolver: untouchable.resolver,
       landofile: Schema.decodeUnknownSync(LandofileShape)({
         name: "certs-app",
-        runtime: 4,
         services: {
           web: {
             type: "node:22",
@@ -104,7 +103,6 @@ test("plans distinct leaf binds for services whose former file stems collided (#
       cacheRoot,
       landofile: Schema.decodeUnknownSync(LandofileShape)({
         name: "certs-collision",
-        runtime: 4,
         services: {
           [first]: { type: "node:22", tls: { cert: true } },
           [second]: { type: "node:22", tls: { cert: true } },
@@ -143,7 +141,6 @@ test("covers the generated default proxy hostname", async () => {
       cacheRoot,
       landofile: Schema.decodeUnknownSync(LandofileShape)({
         name: "certs-default-route",
-        runtime: 4,
         services: { web: { type: "node:22", tls: { cert: true } } },
       }),
     });
@@ -172,7 +169,6 @@ test.each(["certs-configured-domain", "global"])(
         config: Schema.decodeUnknownSync(GlobalConfig)({ router: { defaultDomain: "lndo.test" } }),
         landofile: Schema.decodeUnknownSync(LandofileShape)({
           name,
-          runtime: 4,
           services: { web: { type: "node:22", tls: { cert: true } } },
         }),
       });
@@ -198,7 +194,6 @@ test("plans a generated leaf certificate for default type: tomcat without author
       cacheRoot,
       landofile: Schema.decodeUnknownSync(LandofileShape)({
         name: "tomcat-certs",
-        runtime: 4,
         services: { appserver: { type: "tomcat" } },
       }),
     });
@@ -224,7 +219,6 @@ test("honors authored tls: { cert: false } on type: tomcat", async () => {
       cacheRoot,
       landofile: Schema.decodeUnknownSync(LandofileShape)({
         name: "tomcat-certs-off",
-        runtime: 4,
         services: { appserver: { type: "tomcat", tls: { cert: false } } },
       }),
     });

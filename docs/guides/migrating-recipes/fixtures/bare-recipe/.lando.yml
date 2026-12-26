@@ -1,7 +1,6 @@
 # lando-lint: expect-invalid app:config:lint landofile.load@services.appserver.composer landofile.load@services.appserver.type landofile.load@services.database.type
 name: migrate-bare
 recipe: lamp
-runtime: 4
 services:
   appserver:
     allowOverride: true

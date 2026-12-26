@@ -13,7 +13,6 @@ options:
       inner:
         kind: boolean
 config:
-  runtime: 4
   services:
     tools:
       type: lando

@@ -222,7 +222,7 @@ expect(JSON.parse(listed.stdout)).toMatchObject({ ok: true, result: [] });
       <Run runtime="library" displayCode={'lando scratch --fork --source app --mount-cwd=/caller --detach'} code={`
 const { join } = yield* Effect.promise(() => import("node:path"));
 const caller = context.testDir;
-yield* Effect.promise(() => Bun.write(join(caller, "app", ".lando.yml"), "name: targeted-mount\nruntime: 4\nrouter:\n  enabled: false\nprimary: web\nservices:\n  web:\n    type: compose\n    image: alpine\n    appMount: /app\n"));
+yield* Effect.promise(() => Bun.write(join(caller, "app", ".lando.yml"), "name: targeted-mount\nrouter:\n  enabled: false\nprimary: web\nservices:\n  web:\n    type: compose\n    image: alpine\n    appMount: /app\n"));
 const cases = [
   { flags: ["--mount-cwd=/caller"], target: "/caller", appMount: "copy" },
   { flags: ["--isolate=full", "--mount-cwd=/caller"], target: "/caller", appMount: "copy" },

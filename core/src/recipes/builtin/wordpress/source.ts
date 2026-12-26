@@ -26,7 +26,7 @@ export const source = {
   tags: ["wordpress", "php", "mariadb"],
   options: { php: phpOption, ...wordpressOptions },
   config: {
-    runtime: 4,
+    lando: "^4",
     primary: "appserver",
     services: {
       appserver: {

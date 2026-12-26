@@ -13,7 +13,6 @@ import { pathsServiceLayer, testPaths } from "../paths-service.ts";
 
 const document = {
   name: "paths-service-app",
-  runtime: 4 as const,
   services: {
     [ServiceName.make("web")]: { type: "compose", image: "alpine:3.22", home: false },
   },

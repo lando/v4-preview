@@ -224,7 +224,7 @@ export const cases: readonly GuideCase[] = [
         yield* Effect.promise(() =>
           writeFile(
             join(context.testDir, ".lando.yml"),
-            "name: umask\nruntime: 4\nservices:\n  web:\n    type: node:22\n",
+            "name: umask\nservices:\n  web:\n    type: node:22\n",
           ),
         );
         const previous = process.umask();

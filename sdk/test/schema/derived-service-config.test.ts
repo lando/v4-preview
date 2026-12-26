@@ -5,7 +5,7 @@ import { Schema } from "effect";
 const strict = { onExcessProperty: "error" } as const;
 
 test("round-trips a derived service through the Landofile codec without normalizing its process", () => {
-  const worker = { api: 4, from: "web", command: 'bin/jobs "$QUEUE"', restart: "unless-stopped" } as const;
+  const worker = { from: "web", command: 'bin/jobs "$QUEUE"', restart: "unless-stopped" } as const;
   const input = { name: "demo", services: { web: { image: "ruby:3.3" }, worker } };
 
   const decoded = Schema.decodeUnknownSync(LandofileShape)(input, strict);

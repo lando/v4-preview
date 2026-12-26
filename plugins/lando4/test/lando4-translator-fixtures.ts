@@ -5,7 +5,7 @@ import { Schema } from "effect";
 
 export const CANONICAL = [
   "name: myapp",
-  "runtime: 4",
+  "lando: ^4",
   "services:",
   "  web:",
   "    type: lando",

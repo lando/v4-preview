@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { makeTestDownloader, makeTestInteractionService } from "@lando/core/testing";
 import { GlobalConfigSources } from "@lando/engine/services/config";
 import * as BunFileSystem from "@lando/engine/services/file-system";
-import * as LandoHttpClient from "@lando/http-client";
+import { layerWith as httpClientLayerWith } from "@lando/http-client/live";
 import { makeLandoPaths } from "@lando/paths";
 import { MessageWarnEvent } from "@lando/sdk/events";
 import { AbsolutePath, AppId, GlobalConfig, ProviderId, ServiceName } from "@lando/sdk/schema";
@@ -137,7 +137,10 @@ test.each([
               Layer.succeed(EventService, events),
               Layer.succeed(Downloader, downloader.service),
               Layer.succeed(InteractionService, interaction.service),
-              LandoHttpClient.layer,
+              httpClientLayerWith({
+                fetch: (() =>
+                  Promise.resolve(new Response(null, { status: 204 }))) as unknown as typeof fetch,
+              }),
               TestClock.layer(),
             ),
           ),

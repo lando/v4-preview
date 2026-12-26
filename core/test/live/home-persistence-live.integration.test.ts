@@ -132,7 +132,6 @@ test.skipIf(socket === undefined)(
     const landofile = (nodeUser: "node" | "root") =>
       [
         `name: ${name}`,
-        "runtime: 4",
         `provider: ${providerId}`,
         "router:",
         "  enabled: false",

@@ -82,7 +82,7 @@ describe("Lando 3 snapshot detection", () => {
     "recipe: drupal",
     "config: {}",
     "name: unmarked",
-    "runtime: 4",
+    'lando: "^4"',
     'services: {web: {api: "3"}}',
     "services: {web: {api: 4, type: lando, services: {image: nginx}}}",
     "services: {web: {type: php:8.4, services: {image: nginx}}}",
@@ -200,7 +200,7 @@ for (const [recipe, webroot, database, command] of [
   ["lamp", "/app/public", "mysql:8.0", "php -v"],
   ["lemp", "/app/public", "mariadb:11.4", "composer install"],
 ] as const) {
-  const yaml = `runtime: 4
+  const yaml = `lando: "^4"
 name: ${recipe}-app
 recipe:
   id: ${recipe}
@@ -227,8 +227,8 @@ tooling:
     service: appserver
     cmd: ${command}
 `;
-  for (const content of [yaml, yaml.replace("runtime: 4\n", "")]) {
-    it(`rejects valid ${recipe} v4 authoring with runtime marker ${content.startsWith("runtime:")}`, () => {
+  for (const content of [yaml, yaml.replace('lando: "^4"\n', "")]) {
+    it(`rejects valid ${recipe} v4 authoring with lando marker ${content.startsWith("lando:")}`, () => {
       const parsed = Effect.runSync(parseLandofile({ file: ".lando.yml", cwd: ".", content }));
       Schema.decodeUnknownSync(LandofileAuthoringShape, { onExcessProperty: "error" })(parsed);
       expect(detect([document(content)])).toEqual([]);

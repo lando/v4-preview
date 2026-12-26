@@ -65,7 +65,7 @@ export const planHostCode = Effect.fnUntraced(function* (plan: AppPlan, step?: R
   // A step that runs a command of its own reaches no script, so a broken script can't get in its way.
   const paths = Object.values(plan.events ?? {})
     .flat()
-    .some(({ step }) => typeof step !== "string" && ("task" in step || "command" in step))
+    .some(({ step }) => typeof step !== "string" && ("task" in step || "lando" in step))
     ? yield* bunShellScriptPaths(appRoot).pipe(
         mapFailures(
           ({ message, remediation, path }) =>
@@ -176,7 +176,7 @@ export const eventStepGrants = Effect.fnUntraced(function* (
     ),
   );
   // Most apps have no such step, so they never wait for a look at the disk.
-  if (!steps.some(({ step }) => "task" in step || "command" in step || "service" in step)) return [];
+  if (!steps.some(({ step }) => "task" in step || "lando" in step || "service" in step)) return [];
   const { targets, reached, stepGrant } = yield* planHostCode(plan);
   const grants = yield* Effect.forEach(steps, ({ source, event, index, step }) => {
     // A step from the user's own config needs no approval, but the project's task it runs does.
@@ -211,12 +211,12 @@ const mayCreate = (plan: AppPlan, events: readonly LandofileEventName[], seen: S
     if (seen.has(event)) return false;
     seen.add(event);
     return (plan.events?.[event] ?? []).some(({ source, sourceIndex, step }) => {
-      if (typeof step === "string" || step.command === undefined || isInactiveEventStep(step)) return false;
+      if (typeof step === "string" || step.lando === undefined || isInactiveEventStep(step)) return false;
       const sites = invocationAuthorityForPlan(plan)?.sites ?? [];
       const own = sitesUnder(sites, [source === "host" ? "hostEvents" : "events", event, sourceIndex]);
-      const commands = isTemplated(step.command)
-        ? valuesOfItems(step, "command", own, eventHasData(event))
-        : [step.command];
+      const commands = isTemplated(step.lando)
+        ? valuesOfItems(step, "lando", own, eventHasData(event))
+        : [step.lando];
       // A name that only the run knows may be any of them.
       if (commands === undefined) return true;
       return commands.some((command) => {

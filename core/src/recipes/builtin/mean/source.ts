@@ -10,7 +10,7 @@ export const source = {
   tags: ["mean", "node", "mongodb"],
   options: { node: nodeOption, redis: redisOption },
   config: {
-    runtime: 4,
+    lando: "^4",
     primary: "api",
     services: {
       api: {

@@ -106,3 +106,20 @@ test.each([
     ],
   });
 });
+
+test("a Compose file's version is ignored, and refused in a Landofile", async () => {
+  await write("infra/compose.yml", `version: "3.9"\n${service("db", "alpine:1")}`);
+
+  const { document } = await Effect.runPromise(load());
+  expect(document.services).toMatchObject({ db: { type: "compose", image: "alpine:1" } });
+  expect(document).not.toHaveProperty("version");
+  const linted = await Effect.runPromise(lintLandofileSnapshot({ cwd: root }, inputs()));
+  expect(linted.result.violations).toEqual([]);
+
+  await write(".lando.yml", 'name: compose-include\nversion: "3.9"\n');
+  const error = await Effect.runPromise(load().pipe(Effect.flip));
+  expect(error).toMatchObject({
+    _tag: "LandofileValidationError",
+    issues: [{ path: ["version"], reason: "key.renamed" }],
+  });
+});

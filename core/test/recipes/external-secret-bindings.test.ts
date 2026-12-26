@@ -19,7 +19,7 @@ const source = (field = "services.app.environment.TOKEN") => ({
     token: { type: { kind: "secret" }, disposition: { kind: "secret-store", field } },
   },
   config: {
-    runtime: 4,
+    lando: "^4",
     services: {
       app: {
         type: "lando",
