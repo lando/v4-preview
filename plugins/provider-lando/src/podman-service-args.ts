@@ -1,4 +1,7 @@
-import { managedPodmanOverlayEnv } from "@lando/container-runtime/podman/managed-invocation";
+import {
+  type ManagedPodmanNetwork,
+  managedPodmanOverlayEnv,
+} from "@lando/container-runtime/podman/managed-invocation";
 
 import { buildManagedRuntimeServiceArgs } from "./managed-runtime-service.ts";
 
@@ -26,6 +29,7 @@ export const buildPodmanServiceArgs = (p: {
   readonly env?: Readonly<Record<string, string | undefined>>;
   /** The installed runtime schedules healthchecks inside the service; opt the service in. */
   readonly serviceHealthchecks?: boolean;
+  readonly network?: ManagedPodmanNetwork;
 }): PodmanServiceSpec => {
   const runtimeBinDir = runtimeBinDirFromPodman(p.podmanBin);
   const hostPath = (p.env ?? process.env).PATH;
@@ -39,6 +43,7 @@ export const buildPodmanServiceArgs = (p: {
       ...(p.privateRuntimeDir === undefined ? {} : { privateRuntimeDir: p.privateRuntimeDir }),
       ...(hostPath === undefined ? {} : { hostPath }),
       ...(p.serviceHealthchecks === true ? { serviceHealthchecks: true } : {}),
+      ...(p.network === undefined ? {} : { network: p.network }),
     }),
     args: buildManagedRuntimeServiceArgs({
       runtimeStorageDir: p.storageDir,

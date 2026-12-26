@@ -29,7 +29,7 @@ const runExit = <A, E>(
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "lando-appcfg-"));
-  await seed("name: myapp\nruntime: 4\n");
+  await seed("name: myapp\n");
 });
 afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
@@ -38,22 +38,22 @@ afterEach(async () => {
 describe("app config set", () => {
   test.each(["set", "unset"] as const)("keeps comments through app config %s", async (verb) => {
     // Given
-    await seed("# app\nname: myapp\nruntime: 4\nrouter: # ports\n  httpPort: 8080 # chosen\n# tail\n");
+    await seed("# app\nname: myapp\nrouter: # ports\n  httpPort: 8080 # chosen\n# tail\n");
     // When
     if (verb === "set") await run(appConfigSet({ key: "router.httpPort", value: "8081", cwd: dir }));
     else await run(appConfigUnset({ key: "router.httpPort", cwd: dir }));
     // Then
     expect(await readLandofile()).toBe(
       verb === "set"
-        ? "# app\nname: myapp\nruntime: 4\nrouter: # ports\n  httpPort: 8081 # chosen\n# tail\n"
-        : "# app\nname: myapp\nruntime: 4\nrouter: {} # ports\n# tail\n",
+        ? "# app\nname: myapp\nrouter: # ports\n  httpPort: 8081 # chosen\n# tail\n"
+        : "# app\nname: myapp\nrouter: {} # ports\n# tail\n",
     );
   });
 
   test.each([false, true])("edits one field of a route list entry in place (dryRun=%s)", async (dryRun) => {
     // Given
     const source =
-      "name: myapp\nruntime: 4\nservices:\n  web:\n    image: nginx\n    routes:\n      - hostname: web.lndo.site # main\n        # api\n        pathPrefix: /v1\n      - other.lndo.site\n";
+      "name: myapp\nservices:\n  web:\n    image: nginx\n    routes:\n      - hostname: web.lndo.site # main\n        # api\n        pathPrefix: /v1\n      - other.lndo.site\n";
     await seed(source);
     // When
     const result = await run(
@@ -72,7 +72,7 @@ describe("app config set", () => {
   test("appends a scheduled job with [+] after the last entry", async () => {
     // Given
     const source =
-      'name: myapp\nruntime: 4\nservices:\n  web:\n    image: nginx\n    schedule:\n      - name: heartbeat # keep\n        every: "@every 5m"\n        run: echo heartbeat\n# tail\n';
+      'name: myapp\nservices:\n  web:\n    image: nginx\n    schedule:\n      - name: heartbeat # keep\n        every: "@every 5m"\n        run: echo heartbeat\n# tail\n';
     await seed(source);
     // When
     const result = await run(
@@ -95,8 +95,7 @@ describe("app config set", () => {
 
   test("refuses an index past the end of a list without writing", async () => {
     // Given
-    const source =
-      "name: myapp\nruntime: 4\nservices:\n  web:\n    image: nginx\n    command:\n      - one\n";
+    const source = "name: myapp\nservices:\n  web:\n    image: nginx\n    command:\n      - one\n";
     await seed(source);
     // When
     const error = await run(
@@ -112,7 +111,7 @@ describe("app config set", () => {
 
   test("a refusal names its reason, where it stopped, and a verified whole-value replacement", async () => {
     // Given
-    const source = "name: myapp\nruntime: 4\nx-command: [[{ run: one }], two] # keep\n";
+    const source = "name: myapp\nx-command: [[{ run: one }], two] # keep\n";
     await seed(source);
     // When
     const error = await run(
@@ -137,7 +136,7 @@ describe("app config set", () => {
 
   test.each([false, true])("refuses unsafe authored edits without writing (dryRun=%s)", async (dryRun) => {
     // Given
-    const source = "# keep\nname: myapp\nruntime: 4\nx-router: &shared {}\nrouter: *shared\n";
+    const source = "# keep\nname: myapp\nx-router: &shared {}\nrouter: *shared\n";
     await seed(source);
     // When
     const result = await runExit(appConfigSet({ key: "router.httpPort", value: "8080", cwd: dir, dryRun }));
@@ -148,7 +147,7 @@ describe("app config set", () => {
 
   test("infers a number when type is omitted", async () => {
     // Given
-    await seed("name: myapp\nruntime: 4\n");
+    await seed("name: myapp\n");
     // When
     const result = await run(appConfigSet({ key: "router.httpPort", value: "8080", cwd: dir }));
     // Then
@@ -200,7 +199,7 @@ describe("app config set", () => {
 
 describe("app config entries selected by a field", () => {
   const scheduled =
-    'name: myapp\nruntime: 4\nservices:\n  web:\n    image: nginx\n    schedule:\n      - name: heartbeat\n        every: "@every 5m"\n        run: echo heartbeat\n      - name: report # nightly\n        every: "@every 1h"\n        run: echo report\n        overlap: skip\n';
+    'name: myapp\nservices:\n  web:\n    image: nginx\n    schedule:\n      - name: heartbeat\n        every: "@every 5m"\n        run: echo heartbeat\n      - name: report # nightly\n        every: "@every 1h"\n        run: echo report\n        overlap: skip\n';
 
   test("set changes one field of the named job", async () => {
     // Given
@@ -306,7 +305,7 @@ describe("app config canonical write target", () => {
     await rm(landofilePath(), { force: true });
     const layers = [
       [".lando.base.ts", 'export default { name: "base" };\n'],
-      [".lando.dist.yml", "name: dist\nruntime: 4\n"],
+      [".lando.dist.yml", "name: dist\n"],
       [".lando.local.ts", 'export default { recipe: "node" };\n'],
       [".lando.user.yml", "x-user: true\n"],
     ] as const;
@@ -325,7 +324,7 @@ describe("app config canonical write target", () => {
   test("unset does not create canonical YAML or mutate a discovered dist layer when the key is absent", async () => {
     await rm(landofilePath(), { force: true });
     const distPath = join(dir, ".lando.dist.yml");
-    const distContent = "name: dist\nruntime: 4\n";
+    const distContent = "name: dist\n";
     await writeFile(distPath, distContent, "utf8");
 
     const result = await run(appConfigUnset({ subcommand: "unset", key: "recipe", cwd: dir }));
@@ -338,14 +337,14 @@ describe("app config canonical write target", () => {
   test("edit creates canonical YAML without mutating the discovered dist layer", async () => {
     await rm(landofilePath(), { force: true });
     const distPath = join(dir, ".lando.dist.yml");
-    const distContent = "name: dist\nruntime: 4\n";
+    const distContent = "name: dist\n";
     await writeFile(distPath, distContent, "utf8");
 
     const result = await run(
       appConfigEdit({
         subcommand: "edit",
         cwd: dir,
-        editorRunner: async () => ({ kind: "edited", content: "name: canonical\nruntime: 4\n" }),
+        editorRunner: async () => ({ kind: "edited", content: "name: canonical\n" }),
       }),
     );
 
@@ -378,10 +377,10 @@ describe("app config reject (S3) leaves file untouched", () => {
   });
 
   test("schema-violating value aborts the write, file unchanged", async () => {
-    await seed("name: myapp\nruntime: 4\n");
+    await seed("name: myapp\n");
     const before = await readLandofile();
     const exit = await runExit(
-      appConfigSet({ subcommand: "set", key: "runtime", value: "not-a-number", type: "string", cwd: dir }),
+      appConfigSet({ subcommand: "set", key: "lando", value: "not-a-number", type: "string", cwd: dir }),
     );
     expect(Exit.isFailure(exit)).toBe(true);
     expect(await readLandofile()).toBe(before);
@@ -419,7 +418,7 @@ describe("app config validate (S5)", () => {
   });
 
   test("invalid file fails with issues + remediation", async () => {
-    await seed("name: myapp\nruntime: 4\nbogusTopLevel: nope\n");
+    await seed("name: myapp\nbogusTopLevel: nope\n");
     const exit = await runExit(appConfigValidate({ subcommand: "validate", cwd: dir }));
     expect(Exit.isFailure(exit)).toBe(true);
     if (Exit.isFailure(exit)) expect(exit.cause.toString()).toContain("LandofileWriteValidationError");
@@ -437,7 +436,7 @@ describe("app config validate (S5)", () => {
 
 describe("app config write verbs reject templated Landofiles", () => {
   test("set fails with NotImplementedError and leaves the file untouched", async () => {
-    await seed("template: none\nname: myapp\nruntime: 4\n");
+    await seed("template: none\nname: myapp\n");
     const before = await readLandofile();
     const exit = await runExit(
       appConfigSet({ subcommand: "set", key: "services.web.type", value: "php:8.3", cwd: dir }),
@@ -448,7 +447,7 @@ describe("app config write verbs reject templated Landofiles", () => {
   });
 
   test("unset fails with NotImplementedError and leaves the file untouched", async () => {
-    await seed("template: none\nname: myapp\nruntime: 4\n");
+    await seed("template: none\nname: myapp\n");
     const before = await readLandofile();
     const exit = await runExit(appConfigUnset({ subcommand: "unset", key: "name", cwd: dir }));
     expect(Exit.isFailure(exit)).toBe(true);
@@ -457,7 +456,7 @@ describe("app config write verbs reject templated Landofiles", () => {
   });
 
   test("validate still renders and validates a templated Landofile (read-only)", async () => {
-    await seed("template: none\nname: myapp\nruntime: 4\n");
+    await seed("template: none\nname: myapp\n");
     const result = await run(appConfigValidate({ subcommand: "validate", cwd: dir }));
     expect(result.valid).toBe(true);
   });
@@ -504,7 +503,7 @@ describe("app config edit (S7) via injected editor seam", () => {
       appConfigEdit({
         subcommand: "edit",
         cwd: dir,
-        editorRunner: editorRunner(() => "name: myapp\nruntime: 4\nbogusTopLevel: nope\n"),
+        editorRunner: editorRunner(() => "name: myapp\nbogusTopLevel: nope\n"),
       }),
     );
     expect(Exit.isFailure(exit)).toBe(true);
@@ -520,7 +519,7 @@ describe("app config edit (S7) via injected editor seam", () => {
   });
 
   test("saves a templated Landofile without rejecting the synthetic `template:` key", async () => {
-    await seed("template: none\nname: myapp\nruntime: 4\n");
+    await seed("template: none\nname: myapp\n");
     const result = await run(
       appConfigEdit({
         subcommand: "edit",

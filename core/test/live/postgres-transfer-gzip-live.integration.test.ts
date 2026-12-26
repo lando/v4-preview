@@ -26,7 +26,6 @@ test.skipIf(!liveEnabled)(
         join(root, ".lando.yml"),
         [
           `name: ${name}`,
-          "runtime: 4",
           "provider: lando",
           "router:",
           "  enabled: false",

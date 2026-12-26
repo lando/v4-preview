@@ -99,7 +99,7 @@ test("init coexists with existing Hugo and npm files without replacing them", as
 test("init refuses an existing Landofile before writing site assets", async () => {
   // Given an app that already owns its Landofile and content.
   const request = await fixture();
-  await Bun.write(join(request.destination, ".lando.yml"), "name: existing\nruntime: 4\n");
+  await Bun.write(join(request.destination, ".lando.yml"), "name: existing\nlando: ^4\n");
   await Bun.write(join(request.destination, "content/posts/first.md"), "Existing content\n");
 
   // When init attempts to commit into the existing app.
@@ -107,7 +107,7 @@ test("init refuses an existing Landofile before writing site assets", async () =
 
   // Then the transaction refuses, preserving the app and writing no scaffold.
   await expect(result).rejects.toMatchObject({ _tag: "InitTargetExistsError" });
-  expect(await Bun.file(join(request.destination, ".lando.yml")).text()).toBe("name: existing\nruntime: 4\n");
+  expect(await Bun.file(join(request.destination, ".lando.yml")).text()).toBe("name: existing\nlando: ^4\n");
   expect(await Bun.file(join(request.destination, "content/posts/first.md")).text()).toBe(
     "Existing content\n",
   );

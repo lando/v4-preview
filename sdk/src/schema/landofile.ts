@@ -534,7 +534,7 @@ export { ServiceCredsConfig } from "./database-connection.ts";
 
 /**
  * App-relative file-backed configuration a catalog service may author under
- * `services.<name>.config` (e.g. a MySQL server config file or a Solr conf directory).
+ * `services.<name>.configFiles` (e.g. a MySQL server config file, a Solr conf directory, or a php.ini).
  */
 export const ServiceFileConfig = Schema.Struct({
   server: Schema.optionalKey(Schema.NonEmptyString).annotate({
@@ -542,6 +542,10 @@ export const ServiceFileConfig = Schema.Struct({
   }),
   dir: Schema.optionalKey(Schema.NonEmptyString).annotate({
     description: "App-relative path to a directory mounted read-only as the service's config directory.",
+  }),
+  php: Schema.optionalKey(Schema.NonEmptyString).annotate({
+    description:
+      "App-relative path to a php.ini file a PHP service loads after the image's own settings. Settings under ini: win over it.",
   }),
 }).annotate({
   identifier: "ServiceFileConfig",
@@ -660,9 +664,6 @@ export type AppMountInput = typeof AppMountInput.Type;
 
 const ServiceConfigWithExtensions = Schema.StructWithRest(
   Schema.Struct({
-    api: Schema.optionalKey(Schema.Literal(4)).annotate({
-      description: "Landofile service API version; only 4 is accepted for Lando 4 services.",
-    }),
     type: Schema.optionalKey(Schema.String).annotate({
       description:
         'Service type id, optionally versioned (for example "php:8.3" or "mariadb:10.6"). Defaults to "lando".',
@@ -709,7 +710,7 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
     creds: Schema.optionalKey(ServiceCredsConfig).annotate({
       description: "Service login credentials used to provision or connect to the service.",
     }),
-    config: Schema.optionalKey(ServiceFileConfig).annotate({
+    configFiles: Schema.optionalKey(ServiceFileConfig).annotate({
       description: "App-relative file-backed service configuration mounted read-only into the container.",
     }),
     hosts: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])).annotate({
@@ -1014,7 +1015,7 @@ const DESTRUCTIVE_TOOLING_DESCRIPTION =
  * `deprecated:`, `flags.<name>.deprecated:`, and `args.<name>.deprecated:`.
  *
  * Unsupported fields rejected by `LandofileService` with remediation:
- * `deps:`, non-command step-objects in `cmds:` (`task:`, `command:`, `defer:`,
+ * `deps:`, non-command step-objects in `cmds:` (`task:`, `lando:`, `defer:`,
  * `for:`), `engine:`, `bootstrap:`, `dotenv:`,
  * `appMount:`, `stdio:`, `interactive:`,
  * `passThrough:`, `sources:`, `generates:`, `method:`, `status:`,
@@ -1232,7 +1233,6 @@ export const COMPOSE_TOP_LEVEL_KEYS = [
   "configs",
   "secrets",
 ] as const;
-export const COMPOSE_DEPRECATED_TOP_LEVEL_KEYS = ["version"] as const;
 export const COMPOSE_EXTENSION_TOP_LEVEL_PATTERN = "x-*" as const;
 export const COMPOSE_TOP_LEVEL_ACCEPTED_DISPLAY = `${COMPOSE_TOP_LEVEL_KEYS.join(", ")}, ${COMPOSE_EXTENSION_TOP_LEVEL_PATTERN}`;
 
@@ -1291,11 +1291,8 @@ const AppName = Schema.String.check(
  */
 const LandofileShapeBase = Schema.Struct({
   name: Schema.optionalKey(AppName),
-  runtime: Schema.optionalKey(Schema.Literal(4)).annotateKey({
-    description: "Explicitly select Landofile runtime version 4.",
-  }),
   lando: Schema.optionalKey(
-    Schema.String.pipe(
+    Schema.String.annotate({ expected: 'a quoted version range such as "^4"' }).pipe(
       Schema.check(
         Schema.makeFilter(isNpmSemverRange, {
           message: 'lando must be a valid npm semver range such as ">=4.1 <5", "^4", or "4.x".',
@@ -1320,10 +1317,6 @@ const LandofileShapeBase = Schema.Struct({
   }),
   agentEnv: Schema.optionalKey(AppAgentEnvConfig).annotateKey({
     description: "Which host agent environment variables this app's commands receive.",
-  }),
-  version: Schema.optionalKey(Schema.String).annotateKey({
-    description:
-      "Compose file version metadata retained for compatibility; use runtime to select the Lando runtime.",
   }),
   includes: Schema.optionalKey(layerMerge(Schema.Array(IncludeEntry), REPLACE)).annotateKey({
     description: "Local or pinned remote fragments to load and merge before this Landofile's own settings.",

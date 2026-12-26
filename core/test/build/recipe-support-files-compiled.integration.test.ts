@@ -28,7 +28,7 @@ describe.skipIf(suppliedBinary === undefined)("recipe support files in the compi
           "description: Test support files.",
           "version: 1.0.0",
           "config:",
-          "  runtime: 4",
+          "  lando: ^4",
           "options:",
           "  extra:",
           "    type:",

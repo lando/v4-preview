@@ -893,6 +893,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/recipes/builtin/source-web.ts"],
   },
   {
+    feature: "registry-mirrors",
+    guide: "docs/guides/config/corporate-network-trust.mdx",
+    sources: ["sdk/src/schema/registry-mirrors.ts"],
+  },
+  {
     feature: "router-dynamic-file-escaping",
     guide: "docs/guides/proxy/route-shorthand.mdx",
     sources: ["plugins/proxy-traefik/src/dynamic-yaml.ts"],
@@ -1277,6 +1282,14 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "service-varnish",
     guide: "docs/guides/services/varnish.mdx",
     sources: ["plugins/service-lando/src/services/varnish.ts"],
+  },
+  {
+    feature: "setup-network-offer",
+    guide: "docs/guides/config/corporate-network-trust.mdx",
+    sources: [
+      "core/src/cli/commands/setup/setup-network-ca.ts",
+      "core/src/cli/commands/setup/setup-network-offer.ts",
+    ],
   },
   {
     feature: "start-local-overrides",

@@ -113,7 +113,7 @@ export const decodeFrontmatter = (sourcePath: string, input: Record<string, unkn
   const decoded = decodeGuideFrontmatterEither(schemaFrontmatter);
   if (Result.isSuccess(decoded)) return decoded.success;
   if (decoded.failure instanceof NotImplementedError) throw decoded.failure;
-  const issues = validationIssuesFromCause(decoded.failure);
+  const issues = validationIssuesFromCause(decoded.failure, { renamedKeys: "none" });
   const field = String(issues[0]?.path[0] ?? "frontmatter");
   throw new GuideFrontmatterValidationError({
     message: `Guide frontmatter is invalid at ${sourcePath}.`,

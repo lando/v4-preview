@@ -22,6 +22,8 @@ export type ProviderErrorContext = {
     readonly authoritativeTokens: readonly string[];
     readonly wholeTokenValues?: readonly string[];
   }) => Effect.Effect<Redactor>;
+  /** What to change when this engine cannot reach a registry or trust its certificate. */
+  readonly pullNetworkRemediation?: string;
 };
 
 /**

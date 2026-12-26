@@ -106,7 +106,7 @@ const observe = (
             type: family,
             image: `${family}:${version}`,
             cnf: input.cnf,
-            ...(input.serverFile === undefined ? {} : { config: { server: "config/my.cnf" } }),
+            ...(input.serverFile === undefined ? {} : { configFiles: { server: "config/my.cnf" } }),
           },
           source: "database-cnf.integration.test",
         });
@@ -135,7 +135,7 @@ const live = describe.skipIf(resolveLiveProviderSocket() === undefined);
 
 live("cnf settings through real database servers", () => {
   test.each(DATABASES)(
-    "$family $version reads every value literally, after config.server and the image's own files",
+    "$family $version reads every value literally, after configFiles.server and the image's own files",
     async (database) => {
       // Given: a server file that sets the same options and turns binary logging on.
       const variable = TEXT_VARIABLE[database.family];
@@ -214,7 +214,7 @@ live("cnf settings through real database servers", () => {
     ...MYSQL_TAGS.map((version) => ({
       family: "mysql" as const,
       version,
-      route: "config.server",
+      route: "configFiles.server",
       refused: { serverFile: "[mysqld]\nno_such_option=5\n" },
       corrected: { serverFile: "[mysqld]\nmax_connections=122\n" },
     })),
@@ -248,7 +248,7 @@ live("cnf settings through real database servers", () => {
                   type: family,
                   image: `${family}:${version}`,
                   ...(cnf === undefined ? {} : { cnf }),
-                  ...(serverFile === undefined ? {} : { config: { server: "config/my.cnf" } }),
+                  ...(serverFile === undefined ? {} : { configFiles: { server: "config/my.cnf" } }),
                   ...(extraArgs === undefined ? {} : { extraArgs }),
                 },
                 source: "database-cnf.integration.test",

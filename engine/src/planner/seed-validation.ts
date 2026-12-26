@@ -20,7 +20,7 @@ import { authoredStorageScopes, rejectGlobalScope } from "./storage.ts";
 
 /** These declarations are replaced by planner-owned configuration during composition. */
 export const plannerSeededFeatureIds = (base: ServiceTypeResolution["base"]): ReadonlySet<string> =>
-  new Set([SSH_AGENT_FEATURE_ID, ...(base === "lando" ? [SECURITY_FEATURE_ID, CERTS_FEATURE_ID] : [])]);
+  new Set([SSH_AGENT_FEATURE_ID, SECURITY_FEATURE_ID, ...(base === "lando" ? [CERTS_FEATURE_ID] : [])]);
 
 export const validateServiceSeed = Effect.fnUntraced(function* (
   seed: ResolvedServiceSeed,

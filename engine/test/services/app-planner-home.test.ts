@@ -76,7 +76,7 @@ const planFailure = async (appRoot: string, landofile: LandofileShape) => {
 };
 
 const landofile = (services: Record<string, unknown>): LandofileShape =>
-  Schema.decodeUnknownSync(LandofileShape)({ name: "home-app", runtime: 4, services });
+  Schema.decodeUnknownSync(LandofileShape)({ name: "home-app", services });
 
 const digest = `sha256:${"a".repeat(64)}`;
 

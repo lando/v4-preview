@@ -181,12 +181,12 @@ export const nativeListenPortSuite = (input: {
       test.each([{ port }, { port, environment: { [input.variable]: String(port) } }])(
         "makes the authored port beat an option file for %j",
         async (definition) => {
-          const result = await plan({ ...definition, config: { server: "config/my.cnf" } });
+          const result = await plan({ ...definition, configFiles: { server: "config/my.cnf" } });
           expect(result.command).toEqual([...launcher, `--port=${port}`]);
         },
       );
       test("pins the default port when mounting an option file without port:", async () => {
-        const result = await plan({ config: { server: "config/my.cnf" } });
+        const result = await plan({ configFiles: { server: "config/my.cnf" } });
         expect(result.command).toEqual([...launcher, `--port=${input.defaultPort}`]);
       });
       test.each(["command", "entrypoint"])(
@@ -194,7 +194,7 @@ export const nativeListenPortSuite = (input: {
         async (field) => {
           const result = await plan({
             port,
-            config: { server: "config/my.cnf" },
+            configFiles: { server: "config/my.cnf" },
             [field]: ["custom-server"],
           });
           expect(result[field]).toEqual(["custom-server"]);

@@ -13,7 +13,7 @@ test.each([
   ["a file it leaves unchanged was edited", "same.txt", "mine\n"],
 ])("add mode writes nothing when %s between plan and apply", async (_reason, path, changed) => {
   await using ws = await setupWorkspace();
-  const landofile = "name: demo\nruntime: 4\nincludes:\n  - .lando/base.yml\n";
+  const landofile = "name: demo\nincludes:\n  - .lando/base.yml\n";
   await writeFile(join(ws.project, ".lando.yml"), landofile);
   await writeFile(join(ws.project, ".lando.dist.yml"), "services:\n  web:\n    type: node:22\n");
   await writeFile(join(ws.project, ".lando/base.yml"), "services:\n  cache:\n    type: redis:7\n");
@@ -59,7 +59,7 @@ lando:
 
 test("add mode reports a pending committing batch on --dry-run and recovers it on a real run", async () => {
   await using ws = await setupWorkspace();
-  await writeFile(join(ws.project, ".lando.yml"), "name: demo\nruntime: 4\n");
+  await writeFile(join(ws.project, ".lando.yml"), "name: demo\n");
   await writeFile(
     join(ws.starter, "template.yml"),
     `id: starter

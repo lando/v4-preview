@@ -12,11 +12,4 @@ export const variantConfigAt = (document: unknown, index: number): unknown => {
   return isPlainRecord(entry) ? entry.config : undefined;
 };
 
-export const VARIANT_EXCLUDED_FIELDS = [
-  "name",
-  "runtime",
-  "lando",
-  "recipe",
-  "includes",
-  "variants",
-] as const;
+export const VARIANT_EXCLUDED_FIELDS = ["name", "lando", "recipe", "includes", "variants"] as const;

@@ -8,7 +8,6 @@ import {
   landofilePolicyPath,
 } from "@lando/sdk/landofile";
 import {
-  COMPOSE_DEPRECATED_TOP_LEVEL_KEYS,
   COMPOSE_TOP_LEVEL_KEYS,
   GlobalConfig,
   InstallationRouterConfig,
@@ -103,6 +102,20 @@ const serviceKeyHomeSuggestion = (path: ValidationIssuePath, parsed: unknown): s
   const typeId = type.split(":", 1)[0] ?? type;
   const home = homes.byType.find(([, types]) => types.includes(typeId));
   return home === undefined ? undefined : `Use ${home[0]} instead: "${key}" is not a service-level key.`;
+};
+
+const CONFIGS_SUGGESTION =
+  "configs takes a list of Compose config names. To give the service its own server, dir, or php config file, use configFiles.";
+const CONFIG_FILES_SUGGESTION =
+  "configFiles takes server, dir, or php, each a path in your app. To mount a Compose config by name, use configs.";
+
+/** `configs` and `configFiles` differ by a few letters, so each one's shape error names the other. */
+const configFilesSuggestion = (path: ValidationIssuePath, parsed: unknown): string | undefined => {
+  if (path[0] !== "services") return undefined;
+  if (path[2] === "configFiles" && path.length <= 4) return CONFIG_FILES_SUGGESTION;
+  return path[2] === "configs" && path.length === 3 && isPlainRecord(valueAtPath(parsed, path))
+    ? CONFIGS_SUGGESTION
+    : undefined;
 };
 
 // `services.<name>.build.<app|prepare>.sources` or `services.<name>.build.<app|prepare>.<index>.sources`.
@@ -228,9 +241,6 @@ const composeSuggestedFix = (issue: SchemaIssueLeaf): string | undefined => {
       if (COMPOSE_TOP_LEVEL_KEYS.some((accepted) => accepted === key) || key.startsWith("x-")) {
         return `The top-level Compose key "${key}" is accepted, but this value does not match Lando's supported schema-backed subset. Use only the supported shape for ${key}.`;
       }
-      if (COMPOSE_DEPRECATED_TOP_LEVEL_KEYS.some((deprecated) => deprecated === key)) {
-        return `The top-level Compose key "${key}" is accepted only for compatibility and is ignored by Lando. Remove it from new Landofiles.`;
-      }
       return undefined;
     case "Missing":
       return undefined;
@@ -308,6 +318,7 @@ const suggestionForLeaf = (
         machineSettingSuggestion(path, parsed) ??
         (isServiceArtifactKey(path) ? SERVICE_ARTIFACT_SUGGESTION : undefined) ??
         serviceKeyHomeSuggestion(path, parsed) ??
+        configFilesSuggestion(path, parsed) ??
         mountKeySuggestion(path, parsed) ??
         composeSuggestedFix(issue) ??
         issue.suggestion ??
@@ -323,6 +334,7 @@ const suggestionForLeaf = (
         (issue.reason === "image.invalid-reference"
           ? 'Use a lowercase repository name with an optional :tag or @digest, such as "nginx:1.27" or "ghcr.io/org/app:latest".'
           : undefined) ??
+        configFilesSuggestion(path, parsed) ??
         serviceTlsSuggestion(path) ??
         (formatted === "sshAgent.socket"
           ? "Set sshAgent.socket to a string containing the host SSH-agent socket path, or omit it for automatic discovery."
@@ -345,7 +357,6 @@ export const forbiddenVariantKey = (key: (typeof VARIANT_EXCLUDED_FIELDS)[number
         suggestion: "Declare the include at the top level and put when on the include entry.",
       };
     case "name":
-    case "runtime":
     case "lando":
     case "recipe":
       return { message, suggestion: `Declare ${key} at the top level of a root Landofile instead.` };
@@ -362,9 +373,10 @@ export const excludedVariantField = (path: readonly PropertyKey[]) =>
 export const landofileIssuesFromSchema = (
   issue: SchemaIssue.Issue,
   parsed: unknown,
-  options: { readonly authoredValueAt?: AuthoredValueAt } = {},
+  options: { readonly authoredValueAt?: AuthoredValueAt; readonly renamedKeys?: "none" } = {},
 ): readonly ValidationIssue[] =>
   schemaIssueLeaves(issue, [], {
+    ...(options.renamedKeys === undefined ? {} : { renamedKeys: options.renamedKeys }),
     extraAllowedKeys: (path) => (path[0] === "services" && path.length >= 3 ? SERVICE_KEYS : []),
     input: parsed,
   }).map((leaf) => {

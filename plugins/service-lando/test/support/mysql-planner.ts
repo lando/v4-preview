@@ -48,7 +48,7 @@ const registryLayer = Layer.merge(services, PluginRegistryLayer.layer);
 export const planMysqlApp = (servicesInput: NonNullable<LandofileShape["services"]>) =>
   Effect.runPromise(
     planWithCapabilities(
-      compileTestLandofile({ name: "mysql-versions", runtime: 4, services: servicesInput }),
+      compileTestLandofile({ name: "mysql-versions", services: servicesInput }),
       providerCapabilities,
     ).pipe(
       Effect.provide(

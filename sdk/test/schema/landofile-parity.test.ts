@@ -656,7 +656,7 @@ test("compiled recipe manifests agree with RecipeManifest", async () => {
         description: "Compiled recipe contract fixture",
         version: "1.0.0",
         options: { enabled: { type: { kind: "boolean" }, default: false, prompt: {} } },
-        config: { runtime: 4 },
+        config: {},
       },
       { sourceKind: "bundled", packageName: "@lando/recipe-parity", assets: [] },
     ),

@@ -44,7 +44,6 @@ export const withIndex = async (run: (fixture: Fixture) => Promise<void>) => {
         join(root, ".lando.yml"),
         [
           "name: completion-parity",
-          "runtime: 4",
           'lando: ">=4"',
           "includes: [./local.yml]",
           "services:",

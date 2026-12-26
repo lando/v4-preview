@@ -37,7 +37,6 @@ test("cache hits reject each unsupported preserved exact path", async () => {
         withEnvVar("LANDO_USER_CACHE_ROOT", cacheRoot, async () => {
           const landofile = Schema.decodeUnknownSync(LandofileShape)({
             name: "network-cache",
-            runtime: 4,
             services: { web: { image: "node:lts", home: false } },
           });
           const capabilities: ProviderCapabilities = {
@@ -116,7 +115,6 @@ test("fails closed when a cached preserved path is unsupported by the current pr
   process.env.LANDO_USER_CACHE_ROOT = cacheRoot;
   const landofile = Schema.decodeUnknownSync(LandofileShape)({
     name: "cached-compose-path",
-    runtime: 4,
     services: {
       web: {
         image: "node:lts",

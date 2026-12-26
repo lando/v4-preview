@@ -3,7 +3,7 @@ title: Network Tools
 description: One disposable BusyBox service that may change its own network settings.
 version: 1.0.0
 config:
-  runtime: 4
+  lando: "^4"
   services:
     tools:
       type: compose

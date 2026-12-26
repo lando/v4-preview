@@ -37,7 +37,6 @@ const planAt = (
   const landofile = literalTestLandofile(
     Schema.decodeUnknownSync(LandofileShape)({
       name: "gitapp",
-      runtime: 4,
       services: {
         web: {
           type: "compose",

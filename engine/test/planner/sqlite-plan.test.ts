@@ -16,7 +16,6 @@ test("the final plan keeps the canonical SQLite path on the declaring service", 
   try {
     const document = Schema.decodeUnknownSync(LandofileShape)({
       name: "sqliteplan",
-      runtime: 4,
       services: { web: { type: "compose", image: "alpine", sqlite: { path: "./data//site.sqlite" } } },
     });
 

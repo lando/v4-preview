@@ -22,7 +22,7 @@ export const source = {
     },
   },
   config: {
-    runtime: 4,
+    lando: "^4",
     services: { web: nodeWebService(5173, { SVELTEKIT_ADAPTER: "{{ recipe.adapter }}" }) },
     tooling: {
       svelte: {

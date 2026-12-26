@@ -17,7 +17,6 @@ const db = ServiceName.make("db");
 test("normalizes joined external and owned networks and default aliases without altering attachments", async () => {
   const landofile = Schema.decodeUnknownSync(LandofileShape)({
     name: "shop",
-    runtime: 4,
     networks: { peer: { external: true, name: "sibling_net" }, extra: {}, unused: {} },
     services: {
       web: {
@@ -67,7 +66,6 @@ test("normalizes joined external and owned networks and default aliases without 
 test("the full planner normalizes attachments without preserving Compose records", async () => {
   const landofile = Schema.decodeUnknownSync(LandofileShape)({
     name: "shop",
-    runtime: 4,
     networks: { peer: { external: true, name: "sibling_net" }, extra: {}, unused: {} },
     services: {
       web: {
@@ -104,7 +102,6 @@ test("the full planner normalizes attachments without preserving Compose records
 test("rejects default attachments without a per-app bridge", async () => {
   const landofile = Schema.decodeUnknownSync(LandofileShape)({
     name: "global",
-    runtime: 4,
     services: { web: { image: "alpine", networks: ["default"] } },
   });
   const result = await Effect.runPromise(
@@ -129,7 +126,7 @@ test("attributes a global default attachment failure to its authored local layer
   const compiled = await Effect.runPromise(
     loadAuthoredDocuments(
       [
-        { file: `${appRoot}/.lando.yml`, value: { name: "global", runtime: 4 } },
+        { file: `${appRoot}/.lando.yml`, value: { name: "global" } },
         { file, value: { services: { web: { image: "alpine", networks: ["default"] } } } },
       ],
       { appRoot, file: `${appRoot}/.lando.yml` },

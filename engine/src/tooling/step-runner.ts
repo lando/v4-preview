@@ -110,11 +110,13 @@ const hasHostCode = (leaf: ToolingStepLeaf, tasks: EventHostTargets["tasks"]): b
   const step =
     leaf.kind === "cmd"
       ? { cmd: leaf.command, ...(leaf.service === undefined ? {} : { service: leaf.service }) }
-      : leaf;
+      : leaf.kind === "command"
+        ? { ...leaf, lando: leaf.command }
+        : leaf;
   return eventStepHostCode(step, { tasks, isScript: () => true }).length > 0;
 };
 
-/** Fills in the `task` or `command` name, which decides whether the rest of the step has host code. */
+/** Fills in the `task` or `lando` name, which decides whether the rest of the step has host code. */
 const nameLeaf = Effect.fnUntraced(function* (leaf: ToolingStepLeaf, context: ExpressionContext) {
   if (leaf.kind === "cmd") return leaf;
   const sites = (leaf.invocationSites ?? []).filter(({ path }) => path[0] === leaf.kind);

@@ -52,7 +52,7 @@ describe("fastapi decomposition", () => {
       options: {},
     });
     expect(authoringOf(defaults)).toEqual({
-      runtime: 4,
+      lando: "^4",
       services: {
         web: {
           type: "python:3.12",
@@ -75,7 +75,7 @@ describe("fastapi decomposition", () => {
       },
     });
     expect<unknown>(result.fragment).toEqual({
-      runtime: 4,
+      lando: "^4",
       recipe: result.provenance,
       ...authoringOf(defaults),
     });

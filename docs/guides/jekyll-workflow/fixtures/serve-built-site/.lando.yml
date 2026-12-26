@@ -1,17 +1,17 @@
 # yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json
+lando: "^4"
 name: jekyll-demo
 primary: builder
 recipe:
   id: jekyll
   options: {}
   producer:
-    contentDigest: sha256:2c8251b744826b9a15b6b4a1bc3afe443397ee71426a1773f872f36c47285955
+    contentDigest: sha256:1297f69ec979999a118e9e5ca2e7c83741d8c95fd6f5e6f975f2a8ea5a68cd44
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-jekyll"
     recipeId: jekyll
     sourceKind: bundled
   version: 0.1.0
-runtime: 4
 services:
   builder:
     build:

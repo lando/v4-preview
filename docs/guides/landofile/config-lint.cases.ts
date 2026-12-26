@@ -42,7 +42,7 @@ services:
     type: mariadb
 ${main}events:
   post-start:
-    - command: app:${task}
+    - lando: app:${task}
       flags:
         level: ${level}
 `,
@@ -86,14 +86,14 @@ services:
     type: nginx
 events:
   post-start:
-    - command: meta:recipes:describe
+    - lando: meta:recipes:describe
       args:
         ref: "{{ event.app.id }}"
-    - command: apps:list
+    - lando: apps:list
       flags:
         status: "{{ event.app.id }}"
         nope: true
-    - command: db:snapshots:prune
+    - lando: db:snapshots:prune
       flags:
         yes: true
         keep-latest: -1

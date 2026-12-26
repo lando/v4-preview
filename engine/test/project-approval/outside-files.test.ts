@@ -45,7 +45,7 @@ tooling:
     cmd: echo load
 `;
 const importStep = (file: string, command = "db:import") =>
-  `    - command: ${command}\n      args:\n        file: ${JSON.stringify(file)}\n`;
+  `    - lando: ${command}\n      args:\n        file: ${JSON.stringify(file)}\n`;
 
 /** The input of a looped step, as its first item fills it in. */
 const withFirstItem = <V>(step: object, input: Readonly<Record<string, V>>) =>
@@ -74,7 +74,7 @@ const approvals = () => {
           // Planning asks too. This is about the step, which looks again when it starts.
         ).pipe(Effect.provideService(ProjectApprovals, undefined));
         const step = plan.events?.["post-start"]?.[0]?.step;
-        if (step === undefined || typeof step === "string" || !("command" in step))
+        if (step === undefined || typeof step === "string" || !("lando" in step))
           return yield* Effect.die("missing event step");
         return yield* withHostStepApproval(
           plan,
@@ -85,7 +85,7 @@ const approvals = () => {
             silent: false,
             ignoreError: false,
             kind: "command",
-            command: String(withFirstItem(step, { command: step.command }).command),
+            command: String(withFirstItem(step, { lando: step.lando }).lando),
             flags: "flags" in step ? withFirstItem(step, step.flags ?? {}) : {},
             args: "args" in step ? (step.args ?? {}) : {},
             raw: [],
@@ -210,7 +210,7 @@ describe("event steps that name a file", () => {
     await link();
     await writeFile(
       landofile,
-      `${base}events:\n  post-start:\n    - command: app:load\n  pre-load:\n${importStep("dumps/shop.sql")}`,
+      `${base}events:\n  post-start:\n    - lando: app:load\n  pre-load:\n${importStep("dumps/shop.sql")}`,
     );
     const { trust, start } = approvals();
     expect(refusal(await start()).map(({ path }) => path)).toEqual(
@@ -268,7 +268,7 @@ describe("event steps that name a file", () => {
       landofile,
       `${base}events:
   post-start:
-${importStep("dumps/shop.sql")}${importStep("dumps/inside.sql")}${importStep(direct, "db:export")}    - command: db:import
+${importStep("dumps/shop.sql")}${importStep("dumps/inside.sql")}${importStep(direct, "db:export")}    - lando: db:import
       for: [shop]
       args:
         file: "dumps/{{ item }}.sql"
@@ -305,7 +305,7 @@ ${importStep("dumps/dangling.sql", "db:export")}${importStep("dumps/loop.sql")}`
 
 describe("event steps that name an app folder", () => {
   const folderStep = (command: string, flag: string, path: string, loop = "") =>
-    `${base}events:\n  post-start:\n    - command: ${command}\n${loop}      flags:\n        ${flag}: ${JSON.stringify(path)}\n`;
+    `${base}events:\n  post-start:\n    - lando: ${command}\n${loop}      flags:\n        ${flag}: ${JSON.stringify(path)}\n`;
   const steps = [
     ["db:seed", "from-path"],
     ["db:snapshots:prune", "from-path"],
@@ -416,7 +416,7 @@ events:
     - for: [deploy]
       task: "{{ item }}"
     - task: deploy
-    - command: app:from-a-plugin
+    - lando: app:from-a-plugin
     - task: load
     - cmd: echo host
       service: ":host"
@@ -447,7 +447,7 @@ events:
     - cmd: echo hook
       service: ":host"
   post-start:
-    - command: app:redis-cli
+    - lando: app:redis-cli
 `,
     );
     expect((await listed()).map(({ path }) => path)).toEqual([

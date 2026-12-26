@@ -177,7 +177,7 @@ describe("event step service URLs", () => {
       const error = newerState(`Upgrade Lando. ${"界".repeat(7000)}`);
       const { result, commands } = await runEvent(
         "post-start",
-        { "post-start": [{ command: "app:site", ignoreError: true }, "echo must-not-run"] },
+        { "post-start": [{ lando: "app:site", ignoreError: true }, "echo must-not-run"] },
         kind === "route" ? { appliedFailure: error } : { canonicalFailure: error },
       );
       expect(result).toMatchObject({
@@ -192,7 +192,7 @@ describe("event step service URLs", () => {
   test("bounds both summaries of an unstarted expression refusal", async () => {
     const { result } = await runEvent(
       "post-start",
-      { "post-start": [{ command: "app:site" }] },
+      { "post-start": [{ lando: "app:site" }] },
       {
         canonicalFailure: new ConfigExpressionError({
           message: "界".repeat(6000),
@@ -210,12 +210,12 @@ describe("event step service URLs", () => {
   });
 
   test("locates a host canonical command's newer-state refusal in config.yml", async () => {
-    const path = ["hostEvents", "post-start", 0, "command"];
+    const path = ["hostEvents", "post-start", 0, "lando"];
     const { result } = await runEvent(
       "post-start",
       {},
       {
-        hostEvents: { "post-start": [{ command: "app:site" }] },
+        hostEvents: { "post-start": [{ lando: "app:site" }] },
         canonicalFailure: newerState("Run the newer Lando."),
       },
     );
@@ -258,7 +258,7 @@ describe("event step service URLs", () => {
       "post-start": [
         { cmd: "curl {{ services.web.url }} {{ services.web.scheme }} {{ services.web.publicPort }}" },
         { task: "site" },
-        { command: "app:site" },
+        { lando: "app:site" },
       ],
     });
     // Then
@@ -286,7 +286,7 @@ describe("event step service URLs", () => {
   test.each([
     { name: "a direct step", step: { cmd: "curl {{ services.web.url }}" } },
     { name: "an inline task", step: { task: "site" } },
-    { name: "a canonical command", step: { command: "app:site" } },
+    { name: "a canonical command", step: { lando: "app:site" } },
   ])("refuses $name during pre-start, post-stop, and post-destroy", async ({ step }) => {
     for (const event of ["pre-start", "post-stop", "post-destroy"] as const) {
       // When
@@ -327,7 +327,7 @@ describe("event step service URLs", () => {
   test.each([
     { name: "a direct step", step: { cmd: "curl {{ services.web.url }}", ignoreError: true } },
     { name: "an inline task", step: { task: "site", ignoreError: true } },
-    { name: "a canonical command", step: { command: "app:site", ignoreError: true } },
+    { name: "a canonical command", step: { lando: "app:site", ignoreError: true } },
   ])("ignoreError does not hide a URL $name cannot resolve", async ({ step }) => {
     // When
     const { result, commands } = await runEvent(

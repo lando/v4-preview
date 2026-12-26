@@ -692,7 +692,7 @@ export const composeTopLevelDispositions: Readonly<Record<string, ComposeDisposi
   },
   version: {
     disposition: "normalized",
-    rationale: "Accepted and ignored after a deprecation notice as normalized compatibility handling.",
+    rationale: "Accepted only in a Compose fragment, where Lando ignores it.",
   },
   name: {
     disposition: "normalized",

@@ -5,7 +5,7 @@ import { getAuthoringInputJsonSchema, getDraft07InputJsonSchema } from "./json-s
 import { LandofileAuthoringShape } from "./landofile-authoring.ts";
 import { PluginManifest } from "./plugin.ts";
 import { RecipeManifest } from "./recipe.ts";
-import { schemaIssueLeaves } from "./validation-issue.ts";
+import { type SchemaValidationIssueOptions, schemaIssueLeaves } from "./validation-issue.ts";
 
 // ====
 // Standard views of the canonical input contracts.
@@ -15,6 +15,7 @@ const options = { parseOptions: { onExcessProperty: "error", errors: "all" } } a
 
 const standardSchema = <S extends Schema.ConstraintDecoder<unknown, never>>(
   schema: S,
+  renamedKeys: NonNullable<SchemaValidationIssueOptions["renamedKeys"]>,
 ): ReturnType<typeof Schema.toStandardSchemaV1<S>> => {
   const view = Schema.toStandardSchemaV1(schema, options);
   const decode = Schema.decodeUnknownResult(schema);
@@ -25,7 +26,7 @@ const standardSchema = <S extends Schema.ConstraintDecoder<unknown, never>>(
         Result.match(decode(input, options.parseOptions), {
           onSuccess: (value) => ({ value }),
           onFailure: (error) => ({
-            issues: schemaIssueLeaves(error.issue, [], { input }).map(({ path, message }) => ({
+            issues: schemaIssueLeaves(error.issue, [], { input, renamedKeys }).map(({ path, message }) => ({
               path,
               message,
             })),
@@ -37,15 +38,18 @@ const standardSchema = <S extends Schema.ConstraintDecoder<unknown, never>>(
 
 export const LandofileStandardSchema: ReturnType<
   typeof Schema.toStandardSchemaV1<typeof LandofileAuthoringShape>
-> = /* @__PURE__ */ standardSchema(/* @__PURE__ */ LandofileAuthoringShape.annotate({}));
+> = /* @__PURE__ */ standardSchema(/* @__PURE__ */ LandofileAuthoringShape.annotate({}), "landofile");
 export const GlobalConfigStandardSchema = /* @__PURE__ */ standardSchema(
   /* @__PURE__ */ GlobalConfig.annotate({}),
+  "config",
 );
 export const PluginManifestStandardSchema = /* @__PURE__ */ standardSchema(
   /* @__PURE__ */ PluginManifest.annotate({}),
+  "none",
 );
 export const RecipeManifestStandardSchema = /* @__PURE__ */ standardSchema(
   /* @__PURE__ */ RecipeManifest.annotate({}),
+  "none",
 );
 
 const standardAuthoringJsonSchema = <S extends Schema.Constraint>(

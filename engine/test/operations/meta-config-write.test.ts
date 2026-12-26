@@ -586,7 +586,7 @@ describe("meta config hostEvents hand-edit", () => {
   });
 
   test("validate rejects command: start", async () => {
-    await seed("hostEvents:\n  post-start:\n    - command: start\n");
+    await seed("hostEvents:\n  post-start:\n    - lando: start\n");
     const result = await exit(config({ subcommand: "validate", configPath: configPath() }));
     expect(Exit.isFailure(result)).toBe(true);
     expect(writeErrorIssues(result)).toContain("app:start");
@@ -619,7 +619,7 @@ describe("meta config hostEvents hand-edit", () => {
         configPath: configPath(),
         editorRunner: async () => ({
           kind: "edited",
-          content: "hostEvents:\n  post-start:\n    - command: start\n",
+          content: "hostEvents:\n  post-start:\n    - lando: start\n",
         }),
       }),
     );

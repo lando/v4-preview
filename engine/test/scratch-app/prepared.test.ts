@@ -89,7 +89,7 @@ const supplied = (
       },
       events: {
         "pre-probe": [{ service: "web", cmd: "echo before-probe {{ app.name }} {{ app.slug }}" }],
-        "post-probe": [options.commandHook ? { command: "app:finished" } : { task: "finished" }],
+        "post-probe": [options.commandHook ? { lando: "app:finished" } : { task: "finished" }],
         "pre-finished": [{ service: "web", cmd: "echo nested-hook {{ app.name }} {{ app.slug }}" }],
       },
     },
@@ -440,7 +440,6 @@ test("config admission uses a matching policy root without treating the path as 
 
 const configWire = {
   name: "supplied",
-  runtime: 4,
   provider: "test",
   router: { enabled: false },
   services: { web: { type: "compose", image: "alpine:3.22", home: false, tls: { cert: false } } },

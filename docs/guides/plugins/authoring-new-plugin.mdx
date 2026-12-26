@@ -212,7 +212,8 @@ secrets, or acquire filesystem, network, or provider resources to validate.
 
 On success, return a `ServiceFeatureValidationResult` with `handledServiceFields`
 for the fields the feature actually consumes: `webroot`, `consolePort`,
-`uploadDirs`, `bucket`, `creds`, or `ini`. A property with the same name in feature configuration is not a
+`uploadDirs`, `bucket`, `creds`, `ini`, or a `configFiles` slot such as
+`configFiles.server`. A property with the same name in feature configuration is not a
 support declaration. Claim `webroot` only when this feature really uses the root
 for server configuration or supported context; conditional mount-dependent
 features must not claim it when that context is absent.

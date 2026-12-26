@@ -362,7 +362,7 @@ const strategies: readonly ProjectReadStrategy[] = projectReadsSupported ? ["fd"
 for (const strategy of strategies) {
   test(`project reads, globs, Landofile, and symlink refusal work with ${strategy} strategy`, async () => {
     await using site = await fixture();
-    await site.write(".lando.yml", "name: demo\nruntime: 4\n");
+    await site.write(".lando.yml", "name: demo\n");
     await symlink(join(site.root, "outside.txt"), join(site.project, "inputs", "link.txt"));
     const { identity } = await Effect.runPromise(observeDestination(site.project));
     if (identity === undefined) throw new Error("Expected the fixture directory.");
@@ -380,7 +380,7 @@ for (const strategy of strategies) {
           ]);
           const loaded = scope.projectHelpers?.load?.(["inputs/a.txt"], {});
           expect(scope.projectHelpers?.text?.([loaded], {})).toBe("First\n");
-          expect(scope.project.landofile).toMatchObject({ name: "demo", runtime: 4 });
+          expect(scope.project.landofile).toMatchObject({ name: "demo" });
           expect(() => scope.projectHelpers?.["fs.exists"]?.(["inputs/link.txt"], {})).toThrow(
             "Project paths must not traverse symbolic links.",
           );

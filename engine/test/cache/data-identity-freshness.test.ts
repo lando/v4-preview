@@ -26,7 +26,7 @@ test("tooling source reports upgrade guidance for newer app data identity", asyn
     const directory = join(paths.roots.userDataRoot, "app-data-identity");
     const path = join(directory, `${identity.ownerKey}.json`);
     await mkdir(directory, { recursive: true });
-    await writeFile(join(root, ".lando.yml"), "name: newer\nruntime: 4\n");
+    await writeFile(join(root, ".lando.yml"), "name: newer\n");
     await writeFile(
       path,
       JSON.stringify({ version: APP_DATA_IDENTITY_VERSION + 1, writtenBy: "4.15.0", data: {} }),
@@ -78,7 +78,7 @@ test.each(["default", "paths", "roots", "env", "state-store"] as const)(
     const reader = mode === "state-store" ? store : mode === "paths" ? paths : Layer.empty;
     const writer = mode === "roots" ? store : reader;
     try {
-      await writeFile(join(root, ".lando.yml"), "name: renamed\nruntime: 4\n");
+      await writeFile(join(root, ".lando.yml"), "name: renamed\n");
       const writeOptions = { ...options, landofile: { name: "renamed" }, entries: [] };
       const write = () =>
         Effect.runPromise(writeAppCommandCacheStrict(writeOptions).pipe(Effect.provide(writer)));
@@ -135,7 +135,7 @@ test("claiming an app's own name as its data name keeps its commands current", a
   const store = DiskStateStore.layerAt(roots);
   const options = { cwd: root, cacheRoot: join(root, "cache"), roots };
   try {
-    await writeFile(join(root, ".lando.yml"), "runtime: 4\n");
+    await writeFile(join(root, ".lando.yml"), 'lando: "^4"\n');
     await Effect.runPromise(
       writeAppCommandCacheStrict({ ...options, landofile: { name: "folder" }, entries: [] }).pipe(
         Effect.provide(store),

@@ -261,7 +261,7 @@ events:
       vars:
         target: evil value
         token: mine
-    - command: app:again
+    - lando: app:again
       flags:
         region: us
 `,
@@ -302,7 +302,7 @@ events:
     - cmd: echo spaced "$PWD" >> LOG
       ${host}
       dir: a b
-    - command: app:app
+    - lando: app:app
     - task: outside
 `,
     ["inside", "outside", "tilde", "app"],
@@ -373,10 +373,10 @@ events:
       - sh -c 'printf "<%s>" "$@" >> LOG; echo >> LOG' sh
 events:
   post-start:
-    - command: app:suite
+    - lando: app:suite
       args:
         suite: echo given "$PWD" >> LOG
-    - command: app:several
+    - lando: app:several
       flags:
         force: false
         quiet: true
@@ -410,12 +410,12 @@ events:
     cmd: echo cc {{ flags.v }} >> LOG
 events:
   pre-aa:
-    - command: app:cc
+    - lando: app:cc
       flags:
         v: hook
   post-start:
     - for: [app:aa, app:bb]
-      command: "{{ item }}"
+      lando: "{{ item }}"
       flags:
         v: given
 `,

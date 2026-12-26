@@ -48,7 +48,6 @@ describe("Compose service field capabilities", () => {
   test("allows normalized networks without Compose service field support", async () => {
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "allowed-network",
-      runtime: 4,
       networks: { frontend: {} },
       services: { web: { image: "node:lts", home: false, networks: ["frontend"] } },
     });
@@ -71,7 +70,6 @@ describe("Compose service field capabilities", () => {
       // Given
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "network-field",
-        runtime: 4,
         ...(aliases ? {} : { networks: { frontend: {} } }),
         services: {
           web: {
@@ -113,7 +111,6 @@ describe("Compose service field capabilities", () => {
     // Given
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "labels-field",
-      runtime: 4,
       services: { web: { image: "node:lts", home: false, labels: { "example.com/role": "web" } } },
     });
 
@@ -141,7 +138,6 @@ describe("Compose service field capabilities", () => {
     // Given
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "portable-label-field",
-      runtime: 4,
       services: { web: { image: "node:lts", home: false, labels: { "example.com/role": "web" } } },
     });
     const capabilities: ProviderCapabilities = {
@@ -169,7 +165,6 @@ describe("Compose service field capabilities", () => {
     const extension = { nested: [1, "two", { enabled: true }] } as const;
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "inert-extension-field",
-      runtime: 4,
       services: { web: { image: "node:lts", home: false, "x-foo": extension } },
     });
 

@@ -7,7 +7,6 @@ const TOKEN = "private-composer-canary";
 
 /** The settings the guide shows, against a repository that answers only to the token. */
 const landofile = `name: private-composer-live
-runtime: 4
 primary: appserver
 secrets:
   composer_auth:

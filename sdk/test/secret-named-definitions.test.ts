@@ -734,7 +734,12 @@ const schemas = [
   },
   { name: "an app plan", schema: AppPlan, side: "encoded", records: PLAN_RECORDS },
   { name: "an app plan", schema: AppPlan, side: "type", records: PLAN_RECORDS },
-  { name: "config.yml", schema: GlobalConfigView, side: "encoded", records: ["commandAliases.custom.*"] },
+  {
+    name: "config.yml",
+    schema: GlobalConfigView,
+    side: "encoded",
+    records: ["commandAliases.custom.*", "registryMirrors.*"],
+  },
 ] as const;
 
 describe.each(schemas)("renaming a definition in $name ($side)", (entry) => {

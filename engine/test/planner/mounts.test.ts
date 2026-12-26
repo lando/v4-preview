@@ -31,7 +31,6 @@ const plan = async (
   try {
     const document = Schema.decodeUnknownSync(LandofileShape)({
       name: "mountapp",
-      runtime: 4,
       services: {
         web: {
           ...(service.type === undefined ? { type: "compose", image: "alpine" } : {}),

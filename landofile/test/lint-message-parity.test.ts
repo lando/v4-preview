@@ -369,6 +369,7 @@ test.each([
   ],
   ["services:\n  api:\n    allowOverride: maybe", ["services", "api", "allowOverride"], "Expected boolean"],
   ["services:\n  web: nginx", ["services", "web"], "Expected object"],
+  ["lando: 4", ["lando"], 'Expected a quoted version range such as "^4"'],
   [
     "services:\n  api:\n    mounts:\n      - type: invalid\n        source: data\n        target: /data",
     ["services", "api", "mounts", 0, "type"],
@@ -494,7 +495,7 @@ test.each([
     "a step that mixes cmd and task",
     "events:\n  post-start:\n    - cmd: echo hi\n      task: other",
     ["events", "post-start", 0],
-    "Expected a command string or a step with exactly one of cmd, task, command, defer, or for",
+    "Expected a command string or a step with exactly one of cmd, task, lando, defer, or for",
   ],
   [
     "a task step with a bad value",

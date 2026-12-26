@@ -16,7 +16,6 @@ import { pathsServiceLayer } from "../paths-service.ts";
 
 const document = {
   name: "ephemeral-steps",
-  runtime: 4,
   services: { web: { type: "compose", image: "node:22-alpine" } },
   events: { "pre-start": [{ cmd: "npm ci", service: "web", ephemeral: true }] },
 };

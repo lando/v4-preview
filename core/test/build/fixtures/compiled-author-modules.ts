@@ -84,7 +84,7 @@ const recipeTs = {
       title: "Compiled recipe",
       description: "Loads recipe.ts from disk in the compiled binary.",
       version: "1.0.0",
-      config: { runtime: 4, services: { tools: { type: "lando", image: "busybox:1.37", command: "sleep infinity" } } },
+      config: { services: { tools: { type: "lando", image: "busybox:1.37", command: "sleep infinity" } } },
     });
   `,
 };

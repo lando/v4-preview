@@ -387,6 +387,39 @@ describe("HttpClient network trust", () => {
     expect(capture.init()?.tls).toEqual({ ca: [CA_PEM] });
   });
 
+  test.each([
+    [
+      "a configured proxy",
+      { proxy: { https: "http://proxy:3128", noProxy: [] }, caPems: [], trustHost: true },
+    ],
+    ["only an environment proxy", undefined],
+  ] satisfies ReadonlyArray<readonly [string, ResolvedNetworkTrust | undefined]>)(
+    "a direct request keeps its own origin off %s, but not a redirect to another host",
+    async (_label, trust) => {
+      const hops: Array<{ readonly url: string; readonly proxy: BunFetchRequestInit["proxy"] }> = [];
+      const fetchImpl = ((url: string, init?: BunFetchRequestInit) => {
+        hops.push({ url, proxy: init?.proxy });
+        return Promise.resolve(
+          url === "https://web.app.lndo.site:4433/"
+            ? new Response(null, { status: 302, headers: { location: "https://login.example.com/" } })
+            : new Response("ok"),
+        );
+      }) as typeof fetch;
+
+      await run(
+        getCollect("https://web.app.lndo.site:4433/", { direct: true }).pipe(
+          Effect.provideService(NetworkTrust, trust),
+        ),
+        layerWith({ env: { HTTPS_PROXY: "http://proxy:3128" }, fetch: fetchImpl, systemCaPems: () => [] }),
+      );
+
+      expect(hops).toEqual([
+        { url: "https://web.app.lndo.site:4433/", proxy: false },
+        { url: "https://login.example.com/", proxy: { url: "http://proxy:3128", respectNoProxy: false } },
+      ]);
+    },
+  );
+
   test("merges host default roots with the custom CA when trustHost is enabled", async () => {
     const capture = captureFetch();
     const systemRoot = "-----BEGIN CERTIFICATE-----\nHOST-ROOT\n-----END CERTIFICATE-----";

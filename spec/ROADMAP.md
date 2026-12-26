@@ -51,7 +51,7 @@ Tag `4.0.0` from the last green RC onto `stable`. The GA tag adds only version b
 
 Audited against `main` on 2026-11-05. **Built** means reachable from the CLI or library. **Partial** means some runtime exists, and the note names what is missing. **Contract only** means SDK schemas, service tags, or a `NotImplementedError` stub exist without a runtime. **Not started** means nothing exists beyond the spec. Update a row in the change that moves it.
 
-Built and not listed below: the Effect runtime and SDK contracts; the service-type catalog, recipes, and tooling, including `command:` steps; global and scratch apps; the `lando`, Docker, and Podman providers; Mutagen file sync, proxy, CA, setup, doctor, and uninstall; schemas, telemetry, machine output, and MCP over stdio; `lando open`, `lando run`, and the Landofile version constraint; host SSH-agent and gpg-agent forwarding; the `env` and `1password` secret stores; and the `@lando/core/testing` export (not yet published to npm).
+Built and not listed below: the Effect runtime and SDK contracts; the service-type catalog, recipes, tooling, and events, including `lando:` steps; global and scratch apps; the `lando`, Docker, and Podman providers; Mutagen file sync, proxy, CA, setup, doctor, and uninstall; schemas, telemetry, machine output, and MCP over stdio; `lando open`, `lando run`, and the Landofile version constraint; host SSH-agent and gpg-agent forwarding; the `env` and `1password` secret stores; and the `@lando/core/testing` export (not yet published to npm).
 
 ### Remote sync, hosters, and sharing
 

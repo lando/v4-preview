@@ -49,7 +49,7 @@ test.each([false, true])(
     // Given
     const original = "name: original\n";
     await writeFile(join(root, "app/.lando.yml"), original);
-    if (rejected) await writeFile(join(root, "app/.lando.local.yml"), "runtime: wrong\n");
+    if (rejected) await writeFile(join(root, "app/.lando.local.yml"), "provider: 3\n");
     // When
     const result = await Effect.runPromise(replace(content()).pipe(Effect.result));
     // Then
@@ -77,7 +77,7 @@ test("preserves existing lock bytes when effective validation rejects a new vers
   await writeFile(join(root, "app/.lando.yml"), content());
   await Effect.runPromise(load());
   const before = await Bun.file(join(root, "app/.lando.lock.yml")).text();
-  await writeFile(join(root, "app/.lando.local.yml"), "runtime: wrong\n");
+  await writeFile(join(root, "app/.lando.local.yml"), "provider: 3\n");
   // When
   const result = await Effect.runPromise(replace(content("next")).pipe(Effect.result));
   // Then

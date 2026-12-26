@@ -14,7 +14,7 @@ title: Invalid action
 description: Action preflight fixture
 version: 1.0.0
 config:
-  runtime: 4
+  lando: "^4"
   services:
     app:
       type: lando

@@ -86,7 +86,7 @@ export const cases: readonly GuideCase[] = [
     run: (context) =>
       Effect.gen(function* () {
         const file = Bun.file(join(context.testDir, ".lando.yml"));
-        yield* Effect.promise(() => Bun.write(file, "name: edit-null\nruntime: 4\nx-items:\n  - null\n"));
+        yield* Effect.promise(() => Bun.write(file, "name: edit-null\nx-items:\n  - null\n"));
         const translation = yield* context.runCli(
           "lando app:config:translate --from lando4 --write --format=json",
         );
@@ -137,7 +137,7 @@ export const cases: readonly GuideCase[] = [
         ] as const;
 
         for (const { items, args, expected } of edits) {
-          const source = `name: edit-list\nruntime: 4\nx-items:\n${items.map((item) => `  - ${item}\n`).join("")}`;
+          const source = `name: edit-list\nx-items:\n${items.map((item) => `  - ${item}\n`).join("")}`;
           for (const style of ["block", "flow"] as const) {
             yield* Effect.promise(() => Bun.write(file, source));
             if (style === "flow") {

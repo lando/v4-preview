@@ -66,7 +66,11 @@ export const recipeSchemaIssues = (
   authoredPath: (path: ValidationIssuePath) => ValidationIssuePath,
   fallback: string,
 ): RecipeCompileIssues => {
-  const [first, ...rest] = validationIssuesFromSchemaIssue(issue, { input }).map(
+  const [first, ...rest] = validationIssuesFromSchemaIssue(issue, {
+    input,
+    // Only a recipe's config is a Landofile; its own top-level version is required.
+    renamedKeys: reason === "source-invalid" ? "none" : "landofile",
+  }).map(
     (entry): RecipeCompileIssue => ({
       ...entry,
       compileReason: reason,

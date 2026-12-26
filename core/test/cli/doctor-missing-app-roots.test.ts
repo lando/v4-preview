@@ -589,7 +589,7 @@ test("stays quiet about a deleted folder that left only app caches, which apps:g
       env: {},
     });
     const appRoot = join(base, "app");
-    await Bun.write(join(appRoot, ".lando.yml"), "name: gone\nruntime: 4\n");
+    await Bun.write(join(appRoot, ".lando.yml"), "name: gone\n");
     const { checks, candidates } = await Effect.runPromise(
       Effect.gen(function* () {
         yield* writeAppCommandCacheStrict({ cwd: appRoot, landofile: { name: "gone" }, entries: [] });

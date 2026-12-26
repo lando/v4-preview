@@ -26,7 +26,6 @@ test("cache hits fail closed for authored networks and bridge aliases", async ()
         withEnvVar("LANDO_USER_CACHE_ROOT", root, async () => {
           const landofile = Schema.decodeUnknownSync(LandofileShape)({
             name: "cached-networks",
-            runtime: 4,
             services: { web: { image: "node:lts", home: false } },
           });
           const { authoredNetworks: _authoredNetworks, ...capabilities } = TestRuntimeProvider.capabilities;

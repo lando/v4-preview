@@ -42,7 +42,7 @@ events:
     - task: check
       vars:
         value: "{{{{ env.CANARY }}"
-    - command: info
+    - lando: info
       flags:
         literal: "{{{{ broken"
         tags: ["{{ load('./payload.txt') }}"]
@@ -74,7 +74,7 @@ events:
 test("retains authored host expressions while project expressions use captured context", async () => {
   // Given an authored GLOBAL host event and an already-compiled project expression.
   const h = await compiledEventFixture('events:\n  pre-start:\n    - cmd: "{{ env.CANARY }}"', {
-    hostEvents: { "pre-start": [{ command: "{{ event.CANARY }}" }] },
+    hostEvents: { "pre-start": [{ lando: "{{ event.CANARY }}" }] },
   });
   try {
     // When the event receives runtime context.

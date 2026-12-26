@@ -16,7 +16,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
 
-import { escapeTomlString, writeManagedRuntimeContainersConf } from "../src/runtime-config.ts";
+import {
+  escapeTomlString,
+  writeManagedRegistriesConf,
+  writeManagedRuntimeContainersConf,
+} from "../src/runtime-config.ts";
 
 const MANAGED_LOOPBACK_IPS = ["127.0.0.1", "::1"] as const;
 const MANAGED_POLICY = `{
@@ -79,7 +83,7 @@ const writeAndParse = async (): Promise<{
   const runtimeBinDir = join(root, "runtime", "bin");
   const runtimeConfigDir = join(root, "runtime", "config");
   try {
-    await Effect.runPromise(writeManagedRuntimeContainersConf({ runtimeBinDir, runtimeConfigDir }));
+    await writeOnce(runtimeBinDir, runtimeConfigDir);
     const body = await readFile(join(runtimeConfigDir, "containers.conf"), "utf8");
     const registriesBody = await readFile(join(runtimeConfigDir, "registries.conf"), "utf8");
     const policyBody = await readFile(join(runtimeConfigDir, "containers", "policy.json"), "utf8");
@@ -127,9 +131,13 @@ const withRuntimeConfigRoot = async (
 };
 
 const writeOnce = (runtimeBinDir: string, runtimeConfigDir: string) =>
-  Effect.runPromise(writeManagedRuntimeContainersConf({ runtimeBinDir, runtimeConfigDir }));
+  Effect.runPromise(
+    writeManagedRuntimeContainersConf({ runtimeBinDir, runtimeConfigDir }).pipe(
+      Effect.andThen(writeManagedRegistriesConf(runtimeConfigDir)),
+    ),
+  );
 
-describe("writeManagedRuntimeContainersConf", () => {
+describe("the managed runtime's config files", () => {
   test("pins native init to the private binary without globally enabling init", async () => {
     const { runtimeBinDir, parsed } = await writeAndParse();
     expect(parsed.containers?.init_path).toBe(join(runtimeBinDir, "catatonit"));

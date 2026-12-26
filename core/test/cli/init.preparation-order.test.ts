@@ -38,7 +38,6 @@ options:
       kind: string
     default: initial
 ${secret ? "  token:\n    type:\n      kind: secret\n    disposition:\n      kind: secret-store\n      field: services.web.environment.API_TOKEN\n" : ""}config:
-  runtime: 4
 files:
   - src: asset
     dest: asset
@@ -125,7 +124,7 @@ test("does not observe recipe assets when questionnaire cancellation rejects", a
   await Bun.write(join(recipe, "absent"), "unread bytes");
   await Bun.write(
     join(recipe, "recipe.yml"),
-    "id: unread\ntitle: Unread\ndescription: Unread\nversion: 1.0.0\nconfig:\n  runtime: 4\nfiles:\n  - src: absent\n    dest: asset\n",
+    "id: unread\ntitle: Unread\ndescription: Unread\nversion: 1.0.0\nconfig:\nfiles:\n  - src: absent\n    dest: asset\n",
   );
   const sentinel = new TypeError("cancel");
   const assetSpy = spyOn(assets, "readAuxiliaryScaffoldContent");

@@ -17,7 +17,7 @@ export const source = {
     },
   },
   config: {
-    runtime: 4,
+    lando: "^4",
     services: { web: nodeWebService(4321, { ASTRO_TELEMETRY_DISABLED: "1" }) },
     tooling: {
       astro: {

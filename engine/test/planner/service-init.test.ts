@@ -21,7 +21,6 @@ const capabilities = TestRuntimeProvider.capabilities;
 const withoutNativeInit = { ...capabilities, serviceInit: false };
 const document = (type: string, init?: boolean) => ({
   name: "service-init",
-  runtime: 4,
   services: {
     web: {
       type: type === "node" ? "node:22" : type,

@@ -13,7 +13,7 @@ import * as AppPlannerLayer from "../../src/services/planner.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
 
 const planAt = (root: string, services: typeof LandofileShape.Encoded.services) => {
-  const landofile = Schema.decodeUnknownSync(LandofileShape)({ name: "app-mounts", runtime: 4, services });
+  const landofile = Schema.decodeUnknownSync(LandofileShape)({ name: "app-mounts", services });
   const planner = AppPlannerLayer.layer.pipe(
     Layer.provide(
       Layer.mergeAll(

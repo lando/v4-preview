@@ -39,7 +39,7 @@ describe.each(["stock", "without-global-config"] as const)(
                 appRoot,
                 service: {
                   type: "mysql",
-                  config: { server: "config/my.cnf" },
+                  configFiles: { server: "config/my.cnf" },
                   // Ubuntu's host AppArmor profile can deny /etc/my.cnf reads.
                   // Remove it inside the container to test without its includes,
                   // without installing a host-wide security profile for the test.

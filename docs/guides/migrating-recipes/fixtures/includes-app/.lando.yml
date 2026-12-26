@@ -14,7 +14,6 @@ recipe:
     recipeId: lamp
     sourceKind: bundled
   version: 0.1.0
-runtime: 4
 includes:
   - ./fragments/extra.yml
 services:

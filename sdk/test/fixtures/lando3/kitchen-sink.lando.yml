@@ -55,8 +55,8 @@
 # (a real example in the corpus is "ландоьслуггы | Lando-Sluggy").
 name: kitchen-sink
 
-# Only ever seen as `runtime: 3` (once). Not a Lando 3 concept; a Lando 4
-# Landofile says `runtime: 4`. Its absence is NOT proof of a Lando 3 file.
+# Only ever seen as `runtime: 3` (once). Not a Lando 3 concept, and Lando 4
+# has no such key either.
 # runtime: 3
 
 # -----------------------------------------------------------------------------

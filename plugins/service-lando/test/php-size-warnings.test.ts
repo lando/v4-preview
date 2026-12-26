@@ -85,6 +85,26 @@ describe("PHP ini size warnings", () => {
     ]);
   });
 
+  test.each([
+    { name: "the upload limit", ini: { upload_max_filesize: "256M" } },
+    { name: "the post limit", ini: { post_max_size: "1G" } },
+    { name: "the memory limit", ini: { memory_limit: "64M" } },
+  ])(
+    "stay silent when ini sets only $name, because configFiles.php can set the other one",
+    async ({ ini }) => {
+      const configFiles = { php: "./config/php.ini" };
+      expect(await findings({ configFiles, ini })).toEqual([]);
+      expect(await findings({ via: "fpm", image: "php:8.4-fpm-bookworm", configFiles, ini })).toEqual([]);
+    },
+  );
+
+  test("still compare two limits ini sets beside a configFiles.php", async () => {
+    const ini = { upload_max_filesize: "300M", post_max_size: "256M" };
+    expect(await findings({ configFiles: { php: "./config/php.ini" }, ini })).toEqual([
+      ["ini.post_max_size", UPLOAD],
+    ]);
+  });
+
   test("stay silent for a CLI service, which receives no uploads", async () => {
     expect(await findings({ via: "cli", ini: { memory_limit: "64M" } })).toEqual([]);
   });

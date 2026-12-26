@@ -168,7 +168,7 @@ const scratchLayerFor = async (
     readonly order: string[];
   },
 ) => {
-  await writeFile(join(f.plan.root, ".lando.yml"), "name: source\nruntime: 4\nservices: {}\n");
+  await writeFile(join(f.plan.root, ".lando.yml"), "name: source\nservices: {}\n");
   const planner = await Effect.runPromise(AppPlanner.pipe(Effect.provide(f.layer)));
   const registry = await Effect.runPromise(RuntimeProviderRegistry.pipe(Effect.provide(f.layer)));
   const events = await Effect.runPromise(EventService.pipe(Effect.provide(f.layer)));

@@ -26,7 +26,7 @@ export interface EventToolingInvocation {
 }
 
 /**
- * Runs a canonical `app:<task>` command reached from an event `command:` step.
+ * Runs a canonical `app:<task>` command reached from an event `lando:` step.
  *
  * This is a second top-level tooling entry point, so it brackets `pre-<task>`/`post-<task>`
  * exactly like a direct CLI run. Re-entering the event that invoked it is rejected by the

@@ -149,7 +149,7 @@ lando start
       <Run runtime="library" displayCode="lando scratch:start --from ./misnamed --yes --detach --format=json" code={`{
 const recipe = (id: string, title: string) => [
   "id: " + id, "title: " + title, "description: Example.", "version: 1.0.0",
-  "config:", "  runtime: 4", "",
+  "config:", '  lando: "^4"', "",
 ].join("\n");
 const misnamed = join(context.testDir, "misnamed", "recipe.yml");
 const malformed = join(context.testDir, "malformed", "recipe.yml");

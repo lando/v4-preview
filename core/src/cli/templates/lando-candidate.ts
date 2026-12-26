@@ -240,7 +240,7 @@ export const isFragmentSelfEvidentlyServiceOnly = (
       if (!Array.isArray(steps)) return false;
       for (const step of steps) {
         if (!isPlainRecord(step)) return false;
-        if (step.task !== undefined || step.command !== undefined) return false;
+        if (step.task !== undefined || step.lando !== undefined) return false;
         if (
           (step.cmd !== undefined || typeof step.defer === "string") &&
           !isLiteralNonHostService(step.service)

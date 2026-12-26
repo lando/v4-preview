@@ -4,7 +4,7 @@ import { Effect } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 
 const landofile = `name: preview-secrets
-runtime: 4
+lando: "^4"
 services:
   web:
     type: compose

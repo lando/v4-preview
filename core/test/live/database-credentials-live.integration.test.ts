@@ -42,7 +42,6 @@ const databases = [
 const landofile = (name: string, type: string, password: string) =>
   [
     `name: ${name}`,
-    "runtime: 4",
     "agentEnv:",
     "  enabled: false",
     "sshAgent:",

@@ -24,7 +24,6 @@ const expectCertsRejection = async (input: {
       cacheRoot: input.cacheRoot,
       landofile: Schema.decodeUnknownSync(LandofileShape)({
         name: "certs-invalid",
-        runtime: 4,
         services: {
           web: { type: "node:22", tls: { cert: { file: input.file, key: "./certs/custom.key" } } },
         },
@@ -62,7 +61,6 @@ test("mounts validated custom certificate material without contacting the certif
       resolver: untouchable.resolver,
       landofile: Schema.decodeUnknownSync(LandofileShape)({
         name: "certs-custom",
-        runtime: 4,
         services: {
           pair: {
             type: "node:22",
@@ -156,7 +154,6 @@ test.each([
         graph: certificateAuthorityGraph(candidates),
         landofile: Schema.decodeUnknownSync(LandofileShape)({
           name: "certs-no-ca",
-          runtime: 4,
           services: { web: { type: "node:22", tls: { cert: true } } },
         }),
       }),

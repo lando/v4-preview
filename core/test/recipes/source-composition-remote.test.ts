@@ -13,7 +13,7 @@ const refuseRecipeTs = recipeTsConsent.refuse("caller-not-authorized");
 
 // Top-level keys must start at column 0 after `config:` so they are siblings, not nested.
 const yaml = (id: string, extra = "") =>
-  `id: ${id}\ntitle: ${id}\ndescription: Remote fixture\nversion: 1.0.0\nconfig:\n  runtime: 4\n${extra}`;
+  `id: ${id}\ntitle: ${id}\ndescription: Remote fixture\nversion: 1.0.0\nconfig:\n  lando: ^4\n${extra}`;
 
 const git = async (cwd: string, args: readonly string[]) => {
   const proc = Bun.spawn(["git", ...args], {

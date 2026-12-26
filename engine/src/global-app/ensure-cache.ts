@@ -64,7 +64,7 @@ const cacheableServices = (landofile: LoadScopedLandofile, plan: AppPlanBase): b
     // Local build contexts, service-type project inputs, config files and deferred
     // credentials need their normal preparation path; no optimistic cache shortcut.
     if (!["compose", "mailpit", "lando"].includes(String(service.type))) return false;
-    if (Object.hasOwn(service, "env_file") || service.config !== undefined) return false;
+    if (Object.hasOwn(service, "env_file") || service.configFiles !== undefined) return false;
     if (service.build !== undefined && ("context" in service.build || service.build.app !== undefined))
       return false;
   }

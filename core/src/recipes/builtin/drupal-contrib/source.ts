@@ -62,7 +62,7 @@ export const source = {
     ...drupalOptions,
   },
   config: {
-    runtime: 4,
+    lando: "^4",
     primary: "appserver",
     // Every start, restart, and rebuild brings the site in line; an unchanged one costs no Composer call.
     events: { "post-start": [{ task: "drupal-contrib-sync" }] },

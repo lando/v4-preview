@@ -7,7 +7,7 @@ import { LandofileValidationError } from "@lando/sdk/errors";
 import type { NetworkTrustPlan } from "@lando/sdk/network-trust";
 import type { ServiceConfig, ServiceInheritDefaults, TrustedCaCert } from "@lando/sdk/schema";
 import { validationIssue } from "@lando/sdk/schema";
-import type { FileSystem, LandoPaths } from "@lando/sdk/services";
+import type { FileSystem, LandoPaths, ServiceTypeResolution } from "@lando/sdk/services";
 import { type Context, Effect } from "effect";
 
 import type { RouteTrust } from "../planner/local-ca-trust.ts";
@@ -38,7 +38,8 @@ interface ResolveSecurityFeatureInput {
   readonly appRoot: string;
   readonly serviceName: string;
   readonly service: Pick<ServiceConfig, "tls" | "outboundProxy">;
-  /** The app-wide levels below the service's own keys, highest first. */
+  readonly base: ServiceTypeResolution["base"];
+  /** The app-wide levels below a `lando` service's own keys, highest first. */
   readonly serviceDefaults: readonly (ServiceInheritDefaults | undefined)[];
   readonly networkPlan: NetworkTrustPlan;
   readonly globalCas: ReadonlyArray<LoadedCaPem>;
@@ -181,13 +182,24 @@ const dedupeCas = (cas: ReadonlyArray<LoadedCaPem>): ReadonlyArray<LoadedCaPem> 
   });
 };
 
+/** On any other base, only the service's own keys count. */
+const OWN_KEYS_ONLY: ServiceInheritDefaults = {
+  tls: { ca: { inherit: false } },
+  outboundProxy: { inherit: false },
+};
+
 export const resolveSecurityFeature = Effect.fnUntraced(function* (
   input: ResolveSecurityFeatureInput,
 ): Effect.fn.Return<
   { readonly id: typeof SECURITY_FEATURE_ID; readonly config: SecurityFeatureConfig },
   LandofileValidationError
 > {
-  const inherit = resolveServiceInherit(input.service, ...input.serviceDefaults);
+  const isLando = input.base === "lando";
+  const inherit = resolveServiceInherit(
+    input.service,
+    ...(isLando ? input.serviceDefaults : [OWN_KEYS_ONLY]),
+  );
+  const localCaTrust = isLando && input.routeTrust.localCa;
   const landofileCaPaths = input.service.tls?.ca?.certs ?? [];
   const hasCaInputs =
     (inherit.tlsCa && input.networkPlan.caCertPaths.length > 0) || landofileCaPaths.length > 0;
@@ -200,7 +212,7 @@ export const resolveSecurityFeature = Effect.fnUntraced(function* (
       config: {
         injectCa: false,
         injectProxy: inherit.outboundProxy,
-        localCaTrust: input.routeTrust.localCa,
+        localCaTrust,
         cas: [],
         ...proxy,
       },
@@ -238,7 +250,7 @@ export const resolveSecurityFeature = Effect.fnUntraced(function* (
     config: {
       injectCa: cas.length > 0,
       injectProxy: inherit.outboundProxy,
-      localCaTrust: input.routeTrust.localCa,
+      localCaTrust,
       cas: cas.map(({ path, digest }) => ({ path, digest })),
       ...proxy,
     },

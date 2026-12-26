@@ -60,7 +60,6 @@ describe("compose endpoint intent", () => {
     // Given
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "myapp",
-      runtime: 4,
       services: {
         worker: {
           type: "compose",

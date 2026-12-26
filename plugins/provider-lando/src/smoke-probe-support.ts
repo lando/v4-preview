@@ -1,11 +1,12 @@
-import { libpodLifecycleDialect } from "@lando/container-runtime/dialect";
+import { libpodLifecycleDialect, libpodPullDialect } from "@lando/container-runtime/dialect";
 import type {
   EngineHttpRequest,
   EngineHttpResponse,
   PodmanApiClient,
 } from "@lando/container-runtime/engine-api";
 import { buildContainerRemoveRequest } from "@lando/container-runtime/engine-api";
-import { redactDetails, standaloneSecretsRedactor } from "@lando/container-runtime/redact";
+import { parseImagePullFrame } from "@lando/container-runtime/image-pull";
+import { redactDetails, redactString, standaloneSecretsRedactor } from "@lando/container-runtime/redact";
 import { mapFailures, orDieWithRole } from "@lando/sdk/command-result";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { RetryPolicy } from "@lando/sdk/probe";
@@ -135,10 +136,18 @@ export const ensureSmokeBaseImage = Effect.fn("ProviderLando.ensureSmokeBaseImag
   });
   yield* expectSmokeSuccess("base-image", response, `Could not obtain smoke probe base image ${image}.`);
   if (yield* smokeImageExists(deps, image, "base-image")) return;
+  // A pull that fails after Podman started to answer keeps its 200 and says why in the body.
+  const reason = response.body
+    .split("\n")
+    .map((line) => parseImagePullFrame(line, libpodPullDialect))
+    .find((frame) => frame.kind === "error")?.message;
   return yield* Effect.fail(
     new ProviderLandoSmokeError({
       smokeOperation: "base-image",
-      message: `Podman did not resolve smoke probe base image ${image} after pulling it.`,
+      message:
+        reason === undefined
+          ? `Podman did not resolve smoke probe base image ${image} after pulling it.`
+          : redactString(`Could not pull smoke probe base image ${image}: ${reason}`, hostSecretsRedactor()),
       remediation: smokeRemediation("base-image"),
       details: { image },
     }),

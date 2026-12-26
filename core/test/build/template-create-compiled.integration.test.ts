@@ -1721,7 +1721,7 @@ lando:
   });
   expect(Bun.YAML.parse(await readFile(join(site.destination, ".lando.yml"), "utf8"))).toEqual({
     name: "policy-one",
-    runtime: 4,
+    lando: "^4",
     includes: [".lando/policy-one.yml"],
   });
   expect(Bun.YAML.parse(await readFile(join(site.destination, ".lando/policy-one.yml"), "utf8"))).toEqual({
@@ -2321,7 +2321,6 @@ test("prepares a Landofile from an inline recipe", async () => {
     description: Define a small Node service.
     version: 1.0.0
     config:
-      runtime: 4
       services:
         api:
           type: node:lts

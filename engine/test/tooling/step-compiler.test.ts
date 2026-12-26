@@ -14,7 +14,7 @@ describe("compileEventStepProgram", () => {
       "echo string",
       { cmd: "echo cmd" },
       { task: "lint", vars: { mode: "{{ vars.mode }}" } },
-      { command: "info", args: { target: "app" } },
+      { lando: "info", args: { target: "app" } },
       { defer: "echo deferred" },
       { for: ["one", "two"], cmd: "echo {{ item }}" },
     ];
@@ -115,7 +115,7 @@ describe("compileEventStepProgram", () => {
     // When
     await Effect.runPromise(
       compileEventStepProgram(
-        [{ command: "info", args: { target: "app" }, flags: { format: "json" } }],
+        [{ lando: "info", args: { target: "app" }, flags: { format: "json" } }],
         validateCommand,
       ),
     );
@@ -127,10 +127,10 @@ describe("compileEventStepProgram", () => {
   test("defers target validation when any command input has a dynamic expression segment", async () => {
     // Given — shell params and secret refs must defer (not only `{{ ... }}`)
     const cases: ReadonlyArray<EventStep> = [
-      { command: "{{ vars.cmd }}" },
-      { command: "info", args: { target: "${TARGET}" } },
-      { command: "info", flags: { token: "${secret:API_KEY}" } },
-      { command: "info", raw: ["${EXTRA}"] },
+      { lando: "{{ vars.cmd }}" },
+      { lando: "info", args: { target: "${TARGET}" } },
+      { lando: "info", flags: { token: "${secret:API_KEY}" } },
+      { lando: "info", raw: ["${EXTRA}"] },
     ];
 
     for (const step of cases) {
@@ -151,7 +151,7 @@ describe("compileEventStepProgram", () => {
   test("rejects an expression syntax error in a later input after an earlier dynamic segment", async () => {
     // Given
     const step: EventStep = {
-      command: "{{ vars.cmd }}",
+      lando: "{{ vars.cmd }}",
       args: { target: "{{ vars.target" },
     };
 
@@ -179,7 +179,7 @@ describe("compileEventStepProgram", () => {
 
     // When — `$${VAR}` escapes to a literal `${VAR}` segment
     await Effect.runPromise(
-      compileEventStepProgram([{ command: "info", args: { target: "$${VAR}" } }], validateCommand),
+      compileEventStepProgram([{ lando: "info", args: { target: "$${VAR}" } }], validateCommand),
     );
 
     // Then
@@ -196,7 +196,7 @@ describe("compileEventStepProgram", () => {
     // When
     await Effect.runPromise(
       compileEventStepProgram(
-        [{ command: "info", flags: { verbose: true }, args: { count: 2 } }],
+        [{ lando: "info", flags: { verbose: true }, args: { count: 2 } }],
         validateCommand,
       ),
     );

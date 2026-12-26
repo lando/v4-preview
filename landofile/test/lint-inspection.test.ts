@@ -50,7 +50,7 @@ for (const existing of [false, true]) {
     {
       label: "invalid effective",
       content: fragment,
-      overlay: "runtime: wrong\n",
+      overlay: "provider: 3\n",
       valid: false,
       resolved: false,
     },

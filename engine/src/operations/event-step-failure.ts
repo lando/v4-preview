@@ -147,7 +147,8 @@ export const eventStepFailure = (
     );
   // A generated client can refuse the applied plan before its tooling invocation is prepared.
   if (error instanceof AppliedStateVersionError) {
-    const path = [step.source === "host" ? "hostEvents" : "events", step.event, step.index, step.kind];
+    const field = step.kind === "command" ? "lando" : step.kind;
+    const path = [step.source === "host" ? "hostEvents" : "events", step.event, step.index, field];
     return projectRefusal({
       message: error.message,
       remediation: error.remediation,

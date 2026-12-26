@@ -8,7 +8,208 @@ tags: [docs, config, services, security, ca]
 
 # Trust a corporate CA and proxy
 
-Add a project-specific certificate authority to the service's `tls.ca.certs` list in your Landofile. Get the PEM certificate from your organization's trusted source and save it at `certs/corporate-root.pem` under your app directory before using this fragment:
+Some networks inspect HTTPS traffic: a proxy decrypts each connection and signs it again with your
+company's own certificate authority (CA). Your computer usually trusts that CA already, but
+containers don't, so downloads in your apps and image builds fail with certificate errors. A
+network can also require a proxy that containers don't know about. `lando setup` finds both and
+offers to fix them for every app on this computer.
+
+## Let lando setup find the CA and proxy
+
+Run setup in your terminal, on the network you want to use:
+
+```sh
+lando setup
+```
+
+When the network re-signs HTTPS and your computer trusts the CA that does it, setup names the CA and
+asks whether your apps and image builds may trust it too:
+
+```text
+This network re-signs HTTPS with "Example Corp Root CA". This computer trusts it, but containers don't. Let your apps and image builds trust it too? (Y/n):
+```
+
+Answer yes and Lando saves that CA's certificate in the `certs` folder of
+[your Lando config folder](./global-config.mdx) and adds it to `tls.ca.certs` in your global config.
+Only the public certificate is copied, never a private key.
+
+When your computer uses a proxy, from `outboundProxy` or a variable such as `HTTPS_PROXY`, and you
+haven't chosen yet whether containers get it, setup asks that too:
+
+```text
+This computer uses the proxy proxy.corp.example:8080. Let your apps' containers use it too? (Y/n):
+```
+
+Setup saves your answer as `serviceDefaults.outboundProxy.inherit`, so it doesn't ask again. If the
+proxy URL includes a username or password, setup says so, and the default answer is no, because
+anything that runs in a container could read them. Image builds use the proxy
+[either way](#use-the-proxy-in-image-builds).
+
+Run `lando start` in each app to apply what you chose. Then check an HTTPS request the app needs.
+
+Setup asks nothing on a network that needs neither. It also stays quiet about:
+
+- a CA your global config or `LANDO_TLS_CA_CERTS` already lists
+- a CA your computer doesn't trust. Get that certificate from your organization and
+  [add it yourself](#trust-a-ca-in-every-app)
+- a proxy on `localhost`, because containers often can't reach it. See
+  [Use a proxy on your own computer](#use-a-proxy-on-your-own-computer)
+
+If you answer no about the CA, nothing changes and the next `lando setup` asks again. To stop the
+question, run `lando config set serviceDefaults.tls.ca.inherit false`. Apps then get no CA from your
+global config.
+
+### Run setup without a terminal
+
+`lando setup --yes` accepts the CA, and the proxy when its URL has no username or password.
+
+Without `--yes`, a run that can't ask changes neither setting. It warns with
+`LANDO_NETWORK_CA_NOT_SHARED` or `LANDO_PROXY_NOT_SHARED` instead, and each warning includes the
+command to run. With `--format=json`, both are in `warnings`. `lando setup --dry-run` doesn't check
+the network.
+
+## Trust a CA in every app
+
+To add a CA yourself, get its PEM certificate from your organization. CAs that every app on this
+computer should trust go in `tls.ca.certs` in the global config, as
+absolute paths your user can read:
+
+```sh
+lando config set tls.ca.certs '["/etc/corp/corporate-root.pem"]'
+```
+
+`LANDO_TLS_CA_CERTS` holds a JSON array of more paths and adds to that list. Lando trusts these CAs
+for its own requests, installs them into services, and has
+[its runtime trust them for image pulls](#pull-images-behind-a-proxy-or-through-a-mirror).
+
+`type: lando` services get these CAs by default. To opt out, set `tls.ca.inherit: false`
+[on one service or under `serviceDefaults`](#choose-for-one-app-or-service). A service that opts out
+keeps its own `tls.ca.certs` entries. `lando setup` reports a CA path it can't read before any
+service starts.
+
+If a path cannot be read, Lando names that path and the three places it can come from: the global
+`tls.ca.certs`, `LANDO_TLS_CA_CERTS`, and the service's `tls.ca.certs` in the Landofile. A host CA file that
+contains no PEM certificate, such as a DER-encoded `.cer` file or a private key, fails the same way
+before any request goes out. Convert a DER file with
+`openssl x509 -inform der -in corporate-root.cer -out corporate-root.pem`.
+
+To change the global default for every app on this machine, run
+`lando config set serviceDefaults.tls.ca.inherit false`. It covers every app Lando runs, including
+the global app and scratch apps. The one exception is Lando's own SSH agent container: its image build
+downloads packages, so it always trusts your CAs.
+
+For one invocation, set `LANDO_SERVICE_DEFAULTS_TLS_CA_INHERIT` or
+`LANDO_SERVICE_DEFAULTS_OUTBOUND_PROXY_INHERIT` to `true` or `false`. Any other value is rejected as
+invalid global config.
+
+## Configure a global proxy
+
+Set the corporate proxy under `outboundProxy` in the global config. `http` and `https` are each
+a URL string or `null`; `noProxy` lists hostname, suffix, IP-address, or CIDR bypass patterns.
+`serviceDefaults.outboundProxy.inherit` decides whether `type: lando` services get the proxy too:
+
+```yaml
+outboundProxy:
+  http: "http://proxy.corp.example:8080"
+  https: "http://proxy.corp.example:8080"
+  noProxy:
+    - "localhost"
+    - ".corp.example"
+serviceDefaults:
+  outboundProxy:
+    inherit: true
+```
+
+Proxy precedence is block-level, not field-level: an explicit `null` or non-empty URL in `http` or
+`https`, or a non-empty `noProxy` list, selects the whole `outboundProxy` block as the sole source
+of proxy values. Lando then ignores `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, and `NO_PROXY`
+(and their lowercase forms), including for fields left unset. A block containing only `null`
+proxy values therefore selects config precedence and disables both proxy directions. An absent
+block, or one with only empty or unset proxy values and no bypass entries, uses the environment.
+
+In environment mode, HTTP uses the first non-empty value from `HTTP_PROXY`, `http_proxy`,
+`ALL_PROXY`, and `all_proxy`, in that order. HTTPS uses `HTTPS_PROXY`, `https_proxy`, `ALL_PROXY`,
+and `all_proxy` in that order. Bypass entries come from `NO_PROXY`, then `no_proxy`. Neither scheme
+borrows the other scheme's proxy; without its own resolved proxy, requests use a direct connection.
+To configure one proxy for both schemes, set both `http` and `https`, as above.
+
+Some image-build downloads are Lando-owned requests too. Lando fetches them on your host, through
+this proxy and the CAs in `tls.ca.certs`, instead of inside the build container: the
+[Yarn or pnpm release](../services/node.mdx#where-the-release-comes-from) for a Node service, and
+[Composer, WP-CLI, and the Xdebug source](../tooling/php-composer-workflows.mdx#where-composer-comes-from)
+for a stock PHP service. They work behind the proxy whether or not services inherit it.
+
+Downloads inside the build container are covered in
+[Use the proxy in image builds](#use-the-proxy-in-image-builds).
+
+For Lando-owned outbound requests, `noProxy` matching is case-insensitive and does not resolve DNS.
+`corp.example` matches that hostname and its descendants; `.corp.example` and `*.corp.example`
+match descendants only. An entry such as `registry.corp.example:8443` restricts the match to that
+host and port. IP literals such as `192.0.2.10` or `2001:db8::10`, and CIDRs such as `10.0.0.0/8`
+or `fd00::/8`, match literal addresses of the same address family. `*` bypasses all hosts.
+Surrounding whitespace is ignored, and empty or whitespace-only entries do not match. Lando never uses
+the proxy to [check your app's own URLs](../services/router-and-scanner.mdx), so `lndo.site` doesn't
+need an entry.
+
+`outboundProxy.inherit` defaults to `false`, the opposite of `tls.ca.inherit`. Proxy URLs can carry embedded credentials
+(`http://user:pass@proxy.corp.example:8080`), so Lando never writes proxy env into a service unless
+you opt in; CA certificates carry no comparable secret, so CA injection is set-and-forget by
+default. The two keys are independent: setting one never changes the other.
+
+A service that receives the proxy gets each variable in uppercase and lowercase, because some tools
+read only one spelling:
+
+| Variable | When Lando sets it |
+| --- | --- |
+| `HTTP_PROXY`, `http_proxy` | An `http` value resolved. |
+| `HTTPS_PROXY`, `https_proxy` | An `https` value resolved. |
+| `NO_PROXY`, `no_proxy` | Always. |
+| `NODE_USE_ENV_PROXY=1` | The service type is `node` and it receives a proxy URL. Node.js 22.21 and 24 or later then use the proxy for `fetch` and `http` requests. Earlier releases ignore it. |
+
+Lando builds `NO_PROXY` so that only outside requests use the proxy. To your own `noProxy` entries it
+adds:
+
+- `localhost`, `127.0.0.1`, and `::1`
+- every name in the app: service names, `<service>.<app>.internal`, network aliases, container names,
+  and host aliases such as `host.lando.internal`
+- the `.internal` suffix
+- the hostnames the Lando router answers: the `router.defaultDomain` suffix, such as `.lndo.site`, and,
+  when the router is enabled, the app's own routes outside that domain. A wildcard route such as
+  `*.api.example.com` is added as the suffix `.api.example.com`.
+
+If `noProxy` contains `*`, the value is `*` alone, because curl ignores `*` inside a list.
+
+If the proxy runs on your own computer, `localhost` or `127.0.0.1` in its URL would mean the container
+itself. Lando gives the service the same URL with `host.lando.internal` as the host instead, and does
+the same for your computer's LAN address when the service can't reach that address directly. The
+scheme, port, and credentials stay the same. See
+[Use a proxy on your own computer](#use-a-proxy-on-your-own-computer).
+
+A proxy variable you set on the service, in `environment` or an environment file, wins in either
+spelling, and Lando never changes its value. If you set `ALL_PROXY`, Lando adds no `HTTP_PROXY` or `HTTPS_PROXY` of its own:
+
+```yaml
+services:
+  appserver:
+    environment:
+      HTTPS_PROXY: "http://other-proxy.corp.example:3128"
+```
+
+`lando doctor` reports proxy state through `proxyConfigured` (whether an `http` or `https` value
+resolved), `proxyInherit` (the global default for services), and `noProxyCount`. It does not print the resolved proxy URL
+or any embedded credential. `lando setup` adds none of those fields to its result; its questions and
+warnings about the proxy show only the host and port, and proxy failures still
+run through the command redaction boundary before they reach a human or a `--format json` consumer.
+
+A proxy URL you inject can still show up in a service's own output, for example when a build step
+prints its environment. Lando masks the username and password inside proxy URLs as `[redacted]` in
+command output, events, and saved build output. That covers `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`,
+and `FTP_PROXY` in service environment and build args, and your host's own proxy variables. The host
+and port stay readable. See [What is masked](../services/php-build-failures.mdx#what-is-masked).
+
+## Choose for one app or service
+
+To trust a CA in one service only, add it to the service's `tls.ca.certs` list in your Landofile. Get the PEM certificate from your organization's trusted source and save it at `certs/corporate-root.pem` under your app directory before using this fragment:
 
 ```yaml
 services:
@@ -39,10 +240,25 @@ serviceDefaults:
 ```
 
 A service's own key wins, then the app's `serviceDefaults`, then `serviceDefaults` in your global
-config. When none of them says, a service gets the global CAs and doesn't get the proxy. These keys
-have no effect on a `type: compose` service.
+config. When none of them says, a service gets the global CAs and doesn't get the proxy.
 
-## Load local CA files
+A `type: compose` service gets nothing unless you set the keys on that service. `serviceDefaults`
+never applies to it. Use `tls.ca.inherit: true` for your global CAs, `tls.ca.certs` for CAs of its own,
+and `outboundProxy.inherit: true` for the proxy:
+
+```yaml
+services:
+  search:
+    type: compose
+    image: "docker.io/library/debian:13-slim"
+    tls:
+      ca:
+        inherit: true
+    outboundProxy:
+      inherit: true
+```
+
+### Load local CA files
 
 Use `load()` when a `tls.ca.certs` entry only needs the decoded PEM text. Use `import()` when the CA
 should also keep its authored path, basename, checksum, and Landofile layer for later image packing.
@@ -64,62 +280,123 @@ fails with remediation to move the file under the app root or enable the global
 `landofileLoad.allowOutsideRoot` policy; opted-in outside-root reads are logged. Unreadable files and values
 without a complete PEM `CERTIFICATE` block fail before planning with a path-specific correction.
 
-## Resolve host CA paths
+## Use the proxy in image builds
 
-CAs that every app on this machine should trust go in `tls.ca.certs` in the global config, as
-absolute paths your user can read:
+Every image Lando builds uses the configured proxy, including a build with your own `build.dockerfile`.
+`outboundProxy.inherit` only controls running services, so you can leave it off and still build behind
+the proxy.
+
+Lando passes the proxy as the build arguments that Docker and Podman predefine: `HTTP_PROXY`,
+`HTTPS_PROXY`, and `NO_PROXY`, in both spellings. The build's commands see them, but the engine doesn't
+save them in the image or its history. Changing the proxy doesn't rebuild an image. To use a different
+proxy for one service, set it in that service's `build.args`.
+
+Don't declare `ARG HTTP_PROXY` in your own Dockerfile. The arguments work without it, and declaring one
+makes the engine record its value, including any password, in the image history.
+
+Base images are pulled by the container engine, not by the build's commands. The next section covers
+which settings those pulls use.
+
+Lando can't count on a build reaching a proxy URL whose host is `localhost` or another loopback address.
+It builds without such a proxy and reports `LANDO_BUILD_PROXY_UNREACHABLE`.
+
+## Pull images behind a proxy or through a mirror
+
+Lando's own runtime, the default `lando` provider, pulls service images and base images with these
+settings from the global config:
+
+| Setting | What it does for pulls |
+| --- | --- |
+| `outboundProxy` | Pulls go through this proxy, except for the hosts in `noProxy`. |
+| `tls.ca.certs` and `LANDO_TLS_CA_CERTS` | The runtime trusts these CAs, for example the one your TLS-inspecting proxy or private registry uses. |
+| `tls.ca.trustHost` | Set it to `false` to trust only the CAs you list. |
+| `registryMirrors` | The runtime tries your mirrors before the registry itself. |
+
+A CA in a service's own `tls.ca.certs` is for that service only. It doesn't affect pulls.
+
+To pull Docker Hub images through a mirror, map the registry to a list of mirrors:
 
 ```sh
-lando config set tls.ca.certs '["/etc/corp/corporate-root.pem"]'
+lando config set registryMirrors '{"docker.io":["mirror.corp.example/dockerhub"]}'
 ```
 
-`LANDO_TLS_CA_CERTS` holds a JSON array of more paths and adds to that list. Lando trusts these CAs
-for its own requests and installs them into services.
+That writes this to `config.yml`:
 
-This is set-and-forget for `type: lando` services: global CAs inject by default. To opt out, set
-`tls.ca.inherit: false` on one service or under `serviceDefaults`. A service that opts out keeps its
-own `tls.ca.certs` entries. `lando setup` remains the preflight for host trust and
-reports unreadable CA paths before service startup.
+```yaml
+registryMirrors:
+  docker.io:
+    - mirror.corp.example/dockerhub
+```
 
-Follow the [guided setup workflow](../setup/provider-auto-setup.mdx) before app lifecycle commands,
-use the [doctor walkthrough](../subsystems/doctor-walkthrough.mdx) to diagnose CA and network-trust
-readiness, and give a service its own certificate with `tls.cert` as the
-[certificates with mkcert guide](../subsystems/certificates-mkcert.mdx) shows.
+The key is the registry as image names spell it, with no `https://`. Docker Hub is `docker.io`. Lando
+tries the mirrors in order, then the registry. Write a mirror that has no TLS as
+`http://mirror.corp.example:5000`. For one command, put the whole map in
+`LANDO_CONFIG__REGISTRY_MIRRORS` as JSON.
 
-If a path cannot be read, Lando names that path and the three places it can come from: the global
-`tls.ca.certs`, `LANDO_TLS_CA_CERTS`, and the service's `tls.ca.certs` in the Landofile. A host CA file that
-contains no PEM certificate, such as a DER-encoded `.cer` file or a private key, fails the same way
-before any request goes out. Convert a DER file with
-`openssl x509 -inform der -in corporate-root.cer -out corporate-root.pem`.
+You don't need to run setup again or stop your apps. The next command that starts, builds, or pulls
+something, such as `lando start`, applies the change, and running containers keep running. Commands that
+only read, such as `lando info`, don't apply it. An image pull or build that another terminal has in progress
+at that moment is cut off, so run it again. A Lando process that was already running, such as
+`lando mcp serve`, keeps the settings it started with. It doesn't undo your change while the runtime is
+running. To go back to the default, unset the key:
 
-## Read certificate errors
+```sh
+lando config unset registryMirrors
+```
 
-When Lando can't verify a server's certificate, the error says which kind of problem it is:
+Proxy variables in your shell, such as `HTTPS_PROXY`, reach the runtime only when it starts. Changing
+them later has no effect until the runtime starts again, so prefer `outboundProxy`. When `outboundProxy`
+is set, the runtime ignores the shell variables.
 
-- **The issuer isn't trusted.** This is what a TLS-inspecting corporate proxy usually causes. Add
-  that proxy's root CA to `tls.ca.certs` or `LANDO_TLS_CA_CERTS`, then retry.
-- **The certificate itself is invalid.** It is expired, not yet valid, issued for a different host,
-  or revoked. Adding a CA doesn't fix this. Check your computer's clock, and whether a captive portal
-  or a proxy is rewriting TLS.
+On macOS and Windows, the runtime is a virtual machine:
 
-A dropped or refused connection, or a failed TLS handshake, is a network problem, not a trust
-problem, so Lando doesn't suggest a CA for it.
+- Lando changes only a machine it created. If you made the `podman-lando` machine yourself, set its
+  proxy, certificates, and mirrors inside it.
+- On macOS, Lando points the machine at your Mac when the proxy URL's host is `localhost`. On Windows
+  with WSL, the machine can't reach a proxy that listens only on `localhost`. See [Use a proxy on your own computer](#use-a-proxy-on-your-own-computer).
 
-This host-global and per-service CA injection is separate from browser trust of the
-[Traefik reverse proxy's HTTPS certificates](../subsystems/proxy-traefik.mdx): injected corporate
-or service CAs let in-container runtimes trust outbound HTTPS calls, while a browser trusting the
-proxy's own HTTPS certificates depends on the CertificateAuthority root that `lando setup` installs
-into the host trust store.
+### Docker, Docker Desktop, and your own Podman
 
-To change the global default for every app on this machine, run
-`lando config set serviceDefaults.tls.ca.inherit false`. It covers every app Lando runs, including
-the global app and scratch apps. For one invocation, set
-`LANDO_SERVICE_DEFAULTS_TLS_CA_INHERIT` or `LANDO_SERVICE_DEFAULTS_OUTBOUND_PROXY_INHERIT` to `true`
-or `false`. Any other value is rejected as invalid global config.
+With `provider: docker` or `provider: podman`, the engine is yours, and Lando doesn't change how it
+pulls. None of the settings above apply. Change the engine's own settings instead, then restart it:
+
+| Engine | Proxy | Private CA | Mirrors |
+| --- | --- | --- | --- |
+| Docker Desktop | **Settings > Resources > Proxies** | Your computer's trust store | `registry-mirrors` in **Settings > Docker Engine** |
+| Docker Engine on Linux | `proxies` in `/etc/docker/daemon.json` | `/etc/docker/certs.d/<registry>/ca.crt` | `registry-mirrors` in `/etc/docker/daemon.json` |
+| Podman on Linux | Environment of the Podman service | `/etc/containers/certs.d/<registry>/ca.crt` | `/etc/containers/registries.conf` |
+| Podman machine | The same places, inside the machine | The same places, inside the machine | The same places, inside the machine |
+
+Docker's `registry-mirrors` covers Docker Hub only.
+
+When a pull can't reach the registry or doesn't trust its certificate, the error names the settings that
+apply to the provider you use.
+
+## Use a proxy on your own computer
+
+A local proxy such as cntlm, px, or Charles needs two settings to work for both image builds and
+services:
+
+1. Make the proxy listen on your computer's LAN address or on all interfaces. On Linux, containers can't
+   reach a proxy that listens only on `127.0.0.1`. Other machines on your network may be able to use the
+   proxy after this change, so limit who can connect in the proxy or your firewall.
+2. Set `outboundProxy.http` and `outboundProxy.https` to that LAN address, not to `localhost`:
+
+```yaml
+outboundProxy:
+  http: "http://192.0.2.10:3128"
+  https: "http://192.0.2.10:3128"
+serviceDefaults:
+  outboundProxy:
+    inherit: true
+```
+
+Lando and image builds use the address as you wrote it. If your computer's address changes, update the
+setting, then run `lando start`.
 
 ## Runtime CA environment
 
-When a `type: lando` service receives injected CAs, Lando mounts each host PEM read-only under
+When a service receives injected CAs, Lando mounts each host PEM read-only under
 `/usr/local/share/ca-certificates` and sets these variables. The paths stay the same after a rebuild:
 
 ```text
@@ -185,7 +462,7 @@ Node.js adds them to its own public roots.
 Run `lando start` after CA material changes so the service artifact registers the updated trust
 store. The bundle and directory paths do not change across that start.
 
-## Confirm injection during setup
+## Check what setup reports
 
 When `lando setup` resolves at least one readable host CA file and CA injection is enabled, it
 reports that configured host CAs are set to inject into eligible `type: lando` services:
@@ -207,149 +484,24 @@ may carry several certificate authorities, and `tls.ca.inherit: false` can opt a
 service out. Read the CAs a service receives from its plan, and everything it trusts, public roots
 included, from `/etc/lando/certs/ca-bundle.pem` inside the running service, not from setup output.
 
-## Configure a global proxy
+## Read certificate errors
 
-Set the corporate proxy under `outboundProxy` in the global config. `http` and `https` are each
-a URL string or `null`; `noProxy` lists hostname, suffix, IP-address, or CIDR bypass patterns.
-`serviceDefaults.outboundProxy.inherit` decides whether `type: lando` services get the proxy too:
+When Lando can't verify a server's certificate, the error says which kind of problem it is:
 
-```yaml
-outboundProxy:
-  http: "http://proxy.corp.example:8080"
-  https: "http://proxy.corp.example:8080"
-  noProxy:
-    - "localhost"
-    - ".corp.example"
-serviceDefaults:
-  outboundProxy:
-    inherit: true
-```
+- **The issuer isn't trusted.** This is what a TLS-inspecting corporate proxy usually causes. Add
+  that proxy's root CA to `tls.ca.certs` or `LANDO_TLS_CA_CERTS`, then retry.
+- **The certificate itself is invalid.** It is expired, not yet valid, issued for a different host,
+  or revoked. Adding a CA doesn't fix this. Check your computer's clock, and whether a captive portal
+  or a proxy is rewriting TLS.
 
-Proxy precedence is block-level, not field-level: an explicit `null` or non-empty URL in `http` or
-`https`, or a non-empty `noProxy` list, selects the whole `outboundProxy` block as the sole source
-of proxy values. Lando then ignores `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, and `NO_PROXY`
-(and their lowercase forms), including for fields left unset. A block containing only `null`
-proxy values therefore selects config precedence and disables both proxy directions. An absent
-block, or one with only empty or unset proxy values and no bypass entries, uses the environment.
+A dropped or refused connection, or a failed TLS handshake, is a network problem, not a trust
+problem, so Lando doesn't suggest a CA for it.
 
-In environment mode, HTTP uses the first non-empty value from `HTTP_PROXY`, `http_proxy`,
-`ALL_PROXY`, and `all_proxy`, in that order. HTTPS uses `HTTPS_PROXY`, `https_proxy`, `ALL_PROXY`,
-and `all_proxy` in that order. Bypass entries come from `NO_PROXY`, then `no_proxy`. Neither scheme
-borrows the other scheme's proxy; without its own resolved proxy, requests use a direct connection.
-To configure one proxy for both schemes, set both `http` and `https`, as above.
-
-Some image-build downloads are Lando-owned requests too. Lando fetches them on your host, through
-this proxy and the CAs in `tls.ca.certs`, instead of inside the build container: the
-[Yarn or pnpm release](../services/node.mdx#where-the-release-comes-from) for a Node service, and
-[Composer, WP-CLI, and the Xdebug source](../tooling/php-composer-workflows.mdx#where-composer-comes-from)
-for a stock PHP service. They work behind the proxy whether or not services inherit it.
-
-Downloads inside the build container are covered in
-[Use the proxy in image builds](#use-the-proxy-in-image-builds).
-
-For Lando-owned outbound requests, `noProxy` matching is case-insensitive and does not resolve DNS.
-`corp.example` matches that hostname and its descendants; `.corp.example` and `*.corp.example`
-match descendants only. An entry such as `registry.corp.example:8443` restricts the match to that
-host and port. IP literals such as `192.0.2.10` or `2001:db8::10`, and CIDRs such as `10.0.0.0/8`
-or `fd00::/8`, match literal addresses of the same address family. `*` bypasses all hosts.
-Surrounding whitespace is ignored, and empty or whitespace-only entries do not match.
-
-`outboundProxy.inherit` defaults to `false`, the opposite of `tls.ca.inherit`. Proxy URLs can carry embedded credentials
-(`http://user:pass@proxy.corp.example:8080`), so Lando never writes proxy env into a service unless
-you opt in; CA certificates carry no comparable secret, so CA injection is set-and-forget by
-default. The two keys are independent: setting one never changes the other.
-
-A service that receives the proxy gets each variable in uppercase and lowercase, because some tools
-read only one spelling:
-
-| Variable | When Lando sets it |
-| --- | --- |
-| `HTTP_PROXY`, `http_proxy` | An `http` value resolved. |
-| `HTTPS_PROXY`, `https_proxy` | An `https` value resolved. |
-| `NO_PROXY`, `no_proxy` | Always. |
-| `NODE_USE_ENV_PROXY=1` | The service type is `node` and it receives a proxy URL. Node.js 22.21 and 24 or later then use the proxy for `fetch` and `http` requests. Earlier releases ignore it. |
-
-Lando builds `NO_PROXY` so that only outside requests use the proxy. To your own `noProxy` entries it
-adds:
-
-- `localhost`, `127.0.0.1`, and `::1`
-- every name in the app: service names, `<service>.<app>.internal`, network aliases, container names,
-  and host aliases such as `host.lando.internal`
-- the `.internal` suffix
-- the hostnames the Lando router answers: the `router.defaultDomain` suffix, such as `.lndo.site`, and,
-  when the router is enabled, the app's own routes outside that domain. A wildcard route such as
-  `*.api.example.com` is added as the suffix `.api.example.com`.
-
-If `noProxy` contains `*`, the value is `*` alone, because curl ignores `*` inside a list.
-
-If the proxy runs on your own computer, `localhost` or `127.0.0.1` in its URL would mean the container
-itself. Lando gives the service the same URL with `host.lando.internal` as the host instead, and does
-the same for your computer's LAN address when the service can't reach that address directly. The
-scheme, port, and credentials stay the same. See
-[Use a proxy on your own computer](#use-a-proxy-on-your-own-computer).
-
-A proxy variable you set on the service, in `environment` or an environment file, wins in either
-spelling, and Lando never changes its value. If you set `ALL_PROXY`, Lando adds no `HTTP_PROXY` or `HTTPS_PROXY` of its own:
-
-```yaml
-services:
-  appserver:
-    environment:
-      HTTPS_PROXY: "http://other-proxy.corp.example:3128"
-```
-
-`lando doctor` reports proxy state through `proxyConfigured` (whether an `http` or `https` value
-resolved), `proxyInherit` (the global default for services), and `noProxyCount`. It does not print the resolved proxy URL
-or any embedded credential. `lando setup` does not publish those proxy fields; proxy failures still
-run through the command redaction boundary before they reach a human or a `--format json` consumer.
-
-A proxy URL you inject can still show up in a service's own output, for example when a build step
-prints its environment. Lando masks the username and password inside proxy URLs as `[redacted]` in
-command output, events, and saved build output. That covers `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`,
-and `FTP_PROXY` in service environment and build args, and your host's own proxy variables. The host
-and port stay readable. See [What is masked](../services/php-build-failures.mdx#what-is-masked).
-
-## Use the proxy in image builds
-
-Every image Lando builds uses the configured proxy, including a build with your own `build.dockerfile`.
-`outboundProxy.inherit` only controls running services, so you can leave it off and still build behind
-the proxy.
-
-Lando passes the proxy as the build arguments that Docker and Podman predefine: `HTTP_PROXY`,
-`HTTPS_PROXY`, and `NO_PROXY`, in both spellings. The build's commands see them, but the engine doesn't
-save them in the image or its history. Changing the proxy doesn't rebuild an image. To use a different
-proxy for one service, set it in that service's `build.args`.
-
-Don't declare `ARG HTTP_PROXY` in your own Dockerfile. The arguments work without it, and declaring one
-makes the engine record its value, including any password, in the image history.
-
-The container engine pulls base images with its own proxy and CA settings. Lando doesn't change them, so
-`outboundProxy` and `tls.ca` don't apply to those pulls.
-
-Lando can't count on a build reaching a proxy URL whose host is `localhost` or another loopback address.
-It builds without such a proxy and reports `LANDO_BUILD_PROXY_UNREACHABLE`.
-
-## Use a proxy on your own computer
-
-A local proxy such as cntlm, px, or Charles needs two settings to work for both image builds and
-services:
-
-1. Make the proxy listen on your computer's LAN address or on all interfaces. On Linux, containers can't
-   reach a proxy that listens only on `127.0.0.1`. Other machines on your network may be able to use the
-   proxy after this change, so limit who can connect in the proxy or your firewall.
-2. Set `outboundProxy.http` and `outboundProxy.https` to that LAN address, not to `localhost`:
-
-```yaml
-outboundProxy:
-  http: "http://192.0.2.10:3128"
-  https: "http://192.0.2.10:3128"
-serviceDefaults:
-  outboundProxy:
-    inherit: true
-```
-
-Lando and image builds use the address as you wrote it. If your computer's address changes, update the
-setting, then run `lando start`.
+This host-global and per-service CA injection is separate from browser trust of the
+[Traefik reverse proxy's HTTPS certificates](../subsystems/proxy-traefik.mdx): injected corporate
+or service CAs let in-container runtimes trust outbound HTTPS calls, while a browser trusting the
+proxy's own HTTPS certificates depends on the CertificateAuthority root that `lando setup` installs
+into the host trust store.
 
 ## Control outbound redirects and download retries
 
@@ -386,6 +538,11 @@ wait, and non-retried status codes do not suggest waiting. Redirect refusals are
 `lando setup` reports the refusal's own message and remediation, which for a private target names
 `outboundRedirects.allowPrivateHosts`.
 
+Follow the [guided setup workflow](../setup/provider-auto-setup.mdx) before app lifecycle commands,
+use the [doctor walkthrough](../subsystems/doctor-walkthrough.mdx) to diagnose CA and network-trust
+readiness, and give a service its own certificate with `tls.cert` as the
+[certificates with mkcert guide](../subsystems/certificates-mkcert.mdx) shows.
+
 Confirm the opt-out is valid config before you start the app.
 
 <Guide>
@@ -408,6 +565,21 @@ Confirm the opt-out is valid config before you start the app.
     <Step name="reject-wildcard-private-host">
       <Run command={`lando config set outboundRedirects.allowPrivateHosts '["*.corp.internal"]' --dry-run --format=json`} expectExit={1} />
       <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "allowPrivateHosts" }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="registry-mirrors-config" render={false} reason="Verify registryMirrors takes a registry-to-mirrors map and explains the usual mistakes">
+    <Step name="set-and-read">
+      <Run command={`lando config set registryMirrors '{"docker.io":["mirror.corp.example/dockerhub"]}'`} />
+      <Verify command={`lando config get 'registryMirrors["docker.io"]' --format=json`} expect={{ stdout: { regex: "mirror\\.corp\\.example/dockerhub" } }} />
+    </Step>
+    <Step name="reject-hub-api-host">
+      <Run command={`lando config set registryMirrors '{"index.docker.io":["mirror.corp.example"]}' --dry-run --format=json`} expectExit={1} />
+      <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "registryMirrors" }} />
+    </Step>
+    <Step name="unset">
+      <Run command="lando config unset registryMirrors --format=json" />
+      <Verify command="lando config --format=json" expect={{ stdout: { not: { regex: "mirror\\.corp\\.example" } } }} />
     </Step>
   </Scenario>
 

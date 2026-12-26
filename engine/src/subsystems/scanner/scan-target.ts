@@ -99,6 +99,7 @@ const makeAttempt = Effect.fnUntraced(function* (
           deps.http.get(target.url, { headers: { "user-agent": URL_CHECK_USER_AGENT } }).pipe(
             Effect.provideService(RequestPolicy, {
               redirect: config.maxRedirects > 0 ? "follow" : "manual",
+              direct: true,
               callerId: "url-scanner",
               // The probe deadline owns this attempt's timing, however configured.
               headersTimeoutMs: false,

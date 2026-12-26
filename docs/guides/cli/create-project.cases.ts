@@ -2596,7 +2596,7 @@ rules:
         yield* Effect.promise(async () => {
           await mkdir(root);
           await mkdir(files, { recursive: true });
-          await writeFile(join(root, ".lando.yml"), "name: secret-add\nruntime: 4\n");
+          await writeFile(join(root, ".lando.yml"), "name: secret-add\n");
           await writeFile(join(root, ".gitignore"), "node_modules/\n");
           await writeFile(
             join(files, "..", "template.yml"),
@@ -2688,7 +2688,7 @@ merges:
           await mkdir(join(starter, "files"), { recursive: true });
           await writeFile(
             join(root, ".lando.yml"),
-            "# project\nname: demo\nruntime: 4\nincludes: # keep\n  - '.lando/base.yml' # retained\n",
+            "# project\nname: demo\nincludes: # keep\n  - '.lando/base.yml' # retained\n",
           );
           await writeFile(join(root, ".lando", "base.yml"), "agentEnv:\n  enabled: false\n");
           await writeFile(join(root, "README"), "unrelated\n");
@@ -2745,7 +2745,7 @@ lando:
           ]),
         );
         expect(yield* Effect.promise(() => readFile(join(root, ".lando.yml"), "utf8"))).toBe(
-          "# project\nname: demo\nruntime: 4\nincludes: # keep\n  - '.lando/base.yml' # retained\n",
+          "# project\nname: demo\nincludes: # keep\n  - '.lando/base.yml' # retained\n",
         );
         yield* expectMissing(join(root, "first.txt"), join(root, ".lando", "first.yml"));
 
@@ -2753,7 +2753,7 @@ lando:
         const first = yield* runAdd(0, ["create", starter, "--add", "--name", "first"]);
         expect(first.result.status).toBe("created");
         const expectedAfterFirst =
-          "# project\nname: demo\nruntime: 4\nincludes: # keep\n  - '.lando/base.yml' # retained\n  - .lando/first.yml\n";
+          "# project\nname: demo\nincludes: # keep\n  - '.lando/base.yml' # retained\n  - .lando/first.yml\n";
         expect(yield* Effect.promise(() => readFile(join(root, ".lando.yml"), "utf8"))).toBe(
           expectedAfterFirst,
         );
@@ -2913,10 +2913,7 @@ merges:
         const nestedMergeTpl = join(context.testDir, "nested-merge-tpl");
         yield* Effect.promise(async () => {
           await mkdir(join(nestedProj, ".lando", "sub"), { recursive: true });
-          await writeFile(
-            join(nestedProj, ".lando.yml"),
-            "name: nested\nruntime: 4\nincludes:\n  - .lando/frag.yml\n",
-          );
+          await writeFile(join(nestedProj, ".lando.yml"), "name: nested\nincludes:\n  - .lando/frag.yml\n");
           await writeFile(
             join(nestedProj, ".lando", "frag.yml"),
             "includes:\n  - sub/deep.yml\n  - linked/real.yml\n  - source: ./ops.yml\n    kind: tooling\n    namespace: ops\n  - source: ./compose.yml\n    kind: compose\n",
@@ -2986,7 +2983,7 @@ merges:
         const workerTpl = join(context.testDir, "worker-tpl");
         yield* Effect.promise(async () => {
           await mkdir(multiProj, { recursive: true });
-          await writeFile(join(multiProj, ".lando.yml"), "name: shop\nruntime: 4\n");
+          await writeFile(join(multiProj, ".lando.yml"), "name: shop\n");
           for (const [dir, tplId] of [
             [redisTpl, "redis"],
             [workerTpl, "worker"],
@@ -3037,7 +3034,7 @@ lando:
         const write = (path: string, text: string) => Effect.promise(() => writeFile(join(root, path), text));
         const packageJson =
           '{\n\t"name": "shop",\n\t"files": ["src", "lib"],\n\t"scripts": {\n\t\t"dev": "vite --token=user-sentinel"\n\t}\n}';
-        const landofile = "name: shop\nruntime: 4\nservices:\n  web:\n    type: node:22\n";
+        const landofile = "name: shop\nservices:\n  web:\n    type: node:22\n";
         yield* Effect.promise(async () => {
           await mkdir(root);
           await mkdir(join(starter, "files"), { recursive: true });
@@ -3233,7 +3230,7 @@ ${Array.from({ length: 30 }, (_, index) => `      line ${index + 1}`).join("\n")
         const typed = join(context.testDir, "typed");
         yield* Effect.promise(async () => {
           await mkdir(typed);
-          await writeFile(join(typed, ".lando.ts"), "export default { name: 'typed', runtime: 4 };\n");
+          await writeFile(join(typed, ".lando.ts"), "export default { name: 'typed' };\n");
         });
         expect(yield* human([starter, "--add"], typed)).not.toContain("lando start");
         const typedRepeat = yield* human([starter, "--add"], typed);
@@ -3296,10 +3293,7 @@ ${steps(when)}`;
         yield* Effect.promise(async () => {
           for (const path of [root, empty, join(suite, "files"), join(child, "files"), join(stack, "files")])
             await mkdir(path, { recursive: true });
-          await writeFile(
-            join(root, ".lando.yml"),
-            "name: shop\nruntime: 4\nservices:\n  web:\n    type: node:22\n",
-          );
+          await writeFile(join(root, ".lando.yml"), "name: shop\nservices:\n  web:\n    type: node:22\n");
           await writeFile(join(suite, "template.yml"), suiteManifest());
           await writeFile(join(suite, "files", "services.txt.tmpl"), list);
           await writeFile(
@@ -3349,10 +3343,7 @@ rules:
           await writeFile(join(suite, "template.yml"), suiteManifest(condition));
           await rm(join(root, "cache.txt"));
           await rm(join(root, ".lando", "cache.yml"));
-          await writeFile(
-            join(root, ".lando.yml"),
-            "name: shop\nruntime: 4\nservices:\n  web:\n    type: node:22\n",
-          );
+          await writeFile(join(root, ".lando.yml"), "name: shop\nservices:\n  web:\n    type: node:22\n");
         });
         yield* add(root, child, "--name", "cache", "--answer", "size=large");
         const beside = yield* add(root, suite);
@@ -3396,7 +3387,7 @@ rules:
         yield* Effect.promise(async () => {
           await mkdir(root);
           await mkdir(join(starter, "files"), { recursive: true });
-          await writeFile(join(root, ".lando.yml"), "name: shop\nruntime: 4\n");
+          await writeFile(join(root, ".lando.yml"), "name: shop\n");
           await writeFile(join(root, "package.json"), '{"scripts":{"dev":"user-sentinel"}}\n');
           await writeFile(join(root, "site.yml"), "name: shop\ntags: [user-sentinel]\n");
           await writeFile(join(root, ".env"), "TOKEN=user-sentinel\n");
@@ -3479,7 +3470,7 @@ rules:
         const helperTpl = join(context.testDir, "helper-tpl");
         yield* Effect.promise(async () => {
           await mkdir(nestedCwd, { recursive: true });
-          await writeFile(join(project, ".lando.yml"), "name: drupal-site\nruntime: 4\n");
+          await writeFile(join(project, ".lando.yml"), "name: drupal-site\n");
           await writeFile(join(project, "root-marker.txt"), "at-root\n");
           await mkdir(join(helperTpl, "files"), { recursive: true });
           await writeFile(
@@ -3531,7 +3522,7 @@ target: existing
         const stoppedDir = join(project, "isolated", "child");
         yield* Effect.promise(async () => {
           await mkdir(nestedApp, { recursive: true });
-          await writeFile(join(nestedApp, ".lando.yml"), "name: subapp\nruntime: 4\n");
+          await writeFile(join(nestedApp, ".lando.yml"), "name: subapp\n");
           await mkdir(stoppedDir, { recursive: true });
           await writeFile(join(project, "isolated", ".lando.stop"), "");
         });
@@ -3625,12 +3616,9 @@ lando:
         cmd: echo pong
 `,
           );
-          await writeFile(join(distOnlyDir, ".lando.dist.yml"), "name: dist-app\nruntime: 4\n");
-          await writeFile(join(tsRootDir, ".lando.ts"), "export default { name: 'ts-app', runtime: 4 };\n");
-          await writeFile(
-            join(templatedRootDir, ".lando.yml"),
-            "template: lando\nname: templated-app\nruntime: 4\n",
-          );
+          await writeFile(join(distOnlyDir, ".lando.dist.yml"), "name: dist-app\n");
+          await writeFile(join(tsRootDir, ".lando.ts"), "export default { name: 'ts-app' };\n");
+          await writeFile(join(templatedRootDir, ".lando.yml"), "template: lando\nname: templated-app\n");
         });
 
         const bareRes = yield* runJson(0, ["create", fragOnly, "--add", "--name", "extra"], bareDir);
@@ -3699,10 +3687,10 @@ lando:
         const exprNameDir = join(context.testDir, "expr-name");
         yield* Effect.promise(async () => {
           await mkdir(exprNameDir, { recursive: true });
-          await writeFile(join(exprNameDir, ".lando.dist.yml"), "name: lower\nruntime: 4\n");
+          await writeFile(join(exprNameDir, ".lando.dist.yml"), "name: lower\n");
         });
         for (const [name, canonical, app] of [
-          ["expression", 'name: "{{ env.APP_NAME }}"\nruntime: 4\n', undefined],
+          ["expression", 'name: "{{ env.APP_NAME }}"\n', undefined],
           ["unreadable", "name: higher\nagentEnv: \"{{ load('./agent.txt') }}\"\n", undefined],
           ["empty", "", "lower"],
         ] as const) {
@@ -3758,8 +3746,8 @@ lando:
           yield* Effect.promise(async () => {
             await mkdir(symUserDir, { recursive: true });
             await mkdir(symRootDir, { recursive: true });
-            await writeFile(extTarget, "name: ext\nruntime: 4\n");
-            await writeFile(join(symUserDir, ".lando.yml"), "name: sym-user\nruntime: 4\n");
+            await writeFile(extTarget, "name: ext\n");
+            await writeFile(join(symUserDir, ".lando.yml"), "name: sym-user\n");
             await symlink(extTarget, join(symUserDir, ".lando.user.yml"));
             await symlink(extTarget, join(symRootDir, ".lando.yml"));
           });
@@ -3773,7 +3761,7 @@ lando:
             root: ".lando.yml",
             fragments: [{ path: ".lando/extra.yml", included: false }],
           });
-          expect(yield* Effect.promise(() => readFile(extTarget, "utf8"))).toBe("name: ext\nruntime: 4\n");
+          expect(yield* Effect.promise(() => readFile(extTarget, "utf8"))).toBe("name: ext\n");
           const filesOnlySym = yield* runJson(
             0,
             ["create", "drupal-module", "mod_a", "--add", "--yes"],
@@ -3848,7 +3836,7 @@ lando:
         yield* Effect.promise(async () => {
           await mkdir(nested, { recursive: true });
           await mkdir(join(template, "files"), { recursive: true });
-          await writeFile(join(project, ".lando.yml"), "name: site\nruntime: 4\n");
+          await writeFile(join(project, ".lando.yml"), "name: site\n");
           await writeFile(join(template, "files", "module.txt"), "module\n");
         });
         const paths = (args: readonly string[], cwd = project) =>
@@ -3924,7 +3912,7 @@ lando:
         const project = join(root, "site");
         yield* Effect.promise(async () => {
           await mkdir(join(project, "web"), { recursive: true });
-          await writeFile(join(project, ".lando.yml"), "name: site\nruntime: 4\n");
+          await writeFile(join(project, ".lando.yml"), "name: site\n");
         });
         const env = {
           PATH: process.env.PATH,
@@ -4009,7 +3997,6 @@ lando:
           await writeFile(
             join(listed, ".lando.yml"),
             `name: listed
-runtime: 4
 includes:
   - .lando/early.yml
 services:
@@ -4020,7 +4007,7 @@ services:
 `,
           );
           await writeFile(join(listed, ".lando", "early.yml"), "services:\n  assets:\n    type: node:22\n");
-          await writeFile(join(typescript, ".lando.ts"), 'export default { name: "typed", runtime: 4 };\n');
+          await writeFile(join(typescript, ".lando.ts"), 'export default { name: "typed" };\n');
         });
         const stack = join(context.testDir, "stack");
         yield* Effect.promise(async () => {
@@ -4112,7 +4099,6 @@ steps:
           await writeFile(
             join(project, ".lando.yml"),
             `name: host-project
-runtime: 4
 services:
   appserver:
     image: alpine
@@ -4203,7 +4189,7 @@ ${fragmentYaml}`,
             "hijack-hook",
             `    events:
       pre-lint:
-        - command: app:deploy
+        - lando: app:deploy
 `,
             '"pre-lint" event step',
           ],
@@ -4211,20 +4197,20 @@ ${fragmentYaml}`,
             "runs-host-input",
             `    events:
       post-start:
-        - command: meta:bun
+        - lando: meta:bun
           raw: ["-e", "0"]
 `,
-            "may execute host code at events.post-start.0.command",
+            "may execute host code at events.post-start.0.lando",
           ],
           [
             "reads-a-linked-file",
             `    events:
       post-start:
-        - command: db:import
+        - lando: db:import
           args:
             file: linked.sql
 `,
-            "may execute host code at events.post-start.0.command",
+            "may execute host code at events.post-start.0.lando",
           ],
           [
             "hidden-in-a-variant",
@@ -4241,7 +4227,7 @@ ${fragmentYaml}`,
             "hijack-command-host",
             `    events:
       post-start:
-        - command: app:deploy
+        - lando: app:deploy
 `,
             '"post-start" event step',
           ],
@@ -4249,9 +4235,9 @@ ${fragmentYaml}`,
             "hijack-command-nested-script",
             `    events:
       post-start:
-        - command: ns:run
+        - lando: ns:run
 `,
-            "may execute host code at events.post-start.0.command",
+            "may execute host code at events.post-start.0.lando",
           ],
           [
             "hijack-service-expression",
@@ -4298,7 +4284,6 @@ ${fragmentYaml}`,
           await writeFile(
             join(gitIncProject, ".lando.yml"),
             `name: git-inc
-runtime: 4
 includes:
   - https://example.test/shared.git@0000000000000000000000000000000000000000#base.yml
 `,
@@ -4359,7 +4344,6 @@ includes:
           await writeFile(
             join(toolingIncProject, ".lando.yml"),
             `name: tooling-inc
-runtime: 4
 includes:
   - source: .lando/ops.yml
     kind: tooling
@@ -4405,7 +4389,7 @@ includes:
             await mkdir(cwd);
             await writeFile(
               join(cwd, ".lando.yml"),
-              `name: ${name}\nruntime: 4\nservices:\n  appserver:\n    image: alpine\nvariants:\n  - when: "{{ (env.SHOP_STAGE | default('')) == 'live' }}"\n    config:\n      ${config}`,
+              `name: ${name}\nservices:\n  appserver:\n    image: alpine\nvariants:\n  - when: "{{ (env.SHOP_STAGE | default('')) == 'live' }}"\n    config:\n      ${config}`,
             );
           });
           for (const [template, included] of Object.entries(expected)) {
@@ -4461,7 +4445,7 @@ ${service}`,
           await mkdir(project);
           await mkdir(join(context.testDir, "outside"));
           await writeFile(join(template, "files", "config", "cache.conf"), "maxmemory 1mb\n");
-          await writeFile(join(project, ".lando.yml"), "name: shop\nruntime: 4\n");
+          await writeFile(join(project, ".lando.yml"), "name: shop\n");
         });
         yield* setFragment(mounts);
         yield* runJson(0, ["create", template, "site"], context.testDir);
@@ -4502,7 +4486,7 @@ ${service}`,
           await mkdir(redirected);
           await writeFile(
             join(redirected, ".lando.yml"),
-            "name: redirected\nruntime: 4\nincludes:\n  - ./base.yml\nservices:\n  web:\n    image: alpine\n    configs:\n      - source: settings\n        target: /etc/settings.conf\n",
+            "name: redirected\nincludes:\n  - ./base.yml\nservices:\n  web:\n    image: alpine\n    configs:\n      - source: settings\n        target: /etc/settings.conf\n",
           );
           await writeFile(join(redirected, "base.yml"), "configs:\n  settings:\n    file: ./settings.conf\n");
           await writeFile(join(redirected, "settings.conf"), "mine\n");
@@ -4540,8 +4524,8 @@ ${service}`,
             join(lando3Dir, ".lando.yml"),
             "name: old\nrecipe: drupal10\nconfig:\n  webroot: web\n",
           );
-          await writeFile(join(dualDir, ".lando.yml"), "name: dual\nruntime: 4\n");
-          await writeFile(join(dualDir, ".lando.ts"), "export default { name: 'dual', runtime: 4 };\n");
+          await writeFile(join(dualDir, ".lando.yml"), "name: dual\n");
+          await writeFile(join(dualDir, ".lando.ts"), "export default { name: 'dual' };\n");
           await writeFile(
             join(askTpl, "template.yml"),
             `id: ask-tpl
@@ -4569,7 +4553,7 @@ questions:
         const checkTpl = join(context.testDir, "check-tpl");
         yield* Effect.promise(async () => {
           await mkdir(checkProj, { recursive: true });
-          await writeFile(join(checkProj, ".lando.yml"), "name: check-proj\nruntime: 4\n");
+          await writeFile(join(checkProj, ".lando.yml"), "name: check-proj\n");
           await mkdir(join(checkTpl, "files"), { recursive: true });
           await writeFile(
             join(checkTpl, "template.yml"),
@@ -4602,7 +4586,7 @@ checks:
           await mkdir(join(conflictPeer, "files"), { recursive: true });
           await mkdir(join(consumerTpl, "files"), { recursive: true });
           await mkdir(join(relProj, "sub"), { recursive: true });
-          await writeFile(join(relProj, ".lando.yml"), "name: rel-proj\nruntime: 4\n");
+          await writeFile(join(relProj, ".lando.yml"), "name: rel-proj\n");
           await writeFile(
             join(baseDep, "template.yml"),
             `id: base-dep

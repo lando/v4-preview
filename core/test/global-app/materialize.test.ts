@@ -162,7 +162,6 @@ describe("GlobalAppService Landofile materialization", () => {
       expect(secondStat.mtimeMs).toBe(firstStat.mtimeMs);
       expect(parsed).toEqual({
         name: "global",
-        runtime: 4,
         services: {},
       });
     });
@@ -181,7 +180,6 @@ describe("GlobalAppService Landofile materialization", () => {
       expect(result.serviceIds).toEqual(["web"]);
       expect(parsed).toEqual({
         name: "global",
-        runtime: 4,
         services: {
           [ServiceName.make("web")]: { type: "node", image: "node:lts" },
         },
@@ -437,7 +435,6 @@ describe("GlobalAppService Landofile materialization", () => {
           "# Put global app overrides in .lando.yml (merged after this file).",
           "# lando-global-dist-sha256: 0000000000000000000000000000000000000000000000000000000000000000",
           "name: global",
-          "runtime: 4",
           "services:",
           "",
         ].join("\n"),
@@ -519,7 +516,7 @@ describe("globalInstall command operation", () => {
         },
         userLandofileCreated: true,
       });
-      expect(await readFile(result.dist.path, "utf8")).toContain("name: global\nruntime: 4\nservices:\n");
+      expect(await readFile(result.dist.path, "utf8")).toContain("name: global\nservices:\n");
       expect(await readFile(result.paths.userLandofile, "utf8")).toBe(overlayContent);
     });
   });

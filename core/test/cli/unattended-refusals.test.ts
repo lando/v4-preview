@@ -175,7 +175,7 @@ const remote = async (id: "app:pull" | "app:push"): Promise<Prepared> => {
   const root = await realpath(await mkdtemp(join(directory, "remote-")));
   await Bun.write(
     join(root, ".lando.yml"),
-    `name: remote-app\nruntime: 4\nremotes:\n  test: ${JSON.stringify(TestRemoteSource.config)}\nservices:\n  web:\n    type: node\n`,
+    `name: remote-app\nremotes:\n  test: ${JSON.stringify(TestRemoteSource.config)}\nservices:\n  web:\n    type: node\n`,
   );
   const plan = currentTestPlan(TestDataset.context.plan);
   const services = Layer.mergeAll(

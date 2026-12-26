@@ -17,8 +17,8 @@ const cliEntry = resolve(import.meta.dirname, "../../bin/lando.ts");
 test.each([
   {},
   { subcommand: "get" },
-  { subcommand: "get", key: "runtime", changed: true },
-  { subcommand: "get", key: "runtime", filePath: "/global/.lando.yml" },
+  { subcommand: "get", key: "lando", changed: true },
+  { subcommand: "get", key: "lando", filePath: "/global/.lando.yml" },
 ])("global config result rejects malformed reads: %j", (input) => {
   expect(Schema.decodeUnknownResult(GlobalConfigResultSchema)(input)._tag).toBe("Failure");
 });

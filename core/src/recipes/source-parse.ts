@@ -45,7 +45,7 @@ export const invalidRecipeMessage = (label: string, issues: ReadonlyArray<Valida
 
 export const validateRecipeSourceObject = (source: string, value: unknown) =>
   decodeOrFail(RecipeSource, (cause) => {
-    const issues = validationIssuesFromCause(cause);
+    const issues = validationIssuesFromCause(cause, { renamedKeys: "none" });
     return new RecipeManifestValidationError({
       source,
       message: invalidRecipeMessage(source.split(/[\\/]/).at(-1) ?? source, issues),

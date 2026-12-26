@@ -12,7 +12,7 @@ const SERVICE_KEYS = new Set([
 
 /**
  * Failure-only hint, never a dialect parser. Scan at most 1 MiB / 10,000 lines
- * of already-read source. Catalog types, api: 4 and missing runtime are not
+ * of already-read source. Catalog types, api: 4 and a missing lando are not
  * evidence. Ambiguous native content requires explicit translation.
  */
 export const hasLegacyRawKeys = (content: string): boolean => {

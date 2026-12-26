@@ -26,7 +26,6 @@ const plan = async (web: Config, name = "web") => {
       literalTestLandofile(
         Schema.decodeUnknownSync(LandofileShape)({
           name: "changed-settings",
-          runtime: 4,
           services: {
             web: { type: "node:22", command: "serve", ...web },
             ...(name === "worker" ? { worker: { from: "web", command: "work" } } : {}),

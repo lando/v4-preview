@@ -91,14 +91,14 @@ That's the same endpoint the built-in healthcheck curls (`curl -sf http://localh
 
 ## Ship your own core config
 
-Set `config.dir` to an app-relative directory that holds your `solrconfig.xml`, `managed-schema`, and friends:
+Set `configFiles.dir` to an app-relative directory that holds your `solrconfig.xml`, `managed-schema`, and friends:
 
 ```yaml
 services:
   search:
     type: solr
     cores: [default, products]
-    config:
+    configFiles:
       dir: ./config/solr
 ```
 
@@ -234,7 +234,7 @@ lando start
 lando exec search -- curl -sf 'http://localhost:8983/solr/admin/cores?action=STATUS&wt=json'
 ```
 
-The response's `status` object should contain `default` and `products`, with an empty `initFailures` object. No custom startup command is needed. `config.dir` works with this configuration too.
+The response's `status` object should contain `default` and `products`, with an empty `initFailures` object. No custom startup command is needed. `configFiles.dir` works with this configuration too.
 
 Without a `cores:` list, Lando keeps the image's default startup mode. Solr 10 starts in SolrCloud mode; use collections rather than standalone cores in that mode. See [Add Solr 10](./solr10.mdx).
 

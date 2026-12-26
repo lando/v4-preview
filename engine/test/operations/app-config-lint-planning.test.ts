@@ -106,11 +106,8 @@ test("lint does not plan after earlier error findings", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-lint-plan-earlier-"));
   const plan = spyOn(Assemble, "planApp");
   try {
-    await writeFile(
-      join(root, ".lando.yml"),
-      "name: invalid\nruntime: 4\nservices:\n  web:\n    type: nginx\n",
-    );
-    await writeFile(join(root, ".lando.base.yml"), "runtime: wrong\n");
+    await writeFile(join(root, ".lando.yml"), "name: invalid\nservices:\n  web:\n    type: nginx\n");
+    await writeFile(join(root, ".lando.base.yml"), "name: 3\n");
     const result = await Effect.runPromise(appConfigLint({ cwd: root }).pipe(Effect.provide(Plugins.layer)));
     expect(result.valid).toBe(false);
     expect(plan).toHaveBeenCalledTimes(0);

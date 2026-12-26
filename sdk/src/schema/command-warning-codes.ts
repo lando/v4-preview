@@ -571,6 +571,13 @@ export const COMMAND_WARNING_CODES = {
     context: {},
     owner: "@lando/engine",
   },
+  LANDO_NETWORK_CA_NOT_SHARED: {
+    summary:
+      "The network re-signs HTTPS with a certificate authority this computer trusts, but Lando does not give it to containers and image builds.",
+    remediation: "Run `lando setup --yes`, or run `lando setup` in a terminal and answer yes.",
+    context: { ca: "Name of the certificate authority." },
+    owner: "@lando/core",
+  },
   LANDO_NODE_PACKAGE_MANAGER_STALE: {
     summary:
       "A service was built with a different package manager installation than its current package.json selects.",
@@ -650,6 +657,13 @@ export const COMMAND_WARNING_CODES = {
     remediation: "Run `lando doctor` to check the provider, then rerun `lando list`.",
     context: { providerId: "Provider that could not be asked." },
     owner: "@lando/engine",
+  },
+  LANDO_PROXY_NOT_SHARED: {
+    summary: "This computer uses a proxy, and no setting says whether app containers may use it too.",
+    remediation:
+      "Run `lando config set serviceDefaults.outboundProxy.inherit true` to let app containers use it, or `lando config set serviceDefaults.outboundProxy.inherit false` to keep it out of them. Containers can read any username or password in the proxy URL.",
+    context: { proxy: "Proxy host and port, without credentials." },
+    owner: "@lando/core",
   },
   LANDO_RAILS_DATABASE_CONFIG: {
     summary:

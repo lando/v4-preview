@@ -132,7 +132,7 @@ export const seedAppRecords = Effect.fnUntraced(function* (paths: LandoPaths, ap
   });
   let commands: string | undefined;
   if (app.landofile === true) {
-    yield* Effect.promise(() => write(join(root, ".lando.yml"), `name: ${name}\nruntime: 4\n`));
+    yield* Effect.promise(() => write(join(root, ".lando.yml"), `name: ${name}\n`));
     commands = yield* writeAppCommandCache({
       cacheRoot: paths.roots.userCacheRoot,
       env: {},

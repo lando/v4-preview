@@ -19,7 +19,6 @@ const APP_ROOT = process.cwd();
 const planExit = (service: typeof ServiceConfig.Encoded, capabilities = TestRuntimeProvider.capabilities) => {
   const landofile = Schema.decodeUnknownSync(LandofileShape)({
     name: "mount-test",
-    runtime: 4,
     services: { web: { home: false, ...service } },
   });
   return Effect.runPromiseExit(

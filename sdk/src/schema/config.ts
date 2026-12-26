@@ -22,6 +22,7 @@ import { ScannerConfig } from "./networking.ts";
 import { NotifyConfig } from "./notify-config.ts";
 import { AbsolutePath, ProviderId } from "./primitives.ts";
 import { InstallationRouterConfig } from "./proxy.ts";
+import { RegistryMirrors } from "./registry-mirrors.ts";
 
 export { CORE_SERVICE_ENV_KEYS, isCoreServiceEnvKey } from "./generated/core-service-env.ts";
 
@@ -407,6 +408,10 @@ export const GlobalConfig = Schema.Struct({
   }),
   outboundRedirects: Schema.optionalKey(OutboundRedirectsConfig).annotate({
     description: "Private-network hosts that redirects from Lando's outbound requests may reach.",
+  }),
+  registryMirrors: Schema.optionalKey(RegistryMirrors).annotate({
+    description:
+      "Mirrors the Lando runtime tries, in order, before each registry it pulls images from. Docker and your own Podman use their own mirror settings.",
   }),
   router: Schema.optionalKey(InstallationRouterConfig).annotate({
     description:

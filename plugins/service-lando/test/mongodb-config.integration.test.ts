@@ -35,7 +35,7 @@ describe("mongodb service type — live integration: file-backed server config",
               slug: SLUG,
               serviceName: "db",
               appRoot,
-              service: { type: "mongodb", config: { server: "config/mongod.conf" } },
+              service: { type: "mongodb", configFiles: { server: "config/mongod.conf" } },
               source: "mongodb-config.integration.test",
             });
 

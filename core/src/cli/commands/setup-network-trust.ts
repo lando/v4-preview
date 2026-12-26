@@ -214,6 +214,27 @@ export const resolveSetupNetworkTrust = Effect.fnUntraced(function* (
   };
 });
 
+/** Any answer means the certificate verified: a failed handshake or tunnel fails the request. */
+export const headSetupDownloads = Effect.fn("SetupNetworkTrust.head")(function* (
+  trust: ResolvedNetworkTrust,
+  headersTimeoutMs: number,
+) {
+  const http = yield* HttpClient.HttpClient;
+  return yield* http.head(SETUP_NETWORK_PROBE_URL).pipe(
+    // Pin the stall deadline: an ambient HttpRequestTimeout must not shrink
+    // or disable the probe's bound (it has no overall deadline of its own).
+    Effect.provideService(RequestPolicy, {
+      redirect: "manual",
+      headersTimeoutMs,
+      bodyIdleTimeoutMs: false,
+    }),
+    Effect.provideService(NetworkTrust, trust),
+    mapFailures(classifySetupNetworkFailure),
+    // Only the status matters, so release the connection now instead of when setup ends.
+    Effect.scoped,
+  );
+});
+
 export const defaultSetupNetworkTrustProbe: SetupNetworkTrustProbe = Effect.fn("SetupNetworkTrust.probe")(
   function* (network) {
     const hasTrustToValidate =
@@ -223,18 +244,7 @@ export const defaultSetupNetworkTrustProbe: SetupNetworkTrustProbe = Effect.fn("
       network.tls.ca.trustHost === false;
     if (!hasTrustToValidate) return;
 
-    const http = yield* HttpClient.HttpClient;
-    const response = yield* http.head(SETUP_NETWORK_PROBE_URL).pipe(
-      // Pin the stall deadline: an ambient HttpRequestTimeout must not shrink
-      // or disable the probe's bound (it has no overall deadline of its own).
-      Effect.provideService(RequestPolicy, {
-        redirect: "manual",
-        headersTimeoutMs: 30_000,
-        bodyIdleTimeoutMs: false,
-      }),
-      Effect.provideService(NetworkTrust, networkTrustFromResolved(network)),
-      Effect.catch((error) => Effect.fail(classifySetupNetworkFailure(error))),
-    );
+    const response = yield* headSetupDownloads(networkTrustFromResolved(network), 30_000);
     if (response.status === 407) return yield* Effect.fail(proxyAuthError());
     if (response.status < 200 || response.status >= 400) {
       return yield* Effect.fail(blockedEndpointError({ status: response.status }));

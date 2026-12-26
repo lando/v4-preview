@@ -17,7 +17,6 @@ const plan = async (service: Record<string, unknown>) => {
   try {
     const document = Schema.decodeUnknownSync(LandofileShape)({
       name: "commandapp",
-      runtime: 4,
       services: { web: { image: "alpine", home: false, ...service } },
     });
     const layer = AppPlannerLayer.layer.pipe(

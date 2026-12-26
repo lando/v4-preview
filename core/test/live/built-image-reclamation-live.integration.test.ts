@@ -137,7 +137,6 @@ test.skipIf(socket === undefined && !required)(
       await Bun.write(
         join(root, ".lando.yml"),
         `name: ${name}
-runtime: 4
 provider: podman
 router:
   enabled: false

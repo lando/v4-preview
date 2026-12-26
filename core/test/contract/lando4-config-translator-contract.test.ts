@@ -7,7 +7,7 @@ import { Effect, Schema } from "effect";
 
 const CANONICAL = [
   "name: myapp",
-  "runtime: 4",
+  "lando: ^4",
   "services:",
   "  web:",
   "    type: lando",
@@ -45,7 +45,7 @@ const nonMatchingDetectInput = Schema.decodeUnknownSync(ConfigTranslateDetectInp
 
 const context = {
   name: "myapp",
-  runtime: 4,
+  lando: "^4",
   services: { web: { type: "lando", port: "{{ env.PORT }}" } },
 } as const;
 

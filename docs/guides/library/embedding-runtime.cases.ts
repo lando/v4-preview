@@ -41,7 +41,7 @@ const openTestApp = Effect.fnUntraced(function* (
   yield* Effect.promise(() =>
     Bun.write(
       join(cwd, ".lando.yml"),
-      `name: scoped-share\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nservices:\n  web:\n    image: alpine\n${options.webYaml ?? ""}`,
+      `name: scoped-share\nprovider: ${TestRuntimeProvider.id}\nservices:\n  web:\n    image: alpine\n${options.webYaml ?? ""}`,
     ),
   );
   const runtime = yield* openLandoRuntime({
