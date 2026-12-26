@@ -143,6 +143,11 @@ const invalid = (kind: SourceIndexDecodeError["kind"], issue: ValidationIssue) =
     remediation: "Correct the reviewed source index and retry.",
   });
 
+const isMetadataMember = (parent: JsonPath, name: string) =>
+  parent[0] === "entries" &&
+  typeof parent[1] === "number" &&
+  ((parent.length === 2 && name === "metadata") || (parent.length === 3 && parent[2] === "metadata"));
+
 function readJson(json: string): unknown {
   const objects: Set<string>[] = [];
   let unknownProperty: ValidationIssue | undefined;
@@ -190,6 +195,7 @@ function readJson(json: string): unknown {
           });
         }
         members?.add(name);
+        if (isMetadataMember(parent, name)) return;
         if (unknownProperty === undefined && !isExpectedMember(parent, name)) {
           unknownProperty = { path: expectedPath(parent), message: `Unknown JSON property at ${position}.` };
         }
@@ -201,6 +207,29 @@ function readJson(json: string): unknown {
   // Syntax and duplicate-key errors take precedence over an unknown member.
   if (unknownProperty !== undefined) throw invalid("invalid-index", unknownProperty);
   return value;
+}
+
+const isDisplayText = Schema.is(Entry.fields.summary);
+
+// Strip only validated display text from the private parse result before strict v1 decoding.
+function discardMetadata(entries: unknown[]): ValidationIssue | undefined {
+  for (const [position, entry] of entries.entries()) {
+    if (typeof entry !== "object" || entry === null || !("metadata" in entry)) continue;
+    const { metadata, ...fields } = entry;
+    if (
+      typeof metadata !== "object" ||
+      metadata === null ||
+      Array.isArray(metadata) ||
+      !Object.values(metadata).every(isDisplayText)
+    ) {
+      return {
+        path: ["entries", position, "metadata"],
+        message: "Expected a metadata object with values that satisfy the summary rules.",
+      };
+    }
+    entries[position] = fields;
+  }
+  return undefined;
 }
 
 export type SourceIndexEntry = typeof Entry.Type;
@@ -230,17 +259,15 @@ export const decodeSourceIndex = Effect.fnUntraced(function* (json: string) {
         ? cause
         : invalid("invalid-json", { path: [], message: "Expected a valid JSON document." }),
   });
-  if (
-    typeof value === "object" &&
-    value !== null &&
-    "entries" in value &&
-    Array.isArray(value.entries) &&
-    value.entries.length > maxEntries
-  ) {
-    return yield* invalid("invalid-index", {
-      path: ["entries"],
-      message: `Expected at most ${maxEntries} entries.`,
-    });
+  if (typeof value === "object" && value !== null && "entries" in value && Array.isArray(value.entries)) {
+    if (value.entries.length > maxEntries) {
+      return yield* invalid("invalid-index", {
+        path: ["entries"],
+        message: `Expected at most ${maxEntries} entries.`,
+      });
+    }
+    const issue = discardMetadata(value.entries);
+    if (issue) return yield* invalid("invalid-index", issue);
   }
   const result = decodeDocument(value);
   if (result._tag === "Failure") {
