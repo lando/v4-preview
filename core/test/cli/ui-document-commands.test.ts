@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { displayWidth, stripAnsi } from "@lando/renderer/console-layout";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { renderer as landoRenderer } from "@lando/renderer-lando";
+import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
 import {
   AbsolutePath,
   AppId,
@@ -27,7 +28,11 @@ import {
 } from "../../src/cli/command-specs/templates.ts";
 import { renderAgentSkillsResult } from "../../src/cli/commands/agent-skills.ts";
 import { renderAppCacheRefreshResult } from "../../src/cli/commands/app-cache-refresh.ts";
-import { presentAppConfigResult, renderAppConfigResult } from "../../src/cli/commands/app-config.ts";
+import {
+  AppConfigResultSchema,
+  presentAppConfigResult,
+  renderAppConfigResult,
+} from "../../src/cli/commands/app-config.ts";
 import { renderAppConfigExplainResult } from "../../src/cli/commands/app-config-explain-output.ts";
 import { renderConfigLintResult } from "../../src/cli/commands/app-config-lint.ts";
 import { renderAppConfigMigrateResult } from "../../src/cli/commands/app-config-migrate-output.ts";
@@ -112,10 +117,20 @@ const ttyCtx = (columns = 80, colorMode: RenderContext["colorMode"] = "auto"): R
   colorMode,
 });
 
-const appConfigPanel = (...input: Parameters<typeof presentAppConfigResult>) => {
+/** Builds a panel from the masked result, as the output boundary does. */
+const appConfigPanel = (
+  input: Parameters<typeof presentAppConfigResult>,
+  redact: (text: string) => string = (text) => text,
+) => {
   const presented = presentAppConfigResult(...input);
-  if (typeof presented === "string" || presented._tag !== "UiDocument") throw new Error("Expected a panel.");
-  return presented;
+  if (typeof presented === "string" || presented._tag !== "ResultDocument" || presented.doc === undefined)
+    throw new Error("Expected a panel.");
+  const masked = redactValueWithPolicy(
+    { redactString: redact },
+    structuralRedaction(AppConfigResultSchema),
+    Schema.encodeUnknownSync(AppConfigResultSchema)(input[0]),
+  );
+  return { doc: presented.doc(masked, redact), plain: presented.serialize(masked, redact) };
 };
 
 const plainNonTtyCtx: RenderContext = {
@@ -1721,7 +1736,7 @@ describe("app:config, global:config, and config edge cases and redaction", () =>
       },
     };
     const panel = (summary: boolean) =>
-      stripAnsi(renderUiResult(appConfigPanel(result, "table", summary, (text) => text).doc, ttyCtx()));
+      stripAnsi(renderUiResult(appConfigPanel([result, "table", summary]).doc, ttyCtx()));
     const full = panel(false);
     expect(full).toContain(result.layerFiles.join(", "));
     expect(full).toContain("web99:");
@@ -1738,18 +1753,20 @@ describe("app:config, global:config, and config edge cases and redaction", () =>
   test("escapes and redacts whole preview names and preserves summary counts", () => {
     const redact = (value: string) => value.replaceAll("private-service", "[redacted]");
     const preview = appConfigPanel(
-      {
-        source: "merged",
-        app: "sample",
-        landofile: {
-          name: "sample",
-          services: { "two\nlines": {}, "private-service": {}, ["x".repeat(60)]: {} },
+      [
+        {
+          source: "merged",
+          app: "sample",
+          landofile: {
+            name: "sample",
+            services: { "two\nlines": {}, "private-service": {}, ["x".repeat(60)]: {} },
+          },
+          sources: [{ id: "sample.yml", sha256: "a".repeat(64) }],
+          hostEvents: [{ event: "post-start", index: 0, step: "echo test", status: "active" }],
         },
-        sources: [{ id: "sample.yml", sha256: "a".repeat(64) }],
-        hostEvents: [{ event: "post-start", index: 0, step: "echo test", status: "active" }],
-      },
-      "table",
-      true,
+        "table",
+        true,
+      ],
       redact,
     );
     const text = stripAnsi(renderUiResult(preview.doc, { ...ttyCtx(), redact }));
@@ -1761,7 +1778,7 @@ describe("app:config, global:config, and config edge cases and redaction", () =>
 
   test("redacts complete summary fields before escaping the document and its plain fallback", () => {
     const token = "fixture\tvalue";
-    const ctx = { ...ttyCtx(), redact: (value: string) => (value === token ? "[redacted]" : value) };
+    const redact = (text: string) => (text === token ? "[redacted]" : text);
     const value = {
       source: "merged" as const,
       app: "sample\tapp",
@@ -1772,10 +1789,7 @@ describe("app:config, global:config, and config edge cases and redaction", () =>
         services: { [token]: {} },
       },
     };
-    const summary = appConfigSpec.render?.(value, { flags: { summary: true } }, ctx);
-    if (summary === undefined || typeof summary === "string" || summary._tag !== "UiDocument")
-      throw new Error("Expected app config summary");
-    if (typeof summary.plain === "object") throw new Error("Expected plain summary text.");
+    const summary = appConfigPanel([value, "table", true], redact);
     expect(summary.doc.subtitle).toBe("merged");
     for (const context of [ttyCtx(), plainNonTtyCtx]) {
       const output = stripAnsi(renderUiResult(summary.doc, context, summary.plain));
@@ -1845,9 +1859,9 @@ describe("app:config, global:config, and config edge cases and redaction", () =>
 
     const cyclic: Record<string, unknown> = { name: "demo" };
     cyclic.self = cyclic;
-    expect(() => formatConfigValueYaml(cyclic, Schema.Unknown, (text) => text)).not.toThrow();
-    expect(formatConfigValueYaml(cyclic, Schema.Unknown, (text) => text)).toContain("[Circular]");
-    expect(formatConfigValueYaml({ count: 123n }, Schema.Unknown, (text) => text)).toContain("123");
+    expect(() => formatConfigValueYaml(cyclic)).not.toThrow();
+    expect(formatConfigValueYaml(cyclic)).toContain("[Circular]");
+    expect(formatConfigValueYaml({ count: 123n })).toContain("123");
   });
 
   test("redacts secret values inside app:config TTY YAML panels before paint", () => {

@@ -5,6 +5,7 @@ import { executionSite, executionSiteKey } from "./execution-site.ts";
 import { layerMerge } from "./layer-merge.ts";
 import { PortablePath, ToolingVarLiteral } from "./primitives.ts";
 import { admitsSecretReference } from "./secret-site-annotation.ts";
+import { userNamedKeys } from "./user-named-keys.ts";
 
 const REPLACE = { kind: "replace" } as const;
 const Forbidden = Schema.optionalKey(Schema.Never);
@@ -316,6 +317,7 @@ export const LandofileEvents = Schema.StructWithRest(
   }),
   [Schema.Record(Schema.String, layerMerge(Schema.Array(EventStep), REPLACE))],
 ).annotate({
+  ...userNamedKeys,
   identifier: "LandofileEvents",
   description: "Ordered tasks keyed by lifecycle or tooling event name, validated after tooling resolution.",
 });

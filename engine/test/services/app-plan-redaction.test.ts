@@ -38,6 +38,26 @@ test.each([collectLandofileRedactionTokens, collectAuthoredRedactionTokens])(
   },
 );
 
+test("authored collection skips whole references and keeps everything else", () => {
+  expectTokens(
+    collectAuthoredRedactionTokens({
+      services: {
+        app: {
+          environment: {
+            STORE_TOKEN: "${secret:EXISTING}",
+            ESCAPED_TOKEN: "$${secret:EXISTING}",
+            SHELL_TOKEN: "${EXISTING}",
+            BARE_TOKEN: "$ecret-private",
+            DEFAULT_TOKEN: "${EXISTING:-default-private}",
+          },
+          creds: { password: "{{ services.database.creds.password }}" },
+        },
+      },
+    }),
+    ["$ecret-private", "${EXISTING:-default-private}"],
+  );
+});
+
 const planService = (
   name: string,
   extra: {

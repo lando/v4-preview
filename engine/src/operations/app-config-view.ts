@@ -19,7 +19,7 @@ import {
 } from "@lando/sdk/schema";
 import { LandofileService } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
-import { readConfigValue } from "../config-write/selector.ts";
+import { authoredMasking, readConfigValue } from "../config-write/selector.ts";
 import { loadUserLandofile } from "../landofile/app-resolution.ts";
 import {
   type LandofileRedactionValues,
@@ -111,7 +111,12 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
             // Variant paths address authored fields, not the transport envelope around !override.
             const tree = variant ? source.value : yield* sourceValue(source.value);
             const selected =
-              selector === undefined ? tree : yield* readConfigValue(tree, selector, source.file);
+              selector === undefined
+                ? tree
+                : yield* readConfigValue(tree, selector, source.file, {
+                    ...authoredMasking,
+                    native: variant,
+                  });
             const document =
               selected === undefined
                 ? undefined
@@ -174,7 +179,10 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
           redactionTokens,
           layerFiles: composed.sources.map(({ source }) => basename(source.file)),
         };
-      const selected = yield* readConfigValue(landofile, selector, canonicalFile);
+      const selected = yield* readConfigValue(landofile, selector, canonicalFile, {
+        ...authoredMasking,
+        native: false,
+      });
       return {
         source,
         ...projection,
@@ -221,12 +229,9 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
             }),
         ),
       );
-      const selected = yield* readConfigValue(
-        encoded,
-        selector,
-        provenance?.landofilePath ?? "",
-        structuralRedaction(LandofileShape),
-      );
+      const selected = yield* readConfigValue(encoded, selector, provenance?.landofilePath ?? "", {
+        policy: structuralRedaction(LandofileShape),
+      });
       return {
         source,
         ...metadata,

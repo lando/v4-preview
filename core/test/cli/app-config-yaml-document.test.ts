@@ -26,6 +26,7 @@ import {
   metaGlobalConfigSpec,
   metaGlobalInfoSpec,
 } from "../../src/cli/command-specs/meta-global.ts";
+import { maskNamedField } from "../../src/cli/commands/config-redaction.ts";
 import { presentEventCommandResult } from "../../src/cli/event-command-presentation.ts";
 import { renderBuiltInHumanResult } from "../../src/cli/human-result-render.ts";
 import {
@@ -176,7 +177,7 @@ const views = {
     result: (document: unknown) => ({
       source: "raw",
       path: "x-app",
-      layers: [{ layer: "local", file: "/app/.lando.local.yml", form: "yaml", document }],
+      layers: [{ layer: "local", file: "/app/.lando.local.yml", form: "yaml", document: read(document) }],
     }),
   },
   "meta:config --source raw": {
@@ -212,23 +213,25 @@ const flattenText = (value: unknown): Record<string, string> => {
 };
 const viewNames = Object.keys(views) as ReadonlyArray<keyof typeof views>;
 
+/** A value as a command reads it from its document. */
+const read = (value: unknown) => maskNamedField("value", value);
 /** Commands that print one selected value as text. */
 const selections = {
   "app:config --path": {
     spec: appConfigSpec,
-    result: (value: unknown) => ({ app: "document", source: "resolved", path: "x-app", value }),
+    result: (value: unknown) => ({ app: "document", source: "resolved", path: "x-app", value: read(value) }),
   },
   "app:config get": {
     spec: appConfigSpec,
-    result: (value: unknown) => ({ source: "merged", subcommand: "get", key: "x-app", value }),
+    result: (value: unknown) => ({ source: "merged", subcommand: "get", key: "x-app", value: read(value) }),
   },
   "meta:config get": {
     spec: metaConfigSpec,
-    result: (value: unknown) => ({ subcommand: "get", key: "x-app", value, format: "table" }),
+    result: (value: unknown) => ({ subcommand: "get", key: "x-app", value: read(value), format: "table" }),
   },
   "meta:global:config get": {
     spec: metaGlobalConfigSpec,
-    result: (value: unknown) => ({ subcommand: "get", key: "x-app", value }),
+    result: (value: unknown) => ({ subcommand: "get", key: "x-app", value: read(value) }),
   },
 };
 const jsonSelections = ["app:config --path", "app:config get", "meta:global:config get"] as const;
@@ -284,7 +287,7 @@ const reports = {
         value: text,
         references: [],
         takenOver: [
-          { path: `x-app.${name}`, generatedExpression: `{{ recipe.${name} }}`, currentValue: value },
+          { path: `x-app.${name}`, generatedExpression: `{{ recipe.${name} }}`, currentValue: read(value) },
           { path: "x-gone", generatedExpression: `{{ recipe.${name} }}` },
         ],
       })),
@@ -295,15 +298,20 @@ const written = { subcommand: "set", affectedPaths: ["x-app"], key: "x-app", cha
 const writes = {
   "app:config set": {
     spec: appConfigSetSpec,
-    result: (value: unknown) => ({ ...written, filePath: "/app/.lando.yml", value }),
+    result: (value: unknown) => ({ ...written, filePath: "/app/.lando.yml", value: read(value) }),
   },
   "meta:config set": {
     spec: metaConfigSpec,
-    result: (value: unknown) => ({ ...written, configPath: "/conf/config.yml", format: "table", value }),
+    result: (value: unknown) => ({
+      ...written,
+      configPath: "/conf/config.yml",
+      format: "table",
+      value: read(value),
+    }),
   },
   "meta:global:config set": {
     spec: metaGlobalConfigSetSpec,
-    result: (value: unknown) => ({ ...written, filePath: "/global/.lando.yml", value }),
+    result: (value: unknown) => ({ ...written, filePath: "/global/.lando.yml", value: read(value) }),
   },
 };
 const writeNames = Object.keys(writes) as ReadonlyArray<keyof typeof writes>;
@@ -385,6 +393,57 @@ describe("the terminal panel", () => {
       "drupal ",
     ];
     expect(secrets.filter((secret) => text.includes(secret))).toEqual([]);
+  });
+});
+
+describe("merge directives in the raw view", () => {
+  const authored = {
+    services: {
+      web: {
+        environment: { _tag: "LandofileOverride", value: { ACCESS_TOKEN: "hunter2", MODE: "dev" } },
+        command: { _tag: "LandofileReset" },
+        ports: { _tag: "LandofileOverride", value: ["8080"] },
+        labels: { _tag: "LandofileOverride", value: { "x-old": { _tag: "LandofileReset" } } },
+      },
+    },
+  };
+  const whole = "app:config --source raw";
+  const selected = "app:config --source raw --path x-app";
+  /** The YAML inside the panel, without its frame. */
+  const code = (command: typeof whole | typeof selected, document: unknown) => {
+    const lines = show(command, document, makeRedactionService(), [])
+      .split("\n")
+      .map((line) => line.replace(/^│ ?/u, "").trimEnd());
+    return lines.slice(lines.findIndex((line) => line.startsWith("File")) + 2, -1).join("\n");
+  };
+
+  test("the panel prints them as the tags the file uses", () => {
+    expect(code(whole, authored)).toBe(`services:
+  web:
+    environment: !override
+      ACCESS_TOKEN: "[redacted]"
+      MODE: dev
+    command: !reset null
+    ports: !override
+      - "8080"
+    labels: !override
+      x-old: !reset null`);
+  });
+
+  test.each([
+    [authored.services.web.environment, '!override\nACCESS_TOKEN: "[redacted]"\nMODE: dev'],
+    [authored.services.web.ports, '!override\n- "8080"'],
+    [authored.services.web.command, "!reset null"],
+    [["8080", "8443"], '- "8080"\n- "8443"'],
+    ["dev", "dev"],
+  ])("the panel prints the selected value %j", (document, expected) => {
+    expect(code(selected, document)).toBe(expected);
+  });
+
+  test("piped text keeps the tagged objects", () => {
+    expect(show(whole, authored, makeRedactionService(), [], "piped")).toContain(
+      '"command":{"_tag":"LandofileReset"}',
+    );
   });
 });
 

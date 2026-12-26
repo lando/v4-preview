@@ -24,7 +24,7 @@ import {
 } from "../../src/cli/command-specs/apps-scratch.ts";
 import { shellenvShellFromInput, uninstallOptionsFromInput } from "../../src/cli/command-specs/meta-basic.ts";
 import {
-  globalConfigFormatFromInput,
+  globalConfigOptionsFromInput,
   globalDestroyOptionsFromInput,
   globalLogsOptionsFromInput,
   globalPolicyOptionsFromInput,
@@ -191,9 +191,9 @@ describe("native argv parser seam", () => {
   test("native command inputs carry the resolved universal result format", () => {
     expect(scratchListFormatFromInput(compiledInput("apps:scratch:list", [], "json", "json"))).toBe("json");
     expect(scratchListFormatFromInput(compiledInput("apps:scratch:list", [], "json", "text"))).toBe("table");
-    expect(globalConfigFormatFromInput(compiledInput("meta:global:config", [], "lando", "json"))).toBe(
-      "json",
-    );
+    expect(
+      globalConfigOptionsFromInput(compiledInput("meta:global:config", [], "lando", "json")).format,
+    ).toBe("json");
   });
 
   test("apps:list resolves --path through the shared input extractor", () => {
@@ -404,7 +404,9 @@ describe("native argv parser seam", () => {
     expect(globalStatusFormatFromInput(compiledInput("meta:global:status", ["--format", "json"]))).toBe(
       "json",
     );
-    expect(globalConfigFormatFromInput(compiledInput("meta:global:config", ["--format=json"]))).toBe("json");
+    expect(globalConfigOptionsFromInput(compiledInput("meta:global:config", ["--format=json"])).format).toBe(
+      "json",
+    );
     expect(globalDestroyOptionsFromInput(compiledInput("meta:global:destroy", ["--yes", "--purge"]))).toEqual(
       {
         volumes: false,

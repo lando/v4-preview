@@ -1922,6 +1922,17 @@ expect(yield* Effect.promise(() => file.text())).toBe(
       <Cleanup />
     </Step>
   </Scenario>
+  <Scenario id="config-set-secret-named-definition" render={false} reason="A write confirms a definition with a secret-looking name and masks the secrets inside it">
+    <Step name="write-secret-named-definitions">
+      <UseFixture name="config-set-dry-run" />
+      <Verify command={`lando app:config set services.auth-token '{"type":"node:22","command":"sleep infinity","environment":{"API_TOKEN":"canary-value-9"}}' --type=json --dry-run --format=json`} expect={{ stdout: { regex: "\"command\":\\s*\"sleep infinity\",\\s*\"environment\":\\s*\\{\\s*\"API_TOKEN\":\\s*\"\\[redacted\\]\"" } }} />
+      <Verify command="lando app:config set tooling.reset-password 'npm run reset' --dry-run --format=json" expect={{ stdout: { regex: "\"value\":\\s*\"npm run reset\"" } }} />
+      <Verify command="lando app:config set services.web.environment.API_TOKEN canary-value-9 --dry-run --format=json" expect={{ stdout: { regex: "\"value\":\\s*\"\\[redacted\\]\"" } }} />
+    </Step>
+    <Step name="cleanup-secret-named-app">
+      <Cleanup />
+    </Step>
+  </Scenario>
   <Scenario id="settings-and-extension-layers" render={false} reason="A local layer merges cnf by option name and PHP extensions by extension name">
     <Step name="write-layers">
       <Run command={`lando bun -e 'await Bun.write(".lando.yml", "name: settings-layers\\nservices:\\n  web:\\n    type: php:8.4\\n    extensions: [soap, redis]\\n  db:\\n    type: mysql\\n    cnf:\\n      max_allowed_packet: 256M\\n      max_connections: 77\\n"); await Bun.write(".lando.local.yml", "services:\\n  web:\\n    extensions: [redis, imagick]\\n  db:\\n    cnf:\\n      max_allowed_packet: 64M\\n")'`} />

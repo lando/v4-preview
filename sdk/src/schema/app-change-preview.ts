@@ -67,6 +67,7 @@ export type PreviewedService = typeof PreviewedService.Type;
 export const PreviewedSecret = Schema.Struct({
   name: Schema.String.annotate({
     description: "The secret reference, host file path, or host variable name; never a value.",
+    [SchemaNotCredentialAnnotationId]: true,
   }),
   source: Schema.Literals(["store", "host-file", "host-variable"]).annotate({
     description: "Where Lando reads the secret from.",
@@ -74,8 +75,11 @@ export const PreviewedSecret = Schema.Struct({
   store: Schema.optionalKey(Schema.String).annotate({
     description:
       "For `store`, the scheme of the reference, or the default store id. Absent when neither is known.",
+    [SchemaNotCredentialAnnotationId]: true,
   }),
-  services: Schema.Array(Schema.String).annotate({ description: "Services that need the secret." }),
+  services: Schema.Array(Schema.String.annotate({ [SchemaNotCredentialAnnotationId]: true })).annotate({
+    description: "Services that need the secret.",
+  }),
   needed: Schema.Literals(["yes", "maybe"]).annotate({
     description: "`maybe` when it depends on something Lando cannot know yet.",
   }),
@@ -83,9 +87,13 @@ export const PreviewedSecret = Schema.Struct({
     description:
       "Only host files, host variables, and the `env` store are read. A secret from any other store is `unchecked`.",
   }),
-  message: Schema.optionalKey(Schema.String).annotate({ description: "Why the secret is missing." }),
+  message: Schema.optionalKey(Schema.String).annotate({
+    description: "Why the secret is missing.",
+    [SchemaNotCredentialAnnotationId]: true,
+  }),
   remediation: Schema.optionalKey(Schema.String).annotate({
     description: "How to provide a missing secret.",
+    [SchemaNotCredentialAnnotationId]: true,
   }),
 }).annotate({
   description: "`status` of the secret `name`: `available`, `missing`, or `unchecked`.",
@@ -141,7 +149,6 @@ export const PreviewAppResult = Schema.Struct({
   }),
   secrets: Schema.Array(PreviewedSecret).annotate({
     description: "Secrets the command needs, by name only.",
-    [SchemaNotCredentialAnnotationId]: true,
   }),
   notes: Schema.Array(PreviewNote).annotate({
     description: "What else happens or stays open.",
