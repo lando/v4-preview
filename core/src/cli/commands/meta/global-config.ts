@@ -86,7 +86,7 @@ type GlobalConfigMutationReturn = Effect.fn.Return<
   Effect.Services<ReturnType<typeof compileGlobalConfigDocument>> | GlobalMutationServices
 >;
 
-const emptyGlobalLandofile: NamedLandofile = { name: "global", runtime: 4, services: {} };
+const emptyGlobalLandofile: NamedLandofile = { name: "global", services: {} };
 
 export const globalConfigSet = Effect.fn("GlobalConfig.set")(function* (
   options: GlobalConfigOptions,
@@ -187,7 +187,7 @@ export const globalConfigEdit = Effect.fn("GlobalConfig.edit")(function* (
       openEditor: (text) =>
         runner({
           name: "lando-global-config",
-          content: text.trim() === "" ? "name: global\nruntime: 4\n" : text,
+          content: text.trim() === "" ? "name: global\n" : text,
           cwd: dirname(filePath),
         }),
     },

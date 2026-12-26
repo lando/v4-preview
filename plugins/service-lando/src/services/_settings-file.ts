@@ -73,10 +73,29 @@ export const settingsText = (field: SettingsField, rendering: SettingsRendering)
   throw new ServiceConfigIssues([settingsIssue(field)(first), ...rest.map(settingsIssue(field))]);
 };
 
-/**
- * The read-only mount that delivers a settings file. Throws when an authored
- * mount would replace the file or a directory holding it.
- */
+/** Refuse an authored mount that would replace a file Lando mounts, or a directory holding it. */
+export const assertMountTargetFree = (input: {
+  readonly path: ReadonlyArray<string>;
+  readonly target: string;
+  /** What Lando does with the file, such as `writes this service's ini: settings`. */
+  readonly holds: string;
+  readonly authoredMounts: ReadonlyArray<MountPlan>;
+  readonly suggestion: string;
+}): void =>
+  throwAll(
+    input.authoredMounts
+      .filter((mount) => mountTargetCovers(mount.target, input.target))
+      .map(
+        (mount) =>
+          new ServiceConfigIssue(
+            input.path,
+            `An authored mount at ${mount.target} would replace ${input.target}, where Lando ${input.holds}.`,
+            { reason: "settings.reserved-mount", suggestion: input.suggestion },
+          ),
+      ),
+  );
+
+/** The read-only mount that delivers a settings file, refused by `assertMountTargetFree`. */
 export const settingsFileMount = (input: {
   readonly field: SettingsField | "xhprof";
   readonly target: string;
@@ -85,18 +104,13 @@ export const settingsFileMount = (input: {
   readonly reservedMountSuggestion: string;
 }): ServiceMountIntent => {
   const { field, target } = input;
-  throwAll(
-    input.authoredMounts
-      .filter((mount) => mountTargetCovers(mount.target, target))
-      .map(
-        (mount) =>
-          new ServiceConfigIssue(
-            [field],
-            `An authored mount at ${mount.target} would replace ${target}, where Lando writes this service's ${field}: settings.`,
-            { reason: "settings.reserved-mount", suggestion: input.reservedMountSuggestion },
-          ),
-      ),
-  );
+  assertMountTargetFree({
+    path: [field],
+    target,
+    holds: `writes this service's ${field}: settings`,
+    authoredMounts: input.authoredMounts,
+    suggestion: input.reservedMountSuggestion,
+  });
   return {
     type: "inline",
     target: PortablePath.make(target),

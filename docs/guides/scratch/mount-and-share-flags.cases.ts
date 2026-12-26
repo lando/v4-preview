@@ -16,7 +16,6 @@ const writeApp = Effect.fnUntraced(function* (context: ScenarioContext) {
     await Bun.write(
       join(app, ".lando.yml"),
       `name: absolute-mounts
-runtime: 4
 router:
   enabled: false
 services:

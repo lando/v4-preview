@@ -175,7 +175,7 @@ test("transaction-only backups protect an interrupted generated-file commit with
 test("transaction-only backups work when journalRoot is outside the app root", async () => {
   const { appRoot, dataRoot } = await fixture();
   const target = join(appRoot, ".lando.yml");
-  await writeFile(target, "name: old\nruntime: 4\n");
+  await writeFile(target, "name: old\n");
   const options = {
     journalRoot: () => dataRoot,
     privateFileAccess: ownerOnlyFileAccess,
@@ -196,7 +196,7 @@ test("transaction-only backups work when journalRoot is outside the app root", a
           {
             kind: "write",
             path: ".lando.yml",
-            content: "name: old\nruntime: 4\nincludes:\n  - .lando/add.yml\n",
+            content: "name: old\nincludes:\n  - .lando/add.yml\n",
           },
         ],
       }),
@@ -207,12 +207,12 @@ test("transaction-only backups work when journalRoot is outside the app root", a
   expect(pending?.state).toBe("committing");
   const backup = pending?.backups.find((path) => path.endsWith("1.before"));
   if (backup === undefined) throw new Error("Expected a private staged backup");
-  expect(await readFile(backup, "utf8")).toBe("name: old\nruntime: 4\n");
+  expect(await readFile(backup, "utf8")).toBe("name: old\n");
 
   const resumed = makeManagedFileBatches(options);
   await scoped(resumed.recover(appRoot));
   expect(await scoped(resumed.pending(appRoot))).toBeNull();
-  expect(await readFile(target, "utf8")).toBe("name: old\nruntime: 4\nincludes:\n  - .lando/add.yml\n");
+  expect(await readFile(target, "utf8")).toBe("name: old\nincludes:\n  - .lando/add.yml\n");
   expect((await readdir(appRoot)).filter((name) => name.includes(".bak."))).toEqual([]);
   await expect(lstat(backup)).rejects.toMatchObject({ code: "ENOENT" });
 }, 20_000);

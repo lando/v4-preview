@@ -190,17 +190,17 @@ const refusedReads = (
   });
 
 /** For a name that no task has. Only the disk tells whether a script or plugin has it, so this can't say. */
-const unknownName = (id: string, field: "task" | "command", tasks: EventHostTargets["tasks"]) => {
+const unknownName = (id: string, field: "task" | "lando", tasks: EventHostTargets["tasks"]) => {
   const name = id.slice("app:".length);
   // A `task:` step takes the bare name, so `task: app:boxed` finds no task either.
   const prefixed = field === "task" && Object.hasOwn(tasks, name);
   const close = prefixed ? name : closestKeys(name, Object.keys(tasks))[0];
   return {
-    subject: `No task is called ${code(prefixed ? id : name)}, so it's a script${field === "command" ? ", a plugin command," : ""} or a typo. Scripts${field === "command" ? " and plugin commands" : ""} run on your computer, so`,
+    subject: `No task is called ${code(prefixed ? id : name)}, so it's a script${field === "lando" ? ", a plugin command," : ""} or a typo. Scripts${field === "lando" ? " and plugin commands" : ""} run on your computer, so`,
     hint:
       close === undefined
         ? ""
-        : ` If you meant ${code(field === "command" ? `app:${close}` : close)}, fix the name instead.`,
+        : ` If you meant ${code(field === "lando" ? `app:${close}` : close)}, fix the name instead.`,
   };
 };
 
@@ -228,12 +228,12 @@ const stepChoices = (
   if (!hasData) return [];
   const reached = eventStepHostCode(step, { ...targets, sites }, at);
   if (reached.length === 0) return [];
-  const field = step.task !== undefined ? "task" : step.command !== undefined ? "command" : undefined;
+  const field = step.task !== undefined ? "task" : step.lando !== undefined ? "lando" : undefined;
   if (field !== undefined && reached.some(({ kind, reach }) => kind === "step" && reach === "unresolved"))
     return inStep([
       {
         path: [field],
-        message: `Lando can't tell which ${field} this is before the step runs, so you couldn't review it first.`,
+        message: `Lando can't tell which ${field === "lando" ? "command" : field} this is before the step runs, so you couldn't review it first.`,
         suggestion: "Write the name as text, or as `{{ item }}` with the names listed as text in `for`.",
       },
     ]);
@@ -247,7 +247,7 @@ const stepChoices = (
   const where = code(formatValidationIssuePath(at));
   const inputs = (["flags", "args", "raw"] as const).filter((name) => name in step).map(code);
   const byTask = (name: string) =>
-    ` Also run the task with ${code(`task: ${name}`)} in ${where}, because \`command:\` doesn't give it \`event.*\`.${
+    ` Also run the task with ${code(`task: ${name}`)} in ${where}, because \`lando:\` doesn't give it \`event.*\`.${
       inputs.length === 0
         ? ""
         : ` A \`task:\` step takes \`vars\` but not ${inputs.join(" or ")}, so set those values in the task.`

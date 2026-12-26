@@ -19,7 +19,7 @@ describe("loadGlobalPlan host provider", () => {
       const globalRoot = join(dataRoot, "global");
       await mkdir(globalRoot, { recursive: true });
       const distPath = join(globalRoot, ".lando.dist.yml");
-      await writeFile(distPath, "name: global\nruntime: 4\nservices: {}\n");
+      await writeFile(distPath, "name: global\nservices: {}\n");
 
       const selected: Array<string | undefined> = [];
       const planned: Array<string | undefined> = [];
@@ -30,7 +30,7 @@ describe("loadGlobalPlan host provider", () => {
           FileSystem,
           FileSystem.of({
             exists: () => Effect.succeed(true),
-            readText: () => Effect.succeed("name: global\nruntime: 4\nservices: {}\n"),
+            readText: () => Effect.succeed("name: global\nservices: {}\n"),
             write: () => Effect.void,
             writeAtomic: () => Effect.void,
             mkdir: () => Effect.void,

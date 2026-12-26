@@ -217,6 +217,25 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
           }),
         );
       }
+      for (const slot of ["server", "dir", "php"] as const) {
+        if (seed.authoredService.configFiles?.[slot] === undefined || claims.has(`configFiles.${slot}`))
+          continue;
+        const users = {
+          server: "MySQL, MariaDB, PostgreSQL, and MongoDB services read",
+          dir: "Solr services read",
+          php: "PHP services read",
+        }[slot];
+        const message = `Service ${name} sets configFiles.${slot}, but its type does not use it.`;
+        const remediation = `Remove configFiles.${slot}, or mount your own file with mounts:. Only ${users} it.`;
+        record(
+          new LandofileValidationError({
+            file: input.appRoot,
+            message,
+            remediation,
+            issues: [{ path: ["services", name, "configFiles", slot], message, suggestion: remediation }],
+          }),
+        );
+      }
       rows.set(name, {
         preparation: { _tag: "Available", value: declared.prepared },
         contributions: { _tag: "Available", value: declared.contributions },

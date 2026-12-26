@@ -246,7 +246,7 @@ function* assemblePlan(
     const configSourceInputs = yield* resolveServiceConfigSources({
       appRoot,
       serviceName: name,
-      config: service.config,
+      configFiles: service.configFiles,
     });
     const resolvedAuthored = authoredStorageScopes(appRoot, name, resolution.normalizedConfig);
     const authoredStores = new Map(authored.byStore);

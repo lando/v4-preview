@@ -65,7 +65,7 @@ describe("drupal decomposition", () => {
       options: defaults,
     });
     expect(authoringOf(defaults)).toEqual({
-      runtime: 4,
+      lando: "^4",
       primary: "appserver",
       services: {
         appserver: {

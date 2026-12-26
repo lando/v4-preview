@@ -101,7 +101,7 @@ interface ProjectEventStep {
   readonly step: EventStep;
 }
 
-/** The scripts a `task:` or `command:` step can run, broken ones included: they still hold their name. */
+/** The scripts a `task:` or `lando:` step can run, broken ones included: they still hold their name. */
 const scriptTargets = (inspection: BunShellScriptInspection): TargetScope["scripts"] => {
   if (inspection.problems.some((problem) => problem.io === true)) return undefined;
   return new Map<string, TaskTarget>([
@@ -285,7 +285,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
     const hidden = text.ignorable && leaf.ignoreError;
     const path = [...at, ...relative];
     // Missing input has no line of its own, so it is located at what should hold it.
-    const source = [path, path.slice(0, -1), [...at, "command"]]
+    const source = [path, path.slice(0, -1), [...at, "lando"]]
       .map((candidate) => getLandofileValueSource(scope.provenance, candidate))
       .find((candidate) => candidate !== undefined);
     return [
@@ -303,7 +303,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
   };
   const issue = (
     reason: TargetReason,
-    field: "task" | "command",
+    field: "task" | "lando",
     target: string,
     text: Parameters<typeof issueAt>[3],
   ) => issueAt(reason, [field], target, { ...text, message: ` ${text.message}` });
@@ -311,7 +311,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
     findings.flatMap(({ reason, path, target, message, suggestion }) =>
       issueAt(reason, path, target, { message: `: ${message}`, suggestion, ignorable, doubt }),
     );
-  const needsApproval = (field: "task" | "command", target: string, label: string): TargetIssue[] =>
+  const needsApproval = (field: "task" | "lando", target: string, label: string): TargetIssue[] =>
     !literal("flags") || ("flags" in step && step.flags?.yes === true)
       ? []
       : issue("needs-yes", field, target, {
@@ -321,7 +321,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
         });
   /** A known task or script the run still refuses. */
   const refused = (
-    field: "task" | "command",
+    field: "task" | "lando",
     target: string,
     { kind, name, known }: NonNullable<ReturnType<typeof taskTarget>>,
   ): TargetIssue[] => {
@@ -385,7 +385,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
     }
     case "command": {
       const { command } = leaf;
-      if (!literal("command")) return [];
+      if (!literal("lando")) return [];
       const sites = scope.sites
         .filter(({ path }) => at.every((part, position) => path[position] === part))
         .map(({ path, template }) => ({ path: path.slice(at.length), template }));
@@ -398,7 +398,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
       };
       const refusal = eventCommandRefusal(command, builtInEventCommands());
       if (refusal !== undefined)
-        return issue("refused-command", "command", command, {
+        return issue("refused-command", "lando", command, {
           message: `names command ${command}, which an event step cannot run. ${refusal.message}`,
           suggestion: refusal.remediation,
           ignorable: waits,
@@ -421,7 +421,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
         if (reenteredEvent({ command, flags: leaf.flags, tasks: scope.tasks }, [event]) !== undefined)
           return [
             ...refusedInput,
-            ...issue("refused-command", "command", command, {
+            ...issue("refused-command", "lando", command, {
               message: `runs ${command}, which starts ${event} again, so the step fails.`,
               suggestion: REENTRY_REMEDIATION,
               ignorable: false,
@@ -437,7 +437,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
               ? taskInputFindings(known.name, scope.tasks[known.name] ?? {}, leaf)
               : [];
           return [
-            ...(refusesConsent(found) ? [] : refused("command", command, known)),
+            ...(refusesConsent(found) ? [] : refused("lando", command, known)),
             // The run reads a task's input only when it reaches the step.
             ...inputIssues(found, true),
           ];
@@ -446,7 +446,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
         return [
           ...refusedInput,
           ...(asks.has(command) && (lastSeen || !refusesConsent(inputFindings))
-            ? needsApproval("command", command, `${command}, which is destructive,`)
+            ? needsApproval("lando", command, `${command}, which is destructive,`)
             : []),
         ];
       }
@@ -454,7 +454,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
       if (command.startsWith("app:") && (!scope.tasksComplete || scope.scripts === undefined)) return [];
       const close = closestEventCommands(command, claims);
       const off = command.startsWith("app:") && skippedTask(command.slice("app:".length));
-      return issue("unknown-command", "command", command, {
+      return issue("unknown-command", "lando", command, {
         message: `names command ${command}, but Lando has no command with that id.${off ? ` ${variantText.message}` : ""}`,
         suggestion: off
           ? variantText.suggestion

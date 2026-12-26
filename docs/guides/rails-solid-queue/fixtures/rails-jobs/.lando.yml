@@ -1,17 +1,17 @@
 # yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json
+lando: "^4"
 name: rails-jobs
 recipe:
   id: rails
   options:
     database: postgres
   producer:
-    contentDigest: sha256:502e65b823d7e12e4b13ee1d6c0f5d42ebf497e8183578e1be5b0e91536a31a1
+    contentDigest: sha256:d56b7de996d46b0a98ab1d9550b4173c30f169d5b10d934b0fdd4e28edd23a77
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-rails"
     recipeId: rails
     sourceKind: bundled
   version: 0.1.0
-runtime: 4
 services:
   cache:
     type: redis

@@ -1,5 +1,4 @@
 name: backdrop-dev
-runtime: 4
 services:
   appserver:
     type: php:8.3

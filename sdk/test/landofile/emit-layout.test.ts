@@ -13,10 +13,9 @@ test("authored keys lead in their order and added keys fill in around them", () 
     name: "orchard",
     primary: "web",
     recipe: { id: "lamp", options: { webroot: "web", php: "8.3" } },
-    runtime: 4,
     variants: [{ when: "x", config: {} }],
     services: {
-      web: { type: "php", ports: ["80"], depends_on: { zed: {}, alpha: {} }, api: 4, build: { app: ["x"] } },
+      web: { type: "php", ports: ["80"], depends_on: { zed: {}, alpha: {} }, build: { app: ["x"] } },
     },
     tooling: { run: { cmd: "x", flags: { zed: { boolean: true }, alpha: { boolean: true } } } },
     events: { "post-start": ["one"] },
@@ -40,7 +39,6 @@ test("authored keys lead in their order and added keys fill in around them", () 
   expect(emitLandofileYaml(value, { sortKeys: true, compactLists: true, layout })).toBe(`# Header
 
 primary: web
-runtime: 4
 recipe:
   id: lamp
   options:
@@ -62,7 +60,6 @@ tooling:
 services:
   web:
     type: php
-    api: 4
     depends_on:
       zed: {}
       alpha: {}

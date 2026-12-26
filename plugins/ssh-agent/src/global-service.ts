@@ -22,7 +22,6 @@ const createSshAgentServiceConfig = (paths: LandoPaths, hasHostKeys: boolean): S
   // provider delivers the agent through its shared runtime volume instead.
   const publishesHostSocket = paths.platform !== "win32";
   return Schema.decodeUnknownSync(ServiceConfig)({
-    api: 4,
     type: "compose",
     appMount: false,
     image: "alpine:3.20",

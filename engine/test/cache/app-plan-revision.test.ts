@@ -23,7 +23,7 @@ import { CORE_VERSION } from "../../src/version.ts";
 const runtimeLandofileInput = {
   hostProvider: "lando",
   appRoot: "/workspace/runtime-key",
-  landofile: { name: "runtime-key", runtime: 4 as const },
+  landofile: { name: "runtime-key" },
   pluginManifests: [],
 };
 
@@ -203,7 +203,7 @@ test("includes the canonical fingerprint revision in the app-plan cache key", ()
   const input = {
     hostProvider: "lando",
     appRoot: "/workspace/revision-key",
-    landofile: { name: "revision-key", runtime: 4 as const },
+    landofile: { name: "revision-key" },
     pluginManifests: [],
   };
 
@@ -221,7 +221,7 @@ test("changes the app-plan cache key when env-file content or resolved path chan
   const input = {
     hostProvider: "lando",
     appRoot: "/workspace/env-key",
-    landofile: { name: "env-key", runtime: 4 as const },
+    landofile: { name: "env-key" },
     pluginManifests: [],
   };
 

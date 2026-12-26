@@ -52,7 +52,6 @@ describe("bundled global services on bundled providers", () => {
         });
         const landofile = Schema.encodeSync(LandofileShape)({
           name: "global",
-          runtime: 4,
           provider: providerId,
           services,
         });

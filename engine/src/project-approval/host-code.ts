@@ -145,7 +145,7 @@ export const taskGrant = ({ targets, shownSites, locate }: HostCode, name: strin
  * The approval of one authored event step. A file outside the project or an app folder that the step names
  * literally is part of what is approved, so a link that points somewhere else needs a new approval.
  * `declared` is the step as it is written, when it is not a valid one. `reached` is set for a hook that is
- * asked about because a `command:` step runs its task.
+ * asked about because a `lando:` step runs its task.
  */
 export const eventGrant = (
   { targets, shownSites, locate }: HostCode,

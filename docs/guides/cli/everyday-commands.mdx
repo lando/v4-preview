@@ -200,7 +200,7 @@ The operating system releases a lock when the command holding it exits, even if 
 
 User apps share a mutation lock by canonical (realpath) app root, so changing `name:` in the same folder does not bypass a running command's lock. Scratch apps use their id plus canonical root because they can share a user app's folder. If you move the app directory while a mutate is running, a command against the new path sees a different key and does not wait on the first lock.
 
-A `lando` command that a running mutation starts for the same app, such as a child `lando` launched from an [event step](../landofile/events.mdx), fails right away instead of waiting on its parent, which can't finish until the child does. Run that mutation after the parent finishes. In-process `command:` steps and SDK calls run inside the parent command and reuse its lock.
+A `lando` command that a running mutation starts for the same app, such as a child `lando` launched from an [event step](../landofile/events.mdx), fails right away instead of waiting on its parent, which can't finish until the child does. Run that mutation after the parent finishes. In-process `lando:` steps and SDK calls run inside the parent command and reuse its lock.
 
 ## Fix a runtime that stops answering
 

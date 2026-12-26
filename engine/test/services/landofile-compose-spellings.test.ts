@@ -36,7 +36,6 @@ describe("LandofileService layer — Compose service spellings", () => {
         dir,
         [
           "name: composeapp",
-          "runtime: 4",
           "services:",
           "  web:",
           "    image: node:lts",
@@ -73,7 +72,6 @@ describe("LandofileService layer — Compose service spellings", () => {
         dir,
         [
           "name: composeapp",
-          "runtime: 4",
           "services:",
           "  web:",
           "    image: node:lts",
@@ -102,7 +100,6 @@ describe("LandofileService layer — Compose service spellings", () => {
         dir,
         [
           "name: composeapp",
-          "runtime: 4",
           "services:",
           "  disabled:",
           "    image: node:lts",
@@ -150,7 +147,7 @@ describe("LandofileService layer — Compose service spellings", () => {
     await withTempCwd(async (dir) => {
       await write(
         dir,
-        "name: mixed\nruntime: 4\nservices:\n  web:\n    image: node:lts\n    healthcheck:\n      interval: 30s\n      intervalSeconds: 12\n",
+        "name: mixed\nservices:\n  web:\n    image: node:lts\n    healthcheck:\n      interval: 30s\n      intervalSeconds: 12\n",
       );
       process.chdir(dir);
 
@@ -176,7 +173,6 @@ describe("LandofileService layer — Compose service spellings", () => {
         dir,
         [
           "name: composeapp",
-          "runtime: 4",
           "services:",
           "  web:",
           "    image: node:lts",

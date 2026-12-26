@@ -45,7 +45,7 @@ export const withApp = async (yaml: string, run: (app: App) => Promise<void>) =>
     makeTestStateStore().layer,
   );
   try {
-    await writeFile(file, `name: secretfiles\nruntime: 4\n${yaml}`);
+    await writeFile(file, `name: secretfiles\n${yaml}`);
     await run({
       root,
       plan: (capabilities = {}) =>

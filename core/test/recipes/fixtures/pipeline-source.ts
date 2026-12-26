@@ -8,7 +8,7 @@ export const pipelineSourceFixture = async (root: string, patch: Record<string, 
   await Bun.write(join(root, "asset"), "isolated = true\n");
   const source = {
     ...testSource,
-    config: { runtime: 4, services: { app: { type: "php:{{ recipe.php }}", webroot: "web" } } },
+    config: { lando: "^4", services: { app: { type: "php:{{ recipe.php }}", webroot: "web" } } },
     files: [{ src: "asset", dest: "config/isolated.conf" }],
     messages: [{ text: "ready" }],
     ...patch,

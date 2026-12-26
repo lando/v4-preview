@@ -139,7 +139,7 @@ test("remote results mask registered values under non-secret config keys", async
   const root = await mkdtemp(join(tmpdir(), "lando-remote-redaction-"));
   const secret = "remote-registered-canary";
   try {
-    await Bun.write(join(root, ".lando.yml"), "name: redaction\nruntime: 4\nservices: {}\n");
+    await Bun.write(join(root, ".lando.yml"), "name: redaction\nservices: {}\n");
     const redaction = makeRedactionService();
     await Effect.runPromise(redaction.registerValues([secret]));
     // When

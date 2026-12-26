@@ -85,7 +85,6 @@ for (const provider of providers) {
             join(root, ".lando.yml"),
             [
               `name: ${name}`,
-              "runtime: 4",
               `provider: ${provider.id}`,
               "agentEnv:",
               "  enabled: false",

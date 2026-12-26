@@ -1,6 +1,5 @@
 # lando-lint: expect-invalid unsafe uploadDirs interpolation must fail native authoring validation
 name: nginx-upload-dirs-inject
-runtime: 4
 services:
   web:
     type: nginx

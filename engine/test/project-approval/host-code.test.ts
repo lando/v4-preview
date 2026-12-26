@@ -82,7 +82,7 @@ describe("projectHostCodeGrants", () => {
     const [changedTask, sameStep] = await digests(
       base.replace("echo deploy", "echo changed") + event("task: deploy"),
     );
-    const [sameTask, changedStep] = await digests(base + event("command: app:deploy"));
+    const [sameTask, changedStep] = await digests(base + event("lando: app:deploy"));
     expect([changedTask === task, sameStep === step]).toEqual([false, true]);
     expect([sameTask === task, changedStep === step]).toEqual([true, false]);
   });
@@ -103,23 +103,23 @@ describe("projectHostCodeGrants", () => {
 
   test("a command needs a grant for a file outside the project or data the app does not own", async () => {
     for (const [step, asks] of [
-      ["command: db:import\n      args:\n        file: dumps/shop.sql.gz", false],
-      ["command: db:import\n      args:\n        file: ../other/shop.sql", true],
-      ["command: db:import\n      args:\n        file: /home/me/shop.sql", true],
-      ["command: db:import\n      args:\n        file: ~/shop.sql", true],
-      ['command: db:import\n      args:\n        file: "{{ env.DUMP }}"', true],
-      ["command: db:seed\n      args:\n        file: shop.sql", false],
-      ["command: db:seed\n      flags:\n        from-app: other", true],
-      ["command: db:import\n      args:\n        file: D:shop.sql", true],
-      ["command: db:export\n      args:\n        file: shop.sql", false],
+      ["lando: db:import\n      args:\n        file: dumps/shop.sql.gz", false],
+      ["lando: db:import\n      args:\n        file: ../other/shop.sql", true],
+      ["lando: db:import\n      args:\n        file: /home/me/shop.sql", true],
+      ["lando: db:import\n      args:\n        file: ~/shop.sql", true],
+      ['lando: db:import\n      args:\n        file: "{{ env.DUMP }}"', true],
+      ["lando: db:seed\n      args:\n        file: shop.sql", false],
+      ["lando: db:seed\n      flags:\n        from-app: other", true],
+      ["lando: db:import\n      args:\n        file: D:shop.sql", true],
+      ["lando: db:export\n      args:\n        file: shop.sql", false],
       [
-        "command: db:export\n      args:\n        file: /home/me/.profile\n      flags:\n        yes: true",
+        "lando: db:export\n      args:\n        file: /home/me/.profile\n      flags:\n        yes: true",
         true,
       ],
-      ["command: app:destroy", false],
-      ["command: app:destroy\n      flags:\n        root: /home/me/old", true],
-      ["command: db:snapshots:prune\n      flags:\n        keep-latest: 3", false],
-      ["command: db:snapshots:prune\n      flags:\n        from-app: other", true],
+      ["lando: app:destroy", false],
+      ["lando: app:destroy\n      flags:\n        root: /home/me/old", true],
+      ["lando: db:snapshots:prune\n      flags:\n        keep-latest: 3", false],
+      ["lando: db:snapshots:prune\n      flags:\n        from-app: other", true],
     ] as const)
       expect((await scopes(base + event(step))).includes("event:post-start"), step).toBe(asks);
   });
@@ -200,12 +200,12 @@ events:
       service: ":host"
   post-start:
     - task: inside
-    - command: app:inside
+    - lando: app:inside
     - task: outside
-    - command: app:outside
-    - command: app:greet
-    - command: app:from-a-plugin
-    - command: app:nobody-has-this
+    - lando: app:outside
+    - lando: app:greet
+    - lando: app:from-a-plugin
+    - lando: app:nobody-has-this
 `,
       );
       const store = makeTestStateStore().service;
@@ -231,12 +231,12 @@ events:
                 ignoreError: false,
               };
               const leaf =
-                step.command === undefined
+                step.lando === undefined
                   ? { ...base, kind: "task" as const, task: String(step.task), vars: {} }
                   : {
                       ...base,
                       kind: "command" as const,
-                      command: step.command,
+                      command: step.lando,
                       flags: {},
                       args: {},
                       raw: [],

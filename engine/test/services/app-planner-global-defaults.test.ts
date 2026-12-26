@@ -50,7 +50,6 @@ const composeLandofile = (
 ) =>
   Schema.decodeUnknownSync(LandofileShape)({
     name,
-    runtime: 4,
     services: {
       app: {
         type: "compose",

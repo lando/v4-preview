@@ -259,7 +259,7 @@ describe("solr ServiceType", () => {
     expect(plan.environment).toMatchObject({ EXTRA_VAR: "extra" });
   });
 
-  test("cores without config.dir use precreation without a config overlay", async () => {
+  test("cores without configFiles.dir use precreation without a config overlay", async () => {
     const plan = await planSolrService({ type: "solr", cores: ["a", "b"] });
 
     expect(plan.command).toEqual([
@@ -274,10 +274,10 @@ describe("solr ServiceType", () => {
     expect(plan.mounts.some((m) => String(m.target) === SOLR_CONFIG_TARGET)).toBe(false);
   });
 
-  test("config.dir mounts the app-relative directory read-only at SOLR_CONFIG_TARGET", async () => {
+  test("configFiles.dir mounts the app-relative directory read-only at SOLR_CONFIG_TARGET", async () => {
     const plan = await planSolrService({
       type: "solr",
-      config: { dir: "solr/conf" },
+      configFiles: { dir: "solr/conf" },
     });
 
     expect(plan.mounts).toContainEqual({
@@ -292,11 +292,11 @@ describe("solr ServiceType", () => {
     expect(plan.command).toEqual(["solr-foreground", "-p", "8983"]);
   });
 
-  test("config.dir with cores copies conf into each core before solr-foreground", async () => {
+  test("configFiles.dir with cores copies conf into each core before solr-foreground", async () => {
     const plan = await planSolrService({
       type: "solr",
       cores: ["a", "b"],
-      config: { dir: "solr/conf" },
+      configFiles: { dir: "solr/conf" },
     });
 
     expect(plan.mounts).toContainEqual({
@@ -319,12 +319,12 @@ describe("solr ServiceType", () => {
     ]);
   });
 
-  test("authored command wins even when config.dir is set", async () => {
+  test("authored command wins even when configFiles.dir is set", async () => {
     const plan = await planSolrService({
       type: "solr",
       image: "solr:10",
       cores: ["mycore"],
-      config: { dir: "solr/conf" },
+      configFiles: { dir: "solr/conf" },
       command: ["solr-foreground", "-p", "8983"],
     });
 

@@ -283,10 +283,10 @@ describe("postgres ServiceType", () => {
     ]);
   });
 
-  test("mounts config.server read-only and passes config_file when no authored command", async () => {
+  test("mounts configFiles.server read-only and passes config_file when no authored command", async () => {
     const plan = await planPostgres({
       type: "postgres",
-      config: { server: "config/postgresql.conf" },
+      configFiles: { server: "config/postgresql.conf" },
     });
 
     expect(plan.mounts).toContainEqual({
@@ -307,11 +307,11 @@ describe("postgres ServiceType", () => {
     ]);
   });
 
-  test("keeps an authored port ahead of config.server, with conf between them", async () => {
+  test("keeps an authored port ahead of configFiles.server, with conf between them", async () => {
     const plan = await planPostgres({
       type: "postgres",
       port: 5433,
-      config: { server: "config/postgresql.conf" },
+      configFiles: { server: "config/postgresql.conf" },
       conf: { max_connections: 50 },
     });
 
@@ -333,10 +333,10 @@ describe("postgres ServiceType", () => {
     }
   });
 
-  test("mounts config.server but keeps an authored command", async () => {
+  test("mounts configFiles.server but keeps an authored command", async () => {
     const plan = await planPostgres({
       type: "postgres",
-      config: { server: "config/postgresql.conf" },
+      configFiles: { server: "config/postgresql.conf" },
       command: ["postgres", "-c", "max_connections=200"],
     });
 

@@ -18,7 +18,6 @@ const plan = (web: Partial<typeof ServiceConfig.Encoded>, root: string = process
       literalTestLandofile(
         Schema.decodeUnknownSync(LandofileShape)({
           name: "git-trust",
-          runtime: 4,
           services: {
             web: { type: "compose", image: "alpine:3.22", home: false, appMount: { target: "/srv" }, ...web },
           },

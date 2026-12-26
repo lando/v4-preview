@@ -37,7 +37,7 @@ const load = (root: string, folderName?: string) =>
     ),
   );
 
-const unnamed = "runtime: 4\n";
+const unnamed = 'lando: "^4"\n';
 const resolution = makeUserAppResolution({ assertVersionConstraint: () => Effect.void });
 
 describe("the name of an app whose Landofile sets none", () => {

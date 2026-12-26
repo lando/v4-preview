@@ -19,10 +19,9 @@ const withTempCwd = async (run: (root: string) => Promise<void>) => {
   const previous = process.cwd();
   try {
     process.chdir(root);
-    await writeFile(join(root, ".lando.yml"), "name: merge-seam\nruntime: 4\n");
+    await writeFile(join(root, ".lando.yml"), "name: merge-seam\n");
     await writeFile(join(root, ".nvmrc"), "22.11.0\n");
     await writeFile(join(root, "server.conf"), "listen 80;\n");
-    await mkdir(join(root, "conf"));
     await run(root);
   } finally {
     process.chdir(previous);
@@ -33,14 +32,11 @@ const withTempCwd = async (run: (root: string) => Promise<void>) => {
 const planBoth = () => {
   const landofile: LandofileShape = {
     name: "merge-seam",
-    runtime: 4,
     services: {
       [ServiceName.make("web")]: { type: "node" },
       [ServiceName.make("db")]: {
-        type: "compose",
-        image: "postgres:16",
-        home: false,
-        config: { server: "server.conf", dir: "conf" },
+        type: "postgres",
+        configFiles: { server: "server.conf" },
       },
     },
   };
@@ -94,7 +90,7 @@ test("keeps Node project-file fingerprints and catalog config sources in one cac
         { path: "package.json", present: false },
         { path: ".yarnrc.yml", present: false },
       ]);
-      expect(db?.configSourceInputs?.map((source) => source.key).sort()).toEqual(["dir", "server"]);
+      expect(db?.configSourceInputs?.map((source) => source.key)).toEqual(["server"]);
     } finally {
       keys.mockRestore();
     }
@@ -110,7 +106,6 @@ test("attributes a Node inference conflict to the project file that caused it", 
       Effect.result(
         planLandofile({
           name: "conflict",
-          runtime: 4,
           services: { [ServiceName.make("web")]: { type: "node" } },
         }),
       ),
@@ -140,7 +135,6 @@ test("attributes a nested packageRoot conflict to the nested project file", () =
       Effect.result(
         planLandofile({
           name: "nested-conflict",
-          runtime: 4,
           services: { [ServiceName.make("web")]: { type: "node", packageRoot: "apps/web" } },
         }),
       ),

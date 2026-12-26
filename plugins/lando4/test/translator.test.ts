@@ -22,7 +22,7 @@ describe("lando4 translator identity", () => {
     expect(output?.sourceIds).toEqual([ConfigTranslateSourceId.make(".lando.yml")]);
     expect<unknown>(output?.fragment).toEqual({
       name: "myapp",
-      runtime: 4,
+      lando: "^4",
       services: { web: { type: "lando", port: "{{ env.PORT }}" } },
     });
   });

@@ -21,7 +21,6 @@ const planAppMount = async (appMount: { readonly includes: string[]; readonly ex
   try {
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "shadowapp",
-      runtime: 4,
       services: {
         web: { type: "compose", image: "alpine", home: false, appMount: { target: "/app", ...appMount } },
       },
@@ -154,7 +153,6 @@ test.each(["gitfile", "directory", "file", "directory-link", "file-link", "file-
       const effectiveExclude = kind === "file-parent" ? `${exclude}/child` : exclude;
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "shadowapp",
-        runtime: 4,
         services: {
           web: {
             type: "compose",
@@ -233,7 +231,6 @@ test("invalidates cached Git mounts when .git changes between directory and gitf
     const landofile = literalTestLandofile(
       Schema.decodeUnknownSync(LandofileShape)({
         name: "shadowapp",
-        runtime: 4,
         services: { web: { type: "compose", image: "alpine", home: false } },
       }),
       appRoot,

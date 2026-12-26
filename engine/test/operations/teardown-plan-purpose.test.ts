@@ -9,7 +9,6 @@ import { emptySnapshotsLayer } from "./data-mover-support.ts";
 import { makeExistingPlanHarness, supervisedStopDocument } from "./existing-plan-purpose-support.ts";
 
 const yaml = `name: teardown-existing
-runtime: 4
 services:
   app:
     type: python:3.12

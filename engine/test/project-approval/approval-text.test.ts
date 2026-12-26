@@ -188,16 +188,16 @@ events:
     - task: deploy
       vars:
         tag: v1
-    - command: app:deploy
+    - lando: app:deploy
       flags:
         to: prod
       raw: ["x; y"]
-    - command: app:seed
+    - lando: app:seed
     - for:
         matrix:
           a: [loop, rawt]
           b: ["{{ app.name }}"]
-      command: "app:{{ item.a }}"
+      lando: "app:{{ item.a }}"
   pre-deploy:
     - cmd: echo hook
       service: ":host"
@@ -569,7 +569,7 @@ events:
   post-start:
     - cmd: echo {{ services.db.creds.user }} {{ services.db.creds.password }}
       service: ":host"
-    - command: app:go
+    - lando: app:go
 `,
   );
   const lint = await Effect.runPromise(

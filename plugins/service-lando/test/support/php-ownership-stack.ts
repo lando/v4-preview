@@ -68,7 +68,6 @@ export const planOwnershipFixture = Effect.fn("ServiceOwnership.plan")(function*
 ) {
   const authored = Schema.decodeUnknownSync(LandofileShape)({
     name: fixture.id,
-    runtime: 4,
     provider: "lando",
     router: { enabled: false },
     services: fixture.services,

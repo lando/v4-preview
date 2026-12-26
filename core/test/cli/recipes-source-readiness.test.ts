@@ -33,7 +33,7 @@ const fixture = async (tail = "") => {
   roots.push(root);
   const source = join(root, "small");
   await mkdir(source);
-  const yaml = `id: small\ntitle: Small\ndescription: Authored source\nversion: 1.0.0\nconfig:\n  runtime: 4\n  services:\n    app:\n      type: lando\n      image: alpine:3.21\n${tail}`;
+  const yaml = `id: small\ntitle: Small\ndescription: Authored source\nversion: 1.0.0\nconfig:\n  services:\n    app:\n      type: lando\n      image: alpine:3.21\n${tail}`;
   await Bun.write(join(source, "recipe.yml"), yaml);
   return { root, source, yaml };
 };
@@ -104,7 +104,7 @@ test("static and factory TypeScript inspect as ineligible for history and initia
     join(f.source, "recipe.ts"),
     `import { defineRecipe } from "@lando/sdk/schema";
 let calls = 0;
-export default defineRecipe(() => ({ id: "small", title: "Small", description: "Factory", version: "1.0.0", config: { runtime: 4, services: { app: { type: "lando", image: "alpine:" + ++calls } } } }));`,
+export default defineRecipe(() => ({ id: "small", title: "Small", description: "Factory", version: "1.0.0", config: { services: { app: { type: "lando", image: "alpine:" + ++calls } } } }));`,
   );
   // When
   const validation = await run(["meta", "recipes", "validate", f.source, "--trust"], f.root);

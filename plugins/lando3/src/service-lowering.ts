@@ -36,6 +36,7 @@ import { type DocumentLoweringContext, makeReport } from "./lowering-report.ts";
 import { decodeLando3Landofile } from "./model.ts";
 import { slugifyAppName } from "./naming.ts";
 import type { RecipePrefixFacts } from "./recipe-prefix-facts.ts";
+import { replacesImage } from "./service-config-mount.ts";
 import { unsupportedServiceKey } from "./service-diagnostics.ts";
 
 export interface LoweredServicePrefix {
@@ -81,6 +82,9 @@ export const lowerServiceViews = (
   // Views accumulate, and a later file can add the task an event brackets or the service a route names,
   // so only the last view decides.
   let unmatched: ConfigTranslateDiagnostic[] = [];
+  const complete = mergedToPlain(folded.at(-1)?.merged);
+  const finalServices =
+    hasPlainObjectPrototype(complete) && hasPlainObjectPrototype(complete.services) ? complete.services : {};
   for (const view of folded) {
     const doc = mergedToPlain(view.merged);
     const fallbackSourceId = view.sourceIds.at(-1);
@@ -129,6 +133,7 @@ export const lowerServiceViews = (
         serviceName,
         ...(inheritedService === undefined ? {} : { inherited: inheritedService }),
         ...(frontend === undefined ? {} : { inheritedNginxFrontend: frontend }),
+        hasOwnImage: replacesImage(finalServices[serviceName], inheritedService),
         appSlug,
         keyPath: ["services", serviceName],
         fallbackSourceId,

@@ -59,7 +59,6 @@ describe("Compose project field capabilities", () => {
     const extension = { nested: [1, "two", { enabled: true }] } as const;
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "project-fields",
-      runtime: 4,
       configs,
       "x-project": extension,
       services: { web: { image: "node:lts", home: false } },
@@ -86,7 +85,6 @@ describe("Compose project field capabilities", () => {
     // Given
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "configs-field",
-      runtime: 4,
       configs: { app: { file: "./configs.txt" } },
       services: { web: { image: "node:lts", home: false } },
     });
@@ -120,7 +118,6 @@ describe("Compose project field capabilities", () => {
     const extension = { nested: { enabled: true } } as const;
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "project-extension",
-      runtime: 4,
       "x-project": extension,
       services: { web: { image: "node:lts", home: false } },
     });

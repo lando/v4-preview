@@ -267,8 +267,8 @@ test.each([false, true])(
     // Given post-stop and post-destroy commands, the first of which crashes
     const state = makeTestStateStore();
     const hooked = withAuthoredProjectEvents(appliedPlan, {
-      "post-stop": [{ command: "app:info" }],
-      "post-destroy": [{ command: "app:logs" }],
+      "post-stop": [{ lando: "app:info" }],
+      "post-destroy": [{ lando: "app:logs" }],
     });
     const harness = makeAppliedHarness({
       plannedApp: hooked,

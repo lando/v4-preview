@@ -140,7 +140,7 @@ describe("resolveLandofileIncludes", () => {
     expect(error).toMatchObject({
       _tag: "LandofileIncludeError",
       kind: "forbidden-field",
-      remediation: expect.stringContaining("Remove top-level name:, runtime:, and recipe:"),
+      remediation: expect.stringContaining("Remove top-level name: and recipe:"),
     });
     expect(error.message).toContain("recipe:");
   });

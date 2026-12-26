@@ -36,8 +36,8 @@ const makeApp = (
   options: { readonly locked?: boolean } = {},
 ) => {
   const hooked = withAuthoredProjectEvents(plan, {
-    "post-stop": [{ command: postStop }],
-    "post-destroy": [{ command: postDestroy }],
+    "post-stop": [{ lando: postStop }],
+    "post-destroy": [{ lando: postDestroy }],
   });
   const state = makeTestStateStore();
   const harness = makeHarness({

@@ -80,7 +80,7 @@ const appAt = (root: AbsolutePath): AppPlan =>
 
 /** A target whose post-stop hook invokes a command, so a test decides how that command ends. */
 const postStopTarget = () => {
-  const hooked = withAuthoredProjectEvents(plan, { "post-stop": [{ command: "app:info" }] });
+  const hooked = withAuthoredProjectEvents(plan, { "post-stop": [{ lando: "app:info" }] });
   return {
     plan: hooked,
     root: hooked.root,

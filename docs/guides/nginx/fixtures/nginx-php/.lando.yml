@@ -1,5 +1,4 @@
 name: nginx-php
-runtime: 4
 services:
   web:
     type: nginx

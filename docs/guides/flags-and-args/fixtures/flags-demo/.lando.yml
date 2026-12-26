@@ -1,5 +1,4 @@
 name: flags-and-args-demo
-runtime: 4
 primary: web
 services:
   web:

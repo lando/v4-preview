@@ -65,7 +65,6 @@ const landofile = (parts: LandofileParts = {}): string => {
   return [
     "name: explain-demo",
     recipeBlock,
-    "runtime: 4",
     "services:",
     `  ${service}:`,
     '    composer: "{{ recipe.composer }}"',
@@ -383,7 +382,7 @@ describe("appConfigExplain", () => {
   });
 
   it("blocks a Landofile with no recipe provenance", async () => {
-    await withApp("name: plain\nruntime: 4\n", async (cwd) => {
+    await withApp("name: plain\n", async (cwd) => {
       const result = await explain(cwd);
       expect(result.form).toBe("absent");
       expect(blockedReason(result)).toBe("no-recipe");

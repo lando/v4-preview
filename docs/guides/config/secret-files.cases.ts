@@ -29,7 +29,6 @@ const REPORT = `for file in /run/secrets/API_KEY /etc/app/dsn /run/secrets/tls/c
 done`;
 
 const landofile = `name: ${APP}
-runtime: 4
 primary: web
 secrets:
   dsn:
@@ -85,7 +84,6 @@ const ROTATION_APP = "rotated-secret-live";
 const FIRST_TOKEN = "first-rotated-token-canary";
 const SECOND_TOKEN = "second-rotated-token-canary";
 const rotationLandofile = `name: ${ROTATION_APP}
-runtime: 4
 primary: printer
 secrets:
   token:
@@ -333,7 +331,6 @@ export const cases: readonly GuideCase[] = [
           Bun.write(
             join(context.testDir, ".lando.yml"),
             `name: secret-file-covered
-runtime: 4
 services:
   web:
     type: node:22
@@ -361,7 +358,6 @@ services:
           Bun.write(
             join(context.testDir, ".lando.yml"),
             `name: secret-with-text
-runtime: 4
 services:
   web:
     type: node:22

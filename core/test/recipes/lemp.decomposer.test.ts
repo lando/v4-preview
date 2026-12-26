@@ -31,7 +31,7 @@ const decomposer = lempDecomposer({
   },
 });
 const authoring = {
-  runtime: 4,
+  lando: "^4",
   primary: "appserver",
   services: {
     web: {

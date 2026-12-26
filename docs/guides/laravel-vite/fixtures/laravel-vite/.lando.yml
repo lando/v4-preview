@@ -1,4 +1,5 @@
 # yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json
+lando: "^4"
 name: laravel-vite
 primary: appserver
 recipe:
@@ -12,13 +13,12 @@ recipe:
     webroot: public
     worker: false
   producer:
-    contentDigest: sha256:23b5b1c4addd27d34a4a83f8c4942e6ccb1c961e211012ac4625e71eb536cdce
+    contentDigest: sha256:1c9d46c473398043ffcdef26f6f537771e0a81f8b0fc20c25c19484637e25add
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-laravel"
     recipeId: laravel
     sourceKind: bundled
   version: 0.1.0
-runtime: 4
 services:
   appserver:
     allowOverride: true

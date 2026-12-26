@@ -649,7 +649,6 @@ const surfaces: ReadonlyArray<{
           },
           landofile: {
             name: "global",
-            runtime: 4,
             services: { [ServiceName.make("proxy")]: { type: "traefik" } },
           },
         },
@@ -672,7 +671,7 @@ const surfaces: ReadonlyArray<{
             distLandofile: AbsolutePath.make("/tmp/data/global/.lando.dist.yml"),
             userLandofile: AbsolutePath.make("/tmp/data/global/.lando.yml"),
           },
-          landofile: { name: "global", runtime: 4, services: {} },
+          landofile: { name: "global", services: {} },
         },
         "table",
         ctx,
@@ -1622,7 +1621,6 @@ describe("custom Renderer plugin UiDocument delivery", () => {
       },
       landofile: {
         name: "global",
-        runtime: 4 as const,
         services: { [ServiceName.make("proxy")]: { type: "traefik", environment: { API_TOKEN: secret } } },
       },
     };

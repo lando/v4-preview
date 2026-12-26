@@ -36,7 +36,7 @@ const alternate = {
 const validInput: RecipeDecomposeInput = { producer: laravelProducer, options: defaults, secrets: {} };
 const decomposer = laravelDecomposer({ redactor: createStandaloneRedactor("secrets") });
 const expected = {
-  runtime: 4,
+  lando: "^4",
   primary: "appserver",
   services: {
     appserver: {

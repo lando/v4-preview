@@ -6,7 +6,8 @@ export const ACQUISITION_KEYS = ["includes", "lando"] as const;
 
 const AcquisitionShape = Schema.Struct({
   includes: LandofileShape.schema.fields.includes,
-  lando: Schema.optionalKey(Schema.String),
+  // The range itself is checked once expressions are resolved.
+  lando: Schema.optionalKey(Schema.String.annotate({ expected: 'a quoted version range such as "^4"' })),
 });
 const strict = { onExcessProperty: "error", errors: "all" } as const;
 export const decodeIncludeAcquisition = Schema.decodeUnknownResult(AcquisitionShape, strict);

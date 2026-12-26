@@ -54,7 +54,7 @@ describe("eleventy decomposition", () => {
       options: {},
     });
     expect(authoringOf(defaults)).toEqual({
-      runtime: 4,
+      lando: "^4",
       primary: "builder",
       services: {
         builder: {
@@ -79,7 +79,7 @@ describe("eleventy decomposition", () => {
       },
     });
     expect<unknown>(result.fragment).toEqual({
-      runtime: 4,
+      lando: "^4",
       recipe: result.provenance,
       ...authoringOf(defaults),
     });

@@ -17,6 +17,9 @@ export const ServiceFeatureValidationResult = Schema.Struct({
       "xhprof",
       "allowOverride",
       "framework",
+      "configFiles.server",
+      "configFiles.dir",
+      "configFiles.php",
     ]),
   ).annotate({
     description: "Effective service fields this feature validates and actually represents in its intent.",

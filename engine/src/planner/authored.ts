@@ -42,6 +42,7 @@ import { appendExtraArgs } from "./extra-args.ts";
 import { serviceHomeIntent } from "./home.ts";
 import { servicePullPolicy } from "./pull-policy.ts";
 import { validateAuthoredProviderExtensions } from "./reserved-extensions.ts";
+import { withPhpConfigIdentity } from "./service-config-files.ts";
 import { type PlannedServiceDraft, type ResolvedService, servicePlanError } from "./service-types.ts";
 import { plannedContainerDestination } from "./storage.ts";
 
@@ -218,10 +219,11 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
       process: composition.plan,
       launcher: composition.extraArgsLauncher,
     });
-    const processPlan =
-      extraArgsProcess === undefined
-        ? composition.plan
-        : { ...composition.plan, command: extraArgsProcess.command };
+    const processPlan = {
+      ...composition.plan,
+      ...(extraArgsProcess === undefined ? {} : { command: extraArgsProcess.command }),
+      mounts: withPhpConfigIdentity(composition.plan.mounts, configSourceInputs, appRoot),
+    };
     const authoredServicePlanWithoutLabels = applyAuthoredDependencies(
       yield* applyAuthoredSqlite(applyAuthoredHealthcheck(processPlan, service), service, appRoot),
       service,
@@ -246,7 +248,7 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
       ) &&
       service.command === undefined &&
       service.entrypoint === undefined &&
-      service.config === undefined &&
+      service.configFiles === undefined &&
       service.build === undefined &&
       extraArgsProcess === undefined &&
       !service.storage?.length &&
@@ -332,6 +334,7 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
     });
     if (draft instanceof ServiceFeatureError)
       return yield* servicePlanError({ appRoot, serviceName: name, cause: draft });
+    const buildConfigSources = configSourceInputs.filter(({ key }) => key !== "php");
     plannedServiceDrafts.push({
       name,
       ...(extraArgsProcess === undefined ? {} : { extraArgsProcess }),
@@ -373,12 +376,12 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
       extensions: {
         ...servicePlan.extensions,
         ...environmentSettingsExtension(Object.keys(service.environment ?? {})),
-        ...(configSourceInputs.length === 0
+        ...(buildConfigSources.length === 0
           ? {}
           : {
               [SERVICE_FEATURES_EXTENSION_KEY]: {
                 ...serviceFeatureExtension(servicePlan.extensions),
-                configSources: [...configSourceInputs].sort((left, right) =>
+                configSources: [...buildConfigSources].sort((left, right) =>
                   left.key.localeCompare(right.key),
                 ),
               },

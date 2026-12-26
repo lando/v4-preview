@@ -35,7 +35,7 @@ const NAME_ONLY = "name: Contract App\n";
 
 const LANDO3_APP = ["name: legacy-app", "recipe: drupal10", "config:", "  php: '8.3'", ""].join("\n");
 
-const LANDO4_APP = ["runtime: 4", "name: modern-app", "services:", "  web:", "    type: 'php:8.4'", ""].join(
+const LANDO4_APP = ["lando: ^4", "name: modern-app", "services:", "  web:", "    type: 'php:8.4'", ""].join(
   "\n",
 );
 
@@ -368,7 +368,7 @@ test.each([
       layerId: "canonical",
       fragment: {
         name: "legacy-app",
-        runtime: 4,
+        lando: "^4",
         variants: ports.map((port, index) => ({
           when: `{{ eq(env.LEGACY_DB, "${index}") }}`,
           config: { services: { legacy: { type: "mariadb", port } } },

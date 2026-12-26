@@ -32,7 +32,7 @@ const recipe = async (id: string, body: string, files: Record<string, string> = 
 };
 
 const web = (extra: string) =>
-  `config:\n  runtime: 4\n  services:\n    web:\n      type: lando\n      image: busybox:1.37\n      command: sleep infinity\n${extra}`;
+  `config:\n  lando: ^4\n  services:\n    web:\n      type: lando\n      image: busybox:1.37\n      command: sleep infinity\n${extra}`;
 
 const validate = (path: string, cwd: string, consent = recipeTsConsent.refuse("caller-not-authorized")) =>
   Effect.runPromise(
@@ -129,7 +129,7 @@ test("a child base split into a generated entry keeps its own source coordinates
     "child",
     `extends: ../parent
 config:
-  runtime: 4
+  lando: "^4"
   services:
     web:
       command: sleep 60
@@ -191,7 +191,7 @@ test("a materialized override keeps the generated file location when its source 
     `import { override } from "@lando/sdk/landofile";
     export default {
       id: "materialized", title: "Materialized", description: "Fixture", version: "1.0.0",
-      config: { runtime: 4, services: { web: { type: "lando", image: "alpine:3.21" } } },
+      config: { lando: "^4", services: { web: { type: "lando", image: "alpine:3.21" } } },
       variants: [{ when: "{{ true }}", config: { services: {
         web: override({ type: "lando", image: "busybox:1.37", command: "sleep infinity", webroot: "public" })
       } } }]
@@ -257,18 +257,22 @@ test.each<{ name: string; files: string; findings: ValidationIssuePath[] }>([
       "files:\n  - src: my.cnf\n    dest: my.cnf\n  - src: solrconfig.xml\n    dest: config/solr/solrconfig.xml\n",
     findings: [],
   },
-  { name: "does not ship the server file", files: "", findings: [["services", "db", "config", "server"]] },
+  {
+    name: "does not ship the server file",
+    files: "",
+    findings: [["services", "db", "configFiles", "server"]],
+  },
   {
     name: "does not ship the config directory",
     files: "files:\n  - src: my.cnf\n    dest: my.cnf\n",
-    findings: [["services", "search", "config", "dir"]],
+    findings: [["services", "search", "configFiles", "dir"]],
   },
 ])(
-  "planning reads config.server and config.dir from the files: a recipe that $name",
+  "planning reads configFiles.server and configFiles.dir from the files: a recipe that $name",
   async ({ files, findings }) => {
     const path = await recipe(
       "configured",
-      `${files}config:\n  runtime: 4\n  services:\n    db:\n      type: mysql\n      config:\n        server: ./my.cnf\n    search:\n      type: solr\n      config:\n        dir: ./config/solr\n`,
+      `${files}config:\n  lando: ^4\n  services:\n    db:\n      type: mysql\n      configFiles:\n        server: ./my.cnf\n    search:\n      type: solr\n      configFiles:\n        dir: ./config/solr\n`,
       { "my.cnf": "[mysqld]\n", "solrconfig.xml": "<config/>\n" },
     );
     const destination = join(root, "app");
@@ -288,7 +292,7 @@ test.each<{ name: string; files: string; findings: ValidationIssuePath[] }>([
 test("an unselected keyed overlay does not take ownership of a parent's route", async () => {
   await recipe(
     "parent",
-    "config:\n  runtime: 4\n  services:\n    web:\n      type: lando\n      image: busybox:1.37\n      command: sleep infinity\n      routes:\n        - hostname: a.lndo.site\n        - hostname: b.lndo.site\n          endpoint: nope\n",
+    "config:\n  lando: ^4\n  services:\n    web:\n      type: lando\n      image: busybox:1.37\n      command: sleep infinity\n      routes:\n        - hostname: a.lndo.site\n        - hostname: b.lndo.site\n          endpoint: nope\n",
   );
   // Keyed merging matches the variant's only route to the parent's second one.
   const path = await recipe(

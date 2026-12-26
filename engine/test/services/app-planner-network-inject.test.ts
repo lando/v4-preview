@@ -113,7 +113,6 @@ const expectProjectCaRejection = async (input: {
       config: Schema.decodeUnknownSync(GlobalConfig)({}),
       landofile: Schema.decodeUnknownSync(LandofileShape)({
         name: "trust-invalid",
-        runtime: 4,
         services: { web: { type: "node:22", tls: { ca: { certs: [input.authoredPath] } } } },
       }),
     }),
@@ -156,7 +155,6 @@ test("injects global, project, and inline CAs into lando-base services", async (
     });
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "trust-app",
-      runtime: 4,
       services: {
         web: {
           type: "node:22",
@@ -280,7 +278,6 @@ test("keeps every name the app's containers use off the proxy", async () => {
     config: INHERITED_PROXY,
     landofile: {
       name: "sibling-app",
-      runtime: 4,
       services: {
         web: {
           type: "php:8.4",
@@ -322,7 +319,7 @@ test("gives curl's match-everything NO_PROXY entry the whole value", async () =>
       ...INHERITED_PROXY,
       outboundProxy: { ...INHERITED_PROXY.outboundProxy, noProxy: ["corp.example.test", "*"] },
     },
-    landofile: { name: "star-app", runtime: 4, services: { web: { type: "node:22" } } },
+    landofile: { name: "star-app", services: { web: { type: "node:22" } } },
   });
 
   expect(planned.services[ServiceName.make("web")]?.environment.NO_PROXY).toBe("*");
@@ -334,7 +331,6 @@ test("keeps proxy variables the author sets in an env file", async () => {
     files: { "proxy.env": "https_proxy=http://mine.example.test:1\nNO_PROXY=mine.example.test\n" },
     landofile: {
       name: "env-file-app",
-      runtime: 4,
       services: { web: { type: "node:22", env_file: ["proxy.env"] } },
     },
   });
@@ -364,7 +360,7 @@ test.each([
     config: { ...INHERITED_PROXY, outboundProxy: { http: configured, https: configured } },
     capabilities: ROOTLESS_PODMAN,
     sharedAddresses: ["198.51.100.7"],
-    landofile: { name: "local-proxy", runtime: 4, services: { web: { type: "node:22" } } },
+    landofile: { name: "local-proxy", services: { web: { type: "node:22" } } },
   });
 
   const web = planned.services[ServiceName.make("web")];
@@ -383,7 +379,7 @@ test("a service keeps this machine's address where containers do not share it, a
       config: { ...INHERITED_PROXY, outboundProxy: { https } },
       capabilities,
       sharedAddresses: ["198.51.100.7"],
-      landofile: { name: "unshared-proxy", runtime: 4, services: { web: { type: "node:22" } } },
+      landofile: { name: "unshared-proxy", services: { web: { type: "node:22" } } },
     });
     return planned.services[ServiceName.make("web")]?.environment.HTTPS_PROXY;
   };
@@ -399,7 +395,7 @@ test("the job that installs a service's dependencies can reach a proxy on this m
   const planned = await planApp({
     config: { ...INHERITED_PROXY, outboundProxy: { https: "http://127.0.0.1:3128" } },
     capabilities: ROOTLESS_PODMAN,
-    landofile: { name: "local-proxy-job", runtime: 4, services: { web: { type: "python:3.12" } } },
+    landofile: { name: "local-proxy-job", services: { web: { type: "python:3.12" } } },
   });
 
   const job = planned.services[ServiceName.make("python-env")];
@@ -413,7 +409,6 @@ test("a loopback proxy the author sets on a service stays as written", async () 
     config: { ...INHERITED_PROXY, outboundProxy: { http: loopback, https: loopback } },
     landofile: {
       name: "authored-local-proxy",
-      runtime: 4,
       services: { web: { type: "node:22", environment: { HTTPS_PROXY: loopback } } },
     },
   });
@@ -427,7 +422,6 @@ test("installs injected CAs before any image build step that could download", as
   const planned = await planApp({
     landofile: {
       name: "order-app",
-      runtime: 4,
       services: {
         web: {
           type: "php:8.4",
@@ -467,7 +461,6 @@ test("creates a CA-injected service from the image's combined bundle, with no ho
       config: Schema.decodeUnknownSync(GlobalConfig)({}),
       landofile: Schema.decodeUnknownSync(LandofileShape)({
         name: "trust-create",
-        runtime: 4,
         services: { web: { type: "node:22", tls: { ca: { certs: ["./certs/project.pem"] } } } },
       }),
     });
@@ -532,7 +525,6 @@ test.skipIf(process.platform === "win32")("an inline CA is readable by every con
       config: Schema.decodeUnknownSync(GlobalConfig)({}),
       landofile: Schema.decodeUnknownSync(LandofileShape)({
         name: "trust-inline",
-        runtime: 4,
         services: { web: { type: "node:22", tls: { ca: { certs: [PEM("inline")] } } } },
       }),
     });
@@ -573,7 +565,6 @@ test("keeps project CAs when global CA inheritance is disabled", async () => {
       }),
       landofile: Schema.decodeUnknownSync(LandofileShape)({
         name: "trust-opt-out",
-        runtime: 4,
         services: {
           web: {
             type: "node:22",
@@ -632,7 +623,6 @@ test("fails planning when a configured global CA is unreadable", async () => {
         }),
         landofile: Schema.decodeUnknownSync(LandofileShape)({
           name: "trust-missing-global",
-          runtime: 4,
           services: { web: { type: "node:22" } },
         }),
       }),
@@ -693,7 +683,7 @@ const withTrustApp = async (
       appRoot,
       cacheRoot,
       config: Schema.decodeUnknownSync(GlobalConfig)({}),
-      landofile: Schema.decodeUnknownSync(LandofileShape)({ name: "local-ca", runtime: 4, ...landofile }),
+      landofile: Schema.decodeUnknownSync(LandofileShape)({ name: "local-ca", ...landofile }),
     });
     body(
       result,
@@ -780,7 +770,6 @@ test("a lando service cannot set LANDO_LOCAL_CA_CERT, which names the mounted ro
         config: Schema.decodeUnknownSync(GlobalConfig)({}),
         landofile: Schema.decodeUnknownSync(LandofileShape)({
           name: "local-ca",
-          runtime: 4,
           services: { web: { type: "node:22", environment: { LANDO_LOCAL_CA_CERT: "/srv/mine.pem" } } },
         }),
       }),
@@ -821,7 +810,6 @@ test("NO_PROXY covers the default domain and the app's routes outside it", async
       }),
       landofile: Schema.decodeUnknownSync(LandofileShape)({
         name: "no-proxy",
-        runtime: 4,
         services: {
           web: { type: "node:22", routes: ["shop.example.com", "web.dev.example.test", "*.api.example.com"] },
         },
@@ -846,7 +834,6 @@ test("proxy injection reads the invocation env, not ambient process.env", async 
     });
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "trust-env-app",
-      runtime: 4,
       services: { web: { type: "node:22" } },
     });
     const result = await plan({

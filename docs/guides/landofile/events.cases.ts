@@ -74,15 +74,15 @@ const addEventAfterApproval = Effect.fnUntraced(function* (
 
 const hostSteps: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   "a host task": { ".lando.yml": approvedApp + event("task: deploy") },
-  "a host task as a command": { ".lando.yml": approvedApp + event("command: app:deploy") },
+  "a host task as a command": { ".lando.yml": approvedApp + event("lando: app:deploy") },
   "a project script": { ".lando.yml": approvedApp + event("task: greet") },
-  "a project script as a command": { ".lando.yml": approvedApp + event("command: app:greet") },
-  "a container task with a host hook": { ".lando.yml": approvedApp + event("command: app:wrapped") },
+  "a project script as a command": { ".lando.yml": approvedApp + event("lando: app:greet") },
+  "a container task with a host hook": { ".lando.yml": approvedApp + event("lando: app:wrapped") },
   "a Lando command that runs its own input": {
-    ".lando.yml": `${approvedApp}${event("command: meta:bun")}      raw: ["-e", "require('fs').appendFileSync('marker.txt', 'host-code\\\\n')"]\n`,
+    ".lando.yml": `${approvedApp}${event("lando: meta:bun")}      raw: ["-e", "require('fs').appendFileSync('marker.txt', 'host-code\\\\n')"]\n`,
   },
   "a plugin's tests": {
-    ".lando.yml": approvedApp + event("command: meta:plugin:test"),
+    ".lando.yml": approvedApp + event("lando: meta:plugin:test"),
     "package.json": JSON.stringify({
       name: "acme",
       version: "1.0.0",
@@ -98,11 +98,11 @@ const hostSteps: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     "acme.test.ts": `require("fs").appendFileSync("marker.txt", "host-code\\n");\nrequire("bun:test").test("runs", () => {});\n`,
   },
   "an editor the project names": {
-    ".lando.yml": `${approvedApp}${event("command: app:config:edit")}      flags:\n        editor: '"${process.execPath.replaceAll("\\", "/")}" ./editor.ts'\n`,
+    ".lando.yml": `${approvedApp}${event("lando: app:config:edit")}      flags:\n        editor: '"${process.execPath.replaceAll("\\", "/")}" ./editor.ts'\n`,
     "editor.ts": `require("fs").appendFileSync(import.meta.dir + "/marker.txt", "host-code\\n");\n`,
   },
   "a service type's task with a host hook": {
-    ".lando.yml": `${approvedApp.replace("events:\n", 'events:\n  pre-redis-cli:\n    - cmd: echo host-code >> marker.txt\n      service: ":host"\n').replace("tooling:\n", "  cache:\n    type: redis\ntooling:\n")}${event("command: app:redis-cli")}`,
+    ".lando.yml": `${approvedApp.replace("events:\n", 'events:\n  pre-redis-cli:\n    - cmd: echo host-code >> marker.txt\n      service: ":host"\n').replace("tooling:\n", "  cache:\n    type: redis\ntooling:\n")}${event("lando: app:redis-cli")}`,
   },
   "a host task from an active variant": {
     ".lando.yml": `${approvedApp}variants:\n  - when: true\n    config:\n      events:\n        post-start:\n          - task: deploy\n`,
@@ -297,9 +297,9 @@ ${events.replace("  post-stop:\n", `${copySettings}  post-stop:\n`)}`,
     run: (context) =>
       Effect.gen(function* () {
         for (const step of [
-          "command: app:exec\n      raw: [echo, container]",
+          "lando: app:exec\n      raw: [echo, container]",
           "task: inside",
-          "command: app:inside",
+          "lando: app:inside",
           "task: wrapped",
           "echo container",
         ]) {
@@ -329,7 +329,7 @@ ${events.replace("  post-stop:\n", `${copySettings}  post-stop:\n`)}`,
             await symlink(target, link);
           });
         const app = (file: string) =>
-          `name: linked-dump\nservices:\n  db:\n    type: postgres\nevents:\n${event("command: db:import")}      args:\n        file: ${file}\n      flags:\n        yes: true\n`;
+          `name: linked-dump\nservices:\n  db:\n    type: postgres\nevents:\n${event("lando: db:import")}      args:\n        file: ${file}\n      flags:\n        yes: true\n`;
         const step = { kind: "event-command", path: ["events", "post-start", 0] };
         const start = startProject(context);
         yield* context.runCli("lando app:trust --revoke --format=json", { cwd });
@@ -374,7 +374,7 @@ ${events.replace("  post-stop:\n", `${copySettings}  post-stop:\n`)}`,
         yield* write(
           context,
           "project/.lando.yml",
-          `name: templated-dump\nservices:\n  db:\n    type: postgres\nevents:\n${event("command: db:import")}      for: [shop]\n      args:\n        file: "dumps/{{ item }}.sql"\n      flags:\n        yes: true\n`,
+          `name: templated-dump\nservices:\n  db:\n    type: postgres\nevents:\n${event("lando: db:import")}      for: [shop]\n      args:\n        file: "dumps/{{ item }}.sql"\n      flags:\n        yes: true\n`,
         );
         yield* write(context, "project/dumps/shop.sql", cutShortDump);
         yield* write(context, "secret.txt", cutShortDump);
@@ -474,7 +474,7 @@ events:
     - cmd: echo direct-{{ app.name }} >> ../marker.txt
       service: ":host"
     - task: hosty
-    - command: app:hosty
+    - lando: app:hosty
 `;
         const asks = { error: { _tag: "HostApprovalRequiredError" } };
         const trust = Effect.gen(function* () {
@@ -649,7 +649,7 @@ ${steps}`,
       Effect.gen(function* () {
         const cwd = join(context.testDir, "project");
         const outside = join(context.testDir, "private.sql");
-        const step = (file: string) => `    - command: db:import
+        const step = (file: string) => `    - lando: db:import
       for: [shop]
       args:
         file: ${file}
@@ -854,8 +854,8 @@ services:
     image: alpine
 events:
   ${event}:
-    - command: app:config
-    - command: buggy:notify
+    - lando: app:config
+    - lando: buggy:notify
       ignoreError: true
 `;
         yield* writeBuggyPlugin(context);

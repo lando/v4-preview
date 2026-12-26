@@ -6,7 +6,6 @@ import { RunOf, envelopeOf, podman, runWith } from "./secret-case-support.ts";
 
 const MISSING_APP = "missing-secrets-live";
 const missingLandofile = (seconds: number) => `name: ${MISSING_APP}
-runtime: 4
 primary: web
 services:
   web:

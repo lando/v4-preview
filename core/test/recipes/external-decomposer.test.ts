@@ -12,7 +12,7 @@ const source = {
   description: "External fixture",
   version: "1.0.0",
   options: { image: { type: { kind: "string" }, default: "alpine:3.21" } },
-  config: { runtime: 4, services: { app: { type: "lando", image: "{{ recipe.image }}" } } },
+  config: { lando: "^4", services: { app: { type: "lando", image: "{{ recipe.image }}" } } },
 } as const;
 const context = { sourceKind: "local", packageName: "@test/external", assets: [] } as const;
 const manifestWithSnapshot = () => Result.getOrThrow(compileRecipeSource(source, context));
@@ -82,7 +82,7 @@ test("external decomposer returns a complete validated fragment with default pro
   );
   // Then
   expect(Schema.is(RecipeDecomposeResult)(result)).toBe(true);
-  expect(result.fragment).toMatchObject({ runtime: 4, services: { app: { image: "{{ recipe.image }}" } } });
+  expect(result.fragment).toMatchObject({ lando: "^4", services: { app: { image: "{{ recipe.image }}" } } });
   expect(result.provenance.options).toEqual({ image: "alpine:3.21" });
 });
 

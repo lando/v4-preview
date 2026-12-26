@@ -36,7 +36,7 @@ export const source = {
     redis: redisOption,
   },
   config: {
-    runtime: 4,
+    lando: "^4",
     primary: "appserver",
     services: {
       appserver: {
