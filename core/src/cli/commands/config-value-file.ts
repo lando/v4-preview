@@ -1,4 +1,4 @@
-import { constants, fstatSync, read as readFd } from "node:fs";
+import { constants, fstatSync, read as readFd, writeSync } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { type RendererIO, isHostStdinStream, isStdioRendererIO } from "@lando/renderer/io";
@@ -43,6 +43,29 @@ import { stdinTerminalError } from "../command-stdio";
  * and bounded read as `-`, never a second unbounded reader of the terminal
  * or pipe.
  */
+
+/**
+ * TEMPORARY diagnostic tracing for the Windows `set-value-file-stdin` hang
+ * (PR #4295): every reader/timing combination hung with empty output, so the
+ * next Windows CI run must say which stage it reached. Gated on
+ * `LANDO_VALUE_FILE_DEBUG=1` in the child process env; the guide scenario
+ * sets it. Lines go to stderr synchronously via `writeSync(2)` so they are
+ * already in the parent's capture when a timeout kills the child, and so
+ * tracing never claims the `process.stderr` stream. Byte counts and stage
+ * names only, never value content. Remove this helper and every call site
+ * once the hang is diagnosed.
+ */
+export const valueFileDebug = (stage: string, detail = ""): void => {
+  if (process.env.LANDO_VALUE_FILE_DEBUG !== "1") return;
+  try {
+    writeSync(
+      2,
+      `[lando-value-file-debug] elapsedMs=${Math.round(performance.now())} stage=${stage}${detail === "" ? "" : ` ${detail}`}\n`,
+    );
+  } catch {
+    // A diagnostic line must never break or hang the command it observes.
+  }
+};
 
 /** One config value is at most 1 MiB, the cap the other config readers use. */
 export const CONFIG_VALUE_FILE_MAX_BYTES = 1_048_576;
@@ -238,6 +261,11 @@ type AsyncDescriptorRead = (buffer: Buffer, offset: number, length: number) => P
 const readDescriptorAsync: AsyncDescriptorRead = (buffer, offset, length) =>
   new Promise((resolveRead, rejectRead) => {
     readFd(0, buffer, offset, length, null, (cause, bytesRead) => {
+      // TEMPORARY (see valueFileDebug): distinguishes the fd callback never
+      // firing from it firing while the awaiting loop stays stuck.
+      if (cause !== null)
+        valueFileDebug("fd-read-callback-error", `code=${cause.code ?? "unknown"} offset=${offset}`);
+      else valueFileDebug("fd-read-callback", `bytes=${bytesRead} offset=${offset}`);
       if (cause !== null) rejectRead(cause);
       else resolveRead(bytesRead);
     });
@@ -266,21 +294,47 @@ const readBoundedHostStdin = async (
   });
   // The race below subscribes; this keeps a late abort after EOF handled.
   aborted.catch(() => undefined);
+  // TEMPORARY (see valueFileDebug): an EAGAIN retry streak logs its first
+  // result and then every 200th (~1s at the 5ms wait), so the trace shows
+  // the streak and its count without flooding stderr for the whole hang.
+  let attempt = 0;
+  let eagainStreak = 0;
   while (total < READ_LIMIT) {
+    attempt += 1;
+    if (eagainStreak === 0 || eagainStreak % 200 === 0)
+      valueFileDebug("stdin-read-start", `command=${command} attempt=${attempt} total=${total}`);
     let bytesRead: number;
     try {
       bytesRead = await Promise.race([host.read(buffer, total, READ_LIMIT - total), aborted]);
     } catch (cause) {
-      if (signal.aborted) throw cause;
+      if (signal.aborted) {
+        valueFileDebug("stdin-read-aborted", `command=${command} attempt=${attempt} total=${total}`);
+        throw cause;
+      }
       const code = (cause as NodeJS.ErrnoException)?.code;
       // A nonblocking descriptor whose producer is still alive reports
       // this; wait briefly instead of spinning, still interruptible.
       if (code === "EAGAIN" || code === "EWOULDBLOCK") {
+        eagainStreak += 1;
+        if (eagainStreak === 1 || eagainStreak % 200 === 0)
+          valueFileDebug(
+            "stdin-read-eagain",
+            `command=${command} code=${code} streak=${eagainStreak} total=${total}`,
+          );
         await Promise.race([new Promise((resolveWait) => setTimeout(resolveWait, 5)), aborted]);
         continue;
       }
+      valueFileDebug(
+        "stdin-read-error",
+        `command=${command} code=${code ?? "unknown"} attempt=${attempt} total=${total}`,
+      );
       throw unreadableError(command, "stdin");
     }
+    eagainStreak = 0;
+    valueFileDebug(
+      "stdin-read-result",
+      `command=${command} attempt=${attempt} bytes=${bytesRead} total=${total + bytesRead}`,
+    );
     if (bytesRead === 0) break;
     total += bytesRead;
   }
@@ -306,6 +360,11 @@ export const readStdinConfigValue = Effect.fnUntraced(function* (
   const injected = isStdioRendererIO(io) ? undefined : io.stdin;
   const stream = injected !== undefined && !isHostStdinStream(injected) ? injected : undefined;
   const terminal = io.stdinIsTTY === true || (stream === undefined && host.isTTY);
+  // TEMPORARY (see valueFileDebug).
+  valueFileDebug(
+    "stdin-read-entry",
+    `command=${command} source=${stream === undefined ? "host-fd" : "injected-stream"} terminal=${terminal ? "yes" : "no"}`,
+  );
   if (terminal)
     return yield* Effect.fail(
       stdinTerminalError(command, {
@@ -326,6 +385,11 @@ export const readStdinConfigValue = Effect.fnUntraced(function* (
 const readStdinValue = Effect.fnUntraced(function* (command: string, label: string) {
   const invocation = yield* CliInvocation;
   const captured = invocation.configStdinValue;
+  // TEMPORARY (see valueFileDebug).
+  valueFileDebug(
+    "resolve-stdin-source",
+    `command=${command} source=${captured === undefined ? "late-read" : "dispatcher-capture"}`,
+  );
   if (captured === undefined) return yield* readStdinConfigValue(command, label, invocation.io);
   // The dispatcher started this read before bootstrap; awaiting it here
   // replays its value or its tagged failure exactly as the late read's. The
@@ -336,6 +400,11 @@ const readStdinValue = Effect.fnUntraced(function* (command: string, label: stri
   // it awaits is an ordinary interruption, and the dispatcher's abort then
   // settles the capture itself.
   const exit = yield* Effect.promise(() => captured);
+  // TEMPORARY (see valueFileDebug).
+  valueFileDebug(
+    "resolve-capture-awaited",
+    `command=${command} outcome=${Exit.isSuccess(exit) ? `success bytes=${Buffer.byteLength(exit.value)}` : "failure"}`,
+  );
   if (Exit.isSuccess(exit)) return exit.value;
   if (Cause.hasInterrupts(exit.cause)) return yield* Effect.interrupt;
   return yield* Effect.failCause(exit.cause);
@@ -415,17 +484,37 @@ export const startConfigStdinCapture = (
     }
   | undefined => {
   const target = configStdinCaptureTarget(commandId, input);
-  if (target === undefined || !isStdioRendererIO(io)) return undefined;
+  const stdio = isStdioRendererIO(io);
+  // TEMPORARY (see valueFileDebug).
+  valueFileDebug(
+    "dispatcher-capture-selection",
+    `command=${commandId} target=${target === undefined ? "no" : "yes"} stdio=${stdio ? "yes" : "no"}`,
+  );
+  if (target === undefined || !stdio) return undefined;
   const controller = new AbortController();
   const abortFromSignal = () => controller.abort(signal?.reason);
   if (signal?.aborted === true) abortFromSignal();
   else signal?.addEventListener("abort", abortFromSignal, { once: true });
+  valueFileDebug("capture-read-start", `command=${target.command}`);
   const value = Effect.runPromiseExit(readStdinConfigValue(target.command, target.label, io, host), {
     signal: controller.signal,
   });
+  // TEMPORARY (see valueFileDebug): settlement is logged even if nobody
+  // awaits the capture, so a settled-but-never-awaited read is visible.
+  void value.then((exit) =>
+    valueFileDebug(
+      "capture-settled",
+      `command=${target.command} outcome=${
+        Exit.isSuccess(exit)
+          ? `success bytes=${Buffer.byteLength(exit.value)}`
+          : `failure interrupts=${Cause.hasInterrupts(exit.cause) ? "yes" : "no"}`
+      }`,
+    ),
+  );
   return {
     value,
     abort: () => {
+      valueFileDebug("capture-abort-requested", `command=${target.command}`);
       signal?.removeEventListener("abort", abortFromSignal);
       controller.abort();
     },
@@ -677,6 +766,13 @@ export const resolveConfigSetValue: <
   CommandInputValidationError | CommandStdioError
 > = Effect.fnUntraced(function* (options, input) {
   const { valueFile, ...rest } = options;
+  // TEMPORARY (see valueFileDebug): classify the source, never log its path.
+  valueFileDebug(
+    "resolve-entry",
+    `command=${input.command} subcommand=${input.subcommand} valueFile=${
+      valueFile === undefined ? "none" : valueFile === "-" ? "stdin" : "file"
+    } hasValue=${options.value === undefined ? "no" : "yes"}`,
+  );
   if (valueFile === undefined) {
     if (input.subcommand === "set" && options.value === undefined)
       return yield* Effect.fail(
@@ -730,6 +826,8 @@ export const resolveConfigSetValue: <
     );
   if (valueFile === "-") {
     const value = yield* readStdinValue(input.command, input.label);
+    // TEMPORARY (see valueFileDebug).
+    valueFileDebug("resolve-stdin-complete", `command=${input.command} bytes=${Buffer.byteLength(value)}`);
     return { ...rest, value, redactValue: true };
   }
   const { cwd } = yield* CliInvocation;

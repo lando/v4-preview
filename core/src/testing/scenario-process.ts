@@ -38,14 +38,32 @@ export const scenarioChild = (
   {
     cwd,
     env,
+    envOverrides,
     mode,
-  }: { readonly cwd: string; readonly env: ChildEnvironment; readonly mode: "host-only" | "compiled" },
-) => ({
+  }: {
+    readonly cwd: string;
+    readonly env: ChildEnvironment;
+    /**
+     * Explicit per-child overrides, applied after the scrubbed base env so a
+     * caller-named variable reaches a host-only source child. The `PWD` and
+     * Bun re-entry guards below still win over an override.
+     */
+    readonly envOverrides?: ChildEnvironment;
+    readonly mode: "host-only" | "compiled";
+  },
+): {
+  readonly cmd: string[];
+  readonly cwd: string;
+  readonly env: Record<string, string | undefined>;
+  readonly stdout: "pipe";
+  readonly stderr: "pipe";
+} => ({
   cmd: [...launcher],
   cwd,
   env: {
     // Source children inherit OS process basics, not endpoint or configuration hints.
     ...(mode === "host-only" ? Object.fromEntries(sourceEnvKeys.map((key) => [key, env[key]])) : env),
+    ...envOverrides,
     PWD: cwd,
     BUN_BE_BUN: undefined,
     LANDO_DISALLOW_BUN_BE_BUN_REENTRY: undefined,

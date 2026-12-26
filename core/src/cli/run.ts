@@ -21,7 +21,7 @@ import {
   parseBuiltInCommandInput,
   parseCommandTokens,
 } from "./command-input";
-import { startConfigStdinCapture } from "./commands/config-value-file";
+import { startConfigStdinCapture, valueFileDebug } from "./commands/config-value-file";
 import { installCurrentCompiledDecoders } from "./compiled-decoder-gate";
 import { COMPILED_DECODER_ASTS } from "./compiled-decoder-targets";
 import {
@@ -183,6 +183,10 @@ const runCompiledCli = async (
   invocation: CompiledInvocation,
 ): Promise<void> => {
   const { signal, hostProxy, state } = invocation;
+  // TEMPORARY value-file diagnostic (see valueFileDebug in
+  // commands/config-value-file.ts): proves the env reached the child and
+  // dispatch started, even if nothing later is reached.
+  valueFileDebug("dispatcher-entry");
   const prompt = invocation.context.projectApprovalPrompt ?? { allowed: true };
   let context: CliInvocationContext = { ...invocation.context, projectApprovalPrompt: prompt };
   if (signal?.aborted) return;
@@ -313,6 +317,8 @@ const runCompiledCli = async (
   });
   const { heldProjectApprovals: _held, ...routedContext } = context;
   context = { ...routedContext, projectApprovalPrompt: prompt };
+  // TEMPORARY value-file diagnostic (see valueFileDebug).
+  valueFileDebug("dispatcher-owner-resolved", `kind=${owner === "handled" ? "handled" : owner.kind}`);
   if (owner === "handled") return;
 
   const policy = ownerPolicy(owner);
@@ -406,6 +412,8 @@ const runCompiledCli = async (
     : resolvedSelections;
   if (!projectApprovalPromptEligible(selections, tokens.argv)) prompt.allowed = false;
   state.selections = selections;
+  // TEMPORARY value-file diagnostic (see valueFileDebug).
+  valueFileDebug("dispatcher-selections-resolved", `kind=${owner.kind}`);
 
   await withCliOutputSelections(
     async () => {
@@ -651,6 +659,10 @@ const runCompiledCli = async (
             : undefined;
         if (stdinCapture !== undefined) context = { ...context, configStdinValue: stdinCapture.value };
         try {
+          // TEMPORARY value-file diagnostic (see valueFileDebug): the
+          // approval/registration/run milestones below bracket each
+          // bootstrap phase the capture read runs alongside.
+          valueFileDebug("bootstrap-approval-start", `command=${entry.id}`);
           if (
             entry.meta.bootstrap === "app" ||
             entry.id === "app:config" ||
@@ -677,7 +689,12 @@ const runCompiledCli = async (
             split.globals.includes("--trust-project")
           )
             context = { ...context, trustScratch: true };
+          // TEMPORARY value-file diagnostic (see valueFileDebug).
+          valueFileDebug("bootstrap-approval-end", `command=${entry.id}`);
+          valueFileDebug("bootstrap-plugin-registration-start", `command=${entry.id}`);
           await registerBundledPlugins();
+          valueFileDebug("bootstrap-plugin-registration-end", `command=${entry.id}`);
+          valueFileDebug("bootstrap-run-built-in-command-start", `command=${entry.id}`);
           await runBuiltInCommand(entry, tokens, {
             selections,
             context,
@@ -686,6 +703,7 @@ const runCompiledCli = async (
             ...(signal === undefined ? {} : { signal }),
             ...(hostProxy === undefined ? {} : { hostProxy }),
           });
+          valueFileDebug("bootstrap-run-built-in-command-end", `command=${entry.id}`);
         } finally {
           // Settle a capture nobody awaited so a slow producer cannot hold
           // the process open past a bootstrap refusal or other early exit.

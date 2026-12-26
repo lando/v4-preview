@@ -120,6 +120,13 @@ export interface ScenarioRunOptions {
 export interface ScenarioStartOptions {
   /** Keep stdin open for writes. The default is EOF at spawn. */
   readonly stdin?: "pipe";
+  /**
+   * Environment overrides for this child only, applied after the scenario
+   * child's scrubbed base environment so an explicitly named variable
+   * reaches a host-only source child too. A value of `undefined` removes
+   * the variable.
+   */
+  readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
 export interface ScenarioCliProcess {
@@ -1065,15 +1072,17 @@ const makeScenarioContext = (
           fileURLToPath(new URL("../../bin/lando.ts", import.meta.url)),
         ];
       }
+      const { env: startEnv, ...processOptions } = startOptions ?? {};
       return yield* startScenarioProcess(
         scenarioChild([...launcher, ...args], {
           cwd: getWorkingDirectory(),
           env,
+          ...(startEnv === undefined ? {} : { envOverrides: startEnv }),
           mode: runnerKind === "e2e" ? "compiled" : "host-only",
         }),
         {
           command: args,
-          ...startOptions,
+          ...processOptions,
           ...(hiddenDepth === 0
             ? { record: (frame: ScenarioTranscriptFrame) => transcriptFrames.push(frame) }
             : {}),

@@ -40,7 +40,7 @@ import {
 import { renderTranslateDiagnostics } from "../commands/app-config-translate-output";
 import { presentConfigKeyDescription } from "../commands/config-key-render";
 import { withMaskedSelection } from "../commands/config-redaction";
-import { resolveConfigSetValue } from "../commands/config-value-file";
+import { resolveConfigSetValue, valueFileDebug } from "../commands/config-value-file";
 import { runAppConfig } from "../config-command-runtime";
 import { maskedResultText } from "../diagnostic-report";
 import { extractSpecFlags } from "../spec/command-boundary";
@@ -63,6 +63,8 @@ export const appConfigSpec: LandoCommandSpec<AppConfigResult> = withMaskedSelect
   ...builtInMeta("app:config"),
   resultSchema: AppConfigResultSchema,
   run: Effect.fnUntraced(function* (input: unknown) {
+    // TEMPORARY value-file diagnostic (see valueFileDebug).
+    valueFileDebug("spec-run-entry", "command=app:config");
     const options = appConfigOptionsFromInput(input);
     const resolved = yield* resolveConfigSetValue(options, {
       command: "app:config",
@@ -240,6 +242,8 @@ const makeAppConfigVerbSpec = (
     resultSchema: AppConfigResultSchema,
     redactionTokens: appConfigRedactionTokens,
     run: Effect.fnUntraced(function* (input: unknown) {
+      // TEMPORARY value-file diagnostic (see valueFileDebug).
+      valueFileDebug("spec-run-entry", `command=app:config:${subcommand}`);
       const options = appConfigOptionsFromInput(input);
       const resolved = yield* resolveConfigSetValue(options, {
         command: `app:config:${subcommand}`,

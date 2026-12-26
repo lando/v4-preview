@@ -677,7 +677,10 @@ variants:
         yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), valuesLandofile));
         const child = yield* context.startCli(
           "lando app:config:set 'services.web.schedule[0]' --type yaml --value-file - --format=json",
-          { stdin: "pipe" },
+          // TEMPORARY: stage tracing for the Windows hang below; stderr is
+          // captured in the scenario timeout annotation. Remove with the
+          // tracing once diagnosed.
+          { stdin: "pipe", env: { LANDO_VALUE_FILE_DEBUG: "1" } },
         );
         yield* child.write("name: weekly\nevery: 0 3 * * 0\nrun: echo weekly\n");
         // On Windows this scenario hung with no data and no EOF whenever the
@@ -698,6 +701,10 @@ variants:
         yield* child.closeInput;
         const fromStdin = yield* child.result;
         expect(fromStdin.exitCode, fromStdin.stdout + fromStdin.stderr).toBe(0);
+        // TEMPORARY: proves the debug env reached the child; remove with
+        // the tracing once the Windows hang is diagnosed.
+        expect(fromStdin.stderr).toContain("stage=capture-settled");
+        expect(fromStdin.stderr).toContain("stage=resolve-stdin-complete");
         expect(JSON.parse(fromStdin.stdout).result.value).toEqual({
           name: "weekly",
           every: "0 3 * * 0",
