@@ -1373,6 +1373,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["templates/mean/template.yml", "templates/mean/files/**"],
   },
   {
+    feature: "template-node-postgres",
+    guide: "templates/node-postgres/README.mdx",
+    sources: ["templates/node-postgres/template.yml"],
+  },
+  {
     feature: "template-plugin",
     guide: "templates/plugin/README.mdx",
     sources: [
