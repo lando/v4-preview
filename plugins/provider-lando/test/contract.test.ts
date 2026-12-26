@@ -8,6 +8,7 @@ import type {
   EngineHttpResponse,
   PodmanApiClient,
 } from "@lando/container-runtime/engine-api";
+import { installBuildSecretSteps } from "@lando/container-runtime/testing/build-secret-steps";
 import {
   installSupervisedExecFixture,
   profileSnapshotPutResponse,
@@ -18,11 +19,14 @@ import {
   createsUnavailableImage,
   settleContainerWait,
 } from "@lando/container-runtime/testing/park-holder";
+import { installSecretFileArchives } from "@lando/container-runtime/testing/secret-file-archives";
 import {
   type VolumeArchiveSnapshot,
   inspectNamedVolumeBinds,
   makeVolumeArchiveFakeState,
+  volumeArchiveFakeFill,
   volumeArchiveFakeReadsStdin,
+  volumeArchiveFakeRefusesMount,
   volumeArchiveFakeStart,
   volumeArchiveFakeStdin,
 } from "@lando/container-runtime/testing/volume-archive-fake";
@@ -422,6 +426,8 @@ const makeFakeApi = (
   };
 
   installSupervisedExecFixture(api);
+  installSecretFileArchives(api);
+  installBuildSecretSteps(api);
   return { api, calls, reclaimableVolumes };
 };
 
@@ -654,6 +660,8 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
         }
         if (request.path.startsWith("/containers/create?name=")) {
           const name = decodeURIComponent(request.path.slice("/containers/create?name=".length));
+          if (volumeArchiveFakeRefusesMount(volumeArchive, request.body))
+            return { status: 500, body: JSON.stringify({ message: "no such file or directory" }) };
           const createBody = request.body as { Cmd?: ReadonlyArray<string> } | undefined;
           let resolveStdin: (() => void) | undefined;
           const stdinDone = volumeArchiveFakeReadsStdin(createBody?.Cmd ?? [])
@@ -839,6 +847,8 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
             const volume = body?.HostConfig?.Binds?.[0]?.split(":")[0];
             const stdinBytes =
               request.stdin === undefined ? undefined : await collectAsyncBytes(request.stdin);
+            if (stdinBytes !== undefined)
+              volumeArchiveFakeFill({ state: volumeArchive, create: container?.body, bytes: stdinBytes });
             if (volume !== undefined && stdinBytes !== undefined) {
               if (body?.Cmd?.join(" ") === "sh -c cat > /data/payload") {
                 volumes.set(volume, stdinBytes);
@@ -877,6 +887,7 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
   };
 
   installSupervisedExecFixture(api);
+  installSecretFileArchives(api);
   return { api, calls };
 };
 
@@ -939,7 +950,7 @@ describe("provider-lando RuntimeProvider contract", () => {
       ),
     );
     expect(fake.calls.some((call) => call.path === "/networks/create")).toBe(true);
-    expect(fake.calls.some((call) => call.path === "/networks/lando-myapp")).toBe(true);
+    expect(fake.calls.some((call) => /^\/networks\/lando-contract-[0-9a-f]{8}$/u.test(call.path))).toBe(true);
   });
 
   test("passes the SDK provider contract on a verified managed Linux socket", async () => {

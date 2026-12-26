@@ -17,7 +17,7 @@ export const compileAuthoredEventStepProgram = (
       catch: (cause) => {
         const compileCause = new ToolingCompileError({
           message: cause instanceof Error ? cause.message : "Invalid authored invocation.",
-          tool: typeof step !== "string" && "command" in step ? step.command : "event",
+          tool: typeof step !== "string" && "lando" in step ? step.lando : "event",
           cause,
         });
         return new EventStepCompileError({
@@ -25,13 +25,7 @@ export const compileAuthoredEventStepProgram = (
           authoredIndex: identity.authoredIndex,
           ...(identity.source === undefined ? {} : { source: identity.source }),
           kind:
-            typeof step === "string"
-              ? "cmd"
-              : "command" in step
-                ? "command"
-                : "task" in step
-                  ? "task"
-                  : "cmd",
+            typeof step === "string" ? "cmd" : "lando" in step ? "command" : "task" in step ? "task" : "cmd",
           cause: compileCause,
           remediation: compileCause.remediation,
         });

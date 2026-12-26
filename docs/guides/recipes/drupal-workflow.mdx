@@ -31,9 +31,13 @@ lando mariadb -e 'SELECT 1 AS ok;'
 
 Scaffold installs Drupal, Drush, Drupal Coder, and PHPStan in a staging directory before publishing the project. The generated `phpcs.xml.dist` and `phpstan.neon.dist` target custom code under your webroot. To scaffold into `docroot/`, pass `--answer=webroot=docroot` at init. Use one directory name, not a nested path.
 
-Lando retries the staged Drupal download once for a transient connection failure. Certificate and integrity failures stop setup immediately. The retry does not rerun project scripts.
-
 If the first start is interrupted, run `lando start` again with the same Landofile. It resumes and will not replace an existing completed project. A later start with an intact site skips Composer.
+
+### When a Composer download fails
+
+GitHub and other package hosts sometimes refuse a download for a minute (HTTP 429), for example when several people share an office connection. Lando shows Composer's error, waits, and tries again up to three times: after 5, 20, and 60 seconds. Composer keeps the packages it already has and downloads only what is missing.
+
+Lando doesn't retry when waiting can't help: a file that doesn't exist, missing credentials, or an untrusted certificate. In those cases, and when the last try fails, the start stops with Composer's own error.
 
 ## Install Drupal with Drush
 
@@ -67,17 +71,17 @@ lando open --print
 | `database` | `type: mariadb:11.4` |
 | Tooling | `lando drush`, `lando dr`, `lando composer`, `lando phpcs`, `lando phpcbf`, and `lando phpstan` on `appserver`, plus `lando mariadb` from the database service |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass `--answer=webserver=nginx`, `--answer=database=mysql:8.0`, or `--answer=database=postgres:16` to change the default stack. To change it after init, set the same option under `recipe.options` in `.lando.yml` and restart; see [Change a Drupal stack after init](./drupal-stack-overrides.mdx).
+Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass `--answer=webserver=nginx`, `--answer=database=mysql:8.0`, or `--answer=database=postgres:18` to change the default stack. To change it after init, set the same option under `recipe.options` in `.lando.yml` and restart; see [Change a Drupal stack after init](./drupal-stack-overrides.mdx).
 
-To scaffold Drupal 12 instead of Drupal 11, pass `--answer=drupal=12 --answer=php=8.5`. Drupal 12 needs PHP 8.5 or newer. If you use PostgreSQL, choose `--answer=database=postgres:18`; the MariaDB and MySQL choices work as they are.
+To scaffold Drupal 12 instead of Drupal 11, pass `--answer=drupal=12 --answer=php=8.5`. Drupal 12 needs PHP 8.5 or newer. With PostgreSQL it needs 18 or newer, so choose `postgres:18` or `postgres:19`: Drupal 12 rejects the `postgres:16` and `postgres:17` choices, which are there for Drupal 11. All the MariaDB and MySQL choices work with both majors.
 
 Drush 13 doesn't install on Drupal 12, and Drush 15 has no `site:install`, so the scaffold installs `14.x-dev` (`drush/drush:^14@dev`). Its dependencies also need dev stability. The scaffold sets Composer's `minimum-stability` to `dev` and defaults `prefer-stable` to `true` so Composer still prefers stable releases.
 
-Nginx answers add an `edge` service in front of `appserver` (`via: fpm`). Both webserver choices set `uploadDirs: ["sites/*/files"]` on the service serving PHP to keep code out of Drupal's uploads. For `mysql:8.0`, use `lando mysql` instead of `lando mariadb`. For PostgreSQL, use `lando psql` instead of `lando mariadb`.
+Nginx answers add an `edge` service in front of `appserver` (`via: fpm`). Both webserver choices set `uploadDirs: ["sites/*/files"]` on the service serving PHP to keep code out of Drupal's uploads. For MySQL, use `lando mysql` instead of `lando mariadb`. For PostgreSQL, use `lando psql` instead of `lando mariadb`.
 
 ## Connect Drupal to the database
 
-`site:install` writes these into `<webroot>/sites/default/settings.php`. Use the same values when you bring an existing project's settings. They cover MariaDB and `mysql:8.0` answers:
+`site:install` writes these into `<webroot>/sites/default/settings.php`. Use the same values when you bring an existing project's settings. They cover MariaDB and MySQL answers:
 
 | Setting | Value |
 | --- | --- |
@@ -89,12 +93,12 @@ Nginx answers add an `edge` service in front of `appserver` (`via: fpm`). Both w
 
 Use the service key `database`, not `127.0.0.1` or `localhost`. Root password is generated; you don't need it for the site user.
 
-For Postgres answers, use host `database`, port `5432`, user `lando`, and database the app name. The default password is derived per app and `lando info` redacts it. For a new app initialized with `--answer=database=postgres:16`, set a local-development password in `.lando.yml` before its first `lando start`:
+For Postgres answers, use host `database`, port `5432`, user `lando`, and database the app name. The default password is derived per app and `lando info` redacts it. For a new app initialized with `--answer=database=postgres:18`, set a local-development password in `.lando.yml` before its first `lando start`:
 
 ```yaml
 services:
   database:
-    type: postgres:16
+    type: postgres:18
     creds:
       password: drupal-local
 ```
@@ -357,14 +361,14 @@ lando exec appserver -- php -v
   <Scenario id="nginx-postgres" render>
     <Step name="init">
       <Variable name="appName" value="drupal-nginx" display="drupal-nginx" />
-      <Run command="lando init --recipe drupal --name={{appName}} --yes --answer=php=8.5 --answer=webserver=nginx --answer=database=postgres:16 --answer=composer=2 --answer=webroot=docroot" />
+      <Run command="lando init --recipe drupal --name={{appName}} --yes --answer=php=8.5 --answer=webserver=nginx --answer=database=postgres:18 --answer=composer=2 --answer=webroot=docroot" />
     </Step>
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.5\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"via\":\\s*\"fpm\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"nginx\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"postgres:16\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"postgres:18\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"backend\":\\s*\"appserver\"" } }} />
     </Step>
   </Scenario>

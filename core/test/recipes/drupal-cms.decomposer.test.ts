@@ -63,7 +63,7 @@ describe("drupal-cms decomposition", () => {
       options: defaults,
     });
     expect(authoringOf(defaults)).toEqual({
-      runtime: 4,
+      lando: "^4",
       primary: "appserver",
       services: {
         appserver: {
@@ -84,7 +84,7 @@ describe("drupal-cms decomposition", () => {
             ],
             app: [{ run: 'lando-drupal-cms-scaffold "$LANDO_WEBROOT" --testing={{ recipe.testing }}' }],
           },
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+          routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
         },
         database: { type: "{{ recipe.database }}" },
       },
@@ -171,7 +171,7 @@ describe("drupal-cms decomposition", () => {
       if (options.webserver === "nginx") {
         expect(authoring.services.appserver.routes).toBeUndefined();
         expect(authoring.services.edge?.routes).toEqual([
-          { hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" },
+          { hostname: "{{ app.name }}.{{ router.defaultDomain }}" },
         ]);
       } else {
         expect(authoring.services.appserver.routes).toHaveLength(1);
@@ -220,15 +220,10 @@ describe("drupal-cms decomposition", () => {
     expect(authoring.tooling["drupal-cms-install"].cmd).toBe(drupalCmsInstallCommand);
   });
 
-  test.skipIf(process.platform === "win32")(
-    "keeps install tooling valid when the dispatcher appends forwarded arguments",
-    () => {
-      // The tooling dispatcher adds this suffix when the command has no positional references.
-      const compiled = [drupalCmsInstallCommand, '"$@"'].join(" ");
-      const result = Bun.spawnSync(["sh", "-n", "-c", compiled, "lando-tooling"]);
-      expect(result.exitCode, result.stderr.toString()).toBe(0);
-    },
-  );
+  test.skipIf(process.platform === "win32")("keeps install tooling valid shell", () => {
+    const result = Bun.spawnSync(["sh", "-n", "-c", drupalCmsInstallCommand]);
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+  });
 
   test("keeps the container helper scaffold command through snapshot encoding", () => {
     const rendered = Result.getOrThrow(renderRecipeSnapshot(drupalCmsSnapshot, defaults)) as {

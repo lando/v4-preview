@@ -1,5 +1,4 @@
 name: nginx-upload-dirs
-runtime: 4
 services:
   web:
     type: nginx

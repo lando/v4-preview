@@ -56,7 +56,7 @@ describe("authoring expression slots", () => {
     ["string", "{{ number(env.PORT) }}"],
     ["string", "{{ boolean(env.FLAG) }}"],
     ["boolean", "{{ app.primary }}"],
-    ["number", "{{ proxy.port }}"],
+    ["number", "{{ router.port }}"],
     ["array", "{{ services.names }}"],
   ] as const)("rejects a %s site when its source is %s", (kind, source) => {
     // Given

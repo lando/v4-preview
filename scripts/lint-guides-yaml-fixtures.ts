@@ -40,6 +40,65 @@ export const collectGuideYamlFiles = async (absoluteDir: string, relativeDir: st
   return found;
 };
 
+/** Validate one Landofile text, or that it still fails when it carries the expect-invalid marker. */
+export const lintLandofileText = (
+  {
+    sourcePath,
+    content,
+    form,
+    cwd,
+  }: {
+    readonly sourcePath: string;
+    readonly content: string;
+    readonly form: FixtureLandofileForm;
+    readonly cwd: string;
+  },
+  diagnostics: Array<GuideLintDiagnostic>,
+): void => {
+  const markers = expectInvalidMarkers(content);
+  for (const marker of markers) {
+    if (marker.stage === "app-lint" && form !== "full")
+      diagnostics.push({
+        sourcePath,
+        line: marker.line,
+        column: 1,
+        code: "guide.fixture.landofile-marker-scope",
+        message: "An app:config:lint expectation requires a complete Landofile.",
+      });
+    if (marker.line === 1) continue;
+    diagnostics.push({
+      sourcePath,
+      line: marker.line,
+      column: 1,
+      code: "guide.fixture.landofile-marker-placement",
+      message: "Put the expect-invalid marker on the first line of the fixture.",
+    });
+  }
+  const findings: GuideLintDiagnostic[] = [];
+  lintYamlDocument({
+    sourcePath,
+    content,
+    cwd,
+    // Synthetic fence at line 0 so content line N maps to file line N.
+    fence: { type: "code", position: { start: { line: 0, column: 1 } } },
+    formOverride: form,
+    code: "guide.fixture.landofile-invalid",
+    parseCode: "guide.fixture.landofile-invalid",
+    diagnostics: findings,
+  });
+  const schemaMarkers = markers.filter((marker) => marker.stage === "schema");
+  if (schemaMarkers.length === 0) diagnostics.push(...findings);
+  else if (findings.length === 0)
+    for (const marker of schemaMarkers)
+      diagnostics.push({
+        sourcePath,
+        line: marker.line,
+        column: 1,
+        code: "guide.fixture.landofile-unexpected-valid",
+        message: `Fixture marked expect-invalid decoded successfully: ${marker.reason}. Remove the marker or restore the intended invalid input.`,
+      });
+};
+
 /**
  * Validate every `.lando.yml` (full) and `.lando.*.yml` (fragment) under fixture
  * inventory directories. Emits `guide.fixture.landofile-invalid`.
@@ -59,48 +118,7 @@ export const lintFixtureLandofiles = async (
       if (form === undefined || form === "skip") continue;
       const absolutePath = resolve(repoRoot, relativePath);
       const content = await Bun.file(absolutePath).text();
-      const markers = expectInvalidMarkers(content);
-      for (const marker of markers) {
-        if (marker.stage === "app-lint" && form !== "full")
-          diagnostics.push({
-            sourcePath: relativePath,
-            line: marker.line,
-            column: 1,
-            code: "guide.fixture.landofile-marker-scope",
-            message: "An app:config:lint expectation requires a complete Landofile.",
-          });
-        if (marker.line === 1) continue;
-        diagnostics.push({
-          sourcePath: relativePath,
-          line: marker.line,
-          column: 1,
-          code: "guide.fixture.landofile-marker-placement",
-          message: "Put the expect-invalid marker on the first line of the fixture.",
-        });
-      }
-      const findings: GuideLintDiagnostic[] = [];
-      lintYamlDocument({
-        sourcePath: relativePath,
-        content,
-        cwd: dirname(absolutePath),
-        // Synthetic fence at line 0 so content line N maps to file line N.
-        fence: { type: "code", position: { start: { line: 0, column: 1 } } },
-        formOverride: form,
-        code: "guide.fixture.landofile-invalid",
-        parseCode: "guide.fixture.landofile-invalid",
-        diagnostics: findings,
-      });
-      const schemaMarkers = markers.filter((marker) => marker.stage === "schema");
-      if (schemaMarkers.length === 0) diagnostics.push(...findings);
-      else if (findings.length === 0)
-        for (const marker of schemaMarkers)
-          diagnostics.push({
-            sourcePath: relativePath,
-            line: marker.line,
-            column: 1,
-            code: "guide.fixture.landofile-unexpected-valid",
-            message: `Fixture marked expect-invalid decoded successfully: ${marker.reason}. Remove the marker or restore the intended invalid input.`,
-          });
+      lintLandofileText({ sourcePath: relativePath, content, form, cwd: dirname(absolutePath) }, diagnostics);
     }
   }
 };

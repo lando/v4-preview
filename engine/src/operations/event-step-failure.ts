@@ -3,8 +3,12 @@ import {
   AppliedStateVersionError,
   CommandConfirmationError,
   ConfigExpressionError,
+  EnvironmentValueResolutionError,
   LandofileEventStepFailedError,
   LandofileExpressionParseError,
+  SecretNotFoundError,
+  SecretReferenceInvalidError,
+  SecretStoreUnavailableError,
   ToolingCompileError,
   ToolingDisabledError,
   ToolingInputError,
@@ -92,6 +96,16 @@ const refusedBeforeStart = (error: unknown) =>
   error instanceof ConfigExpressionError ||
   error instanceof LandofileExpressionParseError;
 
+/** A `cmd` step reads all its secrets first. A task or command could already have done some work. */
+const missedSecret = (step: StepIdentity, error: unknown) =>
+  step.kind === "cmd" &&
+  (error instanceof SecretNotFoundError ||
+    error instanceof SecretStoreUnavailableError ||
+    error instanceof SecretReferenceInvalidError ||
+    error instanceof EnvironmentValueResolutionError)
+    ? error
+    : undefined;
+
 /**
  * The one projection of an event step failure. A step Lando refused before it started (its
  * command could not be compiled or a value it reads could not be resolved) keeps the refusal's
@@ -133,7 +147,8 @@ export const eventStepFailure = (
     );
   // A generated client can refuse the applied plan before its tooling invocation is prepared.
   if (error instanceof AppliedStateVersionError) {
-    const path = [step.source === "host" ? "hostEvents" : "events", step.event, step.index, step.kind];
+    const field = step.kind === "command" ? "lando" : step.kind;
+    const path = [step.source === "host" ? "hostEvents" : "events", step.event, step.index, field];
     return projectRefusal({
       message: error.message,
       remediation: error.remediation,
@@ -173,6 +188,9 @@ export const eventStepFailure = (
     );
   if (refusedBeforeStart(error))
     return projectRefusal({ message: error.message, remediation: error.remediation });
+  const secret = missedSecret(step, error);
+  if (secret !== undefined)
+    return projectRefusal({ message: secret.message, remediation: secret.remediation, cause: secret });
   const exitCode = processExitCode(error);
   const wrapped = idleTargetAdvice(step, error) ?? wrappedRemediation(error);
   const remediation =

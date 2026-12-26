@@ -1,5 +1,4 @@
 name: backdrop-dev
-runtime: 4
 services:
   appserver:
     type: php:8.3
@@ -12,7 +11,7 @@ services:
     depends_on:
       - database
     routes:
-      - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
+      - hostname: "{{ app.name }}.{{ router.defaultDomain }}"
     xdebug: true
     build:
       artifact:

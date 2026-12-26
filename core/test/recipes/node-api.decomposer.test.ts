@@ -53,7 +53,7 @@ describe("node-api decomposition", () => {
       options: defaults,
     });
     expect(authoringOf(defaults)).toEqual({
-      runtime: 4,
+      lando: "^4",
       primary: "api",
       services: {
         api: {
@@ -63,7 +63,7 @@ describe("node-api decomposition", () => {
             API_FRAMEWORK: "{{ recipe.framework }}",
             DATABASE_URL: "{{ services.database.connectionUrl }}",
           },
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+          routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
           depends_on: ["database"],
         },
         database: { type: "{{ recipe.database }}" },
@@ -78,7 +78,7 @@ describe("node-api decomposition", () => {
       },
     });
     expect<unknown>(selectedFragment(result.fragment)).toEqual({
-      runtime: 4,
+      lando: "^4",
       recipe: result.provenance,
       ...authoringOf(defaults),
     });

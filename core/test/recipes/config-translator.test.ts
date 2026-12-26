@@ -16,7 +16,7 @@ const producer = Schema.decodeUnknownSync(RecipeProducer)({
   contentDigest: `sha256:${"0".repeat(64)}`,
 });
 const redactor = createRedactor("secrets");
-const fragment = { name: "example-app", runtime: 4 } as const;
+const fragment = { name: "example-app", lando: "^4" } as const;
 const decompose: RecipeDecomposerShape["decompose"] = (input) =>
   Effect.succeed({
     fragment,

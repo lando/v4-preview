@@ -29,7 +29,7 @@ test.each(Object.entries(providerMemberPolicy).filter(([, [, errors]]) => errors
     // Given
     const candidate = failingProvider();
     const output = outputPolicy === "app-output" || outputPolicy === "owner-output";
-    const provider = output ? { ...candidate, readAppEnvironment: () => Effect.succeed([]) } : candidate;
+    const provider = output ? { ...candidate, readContainerSecrets: () => Effect.succeed([]) } : candidate;
     const invoke = calls[member];
     if (invoke === undefined) throw new Error(`Missing invocation for ${member}`);
     // When

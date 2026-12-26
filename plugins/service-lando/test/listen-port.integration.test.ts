@@ -41,7 +41,7 @@ for (const { serviceType, port, client, config } of cases) {
                   .toLowerCase()}`,
                 serviceName: "db",
                 appRoot,
-                service: { type: serviceType.id, port, config: { server: "config/server.conf" } },
+                service: { type: serviceType.id, port, configFiles: { server: "config/server.conf" } },
                 source: "listen-port.integration.test",
               });
               const app = yield* acquireLiveApp({ plan, socketPath });

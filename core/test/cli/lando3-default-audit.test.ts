@@ -289,7 +289,7 @@ const planOf = async (type: string): Promise<ServicePlan> => {
   };
   await Bun.write(
     join(app, ".lando.yml"),
-    `name: app\nruntime: 4\nservices:\n  a:\n    type: "${type}"\n${needs[type] ?? ""}`,
+    `name: app\nlando: ^4\nservices:\n  a:\n    type: "${type}"\n${needs[type] ?? ""}`,
   );
   try {
     const plan = await withCwd(app, () =>
@@ -335,7 +335,7 @@ const RECIPES: readonly RecipeRow[] = [
   ["laravel", "database", "mysql:5.7", "mariadb:11.4", VERSION],
   ["laravel", "webroot", ".", "public", OPTION],
   ["symfony", "php", "8.2", "8.4", OPTION],
-  ["symfony", "database", "mysql:5.7", "postgres:16", VERSION],
+  ["symfony", "database", "mysql:5.7", "postgres:18", VERSION],
   ["symfony", "webroot", ".", "public", OPTION],
   ["wordpress", "php", "7.4", "8.4", VERSION],
   ["backdrop", "php", "8.2", "8.4", OPTION],

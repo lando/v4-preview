@@ -26,6 +26,7 @@ import {
   verifyReplacedServiceTransition,
 } from "./linux-runtime-health.ts";
 import { reapStaleLinuxRuntime } from "./linux-runtime-reaper.ts";
+import type { MachineNetworkSync } from "./machine-network.ts";
 import { validateManagedSocketPath } from "./managed-runtime-socket-path.ts";
 import { runtimeSchedulesNativeHealth } from "./native-health-runtime.ts";
 import { ensureManagedNft } from "./nft-provision.ts";
@@ -45,13 +46,32 @@ import {
   makeSystemRootlessProbes,
 } from "./rootless-preflight.ts";
 import type { ArtifactDownload } from "./runtime-bundle.ts";
-import { writeManagedRuntimeContainersConf } from "./runtime-config.ts";
+import { writeManagedRegistriesConf, writeManagedRuntimeContainersConf } from "./runtime-config.ts";
 import { writeLaunchState } from "./runtime-launch-state.ts";
-import { type PodmanMachineRunner, ensureMacOSPodmanMachine, ensureWindowsPodmanMachine } from "./setup.ts";
+import {
+  type LoadedRuntimeNetwork,
+  type RuntimeNetwork,
+  hasNetworkSettings,
+  loadRuntimeNetwork,
+  managedPodmanNetwork,
+  registryMirrorsToml,
+  writeCaBundle,
+} from "./runtime-network.ts";
+import {
+  type PodmanMachineRunner,
+  ensureMacOSPodmanMachine,
+  ensureWindowsPodmanMachine,
+  recordRecreatedMachine,
+} from "./setup.ts";
+import { recordedMachineCreatedAt } from "./setup-machine-ownership.ts";
+import { WslUnresponsiveError } from "./windows-wsl-calls.ts";
 
 const hostSecretsRedactor = () => standaloneSecretsRedactor({ ...process.env });
 
-export interface EnsureRuntimeDeps extends Omit<LinuxRuntimeHealthDeps, "privateRuntimeDir"> {
+export interface EnsureRuntimeDeps
+  extends Omit<LinuxRuntimeHealthDeps, "privateRuntimeDir" | "network" | "configReadAt"> {
+  /** Lando config's proxy, CAs, and mirrors, and when it was read. */
+  readonly runtimeNetwork?: RuntimeNetwork;
   readonly privateRuntimeDir?: string | undefined;
   /** Invocation environment used to resolve the runtime base, matching rootless preflight. */
   readonly env?: Readonly<Record<string, string | undefined>>;
@@ -67,6 +87,9 @@ export interface EnsureRuntimeDeps extends Omit<LinuxRuntimeHealthDeps, "private
   };
   readonly catatonitProvision?: EnsureManagedCatatonitOptions;
   readonly machineRunner?: PodmanMachineRunner;
+  readonly machineNetwork?: MachineNetworkSync;
+  /** Holds setup's record of the machine; absent when nothing records one. */
+  readonly stateDir?: string;
   readonly rootlessProbes?: RootlessProbes;
   readonly readinessPolicy?: RetryPolicy;
   readonly withLaunchLock?: <A, E>(body: Effect.Effect<A, E>) => Effect.Effect<A, E | StateStoreError>;
@@ -170,6 +193,7 @@ const mapLaunchLockError = (
 interface InstalledRuntime {
   /** Version marker of the runtime installed in the runtime bin directory, read once per ensure. */
   readonly installedRuntimeVersion: string;
+  readonly loadedNetwork?: LoadedRuntimeNetwork;
 }
 
 const launchRuntime = Effect.fn("ProviderLando.launchRuntime")(function* (
@@ -187,8 +211,15 @@ const launchRuntime = Effect.fn("ProviderLando.launchRuntime")(function* (
     privateRuntimeDir: deps.privateRuntimeDir,
     ...(deps.env === undefined ? {} : { env: deps.env }),
     ...(deps.serviceHealthchecks === true ? { serviceHealthchecks: true } : {}),
+    ...(deps.network === undefined ? {} : { network: deps.network }),
   });
 
+  yield* writeCaBundle(deps.configDir, deps.loadedNetwork?.ca, deps.env ?? process.env);
+  const mirrors = deps.loadedNetwork?.registryMirrors;
+  yield* writeManagedRegistriesConf(
+    deps.configDir,
+    mirrors === undefined ? undefined : registryMirrorsToml(mirrors),
+  );
   yield* deps.admit ?? Effect.void;
   const pid = yield* deps.serviceRunner.launch(spec, scope, resolution).pipe(
     Effect.catch((launchError: RuntimeLaunchError) => {
@@ -206,9 +237,13 @@ const launchRuntime = Effect.fn("ProviderLando.launchRuntime")(function* (
 
   const recordLaunch =
     deps.recordLaunch?.(pid, spec) ??
-    writeLaunchState(deps.pidPath, pid, spec, deps.runtimeBundleVersion ?? deps.installedRuntimeVersion).pipe(
-      Effect.andThen(writePidFile(deps.pidPath, pid)),
-    );
+    writeLaunchState(
+      deps.pidPath,
+      pid,
+      spec,
+      deps.runtimeBundleVersion ?? deps.installedRuntimeVersion,
+      deps.configReadAt,
+    ).pipe(Effect.andThen(writePidFile(deps.pidPath, pid)));
   yield* recordLaunch.pipe(
     Effect.onExit((exit) => (Exit.isFailure(exit) ? deps.serviceRunner.terminate(pid) : Effect.void)),
   );
@@ -334,10 +369,22 @@ const ensureLinuxRuntime = Effect.fn("ProviderLando.ensureLinuxRuntime")(functio
     // its service in. An older runtime's launch identity stays unchanged, so it is never relaunched.
     const installedRuntimeVersion = install.version;
     const serviceHealthchecks = runtimeSchedulesNativeHealth(installedRuntimeVersion);
+    const { runtimeNetwork } = input;
+    const loadedNetwork =
+      runtimeNetwork !== undefined && hasNetworkSettings(runtimeNetwork.settings)
+        ? yield* loadRuntimeNetwork(runtimeNetwork.settings)
+        : undefined;
     const deps: EnsureRuntimeDeps & LinuxRuntimeHealthDeps & InstalledRuntime = {
       ...input,
       installedRuntimeVersion,
       serviceHealthchecks,
+      ...(runtimeNetwork === undefined ? {} : { configReadAt: runtimeNetwork.settings.configReadAt }),
+      ...(runtimeNetwork === undefined || loadedNetwork === undefined
+        ? {}
+        : {
+            loadedNetwork,
+            network: managedPodmanNetwork(yield* runtimeNetwork.digestKey, input.configDir, loadedNetwork),
+          }),
     };
     const helpers = Effect.gen(function* () {
       if (deps.catatonitProvision !== undefined) {
@@ -502,7 +549,10 @@ const ensureMachineRuntime = (
         ? machine.inspect.pipe(Effect.map((status) => status === "running"))
         : Effect.succeed(false),
     ),
-    Effect.catch(() => Effect.succeed(false)),
+    // Launching cannot help while WSL is not answering, and its error would hide the reason.
+    Effect.catch((error) =>
+      error instanceof WslUnresponsiveError ? Effect.fail(error) : Effect.succeed(false),
+    ),
   );
   const completeProgress = Effect.gen(function* () {
     if (deps.prepareNativeInit === true) yield* machine.verifyNativeInit ?? Effect.void;
@@ -518,11 +568,15 @@ const ensureMachineRuntime = (
     const readiness = verifyRuntimeReachable(deps);
     yield* deps.setupProgress?.readiness(readiness) ?? readiness;
   });
+  const withLock = <A>(body: Effect.Effect<A, ProviderUnavailableError>) =>
+    (deps.withLaunchLock?.(body) ?? body).pipe(mapFailures((cause) => mapLaunchLockError(deps, cause)));
+  const syncNetwork =
+    deps.machineNetwork === undefined || machine.createdAt === undefined
+      ? Effect.void
+      : deps.machineNetwork({ createdAt: machine.createdAt, withLock });
   return healthy.pipe(
-    Effect.flatMap((ready) =>
-      ready ? completeProgress : (deps.withLaunchLock?.(launchAndReadiness) ?? launchAndReadiness),
-    ),
-    mapFailures((cause) => mapLaunchLockError(deps, cause)),
+    Effect.flatMap((ready) => (ready ? completeProgress : withLock(launchAndReadiness))),
+    Effect.andThen(syncNetwork),
   );
 };
 
@@ -531,32 +585,31 @@ export const ensureRuntime = Effect.fn("ProviderLando.ensureRuntime")(function* 
 ): Effect.fn.Return<void, ProviderUnavailableError> {
   yield* rejectIntelMacHost(deps.platform, deps.arch);
   const family = hostPlatformFamily(deps.platform);
-  if (family === "darwin") {
-    return yield* deps.machineRunner === undefined
-      ? Effect.fail(missingMachineRunnerError("darwin"))
-      : ensureMachineRuntime(
-          deps,
-          deps.machineRunner,
-          ensureMacOSPodmanMachine(
-            deps.prepareNativeInit === true
-              ? deps.machineRunner
-              : { ...deps.machineRunner, verifyNativeInit: Effect.void },
-          ).pipe(Effect.asVoid),
-        );
-  }
-
-  if (family === "win32") {
-    return yield* deps.machineRunner === undefined
-      ? Effect.fail(missingMachineRunnerError("win32"))
-      : ensureMachineRuntime(
-          deps,
-          deps.machineRunner,
-          ensureWindowsPodmanMachine(
-            deps.prepareNativeInit === true
-              ? deps.machineRunner
-              : { ...deps.machineRunner, verifyNativeInit: Effect.void },
-          ).pipe(Effect.asVoid),
-        );
+  if (family === "darwin" || family === "win32") {
+    const runner = deps.machineRunner;
+    if (runner === undefined) return yield* Effect.fail(missingMachineRunnerError(family));
+    const ensureMachine = family === "darwin" ? ensureMacOSPodmanMachine : ensureWindowsPodmanMachine;
+    // Only a machine that does not answer gets here, so a socket whose activation was cut off is tried again.
+    const activateApiSocket = Effect.fnUntraced(function* (createdNow: boolean) {
+      if (runner.activateApiSocket === undefined) return;
+      const createdAt =
+        createdNow || deps.stateDir === undefined
+          ? undefined
+          : yield* recordedMachineCreatedAt(deps.stateDir);
+      // The name could belong to a machine someone made after removing Lando's.
+      const recorded =
+        createdAt !== undefined && runner.createdAt !== undefined && (yield* runner.createdAt) === createdAt;
+      if (createdNow || recorded) yield* runner.activateApiSocket;
+    });
+    return yield* ensureMachineRuntime(
+      deps,
+      runner,
+      ensureMachine(
+        deps.prepareNativeInit === true ? runner : { ...runner, verifyNativeInit: Effect.void },
+        undefined,
+        deps.stateDir === undefined ? Effect.void : recordRecreatedMachine(deps.stateDir, runner),
+      ).pipe(Effect.flatMap(({ createdByLando }) => activateApiSocket(createdByLando))),
+    );
   }
 
   return yield* ensureLinuxRuntime(deps);

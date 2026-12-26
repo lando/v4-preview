@@ -169,14 +169,15 @@ test.each([
 
 test.each([
   "unknown: true\n",
-  "runtime: 4\nrecipe: lamp\nunknown: true\n",
+  "lando: ^4\nrecipe: lamp\nunknown: true\n",
   "services:\n  web:\n    api: 4\nunknown: true\n",
   "services:\n  web:\n    type: php:8.3\n    api: 4\nunknown: true\n",
   "services:\n  web:\n    environment:\n      overrides: yes\nunknown: true\n",
   "x-note: |\n  recipe: lamp\n  config: {}\nunknown: true\n",
-  "proxy:\n  web:\n    - web.lndo.site\nunknown: true\n",
+  "lando: ^4\nproxy:\n  web:\n    - web.lndo.site\n",
+  "services:\n  web:\n    type: nginx\n    routes: [web.test]\nproxy:\n  web:\n    - web.lndo.site\n",
   "config:\n  xdebug: true\n",
-  "runtime: 4\nservices:\n  web:\n    type: php:8.3\n    prot: 80\n",
+  "lando: ^4\nservices:\n  web:\n    type: php:8.3\n    prot: 80\n",
 ])("preserves the v4 error when content is ambiguous: %s", async (content) => {
   // Given
   await writeFile(join(root, ".lando.yml"), content);
@@ -188,7 +189,7 @@ test.each([
 
 test.each([
   ["name: native\n", "config:\n  xdebug: true\n", "LandofileValidationError"],
-  ["name: native\nunknown: true\n", "services: {web: {overrides: {}}}\n", "LandofileParseError"],
+  ["name: native\nunknown: true\n", "services: {web: {overrides: {}}}\n", "LandofileValidationError"],
   ["name: native\n", "services:\n  web:\n    image: alpine\n      overrides: yes\n", "LandofileParseError"],
   [nativeRecipe, "config: {xdebug: true}\ninvalid: [\n", "LandofileParseError"],
 ] as const)("keeps the native error without a valid dialect pair (%#)", async (base, local, tag) => {
@@ -240,7 +241,7 @@ test.each([
   });
 });
 
-test.each(["runtime: 4\n", `# yaml-language-server: $schema=${LANDOFILE_EDITOR_SCHEMA_URL}\n`])(
+test.each(["lando: ^4\n", `# yaml-language-server: $schema=${LANDOFILE_EDITOR_SCHEMA_URL}\n`])(
   "a recipe name in a Lando 4 file is a mistake in that file (%#)",
   async (marked) => {
     const content = `${marked}name: a\nrecipe: lamp\n`;
@@ -342,7 +343,6 @@ test("detects legacy raw keys after a native syntax error", async () => {
 });
 
 const TEXT_ROUTE = "proxy:\n  web:\n    - x.lndo.site\nservices:\n  web:\n    type: php:8.3\n    nope: 1\n";
-const HINT = "If this file is from Lando 3, convert it with `lando app:config:translate --from lando3`.";
 test("lint shows the errors of a Lando 4 file beside one that has to be converted", async () => {
   await writeFile(join(root, ".lando.yml"), "name: app\nrecipe: lamp\n");
   const local = "services:\n  web:\n    prot: 3000\n";
@@ -351,52 +351,38 @@ test("lint shows the errors of a Lando 4 file beside one that has to be converte
     const { violations } = await Effect.runPromise(lintLandofile({ cwd: root }));
     return violations.map(({ reason, path }) => reason ?? path.join("."));
   };
-  expect(await findings(`runtime: 4\n${local}`)).toEqual(["services.web.prot", "Lando3LandofileDetected"]);
+  expect(await findings(`lando: ^4\n${local}`)).toEqual(["services.web.prot", "Lando3LandofileDetected"]);
   // Conversion reads this one as Lando 3.
   expect(await findings(local)).toEqual(["Lando3LandofileDetected"]);
 });
 
-test("an invalid file that could be Lando 3 keeps its error and names the conversion", async () => {
-  for (const name of [".lando.yml", ".lando.local.yml"]) {
-    await writeFile(join(root, ".lando.yml"), "name: app\n");
-    await writeFile(join(root, name), TEXT_ROUTE);
-    const failure = await Effect.runPromise(load().pipe(Effect.flip));
-    expect(failure).toMatchObject({
-      _tag: "LandofileValidationError",
-      remediation: expect.stringMatching(/\S\nIf this file is from Lando 3/u),
-    });
-    expect("remediation" in failure && failure.remediation).toContain(HINT);
-    const { violations } = await Effect.runPromise(lintLandofile({ cwd: root }));
-    expect(violations.map(({ suggestion }) => suggestion)).toEqual([expect.stringContaining(HINT)]);
-    // A flow mapping, which Lando 4 does not read at all.
-    await writeFile(
-      join(root, name),
-      TEXT_ROUTE.replace("  web:\n    type: php:8.3\n    nope: 1", "  web: {type: php:8.3}"),
-    );
-    expect(await Effect.runPromise(load().pipe(Effect.flip))).toMatchObject({
-      _tag: "LandofileParseError",
-      remediation: expect.stringMatching(/type: php:8\.3\nIf this file [^\n]+$/u),
-    });
-    await rm(join(root, name));
-  }
+test("a top-level proxy says a file is for Lando 3", async () => {
+  await writeFile(join(root, ".lando.yml"), TEXT_ROUTE);
+  expect(await Effect.runPromise(load().pipe(Effect.flip))).toMatchObject({
+    _tag: "Lando3LandofileDetected",
+  });
+  await writeFile(join(root, ".lando.yml"), "name: app\n");
+  await writeFile(join(root, ".lando.local.yml"), TEXT_ROUTE);
+  expect(await Effect.runPromise(load().pipe(Effect.flip))).toMatchObject({
+    _tag: "LandofileDialectMixError",
+  });
 });
 
 test.each([
-  ["runtime: 4", `runtime: 4\n${TEXT_ROUTE}`],
-  ["runtime: 4 beside something of Lando 3", `runtime: 4\nconfig: {}\n${TEXT_ROUTE}`],
+  ["lando: ^4", `lando: ^4\n${TEXT_ROUTE}`],
   ["the header", `# yaml-language-server: $schema=${LANDOFILE_EDITOR_SCHEMA_URL}\n${TEXT_ROUTE}`],
   ["a recipe mapping", nativeRecipe.replace("php:8.3", "php:8.3\n          nope: 1") + TEXT_ROUTE],
-  ["no text route", TEXT_ROUTE.replace("- x.lndo.site", "- hostname: x.lndo.site")],
-])("an invalid file with %s gets no hint about Lando 3", async (_name, text) => {
+])("a top-level proxy in a file with %s is a mistake in Lando 4", async (_name, text) => {
   await writeFile(join(root, ".lando.yml"), text);
   const failure = await Effect.runPromise(load().pipe(Effect.flip));
-  expect(failure._tag).toBe("LandofileValidationError");
+  expect(failure).toMatchObject({ _tag: "LandofileValidationError" });
+  expect(JSON.stringify(failure)).toContain("services.<name>.routes");
   expect(JSON.stringify(failure)).not.toContain("Lando 3");
 });
 
 test("preserves a syntax error without legacy evidence", async () => {
   // Given
-  await writeFile(join(root, ".lando.yml"), "mounts:\n  - {a: 1}\n");
+  await writeFile(join(root, ".lando.yml"), "mounts:\n  - {a: 1\n");
   // When
   const result = await Effect.runPromise(Effect.result(load()));
   // Then

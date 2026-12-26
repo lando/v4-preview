@@ -26,7 +26,8 @@ export interface ChangedApp {
   /** What this file writes about each service. Changed in place, like `tasks`. */
   readonly services: Map<string, V4Wire>;
   readonly tasks: Tasks;
-  readonly proxy: V4Wire;
+  /** The routes this file adds, by service. */
+  readonly routes: V4Wire;
   /** The steps of each event in this file. Changed in place. */
   readonly events: Record<string, unknown>;
   /** The steps the files already converted hold. */
@@ -121,14 +122,14 @@ const withoutPort = (route: unknown, port: number | undefined): V4Wire => {
 /** Follow the services this file changed through everything that names them. */
 export const followChangedServices = (
   app: ChangedApp,
-): { readonly proxy: V4Wire; readonly removed: ReadonlySet<string> } => {
+): { readonly routes: V4Wire; readonly removed: ReadonlySet<string> } => {
   const { services, tasks, serviceFacts, report, settingOf } = app;
   const removed = new Set(app.names.filter((name) => app.isRemoved(name)));
   /** Web servers that went with the PHP behind them, which a note of their own says. */
   const followed = new Set<string>();
   /** The ones whose addresses went to the service behind them. */
   const moved = new Set<string>();
-  const proxy: Record<string, unknown> = { ...app.proxy };
+  const routed: Record<string, unknown> = { ...app.routes };
   const routesBelow: Record<string, unknown> = { ...app.routesBelow };
   const isRemoved = (name: string) => removed.has(name) || app.isRemoved(name);
   const effective = (name: string) => (isRemoved(name) ? undefined : app.effective(name));
@@ -161,15 +162,16 @@ export const followChangedServices = (
     }
     if (service === undefined) continue;
     if (service.type === undefined || runsPhp(service)) continue;
+    const written = services.has(name) ? settingOf(name) : [];
     removed.add(name);
     followed.add(name);
     services.delete(name);
     const isCli = typeId(service.type) === "php";
     if (!isCli && Array.isArray(routes) && service.routes === undefined) change(backend, { routes });
-    for (const held of [proxy, routesBelow]) {
+    for (const held of [routed, routesBelow]) {
       if (isCli || held[name] === undefined) continue;
-      proxy[backend] = [...asList(proxy[backend]), ...asList(held[name])];
-      if (held === proxy) delete proxy[name];
+      routed[backend] = [...asList(routed[backend]), ...asList(held[name])];
+      if (held === routed) delete routed[name];
     }
     if (!isCli) moved.add(name);
     if (!isCli)
@@ -183,17 +185,17 @@ export const followChangedServices = (
       "needs-review",
       settingOf(backend, isCli ? "via" : "type"),
       isCli
-        ? `Lando 3 ran no web server with via: cli, so services.${name} was removed.`
+        ? `Lando 3 ran no web server with via: cli, so services.${name} was removed${written[0] === "services" ? `, with what this app sets in ${written.join(".")}` : ""}.`
         : `${backend} no longer runs PHP, so services.${name}, the nginx in front of it, was removed.`,
       isCli
-        ? `If the command in ${backend} serves pages, add its address and port under proxy.${backend}, for example app.lndo.site:80.`
+        ? `If the command in ${backend} serves pages, set services.${backend}.via to apache and services.${backend}.port to its port, and add the address to services.${backend}.routes.`
         : `Set services.${backend}.port if ${backend} doesn't listen on port 80.`,
     );
   }
 
   /** Every route to a service: what the files below hold, and what this one adds or puts in its place. */
   const routesNow = (name: string): readonly unknown[] => {
-    const own = proxy[name];
+    const own = routed[name];
     return isMergeDirective(own)
       ? asList(mapping(own).value)
       : [...asList(routesBelow[name]), ...asList(own)];
@@ -243,15 +245,15 @@ export const followChangedServices = (
     const { hostname, pathPrefix } = mapping(route);
     return (
       typeof backend === "string" &&
-      asList(app.proxy[backend]).some((other) => {
+      asList(app.routes[backend]).some((other) => {
         const address = mapping(other);
         return address.hostname === hostname && address.pathPrefix === pathPrefix;
       })
     );
   };
-  for (const name of new Set([...Object.keys(routesBelow), ...Object.keys(proxy)])) {
-    if (isMergeDirective(proxy[name])) continue;
-    const [before, own] = [asList(routesBelow[name]), asList(proxy[name])];
+  for (const name of new Set([...Object.keys(routesBelow), ...Object.keys(routed)])) {
+    if (isMergeDirective(routed[name])) continue;
+    const [before, own] = [asList(routesBelow[name]), asList(routed[name])];
     if (effective(name) === undefined && !isRemoved(name) && !app.isRemovedBelow(name)) continue;
     const kept = usable(name, [...before.filter((route) => !isTakenBack(name, route)), ...own]);
     const all = [...before, ...own];
@@ -265,11 +267,12 @@ export const followChangedServices = (
             !kept.some(
               (other) =>
                 mapping(other).hostname === route.hostname &&
+                mapping(other).pathPrefix === route.pathPrefix &&
                 (portOf(other) ?? LANDO3_DEFAULT_PORT) === (portOf(route) ?? LANDO3_DEFAULT_PORT),
             ),
         );
       const isShared = gone.some((route) => kept.some((other) => mapping(other).hostname === route.hostname));
-      const setting = Object.hasOwn(app.proxy, name) ? ["proxy", name] : settingOf(name, "type");
+      const setting = Object.hasOwn(app.routes, name) ? ["proxy", name] : settingOf(name, "type");
       if (gone.length === 0 || moved.has(name)) {
         // Nothing is lost.
       } else if (isShared && effective(name) !== undefined) {
@@ -279,7 +282,7 @@ export const followChangedServices = (
           : "";
         report("needs-review", setting, message, `${remediation}${check}`);
       } else {
-        const removedRoutes = `Removed the ${gone.length === 1 ? "route" : "routes"} ${addressesOf(gone)} under proxy.${name}`;
+        const removedRoutes = `Removed the ${gone.length === 1 ? "route" : "routes"} ${addressesOf(gone)} under services.${name}.routes`;
         report(
           "needs-review",
           setting,
@@ -315,17 +318,17 @@ export const followChangedServices = (
           : route,
     );
     const isKept = before.every((route, index) => settled[index] === route);
-    if (isKept && settled.length === before.length) delete proxy[name];
-    else if (isKept) proxy[name] = settled.slice(before.length);
-    else proxy[name] = settled.length === 0 ? reset() : override(settled);
-    if (settled.length === 0 && before.length === 0) delete proxy[name];
+    if (isKept && settled.length === before.length) delete routed[name];
+    else if (isKept) routed[name] = settled.slice(before.length);
+    else routed[name] = settled.length === 0 ? reset() : override(settled);
+    if (settled.length === 0 && before.length === 0) delete routed[name];
   }
 
   for (const name of names()) {
     const service = effective(name);
     if (service === undefined || !Array.isArray(service.routes)) continue;
     const routes: readonly unknown[] = service.routes;
-    const behind = typeof service.backend === "string" ? asList(proxy[service.backend]) : [];
+    const behind = typeof service.backend === "string" ? asList(routed[service.backend]) : [];
     const isTaken = [...routesNow(name), ...behind].some((route) => {
       const { hostname, pathPrefix, endpoint, filters } = mapping(route);
       return (
@@ -349,7 +352,7 @@ export const followChangedServices = (
   for (const name of names()) {
     const service = effective(name);
     if (service === undefined || !isServer(service.type)) continue;
-    const added = asList(app.proxy[name]).map(portOf);
+    const added = asList(app.routes[name]).map(portOf);
     const isKept = service.port !== undefined && services.get(name)?.port === undefined;
     // Another type didn't read this, and Lando 4 sets it from the port of this one.
     const variable = serviceFacts[typeId(service.type)]?.listener?.variable ?? "";
@@ -378,7 +381,7 @@ export const followChangedServices = (
       report(
         "needs-review",
         ["proxy", name],
-        `An earlier file set services.${name}.port to 80, where Lando 3 sent addresses without a port. Lando 4 also passes it to the app as its port, and proxy.${name} goes to another one.`,
+        `An earlier file set services.${name}.port to 80, where Lando 3 sent addresses without a port. Lando 4 also passes it to the app as its port, and the addresses under services.${name}.routes go to another one.`,
         `If ${name} listens only on that one, set services.${name}.port to it.`,
       );
     if (
@@ -390,7 +393,7 @@ export const followChangedServices = (
       report(
         "needs-review",
         ["proxy", name],
-        `Lando 3 sent an address without a port to port 80. An earlier file set services.${name}.port to ${service.port}, so proxy.${name} goes there.`,
+        `Lando 3 sent an address without a port to port 80. An earlier file set services.${name}.port to ${service.port}, so services.${name}.routes go there.`,
         `If ${name} listens on port 80 too, add :80 to these addresses.`,
       );
     if (service.port !== undefined || app.isReachedBelow(name)) continue;
@@ -610,5 +613,5 @@ export const followChangedServices = (
       `Turned off ${list(gone.map((task) => `tooling.${task}`))}, which the recipe made for another kind of ${name}.`,
       "Add a task under tooling for what the app still needs.",
     );
-  return { proxy, removed };
+  return { routes: routed, removed };
 };

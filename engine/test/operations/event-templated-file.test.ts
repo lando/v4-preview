@@ -12,7 +12,7 @@ import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect, Layer, Result } from "effect";
 import { runAppEvent } from "../../src/operations/events.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
-import { projectEventApprovalLayer } from "../../src/project-approval/events.ts";
+import { projectApprovalLayer } from "../../src/project-approval/authorize.ts";
 import { admitProjectHostCode } from "../../src/project-approval/host-code.ts";
 import { EventCommandExecutor } from "../../src/services/event-command-executor.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
@@ -43,7 +43,6 @@ const run = async (
     readonly command?: string;
     readonly step?: string;
     readonly change?: () => Promise<unknown>;
-    readonly payload?: Readonly<Record<string, unknown>>;
   } = {},
 ) => {
   const landofile = join(project, ".lando.yml");
@@ -59,7 +58,7 @@ services:
       - ../shared:/shared
 events:
   post-start:
-    - command: ${options.command ?? "db:import"}
+    - lando: ${options.command ?? "db:import"}
       for: [a.sql]
       args:
         file: ${JSON.stringify(file)}
@@ -95,7 +94,7 @@ ${options.step ?? ""}`,
       );
       if (approval === "app:trust") yield* admitProjectHostCode(loaded);
       yield* Effect.promise(async () => options.change?.());
-      return yield* runAppEvent(plan, "post-start", options.payload).pipe(
+      return yield* runAppEvent(plan, "post-start").pipe(
         Effect.provideService(EventCommandExecutor, executor),
         Effect.provide(
           Layer.mergeAll(
@@ -103,7 +102,7 @@ ${options.step ?? ""}`,
             LandoEventService.layer.pipe(Layer.provide(resolver)),
             Layer.succeed(PrivateFileAccessService, ownerOnlyFileAccess),
             Layer.succeed(RedactionService, redaction),
-            projectEventApprovalLayer(
+            projectApprovalLayer(
               approval === "--trust-project" ? project : undefined,
               approval === "interactive yes" ? () => Effect.succeed(true) : undefined,
             ),
@@ -181,12 +180,6 @@ test("a link in another folder the app mounts cannot pick the file", async () =>
 test("a file in another folder the app mounts is read", async () => {
   await writeFile(join(temp, "shared/a.sql"), "shared");
   expect(await run("../shared/{{ item }}")).toEqual(ran("shared"));
-});
-
-test("an outside path that the event payload picks is refused", async () => {
-  expect(await run("../{{ event.plan.file }}", { payload: { plan: { file: "secret.txt" } } })).toEqual(
-    refused("../secret.txt", join(temp, "secret.txt")),
-  );
 });
 
 test("an outside path that the user's environment picks is read", async () => {

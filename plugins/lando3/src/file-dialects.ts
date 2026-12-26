@@ -103,6 +103,21 @@ const recipeOf = (value: V4Wire): AppFile["recipe"] => {
   return id === undefined ? undefined : { name: id, isLando4: true };
 };
 
+/**
+ * Whether a file is Lando 4 except for keys Lando 4 has since renamed or removed, one of them a version. Lando 3
+ * had `runtime: 4` and `api: 4` too, so the rest of the file decides.
+ */
+const isOlderLando4 = (failure: ReadFailure, value: V4Wire, lower: ReadonlyMap<string, V4Wire>): boolean => {
+  if (failure._tag !== "LandofileValidationError") return false;
+  if (!failure.issues.every(({ reason }) => reason === "key.renamed")) return false;
+  const api4 = Object.values(mapping(value.services))
+    .map(mapping)
+    .filter(({ api }) => api === 4);
+  // Lando 3 built its catalog types with api 3 only.
+  if (api4.some(({ type }) => type !== undefined && type !== "lando" && type !== "l337")) return true;
+  return (value.runtime === 4 || api4.length > 0) && isOnlyLando4(value, lower);
+};
+
 type ReadFailure = Effect.Error<ReturnType<typeof readLandofileFragment>>;
 
 const problemOf = (failure: ReadFailure): string => {
@@ -139,7 +154,11 @@ export const readAppFiles = Effect.fnUntraced(function* (
     const dialect = (): AppFile["dialect"] => {
       // Lando 4 never reads this file, whatever it holds.
       if (layer === "recipe") return "lando3";
-      if (Result.isFailure(native)) return isMarkedLando4(content, value) ? "broken-lando4" : "lando3";
+      if (Result.isFailure(native))
+        return isMarkedLando4(content, value) ||
+          (signals.length === 0 && isOlderLando4(native.failure, value, lower))
+          ? "broken-lando4"
+          : "lando3";
       if (isMarkedLando4(content, value)) return "lando4";
       if (signals.length > 0) return "lando3";
       return isOnlyLando4(value, lower) ? "lando4" : "both";

@@ -13,7 +13,6 @@ import {
   inspectLegacyFailure,
   isDuplicateKeyFailure,
   legacyLoadFailure,
-  withLando3Hint,
 } from "../legacy-load-failure.ts";
 import type { SourceDocument } from "../provenance.ts";
 import { readFileContent } from "../source.ts";
@@ -39,7 +38,7 @@ const hasCanonicalFile = (appRoot: string) =>
     return (await Bun.file(yamlPath).exists()) || (await Bun.file(typescriptPath).exists());
   });
 
-const classify = Effect.fnUntraced(function* (
+export const classifyLoadFailure = Effect.fnUntraced(function* (
   error: LandofileParseError | LandofileValidationError,
   context: DialectLoadContext,
 ): Effect.fn.Return<
@@ -93,25 +92,3 @@ const classify = Effect.fnUntraced(function* (
   if (signals.length === 0 && !canonical.success.namesRecipe) return yield* Effect.fail(error);
   return yield* dialectMixError(appRoot, canonical.success.file, file);
 });
-
-export const classifyLoadFailure = (
-  error: LandofileParseError | LandofileValidationError,
-  context: DialectLoadContext,
-) =>
-  classify(error, context).pipe(
-    Effect.catch(
-      Effect.fnUntraced(function* (failure) {
-        if (failure !== error || isDuplicateKeyFailure(error)) return yield* Effect.fail(failure);
-        const file = error._tag === "LandofileValidationError" ? error.file : error.filePath;
-        if (!landofileLayerPaths(context.appRoot).some(({ yamlPath }) => yamlPath === file))
-          return yield* Effect.fail(failure);
-        const retained = context.documents.find((source) => source.file === file);
-        const content =
-          retained?.content ?? (yield* readFileContent(file).pipe(mapFailures(() => failure))).content;
-        const inspected = yield* inspectLegacyFailure(file, content);
-        return yield* Effect.fail(
-          Option.isSome(inspected) && inspected.value.couldBeLando3 ? withLando3Hint(error) : failure,
-        );
-      }),
-    ),
-  );

@@ -1,5 +1,4 @@
 name: tooling-includes-demo
-runtime: 4
 includes:
   - source: ./docs/.lando.tasks.yml
     kind: tooling
@@ -8,9 +7,9 @@ includes:
     excludes: [publish]
     vars:
       DOCS_PORT: 4321
-toolingIncludes:
-  api:
-    file: ./api/.lando.tasks.yml
+  - source: ./api/.lando.tasks.yml
+    kind: tooling
+    namespace: api
     internal: true
 primary: web
 services:

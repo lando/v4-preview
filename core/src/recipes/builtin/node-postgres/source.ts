@@ -9,7 +9,7 @@ export const source = {
   authors: ["Lando Core Team"],
   tags: ["node", "postgres"],
   config: {
-    runtime: 4,
+    lando: "^4",
     services: {
       web: {
         type: "node:lts",

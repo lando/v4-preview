@@ -55,7 +55,7 @@ export const followUrl = (
 };
 
 /** The address every recipe gives the service that serves the app. */
-export const DEFAULT_HOSTNAME = "{{ app.name }}.{{ proxy.defaultDomain }}";
+export const DEFAULT_HOSTNAME = "{{ app.name }}.{{ router.defaultDomain }}";
 
 /** The nginx service that answers HTTP for a service that only runs PHP-FPM. */
 const frontendOf = (name: string, services: ReadonlyMap<string, V4Wire>): string | undefined =>
@@ -76,8 +76,8 @@ const sameAddress = (left: unknown, right: unknown): boolean => {
 
 /** What to say when one of two routes to an address of `name` goes. */
 export const sharedAddress = (name: string, gone: readonly unknown[]): readonly [string, string] => [
-  `Two routes under proxy.${name} share an address, and Lando 4 sends an address to one port. Removed ${addressesOf(gone)}.`,
-  `If the app needs that port too, give it another hostname under proxy.${name}.`,
+  `Two routes under services.${name}.routes share an address, and Lando 4 sends an address to one port. Removed ${addressesOf(gone)}.`,
+  `If the app needs that port too, give it another hostname under services.${name}.routes.`,
 ];
 
 export const addressesOf = (routes: readonly unknown[]): string =>
@@ -85,7 +85,10 @@ export const addressesOf = (routes: readonly unknown[]): string =>
     ...new Set(
       routes
         .map((route) => mapping(route))
-        .map(({ endpoint, hostname }) => `${hostname}${endpoint === undefined ? "" : `:${endpoint}`}`),
+        .map(
+          ({ endpoint, hostname, pathPrefix = "" }) =>
+            `${hostname}${endpoint === undefined ? "" : `:${endpoint}`}${pathPrefix}`,
+        ),
     ),
   ]);
 
@@ -98,7 +101,7 @@ const lastRoutes = (routes: readonly unknown[]): readonly unknown[] =>
 
 /** Routes to the web port of a PHP-FPM service, sent to the nginx service in front of it. */
 export const routesToFrontend = (
-  proxy: V4Wire,
+  routed: V4Wire,
   {
     services,
     established,
@@ -108,14 +111,14 @@ export const routesToFrontend = (
     /** The whole converted app. */
     readonly services: ReadonlyMap<string, V4Wire>;
     /** The Lando 4 files below, whose routes have to follow when this file puts nginx in front. */
-    readonly established: Pick<RecipePrefixFacts, "proxy" | "services"> | undefined;
+    readonly established: Pick<RecipePrefixFacts, "ownRoutes" | "services"> | undefined;
     readonly onMove: (from: string, to: string) => void;
     /** Another route of the service to the same address replaced these. */
     readonly onReplaced: (name: string, routes: readonly unknown[]) => void;
   },
 ): V4Wire => {
-  const moved: Record<string, unknown> = { ...proxy };
-  for (const [name, routes] of Object.entries(proxy)) {
+  const moved: Record<string, unknown> = { ...routed };
+  for (const [name, routes] of Object.entries(routed)) {
     const to = frontendOf(name, services);
     if (to === undefined || !Array.isArray(routes)) continue;
     const last = lastRoutes(routes);
@@ -130,7 +133,7 @@ export const routesToFrontend = (
     moved[to] = [...own, ...web.filter((route: unknown) => !own.some((item) => equal(item, route)))];
     onMove(name, to);
   }
-  for (const [name, routes] of Object.entries(established?.proxy ?? {})) {
+  for (const [name, routes] of Object.entries(established?.ownRoutes ?? {})) {
     const to = frontendOf(name, services);
     if (to === undefined || established?.services.get(name)?.via === "fpm" || !Array.isArray(routes))
       continue;
@@ -161,13 +164,13 @@ export interface MovedRoute {
  * recipe still routed it to the web service. In Lando 4 one service has it: the one the author named.
  */
 export const movedDefaultRoute = (
-  proxy: V4Wire,
+  routed: V4Wire,
   appSlug: string,
   facts: RecipePrefixFacts | undefined,
   /** The converted services, which can hold a route that already moved to a generated nginx service. */
   services: ReadonlyMap<string, V4Wire>,
 ): MovedRoute | undefined => {
-  const holders = Object.entries(proxy).flatMap(([name, routes]) =>
+  const holders = Object.entries(routed).flatMap(([name, routes]) =>
     Array.isArray(routes) &&
     routes.some((route: unknown) => {
       const { hostname, pathPrefix } = mapping(route);

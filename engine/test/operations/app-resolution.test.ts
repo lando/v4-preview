@@ -19,7 +19,7 @@ import * as TestLandofileServiceLayer from "../services/landofile-layer.ts";
 
 const testStateStoreLayer = makeTestStateStore().layer;
 
-const landofile = (name?: string): LandofileShape => (name === undefined ? {} : { name });
+const landofile = (name: string): LandofileShape => ({ name });
 
 const fakeLandofileService = (shape: LandofileShape): Context.Service.Shape<typeof LandofileService> => ({
   discover: Effect.succeed(literalTestLandofile(shape)),
@@ -27,18 +27,16 @@ const fakeLandofileService = (shape: LandofileShape): Context.Service.Shape<type
 
 describe("user-app reserved-id guard", () => {
   test("assertUserAppIdNotReserved fails for the reserved id global", async () => {
-    const error = await Effect.runPromise(Effect.flip(assertUserAppIdNotReserved(landofile("global"))));
+    const error = await Effect.runPromise(
+      Effect.flip(assertUserAppIdNotReserved(literalTestLandofile(landofile("global")))),
+    );
 
     expect(error._tag).toBe("AppIdReservedError");
     expect(error.reserved).toBe("global");
   });
 
   test("assertUserAppIdNotReserved passes for a normal app name", async () => {
-    await Effect.runPromise(assertUserAppIdNotReserved(landofile("myapp")));
-  });
-
-  test("assertUserAppIdNotReserved passes when no name is declared", async () => {
-    await Effect.runPromise(assertUserAppIdNotReserved(landofile()));
+    await Effect.runPromise(assertUserAppIdNotReserved(literalTestLandofile(landofile("myapp"))));
   });
 
   test("loadUserLandofile rejects a Landofile named global before returning it", async () => {
@@ -105,7 +103,11 @@ describe("loadUserLandofile includes", () => {
   test("loads a top-level Compose include from an explicit Landofile file path", async () => {
     const dir = await mkdtemp(join(tmpdir(), "lando-app-resolution-compose-include-"));
     try {
-      await writeFile(join(dir, "custom.lando.yml"), "name: custom\ninclude:\n  - ./fragment.yml\n", "utf8");
+      await writeFile(
+        join(dir, "custom.lando.yml"),
+        "name: custom\nincludes:\n  - source: ./fragment.yml\n    kind: compose\n",
+        "utf8",
+      );
       await writeFile(join(dir, "fragment.yml"), "services:\n  web:\n    type: node\n", "utf8");
 
       const result = await Effect.runPromise(

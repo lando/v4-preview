@@ -6,12 +6,13 @@ import {
   isPublicDefaultCredential,
   isSecretEnvName,
   isSecretStructuralName,
+  isTokenCountField,
   isUsableExactRedactionValue,
 } from "@lando/sdk/secrets";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { nonEmpty } from "./heuristic-values.ts";
-import { collectUrlCredentialValues } from "./service.ts";
+import { collectProxyCredentialValues } from "./service.ts";
 
 type Candidate = {
   readonly path: ReadonlyArray<string | number>;
@@ -91,7 +92,7 @@ function* sensitiveMap(
 ): Generator<Candidate> {
   if (!Predicate.isObject(value)) return;
   for (const [key, leaf] of Object.entries(value)) {
-    if (recognizes(key) && Schema.is(EnvironmentValue)(leaf)) {
+    if (recognizes(key) && Schema.is(EnvironmentValue)(leaf) && !isTokenCountField(key, leaf)) {
       yield { path: [...path, key], value: leaf };
     }
   }
@@ -167,7 +168,7 @@ export const planRedactionValues = (
     else substring.add(value);
   }
   for (const service of Object.values(plan.services)) {
-    for (const value of collectUrlCredentialValues(collectProxyUrls(service.environment))) {
+    for (const value of collectProxyCredentialValues(collectProxyUrls(service.environment))) {
       if (isPublicDefaultCredential(value) || publicValues.has(value)) continue;
       if (!isUsableExactRedactionValue(value)) continue;
       substring.add(value);
@@ -210,12 +211,13 @@ export const classifyLoweredEnvRedaction = (
   const substring = new Set<string>();
   const wholeToken = new Set<string>();
   for (const [key, value] of Object.entries(env)) {
-    if (!isSecretEnvName(key) || !nonEmpty(value) || !isUsableExactRedactionValue(value)) continue;
+    if (!isSecretEnvName(key) || isTokenCountField(key, value)) continue;
+    if (!nonEmpty(value) || !isUsableExactRedactionValue(value)) continue;
     if (isPublicDefaultCredential(value) || publicValues.has(value)) continue;
     if (options?.wholeToken?.has(value)) wholeToken.add(value);
     else substring.add(value);
   }
-  for (const value of collectUrlCredentialValues(collectProxyUrls(env))) {
+  for (const value of collectProxyCredentialValues(collectProxyUrls(env))) {
     if (!isUsableExactRedactionValue(value)) continue;
     if (isPublicDefaultCredential(value) || publicValues.has(value)) continue;
     substring.add(value);

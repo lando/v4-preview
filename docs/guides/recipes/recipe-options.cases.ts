@@ -75,7 +75,7 @@ export const cases: readonly GuideCase[] = [
           return {
             id: "factory", title: "Factory", description: "Optional worker", version: "1.0.0",
             options: { worker: { type: { kind: "boolean" }, default: false } },
-            config: { runtime: 4, services: { web: { image: "busybox:1.37" } } },
+            config: { services: { web: { image: "busybox:1.37" } } },
             variants: [{ when: "{{ recipe.worker }}", config: { services: { worker: { image: "alpine:3.21" } } } }],
           };
         };`,
@@ -97,10 +97,8 @@ export const cases: readonly GuideCase[] = [
         const text = yield* Effect.promise(() => readFile(file, "utf8"));
         yield* Effect.promise(() => writeFile(file, text.replace(/^ +worker: true.*\n/m, "")));
         const untyped = yield* context.runCli("lando app:config:set recipe.options.worker true");
-        expect(untyped.exitCode).toBe(1);
-        expect(untyped.stderr).toContain('recipe.worker is the text "true"');
-        const typed = yield* context.runCli("lando app:config:set recipe.options.worker true --type boolean");
-        expect(typed.exitCode, typed.stderr).toBe(0);
+        expect(untyped.exitCode, untyped.stderr).toBe(0);
+        expect(yield* Effect.promise(() => readFile(file, "utf8"))).toMatch(/^ +worker: true$/m);
       }),
   },
   {
@@ -193,7 +191,10 @@ services:
           ["includes:\n  - source: ./other.yml\n    when: true\n", true],
           ["includes:\n  - source: ./extra.yml\n    when: '{{ eq(recipe.other, \"red\") }}'\n", false],
           ["includes:\n  - source: ./nested.yml\n", false],
-          ["toolingIncludes:\n  tools:\n    file: ./missing.yml\n    when: false\n", false],
+          [
+            "includes:\n  - source: ./missing.yml\n    kind: tooling\n    namespace: tools\n    when: false\n",
+            false,
+          ],
           ["includes:\n  - source: ./extra.yml\n    kind: tooling\n    namespace: tools\n", false],
           ["", false],
         ] as const) {
@@ -318,7 +319,7 @@ services:
         yield* Effect.promise(() =>
           writeFile(
             local,
-            "recipe:\n  options:\n    webserver: ngnix\n    database: mariadb:11.8\n    databse: mysql:8.0\n",
+            "recipe:\n  options:\n    webserver: ngnix\n    database: postgres:15\n    databse: mysql:8.0\n",
           ),
         );
         const lint = yield* context.runCli("lando app:config:lint --format=json");

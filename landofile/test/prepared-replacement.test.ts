@@ -20,7 +20,7 @@ const prepare = (root: string) =>
       {
         appRoot: root,
         targetFile: join(root, ".lando.dist.yml"),
-        content: "name: global\nruntime: 4\nservices:\n  mail:\n    type: compose\n    image: mail:v1\n",
+        content: "name: global\nservices:\n  mail:\n    type: compose\n    image: mail:v1\n",
       },
       {
         ports: makeTestLandofilePorts(directory),
@@ -101,7 +101,7 @@ const bomLayouts = [
   [
     "tooling include",
     {
-      ".lando.yml": "toolingIncludes:\n  ns:\n    file: ./tasks.yml\n",
+      ".lando.yml": "includes:\n  - source: ./tasks.yml\n    kind: tooling\n    namespace: ns\n",
       "tasks.yml": "tooling:\n  task: echo hi\n",
     },
     "tasks.yml",

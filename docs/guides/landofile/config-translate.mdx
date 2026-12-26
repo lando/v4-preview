@@ -150,7 +150,7 @@ API-4 `type: l337` services in a Lando 3 file also pass these fields to Compose,
       <UseFixture name="v4-app" />
       <Run command="lando app:config:translate --write" />
       <Verify file="v4-app/.lando.yml" expect={{ regex: "name: translate-demo" }} />
-      <Verify file="v4-app/.lando.yml" expect={{ regex: "runtime: 4" }} />
+      <Verify file="v4-app/.lando.yml" expect={{ regex: "lando: \"?\\^4" }} />
     </Step>
     <Step name="write-cleanup">
       <Cleanup />

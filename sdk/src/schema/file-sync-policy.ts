@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { userNamedKeys } from "./user-named-keys.ts";
 
 export const FileSyncPolicyReason = Schema.Literals([
   "explicit-engine",
@@ -7,6 +8,7 @@ export const FileSyncPolicyReason = Schema.Literals([
   "native-provider",
   "global-passthrough",
   "no-compatible-engine",
+  "scratch-app",
   "absent-app-mount",
   "service-opt-out",
   "generated-job",
@@ -28,6 +30,7 @@ export const FileSyncPolicy = Schema.Struct({
   }),
   reason: FileSyncPolicyReason.annotate({ description: "Recorded application selection reason." }),
   services: Schema.Record(Schema.String, FileSyncServicePolicy).annotate({
+    ...userNamedKeys,
     description: "Project-file policy for every planned service.",
   }),
 });

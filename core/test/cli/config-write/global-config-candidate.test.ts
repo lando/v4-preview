@@ -16,7 +16,7 @@ import { type GlobalConfigTestServices, globalConfigLayer } from "../../_support
 const previous = globalThis.__landoEngineCompositionInputs;
 let root = "";
 let app = "";
-const original = "name: global\nruntime: 4\n";
+const original = "name: global\n";
 const remote = "includes:\n  - source: github:acme/shared\n    path: fragment.yml\n";
 const run = <A, E>(effect: Effect.Effect<A, E, GlobalConfigTestServices>) =>
   Effect.runPromise(effect.pipe(Effect.provide(globalConfigLayer(root))));
@@ -78,7 +78,7 @@ for (const dryRun of [true, false]) {
           );
           break;
         case "unset":
-          await run(globalConfigUnset({ key: "runtime", dryRun }, file));
+          await run(globalConfigUnset({ key: "lando", dryRun }, file));
           break;
         case "edit":
           await run(
@@ -97,7 +97,7 @@ for (const dryRun of [true, false]) {
       } else {
         expect(Bun.YAML.parse(saved)).toEqual({
           name: "global",
-          ...(verb === "unset" ? {} : { runtime: 4 }),
+          ...(verb === "unset" ? {} : {}),
           includes: [{ source: "github:acme/shared", path: "fragment.yml" }],
         });
       }

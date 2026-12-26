@@ -44,7 +44,7 @@ describe("compiled PHP source behavior", () => {
       composer: "2",
     });
     expect(app?.via).toBeUndefined();
-    expect(app?.routes).toEqual([{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }]);
+    expect(app?.routes).toEqual([{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }]);
     expect(loaded.document.services?.[ServiceName.make("database")]?.type).toBe("mariadb:11.4");
   });
   test("places nginx routes on an edge and leaves FPM without Apache fields", async () => {
@@ -62,7 +62,7 @@ describe("compiled PHP source behavior", () => {
     expect(loaded.document.services?.[ServiceName.make("edge")]).toMatchObject({
       backend: "appserver",
       webroot: ".",
-      routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+      routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
     });
     expect(loaded.document.services?.[ServiceName.make("database")]?.type).toBe("postgres:16");
   });
@@ -72,7 +72,7 @@ describe("compiled PHP source behavior", () => {
   });
   test("keeps each framework's database default", () => {
     expect(bundledRecipe("laravel").snapshot.defaults.database).toBe("mariadb:11.4");
-    expect(bundledRecipe("symfony").snapshot.defaults.database).toBe("postgres:16");
+    expect(bundledRecipe("symfony").snapshot.defaults.database).toBe("postgres:18");
   });
 });
 
@@ -102,6 +102,10 @@ describe("PHP database choices", () => {
     }
     check("laravel", [...maria, ...postgres, "sqlite", ...mysql]);
     check("symfony", [...maria, ...postgres, ...mysql]);
+    // Drupal 11, which these recipes install by default, needs PostgreSQL 16 or newer.
+    for (const recipe of ["drupal", "drupal-cms", "drupal-contrib"]) {
+      check(recipe, [...maria, ...mysql, "postgres:16", "postgres:17", "postgres:18", "postgres:19"]);
+    }
   });
 
   test.each([

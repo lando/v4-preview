@@ -140,6 +140,7 @@ export const localstackServiceType: ServiceType = {
   base: "lando",
   plannedPort: selectPort,
   extraArgsRemediation: IMAGE_DEFAULT_EXTRA_ARGS_REMEDIATION("LocalStack environment"),
+  artifacts: { default: DEFAULT_IMAGE },
   identity: rootIdentity(),
   schema: LocalStackServiceConfig,
   resolve: (input) =>

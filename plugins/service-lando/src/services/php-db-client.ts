@@ -8,7 +8,7 @@ import { MARIADB_VERSIONS } from "./mariadb.ts";
 import { mongodbServiceType } from "./mongodb.ts";
 import { MYSQL_VERSIONS } from "./mysql.ts";
 import { phpDbClientBuildStepsForSources } from "./php-db-client-sources.ts";
-import { POSTGRES_VERSIONS } from "./postgres.ts";
+import { POSTGRES_DEFAULT_VERSION, POSTGRES_VERSIONS } from "./postgres.ts";
 
 export { PHP_MONGOSH_RELEASE } from "./php-db-client-sources.ts";
 
@@ -32,7 +32,7 @@ export const PHP_DB_CLIENT_VERSIONS = {
 export const PHP_DB_CLIENT_DEFAULTS = {
   mysql: "8.0",
   mariadb: "11.4",
-  postgres: "16",
+  postgres: POSTGRES_DEFAULT_VERSION,
   mongodb: "7",
 } as const;
 
@@ -75,8 +75,13 @@ const compareVersions = (left: string, right: string): number =>
 
 type DatabaseVersion = { readonly serviceName: string; readonly version: string };
 
+const VERSIONED_CLIENT_PRODUCTS = { mariadb: "MariaDB", mysql: "MySQL" } as const;
+
 type UnresolvedDatabase =
-  | ({ readonly kind: "unsupported-mariadb" } & DatabaseVersion)
+  | ({
+      readonly kind: "unsupported-version";
+      readonly family: keyof typeof VERSIONED_CLIENT_PRODUCTS;
+    } & DatabaseVersion)
   | { readonly kind: "unknown-mysql"; readonly serviceName: string };
 
 /** Databases in the app for which no single client is the right automatic choice. */
@@ -98,23 +103,19 @@ const resolvedVersionFor = (family: PhpDbClientFamily, view: AppFeatureServiceVi
 };
 
 const familyFromService = (view: AppFeatureServiceView): ClientDetection | undefined => {
-  const serviceType = view.serviceType;
-  const separator = serviceType.indexOf(":");
-  const family = separator <= 0 ? serviceType : serviceType.slice(0, separator);
+  const family = view.serviceType;
   if (!isFamily(family)) return undefined;
-  if (family === "mysql" && separator <= 0 && view.normalizedConfig.image !== undefined) {
-    return { kind: "unknown-mysql", serviceName: view.serviceName };
-  }
-  const version = separator <= 0 ? resolvedVersionFor(family, view) : serviceType.slice(separator + 1);
+  const version = resolvedVersionFor(family, view);
   if (version !== undefined && versionsFor(family).includes(version)) {
     return { kind: "known", install: { family, version } };
   }
-  if (family === "mariadb" && version !== undefined) {
-    return { kind: "unsupported-mariadb", serviceName: view.serviceName, version };
+  if ((family === "mariadb" || family === "mysql") && version !== undefined) {
+    return { kind: "unsupported-version", family, serviceName: view.serviceName, version };
   }
-  return separator <= 0
-    ? { kind: "known", install: { family, version: PHP_DB_CLIENT_DEFAULTS[family] } }
-    : undefined;
+  if (family === "mysql" && view.normalizedConfig.image !== undefined) {
+    return { kind: "unknown-mysql", serviceName: view.serviceName };
+  }
+  return { kind: "known", install: { family, version: PHP_DB_CLIENT_DEFAULTS[family] } };
 };
 
 export const detectPhpDbClients = (
@@ -185,19 +186,19 @@ const describeUndecidedClient = (
   undecided: UndecidedClient,
 ): { readonly failure: string; readonly fix: (target: string) => string } => {
   switch (undecided.kind) {
-    case "unsupported-mariadb":
+    case "unsupported-version":
       return {
-        failure: `for database service "${undecided.serviceName}" running MariaDB ${undecided.version}`,
+        failure: `for database service "${undecided.serviceName}" running ${VERSIONED_CLIENT_PRODUCTS[undecided.family]} ${undecided.version}`,
         fix: () =>
           `Set dbClient: false on the PHP service or check compatibility before choosing one of ${versionsFor(
-            "mariadb",
+            undecided.family,
           )
-            .map((version) => `mariadb:${version}`)
+            .map((version) => `${undecided.family}:${version}`)
             .join(", ")}.`,
       };
     case "unknown-mysql":
       return {
-        failure: `because ${undecided.serviceName} runs a custom image and Lando can't tell its MySQL version`,
+        failure: `because Lando can't tell which MySQL version ${undecided.serviceName}'s image runs`,
         fix: (target) =>
           `Set ${target} to the version ${undecided.serviceName} runs (${clientChoices("mysql", versionsFor("mysql"))}), or false to install no client.`,
       };
@@ -264,13 +265,7 @@ export const phpDbClientFeature: AppFeatureDefinition = {
   activatedBy: { services: { hasFeature: PHP_FEATURE_ID } },
   selectors: {
     hasFeature: [PHP_FEATURE_ID],
-    types: [
-      "mariadb",
-      "mongodb",
-      "mysql",
-      ...MYSQL_VERSIONS.map((version) => `mysql:${version}`),
-      "postgres",
-    ],
+    types: [...PHP_DB_CLIENT_FAMILIES],
   },
   mutates: { hasFeature: [PHP_FEATURE_ID] },
   apply: applyPhpDbClient,

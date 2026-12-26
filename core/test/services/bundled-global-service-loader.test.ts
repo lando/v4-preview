@@ -52,7 +52,6 @@ const fakeModule = (
 
 const serviceConfig = (type: "compose" | "lando", image?: string): ServiceConfig =>
   ({
-    api: 4,
     type,
     ...(image === undefined ? {} : { image }),
   }) as ServiceConfig;
@@ -65,7 +64,6 @@ describe("bundled-first global service loader", () => {
     );
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "global",
-      runtime: 4,
       services: { "ssh-agent": config },
     });
     // When
@@ -124,7 +122,7 @@ describe("bundled-first global service loader", () => {
       const modulePath = join(moduleRoot, "external-global-service.mjs");
       await writeFile(
         modulePath,
-        'import { Effect } from "effect";\nexport default Effect.succeed({ api: 4, type: "lando" });\n',
+        'import { Effect } from "effect";\nexport default Effect.succeed({ type: "lando" });\n',
       );
       const config = await Effect.runPromise(
         bundledFirstGlobalServiceLoader.load(entry("@lando/external-plugin", "ext", modulePath)),

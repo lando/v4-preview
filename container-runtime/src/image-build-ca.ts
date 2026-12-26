@@ -9,6 +9,7 @@ import {
 } from "@lando/sdk/services";
 import { Effect, Predicate, Result, Schema } from "effect";
 
+import { isAuthoredBuildStep } from "./authored-build-step.ts";
 import type { BuildContextEntry } from "./build-context.ts";
 import {
   fileArchivePath,
@@ -23,6 +24,9 @@ export interface PreparedBuildStep {
   readonly command: string | ReadonlyArray<string>;
   readonly phase: string;
   readonly user?: string;
+  readonly laterStepEnvironment: Readonly<Record<string, string>>;
+  /** Written in the Landofile, so it may read the service's build secrets. */
+  readonly authored: boolean;
   readonly caFiles: ReadonlyArray<ServiceCaFileDescriptor>;
   readonly acquisitions: ReadonlyArray<ServiceBuildAcquisition>;
 }
@@ -41,6 +45,12 @@ const internalError = (providerId: string, message: string, cause?: unknown): Pr
     remediation:
       "Re-run the command after checking provider logs; if it persists, report the internal provider error.",
   });
+
+// Each entry becomes one `ARG NAME=value` instruction, so neither part may need Dockerfile quoting.
+const LaterStepEnvironment = Schema.Record(
+  Schema.String.check(Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/u)),
+  Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_./:-]*$/u)),
+);
 
 const parseCaFiles = (
   value: unknown,
@@ -70,6 +80,14 @@ const parseStep = Effect.fnUntraced(function* (
   if (Result.isFailure(acquisitions)) {
     return yield* Effect.fail(internalError(providerId, "Invalid acquisition in service build step."));
   }
+  const laterStepEnvironment = Schema.decodeUnknownResult(LaterStepEnvironment)(
+    value.laterStepEnvironment ?? {},
+  );
+  if (Result.isFailure(laterStepEnvironment)) {
+    return yield* Effect.fail(
+      internalError(providerId, "Invalid later-step environment in service build step."),
+    );
+  }
   const command = value.command;
   if (
     typeof command !== "string" &&
@@ -81,6 +99,8 @@ const parseStep = Effect.fnUntraced(function* (
     command,
     phase: "build",
     ...(user === undefined ? {} : { user }),
+    laterStepEnvironment: laterStepEnvironment.success,
+    authored: isAuthoredBuildStep(value),
     caFiles: files,
     acquisitions: acquisitions.success,
   };

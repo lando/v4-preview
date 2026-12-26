@@ -128,10 +128,10 @@ describe("parseLandofile — quote-aware comment stripping (bugbot PR#28 finding
   });
 
   test("strips trailing comment on an unquoted value alongside a preserved quoted sibling", async () => {
-    const result = await parse(["name: myapp # project name", 'runtime: "4 # not a comment"'].join("\n"));
+    const result = await parse(["name: myapp # project name", 'provider: "4 # not a comment"'].join("\n"));
     const r = result as Record<string, unknown>;
     expect(r.name).toBe("myapp");
-    expect(r.runtime).toBe("4 # not a comment");
+    expect(r.provider).toBe("4 # not a comment");
   });
 
   test("does not strip a bare # at column 0 (handled by existing full-line comment guard)", async () => {
@@ -204,18 +204,6 @@ describe("parseLandofile — empty-record list item round-trip", () => {
   test("a `- {}` item interleaves with populated map items", async () => {
     const result = await parse(["mounts:", "  - {}", "  - target: /app"].join("\n"));
     expect((result as Record<string, unknown>).mounts).toEqual([{}, { target: "/app" }]);
-  });
-
-  test("non-empty inline objects remain rejected", async () => {
-    await expectParseError(["mounts:", "  - {a: 1}"].join("\n"), /Inline objects are not supported/);
-  });
-
-  test("simple inline object remediation rewrites as a block mapping", async () => {
-    const error = await parseFailure("healthcheck: {disable: true}\n");
-    expect(error.message).toMatch(/Inline objects are not supported/);
-    expect(error.remediation).toBe(
-      ["Rewrite the flow mapping as a block mapping:", "healthcheck:", "  disable: true"].join("\n"),
-    );
   });
 
   test("a flow-empty `{}` map value parses to an empty object", async () => {
@@ -406,12 +394,12 @@ describe("parseLandofile — alias expansion budget", () => {
       { length: 400 },
       (_unused, index) => `  service${index}:\n    <<: *defaults\n    port: ${index}`,
     );
-    const content = ["defaults: &defaults", "  api: 4", "  type: nginx", "services:", ...services].join("\n");
+    const content = ["defaults: &defaults", "  type: nginx", "services:", ...services].join("\n");
 
     const parsed = (await parse(content)) as { services: Record<string, unknown> };
 
     expect(Object.keys(parsed.services)).toHaveLength(400);
-    expect(parsed.services.service399).toEqual({ api: 4, type: "nginx", port: 399 });
+    expect(parsed.services.service399).toEqual({ type: "nginx", port: 399 });
   });
 
   test("rejects an acyclic alias chain deeper than the parser limit", async () => {

@@ -169,7 +169,9 @@ const converted = async (files: Files, selected?: readonly string[]) => {
 };
 
 const load = async (files: Files): Promise<unknown> => {
-  const app = await newApp(files);
+  // An app with no name takes the folder's, so every app here loads from a folder of one name.
+  const app = join(await newApp({}), "app");
+  await Promise.all(Object.entries(files).map(([name, text]) => Bun.write(join(app, name), text)));
   const { document } = await Effect.runPromise(loadLandofileLayers(app, join(app, ".lando.yml")));
   return JSON.parse(JSON.stringify(document));
 };

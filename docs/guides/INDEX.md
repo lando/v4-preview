@@ -128,7 +128,7 @@ affected-test selection, and a row needs a scenario that exercises its sources.
 | BETA1-PRD-15 | US-457 | Prompt chrome polish and the frame-snapshot harness | `docs/guides/cli/interactive-prompts.mdx` | Shipped |
 | BETA1-PRD-15 | US-457 | Frame-snapshot / visual-QA coverage for the renderer substrate | `docs/guides/contributing/terminal-renderer-visual-qa.mdx` | Shipped |
 | ST-PRD-01 | US-483, US-484, US-485, US-486, US-487, US-488, US-489, US-499 | host-global corporate CA / proxy inject into `type: lando` services | `docs/guides/config/corporate-network-trust.mdx` | Shipped |
-| ST-PRD-02 | US-490, US-491, US-492, US-500 | `certs:` authoring, mkcert Live, active CA selection, and `lando.certs` leaf issuance | `docs/guides/subsystems/certificates-mkcert.mdx` | Shipped |
+| ST-PRD-02 | US-490, US-491, US-492, US-500 | `tls.cert` authoring, mkcert Live, active CA selection, and `lando.certs` leaf issuance | `docs/guides/subsystems/certificates-mkcert.mdx` | Shipped |
 | ST-PRD-02 | US-494, US-496 | language-runtime CA env table and guide-pack closure | `docs/guides/config/corporate-network-trust.mdx` | Shipped |
 | ST-PRD-02 | US-495, US-498 | doctor CA, network-trust, and proxy TLS readiness checks | `docs/guides/subsystems/doctor-walkthrough.mdx` | Shipped |
 | ST-PRD-02 | US-495 | global-app doctor certs surface | `docs/guides/global/doctor-walkthrough.mdx` | Shipped |
@@ -201,7 +201,7 @@ outside `docs/guides/` so they are not gate-validated here.
 | `node-api` | Node API (Express, Fastify, or Hono; optional Postgres) | `recipes/node-api/README.mdx` | Shipped |
 | `node-ts` | Node with an environment-adaptive programmatic Landofile | `recipes/node-ts/README.mdx` | Shipped |
 | `rails` | Rails (Ruby 3.3 + PostgreSQL + Redis; rails, bundle, and rake tooling) | `recipes/rails/README.mdx` | Shipped |
-| `symfony` | Symfony (PHP + PostgreSQL/MariaDB, Redis, console and Composer) | `recipes/symfony/README.mdx` | Shipped |
+| `symfony` | Symfony (PHP + PostgreSQL/MariaDB, optional Redis, console and Composer) | `recipes/symfony/README.mdx` | Shipped |
 | `astro` | Astro (Node; optional Postgres or MariaDB content source) | `recipes/astro/README.mdx` | Shipped |
 | `sveltekit` | SvelteKit (Node, adapter picker; optional Postgres or MariaDB) | `recipes/sveltekit/README.mdx` | Shipped |
 | `nextjs` | Next.js (Node + Postgres by default; optional auth helper) | `recipes/nextjs/README.mdx` | Shipped |
@@ -262,7 +262,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | Traefik host-port fallback when 80/443 are unavailable | `docs/guides/subsystems/proxy-traefik.mdx` | Shipped |
 | - | - | how services find each other (service keys, .internal, *.lndo.site) | `docs/guides/subsystems/service-dns.mdx` | Shipped |
 | - | - | reach host services and sibling Compose stacks from containers | `docs/guides/subsystems/host-services.mdx` | Shipped |
-| - | - | reach another project's services: fold a compose file in with `include:`, join external and app-owned networks with `networks:` | `docs/guides/config/networks.mdx` | Shipped |
+| - | - | reach another project's services: fold a compose file in with `includes:`, join external and app-owned networks with `networks:` | `docs/guides/config/networks.mdx` | Shipped |
 | - | - | in-container agent context markers | `docs/guides/agent-native/in-container-context.mdx` | Shipped |
 | - | - | opt-in project-local agent skill pack | `docs/guides/agent-native/project-skills.mdx` | Shipped |
 | - | - | app name edge cases and validation | `docs/guides/landofile/app-name-edge-cases.mdx` | Shipped |
@@ -274,7 +274,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | `app:config:migrate` recipe migration edges | `docs/guides/recipes/migrating-recipes.mdx` | Shipped |
 | - | - | PHP version selection matrix | `docs/guides/services/php-version-matrix.mdx` | Shipped |
 | - | - | Composer workflows in PHP services | `docs/guides/tooling/php-composer-workflows.mdx` | Shipped |
-| - | - | PHP service customization | `docs/guides/services/php-customization.mdx` | Shipped |
+| - | - | PHP service customization: `extensions:`, extensions outside the catalog, database clients, the baseline, and custom images | `docs/guides/services/php-customization.mdx` | Shipped |
 | - | - | PHP tooling command resolution | `docs/guides/tooling/php-command-resolution.mdx` | Shipped |
 | L3-PARITY-02 | US-563, US-564 | app-wide tooling defaults, task overrides, and per-app command aliases | `docs/guides/tooling/defaults-and-aliases.mdx` | Shipped |
 | L3-PARITY-02 | US-565 | Landofile events-as-tasks at lifecycle points | `docs/guides/landofile/events.mdx` | Shipped |
@@ -350,7 +350,10 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | router enablement, endpoint-aware URL scans, scanner overrides, and `lando check` | `docs/guides/services/router-and-scanner.mdx` | Shipped |
 | - | - | unmatched proxy host diagnostic pages | `docs/guides/subsystems/proxy-traefik.mdx` | Shipped |
 | - | - | host SSH agent forwarding for 1Password and YubiKey keys | `docs/guides/subsystems/ssh-host-agent.mdx` | Shipped |
-| - | - | secret stores: env and 1Password `${secret:...}` references | `docs/guides/config/secret-stores.mdx` | Shipped |
+| - | - | secret stores: env and 1Password `${secret:...}` references, masking, and credentials in git | `docs/guides/config/secret-stores.mdx` | Shipped |
+| - | - | secret files: give a service a secret as a file | `docs/guides/config/secret-files.mdx` | Shipped |
+| - | - | build secrets: use a secret in an image build | `docs/guides/config/build-secrets.mdx` | Shipped |
+| - | - | secrets in tooling commands, event steps, and var commands | `docs/guides/config/secrets-in-commands.mdx` | Shipped |
 | n/a | n/a | sign commits with the host gpg-agent | `docs/guides/subsystems/gpg-agent.mdx` | Shipped |
 | - | - | Typesense via Compose passthrough | `docs/guides/services/typesense.mdx` | Shipped |
 | - | - | FrankenPHP via Compose passthrough | `docs/guides/services/frankenphp.mdx` | Shipped |
@@ -360,7 +363,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | independent health/readiness authoring, host/user probes, disabling, and pre-action validation | `docs/guides/services/wait-for-your-app.mdx` | Shipped |
 | - | - | park a service: `lando start --park` and tooling `whenStopped: park` | `docs/guides/services/park-a-service.mdx` | Shipped |
 | - | - | local LLM with Ollama via Compose passthrough | `docs/guides/services/ollama.mdx` | Shipped |
-| - | - | profile PHP requests with XHProf and XHGui | `docs/guides/tooling/xhprof-xhgui.mdx` | Shipped |
+| - | - | profile PHP requests and scripts with `xhprof:`, an `xhgui` service, and `lando xhprof` | `docs/guides/tooling/xhprof-xhgui.mdx` | Shipped |
 | - | - | SSH server service for IDEs, rsync, and sftp | `docs/guides/tooling/ssh-server.mdx` | Shipped |
 | - | - | Adminer service for Postgres, MySQL, MariaDB, and SQLite | `docs/guides/services/adminer.mdx` | Shipped |
 | - | - | Virtual X display in a browser tab | `docs/guides/services/desktop.mdx` | Shipped |

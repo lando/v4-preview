@@ -3,54 +3,52 @@ import { override } from "@lando/sdk/landofile";
 import { unsupportedSecretReference } from "@lando/sdk/landofile/execution-sites";
 import { formatValidationIssuePath } from "@lando/sdk/schema";
 
+const FILE_ADVICE =
+  " To keep the value out of the environment, list '${secret:TOKEN}' under services.app.secrets, then read /run/secrets/TOKEN instead.";
+const BUILD_SECRET = "Instead, list '${secret:TOKEN}' under services.app.build.secrets.";
+const DOCKERFILE_ADVICE = `${BUILD_SECRET} Then write RUN --mount=type=secret,id=TOKEN in the Dockerfile and read /run/secrets/TOKEN in that instruction. The value never reaches the image.`;
+const STEP_ADVICE = `${BUILD_SECRET} Then write $(cat /run/secrets/TOKEN) in the step. The value never reaches the image.`;
+
 test.each([
   {
     path: ["services", "app", "build", "args", "TOKEN"],
     extra: " Build arguments can be recorded in image history.",
-    suggestion:
-      "Set services.app.environment.TOKEN to the ${secret:...} reference. For setup that needs it, add a step to services.app.build.app and write $TOKEN in it; the step runs in the started container and reads it from the container environment.",
+    suggestion: DOCKERFILE_ADVICE,
   },
   {
     path: ["services", "app", "build", "artifact", 0],
-    extra: " Image build steps run before secrets resolve and can be recorded in image history.",
-    suggestion:
-      "Move this step to services.app.build.app, set services.app.environment.TOKEN to the ${secret:...} reference, and write $TOKEN in the step.",
+    extra: " Image build steps can be recorded in image history.",
+    suggestion: STEP_ADVICE,
   },
   {
     path: ["services", "app", "build", "artifact"],
-    extra: " Image build steps run before secrets resolve and can be recorded in image history.",
-    suggestion:
-      "Move this step to services.app.build.app, set services.app.environment.TOKEN to the ${secret:...} reference, and write $TOKEN in the step.",
+    extra: " Image build steps can be recorded in image history.",
+    suggestion: STEP_ADVICE,
   },
   {
     path: ["services", "app", "build", "artifact", "run"],
-    extra: " Image build steps run before secrets resolve and can be recorded in image history.",
-    suggestion:
-      "Move this step to services.app.build.app, set services.app.environment.TOKEN to the ${secret:...} reference, and write $TOKEN in the step.",
+    extra: " Image build steps can be recorded in image history.",
+    suggestion: STEP_ADVICE,
   },
   {
     path: ["services", "app", "build", "app"],
     extra: "",
-    suggestion:
-      "Set services.app.environment.TOKEN to the ${secret:...} reference and write $TOKEN in the step. The step's shell reads it from the container environment.",
+    suggestion: `Set services.app.environment.TOKEN to the \${secret:...} reference and write $TOKEN in the step. The step's shell reads it from the container environment.${FILE_ADVICE}`,
   },
   {
     path: ["services", "app", "build", "app", "run"],
     extra: "",
-    suggestion:
-      "Set services.app.environment.TOKEN to the ${secret:...} reference and write $TOKEN in the step. The step's shell reads it from the container environment.",
+    suggestion: `Set services.app.environment.TOKEN to the \${secret:...} reference and write $TOKEN in the step. The step's shell reads it from the container environment.${FILE_ADVICE}`,
   },
   {
     path: ["services", "app", "build", "app", 0],
     extra: "",
-    suggestion:
-      "Set services.app.environment.TOKEN to the ${secret:...} reference and write $TOKEN in the step. The step's shell reads it from the container environment.",
+    suggestion: `Set services.app.environment.TOKEN to the \${secret:...} reference and write $TOKEN in the step. The step's shell reads it from the container environment.${FILE_ADVICE}`,
   },
   {
     path: ["services", "app", "build", "prepare", 0],
     extra: "",
-    suggestion:
-      "Set services.app.environment.TOKEN to the ${secret:...} reference and write $TOKEN in the step. The step's shell reads it from the container environment.",
+    suggestion: `Set services.app.environment.TOKEN to the \${secret:...} reference and write $TOKEN in the step. The step's shell reads it from the container environment.${FILE_ADVICE}`,
   },
   {
     path: ["tooling", "task"],
@@ -72,8 +70,7 @@ test.each([
   {
     path: ["services", "app", "build", "app", 0, "run"],
     extra: "",
-    suggestion:
-      "Set services.app.environment.TOKEN to the ${secret:...} reference and write $TOKEN in the step. The step's shell reads it from the container environment.",
+    suggestion: `Set services.app.environment.TOKEN to the \${secret:...} reference and write $TOKEN in the step. The step's shell reads it from the container environment.${FILE_ADVICE}`,
   },
   {
     path: ["tooling", "task", "cmds", 0],
@@ -113,21 +110,18 @@ test.each([
   },
   {
     path: ["services", "app", "build", "dockerfile_inline"],
-    extra: " Dockerfile instructions run before secrets resolve and can be recorded in image history.",
-    suggestion:
-      "Set services.app.environment.TOKEN to the ${secret:...} reference. For setup that needs it, add a step to services.app.build.app and write $TOKEN in it; the step runs in the started container and reads it from the container environment.",
+    extra: " Dockerfile instructions can be recorded in image history.",
+    suggestion: DOCKERFILE_ADVICE,
   },
   {
     path: ["services", "app", "command"],
     extra: "",
-    suggestion:
-      "Set services.app.environment.TOKEN to the ${secret:...} reference. Write $TOKEN in the command when the service type runs that string as a shell script. On type: compose, the string is split into arguments and is not a shell, so write sh -c with $TOKEN inside one quoted argument. If services.app sets from, set environment.TOKEN on the parent service it names instead.",
+    suggestion: `Set services.app.environment.TOKEN to the \${secret:...} reference. Write $TOKEN in the command when the service type runs that string as a shell script. On type: compose, the string is split into arguments and is not a shell, so write sh -c with $TOKEN inside one quoted argument.${FILE_ADVICE} If services.app sets from, set environment.TOKEN on the parent service it names instead.`,
   },
   {
     path: ["services", "app", "command", 0],
     extra: "",
-    suggestion:
-      "Set services.app.environment.TOKEN to the ${secret:...} reference. Array commands run without a shell, so read TOKEN from the environment in your program, or use a string command that reads $TOKEN. On type: compose, a string command is split into arguments too, so write sh -c with $TOKEN inside one quoted argument. If services.app sets from, set environment.TOKEN on the parent service it names instead.",
+    suggestion: `Set services.app.environment.TOKEN to the \${secret:...} reference. Array commands run without a shell, so read TOKEN from the environment in your program, or use a string command that reads $TOKEN. On type: compose, a string command is split into arguments too, so write sh -c with $TOKEN inside one quoted argument.${FILE_ADVICE} If services.app sets from, set environment.TOKEN on the parent service it names instead.`,
   },
   {
     path: ["services", "app", "entrypoint"],
@@ -143,8 +137,7 @@ test.each([
   {
     path: ["services", "app", "healthcheck", "command"],
     extra: "",
-    suggestion:
-      "Set services.app.environment.TOKEN to the ${secret:...} reference and write $TOKEN in a string healthcheck command. A list command runs without a shell, so the program must read TOKEN from its environment.",
+    suggestion: `Set services.app.environment.TOKEN to the \${secret:...} reference and write $TOKEN in a string healthcheck command. A list command runs without a shell, so the program must read TOKEN from its environment.${FILE_ADVICE}`,
   },
   {
     path: ["services", "app", "schedule", 0, "run"],
@@ -161,8 +154,7 @@ test.each([
   {
     path: ["services", "app", "readiness", "command"],
     extra: "",
-    suggestion:
-      "Set services.app.environment.TOKEN to the ${secret:...} reference and write $TOKEN in a string readiness command. A list command runs without a shell, so the program must read TOKEN from its environment. A readiness probe with target: host runs on the host and receives no secret binding.",
+    suggestion: `Set services.app.environment.TOKEN to the \${secret:...} reference and write $TOKEN in a string readiness command. A list command runs without a shell, so the program must read TOKEN from its environment.${FILE_ADVICE} A readiness probe with target: host runs on the host and receives no secret binding.`,
   },
   {
     path: ["services", "app", "readiness", "user"],
@@ -174,7 +166,7 @@ test.each([
     extra: "",
     suggestion: expect.stringContaining("$${secret:...}"),
   },
-  ...[["command"], ["raw", 0], ["flags", "TOKEN"], ["args", "TOKEN"]].map((suffix) => ({
+  ...[["lando"], ["raw", 0], ["flags", "TOKEN"], ["args", "TOKEN"]].map((suffix) => ({
     path: ["events", "post-start", 0, ...suffix],
     extra: "",
     suggestion:
@@ -267,17 +259,17 @@ test.each([
   [
     "command",
     "compose",
-    "Set services.app.environment.TOKEN to the ${secret:...} reference. On type: compose, the string is split into arguments and is not a shell, so write sh -c with $TOKEN inside one quoted argument.",
+    `Set services.app.environment.TOKEN to the \${secret:...} reference. On type: compose, the string is split into arguments and is not a shell, so write sh -c with $TOKEN inside one quoted argument.${FILE_ADVICE}`,
   ],
   [
     "command",
     "node",
-    "Set services.app.environment.TOKEN to the ${secret:...} reference. Write $TOKEN in the command. The service type runs that string as a shell script.",
+    `Set services.app.environment.TOKEN to the \${secret:...} reference. Write $TOKEN in the command. The service type runs that string as a shell script.${FILE_ADVICE}`,
   ],
   [
     "command",
     "{{ env.SERVICE_TYPE }}",
-    "Set services.app.environment.TOKEN to the ${secret:...} reference. Write $TOKEN in the command when the service type runs that string as a shell script. On type: compose, the string is split into arguments and is not a shell, so write sh -c with $TOKEN inside one quoted argument.",
+    `Set services.app.environment.TOKEN to the \${secret:...} reference. Write $TOKEN in the command when the service type runs that string as a shell script. On type: compose, the string is split into arguments and is not a shell, so write sh -c with $TOKEN inside one quoted argument.${FILE_ADVICE}`,
   ],
   [
     "entrypoint",
@@ -341,9 +333,10 @@ test.each([
   expect(diagnostic.message).toBe(
     `Secret references are not supported at ${formatValidationIssuePath(path)}.${buildArgument ? " Build arguments can be recorded in image history." : ""}`,
   );
-  expect(diagnostic.suggestion).toContain(`services.app.environment.${name}`);
-  expect(diagnostic.suggestion).toContain(`$${name}`);
-  if (buildArgument) expect(diagnostic.suggestion).toContain("services.app.build.app");
+  for (const text of buildArgument
+    ? [`\${secret:${reference}}`, "services.app.build.secrets", `--mount=type=secret,id=${name}`]
+    : [`services.app.environment.${name}`, `$${name}`])
+    expect(diagnostic.suggestion).toContain(text);
 });
 
 test.each([
@@ -377,6 +370,30 @@ test.each([
   expect(unsupportedSecretReference(input).suggestion).toBe(suggestion);
 });
 
+test("advice for an expression in an image build declares the secret that holds it", () => {
+  const { suggestion } = unsupportedSecretReference({
+    path: ["services", "app", "build", "artifact", 0],
+    references: ["TOKEN"],
+    value: "",
+    expression: "{{ services.db.creds.password }}",
+  });
+  expect(suggestion).toStartWith(
+    "Instead, set secrets.TOKEN.content to {{ services.db.creds.password }} and list TOKEN under services.app.build.secrets. Then",
+  );
+});
+
+test("advice for an expression in a service command says where a secret file holds it", () => {
+  const { suggestion } = unsupportedSecretReference({
+    path: ["services", "app", "command"],
+    references: ["TOKEN"],
+    value: "",
+    expression: "{{ services.db.creds.password }}",
+  });
+  expect(suggestion).toContain(
+    "To keep the value out of the environment, set secrets.TOKEN.content to {{ services.db.creds.password }} and list TOKEN under services.app.secrets, then read /run/secrets/TOKEN instead.",
+  );
+});
+
 test("advice for an expression at a field with no alternative names no literal reference syntax", () => {
   const { suggestion } = unsupportedSecretReference({
     path: ["services", "app", "image"],
@@ -386,4 +403,19 @@ test("advice for an expression at a field with no alternative names no literal r
   });
   expect(suggestion).toStartWith("Use a secret, or an expression that reads one, only in ");
   expect(suggestion).not.toContain("${secret:");
+});
+
+test.each([
+  [["configs", "demo", "content"]],
+  [["services", "app", "mounts", 0, "content"]],
+  [["variants", 0, "config", "services", "app", "mounts", 0, "content"]],
+])("a secret in inline file text at %j points at a file secret", (path) => {
+  const input = { path, value: "${secret:TOKEN}", references: ["TOKEN"] };
+  const { suggestion } = unsupportedSecretReference(input);
+  expect(suggestion).toContain("secrets.<name>.content");
+  expect(suggestion).toContain("$${secret:...}");
+  // An expression has no literal form to fall back to.
+  const expression = unsupportedSecretReference({ ...input, expression: "{{ services.db.creds.password }}" });
+  expect(expression.suggestion).toContain("secrets.<name>.content");
+  expect(expression.suggestion).not.toContain("${secret:");
 });

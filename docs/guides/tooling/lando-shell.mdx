@@ -59,9 +59,19 @@ GROK_AGENT, AI_AGENT, AGENT, CI
 
 Forwarded markers are the lowest-precedence layer. Configured service env and explicit command env always win.
 
-Set app `agentEnv: false`, global `agentEnv.enabled: false`, or `LANDO_AGENT_ENV=0` to veto automatic forwarding. Global policy is read through `ConfigService.get` at invocation time from the runtime's config snapshot: fresh for each CLI command, fixed for the life of an embedded runtime. Vetoes do not scrub explicit service or command env or revoke a running command.
+To stop forwarding for one app, set `agentEnv` in its Landofile. To hold back single variables instead, list their exact names under `deny`:
 
-Ordinary CLI commands discover current app configuration. An embedded App handle instead retains its captured Landofile for exec, deep info, and tooling. It does not observe a later app `agentEnv: false` edit. Re-resolve with `runtime.app(originalSelector)` or `resolveApp(originalSelector)` after edits; update an object selector too. The current process `LANDO_AGENT_ENV=0` remains an immediate veto for subsequent handle invocations.
+```yaml
+agentEnv:
+  deny:
+    - CI
+```
+
+Set `enabled: false` in place of `deny` to forward none of them. `agentEnv.enabled: false` in `config.yml` turns forwarding off for every app, and `LANDO_AGENT_ENV=0` turns it off for one command. An app can only forward less than `config.yml` allows: `enabled: true` in a Landofile does not turn forwarding back on, and names on either `deny` list are held back. To forward extra variables, add them to `agentEnv.allow` in `config.yml`. The same rules apply to `events` steps that run in a container.
+
+Global policy is read through `ConfigService.get` at invocation time from the runtime's config snapshot: fresh for each CLI command, fixed for the life of an embedded runtime. Vetoes do not scrub explicit service or command env or revoke a running command.
+
+Ordinary CLI commands discover current app configuration. An embedded App handle instead retains its captured Landofile for exec, deep info, and tooling. It does not observe a later app `agentEnv.enabled: false` edit. Re-resolve with `runtime.app(originalSelector)` or `resolveApp(originalSelector)` after edits; update an object selector too. The current process `LANDO_AGENT_ENV=0` remains an immediate veto for subsequent handle invocations.
 
 ## Drive an interactive service shell
 
@@ -85,7 +95,7 @@ Lines run independently. A `cd` or variable assignment affects only that line; i
 
 A `${secret:<id>}` or `${secret:<scheme>://path}` reference (for example `${secret:DB_PASSWORD}` from `LANDO_SECRET_DB_PASSWORD`, or `${secret:op://Vault/Item/field}` from 1Password) resolves only when that line runs, through the same routed secret stores as `lando start`. The REPL never preloads secrets into the environment. Resolved secret values are redacted before they reach stdout, stderr, lifecycle events, or history.
 
-A line's output reaches your terminal as the command writes it, byte for byte, through the same value-only redaction as [a `:host` task](./bun-shell-scripts.mdx#declare-a-host-task-in-the-landofile). Lando masks the secret values it knows about: resolved `${secret:...}` references, values of secret-named environment variables such as `GITHUB_TOKEN`, and values Lando registered earlier in the session. From the environment, it skips published default credentials and values that would mask ordinary output, such as a short number. Lando's matching treats stdout and stderr as one stream, so a value split between writes, or across the two streams, is still masked. Output that only looks like a credential, such as a `PASSWORD=...` line from `cat .env`, prints unchanged, as it does from `lando exec` or `lando shell --service`. A prompt without a trailing newline, such as `Password: `, appears immediately. The one exception is a trailing fragment that could start a known secret value: Lando holds it until the command writes more or finishes.
+A line's output reaches your terminal as the command writes it, byte for byte, through the same value-only redaction as [a `:host` task](./bun-shell-scripts.mdx#declare-a-host-task-in-the-landofile). Lando masks the secret values it knows about: resolved `${secret:...}` references, values of secret-named environment variables such as `GITHUB_TOKEN`, and values Lando registered earlier in the session. It skips published default credentials, and values from your host shell that don't look like a credential, such as `root` or a short number. [What gets masked, and where](../config/secret-stores.mdx#what-gets-masked-and-where) has the exact rule. Lando's matching treats stdout and stderr as one stream, so a value split between writes, or across the two streams, is still masked. Output that only looks like a credential, such as a `PASSWORD=...` line from `cat .env`, prints unchanged, as it does from `lando exec` or `lando shell --service`. A prompt without a trailing newline, such as `Password: `, appears immediately. The one exception is a trailing fragment that could start a known secret value: Lando holds it until the command writes more or finishes.
 
 Host-mode history persists per accepted line to a per-app history file under the user data root, so clearing Lando's cache doesn't erase it. `lando shell --no-history` skips saving shell history for that session. History is bounded, and every line is redacted before it is appended, so a line that resolved a secret never lands on disk raw.
 

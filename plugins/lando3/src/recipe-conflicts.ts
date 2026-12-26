@@ -1,7 +1,9 @@
 /** Settings a recipe or service type brings that the app's own services make Lando 4 refuse. */
-import { isLandofileReset, isPlainRecord, reset } from "@lando/sdk/landofile";
+import { isLandofileOverride, isLandofileReset, isPlainRecord, override, reset } from "@lando/sdk/landofile";
 import { typeId } from "./catalog.ts";
-import { type V4Wire, definesService, mapping } from "./lowering-contract.ts";
+import { type V4Wire, asList, definesService, mapping } from "./lowering-contract.ts";
+import { phpSettingsMount } from "./service-config-mount.ts";
+import { hasOwnApacheSite } from "./web-server-files.ts";
 
 const APACHE_SETTINGS = ["allowOverride", "uploadDirs"] as const;
 
@@ -24,6 +26,40 @@ export const withoutApacheSettings = (patch: V4Wire, inherited: V4Wire): V4Wire 
   return refused.length > 0
     ? { ...patch, ...Object.fromEntries(refused.map((key) => [key, reset()])) }
     : undefined;
+};
+
+/**
+ * Lando 4 installs `extensions` and loads `configFiles.php` only in its own PHP image. An app's own image brings the
+ * extensions it needs, and gets the file as a plain mount.
+ */
+export const withoutPhpImageSettings = (patch: V4Wire, inherited: V4Wire): V4Wire | undefined => {
+  const { build = inherited.build, image = inherited.image, type = inherited.type } = patch;
+  if (typeId(type) !== "php" || !definesService({ build, image })) return undefined;
+  const { php } = mapping(inherited.configFiles);
+  const file = typeof php === "string" ? phpSettingsMount(php) : undefined;
+  if (inherited.extensions === undefined && file === undefined) return undefined;
+  const own = asList(patch.mounts);
+  // A later file's own settings file takes the same place.
+  const mounts = own.some((mount) => mapping(mount).target === file?.target) ? own : [file, ...own];
+  return {
+    ...patch,
+    ...(inherited.extensions === undefined ? {} : { extensions: reset() }),
+    ...(file === undefined ? {} : { configFiles: reset(), mounts }),
+  };
+};
+
+/**
+ * Lando 4's Apache has a site of its own for HTTPS, which would answer in place of the app's. Without a
+ * certificate the router sends HTTPS requests to the app's site too, as Lando 3 did.
+ */
+export const withOwnApacheSite = (patch: V4Wire, inherited: V4Wire): V4Wire | undefined => {
+  if (patch.mounts === undefined && patch.tls === undefined) return undefined;
+  const { mounts } = inherited;
+  if (!hasOwnApacheSite(patch) && !hasOwnApacheSite({ mounts })) return undefined;
+  if (!["php", "apache"].includes(typeId(patch.type ?? inherited.type))) return undefined;
+  return (mapping(patch.tls).cert ?? mapping(inherited.tls).cert) === false
+    ? undefined
+    : { ...patch, tls: { ...mapping(patch.tls), cert: false } };
 };
 
 /** Settings Lando makes part of the server's own command, so they do nothing beside another one. */
@@ -73,13 +109,14 @@ export const withStartedBackend = (
   if (!/^(?:nginx|varnish)(?::|$)/u.test(String(type)) || typeof backend !== "string") return undefined;
   const service = serviceNamed(backend);
   if (service === undefined || isChecked(service)) return undefined;
-  const existing = own ?? inherited.depends_on;
+  // A file that takes a service out of the list writes the rest whole, or removes the list.
+  const isWhole = isLandofileOverride(own) || isLandofileReset(own);
+  const written = isLandofileOverride(own) ? own.value : isWhole ? undefined : own;
+  const existing = written ?? (isWhole ? undefined : inherited.depends_on);
   if (Array.isArray(existing) ? existing.includes(backend) : Object.hasOwn(mapping(existing), backend))
     return undefined;
-  return {
-    ...patch,
-    depends_on: isPlainRecord(own)
-      ? { ...own, [backend]: { condition: "service_started" } }
-      : [...(Array.isArray(own) ? own : []), backend],
-  };
+  const added = isPlainRecord(written)
+    ? { ...written, [backend]: { condition: "service_started" } }
+    : [...asList(written), backend];
+  return { ...patch, depends_on: isWhole ? override(added) : added };
 };

@@ -30,7 +30,6 @@ title: Tool Runner
 description: One disposable BusyBox service for running one-off commands.
 version: 1.0.0
 config:
-  runtime: 4
   services:
     tools:
       type: lando
@@ -134,7 +133,7 @@ const dir = join(context.testDir, "scalar-recipe");
 const bs = String.fromCharCode(92);
 const write = (lines: ReadonlyArray<string>) => Effect.promise(() => Bun.write(join(dir, "recipe.yml"), [
   "id: scalar-recipe", "title: Scalar Recipe", "description: Recipe values follow the Landofile scalar rules.",
-  "version: 1.0.0", "config:", "  runtime: 4", "  services:", "    tools:", "      type: lando",
+  "version: 1.0.0", "config:", "  services:", "    tools:", "      type: lando",
   "      image: busybox:1.37", "      command: sleep infinity",
   ...lines.map((line) => "  " + line), "",
 ].join("\n")));
@@ -154,7 +153,7 @@ for (const { line, column, fix } of cases) {
   const refused = yield* context.runCli("lando meta recipes validate ./scalar-recipe --format=json");
   expect(refused.exitCode, line + refused.stdout).toBe(1);
   const error = JSON.parse(refused.stdout).error;
-  expect(error, line).toMatchObject({ _tag: "RecipeManifestParseError", line: 12, column });
+  expect(error, line).toMatchObject({ _tag: "RecipeManifestParseError", line: 11, column });
   expect(error.remediation, line).toMatch(fix);
 }
 
@@ -273,7 +272,6 @@ const recipe = (id: string, config: readonly string[]) =>
       "description: Reads a secret in a command.",
       "version: 1.0.0",
       "config:",
-      "  runtime: 4",
       ...config,
       "",
     ].join("\n"));
@@ -334,7 +332,6 @@ yield* Effect.promise(async () => {
     "description: Writes KEY=value list entries.",
     "version: 1.0.0",
     "config:",
-    "  runtime: 4",
     "  services:",
     "    web:",
     "      type: lando",
@@ -377,7 +374,6 @@ const recipe = (id: string, config: readonly string[]) =>
       "description: Writes values the generated Landofile checks by site.",
       "version: 1.0.0",
       "config:",
-      "  runtime: 4",
       "  services:",
       "    web:",
       "      type: lando",
@@ -463,7 +459,6 @@ options:
     prompt:
       message: Add a worker service?
 config:
-  runtime: 4
   services:
     tools:
       type: lando
@@ -500,13 +495,13 @@ A variant `when` is checked when you validate the recipe:
 - It can't read a secret option.
 - An `optional` option with no default needs a fallback: `{{ default(recipe.<option>, false) }}`.
 
-A variant's `config` can set services, tooling, and the other keys a Landofile merges. It can't declare `name`, `runtime`, `lando`, `recipe`, `includes`, `include`, `toolingIncludes`, or `variants`. To include a file for some answers only, declare the include in the base `config` and put the condition on that entry, as in [Include a fragment only when a condition holds](../landofile/includes-and-lockfile.mdx#include-a-fragment-only-when-a-condition-holds).
+A variant's `config` can set services, tooling, and the other keys a Landofile merges. It can't declare `name`, `lando`, `recipe`, `includes`, or `variants`. To include a file for some answers only, declare the include in the base `config` and put the condition on that entry, as in [Include a fragment only when a condition holds](../landofile/includes-and-lockfile.mdx#include-a-fragment-only-when-a-condition-holds).
 
 Lando applies the base `config` first and then each matching variant in the order you list them, so a later variant wins. Add as many variants as the recipe needs.
 
 ## Use a secret in a recipe command
 
-A recipe can write `${secret:NAME}` wherever the generated Landofile resolves it: at the [secret binding sites](../config/secret-stores.mdx#where-references-resolve), such as a service `environment` value or a tooling `env` value, and straight in the text of a tooling command, an event step, or a tooling var's `sh` command. Lando writes the reference into `.lando.yml` as is and substitutes the secret when the command runs; see [Use a secret in a command or build](../config/secret-stores.mdx#use-a-secret-in-a-command-or-build).
+A recipe can write `${secret:NAME}` wherever the generated Landofile resolves it: at the [secret binding sites](../config/secret-stores.mdx#where-references-resolve), such as a service `environment` value or a tooling `env` value, and straight in the text of a tooling command, an event step, or a tooling var's `sh` command. Lando writes the reference into `.lando.yml` as is and substitutes the secret when the command runs; see [Use a secret in a command](../config/secrets-in-commands.mdx).
 
 ```yaml
 id: deployer
@@ -514,7 +509,6 @@ title: Deployer
 description: A host task that posts a deploy hook.
 version: 1.0.0
 config:
-  runtime: 4
   tooling:
     deploy:
       service: ":host"

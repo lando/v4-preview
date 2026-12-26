@@ -152,7 +152,10 @@ export const clonePlannedDraft = (
   const entrypoint =
     typeof request.command === "string" ? ["sh", "-c", request.command] : [...request.command];
   if (derived !== undefined) {
-    if (Object.hasOwn(environment, "LANDO_SERVICE_NAME")) environment.LANDO_SERVICE_NAME = name;
+    if (Object.hasOwn(environment, "LANDO_SERVICE_NAME")) {
+      // LANDO_SERVICE_FROM lets a tool in the container name the service whose settings built the image.
+      Object.assign(environment, { LANDO_SERVICE_NAME: name, LANDO_SERVICE_FROM: parent.name });
+    }
     if (parentDraft.certs !== undefined || certs === "custom")
       for (const key of ["LANDO_SERVICE_CERT", "LANDO_SERVICE_KEY"]) {
         const target = environment[key];
@@ -218,7 +221,6 @@ export const clonePlannedDraft = (
     readinessSource: "drop",
     listenerAuthority: "drop",
     dataVersion: "drop",
-    dataVersionProcess: "drop",
     certs: "drop",
     hostAliases: { replace: parentDraft.hostAliases.map((alias) => ({ ...alias })) },
     provenance: {
@@ -252,7 +254,6 @@ export const clonePlannedDraft = (
     buildPrepare: "drop",
     routeHostnameEnv: derived === undefined ? "drop" : "inherit",
     extraArgsProcess: "drop",
-    dataVersionProcess: "drop",
     authoredStorage: "inherit",
     // A derived service runs its author's command; a companion runs a feature's.
     authoredCommand:
@@ -271,6 +272,8 @@ export const clonePlannedDraft = (
     plannedPort: "drop",
     keyValueEndpoint: "drop",
     dotenv: "drop",
+    secretFiles: "inherit",
+    buildSecrets: "inherit",
     routes: { replace: undefined },
     extensions: {
       replace:

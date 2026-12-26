@@ -14,7 +14,6 @@ const BOOLEAN_FIELDS = [
   "sharedCrossAppNetwork",
   "persistentStorage",
   "bindMounts",
-  "copyMounts",
   "copyOnWriteAppRoot",
   "artifactExport",
   "artifactImport",
@@ -54,16 +53,18 @@ const OPTIONAL_FIELDS = [
   "hostProxy",
   "parkedServices",
   "privateStorageReclaim",
+  "secretFiles",
   "serializesVolumeCopyUp",
   "serviceInit",
   "volumeArchive",
+  "volumeSubpath",
 ] as const;
 
 const COMPOSE_PRESERVED_PATH_KEYS = ["depends_on.*.restart", "healthcheck.start_interval"] as const;
 
-const COMPOSE_PROJECT_FIELD_KEYS = ["configs", "secrets"] as const;
+const COMPOSE_PROJECT_FIELD_KEYS = ["configs"] as const;
 
-const COMPOSE_SERVICE_FIELD_KEYS = ["configs", "secrets", "profiles", "labels"] as const;
+const COMPOSE_SERVICE_FIELD_KEYS = ["configs", "profiles", "labels"] as const;
 
 const COMPOSE_SERVICE_KNOB_KEYS = [
   "restart",
@@ -108,7 +109,6 @@ const providerLandoFixture: typeof ProviderCapabilities.Encoded = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "exec",
@@ -141,7 +141,6 @@ const providerDockerFixture: typeof ProviderCapabilities.Encoded = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "slow",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "exec",
@@ -177,7 +176,7 @@ describe("ProviderCapabilities — field set lock", () => {
   test("exposes exactly the documented capability fields (no additions, no omissions)", () => {
     const actual = Object.keys(ProviderCapabilities.fields).sort();
     expect(actual).toEqual(EXPECTED_FIELD_SET);
-    expect(actual).toHaveLength(47);
+    expect(actual).toHaveLength(48);
   });
 
   test("defaults architectureEmulation to false when omitted", () => {

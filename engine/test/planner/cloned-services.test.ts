@@ -211,7 +211,7 @@ describe("cloned services", () => {
       hostnames: ["web.example.internal"],
       healthcheck: { command: "true" },
       readiness: { command: "true" },
-      certs: true,
+      tls: { cert: true },
       networks: { default: { aliases: ["web.internal"] }, backend: {} },
       "x-feature": { keep: true },
     });
@@ -228,7 +228,6 @@ describe("cloned services", () => {
       "hostnames",
       "healthcheck",
       "readiness",
-      "certs",
       "networks",
       "x-feature",
     ])

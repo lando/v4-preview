@@ -2,7 +2,11 @@ import { describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { RedactionService, makeRedactionService } from "@lando/redaction/service";
+import { stripAnsi } from "@lando/renderer/console-layout";
+import { encodeCommandResult } from "@lando/sdk/command-result";
 import { Effect, Schema } from "effect";
+import { appConfigExplainSpec } from "../../src/cli/command-specs/app-config.ts";
 
 import {
   type AppConfigExplainResult,
@@ -10,6 +14,8 @@ import {
   appConfigExplain,
   renderAppConfigExplainResult,
 } from "../../src/cli/commands/app-config-explain.ts";
+import { renderBuiltInHumanResult } from "../../src/cli/human-result-render.ts";
+import type { RenderContext } from "../../src/cli/renderer-boundary.ts";
 import { bundledRecipe } from "../_support/bundled-recipe.ts";
 
 const { producer: lampProducer } = bundledRecipe("lamp");
@@ -59,7 +65,6 @@ const landofile = (parts: LandofileParts = {}): string => {
   return [
     "name: explain-demo",
     recipeBlock,
-    "runtime: 4",
     "services:",
     `  ${service}:`,
     '    composer: "{{ recipe.composer }}"',
@@ -166,10 +171,100 @@ describe("appConfigExplain", () => {
         {
           path: "services.appserver.type",
           generatedExpression: "php:{{ recipe.php }}",
-          currentValue: '"php:8.3"',
+          currentValue: "php:8.3",
         },
       ]);
       expect(php.references).toEqual([]);
+    });
+  });
+
+  it("masks what the file holds after comparing it, and prints the same text everywhere", async () => {
+    // Given: secrets that hide or uncover the text around them once the value is JSON text.
+    const taken = "export API_TOKEN=abc\\nPASSWORD='second-value\\nlast-value";
+    const recipeBlock = [
+      "recipe:",
+      "  id: lamp",
+      "  options:",
+      "    api_token: named-value",
+      "    pin_password: 12345",
+      "    max_tokens: 128000",
+      '    composer: "2"',
+      "    database: mariadb:11.4",
+      "    name: explain-demo",
+      '    php: "8.4"',
+      "    webroot: .",
+      PRODUCER_YAML(),
+      `  version: ${lampProducer.manifestVersion}`,
+    ].join("\n");
+    const content = landofile({
+      appserverType: taken,
+      recipeBlock,
+      extra: "tooling:\n  seed:\n    service: appserver\n    cmd: echo named-value",
+    }).replace(
+      '    webroot: "{{ recipe.webroot }}"',
+      "    webroot:\n      API_TOKEN: site-value\n      cmd: npm run seed\n      note: named-value\n      maxTokens: 128000\n      input_tokens: 4096",
+    );
+    await withApp(content, async (cwd) => {
+      // When
+      const service = makeRedactionService();
+      await Effect.runPromise(service.registerValues(["128000"]));
+      const value = await Effect.runPromise(
+        appConfigExplain({ cwd }).pipe(Effect.provideService(RedactionService, service)),
+      );
+      const print = (ctx: RenderContext) =>
+        Effect.runPromise(
+          renderBuiltInHumanResult({
+            value,
+            resultSchema: AppConfigExplainResultSchema,
+            render: (result, context) =>
+              appConfigExplainSpec.render?.(result, { args: {}, flags: {} }, context),
+            renderContext: ctx,
+            hostEnv: {},
+            redactionTokens: [],
+          }).pipe(Effect.provideService(RedactionService, service)),
+        );
+      const redactor = await Effect.runPromise(service.forProfile("secrets"));
+      const envelope = await Effect.runPromise(
+        encodeCommandResult({
+          command: "app:config:explain",
+          resultSchema: AppConfigExplainResultSchema,
+          outcome: { _tag: "success", value },
+          redactor,
+          warnings: [],
+          format: "json",
+        }),
+      );
+      // Then
+      const { result } = JSON.parse(envelope) as { readonly result: AppConfigExplainResult };
+      expect(result.comparison.status).toBe("matched");
+      expect(optionNamed(result, "php").takenOver[0]?.currentValue).toBe(
+        "export API_TOKEN=[redacted]\nPASSWORD=[redacted]",
+      );
+      expect(optionNamed(result, "webroot").takenOver[0]?.currentValue).toEqual({
+        API_TOKEN: "[redacted]",
+        cmd: "npm run seed",
+        note: "[redacted]",
+        maxTokens: "[redacted]",
+        input_tokens: 4096,
+      });
+      expect(optionNamed(result, "max_tokens").value).toBe("[redacted]");
+      expect(optionNamed(result, "api_token").value).toBe("[redacted]");
+      expect(optionNamed(result, "pin_password").value).toBe("[redacted]");
+      const base = { format: "text", columns: 400 } as const;
+      for (const ctx of [
+        { ...base, mode: "lando", isTTY: true, colorMode: "always" },
+        { ...base, mode: "plain", isTTY: false, colorMode: "never" },
+      ] satisfies ReadonlyArray<RenderContext>) {
+        const write = await print(ctx);
+        if (write?.channel !== "stdout") throw new Error("Expected text output.");
+        const text = stripAnsi(String(write.text));
+        expect(text).toContain(String.raw`now "export API_TOKEN=[redacted]\nPASSWORD=[redacted]"`);
+        expect(text).toContain(
+          'now {"API_TOKEN":"[redacted]","cmd":"npm run seed","note":"[redacted]","maxTokens":"[redacted]","input_tokens":4096}',
+        );
+        for (const secret of ["abc", "second-value", "last-value", "site-value", "named-value", "12345"])
+          expect(text, secret).not.toContain(secret);
+      }
     });
   });
 
@@ -273,7 +368,7 @@ describe("appConfigExplain", () => {
   });
 
   it("blocks a Landofile with no recipe provenance", async () => {
-    await withApp("name: plain\nruntime: 4\n", async (cwd) => {
+    await withApp("name: plain\n", async (cwd) => {
       const result = await explain(cwd);
       expect(result.form).toBe("absent");
       expect(blockedReason(result)).toBe("no-recipe");
@@ -414,7 +509,7 @@ describe("appConfigExplain", () => {
       });
     });
     // Lando 4 can't parse this one at all.
-    await withApp("name: app\nrecipe: lamp\nconfig: {php: '8.3'}\n", async (cwd) => {
+    await withApp("name: app\nrecipe: lamp\nconfig: {php: '8.3',\n  via: nginx}\n", async (cwd) => {
       await expect(explain(cwd)).rejects.toMatchObject({ message: detail, remediation });
     });
   });

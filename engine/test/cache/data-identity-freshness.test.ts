@@ -16,7 +16,6 @@ import {
 import { resolveAppIdentity } from "../../src/planner/app-identity.ts";
 import { clearAppDataIdentity, recordAppDataIdentity } from "../../src/planner/data-identity.ts";
 import { APP_DATA_IDENTITY_VERSION } from "../../src/planner/data-identity-location.ts";
-import { DEFAULT_APP_NAME } from "../../src/planner/naming.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 
 test("tooling source reports upgrade guidance for newer app data identity", async () => {
@@ -27,7 +26,7 @@ test("tooling source reports upgrade guidance for newer app data identity", asyn
     const directory = join(paths.roots.userDataRoot, "app-data-identity");
     const path = join(directory, `${identity.ownerKey}.json`);
     await mkdir(directory, { recursive: true });
-    await writeFile(join(root, ".lando.yml"), "name: newer\nruntime: 4\n");
+    await writeFile(join(root, ".lando.yml"), "name: newer\n");
     await writeFile(
       path,
       JSON.stringify({ version: APP_DATA_IDENTITY_VERSION + 1, writtenBy: "4.15.0", data: {} }),
@@ -79,7 +78,7 @@ test.each(["default", "paths", "roots", "env", "state-store"] as const)(
     const reader = mode === "state-store" ? store : mode === "paths" ? paths : Layer.empty;
     const writer = mode === "roots" ? store : reader;
     try {
-      await writeFile(join(root, ".lando.yml"), "name: renamed\nruntime: 4\n");
+      await writeFile(join(root, ".lando.yml"), "name: renamed\n");
       const writeOptions = { ...options, landofile: { name: "renamed" }, entries: [] };
       const write = () =>
         Effect.runPromise(writeAppCommandCacheStrict(writeOptions).pipe(Effect.provide(writer)));
@@ -126,7 +125,7 @@ test("plan cache keys distinguish the raw data name and app kind", () => {
   expect(deriveAppPlanCacheKey({ ...input, dataName: "Original", kind: "global" })).not.toBe(user);
 });
 
-test("claiming the default data name of an unnamed app keeps its commands current", async () => {
+test("claiming an app's own name as its data name keeps its commands current", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-data-tooling-unnamed-"));
   const { roots } = makeLandoPaths({
     userDataRoot: join(root, "data"),
@@ -136,12 +135,14 @@ test("claiming the default data name of an unnamed app keeps its commands curren
   const store = DiskStateStore.layerAt(roots);
   const options = { cwd: root, cacheRoot: join(root, "cache"), roots };
   try {
-    await writeFile(join(root, ".lando.yml"), "runtime: 4\n");
+    await writeFile(join(root, ".lando.yml"), 'lando: "^4"\n');
     await Effect.runPromise(
-      writeAppCommandCacheStrict({ ...options, landofile: {}, entries: [] }).pipe(Effect.provide(store)),
+      writeAppCommandCacheStrict({ ...options, landofile: { name: "folder" }, entries: [] }).pipe(
+        Effect.provide(store),
+      ),
     );
     const identity = await Effect.runPromise(resolveAppIdentity(root));
-    await Effect.runPromise(recordAppDataIdentity(identity, DEFAULT_APP_NAME).pipe(Effect.provide(store)));
+    await Effect.runPromise(recordAppDataIdentity(identity, "folder").pipe(Effect.provide(store)));
 
     const read = await Effect.runPromise(readAppCommandCacheForCwdDetailed(options));
     expect(read.status).toBe("fresh");

@@ -86,9 +86,6 @@ export const reviewEarlierFiles = ({
       const kept = [
         `services.${name}`,
         ...frontendsOf(name).map((frontend) => `services.${frontend}`),
-        ...[name, ...frontendsOf(name)].flatMap((holder) =>
-          established.proxy[holder] === undefined && holder !== name ? [] : [`proxy.${holder}`],
-        ),
         ...(name === "database" && established.recipeId !== undefined ? ["recipe.options.database"] : []),
         ...(name === "database" ? adminsOf() : []),
       ];
@@ -99,9 +96,9 @@ export const reviewEarlierFiles = ({
         `In Lando 3 this undid what earlier files set for ${name} and left the recipe's. Here ${list(kept)} ${kept.length === 1 ? "stays as an earlier file has it" : "stay as an earlier file has them"}.`,
         `Remove from that file what the app doesn't need.${
           frontend !== undefined
-            ? ` Without services.${frontend}, addresses go under proxy.${name}.`
+            ? ` Without services.${frontend}, addresses go under services.${name}.routes.`
             : below.via === "cli"
-              ? ` If the recipe had a web server, set via on services.${name} again, which adds ${[...frontends, `${name}-nginx`].slice(0, 1).map((added) => `services.${added} and proxy.${added}`)}.`
+              ? ` If the recipe had a web server, set via on services.${name} again, which adds services.${frontends[0] ?? `${name}-nginx`} for the addresses.`
               : ""
         }`,
       );
@@ -185,6 +182,20 @@ export const reviewEarlierFiles = ({
         adminsOf().length === 0 ? "" : ` Check the login in ${unique(adminsOf())} too.`
       }`,
     );
+  const database = established.services.get("database");
+  if (
+    established.recipeId === undefined &&
+    isWritten(["recipe"]) &&
+    !isWritten(["services", "database", "portforward"]) &&
+    database !== undefined &&
+    typeId(database.type) !== "compose"
+  )
+    report(
+      "needs-review",
+      ["recipe"],
+      "In Lando 3 this recipe published the port of services.database, unless an earlier file set portforward: false. An earlier file already in Lando 4 form doesn't show whether it did, so the port is published.",
+      "If it did, set services.database.ports to !override with only the ports the app needs.",
+    );
   const name = newName("appserver");
   const below = established.services.get(name);
   if (below === undefined) return;
@@ -193,12 +204,16 @@ export const reviewEarlierFiles = ({
       "needs-review",
       ["config", "via"],
       `An earlier file is already in Lando 4 form, so this changes only what the recipe makes. If that file set via under services.${name}, it won over this in Lando 3. Routes it added for another web server don't move.`,
-      `Check ${unique([`services.${name}`, ...[...frontends, ...frontendsOf(name)].flatMap((frontend) => [`services.${frontend}`, `proxy.${frontend}`, ...usersOf(established, frontend)]), `proxy.${name}`])}.`,
+      `Check ${unique([`services.${name}`, ...[...frontends, ...frontendsOf(name)].flatMap((frontend) => [`services.${frontend}`, ...usersOf(established, frontend)])])}.`,
     );
-  if (config.command !== undefined && established.recipeId === "mean" && typeId(below.type) !== "node")
+  const command = [
+    ["config", "command"],
+    ["services", "appserver", "command"],
+  ].find((path) => isWritten(path));
+  if (command !== undefined && established.recipeId === "mean" && typeId(below.type) !== "node")
     report(
       "needs-review",
-      ["config", "command"],
+      command,
       `Lando 3 ran npm install before a MEAN app's command when config set no build. An earlier file runs ${name} as ${typeId(below.type)}, so nothing does here.`,
       `If the command needs it, add npm install under services.${name}.build.prepare.`,
     );
@@ -270,7 +285,7 @@ export const reviewEarlierFiles = ({
     );
   if (
     config.composer_version !== undefined &&
-    config.composer_version !== false &&
+    config.composer_version !== below.composer &&
     established.recipeId !== undefined &&
     !isRecipeValue(below.composer)
   )

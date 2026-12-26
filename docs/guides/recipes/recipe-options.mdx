@@ -59,7 +59,7 @@ Lando compares the new configuration with the running app and applies the differ
 - An option that feeds one value, such as `php`, recreates the service that reads it.
 - Turning an option off also removes the commands it added. If you wrote an event for one of them, such as `post-phpunit`, Lando skips it until the option is on again.
 
-The `database` option sets the `database` service's type, so changing it follows the rules for that service. Lando never converts data from one engine or version to another. Before you switch engines, read [Switch the database engine](../services/switching-databases.mdx). Before you change versions, read "Change versions" for [MariaDB](../services/mariadb.mdx#change-versions), [MySQL](../services/mysql.mdx#change-versions), or [PostgreSQL](../services/postgres.mdx#change-versions).
+The `database` option sets the `database` service's type, so changing it follows the rules for that service. Lando never converts data from one engine to another, so read [Switch the database engine](../services/switching-databases.mdx) before you switch. A newer version of the same engine keeps its data, and Lando saves a restore point first. For what each engine does and how to go back, read "Change versions" for [MariaDB](../services/mariadb.mdx#change-versions), [MySQL](../services/mysql.mdx#change-versions), or [PostgreSQL](../services/postgres.mdx#change-versions).
 
 Options change the Landofile, not your project. Files a recipe wrote into your project at init stay as they are, and so do your dependencies and your application's own settings. When an option needs a step inside the app, such as a Composer package or a database migration, the recipe's guide names it.
 
@@ -120,7 +120,7 @@ recipe.options.php: warning [landofile.recipe-option] Lando read the number 8.3 
 
 [Check whether your options are live](#check-whether-your-options-are-live) explains when that happens.
 
-Lando doesn't check options for a recipe that came from Git, npm, or a directory. If `.lando.yml` doesn't list one of that recipe's `true` or `false` options yet, add `--type boolean` when you set it. Without it, Lando reads the word as text.
+Lando doesn't check options for a recipe that came from Git, npm, or a directory.
 
   <Scenario id="rejected-options" render={false} reason="Show the messages for a misspelled option, an unquoted version, and an option nothing reads">
     <Step name="misspelled-option">

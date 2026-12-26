@@ -228,6 +228,13 @@ export const networkTrustCaBundlePath = (
   platform = normalizeHostPlatform(),
 ): string => joinFor(platform)(networkTrustCaBundlesDir(userCacheRoot, platform), `${digest}.pem`);
 
+/** The root of a network that re-signs HTTPS, saved by `lando setup`; one file per certificate fingerprint. */
+export const networkCaCertificatePath = (
+  userConfRoot: string,
+  fingerprint: string,
+  platform = normalizeHostPlatform(),
+): string => joinFor(platform)(userConfRoot, "certs", `network-ca-${fingerprint}.pem`);
+
 /**
  * Resolve every root and return builders for every derived path in the catalog.
  * App-scoped builders sanitize app names and fingerprint the app root so two

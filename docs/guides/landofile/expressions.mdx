@@ -7,7 +7,7 @@ tags: [docs, landofile]
 
 # Landofile expressions
 
-Load-time `{{ recipe.<option> }}` and `{{ env.* }}` sites resolve when Lando reads the Landofile. Plan-time `{{ app.* }}` and `{{ proxy.* }}` sites resolve when Lando builds the plan, in route hostnames, `environment:` values, service config, and tooling commands. Shell-style `${VAR}` is not something Lando evaluates: write `$${VAR}` when the container shell should see `${VAR}`, and `$VAR` in a host command.
+Load-time `{{ recipe.<option> }}` and `{{ env.* }}` sites resolve when Lando reads the Landofile. Plan-time `{{ app.* }}` and `{{ router.* }}` sites resolve when Lando builds the plan, in route hostnames, `environment:` values, service config, and tooling commands. Shell-style `${VAR}` is not something Lando evaluates: write `$${VAR}` when the container shell should see `${VAR}`, and `$VAR` in a host command.
 
 A whole-file template, includes, and env overlays still exist for the jobs expressions don't cover.
 
@@ -75,7 +75,7 @@ An env var, a recipe option, or data read with `load()` or `import()` whose valu
 
 Lando parses expression sites once, when it reads your files, and keeps a record of where they were. A string an expression produced is not on that list, so later passes never scan it for `{{` or `${`. The bytes stay as produced: a loaded `{{ app.name }}` is the text `{{ app.name }}`, a loaded `$${HOME}` is the text `$${HOME}`, and `lando app:config --format=json` shows them that way. Config output can still redact sensitive values.
 
-Use plan-time scopes such as `app.*`, `proxy.*`, and `services.<name>.*` in text fields. Put `{{ app.name }}` at a boolean, number, list, or object field and validation fails at that path with `Plan-time scope "app" can only fill text fields.` The suggestion says to use a literal, or an expression that reads only recipe and env. At a text field, a finite number renders as text, so `NAME_LENGTH: "{{ length(app.name) }}"` in `environment` passes. A boolean, list, or object result fails there too: `IS_DEMO: "{{ eq(app.name, 'demo') }}"` reports `Plan-time scope "app" can only fill text fields, but the expression returns a boolean.`
+Use plan-time scopes such as `app.*`, `router.*`, and `services.<name>.*` in text fields. Put `{{ app.name }}` at a boolean, number, list, or object field and validation fails at that path with `Plan-time scope "app" can only fill text fields.` The suggestion says to use a literal, or an expression that reads only recipe and env. At a text field, a finite number renders as text, so `NAME_LENGTH: "{{ length(app.name) }}"` in `environment` passes. A boolean, list, or object result fails there too: `IS_DEMO: "{{ eq(app.name, 'demo') }}"` reports `Plan-time scope "app" can only fill text fields, but the expression returns a boolean.`
 
 ```sh
 lando app:config --format=json
@@ -83,9 +83,9 @@ lando app:config --format=json
 
 That prints the Landofile after load-time resolution: recipe and env sites show their values and types, plan-time sites stay as you wrote them.
 
-## Plan-time app and proxy
+## Plan-time app and router
 
-`app.name` and `app.slug` both resolve to the **current** app slug: lowercase, with every run of non-alphanumerics turned into `-`, so `My App` becomes `my-app`. Route hostnames and other runtime identity follow that current slug. Catalog default database names, generated passwords, and named data stores follow the folder's **data name** (the name this folder's data was first created under), which matches the current name until you rename the app. When you author `creds.database: "{{ app.slug }}"` yourself, the expression tracks the current name on rename; prefer `{{ services.<db>.creds.database }}` when you need the stable database the volume was initialized with. `proxy.defaultDomain` comes from global config and defaults to `lndo.site`.
+`app.name` and `app.slug` both resolve to the **current** app slug: lowercase, with every run of non-alphanumerics turned into `-`, so `My App` becomes `my-app`. Route hostnames and other runtime identity follow that current slug. Catalog default database names, generated passwords, and named data stores follow the folder's **data name** (the name this folder's data was first created under), which matches the current name until you rename the app. When you author `creds.database: "{{ app.slug }}"` yourself, the expression tracks the current name on rename; prefer `{{ services.<db>.creds.database }}` when you need the stable database the volume was initialized with. `router.defaultDomain` comes from global config and defaults to `lndo.site`.
 
 Route hostnames, `environment:` values, service config such as `creds.database`, tooling `cmd` / `cmds`, and `x-` extension values all resolve at plan time:
 
@@ -113,15 +113,15 @@ Recipes write their primary route the same way:
 
 ```yaml
 routes:
-  - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
+  - hostname: "{{ app.name }}.{{ router.defaultDomain }}"
     scheme: both
 ```
 
-Change `proxy.defaultDomain` once and every recipe URL that uses the expression follows, without editing Landofiles. Generated routes follow too: Lando joins the [DNS-compatible service part and app slug](./app-name-edge-cases.mdx) with `proxy.defaultDomain`.
+Change `router.defaultDomain` once and every recipe URL that uses the expression follows, without editing Landofiles. Generated routes follow too: Lando joins the [DNS-compatible service part and app slug](./app-name-edge-cases.mdx) with `router.defaultDomain`.
 
 A site that mixes scopes, like `APP_LABEL` above, is left alone by the loader and resolves at plan time.
 
-Don't join `app.name` and `proxy.defaultDomain` to tell a service its own hostname. That breaks as soon as the route changes. Read [`{{ service.hostname }}`](#read-a-services-public-url) instead.
+Don't join `app.name` and `router.defaultDomain` to tell a service its own hostname. That breaks as soon as the route changes. Read [`{{ service.hostname }}`](#read-a-services-public-url) instead.
 
 `lando app:config` leaves plan-time sites as you wrote them, so it never shows these values. `lando app:cache:refresh` builds the plan and fails when an expression can't resolve. `lando info` shows the resolved `creds.database` value in the database credentials:
 
@@ -198,7 +198,7 @@ Lando recognizes the password through the database service's `POSTGRES_PASSWORD`
 
 ### A password from a secret store stays a reference
 
-When `creds.password` is a `${secret:...}` reference, every `{{ services.<name>.creds.password }}` or `connectionUrl` that reads it carries the reference along instead of a value. Lando resolves it from the store when it creates the consuming container, not when it builds the plan, so the plan and its cache never hold the secret. Three operations preserve that: copying the value whole, concatenating it with text or other values, and `url.encodeComponent()`. A task or event command can copy the password whole, but not a `connectionUrl` that holds one; see [Use a database password in a command](../config/secret-stores.mdx#use-a-database-password-in-a-command).
+When `creds.password` is a `${secret:...}` reference, every `{{ services.<name>.creds.password }}` or `connectionUrl` that reads it carries the reference along instead of a value. Lando resolves it from the store when it creates the consuming container, not when it builds the plan, so the plan and its cache never hold the secret. Three operations preserve that: copying the value whole, concatenating it with text or other values, and `url.encodeComponent()`. A task or event command can copy the password whole, but not a `connectionUrl` that holds one; see [Use a database password in a command](../config/secrets-in-commands.mdx#use-a-database-password-in-a-command).
 
 Anything else needs the bytes at plan time, so `{{ upper(services.database.creds.password) }}` or `{{ length(services.database.creds.password) }}` fails the plan with `ConfigExpressionError` at that site, and the remediation names the three supported operations. Lint reports the same site with its path:
 
@@ -365,13 +365,13 @@ A script declares the facts it needs in its front-matter `env` map and reads the
 
 Write the service name literally for a public route fact. The `{{ service.url }}`, `{{ service.hostname }}`, `{{ service.origin }}`, `{{ service.publicPort }}`, and `{{ service.scheme }}` shorthands only work in a service's `environment`. Tooling, events, and script `env` values also reject `services[vars.name].url`, a computed fact name, and a read of a whole `services.web` entry. A script `env` value admits nothing else: other scopes such as `{{ env.HOME }}`, `${NAME}` shell parameters, and `LANDO` or `LANDO_*` keys refuse when the script is read. In Landofile tooling and project events, a computed service name can select a named non-route fact, such as `{{ services[vars.name].port }}` for the selected service's container port.
 
-The fields that decide where a command runs (`service`, `user`, and `dir`) can't read a route fact directly or through a var's default. If the caller supplies that var, Lando uses the supplied value without checking its default for placement. `lando app:config:lint` still checks the authored default. `for` selectors, event `task` and `command` IDs, inputs passed to a Lando command, and include conditions can't read a route fact either.
+The fields that decide where a command runs (`service`, `user`, and `dir`) can't read a route fact directly or through a var's default. If the caller supplies that var, Lando uses the supplied value without checking its default for placement. `lando app:config:lint` still checks the authored default. `for` selectors, event `task` and `lando` IDs, inputs passed to a Lando command, and include conditions can't read a route fact either.
 
 ### Pick an event that has a URL
 
 A URL exists only while the app is serving. Steps in `post-start`, `post-restart`, and `post-rebuild` read the new address. Steps in `pre-stop`, `pre-restart`, `pre-rebuild`, and `pre-destroy` read the address the app is about to leave.
 
-`pre-init`, `post-init`, and `pre-start` run before start applies the app's routes, and `post-stop` and `post-destroy` run once the app is no longer serving, so a step there that reads the URL fails when the event runs. That includes a `task:` or `command:` step whose target reads it. Lint reports direct project-event reads ahead of time with reason `event-phase`. See [Landofile events](./events.mdx) for what a failed step does to each command.
+`pre-init`, `post-init`, and `pre-start` run before start applies the app's routes, and `post-stop` and `post-destroy` run once the app is no longer serving, so a step there that reads the URL fails when the event runs. That includes a `task:` or `lando:` step whose target reads it. Lint reports direct project-event reads ahead of time with reason `event-phase`. See [Landofile events](./events.mdx) for what a failed step does to each command.
 
 ### When a URL can't be resolved
 
@@ -757,7 +757,7 @@ expect(JSON.parse(run.stdout).result.violations).toEqual([
   refused(
     ["services", "app", "environment", "OS"],
     'Expression scope "host" is not available at this field.',
-    "Scopes this field can read: app, proxy, recipe, env, services, secrets.",
+    "Scopes this field can read: app, router, recipe, env, services, secrets.",
   ),
 ]);
 }`} />
@@ -1154,9 +1154,10 @@ yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), [
   "services:",
   "  app:",
   '    type: "node:22"',
-  "toolingIncludes:",
-  "  ops:",
-  "    file: ./ops.lando.tasks.yml",
+  "includes:",
+  "  - source: ./ops.lando.tasks.yml",
+  "    kind: tooling",
+  "    namespace: ops",
   "",
 ].join("\n")));
 yield* Effect.promise(() => Bun.write(join(context.testDir, "ops.lando.tasks.yml"), [

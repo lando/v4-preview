@@ -130,7 +130,7 @@ const PHP: ConfigKeys = {
   proxyService: {
     message:
       "Lando 3 used this to pick the service its default URL reached. Lando 4 routes to the web service.",
-    remediation: "To serve another service, give it a route under proxy.",
+    remediation: "To serve another service, give it a route under services.<name>.routes.",
   },
 };
 const DRUPAL: ConfigKeys = {
@@ -354,6 +354,9 @@ const RECIPE_SECTIONS: ReadonlySet<string> = new Set([
   "tooling",
 ]);
 
+/** Every recipe has these, so `false` leaves them too. */
+const RECIPE_SERVICES: ReadonlySet<string> = new Set(["services.appserver", "services.database"]);
+
 /** The author's sections without the empty keys that would erase what `config` sets there. */
 const withoutEmptySections = (
   authored: MergedLegacyValue | undefined,
@@ -368,8 +371,10 @@ const withoutEmptySections = (
           [...authored.entries].flatMap(([key, value]) => {
             const under = settings.entries.get(key);
             const section = [...path, key];
-            if (isEmpty(value) && under?.kind === "mapping" && RECIPE_SECTIONS.has(section.join(".")))
-              return [];
+            const isOff =
+              value.kind === "scalar" && value.value === false && RECIPE_SERVICES.has(section.join("."));
+            const isUnset = isOff || (isEmpty(value) && RECIPE_SECTIONS.has(section.join(".")));
+            if (isUnset && under?.kind === "mapping") return [];
             const kept = withoutEmptySections(value, under, section);
             return kept === undefined ? [] : [[key, kept] as const];
           }),

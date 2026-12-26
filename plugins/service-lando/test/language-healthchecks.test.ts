@@ -133,6 +133,7 @@ for (const { serviceType, framework, port: defaultPort, variables } of listeners
         };
         const resolution = await Effect.runPromise(
           serviceType.resolve({
+            appName: "myapp",
             name: "web",
             service,
             appRoot: "/srv/listeners",
@@ -147,6 +148,7 @@ for (const { serviceType, framework, port: defaultPort, variables } of listeners
         const result = Effect.runSync(
           Effect.result(
             validate({
+              appName: "myapp",
               serviceName: "web",
               serviceType: serviceType.id,
               base: "lando",
@@ -176,7 +178,7 @@ test.each(["node:lts", "python:3.12", "ruby:3.3", "go:1.22", "dotnet"])(
     const variable = type === "dotnet" ? "ASPNETCORE_HTTP_PORTS" : "PORT";
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "inherited-listener",
-      services: { web: { type, port: 9123, certs: false } },
+      services: { web: { type, port: 9123, tls: { cert: false } } },
     });
     const config = Schema.decodeUnknownSync(GlobalConfig)({
       serviceDefaults: { environment: { [variable]: "9000" } },

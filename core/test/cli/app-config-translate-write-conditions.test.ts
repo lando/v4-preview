@@ -16,9 +16,9 @@ test("rejects a changed unselected lower layer without changing the selected tar
   // Given
   const appRoot = await mkdtemp(join(tmpdir(), "translate-conditions-"));
   roots.push(appRoot);
-  const lower = "runtime: 4\nname: old\n";
+  const lower = "lando: ^4\nname: old\n";
   const selected = "services: {}\n";
-  await Bun.write(join(appRoot, ".lando.yml"), "runtime: 4\nname: changed\n");
+  await Bun.write(join(appRoot, ".lando.yml"), "lando: ^4\nname: changed\n");
   await Bun.write(join(appRoot, ".lando.local.yml"), selected);
   const documents = [
     [".lando.yml", lower],
@@ -45,8 +45,8 @@ test("rejects a changed unselected lower layer without changing the selected tar
           translator: "lando3",
           target: "lando4",
           files: [".lando.local.yml"],
-          content: "runtime: 4\n",
-          targets: [{ layer: "local", path: join(appRoot, ".lando.local.yml"), content: "runtime: 4\n" }],
+          content: "lando: ^4\n",
+          targets: [{ layer: "local", path: join(appRoot, ".lando.local.yml"), content: "lando: ^4\n" }],
           diagnostics: [],
           deletions: [],
         },
@@ -56,6 +56,6 @@ test("rejects a changed unselected lower layer without changing the selected tar
   // Then
   expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ConfigTranslateError" } });
   expect(await Bun.file(join(appRoot, ".lando.local.yml")).text()).toBe(selected);
-  expect(await Bun.file(join(appRoot, ".lando.yml")).text()).toBe("runtime: 4\nname: changed\n");
+  expect(await Bun.file(join(appRoot, ".lando.yml")).text()).toBe("lando: ^4\nname: changed\n");
   expect((await readdir(appRoot)).sort()).toEqual([".lando.local.yml", ".lando.yml"]);
 });

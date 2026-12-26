@@ -10,7 +10,9 @@ const translate = async (text: string) => {
     decomposers: fakeDecomposers().decomposers,
     redactor: createRedactor("secrets"),
   });
-  const result = await Effect.runPromise(translator.translate(documentSet([document(".lando.yml", text)])));
+  // Some of these files are valid in Lando 4 too. The empty excludes makes every one a Lando 3 file.
+  const files = documentSet([document(".lando.yml", `${text}\nexcludes: []\n`)]);
+  const result = await Effect.runPromise(translator.translate(files));
   const fragment = decodeLandofileSourceValue(result.outputs[0]?.fragment);
   const services = isPlainRecord(fragment) && isPlainRecord(fragment.services) ? fragment.services : {};
   return {

@@ -6,17 +6,17 @@ import { LandofileAuthoringFragmentNative, LandofileAuthoringShape } from "../sc
 import { validationIssuesFromCause } from "../schema/validation-issue.ts";
 import { decodeLandofileLayer } from "./layer-decode.ts";
 import { isLegacyTagged } from "./legacy/contract.ts";
-import { isLando4Runtime } from "./legacy/signals.ts";
+import { isLando4WithoutSignals } from "./legacy/signals.ts";
 import { mergeLandofiles } from "./overlay-merge.ts";
 import { type ParseOptions, parseLandofile } from "./parser.ts";
 import { isPlainRecord } from "./record.ts";
 
-const invalid = (file: string) => (cause: unknown) =>
+const invalid = (file: string, input: unknown) => (cause: unknown) =>
   new LandofileValidationError({
     file,
     message: "Invalid Landofile authoring layer.",
     remediation: "Fix each listed authored value.",
-    issues: validationIssuesFromCause(cause),
+    issues: validationIssuesFromCause(cause, { input }),
   });
 
 const decodeFragment = (file: string, input: unknown) =>
@@ -27,7 +27,7 @@ const decodeFragment = (file: string, input: unknown) =>
     }).pipe(
       Effect.flatMap(Schema.encodeEffect(LandofileAuthoringFragmentNative)),
       Effect.flatMap(Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Unknown))),
-      mapFailures(invalid(file)),
+      mapFailures(invalid(file, plain)),
     ),
   );
 
@@ -38,12 +38,13 @@ export const decodeLandofileAuthoringLayer = (
   lower: Readonly<Record<string, unknown>> = {},
 ) =>
   decodeFragment(file, input).pipe(
-    Effect.tap((layer) =>
-      Schema.decodeUnknownEffect(LandofileAuthoringShape)(mergeLandofiles([lower, layer]), {
+    Effect.tap((layer) => {
+      const merged = mergeLandofiles([lower, layer]);
+      return Schema.decodeUnknownEffect(LandofileAuthoringShape)(merged, {
         onExcessProperty: "error",
         errors: "all",
-      }).pipe(mapFailures(invalid(file))),
-    ),
+      }).pipe(mapFailures(invalid(file, merged)));
+    }),
   );
 
 /** Read one file as a Lando 4 layer by itself, so a value other files complete is not an error. */
@@ -59,9 +60,9 @@ export const authoredRecipeId = (landofile: unknown): string | undefined => {
 
 /**
  * Whether a file says it is Lando 4, valid or not: it has the header Lando writes, a recipe mapping, or
- * `runtime: 4` without a Lando 3 signal.
+ * a `lando` version range or service `routes` beside `proxy` without a Lando 3 signal.
  */
 export const isMarkedLando4 = (content: string, value: unknown): boolean =>
   content.startsWith(`# yaml-language-server: $schema=${LANDOFILE_EDITOR_SCHEMA_URL}`) ||
   authoredRecipeId(value) !== undefined ||
-  isLando4Runtime(value);
+  isLando4WithoutSignals(value);

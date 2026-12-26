@@ -88,13 +88,13 @@ backups and restore behavior.
 | Piece | What you get |
 | --- | --- |
 | `web` | `ruby:3.3`, `framework: rails`, port `3000`, depends on `database` and `cache`, gets `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, and `REDIS_URL` |
-| `database` | `type: postgres` (image `postgres:16`), `creds.database: app_development` |
+| `database` | `type: postgres` (image `postgres:18`), `creds.database: app_development` |
 | `cache` | `type: redis` |
 | Tooling | `lando rails`, `lando bundle`, and `lando rake` on `web`. `rake` is `cmd: [":ruby-local", "rake"]`, so it uses your bundle once `Gemfile.lock` exists |
 
 The Landofile writes `webroot: public`, port `3000`, and `RAILS_LOG_TO_STDOUT: "true"` on `web`. It leaves `RAILS_ENV` and `DATABASE_URL` unset so Rails defaults to `development` on its own while tests select `test` and `app_test`. Edit those fields directly for your app. `webroot` is Ruby service context, not a Rails server setting; Rails still controls how it serves `public/`.
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. They reach Rails only after you start its server.
+Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. They reach Rails only after you start its server.
 
 ## Init, start, and tear down
 

@@ -6,7 +6,12 @@ import { makeConfigTranslators } from "@lando/lando3";
 import { loadLandofileLayers } from "@lando/landofile/service";
 import { isPlainRecord, mergeLandofiles, override, reset } from "@lando/sdk/landofile";
 import { selectRecipeVariants } from "@lando/sdk/recipes";
-import type { ConfigTranslateOutput, RecipeOptionType, RecipeOptionValue } from "@lando/sdk/schema";
+import {
+  type ConfigTranslateOutput,
+  ConfigTranslateSourceId,
+  type RecipeOptionType,
+  type RecipeOptionValue,
+} from "@lando/sdk/schema";
 import type { RecipeDecomposerFactory } from "@lando/sdk/services";
 import { serviceTypeFacts } from "@lando/service-lando";
 import { Effect, Result } from "effect";
@@ -205,16 +210,13 @@ interface Fixture {
   readonly authored: (options: Options) => readonly Mapping[];
 }
 
-const mount = (source: string, target: string) => ({ type: "bind", source, target, readOnly: true });
-const PHP_INI = mount("conf/php.ini", "/usr/local/etc/php/conf.d/zzz-lando-my-custom.ini");
 /** An app's own PHP settings file decides, so Lando 3's settings are not written over it. */
-const OWN_PHP_INI = { mounts: [PHP_INI], environment: { PHP_MEMORY_LIMIT: "1G" } };
+const OWN_PHP_INI = { configFiles: { php: "conf/php.ini" }, environment: { PHP_MEMORY_LIMIT: "1G" } };
 const PHP_PATH =
   "/app/vendor/bin:/app/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/var/www/.composer/vendor/bin";
 const NODE_PATH =
   "/app/node_modules/.bin:/var/www/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 const NODE_WORKER = { type: "node:24" };
-const VHOST = mount("conf/site.conf", "/etc/nginx/conf.d/default.conf");
 const D11 = 'recipe: drupal11\nconfig: {webroot: web, php: "8.3"}\n';
 // The databases Lando 3 ran, for the recipes with no option for one.
 const MYSQL = { services: { database: { type: "mysql:8.0" } } };
@@ -237,8 +239,10 @@ const edgeUses = ({ webserver }: Options): readonly Mapping[] => [
     events: { "post-start": [{ service: "appserver", cmd: "echo a" }] },
   },
   when(webserver === "nginx", {
-    services: { edge: { environment: { FOO: "bar" } }, worker: { depends_on: ["edge"] } },
-    proxy: { edge: [route("mine.lndo.site")] },
+    services: {
+      edge: { environment: { FOO: "bar" }, routes: [route("mine.lndo.site")] },
+      worker: { depends_on: ["edge"] },
+    },
     tooling: { reload: { service: "edge", cmd: "nginx -s reload", wrapper: true } },
     events: {
       "post-start": [
@@ -318,8 +322,7 @@ proxy: {appserver_nginx: [low.lndo.site]}
     },
     authored: ({ webserver }) => [
       when(webserver === "nginx", {
-        services: { edge: { environment: { FOO: "high", LOW: "a" } } },
-        proxy: { edge: [route("low.lndo.site")] },
+        services: { edge: { environment: { FOO: "high", LOW: "a" }, routes: [route("low.lndo.site")] } },
       }),
     ],
   },
@@ -394,8 +397,10 @@ events: {post-start: [{appserver_nginx: nginx -t}]}
       return [
         { services: { worker: { ...NODE_WORKER, depends_on: ["database"] } } },
         when(nginx, {
-          services: { edge: { environment: { FOO: "bar" } }, worker: { depends_on: ["edge"] } },
-          proxy: { edge: [route("mine.lndo.site")] },
+          services: {
+            edge: { environment: { FOO: "bar" }, routes: [route("mine.lndo.site")] },
+            worker: { depends_on: ["edge"] },
+          },
           tooling: { reload: { service: "edge", cmd: "nginx -s reload", wrapper: true } },
           events: { "post-start": [{ service: "edge", cmd: "nginx -t" }] },
         }),
@@ -507,7 +512,7 @@ config: {webroot: web, database: "mysql:8.0", xdebug: true, config: {php: conf/p
       {
         services: {
           appserver: { webroot: "web", xdebug: true, ...OWN_PHP_INI },
-          web: { webroot: "web", mounts: [VHOST] },
+          web: { webroot: "web" },
           database: { type: "mysql:8.0" },
         },
       },
@@ -546,7 +551,7 @@ config: {webroot: web, database: "mysql:8.0", xdebug: true, config: {php: conf/p
               type: "nginx",
               backend: "appserver",
               uploadDirs: ["wp-content/uploads"],
-              routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+              routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
             },
           },
           tooling: {
@@ -634,10 +639,7 @@ recipe: drupal11
 config: {webroot: web, php: "8.3", via: nginx, xdebug: true, config: {php: conf/php.ini, vhosts: conf/site.conf}}
 `,
     },
-    authored: ({ webserver }) => [
-      { services: { appserver: { xdebug: true, ...OWN_PHP_INI } } },
-      when(webserver === "nginx", { services: { edge: { mounts: [VHOST] } } }),
-    ],
+    authored: () => [{ services: { appserver: { xdebug: true, ...OWN_PHP_INI } } }],
   },
 ];
 
@@ -756,10 +758,9 @@ events: {post-start: [{appserver_nginx: nginx -t}]}
       },
       when(webserver === "nginx", {
         services: {
-          edge: { environment: { FOO: "bar" }, ports: ["8080:80"] },
+          edge: { environment: { FOO: "bar" }, ports: ["8080:80"], routes: [route("mine.lndo.site")] },
           worker: { depends_on: ["edge"] },
         },
-        proxy: { edge: [route("mine.lndo.site")] },
         tooling: { reload: { service: "edge", cmd: "nginx -s reload", wrapper: true } },
         events: { "post-start": [{ service: "edge", cmd: "nginx -t" }] },
       }),
@@ -784,8 +785,12 @@ events: {post-start: [{appserver_nginx: nginx -t}]}
       "services: {appserver_nginx: {overrides: {environment: {FOO: high}}}}\nproxy: {appserver_nginx: [high.lndo.site]}\n",
     authored: ({ webserver }) => [
       when(webserver === "nginx", {
-        services: { edge: { environment: { FOO: "high", LOW: "a" } } },
-        proxy: { edge: [route("low.lndo.site"), route("high.lndo.site")] },
+        services: {
+          edge: {
+            environment: { FOO: "high", LOW: "a" },
+            routes: [route("low.lndo.site"), route("high.lndo.site")],
+          },
+        },
       }),
     ],
   },
@@ -836,8 +841,9 @@ services: {chrome: {overrides: {environment: {FOO: bar}}}}
     local: "services: {mail: {overrides: {environment: {FOO: bar}}}}\nproxy: {mail: [mail.lndo.site]}\n",
     authored: ({ php }) => [
       when(php === "8.3", {
-        services: { mail: { type: "mailpit", environment: { FOO: "bar" } } },
-        proxy: { mail: [route("mail.lndo.site")] },
+        services: {
+          mail: { type: "mailpit", environment: { FOO: "bar" }, routes: [route("mail.lndo.site")] },
+        },
       }),
     ],
   },
@@ -873,7 +879,7 @@ services: {chrome: {overrides: {environment: {FOO: bar}}}}
       {
         services: {
           appserver: { webroot: "web", xdebug: true },
-          web: { webroot: "web", mounts: [VHOST] },
+          web: { webroot: "web" },
           database: { type: "mysql:8.0" },
         },
       },
@@ -884,10 +890,7 @@ services: {chrome: {overrides: {environment: {FOO: bar}}}}
     recipe: "drupal",
     files: { ".lando.yml": NGINX },
     local: "config: {xdebug: true, config: {php: conf/php.ini, vhosts: conf/site.conf}}\n",
-    authored: ({ webserver }) => [
-      { services: { appserver: { xdebug: true, ...OWN_PHP_INI } } },
-      when(webserver === "nginx", { services: { edge: { mounts: [VHOST] } } }),
-    ],
+    authored: () => [{ services: { appserver: { xdebug: true, ...OWN_PHP_INI } } }],
   },
   {
     name: "a file with only config over mean",
@@ -926,6 +929,9 @@ test.each(layerFixtures)(
     );
     const outputs = await convert({
       ...legacy({ ...edited(established, {}), ".lando.local.yml": local }),
+      // Naming the file, as `--file` does, converts one that Lando 4 can read as it is.
+      mode: "single-layer",
+      selectedSourceIds: [ConfigTranslateSourceId.make(".lando.local.yml")],
       currentLowerV4Fragments: established.map(({ targetLayer, fragment }) => ({
         layerId: targetLayer,
         fragment,

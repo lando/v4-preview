@@ -4,7 +4,7 @@ import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
 import { createProjectTool } from "../../src/recipes/builtin/source-php.ts";
-import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
 
 const {
   decomposer: symfonyDecomposer,
@@ -13,14 +13,24 @@ const {
   manifest,
 } = bundledRecipe("symfony");
 
-const defaults = { php: "8.4", database: "postgres:16", composer: "2", webroot: "public" };
-const alternate = { php: "8.1", database: "mariadb:11.4", composer: "2.7.7", webroot: "/app/web" };
+const defaults = { php: "8.4", database: "postgres:18", composer: "2", webroot: "public", redis: false };
+const alternate = {
+  php: "8.1",
+  database: "mariadb:11.4",
+  composer: "2.7.7",
+  webroot: "/app/web",
+  redis: true,
+};
 const validInput: RecipeDecomposeInput = { producer: symfonyProducer, options: defaults, secrets: {} };
 const decomposer = symfonyDecomposer({
-  redactor: { redactString: (text) => text, redactPrefix: (text) => text, redactValue: (value) => value },
+  redactor: {
+    redactString: (text) => text,
+    redactPrefix: (text) => ({ text, open: undefined }),
+    redactValue: (value) => value,
+  },
 });
 const expected = {
-  runtime: 4,
+  lando: "^4",
   primary: "appserver",
   services: {
     appserver: {
@@ -33,13 +43,11 @@ const expected = {
       environment: {
         DATABASE_URL:
           '{{ services.database.connectionUrl }}?serverVersion={{ split(recipe.database, ":")[1] }}{{ startsWith(recipe.database, "postgres:") ? "&charset=utf8" : startsWith(recipe.database, "mariadb:") ? ".0-MariaDB&charset=utf8mb4" : ".0&charset=utf8mb4" }}',
-        REDIS_URL: "{{ services.cache.connectionUrl }}",
       },
-      depends_on: ["database", "cache"],
-      routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+      depends_on: ["database"],
+      routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
     },
     database: { type: "{{ recipe.database }}" },
-    cache: { type: "redis" },
   },
   tooling: {
     console: {
@@ -73,15 +81,10 @@ describe("symfony decomposition", () => {
     const result = Effect.runSync(decomposer.decompose(validInput));
     // Then provenance is retained and Composer tooling is present.
     const provenance = { id: "symfony", version: "0.1.0", producer: symfonyProducer, options: defaults };
-    expect<unknown>(result).toEqual({ fragment: { ...expected, recipe: provenance }, provenance });
-    if (typeof result.fragment === "string") throw new TypeError("Expected an object fragment.");
-    const services = result.fragment.services;
-    if (services === undefined || typeof services === "string" || "_tag" in services)
-      throw new TypeError("Expected an object service map.");
-    const appserver = services.appserver;
-    if (appserver === undefined || typeof appserver === "string")
-      throw new TypeError("Expected an object appserver service.");
-    expect(Object.keys(appserver).sort()).toEqual(Object.keys(expected.services.appserver).sort());
+    expect<unknown>({ ...result, fragment: selectedFragment(result.fragment) }).toEqual({
+      fragment: { ...expected, recipe: provenance },
+      provenance,
+    });
   });
 
   test("returns the exact authoring fragment when non-default options are supplied", () => {
@@ -91,8 +94,22 @@ describe("symfony decomposition", () => {
     const result = Effect.runSync(decomposer.decompose({ ...validInput, options }));
     // Then option values stay in provenance, not interpolated service fields.
     const provenance = { id: "symfony", version: "0.1.0", producer: symfonyProducer, options };
-    expect<unknown>(result).toEqual({
-      fragment: { ...expected, recipe: provenance },
+    const { appserver } = expected.services;
+    expect<unknown>({ ...result, fragment: selectedFragment(result.fragment) }).toEqual({
+      fragment: {
+        ...expected,
+        recipe: provenance,
+        services: {
+          ...expected.services,
+          appserver: {
+            ...appserver,
+            extensions: ["redis"],
+            environment: { ...appserver.environment, REDIS_URL: "{{ services.cache.connectionUrl }}" },
+            depends_on: ["database", "cache"],
+          },
+          cache: { type: "redis" },
+        },
+      },
       provenance,
     });
   });

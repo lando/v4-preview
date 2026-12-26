@@ -52,14 +52,14 @@ describe("fastapi decomposition", () => {
       options: {},
     });
     expect(authoringOf(defaults)).toEqual({
-      runtime: 4,
+      lando: "^4",
       services: {
         web: {
           type: "python:3.12",
           framework: "fastapi",
           port: 8000,
           depends_on: ["database", "cache"],
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+          routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
         },
         database: { type: "postgres" },
         cache: { type: "redis" },
@@ -75,7 +75,7 @@ describe("fastapi decomposition", () => {
       },
     });
     expect<unknown>(result.fragment).toEqual({
-      runtime: 4,
+      lando: "^4",
       recipe: result.provenance,
       ...authoringOf(defaults),
     });

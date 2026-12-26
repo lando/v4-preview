@@ -1,4 +1,5 @@
 import { splitComposeCommand } from "@lando/sdk/landofile";
+import type { ServiceConfig } from "@lando/sdk/schema";
 import type { ServiceFeatureContext, ServiceFeatureDefinition, ServiceType } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { RAW_BASE_EXTRA_ARGS_REMEDIATION } from "./_extra-args.ts";
@@ -57,6 +58,10 @@ export const composeServiceFeature: ServiceFeatureDefinition = {
   apply: serviceFeatureApply(COMPOSE_FEATURE_ID, `${COMPOSE_FEATURE_ID} failed to apply`, applyCompose),
 };
 
+/** A Compose service gets CAs and the proxy only when its own keys ask for them. */
+const asksForNetworkTrust = ({ tls, outboundProxy }: Pick<ServiceConfig, "tls" | "outboundProxy">): boolean =>
+  tls?.ca?.inherit === true || (tls?.ca?.certs?.length ?? 0) > 0 || outboundProxy?.inherit === true;
+
 export const composeServiceType: ServiceType = {
   id: "compose",
   name: "compose",
@@ -68,6 +73,10 @@ export const composeServiceType: ServiceType = {
     Effect.succeed({
       base: "l337",
       normalizedConfig: { ...input.service, type: "compose" },
-      features: [{ id: COMPOSE_FEATURE_ID }, { id: "lando.app-mount", config: { target: APP_MOUNT_TARGET } }],
+      features: [
+        { id: COMPOSE_FEATURE_ID },
+        { id: "lando.app-mount", config: { target: APP_MOUNT_TARGET } },
+        ...(asksForNetworkTrust(input.service) ? [{ id: "lando.security" }] : []),
+      ],
     }),
 };

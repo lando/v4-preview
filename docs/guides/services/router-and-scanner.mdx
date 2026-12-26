@@ -17,11 +17,10 @@ primary: web
 services:
   web:
     type: "nginx"
+    routes:
+      - web.router-and-scanner-demo.lndo.site
     scanner:
       path: /healthz
-proxy:
-  web:
-    - web.router-and-scanner-demo.lndo.site
 ```
 
 Save the example in `.lando.yml`, then run these commands from the app directory:
@@ -45,18 +44,19 @@ When the router is off, Lando skips two things at start: it doesn't launch the s
 
 Bare `lando open` can fall back to an active published HTTP port. `lando open <hostname>` requires a matching published route of this app. If the router is off and there's no eligible address, `lando open` reports that the declared routes aren't published.
 
-The routes you declared in `services.<name>.routes` or top-level `proxy:` aren't deleted or rewritten. They're simply never published. Set `enabled: true` (or remove the key) and the next `lando start` publishes them again.
+The routes you declared in `services.<name>.routes` aren't deleted or rewritten. They're simply never published. Set `enabled: true` (or remove the key) and the next `lando start` publishes them again.
 
 The rest of the `router:` block works the same whether or not you touch `enabled`:
 
 | Key | What it does |
 | --- | --- |
 | `enabled` | Start the shared router and publish this app's routes. Default `true`. |
-| `bindAddress` | Host address the router listens on. Global-only (`config.yml` or `LANDO_ROUTER_BIND_ADDRESS`); a Landofile value is ignored and lint warns. |
 | `httpPort` | Host port for plain HTTP. Cannot be `443` or equal to `httpsPort`; see [Set router ports](../subsystems/proxy-traefik.mdx#set-router-ports). |
 | `httpsPort` | Host port for HTTPS. Cannot be `80` or equal to `httpPort`; see [Set router ports](../subsystems/proxy-traefik.mdx#set-router-ports). |
 | `httpFallbacks` | Extra HTTP ports to try when `httpPort` is taken. |
 | `httpsFallbacks` | Extra HTTPS ports to try when `httpsPort` is taken. |
+
+The address the router listens on, the default domain, and the port helper are settings for the machine. Set them with `lando config set`; see [Set the shared router bind](../subsystems/proxy-traefik.mdx#set-the-shared-router-bind).
 
 ## Use the route's scheme on fallback ports
 
@@ -183,9 +183,9 @@ Every key is optional. Set only the one you need. A `retries` below `0` fails li
 
 Run `lando start`, then `lando info` to check the published URLs after changing these settings.
 
-The scanner sends GET requests but reads only response status and headers. It doesn't download the body, so a large download or an endless response doesn't hold up a probe after the headers arrive. At most four URLs are probed at once; extra URLs wait their turn. The timeout budget starts when a URL's probe starts, not while it's queued. Each attempt has a five-second ceiling, capped by the URL's remaining overall budget. Deadline warnings report the measured elapsed time, including retries and waits, rather than repeating the configured timeout.
+The scanner sends GET requests with the `User-Agent` `Lando URL check`, so you can tell them apart in your access log. It reads only response status and headers. It doesn't download the body, so a large download or an endless response doesn't hold up a probe after the headers arrive. At most four URLs are probed at once; extra URLs wait their turn. The timeout budget starts when a URL's probe starts, not while it's queued. Each attempt has a five-second ceiling, capped by the URL's remaining overall budget. Deadline warnings report the measured elapsed time, including retries and waits, rather than repeating the configured timeout.
 
-Loopback targets (`localhost`, IPv4 loopback addresses, and `::1`) connect directly instead of going through an outbound HTTP proxy. Other targets follow the normal proxy and `NO_PROXY` settings, with the same custom CA trust. A `*.lndo.site` name isn't a blanket proxy bypass: configure `NO_PROXY` for local route names if your proxy shouldn't receive them.
+The scanner always connects to your app's URLs directly, even when you've configured an outbound proxy, because the app runs on this computer and the proxy can't reach it. You don't need a `NO_PROXY` entry for `lndo.site` or your own route names. The scanner still trusts your custom CAs.
 
 If a probe fails, the message Lando prints has already been through redaction, so a URL with credentials in it won't leak them into your terminal or logs.
 
@@ -193,10 +193,9 @@ When a check fails, Lando says why when it can. With `--format=json`, only a `la
 
 | `context.cause` | What happened | Advice, when Lando has some |
 | --- | --- | --- |
-| `dns` | The hostname did not resolve | A name under `lndo.site` relies on public DNS, which fails when the machine is offline or its resolver drops loopback answers (DNS-rebinding protection): add a local DNS rule (dnsmasq or your OS resolver) for `*.lndo.site`, or a hosts entry. A custom `proxy.defaultDomain` gets a local DNS rule for its wildcard or hosts entries, because Lando writes no host DNS. Any other name gets a hosts entry or local DNS rule. `lando doctor` checks only the configured default domain. See [Resolve lndo.site on this machine](../subsystems/host-dns.mdx). |
-| `connection` | The connection was refused, reset, or the network was unreachable | On a route, check DNS, the router (`lando doctor`), and `NO_PROXY`. On a published port, check the service's listener. |
-| `proxy` | The outbound proxy required authentication or refused the tunnel | Check proxy credentials, or add the host to `network.proxy.noProxy` / `NO_PROXY`. |
-| `tls` | TLS failed: an untrusted issuer, a certificate that does not match, interception, or a handshake error | Trust the issuer through `network.ca.certs` or `LANDO_NETWORK_CA_CERTS`, check the served certificate, or trust the interceptor. Lando-issued certificates need `lando setup` to trust Lando's local CA. |
+| `dns` | The hostname did not resolve | A name under `lndo.site` relies on public DNS, which fails when the machine is offline or its resolver drops loopback answers (DNS-rebinding protection): add a local DNS rule (dnsmasq or your OS resolver) for `*.lndo.site`, or a hosts entry. A custom `router.defaultDomain` gets a local DNS rule for its wildcard or hosts entries, because Lando writes no host DNS. Any other name gets a hosts entry or local DNS rule. `lando doctor` checks only the configured default domain. See [Resolve lndo.site on this machine](../subsystems/host-dns.mdx). |
+| `connection` | The connection was refused, reset, or the network was unreachable | On a route, check DNS and the router (`lando doctor`). On a published port, check the service's listener. |
+| `tls` | TLS failed: an untrusted issuer, a certificate that does not match, interception, or a handshake error | Trust the issuer through `tls.ca.certs` or `LANDO_TLS_CA_CERTS`, check the served certificate, or trust the interceptor. Lando-issued certificates need `lando setup` to trust Lando's local CA. |
 | `timeout` | An attempt or the whole scan ran out of time | Check the service's listener when the timeout is on its own port. Raise `scanner.timeoutMs` if the overall deadline cuts retries short; it does not increase the five-second limit per attempt. |
 | `upstream` | The router reported an unreachable service, or a gateway error coincided with a missing or loopback-only listener | Make the service listen where the router expects it. |
 | `no-route` | The router matched no route for the hostname | None. The row names the hostname. |

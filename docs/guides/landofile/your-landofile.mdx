@@ -35,6 +35,8 @@ lando info
 
 `lando info` prints URLs and connection details for the configured services. This example supplies a Node environment and Postgres; add your application code and startup command to make Node serve your application.
 
+`name:` is optional. Leave it out and Lando names the app after the folder that holds the Landofile. [Name an app](./app-name-edge-cases.mdx) covers when to set one.
+
 A task that only needs a command can be a non-empty string. It uses your tooling defaults and the same service selection as an object task with only `cmd:`:
 
 ```yaml
@@ -51,7 +53,7 @@ MySQL and Postgres already wait on their own probe. To wait on your app, set `re
 
 Use `appMount:` to configure the project mount. See [the app mount guide](../setup/file-sync-excludes.mdx) and the [app mount fields](../../reference/schemas/app-mount-input.mdx).
 
-For additional mounts, `mounts:` supports `bind`, `volume`, and `tmpfs`. The [mount input reference](../../reference/schemas/mount-input.mdx) lists the authored fields. The proposed `copy`, `inline`, `template`, and `disabled` mount types are not available.
+For additional mounts, `mounts:` supports `bind`, `volume`, `tmpfs`, and `inline`, which [writes a small read-only file](../config/compose-service-block.mdx#write-a-small-file-in-the-landofile) from text in the Landofile. The [mount input reference](../../reference/schemas/mount-input.mdx) lists the authored fields. For a password, key, or token, use a [secret file](../config/secret-files.mdx) instead of a mount.
 
 Use `storage:` for named data or cache storage. A target path by itself gets a generated service-scoped store name, so two services that use the same target path get separate stores. The object form uses `store` and `target`, not `source` and `destination`. See the [storage input reference](../../reference/schemas/storage-input.mdx). It accepts `scope: global`, but Lando refuses it on a data store because it does not share data across apps. Use `kind: cache` with its own `key` for rebuildable data that every app may share, or a `mounts:` host bind for data that must survive and be shared; see [Share storage across apps](../cli/storage.mdx#share-storage-across-apps).
 
@@ -72,10 +74,6 @@ Set `primary:` in `.lando.local.yml` to override a lower layer. Remove that
 line and the lower layer's value applies again. Run `lando app:config:lint` to
 catch a name that doesn't match a service; a typo is an error, not a reason
 to fall back to `web`.
-
-`primary` used to be a `true` or `false` key on each service. Lint reports
-every leftover `services.<name>.primary` with the line to write instead:
-`primary: <name>` at the top level for `true`. For `false`, delete the key.
 
 ## Type and quote values
 
@@ -158,7 +156,7 @@ If a template changes the YAML, the reported positions are in the rendered YAML,
 
 ## Add a hostname
 
-Choose a [DNS name for each service key](../subsystems/service-dns.mdx), even if you don't give the service a route. Most apps skip `routes:`. Lando joins the [service part and app slug](./app-name-edge-cases.mdx) with the proxy domain, giving a hostname like `app.your-landofile-demo.lndo.site`. Authored routes replace the default hostname, so list every name you want:
+Choose a [DNS name for each service key](../subsystems/service-dns.mdx), even if you don't give the service a route. Most apps skip `routes:`. Lando joins the [service part and app slug](./app-name-edge-cases.mdx) with the router domain, giving a hostname like `app.your-landofile-demo.lndo.site`. Authored routes replace the default hostname, so list every name you want:
 
 ```yaml
 services:
@@ -169,7 +167,7 @@ services:
         scheme: both
 ```
 
-Top-level `proxy:` is the other spelling: a map of service name to the same route list. Set `routes: []` to give a service no hostname at all.
+Set `routes: []` to give a service no hostname at all.
 
 ## Stop discovery at a directory
 
@@ -192,34 +190,35 @@ range, and the marker location. Run `lando init` to create an app, or move/remov
 the marker if you meant to use a parent app. Without a marker, discovery stops at
 the filesystem root or the 64-parent limit.
 
-## Write maps as block YAML
+## Write maps in YAML
 
-Indent every map, and put a value that contains `#` in YAML quotes:
+Indent a map under its key, or write it on one line in braces. Both forms mean the same thing, and one-line maps and lists can hold each other:
 
-```yaml
+```yaml fixture="one-line-maps/.lando.yml"
+name: one-line-maps
 services:
-  app:
+  web:
     type: "node:22"
-    environment:
-      DEMO: "echo # hi"
-```
-
-Here `#` sits inside the YAML quotes, so it stays part of the value: `DEMO` is `echo # hi`. Outside YAML quotes, a `#` after whitespace starts a comment, and shell-style quotes inside a plain scalar do not change that: `DEMO: echo "# hi"` leaves `DEMO` holding only `echo "`.
-
-A one-line `{key: value}` flow mapping is not accepted anywhere in a Landofile, including when its only `#` is inside quotes:
-
-```yaml nolint
-services:
-  app:
-    environment:
-      DEMO: {key: "echo # hi"}
+    port: 3000
+    environment: { DEMO: "echo # hi", APP_HOST: "{{ app.name }}.test" } # shared
+    routes: [{ hostname: web.one-line-maps.lndo.site, scheme: both }]
 ```
 
 ```sh
 lando app:config --format=json
 ```
 
-That fails with `LandofileParseError`, the line number, and a remediation showing the block rewrite. Lando does not read the braces as text and does not cut the value at the `#`. `lando app:config:lint --format=json` reports the same problem as a `valid: false` violation with the line, so you can check a file before you start the app.
+Quote a value that contains `{{ }}` in either form. YAML reads an unquoted `{{ app.name }}` as a map inside a map, so Lando stops with `LandofileParseError` and shows the quoted value to write, such as `"{{ app.name }}"`.
+
+Quote a value that contains `#` too. `DEMO` above is `echo # hi` because the `#` sits inside YAML quotes. Outside them, a `#` after whitespace starts a comment, and shell-style quotes inside a plain value do not change that: `DEMO: echo "# hi"` leaves `DEMO` holding only `echo "`.
+
+In a one-line map or list:
+
+- Close the brace or bracket on the line where it opens. Use the indented form for anything longer.
+- Give every key a value, with a space after the colon. Write `null` for an empty value.
+- Put braces around a pair inside a list: `[{ a: b }]`, not `[a: b]`.
+
+`lando app:config:lint --format=json` reports a mistake as a `valid: false` violation with its line and column, so you can check a file before you start the app.
 
 ## Override a list in a local layer
 
@@ -246,7 +245,10 @@ Compare individual layers with `lando app:config --source raw --format=json`, or
 - Route filters match by `name`, otherwise by `type`. Named filters never match unnamed ones. Changing a matched filter's type replaces that entry.
 - Endpoints and ports match by exact, case-sensitive `name` only when every entry on both sides is named. Otherwise the list replaces.
 - Scheduled jobs match by `name`. See [Change a job in a local layer](../services/schedule.mdx#change-a-job-in-a-local-layer).
-- Every other list replaces, including scalar arrays, tooling `cmds`, event step lists, and opaque extension arrays. A step's `service` is where it runs, not a merge identity.
+- `extensions` on a PHP service matches by extension name. A local layer adds its names to the inherited list, and a name both layers list stays one entry.
+- Every other list replaces, including other scalar arrays, tooling `cmds`, event step lists, and opaque `x-*` extension arrays. A step's `service` is where it runs, not a merge identity.
+
+The settings maps `ini`, `cnf`, and `conf` are maps, not lists, so they merge key by key like `environment`: a local layer changes the options it names and keeps the rest.
 
 Route identities with template expressions match by their literal text, including case. Untouched `both` entries stay authored; matching one of their schemes splits only that entry.
 
@@ -353,7 +355,7 @@ Lando applies settings in this order:
 
 Within one file, matching variants merge `environment`, `labels`, `build.args` and tooling environment entries by name, just like included fragments. If the file sets `A=1` and a variant sets `B=2`, you get both, whether you use lists or maps. Use `!override` to replace the whole value. The [root layer rules](#override-a-list-in-a-local-layer) still apply between files such as `.lando.yml` and `.lando.local.yml`.
 
-Keep `name`, `runtime`, `lando`, and `recipe` at the top level. Put another variant beside the first one, not inside `config`. To switch a separate file on or off, put [`when` on the include](./includes-and-lockfile.mdx#include-a-fragment-only-when-a-condition-holds) instead of putting `includes`, `include`, or `toolingIncludes` inside `config`.
+Keep `name`, `lando`, and `recipe` at the top level. Put another variant beside the first one, not inside `config`. To switch a separate file on or off, put [`when` on the include](./includes-and-lockfile.mdx#include-a-fragment-only-when-a-condition-holds) instead of putting `includes` inside `config`.
 
 Lando skips `load()` and `import()` in a `config` that doesn't apply. [Lint](./config-lint.mdx) still checks its fields and where expressions appear.
 
@@ -419,9 +421,13 @@ A `.lando.*.ts` layer uses the same operations through helpers. Save this as `.l
 
 A TypeScript Landofile runs code on your host, even when a command only reads configuration. Review the layer and its imports before you approve it. Run `lando app:trust` to save approval for this project. The command saves newly reviewed grants together after discovery succeeds. In a non-interactive invocation, `--trust-project` explicitly approves the reviewed configuration. Lando evaluates the reviewed module snapshot and asks for new approval when the TypeScript layer or its selected imports change. Use literal imports so Lando can capture the module graph. A graph that needs runtime module resolution is refused before evaluation. Use `lando app:trust --revoke` to remove the project's saved approval.
 
-An interactive command asks at most once. If it discovers additional host access after loading an approved TypeScript layer, Lando lists the additional locations for review before that access takes effect.
+Each question says what the project gets to do on your computer, shows the exact command, folder, or setting, and names the file it comes from. `lando app:trust` prints the same list for what it approved. See [Run tasks at app lifecycle events](./events.mdx) for an example. With `--format=json`, the list is `result.items`: each item has a `kind`, `file`, `path`, and the lines of its text as `detail`, and `outside` when it leads to a file or folder outside the project.
 
-`--trust-project` can save each verified scope as the command proceeds. If a later step fails, Lando lists the newly saved scopes on stderr. Use `lando app:trust` to review project host access in one discovery operation and save its grants together.
+Lando also asks before it mounts a folder, config file, or [secret file](../config/secret-files.mdx) from outside the project. A link counts too, even though it looks like an ordinary folder. The question, `lando app:trust`, and `lando app:config:lint` all name the real path the link leads to. Check it before you approve. If the link later points somewhere else, a command that is already running refuses to use it, and the next one asks again.
+
+`lando start` puts everything that is new or changed in one question, before it starts anything. A TypeScript layer or a Git include that needs your credentials is a separate, earlier question, because Lando can't read the rest of the project without it. If you answer no, the command doesn't ask anything else.
+
+Your answer adds to what you approved before, so going back to an earlier version of your Landofile doesn't ask again. `lando app:trust` replaces it: only what the project needs now stays approved, plus access to your Git credentials. Use it to review the whole project at once, or to drop approvals for old versions. `--trust-project` approves only what that one command uses.
 
 
 ```ts
@@ -473,7 +479,7 @@ Where they go:
 - On a mapping key: `services.web: !reset`, `environment.DEBUG: !reset`, or a key inside a list item, such as `filters: !override []` inside a route object.
 - Not at the document root, not directly on a list item (`- !reset`), and not on a field that identifies a list entry: route `hostname`, `scheme`, and `pathPrefix`, dependency `service`, filter `name` and `type`, endpoint and port `name`, log `id` and `path`, scheduled job `name`. To drop one entry from such a list, `!override` the whole list.
 - Inside sequence entries only when the schema declares a keyed collection. Non-keyed sequences, such as tooling `cmds`, event steps, and mounts, do not accept directives inside their entries.
-- Not inside dependency-map entries or on security CA aliases (`cas`, `certificate-authority`, or `certificate-authorities`). CA directives use canonical `ca`.
+- Not inside dependency-map entries.
 - `!reset` ignores a scalar or empty payload, so the Compose spelling `!reset []` works too. `!override` needs a value: a bare `!override` with nothing indented below it fails.
 - `routes: !reset` deletes the key, so generated default hostnames come back. `routes: []` keeps the key and gives the service no hostname at all.
 - `!reset` on a key no lower layer set does nothing. A later plain value puts a reset key back.
@@ -510,7 +516,7 @@ lando app:config describe 'services.web.environment["x.dotted"]'
 
 The first line says what the key takes, for example `` `services.web.port` takes an integer from 1 to 65535. ``, followed by its description and any default. Describing a mapping such as `services.web` also lists its keys. When `set` rejects a value, its remediation names the same accepted type.
 
-Under `recipe.options`, `set` takes the type from the option when the recipe ships with Lando. For any other recipe, it keeps the type of the value already in `.lando.yml`: `lando app:config set recipe.options.testing true` changes `false` to `true`, but it changes `"false"` to `"true"`. There, use `--type boolean` to turn text into a boolean or to create a new switch.
+Under `recipe.options`, `set` takes the type from the option when the recipe ships with Lando. For any other recipe, it keeps the type of the value already in `.lando.yml`: `lando app:config set recipe.options.testing true` changes `false` to `true`, but it changes `"false"` to `"true"`. There, use `--type boolean` to turn text into a boolean.
 
 ### Check and edit remotes
 
@@ -617,7 +623,7 @@ services:
         run: "echo cleanup"
 ```
 
-An index equal to the list's length appends too, so `schedule[3]` on this three-entry list adds a fourth job. An index past the end, such as `schedule[5]`, fails with `LandofileWriteValidationError` before anything is written; its issue carries `reason: index-past-end` and names the list's length, so a list never gets a gap. When the list doesn't exist yet, `[+]` creates it. A one-line flow list such as `[web, worker]` stays a flow list when you append text or a number; appending a mapping rewrites it as a block list, because `.lando.yml` rejects flow mappings. Appending to an empty `[]` always writes a block list.
+An index equal to the list's length appends too, so `schedule[3]` on this three-entry list adds a fourth job. An index past the end, such as `schedule[5]`, fails with `LandofileWriteValidationError` before anything is written; its issue carries `reason: index-past-end` and names the list's length, so a list never gets a gap. When the list doesn't exist yet, `[+]` creates it. A one-line list such as `[web, worker]` stays on one line when you append text or a number. Appending a mapping rewrites it as an indented list. Appending to an empty `[]` always writes a block list.
 
 `[+]` works only with `set`, and only as the last segment. `unset`, `describe`, and a `set` with `[+]` anywhere else fail as malformed selectors, and `get` finds nothing there. Each run adds one entry, so running the same command twice adds two. If a script retries after an error, check the list with `lando app:config get 'services.web.schedule' --format=json` first.
 
@@ -658,7 +664,11 @@ lando app:config get 'x-items["display.name"=Report]'
 
 #### When Lando refuses an edit
 
-In a one-line list such as `[web, worker]`, `set` changes a scalar at its index and `unset` removes it along with its separator. Quotes, spacing and comments around the edit stay in place. Setting an item to a mapping or list turns the outer list into a block list. Lando refuses to expand a list if that would discard an anchor or alias, or to edit inside a nested flow collection.
+In a one-line list such as `[web, worker]`, `set` changes a scalar at its index and `unset` removes it along with its separator. Quotes, spacing and comments around the edit stay in place. Setting an item to a map or list, or changing a key inside an item such as `routes[0].hostname`, rewrites the outer list as an indented one. The other items keep the text you wrote, including anchors and aliases.
+
+In a one-line map such as `{ cert: false }`, setting or removing one key rewrites that map as an indented block. Its comment and the rest of the file stay as they were.
+
+Lando refuses with `flow-collection` when a list directly inside another list, such as the inner one in `[[{ a: 1 }], b]`, would have to be indented.
 
 If a mapping uses `<<: *base`, `set` edits its own key or adds a local override for an inherited key. Setting the current value leaves the file alone: the key still inherits future changes. `unset` refuses with `merged-key` if the merge source would still supply the key. If `environment` is inherited, Lando also refuses to set `environment.X` alone: YAML would replace the whole inherited mapping, not just `X`. Set `environment` to the complete mapping you want, or edit the merge source.
 
@@ -686,7 +696,7 @@ lando app:config set 'services.web.routes' "<value>" --type yaml
 
 ### Set a list or a mapping
 
-Use `--type yaml` to force a list or mapping when the field also accepts text. Write it as a YAML flow value and wrap the whole value in the shell's double quotes: a plain YAML scalar keeps `:`, `/`, and a leading `:` as written, and the value has no inner double quotes, so the same command works in bash, zsh, PowerShell, and `cmd.exe`. The flow spelling works in the command-line argument; `.lando.yml` itself rejects flow mappings, and Lando writes the accepted value back as block YAML.
+Use `--type yaml` to force a list or mapping when the field also accepts text. Write it as a YAML flow value and wrap the whole value in the shell's double quotes: a plain YAML scalar keeps `:`, `/`, and a leading `:` as written, and the value has no inner double quotes, so the same command works in bash, zsh, PowerShell, and `cmd.exe`. Lando writes the accepted value back as block YAML.
 
 ```sh
 lando app:config set services.web.command "[:node-install-run, dev]" --type yaml --format=json
@@ -694,11 +704,25 @@ lando app:config set services.web.readiness "{kind: http, url: http://localhost:
 lando app:config get services.web.readiness --format=json
 ```
 
-`--type yaml` parses one YAML 1.2 document. Without `--type`, Lando tries text first except for [existing recipe options](#set-unset-and-edit-from-the-cli). The first command without `--type` would store the string `[:node-install-run, dev]`, not a list. [Write a structured value in any shell](../config/global-config.mdx#write-a-structured-value-in-any-shell) covers the quoting rules and the values Lando refuses.
+`--type yaml` parses one YAML 1.2 document. Without `--type`, Lando stores `true` and `false` as booleans wherever the key accepts one and tries text first for anything else, except for [existing recipe options](#set-unset-and-edit-from-the-cli). Keys that hold only text, such as build arguments and the default of a tooling argument, keep the word. Add `--type string` to store the word anywhere else. The first command without `--type` would store the string `[:node-install-run, dev]`, not a list. [Write a structured value in any shell](../config/global-config.mdx#write-a-structured-value-in-any-shell) covers the quoting rules and the values Lando refuses.
 
 When `set` reads an argument as YAML, Compose permission modes follow the same octal rule as the Landofile, even inside a grant or a list. For example, `mode: 0644` sets the same permissions as decimal `420`.
 
 Before saving, Lando validates the candidate file on its own and the effective stack with the candidate in place of `.lando.yml`. A problem the file already had elsewhere doesn't stop you from repairing one key; a write is rejected if it introduces a problem or leaves the written key, or anything under it, invalid. Lando still has to read every layer, so an unreadable file or malformed YAML in another layer stops the command. `edit` opens the file in `$VISUAL` or `$EDITOR`, or the one you pass with `--editor`; it can repair malformed YAML and saves your buffer byte for byte, template directives included.
+
+### Fix what a saved change breaks
+
+Some values fit the key but not the app. For example, an [nginx](../services/nginx.mdx) service can't take PHP `ini:` settings. Lando saves such a change, then checks the whole app and warns you:
+
+```sh
+lando app:config set services.web.ini.memory_limit 1G
+```
+
+The warning lists each problem with its location and fix. Until you fix the errors, the app won't start or the affected tasks won't run. The command still exits 0, so you can make a change that takes several commands, such as switching a service's type and then removing the settings the new type doesn't take. When the last one leaves nothing to fix, the warning is gone.
+
+Errors are listed wherever they are in the app, including ones that were there before. Milder findings appear only for the keys you changed. Lando lists up to five of each; run [`lando app:config:lint`](./config-lint.mdx) to see them all. Scripts can read the `LANDO_CONFIG_LINT_FINDINGS` warning in [`--format=json`](../scripting-with-json.mdx) output.
+
+This check covers `set`, `unset`, and `edit` in `lando app:config`. It doesn't download anything, so it can't check what a remote include adds until Lando has [pinned it](#include-pins-arrive-with-the-next-load).
 
 ### Preview with `--dry-run`
 
@@ -1080,6 +1104,11 @@ const cases = [
   { lines: ["x-list:", "  -", "    a: 1"], line: 3, column: 3, remediation: /after the -/ },
   { lines: ["x-value: &a &b one"], line: 2, column: 13, remediation: /extra anchor/, message: /only one anchor/ },
   { lines: ["x-list: [a, b{c]"], line: 2, column: 14, remediation: quoteIt },
+  { lines: ["x-host: {{ app.name }}/web"], line: 2, column: 9, remediation: /: "{{ app\.name }}\/web"$/ },
+  { lines: ["x-map: { host: {{ app.name }} }"], line: 2, column: 16, remediation: /: "{{ app\.name }}"$/ },
+  { lines: ["x-list: [a: b]"], line: 2, column: 11, remediation: /\[{ key: value }\]/ },
+  { lines: ["x-map: {a, b: 1}"], line: 2, column: 9, remediation: /null for an empty value/ },
+  { lines: ["x-map: {", "  a: 1", "}"], line: 2, column: 8, remediation: /on the line it starts on/ },
   { lines: ["x-script: |2", "    text"], line: 2, column: 11, remediation: /indentation digit/ },
 ];
 for (const { lines, line, column, remediation, message } of cases) {
@@ -1099,16 +1128,26 @@ for (const { lines, line, column, remediation, message } of cases) {
 }`} />
     </Step>
   </Scenario>
-  <Scenario id="flow-mapping-rejected" render>
-    <Step name="scaffold-flow-mapping">
-      <UseFixture name="flow-mapping-rejected" />
+  <Scenario id="one-line-maps" render>
+    <Step name="scaffold-one-line-maps">
+      <UseFixture name="one-line-maps" />
     </Step>
-    <Step name="inspect-flow-mapping">
-      <Run command="lando app:config --format=json" expectExit={1} />
-      <Verify errorTag="LandofileParseError" expect={{ regex: "Inline objects are not supported" }} />
-      <Verify errorTag="LandofileParseError" expect={{ regex: "block mapping" }} />
+    <Step name="inspect-one-line-maps">
+      <Run command="lando app:config --format=json" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DEMO\":\\s*\"echo # hi\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"hostname\":\\s*\"web\\.one-line-maps\\.lndo\\.site\"" } }} />
     </Step>
-    <Step name="cleanup-flow-mapping">
+    <Hidden reason="Editing one key expands only the maps and lists around it and keeps every other byte">
+      <Step name="edit-inside-a-one-line-map">
+        <Run command="lando app:config set services.web.environment.APP_HOST web.test --format=json" />
+        <Verify file="one-line-maps/.lando.yml" expect={{ regex: "    environment: # shared\\n      DEMO: \"echo # hi\"\\n      APP_HOST: web\\.test\\n    routes: \\[\\{ hostname: web\\.one-line-maps\\.lndo\\.site, scheme: both \\}\\]\\n$" }} />
+        <Run command="lando app:config unset services.web.environment.DEMO --format=json" />
+        <Verify file="one-line-maps/.lando.yml" expect={{ regex: "    environment: # shared\\n      APP_HOST: web\\.test\\n    routes: " }} />
+        <Run command="lando app:config set 'services.web.routes[0].hostname' app.one-line-maps.lndo.site --format=json" />
+        <Verify file="one-line-maps/.lando.yml" expect={{ regex: "    routes:\\n      - hostname: app\\.one-line-maps\\.lndo\\.site\\n        scheme: both\\n$" }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup-one-line-maps">
       <Cleanup />
     </Step>
   </Scenario>
@@ -1122,7 +1161,7 @@ const heading = [
 ];
 const options = { env: { LANDO_RENDERED_YAML_TEST_UNSET: undefined } };
 const cases = [
-  { content: "services: { web: nginx }", column: 11, rewrite: "services:\n  web: nginx" },
+  { content: "services: [web: nginx]", column: 15, rewrite: "[{ key: value }]" },
   { content: 'x-value: "unterminated', column: 10 },
 ];
 for (const { content, column, rewrite } of cases) {
@@ -1252,7 +1291,7 @@ const duplicateKey = {
 const sources = [
   { source: overlay },
   { source: join(context.testDir, "nested.yml"), includes: "includes:\n  - source: ./parent.yml\n" },
-  { source: join(context.testDir, "tasks.yml"), includes: "toolingIncludes:\n  tasks:\n    file: ./tasks.yml\n" },
+  { source: join(context.testDir, "tasks.yml"), includes: "includes:\n  - source: ./tasks.yml\n    kind: tooling\n    namespace: tasks\n" },
 ];
 for (const { source, includes } of sources) {
   if (includes !== undefined) yield* Effect.promise(() => Bun.write(overlay, includes));
@@ -1327,7 +1366,7 @@ for (const { source, includes } of sources) {
       <Cleanup />
     </Step>
   </Scenario>
-  <Scenario id="config-set-yaml-flow-values" render={false} reason="Regression coverage: --type yaml writes a flow list and mapping from one portable command">
+  <Scenario id="config-set-yaml-flow-values" render={false} reason="Regression coverage: --type yaml writes a flow list and mapping from one portable command, and an untyped true or false is a boolean where the key accepts one">
     <Step name="scaffold-flow-app">
       <UseFixture name="selector-quoted-key" />
     </Step>
@@ -1340,9 +1379,27 @@ for (const { source, includes } of sources) {
       <Verify command="lando app:config get services.web.readiness.url --format=json" expect={{ stdout: { regex: "\"value\":\\s*\"http://localhost:3000/api/hello\"" } }} />
       <Verify command="lando app:config get services.web.readiness.retries --format=json" expect={{ stdout: { regex: "\"value\":\\s*30" } }} />
     </Step>
+    <Step name="set-untyped-booleans">
+      <Verify command="lando app:config set services.web.environment.DEBUG true --format=json" expect={{ stdout: { regex: "\"value\":\\s*true" } }} />
+      <Verify command="lando app:config set services.web.environment.DEBUG true --type string --format=json" expect={{ stdout: { regex: "\"value\":\\s*\"true\"" } }} />
+      <Verify command="lando app:config set tooling.test.args.target.default false --format=json" expect={{ stdout: { regex: "\"value\":\\s*\"false\"" } }} />
+    </Step>
     <Step name="cleanup-flow-app">
       <Cleanup />
     </Step>
+  </Scenario>
+  <Scenario id="config-set-reports-refused-values" render={false} reason="A saved change the app would refuse is reported in text and JSON, and a multi-step edit ends quiet">
+    <Step name="save-a-refused-value">
+      <UseFixture name="list-item-edits" />
+      <Verify command="lando app:config set services.web.ini.memory_limit 1G" expect={{ stderr: { regex: "Saved, but the app's configuration has 1 error\\.[\\s\\S]*Service web sets ini, but its type does not render INI settings\\." } }} />
+      <Verify command="lando app:config set services.web.ini.memory_limit 2G --format=json" expect={{ stdout: { regex: "\"code\":\\s*\"LANDO_CONFIG_LINT_FINDINGS\"[\\s\\S]*\"path\":\\s*\\[\\s*\"services\",\\s*\"web\",\\s*\"ini\"\\s*\\][\\s\\S]*\"severity\":\\s*\"error\",\\s*\"total\":\\s*\"1\"" } }} />
+      <Verify command="lando app:config set services.web.ini.memory_limit 3G --dry-run --format=json --jq '.warnings | length'" expect={{ stdout: "0\n" }} />
+    </Step>
+    <Step name="fix-it">
+      <Verify command="lando app:config unset services.web.ini --format=json --jq '.warnings | length'" expect={{ stdout: "0\n" }} />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+    </Step>
+    <Step name="cleanup-refused-values"><Cleanup /></Step>
   </Scenario>
   <Scenario id="config-set-dry-run-leaves-files-alone" render>
     <Step name="scaffold-local-include">
@@ -1772,13 +1829,8 @@ for (const first of ["*word","one"]) {
   yield* Effect.promise(() => Bun.write(file, source));
   const set = yield* context.runCli(["lando","app:config","set","x-items[1]","[two, three]","--type","yaml","--format=json"]);
   const final = yield* Effect.promise(() => Bun.file(file).text());
-  if (first === "*word") {
-    expect(JSON.parse(set.stdout).error.issues[0].reason).toBe("anchor-or-alias");
-    expect(final).toBe(source);
-  } else {
-    expect(JSON.parse(set.stdout)).toMatchObject({ok:true,result:{changed:true}});
-    expect(final).toBe(header + "x-items: # items\n  - one\n  - [two, three]\n");
-  }
+  expect(JSON.parse(set.stdout)).toMatchObject({ok:true,result:{changed:true}});
+  expect(final).toBe(header + "x-items: # items\n  - " + first + "\n  - [two, three]\n");
 }`} />
     </Step>
   </Scenario>
@@ -1867,6 +1919,29 @@ expect(yield* Effect.promise(() => file.text())).toBe(
       <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "composer install|seed" } } }} />
     </Step>
     <Step name="cleanup-schema-layers">
+      <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="config-set-secret-named-definition" render={false} reason="A write confirms a definition with a secret-looking name and masks the secrets inside it">
+    <Step name="write-secret-named-definitions">
+      <UseFixture name="config-set-dry-run" />
+      <Verify command={`lando app:config set services.auth-token '{"type":"node:22","command":"sleep infinity","environment":{"API_TOKEN":"canary-value-9"}}' --type=json --dry-run --format=json`} expect={{ stdout: { regex: "\"command\":\\s*\"sleep infinity\",\\s*\"environment\":\\s*\\{\\s*\"API_TOKEN\":\\s*\"\\[redacted\\]\"" } }} />
+      <Verify command="lando app:config set tooling.reset-password 'npm run reset' --dry-run --format=json" expect={{ stdout: { regex: "\"value\":\\s*\"npm run reset\"" } }} />
+      <Verify command="lando app:config set services.web.environment.API_TOKEN canary-value-9 --dry-run --format=json" expect={{ stdout: { regex: "\"value\":\\s*\"\\[redacted\\]\"" } }} />
+    </Step>
+    <Step name="cleanup-secret-named-app">
+      <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="settings-and-extension-layers" render={false} reason="A local layer merges cnf by option name and PHP extensions by extension name">
+    <Step name="write-layers">
+      <Run command={`lando bun -e 'await Bun.write(".lando.yml", "name: settings-layers\\nservices:\\n  web:\\n    type: php:8.4\\n    extensions: [soap, redis]\\n  db:\\n    type: mysql\\n    cnf:\\n      max_allowed_packet: 256M\\n      max_connections: 77\\n"); await Bun.write(".lando.local.yml", "services:\\n  web:\\n    extensions: [redis, imagick]\\n  db:\\n    cnf:\\n      max_allowed_packet: 64M\\n")'`} />
+    </Step>
+    <Step name="inspect-merged-settings">
+      <Verify command="lando app:config get services.db.cnf --format=json --jq '.result.value'" expect={{ stdout: { regex: "^\\{\"max_allowed_packet\":\"64M\",\"max_connections\":77\\}\\s*$" } }} />
+      <Verify command="lando app:config get services.web.extensions --format=json --jq '.result.value'" expect={{ stdout: { regex: "^\\[\"soap\",\"redis\",\"imagick\"\\]\\s*$" } }} />
+    </Step>
+    <Step name="cleanup-settings-layers">
       <Cleanup />
     </Step>
   </Scenario>

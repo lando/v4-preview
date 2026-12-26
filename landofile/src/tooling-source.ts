@@ -38,7 +38,7 @@ import {
   normalizeReferencedFiles,
 } from "./provenance.ts";
 import { type SourceFileSnapshot, readSourceFile } from "./source-file.ts";
-import { assertToolingFragment } from "./tooling-fragment.ts";
+import { assertNestedToolingIncludes, assertToolingFragment } from "./tooling-fragment.ts";
 import type { NormalizedToolingInclude } from "./tooling-include-entries.ts";
 import { rejectUnsupportedToolingFeatures } from "./tooling-unsupported.ts";
 import { validationErrorFromCause } from "./validation.ts";
@@ -57,7 +57,7 @@ interface ToolingFragment {
   readonly filePath: string;
   readonly tooling: unknown;
   readonly document: AuthoredDocument;
-  readonly nested: Pick<LandofileShape, "includes" | "toolingIncludes">;
+  readonly nested: Pick<LandofileShape, "includes">;
   readonly referencedFiles: readonly LandofileReferencedFile[];
 }
 
@@ -127,11 +127,14 @@ export const loadFragment = Effect.fnUntraced(function* (
         },
       ]
     : [];
-  yield* assertToolingFragment(isPlainRecord(parsed) ? mergeLandofiles([parsed]) : parsed, entry.source, {
-    filePath,
-    layer,
-    recorder: context.recorder,
-  });
+  const fragment = yield* assertToolingFragment(
+    isPlainRecord(parsed) ? mergeLandofiles([parsed]) : parsed,
+    entry.source,
+    { file: filePath, layer, path: [] },
+    documents,
+  );
+  const nesting = { filePath, layer, recorder: context.recorder };
+  yield* assertNestedToolingIncludes(fragment, entry.source, nesting);
   const check = rejectComposeKeys(entry.source, parsed).pipe(
     Effect.flatMap(() => rejectUnsupportedToolingFeatures(filePath, parsed)),
   );
@@ -175,11 +178,14 @@ export const loadFragment = Effect.fnUntraced(function* (
     ...(context.onRelaxedRead === undefined ? {} : { onRelaxedRead: context.onRelaxedRead }),
   });
   const materialized = yield* materializeLandofileLayer(filePath, conditioned, context.loadScope);
-  yield* assertToolingFragment(mergeLandofiles([materialized.value]), entry.source, {
-    filePath,
-    layer,
-    recorder: context.recorder,
-  });
+  const effective = yield* assertToolingFragment(
+    mergeLandofiles([materialized.value]),
+    entry.source,
+    { file: filePath, layer, path: [] },
+    documents,
+  );
+  // An expression can produce the whole list; authored entries were already checked in place.
+  if (!Array.isArray(fragment.includes)) yield* assertNestedToolingIncludes(effective, entry.source, nesting);
   if (!context.recorder?.blocked.some((source) => "file" in source && source.file === filePath))
     yield* Schema.decodeUnknownEffect(ToolingWire)(mergeLandofiles([materialized.value]), {
       errors: "all",
@@ -197,11 +203,16 @@ export const loadFragment = Effect.fnUntraced(function* (
           recorder: context.recorder,
           source: { file: filePath, layer, path: [] },
         });
+  const nested = yield* Effect.try({
+    try: () => includeAcquisitionView(acquired.value),
+    catch: (cause) =>
+      validationErrorFromCause(filePath, acquired.value, cause, { provenance: acquired.provenance }),
+  });
   return {
     filePath,
     tooling: materialized.value.tooling,
     document: acquired,
-    nested: includeAcquisitionView(acquired.value),
+    nested,
     referencedFiles: normalizeReferencedFiles(resolved.dependencies),
   } satisfies ToolingFragment;
 });

@@ -5,7 +5,7 @@
  * service or task that only their variants define has to follow those variants, so it moves into this
  * file's own `variants` under the same condition.
  */
-import { isMergeDirective, isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
+import { isLandofileOverride, isMergeDirective, isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
 import type { LandofileLayer } from "@lando/sdk/schema";
 import {
   type UngatedReference,
@@ -69,15 +69,19 @@ export const settingsNow = (files: readonly V4Wire[], options: V4Wire = optionsO
     ]),
   );
 
-/** Add settings the fragment leaves out. What it already says stays. */
-const withMissing = (fragment: V4Wire, settings: V4Wire): V4Wire => ({
+/**
+ * Add settings the fragment leaves out. What it already says stays, except that a list the file replaces also
+ * has to replace the one a variant has.
+ */
+const withMissing = (fragment: V4Wire, settings: V4Wire, authored: V4Wire): V4Wire => ({
   ...fragment,
   ...Object.fromEntries(
     Object.entries(settings).flatMap(([key, value]) => {
       const written = fragment[key];
-      if (written === undefined) return [[key, value]];
+      const isReplaced = isLandofileOverride(authored[key]) && Array.isArray(written);
+      if (written === undefined || isReplaced) return [[key, value]];
       return [written, value].every((side) => isPlainRecord(side) && !isMergeDirective(side))
-        ? [[key, withMissing(mapping(written), mapping(value))]]
+        ? [[key, withMissing(mapping(written), mapping(value), mapping(authored[key]))]]
         : [];
     }),
   ),
@@ -103,7 +107,8 @@ const overVariants = (
         .map(({ config }) => mergeLandofiles([now, config])),
     ];
     const fragment = possible.reduce(
-      (written, below) => withMissing(written, fragmentDelta(below, mergeLandofiles([below, authored]))),
+      (written, below) =>
+        withMissing(written, fragmentDelta(below, mergeLandofiles([below, authored])), authored),
       layer.fragment,
     );
     lower.push(fragment);

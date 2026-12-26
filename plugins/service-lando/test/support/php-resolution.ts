@@ -5,6 +5,7 @@ import { php83ServiceType } from "../../src/services/php.ts";
 export const phpResolution = (service: ServiceConfig, name = "web") =>
   Effect.runSync(
     php83ServiceType.resolve({
+      appName: "myapp",
       name,
       service,
       appRoot: "/srv/apps/php-policy",

@@ -20,7 +20,7 @@ const landofile = Schema.decodeUnknownSync(LandofileShape)({
     },
     options: {},
   },
-  services: { web: { api: 4, type: "node" } },
+  services: { web: { type: "node" } },
 });
 
 const resolvedResult: AppConfigResult = {
@@ -64,7 +64,7 @@ describe("app config yaml", () => {
         },
         options: { php: "8.3" },
       },
-      services: { web: { api: 4, type: "php:8.3" } },
+      services: { web: { type: "php:8.3" } },
     });
     const table = renderAppConfigResult(
       { app: "test-app-config", source: "resolved", landofile: provenanceLandofile },
@@ -96,6 +96,7 @@ describe("app config yaml", () => {
       // Given: an authored composition that effective validation would reject (init is not a boolean yet)
       const result: AppConfigResult = {
         source: "merged",
+        app: "distinct-app",
         landofile: {
           name: "distinct-app",
           recipe: { id: "node" },
@@ -112,6 +113,7 @@ describe("app config yaml", () => {
       // Given
       const result: AppConfigResult = {
         source: "merged",
+        app: "distinct-app",
         landofile: { name: "distinct-app", recipe: { id: "lamp", options: { php: "8.3" } }, services: {} },
       };
       // When
@@ -128,11 +130,11 @@ describe("app config yaml", () => {
       { label: "a recipe without a string id", landofile: { services: null, recipe: { id: 7 } } },
     ])("renders $label source data without metadata instead of crashing", ({ landofile }) => {
       // Given
-      const result: AppConfigResult = { source: "merged", landofile };
+      const result: AppConfigResult = { source: "merged", app: "my-folder", landofile };
       // When
       const table = renderAppConfigResult(result, "table");
       // Then
-      expect(table).toBe("app\t\nservices\t(none)");
+      expect(table).toBe("app\tmy-folder\nservices\t(none)");
     });
   });
 
@@ -155,7 +157,7 @@ describe("app config yaml", () => {
     const environment = { ...yamlRoundTripRecord(), port: "8080:80" };
     const source = {
       name: "test-app-config",
-      services: { web: { api: 4, type: "node", environment } },
+      services: { web: { type: "node", environment } },
     };
     const landofile = Schema.decodeUnknownSync(LandofileShape)(source);
 

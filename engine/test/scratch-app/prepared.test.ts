@@ -38,10 +38,11 @@ import { Cause, Context, DateTime, Deferred, Effect, Fiber, Layer, Result, Strea
 import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
 import { runEventToolingCommand } from "../../src/operations/event-tooling-command.ts";
 import { execApp } from "../../src/operations/exec.ts";
+import { infoApp } from "../../src/operations/info.ts";
 import { runTooling } from "../../src/operations/tooling.ts";
 import { effectiveToolingForPlan } from "../../src/planner/effective-tooling.ts";
 import * as Plugins from "../../src/plugins/registry.ts";
-import { projectExposureApprovalLayer } from "../../src/project-approval/exposure.ts";
+import { projectApprovalLayer } from "../../src/project-approval/authorize.ts";
 import { admitScratchConfigSource, pinScratchConfigWorkspace } from "../../src/scratch-app/config-source.ts";
 import { ScratchRegistry } from "../../src/scratch-app/registry.ts";
 import { scratchRuntime } from "../../src/scratch-app/service.ts";
@@ -72,7 +73,7 @@ const supplied = (
     {
       name: "supplied",
       provider: "test",
-      agentEnv: false,
+      agentEnv: { enabled: false },
       services: {
         web: {
           type: "compose",
@@ -88,7 +89,7 @@ const supplied = (
       },
       events: {
         "pre-probe": [{ service: "web", cmd: "echo before-probe {{ app.name }} {{ app.slug }}" }],
-        "post-probe": [options.commandHook ? { command: "app:finished" } : { task: "finished" }],
+        "post-probe": [options.commandHook ? { lando: "app:finished" } : { task: "finished" }],
         "pre-finished": [{ service: "web", cmd: "echo nested-hook {{ app.name }} {{ app.slug }}" }],
       },
     },
@@ -152,7 +153,7 @@ test.each(["added", "changed", "removed"] as const)(
               Effect.gen(function* () {
                 if (copied)
                   yield* Effect.promise(() =>
-                    writeFile(join(root, ".lando.yml"), "name: other\nagentEnv: true\n"),
+                    writeFile(join(root, ".lando.yml"), "name: other\nagentEnv:\n  enabled: true\n"),
                   );
                 loaded = yield* supplied(root, { commandHook: copied });
                 return {
@@ -213,7 +214,7 @@ test.each(["added", "changed", "removed"] as const)(
               yield* Effect.promise(() =>
                 writeFile(
                   copiedFile,
-                  "name: replacement\nagentEnv: true\ntooling:\n  probe: {service: web, cmd: echo replacement-task}\n",
+                  "name: replacement\nagentEnv:\n  enabled: true\ntooling:\n  probe: {service: web, cmd: echo replacement-task}\n",
                 ),
               );
             }
@@ -439,10 +440,9 @@ test("config admission uses a matching policy root without treating the path as 
 
 const configWire = {
   name: "supplied",
-  runtime: 4,
   provider: "test",
   router: { enabled: false },
-  services: { web: { type: "compose", image: "alpine:3.22", home: false, certs: false } },
+  services: { web: { type: "compose", image: "alpine:3.22", home: false, tls: { cert: false } } },
 };
 const noMountAuthority = { allowAbsoluteMounts: false, mountRoots: [], allowSharedGlobalStorage: false };
 
@@ -659,6 +659,35 @@ test.each(["invalid wire", "denied source", "shared storage"] as const)(
   },
 );
 
+test("a config that sets no name is named after its scratch id, not Lando's folder", async () => {
+  await withStartupFixture(
+    { inspect: running },
+    async (f) => {
+      const { name: _name, ...config } = configWire;
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const mover = Context.get(yield* Layer.build(configMover(f)), DataMover);
+          const { acquireConfig } = yield* scratchRuntime.pipe(Effect.provideService(DataMover, mover));
+          const { handle, target } = yield* acquireConfig(
+            { name: "prepared", config, sourceRoot: f.sourceRoot },
+            { ...noMountAuthority, sourceRoots: [AbsolutePath.make(f.root)] },
+          );
+          expect(target.landofile.document.name).toBe(handle.id);
+          expect(target.plan.name).toBe(handle.id);
+          const info = yield* infoApp({ deep: true }, target);
+          expect(info.app).toBe(handle.id);
+        }).pipe(
+          Effect.provideService(HostExecutionDefaults, { cwd: f.sourceRoot, env: {}, platform: "linux" }),
+          Effect.scoped,
+          Effect.provide(invocation),
+          Effect.provide(f.dependencies),
+        ),
+      );
+    },
+    { planner },
+  );
+});
+
 test.each([
   "source only",
   "mount roots only",
@@ -725,7 +754,7 @@ test.each([
           Effect.provide(invocation),
           Effect.provide(
             at === "independent mount and project grants"
-              ? projectExposureApprovalLayer(undefined, ({ items }) =>
+              ? projectApprovalLayer(undefined, ({ items }) =>
                   Effect.succeed(items.every(({ kind }) => kind === "bind-mount")),
                 )
               : Layer.empty,
@@ -950,8 +979,8 @@ test.each([
           Effect.scoped,
           Effect.provide(invocation),
           Effect.provide(
-            admitted || mode === "prepare replaces destination"
-              ? projectExposureApprovalLayer(undefined, ({ items }) =>
+            admitted || swap || mode === "prepare replaces destination"
+              ? projectApprovalLayer(undefined, ({ items }) =>
                   Effect.succeed(items.every(({ kind }) => kind === "bind-mount")),
                 )
               : Layer.empty,

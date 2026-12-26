@@ -1,4 +1,5 @@
 # yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json
+lando: "^4"
 name: laravel-vite
 primary: appserver
 recipe:
@@ -7,22 +8,22 @@ recipe:
     composer: "2"
     database: mariadb:11.4
     php: "8.4"
+    redis: false
     scheduler: false
     webroot: public
     worker: false
   producer:
-    contentDigest: sha256:075ff2084e79a01bb425760373ec74d0725350456169a8f62eeb0704345ef11c
+    contentDigest: sha256:1c9d46c473398043ffcdef26f6f537771e0a81f8b0fc20c25c19484637e25add
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-laravel"
     recipeId: laravel
     sourceKind: bundled
   version: 0.1.0
-runtime: 4
 services:
   appserver:
     allowOverride: true
     composer: "{{ recipe.composer }}"
-    depends_on: [cache, database]
+    depends_on: [database]
     dotenv:
       seed: .env.example
       values:
@@ -36,12 +37,10 @@ services:
       DB_PASSWORD: "{{ services.database.creds.password }}"
     port: 80
     routes:
-      - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
+      - hostname: "{{ app.name }}.{{ router.defaultDomain }}"
     type: "php:{{ recipe.php }}"
     uploadDirs: [storage]
     webroot: "{{ recipe.webroot }}"
-  cache:
-    type: redis
   database:
     type: "{{ recipe.database }}"
   node:
@@ -52,7 +51,7 @@ services:
       DEV_SERVER_SCHEME: "{{ service.scheme }}"
     port: 5173
     routes:
-      - hostname: "vite.{{ app.name }}.{{ proxy.defaultDomain }}"
+      - hostname: "vite.{{ app.name }}.{{ router.defaultDomain }}"
     type: node:22
 tooling:
   artisan:

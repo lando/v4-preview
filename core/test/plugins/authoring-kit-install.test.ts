@@ -249,6 +249,24 @@ describe("plugin authoring install", () => {
     },
   );
 
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "names the project when its folder cannot be written to",
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), "authoring-refused-"));
+      const kit = createSourceKit();
+      try {
+        await writeFile(join(root, "package.json"), managedPackageJson(kit));
+        await chmod(root, 0o555);
+        expect(
+          await Effect.runPromise(Effect.flip(preparePluginAuthoring(root, { source: kit.source }))),
+        ).toMatchObject({ _tag: "FileIoError", reason: "permission-denied", path: root });
+      } finally {
+        await chmod(root, 0o700);
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   test.skipIf(process.platform === "win32")(
     "restores the POSIX executable bit on the native compiler",
     async () => {

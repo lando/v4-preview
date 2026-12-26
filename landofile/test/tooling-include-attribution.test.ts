@@ -65,7 +65,7 @@ describe("tooling include attribution", () => {
       fragment: undefined,
       kind: "max-depth",
       file: "task8.yml",
-      path: ["toolingIncludes", "nested"],
+      path: ["includes", 0],
     },
   ])("attributes $name failures to the failing entry", async ({ includes, fragment, kind, file, path }) => {
     // Given
@@ -73,7 +73,8 @@ describe("tooling include attribution", () => {
     for (let index = 0; index < 10; index++)
       await write(
         `task${index}.yml`,
-        fragment ?? `toolingIncludes:\n  nested:\n    file: ./task${index + 1}.yml\n`,
+        fragment ??
+          `includes:\n  - source: ./task${index + 1}.yml\n    kind: tooling\n    namespace: nested\n`,
       );
     // When
     const error = await failure();
@@ -89,32 +90,24 @@ describe("tooling include attribution", () => {
     // Given
     await write(".lando.yml", `name: attribution\nincludes:\n  - ./frag.yml\n${entry("./a.yml", "a")}`);
     await write("frag.yml", `includes:\n${entry("./f.yml", "f")}`);
-    await write(
-      ".lando.local.yml",
-      `includes:\n${entry("./b.yml", "b")}toolingIncludes:\n  c:\n    file: ./c.yml\n`,
-    );
+    await write(".lando.local.yml", `includes:\n${entry("./b.yml", "b")}${entry("./c.yml", "c")}`);
     // When
     const { merged } = await Effect.runPromise(compose());
     // Then
     const origins = merged.provenance.origins;
-    expect([0, 1, 2].map((index) => valueOriginAt(origins, ["includes", index]).source)).toEqual([
+    expect([0, 1, 2, 3].map((index) => valueOriginAt(origins, ["includes", index]).source)).toEqual([
       origin("frag.yml", "canonical", ["includes", 0]),
       origin(".lando.yml", "canonical", ["includes", 1]),
       origin(".lando.local.yml", "local", ["includes", 0]),
+      origin(".lando.local.yml", "local", ["includes", 1]),
     ]);
-    expect(valueOriginAt(origins, ["toolingIncludes", "c"]).source).toEqual(
-      origin(".lando.local.yml", "local", ["toolingIncludes", "c"]),
-    );
   });
 
   test("tooling fragment source documents use each declaring entry's layer", async () => {
     // Given
     await write(".lando.yml", `name: attribution\nincludes:\n  - ./frag.yml\n${entry("./a.yml", "a")}`);
     await write("frag.yml", `includes:\n${entry("./f.yml", "f")}`);
-    await write(
-      ".lando.local.yml",
-      `includes:\n${entry("./b.yml", "b")}toolingIncludes:\n  c:\n    file: ./c.yml\n`,
-    );
+    await write(".lando.local.yml", `includes:\n${entry("./b.yml", "b")}${entry("./c.yml", "c")}`);
     for (const name of ["a", "b", "c", "f"])
       await write(`${name}.yml`, "tooling:\n  task:\n    cmd: echo ok\n");
     // When
@@ -145,14 +138,14 @@ describe("tooling include attribution", () => {
       line: 3,
     },
     {
-      name: "local shorthand",
-      lintName: "local shorthand",
+      name: "local array",
+      lintName: "local array",
       file: ".lando.local.yml",
       layer: "local",
-      missingConfig: "toolingIncludes:\n  docs:\n    file: ./missing.yml\n",
-      lintConfig: "toolingIncludes:\n  docs:\n    file: ./missing.yml\n",
-      missingPath: ["toolingIncludes", "docs"],
-      lintPath: ["toolingIncludes", "docs"],
+      missingConfig: "includes:\n  - source: ./missing.yml\n    kind: tooling\n    namespace: docs\n",
+      lintConfig: "includes:\n  - source: ./missing.yml\n    kind: tooling\n    namespace: docs\n",
+      missingPath: ["includes", 0],
+      lintPath: ["includes", 0],
       line: 2,
     },
   ] as const) {
@@ -200,15 +193,21 @@ describe("tooling include attribution", () => {
     test(`nested ${name} keeps innermost entry`, async () => {
       // Given
       await write(".lando.yml", "name: attribution\n");
-      await write(".lando.local.yml", "toolingIncludes:\n  outer:\n    file: ./outer.yml\n");
-      await write("outer.yml", `toolingIncludes:\n  nested:\n    file: ./${file}\n`);
+      await write(
+        ".lando.local.yml",
+        "includes:\n  - source: ./outer.yml\n    kind: tooling\n    namespace: outer\n",
+      );
+      await write(
+        "outer.yml",
+        `includes:\n  - source: ./${file}\n    kind: tooling\n    namespace: nested\n`,
+      );
       // When
       const error = await failure();
       // Then
       expect(error).toMatchObject({
         _tag: "LandofileIncludeError",
         kind,
-        ...origin("outer.yml", "local", ["toolingIncludes", "nested"]),
+        ...origin("outer.yml", "local", ["includes", 0]),
       });
     });
   }

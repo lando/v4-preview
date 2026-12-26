@@ -275,7 +275,7 @@ export const mcpRegistryWithPlugins = Effect.fn("Mcp.resolvePluginRegistry")(fun
   const available = yield* Effect.serviceOption(PluginContributionGraph);
   if (Option.isNone(available)) return registry;
   const redaction = yield* RedactionService;
-  const redactor = yield* redaction.forProfile("secrets", { sourceEnv: (yield* CliInvocation).env });
+  const redactor = yield* redaction.forProfile("secrets", { hostEnv: (yield* CliInvocation).env });
   const projection = yield* projectMcpPluginCommands(available.value, redactor, policy);
   return {
     ...registry,

@@ -35,6 +35,7 @@ jobs:
       provider_changes: ${{ steps.select.outputs.provider_changes }}
       merge_queue: ${{ steps.select.outputs.merge_queue }}
       arm64_planning_changes: ${{ steps.select.outputs.arm64_planning_changes }}
+      windows_app_changes: ${{ steps.select.outputs.windows_app_changes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -90,6 +91,10 @@ jobs:
       - name: Portable host tree copy tests
         if: runner.os != 'Linux'
         run: bun run test:selection host-tree-copy-portable
+
+      - name: Portable staged create tests
+        if: runner.os != 'Linux'
+        run: bun run test:selection staged-create-portable
 
       - name: Native advisory lock (two-process)
         run: bun run test:selection native-lock
@@ -1051,7 +1056,7 @@ jobs:
 
   build-windows-x64:
     needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' && needs['schema-snapshot'].result == 'success' && needs['library-and-recipe-tests'].result == 'success' && needs['container-helper'].result == 'success' }}
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.windows_app_changes == 'true') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true' || ((needs.selection.outputs.merge_queue == 'true' || needs.selection.outputs.arm64_planning_changes == 'true') && (needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers'))))) && needs['schema-snapshot'].result == 'success' && needs['library-and-recipe-tests'].result == 'success' && needs['container-helper'].result == 'success' }}
     runs-on: windows-2022
     timeout-minutes: 35
     steps:
@@ -1209,7 +1214,7 @@ jobs:
 
   runtime-bundle-win32-x64:
     needs: [selection]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') }}
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.windows_app_changes == 'true') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
@@ -1555,9 +1560,10 @@ jobs:
 
   provider-integration-windows-x64:
     needs: [selection, build-windows-x64, runtime-bundle-win32-x64, container-helper]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['build-windows-x64'].result == 'success' && needs['runtime-bundle-win32-x64'].result == 'success' && needs['container-helper'].result == 'success' }}
-    runs-on: windows-2022
-    timeout-minutes: 20
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.windows_app_changes == 'true') && needs['build-windows-x64'].result == 'success' && needs['runtime-bundle-win32-x64'].result == 'success' && needs['container-helper'].result == 'success' }}
+    # Older Windows images ship no WSL kernel, and the arm64 image has no nested virtualization.
+    runs-on: windows-2025
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-ci
@@ -1577,14 +1583,41 @@ jobs:
         run: |
           RUNTIME_VERSION="$(bun -e 'import { readRuntimeBundleSources } from "./scripts/runtime-bundle-sources.ts"; process.stdout.write((await readRuntimeBundleSources()).runtimeVersion)')"
           bun run scripts/build-runtime-bundle.ts --local --platform win32-x64 --runtime-version "$RUNTIME_VERSION"
-      - name: Verify compiled Windows managed setup and API reachability
+      # The runner image starts IIS on port 80, which Lando's port check does not see. Remove this step with #4182.
+      - name: Stop IIS
+        run: powershell.exe -NoProfile -Command 'Stop-Service W3SVC -Force'
+      # Windows asks before it trusts a new root, and nobody can answer here, so the test trusts the root itself.
+      - name: Set up Lando with the compiled binary
         env:
           LANDO_RUNTIME_BUNDLE_MANIFEST: ${{ github.workspace }}/dist/cache/runtime-bundle/runtime-bundle-versions.json
-        run: bun run scripts/windows-managed-setup-acceptance.ts --binary dist/lando-windows-x64.exe --report provider-diagnostics/windows-managed-setup.json
-      - name: Teardown Windows managed machine
+        run: dist/lando-windows-x64.exe setup --yes --no-interactive --provider=lando --skip-install-ca --skip-shell-integration
+      - name: Start, use, restart, and destroy an app
+        env:
+          LANDO_TEST_APP_LIFECYCLE: lando
+          LANDO_SCENARIO_E2E_BINARY: ${{ github.workspace }}/dist/lando-windows-x64.exe
+        run: bun run test:selection native-app-lifecycle
+      - name: Collect Podman machine diagnostics
+        if: failure()
+        run: |
+          mkdir -p provider-diagnostics
+          podman="$LANDO_USER_DATA_ROOT/runtime/bin/podman.exe"
+          {
+            wsl.exe --list --verbose | tr -d '\0'
+            "$podman" machine inspect lando
+            "$podman" --connection lando-root ps --all
+            for name in $("$podman" --connection lando-root ps --all --format '{{.Names}}'); do
+              echo "== $name"
+              "$podman" --connection lando-root logs --tail 100 "$name"
+            done
+          } > provider-diagnostics/podman-machine.log 2>&1 || true
+      - name: Uninstall Lando and check that nothing is left
         if: always()
         run: |
-          powershell.exe -NoProfile -Command '$podman = Join-Path $env:LANDO_USER_DATA_ROOT "runtime\bin\podman.exe"; if (Test-Path $podman) { $env:CONTAINERS_CONF = Join-Path $env:LANDO_USER_DATA_ROOT "runtime\config\containers.conf"; & $podman machine rm --force lando; if ($LASTEXITCODE -ne 0) { Write-Warning "managed machine teardown exited $LASTEXITCODE" } }; Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $env:LANDO_USER_DATA_ROOT, $env:LANDO_USER_CACHE_ROOT, $env:LANDO_USER_CONF_ROOT; exit 0'
+          dist/lando-windows-x64.exe uninstall --yes --purge
+          if wsl.exe --list --quiet | tr -d '\0\r' | grep -x podman-lando; then
+            echo '::error::lando uninstall left the podman-lando machine behind'
+            exit 1
+          fi
       - name: Run provider contract tests
         run: |
           bun run test:selection provider-contract-sdk
@@ -1603,7 +1636,7 @@ jobs:
       - name: Report job timing
         if: always()
         run: |
-          echo "::notice title=ci-timing::provider-integration-windows-x64 completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 20m)"
+          echo "::notice title=ci-timing::provider-integration-windows-x64 completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 25m)"
 
       - name: Upload test results
         if: ${{ !cancelled() }}
@@ -1668,6 +1701,7 @@ jobs:
           CI_BROAD: ${{ needs.selection.outputs.broad }}
           CI_MERGE_QUEUE: ${{ needs.selection.outputs.merge_queue }}
           CI_ARM64_PLANNING_CHANGES: ${{ needs.selection.outputs.arm64_planning_changes }}
+          CI_WINDOWS_APP_CHANGES: ${{ needs.selection.outputs.windows_app_changes }}
           CI_NEEDS: ${{ toJSON(needs) }}
         run: bun run scripts/validate-ci.ts
 

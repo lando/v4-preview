@@ -3,59 +3,59 @@ import * as SDK from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 
 describe("ServiceFileConfig", () => {
-  test("preserves config.server when decoding ServiceConfigInput", () => {
-    // Given a mysql service with an app-relative config.server path,
+  test("preserves configFiles.server when decoding ServiceConfigInput", () => {
+    // Given a mysql service with an app-relative configFiles.server path,
     // when decoded through ServiceConfigInput,
-    // then config.server is preserved.
+    // then configFiles.server is preserved.
     const decoded = Schema.decodeUnknownSync(SDK.ServiceConfigInput)({
       type: "mysql",
-      config: { server: "./config/my.cnf" },
+      configFiles: { server: "./config/my.cnf" },
     });
-    expect(decoded).toHaveProperty("config.server", "./config/my.cnf");
+    expect(decoded).toHaveProperty("configFiles.server", "./config/my.cnf");
   });
 
-  test("preserves config.dir when decoding ServiceConfigInput", () => {
-    // Given a solr service with an app-relative config.dir path,
+  test("preserves configFiles.dir when decoding ServiceConfigInput", () => {
+    // Given a solr service with an app-relative configFiles.dir path,
     // when decoded through ServiceConfigInput,
-    // then config.dir is preserved.
+    // then configFiles.dir is preserved.
     const decoded = Schema.decodeUnknownSync(SDK.ServiceConfigInput)({
       type: "solr",
-      config: { dir: "./solr/conf" },
+      configFiles: { dir: "./solr/conf" },
     });
-    expect(decoded).toHaveProperty("config.dir", "./solr/conf");
+    expect(decoded).toHaveProperty("configFiles.dir", "./solr/conf");
   });
 
-  test("rejects empty config.server", () => {
+  test("rejects empty configFiles.server", () => {
     expect(
       Result.isFailure(
         Schema.decodeUnknownResult(SDK.ServiceConfigInput)({
           type: "mysql",
-          config: { server: "" },
+          configFiles: { server: "" },
         }),
       ),
     ).toBe(true);
   });
 
-  test("rejects empty config.dir", () => {
+  test("rejects empty configFiles.dir", () => {
     expect(
       Result.isFailure(
         Schema.decodeUnknownResult(SDK.ServiceConfigInput)({
           type: "solr",
-          config: { dir: "" },
+          configFiles: { dir: "" },
         }),
       ),
     ).toBe(true);
   });
 
-  test("rejects non-string config.server", () => {
-    // Given config.server as a number,
+  test("rejects non-string configFiles.server", () => {
+    // Given configFiles.server as a number,
     // when decoded,
     // then report a schema failure.
     expect(
       Result.isFailure(
         Schema.decodeUnknownResult(SDK.ServiceConfigInput)({
           type: "mysql",
-          config: { server: 1 },
+          configFiles: { server: 1 },
         }),
       ),
     ).toBe(true);

@@ -61,7 +61,7 @@ lando start
 lando composer install
 ```
 
-`lando start` creates `.env` from `.env.example` when the checkout has none. If you already have a `.env`, Lando keeps every line in it and adds [its settings block](../services/dotenv-files.mdx) at the end. Later lines win, so the block's `DB_CONNECTION=sqlite` replaces a `DB_CONNECTION` line of your own. If your site runs on MySQL or PostgreSQL, pass `--answer=database=mariadb:11.4` or `--answer=database=postgres:16` to `init` instead, as in [the Laravel recipe guide](./laravel-workflow.mdx). `composer install` also republishes the control panel assets to `public/vendor/statamic`.
+`lando start` creates `.env` from `.env.example` when the checkout has none. If you already have a `.env`, Lando keeps every line in it and adds [its settings block](../services/dotenv-files.mdx) at the end. Later lines win, so the block's `DB_CONNECTION=sqlite` replaces a `DB_CONNECTION` line of your own. If your site runs on MySQL or PostgreSQL, pass `--answer=database=mariadb:11.4` or `--answer=database=postgres:18` to `init` instead, as in [the Laravel recipe guide](./laravel-workflow.mdx). `composer install` also republishes the control panel assets to `public/vendor/statamic`.
 
 Open `.env`. A `.env` copied from Statamic's `.env.example` has an empty `APP_KEY=` line. If yours does too, generate a key:
 
@@ -142,7 +142,7 @@ Open the URL `lando info` prints, then add `/cp` and sign in with an account fro
     </Step>
     <Hidden reason="Stand in for a fresh clone of a site repository created from the starter: delete everything Statamic's gitignore rules keep out of it, including the prebuilt public/build, keep a local .env with a blank key and a setting of its own, and destroy the app so its package storage starts empty">
       <Step name="fresh-clone">
-        <Run command={`lando exec node -- sh -c 'git init -q && git -c "safe.directory=*" clean -ffdXq -e "!/node_modules" && rm -rf .git'`} />
+        <Run command={`lando exec node -- sh -c 'git init -q && git clean -ffdXq -e "!/node_modules" && rm -rf .git'`} />
         <Verify command={`lando exec node -- sh -c 'test ! -e vendor && test ! -e public/vendor/statamic && test ! -e public/build && test ! -e .env && test ! -e database/database.sqlite && test -f users/admin@example.com.yaml'`} />
         <Run command={`lando exec node -- sh -c "sed 's/^APP_NAME=.*/APP_NAME=Kept-by-Lando/' .env.example > .env"`} />
         <Run command="lando destroy -y --purge" />

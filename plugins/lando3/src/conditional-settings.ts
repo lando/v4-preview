@@ -119,7 +119,6 @@ export const withoutServices = (
             ] as const,
           ];
     }),
-    proxy: Object.entries(withoutKeys(mapping(settings.proxy), services)),
     tooling: Object.entries(mapping(settings.tooling)).filter(
       ([name, task]) =>
         !isPlainRecord(task) ||
@@ -244,7 +243,6 @@ export const conditionalSettings = (authored: V4Wire, recipe: Definitions): Cond
   });
 
   const sections: Record<string, V4Wire> = {
-    proxy: move("proxy", (name) => services.get(name)),
     tooling: move("tooling", (name, task) => {
       if (!isPlainRecord(task)) return undefined;
       const needs = needed(taskTargets(task), () => ["tooling", name]);

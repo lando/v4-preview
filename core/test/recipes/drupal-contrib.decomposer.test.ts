@@ -84,7 +84,7 @@ describe("drupal-contrib decomposition", () => {
       tooling: Record<string, Record<string, unknown>>;
     };
     expect(config).toEqual({
-      runtime: 4,
+      lando: "^4",
       primary: "appserver",
       events: { "post-start": [{ task: "drupal-contrib-sync" }] },
       services: {
@@ -107,7 +107,7 @@ describe("drupal-contrib decomposition", () => {
           allowOverride: true,
           uploadDirs: ["sites/*/files"],
           port: 80,
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+          routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
         },
         database: { type: "{{ recipe.database }}" },
         chrome: chromeService,
@@ -161,7 +161,7 @@ describe("drupal-contrib decomposition", () => {
       backend: "appserver",
       webroot: "/app/web",
       uploadDirs: ["sites/*/files"],
-      routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+      routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
       appMount: { target: contribAppMount },
       mounts: ["site:/app:ro"],
     });

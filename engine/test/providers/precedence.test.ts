@@ -134,7 +134,7 @@ describe("readProviderEnvVar", () => {
     expect(String(value)).toBe("podman");
   });
 
-  test("does NOT read LANDO_DEFAULT_PROVIDER_ID (that is the config-overlay env)", () => {
-    expect(readProviderEnvVar({ LANDO_DEFAULT_PROVIDER_ID: "podman" })).toBeUndefined();
+  test("does not read the config overlay variable for defaultProvider", () => {
+    expect(readProviderEnvVar({ LANDO_CONFIG__DEFAULT_PROVIDER: "podman" })).toBeUndefined();
   });
 });

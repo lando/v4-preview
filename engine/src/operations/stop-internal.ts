@@ -33,15 +33,16 @@ import {
   type StateStore,
 } from "@lando/sdk/services";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { DateTime, Effect, Option } from "effect";
+import { DateTime, Effect, Exit, Option } from "effect";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
+import { STOP_EVENTS, askAboutEventSteps } from "../project-approval/plan-exposure.ts";
 import { acceleratedStartStopError } from "./accelerated-start-disposal.ts";
 import { resolvePendingAcceleratedStart } from "./accelerated-start-journal.ts";
 import { recordedSessionInventory } from "./accelerated-start-resume.ts";
 import { cleanupAppWorkers } from "./destroy-provider.ts";
 import { publishAndRunAppEvent, publishAndRunPostAppEvent, runAppInitEvents } from "./events.ts";
-import { hasStopFileSyncCoverage, terminateFileSyncSessions } from "./file-sync.ts";
+import { hasStopFileSyncCoverage, readyFileSyncTargets, terminateFileSyncSessions } from "./file-sync.ts";
 import { acquireFileSyncEngine } from "./file-sync-acquire.ts";
 import { fileSyncBundle } from "./file-sync-bundle.ts";
 import { type PreparedLandofileEventPlan, resolveLandofileEventPlan } from "./landofile-events.ts";
@@ -277,9 +278,14 @@ export const runStopPlan = Effect.fnUntraced(function* (
   } = plan;
   const quiesceRetained = provider.quiesceRetainedFileSync;
   const retainedWriters = plan.kind === "running" ? plan.retainedWriters : undefined;
-  // Windows still removes the retained writers of an unfinished accelerated start before stopping.
+  // Windows still removes the retained writers of an unfinished accelerated start before stopping, unless
+  // a session already failed: the drain below refuses then, and the containers must outlive that refusal.
   let retainedRemoved: readonly ContainerBringDownReceipt[] = [];
-  if (retainedWriters !== undefined && quiesceRetained !== undefined) {
+  if (
+    retainedWriters !== undefined &&
+    quiesceRetained !== undefined &&
+    sessions.every(({ status }) => status !== "errored")
+  ) {
     const before = yield* provider.list({ app: teardownPlan.id, includeUnplanned: true });
     yield* quiesceRetained(retainedWriters);
     retainedRemoved = before.flatMap((row) =>
@@ -331,6 +337,8 @@ export const runStopPlan = Effect.fnUntraced(function* (
         );
   const servicesStopped = servicesTakenDown(receipts);
 
+  if (plan.kind === "running" && appliedFileSync.status === "accelerated" && sessions.length > 0)
+    yield* readyFileSyncTargets(provider, teardownPlan);
   if (
     appliedFileSync.status === "accelerated" &&
     Option.isSome(maybeFileSync) &&
@@ -358,6 +366,16 @@ export const runStopPlan = Effect.fnUntraced(function* (
   };
 });
 
+export interface StoppedRuntime {
+  readonly result: StopAppResult;
+  readonly plan: AppPlanBase;
+  /**
+   * How the steps after the app went down ended. The caller raises a failure once it has finished its
+   * own part of the stop.
+   */
+  readonly completion?: Exit.Exit<void, SdkStopAppError>;
+}
+
 /** Stop phase under the caller's app lock. */
 export const stopAppWithPlanUnlocked = Effect.fnUntraced(function* <E>(
   target: ResolvedAppTarget,
@@ -373,11 +391,7 @@ export const stopAppWithPlanUnlocked = Effect.fnUntraced(function* <E>(
      */
     readonly eventTarget?: ResolvedAppTarget;
   },
-): Effect.fn.Return<
-  { readonly result: StopAppResult; readonly plan: AppPlanBase },
-  SdkStopAppError | E,
-  StopAppServices
-> {
+): Effect.fn.Return<StoppedRuntime, SdkStopAppError | E, StopAppServices> {
   const events = yield* EventService;
   const plan = target.plan;
   const ref = target.app;
@@ -394,7 +408,10 @@ export const stopAppWithPlanUnlocked = Effect.fnUntraced(function* <E>(
       ? yield* idleStopEventPlan(resolvedEvents.plan, runInitEvents)
       : resolvedEvents.plan;
 
-  if (runInitEvents) yield* runAppInitEvents(eventPlan);
+  if (runInitEvents) {
+    yield* askAboutEventSteps(eventPlan, STOP_EVENTS);
+    yield* runAppInitEvents(eventPlan);
+  }
 
   yield* events.publish(
     PreAppStopEvent.make({
@@ -439,28 +456,33 @@ export const stopAppWithPlanUnlocked = Effect.fnUntraced(function* <E>(
   });
   const { servicesStopped, containers: receipts, shutdownObservations } = stopped;
 
-  for (const service of services) {
-    yield* events.publish(
-      PostServiceStopEvent.make({
-        eventName: "post-service-stop",
-        appRef: ref,
-        serviceName: service.name,
-        providerId: plan.provider,
-        timestamp: now(),
-      }),
-    );
-  }
+  const completion = yield* Effect.exit(
+    Effect.gen(function* () {
+      for (const service of services) {
+        yield* events.publish(
+          PostServiceStopEvent.make({
+            eventName: "post-service-stop",
+            appRef: ref,
+            serviceName: service.name,
+            providerId: plan.provider,
+            timestamp: now(),
+          }),
+        );
+      }
 
-  yield* events.publish(
-    PostAppStopEvent.make({
-      eventName: "post-app-stop",
-      appRef: ref,
-      providerId: plan.provider,
-      timestamp: now(),
+      yield* events.publish(
+        PostAppStopEvent.make({
+          eventName: "post-app-stop",
+          appRef: ref,
+          providerId: plan.provider,
+          timestamp: now(),
+        }),
+      );
+      const postStop = PostStopEvent.make({ _tag: "post-stop", scope: "app", app: ref, timestamp: now() });
+      return yield* publishAndRunPostAppEvent(eventPlan, "post-stop", postStop);
     }),
   );
-  const postStop = PostStopEvent.make({ _tag: "post-stop", scope: "app", app: ref, timestamp: now() });
-  const failedPostEvent = yield* publishAndRunPostAppEvent(eventPlan, "post-stop", postStop);
+  if (Exit.hasInterrupts(completion)) yield* completion;
 
   return {
     result: {
@@ -469,9 +491,10 @@ export const stopAppWithPlanUnlocked = Effect.fnUntraced(function* <E>(
       outcome: servicesStopped.length > 0 ? "stopped" : "unchanged",
       servicesStopped,
       ...(receipts === undefined ? {} : { containers: receipts }),
-      landofileEvents: failedPostEvent ?? landofileEvents,
+      landofileEvents: (Exit.isSuccess(completion) ? completion.value : undefined) ?? landofileEvents,
       ...(shutdownObservations === undefined ? {} : { shutdownObservations }),
     },
     plan,
+    completion: Exit.asVoid(completion),
   };
 });

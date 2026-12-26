@@ -7,7 +7,7 @@
  * the flag default. Lando 3 asked only while the option had no value, so an
  * option with a default never asked and gets no prompt.
  */
-import { isSecretEnvName } from "@lando/sdk/secrets";
+import { isSecretInputName } from "@lando/sdk/secrets";
 import type { ClaimReporter } from "./claims.ts";
 import type { Lando3Path } from "./contract.ts";
 import { hasPlainObjectPrototype } from "./lowering-contract.ts";
@@ -122,7 +122,7 @@ export const readQuestion = (
   }
   return {
     // Lando 4 protects a secret-looking flag name whatever the question type, and masks its question.
-    kind: boolean || asked === "confirm" ? "confirm" : isSecretEnvName(name) ? "secret" : asked,
+    kind: boolean || asked === "confirm" ? "confirm" : isSecretInputName(name) ? "secret" : asked,
     interactive,
     weight: typeof interactive.weight === "number" ? interactive.weight : 0,
   };

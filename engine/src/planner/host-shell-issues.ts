@@ -1,4 +1,5 @@
 import { routeUrlSiteError } from "@lando/landofile/compiled-sites";
+import { isInactiveEventStep } from "@lando/landofile/host-code";
 import type { LandofileProvenance } from "@lando/landofile/provenance";
 import { normalizeToolingTask } from "@lando/landofile/tooling-normalize";
 import { getLandofileValueSource, landofileValidationError, pathsOverlap } from "@lando/landofile/validation";
@@ -20,7 +21,7 @@ import {
 import { compileEventStepLeaf } from "../tooling/step-compiler.ts";
 import type { EffectiveTooling } from "./effective-tooling.ts";
 import { RESERVED_EVENT_NAMES } from "./event-names.ts";
-import { bracketDisabled, neverRuns } from "./event-step-reach.ts";
+import { bracketDisabled } from "./event-step-reach.ts";
 import { pathIsBlocked } from "./landofile-scopes.ts";
 import type { PlannerIssue } from "./resolved-validation.ts";
 import { enabledToolingEntries } from "./tooling-composition.ts";
@@ -113,7 +114,7 @@ export const hostEventCommands = (
 ): ReadonlyArray<HostCommand> =>
   Object.entries(events).flatMap(([name, steps]) =>
     (bracketDisabled(tasks, name) ? [] : (steps ?? [])).flatMap((step, index) => {
-      if (neverRuns(step)) return [];
+      if (isInactiveEventStep(step)) return [];
       const leaf = compileEventStepLeaf(step, index);
       if (typeof step === "string" || leaf.kind !== "cmd" || leaf.service !== ":host") return [];
       const path = [root, name, index, "cmd" in step && step.cmd !== undefined ? "cmd" : "defer"];

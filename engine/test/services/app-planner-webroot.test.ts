@@ -19,8 +19,7 @@ const APP_ROOT = process.cwd();
 const plan = (service: typeof ServiceConfig.Encoded) => {
   const landofile = Schema.decodeUnknownSync(LandofileShape)({
     name: "webroot-contract",
-    runtime: 4,
-    services: { web: { home: false, certs: false, ...service } },
+    services: { web: { home: false, tls: { cert: false }, ...service } },
   });
   return Effect.gen(function* () {
     const compiled = yield* compileTestLandofile(landofile, APP_ROOT);

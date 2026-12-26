@@ -3,22 +3,22 @@ import { LandofileShape, PortablePath, ServiceName } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 
 import {
-  MYSQL_CATALOG_SOCKET,
   MYSQL_CONFIG_TARGET,
   MYSQL_FEATURE_ID,
+  MYSQL_IMAGE_SOCKET,
   mysqlServiceFeature,
   mysqlServiceType,
 } from "../src/services/mysql.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
 import { nativeListenPortSuite } from "./support/listen-port.ts";
-import { planMysqlApp } from "./support/mysql-planner.ts";
+import { CHECKED_MYSQLD_LAUNCHER, planMysqlApp } from "./support/mysql-planner.ts";
 
 nativeListenPortSuite({
   serviceType: mysqlServiceType,
   variable: "MYSQL_TCP_PORT",
   defaultPort: 3306,
-  serverCommand: "mysqld",
-  idleCommand: ["mysqld", `--socket=${MYSQL_CATALOG_SOCKET}`, "--skip-log-bin"],
+  optionFileLauncher: CHECKED_MYSQLD_LAUNCHER,
+  idleCommand: ["mysqld", `--socket=${MYSQL_IMAGE_SOCKET}`, "--skip-log-bin"],
   reservedPorts: [33060],
 });
 
@@ -193,11 +193,11 @@ describe("mysql ServiceType", () => {
     });
   });
 
-  test("mounts config.server read-only and leaves its server flags, including binary logging, to the file", async () => {
+  test("mounts configFiles.server read-only and leaves its server flags, including binary logging, to the file", async () => {
     const baseline = await planMysqlService({ type: "mysql" });
     const plan = await planMysqlService({
       type: "mysql",
-      config: { server: "config/my.cnf" },
+      configFiles: { server: "config/my.cnf" },
     });
 
     expect(plan.mounts.filter((mount) => mount.type !== "volume")).toEqual([
@@ -212,11 +212,20 @@ describe("mysql ServiceType", () => {
       },
     ]);
     expect(String(MYSQL_CONFIG_TARGET)).toBe("/etc/mysql/my.cnf");
-    expect(plan.command).toEqual(["mysqld", "--port=3306"]);
+    expect(plan.command).toEqual([...CHECKED_MYSQLD_LAUNCHER, "--port=3306"]);
     expect(plan.entrypoint).toEqual(baseline.entrypoint);
   });
 
-  test("omits the server config mount when config.server is absent", async () => {
+  test("checks configFiles.server options first on any official tag, but not on a custom image", async () => {
+    const configFiles = { server: "config/my.cnf" };
+    const pinned = await planMysqlService({ type: "mysql", image: "mysql:8.0.36", configFiles });
+    const custom = await planMysqlService({ type: "mysql", image: "example/mysql:8", configFiles });
+
+    expect(pinned.command).toEqual([...CHECKED_MYSQLD_LAUNCHER, "--port=3306"]);
+    expect(custom.command).toEqual(["mysqld", "--port=3306"]);
+  });
+
+  test("omits the server config mount when configFiles.server is absent", async () => {
     const plan = await planMysqlService({ type: "mysql" });
 
     expect(plan.mounts.filter((mount) => mount.type !== "volume")).toEqual([]);
@@ -224,12 +233,12 @@ describe("mysql ServiceType", () => {
     expect(plan.entrypoint).toBeUndefined();
   });
 
-  test("leaves binary logging flags to config.server and lets later extraArgs override the default", async () => {
+  test("leaves binary logging flags to configFiles.server and lets later extraArgs override the default", async () => {
     const db = ServiceName.make("db");
     const defaultPlan = await planMysqlApp({ [db]: { type: "mysql:8.4" } });
     expect(defaultPlan.services[db]?.command).toEqual([
       "mysqld",
-      `--socket=${MYSQL_CATALOG_SOCKET}`,
+      `--socket=${MYSQL_IMAGE_SOCKET}`,
       "--skip-log-bin",
     ]);
 
@@ -237,9 +246,9 @@ describe("mysql ServiceType", () => {
       [db]: { type: "mysql", extraArgs: ["--log-bin"] },
     });
     expect(extraArgsPlan.services[db]?.command).toEqual([
-      "mysqld",
+      ...CHECKED_MYSQLD_LAUNCHER,
       "--port=3306",
-      `--socket=${MYSQL_CATALOG_SOCKET}`,
+      `--socket=${MYSQL_IMAGE_SOCKET}`,
       "--skip-log-bin",
       "--log-bin",
     ]);

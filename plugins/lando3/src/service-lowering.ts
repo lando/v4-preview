@@ -1,5 +1,6 @@
 import {
   isLegacyTagged,
+  isMergeDirective,
   isPlainRecord,
   landofileLayerRank,
   mergeLandofiles,
@@ -27,6 +28,8 @@ import { reviewEarlierFiles } from "./earlier-files.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
 import { withoutUnsetSections } from "./empty-sections.ts";
 import {
+  DEFAULT_HOSTNAME,
+  addressesOf,
   followUrl,
   moveToFrontend,
   movedDefaultRoute,
@@ -64,7 +67,6 @@ import { withHomeIntent } from "./lower-runtime-intent.ts";
 import { lowerTooling } from "./lower-tooling.ts";
 import { lowerTopLevel } from "./lower-top-level.ts";
 import {
-  type FrontendMounts,
   type LoweringPatch,
   type ServiceLoweringContext,
   type V4Wire,
@@ -74,7 +76,13 @@ import {
   mapping,
   mergePatches,
 } from "./lowering-contract.ts";
-import { type DocumentLoweringContext, isLando3Default, list, makeReport } from "./lowering-report.ts";
+import {
+  type DocumentLoweringContext,
+  type Report,
+  isLando3Default,
+  list,
+  makeReport,
+} from "./lowering-report.ts";
 import { decodeLando3Landofile } from "./model.ts";
 import { slugifyAppName } from "./naming.ts";
 import {
@@ -88,11 +96,18 @@ import {
   reportCompanions,
   withoutFrontendVia,
 } from "./nginx-companion.ts";
-import { withoutApacheSettings, withoutUnusedSetting } from "./recipe-conflicts.ts";
-import type { RecipePrefixFacts } from "./recipe-prefix-facts.ts";
+import {
+  withOwnApacheSite,
+  withoutApacheSettings,
+  withoutPhpImageSettings,
+  withoutUnusedSetting,
+} from "./recipe-conflicts.ts";
+import { type RecipePrefixFacts, isDefaultRoute } from "./recipe-prefix-facts.ts";
+import { phpSettingsMount, replacesImage } from "./service-config-mount.ts";
 import { droppedServiceKey, needsReviewServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
 import { lando4Text } from "./source-text.ts";
 import { absoluteWebroot, keepsAppInContainer, refusesWebroot, unmountedWebroot } from "./unmounted-app.ts";
+import { withRoutes, withoutCliRoutes } from "./written-routes.ts";
 
 export interface LoweredServicePrefix {
   readonly targetLayer: LandofileLayer;
@@ -161,6 +176,10 @@ const withEarlierLists = (
   const isDefaultHost = equal(earlier?.hosts, ["database"]) && !isHostWritten;
   const joinedLists = Object.entries(patch).flatMap(([key, value]) => {
     const held = earlier?.[key];
+    if (key === "depends_on" && isPlainRecord(value) && Array.isArray(held)) {
+      const started = held.map((name) => [String(name), { condition: "service_started" }]);
+      return [[key, { ...Object.fromEntries(started), ...value }] as const];
+    }
     if (
       !Array.isArray(value) ||
       !Array.isArray(held) ||
@@ -204,7 +223,26 @@ const staleSettings = (
   ctx: ServiceLoweringContext,
 ): readonly ConfigTranslateDiagnostic[] => {
   const { prepare } = mapping(established.build);
+  // The command conversion writes for a MEAN app without one.
+  const installsPackages = asList(established.command).some((word) =>
+    /^(?::node-install-run$|npm install && )/u.test(String(word)),
+  );
   return [
+    ...(established.command !== undefined &&
+    !installsPackages &&
+    patch.command !== undefined &&
+    !equal(established.command, patch.command) &&
+    ctx.occurrenceAt(["command"])?.keyPath[0] === "services" &&
+    ctx.occurrenceAt(["overrides", "command"]) === undefined
+      ? [
+          needsReviewServiceKey({
+            ctx,
+            relative: ["command"],
+            message: `This replaces the command of ${ctx.serviceName} in an earlier file. If that one was under overrides, it won over this in Lando 3. An earlier file already in Lando 4 form doesn't show whether it was.`,
+            remediation: `Then remove services.${ctx.serviceName}.command from this converted file.`,
+          }),
+        ]
+      : []),
     ...(patch.appMount === false &&
     established.appMount !== false &&
     Array.isArray(prepare) &&
@@ -221,8 +259,7 @@ const staleSettings = (
       : []),
     ...(patch.command !== undefined &&
     !/\b(?:npm|yarn|pnpm|bun)\b/u.test(JSON.stringify([patch.build, established.build])) &&
-    Array.isArray(established.command) &&
-    established.command.includes(":node-install-run")
+    installsPackages
       ? [
           needsReviewServiceKey({
             ctx,
@@ -325,6 +362,8 @@ export const lowerServiceViews = (
   );
   const removedBelow = new Set([...facts.values()].flatMap(({ services }) => [...services.keys()]));
   for (const name of establishedBelow?.services.keys() ?? []) removedBelow.delete(name);
+  // A later file can replace the image, so only the last view decides.
+  const finalServices = mapping(mapping(mergedToPlain(folded.at(-1)?.merged)).services);
   for (const view of folded) {
     const legacy = mergedToPlain(view.merged);
     const fallbackSourceId = view.sourceIds.at(-1);
@@ -345,7 +384,13 @@ export const lowerServiceViews = (
     const reporting = claimReporter(sections, report);
     const inherited = facts.get(view.targetLayer);
     const recipe = recipeAt(view);
-    const { companions, missing } = nginxCompanions(doc, recipe, report, elsewhere);
+    const { companions, missing } = nginxCompanions(
+      doc,
+      recipe,
+      report,
+      elsewhere,
+      (path) => provenance.occurrenceAt(path)?.sourceId === fallbackSourceId,
+    );
     const appserver = renamedAppserver(doc, recipe, report);
     const renames = new Map([...companions, ...appserver]);
     const tooling = lowerTooling(
@@ -378,7 +423,7 @@ export const lowerServiceViews = (
     );
     const movedTasks = new Map(renamedTasks);
     const tasks: Record<string, V4Wire | false> = Object.fromEntries(
-      Object.entries(renameTasks(tooling.tooling, renames)).map(([name, written]) => {
+      Object.entries(renameTasks(tooling.tooling, renames, missing)).map(([name, written]) => {
         if (written === false) return [name, written];
         const task = withEarlierSteps(written, movedTasks.get(name) ?? establishedBelow?.tasks.get(name));
         const flags = Object.keys(mapping(establishedBelow?.tasks.get(name)?.flags));
@@ -404,9 +449,10 @@ export const lowerServiceViews = (
     }
     if (
       renamesAppserver &&
-      [establishedBelow?.services.has("appserver"), establishedBelow?.proxy.appserver !== undefined].includes(
-        true,
-      )
+      [
+        establishedBelow?.services.has("appserver"),
+        establishedBelow?.ownRoutes.appserver !== undefined,
+      ].includes(true)
     )
       report(
         "unsupported",
@@ -452,7 +498,6 @@ export const lowerServiceViews = (
     const unknownKeys = decodeLando3Landofile(doc).ignoredKeys;
     const appSlug = slugifyAppName(typeof doc.name === "string" ? doc.name : "app");
     const services = new Map<string, V4Wire>();
-    const frontendMounts: FrontendMounts[] = [];
     const webroots = new Map<string, unknown>();
     // A companion's overrides apply to the nginx service the PHP service generates, so they go last.
     const authoredServices = Object.entries(authored).sort(
@@ -460,7 +505,7 @@ export const lowerServiceViews = (
     );
     const isReachedBelow = (name: string) => {
       const service = establishedBelow?.services.get(name);
-      const routed = routedPorts(undefined, [service?.routes, establishedBelow?.proxy[name]]);
+      const routed = routedPorts(undefined, [service?.routes, establishedBelow?.ownRoutes[name]]);
       // A route that names its port says nothing about the others.
       if (routed.size > 0) return routed.has(undefined);
       return (
@@ -523,10 +568,11 @@ export const lowerServiceViews = (
         ...(frontend === undefined ? {} : { inheritedNginxFrontend: frontend }),
         routedPorts: routedPorts(mapping(doc.proxy)[legacyName], [
           (inheritedService ?? recipe?.services.get(serviceName))?.routes,
-          inherited?.proxy[serviceName],
+          inherited?.ownRoutes[serviceName],
         ]),
         isReachedBelow: isReachedBelow(serviceName),
         isUsedByOthers: isUsedByOthers(legacyName, authored),
+        hasOwnImage: replacesImage(finalServices[legacyName], inheritedService),
         appSlug,
         keyPath: ["services", legacyName],
         fallbackSourceId,
@@ -641,7 +687,6 @@ export const lowerServiceViews = (
         isSameFolder(known?.services.get(webServer)?.webroot, known?.services.get(serviceName)?.webroot)
       )
         webroots.set(webServer, patch.webroot);
-      frontendMounts.push(...(lowered.frontendMounts ?? []));
       topLevel = mergeLandofiles([topLevel, lowered.topLevel ?? {}]);
       for (const [name, generated] of Object.entries(lowered.companions ?? {})) {
         if (Object.hasOwn(authored, name)) {
@@ -666,13 +711,6 @@ export const lowerServiceViews = (
           underTasks(moved.tasks);
         }
       }
-    }
-    for (const { service, mounts } of frontendMounts) {
-      const patch = services.get(service) ?? {};
-      services.set(service, {
-        ...patch,
-        mounts: [...(Array.isArray(patch.mounts) ? patch.mounts : []), ...mounts],
-      });
     }
     for (const [service, webroot] of webroots) services.set(service, { webroot, ...services.get(service) });
     const below = (name: string) => inherited?.services.get(name) ?? recipe?.services.get(name) ?? {};
@@ -760,6 +798,32 @@ export const lowerServiceViews = (
         settled.remediation,
       );
     }
+    /** Services whose own command could answer at the recipe's address, which via: cli has no place for. */
+    const withoutAddress = new Set<string>();
+    for (const [name, patch, held] of affected()) {
+      const inherited = { ...below(name), ...held };
+      const { php } = mapping(established.get(name)?.configFiles);
+      const written = [name, "config", "php"];
+      // Beside an image of the app's own both are mounts, so nothing else compares them.
+      if (
+        php !== undefined &&
+        asList(patch.mounts).some((mount) => {
+          const { source, target } = mapping(mount);
+          return target === phpSettingsMount(String(php)).target && source !== php;
+        }) &&
+        provenance.occurrenceAt(["services", ...written])?.keyPath[0] === "config"
+      )
+        report(
+          "needs-review",
+          ["services", ...written],
+          `An earlier file already sets services.${name}.configFiles.php, and this value now replaces it. Lando 3 kept the earlier value unless it came from config too.`,
+          `If the earlier value should win, use ${php} as the source of this mount in services.${name}.mounts.`,
+        );
+      for (const settle of [withoutPhpImageSettings, withOwnApacheSite]) {
+        const settled = settle(services.get(name) ?? patch, inherited);
+        if (settled !== undefined) services.set(name, settled);
+      }
+    }
     for (const [name, patch, held] of affected()) {
       const plain = withoutApacheSettings({ ...held, ...patch }, below(name));
       if (plain === undefined) continue;
@@ -768,13 +832,7 @@ export const lowerServiceViews = (
         ...patch,
       });
       if ((patch.via ?? below(name).via) === "cli") {
-        if (patch.command !== undefined && plain.routes !== undefined)
-          report(
-            "needs-review",
-            ["services", name, "via"],
-            `Lando 4 gives ${name} no address with via: cli, so the recipe's was removed.`,
-            `If the command serves pages, add the address and its port under proxy.${name}, for example app.lndo.site:80.`,
-          );
+        if (patch.command !== undefined && plain.routes !== undefined) withoutAddress.add(name);
         continue;
       }
       const written = [
@@ -799,30 +857,40 @@ export const lowerServiceViews = (
       ...(inherited?.services ?? []),
     ]);
     const unroutable = unroutablePort({ authored: services, external, serviceFacts });
-    const lowered = renameRoutes(
-      lowerProxy(doc.proxy, reporting, (name) => unroutable(renames.get(name) ?? name)).fragment,
-      renames,
-    );
+    const proxy = lowerProxy(doc.proxy, reporting, (name) => unroutable(renames.get(name) ?? name));
     const converted = new Map(
       [...(recipe?.services.keys() ?? []), ...(inherited?.services.keys() ?? []), ...services.keys()].map(
         (name) => [name, { ...below(name), ...services.get(name) }],
       ),
     );
-    const proxy = routesToFrontend(mapping(lowered.proxy), {
+    /** For the routes of a service, whichever name the app's `proxy` has them under. */
+    const reportRoutes: Report = (kind, path, ...text) => {
+      const [section, name = ""] = path;
+      const { backend = name } = converted.get(String(name)) ?? {};
+      const names = [name, String(backend)].flatMap((known) => [
+        known,
+        ...[...renames].flatMap(([legacy, target]) => (target === known ? [legacy] : [])),
+      ]);
+      const place = names
+        .map((known) => ["proxy", known])
+        .find((known) => section === "proxy" && provenance.occurrenceAt(known) !== undefined);
+      report(kind, place ?? path, ...text);
+    };
+    const routed = routesToFrontend(renameRoutes(proxy.routes, renames), {
       services: converted,
       established: establishedBelow,
-      onReplaced: (name, routes) => report("needs-review", ["proxy", name], ...sharedAddress(name, routes)),
+      onReplaced: (name, routes) =>
+        reportRoutes("needs-review", ["proxy", name], ...sharedAddress(name, routes)),
       onMove: (from, target) =>
-        report(
+        reportRoutes(
           "rewritten",
           ["proxy", from],
           `${target} answers HTTP for ${from} in Lando 4, so these routes go there.`,
           `Add new routes to ${target}, not ${from}.`,
         ),
     });
-    const routing = Object.keys(proxy).length === 0 ? lowered : { ...lowered, proxy };
     if (entries.length > 0) diagnostics.push(...sections.residuals([], unknownKeys));
-    const movedRoute = movedDefaultRoute(mapping(routing.proxy), appSlug, inherited ?? recipe, services);
+    const movedRoute = movedDefaultRoute(routed, appSlug, inherited ?? recipe, services);
     if (movedRoute !== undefined) {
       const { from, to: target } = movedRoute;
       const { environment, routes: generated, ...own } = services.get(from) ?? {};
@@ -846,11 +914,11 @@ export const lowerServiceViews = (
         for (const [name, task] of Object.entries(tasks))
           if (task !== false) tasks[name] = { ...task, ...followUrl(task, from, target) };
       }
-      report(
+      reportRoutes(
         "needs-review",
         ["proxy", target],
         `${target} now answers the app's default address. The recipe gave it to ${from} too, and Lando 4 sends an address to one service.`,
-        `To send it to ${from} instead, give ${target} another hostname under proxy.`,
+        `To send it to ${from} instead, give ${target} another hostname under services.${target}.routes.`,
       );
     }
     const defaultService = defaultEventService(eventInput);
@@ -935,13 +1003,20 @@ export const lowerServiceViews = (
         fallback: defaultService,
         all: [service],
       }).includes(service);
-    for (const [name, patch] of services) {
+    for (const [name, patch] of affected()) {
       const oldType = kept.has(name) ? below(name).type : (established.get(name)?.type ?? below(name).type);
       const removed = leftBehind(
         { ...below(name), type: oldType },
-        { type: patch.type ?? below(name).type, listenerPort: listenerPort(typeId(oldType)) },
+        {
+          type: patch.type ?? below(name).type,
+          configFiles: patch.configFiles,
+          listenerPort: listenerPort(typeId(oldType)),
+        },
       );
-      if (Object.keys(removed).length > 0) services.set(name, { ...removed, ...patch });
+      if (Object.keys(removed).length > 0) {
+        const { configFiles = patch.configFiles } = removed;
+        services.set(name, { ...removed, ...patch, ...(configFiles === undefined ? {} : { configFiles }) });
+      }
     }
     const world: Lando3World = {
       recipe: typeof recipeName === "string" ? recipeName : recipeBelow,
@@ -1101,7 +1176,7 @@ export const lowerServiceViews = (
     const followed = followChangedServices({
       services,
       tasks,
-      proxy: mapping(routing.proxy),
+      routes: routed,
       events,
       eventsBelow: renameEvents(establishedBelow?.establishedEvents ?? {}, newNames),
       names: [...converted.keys()],
@@ -1118,23 +1193,98 @@ export const lowerServiceViews = (
       isRemovedBelow: (name) => removedBelow.has(name) && !converted.has(name),
       isReachedBelow,
       tasksBelow: new Map([...(recipe?.tasks ?? []), ...(inherited?.tasks ?? [])]),
-      routesBelow: establishedBelow?.proxy ?? {},
+      routesBelow: establishedBelow?.ownRoutes ?? {},
       slug: appSlug,
       serviceFacts,
-      report,
+      report: reportRoutes,
       reportUnsettled: makeReport(provenance, undecided),
-      settingOf: (name, ...keys) =>
-        [["services", legacyOf(name), ...keys], ["services", legacyOf(name)], ["config"], ["recipe"]].find(
-          (path) => provenance.occurrenceAt(path) !== undefined,
-        ) ?? ["services", legacyOf(name)],
+      settingOf: (name, ...keys) => {
+        const written = [...companions].find(([, companion]) => companion === name)?.[0] ?? legacyOf(name);
+        return (
+          [["services", written, ...keys], ["services", written], ["config"], ["recipe"]].find(
+            (path) => provenance.occurrenceAt(path) !== undefined,
+          ) ?? ["services", written]
+        );
+      },
     });
     // Both read the ports that joining the files' settings left on a service.
-    const { proxy: _proxy, ...unrouted } = routing;
-    const settled =
-      Object.keys(followed.proxy).length === 0 ? unrouted : { ...unrouted, proxy: followed.proxy };
-    declareHttpListeners(settled, services, report, { external, serviceFacts });
-    bindPortlessRouteDefaults(settled, services, report, { serviceFacts, external });
+    declareHttpListeners(followed.routes, services, reportRoutes, { external, serviceFacts });
+    bindPortlessRouteDefaults(followed.routes, services, reportRoutes, { serviceFacts, external });
+    const ownRoutes = new Map(Object.entries(followed.routes));
+    for (const name of new Set([...ownRoutes.keys(), ...services.keys()])) {
+      const addresses = asList(below(name).routes).filter(isDefaultRoute);
+      const hasAddressElsewhere = [...converted.keys()].some(
+        (other) =>
+          other !== name &&
+          !followed.removed.has(other) &&
+          asList(mergeService(below(other), services.get(other) ?? {}).routes).some(isDefaultRoute),
+      );
+      // With via: cli an earlier file has no place for the recipe's address, and it went with the recipe's nginx.
+      const isMissing =
+        name === "appserver" &&
+        (recipe !== undefined || inherited?.recipeId !== undefined) &&
+        addresses.length === 0 &&
+        !hasAddressElsewhere;
+      const settled = withoutCliRoutes(name, mergeService(below(name), services.get(name) ?? {}), {
+        below: inherited?.ownRoutes[name],
+        own: ownRoutes.get(name),
+        recipeAddress: isMissing || addresses.length > 0 ? `${appSlug}.lndo.site` : undefined,
+      });
+      if (settled === undefined) continue;
+      if (settled.patch === undefined)
+        ownRoutes.set(name, inherited?.ownRoutes[name] === undefined ? undefined : reset());
+      else {
+        const { routes, ...own } = services.get(name) ?? {};
+        // Lando 3 sent the recipe's address to the command too. The app can have the same one of its own.
+        const kept = !settled.keepsRecipeAddress
+          ? routes
+          : isMissing
+            ? [{ hostname: DEFAULT_HOSTNAME }]
+            : undefined;
+        services.set(name, { ...own, ...settled.patch, ...(kept === undefined ? {} : { routes: kept }) });
+        withoutAddress.delete(name);
+      }
+      report(
+        "needs-review",
+        [
+          ["services", legacyOf(name), "via"],
+          ["services", legacyOf(name)],
+          ["proxy", legacyOf(name)],
+        ].find((path) => provenance.occurrenceAt(path) !== undefined) ?? ["recipe"],
+        settled.message,
+        settled.remediation,
+      );
+    }
+    for (const name of withoutAddress)
+      makeReport(provenance, undecided)(
+        "needs-review",
+        ["services", name, "via"],
+        `Lando 4 gives ${name} no address with via: cli, so the recipe's was removed.`,
+        `If the command serves pages, set services.${name}.via to apache and services.${name}.port to its port, and add the address to services.${name}.routes.`,
+      );
     const primary = lowerPrimary(primaryClaims, services, report);
+    // A recipe may supply the service, so a routed name need not be written here.
+    for (const name of new Set([...ownRoutes.keys(), ...services.keys()])) {
+      const routes = ownRoutes.get(name);
+      // A changed default address replaces the whole list, so it takes the routes from the files below along.
+      if (routes === undefined && !isMergeDirective(services.get(name)?.routes)) continue;
+      if (missing.has(name) || followed.removed.has(name)) continue;
+      const known =
+        services.has(name) || inherited?.services.has(name) === true || recipe?.services.has(name);
+      if (known === true)
+        services.set(
+          name,
+          withRoutes(services.get(name) ?? {}, routes, below(name), inherited?.ownRoutes[name]),
+        );
+      // An authored service that could not convert already has its own diagnostic.
+      else if (!Object.hasOwn(authored, legacyOf(name)) || isAuthoredAway(name))
+        makeReport(provenance, undecided)(
+          "dropped",
+          ["proxy", legacyOf(name)],
+          `proxy.${legacyOf(name)} names a service this app does not define, so its routes lead nowhere: ${addressesOf(asList(routes))}.`,
+          "If the app needs these routes, add them to the routes of the service that serves them.",
+        );
+    }
     prefixes.push({
       targetLayer: view.targetLayer,
       sourceIds: view.sourceIds,
@@ -1156,7 +1306,7 @@ export const lowerServiceViews = (
               }),
           ...(Object.keys(tasks).length === 0 ? {} : { tooling: tasks }),
           ...(Object.keys(events).length === 0 ? {} : { events }),
-          ...settled,
+          ...proxy.fragment,
           ...topLevel,
           ...(primary === undefined ? {} : { primary }),
         },

@@ -8,25 +8,11 @@ import { lowerTypeOptions } from "./lower-type-options.ts";
 import {
   type LoweringPatch,
   type ServiceLoweringContext,
-  emptyPatch,
   hasPlainObjectPrototype,
   isInheritedServiceOverlay,
   mergePatches,
 } from "./lowering-contract.ts";
 import { missingImage, needsReviewServiceKey } from "./service-diagnostics.ts";
-
-/** Lando 4 takes an image of the app's own on `type: mysql` without a version, unlike on other databases. */
-const ownMysqlImage = (
-  { type }: Record<string, unknown>,
-  { id }: { readonly id: string },
-  overrides: LoweringPatch,
-  { inherited }: ServiceLoweringContext,
-): LoweringPatch =>
-  id === "mysql" &&
-  (type !== undefined || overrides.patch.image !== undefined) &&
-  typeof (overrides.patch.image ?? inherited?.image) === "string"
-    ? { patch: { type: "mysql" }, diagnostics: [] }
-    : emptyPatch;
 
 export const lowerCatalogService = (
   service: Record<string, unknown>,
@@ -72,8 +58,7 @@ export const lowerCatalogService = (
       return lowerListenPort(
         mergePatches(
           common,
-          ownMysqlImage(service, resolution, overrides, ctx),
-          lowerTypeOptions(resolution.id, options, ctx),
+          lowerTypeOptions(resolution.id, options, ctx, resolution.version),
           resolution.id === "php"
             ? lowerPhpOptions(options, ctx, resolution.version)
             : { patch: {}, diagnostics: [] },

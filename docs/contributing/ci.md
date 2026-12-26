@@ -36,7 +36,7 @@ Use only `pass`, `fail`, `not run`, `blocked`, or `not applicable` for outcomes.
 
 Keep host OS and architecture separate from the compile target: cross-compiling on Linux proves a target build, not native execution on that target. Portable static checks, builds, relocated-binary smoke, and scenario guides on all six targets do not establish full native unit-suite or live-provider coverage.
 
-Complete these mandatory per-PR review requirements, with a row for each platform where required. These are broader acceptance requirements, not a claim that every selected CI profile executes them. The [CI tier table](#choose-the-ci-tier) describes automation: ordinary PRs run static checks on Linux x64; `guides` and higher profiles add the Linux x64 build and Linux/Windows x64 guide scenarios; `runtime` and higher add unit shards and performance gates; `providers` adds live Linux x64 provider integration. In the merge queue and on PRs changing architecture-sensitive planning paths, `guides` and higher also run Linux arm64 guide scenarios. Broad CI adds all six builds, static cells, and guide platforms. Record policy-excluded CI jobs as skipped with their selection reason, but supply separate evidence for any broader mandatory requirement they leave untested. Changing the PR template selects `runtime`, even when the rest of the patch is documentation.
+Complete these mandatory per-PR review requirements, with a row for each platform where required. These are broader acceptance requirements, not a claim that every selected CI profile executes them. The [CI tier table](#choose-the-ci-tier) describes automation: ordinary PRs run static checks on Linux x64; `guides` and higher profiles add the Linux x64 build and Linux/Windows x64 guide scenarios; `runtime` and higher add unit shards and performance gates; `providers` adds live Linux x64 provider integration. In the merge queue and on PRs changing architecture-sensitive planning paths, `guides` and higher also run Linux arm64 guide scenarios. PRs that change what starting an app on Windows needs also build Windows x64 and [start an app there](#start-an-app-on-windows). Broad CI adds all six builds, static cells, and guide platforms. Record policy-excluded CI jobs as skipped with their selection reason, but supply separate evidence for any broader mandatory requirement they leave untested. Changing the PR template selects `runtime`, even when the rest of the patch is documentation.
 
 - [ ] Selected CI profile, selection reason, selected jobs, and required `ci` result recorded and passing.
 - [ ] Portable static gates, compiled builds, relocated-binary smoke, and scenario guides pass for `darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `windows-x64`, and `windows-arm64`.
@@ -133,7 +133,9 @@ The merge queue's `merge_group` event compares the merge group's base and head S
 
 The queue also runs `container-helper-arm64` and `guide-scenarios-linux-arm64` whenever its profile is `guides` or `runtime`, so an arm64-only guide failure removes the entry from the queue instead of reaching `main`. PRs at `guides` or higher run both jobs when changed paths affect architecture-sensitive planning: host-architecture-sensitive service types, planner and provider capability resolution, app cache refresh, related SDK and scenario provider code, or the SQL Server guide and its fixtures. If comparison history is unavailable, CI selects both jobs. The final `ci` check accepts skips only when those jobs are not selected. The other arm64 and macOS guide platforms stay broad-only.
 
-Pushes to `main`, manual `ci` dispatches, and pull requests changing the root `.bun-version` or a platform build path run broad hosted coverage, including all six binary artifacts required by the release workflow. Platform build paths include the tests assigned to `build-*` jobs in `scripts/test-selections.ts`, their local support modules and fixtures, the platform build and smoke scripts, the native libc binding module `engine/src/runtime/libc.ts`, and the Time Machine exclusion that uses it, `engine/src/scratch-app/backup-exclusion.ts`. Other unit tests under `core/test/build/` use the normal `runtime` profile. Each POSIX build lane round-trips those bindings natively and checks that the binary hands a shared pipe back in blocking mode; Windows has no such flag, so those checks skip there. The toolchain rule applies even when the PR also changes other paths. Nightly and the scheduled evidence workflows own deep live suites and platform journeys. Use manual `ci` dispatch when another PR needs the broad hosted checks before merge.
+PRs that change what starting an app on Windows needs also run `runtime-bundle-win32-x64`, `build-windows-x64`, and `provider-integration-windows-x64`. Those paths include the container runtime, the managed provider, the router, the host proxy, file sync, certificates, uninstall, the runtime bundle scripts, the container helper, source files named for Windows, and `ci.yml`. `affectsWindowsApp` in `scripts/ci-selection.ts` has the full list. The merge queue never runs these three jobs for this reason, and pushes to `main` always do. See [Start an app on Windows](#start-an-app-on-windows).
+
+Pushes to `main`, manual `ci` dispatches, and pull requests changing the root `.bun-version` or a platform build path run broad hosted coverage, including all six binary artifacts required by the release workflow. Platform build paths include the tests assigned to `build-*` jobs in `scripts/test-selections.ts`, their local support modules and fixtures, the platform build and smoke scripts, the native libc binding module `engine/src/runtime/libc.ts`, the Time Machine exclusion that uses it, `engine/src/scratch-app/backup-exclusion.ts`, and `managed-file/src/staged-create.ts`, which moves a new project into place, with its tests. Other unit tests under `core/test/build/` use the normal `runtime` profile. Each POSIX build lane round-trips those bindings natively and checks that the binary hands a shared pipe back in blocking mode; Windows has no such flag, so those checks skip there. The toolchain rule applies even when the PR also changes other paths. Nightly and the scheduled evidence workflows own deep live suites and platform journeys. Use manual `ci` dispatch when another PR needs the broad hosted checks before merge.
 
 First attempts for main pushes share a CI concurrency group. GitHub lets the running check finish and keeps only the newest pending push. Superseded pending commits do not get their own checks or dev prerelease. When CI succeeds on the latest commit of the burst, `.github/workflows/release.yml` publishes the dev prerelease for that commit. A main rerun keeps its own group so it cannot displace a pending push. PRs cancel older runs for the same PR; merge-group and manual runs have separate groups for each run.
 
@@ -188,7 +190,7 @@ bun run check:compose-coverage
 bun run check:runtime-bundle-manifest
 ```
 
-Only the Linux x64 static cell type-checks, including on broad runs. It runs `bun run typecheck`, which is Bun's built-in `bun check`, and then `bun run typecheck:tsc`, which is TypeScript 7's `tsc -b`. Each covers the whole project graph, including the aggregate test project and the `scripts/` project, and both must pass. `tsc` is the authority because it reports errors `bun check` misses, so `gate:pr` runs `typecheck:tsc` too. Its CI step times out after 10 minutes. The other cells still run the portable gates and applicable host checks.
+Only the Linux x64 static cell type-checks, including on broad runs. It runs `bun run typecheck`, which is Bun's built-in `bun check`, and then `bun run typecheck:tsc`, which is TypeScript 7's `tsc -b`. Each covers the whole project graph, including the aggregate test project and the `scripts/` project, and both must pass. `tsc` is the authority because it reports errors `bun check` misses, so `gate:pr` runs `typecheck:tsc` too. Its CI step times out after 10 minutes. The other cells still run the portable gates and applicable host checks. The Windows and macOS cells also run the `host-tree-copy-portable` and `staged-create-portable` test selections, whose files behave differently on those systems.
 
 `bun run lint` runs Biome and then Bun's built-in `bun lint` with a single rule Biome lacks, `bun:test/valid-expect`. It fails on a `.resolves` or `.rejects` assertion that isn't awaited, because such an assertion can never fail its test.
 
@@ -450,7 +452,7 @@ Only the trusted audit reporting job receives `issues: write`. Serialized runs p
 
 ### Review stock image updates
 
-The `stock-artifact-age-canary` workflow runs weekly. Dispatch it from the default branch if you need a fresh report, then open the run summary or the bot-owned `Stock artifact freshness report` issue. It reports stock images older than 90 days, images whose age it could not determine, catalog versions or pinned defaults that are end-of-life or within 90 days of end-of-life, and active newer upstream product cycles from `endoflife.date` for mapped stock service catalogs and versioned defaults. Node, Tomcat, and Xdebug stay out of the upstream lifecycle list because they have their own bump workflows. For `nginx`, only even-minor stable branches count; for `mssql`, top-level SQL Server engine cycles map to their four-digit year labels; when a catalog key pins a deeper image tag (such as `meilisearch` or `elasticsearch`), the canary checks that pinned tag version as well. When an `endoflife.date` product tracks active LTS cycles at or above the catalog, the canary prefers LTS; otherwise it reports the newest active cycle per major among cycles newer than the catalog. It also inventories third-party container images pinned in executable guide fixtures (excluding stock images and synthetic or legacy fixtures) and reports actionable drift (`newer` same-shape tag, missing tag, stale age, or a manifest/listing conflict) with the guides that pin each image, rows it could not check, and current rows. Guide-image findings are advisory only: a same-shape newer tag is a candidate, not a vetted upgrade, and the canary never edits guide pins. Warnings are grouped to one annotation per category so GitHub's step annotation cap does not hide upstream or guide-image findings. If an upstream cycle lookup fails or guide-image inventory/checking fails, the canary emits one warning, marks the unchecked section in the summary instead of printing `None.`, and still publishes the rest of the report.
+The `stock-artifact-age-canary` workflow runs weekly. Dispatch it from the default branch if you need a fresh report, then open the run summary or the bot-owned `Stock artifact freshness report` issue. It reports stock images older than 90 days, images whose age it could not determine, catalog versions or pinned defaults that are end-of-life or within 90 days of end-of-life, and active newer upstream product cycles from `endoflife.date` for mapped stock service catalogs and versioned defaults. Node, Tomcat, Xdebug, and the PHP extensions stay out of the upstream lifecycle list because they have their own bump workflows. For `nginx`, only even-minor stable branches count; for `mssql`, top-level SQL Server engine cycles map to their four-digit year labels; when a catalog key pins a deeper image tag (such as `meilisearch` or `elasticsearch`), the canary checks that pinned tag version as well. When an `endoflife.date` product tracks active LTS cycles at or above the catalog, the canary prefers LTS; otherwise it reports the newest active cycle per major among cycles newer than the catalog. It also inventories third-party container images pinned in executable guide fixtures (excluding stock images and synthetic or legacy fixtures) and reports actionable drift (`newer` same-shape tag, missing tag, stale age, or a manifest/listing conflict) with the guides that pin each image, rows it could not check, and current rows. Guide-image findings are advisory only: a same-shape newer tag is a candidate, not a vetted upgrade, and the canary never edits guide pins. Warnings are grouped to one annotation per category so GitHub's step annotation cap does not hide upstream or guide-image findings. If an upstream cycle lookup fails or guide-image inventory/checking fails, the canary emits one warning, marks the unchecked section in the summary instead of printing `None.`, and still publishes the rest of the report.
 
 Only the serialized default-branch workflow job receives `issues: write` and passes `--reconcile-issue`. It maintains one bot-owned `Stock artifact freshness report` issue, updating it only when the findings fingerprint (actionable findings and incomplete lookups) changes, ignoring day-count drift, reopening it when findings recur, preserving it without overwriting or closing on major upstream, total-registry, or guide-registry lookup outages, and closing it only when every image, upstream check, and guide-image check is clean with no lookup failures. Running `bun run scripts/stock-artifact-age-canary.ts` locally without `--reconcile-issue` is read-only. The report is advisory: age is not a security verdict, and a registry or upstream-feed failure is not evidence that an image is current. The canary does not change pins, pull images into an app, or run on pull requests.
 
@@ -584,22 +586,48 @@ The check runs Lando's install command on the stock PHP CLI Bookworm image and c
 
 The daily `xdebug-bump` workflow builds only changed pins before it opens or updates the PR. It does not auto-merge. If you see an `xdebug-bump automation failure` issue, its quoted log shows which check failed; the linked run has the rest. A URL or checksum failure means a stock PHP image build that uses that pin may fail. Investigate the upstream tarball before accepting a replacement checksum.
 
+## Update the PHP extension pins
+
+`extensions:` on a PHP service installs PHP's own extensions from the PHP source in the stock image, and every other extension from a pinned PECL release. To look for newer PECL releases, run the network updater from the repository root:
+
+```bash
+bun run update:php-extensions
+```
+
+The updater verifies every committed tarball against its SHA-256 checksum first. For each extension and PHP version it then picks the newest release PECL marks stable whose own PHP range allows that version. It never moves a pin backwards. It writes `plugins/service-lando/src/services/php-extension-pins.json` only if a pin changes.
+
+With Docker running, build the changed pins locally:
+
+```bash
+bun run scripts/check-php-extensions-build.ts 8.3:redis 8.4:redis,igbinary
+bun run scripts/check-php-extensions-build.ts 8.6:all
+```
+
+Each argument is one image build that runs Lando's own install command, then fails if an extension does not load, loads at another version, or makes PHP print a startup warning. `<version>:all` builds every extension that PHP version supports in one image. It also compares the extensions the image loads before that with the table in `php-extension-catalog.ts`.
+
+The daily `php-extensions-bump` workflow builds only changed pins, on Linux x64 and Linux arm64 runners, before it opens or updates the PR. It does not auto-merge. If a new release does not build on one PHP version, the workflow fails and files a `php-extensions-bump automation failure` issue. Record that release under `broken` in the pins file, as `"<extension>": { "<php version>": "<release>" }`, in a normal PR. The updater then keeps the current pin for that PHP version until PECL has something newer.
+
+To add an extension, add its recipe to `php-extension-catalog.ts`, run the updater, and build it on every PHP version. Leave out a version it does not build on. For a PECL extension, record the release under `broken`, delete the extension's entry under `extensions`, and run the updater again.
+
+The nightly `php-extensions` job builds the whole catalog on the oldest, default, and newest PHP versions on both architectures. On every PHP version it also checks that the image loads exactly the extensions the catalog says it does.
+
 ## Extend the internal maintenance workflows
 
-`.github/workflows/_maintenance.yml` and `scripts/ci-maintenance-pr.ts` provide the shared reusable workflow used by `tomcat-bump.yml`, `compose-vendor-bump.yml`, `node-releases-bump.yml`, `xdebug-bump.yml`, and `test-timings-refresh.yml`. It runs only on `main` and keeps one rolling PR per caller up to date with the caller's owned paths. The `Lando Maintenance` GitHub App, not `GITHUB_TOKEN`, pushes the branch and opens the PR, so each new head starts the PR's own `pull_request` CI without manual run approval, including the required `ci` check. The workflow never force-pushes or auto-merges.
+`.github/workflows/_maintenance.yml` and `scripts/ci-maintenance-pr.ts` provide the shared reusable workflow used by `tomcat-bump.yml`, `compose-vendor-bump.yml`, `node-releases-bump.yml`, `xdebug-bump.yml`, `php-extensions-bump.yml`, and `test-timings-refresh.yml`. It runs only on `main` and keeps one rolling PR per caller up to date with the caller's owned paths. The `Lando Maintenance` GitHub App, not `GITHUB_TOKEN`, pushes the branch and opens the PR, so each new head starts the PR's own `pull_request` CI without manual run approval, including the required `ci` check. The workflow never force-pushes or auto-merges.
 
 ### Know when a run publishes
 
-A run has two jobs:
+A run has two jobs, and a third between them for a caller that passes `verify`:
 
 1. `bump` has no write access. It merges `main` into a local copy of the rolling branch and runs the caller's `prepare` hook. If the owned paths then match what the rolling branch already has, and the branch has an open PR, the run ends there: nothing is pushed and the PR's CI does not restart. Otherwise it runs the caller's test selection and `check-and-report` hook and uploads the proposal as data: the PR title, the report, and the owned paths' full content.
-2. `publish` runs only when `bump` has a proposal. It checks out `main`, installs Bun but no dependencies, and downloads the proposal. It then mints a one-hour App token, rebuilds the same branch, and replaces the owned paths with the proposal. It refuses a proposal that touches any other path. It commits as `lando-maintenance[bot]`, pushes, and creates or edits the PR. No hook, test selection, dependency, or rolling-branch code runs in this job, so nothing the `bump` job ran can reach the token.
+2. `verify` runs only for a caller that passes a `verify` hook. It has no write access. It checks out `main`, replaces the owned paths with the proposal, and runs the hook once on a Linux x64 and once on a Linux arm64 runner. If either fails, nothing is published.
+3. `publish` runs only when `bump` has a proposal. It checks out `main`, installs Bun but no dependencies, and downloads the proposal. It then mints a one-hour App token, rebuilds the same branch, and replaces the owned paths with the proposal. It refuses a proposal that touches any other path. It commits as `lando-maintenance[bot]`, pushes, and creates or edits the PR. No hook, test selection, dependency, or rolling-branch code runs in this job, so nothing the `bump` job ran can reach the token.
 
 If `publish` fails after it pushed, for example while it creates the PR, rerun the failed job. It finds its own push and creates or edits the PR without pushing again. If someone else pushed to the branch meanwhile, it leaves the branch for the next run.
 
 Because merging `main` alone never pushes, a rolling branch falls behind `main` until its proposal changes. That is safe: the merge queue tests every PR against current `main`. A conflict between `main` and the branch shows up the next time `bump` merges them, and the run files an automation failure issue.
 
-The PR's CI picks its profile from the owned paths. Tomcat, Node, and Xdebug PRs get the `providers` profile, which runs the service-lando live integration tests on Linux x64. Compose and test-timings PRs get the `runtime` profile. Other platforms run these paths in nightly after the PR merges.
+The PR's CI picks its profile from the owned paths. Tomcat, Node, Xdebug, and PHP extension PRs get the `providers` profile, which runs the service-lando live integration tests on Linux x64. Compose and test-timings PRs get the `runtime` profile. Other platforms run these paths in nightly after the PR merges.
 
 If you close a rolling PR without merging it, the next run opens a new one while the branch still differs from `main`. Delete the branch as well to start the proposal over from `main`.
 
@@ -619,7 +647,7 @@ The `report-failure` job runs on `main` after every run that was not cancelled a
 
 The automation owns the PR title and the body text between `<!-- maintenance-report:start -->` and `<!-- maintenance-report:end -->`. A marker counts only when it starts a line, so a sentence can quote one. Text outside the markers survives every run, so put review notes and `Closes #N` lines there. The section ends at the first end marker and starts at the nearest start marker above it. If no start marker comes before the first end marker, the next run replaces the whole body with the marked report.
 
-Each caller supplies its schedule, concurrency group, branch, owned paths, optional `test-selection`, and trusted repository-authored `prepare` and `check-and-report` hooks. `prepare` runs after branch reconciliation and may touch `$MAINT_SKIP_FILE` when discovery finds nothing to do. `check-and-report` runs only when the proposal changed and writes the PR title to `$MAINT_TITLE_FILE` and the report body to `$MAINT_BODY_FILE`. Both run in the `bump` job, which never holds the App token. Hook failures stop publication.
+Each caller supplies its schedule, concurrency group, branch, owned paths, optional `test-selection`, and trusted repository-authored `prepare` and `check-and-report` hooks. `prepare` runs after branch reconciliation and may touch `$MAINT_SKIP_FILE` when discovery finds nothing to do. `check-and-report` runs only when the proposal changed and writes the PR title to `$MAINT_TITLE_FILE` and the report body to `$MAINT_BODY_FILE`. Both run in the `bump` job, which never holds the App token. The optional `verify` hook runs in its own job with the proposal applied and `$BASE_REVISION` set to the `main` commit it was built from. Hook failures stop publication.
 
 Owned-path detection includes staged and untracked outputs. A hook's changes outside the owned paths never reach the PR, because only the owned paths' content leaves the `bump` job.
 
@@ -709,7 +737,7 @@ In CI, the `container-helper` job sets up Lando with the Docker provider and no 
 
 ## Platform binary builds
 
-Broad `main` and manual CI runs build and smoke all six binaries. A PR that selects `guides`, `runtime`, or `providers` builds Linux x64 only:
+Broad `main` and manual CI runs build and smoke all six binaries. A PR that selects `guides`, `runtime`, or `providers` builds Linux x64, plus Windows x64 when it changes what [starting an app on Windows](#start-an-app-on-windows) needs:
 
 - `build-darwin-arm64` on `macos-15` → `lando-darwin-arm64`
 - `build-darwin-x64` on `macos-15-intel` → `lando-darwin-x64`
@@ -981,7 +1009,7 @@ enable the managed-CLI suites under `core/test/live`:
 ```bash
 podman system service --time=0 unix:///tmp/podman.sock > /tmp/podman-service.log 2>&1 &
 export LANDO_TEST_PODMAN_SOCKET=/tmp/podman.sock
-export LANDO_CONFIG__default_provider_id=lando
+export LANDO_CONFIG__default_provider=lando
 export LANDO_TEST_DOCKER_SOCKET=/var/run/docker.sock
 LANDO_TEST_LIVE=1 LANDO_TEST_PODMAN_SOCKET=/tmp/podman.sock bun test plugins/service-lando/test/postgres-config.integration.test.ts
 ```
@@ -995,7 +1023,7 @@ Its Node package-manager cases download Yarn and pnpm releases from
 `registry.npmjs.org` on the host, not inside the image build, so the host
 running the suite needs registry access.
 
-The `providers` PR profile runs Linux x64 provider integration. Other platform-specific provider jobs remain part of broad CI. Fake-client provider contracts also run in the ordinary PR unit shards, independently of live socket availability.
+The `providers` PR profile runs Linux x64 provider integration. PRs that change what [starting an app on Windows](#start-an-app-on-windows) needs also run Windows x64 provider integration. Other platform-specific provider jobs remain part of broad CI. Fake-client provider contracts also run in the ordinary PR unit shards, independently of live socket availability.
 
 The Linux x64 `providers` lane also runs SQL Server activation checks for PRs and merge-queue runs that change provider paths, even if another changed path selects broad CI. It runs two compiled-CLI regressions for a retained database on retry and a required gate that refuses to create or start its client. It also runs the existing `mssql-sa-and-database-name` guide scenario, which checks that the waiting client can connect at boot. This is separate from the general guide `@smoke` shards.
 
@@ -1012,7 +1040,7 @@ bun run scripts/test-reporters/run-guide-scenarios.ts \
 
 Expect two passing tests in the first run and one passing scenario in the second. The nightly guide sweep still includes this scenario on the managed provider; it does not rerun the separate activation selection.
 
-Provider integration also runs as platform-specific jobs (`provider-integration-<platform>`). Every provider job runs the provider contract layer. `provider-integration-linux-x64-runner` also runs the live setup-driven Podman/Docker integration path above, including contract cases that need the managed socket. Linux arm64, macOS, and Windows targets stop after contract coverage. Each provider job emits a `::notice title=ci-timing::...` line. Linux x64 splits live coverage across the required `suite` matrix cells described in [Provider integration](#provider-integration), each with a 50-minute timeout. Linux arm64 has a 25-minute cap; macOS and Windows contract-only targets have 20-minute caps. If a provider job fails, look for its `provider-integration-diagnostics-<platform>` artifact on the run page. Linux x64 artifacts include the runner and suite in the name: `provider-integration-diagnostics-linux-x64-<runner>-<suite>`.
+Provider integration also runs as platform-specific jobs (`provider-integration-<platform>`). Every provider job runs the provider contract layer. `provider-integration-linux-x64-runner` also runs the live setup-driven Podman/Docker integration path above, including contract cases that need the managed socket. `provider-integration-windows-x64` also [starts an app](#start-an-app-on-windows). Linux arm64, macOS, and Windows arm64 stop after contract coverage. Each provider job emits a `::notice title=ci-timing::...` line. Linux x64 splits live coverage across the required `suite` matrix cells described in [Provider integration](#provider-integration), each with a 50-minute timeout. Linux arm64 and Windows x64 have 25-minute caps; macOS and Windows arm64 have 20-minute caps. If a provider job fails, look for its `provider-integration-diagnostics-<platform>` artifact on the run page. Linux x64 artifacts include the runner and suite in the name: `provider-integration-diagnostics-linux-x64-<runner>-<suite>`.
 
 ## Lint guide YAML and negative fixtures
 
@@ -1041,6 +1069,10 @@ pass schema checks. The fixture lint/plan parity suite fails when its error
 rules or paths change, and `lint:guides` reports
 `guide.fixture.landofile-marker-scope` when the marker sits on a fragment. See
 [Register a new fixture](./guide-authoring.md#register-a-new-fixture).
+
+`core/test/build/integration-landofiles.test.ts` applies the same schema check and
+marker to Landofiles written out as text in `*.integration.test.ts` files and in the `.cases.ts` files
+of guides with live (`layer: "e2e"`) cases.
 
 Only a standalone `nolint` fence metadata token opts out. A title such as
 `title="nolint-example.yaml"` or a quoted value containing `nolint` does not.
@@ -1167,25 +1199,60 @@ The reporter searches open issues for the exact title `nightly automation failur
 
 The nightly workflow runs compiled source-store acceptance on `linux-x64`, `darwin-arm64`, and `windows-x64`. Each `source-store-acceptance-<platform>` job downloads the current run's container helper, compiles that platform's CLI the same way `build-<platform>` does in `ci`, points `LANDO_TEST_COMPILED_CLI` at the binary (including the Windows `.exe`), and runs `core/test/build/source-store-acceptance.integration.test.ts`. Every job checks `git --version`; the Windows job also requires `git-http-backend` under `git --exec-path` because the suite serves bare repos through Git's CGI backend. The ownership inventory assigns this suite to the nightly source-store jobs, so PR unit shards exclude it.
 
+## Start an app on Windows
+
+`provider-integration-windows-x64` starts a real app on a `windows-2025` runner. It installs the runtime bundle built from the same commit, runs `lando setup` with the compiled binary, and then runs the `native-app-lifecycle` selection. That test starts an nginx app and requests its page over HTTPS, runs `lando exec`, checks that `/app` holds the project files, writes a file from the container and reads it on the host, stops and restarts the app, and destroys it. It fails if any container, volume, or network of the app is left. The job then runs `lando uninstall --yes --purge` and fails if the `podman-lando` machine still exists.
+
+The job skips nothing: a setup or start that fails turns it red. When it does, open the `provider-integration-diagnostics-windows-x64` artifact for the machine state and container logs.
+
+It does not prove five things. It doesn't run `lando poweroff`, which would add about two minutes. The runner image starts IIS on port 80, and the job stops it first ([#4182](https://github.com/lando/v4-preview/issues/4182)), so sharing a computer with IIS is untested. Setup runs with `--skip-install-ca`, because nobody can answer the Windows trust prompt on a runner, so the test trusts Lando's root itself. The runner is Windows Server, not Windows 11, and it already has WSL, so installing WSL is untested. Windows arm64 runners cannot start a WSL2 machine.
+
+To run the test on your own computer, run `lando setup` first, then point the selection at your compiled binary:
+
+```bash
+LANDO_TEST_APP_LIFECYCLE=lando LANDO_SCENARIO_E2E_BINARY=/path/to/lando bun run test:selection native-app-lifecycle
+```
+
+Use `LANDO_TEST_APP_LIFECYCLE=docker` after `lando setup --provider=docker`.
+
 ## Provider matrix
 
 The `provider-matrix` workflow runs weekly, on manual dispatch, on pull request when provider-matrix or Docker exec paths change, and automatically after the runtime-bundle publisher successfully repins the committed runtime-bundle manifest on `main`. The publisher dispatch uses the GitHub Actions API (`gh workflow run provider-matrix.yml --ref main`) because its manifest-repin push uses `github.token` and does not trigger another `push:` workflow.
 
 Pull requests build the container helper and run `provider-contracts-docker-latest`, not the full matrix. Changes to `.github/actions/setup-ci/action.yml` also trigger these jobs because both use that action. The Docker job selects the `docker-engine-linux-latest` cell to test exec file permissions against the current Docker Engine. The job-level `if` filters by event name, not `matrix.cell`, because GitHub evaluates it before expanding the matrix.
 
-Cells cover Docker Desktop, Docker Engine, Podman Desktop, Podman, Lima, and OrbStack surfaces, plus the Lando-managed Podman 6 runtime. Native machine lifecycle cells separately cover managed Lando and system Podman machines on macOS and Windows. The matrix is structured provider acceptance, not advisory contract-only coverage. Each cell writes a JSON report with a `passed`, `failed`, or `skipped` outcome; release-blocking cells fail the workflow when they fail or skip. The Docker Desktop, Lima, and OrbStack cells have no checks: they always record a skip and emit a `::notice`.
+Cells cover Docker Desktop, Docker Engine, Podman Desktop, Podman, Lima, and OrbStack, plus the Lando-managed Podman 6 runtime. Machine lifecycle cells separately cover managed Lando and system Podman machines on macOS and Windows. Each cell that runs writes a JSON report with a `passed`, `failed`, or `skipped` outcome, and its job fails unless the outcome is `passed`. That includes advisory cells. Only release-blocking cells decide whether a published runtime bundle is accepted. A check whose tests all skipped counts as failed.
 
-The native machine cells are advisory because GitHub-hosted macOS and Windows runners do not provide a dependable nested-virtualization contract. Prepared runners opt in with `LANDO_TEST_PROVIDER_LANDO_MACHINE_LIFECYCLE=1` or `LANDO_TEST_PROVIDER_PODMAN_MACHINE_LIFECYCLE=1`; `LANDO_TEST_PODMAN_COMMAND` may select the prepared Podman binary. Missing opt-in, unsupported hosts, and absent Podman tooling produce structured skips. Once opted in with tooling present, start/stop/restart/destroy failures are recorded as failed cells, never passes. The Docker Engine, Lando-managed Linux, and system Podman 6 Linux cells remain release-blocking.
+The Linux cells share one matrix job. Each macOS and Windows cell is its own job, so a cell with no runner shows as skipped in the run, not as passed. A skipped cell is not evidence.
 
-The `podman-desktop-macos` cell is advisory too, because GitHub-hosted macOS runners don't have Podman Desktop. It runs the provider contract in `plugins/provider-podman/test/desktop.integration.test.ts` when `LANDO_TEST_PODMAN_DESKTOP_SOCKET` names a socket on the runner. The workflow reads that value from the repository variable of the same name. If it is unset or is not a socket, the cell records a skip with the reason. To run it on a Mac with Podman Desktop running, find the socket and pass it to the cell:
+| Cell | Default runner | Repository variable |
+| --- | --- | --- |
+| `lima-macos` | `macos-15-intel` | `PROVIDER_MATRIX_RUNNER_LIMA_MACOS` |
+| `lando-machine-windows` | `windows-2025` | `PROVIDER_MATRIX_RUNNER_LANDO_MACHINE_WINDOWS` |
+| `podman-machine-windows` | `windows-2025` | `PROVIDER_MATRIX_RUNNER_PODMAN_MACHINE_WINDOWS` |
+| `docker-desktop-macos` | none | `PROVIDER_MATRIX_RUNNER_DOCKER_DESKTOP_MACOS` |
+| `orbstack-macos` | none | `PROVIDER_MATRIX_RUNNER_ORBSTACK_MACOS` |
+| `podman-desktop-macos` | none | `PROVIDER_MATRIX_RUNNER_PODMAN_DESKTOP_MACOS` |
+| `lando-machine-macos` | none | `PROVIDER_MATRIX_RUNNER_LANDO_MACHINE_MACOS` |
+| `podman-machine-macos` | none | `PROVIDER_MATRIX_RUNNER_PODMAN_MACHINE_MACOS` |
+
+To run a cell on a prepared machine, register the machine as a self-hosted runner and set the cell's variable to its label. The variable wins over the default runner. GitHub's Apple silicon runners cannot start a Linux VM, so the macOS machine cells need your own Mac.
+
+`docker-desktop-macos`, `orbstack-macos`, and `lima-macos` set up Lando on the runner's Docker engine and run the same app test as [the Windows job](#start-an-app-on-windows). On a self-hosted runner, that engine must already be running. Setup and the final `lando uninstall --purge` use the job's own Lando roots, but don't use a Mac that has a Lando app you care about. Lima doesn't reliably tell containers that a file changed on the Mac, so the hosted `lima-macos` job sends those events itself ([#4183](https://github.com/lando/v4-preview/issues/4183)). The cell doesn't prove that new routes load on Lima without that help.
+
+The machine cells create, start, stop, restart, and remove a Podman machine. On Windows they expect a file mounted with mode `444` to show up as `555`, which is a known bug ([#1827](https://github.com/lando/v4-preview/issues/1827)). When that check fails because the mode is right, remove the exception in `container-runtime/test/support/inline-mount.ts`. The repository variable `LANDO_TEST_PODMAN_COMMAND` can name the Podman binary to use.
+
+`podman-desktop-macos` runs the provider contract in `plugins/provider-podman/test/desktop.integration.test.ts`. Set the repository variable `LANDO_TEST_PODMAN_DESKTOP_SOCKET` to the socket path on that runner. To run the cell by hand on a Mac with Podman Desktop running:
 
 ```bash
 LANDO_TEST_PODMAN_DESKTOP_SOCKET="$(podman machine inspect --format '{{.ConnectionInfo.PodmanSocket.Path}}')" bun run scripts/provider-matrix-acceptance.ts --cell podman-desktop-macos
 ```
 
-Read the outcome in `provider-matrix-reports/podman-desktop-macos.json`; an advisory cell exits 0 even when it fails.
+Read the outcome in `provider-matrix-reports/podman-desktop-macos.json`.
 
-Every cell regenerates derived sources before acceptance so plugin tests can import generated bundled modules. The system Podman 6 Linux cell installs Podman from the Homebrew `podman` formula (Podman >= 6.0.0 with Netavark v2, Aardvark-dns v2, `passt`/pasta, `crun`, and `conmon`) because Ubuntu 24.04 apt ships Podman 4.9.x. The install and `podman --version` floor assertion steps live in `.github/workflows/provider-matrix.yml`. The cell starts the API service with an `oom_score_adj` floor of 100, matching the systemd user manager that runs `podman.socket`. This makes CI catch exec regressions that only appear under that floor, such as crun 1.31 with Podman before 6.2.1. The `docker-engine-linux-latest` cell runs on `ubuntu-26.04` and installs unpinned `docker-ce` from Docker's apt repository. It then asserts that its feature checks `exec-umask-mode` and `health-start-interval` passed: a missing, skipped, or failed check fails the job even though the cell is not marked release-blocking. Keep this cell out of required status checks until it has a record of passing on `main`.
+`check:test-ownership` reports `STALE_SELECTOR` when a check in the plan names a test file or a test name that no longer exists.
+
+Every cell regenerates derived sources before acceptance so plugin tests can import generated bundled modules. The system Podman 6 Linux cell installs Podman from the Homebrew `podman` formula (Podman >= 6.0.0 with Netavark v2, Aardvark-dns v2, `passt`/pasta, `crun`, and `conmon`) because Ubuntu 24.04 apt ships Podman 4.9.x. The install and `podman --version` floor assertion steps live in `.github/workflows/provider-matrix.yml`. The cell starts the API service with an `oom_score_adj` floor of 100, matching the systemd user manager that runs `podman.socket`. This makes CI catch exec regressions that only appear under that floor, such as crun 1.31 with Podman before 6.2.1. The `docker-engine-linux-latest` cell runs on `ubuntu-26.04` and installs unpinned `docker-ce` from Docker's apt repository. It then asserts that its feature checks `exec-umask-mode` and `health-start-interval` passed: a missing check fails the job too. Keep this cell out of required status checks until it has a record of passing on `main`.
 
 Release-blocking installable cells run the relevant provider contract suite plus live acceptance checks for setup readiness, app bring-up/bring-down, exec, logs, inspect/health, image resolution, and volume cleanup:
 
@@ -1306,7 +1373,7 @@ Compile smoke is not acceptance. Live readiness and journey checks currently run
 - The Drupal canonical journey runs in `drupal-journey`.
 - The Rails canonical journey runs in `rails-journey`.
 
-macOS and Windows self-hosted runner coverage is deferred until those runners exist. See [the CI tier table](#choose-the-ci-tier) for hosted coverage. Nightly cron owns [provider-lando e2e on Linux x64 and Linux arm64](#nightly-provider-lando-e2e), where the SQL Server tests run on x64 only. The weekly provider matrix owns cross-engine acceptance coverage.
+See [the CI tier table](#choose-the-ci-tier) for hosted coverage. The `ci` workflow [starts an app on Windows](#start-an-app-on-windows), and the weekly [provider matrix](#provider-matrix) does so on macOS through Lima. Nightly cron owns [provider-lando e2e on Linux x64 and Linux arm64](#nightly-provider-lando-e2e), where the SQL Server tests run on x64 only. The weekly provider matrix owns cross-engine acceptance coverage.
 
 ## Docs build
 

@@ -1,13 +1,36 @@
-import type { CatalogEntry } from "./catalog.ts";
+import type { CatalogEntry, ConfigFileSlot } from "./catalog.ts";
 import { serviceCursor } from "./claims.ts";
 import {
   type LoweringPatch,
   type ServiceLoweringContext,
   type V4Wire,
+  emptyPatch,
   hasPlainObjectPrototype,
+  mapping,
+  mergePatches,
 } from "./lowering-contract.ts";
-import { serviceConfigMount } from "./service-config-mount.ts";
-import { rewrittenServiceKey } from "./service-diagnostics.ts";
+import { serviceConfigTarget } from "./service-config-mount.ts";
+import { rewrittenServiceKey, serviceDiagnostic } from "./service-diagnostics.ts";
+import { type WebServer, isWebServerKey, webServerFile } from "./web-server-files.ts";
+
+const webServerOf = (
+  service: V4Wire,
+  id: string,
+  ctx: ServiceLoweringContext,
+  inheritedFrontend: string | undefined,
+): WebServer | undefined => {
+  if (id === "nginx") return { id, service: ctx.serviceName };
+  if (id === "apache")
+    return {
+      id,
+      hasOwnImage: ctx.hasOwnImage === true,
+      hasSsl: Boolean(service.ssl) || mapping(ctx.inherited?.tls).cert === true,
+    };
+  if (id !== "php") return undefined;
+  return inheritedFrontend !== undefined || /^nginx(?::|$)/u.test(String(service.via))
+    ? { id: "nginx", service: inheritedFrontend ?? `${ctx.serviceName}-nginx`, php: ctx.serviceName }
+    : { id };
+};
 
 export const lowerCatalogConfig = (
   service: V4Wire,
@@ -17,9 +40,9 @@ export const lowerCatalogConfig = (
   const cursor = serviceCursor(service, ctx);
   const diagnostics: LoweringPatch["diagnostics"][number][] = [];
   const patch: Record<string, unknown> = {};
-  const config: { server?: string; dir?: string } = {};
+  const configFiles: { [slot in ConfigFileSlot]?: string } = {};
   const mounts: V4Wire[] = [];
-  const companionMounts: V4Wire[] = [];
+  const serverFiles: LoweringPatch[] = [];
   const inheritedVia = service.via === undefined ? ctx.inherited?.via : undefined;
   const inheritedFrontend = service.via === undefined ? ctx.inheritedNginxFrontend : undefined;
   const rewrite = (relative: readonly string[], message: string) =>
@@ -59,28 +82,31 @@ export const lowerCatalogConfig = (
         );
         continue;
       }
-      const mounted = serviceConfigMount(
-        catalog,
-        key,
-        inheritedFrontend === undefined ? service : { via: "nginx" },
-      );
-      const slot = catalog.entry?.configKeys?.[key];
       const isInline = typeof value === "string" && value.includes("\n");
+      const server = webServerOf(service, catalog.id, ctx, inheritedFrontend);
+      if (server !== undefined && isWebServerKey(key) && typeof value === "string" && !isInline) {
+        cursor.take(["config", key]);
+        const file = webServerFile(key, value, server);
+        diagnostics.push(serviceDiagnostic(file.kind, { ctx, relative: ["config", key], ...file }));
+        if (file.patch !== undefined) serverFiles.push({ ...emptyPatch, patch: file.patch });
+        continue;
+      }
+      const mounted = serviceConfigTarget(catalog, key, value, ctx.hasOwnImage === true);
+      const slot = catalog.entry?.configKeys?.[key];
       if (typeof value === "string" && !isInline && mounted !== undefined) {
         cursor.take(["config", key]);
-        const mount = { type: "bind", source: value, target: mounted.target, readOnly: true };
-        (mounted.companion ? companionMounts : mounts).push(mount);
-        rewrite(["config", key], `Mounted ${key} read-only at ${mounted.target}.`);
-      } else if (typeof value === "string" && !isInline && (slot === "server" || slot === "dir")) {
+        mounts.push({ type: "bind", source: value, target: mounted, readOnly: true });
+        rewrite(["config", key], `Mounted ${key} read-only at ${mounted}.`);
+      } else if (typeof value === "string" && !isInline && slot !== undefined && slot !== "drop") {
         cursor.take(["config", key]);
-        config[slot] = value;
+        configFiles[slot] = value;
       } else {
         diagnostics.push(
           cursor.dropTree(
             ["config", key],
             isInline
               ? `Lando 3 wrote this text to a file for ${key}. Conversion does not create files.`
-              : mounted !== undefined || slot === "server" || slot === "dir"
+              : mounted !== undefined || (slot !== undefined && slot !== "drop")
                 ? "Config slot requires a host path string."
                 : `Config slot ${key} has no Lando 4 mapping for ${catalog.id}.`,
             "Configure the equivalent behavior by hand in the generated service if needed.",
@@ -89,28 +115,18 @@ export const lowerCatalogConfig = (
       }
     }
   if (mounts.length > 0) patch.mounts = mounts;
-  if (Object.keys(config).length > 0) {
-    patch.config = config;
-    const destinations = Object.keys(config).flatMap((slot) => {
-      const targets = ctx.serviceFacts[catalog.id]?.configTargets;
-      const target = slot === "server" ? targets?.server : targets?.dir;
-      return target === undefined ? [] : [target];
-    });
+  if (Object.keys(configFiles).length > 0) {
+    patch.configFiles = configFiles;
+    const targets = ctx.serviceFacts[catalog.id]?.configTargets ?? {};
+    const destinations = Object.entries(targets).flatMap(([slot, target]) =>
+      Object.hasOwn(configFiles, slot) ? [target] : [],
+    );
     rewrite(
       ["config"],
       destinations.length === 0
-        ? `Rewrote config slots to the ${catalog.id} service's file configuration.`
-        : `Rewrote config slots to file configuration mounted at ${destinations.join(", ")}.`,
+        ? `Rewrote config slots to the ${catalog.id} service's configFiles.`
+        : `Rewrote config slots to configFiles, mounted at ${destinations.join(", ")}.`,
     );
   }
-  return {
-    patch,
-    diagnostics,
-    claims: cursor.claims,
-    ...(companionMounts.length === 0
-      ? {}
-      : inheritedFrontend === undefined
-        ? { companions: { [`${ctx.serviceName}-nginx`]: { type: "nginx", mounts: companionMounts } } }
-        : { frontendMounts: [{ service: inheritedFrontend, mounts: companionMounts }] }),
-  };
+  return mergePatches({ patch, diagnostics, claims: cursor.claims }, ...serverFiles);
 };

@@ -23,8 +23,7 @@ const web = ServiceName.make("web");
 const certsLandofile = (name: string) =>
   Schema.decodeUnknownSync(LandofileShape)({
     name,
-    runtime: 4,
-    services: { web: { type: "node:22", certs: true } },
+    services: { web: { type: "node:22", tls: { cert: true } } },
   });
 
 const certMounts = (plan: AppPlan) =>
@@ -46,7 +45,7 @@ const withRoots = async (body: (roots: { appRoot: string; cacheRoot: string }) =
   }
 };
 
-test("plans certs: true with no certificate authority resolver in context", async () => {
+test("plans tls: { cert: true } with no certificate authority resolver in context", async () => {
   await withRoots(async ({ appRoot, cacheRoot }) => {
     const plan = await planAppPlannerCerts({ appRoot, cacheRoot, landofile: certsLandofile("no-resolver") });
     expect(plan.services[web]?.certs?.caId).toBe("mkcert");

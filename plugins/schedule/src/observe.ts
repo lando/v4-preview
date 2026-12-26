@@ -208,7 +208,7 @@ const canonicalRoot = (root: string) =>
  */
 export const observeSchedules = Effect.fn("Schedule.observe")(function* (input: {
   readonly appRoot: string;
-  readonly appName: string | undefined;
+  readonly appName: string;
   readonly jobs: ReadonlyArray<ResolvedScheduleJob>;
 }) {
   const registry = yield* RuntimeProviderRegistry;
@@ -221,9 +221,7 @@ export const observeSchedules = Effect.fn("Schedule.observe")(function* (input: 
     } satisfies ScheduleObservation;
   const userPlans = plans.success.filter((plan) => !Object.hasOwn(plan.extensions, SCRATCH_EXTENSION_KEY));
   const candidates =
-    userPlans.length > 1 && input.appName !== undefined
-      ? userPlans.filter((plan) => plan.name === input.appName)
-      : userPlans;
+    userPlans.length > 1 ? userPlans.filter((plan) => plan.name === input.appName) : userPlans;
   const plan = candidates[0];
   if (plan === undefined) return { kind: "not-started" } satisfies ScheduleObservation;
   if (candidates.length > 1)

@@ -1,12 +1,14 @@
 import { isLandofileReset, isLegacyTagged, isPlainRecord, landofileLayerRank } from "@lando/sdk/landofile";
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
-import type { MergedLegacyValue } from "./contract.ts";
+import type { Lando3Path, MergedLegacyValue } from "./contract.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
 import { occurrencesAt } from "./legacy-merge.ts";
 import { type V4Wire, hasPlainObjectPrototype, mapping } from "./lowering-contract.ts";
 import type { EstablishedLayer } from "./recipe-lowering.ts";
+import { isDefaultRoute } from "./recipe-prefix-facts.ts";
 import { spanOf } from "./service-diagnostics.ts";
 import type { LoweredServicePrefix } from "./service-lowering.ts";
+import { ANY, convertedPlaces } from "./setting-paths.ts";
 import { formatPath } from "./source.ts";
 
 const child = (value: MergedLegacyValue | undefined, key: string): MergedLegacyValue | undefined =>
@@ -63,18 +65,24 @@ const isEmpty = (value: MergedLegacyValue | undefined, [section, name]: readonly
   }
 };
 
+const isSet = (value: unknown, [key, ...rest]: Lando3Path): boolean => {
+  // The recipe's own address stays without `proxy`.
+  if (key === undefined) return Array.isArray(value) ? !value.every(isDefaultRoute) : value !== undefined;
+  const settings = mapping(value);
+  return (key === ANY ? Object.values(settings) : [settings[key]]).some((child) => isSet(child, rest));
+};
+
 /** Whether a converted file sets something, at any recipe option, where this Lando 3 path went. */
-const sets = ({ variants, ...own }: V4Wire, [section = "", name]: readonly string[]): boolean =>
-  section === "config"
-    ? own.recipe !== undefined
-    : [
-        { ...own, compose: own.includes, env_file: mapping(own.serviceDefaults).env_file },
-        ...(Array.isArray(variants)
-          ? variants.filter(isPlainRecord).map(({ config }) => mapping(config))
-          : []),
-      ]
-        .map((settings) => settings[section])
-        .some((value) => (name === undefined ? value : mapping(value)[name]) !== undefined);
+const sets = ({ variants, ...own }: V4Wire, path: readonly string[]): boolean => {
+  if (path[0] === "config") return own.recipe !== undefined;
+  // A service's `overrides` are the service's own settings now.
+  const setting = path.slice(0, 2);
+  const places = [setting, ...convertedPlaces(setting).map(({ path: place }) => place)];
+  return [
+    own,
+    ...(Array.isArray(variants) ? variants.filter(isPlainRecord).map(({ config }) => mapping(config)) : []),
+  ].some((settings) => places.some((place) => isSet(settings, place)));
+};
 
 /**
  * Sections a file leaves empty. In Lando 3 an empty section removed what the files below it set there.
@@ -134,7 +142,7 @@ export const emptySectionDiagnostics = (
             message: `${setting} is empty here, so Lando 3 dropped what earlier files set there. The files already converted still set it.`,
             remediation: `If you don't want those settings, remove them from the earlier files. Keep the ones that came from the recipe.${
               setting === "services.appserver"
-                ? " If the recipe's web server went with them, add it back as services.appserver-nginx, with the addresses in proxy.appserver under proxy.appserver-nginx. If an earlier file turned Composer off, set recipe.options.composer, and remove tooling.create-project from it, and tooling.composer if it has that."
+                ? " If the recipe's web server went with them, add it back as services.appserver-nginx, with the addresses in services.appserver.routes under services.appserver-nginx.routes. If an earlier file turned Composer off, set recipe.options.composer, and remove tooling.create-project from it, and tooling.composer if it has that."
                 : ""
             }`,
           },

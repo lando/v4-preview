@@ -98,19 +98,19 @@ export interface CommandNamespace {
 }
 
 /**
- * Whether `policy` disables `token` itself: aliases are on, `disabled` lists it, and no `custom` binding
- * names it, since a binding wins over `disabled`. Under `enabled: false` the `disabled` list is moot.
+ * Whether `policy` disables `token` itself: aliases are on, `excludes` lists it, and no `custom` binding
+ * names it, since a binding wins over `excludes`. Under `enabled: false` the `excludes` list is moot.
  */
 export const aliasDisabledByPolicy = (policy: CommandAliasPolicy | undefined, token: string): boolean =>
   policy?.enabled !== false &&
-  (policy?.disabled ?? []).includes(token) &&
+  (policy?.excludes ?? []).includes(token) &&
   !Object.hasOwn(policy?.custom ?? {}, token);
 
 export const resolveCommandNamespace = (input: CommandNamespaceInput): CommandNamespace => {
   const { builtIns, policy } = input;
   const policyActive = policy?.enabled !== false;
   const custom = policyActive ? (policy?.custom ?? {}) : {};
-  const disabled = new Set(policyActive ? (policy?.disabled ?? []) : []);
+  const excluded = new Set(policyActive ? (policy?.excludes ?? []) : []);
   const globalCustom = new Set(policy?.globalCustom ?? []);
   const topics = new Set(builtIns.topics);
   const builtInAliasTokens = new Set(builtIns.aliases.map(([alias]) => alias));
@@ -197,7 +197,7 @@ export const resolveCommandNamespace = (input: CommandNamespaceInput): CommandNa
         claim(owner, token, "custom");
   };
   const aliasAllowed = (token: string, id: string) =>
-    policyActive && !disabled.has(token) && !boundElsewhere(token, id);
+    policyActive && !excluded.has(token) && !boundElsewhere(token, id);
 
   const builtInAliases = new Map<string, string[]>();
   for (const [alias, id] of builtIns.aliases)
@@ -220,8 +220,8 @@ export const resolveCommandNamespace = (input: CommandNamespaceInput): CommandNa
     claimCustoms(owner);
     const name = tooling.id.slice("app:".length);
     const nested = tooling.sourceKind === "bun-script" && name.includes(":");
-    // `enabled: false` removes aliases; a task's own name is not one, but `disabled` and `custom` still apply.
-    if (!nested && nameRoutable(name) && !disabled.has(name) && !boundElsewhere(name, tooling.id))
+    // `enabled: false` removes aliases; a task's own name is not one, but `excludes` and `custom` still apply.
+    if (!nested && nameRoutable(name) && !excluded.has(name) && !boundElsewhere(name, tooling.id))
       claim(owner, name, "name");
   }
   for (const plugin of input.plugins ?? []) {

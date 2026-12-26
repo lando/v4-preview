@@ -11,6 +11,10 @@ export type ProviderErrorContext = {
   readonly remediation: string;
   /** Replaces `remediation` when a request cannot connect to the engine, e.g. to name the command that starts it. */
   readonly unreachableRemediation?: string;
+  /** Replaces the advice to restart the engine when it stopped answering, for an engine the user never started. */
+  readonly silentRemediation?: string;
+  /** Used instead when the engine is there but its socket refuses this user. */
+  readonly socketAccessRemediation?: string;
   /** Explicit host env snapshot for heuristic secret collection. Never read process.env here. */
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly redactor?: Redactor;
@@ -18,13 +22,18 @@ export type ProviderErrorContext = {
     readonly authoritativeTokens: readonly string[];
     readonly wholeTokenValues?: readonly string[];
   }) => Effect.Effect<Redactor>;
+  /** What to change when this engine cannot reach a registry or trust its certificate. */
+  readonly pullNetworkRemediation?: string;
 };
 
-/** Docker Engine API floors of request fields: 1.44 honors `Healthcheck.StartInterval`, 1.48 endpoint `GwPriority`. */
-export type DockerFeatureApiVersion = "1.44" | "1.48";
+/**
+ * Docker Engine API floors of request fields: 1.44 honors `Healthcheck.StartInterval`, 1.45 a volume
+ * mount's `Subpath`, 1.48 endpoint `GwPriority`, 1.49 the image inspect's `platform`.
+ */
+export type DockerFeatureApiVersion = "1.44" | "1.45" | "1.48" | "1.49";
 
 export interface EngineHttpRequest {
-  readonly method: "GET" | "POST" | "PUT" | "DELETE";
+  readonly method: "GET" | "HEAD" | "POST" | "PUT" | "DELETE";
   readonly path: `/${string}`;
   readonly body?: unknown;
   /**

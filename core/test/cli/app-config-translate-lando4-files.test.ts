@@ -2,6 +2,7 @@
 import { expect, test } from "bun:test";
 import { rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
+import { loadLandofileLayers } from "@lando/landofile/service";
 import { GlobalConfig, LANDOFILE_EDITOR_SCHEMA_URL } from "@lando/sdk/schema";
 import { ConfigService } from "@lando/sdk/services";
 import { Effect, Result, Schema } from "effect";
@@ -113,12 +114,40 @@ test("a file valid in both versions converts unless another file is Lando 4", as
     MAIN,
   ]);
   const command = `${COMMAND} --file ${LOCAL} --write`;
-  const beside = await translate({ [MAIN]: lando4, [LOCAL]: both }, [], [LOCAL], []);
+  const newerPhp = "services:\n  web:\n    type: php:8.4\n";
+  const beside = await translate({ [MAIN]: lando4, [LOCAL]: newerPhp }, [], [LOCAL], []);
   expect(beside.changed).toEqual([]);
   expect(beside.notes).toEqual([expect.stringContaining(command)]);
   expect(beside.text.split("\n").filter((line) => line.includes(command))).toHaveLength(1);
   expect(beside.outcomes[1]?.changed).toEqual([LOCAL]);
   expect(beside.outcomes[2]).toMatchObject({ changed: [], notes: [] });
+});
+
+test.each<[string, Files, readonly string[]]>([
+  ["a converted .lando.yml", { [MAIN]: lando3Recipe }, [LOCAL]],
+  [
+    "the .lando.yml that converts in the same run",
+    { [DIST]: "services:\n  cache:\n    type: redis:7\n    ports: [6379]\n" },
+    [LOCAL, MAIN],
+  ],
+])("a file valid in both converts when the app needs that, over %s", async (_name, below, changed) => {
+  const start = below[MAIN] === undefined ? below : (await translate(below, [])).after;
+  const local = "services:\n  appserver:\n    type: node:22\n    command: npm start\n";
+  const { outcomes, after } = await translate({ [MAIN]: lando3Recipe, ...start, [LOCAL]: local }, [], []);
+  expect(outcomes[0]?.changed).toEqual(changed);
+  // The recipe's web root stops the app from loading on Node.js.
+  expect(after[LOCAL]).toContain("webroot: !reset");
+  expect(outcomes[0]?.notes.filter((text) => text.includes("left alone"))).toEqual([]);
+  expect(outcomes[1]).toMatchObject({ changed: [], notes: [], text: expect.stringContaining(NOTHING) });
+});
+
+test("a file valid in both stays as written when converting it would not make the app pass lint", async () => {
+  const broken = `${lando4}    env_file: [missing.env]\n`;
+  for (const local of ["services:\n  web:\n    type: node:24\n", "services:\n  web:\n    type: php:8.4\n"]) {
+    const { changed, notes } = await translate({ [MAIN]: broken, [LOCAL]: local }, []);
+    expect(changed).toEqual([]);
+    expect(notes).toContainEqual(expect.stringContaining("The app doesn't pass lint"));
+  }
 });
 
 test("a service's healthcheck is Lando 3 unless it has the form only Lando 4 reads", async () => {
@@ -260,26 +289,83 @@ test("a Lando 4 file with an error is never converted as Lando 3", async () => {
   }
 });
 
-test("a string route is not Lando 3, so `runtime: 4` beside one stays", async () => {
-  const web = `${both}proxy:\n  web:\n    - a.lndo.site\n    - a.lndo.site:3000/api\n`;
-  const marked = `name: a\nruntime: 4\n${web}`;
-  expect(await detected({ [MAIN]: marked })).toEqual([]);
-  expect(await translate({ [MAIN]: marked }, [])).toMatchObject({ changed: [], notes: [] });
-  // Without `runtime: 4` both versions can read it.
-  expect(await detected({ [MAIN]: `name: a\n${web}` })).toEqual([["possible", [MAIN]]]);
-  const beside = await translate({ [MAIN]: lando4, [LOCAL]: web }, []);
-  expect(beside.changed).toEqual([]);
-  expect(beside.notes).toEqual([expect.stringContaining("works in both Lando 3 and Lando 4")]);
+test("routes under a service are Lando 4, and top-level `proxy` is Lando 3 unless the file has a `lando` range", async () => {
+  const lines = "    - a.lndo.site\n    - a.lndo.site:3000/api\n";
+  const routed = `${both}    routes:\n${lines.replaceAll("    -", "      -")}`;
+  expect(await detected({ [MAIN]: `name: a\n${routed}` })).toEqual([]);
+  expect(await translate({ [MAIN]: `name: a\n${routed}` }, [])).toMatchObject({ changed: [], notes: [] });
+  const web = `${both}proxy:\n  web:\n${lines}`;
+  expect(await detected({ [MAIN]: `name: a\n${web}` })).toEqual([["exact", [MAIN]]]);
+  expect((await translate({ [MAIN]: `name: a\n${web}` }, [])).changed).toEqual([MAIN]);
+  expect((await translate({ [MAIN]: lando4, [LOCAL]: web }, [])).changed).toEqual([LOCAL]);
+  const withRoutes = `name: a\nservices: {web: {type: "node:24", routes: [web.test]}}\nproxy: {web: [old.test]}\n`;
+  for (const broken of [`name: a\nlando: ^4\n${web}`, withRoutes]) {
+    expect(await detected({ [MAIN]: broken })).toEqual([]);
+    const refused = await translate({ [MAIN]: broken }, []);
+    expect(refused.changed).toEqual([]);
+    expect(refused.text).toContain("each service's routes");
+  }
 });
 
-test("`runtime: 4` with a mistake is a broken Lando 4 file unless something in it is Lando 3", async () => {
-  const typo = "name: a\nruntime: 4\nservices:\n  web:\n    type: node:24\n    prot: 3000\n";
+test("`lando: ^4` with a mistake is a broken Lando 4 file unless something in it is Lando 3", async () => {
+  const typo = "name: a\nlando: ^4\nservices:\n  web:\n    type: node:24\n    prot: 3000\n";
   const { changed, notes, text } = await translate({ [MAIN]: typo }, []);
   expect({ changed, notes }).toEqual({ changed: [], notes: ["failed"] });
   expect(text).toContain(`${MAIN} is already Lando 4, but it has an error. services.web.prot: `);
   expect(await detected({ [MAIN]: typo })).toEqual([]);
   for (const legacy of ["    overrides: {environment: {A: b}}\n", "recipe: lamp\nconfig: {php: '8.3'}\n"])
     expect((await translate({ [MAIN]: typo + legacy }, [])).changed).toEqual([MAIN]);
+});
+
+/** What loading the app says about its main file. */
+const loadError = async (content: string) => {
+  let text = "";
+  await withFixture(
+    async ({ root }) => {
+      const result = await Effect.runPromise(
+        Effect.result(loadLandofileLayers(root, join(root, MAIN)).pipe(Effect.scoped)),
+      );
+      if (Result.isFailure(result)) text = JSON.stringify(result.failure);
+    },
+    { [MAIN]: content },
+  );
+  return text;
+};
+
+const API4 = "services:\n  web:\n    api: 4\n    type: lando\n    image: nginx\n";
+const OVERRIDES = `${both}    overrides: {environment: {FOO: bar}}\n`;
+const ROUTED = `${both}    routes: [a.lndo.site]\n`;
+
+test.each([
+  ["`runtime: 4` alone", "name: a\nruntime: 4\n", "lando3", "Remove runtime"],
+  ["`runtime: 4` with a plain recipe", "name: a\nruntime: 4\nrecipe: lamp\n", "lando3", COMMAND],
+  ["`runtime: 4` with a Lando 3 setting", `name: a\nruntime: 4\n${OVERRIDES}`, "lando3", COMMAND],
+  ["`runtime: 4` with an API 4 service", `name: a\nruntime: 4\n${API4}`, "lando3", "Remove runtime"],
+  ["an API 4 service", `name: a\n${API4}`, "lando3", "Remove api"],
+  ["`runtime: 4` with Lando 4 routes", `name: a\nruntime: 4\n${ROUTED}`, "lando4", "Remove runtime"],
+  ["`api: 4` with Lando 4 routes", `name: a\n${ROUTED}    api: 4\n`, "lando4", "Remove api"],
+  ["`api: 4` on a catalog type", `name: a\n${both}    api: 4\n`, "lando4", "Remove api"],
+  [
+    "a version range with a plain recipe",
+    "name: a\nlando: ^4\nrecipe: lamp\n",
+    "lando4",
+    "Remove the recipe",
+  ],
+  ["a version range with a Lando 3 setting", `name: a\nlando: ^4\n${OVERRIDES}`, "lando3", COMMAND],
+])("loading and converting %s agree on which Lando it is for", async (_name, content, dialect, advice) => {
+  const { changed, text, after } = await translate({ [MAIN]: content }, []);
+  const load = await loadError(content);
+  expect(load).toContain(advice);
+  if (dialect === "lando3") {
+    expect(changed).toEqual([MAIN]);
+    expect(Bun.YAML.parse(after[MAIN] ?? "")).not.toHaveProperty("runtime");
+    expect(await loadError(after[MAIN] ?? "")).toBe("");
+  } else {
+    expect(changed).toEqual([]);
+    expect(text).toContain(`${MAIN} is already Lando 4, but it has an error.`);
+    // Loading must not send the author to a conversion that refuses the file.
+    expect(load).not.toContain(COMMAND);
+  }
 });
 
 test("the refusal for a Lando 4 file with an error names the error, so fixing it is enough", async () => {
@@ -365,7 +451,7 @@ test("a Lando 4 file that includes a missing file stops the conversion", async (
 });
 
 test.each([
-  ["the include shorthand", { [LOCAL]: "include:\n  - ./absent.yml\n" }],
+  ["an include", { [LOCAL]: "includes:\n  - ./absent.yml\n" }],
   [
     "a tooling include",
     { [LOCAL]: "includes:\n  - source: ./absent.yml\n    kind: tooling\n    flatten: true\n" },
@@ -450,7 +536,7 @@ test("a kept file's include may read outside the app when the global config allo
     async ({ root, run }) => {
       const outside = join(root, "..", "outside-name.txt");
       await Bun.write(outside, "./part.yml");
-      const config = Schema.decodeUnknownSync(GlobalConfig)({ allowLoadOutsideRoot: true });
+      const config = Schema.decodeUnknownSync(GlobalConfig)({ landofileLoad: { allowOutsideRoot: true } });
       const attempt = run({ write: true });
       const refused = await Effect.runPromise(Effect.result(attempt));
       const allowed = await Effect.runPromise(
@@ -487,7 +573,7 @@ test("the note for a file valid in both only gives a command that works", async 
   for (const main of [recipe, lando3Recipe]) {
     const files = { [DIST]: redis, [MAIN]: main, [LOCAL]: lando4.replace(/^name.*\n/u, "") };
     const { notes } = await translate(files, []);
-    expect(notes.filter((text) => text.includes("works in both"))).toEqual([
+    expect(notes.filter((text) => text.includes("is valid in both"))).toEqual([
       expect.stringMatching(/change it by hand/u),
     ]);
   }
@@ -522,7 +608,7 @@ const detected = async (files: Files) => {
 };
 test.each([
   ["the team case", { [MAIN]: lando4, [LOCAL]: lando3 }, [["exact", [LOCAL]]]],
-  ["a Lando 4 file with a shorthand route", { [MAIN]: `${lando4}proxy:\n  web:\n    - a.lndo.site\n` }, []],
+  ["a Lando 4 file with a shorthand route", { [MAIN]: `${lando4}    routes:\n      - a.lndo.site\n` }, []],
   ["both valid beside Lando 3", { [MAIN]: `name: a\n${both}`, [LOCAL]: lando3 }, [["exact", [MAIN, LOCAL]]]],
   ["both valid beside Lando 4", { [MAIN]: lando4, [LOCAL]: both }, []],
   ["both valid alone", { [MAIN]: `name: a\n${both}` }, [["possible", [MAIN]]]],

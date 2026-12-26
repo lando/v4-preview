@@ -163,12 +163,12 @@ test("leaves out apps a translator only finds possible", async () => {
 });
 
 test.each([
-  ["runtime: 4", "name: example\nruntime: 4\nproxy:\n  web:\n    - example.test\n"],
-  ["runtime: 4 and a plain recipe name", "name: example\nruntime: 4\nrecipe: lamp\n"],
-  ["a Lando 4 recipe block", "name: example\nrecipe: {id: lamp}\nproxy: {web: [example.test]}\n"],
+  ["lando: ^4", "name: example\nlando: ^4\nrouter:\n  httpPort: 8080\n"],
+  ["lando: ^4 and a plain recipe name", "name: example\nlando: ^4\nrecipe: lamp\n"],
+  ["a Lando 4 recipe block", "name: example\nrecipe: {id: lamp}\nrouter: {httpPort: 8080}\n"],
   [
     "the header Lando 4 writes",
-    `${LANDOFILE_LEADING_COMMENT_BLOCKS["editor-schema"][0]}\nname: example\nproxy: {web: [example.test]}\n`,
+    `${LANDOFILE_LEADING_COMMENT_BLOCKS["editor-schema"][0]}\nname: example\nrouter: {httpPort: 8080}\n`,
   ],
 ])("leaves out an app whose Landofile has %s", async (_mark, content) => {
   const root = await fixture();
@@ -178,18 +178,18 @@ test.each([
   expect(report.skipped).toEqual({ "already-lando4": 1 });
 });
 
-const lando4 = "name: example\nruntime: 4\nproxy:\n  web:\n    - example.test\n";
+const lando4 = "name: example\nlando: ^4\nrouter:\n  httpPort: 8080\n";
 test.each<[string, Record<string, string>, boolean]>([
   [
     "a Lando 3 file under a Lando 4 one",
-    { ".lando.yml": "name: example\nrecipe: lamp\n", ".lando.local.yml": "runtime: 4\n" },
+    { ".lando.yml": "name: example\nrecipe: lamp\n", ".lando.local.yml": "lando: ^4\n" },
     true,
   ],
   [
     "settings split over two Lando 4 files",
     {
-      ".lando.base.yml": "services:\n  web:\n    certs:\n      cert: /a\n",
-      ".lando.yml": `${lando4}services:\n  web:\n    type: nginx\n    certs:\n      key: /b\n`,
+      ".lando.base.yml": "services:\n  web:\n    tls:\n      cert:\n        file: /a\n",
+      ".lando.yml": `${lando4}services:\n  web:\n    type: nginx\n    tls:\n      cert:\n        key: /b\n`,
     },
     false,
   ],
@@ -199,16 +199,16 @@ test.each<[string, Record<string, string>, boolean]>([
     false,
   ],
   [
-    "runtime: 4 only in .lando.recipe.yml",
+    "lando: ^4 only in .lando.recipe.yml",
     {
       ".lando.yml": "name: example\nproxy:\n  web:\n    - example.test\n",
-      ".lando.recipe.yml": "runtime: 4\n",
+      ".lando.recipe.yml": "lando: ^4\n",
     },
     true,
   ],
   [
     "a TypeScript main file",
-    { ".lando.ts": "throw new Error();\n", ".lando.local.yml": "proxy:\n  web:\n    - example.test\n" },
+    { ".lando.ts": "throw new Error();\n", ".lando.local.yml": "router:\n  httpPort: 8080\n" },
     false,
   ],
 ])("judges an app by all its files: %s", async (_case, files, isLando3) => {
@@ -223,7 +223,7 @@ test("converts the Lando 3 file of an app whose main file is already Lando 4", a
   const root = await fixture();
   await writeFile(
     join(root, ".lando.yml"),
-    "name: example\nruntime: 4\nservices:\n  web:\n    type: php:8.3\n",
+    "name: example\nlando: ^4\nservices:\n  web:\n    type: php:8.3\n",
   );
   await writeFile(
     join(root, ".lando.local.yml"),
@@ -249,9 +249,9 @@ test("converts the Lando 3 file of an app whose main file is already Lando 4", a
   expect(report).toMatchObject({ outcomes: { converted: 1 }, lint: { outcomes: { valid: 1 } } });
 });
 
-test("counts a Lando 3 app that sets runtime: 4", async () => {
+test("counts a Lando 3 app that sets lando: ^4", async () => {
   const root = await fixture();
-  await writeFile(join(root, ".lando.yml"), `runtime: 4\n${legacy}`);
+  await writeFile(join(root, ".lando.yml"), `lando: ^4\n${legacy}`);
   const report = JSON.parse(run(root, "--format=json").stdout.toString());
   expect(report.appsFound).toBe(1);
 });
@@ -455,7 +455,7 @@ test("planning lint keeps a bad route invalid, reports missing files as incomple
   for (const [name, config] of [
     ["node", "services: {web: {api: 3, type: node}}\n"],
     ["files", "services: {web: {api: 3, type: nginx}}\ncompose: [compose.yml]\n"],
-    ["route", "services: {web: {api: 3, type: nginx}}\nproxy: {gone: ['web.example.test']}\n"],
+    ["route", "services: {web: {api: 3, type: nginx}}\nproxy: {web: ['a.*.example.test']}\n"],
   ] as const) {
     await mkdir(join(root, name));
     await writeFile(join(root, name, ".lando.yml"), `name: example\n${config}`);
@@ -464,7 +464,9 @@ test("planning lint keeps a bad route invalid, reports missing files as incomple
   expect(result.exitCode).toBe(0);
   const { lint } = JSON.parse(result.stdout.toString());
   expect(lint.outcomes).toEqual({ valid: 1, invalid: 1, incomplete: 1, failed: 0 });
-  expect(lint.invalidFindings).toEqual({ "error: landofile.route (proxy.<key>.<index>)": 1 });
+  expect(lint.invalidFindings).toEqual({
+    "error: landofile.route (services.<key>.routes.<index>.hostname)": 1,
+  });
 });
 
 test("folds only complete byte-identical layer sets apart from the top-level name value", async () => {

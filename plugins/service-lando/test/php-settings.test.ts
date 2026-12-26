@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { PortablePath, ServiceConfig, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import { planMysqlApp as planApp } from "./support/mysql-planner.ts";
+import { refusedIssues } from "./support/refused-plan.ts";
 
 const web = ServiceName.make("web");
 const TARGET = PortablePath.make("/usr/local/etc/php/conf.d/zzz-landofile.ini");
@@ -20,18 +21,8 @@ const planWeb = async (input: Readonly<Record<string, unknown>>): Promise<Servic
 const settingsMounts = (plan: ServicePlan) => plan.mounts.filter((mount) => mount.target === TARGET);
 
 /** The issues a refused plan reports, as path, reason pairs. */
-const refusal = async (input: Readonly<Record<string, unknown>>) => {
-  const error: unknown = await planWeb(input).then(
-    () => undefined,
-    (cause: unknown) => cause,
-  );
-  if (!(typeof error === "object" && error !== null && "issues" in error && Array.isArray(error.issues)))
-    throw new Error(`expected planning to fail with issues, got ${String(error)}`);
-  return error.issues.map((issue: { path: unknown; reason?: unknown }) => ({
-    path: issue.path,
-    reason: issue.reason,
-  }));
-};
+const refusal = async (input: Readonly<Record<string, unknown>>) =>
+  (await refusedIssues(planWeb(input))).map(({ path, reason }) => ({ path, reason }));
 
 const ini = { "date.timezone": "UTC", memory_limit: "1G", display_errors: false, extension: ["redis"] };
 const RENDERED = `${HEADER}date.timezone = 'UTC'\ndisplay_errors = Off\nextension = 'redis'\nmemory_limit = 1G\n`;
@@ -69,7 +60,7 @@ describe("PHP ini settings", () => {
       // Given / When
       const issues = await refusal({ ...ownership, ini });
       // Then
-      expect(issues).toEqual([{ path: ["services", "web", "ini"], reason: "settings.unproven-runtime" }]);
+      expect(issues).toEqual([{ path: ["ini"], reason: "settings.unproven-runtime" }]);
     },
   );
 
@@ -86,7 +77,7 @@ describe("PHP ini settings", () => {
       // Given / When
       const issues = await refusal({ ini, mounts: [`./php:${target}`] });
       // Then
-      expect(issues).toEqual([{ path: ["services", "web", "ini"], reason: "settings.reserved-mount" }]);
+      expect(issues).toEqual([{ path: ["ini"], reason: "settings.reserved-mount" }]);
     },
   );
 
@@ -107,8 +98,8 @@ describe("PHP ini settings", () => {
     const issues = await refusal(input);
     // Then
     expect(issues).toEqual([
-      { path: ["services", "web", "ini", "xdebug.client_port"], reason: "settings.managed-key" },
-      { path: ["services", "web", "ini", "xdebug.mode"], reason: "settings.managed-key" },
+      { path: ["ini", "xdebug.client_port"], reason: "settings.managed-key" },
+      { path: ["ini", "xdebug.mode"], reason: "settings.managed-key" },
     ]);
   });
 
@@ -128,9 +119,9 @@ describe("PHP ini settings", () => {
     const issues = await refusal(input);
     // Then
     expect(issues).toEqual([
-      { path: ["services", "web", "ini", "error_reporting"], reason: "settings.value" },
-      { path: ["services", "web", "ini", "memory_limit"], reason: "settings.not-repeatable" },
-      { path: ["services", "web", "ini", "x.a"], reason: "settings.unrepresentable" },
+      { path: ["ini", "error_reporting"], reason: "settings.value" },
+      { path: ["ini", "memory_limit"], reason: "settings.not-repeatable" },
+      { path: ["ini", "x.a"], reason: "settings.unrepresentable" },
     ]);
   });
 });

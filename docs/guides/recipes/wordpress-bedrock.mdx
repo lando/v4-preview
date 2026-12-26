@@ -123,6 +123,7 @@ lando destroy -y
     <Step name="init">
       <Run command="lando init . --recipe bedrock --name=bedrock-demo --yes" />
       <Verify command="lando app:config:lint" />
+      <Verify command="lando app:config --jq '.result.landofile.lando'" expect={{ stdout: "^4\n" }} />
       <Verify command={`lando app:config --jq '.result.landofile.services.appserver | [.webroot, .uploadDirs[]] | join(",")'`} expect={{ stdout: "web,app/uploads\n" }} />
     </Step>
     <Step name="reject-old-php">

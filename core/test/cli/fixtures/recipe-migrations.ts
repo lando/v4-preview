@@ -31,7 +31,7 @@ const template = (stage: 0 | 1 | 2): RecipeSnapshot["template"] => {
   const database = stage === 2 ? "db" : "database";
   return {
     expression: object({
-      runtime: literal(4),
+      lando: literal("^4"),
       services: object({
         appserver: object({
           type: literal("php:{{ recipe.php }}"),
@@ -197,7 +197,7 @@ const landofile = (
 ): string => {
   const appserver = input.appserver ?? "appserver";
   return `name: migrate-demo
-runtime: 4
+lando: "^4"
 recipe:
   id: migrate-demo
   version: 1.0.0

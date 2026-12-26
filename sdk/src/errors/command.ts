@@ -125,7 +125,7 @@ export class CommandAliasUnresolvedError extends Schema.TaggedError<CommandAlias
 ) {}
 
 /**
- * A `command:` step's `flags`, `args`, or `raw` failed validation against the
+ * A `lando:` step's `flags`, `args`, or `raw` failed validation against the
  * target command's `LandoCommandSpec` at compile time (literals) or invocation
  * time (expression-resolved values).
  */

@@ -63,7 +63,8 @@ export interface SshSidecarReadiness {
   readonly detail?: string;
 }
 
-const inspectSshAgent = Effect.gen(function* () {
+/** The sidecar's running container, or the state that says why there is none. Runs no command in it. */
+const observeSshAgent = Effect.gen(function* () {
   const registry = yield* Effect.serviceOption(RuntimeProviderRegistry);
   if (Option.isNone(registry))
     return { state: "stopped" as const, detail: "Runtime provider registry is unavailable." };
@@ -92,6 +93,13 @@ const inspectSshAgent = Effect.gen(function* () {
       state: service.status === "restarting" ? ("starting" as const) : ("stopped" as const),
       detail: `SSH agent sidecar container status: ${service.status}${service.exitCode === undefined ? "" : `; container exit code: ${service.exitCode}`}.`,
     };
+  return { state: "running" as const, plan, provider, target };
+});
+
+const inspectSshAgent = Effect.gen(function* () {
+  const observed = yield* observeSshAgent;
+  if (observed.state !== "running") return observed;
+  const { plan, provider, target } = observed;
   const probe = plan.services[target.service]?.readiness;
   if (probe?.kind !== "command" || probe.executionTarget === "host" || probe.command === undefined)
     return {
@@ -110,6 +118,11 @@ const inspectSshAgent = Effect.gen(function* () {
         detail: `SSH readiness command exited with code ${result.exitCode}.${result.stderr ? ` ${result.stderr}` : ""}`,
       };
 });
+
+/** Whether the sidecar's container runs. It may still not answer; only `runtimeSshAgentCheck` asks it. */
+export const runtimeSshAgentRunning = withDeadline(observeSshAgent, "5 seconds").pipe(
+  Effect.map((observed) => observed._tag === "Completed" && observed.value.state === "running"),
+);
 
 export const runtimeSshAgentCheck = withDeadline(inspectSshAgent, "5 seconds").pipe(
   Effect.map(
@@ -169,11 +182,11 @@ export const awaitRuntimeSshAgent = Effect.fnUntraced(function* (
 ) {
   const lastState = yield* Ref.make<SshSidecarState>("starting");
   const lastFailure = yield* Ref.make<string | undefined>(undefined);
-  const sourceEnv = process.env;
+  const hostEnv = process.env;
   const redaction = yield* Effect.serviceOption(RedactionService);
   const redactor = Option.isSome(redaction)
-    ? yield* redaction.value.forProfile("secrets", { sourceEnv })
-    : createStandaloneRedactor("secrets", { sourceEnv });
+    ? yield* redaction.value.forProfile("secrets", { hostEnv })
+    : createStandaloneRedactor("secrets", { hostEnv });
   const result = yield* runProbe(
     {
       id: "ssh-sidecar-ready",
@@ -204,13 +217,17 @@ export const awaitRuntimeSshAgent = Effect.fnUntraced(function* (
   return { state, ...(state === "ready" || detail === undefined ? {} : { detail }) };
 });
 
+/** The directories of a relay's state that containers bind. */
+export const AGENT_RELAY_SOCKET_DIRECTORY = "socket";
+export const AGENT_RELAY_KEYRING_DIRECTORY = "keyring";
+
 export const sshAgentSessionPaths = (
   app: Pick<AppRef, "id" | "root">,
   paths: RootOverrides | undefined,
   kind: AgentSocketKind,
 ) => {
   const stateDir = makeLandoPaths(paths).agentRelayRunDir(kind, app.id, app.root);
-  const socketDir = join(stateDir, "socket");
+  const socketDir = join(stateDir, AGENT_RELAY_SOCKET_DIRECTORY);
   return {
     stateDir,
     socketDir,

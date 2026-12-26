@@ -15,7 +15,7 @@ const decodesEveryAcquisition = (steps: ReadonlyArray<ServiceBuildStepIntent>) =
 
 describe("pinned PHP downloads", () => {
   test.each(Object.keys(PHP_COMPOSER_RELEASES))("Composer %s declares a valid acquisition", (version) => {
-    decodesEveryAcquisition(phpPrerequisiteBuildSteps(version));
+    decodesEveryAcquisition(phpPrerequisiteBuildSteps("8.3", version));
   });
 
   test("the WP-CLI pin declares a valid acquisition", () => {

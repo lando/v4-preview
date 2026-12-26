@@ -18,7 +18,8 @@ test("list and both sync directions use the same effective remotes and dataset b
   const h = await makeExistingPlanHarness({
     document: { name: "unused" },
     yaml: `name: layered
-agentEnv: false
+agentEnv:
+  enabled: false
 includes: [remote.yml]
 services:
   web:
@@ -174,7 +175,6 @@ test("remote pull plans an app with a supervised stop signal as an existing app"
   const h = await makeExistingPlanHarness({
     document,
     yaml: `name: remote-existing
-runtime: 4
 services:
   app:
     type: python:3.12

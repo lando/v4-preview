@@ -7,9 +7,10 @@ import { isPlainRecord, landofileLayerRank, mergeLandofiles } from "@lando/sdk/l
 import type { LandofileLayer, RecipeOptionType, RecipeOptionValue } from "@lando/sdk/schema";
 import type { Lando3TranslatorPorts } from "./contract.ts";
 import { establishedRecipe } from "./established-recipe.ts";
+import { DEFAULT_HOSTNAME } from "./frontend-move.ts";
 import { fragmentDelta } from "./layer-delta.ts";
 import { equal } from "./layer-delta-values.ts";
-import { type V4Wire, definesService, mapping } from "./lowering-contract.ts";
+import { type V4Wire, asList, definesService, mapping } from "./lowering-contract.ts";
 import type { EstablishedLayer, LoweredRecipes } from "./recipe-lowering.ts";
 
 export interface FrontendOption {
@@ -39,8 +40,8 @@ export interface RecipePrefixFacts {
   readonly establishedEvents: V4Wire;
   /** Services only the recipe being converted defines; one the Lando 3 files add is not inherited. */
   readonly recipeServices: ReadonlySet<string>;
-  /** Routes of the established files and the recipe, by service. */
-  readonly proxy: V4Wire;
+  /** Routes other than the default address, which `services` holds, by service. */
+  readonly ownRoutes: V4Wire;
   readonly hasRecipe: boolean;
   readonly recipeId: string | undefined;
   readonly primary: string | undefined;
@@ -53,6 +54,24 @@ const definedServices = (views: readonly V4Wire[]): ReadonlySet<string> =>
         isPlainRecord(service) && definesService(service) ? [name] : [],
       ),
     ),
+  );
+
+export const isDefaultRoute = (route: unknown): boolean => mapping(route).hostname === DEFAULT_HOSTNAME;
+
+/** The service with only the default address, without the routes of its own beside it. */
+const withDefaultRoutes = (service: V4Wire): V4Wire => {
+  const { routes, ...rest } = service;
+  if (!Array.isArray(routes) || routes.every(isDefaultRoute)) return service;
+  const kept = routes.filter(isDefaultRoute);
+  return kept.length === 0 ? rest : { ...rest, routes: kept };
+};
+
+const ownRoutes = (services: V4Wire): V4Wire =>
+  Object.fromEntries(
+    Object.entries(services).flatMap(([name, service]) => {
+      const own = asList(mapping(service).routes).filter((route) => !isDefaultRoute(route));
+      return own.length === 0 ? [] : [[name, own]];
+    }),
   );
 
 /** `null` marks a setting as present but unknown, so nothing falls back to a catalog default for it. */
@@ -193,7 +212,7 @@ export const recipePrefixFacts = (
         const type = recipeValue(service.type, options);
         const port = recipeValue(service.port, options);
         const facts: V4Wire = {
-          ...service,
+          ...withDefaultRoutes(service),
           ...(typeof type === "string" ? { type } : {}),
           ...(typeof port === "number" ? { port } : {}),
         };
@@ -244,7 +263,7 @@ export const recipePrefixFacts = (
     establishedServices,
     establishedEvents: mapping(establishedNow.events),
     recipeServices,
-    proxy: mapping(effective.proxy),
+    ownRoutes: ownRoutes(mapping(effective.services)),
     hasRecipe: establishedRecipe(effective) !== undefined,
     recipeId: establishedRecipe(effective)?.provenance.id,
     primary: typeof effective.primary === "string" ? effective.primary : undefined,

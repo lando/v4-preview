@@ -86,7 +86,7 @@ describe("django decomposition", () => {
       options: defaults,
     });
     expect(authoringOf(defaults)).toEqual({
-      runtime: 4,
+      lando: "^4",
       services: {
         web: {
           type: "python:3.12",
@@ -97,7 +97,7 @@ describe("django decomposition", () => {
             REDIS_URL: "{{ services.cache.connectionUrl }}",
           },
           depends_on: ["cache", "database"],
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+          routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
         },
         database: { type: "postgres" },
         cache: { type: "redis" },
@@ -118,7 +118,7 @@ describe("django decomposition", () => {
       },
     });
     expect<unknown>(selectedFragment(result.fragment)).toEqual({
-      runtime: 4,
+      lando: "^4",
       recipe: result.provenance,
       ...authoringOf(defaults),
     });

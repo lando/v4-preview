@@ -7,7 +7,7 @@ tags: [docs, postgres, service, database]
 
 # Add PostgreSQL
 
-Add `type: postgres` under `services` in `.lando.yml`. Lando pulls `postgres:16` and listens on `5432`:
+Add `type: postgres` under `services` in `.lando.yml`. Lando pulls `postgres:18` and listens on `5432`:
 
 ```yaml
 name: postgres-demo
@@ -127,15 +127,139 @@ lando psql < dump.sql
 
 Piped input skips the live session: `psql` runs the file, reaches its end, and exits.
 
-## Use your own postgresql.conf
+## Change server settings
 
-Set `config.server` to an app-relative file when the stock config isn't enough:
+Set server settings under `conf:` on the service. Each key is the setting name as `postgresql.conf` spells it:
 
 ```yaml
 services:
   db:
     type: postgres
-    config:
+    conf:
+      max_connections: 200
+      shared_preload_libraries: pg_stat_statements,auto_explain
+      auto_explain.log_min_duration: 250ms
+```
+
+Or set one at a time from the app directory on your host. Quote a name that has a dot, so it stays one key:
+
+```sh
+lando app:config:set services.db.conf.max_connections 200
+lando app:config:set 'services.db.conf["auto_explain.log_min_duration"]' 250ms
+```
+
+Then restart the app. On an app you haven't started yet, run `lando start` instead.
+
+```sh
+lando restart
+```
+
+Lando recreates the `db` container with the new settings. It doesn't rebuild an image, and your data stays in its volume. Ask the server what it uses now:
+
+```sh
+lando psql -tA -c 'SHOW max_connections;'
+```
+
+Values are text, numbers, or `true` and `false`, which the server gets as `on` and `off`. Text arrives as you wrote it, without the quotes `postgresql.conf` needs. Write a list as one comma-separated text value. Settings aren't private, so Lando refuses a `${secret:...}` value here.
+
+A `.lando.local.yml` that sets `conf:` changes the settings it names and keeps the rest from `.lando.yml`. See [how layers merge](../landofile/your-landofile.mdx#override-a-list-in-a-local-layer).
+
+`conf:` works with any tag of the official `postgres` image, and with `pgvector/pgvector` and `postgis/postgis`, which start their server the same way.
+
+  <Scenario id="server-settings" layer="e2e" timeout={600000} render={false} reason="Set conf settings, read them from the running server, change one, and apply it with restart; a misspelled setting stops the first start without ruining the new database">
+    <Hidden reason="A misspelled setting fails the first start with the server's message, and the corrected app starts on the same volume">
+      <Step name="misspelled-setting">
+        <UseFixture name="postgres-demo" />
+        <Run command="lando app:config:set services.db.conf.max_conections 200" />
+        <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: "(?=[\\s\\S]*\"_tag\":\"ServiceNotReadyError\")(?=[\\s\\S]*unrecognized configuration parameter [\\\\\"]*max_conections)" } }} />
+        <Run command="lando app:config:unset services.db.conf.max_conections" />
+      </Step>
+    </Hidden>
+    <Step name="set-and-start">
+      <Run command="lando app:config:set services.db.conf.max_connections 200" />
+      <Run command="lando app:config:set services.db.conf.shared_preload_libraries pg_stat_statements,auto_explain" />
+      <Run command={`lando app:config:set 'services.db.conf["auto_explain.log_min_duration"]' 250ms`} />
+      <Run command="lando start" />
+      <Verify command={`lando psql -tA -c "SELECT current_setting('max_connections'), current_setting('shared_preload_libraries'), current_setting('auto_explain.log_min_duration')"`} expect={{ stdout: { regex: "^200\\|pg_stat_statements,auto_explain\\|250ms\\s*$" } }} />
+    </Step>
+    <Step name="change-and-restart">
+      <Run command={`lando psql -c "CREATE TABLE kept (id INT PRIMARY KEY); INSERT INTO kept VALUES (7);"`} />
+      <Run command="lando app:config:set services.db.conf.max_connections 60" />
+      <Run command="lando restart" />
+      <Verify command="lando psql -tA -c 'SHOW max_connections'" expect={{ stdout: { regex: "^60\\s*$" } }} />
+      <Verify command="lando psql -tA -c 'SELECT id FROM kept'" expect={{ stdout: { regex: "^7\\s*$" } }} />
+    </Step>
+    <Hidden reason="A changed password reaches the existing database through the launcher that conf adds">
+      <Step name="change-password">
+        <Run command="lando app:config:set services.db.creds.password changed-pass" />
+        <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"changedMembers\":\\s*\\[\\s*\"password\"\\s*\\]", not: { regex: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED" } } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="A setting in extraArgs wins over the same one in conf">
+      <Step name="extra-args-win">
+        <Run command={`lando app:config:set services.db.extraArgs '["-c","max_connections=70"]' --type json`} />
+        <Run command="lando restart" />
+        <Verify command="lando psql -tA -c 'SHOW max_connections'" expect={{ stdout: { regex: "^70\\s*$" } }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup"><Cleanup /><Run command="lando destroy -y --volumes" /></Step>
+  </Scenario>
+
+## Fix a setting Lando or the server refuses
+
+`lando app:config:lint` checks `conf:` without starting anything, and `lando start` makes the same checks. Each finding names the setting and the fix.
+
+| You wrote | What happens |
+| --- | --- |
+| `port`, `config_file`, `data_directory`, `listen_addresses`, `unix_socket_directories`, `hba_file`, or `ident_file` | Error. Lando manages these. Set `port:` on the service to move the listener and `configFiles.server` to load your own file. |
+| One setting in two letter cases, such as `TimeZone` and `timezone` | Error. The server ignores letter case, so only one would apply. Keep one spelling in every Landofile layer. |
+| A list, or a map such as `auto_explain:` with settings under it | Error. Write a list as one comma-separated value, and an extension's setting as one dotted key. |
+| `conf:` together with `command:` or `entrypoint:` | Error. Your command starts the server, so pass each setting there as `-c name=value`. |
+| `conf:` together with another `image:`, or with a build context | Error. Lando can't tell how that image starts its server. If it runs its command the way the official image does, set `command: [postgres, -c, max_connections=200]` instead. |
+
+Lando doesn't know which settings your PostgreSQL version has. If the server doesn't know a setting, or can't use its value, it stops, and `lando start` or `lando restart` fails with `ServiceNotReadyError` and the server's own message:
+
+```text
+FATAL:  unrecognized configuration parameter "max_conections"
+```
+
+Correct the setting and run the command again. An existing database keeps its data. On a new database, Lando has the server check its settings from `conf:`, `configFiles.server`, and `extraArgs:` before it creates the data directory. That adds about two seconds to that database's first start.
+
+  <Scenario id="conf-mistakes" render={false} reason="Lint refuses a setting Lando manages, one setting in two letter cases, conf beside an authored command, and cnf on PostgreSQL">
+    <Step name="managed-setting">
+      <UseFixture name="postgres-demo" />
+      <Run command="lando app:config:set services.db.conf.Port 5433" />
+      <Verify command={`lando app:config:lint --jq '.result.violations[] | select(.reason == "settings.managed-key") | [.severity, (.path | join(".")), .suggestion] | join("|")'`} expectExit={1} expect={{ stdout: "error|services.db.conf.Port|Remove it from conf and set port: on the service.\n" }} />
+      <Run command="lando app:config:unset services.db.conf.Port" />
+    </Step>
+    <Step name="two-letter-cases">
+      <Run command="lando app:config:set services.db.conf.TimeZone UTC" />
+      <Run command="lando app:config:set services.db.conf.timezone Europe/Paris" />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.reason == "settings.not-repeatable") | .path | join(".")] | join(",")'`} expectExit={1} expect={{ stdout: "services.db.conf.TimeZone,services.db.conf.timezone\n" }} />
+      <Run command="lando app:config:unset services.db.conf.timezone" />
+    </Step>
+    <Step name="own-command">
+      <Run command={`lando app:config:set services.db.command '["postgres"]' --type json`} />
+      <Verify command={`lando app:config:lint --jq '.result.violations[] | [.reason, (.path | join("."))] | join("|")'`} expectExit={1} expect={{ stdout: "settings.unproven-runtime|services.db.conf\n" }} />
+      <Run command="lando app:config:unset services.db.command" />
+    </Step>
+    <Step name="mysql-key">
+      <Run command="lando app:config:unset services.db.conf" />
+      <Run command="lando app:config:set services.db.cnf.max_connections 200" />
+      <Verify command={`lando app:config:lint --jq '.result.violations[] | [(.path | join(".")), .suggestion] | join("|")'`} expectExit={1} expect={{ stdout: "services.db.cnf|Set PostgreSQL settings under conf instead.\n" }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+
+## Use a whole postgresql.conf
+
+Keep `conf:` for individual settings. Set `configFiles.server` to an app-relative file when you already have a `postgresql.conf`:
+
+```yaml
+services:
+  db:
+    type: postgres
+    configFiles:
       server: ./config/postgresql.conf
 ```
 
@@ -145,27 +269,36 @@ Lando's planned port, `port:` or the default, beats a port line in your config f
 
 The path has to stay inside the app root. Absolute paths, paths that climb out of the app root, and symlinks that point outside it are rejected when Lando plans the app, before anything starts.
 
-To add daemon flags without replacing Lando's launcher, use
-[`extraArgs:`](./extra-args.mdx):
+Lando replaces the image's file with yours, so set `listen_addresses = '*'` in it. Without that line, the server accepts connections only from inside its own container.
+
+With `configFiles.server`, Lando still reads the database version from the default data directory, `/var/lib/postgresql/data`.
+
+If you also set `command:` or `entrypoint:` on the service, yours wins. Lando won't append the `-c config_file=...` flag to a command you wrote yourself, so pass it in your own command if you still want the file loaded.
+
+## Add daemon flags
+
+[`extraArgs:`](./extra-args.mdx) appends arguments to the `postgres` command line without replacing Lando's launcher. Use `conf:` for settings, and keep `extraArgs:` for a flag that isn't a setting or has to win:
 
 ```yaml
 services:
   db:
     type: postgres
     extraArgs:
-      - -c
-      - max_connections=200
+      - -d
+      - "2"
 ```
 
-Lando keeps the planned port and any `config.server` flag, then appends your
-list. Set `port:` or `config.server` rather than passing `-p`, `-c port=...`,
-or `-c config_file=...`. `-D` and `-c data_directory=...` are also reserved:
-keep the default data directory or use `command:` for a custom launcher.
-With `config.server`, Lando still reads the database version from the default
-data directory, `/var/lib/postgresql/data`. Custom images and Compose builds
-reject `extraArgs:`.
+Set `port:` or `configFiles.server` rather than passing `-p`, `-c port=...`, or `-c config_file=...`. `-D` and `-c data_directory=...` are also reserved: keep the default data directory or use `command:` for a custom launcher. `extraArgs:` works with the same images as `conf:`.
 
-If you also set `command:` or `entrypoint:` on the service, yours wins. Lando won't append the `-c config_file=...` flag to a command you wrote yourself, so pass it in your own command if you still want the file loaded.
+## Know which setting wins
+
+When more than one place sets a setting, the later one in this list wins:
+
+1. The image's own defaults, or your `configFiles.server` file in their place.
+2. A setting you saved with `ALTER SYSTEM`.
+3. `conf:`.
+4. The port Lando passes.
+5. `extraArgs:`.
 
 ## Change the port
 
@@ -178,7 +311,7 @@ services:
     port: 5433
 ```
 
-Other services then connect to `db:5433`, and a `{{ services.db.port }}` expression in their config follows along. Lando sets `PGPORT` from `port:`. An authored `PGPORT` must match the planned port, or planning fails; `lando app:config:lint` reports the mismatch at `services.db.environment.PGPORT` with the `port:` value to set. With `config.server`, Lando pins `port:` or the default on its command line.
+Other services then connect to `db:5433`, and a `{{ services.db.port }}` expression in their config follows along. Lando sets `PGPORT` from `port:`. An authored `PGPORT` must match the planned port, or planning fails; `lando app:config:lint` reports the mismatch at `services.db.environment.PGPORT` with the `port:` value to set. With `configFiles.server`, Lando pins `port:` or the default on its command line.
 
 The service also exposes `LANDO_DB_PORT=5433`. The `psql` task and `lando db:*` commands pass the planned port explicitly, including for local socket connections. If you replace `command:` or `entrypoint:`, pass `-p "{{ service.port }}"` to `postgres`, including when you load your own config file. The [port expression](../landofile/expressions.mdx#your-services-own-port) supplies the value, not the flag.
 
@@ -212,7 +345,7 @@ If start warns that it couldn't update the credentials, follow [Keep database cr
 
 ## Pin a version
 
-Put the major in `type:` when `16` isn't the one you want. Lando ships Postgres 15, 16, 17, 18, and 19:
+A plain `type: postgres` runs PostgreSQL 18. Put the major in `type:` to choose another one or to stay on one. Lando ships Postgres 15, 16, 17, 18, and 19:
 
 ```yaml fixture="postgres-19/.lando.yml"
 name: postgres-19
@@ -220,6 +353,8 @@ services:
   db:
     type: postgres:19
 ```
+
+Without a version, your app follows Lando's default. When a new Lando release changes that default, the next `lando start` moves your data to the new major, the same way as [a version you change yourself](#change-versions). Earlier Lando 4 previews used 16. To keep an app on that version, set `type: postgres:16`.
 
 Any other version fails when Lando plans the app, before anything starts. Every major, including 18 and 19, keeps its data in the service's own `lando-<data-name>--<service>--postgresql-data` volume. That name follows the folder's data name across renames.
 
@@ -257,56 +392,175 @@ For vector search on Postgres 18, [use a pgvector image](./postgres-pgvector.mdx
 
 ## Change versions
 
-PostgreSQL can't open an existing data directory from a different major. If you change `postgres:16` to `postgres:17`, `lando start --format=json` reports `ServiceDataVersionError` with `dataVersion.direction: "upgrade"` and doesn't touch the data. A running 16 keeps running. Lando reads the major from the data volume, so a stopped database is refused the same way, and so is one whose container is gone after `lando destroy --keep-data`.
+Set the newer version and start the app. Lando moves the data to it:
 
-Lando doesn't save a restore point for this change because it isn't an in-place upgrade. Export the data, give `db` a fresh data volume on the new major, and import the export. The reset in step 3 deletes everything in `db`'s data volume without a snapshot, so check the export before you run it. Other services keep their data.
+```sh
+lando app:config:set services.db.type postgres:19
+lando start
+lando psql -c 'SHOW server_version;'
+```
 
-1. Export the database while the old major still runs: `lando db:export dump.sql.gz --service db`
-2. Change `type:` to the new major: `lando app:config:set services.db.type postgres:17`
-3. Reset `db` and start it on a fresh data volume: `lando storage:reset -s db -y`
-4. Load the export: `lando db:import dump.sql.gz --service db --yes`
+A newer PostgreSQL major can't open an older one's data directory, so Lando copies the data across before the new server starts. That works from PostgreSQL 9.6 on, and you can skip majors. It doesn't ask, and there's no flag to pass. `lando restart`, `lando rebuild`, a start of only `db` with `--service`, and a tooling command that starts the app, such as `lando psql`, all do the same.
 
-Then check the server version with `lando psql -c 'SHOW server_version;'` and that your app can read its data. [Give one service fresh storage](../tutorial/app-lifecycle.mdx#give-one-service-fresh-storage) explains which volumes the reset keeps.
+Lando gets the old version's image while the database still runs. Then it stops the database and saves a restore point. The old image exports everything with `pg_dumpall`, the new image loads it into a fresh data directory, and Lando replaces the volume's contents once all of it has loaded. Until then the data is unchanged. If you press Ctrl-C or the move fails, the old container comes back up on the old data. If the command is killed, the next `lando start` finishes the move or undoes it.
+
+Databases, roles and their passwords, grants, large objects, extensions, and locales come across. So do settings you saved with `ALTER SYSTEM` or wrote into `postgresql.conf` in the data directory, `pg_hba.conf`, and `pg_ident.conf`. Each extension arrives at the version the new image ships. Databases that use TimescaleDB or logical replication move too. When the move leaves something out, a `LANDO_DATABASE_MIGRATION_NOTES` warning names it and says what to do: a setting the new version no longer has, a replication slot, a subscription that arrives turned off, or a file of your own in the data directory that is larger than 256 KB.
+
+You can change the service's settings in the same edit. Both servers get what `conf:`, `extraArgs:`, `command:`, `entrypoint:`, and your configuration file give the service, whether that file comes from `configFiles.server` or from a `config_file` setting that points into a directory you mount, so a library in `shared_preload_libraries` is loaded for the move. A setting only the new version knows doesn't stop Lando from reading the old data. A setting the new version rejects stops the move with the [`new-server`](#fix-a-move-lando-refuses) reason.
+
+You can skip versions, such as 15 to 19 in one step, and change between the Debian and Alpine images. The new server builds its copy of the data next to the old one, inside the same volume. While it loads, that copy needs free disk space of up to about one and a half times the size of the data. The restore point needs up to the size of the data on top. `lando start --no-snapshot` skips the restore point, so use it only if you have another backup.
+
+Lando reads the version from the image it pulled, not from the tag, and compares it with the version recorded in the data. `image: postgres:latest`, an Alpine tag, a digest, a copy on your registry mirror, and `pgvector/pgvector:pg18` all work. So does an image you build from a Dockerfile based on the official image: Lando reads its version after the build, before it stops the database. Settings that exist only in that Dockerfile's `CMD` aren't used for the move. The database can be stopped, or its container gone after `lando destroy --keep-data`.
+
+If you run `lando start --format=json`, the final result's `dataVersionChanges[0]` names the service, the versions it moved `from` and `to`, and the `restorePoint`. [Restore points before version upgrades](../tooling/db-import-export.mdx#restore-points-before-version-upgrades) covers listing and pruning them.
 
   <Scenario id="change-major" layer="e2e" timeout={600000} render>
-    <Hidden reason="Start the stock PostgreSQL 16 service with a row to carry across">
+    <Hidden reason="Start on PostgreSQL 16 with a row, a role, and a saved setting to carry across">
       <Step name="seed">
         <UseFixture name="postgres-demo" />
+        <Run command="lando app:config:set services.db.type postgres:16" />
         <Run command="lando start" />
         <Run command={`lando psql -c "CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('still here');"`} />
+        <Run command={`lando psql -c "CREATE ROLE reporter LOGIN PASSWORD 'report-pass'; GRANT SELECT ON notes TO reporter;"`} />
+        <Run command={`lando psql -c "ALTER SYSTEM SET work_mem = '9MB';"`} />
       </Step>
     </Hidden>
-    <Hidden reason="With the container removed and the volume kept, postgres:17 is refused from the major recorded in the data before any container is created (#2998)">
-      <Step name="retained-refusal">
-        <Run command="lando destroy --keep-data -y" />
-        <Run command="lando app:config:set services.db.type postgres:17" />
-        <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceDataVersionError")(?=.*"direction":"upgrade")(?=.*"dataVersion":"16")(?=.*"imageVersion":"17")(?=.*"evidence":"record")' } }} />
+    <Hidden reason="An app with no version, whose data an older default wrote, moves to today's default on its next start">
+      <Step name="follow-the-default">
         <Run command="lando app:config:set services.db.type postgres" />
-        <Run command="lando start" />
-        <Verify command="lando psql -tA -c 'SELECT body FROM notes'" expect={{ stdout: { regex: "still here" } }} />
+        <Verify command="lando start --format=json" expect={{ stdout: { regex: '"dataVersionChanges":\\[\\{"service":"db","from":"16","to":"18","restorePoint":"[a-f0-9-]{36}"\\}\\]' } }} />
+        <Verify command="lando psql -tA -c 'SELECT body FROM notes'" expect={{ stdout: { regex: "^still here\\s*$" } }} />
       </Step>
     </Hidden>
-    <Step name="export">
+    <Step name="change-version">
+      <Run command="lando app:config:set services.db.type postgres:19" />
+      <Run command="lando start" />
+      <Verify command="lando psql -c 'SHOW server_version;'" expect={{ stdout: { regex: "\\b19[.]" } }} />
+    </Step>
+    <Hidden reason="The row, the role with its password and grant, and the saved setting arrived on 19, and the move left an upgrade restore point">
+      <Step name="carried-across">
+        <Verify command="lando psql -tA -c 'SELECT body FROM notes'" expect={{ stdout: { regex: "^still here\\s*$" } }} />
+        <Verify command="lando psql -tA -c 'SHOW work_mem'" expect={{ stdout: { regex: "^9MB\\s*$" } }} />
+        <Verify command={`lando psql -tA -c "SELECT rolcanlogin, rolpassword IS NOT NULL, has_table_privilege('reporter', 'notes', 'SELECT') FROM pg_authid WHERE rolname = 'reporter'"`} expect={{ stdout: { regex: "^t\\|t\\|t\\s*$" } }} />
+        <Verify command="lando db:snapshots --service db --format=json" expect={{ stdout: { regex: '"recoveryReason":"upgrade"' } }} />
+        <Run command="lando db:snapshots:prune --service db --recovery --keep-latest 0 --yes" />
+      </Step>
+    </Hidden>
+    <Step name="cleanup"><Cleanup /><Run command="lando destroy -y --volumes" /></Step>
+  </Scenario>
+
+  <Scenario id="go-back-and-refusal" layer="e2e" timeout={900000} render={false} reason="A move to postgres:17 is reported in dataVersionChanges, start --restore-point goes back to 16, an extension that 17 lacks and a setting that 17 rejects each stop the move with 16 still answering, a setting only 17 knows moves with the data, and the export, reset, and import fallback loads into 17">
+    <Step name="move">
+      <UseFixture name="postgres-demo" />
+      <Run command="lando app:config:set services.db.type postgres:16" />
+      <Run command="lando start" />
+      <Run command={`lando psql -c "CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('still here');"`} />
+      <Run command="lando app:config:set services.db.type postgres:17" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: '"dataVersionChanges":\\[\\{"service":"db","from":"16","to":"17","restorePoint":"[a-f0-9-]{36}"\\}\\]' } }} />
+      <Verify command="lando psql -tA -c 'SHOW server_version'" expect={{ stdout: { regex: "^17[.]" } }} />
+      <Verify command="lando start --dry-run --format=json" expect={{ stdout: { regex: '(?=.*"service":"db","action":"keep")', not: { regex: "data-version-unchecked" } } }} />
+      <Run command="lando db:snapshots --service db --format=json" capture={{ name: "restoreId", json: "snapshots.0.id" }} />
+      <Run command={`lando psql -c "INSERT INTO notes VALUES ('added after the move');"`} />
+    </Step>
+    <Step name="go-back">
+      <Run command="lando app:config:set services.db.type postgres:16" />
+      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceDataVersionError")(?=.*"direction":"downgrade","dataVersion":"17","imageVersion":"16")(?=.*"restorePoint":\\{"id":"[a-f0-9-]{36}","createdAt":"[0-9T:.-]+Z","label":"PostgreSQL","series":"16","command":"lando start --restore-point [a-f0-9-]{36}"\\})' } }} />
+      <Verify command="lando psql -tA -c 'SELECT count(*) FROM notes'" expect={{ stdout: { regex: "^2\\s*$" } }} />
+      <Verify command="lando start --restore-point {{capture:restoreId}} --format=json" expect={{ stdout: { regex: '"dataVersionChanges":\\[\\{"service":"db","from":"17","to":"16","restorePoint":"[a-f0-9-]{36}"\\}\\]' } }} />
+      <Verify command="lando psql -tA -c 'SHOW server_version'" expect={{ stdout: { regex: "^16[.]" } }} />
+      <Verify command="lando psql -tA -c 'SELECT body FROM notes'" expect={{ stdout: { regex: "^still here\\s*$" } }} />
       <Run command="lando db:export dump.sql.gz --service db" />
     </Step>
-    <Step name="refusal">
+    <Step name="missing-extension">
+      <Run command="lando psql -c 'CREATE EXTENSION adminpack;'" />
       <Run command="lando app:config:set services.db.type postgres:17" />
-      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceDataVersionError")(?=.*"direction":"upgrade")(?=.*"dataVersion":"16")(?=.*"imageVersion":"17")' } }} />
+      <Verify command="lando start --dry-run --format=json" expect={{ stdout: { regex: '(?=.*"service":"db","action":"replace")(?=.*"code":"data-version-unchecked","message":"[^"]*db \\(PostgreSQL 16 to 17\\))' } }} />
+      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceDataMigrationError")(?=.*"dataVersion":\\{"label":"PostgreSQL","from":"16","to":"17"\\})(?=.*"dataState":"unchanged")(?=.*"reason":"extension-missing")(?=.*adminpack)' } }} />
+      <Verify command="lando psql -tA -c 'SHOW server_version'" expect={{ stdout: { regex: "^16[.]" } }} />
+      <Verify command="lando psql -tA -c 'SELECT body FROM notes'" expect={{ stdout: { regex: "^still here\\s*$" } }} />
     </Step>
-    <Hidden reason="A stopped PostgreSQL 16 is refused from the major recorded in its data, before the container is replaced">
-      <Step name="stopped-refusal">
-        <Run command="lando stop" />
-        <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceDataVersionError")(?=.*"direction":"upgrade")(?=.*"dataVersion":"16")(?=.*"imageVersion":"17")(?=.*"evidence":"record")' } }} />
-      </Step>
-    </Hidden>
-    <Step name="reset-and-import">
+    <Step name="rejected-setting">
+      <Run command="lando psql -c 'DROP EXTENSION adminpack;'" />
+      <Run command="lando app:config:set services.db.conf.old_snapshot_threshold 1min" />
+      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceDataMigrationError")(?=.*"dataState":"unchanged")(?=.*"reason":"new-server")(?=.*old_snapshot_threshold)' } }} />
+      <Verify command="lando psql -tA -c 'SHOW server_version'" expect={{ stdout: { regex: "^16[.]" } }} />
+      <Run command="lando app:config:unset services.db.conf.old_snapshot_threshold" />
+    </Step>
+    <Step name="fix-and-move-kept-volume">
+      <Run command="lando app:config:set services.db.conf.io_combine_limit 64kB" />
+      <Run command="lando destroy --keep-data -y" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: '"dataVersionChanges":\\[\\{"service":"db","from":"16","to":"17","restorePoint":"[a-f0-9-]{36}"\\}\\]' } }} />
+      <Verify command="lando psql -tA -c 'SHOW server_version'" expect={{ stdout: { regex: "^17[.]" } }} />
+      <Verify command="lando psql -tA -c 'SHOW io_combine_limit'" expect={{ stdout: { regex: "^64kB\\s*$" } }} />
+      <Verify command="lando psql -tA -c 'SELECT body FROM notes'" expect={{ stdout: { regex: "^still here\\s*$" } }} />
+    </Step>
+    <Step name="export-and-import">
       <Verify command="lando storage:reset -s db -y --format=json" expect={{ stdout: { regex: '"store":\\s*"[^"]*db--postgresql-data"(?:(?!"store")[\\s\\S])*?"previous":\\s*"removed",\\s*"fresh":\\s*"created"' } }} />
       <Run command="lando db:import dump.sql.gz --service db --yes" />
-      <Verify command="lando psql -c 'SHOW server_version;'" expect={{ stdout: { regex: "\\b17[.]" } }} />
-      <Verify command="lando psql -tA -c 'SELECT body FROM notes'" expect={{ stdout: { regex: "still here" } }} />
+      <Verify command="lando psql -tA -c 'SHOW server_version'" expect={{ stdout: { regex: "^17[.]" } }} />
+      <Verify command="lando psql -tA -c 'SELECT body FROM notes'" expect={{ stdout: { regex: "^still here\\s*$" } }} />
+    </Step>
+    <Step name="prune">
+      <Run command="lando db:snapshots:prune --service db --recovery --keep-latest 0 --yes" />
+      <Verify command="lando db:snapshots --service db --format=json" expect={{ stdout: { not: { regex: '"recoveryReason":"upgrade"' } } }} />
     </Step>
     <Step name="cleanup"><Cleanup /><Run command="lando destroy -y --volumes" /></Step>
   </Scenario>
+
+## Go back to the old version
+
+Set the old version and start the app:
+
+```sh
+lando app:config:set services.db.type postgres:18
+lando start
+```
+
+PostgreSQL 18 can't open the 19 data, so Lando offers the restore point it saved before the move and asks whether to go back to it. Answer `y`. Lando restores the point, saves the 19 data as an undo point, and starts the app on 18. Rows you added after the move are gone from the running database. They stay in the undo point, and the output prints its ID with the commands that return to it.
+
+If you answer `n`, nothing changes and the start fails with `ServiceDataVersionError`. To keep the newer data, set the newer `type:` or `image:` again and run `lando start`.
+
+Lando can't ask in a script, in CI, or with `--no-interactive` or `--format=json`. It refuses with the same error instead, leaves the data untouched, and prints the command that approves the restore:
+
+```sh
+lando start --restore-point <id>
+```
+
+`<id>` is the restore point's ID. The error names it, `lando db:snapshots --service db` lists it with the reason `upgrade`, and `--format=json` puts it in `error.restorePoint`. `--yes` doesn't approve a restore. [Go back to a restore point](../tooling/db-import-export.mdx#go-back-to-a-restore-point) has the error's fields and the way to return to the newer data.
+
+## Fix a move Lando refuses
+
+When Lando can't move the data, the command fails with `ServiceDataMigrationError`. The data is unchanged, and a database that was running before the move is running again on the old version. After a failed `lando restart` or `lando rebuild`, the app's other services stay stopped; fix the cause, or go back to the old version, and run `lando start`. The message says what stopped the move and the remediation says what to do. With `--format=json`, `error.reason` holds the cause and `error.dataState` is `unchanged`. If a failure interrupts the last step, which swaps the copy into the volume, `dataState` is `unknown` or `moved` and the remediation says to run `lando start` to finish.
+
+| `error.reason` | What stopped the move | Fix |
+| --- | --- | --- |
+| `extension-missing` | A database uses an extension the new image doesn't have. | Select an image that has it. If you no longer need it, run `DROP EXTENSION` on the old version, then change the version again. |
+| `locale-missing` | The new image lacks a locale the data uses. | Build an image that adds the locale, or [export and import](#move-the-data-yourself). |
+| `tablespaces` | A tablespace is outside the data directory. | On the old version, move its contents to `pg_default` and drop it. |
+| `prepared-transactions` | A database has unfinished prepared transactions. | On the old version, finish each with `COMMIT PREPARED` or `ROLLBACK PREPARED`. |
+| `closed-database` | A database doesn't allow connections. | On the old version, drop it or run `ALTER DATABASE <name> ALLOW_CONNECTIONS true`. |
+| `standby` | The server is a standby of another server. | On the old version, run `SELECT pg_promote()`. |
+| `separate-wal` | The write-ahead log is outside the data directory. | [Export and import](#move-the-data-yourself). |
+| `new-server` | The new server rejects a setting or can't load a library. The message names it. | Remove it from the service or from the data directory's `postgresql.conf`, or select an image that supports it. |
+| `load-failed` | The new version doesn't accept something in the data. | On the old version, change or drop what the message names. |
+| `no-disk-space` | The disk has less free space than the data takes, or filled up during the copy. | Free space where the container runtime keeps its images and volumes, then retry. |
+| `old-image-unavailable` | Lando couldn't get an image of the old version to read the data. The message lists the images it tried. | Check network access to the container registry, then retry. |
+| `volume-in-use` | A container outside your app uses the data volume. The message names it. | Stop that container, then retry. |
+| `staging-unsupported` | The container runtime can't mount a directory inside a volume. Docker can from Engine 26. | Upgrade Docker, and unset `DOCKER_API_VERSION` if you set it. |
+| `volume-subpath` | The service mounts its data from a `subpath` of a volume, and Lando only replaces a whole volume. | [Export and import](#move-the-data-yourself) into a service whose volume has no `subpath`. |
+
+"On the old version" means: set the old `type:` or `image:` again, run `lando start`, make the change, then set the new version. Lando hasn't touched the data, so this start asks nothing.
+
+### Move the data yourself
+
+For the refusals that point here, export on the old version and import on the new one. The reset in step 3 deletes everything in `db`'s data volume without a snapshot, so check the export before you run it. Other services keep their data.
+
+1. On the old version, export the database: `lando db:export dump.sql.gz --service db`
+2. Change `type:` to the version you want: `lando app:config:set services.db.type postgres:19`
+3. Reset `db` and start it on a fresh data volume: `lando storage:reset -s db -y`
+4. Load the export: `lando db:import dump.sql.gz --service db --yes`
+
+`db:export` writes one database, without roles. [Give one service fresh storage](../tutorial/app-lifecycle.mdx#give-one-service-fresh-storage) explains which volumes the reset keeps.
 
 ## Next
 

@@ -2,8 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { DataVersionRead } from "@lando/container-runtime/data-version-records";
 import type { InterruptedPublicationResult } from "@lando/container-runtime/interrupted-publication";
 import type { QuietVolumeRefusal } from "@lando/container-runtime/quiet-volume";
-import { failureOutcomeFromCause } from "@lando/sdk/command-result";
-import { SecretNotFoundError } from "@lando/sdk/errors";
+import { failureOutcomeFromCause, storageWorkRecovery } from "@lando/sdk/command-result";
+import { SecretNotFoundError, StateStoreError } from "@lando/sdk/errors";
 import { AppId, PortablePath, type ServiceDataVersion, ServiceName } from "@lando/sdk/schema";
 import { Cause, Deferred, Effect, Exit, Fiber, Stream } from "effect";
 import { TestClock } from "effect/testing";
@@ -164,6 +164,26 @@ test("an explicitly accepted unverified snapshot leaves the database stopped", a
   expect(f.harness.lifecycle()).toEqual(["lock", "suspend", "restore"]);
 });
 
+test.each([
+  [
+    "is from a newer Lando",
+    new StateStoreError({
+      reason: "newer-version",
+      operation: "get",
+      path: "/data/database-migration/volume.json",
+      remediation: "Upgrade Lando.",
+    }),
+    "Upgrade Lando.",
+  ],
+  ["cannot be written", new Error("disk full"), "Check permissions and free space in Lando's data directory"],
+])("keeps the data when the record of other data %s", async (_name, cause, advice) => {
+  const f = await fixture({ applied: "8.4", desired: "8.0" });
+  const deps = { ...f.deps, recordRestoredData: () => Effect.fail(cause) };
+  const error = await Effect.runPromise(executeDbCommand(deps, f.options).pipe(Effect.flip));
+  expect(error).toMatchObject({ remediation: expect.stringContaining(advice) });
+  expect(f.harness.restores()).toEqual([]);
+});
+
 test("refuses to replace files if the database starts again during the undo snapshot", async () => {
   const f = await fixture({ applied: "8.4", desired: "8.0" });
   const deps = {
@@ -209,7 +229,7 @@ test("container-bound series restore records verified undo metadata and select-d
   expect(hint.slice(nextIndex)).toContain("lando start");
   expect(hint.slice(nextIndex)).not.toContain("lando db:restore");
   expect(hint.slice(0, nextIndex)).toContain(
-    `To undo this restore: \`lando app:config:set services.database.type mysql:8.4\`, then \`lando db:restore ${result.recoverySnapshotId} --service database --yes\`.`,
+    `To undo this restore instead, run \`lando db:restore ${result.recoverySnapshotId} --service database --yes --any-series\`.`,
   );
   expect(hint.slice(0, nextIndex)).not.toContain("Run `lando start`");
 });
@@ -271,6 +291,8 @@ test("failing credential resolution on a running container series restore fails 
     environmentResolver: {
       openSession: () =>
         Effect.succeed({
+          resolveSecretFiles: () => Effect.succeed([]),
+          resolveBuildSecrets: () => Effect.succeed([]),
           resolveEnvironment: () => Effect.fail(secretError),
         }),
     },
@@ -659,9 +681,9 @@ const finished: InterruptedPublicationResult = { kind: "reconciled", outcome: "f
 
 const discarded: InterruptedPublicationResult = { kind: "reconciled", outcome: "discarded-staging" };
 const HOLDS_SNAPSHOT =
-  "database is stopped and holds the snapshot's data. Run `lando start` to start the database on the restored series.";
+  "database is stopped and holds the snapshot's data. Run `lando start` to start the database.";
 const INCOMPLETE = "database is stopped, and its data may be incomplete.";
-const FINISHES = "`lando start` finishes or discards the restore.";
+const FINISHES = "Run `lando start` to finish or discard the restore.";
 const failedHelper: InterruptedPublicationResult = { kind: "refused", reason: "helper-failed", exitCode: 1 };
 const RUNNING_AGAIN = "database is running again. Its data is unchanged.";
 
@@ -723,7 +745,7 @@ test("a restore that can't finish the interrupted one leaves the database stoppe
   expect(error).toMatchObject({
     _tag: "SqlRecoveryUnavailableError",
     message:
-      "An earlier restore or import of the database volume for database was cut short and couldn't be finished. database is stopped.",
+      "An earlier restore, import, or upgrade of the database volume for database was cut short and couldn't be finished. database is stopped.",
     reason: "Lando could not finish it: Lando's storage helper image is not available.",
     remediation: "Check network access to the container registry, then retry. Run `lando start` to start it.",
   });
@@ -746,7 +768,7 @@ test.each(["snapshot", "reset", "seed"] as const)(
     expect(error).toMatchObject({
       _tag: "SqlRecoveryUnavailableError",
       message:
-        "An earlier restore or import of the database volume for database was cut short, and it can't be finished while database is running.",
+        "An earlier restore, import, or upgrade of the database volume for database was cut short, and it can't be finished while database is running.",
       remediation: "Run `lando start` to finish it, then retry.",
     });
     expect(f.harness.lifecycle()).toEqual(["lock"]);
@@ -762,7 +784,7 @@ test("db:snapshot names every service of the app that blocks an interrupted rest
   );
   expect(error).toMatchObject({
     message:
-      "An earlier restore or import of the database volume for database was cut short, and it can't be finished while database and web are running.",
+      "An earlier restore, import, or upgrade of the database volume for database was cut short, and it can't be finished while database and web are running.",
     remediation: "Run `lando start` to finish it, then retry.",
   });
 });
@@ -1038,6 +1060,17 @@ const cancelRestore = async (f: Awaited<ReturnType<typeof manualFixture>>) =>
     }),
   );
 
+/** What a cancelled command prints last: the state of the database, then the one thing to do. */
+const cancelOutput = (f: Awaited<ReturnType<typeof manualFixture>>, exit: Exit.Exit<unknown, unknown>) =>
+  [
+    ...stateNotices(f),
+    ...(Exit.isFailure(exit)
+      ? [storageWorkRecovery(failureOutcomeFromCause(exit.cause).failureContext)?.remediation ?? []]
+      : []),
+  ]
+    .flat()
+    .join(" ");
+
 /** What the command printed about the database's state. It must never say two things. */
 const stateNotices = (f: Awaited<ReturnType<typeof manualFixture>>) =>
   f.harness
@@ -1055,8 +1088,11 @@ test("the database runs again after a restore is cancelled while it unpacks, and
 });
 
 test.each([
-  ["8.0", "`lando start`"],
-  ["8.4", "`lando app:config:set services.database.type mysql:8.0`, then `lando start`"],
+  ["8.0", "Run `lando start` to start the database."],
+  [
+    "8.4",
+    "Run `lando app:config:set services.database.type mysql:8.0`, then `lando start` to start the database on version 8.0.",
+  ],
 ] as const)(
   "a cancelled restore that turns out complete names the commands for a Landofile on %s",
   async (desired, commands) => {
@@ -1072,9 +1108,7 @@ test.each([
       finishInterrupted,
     );
     expect(f.harness.lifecycle()).toEqual(["lock", "suspend"]);
-    expect(output).toBe(
-      `database is stopped and holds the snapshot's data. Run ${commands} to start the database on the restored series.`,
-    );
+    expect(output).toBe(`database is stopped and holds the snapshot's data. ${commands}`);
   },
 );
 
@@ -1122,7 +1156,7 @@ const endReplacement = async (
   if (!Exit.isFailure(exit)) throw new Error("expected the restore to end early");
   if (how === "cancelled") {
     expect(Cause.hasInterruptsOnly(exit.cause)).toBe(true);
-    return stateNotices(f).join(" ");
+    return cancelOutput(f, exit);
   }
   expect(stateNotices(f)).toEqual([]);
   const error = Cause.squash(exit.cause);
@@ -1186,8 +1220,22 @@ describe.each(["fails", "cancelled"] as const)("a restore that %s after its last
     // The record is already gone here, which would otherwise read as unchanged data.
     const { attempts, finishInterrupted } = interrupted(f.harness, { kind: "none" }, { kind: "none" });
     const output = await endReplacement(f, how, finishInterrupted, "complete");
-    expect(attempts).toHaveLength(1);
+    expect(attempts).toHaveLength(2);
     expect(output).toContain("database is stopped and holds the snapshot's data.");
+    expect(output).not.toContain("disk space");
+  });
+
+  test.each([
+    ["removes", finished, ""],
+    ["can't remove", failedHelper, " The old data still takes up disk space until the next `lando start`."],
+  ] as const)("%s the old copy a finished swap left behind", async (_title, outcome, kept) => {
+    const f = await manualFixture(running);
+    const { finishInterrupted } = interrupted(f.harness, { kind: "none" }, outcome);
+    const output = await endReplacement(f, how, finishInterrupted, "complete");
+    expect(output).toEndWith(
+      `database is stopped and holds the snapshot's data.${kept} Run \`lando start\` to start the database.`,
+    );
+    expect(output).not.toContain("retry");
   });
 });
 
@@ -1236,7 +1284,7 @@ test.each([
   );
   expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
   expect(f.harness.lifecycle()).toEqual([...lifecycle]);
-  expect(stateNotices(f)).toEqual([notice]);
+  expect(cancelOutput(f, exit)).toBe(notice);
 });
 
 test("settling its own restore keeps the state of the earlier restore this command finished", async () => {
@@ -1265,11 +1313,11 @@ test("another Lando operation on the volume is waited for, never stopped", async
 test("a cancel while an earlier restore is being finished claims nothing about the data", async () => {
   const f = await manualFixture(running);
   const { attempts, finishInterrupted } = interrupted(f.harness, heldBy("database"));
-  await cancelAt(f, (hang) => ({
+  const exit = await cancelAt(f, (hang) => ({
     finishInterrupted: () => (attempts.length === 0 ? finishInterrupted() : hang),
   }));
   expect(f.harness.lifecycle()).toEqual(["lock", "suspend"]);
-  expect(stateNotices(f)).toEqual(["database is stopped. Run `lando start` to start it."]);
+  expect(cancelOutput(f, exit)).toBe("database is stopped. Run `lando start` to start it.");
 });
 
 test("a database that runs again on data from an earlier restore isn't called unchanged", async () => {
@@ -1285,7 +1333,10 @@ test("a database that runs again on data from an earlier restore isn't called un
 });
 
 test.each([
-  ["restore", "database is running on the snapshot's data."],
+  [
+    "restore",
+    "database is running on the snapshot's data. The restore is finished, so there is nothing to run again.",
+  ],
   ["snapshot", "database is running again. Its data is unchanged."],
 ] as const)(
   "cancelling db:%s while the database starts again says which data it runs on",
@@ -1310,7 +1361,7 @@ test.each([
       }),
     );
     expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
-    expect(stateNotices(f)).toEqual([expected]);
+    expect(cancelOutput(f, exit)).toBe(expected);
   },
 );
 
@@ -1319,9 +1370,9 @@ test("a cancelled restore whose database can't start again stays a cancel and sa
   const exit = await cancelRestore(f);
   expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
   expect(f.harness.lifecycle()).toEqual(["lock", "suspend", "resume"]);
-  expect(stateNotices(f)).toEqual([
+  expect(cancelOutput(f, exit)).toBe(
     "database is stopped. Lando did not change its data. Run `lando start` to start it.",
-  ]);
+  );
 });
 
 test.each([
@@ -1460,3 +1511,21 @@ test.each([
     expect(f.harness.lifecycle()).toEqual(["lock"]);
   },
 );
+
+test("an image that states no version takes only its own snapshots, unless --any-series says otherwise", async () => {
+  const f = await fixture({ applied: "8.4", desired: "8.4" });
+  const point = await Effect.runPromise(f.snapshot("manual"));
+  const { series, ...contract } = testSeries("8.4");
+  if (series === undefined) throw new Error("fixture requires a series");
+  const { image: _unstated, ...unstated } = series;
+  const deps = { ...f.deps, desiredDataVersion: () => Effect.succeed({ ...contract, series: unstated }) };
+  const options = { action: "restore", snapshotId: point.id } as const;
+  const error = await Effect.runPromise(executeDbCommand(deps, options).pipe(Effect.flip));
+  expect(error).toMatchObject({
+    remediation: `If database is set to the version that the snapshot holds, run \`lando db:restore ${point.id} --service database --any-series\`.`,
+  });
+  const result: DbCommandResult = await Effect.runPromise(
+    executeDbCommand(deps, { ...options, anySeries: true }),
+  );
+  expect(result).toMatchObject({ restoredSeries: "8.0", databaseLeftStopped: true });
+});

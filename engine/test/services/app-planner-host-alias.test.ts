@@ -15,13 +15,12 @@ const APP_ROOT = process.cwd();
 const planWithFeature = (feature: ServiceFeatureDefinition) => {
   const landofile = Schema.decodeUnknownSync(LandofileShape)({
     name: "host-alias-contract",
-    runtime: 4,
     services: {
       web: {
         type: "alias-type",
         image: "busybox",
         home: false,
-        certs: false,
+        tls: { cert: false },
         routes: [],
       } satisfies typeof ServiceConfig.Encoded,
     },

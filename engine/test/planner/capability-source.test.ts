@@ -29,7 +29,6 @@ const refusesPull: ProviderCapabilities = { ...TestRuntimeProvider.capabilities,
 /** `pull_policy: always` plans only against a provider that pulls images. */
 const document = (provider?: ProviderId): LandofileShape => ({
   name: "capability-source",
-  runtime: 4,
   ...(provider === undefined ? {} : { provider }),
   services: {
     [ServiceName.make("web")]: {

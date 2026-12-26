@@ -47,6 +47,7 @@ How the pieces combine:
 
 - `options` merge by name. A child option with the same name replaces the parent's declaration. Setting `drop: true` under `php:` would remove that inherited option, but only one the parent's `config` no longer references.
 - `config` layers on top of the parent's actual config using the Landofile merge rules, so `services.appserver.webroot: web` replaces the `{{ recipe.webroot }}` value on the appserver `lamp` defines while the rest of that service stays. Variants stay live in the generated app, in this order: the parent's `config`, the parent's `variants`, your `config`, then your `variants`. A later one wins, so your `config` overrides what a parent variant sets. Where your `config` sets a value a parent variant also sets, init writes it as a `variants:` entry with no `when` to keep that order. A chain can declare as many variants as it needs.
+- `includes` entries add to the parent's. An entry with the same `source`, or the same `namespace` for `kind: tooling`, replaces the parent's entry. Write `includes: !override` to drop the parent's list.
 - `files` merge by `dest`; the child wins. `- dest: <path>` with `drop: true` removes an inherited file. An inherited file is still read from the recipe that declared it, so a bundled parent's file comes from the bundle and `extra.txt` comes from this directory.
 - `messages` prints the parent's next steps before the child's. A message doesn't run a command.
 - Scalar metadata (`title`, `description`, `version`, and the rest) comes from the child.
@@ -152,7 +153,7 @@ expect(JSON.parse(result.stdout).error).toMatchObject({ _tag: "RecipeSourceError
   <Scenario id="lint-other-answers" render={false} reason="A clean default must not hide a finding in another variant.">
     <Step name="lint-nondefault-webroot">
       <UseFixture name="variant-lint" />
-      <Verify command={`lando meta recipes validate ./ --format=json --jq '[.result.valid, .result.lint.result.valid, .result.variants[0].answers.docs] + (.result.variants[0].result.violations[0] | [.rule, .path, .source.recipe, .source.path, .line, .column])'`} expectExit={1} expect={{ stdout: "[false,true,true,\"landofile.service\",[\"services\",\"web\",\"webroot\"],\"variant-lint\",[\"variants\",0,\"config\",\"services\",\"web\",\"webroot\"],24,11]\n" }} />
+      <Verify command={`lando meta recipes validate ./ --format=json --jq '[.result.valid, .result.lint.result.valid, .result.variants[0].answers.docs] + (.result.variants[0].result.violations[0] | [.rule, .path, .source.recipe, .source.path, .line, .column])'`} expectExit={1} expect={{ stdout: "[false,true,true,\"landofile.service\",[\"services\",\"web\",\"webroot\"],\"variant-lint\",[\"variants\",0,\"config\",\"services\",\"web\",\"webroot\"],23,11]\n" }} />
     </Step>
   </Scenario>
 

@@ -14,8 +14,8 @@
   "files": [
     {
       "vendored": "kitchen-sink.lando.yml",
-      "bytes": 41587,
-      "sha256": "55a39a76f8f993662c6865e0690e8727553c5862f31c21078b4823a1a8a87245"
+      "bytes": 41540,
+      "sha256": "17aebcc35b0b87edd6e5bc0d0af3d89f6fd66c1273747694ca7882fe8dc3f927"
     },
     {
       "vendored": "kitchen-sink.config.yml",

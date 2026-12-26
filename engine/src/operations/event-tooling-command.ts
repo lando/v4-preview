@@ -1,3 +1,4 @@
+import { sitesUnder } from "@lando/landofile/compiled-sites";
 import { requiresProvider } from "@lando/landofile/tooling-normalize";
 import type {
   AppPlan,
@@ -6,11 +7,10 @@ import type {
   ToolingTaskShape,
 } from "@lando/sdk/schema";
 import { Effect } from "effect";
+import { resolvePlanAgentEnvAllowlist } from "../config/agent-env-policy.ts";
 import { resolveConnectionClientTask } from "../planner/connection-client-task.ts";
 import { toolingSourcePathForPlan } from "../planner/effective-tooling.ts";
-import { invocationAuthorityForPlan, sitesUnder } from "../planner/invocation-authority.ts";
-
-import { inlineScratchInvocation } from "../services/event-command-executor.ts";
+import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
 import { EventInvocationSignal } from "./event-invocation.ts";
 import { runBracketedInvocations } from "./tooling-bracket.ts";
 import { prepareToolingInvocation } from "./tooling-prepare.ts";
@@ -26,7 +26,7 @@ export interface EventToolingInvocation {
 }
 
 /**
- * Runs a canonical `app:<task>` command reached from an event `command:` step.
+ * Runs a canonical `app:<task>` command reached from an event `lando:` step.
  *
  * This is a second top-level tooling entry point, so it brackets `pre-<task>`/`post-<task>`
  * exactly like a direct CLI run. Re-entering the event that invoked it is rejected by the
@@ -36,7 +36,6 @@ export interface EventToolingInvocation {
 export const runEventToolingCommand = Effect.fnUntraced(function* (input: EventToolingInvocation) {
   const { plan, name, task } = input;
   const signal = yield* EventInvocationSignal;
-  const scratch = yield* inlineScratchInvocation(plan);
   const client = yield* resolveConnectionClientTask({
     plan,
     name,
@@ -49,7 +48,7 @@ export const runEventToolingCommand = Effect.fnUntraced(function* (input: EventT
     task: client.task,
     input: input.input,
     yes: input.yes,
-    ...(scratch === undefined ? {} : { agentEnvAllowlist: scratch.agentEnvAllowlist }),
+    agentEnvAllowlist: yield* resolvePlanAgentEnvAllowlist(plan),
     ...(input.expectedInputRevision === undefined
       ? {}
       : { expectedInputRevision: input.expectedInputRevision }),
@@ -60,7 +59,7 @@ export const runEventToolingCommand = Effect.fnUntraced(function* (input: EventT
       task: name,
     },
   };
-  return yield* prepareToolingInvocation({ plan, options, sites: client.sites }).pipe(
+  return yield* prepareToolingInvocation({ plan, options, sites: client.sites, bracketed: true }).pipe(
     Effect.flatMap((compiled) =>
       runBracketedInvocations({
         plan,

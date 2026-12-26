@@ -53,7 +53,7 @@ lando restart
 
 `composer: false` removes the `lando composer` and `lando create-project` tasks. A new `webroot` changes the directory Apache serves; Lando doesn't move your files.
 
-Changing `database` doesn't migrate data. Moving from MariaDB to MySQL is a change of engine, so export what you need first and see [Switch the database engine](../services/switching-databases.mdx). For a newer version of the same engine, see "Change versions" for [MariaDB](../services/mariadb.mdx#change-versions) or [MySQL](../services/mysql.mdx#change-versions). With MySQL, use `lando mysql` in place of `lando mariadb`.
+Moving from MariaDB to MySQL is a change of engine, and Lando doesn't convert data between engines. Export what you need first and see [Switch the database engine](../services/switching-databases.mdx). A newer version of the same engine keeps its data: see "Change versions" for [MariaDB](../services/mariadb.mdx#change-versions) or [MySQL](../services/mysql.mdx#change-versions). With MySQL, use `lando mysql` in place of `lando mariadb`.
 
 [Change recipe options after init](./recipe-options.mdx) covers setting an option for your machine only and what a restart does to containers and data.
 
@@ -124,29 +124,38 @@ lando app:config:set 'services.appserver.depends_on[+]' database-legacy
     </Step>
   </Scenario>
 
-## Bind-mount PHP and database config
+## Change PHP and database settings
 
-To change individual PHP settings, set them under `ini:` on `appserver`. See [Change PHP settings](../services/php-settings.mdx). To use a whole `php.ini` or database config file, mount it from your project.
-
-Create the files in your app's `config/` directory, then mount them:
+To change individual PHP settings, set them under `ini:` on `appserver`. See [Change PHP settings](../services/php-settings.mdx). Database server options go under `cnf:` on `database` the same way. This raises MariaDB's packet limit:
 
 ```sh
-lando app:config:set 'services.appserver.volumes[+]' ./config/custom-php.ini:/usr/local/etc/php/conf.d/zzz-custom.ini:ro
-lando app:config:set 'services.database.volumes[+]' ./config/custom-mariadb.cnf:/etc/mysql/conf.d/zzz-custom.cnf:ro
+lando app:config:set services.database.cnf.max_allowed_packet 64M
 ```
 
-To check the mounts before you start, run `lando app:cache:refresh`, then `lando info --format=json`, and look for each target under `services[].mounts`.
+See [Change server settings](../services/mariadb.mdx#change-server-settings) for what `cnf:` accepts and how to read a value back from the running server.
+
+To use a whole `php.ini` of your own instead, create it in your app's `config/` directory and set `configFiles.php` to it:
+
+```sh
+lando app:config:set services.appserver.configFiles.php ./config/custom-php.ini
+```
+
+Lando mounts the file read-only where PHP reads it, and `ini:` settings win over it. A whole MariaDB option file works the same way with `configFiles.server` on `database`, where `cnf:` options win.
+
+To check both before you start, run `lando app:cache:refresh`, then `lando info --format=json`, and look under `services[].mounts` for your `custom-php.ini` and for `/etc/mysql/conf.d/zz-lando-settings.cnf`, the file Lando writes from `cnf:`.
 
   <Scenario id="bind-mounted-config" render>
-    <Hidden reason="The page starts from a generated app with both files in config/">
+    <Hidden reason="The page starts from a generated app with the ini file in config/">
       <Step name="init">
         <Run command="lando init --recipe lamp --name=bind-mounted-config --yes" />
-        <Run command={`lando bun -e 'await Bun.write("config/custom-php.ini", "memory_limit = 512M\\n"); await Bun.write("config/custom-mariadb.cnf", "[mysqld]\\nmax_allowed_packet = 64M\\n")'`} />
+        <Run command={`lando bun -e 'await Bun.write("config/custom-php.ini", "memory_limit = 512M\\n")'`} />
       </Step>
     </Hidden>
+    <Step name="set-database-option">
+      <Run command="lando app:config:set services.database.cnf.max_allowed_packet 64M" />
+    </Step>
     <Step name="mount">
-      <Run command="lando app:config:set 'services.appserver.volumes[+]' ./config/custom-php.ini:/usr/local/etc/php/conf.d/zzz-custom.ini:ro" />
-      <Run command="lando app:config:set 'services.database.volumes[+]' ./config/custom-mariadb.cnf:/etc/mysql/conf.d/zzz-custom.cnf:ro" />
+      <Run command="lando app:config:set services.appserver.configFiles.php ./config/custom-php.ini" />
     </Step>
     <Step name="lint">
       <Run command="lando app:config:lint --format=json" />
@@ -154,14 +163,14 @@ To check the mounts before you start, run `lando app:cache:refresh`, then `lando
     </Step>
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{.*\"target\":\\s*\"/usr/local/etc/php/conf\\.d/zzz-custom\\.ini\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{.*\"target\":\\s*\"/etc/mysql/conf\\.d/zzz-custom\\.cnf\"" } }} />
+      <Verify command="lando app:config get services.appserver.configFiles.php" expect={{ stdout: "./config/custom-php.ini\n" }} />
+      <Verify command="lando app:config --jq .result.landofile.services.database.cnf" expect={{ stdout: "{\"max_allowed_packet\":\"64M\"}\n" }} />
     </Step>
     <Step name="plan">
       <Run command="lando app:cache:refresh" />
       <Run command="lando info --format=json" />
-      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"bind\",\\s*\"target\":\\s*\"/usr/local/etc/php/conf\\.d/zzz-custom\\.ini\",\\s*\"source\":\\s*\"[^\"]*(?:/|\\\\\\\\)bind-mounted-config(?:/|\\\\\\\\)config(?:/|\\\\\\\\)custom-php\\.ini\",\\s*\"readOnly\":\\s*true" } }} />
-      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"bind\",\\s*\"target\":\\s*\"/etc/mysql/conf\\.d/zzz-custom\\.cnf\",\\s*\"source\":\\s*\"[^\"]*(?:/|\\\\\\\\)bind-mounted-config(?:/|\\\\\\\\)config(?:/|\\\\\\\\)custom-mariadb\\.cnf\",\\s*\"readOnly\":\\s*true" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"bind\",\\s*\"target\":\\s*\"/usr/local/etc/php/conf\\.d/zz-config-files\\.ini\",\\s*\"source\":\\s*\"[^\"]*(?:/|\\\\\\\\)bind-mounted-config(?:/|\\\\\\\\)config(?:/|\\\\\\\\)custom-php\\.ini\",\\s*\"readOnly\":\\s*true" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"target\":\\s*\"/etc/mysql/conf\\.d/zz-lando-settings\\.cnf\"" } }} />
     </Step>
   </Scenario>
 </Guide>

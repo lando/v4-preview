@@ -247,6 +247,8 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
     environmentResolver: {
       openSession: () =>
         Effect.succeed({
+          resolveSecretFiles: () => Effect.succeed([]),
+          resolveBuildSecrets: () => Effect.succeed([]),
           resolveEnvironment: (environment) =>
             Effect.sync(() =>
               Object.fromEntries(
@@ -493,6 +495,7 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
       return fakeVolumeDeps(this, options.volumeHolders).observeMounted(input);
     },
     finishInterrupted: () => Effect.succeed({ kind: "none" }),
+    recordRestoredData: () => Effect.void,
     withVolumeLock: (_request, body) =>
       Effect.sync(() => {
         lifecycle.push("lock");

@@ -7,7 +7,7 @@ tags: [docs, recipes, symfony, php, postgres, redis]
 
 # Run the Symfony recipe
 
-Run Symfony with PHP, Postgres, and Redis. These commands create the environment from your host terminal; add the Symfony application afterward.
+Run Symfony with PHP and Postgres, and add Redis if you want it. These commands create the environment from your host terminal; add the Symfony application afterward.
 
 ```sh
 lando init --recipe symfony --name=symfony-demo --yes
@@ -15,7 +15,7 @@ cd symfony-demo
 lando start
 ```
 
-The named init creates `symfony-demo/` and writes only `.lando.yml` there. Change into it before app commands. `--yes` keeps PHP 8.4, PostgreSQL 16, Composer 2, and webroot `public`. Apache is up after start. Drop a Symfony app in so `bin/console` exists.
+The named init creates `symfony-demo/` and writes only `.lando.yml` there. Change into it before app commands. `--yes` keeps PHP 8.4, PostgreSQL 18, Composer 2, webroot `public`, and no Redis. Apache is up after start. Drop a Symfony app in so `bin/console` exists.
 
 Default PHP is 8.4, so `symfony new` / `symfony/skeleton` can install the current 8.x line. Pass `--answer=php=8.3` if you want the 7.4 LTS line.
 
@@ -34,7 +34,6 @@ Check the installed application and tools:
 lando console --version
 lando console about
 lando composer --version
-lando redis-cli ping
 lando psql
 ```
 
@@ -44,14 +43,14 @@ lando psql
 
 | Piece | What you get |
 | --- | --- |
-| `appserver` | `php:8.4`, `framework: symfony`, webroot `public`, Composer `2`, Apache on port `80`, depends on `database` and `cache`, gets `DATABASE_URL` and `REDIS_URL` |
-| `database` | `type: postgres:16` |
-| `cache` | `type: redis` |
+| `appserver` | `php:8.4`, `framework: symfony`, webroot `public`, Composer `2`, Apache on port `80`, depends on `database`, gets `DATABASE_URL` |
+| `database` | `type: postgres:18` |
+| `cache` (optional) | `type: redis` with `--answer=redis=true`, plus phpredis and `REDIS_URL` on `appserver` |
 | Tooling | `lando console` (`php bin/console` from the app root, wherever you run it) and `lando composer` on `appserver` |
 
 `framework: symfony` makes Apache send any path that isn't a file to `index.php`, so your Symfony routes work without an `.htaccess`.
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass `--answer=database=mariadb:11.4` when you want MariaDB instead. To change an answer after init, set it under `recipe.options` in `.lando.yml` and run `lando restart`; see [Change recipe options after init](./recipe-options.mdx).
+Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass `--answer=database=mariadb:11.4` when you want MariaDB instead. To change an answer after init, set it under `recipe.options` in `.lando.yml` and run `lando restart`; see [Change recipe options after init](./recipe-options.mdx).
 
 ## Init, start, and tear down
 
@@ -64,12 +63,11 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests re
     <Step name="confirm-defaults">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.4\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"postgres:16\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"cache\":\\s*\\{[^}]*\"type\":\\s*\"redis\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"postgres:18\"" } }} />
+      <Verify command={`lando app:config --jq '.result.landofile.services | [has("cache"), (.appserver.environment | has("REDIS_URL"))] | map(tostring) | join(",")'`} expect={{ stdout: "false,false\n" }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"console\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
       <Verify command="lando help composer --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"appserver\"[\\s\\S]*\"program\":\\s*\"composer\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DATABASE_URL\":\\s*\"\\{\\{ services\\.database\\.connectionUrl \\}\\}[?]serverVersion=.*recipe\\.database" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"REDIS_URL\":\\s*\"\\{\\{ services\\.cache\\.connectionUrl \\}\\}\"" } }} />
     </Step>
     <Step name="start">
       <Run command="lando start" />
@@ -81,6 +79,26 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests re
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="redis-option" layer="e2e" timeout={900000} render={false} reason="With the option on, Symfony's Redis cache pool writes to the cache service through phpredis (#4134)">
+    <Step name="install">
+      <Run command="lando init . --recipe symfony --name=symfony-redis --yes" />
+      <Run command="lando create-project symfony/skeleton" />
+      <Run command="lando app:config:set recipe.options.redis true" />
+      <Run command="lando restart" />
+      <Run command={`lando bun -e 'await Bun.write("config/packages/cache.yaml", "framework:\\n    cache:\\n        app: cache.adapter.redis\\n        default_redis_provider: \\"%env(REDIS_URL)%\\"\\n")'`} />
+    </Step>
+    <Step name="use-redis">
+      <Verify command="lando redis-cli ping" expect={{ stdout: { regex: "PONG" } }} />
+      <Verify command="lando console debug:config framework cache.app" expect={{ stdout: { regex: "cache\\.adapter\\.redis" } }} />
+      <Run command={`lando exec appserver -- php -r 'require "vendor/autoload.php"; $k = new App\\Kernel("dev", true); $k->boot(); $c = $k->getContainer()->get("cache.app"); $i = $c->getItem("greeting"); $c->save($i->set("hello"));'`} />
+      <Verify command={`lando redis-cli --raw KEYS '*greeting'`} expect={{ stdout: { regex: "greeting" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 
@@ -157,14 +175,13 @@ yield* context.runCli("lando destroy -y");
   </Scenario>
 </Guide>
 
-## Connect Doctrine and Redis
+## Connect Doctrine
 
-`appserver` already has the connection strings:
+`appserver` already has the connection string:
 
 | Variable | Postgres default | With `--answer=database=mariadb:11.4` |
 | --- | --- | --- |
-| `DATABASE_URL` | `postgresql://lando:<password>@database:5432/symfony-demo?serverVersion=16&charset=utf8` | `mysql://lando:lando@database:3306/symfony-demo?serverVersion=11.4.0-MariaDB&charset=utf8mb4` |
-| `REDIS_URL` | `redis://cache:6379` | `redis://cache:6379` |
+| `DATABASE_URL` | `postgresql://lando:<password>@database:5432/symfony-demo?serverVersion=18&charset=utf8` | `mysql://lando:lando@database:3306/symfony-demo?serverVersion=11.4.0-MariaDB&charset=utf8mb4` |
 
 The minimal `symfony/skeleton` project does not include Doctrine. From the app root, install the ORM pack before using Doctrine configuration or commands:
 
@@ -174,7 +191,32 @@ lando composer require symfony/orm-pack
 
 Doctrine reads `DATABASE_URL`, so its `config/packages/doctrine.yaml` can use the injected connection settings. Symfony's Dotenv never overrides a real environment variable, so the injected value wins over whatever `.env` ships with. Leave the `DATABASE_URL` line in `.env` alone or delete it; either way `appserver` uses Lando's.
 
-Do not paste the Postgres password into `.env.local`. The Landofile fills it from the database service's resolved credentials, so it follows an authored `creds:` block and survives a rebuild. `lando info` shows the user and database name and redacts the password. `lando exec appserver -- printenv DATABASE_URL` masks the user and password in what it prints, so the Postgres default shows as `postgresql://[redacted]@database:5432/symfony-demo?serverVersion=16&charset=utf8`. Symfony inside `appserver` still gets the real value.
+Do not paste the Postgres password into `.env.local`. The Landofile fills it from the database service's resolved credentials, so it follows an authored `creds:` block and survives a rebuild. `lando info` shows the user and database name and redacts the password. `lando exec appserver -- printenv DATABASE_URL` masks the user and password in what it prints, so the Postgres default shows as `postgresql://[redacted]@database:5432/symfony-demo?serverVersion=18&charset=utf8`. Symfony inside `appserver` still gets the real value.
+
+## Use Redis
+
+Turn on the `redis` option in an app you already have, then restart it:
+
+```sh
+lando app:config:set recipe.options.redis true
+lando restart
+```
+
+For a new app, pass `--answer=redis=true` to `lando init` instead. Lando adds a `cache` service, loads the phpredis extension on `appserver`, and sets `REDIS_URL` to `redis://cache:6379`. To keep the application cache there, set these keys in `config/packages/cache.yaml`:
+
+```yaml nolint
+framework:
+    cache:
+        app: cache.adapter.redis
+        default_redis_provider: '%env(REDIS_URL)%'
+```
+
+Check that Redis answers, and that Symfony uses it:
+
+```sh
+lando redis-cli ping
+lando console debug:config framework cache.app
+```
 
 ## Run tests on their own database
 

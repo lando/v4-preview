@@ -10,6 +10,7 @@ import {
   type AppPlan,
   GlobalConfig,
   LandofileShape,
+  type NamedLandofile,
   PortablePath,
   type ProviderCapabilities,
   ProviderId,
@@ -71,7 +72,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -261,7 +261,7 @@ const withTempToolingApp = async <T>(run: (root: string, cacheRoot: string) => P
 };
 
 const cachedPlanKey = async (
-  landofile: LandofileShape,
+  landofile: NamedLandofile,
   appRoot: string,
   provider: RuntimeProviderShape,
 ): Promise<string> =>
@@ -281,8 +281,8 @@ const cacheAwareLayer = (options: {
   readonly planCwds?: string[];
 }) => Layer.mergeAll(makeLayer(options), emptyPluginRegistry, AppCacheService.layer);
 
-const configLayer = (defaultProviderId: string | null) =>
-  configServiceLayer(Schema.decodeUnknownSync(GlobalConfig)({ defaultProviderId }));
+const configLayer = (defaultProvider: string | null) =>
+  configServiceLayer(Schema.decodeUnknownSync(GlobalConfig)({ defaultProvider }));
 
 const recordingEventLayer = (events: LandoEvent[]) =>
   Layer.effect(
@@ -480,7 +480,7 @@ describe("runTooling — CLI rendering", () => {
         root: AbsolutePath.make(root),
       };
       const { provider, calls } = makeProvider([{ exitCode: 0, stdout: "fresh\n" }]);
-      const landofile: LandofileShape = {
+      const landofile: NamedLandofile = {
         name: "scenario",
         tooling: { composer: { service: "appserver", cmd: "composer" } },
       };
@@ -563,7 +563,7 @@ describe("runTooling — CLI rendering", () => {
       };
       const freshPlan = { ...makePlan([makeService("fresh")], "fresh"), root: AbsolutePath.make(root) };
       const { provider, calls } = makeProvider([{ exitCode: 0, stdout: "fresh\n" }]);
-      const staleLandofile: LandofileShape = {
+      const staleLandofile: NamedLandofile = {
         name: "scenario",
         services: { [ServiceName.make("web")]: { type: "node", environment: { NODE_ENV: "stale" } } },
         tooling: { test: { cmd: "bun test" } },
@@ -760,7 +760,7 @@ describe("runTooling — CLI rendering", () => {
     );
 
     expect(calls.map((call) => call.command)).toEqual([
-      ["sh", "-c", 'composer install "$@"', "lando-tooling"],
+      ["sh", "-c", "composer install", "lando-tooling"],
       ["sh", "-c", 'phpunit "$@"', "lando-tooling", "--testdox"],
     ]);
     expect(result.exitCode).toBe(0);
@@ -977,7 +977,7 @@ describe("runTooling — .bun.sh script-backed tasks", () => {
 
       // Then
       expect(result.stdout).toBe("from-service\n");
-      expect(calls[0]?.command).toEqual(["sh", "-c", 'from-service "$@"', "lando-tooling"]);
+      expect(calls[0]?.command).toEqual(["sh", "-c", "from-service", "lando-tooling"]);
       expect(planCalls).toHaveLength(1);
     });
   });
@@ -1169,7 +1169,7 @@ describe("runTooling — .bun.sh script-backed tasks", () => {
       expect(result.service).toBe("appserver");
       expect(result.stdout).toBe("from-provider");
       expect(calls).toHaveLength(1);
-      expect(calls[0]?.command).toEqual(["sh", "-c", 'make "$@"', "lando-tooling"]);
+      expect(calls[0]?.command).toEqual(["sh", "-c", "make", "lando-tooling"]);
     });
   });
 
@@ -1200,7 +1200,7 @@ describe("runTooling — .bun.sh script-backed tasks", () => {
       expect(result.service).toBe("appserver");
       expect(result.stdout).toBe("from-provider");
       expect(calls).toHaveLength(1);
-      expect(calls[0]?.command).toEqual(["sh", "-c", 'make "$@"', "lando-tooling"]);
+      expect(calls[0]?.command).toEqual(["sh", "-c", "make", "lando-tooling"]);
     });
   });
 

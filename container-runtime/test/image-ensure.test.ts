@@ -165,28 +165,6 @@ describe("ensureImage", () => {
     expect(fake.requests.some((request) => request.path.includes("platform=linux%2Famd64"))).toBe(true);
   });
 
-  test("pulls a registry image when libpod inspect omits Variant against a variant pin", async () => {
-    const fake = makeApi({
-      inspectBody: inspectBody({
-        os: "linux",
-        architecture: "arm",
-        repoDigests: ["nginx@sha256:test"],
-      }),
-    });
-
-    await Effect.runPromise(
-      ensureImage(fake.api, "nginx:1.27", {
-        ctx: podmanCtx,
-        dialect: libpodPullDialect,
-        platform: "linux/arm/v7",
-      }),
-    );
-
-    expect(fake.requests.some((request) => request.path.includes("OS=linux"))).toBe(true);
-    expect(fake.requests.some((request) => request.path.includes("Arch=arm"))).toBe(true);
-    expect(fake.requests.some((request) => request.path.includes("Variant=v7"))).toBe(true);
-  });
-
   test("pulls a registry image when inspect Variant v6 does not match a v7 pin", async () => {
     const fake = makeApi({
       inspectBody: inspectBody({
@@ -208,9 +186,9 @@ describe("ensureImage", () => {
     expect(fake.requests.some((request) => request.path.includes("platform=linux%2Farm%2Fv7"))).toBe(true);
   });
 
-  test("fails a Variant-less local build against a variant pin and does not pull", async () => {
+  test("fails a local build whose variant differs from the pin and does not pull", async () => {
     const fake = makeApi({
-      inspectBody: inspectBody({ os: "linux", architecture: "arm", repoDigests: [] }),
+      inspectBody: inspectBody({ os: "linux", architecture: "arm", variant: "v6", repoDigests: [] }),
     });
 
     const failure = await Effect.runPromise(

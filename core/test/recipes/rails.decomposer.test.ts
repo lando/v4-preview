@@ -85,7 +85,7 @@ describe("rails decomposition", () => {
       options: { database: "postgres" },
     });
     expect(authoringOf(defaults)).toEqual({
-      runtime: 4,
+      lando: "^4",
       services: {
         web: {
           type: "ruby:3.3",
@@ -107,7 +107,7 @@ describe("rails decomposition", () => {
             ],
           },
           depends_on: ["cache", "database"],
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+          routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
         },
         database: { type: "postgres", creds: { database: "app_development" } },
         cache: { type: "redis" },
@@ -134,7 +134,7 @@ describe("rails decomposition", () => {
       },
     });
     expect<unknown>(selectedFragment(result.fragment)).toEqual({
-      runtime: 4,
+      lando: "^4",
       recipe: result.provenance,
       ...authoringOf(defaults),
     });

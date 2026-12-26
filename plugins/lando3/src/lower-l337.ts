@@ -3,6 +3,13 @@ import { serviceCursor } from "./claims.ts";
 import type { LoweringPatch, ServiceLoweringContext, V4Wire } from "./lowering-contract.ts";
 import { hasPlainObjectPrototype } from "./lowering-contract.ts";
 
+/** Whether an earlier file made it such a service, so it holds where the app is. Only another kind gets the app's `excludes`. */
+const isL337 = ({ type, appMount }: V4Wire = {}): boolean =>
+  type === "compose" &&
+  (appMount === false ||
+    typeof appMount === "string" ||
+    (hasPlainObjectPrototype(appMount) && appMount.excludes === undefined));
+
 export const lowerL337 = (
   service: V4Wire,
   lowered: LoweringPatch,
@@ -56,9 +63,12 @@ export const lowerL337 = (
   const differences = ["mounts", "storage"].filter(
     (key) => Array.isArray(lowered.patch[key]) && lowered.patch[key].length > 0,
   );
-  const security = lowered.patch.security;
-  if (hasPlainObjectPrototype(security) && Array.isArray(security.ca) && security.ca.length > 0)
-    differences.push("security.ca");
+  const { tls } = lowered.patch;
+  if (hasPlainObjectPrototype(tls)) {
+    if (tls.cert) differences.push("tls.cert");
+    if (hasPlainObjectPrototype(tls.ca) && Array.isArray(tls.ca.certs) && tls.ca.certs.length > 0)
+      differences.push("tls.ca.certs");
+  }
   if (differences.length > 0)
     diagnostics.push(
       cursor.reviewTree(
@@ -75,8 +85,7 @@ export const lowerL337 = (
     patch: {
       ...patch,
       type: "compose",
-      // Without a volumes list this only repeats the default, which the file that defines the service holds.
-      ...(ctx.inherited !== undefined && service.volumes === undefined ? {} : { appMount }),
+      ...(service.volumes === undefined && isL337(ctx.inherited) ? {} : { appMount }),
       ...(kept.length > 0 ? { volumes: kept } : {}),
     },
   };

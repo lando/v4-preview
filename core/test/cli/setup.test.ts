@@ -52,6 +52,7 @@ import {
   AppId,
   type AppPlan,
   type AppPlanBase,
+  type FileSyncSetupOptions,
   GlobalConfig,
   HostChangeId,
   ProviderId,
@@ -110,7 +111,7 @@ const makeConfigService = (
   overrides: Partial<typeof GlobalConfig.Encoded> = {},
 ): Context.Service.Shape<typeof ConfigService> => {
   const config = Schema.decodeUnknownSync(GlobalConfig)({
-    defaultProviderId: ProviderId.make("lando"),
+    defaultProvider: ProviderId.make("lando"),
     telemetry: { enabled: false },
     ...overrides,
   });
@@ -269,7 +270,7 @@ describe("meta:setup command", () => {
     http_proxy: process.env.http_proxy,
     https_proxy: process.env.https_proxy,
     no_proxy: process.env.no_proxy,
-    LANDO_NETWORK_CA_CERTS: process.env.LANDO_NETWORK_CA_CERTS,
+    LANDO_TLS_CA_CERTS: process.env.LANDO_TLS_CA_CERTS,
   };
 
   // Each test gets its own shell profile, as one user with one data root has; a shared one would
@@ -308,7 +309,7 @@ describe("meta:setup command", () => {
       providerId: "lando",
       installDir: "/opt/lando",
       fileSyncStatus: "satisfied" as const,
-      networkCaInjectionConfigured: true,
+      caInheritConfigured: true,
       hostChanges: [],
     };
 
@@ -317,11 +318,11 @@ describe("meta:setup command", () => {
 
     expect(encoded).toEqual(machineResult);
     expect(Object.keys(encoded).sort()).toEqual([
+      "caInheritConfigured",
       "dryRun",
       "fileSyncStatus",
       "hostChanges",
       "installDir",
-      "networkCaInjectionConfigured",
       "providerId",
     ]);
     expect(() =>
@@ -710,10 +711,8 @@ describe("meta:setup command", () => {
         .pipe(
           Effect.provide(
             buildSetupLayers(registry, {
-              network: {
-                proxy: { https: "http://proxy.example:8080", noProxy: [] },
-                ca: { certs: [], trustHost: true },
-              },
+              outboundProxy: { https: "http://proxy.example:8080", noProxy: [] },
+              tls: { ca: { certs: [], trustHost: true } },
             }),
           ),
         ),
@@ -723,7 +722,8 @@ describe("meta:setup command", () => {
       expect.objectContaining({
         force: false,
         runtimeBundleUrl: "https://example.invalid/lando-runtime.zip",
-        network: expect.objectContaining({ ca: expect.objectContaining({ certs: [] }) }),
+        tls: { ca: expect.objectContaining({ certs: [] }) },
+        outboundProxy: expect.objectContaining({ https: "http://proxy.example:8080" }),
       }),
     ]);
   });
@@ -834,10 +834,8 @@ describe("meta:setup command", () => {
         .pipe(
           Effect.provide(
             buildSetupLayers(registry, {
-              network: {
-                proxy: { https: "http://proxy.example:8080", noProxy: [] },
-                ca: { certs: [], trustHost: true },
-              },
+              outboundProxy: { https: "http://proxy.example:8080", noProxy: [] },
+              tls: { ca: { certs: [], trustHost: true } },
             }),
           ),
         ),
@@ -1717,7 +1715,7 @@ describe("meta:setup command", () => {
           providerId: "docker",
           installDir: "/opt/lando",
           fileSyncStatus: "satisfied",
-          networkCaInjectionConfigured: false,
+          caInheritConfigured: false,
           providerSwitch: {
             fromProviderId: "lando",
             toProviderId: "docker",
@@ -2352,17 +2350,17 @@ describe("meta:setup command", () => {
           bindMountPerformance: "slow" as const,
           fileSyncTargets: "prepared-volume" as const,
         },
-        setup: (options: { readonly network?: unknown }) =>
+        setup: ({ tls, outboundProxy }: Pick<FileSyncSetupOptions, "tls" | "outboundProxy">) =>
           Effect.sync(() => {
-            observedProviderNetworks.push(options.network);
+            observedProviderNetworks.push({ tls, outboundProxy });
             calls.push("provider");
           }),
       };
       const fileSync = {
         ...TestFileSyncEngine,
-        setup: (options: { readonly network?: unknown }) =>
+        setup: ({ tls, outboundProxy }: Pick<FileSyncSetupOptions, "tls" | "outboundProxy">) =>
           Effect.sync(() => {
-            observedFileSyncNetworks.push(options.network);
+            observedFileSyncNetworks.push({ tls, outboundProxy });
             calls.push("file-sync");
           }),
       };
@@ -2377,8 +2375,8 @@ describe("meta:setup command", () => {
             installDir: "/opt/lando",
             _networkProbe: (network: ResolvedSetupNetworkTrust) =>
               Effect.sync(() => {
-                expect(network.proxy.https).toBe("http://config-proxy.example:8080");
-                expect(network.proxy.noProxy).toEqual(["config.example"]);
+                expect(network.outboundProxy.https).toBe("http://config-proxy.example:8080");
+                expect(network.outboundProxy.noProxy).toEqual(["config.example"]);
                 calls.push("network");
               }),
           })
@@ -2393,13 +2391,11 @@ describe("meta:setup command", () => {
                   fileSync,
                 },
                 {
-                  network: {
-                    proxy: {
-                      https: "http://config-proxy.example:8080",
-                      noProxy: ["config.example"],
-                    },
-                    ca: { certs: [], trustHost: true },
+                  outboundProxy: {
+                    https: "http://config-proxy.example:8080",
+                    noProxy: ["config.example"],
                   },
+                  tls: { ca: { certs: [], trustHost: true } },
                 },
               ),
             ),
@@ -2409,7 +2405,7 @@ describe("meta:setup command", () => {
       expect(calls).toEqual(["network", "provider", "file-sync"]);
       expect(observedProviderNetworks).toEqual(observedFileSyncNetworks);
       expect(observedProviderNetworks[0]).toMatchObject({
-        proxy: { https: "http://config-proxy.example:8080", noProxy: ["config.example"] },
+        outboundProxy: { https: "http://config-proxy.example:8080", noProxy: ["config.example"] },
       });
     } finally {
       if (previousHttpsProxy === undefined) Reflect.deleteProperty(process.env, "HTTPS_PROXY");
@@ -2554,8 +2550,8 @@ describe("meta:setup command", () => {
     const envCert = join(tempRoot, "env.pem");
     await Bun.write(configCert, testCaPem(0));
     await Bun.write(envCert, testCaPem(1));
-    const previous = process.env.LANDO_NETWORK_CA_CERTS;
-    process.env.LANDO_NETWORK_CA_CERTS = JSON.stringify([envCert]);
+    const previous = process.env.LANDO_TLS_CA_CERTS;
+    process.env.LANDO_TLS_CA_CERTS = JSON.stringify([envCert]);
     const calls: string[] = [];
     try {
       const provider = {
@@ -2577,15 +2573,15 @@ describe("meta:setup command", () => {
             installDir: "/opt/lando",
             _networkProbe: (network: ResolvedSetupNetworkTrust) =>
               Effect.sync(() => {
-                expect(network.ca.certs).toEqual([configCert, envCert]);
-                expect(network.ca.loadedCerts.map((cert) => cert.path)).toEqual([configCert, envCert]);
+                expect(network.tls.ca.certs).toEqual([configCert, envCert]);
+                expect(network.tls.ca.loadedCerts.map((cert) => cert.path)).toEqual([configCert, envCert]);
                 calls.push("network");
               }),
           })
           .pipe(
             Effect.provide(
               buildSetupLayers(registry, {
-                network: { ca: { certs: [configCert], trustHost: true } },
+                tls: { ca: { certs: [configCert], trustHost: true } },
               }),
             ),
           ),
@@ -2593,8 +2589,8 @@ describe("meta:setup command", () => {
 
       expect(calls).toEqual(["network", "provider"]);
     } finally {
-      if (previous === undefined) Reflect.deleteProperty(process.env, "LANDO_NETWORK_CA_CERTS");
-      else process.env.LANDO_NETWORK_CA_CERTS = previous;
+      if (previous === undefined) Reflect.deleteProperty(process.env, "LANDO_TLS_CA_CERTS");
+      else process.env.LANDO_TLS_CA_CERTS = previous;
       await rm(tempRoot, { recursive: true, force: true });
     }
   });
@@ -2608,13 +2604,13 @@ describe("meta:setup command", () => {
         setupSpec.run({ installDir: "/opt/lando" }).pipe(
           Effect.provide(
             buildSetupLayers(testRuntimeProviderRegistry, {
-              network: { ca: { certs: [corporateCert], trustHost: true } },
+              tls: { ca: { certs: [corporateCert], trustHost: true } },
             }),
           ),
         ),
       );
 
-      expect(applied(result).networkCaInjectionConfigured).toBe(true);
+      expect(applied(result).caInheritConfigured).toBe(true);
       const rendered = renderedText(setupSpec.render?.(result)) ?? "";
       expect(rendered).toBe(`${setupCompleteOutput(TestRuntimeProvider.id)}\n${caInjectionNote}`);
       // Assert the rendered production note, not a test-local copy of the same string.
@@ -2635,13 +2631,13 @@ describe("meta:setup command", () => {
         setupSpec.run({ installDir: "/opt/lando" }).pipe(
           Effect.provide(
             buildSetupLayers(testRuntimeProviderRegistry, {
-              network: { ca: { certs: [corporateCert, partnerCert], trustHost: true } },
+              tls: { ca: { certs: [corporateCert, partnerCert], trustHost: true } },
             }),
           ),
         ),
       );
 
-      expect(applied(result).networkCaInjectionConfigured).toBe(true);
+      expect(applied(result).caInheritConfigured).toBe(true);
       expect(setupSpec.render?.(result)).toBe(
         `${setupCompleteOutput(TestRuntimeProvider.id)}\n${caInjectionNote}`,
       );
@@ -2659,13 +2655,14 @@ describe("meta:setup command", () => {
         setupSpec.run({ installDir: "/opt/lando" }).pipe(
           Effect.provide(
             buildSetupLayers(testRuntimeProviderRegistry, {
-              network: { ca: { certs: [corporateCert], trustHost: true, injectIntoServices: false } },
+              tls: { ca: { certs: [corporateCert], trustHost: true } },
+              serviceDefaults: { tls: { ca: { inherit: false } } },
             }),
           ),
         ),
       );
 
-      expect(applied(result).networkCaInjectionConfigured).toBe(false);
+      expect(applied(result).caInheritConfigured).toBe(false);
       expect(setupSpec.render?.(result)).toBe(setupCompleteOutput(TestRuntimeProvider.id));
     } finally {
       await rm(tempRoot, { recursive: true, force: true });
@@ -2679,11 +2676,11 @@ describe("meta:setup command", () => {
         .pipe(Effect.provide(buildSetupLayers(testRuntimeProviderRegistry))),
     );
 
-    expect(applied(result).networkCaInjectionConfigured).toBe(false);
+    expect(applied(result).caInheritConfigured).toBe(false);
     expect(setupSpec.render?.(result)).toBe(setupCompleteOutput(TestRuntimeProvider.id));
   });
 
-  test("uses proxy environment variables when network.proxy config is unset", async () => {
+  test("uses proxy environment variables when outboundProxy config is unset", async () => {
     const previousHttpsProxy = process.env.HTTPS_PROXY;
     const previousHttpProxy = process.env.HTTP_PROXY;
     const previousNoProxy = process.env.NO_PROXY;
@@ -2707,11 +2704,10 @@ describe("meta:setup command", () => {
             installDir: "/opt/lando",
             _networkProbe: (network: ResolvedSetupNetworkTrust) =>
               Effect.sync(() => {
-                expect(network.proxy).toEqual({
+                expect(network.outboundProxy).toEqual({
                   http: "http://env-http-proxy.example:8080",
                   https: "http://env-https-proxy.example:8080",
                   noProxy: ["localhost", "internal.example"],
-                  injectIntoServices: false,
                 });
               }),
           })
@@ -2741,13 +2737,13 @@ describe("meta:setup command", () => {
       new HttpClientError.HttpClientError({ reason: new HttpClientError.TransportError({ request, cause }) });
     const cases = [
       [statusFailure(407), "proxy-authentication", "HTTP_PROXY"],
-      [transport(new Error("HTTP 407 Proxy Authentication Required")), "blocked-endpoint", "network.proxy"],
+      [transport(new Error("HTTP 407 Proxy Authentication Required")), "blocked-endpoint", "outboundProxy"],
       [
         transport(Object.assign(new TypeError("The TLS handshake failed"), { code: "EPROTO" })),
         "blocked-endpoint",
-        "network.proxy",
+        "outboundProxy",
       ],
-      [new Error("self signed certificate in certificate chain"), "blocked-endpoint", "network.proxy"],
+      [new Error("self signed certificate in certificate chain"), "blocked-endpoint", "outboundProxy"],
     ] as const;
 
     // When / Then
@@ -2779,7 +2775,7 @@ describe("meta:setup command", () => {
           remediation: "Supply the issuer CA and retry.",
         }),
         "missing-custom-ca",
-        "LANDO_NETWORK_CA_CERTS",
+        "LANDO_TLS_CA_CERTS",
       ],
       [
         new HttpTrustError({
@@ -2799,7 +2795,7 @@ describe("meta:setup command", () => {
           remediation: "Allow the registry endpoint and retry.",
         }),
         "blocked-endpoint",
-        "network.proxy",
+        "outboundProxy",
       ],
     ] as const;
 
@@ -2813,8 +2809,8 @@ describe("meta:setup command", () => {
     expect(classifySetupNetworkFailure(cases[1][0]).message).toBe(cases[1][0].message);
     // An invalid certificate is not fixed by a CA, so its remediation never points at CA settings.
     const invalid = classifySetupNetworkFailure(cases[3][0]);
-    expect(invalid.remediation).not.toContain("network.ca.certs");
-    expect(invalid.remediation).not.toContain("LANDO_NETWORK_CA_CERTS");
+    expect(invalid.remediation).not.toContain("tls.ca.certs");
+    expect(invalid.remediation).not.toContain("LANDO_TLS_CA_CERTS");
   });
 
   test("default network trust probe uses resolved proxy and CA settings before setup downloads", async () => {
@@ -2844,10 +2840,8 @@ describe("meta:setup command", () => {
           buildSetupLayers(
             registry,
             {
-              network: {
-                proxy: { https: "http://proxy.example:8080", noProxy: [] },
-                ca: { certs: [], trustHost: true },
-              },
+              outboundProxy: { https: "http://proxy.example:8080", noProxy: [] },
+              tls: { ca: { certs: [], trustHost: true } },
             },
             fetcher as unknown as typeof fetch,
           ),
@@ -2855,11 +2849,15 @@ describe("meta:setup command", () => {
       ),
     );
 
-    expect(calls).toEqual(["network", "provider"]);
-    expect(fetchInits[0]).toMatchObject({
-      method: "HEAD",
-      proxy: { url: "http://proxy.example:8080", respectNoProxy: false },
-    });
+    // One request with this computer's roots, then one with only the public roots.
+    expect(calls).toEqual(["network", "network", "provider"]);
+    expect(fetchInits).toHaveLength(2);
+    for (const init of fetchInits) {
+      expect(init).toMatchObject({
+        method: "HEAD",
+        proxy: { url: "http://proxy.example:8080", respectNoProxy: false },
+      });
+    }
   });
 
   test("default network trust probe classifies blocked registry failures before setup downloads", async () => {
@@ -2883,10 +2881,8 @@ describe("meta:setup command", () => {
           buildSetupLayers(
             registry,
             {
-              network: {
-                proxy: { https: "http://proxy.example:8080", noProxy: [] },
-                ca: { certs: [], trustHost: true },
-              },
+              outboundProxy: { https: "http://proxy.example:8080", noProxy: [] },
+              tls: { ca: { certs: [], trustHost: true } },
             },
             (() => {
               throw new Error("connect ETIMEDOUT github.com");
@@ -2908,47 +2904,8 @@ describe("meta:setup command", () => {
     };
     expect(error._tag).toBe("SetupNetworkTrustError");
     expect(error.kind).toBe("blocked-endpoint");
-    expect(error.remediation ?? "").toContain("network.proxy");
+    expect(error.remediation ?? "").toContain("outboundProxy");
     expect(setupCalls).toBe(0);
-  });
-
-  test("setup passes schema inject defaults to the network probe when network config is absent", async () => {
-    await Effect.runPromise(
-      setupSpec
-        .run({
-          installDir: "/opt/lando",
-          _networkProbe: (network: ResolvedSetupNetworkTrust) =>
-            Effect.sync(() => {
-              expect(network.ca.injectIntoServices).toBe(true);
-              expect(network.proxy.injectIntoServices).toBe(false);
-            }),
-        })
-        .pipe(Effect.provide(buildSetupLayers(testRuntimeProviderRegistry))),
-    );
-  });
-
-  test("setup passes configured inject flags to the network probe", async () => {
-    await Effect.runPromise(
-      setupSpec
-        .run({
-          installDir: "/opt/lando",
-          _networkProbe: (network: ResolvedSetupNetworkTrust) =>
-            Effect.sync(() => {
-              expect(network.ca.injectIntoServices).toBe(false);
-              expect(network.proxy.injectIntoServices).toBe(true);
-            }),
-        })
-        .pipe(
-          Effect.provide(
-            buildSetupLayers(testRuntimeProviderRegistry, {
-              network: {
-                ca: { trustHost: true, certs: [], injectIntoServices: false },
-                proxy: { noProxy: [], injectIntoServices: true },
-              },
-            }),
-          ),
-        ),
-    );
   });
 
   test("network trust probe maps HTTP 407 responses to proxy authentication failures", async () => {
@@ -2958,8 +2915,8 @@ describe("meta:setup command", () => {
       )) as unknown as typeof fetch;
     const exit = await Effect.runPromiseExit(
       defaultSetupNetworkTrustProbe({
-        proxy: { https: "http://proxy.example:8080", noProxy: [], injectIntoServices: false },
-        ca: { trustHost: true, certs: [], loadedCerts: [], injectIntoServices: true },
+        outboundProxy: { https: "http://proxy.example:8080", noProxy: [] },
+        tls: { ca: { trustHost: true, certs: [], loadedCerts: [] } },
       }).pipe(Effect.provide(httpClientLayerWith({ fetch: probeFetch }))),
     );
 
@@ -2980,8 +2937,8 @@ describe("meta:setup command", () => {
 
     await Effect.runPromise(
       defaultSetupNetworkTrustProbe({
-        proxy: { noProxy: [], injectIntoServices: false },
-        ca: { trustHost: false, certs: [], loadedCerts: [], injectIntoServices: true },
+        outboundProxy: { noProxy: [] },
+        tls: { ca: { trustHost: false, certs: [], loadedCerts: [] } },
       }).pipe(Effect.provide(httpClientLayerWith({ fetch: probeFetch, systemCaPems: () => [] }))),
     );
 
@@ -2997,8 +2954,8 @@ describe("meta:setup command", () => {
 
     await Effect.runPromise(
       defaultSetupNetworkTrustProbe({
-        proxy: { noProxy: [], injectIntoServices: false },
-        ca: { trustHost: true, certs: [], loadedCerts: [], injectIntoServices: true },
+        outboundProxy: { noProxy: [] },
+        tls: { ca: { trustHost: true, certs: [], loadedCerts: [] } },
       }).pipe(Effect.provide(httpClientLayerWith({ fetch: probeFetch, systemCaPems: () => [] }))),
     );
 
@@ -3026,10 +2983,8 @@ describe("meta:setup command", () => {
           buildSetupLayers(
             registry,
             {
-              network: {
-                proxy: { https: "http://proxy.example:8080", noProxy: [] },
-                ca: { certs: [], trustHost: true },
-              },
+              outboundProxy: { https: "http://proxy.example:8080", noProxy: [] },
+              tls: { ca: { certs: [], trustHost: true } },
             },
             (() =>
               Promise.resolve(
@@ -3052,7 +3007,7 @@ describe("meta:setup command", () => {
     };
     expect(error._tag).toBe("SetupNetworkTrustError");
     expect(error.kind).toBe("proxy-authentication");
-    expect(error.remediation ?? "").toContain("network.proxy");
+    expect(error.remediation ?? "").toContain("outboundProxy");
     expect(setupCalls).toBe(0);
   });
 
@@ -3078,7 +3033,7 @@ describe("meta:setup command", () => {
         setupSpec.run({ installDir: "/opt/lando" }).pipe(
           Effect.provide(
             buildSetupLayers(registry, {
-              network: { ca: { certs: [missingCert], trustHost: true } },
+              tls: { ca: { certs: [missingCert], trustHost: true } },
             }),
           ),
         ),
@@ -3094,11 +3049,11 @@ describe("meta:setup command", () => {
         throw new TypeError("expected setup network trust error");
       expect(error._tag).toBe("SetupNetworkTrustError");
       expect(error.kind).toBe("missing-custom-ca");
-      expect(error.remediation).toContain("network.ca.certs");
-      expect(error.remediation).toContain("LANDO_NETWORK_CA_CERTS");
+      expect(error.remediation).toContain("tls.ca.certs");
+      expect(error.remediation).toContain("LANDO_TLS_CA_CERTS");
       const report = buildBugReport({ error: failure.value, context: { commandId: "meta:setup" } });
       expect(report.remediation).toBe(error.remediation);
-      expect(report.remediation).not.toContain("network.proxy");
+      expect(report.remediation).not.toContain("outboundProxy");
       const rendered = renderPlainBugReport(report);
       expect(rendered.split(error.remediation).length - 1).toBe(1);
       expect(setupCalls).toBe(0);
@@ -3595,7 +3550,7 @@ describe("meta:setup command", () => {
                   ssh: { ...makeTestSshService(), setup: () => observe },
                   fileSync: { ...TestFileSyncEngine, setup: () => observe },
                 },
-                { defaultProviderId: ProviderId.make("lando") },
+                { defaultProvider: ProviderId.make("lando") },
               ),
             ),
           ),
@@ -3692,11 +3647,11 @@ describe("meta:setup command", () => {
             .run({})
             .pipe(
               Effect.provideService(InteractionService, recorder.prompter),
-              Effect.provide(buildSetupLayers(registry, { defaultProviderId: null })),
+              Effect.provide(buildSetupLayers(registry, { defaultProvider: null })),
             ),
         );
         expect(recorder.calls).toBe(1);
-        expect(await readFile(join(root, "config.yml"), "utf8")).toContain("defaultProviderId: podman");
+        expect(await readFile(join(root, "config.yml"), "utf8")).toContain("defaultProvider: podman");
       } finally {
         if (previous === undefined) Reflect.deleteProperty(process.env, "LANDO_USER_CONF_ROOT");
         else process.env.LANDO_USER_CONF_ROOT = previous;
@@ -3707,7 +3662,7 @@ describe("meta:setup command", () => {
     });
 
     test("fresh setup through production config loading offers the provider prompt", async () => {
-      // Given: no config.yml, so no authored defaultProviderId.
+      // Given: no config.yml, so no authored defaultProvider.
       const root = await mkdtemp(join(tmpdir(), "lando-setup-fresh-prompt-"));
       const keys = [
         "LANDO_USER_CONF_ROOT",
@@ -3887,9 +3842,7 @@ describe("meta:setup command", () => {
         await Effect.runPromise(
           setupSpec
             .run({ installDir: "/opt/lando" })
-            .pipe(
-              Effect.provide(buildSetupLayers(registry, { defaultProviderId: ProviderId.make("docker") })),
-            ),
+            .pipe(Effect.provide(buildSetupLayers(registry, { defaultProvider: ProviderId.make("docker") }))),
         );
         expect(observed.providerId).toBe("podman");
         expect(await Bun.file(join(confRoot, "config.yml")).exists()).toBe(false);
@@ -3924,7 +3877,7 @@ describe("meta:setup command", () => {
       }
     });
 
-    test("honors configured defaultProviderId when neither flag nor env is set", async () => {
+    test("honors configured defaultProvider when neither flag nor env is set", async () => {
       const previous = process.env.LANDO_PROVIDER;
       Reflect.deleteProperty(process.env, "LANDO_PROVIDER");
       try {
@@ -3937,9 +3890,7 @@ describe("meta:setup command", () => {
         await Effect.runPromise(
           setupSpec
             .run({ installDir: "/opt/lando", flags: { "no-interactive": true } })
-            .pipe(
-              Effect.provide(buildSetupLayers(registry, { defaultProviderId: ProviderId.make("docker") })),
-            ),
+            .pipe(Effect.provide(buildSetupLayers(registry, { defaultProvider: ProviderId.make("docker") }))),
         );
         expect(observed.providerId).toBe("docker");
       } finally {
@@ -3947,7 +3898,7 @@ describe("meta:setup command", () => {
       }
     });
 
-    test("--yes with defaultProviderId: docker selects docker without prompting", async () => {
+    test("--yes with defaultProvider: docker selects docker without prompting", async () => {
       const previous = process.env.LANDO_PROVIDER;
       Reflect.deleteProperty(process.env, "LANDO_PROVIDER");
       try {
@@ -3970,7 +3921,7 @@ describe("meta:setup command", () => {
                   Layer.succeed(RuntimeProviderRegistry, registry),
                   Layer.succeed(
                     ConfigService,
-                    ConfigService.of(makeConfigService({ defaultProviderId: ProviderId.make("docker") })),
+                    ConfigService.of(makeConfigService({ defaultProvider: ProviderId.make("docker") })),
                   ),
                   Layer.succeed(Downloader, Downloader.of(testDownloader.service)),
                   Layer.succeed(InteractionService, InteractionService.of(recorder.prompter)),
@@ -3986,7 +3937,7 @@ describe("meta:setup command", () => {
       }
     });
 
-    test("explicit --provider=lando selects lando even when leftover defaultProviderId is docker", async () => {
+    test("explicit --provider=lando selects lando even when leftover defaultProvider is docker", async () => {
       const previous = process.env.LANDO_PROVIDER;
       Reflect.deleteProperty(process.env, "LANDO_PROVIDER");
       try {
@@ -3999,9 +3950,7 @@ describe("meta:setup command", () => {
         await Effect.runPromise(
           setupSpec
             .run({ installDir: "/opt/lando", flags: { provider: "lando" } })
-            .pipe(
-              Effect.provide(buildSetupLayers(registry, { defaultProviderId: ProviderId.make("docker") })),
-            ),
+            .pipe(Effect.provide(buildSetupLayers(registry, { defaultProvider: ProviderId.make("docker") }))),
         );
         expect(observed.providerId).toBe("lando");
       } finally {
@@ -4009,7 +3958,7 @@ describe("meta:setup command", () => {
       }
     });
 
-    test("falls back to capability default `lando` when config has no defaultProviderId and no env/flag", async () => {
+    test("falls back to capability default `lando` when config has no defaultProvider and no env/flag", async () => {
       const previous = process.env.LANDO_PROVIDER;
       Reflect.deleteProperty(process.env, "LANDO_PROVIDER");
       try {
@@ -4022,7 +3971,7 @@ describe("meta:setup command", () => {
         await Effect.runPromise(
           setupSpec
             .run({ installDir: "/opt/lando" })
-            .pipe(Effect.provide(buildSetupLayers(registry, { defaultProviderId: null }))),
+            .pipe(Effect.provide(buildSetupLayers(registry, { defaultProvider: null }))),
         );
         expect(observed.providerId).toBe("lando");
       } finally {
@@ -4069,7 +4018,7 @@ describe("meta:setup command", () => {
     });
 
     for (const id of ["docker", "podman"] as const) {
-      test(`persists --provider=${id} as defaultProviderId`, async () => {
+      test(`persists --provider=${id} as defaultProvider`, async () => {
         const confRoot = await mkdtemp(join(tmpdir(), `lando-setup-persist-${id}-`));
         const previousConf = process.env.LANDO_USER_CONF_ROOT;
         process.env.LANDO_USER_CONF_ROOT = confRoot;
@@ -4086,7 +4035,7 @@ describe("meta:setup command", () => {
               .run({ installDir: "/opt/lando", flags: { provider: id } })
               .pipe(Effect.provide(buildSetupLayers(registry))),
           );
-          expect(await readFile(join(confRoot, "config.yml"), "utf8")).toContain(`defaultProviderId: ${id}`);
+          expect(await readFile(join(confRoot, "config.yml"), "utf8")).toContain(`defaultProvider: ${id}`);
         } finally {
           if (previousConf === undefined) Reflect.deleteProperty(process.env, "LANDO_USER_CONF_ROOT");
           else process.env.LANDO_USER_CONF_ROOT = previousConf;
@@ -4114,7 +4063,7 @@ describe("meta:setup command", () => {
             .run({ installDir: "/opt/lando", flags: { provider: "docker" } })
             .pipe(Effect.provide(buildSetupLayers(dockerRegistry))),
         );
-        expect(await readFile(join(confRoot, "config.yml"), "utf8")).toContain("defaultProviderId: docker");
+        expect(await readFile(join(confRoot, "config.yml"), "utf8")).toContain("defaultProvider: docker");
 
         const landoProvider = {
           ...TestRuntimeProvider,
@@ -4125,12 +4074,10 @@ describe("meta:setup command", () => {
         await Effect.runPromise(
           setupSpec
             .run({ installDir: "/opt/lando", flags: { yes: true } })
-            .pipe(
-              Effect.provide(buildSetupLayers(registry, { defaultProviderId: ProviderId.make("docker") })),
-            ),
+            .pipe(Effect.provide(buildSetupLayers(registry, { defaultProvider: ProviderId.make("docker") }))),
         );
         expect(observed.providerId).toBe("docker");
-        expect(await readFile(join(confRoot, "config.yml"), "utf8")).toContain("defaultProviderId: docker");
+        expect(await readFile(join(confRoot, "config.yml"), "utf8")).toContain("defaultProvider: docker");
       } finally {
         if (previous === undefined) Reflect.deleteProperty(process.env, "LANDO_PROVIDER");
         else process.env.LANDO_PROVIDER = previous;
@@ -4140,7 +4087,7 @@ describe("meta:setup command", () => {
       }
     });
 
-    test("LANDO_PROVIDER=docker selects docker without writing defaultProviderId", async () => {
+    test("LANDO_PROVIDER=docker selects docker without writing defaultProvider", async () => {
       const previous = process.env.LANDO_PROVIDER;
       const confRoot = await mkdtemp(join(tmpdir(), "lando-setup-env-no-write-"));
       const previousConf = process.env.LANDO_USER_CONF_ROOT;
@@ -4170,7 +4117,7 @@ describe("meta:setup command", () => {
       }
     });
 
-    test("persists --provider=lando as defaultProviderId", async () => {
+    test("persists --provider=lando as defaultProvider", async () => {
       const confRoot = await mkdtemp(join(tmpdir(), "lando-setup-persist-lando-"));
       const previousConf = process.env.LANDO_USER_CONF_ROOT;
       process.env.LANDO_USER_CONF_ROOT = confRoot;
@@ -4184,11 +4131,9 @@ describe("meta:setup command", () => {
         await Effect.runPromise(
           setupSpec
             .run({ installDir: "/opt/lando", flags: { provider: "lando" } })
-            .pipe(
-              Effect.provide(buildSetupLayers(registry, { defaultProviderId: ProviderId.make("docker") })),
-            ),
+            .pipe(Effect.provide(buildSetupLayers(registry, { defaultProvider: ProviderId.make("docker") }))),
         );
-        expect(await readFile(join(confRoot, "config.yml"), "utf8")).toContain("defaultProviderId: lando");
+        expect(await readFile(join(confRoot, "config.yml"), "utf8")).toContain("defaultProvider: lando");
       } finally {
         if (previousConf === undefined) Reflect.deleteProperty(process.env, "LANDO_USER_CONF_ROOT");
         else process.env.LANDO_USER_CONF_ROOT = previousConf;

@@ -8,10 +8,10 @@
  */
 import { DATABASE_FAMILY_ENV_KEYS, type DatabaseFamily } from "@lando/sdk/database-creds";
 import { isLandofileReset, isMergeDirective, reset } from "@lando/sdk/landofile";
-import { LandofileRecipeProvenance } from "@lando/sdk/schema";
+import { LandofileRecipeProvenance, canonicalImageReference } from "@lando/sdk/schema";
 import { DEFAULT_PASSWORD } from "@lando/sdk/secrets";
 import { Schema } from "effect";
-import { LANDO3_CREDS_MEMBERS, SERVES_FILES, leavesPort, typeId } from "./catalog.ts";
+import { LANDO3_CREDS_MEMBERS, SERVES_FILES, leavesPort, readsConfigFile, typeId } from "./catalog.ts";
 import { equal } from "./layer-delta-values.ts";
 import { LANDO3_PATH } from "./lower-builder-options.ts";
 import { numericPort, targetsPort } from "./lower-listen-port.ts";
@@ -210,24 +210,34 @@ const ownImageOf = ({ build, image }: V4Wire): unknown => mapping(build).context
 const compareVersions = (left: string, right: string): number =>
   left.localeCompare(right, "en", { numeric: true });
 
+/** The version whose client Lando 4 picks for a database, or undefined where nothing tells it one. */
+const clientVersionOf = ({ build, image, type }: V4Wire): string | undefined => {
+  if (mapping(build).context !== undefined) return undefined;
+  const reference = typeof image === "string" ? canonicalImageReference(image) : "";
+  const [, id, series] = /^docker\.io\/library\/(mysql|mariadb):(\d+\.\d+)?/u.exec(reference) ?? [];
+  if (series !== undefined) return series;
+  // A tag such as `lts` moves from one version to the next.
+  return id === "mysql" ? undefined : String(type).split(":")[1];
+};
+
 /**
- * The database client PHP gets where Lando 4 can't choose one: beside MySQL or MariaDB from an image of the
- * app's own, and beside more than one version of MySQL. The newest one works with older servers too.
+ * The database client PHP gets where Lando 4 can't choose one: beside a MySQL or MariaDB of the app's own whose
+ * version it can't tell or has no client for, and beside more than one version of MySQL. The newest one works
+ * with older servers too.
  */
 const clientFor = ({ services, versionsOf }: Lando3World): string | undefined => {
-  const servers = [...services.values()].flatMap(({ image, type }) => {
-    const id = typeId(type);
+  const servers = [...services.values()].flatMap((service) => {
+    const id = typeId(service.type);
     if (id !== "mysql" && id !== "mariadb") return [];
-    const [, tag] = /:(\d+(?:\.\d+)?)/u.exec(String(image ?? type)) ?? [];
-    return [{ id, version: tag, isOwn: image !== undefined }];
+    const known = clientVersionOf(service);
+    const [, tag] = /:(\d+(?:\.\d+)?)/u.exec(String(service.image ?? service.type)) ?? [];
+    const isShipped = known === undefined ? id === "mariadb" : versionsOf(id).includes(known);
+    return [{ id, version: known ?? tag, isUndecided: ownImageOf(service) !== undefined && !isShipped }];
   });
   const ofMysql = servers.filter(({ id }) => id === "mysql");
   const isMixed = new Set(ofMysql.map(({ version }) => version)).size > 1;
-  const chosen = ofMysql.some(({ isOwn }) => isOwn) || isMixed ? ofMysql : [];
-  const unshipped = servers.filter(
-    ({ id, isOwn, version }) =>
-      id === "mariadb" && isOwn && version !== undefined && !versionsOf(id).includes(version),
-  );
+  const chosen = ofMysql.some(({ isUndecided }) => isUndecided) || isMixed ? ofMysql : [];
+  const unshipped = servers.filter(({ id, isUndecided }) => id === "mariadb" && isUndecided);
   const [first] = chosen.length > 0 ? chosen : unshipped;
   if (first === undefined) return undefined;
   const wanted = (chosen.length > 0 ? chosen : unshipped)
@@ -276,7 +286,8 @@ const readsHtaccess = ({ build, command, entrypoint, image, via }: V4Wire): Serv
 
 /** Where Lando 3 and Lando 4 mount an app's own PHP settings. */
 const PHP_INI_DIR = "/usr/local/etc/php/";
-const hasOwnPhpSettings = ({ mounts }: V4Wire): boolean =>
+const hasOwnPhpSettings = ({ configFiles, mounts }: V4Wire): boolean =>
+  mapping(configFiles).php !== undefined ||
   asList(mounts).some((mount) => String(mapping(mount).target).startsWith(PHP_INI_DIR));
 
 /** Commands the app's own packages install, such as phpunit or gulp, ran by name in Lando 3. */
@@ -406,6 +417,7 @@ const SETTING_OWNERS: Readonly<Record<string, readonly string[]>> = {
   xdebug: ["php"],
   composer: ["php"],
   framework: ["php"],
+  extensions: ["php"],
   globals: ["node"],
   cores: ["solr"],
   mailFrom: ["mailpit", "mailhog"],
@@ -417,13 +429,22 @@ const SETTING_OWNERS: Readonly<Record<string, readonly string[]>> = {
 const COMPOSE_SETTINGS = ["image", "command", "entrypoint"];
 const isCompose = ({ type }: V4Wire): boolean => ["compose", "lando"].includes(typeId(type));
 
-/** What to remove from a service that gets another type: the settings only the one it had takes. */
+/**
+ * What to remove from a service that gets another type: the settings only the one it had takes. One that got it
+ * from an earlier file can still inherit the PHP extensions of a recipe option this file turns on.
+ */
 export const leftBehind = (
   inherited: V4Wire,
-  { type, listenerPort }: { readonly type: unknown; readonly listenerPort: number | undefined },
+  {
+    type,
+    configFiles,
+    listenerPort,
+  }: { readonly type: unknown; readonly configFiles: unknown; readonly listenerPort: number | undefined },
 ): V4Wire => {
   const id = typeId(type);
-  if (inherited.type === undefined || typeId(inherited.type) === id) return {};
+  if (inherited.type === undefined) return {};
+  if (typeId(inherited.type) === id)
+    return id === "php" || inherited.extensions === undefined ? {} : { extensions: reset() };
   const keys = [
     ...Object.entries(SETTING_OWNERS)
       .filter(([, owners]) => !owners.includes(id))
@@ -431,9 +452,20 @@ export const leftBehind = (
     // Lando 3 read these from `services`, which only type: compose has.
     ...(isCompose(inherited) ? COMPOSE_SETTINGS : []),
   ].filter((key) => inherited[key] !== undefined);
-  return Object.fromEntries(
-    [...keys, ...(leavesPort(inherited, id, listenerPort) ? ["port"] : [])].map((key) => [key, reset()]),
-  );
+  const files = Object.keys(mapping(inherited.configFiles)).filter((slot) => !readsConfigFile(id, slot));
+  return {
+    ...Object.fromEntries(
+      [...keys, ...(leavesPort(inherited, id, listenerPort) ? ["port"] : [])].map((key) => [key, reset()]),
+    ),
+    ...(files.length === 0
+      ? {}
+      : {
+          configFiles:
+            configFiles === undefined
+              ? reset()
+              : { ...Object.fromEntries(files.map((slot) => [slot, reset()])), ...mapping(configFiles) },
+        }),
+  };
 };
 
 /** Lando 3 added the ports of each file to the ones below, and published `portforward` in one place only. */
@@ -617,14 +649,14 @@ const reviewOtherType = (
       `Converting that file left out what Lando 3 ignored there, which ${id} may use.`,
     ].join(" "),
     [
-      `Compare ${[`services.${name}`, `proxy.${name}`, ...users].join(", ")} with the app's Lando 3 files.`,
+      `Compare ${[`services.${name}`, ...users].join(", ")} with the app's Lando 3 files.`,
       ...(kept.length === 0
         ? []
         : [`Remove what ${id} doesn't need from ${list(kept.map((key) => `services.${name}.${key}`))}.`]),
       ...(companions.length === 0 ? [] : [`Set services.${name}.port if ${name} doesn't listen on port 80.`]),
       ...(id === "php"
         ? [
-            `If one set via: nginx, set it here again, which adds services.${name}-nginx and moves these addresses to proxy.${name}-nginx.`,
+            `If one set via: nginx, set it here again, which adds services.${name}-nginx and moves these addresses to services.${name}-nginx.routes.`,
           ]
         : []),
     ].join(" "),
@@ -647,7 +679,7 @@ const reviewOtherType = (
     report(
       "needs-review",
       "type",
-      `An earlier file set services.${name}.port, which routes under proxy.${name} go to.`,
+      `An earlier file set services.${name}.port, which services.${name}.routes go to.`,
       `Remove it if ${id} listens on another port, and give the routes that one.`,
     );
   if (
@@ -698,8 +730,8 @@ const reviewPublishedPort = (
 };
 
 const reviewPhpSettings = (name: string, patch: V4Wire, { effective, report }: DefaultsContext): void => {
-  const { ini, mounts } = mapping(effective.services.get(name));
-  if (!hasOwnPhpSettings({ mounts })) {
+  const service = mapping(effective.services.get(name));
+  if (!hasOwnPhpSettings(service)) {
     if (mapping(patch.environment).PHP_MEMORY_LIMIT !== undefined)
       report(
         "needs-review",
@@ -707,7 +739,7 @@ const reviewPhpSettings = (name: string, patch: V4Wire, { effective, report }: D
         `Lando 3's PHP settings read PHP_MEMORY_LIMIT on ${name}. Lando 4's don't, and its limit is 1G.`,
         `If the app needs another limit, set memory_limit under services.${name}.ini, or in a PHP settings file.`,
       );
-  } else if (hasOwnPhpSettings(patch) && ini !== undefined)
+  } else if (hasOwnPhpSettings(patch) && service.ini !== undefined)
     report(
       "needs-review",
       "volumes",

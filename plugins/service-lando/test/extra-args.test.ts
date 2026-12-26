@@ -6,7 +6,6 @@ import {
   CUSTOM_DB_EXTRA_ARGS_REMEDIATION,
   PORT_EXTRA_ARGS_REMEDIATION,
   firstReservedExtraArg,
-  isNonCatalogArtifact,
 } from "../src/services/_extra-args.ts";
 import { memcachedServiceFeature } from "../src/services/memcached.ts";
 import { minioServiceFeature } from "../src/services/minio.ts";
@@ -15,6 +14,8 @@ import { mysqlServiceType } from "../src/services/mysql.ts";
 import { postgresServiceType } from "../src/services/postgres.ts";
 import { redisServiceFeature } from "../src/services/redis.ts";
 import { valkeyServiceFeature } from "../src/services/valkey.ts";
+import { CHECKED_MYSQLD_LAUNCHER } from "./support/mysql-planner.ts";
+import { CHECKED_POSTGRES_LAUNCHER } from "./support/postgres-launcher.ts";
 import { recordFeatureContext } from "./support/record-feature-context.ts";
 
 const decode = (value: unknown) => Schema.decodeUnknownSync(ServiceConfig)(value);
@@ -65,17 +66,23 @@ describe("extraArgs reserved-option scanner", () => {
     expect(firstReservedExtraArg(["--ports", "1"], portRules)).toBeUndefined();
   });
 
-  test("detects postgres -c port= and config_file=", () => {
-    const rules = [
-      { form: "postgres-c" as const, key: "port", remediation: "port" },
-      { form: "postgres-c" as const, key: "config_file", remediation: "config" },
-    ];
-    expect(firstReservedExtraArg(["-c", "max_connections=200"], rules)).toBeUndefined();
-    expect(firstReservedExtraArg(["-c", "port=5433"], rules)).toEqual({ index: 0, remediation: "port" });
-    expect(firstReservedExtraArg(["-c", "config_file=/tmp/x"], rules)).toEqual({
-      index: 0,
-      remediation: "config",
-    });
+  test.each([
+    [["-c", "port=5433"]],
+    [["-c", "PORT=5433"]],
+    [["-cPort=5433"]],
+    [["--port=5433"]],
+    [["--Port=5433"]],
+    [["-c", "config-file=/tmp/x"]],
+    [["--CONFIG_FILE=/tmp/x"]],
+    [["-c", "Data_Directory=/tmp/x"]],
+  ])("detects a reserved PostgreSQL setting in %j", (args) => {
+    const rules = ["port", "config_file", "data_directory"].map((name) => ({
+      form: "postgres-setting" as const,
+      name,
+      remediation: name,
+    }));
+    expect(firstReservedExtraArg(["-c", "max_connections=200", ...args], rules)).toMatchObject({ index: 2 });
+    expect(firstReservedExtraArg(["-c", "report.port=1", "--ports=1"], rules)).toBeUndefined();
   });
 
   test("detects long-prefix defaults-* rules", () => {
@@ -188,13 +195,14 @@ describe("catalog extraArgs launchers", () => {
 });
 
 describe("database extraArgs launchers", () => {
-  test("postgres owns an args-only launcher when extraArgs is present", async () => {
+  test("postgres owns a launcher when extraArgs is present", async () => {
     const service = decode({
       type: "postgres",
       extraArgs: ["-c", "max_connections=123"],
     });
     const resolution = await Effect.runPromise(
       postgresServiceType.resolve({
+        appName: "myapp",
         name: "db",
         service,
         appRoot: "/srv/apps/myapp",
@@ -209,10 +217,14 @@ describe("database extraArgs launchers", () => {
     });
     const { postgresServiceFeature } = await import("../src/services/postgres.ts");
     await Effect.runPromise(postgresServiceFeature.apply(ctx));
-    expect(calls.find((c) => c[0] === "setCommand")?.[1]).toEqual(["postgres", "-c", "port=5432"]);
+    expect(calls.find((c) => c[0] === "setCommand")?.[1]).toEqual([
+      ...CHECKED_POSTGRES_LAUNCHER,
+      "-c",
+      "port=5432",
+    ]);
     const extraArgs = setCommandOptions(calls);
     expect(extraArgs(["-c", "max_connections=123"])).toBeUndefined();
-    expect(extraArgs(["-c", "port=1"])).toMatchObject({ index: 0, remediation: PORT_EXTRA_ARGS_REMEDIATION });
+    expect(extraArgs(["-c", "PORT=1"])).toMatchObject({ index: 0, remediation: PORT_EXTRA_ARGS_REMEDIATION });
     expect(extraArgs(["-p", "1"])).toMatchObject({ index: 0 });
   });
 
@@ -236,7 +248,7 @@ describe("database extraArgs launchers", () => {
     const { mysqlServiceFeature } = await import("../src/services/mysql.ts");
     await Effect.runPromise(mysqlServiceFeature.apply(ctx));
     expect(calls.find((c) => c[0] === "setCommand")?.[1]).toEqual([
-      "mysqld",
+      ...CHECKED_MYSQLD_LAUNCHER,
       "--port=3306",
       "--socket=/var/run/mysqld/mysqld.sock",
       "--skip-log-bin",
@@ -274,10 +286,6 @@ describe("database extraArgs launchers", () => {
   });
 
   test("custom database images get a typed remediation and do not mark a launcher", async () => {
-    expect(isNonCatalogArtifact({ image: "custom/postgres:16" }, ["postgres:16"])).toBe(true);
-    expect(isNonCatalogArtifact({ image: "postgres:16" }, ["postgres:16"])).toBe(false);
-    expect(isNonCatalogArtifact({ build: { context: "./db" } }, ["postgres:16"])).toBe(true);
-
     const advice = postgresServiceType.extraArgsRemediation;
     expect(typeof advice).toBe("function");
     expect(
@@ -293,6 +301,7 @@ describe("database extraArgs launchers", () => {
     });
     const resolution = await Effect.runPromise(
       postgresServiceType.resolve({
+        appName: "myapp",
         name: "db",
         service,
         appRoot: "/srv/apps/myapp",

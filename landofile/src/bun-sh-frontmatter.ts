@@ -180,7 +180,7 @@ export const inspectBunShellScriptFrontMatter = Effect.fnUntraced(function* (
       // an unknown key, gets the front-matter shape, because Landofile suggestions name Landofile homes.
       const issues = (
         Schema.isSchemaError(cause)
-          ? landofileIssuesFromSchema(cause.issue, parsed)
+          ? landofileIssuesFromSchema(cause.issue, parsed, { renamedKeys: "none" })
           : validationIssuesFromCause(cause, { fallback: "Invalid .bun.sh front-matter." })
       ).map((issue) => ({
         ...issue,

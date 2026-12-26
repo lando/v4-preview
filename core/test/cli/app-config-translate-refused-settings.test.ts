@@ -44,6 +44,7 @@ test.each([
   const { converted, notes, violations } = await convert(app);
   expect(violations).toEqual([]);
   expect(converted).not.toHaveProperty("proxy");
+  expect(JSON.stringify(converted)).not.toContain("db.example.test");
   expect(notes).toContainEqual(["dropped", expect.stringMatching(/^proxy\.\w+\.0$/u)]);
 });
 
@@ -52,7 +53,9 @@ test("only the route to the TCP port is dropped", async () => {
     "services: {queue: {type: rabbitmq}}\nproxy: {queue: ['q.example.test:5672', 'ui.example.test:15672']}\n",
   );
   expect(violations).toEqual([]);
-  expect(converted).toHaveProperty("proxy.queue", [expect.objectContaining({ hostname: "ui.example.test" })]);
+  expect(converted).toHaveProperty("services.queue.routes", [
+    expect.objectContaining({ hostname: "ui.example.test" }),
+  ]);
 });
 
 test.each([
@@ -90,7 +93,7 @@ test.each([
     `${SEARCH}${extra}}}\nproxy: {search: ['search.example.test:9200']}\n`,
   );
   expect(violations).toEqual([]);
-  expect(converted).toHaveProperty("proxy.search.0.endpoint", 9200);
+  expect(converted).toHaveProperty("services.search.routes.0.endpoint", 9200);
   expect(converted).toHaveProperty("services.search.endpoints", endpoints);
   expect(converted).not.toHaveProperty("services.search.ports");
   expect(notes).toContainEqual(["generated", "proxy.search"]);
@@ -136,7 +139,7 @@ test.each([
     `${config}services: {cache: {type: 'varnish:6'}}\nproxy: {cache: [example.lndo.site]}\n`,
   );
   expect(violations).toEqual([]);
-  expect(converted).toHaveProperty("proxy.cache.0.hostname", "example.lndo.site");
+  expect(converted).toHaveProperty("services.cache.routes.0.hostname", "example.lndo.site");
   expect(notes).toContainEqual(["needs-review", "proxy.cache"]);
 });
 

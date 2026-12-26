@@ -234,11 +234,12 @@ describe("lowerCatalogCommon", () => {
       },
       patch: {
         type: "php:8.3",
+        configFiles: { php: "config/php.ini" },
         mounts: [
           {
             type: "bind",
-            source: "config/php.ini",
-            target: "/usr/local/etc/php/conf.d/zzz-lando-my-custom.ini",
+            source: "config/pool.conf",
+            target: "/usr/local/etc/php-fpm.d/zz-lando.conf",
             readOnly: true,
           },
           {
@@ -247,19 +248,21 @@ describe("lowerCatalogCommon", () => {
             target: "/etc/apache2/sites-enabled/000-default.conf",
             readOnly: true,
           },
-          {
-            type: "bind",
-            source: "config/pool.conf",
-            target: "/usr/local/etc/php-fpm.d/zz-lando.conf",
-            readOnly: true,
-          },
-          { type: "bind", source: "config/apache.conf", target: "/etc/apache2/apache2.conf", readOnly: true },
         ],
+        build: {
+          artifact: [
+            {
+              user: "root",
+              run: expect.stringMatching(/a2enmod headers expires/u),
+            },
+          ],
+        },
       },
-      kinds: ["rewritten", "rewritten", "rewritten", "rewritten"],
+      // Lando 3 had no server file for PHP with Apache.
+      kinds: ["rewritten", "rewritten", "dropped", "rewritten"],
     },
     {
-      name: "nginx server and vhosts stay separate mounts",
+      name: "nginx server and vhosts files, which Lando 4 would not serve",
       service: {
         type: "nginx",
         config: {
@@ -268,32 +271,15 @@ describe("lowerCatalogCommon", () => {
           params: "config/fastcgi_params",
         },
       },
-      patch: {
-        type: "nginx",
-        mounts: [
-          { type: "bind", source: "config/nginx.conf", target: "/etc/nginx/nginx.conf", readOnly: true },
-          {
-            type: "bind",
-            source: "config/default.conf",
-            target: "/etc/nginx/conf.d/default.conf",
-            readOnly: true,
-          },
-        ],
-      },
-      kinds: ["rewritten", "rewritten", "dropped"],
+      patch: { type: "nginx" },
+      kinds: ["needs-review", "needs-review", "dropped"],
     },
     {
-      name: "Apache server and vhosts stay separate mounts",
+      name: "Apache server and vhosts files",
       service: { type: "apache", config: { server: "config/httpd.conf", vhosts: "config/default.conf" } },
       patch: {
         type: "apache",
         mounts: [
-          {
-            type: "bind",
-            source: "config/httpd.conf",
-            target: "/usr/local/apache2/conf/httpd.conf",
-            readOnly: true,
-          },
           {
             type: "bind",
             source: "config/default.conf",
@@ -301,8 +287,16 @@ describe("lowerCatalogCommon", () => {
             readOnly: true,
           },
         ],
+        build: {
+          artifact: [
+            {
+              user: "root",
+              run: expect.stringContaining("Include conf/extra/httpd-vhosts.conf"),
+            },
+          ],
+        },
       },
-      kinds: ["rewritten", "rewritten"],
+      kinds: ["needs-review", "rewritten"],
     },
     {
       name: "phpMyAdmin config mount",
@@ -323,13 +317,13 @@ describe("lowerCatalogCommon", () => {
     {
       name: "Solr config directory",
       service: { type: "solr:9", config: { dir: "config/solr" } },
-      patch: { type: "solr:9", config: { dir: "config/solr" } },
+      patch: { type: "solr:9", configFiles: { dir: "config/solr" } },
       kinds: ["rewritten"],
     },
     {
       name: "internal SSL port",
       service: { type: "nginx", ssl: 3000, sslExpose: false },
-      patch: { type: "nginx", certs: true },
+      patch: { type: "nginx", tls: { cert: true } },
       kinds: [],
     },
     {
@@ -337,7 +331,7 @@ describe("lowerCatalogCommon", () => {
       service: { type: "nginx", ssl: 3000, sslExpose: true },
       patch: {
         type: "nginx",
-        certs: true,
+        tls: { cert: true },
       },
       kinds: ["needs-review"],
     },
@@ -352,20 +346,20 @@ describe("lowerCatalogCommon", () => {
       service: { type: "nginx", ssl: 3000, sport: "8443", sslExpose: true },
       patch: {
         type: "nginx",
-        certs: true,
+        tls: { cert: true },
       },
       kinds: ["needs-review"],
     },
     {
       name: "enabled certificates",
       service: { type: "nginx", ssl: true },
-      patch: { type: "nginx", certs: true },
+      patch: { type: "nginx", tls: { cert: true } },
       kinds: ["needs-review"],
     },
     {
       name: "disabled certificates",
       service: { type: "nginx", ssl: false },
-      patch: { type: "nginx", certs: false },
+      patch: { type: "nginx", tls: { cert: false } },
       kinds: [],
     },
     {
@@ -459,7 +453,7 @@ describe("lowerCatalogCommon", () => {
     }
   });
 
-  test("mounts nginx-fronted PHP server files on the companion when via is nginx", () => {
+  test("names the nginx service for the server files of nginx-fronted PHP", () => {
     // Given PHP served by nginx with server and vhost files.
     const service = {
       type: "php:8.3",
@@ -468,29 +462,39 @@ describe("lowerCatalogCommon", () => {
     };
     // When common catalog fields are lowered.
     const result = lowerCatalogCommon(service, ctx);
-    // Then PHP files stay on PHP and the web server files move to the companion.
+    // Then nothing mounts them, and each note says how to use the file.
+    expect(result.patch).toEqual({ type: "php:8.3", configFiles: { php: "config/php.ini" } });
+    expect(result.companions).toBeUndefined();
+    const notes = result.diagnostics.filter(({ kind }) => kind === "needs-review");
+    expect(notes.map(({ remediation }) => remediation)).toEqual([
+      expect.stringContaining("on app-nginx at /etc/nginx/conf.d/extra.conf"),
+      expect.stringMatching(/on app-nginx at \/etc\/nginx\/conf\.d\/default\.conf.*app:9000 for fpm:9000/u),
+    ]);
+  });
+
+  test.each([
+    { type: "apache", key: "vhosts" },
+    { type: "apache", key: "server" },
+  ])("does not guess where another image reads $key", ({ type, key }) => {
+    const result = lowerCatalogCommon({ type, config: { [key]: "a.conf" } }, { ...ctx, hasOwnImage: true });
+    expect(result.patch).toEqual({ type });
+    expect(result.diagnostics.map(({ kind }) => kind)).toEqual(["needs-review"]);
+  });
+
+  test.each([
+    { name: "a home file", php: "~/php.ini" },
+    { name: "a file above the app", php: "./../php.ini" },
+  ])("keeps php.ini a mount for $name, which configFiles.php refuses", ({ php }) => {
+    const result = lowerCatalogCommon({ type: "php:8.3", config: { php } }, ctx);
+    expect(result.patch.configFiles).toBeUndefined();
     expect(result.patch.mounts).toEqual([
       {
         type: "bind",
-        source: "config/php.ini",
+        source: php,
         target: "/usr/local/etc/php/conf.d/zzz-lando-my-custom.ini",
         readOnly: true,
       },
     ]);
-    expect(result.companions).toEqual({
-      "app-nginx": {
-        type: "nginx",
-        mounts: [
-          { type: "bind", source: "config/nginx.conf", target: "/etc/nginx/nginx.conf", readOnly: true },
-          {
-            type: "bind",
-            source: "config/default.conf",
-            target: "/etc/nginx/conf.d/default.conf",
-            readOnly: true,
-          },
-        ],
-      },
-    });
   });
 
   test("renames mongo when the legacy alias is used", () => {
@@ -542,7 +546,7 @@ describe("lowerCatalogCommon", () => {
     // When lowered.
     const result = lowerCatalogCommon(service, ctx);
     // Then only the mapped slot survives, with an actionable destination.
-    expect(result.patch).toEqual({ type: "postgres:16", config: { server: "config/postgresql.conf" } });
+    expect(result.patch).toEqual({ type: "postgres:16", configFiles: { server: "config/postgresql.conf" } });
     expect(result.diagnostics).toHaveLength(2);
     expect(result.diagnostics.find((diagnostic) => diagnostic.kind === "rewritten")?.message).toContain(
       "/etc/lando/postgresql.conf",
@@ -560,7 +564,7 @@ describe("lowerCatalogCommon", () => {
     // When lowered.
     const result = lowerCatalogCommon(service, ctx);
     // Then the diagnostic names the path the native service actually mounts.
-    expect(result.patch).toEqual({ type: "mysql:8.0", config: { server: "config/my.cnf" } });
+    expect(result.patch).toEqual({ type: "mysql:8.0", configFiles: { server: "config/my.cnf" } });
     expect(result.diagnostics.find((diagnostic) => diagnostic.kind === "rewritten")?.message).toContain(
       "/etc/mysql/my.cnf",
     );

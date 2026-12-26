@@ -18,6 +18,7 @@ import {
   type V4Wire,
   asList,
   hasPlainObjectPrototype,
+  mapping,
 } from "./lowering-contract.ts";
 import { isApi4Key } from "./model.ts";
 import {
@@ -172,7 +173,7 @@ export const lowerApi4Service = (
         else ca.push(item);
       });
     }
-    patch.security = { ca };
+    patch.tls = { ...mapping(patch.tls), ca: { certs: ca } };
   }
   if (hasPlainObjectPrototype(service.packages)) {
     cursor.take(["packages"]);

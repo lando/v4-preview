@@ -25,8 +25,7 @@ export const loadBunCaCertificates = Effect.fn("BunChildCaBundle.load")(function
           new BunChildNetworkPolicyError({
             kind: "invalid-ca",
             message: `Could not read CA certificates at ${path}.`,
-            remediation:
-              "Point network.ca.certs or LANDO_NETWORK_CA_CERTS at readable PEM certificate files.",
+            remediation: "Point tls.ca.certs or LANDO_TLS_CA_CERTS at readable PEM certificate files.",
           }),
       ),
     );

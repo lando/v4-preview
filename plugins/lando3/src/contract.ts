@@ -128,7 +128,7 @@ export type Lando3ServiceFacts = {
   readonly listener?: { readonly port: number; readonly variable?: string };
   readonly httpPort?: number;
   readonly appMountTarget?: string;
-  readonly configTargets?: { readonly server?: string; readonly dir?: string };
+  readonly configTargets?: { readonly server?: string; readonly dir?: string; readonly php?: string };
   readonly composer?: ComposerFacts;
 };
 

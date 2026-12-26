@@ -85,7 +85,7 @@ To remove containers and networks but keep named data volumes, run `lando destro
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"uploadDirs\":\\s*\\[\\s*\"cpresources\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"CRAFT_DB_DRIVER\":\\s*\"mysql\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"CRAFT_DEV_MODE\":\\s*\"true\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"CRAFT_DB_PASSWORD\":\\s*\"\\[redacted\\]\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"CRAFT_DB_PASSWORD\":\\s*\"\\{\\{ services\\.database\\.creds\\.password \\}\\}\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"PRIMARY_SITE_URL\":\\s*\"\\{\\{ service\\.url \\}\\}\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"craft\":\\s*\\{[^}]*\"wrapper\":\\s*true" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"craft-install\":\\s*\\{[^}]*\"--site-url=\\{\\{ services\\.appserver\\.url \\}\\}\"" } }} />

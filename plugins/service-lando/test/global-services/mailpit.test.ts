@@ -19,7 +19,6 @@ const decodeConfig = async (): Promise<ServiceConfig> => {
 describe("mailpit global service ServiceConfig", () => {
   test("default export is an Effect producing a valid ServiceConfig", async () => {
     const config = await decodeConfig();
-    expect(config.api).toBe(4);
     expect(config.type).toBe("compose");
   });
 
@@ -57,7 +56,7 @@ describe("mailpit global service ServiceConfig", () => {
         typeof route !== "string" && route.hostname === MAILPIT_DASHBOARD_HOSTNAME_EXPRESSION,
     );
     expect(webRoute).toBeDefined();
-    expect(webRoute?.hostname).toBe("mailpit.{{ proxy.defaultDomain }}");
+    expect(webRoute?.hostname).toBe("mailpit.{{ router.defaultDomain }}");
     expect(webRoute?.endpoint).toBe(MAILPIT_WEB_PORT);
   });
 });

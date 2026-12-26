@@ -1,7 +1,6 @@
-import { emitLandofileYaml, isPlainRecord } from "@lando/sdk/landofile";
-import { LandofileShape } from "@lando/sdk/schema";
+import { decodeLandofileSourceValue, emitLandofileYamlEither, isPlainRecord } from "@lando/sdk/landofile";
 import { emitYamlDocument } from "@lando/sdk/yaml";
-import { Result, Schema } from "effect";
+import { Result } from "effect";
 
 /** Recursively strip `undefined` properties (replacing array holes with `null`) with cycle protection. */
 export const pruneConfigValue = (value: unknown, seen = new WeakSet<object>()): unknown => {
@@ -25,40 +24,32 @@ export const pruneConfigValue = (value: unknown, seen = new WeakSet<object>()): 
   }
 };
 
-const safeStringifyFallback = (value: unknown): string => {
+const jsonFallback = (value: unknown): string =>
+  JSON.stringify(value, (_key, item) => (typeof item === "bigint" ? String(item) : item), 2) ?? String(value);
+
+/** Format an already masked config or layer value as panel YAML with safe JSON/string fallback. */
+export const formatConfigValueYaml = (masked: unknown): string => {
+  const value = pruneConfigValue(masked);
   try {
-    return JSON.stringify(value, null, 2) ?? String(value);
+    return emitYamlDocument(value, { blockText: true }).slice(0, -1);
   } catch {
-    return String(value);
+    return jsonFallback(value);
   }
 };
 
-/** Format any config/layer value as YAML with safe JSON/string fallback. */
-export const formatConfigValueYaml = (value: unknown): string => {
-  try {
-    const clean = pruneConfigValue(value);
-    try {
-      return emitYamlDocument(clean).trimEnd();
-    } catch {
-      return safeStringifyFallback(clean);
-    }
-  } catch {
-    return safeStringifyFallback(value);
-  }
-};
-
-/** Format a resolved/merged Landofile shape as canonical Landofile YAML with safe fallback. */
-export const formatResolvedLandofileYaml = (landofile: LandofileShape): string => {
-  const encoded = Schema.encodeUnknownResult(LandofileShape)(landofile);
-  const record =
-    Result.isSuccess(encoded) && isPlainRecord(encoded.success)
-      ? { ...encoded.success }
-      : isPlainRecord(landofile)
-        ? { ...landofile }
-        : {};
-  try {
-    return emitLandofileYaml(record).trimEnd();
-  } catch {
-    return formatConfigValueYaml(record);
-  }
+/**
+ * Panel YAML for an authored Landofile value in its encoded form, with merge directives as the tags they are written
+ * as. A document the Landofile emitter refuses, such as one with a list inside a list, keeps its encoded form.
+ */
+export const formatAuthoredYaml = (masked: unknown): string => {
+  if (typeof masked !== "object" || masked === null) return formatConfigValueYaml(masked);
+  // The emitter takes only a map, and a selected value can be a list or a directive.
+  const emitted = emitLandofileYamlEither(
+    { value: decodeLandofileSourceValue(masked) },
+    { blockText: true, explicitReset: true },
+  );
+  if (Result.isFailure(emitted)) return formatConfigValueYaml(masked);
+  const [first = "", ...rest] = emitted.success.trimEnd().split("\n");
+  const root = first.slice("value: ".length);
+  return [...(root === "" ? [] : [root]), ...rest.map((line) => line.slice(2))].join("\n");
 };

@@ -360,6 +360,24 @@ describe("renderIncludesVerifyResult", () => {
     expect(text).not.toContain("\u0007");
     expect(text).toContain("does not exist.");
   });
+  test("prints a fix that spans several lines as lines", () => {
+    const report: IncludeVerifyReport = {
+      failures: [
+        {
+          _tag: "LandofileValidationError",
+          message: "Landofile uses renamed keys (1 issue).",
+          remediation: "Write this instead:\nincludes:\n  - source: ./a.yml",
+        },
+      ],
+      lockfilePath: "/x/.lando.lock.yml",
+      entries: [],
+      mismatches: [],
+      ok: false,
+    };
+    expect(renderIncludesVerifyResult(report, "text")).toContain(
+      ["    fix: Write this instead:", "         includes:", "           - source: ./a.yml"].join("\n"),
+    );
+  });
   test("a mismatch names the update command without changing process.exitCode", () => {
     const report: IncludeVerifyReport = {
       failures: [],

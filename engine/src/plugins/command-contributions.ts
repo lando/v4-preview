@@ -56,6 +56,8 @@ export const pluginCommandCandidates = (
         pluginName: plugin.manifest.name,
         source: plugin.source,
         load,
+        loadedImplementation: async () =>
+          plugin.implementationStable === true ? plugin.implementation : undefined,
       });
     }
   }

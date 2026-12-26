@@ -31,7 +31,7 @@ it("resolves translation layers from filenames before declared layer ids", () =>
 const positives: ReadonlyArray<readonly [string, ReadonlyArray<Lando3Signal>]> = [
   ["recipe: drupal10\nconfig: {}", ["recipe-name"]],
   ["recipe: drupal", ["recipe-name"]],
-  ["runtime: 4\nrecipe: drupal\nconfig: {}", ["recipe-name"]],
+  ["lando: ^4\nrecipe: drupal\nconfig: {}", ["recipe-name"]],
   ["services: {web: {api: 3}}", ["service-api-3"]],
   ["services: {web: {api: 3, type: lando, services: {image: nginx}}}", ["service-api-3", "nested-services"]],
   [
@@ -51,6 +51,7 @@ const positives: ReadonlyArray<readonly [string, ReadonlyArray<Lando3Signal>]> =
   ["services: {web: {api: 4, type: l337, image: nginx}}", ["l337"]],
   ['services: {web: {api: 4, type: lando, ports: ["8080/http", "9090:90"]}}', ["http-port"]],
   ['services: {web: {api: 4, type: lando, ports: ["8443:443/https"]}}', ["http-port"]],
+  ["proxy: {web: [app.lndo.site]}\nservices: {web: {type: php:8.3}}", ["proxy"]],
   ["compose: []", ["compose"]],
   ["pluginDirs: []", ["plugin-dirs"]],
   ["plugins: {}", ["plugins"]],
@@ -80,9 +81,10 @@ describe("Lando 3 snapshot detection", () => {
     "services: {web: {type: php:8.3}}",
     "services: {web: {api: 4}}",
     "name: valid-v4\nservices: {web: {image: nginx}}",
-    "runtime: 4\nrecipe: drupal",
+    "lando: ^4\nrecipe: drupal",
     "config: {}",
     "name: unmarked",
+    'lando: "^4"',
     'services: {web: {api: "3"}}',
     "services: {web: {api: 4, type: lando, services: {image: nginx}}}",
     "services: {web: {type: php:8.4, services: {image: nginx}}}",
@@ -94,10 +96,9 @@ describe("Lando 3 snapshot detection", () => {
     "tooling: {php: {cmd: [{web: php, node: node}]}}",
     "tooling: {php: {cmd: [{web: php}, other]}}",
     "tooling: {php: {cmd: [{web: 3}]}}",
-    "proxy: {web: [{hostname: app.lndo.site}]}",
-    "proxy: {web: [app.lndo.site, 'app.lndo.site:3000/api', '*.app.lndo.site']}",
-    "runtime: 4\nservices: {web: {type: node:24, prot: 3000}}",
-    'runtime: 4\nservices: {web: {type: node:24, ports: ["8080/http"]}}',
+    "lando: ^4\nproxy: {web: [app.lndo.site]}",
+    "lando: ^4\nservices: {web: {type: node:24, prot: 3000}}",
+    'lando: ^4\nservices: {web: {type: node:24, ports: ["8080/http"]}}',
     "x-example: {services: {web: {api: 3}}, plugins: {}}",
     "services: {web: false, db: null}\ntooling: {php: false}",
     "tooling: {php: {cmd: !import /does-not-exist/script.sh}}",
@@ -190,7 +191,7 @@ for (const [recipe, webroot, database, command] of [
   ["lamp", "/app/public", "mysql:8.0", "php -v"],
   ["lemp", "/app/public", "mariadb:11.4", "composer install"],
 ] as const) {
-  const yaml = `runtime: 4
+  const yaml = `lando: "^4"
 name: ${recipe}-app
 recipe:
   id: ${recipe}
@@ -217,8 +218,8 @@ tooling:
     service: appserver
     cmd: ${command}
 `;
-  for (const content of [yaml, yaml.replace("runtime: 4\n", "")]) {
-    it(`rejects valid ${recipe} v4 authoring with runtime marker ${content.startsWith("runtime:")}`, () => {
+  for (const content of [yaml, yaml.replace('lando: "^4"\n', "")]) {
+    it(`rejects valid ${recipe} v4 authoring with lando marker ${content.startsWith("lando:")}`, () => {
       const parsed = Effect.runSync(parseLandofile({ file: ".lando.yml", cwd: ".", content }));
       Schema.decodeUnknownSync(LandofileAuthoringShape, { onExcessProperty: "error" })(parsed);
       expect(detect([document(content)])).toEqual([]);

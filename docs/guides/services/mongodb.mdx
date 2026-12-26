@@ -141,13 +141,13 @@ The client uses your configured credentials. A successful ping returns `ok: 1`.
 
 ## Use your own mongod.conf
 
-Set `config.server` to an app-relative file when you need to tune the server:
+Set `configFiles.server` to an app-relative file when you need to tune the server:
 
 ```yaml
 services:
   db:
     type: mongodb
-    config:
+    configFiles:
       server: ./config/mongod.conf
 ```
 
@@ -178,10 +178,10 @@ services:
       - "0.5"
 ```
 
-Lando keeps the planned port and any `config.server` flag, then appends your
+Lando keeps the planned port and any `configFiles.server` flag, then appends your
 list. Do not put `--port`, `--config`, `-f`, or bind-IP flags in `extraArgs:`;
-set `port:` or `config.server` instead. Custom images and Compose builds reject
-the key.
+set `port:` or `configFiles.server` instead. Images other than the official `mongo` one
+and Compose builds reject the key.
 
 If you also set `command:` or `entrypoint:` on the service, yours wins. Lando
 never appends `--config` to a command you wrote yourself, so pass it in your
@@ -195,7 +195,7 @@ The default checks use a plain, credential-free, non-TLS connection to the servi
 services:
   db:
     type: mongodb
-    config:
+    configFiles:
       server: ./config/mongod.conf
     mounts:
       - type: bind
@@ -230,9 +230,9 @@ services:
     port: 27018
 ```
 
-Lando starts `mongod` with `--port 27018`, including when `config.server` is mounted. Other services connect to `db:27018`. The service exposes `LANDO_DB_PORT=27018`; `lando mongosh` and `lando db:*` commands use the planned port too. MongoDB has no daemon-native port environment variable.
+Lando starts `mongod` with `--port 27018`, including when `configFiles.server` is mounted. Other services connect to `db:27018`. The service exposes `LANDO_DB_PORT=27018`; `lando mongosh` and `lando db:*` commands use the planned port too. MongoDB has no daemon-native port environment variable.
 
-With `config.server` and no `port:`, Lando pins the default `27017` on its command line. With neither, Lando leaves the image's default command alone.
+With `configFiles.server` and no `port:`, Lando pins the default `27017` on its command line. With neither, Lando leaves the image's default command alone.
 
 If you author `command:` or `entrypoint:`, include `--port "{{ service.port }}"`
 in the launcher. Lando never appends the flag; the

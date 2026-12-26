@@ -423,7 +423,10 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--no-snapshot` | Skip restore points before in-place database upgrades. |
+| `--dry-run` | Report what the command would change and which secrets it needs, without changing anything. |
+| `--no-interactive` | Never prompt. |
+| `--no-snapshot` | Skip restore points before databases change version. |
+| `--restore-point` | Database restore point id to go back to if the selected version can't open newer data (repeatable). |
 | `--service, -s` | Rebuild a specific planned service and its prerequisites (repeatable). |
 | `--yes, -y` | Skip the confirmation prompt. |
 
@@ -532,7 +535,10 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--no-snapshot` | Skip restore points before in-place database upgrades. |
+| `--dry-run` | Report what the command would change and which secrets it needs, without changing anything. |
+| `--no-interactive` | Never prompt. |
+| `--no-snapshot` | Skip restore points before databases change version. |
+| `--restore-point` | Database restore point id to go back to if the selected version can't open newer data (repeatable). |
 | `--service, -s` | Restart a specific planned service without pulling in dependencies (repeatable). |
 
 ## `lando app:share`
@@ -632,8 +638,11 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--no-snapshot` | Skip restore points before in-place database upgrades. |
+| `--dry-run` | Report what the command would change and which secrets it needs, without changing anything. |
+| `--no-interactive` | Never prompt. |
+| `--no-snapshot` | Skip restore points before databases change version. |
 | `--park` | Park the named services: run Lando's holding process instead of each service's own, so you can work in it before its command works. Prerequisites start normally; `lando start` runs the service's own process again. |
+| `--restore-point` | Database restore point id to go back to if the selected version can't open newer data (repeatable). |
 | `--service, -s` | Service to start, with its prerequisites (repeatable). |
 | `--web` | Save a local HTML status report and open it in a browser when running in a desktop terminal. |
 
@@ -688,7 +697,7 @@ Flags:
 
 ## `lando app:trust`
 
-Approve or revoke host access for the current project.
+Approve host access for the current project in place of its earlier approvals, or revoke it.
 
 
 Flags:
@@ -717,16 +726,10 @@ Flags:
 | `--add` | Apply the template to an existing project. |
 | `--answer` | Supply a question answer as key=value. |
 | `--answers` | Read string answers from a JSON file. |
-| `--approve` | Apply the exact plan produced by --dry-run or templates:validate, identified by its approval.planDigest. Conflicts with --trust, --describe, --dry-run, and checkpoint flags. |
-| `--approve-export-empty-directory` | Approve one empty root directory and its mode. |
-| `--approve-export-file` | Approve one reviewed root documentation file for export. |
-| `--capture-export-checkpoint` | Save approved documentation from an existing project without running a template. |
-| `--checkpoint-for-export` | Save approved entries before applying a local template. |
+| `--approve` | Apply the exact plan produced by --dry-run or templates:validate, identified by its approval.planDigest. Conflicts with --trust, --describe, and --dry-run. |
 | `--describe` | Show the template's questions, steps, and required approval without planning files. |
 | `--dry-run` | Plan the output files without writing them. |
-| `--export-checkpoint` | Export the verified checkpoint under a new folder name in managed local storage. |
 | `--index-url` | Select a reviewed index at a credential-free HTTPS URL. |
-| `--inspect-checkpoint` | Inspect the saved initial checkpoint for a destination without restoring files. |
 | `--interactive` | Prompt for missing answers. |
 | `--name` | Name the project instance. |
 | `--no-interactive` | Never prompt for missing answers. |
@@ -1072,7 +1075,7 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--any-series` | Allow an unverified or different database series. Ownership and volume checks still apply. |
+| `--any-series` | Restore even when the snapshot's database version is unknown or differs from the Landofile. Ownership and volume checks still apply. |
 | `--service` | Target database service. |
 | `--yes, -y` | Skip the confirmation prompt. |
 
@@ -1250,7 +1253,7 @@ Flags:
 | `--fix` | Re-run the setup step of each degraded subsystem whose recovery is safe to automate. |
 | `--limit` | Return at most this many checks (1 to 1000). |
 | `--provider` | Report what would be selected if `--provider=…` were used (e.g. lando, docker, podman). |
-| `--section` | Run only the selected diagnostic sections (repeatable); always report global config. (one of `global-config`, `provider`, `app-listeners`, `database-credentials`, `unused-volumes`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `template-runs`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, `debugger-host`, `app-version-constraints`, `deprecations`, `app-config`) |
+| `--section` | Run only the selected diagnostic sections (repeatable); always report global config. (one of `global-config`, `provider`, `app-listeners`, `database-credentials`, `unused-volumes`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `template-consents`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, `debugger-host`, `app-version-constraints`, `deprecations`, `app-config`) |
 | `--status` | Include checks with this status (repeatable). (one of `pass`, `warn`, `fail`) |
 
 ## `lando meta:events:follow`
@@ -1876,6 +1879,38 @@ Arguments:
 | Argument | Description |
 | --- | --- |
 | `spec` | Package spec (e.g. prettier@latest, @astrojs/cli) |
+
+## `lando profile:list`
+
+List the PHP requests and scripts XHProf profiled, newest first.
+
+Provided by `@lando/service-lando`.
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--limit` | Number of runs to show, 1 to 1000. |
+
+## `lando profile:show`
+
+Show which functions took the time in a PHP profile, and what called them.
+
+Provided by `@lando/service-lando`.
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `id` | Run id from `lando profile:list`. The newest run when omitted. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--function` | Show only this function, with the functions that call it and the functions it calls. |
+| `--limit` | Number of functions, callers, or callees to show, 1 to 1000. |
+| `--sort` | Order of the functions: self wall time (the default), wall time including called functions, self cpu time, self memory, or calls. (one of `self`, `wall`, `cpu`, `memory`, `calls`) |
 
 ## `lando schedule:list`
 

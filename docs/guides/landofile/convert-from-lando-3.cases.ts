@@ -253,7 +253,7 @@ export const cases: readonly GuideCase[] = [
     run: (context) =>
       Effect.gen(function* () {
         yield* Effect.promise(() =>
-          Bun.write(join(context.testDir, ".lando.yml"), "name: my-site\nruntime: 4\n"),
+          Bun.write(join(context.testDir, ".lando.yml"), "name: my-site\nlando: ^4\n"),
         );
         yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.local.yml"), "recipe: lamp\n"));
         const info = yield* context.runCli("lando info --format=json");
@@ -346,7 +346,7 @@ export const cases: readonly GuideCase[] = [
         yield* Effect.promise(() =>
           Bun.write(
             join(context.testDir, ".lando.yml"),
-            "name: my-site\nruntime: 4\nservices:\n  cache:\n    type: redis\nrecipe: lamp\n",
+            "name: my-site\nlando: ^4\nservices:\n  cache:\n    type: redis\nrecipe: lamp\n",
           ),
         );
         const info = yield* context.runCli("lando info --format=json");
@@ -369,6 +369,65 @@ export const cases: readonly GuideCase[] = [
         const converted = yield* context.runCli(preview);
         expect(converted.exitCode, converted.stdout).toBe(1);
         expect(JSON.parse(converted.stdout).error.remediation).toContain("Remove the recipe line");
+      }),
+  },
+  {
+    id: "reserved-app-name-blocks-write",
+    reason: "A Lando 3 app whose name Lando 4 reserves gets a usable name before anything is written.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const file = Bun.file(join(context.testDir, ".lando.yml"));
+        const write = (name: string) =>
+          Effect.promise(() => Bun.write(file, `name: ${name}\nrecipe: lamp\n`));
+        for (const [name, remediation] of [
+          ["Scratch Old Facade", "name: old-facade"],
+          ["global", "Change the app name"],
+        ] as const) {
+          yield* write(name);
+          const blocked = expect.objectContaining({
+            kind: "unsupported",
+            sourceId: ".lando.yml",
+            keyPath: ["name"],
+            remediation: expect.stringContaining(remediation),
+          });
+          const shown = yield* context.runCli(preview);
+          expect(JSON.parse(shown.stdout).result.diagnostics).toContainEqual(blocked);
+          const refused = yield* context.runCli(`${preview} --write`);
+          expect(refused.exitCode).toBe(1);
+          expect(JSON.parse(refused.stdout).error).toMatchObject({
+            _tag: "ConfigTranslateError",
+            diagnostics: expect.arrayContaining([blocked]),
+          });
+          expect(yield* Effect.promise(() => file.text())).toBe(`name: ${name}\nrecipe: lamp\n`);
+        }
+        yield* write("old-facade");
+        const written = yield* context.runCli(`${preview} --write`);
+        expect(written.exitCode, written.stdout).toBe(0);
+      }),
+  },
+  {
+    id: "reserved-app-name-judges-every-layer",
+    reason: "Converting one layer checks the name the whole app ends up with.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const write = (file: string, content: string) =>
+          Effect.promise(() => Bun.write(join(context.testDir, file), content));
+        const convert = `${preview} --file .lando.yml --write`;
+        yield* write(".lando.yml", "name: shop\nrecipe: lamp\n");
+        yield* write(".lando.local.yml", "name: global\n");
+        const refused = yield* context.runCli(convert);
+        expect(refused.exitCode, refused.stdout).toBe(1);
+        expect(JSON.parse(refused.stdout).error.diagnostics).toContainEqual(
+          expect.objectContaining({ kind: "unsupported", sourceId: ".lando.local.yml", keyPath: ["name"] }),
+        );
+        yield* write(".lando.yml", "name: global\nrecipe: lamp\n");
+        yield* write(".lando.local.yml", "name: shop\n");
+        const written = yield* context.runCli(convert);
+        expect(written.exitCode, written.stdout).toBe(0);
       }),
   },
   {

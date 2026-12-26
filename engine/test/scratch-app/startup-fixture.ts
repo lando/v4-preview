@@ -53,13 +53,15 @@ interface StartupFixtureOptions {
   readonly routes?: AppPlan["routes"];
   readonly defaultDomain?: string | undefined;
   /** Fields merged into the source app's `web` service. */
-  readonly web?: Partial<Pick<ServicePlan, "processUser" | "endpoints">>;
+  readonly web?: Partial<Pick<ServicePlan, "processUser" | "endpoints" | "environment">>;
   /** Model a replaced volume whose planful removal is skipped. */
   readonly changedVolume?: boolean;
 }
 
 export const withStartupFixture = async (
-  overrides: Partial<Pick<RuntimeProviderShape, "inspect" | "exec" | "execStream" | "apply" | "ensureReady">>,
+  overrides: Partial<
+    Pick<RuntimeProviderShape, "inspect" | "exec" | "execStream" | "apply" | "ensureReady" | "previewApply">
+  >,
   use: (fixture: Awaited<ReturnType<typeof makeFixture>>) => Promise<void>,
   options: StartupFixtureOptions = {},
 ) => {
@@ -105,7 +107,7 @@ const makeFixture = async (
 ) => {
   const sourceRoot = AbsolutePath.make(join(root, "source"));
   await mkdir(sourceRoot);
-  await writeFile(join(sourceRoot, ".lando.yml"), "name: source\nruntime: 4\nservices: {}\n");
+  await writeFile(join(sourceRoot, ".lando.yml"), "name: source\nservices: {}\n");
   await writeFile(join(sourceRoot, "keep.txt"), "source survives");
   const entries = new Map<string, ScratchRegistryEntry>();
   const events: LandoEvent[] = [];
@@ -200,7 +202,7 @@ const makeFixture = async (
       }),
   });
   const config = Schema.decodeUnknownSync(GlobalConfig)(
-    defaultDomain === undefined ? {} : { proxy: { defaultDomain } },
+    defaultDomain === undefined ? {} : { router: { defaultDomain } },
   );
   const dependencies = Layer.mergeAll(
     PrivateFileAccessService.layer,

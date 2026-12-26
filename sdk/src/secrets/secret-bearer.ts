@@ -17,6 +17,7 @@ import {
 } from "./secret-constructs.ts";
 import { grammarAt } from "./secret-grammar.ts";
 import { SENTINEL, isNameCode, isSpaceCode, isWordCode } from "./secret-lexeme.ts";
+import { looksLikeCredential } from "./secret-value-mask.ts";
 
 const DOT = 46;
 const TILDE = 126;
@@ -38,8 +39,6 @@ const isTokenCode = (code: number): boolean =>
   code === EQUALS ||
   code === DASH;
 
-const isAsciiLetter = (code: number): boolean => (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
-
 /** A `Bearer` introducer at a word boundary, in any case. */
 export const isBearerWord = (text: string, at: number): boolean => {
   if (at + BEARER_LENGTH > text.length) return false;
@@ -49,26 +48,6 @@ export const isBearerWord = (text: string, at: number): boolean => {
     if (lower !== BEARER.charCodeAt(offset)) return false;
   }
   return at === 0 || !isWordCode(text.charCodeAt(at - 1));
-};
-
-/**
- * A Bearer value is masked when it looks like a credential: not a plain
- * lowercase or uppercase alphabetic word shorter than 16 characters. A plain
- * word is prose (`Bearer token expected in the Authorization header`), while a
- * digit, any other separator, mixed case, a masked sentinel, or length proves a
- * credential. Registered values are still masked by the value layer.
- */
-export const looksLikeCredential = (token: string): boolean => {
-  if (token.length >= 16) return true;
-  let lower = false;
-  let upper = false;
-  for (let index = 0; index < token.length; index += 1) {
-    const code = token.charCodeAt(index);
-    if (!isAsciiLetter(code)) return true;
-    if (code >= 97) lower = true;
-    else upper = true;
-  }
-  return lower && upper;
 };
 
 /** The end of the Bearer token run starting at `from`: the alphabet above, one run. */

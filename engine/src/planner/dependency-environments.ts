@@ -1,5 +1,10 @@
 import { posix, relative, sep } from "node:path";
+import {
+  environmentSettings,
+  environmentSettingsExtension,
+} from "@lando/container-runtime/create-fingerprint";
 import { PROJECT_USER_MAPPING_EXTENSION_KEY } from "@lando/container-runtime/project-user-realization";
+import { targetCovers } from "@lando/container-runtime/secret-file-targets";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import {
@@ -12,8 +17,10 @@ import {
   type EnvironmentValue,
   PortablePath,
   type ProviderCapabilities,
+  type SecretFileSource,
   ServiceName,
   type ServicePlan,
+  type ValidationIssuePath,
   type VolumeMountPlan,
   landoCacheStoreName,
   landoDependencyEnvironmentStoreName,
@@ -23,9 +30,14 @@ import {
   validationIssue,
 } from "@lando/sdk/schema";
 import { Predicate, Schema } from "effect";
+import {
+  type AuthoredSecretFile,
+  coveredSecretFileError,
+  plannedSecretFiles,
+} from "./authored-secret-files.ts";
 import { buildPrepareJobConsumer } from "./build-prepare.ts";
 import { derivedServiceSource } from "./derived-source.ts";
-import { dnsNameClaims } from "./dns-name-validation.ts";
+import { plannedDnsNameClaims } from "./dns-name-validation.ts";
 import { SERVICE_FEATURES_EXTENSION_KEY, serviceFeatureBuildSteps } from "./extensions.ts";
 import { routeHostnameEnvKeys } from "./route-hostname-env.ts";
 import type { PlannedServiceDraft } from "./service-types.ts";
@@ -55,6 +67,12 @@ const volume = (store: string, target: string): VolumeMountPlan => ({
 const compose = (service: ServicePlan) =>
   Predicate.isObject(service.extensions.compose) ? service.extensions.compose : {};
 
+/** How a file is written in the Landofile does not matter, only which file it is. */
+const sameSecret = (left: SecretFileSource, right: SecretFileSource) =>
+  left.kind === "file" && right.kind === "file"
+    ? left.path === right.path
+    : Bun.deepEquals(left, right, true);
+
 export const createDependencyEnvironments = (input: {
   readonly appRoot: string;
   readonly appSlug: string;
@@ -67,7 +85,7 @@ export const createDependencyEnvironments = (input: {
   const groups = new Map<string, Group>();
   const consumers = new Map<string, ServicePlan>();
   const stores = new Map<string, Store>();
-  const conflict = (path: readonly string[], message: string, remediation: string) =>
+  const conflict = (path: ValidationIssuePath, message: string, remediation: string) =>
     new LandofileValidationError({
       file: input.appRoot,
       message,
@@ -111,6 +129,7 @@ export const createDependencyEnvironments = (input: {
         steps: entry.draft.buildSteps
           .filter((step) => step.phase === "build")
           .map((step) => ({ ...step, user: step.user ?? service.user ?? "root" })),
+        ...(entry.buildSecrets === undefined ? {} : { buildSecrets: entry.buildSecrets }),
       };
       const key = canonicalJson({
         kind: intent.kind,
@@ -151,12 +170,10 @@ export const createDependencyEnvironments = (input: {
   const finish = () => {
     const updated = new Map<string, ServicePlan>();
     const claimed = new Map(
-      dnsNameClaims({
-        services: Object.fromEntries(
-          input.plannedServiceDrafts.map((entry) => [entry.name, entry.draft.normalizedConfig]),
-        ),
-        appSlug: input.appSlug,
-      }).map((claim) => [claim.name.toLowerCase(), claim.service]),
+      plannedDnsNameClaims(input.plannedServiceDrafts, input.appSlug).map((claim) => [
+        claim.name.toLowerCase(),
+        claim.service,
+      ]),
     );
     for (const name of consumers.keys())
       claimed.set(landoServiceContainerName(input.nativeSlug ?? input.appSlug, name).toLowerCase(), name);
@@ -209,6 +226,50 @@ export const createDependencyEnvironments = (input: {
         jobMounts.push(volume(cache, intent.cache.target));
         environment[intent.cache.variable] = intent.cache.target;
       }
+      const optOut = `mounting ${mount.target} directly or adding ${posix.relative(app.target, mount.target)} to appMount.includes`;
+      // The job installs for every service that shares it, so it gets the files of each one. They stay out of
+      // the group's key: a secret one service gains must not start a new install. Build secrets are in the
+      // key through the artifact, so the first service's are everyone's.
+      const draftOf = (service: string) => input.plannedServiceDrafts.find((draft) => draft.name === service);
+      const { buildSecrets } = draftOf(first) ?? {};
+      const secretFiles: { readonly service: string; readonly file: AuthoredSecretFile }[] = [];
+      for (const service of [first, ...others]) {
+        const own = draftOf(service)?.secretFiles ?? [];
+        const covered = coveredSecretFileError(
+          { appRoot: input.appRoot, serviceName: service },
+          own,
+          jobMounts,
+        );
+        if (covered !== undefined) return covered;
+        for (const file of own) {
+          const { target, source } = file.plan;
+          const held = secretFiles.find(
+            (other) =>
+              targetCovers(other.file.plan.target, target) || targetCovers(target, other.file.plan.target),
+          );
+          if (held === undefined) {
+            secretFiles.push({ service, file });
+            continue;
+          }
+          const other = held.file.plan;
+          const samePath = targetCovers(other.target, target) && targetCovers(target, other.target);
+          if (samePath && sameSecret(other.source, source)) continue;
+          const sharing = `Services ${held.service} and ${service} share one dependency install, but`;
+          const separate = `or keep one service out of the shared install by ${optOut}.`;
+          return samePath
+            ? conflict(
+                file.path,
+                `${sharing} put different secrets at ${target}.`,
+                `Give both services the same secret at ${target}, ${separate}`,
+              )
+            : conflict(
+                file.path,
+                `${sharing} one puts a secret at ${other.target} and the other at ${target}.`,
+                `Give the secrets paths that do not overlap, ${separate}`,
+              );
+        }
+      }
+      secretFiles.sort((left, right) => (left.file.plan.target < right.file.plan.target ? -1 : 1));
       const platform = compose(representative).platform;
       const job: ServicePlan = {
         name,
@@ -228,10 +289,12 @@ export const createDependencyEnvironments = (input: {
           : { projectUser: representative.projectUser }),
         workingDirectory: app.target,
         mounts: orderMounts(jobMounts),
+        ...plannedSecretFiles(secretFiles.map(({ file }) => file)),
+        ...(buildSecrets === undefined ? {} : { buildSecrets }),
         endpoints: [],
         routes: [],
         dependsOn: [],
-        hostAliases: [],
+        hostAliases: representative.hostAliases,
         metadata: representative.metadata,
         healthcheck: { kind: "none", intervalSeconds: 10, timeoutSeconds: 5, retries: 5 },
         provenance: {
@@ -249,6 +312,7 @@ export const createDependencyEnvironments = (input: {
               .filter((step) => step.phase === "build")
               .map((step) => ({ ...step, user: step.user ?? representative.user ?? "root" })),
           },
+          ...environmentSettingsExtension(environmentSettings(representative)),
           [DEPENDENCY_ENVIRONMENT_EXTENSION_KEY]: {
             kind: intent.kind,
             consumers: [first, ...others],
@@ -263,7 +327,6 @@ export const createDependencyEnvironments = (input: {
         const nested = plan.mounts.find((candidate) => candidate.target.startsWith(`${mount.target}/`));
         if (nested !== undefined) {
           const entry = input.plannedServiceDrafts.find((draft) => draft.name === consumer);
-          const relativeTarget = posix.relative(app.target, mount.target);
           const storage = entry?.draft.normalizedConfig.storage?.some((item) =>
             typeof item === "string"
               ? posix.normalize(item) === nested.target
@@ -272,7 +335,7 @@ export const createDependencyEnvironments = (input: {
           return conflict(
             ["services", consumer, storage ? "storage" : "mounts"],
             `Mount ${nested.target} overlays part of the managed dependency environment at ${mount.target}.`,
-            `Remove the nested mount or opt out by mounting ${mount.target} directly or adding ${relativeTarget} to appMount.includes.`,
+            `Remove the nested mount or opt out by ${optOut}.`,
           );
         }
         updated.set(consumer, {

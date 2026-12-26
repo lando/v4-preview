@@ -15,6 +15,8 @@ export interface RequestPolicyShape extends HttpRequestTimeoutShape {
   readonly allowFileSource?: boolean;
   readonly offline?: boolean;
   readonly redirect?: "follow" | "manual" | "error";
+  /** The request's host is this computer, so its origin never goes through a proxy; a redirect elsewhere may. */
+  readonly direct?: boolean;
   readonly connectionTarget?: {
     readonly address: string;
     readonly origin: string;

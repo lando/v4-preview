@@ -5,7 +5,7 @@ import {
   storageResetStartRemediation,
 } from "@lando/sdk/command-result";
 import { ServiceNotFoundError, ServiceParkError, ServiceStorageResetError } from "@lando/sdk/errors";
-import type { AppPlanBase } from "@lando/sdk/schema";
+import { type AppPlanBase, type VolumeCreationFact, planAppIdentity } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Context, Effect, Exit, Option, Ref } from "effect";
 import { CommandWarnings } from "../services/command-warnings.ts";
@@ -13,6 +13,8 @@ import { type ServiceObservation, observeServices } from "./service-observation.
 
 interface IncompleteStartState {
   readonly plan?: AppPlanBase;
+  /** The app's own volumes that ephemeral event steps created during this attempt. */
+  readonly stepVolumes: ReadonlySet<string>;
 }
 
 /**
@@ -33,6 +35,17 @@ const markAttempt = (update: (state: IncompleteStartState) => IncompleteStartSta
 export const markStartMutation = (plan: AppPlanBase): Effect.Effect<void> =>
   markAttempt((state) => (state.plan === undefined ? { ...state, plan } : state));
 
+/** Records a volume an ephemeral event step created. A shared cache belongs to no app, so it is left out. */
+export const markStepVolume = (
+  plan: AppPlanBase,
+  { nativeName, ownerRoot }: VolumeCreationFact,
+): Effect.Effect<void> =>
+  markAttempt((state) =>
+    ownerRoot === planAppIdentity(plan).appRoot
+      ? { ...state, stepVolumes: new Set([...state.stepVolumes, nativeName]) }
+      : state,
+  );
+
 const listed = (names: ReadonlyArray<string>): string => (names.length === 0 ? "none" : names.join(", "));
 
 export type IncompleteStartVerb = "start" | "restart" | "rebuild" | "storage:reset";
@@ -44,6 +57,12 @@ export interface IncompleteStartCommand {
   readonly park?: boolean;
   /** A reset's container paths, repeated as shell-quoted `--path` arguments in rerun advice. */
   readonly paths?: readonly string[];
+  /** The command was approved with `--yes`, so a rerun needs it too. */
+  readonly yes?: boolean;
+  /** Databases this command already took back to a restore point. */
+  readonly restored?: readonly string[];
+  /** Snapshots the user named with `--restore-point`. A rerun offers its own. */
+  readonly restorePoints?: readonly string[];
 }
 
 const VERB_LABEL: Readonly<Record<IncompleteStartVerb, string>> = {
@@ -53,12 +72,13 @@ const VERB_LABEL: Readonly<Record<IncompleteStartVerb, string>> = {
   "storage:reset": "Storage reset",
 };
 
-const rerunCommand = (command: IncompleteStartCommand): string =>
+export const rerunCommand = (command: IncompleteStartCommand): string =>
   [
     `lando ${command.verb}`,
     ...(command.services ?? []).map((service) => `-s ${shellArg(service)}`),
     ...(command.paths ?? []).map((path) => `--path ${shellArg(path)}`),
     ...(command.park === true ? ["--park"] : []),
+    ...(command.yes === true ? ["--yes"] : []),
   ].join(" ");
 
 /**
@@ -78,9 +98,22 @@ const permittedRerun = (command: IncompleteStartCommand, failure: unknown): stri
   return hasOtherCommand || invalidSelection || preMutationRefusal ? undefined : rerun;
 };
 
-const unchangedNotice = (command: IncompleteStartCommand, failure: unknown): string => {
+const stepVolumesSentence = (volumes: readonly string[]): string =>
+  volumes.length === 0 ? "" : ` Volumes created by event steps: ${listed(volumes)}.`;
+
+const unchangedNotice = (
+  command: IncompleteStartCommand,
+  failure: unknown,
+  stepVolumes: ReadonlySet<string>,
+): string => {
   const rerun = permittedRerun(command, failure);
-  return `${VERB_LABEL[command.verb]} did not complete. No app resources changed.${
+  const { verb, restored = [] } = command;
+  const other = stepVolumes.size === 0 ? "" : "other ";
+  const changed =
+    restored.length === 0
+      ? `No ${other}app resources changed.`
+      : `${listed(restored)} went back to ${restored.length === 1 ? "its restore point" : "their restore points"}. Nothing else changed.`;
+  return `${VERB_LABEL[verb]} did not complete.${stepVolumesSentence([...stepVolumes])} ${changed}${
     rerun === undefined ? "" : ` Fix the reported error, then run \`${rerun}\`.`
   }`;
 };
@@ -113,10 +146,12 @@ const inventoryNotice = Effect.fnUntraced(function* (
     command,
     failure,
     context,
+    stepVolumes,
   }: {
     readonly command: IncompleteStartCommand;
     readonly failure: unknown;
     readonly context: FailureContext;
+    readonly stepVolumes: ReadonlySet<string>;
   },
 ) {
   const services = Object.values(plan.services).map((service) => service.name);
@@ -127,6 +162,7 @@ const inventoryNotice = Effect.fnUntraced(function* (
     : yield* observeServices(registry.value.select(plan), plan, services);
   const running: string[] = [];
   const stopped: string[] = [];
+  const paused: string[] = [];
   const unverified: string[] = [];
   for (const service of services) {
     const runtime = observed.get(service);
@@ -147,8 +183,10 @@ const inventoryNotice = Effect.fnUntraced(function* (
       case "restarting":
         running.push(`${service} (restarting)`);
         break;
-      case "created":
       case "paused":
+        paused.push(service);
+        break;
+      case "created":
       case "exited":
       case "dead":
         stopped.push(service);
@@ -163,6 +201,12 @@ const inventoryNotice = Effect.fnUntraced(function* (
       }
     }
   }
+  // A storage reset deletes its targets after the steps ran, so its own sentences cover those.
+  const reset = new Set([
+    ...contextStores(context, "storageDeleted"),
+    ...contextStores(context, "storageDeleteUnconfirmed"),
+  ]);
+  const kept = [...stepVolumes].filter((volume) => !reset.has(volume));
   const inspection = "Inspect `lando info` and `lando logs`";
   const storage = storageAdvice(context);
   const rerun = permittedRerun(command, failure);
@@ -172,7 +216,7 @@ const inventoryNotice = Effect.fnUntraced(function* (
       : rerun === undefined
         ? `${inspection}.`
         : `${inspection}; fix the reported error, then run \`${rerun}\`.`;
-  return `${VERB_LABEL[command.verb]} did not complete. Resources were left in place. Running: ${listed(running)}; created/stopped: ${listed(stopped)}; unverified: ${listed(unverified)}. Agent forwarding/file sync remain active where established. ${advice} Run \`lando stop\` to shut down or \`lando destroy --keep-data\` to tear down the app without deleting named data volumes.`;
+  return `${VERB_LABEL[command.verb]} did not complete. Resources were left in place. Running: ${listed(running)};${paused.length === 0 ? "" : ` paused: ${listed(paused)};`} created/stopped: ${listed(stopped)}; unverified: ${listed(unverified)}.${stepVolumesSentence(kept)} Agent forwarding/file sync remain active where established. ${advice} Run \`lando stop\` to shut down or \`lando destroy --keep-data\` to tear down the app without deleting named data volumes.`;
 });
 
 /**
@@ -186,18 +230,18 @@ export const withIncompleteStartNotice = Effect.fnUntraced(function* <A, E, R>(
   const owner = yield* IncompleteStartAttempt;
   const notices = Option.getOrUndefined(yield* Effect.serviceOption(CommandWarnings));
   if (owner !== undefined || notices === undefined || !notices.printsFailureNotices) return yield* effect;
-  const mutated = yield* Ref.make<IncompleteStartState>({});
+  const mutated = yield* Ref.make<IncompleteStartState>({ stepVolumes: new Set() });
   return yield* effect.pipe(
     Effect.provideService(IncompleteStartAttempt, mutated),
     Effect.onExit((exit) =>
       Exit.isSuccess(exit)
         ? Effect.void
         : Ref.get(mutated).pipe(
-            Effect.flatMap((state) => {
+            Effect.flatMap(({ plan, stepVolumes }) => {
               const { error: failure, failureContext: context } = failureOutcomeFromCause(exit.cause);
-              return state.plan === undefined
-                ? Effect.succeed(unchangedNotice(command, failure))
-                : inventoryNotice(state.plan, { command, failure, context });
+              return plan === undefined
+                ? Effect.succeed(unchangedNotice(command, failure, stepVolumes))
+                : inventoryNotice(plan, { command, failure, context, stepVolumes });
             }),
             Effect.flatMap(notices.addFailureNotice),
             // Even a defective notice sink must not append to the original command cause.

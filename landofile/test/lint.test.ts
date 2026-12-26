@@ -58,7 +58,7 @@ describe("lintLandofile", () => {
   test("retains route shorthand for resolved planner validation", async () => {
     // Given
     await write(
-      'name: routes\nservices:\n  web:\n    routes:\n      - "http://app.lndo.site"\nproxy:\n  api:\n    - "api.lndo.site"\n    - "api:65536"\n',
+      'name: routes\nservices:\n  web:\n    routes:\n      - "http://app.lndo.site"\n  api:\n    routes:\n      - "api.lndo.site"\n      - "api:65536"\n',
     );
     // When
     const result = await Effect.runPromise(lintLandofile({ cwd: dir }));
@@ -70,7 +70,7 @@ describe("lintLandofile", () => {
   test("accepts filters on object routes", async () => {
     // Given
     await write(
-      "name: routes\nservices:\n  web:\n    routes:\n      - hostname: app.lndo.site\n        filters:\n          - kind: requestHeader\n            name: identity\n            header: X-Test\n            value: yes\nproxy:\n  api:\n    - hostname: api.lndo.site\n      filters:\n        - kind: stripPrefix\n          prefix: /api\n",
+      "name: routes\nservices:\n  web:\n    routes:\n      - hostname: app.lndo.site\n        filters:\n          - kind: requestHeader\n            name: identity\n            header: X-Test\n            value: yes\n  api:\n    routes:\n      - hostname: api.lndo.site\n        filters:\n          - kind: stripPrefix\n            prefix: /api\n",
     );
     // When
     const result = await Effect.runPromise(lintLandofile({ cwd: dir }));
@@ -170,7 +170,7 @@ describe("lintLandofile", () => {
 
   test("lint stays invalid when a canonical value masks an invalid lower-layer value", async () => {
     await writeFile(join(dir, ".lando.base.yml"), "name: layered-app\nruntime: true\n", "utf8");
-    await write("runtime: 4\n");
+    await write("lando: ^4\n");
 
     const exit = await lint(dir);
 
@@ -243,12 +243,11 @@ describe("lintLandofile", () => {
     }
   });
 
-  test("top-level Compose subset keys lint clean while version is accepted as deprecated", async () => {
+  test("top-level Compose subset keys lint clean", async () => {
     await writeFile(join(dir, "compose.yml"), "services:\n  worker:\n    image: busybox\n");
     await write(
       [
         "name: myapp",
-        'version: "3.9"',
         "services:",
         "  web:",
         "    image: node:20",
@@ -262,8 +261,9 @@ describe("lintLandofile", () => {
         "secrets:",
         "  db_password:",
         "    file: ./.secrets/db-password",
-        "include:",
-        "  - ./compose.yml",
+        "includes:",
+        "  - source: ./compose.yml",
+        "    kind: compose",
         "x-team:",
         "  owner: platform",
         "",
@@ -431,17 +431,17 @@ describe("lintLandofile", () => {
   });
 
   test("a wrong-typed value is reported as a violation with a path", async () => {
-    await write("name: myapp\nruntime: 3\n");
+    await write("name: myapp\nprovider: 3\n");
     const exit = await lint(dir);
     expect(Exit.isSuccess(exit)).toBe(true);
     if (Exit.isSuccess(exit)) {
       expect(exit.value.valid).toBe(false);
-      expect(exit.value.violations.some((v) => v.path.includes("runtime"))).toBe(true);
+      expect(exit.value.violations.some((v) => v.path.includes("provider"))).toBe(true);
     }
   });
 
-  test("sshAgent.sidecar false lints clean", async () => {
-    await write("name: myapp\nsshAgent:\n  sidecar: false\n");
+  test("sshAgent.mode host lints clean", async () => {
+    await write("name: myapp\nsshAgent:\n  mode: host\n");
     const exit = await lint(dir);
     expect(Exit.isSuccess(exit)).toBe(true);
     if (Exit.isSuccess(exit)) {

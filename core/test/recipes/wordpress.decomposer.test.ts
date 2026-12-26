@@ -56,7 +56,7 @@ describe("wordpress decomposition", () => {
     expect<unknown>({ ...result, fragment: selectedFragment(result.fragment) }).toEqual({
       provenance,
       fragment: {
-        runtime: 4,
+        lando: "^4",
         primary: "appserver",
         recipe: provenance,
         services: {
@@ -67,7 +67,8 @@ describe("wordpress decomposition", () => {
             uploadDirs: ["wp-content/uploads"],
             port: 80,
             depends_on: options.redis ? ["database", "cache"] : ["database"],
-            routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+            ...(options.redis ? { extensions: ["redis"] } : {}),
+            routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
             environment: { WP_HOME: "{{ service.url }}" },
           },
           database: { type: "mariadb" },

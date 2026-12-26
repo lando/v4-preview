@@ -33,7 +33,7 @@ The starter writes `.lando.yml`, `package.json`, `server.js`, and `welcome.html`
 | Tooling | `lando node` against `api`. The `api` service adds `lando npm` and `lando npx` |
 | Scaffold | `package.json` with Express and a `start` script, `server.js` starter |
 
-Routes land on `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. `api` leaves `NODE_ENV` unset so Express defaults to `development` while Jest, Vitest, and other test runners can default to `test`. Exporting `NODE_ENV=development` on a Node service triggers a `service.framework-env` warning in `lando app:config:lint` and a `LANDO_FRAMEWORK_ENV_SHADOWED` warning on `lando start`.
+Routes land on `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. `api` leaves `NODE_ENV` unset so Express defaults to `development` while Jest, Vitest, and other test runners can default to `test`. Exporting `NODE_ENV=development` on a Node service triggers a `service.framework-env` warning in `lando app:config:lint` and a `LANDO_FRAMEWORK_ENV_SHADOWED` warning on `lando start`.
 
 ## Create, start, and tear down
 

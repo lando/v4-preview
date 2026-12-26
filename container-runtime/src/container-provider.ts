@@ -22,6 +22,7 @@ import type {
   ExecResult,
   ExecTarget,
   LogChunk,
+  PreviewApplyOptions,
   ProviderError,
   RuntimeProviderShape,
   ServiceRuntimeInfo,
@@ -42,7 +43,7 @@ import { validateHealthcheckExecution } from "./healthcheck-attempt.ts";
 import { buildContainerArtifact } from "./image-build.ts";
 import { makeEnsureImage } from "./image-ensure.ts";
 import { listContainerArtifacts } from "./image-list.ts";
-import { pullImage } from "./image-pull.ts";
+import { findImage, pullImage } from "./image-pull.ts";
 import { removeContainerArtifact } from "./image-remove.ts";
 import { type ResolveContainerHelper, makeProviderLogSourceBinding } from "./log-source-binding.ts";
 import { serviceContainerName, withAuthoredNetworksOf } from "./plan.ts";
@@ -51,6 +52,7 @@ import {
   type BringUpOptions,
   bringUp,
   prepareEphemeralServiceRun,
+  previewBringUp,
   scratchLabelsForPlan,
 } from "./podman/bring-up.ts";
 import {
@@ -69,7 +71,7 @@ import {
 } from "./provider-assembly.ts";
 import { redactorFor } from "./redact.ts";
 import { inspectEngineResourceNames } from "./resource-names.ts";
-import { type ResolvedProviderOpsInput, readAppEnvironment } from "./runtime-provider.ts";
+import { type ResolvedProviderOpsInput, readContainerSecrets } from "./runtime-provider.ts";
 import { describeServiceCreate } from "./service-create-description.ts";
 import { validateServiceCreates } from "./service-create-lowering.ts";
 import { BRING_DOWN_NO_OP, postExactServiceLifecycle, postServiceLifecycle } from "./service-lifecycle.ts";
@@ -174,6 +176,8 @@ export interface ContainerProviderAssemblyOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly eventService?: BringUpOptions["eventService"];
   readonly logFileAccess?: LogFileAccess;
+  /** Names the helper `resolveContainerHelper` delivers without writing it, for previews. */
+  readonly locateContainerHelper?: ResolveContainerHelper;
   readonly resolveContainerHelper?: ResolveContainerHelper;
   readonly crunExecDenied?: boolean;
   readonly serviceLogSources?: (bindingSupported: boolean, base: ProviderCapabilities) => boolean;
@@ -190,7 +194,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
   const apiOptions = api === undefined ? {} : { api };
   const logSourceBinding = makeProviderLogSourceBinding({
     ...(ctx.redactor === undefined ? {} : { redactor: ctx.redactor }),
-    sourceEnv: ctx.env,
+    hostEnv: ctx.env,
     providerId: ctx.providerId,
     logFileAccess: options.logFileAccess,
     helperTarget: options.capabilities.hostProxy?.containerTargets[0],
@@ -287,7 +291,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     execStream(plan, target, command, { ...apiOptions, ctx, ...execHelper });
 
   const resolvedOps = bindResolvedProviderOps(planState, {
-    readAppEnvironment: (target, names) => readAppEnvironment(target, names, { api, ctx }),
+    readContainerSecrets: (target, request) => readContainerSecrets(target, request, { api, ctx }),
     ctx,
     noPlanError: appliedState.noPlanError,
     ...(lifecycle?.beforeOperation === undefined ? {} : { before: lifecycle.beforeOperation }),
@@ -383,8 +387,10 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
           : beforeArtifactWrite(
               buildContainerArtifact(spec, {
                 providerId: ctx.providerId,
+                engine: (dialect.lifecycle ?? libpodLifecycleDialect).engine,
                 api,
-                sourceEnv: ctx.env,
+                hostEnv: ctx.env,
+                buildSecrets: options.capabilities.buildSecrets,
               }),
             ),
     ),
@@ -400,16 +406,18 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
                 dialect: dialect.pull,
                 ...(spec.policy === undefined ? {} : { policy: spec.policy }),
                 ...(spec.platform === undefined ? {} : { platform: spec.platform }),
+                ...(spec.readEnv === undefined ? {} : { readEnv: spec.readEnv }),
                 publish: publishPullEvent,
-              }).pipe(
-                Effect.map((result) => ({
-                  providerId,
-                  ref: result.ref,
-                  ...(result.digest === undefined ? {} : { digest: result.digest }),
-                })),
-              ),
+              }).pipe(Effect.map((result) => ({ providerId, ...result }))),
             ),
     ),
+    // Without `beforeArtifactWrite`: a lookup never prepares the runtime it reads.
+    findArtifact: ({ ref, ...lookup }: Parameters<RuntimeProviderShape["findArtifact"]>[0]) =>
+      api === undefined
+        ? Effect.fail(unavailable("findArtifact"))
+        : findImage(api, ref, { ...lookup, ctx, dialect: dialect.pull }).pipe(
+            Effect.map((found) => (found === undefined ? undefined : { providerId, ...found })),
+          ),
     removeArtifact: (request: Parameters<RuntimeProviderShape["removeArtifact"]>[0]) =>
       api === undefined
         ? Effect.fail(unavailable("removeArtifact"))
@@ -417,7 +425,9 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     listArtifacts: (selector: Parameters<RuntimeProviderShape["listArtifacts"]>[0]) =>
       api === undefined
         ? Effect.fail(unavailable("listArtifacts"))
-        : listContainerArtifacts(api, selector, ctx),
+        : listContainerArtifacts(api, selector, ctx, {
+            buildBaseNames: (dialect.lifecycle ?? libpodLifecycleDialect).engine === "docker",
+          }),
     adoptDataRoot: Effect.fn("RuntimeProvider.adoptDataRoot")(function* (
       plan: AppPlanBase,
       witness: Parameters<NonNullable<RuntimeProviderShape["adoptDataRoot"]>>[1],
@@ -456,6 +466,29 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
         dialect.lifecycle ?? libpodLifecycleDialect,
         lifecycle?.transformPlan === undefined ? "plan" : "start",
       ),
+    previewApply: Effect.fn("RuntimeProvider.previewApply")(function* (
+      plan: AppPlanBase,
+      { reconcile, ...preview }: PreviewApplyOptions,
+    ) {
+      const physicalPlan = yield* transformPlan(plan);
+      const recorded = yield* appliedPlans.resolvePlan(plan.id);
+      const applied = recorded === undefined ? undefined : yield* transformPlan(recorded);
+      return yield* previewBringUp(
+        physicalPlan,
+        {
+          adoptionReceipts: yield* planState.ownership.previewReceipts(physicalPlan, applied),
+          ...apiOptions,
+          ...(dialect.lifecycle === undefined ? {} : { dialect: dialect.lifecycle }),
+          ctx,
+          helperTarget: execHelper.helperTarget,
+          locateContainerHelper: options.locateContainerHelper,
+          reconcile,
+          ...(applied === undefined ? {} : { applied }),
+          sanitize: appliedState.sanitize,
+        },
+        preview,
+      );
+    }),
     apply: Effect.fn("RuntimeProvider.apply")(function* (
       plan: AppPlanBase,
       applyOptions: ApplyOptions,
@@ -503,6 +536,9 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
             ...(applyOptions.resolveServiceEnvironment === undefined
               ? {}
               : { resolveServiceEnvironment: applyOptions.resolveServiceEnvironment }),
+            ...(applyOptions.resolveSecretFiles === undefined
+              ? {}
+              : { resolveSecretFiles: applyOptions.resolveSecretFiles }),
             reconcile: applyOptions.reconcile,
             onVolumeCreated: applyOptions.onVolumeCreated,
             ...(options.endpointNamespace === undefined
@@ -544,6 +580,9 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
               ...(target.resolveServiceEnvironment === undefined
                 ? {}
                 : { resolveServiceEnvironment: target.resolveServiceEnvironment }),
+              ...(target.resolveSecretFiles === undefined
+                ? {}
+                : { resolveSecretFiles: target.resolveSecretFiles }),
               ...(target.onVolumeCreated === undefined ? {} : { onVolumeCreated: target.onVolumeCreated }),
               ...(options.endpointNamespace === undefined
                 ? {}
@@ -647,11 +686,13 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     | "inspectResourceNames"
     | "buildArtifact"
     | "pullArtifact"
+    | "findArtifact"
     | "removeArtifact"
     | "listArtifacts"
     | "adoptDataRoot"
     | "healthyDependencyContinuation"
     | "describeCreateConfig"
+    | "previewApply"
     | "apply"
     | "runEphemeralService"
     | "cleanupOwnedResources"

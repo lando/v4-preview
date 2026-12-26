@@ -15,25 +15,24 @@ import {
   authoredProbeTargetError,
 } from "@lando/sdk/schema";
 import { Effect, Result, type Scope } from "effect";
+import { folderAppName } from "./app-name.ts";
 import { checkCanonicalLandofile } from "./canonical-check.ts";
 import { createIncludeResolutionSession } from "./include-session.ts";
 import type { PresentLandofileLayer } from "./layers.ts";
-import { hintedFindings } from "./legacy-load-failure.ts";
 import { type LandofileLintDiagnostic, overlapsUnavailable } from "./lint-diagnostic.ts";
 import { fragmentIssues, isToolingRefusal, unreportedToolingRefusals } from "./lint-fragments.ts";
 import { healthcheckWarnings } from "./lint-healthcheck.ts";
 import { loadFailureViolation } from "./lint-load-failure.ts";
 import { deferredRefusalFinding, loadIssueFinding } from "./lint-load-findings.ts";
 import { mergeLoadFindings } from "./lint-merge.ts";
-import { routerBindWarnings } from "./lint-router.ts";
 import { secretLiteralFiles, secretLiteralWarnings } from "./lint-secret-literals.ts";
 import {
   type UnavailableSkipFact,
   blockedLoadSkip,
-  candidateUnavailableInclude,
   renderSkips,
   unavailableEntryFacts,
   unavailableIncludeFact,
+  unavailableIncludeOf,
 } from "./lint-skips.ts";
 
 export {
@@ -56,7 +55,12 @@ import { classifyLoadFailure } from "./pipeline/legacy.ts";
 import type { LandofileRuntimeInputs, TemplateEngineInputs } from "./ports.ts";
 import type { AuthoredDocument, SourceDocument } from "./provenance.ts";
 import type { LandofileReplacement } from "./replacement.ts";
-import { inspectLandofileCandidate, inspectLandofileRootLayers } from "./root-compile.ts";
+import {
+  type LandofileLayerContents,
+  inspectLandofileCandidate,
+  inspectLandofileLayerContents,
+  inspectLandofileRootLayers,
+} from "./root-compile.ts";
 import { prepareRootSources } from "./root-sources.ts";
 import { findDiscoveredLandofilePath } from "./service.ts";
 import { pathsOverlap, probeTargetIsBlocked } from "./validation-path.ts";
@@ -95,6 +99,8 @@ export interface LintLandofileOptions {
    * read, includes use only cached sources, and nothing is fetched or written.
    */
   readonly candidate?: LandofileReplacement;
+  /** Lint the app as if its root held exactly these YAML layers. Nothing is fetched or written. */
+  readonly layers?: LandofileLayerContents;
 }
 export interface LandofileLintSnapshot {
   readonly result: ConfigLintResult;
@@ -144,16 +150,19 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
   let survivingServiceTypes: readonly SurvivingServiceType[] = [];
   let skipped: readonly ConfigLintSkip[] | undefined;
   const includeSkips: UnavailableSkipFact[] = [];
-  // Only a candidate lint reads no include it cannot reach; any other lint reports the failure.
+  // A lint that never fetches skips an include its cache lacks; any other lint reports the failure.
+  const readOnly = candidate !== undefined || options.layers !== undefined || inputs?.readOnly === true;
   let refusedReads: ReadonlySet<string> = new Set();
   const unavailableInclude = (error: { readonly _tag: string }) =>
-    candidate === undefined ? undefined : candidateUnavailableInclude(error, refusedReads);
+    readOnly ? unavailableIncludeOf(error, refusedReads) : undefined;
   const finalized = yield* Effect.gen(function* () {
     const layerInputs = templates === undefined ? inputs : { ...inputs, templates };
     const acquired =
-      candidate === undefined
-        ? yield* inspectLandofileRootLayers(dirname(file), layerInputs)
-        : yield* inspectLandofileCandidate(candidate, layerInputs);
+      candidate !== undefined
+        ? yield* inspectLandofileCandidate(candidate, layerInputs)
+        : options.layers !== undefined
+          ? yield* inspectLandofileLayerContents(dirname(file), options.layers, layerInputs)
+          : yield* inspectLandofileRootLayers(dirname(file), layerInputs);
     layers = acquired.layers;
     recordedFailures = acquired.runtime.recorder?.failures ?? [];
     refusedReads = acquired.runtime.recorder?.refusedReads ?? new Set();
@@ -165,7 +174,7 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
     const session = yield* createIncludeResolutionSession({
       appRoot: dirname(file),
       ...inputs,
-      readOnly: candidate !== undefined || inputs?.readOnly === true,
+      readOnly,
     });
     const { document: merged, scope: loadScope } = yield* composePreparedLayers(prepared, acquired.runtime, {
       session,
@@ -217,11 +226,7 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
     documents = finalizedDocuments;
     const available = Result.isSuccess(effective) ? effective.success : diagnostic?.landofile;
     const unavailable = diagnostic?.unavailable ?? [];
-    if (available !== undefined)
-      violations.push(
-        ...healthcheckWarnings(merged, unavailable),
-        ...routerBindWarnings(merged).filter((finding) => !overlapsUnavailable(finding.path, unavailable)),
-      );
+    if (available !== undefined) violations.push(...healthcheckWarnings(merged, unavailable));
     for (const [name, service] of Object.entries(available?.document.services ?? {})) {
       for (const role of ["healthcheck", "readiness"] as const) {
         const probe = service[role];
@@ -348,22 +353,20 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
             )
             .map((source) => source.file)
         : undefined;
-  const unique = hintedFindings(
-    mergeLoadFindings(
-      legacyFiles === undefined
-        ? violations
-        : violations.filter(
-            (violation) =>
-              !legacyFiles.some((source) => source === violationSourceFile(violation)) ||
-              violation.reason === failure?._tag ||
-              violation.severity !== "error",
-          ),
-    ),
-    failure,
+  const unique = mergeLoadFindings(
+    legacyFiles === undefined
+      ? violations
+      : violations.filter(
+          (violation) =>
+            !legacyFiles.some((source) => source === violationSourceFile(violation)) ||
+            violation.reason === failure?._tag ||
+            violation.severity !== "error",
+        ),
   );
   const app = Result.isSuccess(finalized)
-    ? (finalized.success.document.name ?? "")
-    : (documents.map((source) => appNameOf(source.document)).find((name) => name !== "") ?? "");
+    ? finalized.success.document.name
+    : (documents.map((source) => appNameOf(source.document)).findLast((name) => name !== undefined) ??
+      (yield* folderAppName(dirname(file))));
   const primary = primaryLintFile(unique, file);
   // An unavailable entry already says why a load stopped short; otherwise a failed load says it.
   const entries = [...includeSkips, ...unavailableEntryFacts(diagnostic?.unavailable ?? [], refusedReads)];

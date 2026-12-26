@@ -241,9 +241,7 @@ describe("raw and merged inspection", () => {
   );
 
   test("result schemas reject incomplete resolved views and malformed writes", () => {
-    expect(Schema.is(AppConfigResultSchema)({ source: "resolved", landofile: { runtime: "invalid" } })).toBe(
-      false,
-    );
+    expect(Schema.is(AppConfigResultSchema)({ source: "resolved", landofile: { lando: 4 } })).toBe(false);
     expect(Schema.is(AppConfigResultSchema)({ source: "resolved" })).toBe(false);
     expect(Schema.is(AppConfigResultSchema)({ subcommand: "set", filePath: "a", changed: true })).toBe(false);
   });

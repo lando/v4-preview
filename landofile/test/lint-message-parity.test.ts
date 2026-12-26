@@ -69,6 +69,86 @@ test("reports dockerfileInline as one key.renamed finding", async () => {
   ]);
 });
 
+const inVariant = (yaml: string) =>
+  `variants:\n  - when: false\n    config:\n      ${yaml.replaceAll("\n", "\n      ")}`;
+
+test.each([
+  ["router:\n  bindAddress: 0.0.0.0", ["router", "bindAddress"], "router.bindAddress <value>"],
+  ["router:\n  defaultDomain: my.test", ["router", "defaultDomain"], "router.defaultDomain <value>"],
+  ["router:\n  portHelper: false", ["router", "portHelper"], "router.portHelper false"],
+  ["defaultProvider: docker", ["defaultProvider"], "defaultProvider <value>"],
+  ["telemetry:\n  enabled: false", ["telemetry"], "telemetry.<setting> <value>"],
+  ["telemetry: false", ["telemetry"], "telemetry.<setting> <value>"],
+  ["defaultProvider: false", ["defaultProvider"], "defaultProvider <value>"],
+  [
+    "outboundProxy:\n  http: http://me:do-not-print@proxy.test",
+    ["outboundProxy"],
+    "outboundProxy.<setting> <value>",
+  ],
+] as const)("%j is a setting for this machine, also inside a variant", async (authored, path, command) => {
+  for (const [source, prefix] of [
+    [authored, []],
+    [inVariant(authored), ["variants", 0, "config"]],
+  ] as const) {
+    const { result } = await lintLayers({ ".lando.yml": `name: lint-parity\n${source}\n` });
+    expect(result.violations).toEqual([
+      expect.objectContaining({
+        severity: "error",
+        path: [...prefix, ...path],
+        suggestion: expect.stringContaining(`lando config set ${command}`),
+      }),
+    ]);
+    expect(JSON.stringify(result.violations)).not.toContain("do-not-print");
+  }
+});
+
+test.each([
+  ["tls: true", ["tls"], "tls.cert"],
+  ["tls:\n  cert: ./web.pem", ["tls", "cert"], "file and key"],
+  ["tls:\n  ca: ./corp.pem", ["tls", "ca"], "certs"],
+  ["tls:\n  ca:\n    - ./corp.pem", ["tls", "ca"], "certs"],
+  ["tls:\n  ca:\n    certs: ./corp.pem", ["tls", "ca", "certs"], "list"],
+] as const)("service %j says which form to write, also inside a variant", async (authored, path, form) => {
+  const service = `services:\n  web:\n    image: alpine\n    ${authored.replaceAll("\n", "\n    ")}`;
+  for (const [source, prefix] of [
+    [service, []],
+    [inVariant(service), ["variants", 0, "config"]],
+  ] as const) {
+    const { result } = await lintLayers({ ".lando.yml": `name: lint-parity\n${source}\n` });
+    expect(result.violations).toEqual([
+      expect.objectContaining({
+        path: [...prefix, "services", "web", ...path],
+        suggestion: expect.stringContaining(form),
+      }),
+    ]);
+  }
+});
+
+test("the old proxy expression scope names router.defaultDomain where it is written", async () => {
+  const { result } = await lintLayers({
+    ".lando.yml":
+      'name: lint-parity\nservices:\n  web:\n    environment:\n      DOMAIN: "{{ proxy.defaultDomain }}"\n',
+  });
+  expect(result.violations).toEqual([
+    expect.objectContaining({
+      path: ["services", "web", "environment", "DOMAIN"],
+      suggestion: "Use {{ router.defaultDomain }} instead of the proxy scope.",
+    }),
+  ]);
+});
+
+test("agentEnv.allow in a Landofile names the config.yml key that forwards more", async () => {
+  const { result } = await lintLayers({
+    ".lando.yml": "name: lint-parity\nagentEnv:\n  allow:\n    - TEAM_AGENT\n",
+  });
+  expect(result.violations).toEqual([
+    expect.objectContaining({
+      path: ["agentEnv", "allow"],
+      suggestion: expect.stringContaining("set agentEnv.allow in config.yml"),
+    }),
+  ]);
+});
+
 test("reports an unknown build key as build.unsupported-key once", async () => {
   const { result } = await lintLayers({
     ".lando.yml":
@@ -289,6 +369,7 @@ test.each([
   ],
   ["services:\n  api:\n    allowOverride: maybe", ["services", "api", "allowOverride"], "Expected boolean"],
   ["services:\n  web: nginx", ["services", "web"], "Expected object"],
+  ["lando: 4", ["lando"], 'Expected a quoted version range such as "^4"'],
   [
     "services:\n  api:\n    mounts:\n      - type: invalid\n        source: data\n        target: /data",
     ["services", "api", "mounts", 0, "type"],
@@ -414,7 +495,7 @@ test.each([
     "a step that mixes cmd and task",
     "events:\n  post-start:\n    - cmd: echo hi\n      task: other",
     ["events", "post-start", 0],
-    "Expected a command string or a step with exactly one of cmd, task, command, defer, or for",
+    "Expected a command string or a step with exactly one of cmd, task, lando, defer, or for",
   ],
   [
     "a task step with a bad value",

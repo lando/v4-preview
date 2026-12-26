@@ -3,6 +3,7 @@ import type { AppPlan, ProviderCapabilities, ProviderId, ServicePlan } from "@la
 import type { AppPlanPurpose } from "@lando/sdk/services";
 import { Effect } from "effect";
 import type { ActivationPlan } from "../services/app-feature-types.ts";
+import { buildSecretCapabilityErrors } from "./build-secret-capabilities.ts";
 import { assertSupervisedStopSettings } from "./command-supervision.ts";
 import {
   type CapabilityContext,
@@ -22,6 +23,7 @@ import {
   publicationCapabilityError,
   serviceResourceCapabilityErrors,
 } from "./resource-capabilities.ts";
+import { secretFileCapabilityErrors } from "./secret-file-capabilities.ts";
 
 /**
  * A service's create-only resource intent, read from the plan rather than from the drafts it was
@@ -86,6 +88,8 @@ export const assertPlanCreateAdmission = Effect.fnUntraced(function* (input: {
   );
   yield* creationOnly(purpose, assertAuthoredNetworksSupported(provider, capabilities, plan.networking));
   yield* creationOnly(purpose, assertComposeFieldsSupported(context, plan));
+  yield* creationOnlyFailures(purpose, secretFileCapabilityErrors(context, plan.services));
+  yield* creationOnlyFailures(purpose, buildSecretCapabilityErrors(context, plan.services));
   yield* assertProjectUserSupported(provider, capabilities, plan.services);
 });
 

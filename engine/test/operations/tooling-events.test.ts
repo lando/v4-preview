@@ -39,7 +39,7 @@ import {
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { Cause, Effect, Exit, Layer, Option, Redacted, Schema, Stream } from "effect";
+import { Cause, Effect, Exit, Layer, Option, Schema, Stream } from "effect";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import { runEventToolingCommand } from "../../src/operations/event-tooling-command.ts";
 import { runTooling } from "../../src/operations/tooling.ts";
@@ -54,15 +54,13 @@ import { attachInvocationAuthority } from "../../src/planner/invocation-authorit
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import {
   type DecideProjectApproval,
-  ReserveProjectApprovalPrompt,
+  ProjectApprovalPrompt,
+  projectApprovalLayer,
 } from "../../src/project-approval/authorize.ts";
-import { projectEventApprovalLayer } from "../../src/project-approval/events.ts";
-import { projectScriptApprovalLayer } from "../../src/project-approval/scripts.ts";
-import { projectToolingApprovalLayer } from "../../src/project-approval/tooling.ts";
 import { EventCommandExecutor } from "../../src/services/event-command-executor.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
-import { outputRegisteredTestProvider } from "../../src/testing/output-provider.ts";
+import { containerHolding, outputRegisteredTestProvider } from "../../src/testing/output-provider.ts";
 import { approvedToolingFixture } from "../_support/project-tooling-approval.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
 import { testEnvironmentResolverLayerFor } from "../environment-values.ts";
@@ -82,20 +80,11 @@ const executedLabel = (command: ReadonlyArray<string>, fallback: string): string
 
 /** Real approval over an empty store: a host callback, or a terminal that asks once per invocation. */
 const realApproval = (decide?: DecideProjectApproval) =>
-  Layer.mergeAll(
-    projectToolingApprovalLayer(undefined, decide),
-    projectEventApprovalLayer(undefined, decide),
-    projectScriptApprovalLayer(decide),
-  ).pipe(Layer.provide(makeTestStateStore().layer));
+  projectApprovalLayer(undefined, decide).pipe(Layer.provide(makeTestStateStore().layer));
 const promptedApproval = (prompts: string[]) => {
-  let asked = false;
   return Layer.mergeAll(
     realApproval(),
-    Layer.succeed(ReserveProjectApprovalPrompt, () => {
-      if (asked) return false;
-      asked = true;
-      return true;
-    }),
+    Layer.succeed(ProjectApprovalPrompt, { allowed: true }),
     Layer.succeed(InteractionService, {
       id: "test",
       isInteractive: Effect.succeed(true),
@@ -176,8 +165,7 @@ const harness = (input: {
     ...TestRuntimeProvider,
     execStream: (_target: ExecTarget, spec: CommandSpec) =>
       Stream.make({ exitCode: record(executedLabel(spec.command, "exec")) }),
-    readAppEnvironment: () =>
-      Effect.sync(() => (input.appSecrets?.(executed) ?? []).map((value) => Redacted.make(value))),
+    readContainerSecrets: () => Effect.sync(() => containerHolding(input.appSecrets?.(executed) ?? [])),
     exec: (_target: ExecTarget, spec: CommandSpec) =>
       Effect.sync(() => {
         const exitCode = record(executedLabel(spec.command, "exec"));
@@ -341,7 +329,7 @@ test("an unapproved canonical host event refuses before the shell or provider", 
       build: { service: "web", cmd: "container-fixture" },
       child: { service: ":host", cmd: "echo inert" },
     },
-    events: { "pre-build": [{ command: "app:child" }] },
+    events: { "pre-build": [{ lando: "app:child" }] },
     omitApproval: true,
   });
   const exit = await h.runWithSignal("build", new AbortController().signal);
@@ -363,8 +351,8 @@ const reachingBuild = {
   },
   scripts: { "greet.bun.sh": "# ---\n# desc: Greet\n# ---\necho greet\n" },
   events: {
-    "post-build": [{ command: "app:child" }],
-    "pre-child": [{ cmd: "pre-host", service: ":host" }, { command: "app:leaf" }],
+    "post-build": [{ lando: "app:child" }],
+    "pre-child": [{ cmd: "pre-host", service: ":host" }, { lando: "app:leaf" }],
     "pre-leaf": [{ cmd: "nested-host", service: ":host" }],
     "post-child": [{ cmd: "post-container" }, { task: "greet" }, { cmd: "post-host", service: ":host" }],
   },
@@ -376,8 +364,8 @@ const reachedItems = [
   "tooling.leaf.cmd",
   "events.pre-leaf.0",
   "events.post-child.1",
-  "events.post-child.2",
   ".lando/scripts/greet.bun.sh",
+  "events.post-child.2",
 ];
 const reachedOrder = [
   "body",
@@ -442,11 +430,15 @@ test("one prompt lists and covers everything a new event step reaches", async ()
   expect(Exit.isSuccess(exit), JSON.stringify(exit)).toBe(true);
   expect(h.executed).toEqual(reachedOrder);
   expect(prompts).toHaveLength(1);
-  const [, ...lines] = prompts[0]?.split("\n") ?? [];
-  expect(lines).toEqual(reachedItems.map((item) => expect.stringContaining(item)));
+  // The step's own text has everything it reaches, so nothing is listed a second time by itself.
+  const places = prompts[0]?.split("\n").filter((line) => line.startsWith("    from ")) ?? [];
+  expect(places).toEqual([expect.stringContaining("events.post-build[0]")]);
+  const [, step] = prompts[0]?.split("\n\n") ?? [];
+  for (const command of ["pre-host", "leaf-body", "nested-host", "lando greet", "post-host"])
+    expect(step).toContain(command);
 });
 
-test("a refused event step lists everything it reaches and runs none of it", async () => {
+test("a refused step after a task lists everything it reaches, and the task does not run either", async () => {
   const h = harness({ ...reachingBuild, approval: realApproval() });
   const exit = await h.runWithSignal("build", new AbortController().signal);
   if (!Exit.isFailure(exit)) throw new Error("Expected the host approval refusal");
@@ -455,7 +447,7 @@ test("a refused event step lists everything it reaches and runs none of it", asy
   expect(refusal.items.map(({ file, path }) => path.join(".") || file)).toEqual(
     reachedItems.map((item) => expect.stringContaining(item)),
   );
-  expect(h.executed).toEqual(["body"]);
+  expect(h.executed).toEqual([]);
 });
 
 test("an embedding host's approval callback decides once for an event step", async () => {
@@ -485,7 +477,7 @@ test.each(["nested-var", "nested-body"] as const)(
           ...(active === "nested-var" ? { vars: { V: { sh: "nested-var" } } } : {}),
         },
       },
-      events: { "post-build": [{ command: "app:child" }] },
+      events: { "post-build": [{ lando: "app:child" }] },
       abortOn: { label: active, controller },
       waitForAbort: active,
     });
@@ -737,7 +729,7 @@ test("canonical commands reached from events bracket the flag-selected service",
       child: { service: ":target", flags: { target: { default: "web" } }, cmd: "echo child" },
     },
     events: {
-      "pre-build": [{ command: "app:child", flags: { target: "worker" } }],
+      "pre-build": [{ lando: "app:child", flags: { target: "worker" } }],
       "pre-child": [{ cmd: "echo before" }],
       "post-child": [{ cmd: "echo after" }],
     },

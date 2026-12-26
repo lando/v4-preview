@@ -25,14 +25,15 @@ export const lowerApi4Certs = (
               cursor.dropTree(
                 path,
                 "Bare Lando 3 l337 services did not install generated certificates.",
-                "Use a Lando 4 type: lando service with certs: true if it needs a generated certificate.",
+                "Use a Lando 4 type: lando service with tls.cert: true if it needs a generated certificate.",
               ),
             ],
     };
   }
   // The file that defines the service already holds the default, or the owner's change to it.
-  if (value === undefined) return { patch: inherited === undefined ? { certs: true } : {}, diagnostics: [] };
-  if (typeof value === "boolean") return { patch: { certs: value }, diagnostics: [] };
+  if (value === undefined)
+    return { patch: inherited === undefined ? { tls: { cert: true } } : {}, diagnostics: [] };
+  if (typeof value === "boolean") return { patch: { tls: { cert: value } }, diagnostics: [] };
   const object = hasPlainObjectPrototype(value) ? value : undefined;
   const authoredCert = typeof value === "string" ? value : object?.cert;
   const certs = asStringArray(authoredCert);
@@ -56,7 +57,7 @@ export const lowerApi4Certs = (
   }
   const { certPath, keyPath } = serviceLeafCertificatePaths(serviceName);
   return {
-    patch: { certs: true },
+    patch: { tls: { cert: true } },
     diagnostics: [
       cursor.reviewTree(
         path,

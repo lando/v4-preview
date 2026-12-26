@@ -10,7 +10,7 @@ import { provenanceOf } from "@lando/landofile/provenance";
 import { landofileSourceDigest } from "@lando/landofile/source-file";
 import { AuthorizeProjectTypeScript } from "@lando/landofile/typescript-approval-content";
 import { createBufferedRendererIO } from "@lando/renderer/io";
-import { LandofileShape } from "@lando/sdk/schema";
+import type { LandofileShape } from "@lando/sdk/schema";
 import { LandofileService } from "@lando/sdk/services";
 import { type Context, Effect, Layer, Schema } from "effect";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
@@ -139,29 +139,6 @@ describe("assertLandoVersionConstraint", () => {
       ],
     });
     expect(io.stderr()).toBe("");
-  });
-});
-
-describe("lando: is a distinct surface from runtime: and api:", () => {
-  test("runtime: and service api: alone never trigger the version-constraint check", async () => {
-    const shape = Schema.decodeUnknownSync(LandofileShape)({
-      runtime: 4,
-      services: { web: { api: 4, type: "lando" } },
-    });
-    await Effect.runPromise(assertLandoVersionConstraint(shape, undefined, { runningVersion: "0.0.1" }));
-  });
-
-  test("only lando: drives the constraint while runtime:/api: coexist untouched", async () => {
-    const shape = Schema.decodeUnknownSync(LandofileShape)({
-      runtime: 4,
-      lando: ">=99",
-      services: { web: { api: 4, type: "lando" } },
-    });
-    const error = await Effect.runPromise(
-      Effect.flip(assertLandoVersionConstraint(shape, undefined, { runningVersion: "4.0.0" })),
-    );
-
-    expect(error._tag).toBe("LandofileVersionConstraintError");
   });
 });
 

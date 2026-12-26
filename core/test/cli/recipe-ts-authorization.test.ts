@@ -24,7 +24,7 @@ const recipeTs = async () => {
   await mkdir(source);
   await Bun.write(
     join(source, "recipe.ts"),
-    `export default { id: "small", title: "Small", description: "Local", version: "1.0.0", config: { runtime: 4 } };\n`,
+    `export default { id: "small", title: "Small", description: "Local", version: "1.0.0", config: { lando: "^4" } };\n`,
   );
   return source;
 };

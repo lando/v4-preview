@@ -2,13 +2,16 @@ import {
   AGENT_SOCKET_CONTAINER_DIR,
   type AppPlanBase,
   type BindMountPlan,
+  type ServiceChangeFact,
   type ServicePlan,
   landoServiceNetworkAttachments,
 } from "@lando/sdk/schema";
 import { Result } from "effect";
-
+import type { LabelledService } from "../create-fingerprint.ts";
 import { CREATE_CONFIG_LABEL } from "../create-fingerprint.ts";
-import { HOST_PROXY_CONTRACT_LABEL, PARKED_LABEL } from "../labels.ts";
+import { normalizeImageRef } from "../image-list.ts";
+import { sameImageId } from "../image-pull.ts";
+import { HOST_PROXY_CONTRACT_LABEL, PARKED_LABEL, SSH_AGENT_OVERLAY_LABEL } from "../labels.ts";
 import { commonContainerLabels, fingerprintPlannedPublishPorts } from "../plan.ts";
 import { preparedInlineSource } from "../private-file-mounts.ts";
 import type { ServiceLoweringError } from "../service-lowering-error.ts";
@@ -16,13 +19,24 @@ import type { ServiceLoweringError } from "../service-lowering-error.ts";
 // Private SSH sidecar protocol: the optional POSIX host socket bind endpoint.
 const SSH_SIDECAR_HOST_SOCKET_DIRECTORY = "/ssh-auth";
 
-export type BringUpRecreateReason = "publish-port" | "bind-source" | "network" | "park" | "unpark" | "config";
+export type BringUpRecreateReason =
+  | "publish-port"
+  | "bind-source"
+  | "network"
+  | "park"
+  | "unpark"
+  | "config"
+  | "secret-file";
 
 export interface BringUpInspectSnapshot {
   readonly publishFingerprint?: string | undefined;
   readonly bindSources?: Readonly<Record<string, string>> | ReadonlyMap<string, string> | undefined;
   readonly networkNames?: ReadonlyArray<string> | ReadonlySet<string> | undefined;
   readonly labels?: Readonly<Record<string, string>> | undefined;
+  /** The image reference the container was created from. */
+  readonly imageRef?: string | undefined;
+  /** The id of the image the container runs. */
+  readonly imageId?: string | undefined;
 }
 
 const sourceLookup = (
@@ -83,6 +97,14 @@ export const inspectContainerLabels = (body: unknown): Readonly<Record<string, s
   return Object.fromEntries(
     Object.entries(labels).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
   );
+};
+
+export const inspectImageRef = (body: unknown): string | undefined => {
+  if (typeof body !== "object" || body === null) return undefined;
+  const config: unknown = Reflect.get(body, "Config");
+  const image: unknown =
+    typeof config === "object" && config !== null ? Reflect.get(config, "Image") : undefined;
+  return typeof image === "string" ? image : undefined;
 };
 
 export const bindSourceChanged = (service: ServicePlan, inspected: BringUpInspectSnapshot): boolean => {
@@ -151,10 +173,12 @@ export const publishPortMismatch = (plan: ServicePlan, inspected: BringUpInspect
  * A parked plan carries no healthcheck or readiness, so parking a service that declares one
  * cannot be told apart from other drift and reports `config`.
  */
-const createConfigDrift = (
+export const createConfigDrift = (
   plan: AppPlanBase,
   service: ServicePlan,
   inspected: BringUpInspectSnapshot,
+  isContainer: (candidate: LabelledService) => boolean = ({ labels }) =>
+    labels[CREATE_CONFIG_LABEL] === inspected.labels?.[CREATE_CONFIG_LABEL],
 ): "park" | "unpark" | "config" => {
   const wasParked = inspected.labels?.[PARKED_LABEL] === "true";
   if (wasParked === (service.parked === true)) return "config";
@@ -164,18 +188,59 @@ const createConfigDrift = (
     // A mode that cannot be lowered, such as a parked one without the helper bind, made no container.
     onFailure: () => "config",
     onSuccess: (labels) =>
-      labels[CREATE_CONFIG_LABEL] !== inspected.labels?.[CREATE_CONFIG_LABEL]
-        ? "config"
-        : wasParked
-          ? "unpark"
-          : "park",
+      !isContainer({ plan, service: previousMode, labels }) ? "config" : wasParked ? "unpark" : "park",
   });
 };
 
+/**
+ * An image without a registry digest gives the create fingerprint nothing that changes when its tag
+ * moves or a rebuild reuses its name, so a database service compares the image the engine read with
+ * the one its container runs.
+ */
+const databaseImageMoved = (service: ServicePlan, inspected: BringUpInspectSnapshot): boolean => {
+  const checked = service.dataVersion?.series?.imageId;
+  return (
+    checked !== undefined &&
+    inspected.imageId !== undefined &&
+    service.artifact?.kind === "ref" &&
+    service.artifact.digest === undefined &&
+    !sameImageId(checked, inspected.imageId)
+  );
+};
+
+/** Both names come from Lando's own builds, whose name changes with every input of the build. */
+const builtFromOtherInputs = (service: ServicePlan, inspected: BringUpInspectSnapshot): boolean => {
+  if (service.artifact?.kind !== "ref" || service.artifact.origin !== "build") return false;
+  const [current, planned] = [inspected.imageRef ?? "", service.artifact.ref].map(normalizeImageRef);
+  return current?.startsWith("lando-build-") === true && current !== planned;
+};
+
+/**
+ * Whether an open fact can still change the create-config fingerprint this plan gives. An open image
+ * cannot be judged by the one the container has: its inspect rewrites the name and gives no digest.
+ */
+export const fingerprintIsOpen = (
+  expected: Readonly<Record<string, string>>,
+  inspected: BringUpInspectSnapshot,
+  open: ReadonlySet<ServiceChangeFact>,
+): boolean =>
+  open.has("image-build") ||
+  open.has("route-urls") ||
+  open.has("private-file-copies") ||
+  // Without an agent the service starts without the overlay's `known_hosts` mount.
+  (open.has("agent-forwarding") &&
+    expected[SSH_AGENT_OVERLAY_LABEL] !== undefined &&
+    inspected.labels?.[SSH_AGENT_OVERLAY_LABEL] === undefined);
+
+/**
+ * Why a container has to be replaced, whatever the `open` facts turn out to be. An apply passes none,
+ * because its plan has settled them all.
+ */
 export const bringUpRecreateReasons = (
   plan: AppPlanBase,
   service: ServicePlan,
   inspected: BringUpInspectSnapshot,
+  open: ReadonlySet<ServiceChangeFact> = new Set(),
 ): Result.Result<ReadonlyArray<BringUpRecreateReason>, ServiceLoweringError> =>
   Result.map(commonContainerLabels(plan, service), (expectedLabels) => {
     const reasons: BringUpRecreateReason[] = [];
@@ -183,14 +248,21 @@ export const bringUpRecreateReasons = (
     // The contract label digests everything a container sees of host-proxy (binds, env, shim), so
     // enabling, disabling, or changing it needs a new container; a new session behind it does not.
     if (
-      bindSourceChanged(service, inspected) ||
-      inspected.labels?.[HOST_PROXY_CONTRACT_LABEL] !== expectedLabels[HOST_PROXY_CONTRACT_LABEL]
+      (!open.has("agent-forwarding") && bindSourceChanged(service, inspected)) ||
+      (!open.has("host-proxy") &&
+        inspected.labels?.[HOST_PROXY_CONTRACT_LABEL] !== expectedLabels[HOST_PROXY_CONTRACT_LABEL])
     ) {
       reasons.push("bind-source");
     }
     if (plannedNetworkMissing(plan, service, inspected)) reasons.push("network");
-    if (inspected.labels?.[CREATE_CONFIG_LABEL] !== expectedLabels[CREATE_CONFIG_LABEL]) {
+    const created = inspected.labels?.[CREATE_CONFIG_LABEL];
+    if (created !== undefined && fingerprintIsOpen(expectedLabels, inspected, open)) {
+      const imageChanged = open.has("image-build") ? builtFromOtherInputs : databaseImageMoved;
+      if (imageChanged(service, inspected)) reasons.push("config");
+    } else if (created !== expectedLabels[CREATE_CONFIG_LABEL]) {
       reasons.push(createConfigDrift(plan, service, inspected));
+    } else if (databaseImageMoved(service, inspected)) {
+      reasons.push("config");
     }
     return reasons;
   });

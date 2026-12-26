@@ -13,6 +13,7 @@ import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { LandoPluginModule, ProviderPurgeHook } from "@lando/sdk/plugins";
 import { AbsolutePath, AppId, ProviderId, appIdentityKey } from "@lando/sdk/schema";
 import { Effect } from "effect";
+import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import type { PurgeEngineReport } from "../../src/install/purge-engine-report.ts";
 import { UninstallRelocatedStorageError } from "../../src/install/relocated-storage-refusal.ts";
 import { UninstallResourceCleanupError } from "../../src/install/uninstall-cleanup-error.ts";
@@ -168,7 +169,7 @@ const vmExec = (calls: string[][], state: string) => async (_file: string, args:
 };
 
 test("a verified created VM skips only the lando sweep and reports private storage counts", async () => {
-  const root = await mkdtemp(join(tmpdir(), "lando-uninstall-verified-vm-"));
+  const root = makeProcessTestDir("lando-uninstall-verified-vm-");
   try {
     const data = join(root, "data");
     await writeOwnedMachine(data);
@@ -285,7 +286,7 @@ const writeReadableOwnershipRecord = async (data: string): Promise<void> => {
 test.each(["undecodable record", "unreadable record"] as const)(
   "a verified created machine still fails on %s before live inventory",
   async (problem) => {
-    const root = await mkdtemp(join(tmpdir(), "lando-uninstall-created-records-"));
+    const root = makeProcessTestDir("lando-uninstall-created-records-");
     try {
       const data = join(root, "data");
       await writeOwnedMachine(data);
@@ -326,7 +327,7 @@ test.each(["undecodable record", "unreadable record"] as const)(
 );
 
 test("a verified created machine with readable records proceeds when in-VM listing fails", async () => {
-  const root = await mkdtemp(join(tmpdir(), "lando-uninstall-created-list-failure-"));
+  const root = makeProcessTestDir("lando-uninstall-created-list-failure-");
   try {
     const data = join(root, "data");
     await writeOwnedMachine(data);
@@ -359,7 +360,7 @@ test("a verified created machine with readable records proceeds when in-VM listi
 });
 
 test("another provider hook still reports unverifiedClaims and forgotten engines on a created VM", async () => {
-  const root = await mkdtemp(join(tmpdir(), "lando-uninstall-credited-vm-"));
+  const root = makeProcessTestDir("lando-uninstall-credited-vm-");
   try {
     const data = join(root, "data");
     await writeOwnedMachine(data);
@@ -416,8 +417,11 @@ test("another provider hook still reports unverifiedClaims and forgotten engines
   }
 });
 
-test("a reused VM still blocks on retained provider resources", async () => {
-  const root = await mkdtemp(join(tmpdir(), "lando-uninstall-reused-vm-"));
+test.each([
+  ["retained", "Kept", "volume legacy: structural ownership unverified"],
+  ["failed", "Failed", "container web: The container did not stop within 40 seconds."],
+] as const)("a reused VM still blocks on %s provider resources", async (outcome, label, resource) => {
+  const root = makeProcessTestDir("lando-uninstall-reused-vm-");
   try {
     const data = join(root, "data");
     await writeOwnedMachine(data, false);
@@ -432,8 +436,9 @@ test("a reused VM still blocks on retained provider resources", async () => {
           Effect.succeed({
             endpoint: "fixture-vm",
             removed: [],
-            retained: ["volume legacy: structural ownership unverified"],
+            retained: [],
             failed: [],
+            [outcome]: [resource],
             outsideScope: 0,
           }),
       });
@@ -446,12 +451,12 @@ test("a reused VM still blocks on retained provider resources", async () => {
       },
     )(data, join(root, "cache"));
     const failure = await prepared.cleanup().then(
-      () => new Error("expected retained resources to block"),
+      () => new Error("expected the leftover resource to block"),
       (cause: unknown) => cause,
     );
     expect(failure).toBeInstanceOf(UninstallResourceCleanupError);
     if (!(failure instanceof UninstallResourceCleanupError)) throw failure;
-    expect(failure.message).toContain("Kept: volume legacy: structural ownership unverified");
+    expect(failure.message).toContain(`${label}: ${resource}`);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -508,7 +513,7 @@ test("provider cleanup summary bounds kept and failed lists", async () => {
 });
 
 test("plan-time inventory failure reports uninspected and cleanup resets then fails closed", async () => {
-  const root = await mkdtemp(join(tmpdir(), "lando-uninstall-inspect-failure-"));
+  const root = makeProcessTestDir("lando-uninstall-inspect-failure-");
   try {
     const data = join(root, "data");
     const runtimeDir = makeLandoPaths({ userDataRoot: data }).runtimeDir;
@@ -568,7 +573,7 @@ test("plan-time inventory failure reports uninspected and cleanup resets then fa
 });
 
 test("a Linux private runtime reset records the containers it removed on its engine entry", async () => {
-  const root = await mkdtemp(join(tmpdir(), "lando-uninstall-reset-entry-"));
+  const root = makeProcessTestDir("lando-uninstall-reset-entry-");
   try {
     const data = join(root, "data");
     const runtimeDir = makeLandoPaths({ userDataRoot: data }).runtimeDir;
@@ -681,7 +686,7 @@ test("plan-time engines list shared endpoints without results and cleanup fills 
 });
 
 test("dry-run plan building with the service down makes zero direct-mode spawns and zero runtime-dir preparations", async () => {
-  const root = await mkdtemp(join(tmpdir(), "lando-uninstall-service-down-"));
+  const root = makeProcessTestDir("lando-uninstall-service-down-");
   try {
     const data = join(root, "data");
     const runtimeDir = makeLandoPaths({ userDataRoot: data }).runtimeDir;
@@ -728,7 +733,7 @@ test("dry-run plan building with the service down makes zero direct-mode spawns 
 test.each(["regular file", "unreadable directory"] as const)(
   "an unresolved Linux managed storage placement (%s) reports why it could not be inspected",
   async (problem) => {
-    const root = await mkdtemp(join(tmpdir(), "lando-uninstall-unresolved-placement-"));
+    const root = makeProcessTestDir("lando-uninstall-unresolved-placement-");
     const data = join(root, "data");
     const runtimeDir = makeLandoPaths({ userDataRoot: data }).runtimeDir;
     const storageDir = join(runtimeDir, "storage");
@@ -764,7 +769,7 @@ test.each(["regular file", "unreadable directory"] as const)(
 );
 
 test("a data root with no runtime tree makes no runtime calls and skips the private scope", async () => {
-  const root = await mkdtemp(join(tmpdir(), "lando-uninstall-no-runtime-"));
+  const root = makeProcessTestDir("lando-uninstall-no-runtime-");
   try {
     const data = join(root, "data");
     await mkdir(data, { recursive: true });
@@ -850,7 +855,7 @@ test("a failed sweep records a failed engine result and keeps another engine's s
 });
 
 test("a reset that throws a non-cleanup error records a failed reset result", async () => {
-  const root = await mkdtemp(join(tmpdir(), "lando-uninstall-reset-failure-"));
+  const root = makeProcessTestDir("lando-uninstall-reset-failure-");
   try {
     const data = join(root, "data");
     const runtimeDir = makeLandoPaths({ userDataRoot: data }).runtimeDir;

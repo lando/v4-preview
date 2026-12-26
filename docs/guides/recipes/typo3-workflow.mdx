@@ -125,7 +125,7 @@ Add `/typo3/` to the URL it prints and sign in as `admin` with the password you 
 | `database` | `type: mariadb:11.4` |
 | Tooling | `lando typo3`, `lando composer`, `lando create-project`, and `lando php` on `appserver`, plus `lando mariadb` from the database service |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. On the `--answer=database=mysql:8.0` path, use `lando mysql` instead of `lando mariadb`. To change an answer after init, set it under `recipe.options` in `.lando.yml` and run `lando restart`; see [Change a LAMP stack after init](./lamp-stack-variants.mdx).
+Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. On the `--answer=database=mysql:8.0` path, use `lando mysql` instead of `lando mariadb`. To change an answer after init, set it under `recipe.options` in `.lando.yml` and run `lando restart`; see [Change a LAMP stack after init](./lamp-stack-variants.mdx).
 
 ## Add an extension
 

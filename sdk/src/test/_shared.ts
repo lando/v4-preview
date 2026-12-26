@@ -140,10 +140,11 @@ export const testCapabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
+  secretFiles: "any-root",
   copyOnWriteAppRoot: false,
   volumeSnapshot: "native",
   volumeArchive: true,
+  volumeSubpath: true,
   serviceFileCopy: "exec",
   artifactExport: true,
   artifactImport: true,
@@ -249,8 +250,10 @@ export const OPTIONAL_CAPABILITY_KEYS = new Set<keyof typeof ProviderCapabilitie
   "fileSyncTargets",
   "hostProxy",
   "privateStorageReclaim",
+  "secretFiles",
   "serializesVolumeCopyUp",
   "volumeArchive",
+  "volumeSubpath",
 ]);
 export const REQUIRED_CAPABILITY_KEYS = CAPABILITY_KEYS.filter((key) => !OPTIONAL_CAPABILITY_KEYS.has(key));
 

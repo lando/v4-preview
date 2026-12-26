@@ -217,8 +217,44 @@ describe("assembleContainerRuntimeProvider", () => {
       providerId,
       ref: "docker.io/library/alpine:3.20",
       digest: "sha256:abcdef",
+      imageId: "sha256:1111",
     });
     expect(events.length).toBeGreaterThan(0);
+  });
+
+  test("findArtifact reads the engine's copy without beforeArtifactWrite", async () => {
+    const reference = "docker.io/library/alpine:3.20";
+    const requests: string[] = [];
+    let status = 200;
+    const { operations } = assemble(
+      {
+        request: ({ method, path }) => {
+          requests.push(`${method} ${path}`);
+          return Effect.succeed({
+            status,
+            body: JSON.stringify({ RepoDigests: ["docker.io/library/alpine@sha256:abcdef"] }),
+          });
+        },
+        stream: () => Stream.die("a lookup must not pull"),
+      },
+      { lifecycle: { beforeArtifactWrite: () => Effect.die("a lookup must not prepare the runtime") } },
+    );
+    const { findArtifact: find } = operations;
+
+    expect(await Effect.runPromise(find({ ref: reference }))).toEqual({
+      providerId,
+      ref: reference,
+      digest: "sha256:abcdef",
+    });
+    status = 404;
+    expect(await Effect.runPromise(find({ ref: reference }))).toBeUndefined();
+    status = 500;
+    expect(await Effect.runPromise(Effect.flip(find({ ref: reference })))).toMatchObject({
+      _tag: "ProviderUnavailableError",
+      operation: "findArtifact",
+    });
+    expect(requests).toHaveLength(3);
+    expect(requests.every((request) => request.startsWith("GET "))).toBe(true);
   });
 
   test("falls back to labeled container discovery for logs when no applied plan exists", async () => {
@@ -345,6 +381,7 @@ describe("assembleContainerRuntimeProvider", () => {
       "beforeOperation:restart",
       "wrap:enter:global:restart",
       "beforeRestart:uncached",
+      "GET /containers/lando-global--proxy/json",
       "POST /containers/lando-global--proxy/restart",
       "afterRestart:global:proxy",
       "wrap:exit:global:restart",

@@ -84,7 +84,7 @@ Projecting a port does not infer a healthcheck.
 
 NuGet packages land in a shared cache at `/root/.nuget/packages`. The
 service declares an HTTP endpoint at `5000`, gets a default hostname route, and turns on
-`lando.certs`. Set `certs: false` if you do not want a leaf certificate.
+`lando.certs`. Set `tls.cert: false` if you do not want a leaf certificate.
 
 ```sh
 lando info --format=json

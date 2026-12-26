@@ -1,4 +1,5 @@
 # yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json
+lando: "^4"
 name: wp-network
 primary: appserver
 recipe:
@@ -8,13 +9,12 @@ recipe:
     php: "8.4"
     redis: false
   producer:
-    contentDigest: sha256:829f521afe916e7956d86fe5617c4afbbb101903f92b0d179dd8ec72fe69407b
+    contentDigest: sha256:6ee26f5e434a6e0ecefb44edc6b8f8f8f96807cfa21c13730cff907bcc8f1fd9
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-wordpress"
     recipeId: wordpress
     sourceKind: bundled
   version: 0.1.0
-runtime: 4
 services:
   appserver:
     allowOverride: true
@@ -24,8 +24,8 @@ services:
     framework: wordpress
     port: 80
     routes:
-      - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
-      - hostname: "*.{{ app.name }}.{{ proxy.defaultDomain }}"
+      - hostname: "{{ app.name }}.{{ router.defaultDomain }}"
+      - hostname: "*.{{ app.name }}.{{ router.defaultDomain }}"
     type: "php:{{ recipe.php }}"
     uploadDirs: [wp-content/uploads]
   database:

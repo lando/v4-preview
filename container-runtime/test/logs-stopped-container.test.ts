@@ -84,7 +84,7 @@ const failingEngine = (providerId: keyof typeof execFailures, inspect: EngineHtt
       path: AbsolutePath.make(import.meta.filename),
       digest: "1".repeat(64),
     }),
-    sourceEnv: {},
+    hostEnv: {},
   });
   return { api, ctx, logFileAccess, inspections: () => inspections };
 };

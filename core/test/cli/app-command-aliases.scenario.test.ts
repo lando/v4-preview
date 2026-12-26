@@ -52,7 +52,7 @@ const trustFixture = async (appRoot: string, env: Record<string, string>): Promi
 
 const makeEntryFixture = async (commandAliases: {
   readonly enabled?: boolean;
-  readonly disabled?: ReadonlyArray<string>;
+  readonly excludes?: ReadonlyArray<string>;
   readonly custom?: Readonly<Record<string, string>>;
 }): Promise<{
   readonly appRoot: string;
@@ -101,7 +101,7 @@ const makeEntryFixture = async (commandAliases: {
 
 test("shipping entry root help lists active app aliases", async () => {
   const fixture = await makeEntryFixture({
-    disabled: ["version"],
+    excludes: ["version"],
     custom: { hi: "app:greet" },
   });
   try {
@@ -209,7 +209,7 @@ test("shipping entry aliases honor app custom remaps before fast paths", async (
 }, 30_000);
 
 test("shipping entry aliases honor app disablement before fast paths", async () => {
-  const fixture = await makeEntryFixture({ disabled: ["version", "shellenv", "recipes"] });
+  const fixture = await makeEntryFixture({ excludes: ["version", "shellenv", "recipes"] });
   try {
     // Given / When
     const results = await Promise.all(
@@ -235,14 +235,14 @@ test.each([
     id: "apps:scratch:start",
     policy: { custom: { scratch: "app:greet" } },
   },
-  { label: "disablement", token: "scratch", id: "apps:scratch:start", policy: { disabled: ["scratch"] } },
+  { label: "disablement", token: "scratch", id: "apps:scratch:start", policy: { excludes: ["scratch"] } },
   {
     label: "custom remap",
     token: "destroy",
     id: "app:destroy",
     policy: { custom: { destroy: "app:greet" } },
   },
-  { label: "disablement", token: "destroy", id: "app:destroy", policy: { disabled: ["destroy"] } },
+  { label: "disablement", token: "destroy", id: "app:destroy", policy: { excludes: ["destroy"] } },
   { label: "enabled: false", token: "share:list", id: "app:share:list", policy: { enabled: false } },
 ])(
   "the $token alias ignores an app $label and still runs its built-in",

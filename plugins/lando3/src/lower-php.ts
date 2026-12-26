@@ -107,8 +107,18 @@ export const lowerPhpOptions = (
       }),
     );
   }
-  if (composer?.value === false) {
-    patch.composer = false;
+  // Another file can turn Composer off.
+  const isOff = composer === undefined ? ctx.inherited?.composer === false : composer.value === false;
+  if (isOff && hasPlainObjectPrototype(service.composer) && Object.keys(service.composer).length > 0)
+    diagnostics.push(
+      cursor.dropTree(
+        ["composer"],
+        "Lando 3 could not install these packages, because composer_version: false left Composer out.",
+        `To install them, set services.${ctx.serviceName}.composer.version, and the packages under composer.packages.`,
+      ),
+    );
+  if (isOff) {
+    if (composer !== undefined) patch.composer = false;
   } else {
     const version = composer?.value;
     const packages = hasPlainObjectPrototype(service.composer)

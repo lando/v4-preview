@@ -5,6 +5,7 @@ import { attachEffectiveTooling } from "@lando/engine/planner/effective-tooling"
 import * as LandoEventService from "@lando/engine/services/event-service";
 import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import { makeConfigTranslators } from "@lando/lando3";
+import { normalizeToolingTask } from "@lando/landofile/tooling-normalize";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import {
   AbsolutePath,
@@ -29,7 +30,7 @@ import {
 import { TestRuntimeProvider, makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { serviceTypeFacts } from "@lando/service-lando";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { DateTime, Effect, Layer, Schema, Stream } from "effect";
+import { DateTime, Effect, Layer, Result, Schema, Stream } from "effect";
 import { loadLando3TranslatorPorts } from "../../src/recipes/lando3-ports.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { currentTestPlan, environmentResolverLayer, literalLandofile } from "../_support/value-contracts.ts";
@@ -225,5 +226,35 @@ test("fails the run and skips the tail when a converted post step fails", async 
     "node: echo body-one",
     "node: echo body-two",
     "appserver: echo after",
+  ]);
+});
+
+test("a converted question on a count of tokens keeps answers that are no number, and loads", async () => {
+  // Given
+  const question = (rest: string) => `        interactive: {message: How long?, ${rest}}`;
+  const landofile = await convert(
+    [
+      "name: ask",
+      "services:",
+      "  node: {type: 'node:22'}",
+      "tooling:",
+      "  ask:",
+      "    service: node",
+      "    cmd: ask",
+      "    options:",
+      "      max-tokens:",
+      question("type: input, default: unlimited"),
+      "      output-tokens:",
+      question("type: list, default: all, choices: [all, few]"),
+    ].join("\n"),
+  );
+  const task = landofile.tooling?.ask;
+  if (task === undefined) throw new Error("expected the ask task");
+  // When
+  const loaded = Result.getOrThrow(normalizeToolingTask("ask", task, { path: ".lando.yml" }));
+  // Then
+  expect(loaded.input.flags).toMatchObject([
+    { name: "max-tokens", sensitive: false, default: "unlimited" },
+    { name: "output-tokens", sensitive: false, default: "all", choices: ["all", "few"] },
   ]);
 });

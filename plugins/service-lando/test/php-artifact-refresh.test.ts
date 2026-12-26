@@ -19,6 +19,7 @@ const planFor = (config: unknown) => {
   if (feature === undefined) throw new Error("missing PHP feature");
   return Effect.runPromise(
     composeService({
+      appName: "myapp",
       appRoot: "/srv/apps/php-refresh",
       appSlug: "php-refresh",
       base: {

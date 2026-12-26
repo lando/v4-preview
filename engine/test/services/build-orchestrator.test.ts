@@ -64,6 +64,7 @@ import {
 // Each layer build gets its own in-memory store, so one test never observes another test's build results.
 const stateStoreLayer = Layer.suspend(() => Layer.succeed(StateStore, makeTestStateStore().service));
 
+import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 import { withArtifactOutcomes } from "../../src/services/build-artifact-outcomes.ts";
 import {
@@ -76,6 +77,7 @@ import { BuildOwner } from "../../src/services/build-owner.ts";
 import { BuildSourceStore } from "../../src/services/build-source-store.ts";
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
+import { withOperationImages, withRefreshedImages } from "../../src/services/operation-images.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 
 const providerId = ProviderId.make("test");
@@ -100,9 +102,11 @@ const plan: AppPlan = makeAppPlanFixture({
   primaryService: undefined,
 });
 
+/** A companion that runs as another user, so it can't share its parent's image. */
 const companionOf = (parent: ServicePlan): ServicePlan =>
   makeServicePlanFixture({
     ...parent,
+    user: "companion",
     name: ServiceName.make(`${String(parent.name)}-schedule`),
     dependsOn: [{ service: parent.name, condition: "service_started", required: true }],
     provenance: { clonedBy: { feature: "test.clone", from: String(parent.name) } },
@@ -1475,18 +1479,93 @@ describe("BuildOrchestratorLayer.layer", () => {
       // An early step build and the operation's own build, both asked to refresh.
       const [early, main] = await Effect.runPromise(
         Effect.flatMap(BuildOrchestrator, (orchestrator) =>
-          BuildOrchestratorLayer.withOperationBuilds(
+          withRefreshedImages(
             Effect.all([
               orchestrator.build(operationPlan, { refresh: true }),
               orchestrator.build(operationPlan, { refresh: true }),
             ]),
-            { refresh: true },
           ),
         ).pipe(Effect.provide(layer(provider))),
       );
 
       expect(builds).toHaveLength(1);
       expect(main.plan.services[web.name]?.artifact).toEqual(early.plan.services[web.name]?.artifact);
+    });
+  });
+
+  test("a second build in one operation is silent, and gives the plan it gets the same image", async () => {
+    await withTempUserRoots(async () => {
+      const overlay: ServicePlan["mounts"][number] = {
+        type: "bind",
+        source: "/relay",
+        target: PortablePath.make("/run/lando/ssh-agent"),
+        readOnly: true,
+        realization: "passthrough",
+      };
+      const started = makeServicePlanFixture({
+        ...web,
+        environment: { ...web.environment, SSH_AUTH_SOCK: "/run/lando/ssh-agent/agent.sock" },
+        mounts: [...web.mounts, overlay],
+      });
+      const ref = { providerId, ref: "web:1", digest: "sha256:web" };
+      const provider = {
+        ...TestRuntimeProvider,
+        buildArtifact: () => Effect.succeed(ref),
+        findArtifact: () => Effect.succeed(ref),
+      };
+
+      const { first, second, events } = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const queue = yield* (yield* EventService).subscribeQueue;
+            const orchestrator = yield* BuildOrchestrator;
+            const early = yield* orchestrator.build({ ...plan, services: { [web.name]: web } });
+            expect(yield* Queue.clear(queue)).not.toEqual([]);
+            const again = yield* orchestrator.build({ ...plan, services: { [web.name]: started } });
+            return { first: early, second: again, events: yield* Queue.clear(queue) };
+          }),
+        ).pipe(withOperationImages, Effect.provide(layer(provider))),
+      );
+
+      expect(events).toEqual([]);
+      expect(second.artifacts).toEqual(first.artifacts);
+      expect(second.plan.services[web.name]).toMatchObject({
+        artifact: first.plan.services[web.name]?.artifact,
+        environment: { SSH_AUTH_SOCK: "/run/lando/ssh-agent/agent.sock" },
+        mounts: [...web.mounts, overlay],
+      });
+    });
+  });
+
+  test("an operation keeps the images of two apps' services with one name apart", async () => {
+    await withTempUserRoots(async () => {
+      const source = (app: string): ServicePlan =>
+        makeServicePlanFixture({ ...web, artifact: { kind: "ref", ref: `${app}/web:1` } });
+      const appOf = (app: string): AppPlan =>
+        makeAppPlanFixture({
+          ...plan,
+          id: AppId.make(app),
+          services: { [web.name]: source(app) },
+          primaryService: undefined,
+        });
+      const { images, events } = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const queue = yield* (yield* EventService).subscribeQueue;
+            const orchestrator = yield* BuildOrchestrator;
+            const image = Effect.fnUntraced(function* (app: string) {
+              const { plan: built } = yield* orchestrator.build(appOf(app));
+              return built.services[web.name]?.artifact;
+            });
+            const first = [yield* image("user"), yield* image("global")];
+            yield* Queue.clear(queue);
+            return { images: [...first, yield* image("user")], events: yield* Queue.clear(queue) };
+          }),
+        ).pipe(withOperationImages, Effect.provide(layer())),
+      );
+
+      expect(images).toMatchObject([{ ref: "user/web:1" }, { ref: "global/web:1" }, { ref: "user/web:1" }]);
+      expect(events).toEqual([]);
     });
   });
 
@@ -1934,9 +2013,9 @@ describe("BuildOrchestratorLayer.layer", () => {
       RedactionService.of({
         ...makeRedactionService(),
         payloadValues: (options) =>
-          Effect.succeed(() => ({ substring: [options?.sourceEnv?.BUN_AUTH_TOKEN ?? ""], wholeToken: [] })),
+          Effect.succeed(() => ({ substring: [options?.hostEnv?.BUN_AUTH_TOKEN ?? ""], wholeToken: [] })),
         forProfile: (_profile, options) =>
-          Effect.succeed(createRedactor("secrets", { values: [options?.sourceEnv?.BUN_AUTH_TOKEN ?? ""] })),
+          Effect.succeed(createRedactor("secrets", { values: [options?.hostEnv?.BUN_AUTH_TOKEN ?? ""] })),
       } satisfies Context.Service.Shape<typeof RedactionService>),
     );
 
@@ -2654,7 +2733,7 @@ describe("BuildOrchestratorLayer.layer", () => {
   test("skips an identical warm scratch redirect artifact build", async () => {
     await withTempUserRoots(async () => {
       const calls: string[] = [];
-      const context = await mkdtemp(join(tmpdir(), "lando-build-orchestrator-context-"));
+      const context = makeProcessTestDir("lando-build-orchestrator-context-");
       await writeFile(join(context, "Dockerfile"), "FROM alpine\n");
       const planWithRedirect: AppPlan = makeAppPlanFixture({
         ...plan,
@@ -2721,7 +2800,7 @@ describe("BuildOrchestratorLayer.layer", () => {
   test("rebuilds when redirect build inputs change and retries cached failures", async () => {
     await withTempUserRoots(async () => {
       const calls: string[] = [];
-      const context = await mkdtemp(join(tmpdir(), "lando-build-orchestrator-context-"));
+      const context = makeProcessTestDir("lando-build-orchestrator-context-");
       await writeFile(join(context, "Dockerfile"), "FROM alpine\n");
       const planWithRedirect = (commandPath: string): AppPlan =>
         makeAppPlanFixture({

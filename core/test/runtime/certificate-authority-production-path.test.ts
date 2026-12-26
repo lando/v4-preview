@@ -81,11 +81,10 @@ test("bundled mkcert issues certs when the production runtime prepares a plan, n
 
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "app",
-      runtime: 4,
-      services: { web: { type: "node:22", certs: true } },
+      services: { web: { type: "node:22", tls: { cert: true } } },
     });
 
-    // When: the real app runtime sets up bundled mkcert, plans certs: true, then prepares the plan.
+    // When: the real app runtime sets up bundled mkcert, plans tls: { cert: true }, then prepares the plan.
     const result = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {

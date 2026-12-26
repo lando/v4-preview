@@ -45,7 +45,7 @@ import { canonicalMissingAppRoot } from "../operations/app-mutation-lock.ts";
 import { makeLandoPluginContext } from "../plugins/context.ts";
 import { PluginContributionGraph } from "../plugins/contribution-graph.ts";
 import { makePluginCapabilityIndex } from "../plugins/module-set.ts";
-import { GlobalConfigSources } from "../services/config.ts";
+import { GlobalConfigSnapshot, GlobalConfigSources } from "../services/config.ts";
 import { resolveScopedHostEnv } from "../services/host-execution-context.ts";
 import { captureHostProbeRunners } from "../subsystems/healthcheck/attempt.ts";
 import { TeardownProvider } from "./app-placement.ts";
@@ -113,7 +113,7 @@ export const makeRuntimeProviderRegistry = (
         captured._tag === "Some" ? captured.value.env : undefined,
       );
       const redaction = yield* Effect.serviceOption(RedactionService);
-      const redactorOptions = { sourceEnv: { ...(capturedEnv ?? process.env) } };
+      const redactorOptions = { hostEnv: { ...(capturedEnv ?? process.env) } };
       const errorRedactor =
         redaction._tag === "Some"
           ? yield* redaction.value.forProfile("secrets", redactorOptions)
@@ -318,6 +318,10 @@ export const makeRuntimeProviderRegistry = (
         redaction,
         privateFileAccess,
         errorRedactor,
+        configService,
+        configSources: captured,
+        configSnapshot: yield* Effect.serviceOption(GlobalConfigSnapshot),
+        errorRedactorEnv: redactorOptions.hostEnv,
         ...(capturedEnv === undefined ? {} : { hostEnv: capturedEnv }),
       });
 

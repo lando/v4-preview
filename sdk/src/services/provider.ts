@@ -14,6 +14,7 @@ import type {
   ProviderSetupUnsupportedHostError,
   ProviderUnavailableError,
   SecretStoreError,
+  SecretsUnavailableError,
   ServiceCopyError,
   ServiceExecError,
   ServiceNotFoundError,
@@ -21,6 +22,7 @@ import type {
   StateStoreError,
   VolumeOperationError,
 } from "../errors/index.ts";
+import type { NetworkTrustPlan } from "../network-trust/index.ts";
 import type { PublicationObservation } from "../schema/endpoint.ts";
 import type {
   AbsolutePath,
@@ -49,7 +51,8 @@ import type {
   LandoCommandWarning,
   LogSource,
   LogSourceId,
-  NetworkConfig,
+  OutboundProxyConfig,
+  OutboundRedirectsConfig,
   PortNumber,
   PortablePath,
   PreparedFileSyncTarget,
@@ -60,6 +63,7 @@ import type {
   ReclaimableStorageItem,
   ReclaimableStorageRemoval,
   RetainedFileSyncQuiescence,
+  ServiceChangeFact,
   ServiceContainerChange,
   ServiceCopyInSpec,
   ServiceCopyOutSpec,
@@ -67,6 +71,7 @@ import type {
   ServicePlan,
   ServiceRunObservation,
   ServiceRunStatus,
+  TlsConfig,
   VolumeCreationFact,
   VolumeFilter,
   VolumeIdentity,
@@ -108,6 +113,7 @@ export type ProviderError =
   | PlanReplanRequiredError
   | EnvironmentValueResolutionError
   | SecretStoreError
+  | SecretsUnavailableError
   | ArtifactBuildError
   | ProviderCapabilityError
   | ProviderConfigError
@@ -137,7 +143,9 @@ export interface ProviderSetupInspectOptions {
   readonly force: boolean;
   readonly runtimeBundleUrl?: string;
   readonly runtimeBundleSha256?: string;
-  readonly network?: NetworkConfig;
+  readonly tls?: TlsConfig;
+  readonly outboundProxy?: OutboundProxyConfig;
+  readonly outboundRedirects?: OutboundRedirectsConfig;
   /** Parsed values of the setup flags this provider's plugin contributed via `setup.flags`. */
   readonly setupFlags?: Readonly<Record<string, unknown>>;
 }
@@ -175,6 +183,15 @@ export interface ArtifactBuildContextFile {
   readonly sha256: string;
 }
 
+/** One build secret ready for the image build; `uid`, `gid`, and `mode` are the planned ones. */
+export interface ResolvedBuildSecret {
+  readonly id: string;
+  readonly uid: number;
+  readonly gid: number;
+  readonly mode: number;
+  readonly content: Redacted.Redacted<Uint8Array>;
+}
+
 /**
  * One service's image build. The engine reuses a built image for every service, in any app, whose
  * image inputs match `buildKey`, so the image MUST depend only on those inputs: the base reference and
@@ -198,6 +215,19 @@ export interface ArtifactBuildRequest {
   readonly contextTrees?: ReadonlyArray<ArtifactBuildContextTree>;
   readonly contextFiles?: ReadonlyArray<ArtifactBuildContextFile>;
   /**
+   * The proxy every build step downloads through. The provider passes it as the engine's predefined
+   * proxy build args, which stay out of the image, and keeps a proxy the service's own `build.args`
+   * sets. The URLs can carry credentials, so the provider redacts them from output and errors.
+   */
+  readonly proxy?: NetworkTrustPlan["proxy"];
+  /**
+   * The service's `buildSecrets` with their content, present when it has any. The build reads each one
+   * by id, and every authored `build.artifact` step also reads it at `/run/secrets/<id>` with this
+   * owner and mode. Content MUST NOT reach the image, its history, output, errors, or a host file. A
+   * provider without the `buildSecrets` capability fails a request that carries any.
+   */
+  readonly secrets?: ReadonlyArray<ResolvedBuildSecret>;
+  /**
    * Receives the build's output text in arrival order: unredacted and not aligned to lines. The provider
    * awaits each call before reading further, delivers every call before `buildArtifact` returns, and
    * fails with the sink's error when the sink fails.
@@ -209,16 +239,30 @@ export type { ProviderArtifactRef } from "../schema/artifacts.ts";
 
 export type ArtifactPullPolicy = "always" | "missing" | "never";
 
-export interface ArtifactPullSpec {
+/** Which image, and what to read back from it. */
+export interface ArtifactLookupSpec {
   readonly ref: string;
+  /** Platform of the image, in os/arch or os/arch/variant form; omitted lets the engine choose its default. */
+  readonly platform?: string;
+  /** Image environment variables to read back; the provider returns these and never any other. */
+  readonly readEnv?: ReadonlyArray<string>;
+}
+
+export interface ArtifactPullSpec extends ArtifactLookupSpec {
   /**
    * `always` (the default when omitted) acquires from the artifact's source;
    * `missing` reuses a provider-local copy and acquires only when absent;
    * `never` reuses a provider-local copy and fails without contacting the source when absent.
    */
   readonly policy?: ArtifactPullPolicy;
-  /** Platform to acquire, in os/arch or os/arch/variant form; omitted lets the engine choose its default. */
-  readonly platform?: string;
+}
+
+/** What an acquisition or a lookup found. The extra facts stay in memory: never persist, log, or report `env`. */
+export interface PulledArtifact extends ProviderArtifactRef {
+  /** The engine's local id for the acquired image. */
+  readonly imageId?: string;
+  /** Requested `readEnv` variables the image sets. */
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 export interface ApplyOptions {
@@ -268,10 +312,94 @@ export interface ApplyOptions {
   readonly resolveServiceEnvironment?: (
     service: ServicePlan,
   ) => Effect.Effect<Readonly<Record<string, string>>, ProviderError>;
+  /**
+   * Resolves `service.secretFiles`. The provider resolves every service it is about to start before
+   * it changes anything, and writes the files only into a container that never started. One that ran
+   * before starts again only if it holds the same content; otherwise the provider replaces it. A
+   * failure to write one fails the start: a service never runs without a secret it asked for.
+   */
+  readonly resolveSecretFiles?: (
+    service: ServicePlan,
+  ) => Effect.Effect<ReadonlyArray<ResolvedSecretFile>, ProviderError>;
   /** Await each verified creation before starting services; failure aborts apply. Never called for adoption. */
   readonly onVolumeCreated?: (
     fact: import("../schema/volume-initialization.ts").VolumeCreationFact,
   ) => Effect.Effect<void, ProviderError>;
+}
+
+/**
+ * What `apply` would do to one service's container. `otherwise` holds when no open fact changed, and so
+ * does the `reason` of a replacement that is certain whatever those facts turn out to be.
+ */
+export type ServiceChange =
+  | { readonly action: "keep" | "start" | "create" }
+  | { readonly action: "replace"; readonly reason: NonNullable<ServiceContainerChange["reason"]> }
+  | {
+      readonly action: "undecided";
+      readonly otherwise: "keep" | "start";
+      readonly open: readonly [ServiceChangeFact, ...ServiceChangeFact[]];
+    };
+
+export interface ServiceChangePreview {
+  readonly change: ServiceChange;
+  /** A one-shot job this apply may leave alone, because no service that uses it needs it to run. */
+  readonly idle?: true;
+  /** For an `idle` job that has to be created or replaced to run: the facts that can still make it run. */
+  readonly idleUnless?: readonly [ServiceChangeFact, ...ServiceChangeFact[]];
+  /**
+   * With `replace` for `config`: names of the settings whose create config differs from the service
+   * the provider last applied. Never values, and absent without a record or a named difference.
+   */
+  readonly changedSettings?: ReadonlyArray<string>;
+}
+
+export interface PreviewApplyOptions {
+  readonly reconcile: boolean;
+  /** Judge every running container as stopped, for an operation that stops the app first. */
+  readonly afterStop?: boolean;
+  /** Facts the caller has not settled in the plan, by service name. */
+  readonly open?: Readonly<Record<string, ReadonlyArray<ServiceChangeFact>>>;
+  /** Asked only for a container that would start again. `undefined` means the files are not known. */
+  readonly resolveSecretFiles?: (
+    service: ServicePlan,
+  ) => Effect.Effect<ReadonlyArray<ResolvedSecretFile> | undefined>;
+}
+
+/** One secret file ready to write; `target`, `uid`, `gid`, and `mode` are the planned ones. */
+export interface ResolvedSecretFile {
+  readonly target: PortablePath;
+  readonly uid: number;
+  readonly gid: number;
+  readonly mode: number;
+  readonly content: Redacted.Redacted<Uint8Array>;
+}
+
+/** What one of an app's containers was created with, from the container alone: no plan has to describe it. */
+export interface ContainerSecrets {
+  readonly containerId: string;
+  readonly service: string;
+  /** Every variable with a value in the environment the container was created with. */
+  readonly environment: Readonly<Record<string, Redacted.Redacted<string>>>;
+  /** The variables whose value a secret supplied, as the container's creation label names them. */
+  readonly secretVariables: ReadonlyArray<string>;
+  /**
+   * The other secret-named variables whose value is only what the container's image ships, so it is
+   * public. One the provider could not check is left out.
+   */
+  readonly imageDefaults: ReadonlyArray<string>;
+  /** The secret files the container's creation label names and it still holds. */
+  readonly files: ReadonlyArray<{
+    readonly target: PortablePath;
+    readonly content: Redacted.Redacted<Uint8Array>;
+  }>;
+}
+
+/** The containers a `readContainerSecrets` call must read, by planned service or by native id. */
+export interface ContainerSecretsRequest {
+  readonly services: ReadonlyArray<string>;
+  readonly containerIds?: ReadonlyArray<string>;
+  /** Skip what cannot be read of a requested container too, instead of failing the call. */
+  readonly bestEffort?: boolean;
 }
 
 export interface ApplyResult {
@@ -324,6 +452,7 @@ export interface EphemeralServiceTarget extends ServiceSelector {
   readonly plan: AppPlanBase;
   readonly user?: string;
   readonly resolveServiceEnvironment?: ApplyOptions["resolveServiceEnvironment"];
+  readonly resolveSecretFiles?: ApplyOptions["resolveSecretFiles"];
   /** Awaited for each verified volume the run creates, before the command starts. */
   readonly onVolumeCreated?: ApplyOptions["onVolumeCreated"];
 }
@@ -437,23 +566,42 @@ export interface EphemeralRunSpec {
   readonly remove?: boolean;
 }
 
+/** The empty directory inside a volume where its new contents are built. The caller picks the target. */
+export type VolumeStagingMount = Required<Pick<VolumeMountPlan, "type" | "store" | "subpath">> & {
+  readonly readOnly: false;
+};
+
 /**
- * One staged replacement of a volume's contents. The provider owns staging,
- * extraction, publication, and cleanup; the caller supplies only the archive and
- * the last fallible check before anything live changes.
+ * Writes a volume's new contents into the staging directory. Success means that they are complete,
+ * flushed to disk, and mounted by no container any more. The directory's own owner and mode become the
+ * volume root's.
  */
-export interface VolumeArchiveImportSpec<E, R> {
+export type VolumeFill<E, R> = (staging: VolumeStagingMount) => Effect.Effect<void, E, R>;
+
+/** Where a volume's new contents come from: a tar that the provider unpacks, or the caller itself. */
+export type VolumeImportSource<E, R> =
+  | {
+      /** Uncompressed tar of the volume's contents, excluding Lando's reserved root entries. */
+      readonly archive: Stream.Stream<Uint8Array, E, R>;
+      readonly fill?: never;
+    }
+  | { readonly fill: VolumeFill<E, R>; readonly archive?: never };
+
+/**
+ * One staged replacement of a volume's contents. The provider owns staging, publication, and
+ * cleanup; the caller supplies only the new contents and the last fallible check before anything
+ * live changes.
+ */
+export type VolumeImportSpec<E, R> = VolumeImportSource<E, R> & {
   readonly target: VolumeRef;
-  /** Uncompressed tar of the volume's contents, excluding Lando's reserved root entries. */
-  readonly archive: Stream.Stream<Uint8Array, E, R>;
   /**
-   * Runs exactly once after the archive completed, was validated and extracted, and
-   * before publication. A failure leaves the live contents unchanged.
+   * Runs exactly once after the new contents are complete in staging and before publication. A
+   * failure leaves the live contents unchanged.
    */
   readonly beforeCommit: Effect.Effect<void, E, R>;
   /** Called as soon as the new contents are in place, before the previous ones are removed. */
   readonly onCommit?: () => void;
-}
+};
 
 export interface LogTarget extends ServiceSelector {
   /**
@@ -778,7 +926,15 @@ export class RuntimeProvider extends Context.Service<
     readonly buildArtifact: (
       spec: ArtifactBuildRequest,
     ) => Effect.Effect<ProviderArtifactRef, ProviderError, Scope.Scope>;
-    readonly pullArtifact: (spec: ArtifactPullSpec) => Effect.Effect<ProviderArtifactRef, ProviderError>;
+    readonly pullArtifact: (spec: ArtifactPullSpec) => Effect.Effect<PulledArtifact, ProviderError>;
+    /**
+     * The runtime's own copy of an image, or `undefined` when it has none for that platform, as
+     * `pullArtifact` would report it. Only reads: never contacts a registry, and never starts,
+     * repairs, or prepares the runtime, unlike `pullArtifact` with any policy.
+     */
+    readonly findArtifact: (
+      spec: ArtifactLookupSpec,
+    ) => Effect.Effect<PulledArtifact | undefined, ProviderError>;
     /**
      * Removes exactly the requested image ref or ID. With pruneParents, the runtime may also reclaim
      * dangling parents; otherwise parent pruning is disabled. Never forces and never starts a runtime.
@@ -789,7 +945,9 @@ export class RuntimeProvider extends Context.Service<
     ) => Effect.Effect<ArtifactRemoval, ProviderError>;
     /**
      * Lists images whose labels all match, like the engine's default image listing: tagged images and
-     * dangling untagged leaves, never parents that still have children. Never starts a runtime;
+     * dangling untagged leaves, never parents that still have children. A build store's label also
+     * selects an unlabeled image that still holds one of the store's temporary build names, listed with
+     * those names only. Never starts a runtime;
      * an unreachable runtime fails with ProviderUnavailableError.
      */
     readonly listArtifacts: (
@@ -818,6 +976,16 @@ export class RuntimeProvider extends Context.Service<
       plan: AppPlan,
       options: ApplyOptions,
     ) => Effect.Effect<ApplyResult, ProviderError, Scope.Scope>;
+    /**
+     * What `apply` would do to each service's container now, by the decision `apply` itself makes.
+     * Lists and inspects containers; never writes, pulls, builds, or starts a stopped runtime. An
+     * answer other than `undecided` MUST match what `apply` then does with the same plan. The one
+     * exception is a host port that something takes before `apply` publishes it (`host-port`).
+     */
+    readonly previewApply?: (
+      plan: AppPlan,
+      options: PreviewApplyOptions,
+    ) => Effect.Effect<Readonly<Record<string, ServiceChangePreview>>, ProviderError>;
     /**
      * Describe, without values, the container create request `apply` would send for one service of
      * an unprepared desired plan, or why it cannot be lowered. Pure: no engine calls, image reads,
@@ -879,21 +1047,24 @@ export class RuntimeProvider extends Context.Service<
     ) => Effect.Effect<FileSyncQuiesceResult, ProviderError>;
 
     /**
-     * Read only requested environment names from existing service containers. Absent containers,
-     * missing names and empty values contribute nothing. Never start a runtime or mutate resources.
+     * Reads what the app's existing service containers hold that can be secret, so output can be
+     * redacted when no plan at hand created them and no secret source is available.
      *
-     * With `containerId`, read that one container instead and ignore `names`: return every secret
-     * value it was created with, judged from the container alone because no plan may describe it.
-     * That is each value a secret reference supplied, each host-proxy credential, and each value
-     * under a secret-named variable or in a proxy URL's credentials. `knownLiterals` are values the
-     * caller's plans already class as public or as whole tokens: leave one out unless a reference or
-     * a host-proxy credential supplied it, so a substring match cannot replace that class.
-     * Failures must be typed, sanitized ProviderErrors without response bodies.
+     * Reads each requested container, and every other one whose creation labels name a secret
+     * variable or file. A requested container that cannot be read fails the call; another one that
+     * cannot be read contributes what could be read of it. An absent container contributes nothing.
+     * Only containers of the app's id and of the plan's app root and data root count (without a plan,
+     * of the requested container's), except that the container a requested service's name addresses is
+     * read whoever owns it, because `exec` and `logs` address it by that name.
+     *
+     * Costs one listing, and at most one inspection per container read. Never starts a runtime or a
+     * container, changes a resource, or reads a secret source. Failures are typed, sanitized
+     * ProviderErrors without response bodies.
      */
-    readonly readAppEnvironment: (
-      target: AppSelector & Pick<LogTarget, "containerId"> & { readonly knownLiterals?: ReadonlySet<string> },
-      names: Readonly<Record<string, ReadonlyArray<string>>>,
-    ) => Effect.Effect<ReadonlyArray<Redacted.Redacted<string>>, ProviderError>;
+    readonly readContainerSecrets: (
+      target: AppSelector,
+      request: ContainerSecretsRequest,
+    ) => Effect.Effect<ReadonlyArray<ContainerSecrets>, ProviderError>;
     readonly exec: (target: ExecTarget, command: CommandSpec) => Effect.Effect<ExecResult, ProviderError>;
     readonly execStream: (
       target: ExecTarget,
@@ -947,14 +1118,15 @@ export class RuntimeProvider extends Context.Service<
      */
     readonly exportVolume: (ref: VolumeRef) => Stream.Stream<Uint8Array, ProviderError, Scope.Scope>;
     /**
-     * Replaces the volume's contents in one operation: stage and extract the archive
-     * inside the volume, validate it inline, run `beforeCommit`, then publish and dispose
-     * of the previous contents. A failure or interruption before publication leaves the
-     * live contents unchanged and removes staging. Requires the caller to hold the
-     * physical-volume lock for the target; DataMover is the caller that does.
+     * Replaces the volume's contents in one operation: create a staging directory inside the
+     * volume, unpack and validate `archive` in it or run `fill` on it, run `beforeCommit`, then
+     * publish and dispose of the previous contents. A failure or interruption before publication
+     * leaves the live contents unchanged and removes staging. `fill` needs the `volumeSubpath`
+     * capability. Requires the caller to hold the physical-volume lock for the target; DataMover is
+     * the caller that does.
      */
     readonly importVolume: <E, R>(
-      spec: VolumeArchiveImportSpec<E, R>,
+      spec: VolumeImportSpec<E, R>,
     ) => Effect.Effect<void, ProviderError | E, Scope.Scope | R>;
     /** With `requireComplete`, fail if the engine reports an incomplete inventory. */
     readonly listVolumes: (

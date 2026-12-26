@@ -20,7 +20,7 @@ const configCapabilities: ProviderCapabilities = {
   ...TestRuntimeProvider.capabilities,
   composeProjectFields: { supported: ["configs"] },
   composeServiceFields: {
-    supported: ["configs", "secrets", "profiles", "labels"],
+    supported: ["configs", "profiles", "labels"],
   },
 };
 
@@ -83,7 +83,6 @@ describe("Compose config file identity", () => {
       await writeFile(configPath, "memory_limit=128M\n");
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "config-identity",
-        runtime: 4,
         configs: { phpini: { file: "./app.conf" } },
         services: {
           web: {
@@ -108,7 +107,6 @@ describe("Compose config file identity", () => {
     await withAppRoot(async () => {
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "missing-config",
-        runtime: 4,
         configs: { phpini: { file: "./missing.conf" } },
         services: {
           web: {
@@ -129,7 +127,6 @@ describe("Compose config file identity", () => {
     await withAppRoot(async () => {
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "external-config",
-        runtime: 4,
         configs: { phpini: { external: true } },
         services: {
           web: {
@@ -145,13 +142,13 @@ describe("Compose config file identity", () => {
       expect(failure.issues).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
-            path: ["configs", "phpini"],
-            suggestion: expect.stringContaining("external configs"),
+            path: ["configs", "phpini", "external"],
+            suggestion: expect.stringContaining("Remove external"),
           }),
         ]),
       );
       expect(describeFailure(taggedErrorJson(failure)).issueLines.join("\n")).toContain(
-        "external configs are not supported",
+        "uses external: true, which Lando does not realize",
       );
     });
   });
@@ -160,7 +157,6 @@ describe("Compose config file identity", () => {
     await withAppRoot(async () => {
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "unknown-grant",
-        runtime: 4,
         services: {
           web: {
             image: "node:lts",

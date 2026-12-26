@@ -126,8 +126,8 @@ tooling:
     "services.web.appMount.excludes": { above: ["# not in the container"] },
     "services.web.appMount.excludes.0": { above: ["# huge"] },
     "services.web.appMount.excludes.1": { inline: "# built here" },
-    "proxy.web.0": { above: ["# public"] },
-    "proxy.web.1": { inline: "# staff" },
+    "services.web.routes.0": { above: ["# public"] },
+    "services.web.routes.1": { inline: "# staff" },
     "services.web-proxy.image": { above: ["# pinned"] },
     "events.post-start.0": { above: ["# once"] },
     "events.post-start.1": { above: [""], inline: "# slow" },
@@ -191,8 +191,51 @@ proxy:
   expect(Object.fromEntries(comments)).toEqual({
     "services.web.appMount.excludes.0": { inline: "# theirs" },
     "services.web.appMount.excludes.1": { inline: "# ours" },
-    "proxy.web.0": { above: ["# plain"] },
-    "proxy.web.0.hostname": { inline: "# public" },
+    "services.web.routes.0": { above: ["# plain"] },
+    "services.web.routes.0.hostname": { inline: "# public" },
+  });
+});
+
+test("a comment stays on a setting that has another name now, with its blank line", async () => {
+  const { comments } = await layoutOf(
+    {
+      ".lando.yml": `name: shop
+services:
+  web:
+    type: php:8.3
+
+    # the files
+    config:
+      # memory
+      php: php.ini
+      # the site
+      vhosts: site.conf
+
+    # secure
+    ssl: true
+    # is it up
+    healthcheck: curl localhost
+  database:
+    type: mysql:8.0
+    # tuning
+    config:
+      # buffers
+      database: my.cnf
+# not the vendor folder
+excludes: [vendor]
+`,
+    },
+    "canonical",
+  );
+  expect(Object.fromEntries(comments)).toEqual({
+    "services.web.configFiles": { above: ["", "# the files"] },
+    "services.web.configFiles.php": { above: ["# memory"] },
+    "services.web.mounts.0": { above: ["# the site"] },
+    "services.web.tls": { above: ["", "# secure"] },
+    "services.web.readiness": { above: ["# is it up"] },
+    "services.database.configFiles": { above: ["# tuning"] },
+    "services.database.configFiles.server": { above: ["# buffers"] },
+    "services.web.appMount.excludes": { above: ["# not the vendor folder"] },
   });
 });
 
@@ -208,7 +251,7 @@ test("comments from the recipe file join the dist output", async () => {
   );
   expect(comments).toEqual([
     ["services", { above: ["# from dist", "# from recipe"] }],
-    ["services.cache", { above: ["# not a number", "# any"] }],
+    ["services.cache.ports", { above: ["# not a number"], inline: "# any" }],
   ]);
 });
 
@@ -266,6 +309,50 @@ proxy:
     },
     "canonical",
   );
-  expect(fragment).toMatchObject({ proxy: { web: [{ hostname: "shop.lndo.site", endpoint: 3000 }] } });
-  expect(comments).toEqual([["proxy.web.0", { above: ["# the shop itself"] }]]);
+  expect(fragment).toMatchObject({
+    services: { web: { routes: [{ hostname: "shop.lndo.site", endpoint: 3000 }] } },
+  });
+  expect(comments).toEqual([["services.web.routes.0", { above: ["# the shop itself"] }]]);
+});
+
+test("comments stay with the secrets and configs a Compose block reads", async () => {
+  const { fragment, comments } = await layoutOf(
+    {
+      ".lando.yml": `services:
+  web:
+    type: compose
+    services:
+      image: nginx
+      command: nginx
+      # who reads it
+      secrets:
+        - token # shared
+      configs:
+        # the vhost
+        - source: vhost
+          target: /etc/nginx/conf.d/default.conf
+      build:
+        context: ./php
+        # private packages
+        secrets:
+          - token
+`,
+    },
+    "canonical",
+  );
+  expect(fragment).toMatchObject({
+    services: {
+      web: {
+        secrets: ["token"],
+        configs: [{ source: "vhost", target: "/etc/nginx/conf.d/default.conf" }],
+        build: { context: "./php", secrets: ["token"] },
+      },
+    },
+  });
+  expect(comments).toEqual([
+    ["services.web.secrets", { above: ["# who reads it"] }],
+    ["services.web.secrets.0", { inline: "# shared" }],
+    ["services.web.configs.0", { above: ["# the vhost"] }],
+    ["services.web.build.secrets", { above: ["# private packages"] }],
+  ]);
 });

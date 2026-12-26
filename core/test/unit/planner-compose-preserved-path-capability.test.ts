@@ -54,7 +54,6 @@ const expectFailure = <E>(exit: Exit.Exit<unknown, E>): E => {
 const landofileWithBothPaths = () =>
   Schema.decodeUnknownSync(LandofileShape)({
     name: "preserved-paths",
-    runtime: 4,
     services: {
       database: { image: "postgres:17", home: false },
       web: {
@@ -83,7 +82,6 @@ describe("Compose preserved path capabilities", () => {
       expect(() =>
         Schema.decodeUnknownSync(LandofileShape, { onExcessProperty: "error" })({
           name: "network-path",
-          runtime: 4,
           networks: { frontend: {} },
           services: { web: { image: "node:lts", home: false, networks: { frontend: { [field]: value } } } },
         }),
@@ -146,7 +144,6 @@ describe("Compose preserved path capabilities", () => {
     const extension = { nested: [1, "two", { enabled: true }] } as const;
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "inert-service-extension",
-      runtime: 4,
       services: { web: { image: "node:lts", home: false, "x-foo": extension } },
     });
 

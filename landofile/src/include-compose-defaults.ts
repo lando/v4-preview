@@ -101,8 +101,9 @@ export const composeIncludeDefaults = (
         : plain,
     ),
   );
+  const { version: _version, ...fields } = document;
   return {
-    ...document,
+    ...fields,
     ...(services === undefined ? {} : { services }),
     ...(document.serviceDefaults !== undefined &&
     typeof document.serviceDefaults === "object" &&

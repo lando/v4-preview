@@ -27,7 +27,6 @@ test("read-only planning computes the same plan without publishing a cold cache 
   const document = literalTestLandofile(
     {
       name,
-      runtime: 4,
       services: { [web]: { type: "compose", image: "nginx:alpine", home: false } },
     },
     root,
@@ -66,7 +65,6 @@ test("#2122 replans a cached service that predates the artifact requirement", as
   const document = literalTestLandofile(
     {
       name,
-      runtime: 4,
       services: { [web]: { type: "compose", image: "nginx:alpine", home: false } },
     },
     root,
@@ -115,7 +113,7 @@ test("a scripts-only manifest edit replans but reuses the Node artifact", async 
   const name = "node-pm-convergence";
   const web = ServiceName.make("web");
   const document = literalTestLandofile(
-    { name, runtime: 4, primary: web, services: { [web]: { type: "node:22", endpoints: [] } } },
+    { name, primary: web, services: { [web]: { type: "node:22", endpoints: [] } } },
     root,
   );
   const layer = Planner.layer.pipe(

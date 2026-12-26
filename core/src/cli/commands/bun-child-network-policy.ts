@@ -139,7 +139,7 @@ export const applyBunCaMode = Effect.fnUntraced(function* (
           kind: "empty-strict-trust",
           message: "Strict network trust has no custom CA certificates for this Bun child.",
           remediation:
-            "Add readable PEM certificates under network.ca.certs or LANDO_NETWORK_CA_CERTS before running Bun.",
+            "Add readable PEM certificates under tls.ca.certs or LANDO_TLS_CA_CERTS before running Bun.",
         }),
       );
     case "fail-strict-bunx":

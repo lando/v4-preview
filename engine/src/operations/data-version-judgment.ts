@@ -8,11 +8,17 @@ export type DataVersionEvidence = "record" | "running-image";
 /** What opening the data with the desired image means. */
 export type DataVersionVerdict =
   | { readonly kind: "current" }
-  | { readonly kind: "upgrade"; readonly from: string; readonly source: DataVersionEvidence }
+  | {
+      readonly kind: "upgrade";
+      readonly from: string;
+      readonly to: string;
+      readonly source: DataVersionEvidence;
+    }
   /** Only the applied series says this is an upgrade. `reason` is why the data itself could not. */
   | {
       readonly kind: "upgrade";
       readonly from: string;
+      readonly to: string;
       readonly source: "applied-plan";
       readonly reason: string;
     }
@@ -21,6 +27,8 @@ export type DataVersionVerdict =
       readonly finding: ServiceDataVersionFinding & { readonly imageVersion: string };
     }
   | { readonly kind: "unverified"; readonly reason: string };
+
+export const UNSTATED_IMAGE_VERSION = "its image does not state a version";
 
 /**
  * The one judgment of a version read, whatever state the container is in. `empty` means that there is
@@ -35,21 +43,21 @@ export const judgeDataVersion = (input: {
 }): DataVersionVerdict => {
   const { read, evidence, appliedSeries } = input;
   const { image: to, depth, upgrade } = input.series;
-  const compareTo = (version: string | undefined) =>
-    version === undefined || to === undefined ? undefined : compareDataSeries(version, to, depth);
+  if (read.kind === "empty") return { kind: "current" };
+  if (to === undefined) return { kind: "unverified", reason: UNSTATED_IMAGE_VERSION };
   const unproven = (reason: string): DataVersionVerdict =>
-    appliedSeries !== undefined && upgrade === "in-place" && compareTo(appliedSeries) === -1
-      ? { kind: "upgrade", from: appliedSeries, source: "applied-plan", reason }
+    appliedSeries !== undefined &&
+    upgrade !== "unsupported" &&
+    compareDataSeries(appliedSeries, to, depth) === -1
+      ? { kind: "upgrade", from: appliedSeries, to, source: "applied-plan", reason }
       : { kind: "unverified", reason };
   switch (read.kind) {
-    case "empty":
-      return { kind: "current" };
     case "unavailable":
       return unproven(read.reason);
     case "verified":
     case "floor": {
-      const comparison = compareTo(read.version);
-      if (comparison === undefined || to === undefined)
+      const comparison = compareDataSeries(read.version, to, depth);
+      if (comparison === undefined)
         return unproven("the recorded version could not be compared to the desired series");
       if (comparison === 1 || (comparison === -1 && upgrade === "unsupported"))
         return {
@@ -66,7 +74,7 @@ export const judgeDataVersion = (input: {
         return unproven("an interrupted upgrade left conflicting version records on disk");
       return comparison === 0
         ? { kind: "current" }
-        : { kind: "upgrade", from: read.version, source: evidence };
+        : { kind: "upgrade", from: read.version, to, source: evidence };
     }
     default:
       return read satisfies never;

@@ -3,6 +3,7 @@ import {
   assertLayerMergeCompleteness,
   mergeLandofiles,
   mergeValues,
+  reset,
   resolveLayerMergeRule,
 } from "@lando/sdk/landofile";
 import {
@@ -231,4 +232,13 @@ test("explicit properties beat record policies through Suspend", () => {
   );
   expect(resolveLayerMergeRule(root, ["special"]).descriptor).toEqual({ kind: "replace" });
   expect(resolveLayerMergeRule(root, ["other"]).key({ name: "named" })).toBe("named");
+});
+
+test.each(["configs", "secrets"])("a higher layer replaces a top-level %s entry whole", (key) => {
+  const base = {
+    [key]: { swapped: { external: true, name: "x" }, kept: { file: "./b" }, gone: { file: "./c" } },
+  };
+  expect(
+    mergeLandofiles([base, { [key]: { swapped: { file: "./local" }, gone: { file: reset() } } }]),
+  ).toEqual({ [key]: { swapped: { file: "./local" }, kept: { file: "./b" }, gone: {} } });
 });

@@ -94,7 +94,6 @@ export const appIncludesUpdate = Effect.fn("AppIncludesUpdate.update")(function*
   const { filePath } = yield* findDiscoveredLandofilePath(options.cwd);
   const appRoot = dirname(filePath);
   const includes = [];
-  const composeIncludes: string[] = [];
   const inputs = yield* scopedLandofileRuntimeInputs;
   const root = yield* prepareLandofileRootLayers(appRoot, inputs);
   const { prepared, runtime } = root;
@@ -111,15 +110,13 @@ export const appIncludesUpdate = Effect.fn("AppIncludesUpdate.update")(function*
     recorder: runtime.recorder,
   };
   for (const { landofile: overlay } of prepared) {
-    const landofile = includeAcquisitionView(overlay.value);
-    includes.push(...(landofile.includes ?? []));
-    composeIncludes.push(...(landofile.include ?? []));
+    includes.push(...(includeAcquisitionView(overlay.value).includes ?? []));
   }
   return yield* updateLandofileIncludes({
     validate: validatePreparedAuthoringLayers(root, "all").pipe(Effect.asVoid),
     loadScope,
     layers: prepared,
-    landofile: { includes, include: composeIncludes },
+    landofile: { includes },
     appRoot,
     ...(options.check === true ? { check: true } : {}),
     ...(options.deps === undefined ? {} : { deps: options.deps }),

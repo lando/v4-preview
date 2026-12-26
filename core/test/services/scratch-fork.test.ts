@@ -131,7 +131,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -153,7 +152,6 @@ const capabilities: ProviderCapabilities = {
 
 const forkLandofile = [
   "name: forkme",
-  "runtime: 4",
   "provider: lando",
   "primary: appserver",
   "services:",
@@ -173,7 +171,6 @@ const forkLandofile = [
 
 const routedForkLandofile = [
   "name: forkme",
-  "runtime: 4",
   "provider: lando",
   "primary: appserver",
   "services:",
@@ -187,7 +184,6 @@ const routedForkLandofile = [
 
 const unroutedForkLandofile = [
   "name: forkme",
-  "runtime: 4",
   "provider: lando",
   "router:",
   "  enabled: false",
@@ -856,6 +852,30 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
     });
   });
 
+  test.each(["full", "baked"] as const)(
+    "a %s fork of an unnamed app is named after the source folder",
+    async (isolate) => {
+      await withTempProject(undefined, async (parent) => {
+        const dir = join(parent, "shop");
+        await mkdir(dir);
+        await writeFile(join(dir, ".lando.yml"), forkLandofile.replace("name: forkme\n", ""));
+        const { id, listed, info } = await Effect.runPromise(
+          Effect.gen(function* () {
+            const service = yield* ScratchAppService;
+            const { id } = yield* Effect.scoped(
+              service.acquire({ source: { kind: "fork" }, detached: true, isolate }),
+            );
+            return { id, listed: yield* service.list(), info: yield* service.info(id) };
+          }).pipe(Effect.provide(makeScratchForkLayer(dir, []))),
+        );
+
+        expect(id).toMatch(/^scratch-shop-[0-9a-f]{6}$/u);
+        expect(listed.map(({ app }) => app.id)).toEqual([id]);
+        expect(info.app.id).toBe(id);
+      });
+    },
+  );
+
   test("plans and starts a fork on the provider it names", async () => {
     await withTempProject(forkLandofile, async (dir) => {
       const appliedPlans: AppPlan[] = [];
@@ -881,7 +901,6 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
   test("two cwd forks from a subdirectory get distinct owner roots and keep source-relative inputs", async () => {
     const yaml = [
       "name: forkme",
-      "runtime: 4",
       "provider: lando",
       "primary: appserver",
       "services:",
@@ -938,7 +957,6 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
     async (isolate) => {
       const yaml = [
         "name: forkme",
-        "runtime: 4",
         "provider: lando",
         "router:",
         "  enabled: false",
@@ -1444,7 +1462,6 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
       await withTempProject(undefined, async (dir) => {
         const source = `import marker from "./marker";
         export default (ctx) => ({
-          runtime: 4,
           router: { enabled: false },
           includes: ["./local.yml", { source: "github:acme/shared", path: "fragment.yml" }],
           primary: "appserver",
@@ -1886,7 +1903,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
       expect(listing).toHaveLength(1);
       const retained = listing[0];
       if (retained === undefined) throw new Error("Expected a retained fork");
-      expect(retained.id).toMatch(/^scratch-app-/u);
+      expect(retained.id).toMatch(/^scratch-lando-scratch-fork-app-/u);
       expect(outcome).toMatchObject({
         _tag: "Failure",
         failure: {

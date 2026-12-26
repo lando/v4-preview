@@ -21,7 +21,7 @@ export const source = {
     },
   },
   config: {
-    runtime: 4,
+    lando: "^4",
     services: {
       web: {
         type: "ruby:3.3",

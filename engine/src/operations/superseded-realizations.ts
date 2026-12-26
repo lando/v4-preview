@@ -28,6 +28,7 @@ import {
 } from "./file-sync-acquire.ts";
 import { fileSyncBundle } from "./file-sync-bundle.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
+import { markStartMutation } from "./start-incomplete-notice.ts";
 import { withContainerReceipts } from "./stop-receipts.ts";
 import { markUpgradeTeardown } from "./upgrade-teardown-boundary.ts";
 
@@ -56,6 +57,28 @@ export const validateSelectedRename = (
       )
     : Effect.void;
 
+/** A rename cannot retire an app whose accelerated start is unfinished. Only reads. */
+export const refuseUnfinishedRename = Effect.fnUntraced(function* (
+  app: ResolvedAppTarget["app"],
+  superseded: readonly AppPlanBase[],
+) {
+  if (superseded.length === 0) return;
+  // Read the root-keyed record without validating it against the desired name's plan.
+  const { pending, path } = yield* readJournal(app);
+  if (pending === null || pending.phase === "completed") return;
+  const recorded = superseded.find((plan) => plan.id === pending.appId);
+  return yield* new FileSyncStartError({
+    engineId: pending.engineId,
+    message: `App ${pending.appId} has an unfinished accelerated start in ${pending.appRoot}; rename cannot retire its realization.`,
+    remediation: `${recorded === undefined ? `Restore the original authored name of app id ${pending.appId}` : `Restore name: ${quoteYamlScalar(recorded.name)}`} and its recorded provider and mount settings, then run \`lando start\` in ${pending.appRoot} to finish the recorded app before renaming. Journal: \`${path}\`.`,
+    cause: {
+      appId: pending.appId,
+      appRoot: pending.appRoot,
+      ...(recorded === undefined ? {} : { appName: recorded.name }),
+    },
+  });
+});
+
 /** Runs under the root mutation lock, before acquiring any desired-plan volume locks. */
 export const prepareSupersededRealizations = Effect.fn("AppOperation.prepareSupersededRealizations")(
   function* (
@@ -71,23 +94,7 @@ export const prepareSupersededRealizations = Effect.fn("AppOperation.prepareSupe
   ) {
     if (superseded.length === 0) return Effect.succeed<RetirementReceipt | undefined>(undefined);
     yield* validateSelectedRename(target, superseded, execution.selectedServices === true);
-    // Read the root-keyed record without validating it against the desired name's plan.
-    const { pending, path } = yield* readJournal(target.app);
-    if (pending !== null && pending.phase !== "completed") {
-      const recorded = superseded.find((plan) => plan.id === pending.appId);
-      return yield* Effect.fail(
-        new FileSyncStartError({
-          engineId: pending.engineId,
-          message: `App ${pending.appId} has an unfinished accelerated start in ${pending.appRoot}; rename cannot retire its realization.`,
-          remediation: `${recorded === undefined ? `Restore the original authored name of app id ${pending.appId}` : `Restore name: ${quoteYamlScalar(recorded.name)}`} and its recorded provider and mount settings, then run \`lando start\` in ${pending.appRoot} to finish the recorded app before renaming. Journal: \`${path}\`.`,
-          cause: {
-            appId: pending.appId,
-            appRoot: pending.appRoot,
-            ...(recorded === undefined ? {} : { appName: recorded.name }),
-          },
-        }),
-      );
-    }
+    yield* refuseUnfinishedRename(target.app, superseded);
     const { provider } = execution;
     yield* validateDesiredFileSyncEngine(target.plan);
     yield* requireFileSyncProvider(yield* fileSyncBundle(target.plan), provider);
@@ -120,6 +127,7 @@ export const prepareSupersededRealizations = Effect.fn("AppOperation.prepareSupe
     >();
     return Effect.gen(function* () {
       yield* ensureConsistentRoot(String(target.root));
+      yield* markStartMutation(target.plan);
       const servicesRemoved = new Set<string>();
       let volumesRemoved: VolumeRemovalCounts = { ...noVolumesRemoved };
       const observations: Array<readonly ServiceShutdownObservation[] | undefined> = [];

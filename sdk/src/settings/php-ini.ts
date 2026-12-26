@@ -1,4 +1,4 @@
-import { decimalNumberText } from "../yaml/scalar-codec.ts";
+import { numberText } from "../yaml/scalar-codec.ts";
 import type { SettingsDialect, SettingsProblem, SettingsScalar, SettingsValueText } from "./render.ts";
 
 // Spelling rules for php.ini drop-ins. Every string reads back through PHP's INI
@@ -92,7 +92,7 @@ const scalarText = (key: string, value: SettingsScalar): SettingsValueText => {
     case "number":
       if (!Number.isFinite(value))
         return problem({ reason: "settings.value", message: `${key} must be a finite number.` });
-      return text(decimalNumberText(value === 0 ? 0 : value));
+      return text(numberText(value));
     case "string":
       return stringText(key, value);
     default:

@@ -191,7 +191,6 @@ const previews: ReadonlyArray<{ readonly id: string; readonly render: () => stri
           },
           landofile: {
             name: "global",
-            runtime: 4,
             services: { [ServiceName.make("proxy")]: { type: "traefik" } },
           },
         },

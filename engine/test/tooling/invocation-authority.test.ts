@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { sitesUnder } from "@lando/landofile/compiled-sites";
 import { ConfigExpressionError } from "@lando/sdk/errors";
 import type { ExpressionContext } from "@lando/sdk/expressions";
 import { AppPlan, LoadScopedLandofile } from "@lando/sdk/schema";
@@ -6,7 +7,7 @@ import { PluginRegistry } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { effectiveToolingForPlan } from "../../src/planner/effective-tooling.ts";
-import { invocationAuthorityForPlan, sitesUnder } from "../../src/planner/invocation-authority.ts";
+import { invocationAuthorityForPlan } from "../../src/planner/invocation-authority.ts";
 import * as Registry from "../../src/plugins/registry.ts";
 import { compileEventStepProgram } from "../../src/tooling/step-compiler.ts";
 import { resolveToolingTaskShape, runToolingStepProgram } from "../../src/tooling/step-runner.ts";
@@ -48,28 +49,34 @@ const execute = (plan: AppPlan, context: ExpressionContext) =>
           ]),
         })),
       );
-      yield* runToolingStepProgram(program, context, {
-        runCmd: (leaf) => Effect.sync(() => commands.push({ command: leaf.command, env: leaf.env })),
-        runCommand: (leaf) =>
-          Effect.sync(() => commands.push({ flags: leaf.flags, args: leaf.args, raw: leaf.raw })),
-        runTask: (leaf, taskContext) =>
-          Effect.gen(function* () {
-            const task = effectiveToolingForPlan(plan)?.[leaf.task];
-            if (task === undefined) return yield* Effect.die("Missing fixture task");
-            const { task: resolved, bindings } = yield* resolveToolingTaskShape(
-              task,
-              taskContext,
-              sitesUnder(sites, ["tooling", leaf.task]),
-            );
-            const bound = bindings.commands.get("cmd") ?? {};
-            const env =
-              resolved.env === undefined && Object.keys(bound).length === 0
-                ? undefined
-                : { ...resolved.env, ...bound };
-            return commands.push({ command: resolved.cmd, env, service: resolved.service });
-          }),
-        present: () => Effect.void,
-      });
+      yield* runToolingStepProgram(
+        program,
+        context,
+        {
+          runCmd: (leaf) => Effect.sync(() => commands.push({ command: leaf.command, env: leaf.env })),
+          runCommand: (leaf) =>
+            Effect.sync(() => commands.push({ flags: leaf.flags, args: leaf.args, raw: leaf.raw })),
+          runTask: (leaf, taskContext) =>
+            Effect.gen(function* () {
+              const task = effectiveToolingForPlan(plan)?.[leaf.task];
+              if (task === undefined) return yield* Effect.die("Missing fixture task");
+              const { task: resolved, bindings } = yield* resolveToolingTaskShape(
+                task,
+                taskContext,
+                sitesUnder(sites, ["tooling", leaf.task]),
+              );
+              const bound = bindings.commands.get("cmd") ?? {};
+              const env =
+                resolved.env === undefined && Object.keys(bound).length === 0
+                  ? undefined
+                  : { ...resolved.env, ...bound };
+              return commands.push({ command: resolved.cmd, env, service: resolved.service });
+            }),
+          present: () => Effect.void,
+        },
+        undefined,
+        effectiveToolingForPlan(plan),
+      );
       return commands;
     }),
   );
@@ -190,7 +197,7 @@ test("instantiates predicates and canonical inputs at their recorded sites in lo
         { defer: "cleanup-{{ item }}", for: ["{{ event.first }}", "b"], if: "{{ event.enabled }}" },
         { cmd: "body-{{ item }}", for: ["{{ event.first }}", "b"], if: "{{ event.enabled }}" },
         {
-          command: "info",
+          lando: "info",
           flags: { count: "{{ event.count }}", env: "{{ event.count }}", inert: "{{{{ event.count }}" },
           raw: ["{{ event.CANARY }}"],
         },
