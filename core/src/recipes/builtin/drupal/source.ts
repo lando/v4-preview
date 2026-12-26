@@ -2,8 +2,8 @@ import type { RecipeSource } from "@lando/sdk/schema";
 import {
   defaultDrupalMajor,
   drupalSitePhpunitMessage,
-  drupalVersionMessages,
   selectableDrupalMajors,
+  withDrupalVersionConstraints,
 } from "../drupal-majors.ts";
 import { drupalSiteTestingVariants } from "../drupal-testing.ts";
 import { drupalComposer, siteDr, siteDrush, siteQualityTooling } from "../drupal-tooling.ts";
@@ -25,7 +25,7 @@ export const source = {
         validationMessage: `Choose a supported Drupal major: ${selectableDrupalMajors.join(" or ")}.`,
       },
     },
-    ...drupalSiteOptions,
+    ...withDrupalVersionConstraints(drupalSiteOptions),
   },
   config: {
     runtime: 4,
@@ -55,7 +55,6 @@ export const source = {
     {
       text: "Run 'lando start' to start the stack and scaffold Drupal with project-local Drush.",
     },
-    ...drupalVersionMessages,
     drupalSitePhpunitMessage,
   ],
 } as const satisfies RecipeSource;

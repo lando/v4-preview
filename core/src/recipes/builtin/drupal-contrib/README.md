@@ -41,9 +41,9 @@ If the sync reports a mismatch, set `recipe.options.project` and
 - `chrome`: Selenium standalone Chromium for FunctionalJavascript tests.
 - `edge` (nginx answers only): serves the same `site` volume, read-only.
 
-The PHP prompt accepts `8.1`, `8.2`, `8.3`, `8.4`, `8.5`, and `8.6`. These
-are accepted recipe inputs, not a guarantee that every application or framework
-version supports every PHP version. Choose a version supported by your project.
+The PHP prompt accepts `8.3` through `8.6` for Drupal 11 and `8.5` or `8.6` for
+Drupal 12 (`8.4` default on Drupal 11, promoted to `8.5` on Drupal 12); older
+majors also allow `8.1` and `8.2`. Choose a version supported by your project.
 
 ## Generated tooling
 

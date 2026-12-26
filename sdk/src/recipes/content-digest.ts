@@ -27,6 +27,9 @@ const projectPrompt = (prompt: RecipePrompt) => ({
   when: prompt.when,
   disposition: prompt.disposition,
   choices: prompt.choices,
+  ...(prompt.constraints === undefined || prompt.constraints.length === 0
+    ? {}
+    : { constraints: prompt.constraints }),
 });
 
 /**

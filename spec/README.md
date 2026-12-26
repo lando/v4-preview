@@ -248,7 +248,7 @@ If you are looking for a public surface or policy:
 | Strict load failures versus per-task normalization errors, unavailable tasks, and `LANDO_TOOLING_INVALID` | 07 + 08 + 12 | §7.8 + §8.2.1 + §8.5 + §8.7 + §12.2 |
 | Shared CLI cancellation tag, signal status, and cleanup failure preservation | 08 | §8.4.1 |
 | `ToolingEngine` and compilation pipeline | 08 | §8.6 + §8.7 |
-| Recipe catalog, sources, prompts, compilation, and diagnostics | 08 | §8.8 + §8.8.3 + §8.8.6 + §8.8.14 + §8.8.15 |
+| Recipe catalog, sources, prompts, option choice constraints, compilation, and diagnostics | 08 | §8.8 + §8.8.3 + §8.8.5 + §8.8.6 + §8.8.14 + §8.8.15 |
 | Live recipe options, ordered overlays, fresh-init equivalence, and Lando 3 translation (static when new, live over an init app) | 07 + 08 + 13 + 14 | §7.2 + §7.4.1 + §8.8.3 + §8.8.10 + §13.1 + §15.C |
 | One-time recipe files and messages | 08 | §8.8.2 + §8.8.8 |
 | Bundled recipe stacks, tasks, web servers, cron switching, and the `redis` option, including WordPress and Bedrock | 08 | §8.8.10 |
@@ -258,7 +258,7 @@ If you are looking for a public surface or policy:
 | Drupal version table, per-major Drush and PHP policy, and recipe option parity | 08 | §8.8.16 |
 | Renderer events, capability snapshots, first paint, task trees, keymaps, and query-free notifications | 08 | §8.9 |
 | Color mode (`--color`, `LANDO_COLOR`, `color:`), host color opt-out (`NO_COLOR`, `TERM=dumb`) and force (`FORCE_COLOR`, `CLICOLOR_FORCE`) for narration, result decoration, help, hyperlinks, and container forwarding | 08 | §8.3 + §8.4.2 + §8.9 |
-| `InteractionService`, prompt schemas, and interaction errors | 08 | §8.10 |
+| `InteractionService`, prompt schemas (`PromptChoiceConstraint`), and interaction errors | 08 | §8.10 |
 | Command completion, elected-primary and child-scope failure mapping (`mapFailures`/`mapStreamCause`), human remediation deduplication, result projection, machine envelopes, early-failure output format and stream, bounded output capture, streams, closed pipes, and shared stdio descriptors | 08 + 11 | §8.3 + §8.11 + §10.14 |
 | `apps:list --prune` selection, `pruneFailures`, and partial-failure completion with a retained result | 05 + 08 | §5.5.2 + §8.2 + §8.11.1 |
 | Output routing table, JSON frame-stream events, and dropped-event warnings | 08 | §8.11.3 |

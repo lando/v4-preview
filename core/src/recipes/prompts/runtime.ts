@@ -1,11 +1,6 @@
 import { choiceLabel } from "@lando/scaffold/prompt-validation";
 import type { PromptAnswer, RecipePrompt, RecipePromptChoice } from "@lando/sdk/schema";
 import {
-  composerChoicesForPhp,
-  phpComposerIncompatibleRemediation,
-  phpVersionAtLeast,
-} from "../php-composer-compat.ts";
-import {
   canOmitAnswer,
   missingAnswer,
   promptDefaultRaw,
@@ -13,6 +8,8 @@ import {
   resolveSupplied,
   validationFail,
 } from "./answer-resolution.ts";
+import { coerceAnswer } from "./coerce.ts";
+import { evaluatePromptConstraints, excludedAnswerMessage } from "./constraints.ts";
 import {
   PromptCancelledError,
   type PromptChrome,
@@ -44,27 +41,9 @@ export interface CollectPromptsOptions {
   readonly context?: ReadonlyArray<PromptStepSummaryItem>;
   /** Mark `confirm` prompts in this batch as contextual confirmations (`mode: "confirm"`). */
   readonly contextualConfirm?: boolean;
-  /** Filter a `composer` answer by the earlier `php` answer, as the bundled PHP recipes require. */
-  readonly phpComposerCompat?: boolean;
+  /** Earlier non-prompt option answers already resolved before this batch runs. */
+  readonly initialResolved?: Readonly<Record<string, PromptAnswer>>;
 }
-
-const applyPhpComposerCompat = (
-  prompt: RecipePrompt,
-  supplied: string | undefined,
-  phpVersion: PromptAnswer | undefined,
-): RecipePrompt => {
-  if (prompt.name !== "composer" || typeof phpVersion !== "string" || prompt.choices === undefined)
-    return prompt;
-  const effectivePrompt: RecipePrompt = {
-    ...prompt,
-    choices: [...composerChoicesForPhp(phpVersion, prompt.choices)],
-  };
-  if (supplied === "2.7.7" && phpVersionAtLeast(phpVersion, "8.5")) {
-    const issue = phpComposerIncompatibleRemediation(phpVersion);
-    throw validationFail(effectivePrompt, issue, issue);
-  }
-  return effectivePrompt;
-};
 
 const promptMode = (prompt: RecipePrompt, contextualConfirm: boolean | undefined): PromptDriverMode => {
   if (contextualConfirm === true && prompt.type === "confirm") return "confirm";
@@ -132,11 +111,26 @@ const rawSeedForAnswer = (answer: PromptAnswer | undefined): string | undefined 
 };
 
 const usablePreviousSeed = (prompt: RecipePrompt, seed: string | undefined): string | undefined => {
-  if (seed === undefined || prompt.type !== "select" || prompt.choices === undefined) return seed;
-  const valid = prompt.choices.some(
-    (choice) => String(choiceValue(choice)) === seed || choiceLabel(choice) === seed,
-  );
-  return valid ? seed : undefined;
+  if (seed === undefined || prompt.choices === undefined) return seed;
+  if (prompt.type === "select") {
+    const valid = prompt.choices.some(
+      (choice) => String(choiceValue(choice)) === seed || choiceLabel(choice) === seed,
+    );
+    return valid ? seed : undefined;
+  }
+  if (prompt.type === "multiselect") {
+    if (seed === "") return seed;
+    const kept = seed
+      .split(",")
+      .map((item) => item.trim())
+      .filter((item) =>
+        prompt.choices?.some(
+          (choice) => String(choiceValue(choice)) === item || choiceLabel(choice) === item,
+        ),
+      );
+    return kept.length === 0 ? undefined : kept.join(",");
+  }
+  return seed;
 };
 
 export const collectPrompts = async (options: CollectPromptsOptions): Promise<PromptAnswers> => {
@@ -188,7 +182,7 @@ export const collectPrompts = async (options: CollectPromptsOptions): Promise<Pr
           },
         };
 
-  const resolved = new Map<string, PromptAnswer>();
+  const resolved = new Map<string, PromptAnswer>(Object.entries(options.initialResolved ?? {}));
   const visitedOrder: number[] = [];
   const previousSeeds = new Map<string, string | undefined>();
   const summaryByIndex = new Map<number, PromptStepSummaryItem>();
@@ -198,15 +192,33 @@ export const collectPrompts = async (options: CollectPromptsOptions): Promise<Pr
     while (cursor < prompts.length) {
       const prompt = prompts[cursor] as RecipePrompt;
       const supplied = Object.hasOwn(answers, prompt.name) ? answers[prompt.name] : undefined;
-      const effectivePrompt =
-        options.phpComposerCompat === true
-          ? applyPhpComposerCompat(prompt, supplied, resolved.get("php"))
-          : prompt;
+      const evaluated = evaluatePromptConstraints(prompt, Object.fromEntries(resolved));
+      if (evaluated.kind === "empty") {
+        throw validationFail(
+          prompt,
+          "No choices remain compatible with earlier answers.",
+          "Choose a different earlier option.",
+        );
+      }
+      if (evaluated.kind === "invalid") {
+        throw validationFail(prompt, evaluated.message, "Fix the recipe option constraint condition.");
+      }
+      const { prompt: effectivePrompt, excluded } = evaluated;
       if (supplied === undefined && canOmitAnswer(effectivePrompt) && (yes || !interactive)) {
+        resolved.delete(effectivePrompt.name);
         cursor += 1;
         continue;
       }
       if (supplied !== undefined) {
+        if (excluded.size > 0) {
+          const original = await coerceAnswer(prompt, supplied, cwd);
+          if (original.ok) {
+            const constraintMessage = excludedAnswerMessage(original.value, excluded);
+            if (constraintMessage !== undefined) {
+              throw validationFail(effectivePrompt, constraintMessage, constraintMessage);
+            }
+          }
+        }
         resolved.set(effectivePrompt.name, await resolveSupplied(effectivePrompt, supplied, cwd));
         cursor += 1;
         continue;
@@ -279,7 +291,11 @@ export const collectPrompts = async (options: CollectPromptsOptions): Promise<Pr
   } finally {
     await closeSession();
   }
-  return Object.fromEntries(resolved);
+  const initialNames = new Set(Object.keys(options.initialResolved ?? {}));
+  const promptNames = new Set(prompts.map(({ name }) => name));
+  return Object.fromEntries(
+    [...resolved.entries()].filter(([name]) => promptNames.has(name) || !initialNames.has(name)),
+  );
 };
 
 export const parseAnswerFlags = (raw: ReadonlyArray<string>): Record<string, string> => {

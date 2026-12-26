@@ -197,8 +197,9 @@ Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests r
 `--answer=php=8.5`, `--answer=webserver=nginx`, `--answer=database=mysql:8.0`,
 or `--answer=database=postgres:18` when you want those instead. The database
 choices are MariaDB 10.11, 11.4, and 11.8, MySQL 8.0, 8.4, and 9.7, and
-PostgreSQL 16 through 19. For Drupal 12, pass `--answer=php=8.5 --answer=drupal=12`,
-and see [what it needs](#check-what-drupal-12-needs). To change any of these after init,
+PostgreSQL 16 through 19. For Drupal 12, pass `--answer=drupal=12` (init selects
+PHP 8.5 automatically unless you choose 8.5 or 8.6), and see [what it needs](#check-what-drupal-12-needs).
+Init rejects incompatible PHP or PostgreSQL answers before writing `.lando.yml`. To change any of these after init,
 set the option under `recipe.options` in `.lando.yml` and run `lando restart`; see
 [Change recipe options after init](./recipe-options.mdx).
 
@@ -299,6 +300,19 @@ service, site sync, and tooling. They do not download Drupal:
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.5\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"postgres:18\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"lando-drupal-contrib-sync\",\\s*\"theme\",\\s*\"hello\",\\s*\"12\"" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="contrib-drupal-12-constraints" render={false} reason="Drupal contrib init promotes PHP to 8.5 for Drupal 12 and rejects incompatible PHP or PostgreSQL answers">
+    <Step name="promote-default-php">
+      <Run command="lando init --recipe drupal-contrib --name=contrib-d12-auto --yes --answer=project=example --answer=drupal=12" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.5\"" } }} />
+    </Step>
+    <Step name="reject-incompatible-answers">
+      <Run command="lando init --recipe drupal-contrib --name=contrib-d12-bad-php --yes --answer=project=example --answer=drupal=12 --answer=php=8.4 --format=json" expectExit={1} />
+      <Verify errorTag="PromptValidationError" expect={{ regex: "Drupal 12 needs PHP 8\\.5 or newer\\." }} />
+      <Run command="lando init --recipe drupal-contrib --name=contrib-d12-bad-pg --yes --answer=project=example --answer=drupal=12.1 --answer=database=postgres:16 --format=json" expectExit={1} />
+      <Verify errorTag="PromptValidationError" expect={{ regex: "Drupal 12 needs PostgreSQL 18 or newer\\." }} />
     </Step>
   </Scenario>
 

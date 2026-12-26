@@ -1,4 +1,4 @@
-import type { PromptValidate } from "./prompt.ts";
+import type { PromptChoiceConstraint, PromptValidate } from "./prompt.ts";
 import type { RecipePrompt } from "./recipe.ts";
 import type { RecipeOptionValue } from "./recipe-identity.ts";
 import {
@@ -8,6 +8,7 @@ import {
 } from "./recipe-option.ts";
 import type { RecipeSource, RecipeSourcePrompt } from "./recipe-source.ts";
 import { type RecipeCompileIssue, recipeIssue } from "./recipe-source-error.ts";
+import { conditionIssue, constraintMessageIssue } from "./recipe-source-layers.ts";
 
 const promptType = (descriptor: RecipeOptionType): RecipePrompt["type"] => {
   switch (descriptor.kind) {
@@ -88,6 +89,93 @@ const presentationMatches = (presentation: RecipeSourcePrompt, descriptor: Recip
   );
 };
 
+const constraintIssues = (
+  source: RecipeSource,
+  name: string,
+  descriptor: RecipeOptionType,
+  hasPrompt: boolean,
+  constraints: readonly PromptChoiceConstraint[],
+  priorOptions: ReadonlySet<string>,
+): readonly RecipeCompileIssue[] => {
+  const issues: RecipeCompileIssue[] = [];
+  if (!hasPrompt) {
+    issues.push(
+      recipeIssue(
+        "option-descriptor",
+        ["options", name, "constraints"],
+        "Option constraints require a prompt declaration.",
+      ),
+    );
+  }
+  const choices = promptChoices(descriptor);
+  if (choices === undefined) {
+    issues.push(
+      recipeIssue(
+        "option-descriptor",
+        ["options", name, "constraints"],
+        "Option constraints require an enumerated option.",
+      ),
+    );
+    return issues;
+  }
+  const allowedValues = new Set(
+    choices.map((choice) => (typeof choice === "object" ? choice.value : choice)),
+  );
+  for (const [index, rule] of constraints.entries()) {
+    const whenIssue = conditionIssue(
+      source,
+      rule.when,
+      ["options", name, "constraints", index, "when"],
+      "options",
+      priorOptions,
+    );
+    if (whenIssue !== undefined) issues.push(whenIssue);
+    const seen = new Set<string | number | boolean>();
+    let validExcluded = 0;
+    for (const [valueIndex, excluded] of rule.exclude.entries()) {
+      if (!allowedValues.has(excluded)) {
+        issues.push(
+          recipeIssue(
+            "option-descriptor",
+            ["options", name, "constraints", index, "exclude", valueIndex],
+            "Excluded choice is not declared by the option.",
+          ),
+        );
+      } else if (seen.has(excluded)) {
+        issues.push(
+          recipeIssue(
+            "option-descriptor",
+            ["options", name, "constraints", index, "exclude", valueIndex],
+            "Excluded choice is duplicated.",
+          ),
+        );
+      } else {
+        seen.add(excluded);
+        validExcluded += 1;
+      }
+    }
+    if (validExcluded >= allowedValues.size) {
+      issues.push(
+        recipeIssue(
+          "option-descriptor",
+          ["options", name, "constraints", index, "exclude"],
+          "Constraint cannot exclude every choice declared by the option.",
+        ),
+      );
+    }
+    if (rule.message !== undefined) {
+      const msgIssue = constraintMessageIssue(
+        source,
+        rule.message,
+        ["options", name, "constraints", index, "message"],
+        priorOptions,
+      );
+      if (msgIssue !== undefined) issues.push(msgIssue);
+    }
+  }
+  return issues;
+};
+
 /** Compile each option independently; an invalid descriptor skips that option's default and prompt checks. */
 export const compileSourceOptions = (
   source: RecipeSource,
@@ -101,6 +189,7 @@ export const compileSourceOptions = (
   const defaults: Record<string, RecipeOptionValue> = {};
   const prompts: RecipePrompt[] = [];
   const issues: RecipeCompileIssue[] = [];
+  const priorOptions = new Set<string>();
   for (const [name, option] of Object.entries(source.options ?? {})) {
     if ("drop" in option) continue;
     if ("disposition" in option) {
@@ -125,6 +214,7 @@ export const compileSourceOptions = (
     }
     const invalid = inspectRecipeOptionType(option.type);
     if (invalid !== undefined) {
+      priorOptions.add(name);
       issues.push(recipeIssue("option-descriptor", ["options", name, "type"], invalid));
       continue;
     }
@@ -147,7 +237,20 @@ export const compileSourceOptions = (
           "Prompt presentation does not match the option type or choices.",
         ),
       );
-    if (!defaultMatches || !presentationValid) continue;
+    const optionConstraintIssues =
+      option.constraints !== undefined
+        ? constraintIssues(
+            source,
+            name,
+            option.type,
+            option.prompt !== undefined,
+            option.constraints,
+            priorOptions,
+          )
+        : [];
+    issues.push(...optionConstraintIssues);
+    priorOptions.add(name);
+    if (!defaultMatches || !presentationValid || optionConstraintIssues.length > 0) continue;
     Object.defineProperty(optionTypes, name, { value: option.type, enumerable: true });
     if (option.default !== undefined)
       Object.defineProperty(defaults, name, { value: option.default, enumerable: true });
@@ -161,6 +264,9 @@ export const compileSourceOptions = (
       type: option.prompt.type ?? promptType(option.type),
       ...(option.default === undefined ? {} : { default: option.default }),
       ...(choices === undefined ? {} : { choices }),
+      ...(option.constraints !== undefined && option.constraints.length > 0
+        ? { constraints: option.constraints }
+        : {}),
       validate: {
         ...promptValidation(option.type),
         ...(validationMessage === undefined ? {} : { message: validationMessage }),

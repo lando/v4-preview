@@ -37,7 +37,8 @@ import { PathsService } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Result } from "effect";
 import { isSafePathSegment } from "../../plugins/authoring-kit/path-segment";
-import { recipeQuestions, resolveTemplateRecipe } from "./lando-recipe";
+import { initOptionPrompts } from "../commands/init-option-answers";
+import { projectRecipeQuestions, recipeQuestions, resolveTemplateRecipe } from "./lando-recipe";
 
 export const conflict = (
   path: string,
@@ -155,7 +156,13 @@ export const bundledTemplate = Effect.fnUntraced(function* (id: string) {
   if (typeof part.recipe !== "string" || parseLocalSourceLocator(part.recipe)?.kind !== "bare")
     return yield* invalidManifest("A bundled template recipe must name a bundled recipe ID.");
   const recipe = yield* resolveTemplateRecipe(part.recipe, ".");
-  const questions = yield* recipeQuestions(recipe, part, template.source.questions);
+  const {
+    questions,
+    recipeConstraints,
+    recipeInitialResolved,
+    recipeHiddenOptions,
+    expressionMappedDependents,
+  } = yield* recipeQuestions(recipe, part, template.source.questions);
   const rules = template.source.rules.map(({ mode, ...rule }) => ({
     ...rule,
     ...(mode === undefined ? {} : { mode: mode.toString(8).padStart(4, "0") }),
@@ -168,6 +175,10 @@ export const bundledTemplate = Effect.fnUntraced(function* (id: string) {
     source: source.success,
     recipe,
     recipeQuestionNames: questions.slice(template.source.questions.length).map(({ name }) => name),
+    recipeConstraints,
+    recipeInitialResolved,
+    recipeHiddenOptions,
+    expressionMappedDependents,
   };
 });
 
@@ -182,6 +193,14 @@ type LocalTemplate = {
   readonly parent: TemplateSourceOrigin | undefined;
   readonly recipe?: Effect.Success<ReturnType<typeof resolveTemplateRecipe>>;
   readonly recipeQuestionNames?: readonly string[];
+  readonly recipeConstraints?: Effect.Success<ReturnType<typeof recipeQuestions>>["recipeConstraints"];
+  readonly recipeInitialResolved?: Effect.Success<
+    ReturnType<typeof recipeQuestions>
+  >["recipeInitialResolved"];
+  readonly recipeHiddenOptions?: Effect.Success<ReturnType<typeof recipeQuestions>>["recipeHiddenOptions"];
+  readonly expressionMappedDependents?: Effect.Success<
+    ReturnType<typeof recipeQuestions>
+  >["expressionMappedDependents"];
   readonly inheritedAssets?: ReadonlyMap<number, InheritedAssets>;
   readonly requirementsRoot?: string;
   readonly conflictsRoot?: string;
@@ -240,8 +259,9 @@ const loadLocalDeclaration = Effect.fn("Template.loadDeclaration")(function* (
   const recipe = part?.recipe === undefined ? undefined : yield* resolveTemplateRecipe(part.recipe, root);
   const authored = parsed.success.questions ?? [];
   const prompts = authored.filter((question) => "type" in question);
-  const questions =
-    recipe === undefined || part === undefined ? prompts : yield* recipeQuestions(recipe, part, prompts);
+  const recipeResult =
+    recipe === undefined || part === undefined ? undefined : yield* recipeQuestions(recipe, part, prompts);
+  const questions = recipeResult === undefined ? prompts : recipeResult.questions;
   const recipeQuestionNames = questions.slice(prompts.length).map(({ name }) => name);
   const declaration =
     recipe === undefined
@@ -250,7 +270,21 @@ const loadLocalDeclaration = Effect.fn("Template.loadDeclaration")(function* (
           ...parsed.success,
           questions: [...authored.filter((question) => "drop" in question), ...questions],
         };
-  return { root, declaration, recipe, recipeQuestionNames, hasDefaultFiles: files !== undefined };
+  return {
+    root,
+    declaration,
+    recipe,
+    recipeQuestionNames,
+    ...(recipeResult === undefined
+      ? {}
+      : {
+          recipeConstraints: recipeResult.recipeConstraints,
+          recipeInitialResolved: recipeResult.recipeInitialResolved,
+          recipeHiddenOptions: recipeResult.recipeHiddenOptions,
+          expressionMappedDependents: recipeResult.expressionMappedDependents,
+        }),
+    hasDefaultFiles: files !== undefined,
+  };
 });
 
 type TemplateLoadError = Effect.Error<ReturnType<typeof loadLocalDeclaration>> | TemplateManifestError;
@@ -277,10 +311,17 @@ const loadTemplateSource = Effect.fn("Template.loadSource")(function* (
   const requestedRoot = isHomeRelativeSource(locator.path)
     ? resolve(home, locator.path.slice(2))
     : resolve(cwd, locator.path);
-  const { root, declaration, recipe, recipeQuestionNames, hasDefaultFiles } = yield* loadLocalDeclaration(
-    requestedRoot,
-    acquisitionRoot,
-  );
+  const {
+    root,
+    declaration,
+    recipe,
+    recipeQuestionNames,
+    recipeConstraints,
+    recipeInitialResolved,
+    recipeHiddenOptions,
+    expressionMappedDependents,
+    hasDefaultFiles,
+  } = yield* loadLocalDeclaration(requestedRoot, acquisitionRoot);
   if (inheritance.includes(root)) return yield* invalidManifest("Template inheritance cannot form a cycle.");
   const parentRef = declaration.extends;
   if (parentRef === undefined) {
@@ -292,7 +333,16 @@ const loadTemplateSource = Effect.fn("Template.loadSource")(function* (
       root,
       source: compiled.success,
       parent: undefined,
-      ...(recipe === undefined ? {} : { recipe, recipeQuestionNames }),
+      ...(recipe === undefined
+        ? {}
+        : {
+            recipe,
+            recipeQuestionNames,
+            ...(recipeConstraints === undefined ? {} : { recipeConstraints }),
+            ...(recipeInitialResolved === undefined ? {} : { recipeInitialResolved }),
+            ...(recipeHiddenOptions === undefined ? {} : { recipeHiddenOptions }),
+            ...(expressionMappedDependents === undefined ? {} : { expressionMappedDependents }),
+          }),
     };
   }
   if (inheritance.length >= 3)
@@ -356,10 +406,59 @@ const loadTemplateSource = Effect.fn("Template.loadSource")(function* (
     : inheritedRecipeQuestions.filter(
         (name) => !declaration.questions?.some((question) => question.name === name),
       );
+  const droppedRecipeNames =
+    compiledRecipe !== undefined && !replacesLandoPart
+      ? (() => {
+          const mappedKeys = new Set(Object.keys(source.lando?.options ?? {}));
+          const survivingSet = new Set(compiledRecipeQuestions);
+          return new Set(
+            initOptionPrompts(compiledRecipe.manifest)
+              .map(({ name }) => name)
+              .filter((name) => !mappedKeys.has(name) && !survivingSet.has(name)),
+          );
+        })()
+      : new Set<string>();
+  const projectedInherited =
+    compiledRecipe !== undefined && !replacesLandoPart && droppedRecipeNames.size > 0
+      ? yield* projectRecipeQuestions(compiledRecipe, source.lando?.options, droppedRecipeNames)
+      : undefined;
+  const effectiveSource =
+    projectedInherited === undefined
+      ? source
+      : {
+          ...source,
+          questions: source.questions.map(
+            (question) => projectedInherited.questionByName.get(question.name) ?? question,
+          ),
+        };
+  const compiledRecipeConstraints =
+    projectedInherited !== undefined
+      ? projectedInherited.recipeConstraints
+      : !replacesLandoPart && "recipeConstraints" in parent
+        ? parent.recipeConstraints
+        : recipeConstraints;
+  const compiledRecipeInitialResolved =
+    projectedInherited !== undefined
+      ? projectedInherited.recipeInitialResolved
+      : !replacesLandoPart && "recipeInitialResolved" in parent
+        ? parent.recipeInitialResolved
+        : recipeInitialResolved;
+  const compiledRecipeHiddenOptions =
+    projectedInherited !== undefined
+      ? projectedInherited.recipeHiddenOptions
+      : !replacesLandoPart && "recipeHiddenOptions" in parent
+        ? parent.recipeHiddenOptions
+        : recipeHiddenOptions;
+  const compiledExpressionDependents =
+    projectedInherited !== undefined
+      ? projectedInherited.expressionMappedDependents
+      : !replacesLandoPart && "expressionMappedDependents" in parent
+        ? parent.expressionMappedDependents
+        : expressionMappedDependents;
   return {
     kind: "local",
     root,
-    source,
+    source: effectiveSource,
     parent,
     inheritedAssets,
     ...(parent.kind === "local" && declaration.requires?.templates === undefined
@@ -370,7 +469,22 @@ const loadTemplateSource = Effect.fn("Template.loadSource")(function* (
       : {}),
     ...(compiledRecipe === undefined
       ? {}
-      : { recipe: compiledRecipe, recipeQuestionNames: compiledRecipeQuestions }),
+      : {
+          recipe: compiledRecipe,
+          recipeQuestionNames: compiledRecipeQuestions,
+          ...(compiledRecipeConstraints === undefined
+            ? {}
+            : { recipeConstraints: compiledRecipeConstraints }),
+          ...(compiledRecipeInitialResolved === undefined
+            ? {}
+            : { recipeInitialResolved: compiledRecipeInitialResolved }),
+          ...(compiledRecipeHiddenOptions === undefined
+            ? {}
+            : { recipeHiddenOptions: compiledRecipeHiddenOptions }),
+          ...(compiledExpressionDependents === undefined
+            ? {}
+            : { expressionMappedDependents: compiledExpressionDependents }),
+        }),
   };
 });
 

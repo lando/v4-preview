@@ -9,7 +9,7 @@ tags: [docs, recipes, drupal, php, database]
 
 `lando init --recipe drupal` writes PHP 8.4, Apache, MariaDB 11.4, Composer 2, and webroot `web`. To change one of those later, change its recipe option and run `lando restart`. For anything the options don't cover, set it on the service. Run the commands on this page from the app directory on your host.
 
-Init prompts for Drupal 11 (the default) or 12, PHP 8.1 through 8.6, Apache or nginx plus FPM, MariaDB 10.11, 11.4, or 11.8, MySQL 8.0, 8.4, or 9.7, PostgreSQL 16 through 19, Composer, webroot, testing, and cron. Drupal 12 needs PHP 8.5 or newer and, if you use PostgreSQL, version 18 or newer: it rejects `postgres:16` and `postgres:17`. See [Run the Drupal recipe](./drupal-workflow.mdx#see-what-the-recipe-writes) for the Drush and Composer choices the scaffold makes for Drupal 12.
+Init prompts for Drupal 11 (the default) or 12, PHP 8.3 through 8.6 for Drupal 11 (8.5 or 8.6 for Drupal 12), Apache or nginx plus FPM, MariaDB 10.11, 11.4, or 11.8, MySQL 8.0, 8.4, or 9.7, PostgreSQL 16 through 19, Composer, webroot, testing, and cron. Drupal 12 needs PHP 8.5 or newer (init selects PHP 8.5 automatically unless you choose 8.5 or 8.6) and, if you use PostgreSQL, version 18 or newer: it rejects `postgres:16` and `postgres:17`. See [Run the Drupal recipe](./drupal-workflow.mdx#see-what-the-recipe-writes) for the Drush and Composer choices the scaffold makes for Drupal 12.
 
 ## See the generated defaults
 

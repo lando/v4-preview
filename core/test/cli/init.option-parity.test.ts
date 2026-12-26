@@ -302,22 +302,8 @@ describe("recipe option parity", () => {
   });
 
   test.each([
-    { drupal: "12", php: "8.4", database: "postgres:18", notices: ["recipe.options.php", "issues/3596"] },
-    {
-      drupal: "12.1",
-      php: "8.5",
-      database: "postgres:16",
-      notices: ["recipe.options.database", "issues/3596"],
-    },
-    {
-      drupal: "12",
-      php: "8.5",
-      database: "postgres:17",
-      notices: ["recipe.options.database", "issues/3596"],
-    },
     { drupal: "12", php: "8.6", database: "mariadb:11.4", notices: ["issues/3596"] },
     { drupal: "11.4", php: "8.4", database: "postgres:16", notices: [] },
-    { drupal: "11", php: "8.2", database: "mariadb:11.4", notices: ["recipe.options.php"] },
   ])("drupal-contrib init selects notices for $drupal on PHP $php and $database", async (entry) => {
     await withTempCwd(async (dir) => {
       const { notices, ...answers } = entry;
@@ -333,6 +319,67 @@ describe("recipe option parity", () => {
       ).toEqual([...notices]);
     });
   });
+
+  test("drupal-contrib promotes default PHP to 8.5 for Drupal 12 and emits the PHPUnit notice", async () => {
+    await withTempCwd(async (dir) => {
+      const result = await initApp({
+        cwd: dir,
+        recipe: "drupal-contrib",
+        nonInteractive: true,
+        yes: true,
+        answers: { name: "contrib-d12-default", drupal: "12" },
+      });
+      const landofile = await discoverFrom(result.directory);
+      expect(landofile.services?.[ServiceName.make("appserver")]?.type).toBe("php:8.5");
+      expect(result.messages).toContainEqual(expect.stringContaining("issues/3596"));
+    });
+  });
+
+  test.each([
+    {
+      drupal: "12",
+      php: "8.4",
+      database: "postgres:18",
+      expected: "Drupal 12 needs PHP 8.5 or newer.",
+    },
+    {
+      drupal: "12.1",
+      php: "8.5",
+      database: "postgres:16",
+      expected: "Drupal 12 needs PostgreSQL 18 or newer.",
+    },
+    {
+      drupal: "12",
+      php: "8.5",
+      database: "postgres:17",
+      expected: "Drupal 12 needs PostgreSQL 18 or newer.",
+    },
+    {
+      drupal: "11",
+      php: "8.2",
+      database: "mariadb:11.4",
+      expected: "Drupal 11 needs PHP 8.3 or newer.",
+    },
+  ])(
+    "drupal-contrib init rejects incompatible $drupal on PHP $php and $database",
+    async ({ expected, ...answers }) => {
+      await withTempCwd(async (dir) => {
+        const promise = initApp({
+          cwd: dir,
+          recipe: "drupal-contrib",
+          nonInteractive: true,
+          yes: true,
+          answers: { name: "contrib-invalid", ...answers },
+        });
+        await expect(promise).rejects.toBeInstanceOf(PromptValidationError);
+        const error = await promise.catch((cause: unknown) => cause);
+        if (!(error instanceof PromptValidationError)) {
+          throw new Error(`expected PromptValidationError, got ${String(error)}`);
+        }
+        expect(`${error.message}\n${error.issue}`).toContain(expected);
+      });
+    },
+  );
 
   test("wordpress-plugin init writes a nested app mount, /app site volume, and helper tooling", async () => {
     await withTempCwd(async (dir) => {

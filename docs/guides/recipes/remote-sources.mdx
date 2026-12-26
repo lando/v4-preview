@@ -442,6 +442,100 @@ expect(JSON.parse(config.stdout).result.landofile.services.web.extra_hosts).toEq
       <Verify errorTag="RecipeSourceError" expect={{ regex: "requires --url" }} />
     </Step>
   </Scenario>
+
+  <Scenario id="option-choice-constraints" render={false} reason="Verify compile-time checks, default promotion, and init rejection for option choice constraints">
+    <Step name="validate-and-init-constrained-recipe">
+      <Run runtime="library" displayCode="lando meta recipes validate ./stack && lando init --recipe=./stack --name=stack-app --yes --answer=major=2" code={`{
+yield* Effect.promise(() => Bun.write(join(context.testDir, "stack", "recipe.yml"), [
+  "id: stack",
+  "title: Stack",
+  "description: Demonstrates option choice constraints.",
+  "version: 1.0.0",
+  "options:",
+  "  major:",
+  "    type:",
+  "      kind: enum",
+  '      values: ["1", "2"]',
+  '    default: "1"',
+  "    prompt:",
+  "      message: Major version",
+  "  php:",
+  "    type:",
+  "      kind: enum",
+  '      values: ["8.4", "8.5"]',
+  '    default: "8.4"',
+  "    constraints:",
+  '      - when: \'{{ eq(options.major, "2") }}\'',
+  '        exclude: ["8.4"]',
+  '        message: "Major {{ options.major }} needs PHP 8.5."',
+  "    prompt:",
+  "      message: PHP version",
+  "config:",
+  "  runtime: 4",
+  "  services:",
+  "    appserver:",
+  '      type: "php:{{ recipe.php }}"',
+  "",
+].join("\n")));
+const validated = yield* context.runCli("lando meta recipes validate ./stack --format=json");
+expect(validated.exitCode).toBe(0);
+const validatedBody = JSON.parse(validated.stdout).result;
+expect(validatedBody.valid).toBe(true);
+expect(
+  validatedBody.variants.some((v: { answers: Record<string, unknown> }) => v.answers.major === "2" && v.answers.php === "8.4"),
+).toBe(false);
+expect(
+  validatedBody.variants.some((v: { answers: Record<string, unknown> }) => v.answers.major === "2" && v.answers.php === "8.5"),
+).toBe(true);
+yield* Effect.promise(() => Bun.write(join(context.testDir, "bad-order", "recipe.yml"), [
+  "id: bad-order",
+  "title: Bad Order",
+  "description: References a later option from a constraint.",
+  "version: 1.0.0",
+  "options:",
+  "  php:",
+  "    type:",
+  "      kind: enum",
+  '      values: ["8.4", "8.5"]',
+  '    default: "8.4"',
+  "    constraints:",
+  '      - when: \'{{ eq(options.major, "2") }}\'',
+  '        exclude: ["8.4"]',
+  "    prompt:",
+  "      message: PHP version",
+  "  major:",
+  "    type:",
+  "      kind: enum",
+  '      values: ["1", "2"]',
+  '    default: "1"',
+  "    prompt:",
+  "      message: Major version",
+  "config:",
+  "  runtime: 4",
+  "",
+].join("\n")));
+const badOrder = yield* context.runCli("lando meta recipes validate ./bad-order --format=json");
+expect(badOrder.exitCode).toBe(1);
+expect(JSON.parse(badOrder.stdout).error).toMatchObject({
+  _tag: "RecipeManifestValidationError",
+  issues: [expect.objectContaining({ reason: "condition-invalid" })],
+});
+const described = yield* context.runCli("lando meta recipes describe ./stack --format=json");
+expect(described.exitCode).toBe(0);
+expect(JSON.parse(described.stdout).result.prompts[1].constraints).toHaveLength(1);
+const rejected = yield* context.runCli("lando init --recipe=./stack --name=stack-bad --yes --answer=major=2 --answer=php=8.4 --format=json");
+expect(rejected.exitCode).toBe(1);
+expect(JSON.parse(rejected.stdout).error).toMatchObject({
+  _tag: "PromptValidationError",
+  issue: "Major 2 needs PHP 8.5.",
+});
+const promoted = yield* context.runCli("lando init --recipe=./stack --name=stack-app --yes --answer=major=2");
+expect(promoted.exitCode).toBe(0);
+const landofile = yield* Effect.promise(() => Bun.file(join(context.testDir, "stack-app", ".lando.yml")).text());
+expect(landofile).toContain('php: "8.5"');
+}`} />
+    </Step>
+  </Scenario>
 </Guide>
 
 `README.md` came from `README.tmpl` with `{{ app.name }}` replaced. `banner.txt` is static, so its `{{ app.name }}` text is still there. `.lando.yml` is your `config` plus `name:` and a `recipe:` block recording the chosen options and the producer identity Lando computed from the recipe content.
@@ -481,6 +575,34 @@ variants:
 
 Answer it on the command line with `--answer worker=true`, or let `--yes` take the default. Option types are `string`, `number`, `boolean`, `enum`, `array`, and `optional`; reference a chosen value inside `config` as `{{ recipe.<option> }}`.
 
+### Restrict choices based on earlier answers
+
+When an `enum` option (or an `array` or `optional` option over an `enum`) declares a `prompt`, add `constraints:` to exclude choices that don't work with earlier answers. Each entry takes a boolean `when` expression over `options.<earlier>`, a list of `exclude` values declared by that option, and an optional `message` (which may interpolate `{{ options.<earlier> }}`):
+
+```yaml
+options:
+  major:
+    type:
+      kind: enum
+      values: ["1", "2"]
+    default: "1"
+    prompt:
+      message: Major version
+  php:
+    type:
+      kind: enum
+      values: ["8.4", "8.5"]
+    default: "8.4"
+    constraints:
+      - when: '{{ eq(options.major, "2") }}'
+        exclude: ["8.4"]
+        message: "Major {{ options.major }} needs PHP 8.5."
+    prompt:
+      message: PHP version
+```
+
+Interactive init hides excluded choices after earlier prompts are answered. Non-interactive `--answer` rejects excluded values with `PromptValidationError` using your `message` before writing `.lando.yml`. If a constraint excludes the option's default and you didn't pass an explicit answer for it, init selects the first remaining compatible choice automatically. `lando meta recipes validate` checks constraint syntax and earlier-only option order at compile time and skips constrained-out combinations while linting reachable variants.
+
 ### Know when each condition is decided
 
 Init doesn't pick a variant and throw the others away. It writes every variant into the app's `.lando.yml` as a `variants:` entry and records the answers under `recipe.options`. Your users can then change an answer and restart, with nothing extra from you; [Change recipe options after init](./recipe-options.mdx) is their side of it. An `enum` or `boolean` option also gets its choices written beside it as a comment.
@@ -490,7 +612,7 @@ That is why the two kinds of condition read different names:
 | Where | Reads | Decided |
 | --- | --- | --- |
 | `variants[].when` and `{{ recipe.<option> }}` in `config` | `recipe.<option>` | Every time Lando loads the generated Landofile |
-| `files[].when`, `.tmpl` files, and `messages` | `options.<option>` | Once, at init |
+| `options.<name>.constraints`, `files[].when`, `.tmpl` files, and `messages` | `options.<option>` | Once, at init |
 
 A variant `when` is checked when you validate the recipe:
 
