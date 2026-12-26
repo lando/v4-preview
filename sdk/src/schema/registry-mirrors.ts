@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { indexedPropertyNameCheck, propertyNameCheckedRecord } from "./property-name-check.ts";
+import { userNamedKeys } from "./user-named-keys.ts";
 
 // ============================================================================
 // Registry mirrors the Lando runtime tries before a registry itself
@@ -35,7 +36,7 @@ export const RegistryMirrors = propertyNameCheckedRecord(
     Schema.Array(RegistryMirror).check(
       Schema.isMinLength(1, { message: "List at least one mirror, or remove this registry." }),
     ),
-  ),
+  ).annotate(userNamedKeys),
   indexedPropertyNameCheck(REGISTRY_NAME_PATTERN, (key) =>
     DOCKER_HUB_API_PATTERN.test(key)
       ? "Write docker.io for Docker Hub. Images name it that way."
