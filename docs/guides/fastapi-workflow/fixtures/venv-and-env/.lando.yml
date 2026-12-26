@@ -10,7 +10,7 @@ services:
     port: 8000
     framework: fastapi
     routes:
-      - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
+      - hostname: "{{ app.name }}.{{ router.defaultDomain }}"
     depends_on:
       - database
       - cache

@@ -49,8 +49,8 @@ export const renderSetupResult = (
     result === null ||
     !("providerId" in result) ||
     !("installDir" in result) ||
-    !("networkCaInjectionConfigured" in result) ||
-    typeof result.networkCaInjectionConfigured !== "boolean"
+    !("caInheritConfigured" in result) ||
+    typeof result.caInheritConfigured !== "boolean"
   ) {
     return undefined;
   }
@@ -60,7 +60,7 @@ export const renderSetupResult = (
   const providerId = String(result.providerId);
   const installDir = String(result.installDir);
   const trustStores = "trustStores" in result && isTrustStores(result.trustStores) ? result.trustStores : [];
-  const notes = result.networkCaInjectionConfigured ? [caInjectionNote] : [];
+  const notes = result.caInheritConfigured ? [caInjectionNote] : [];
   if ("providerSwitch" in result && Schema.is(SetupProviderSwitchResultSchema)(result.providerSwitch)) {
     const switched = result.providerSwitch;
     notes.push(

@@ -479,11 +479,19 @@ describe("LandofileService layer", () => {
     });
   });
 
-  test("reports path-scoped remediation when a certs object omits its key", async () => {
+  test("reports path-scoped remediation when tls.cert omits its key", async () => {
     await withTempCwd(async (dir) => {
       await writeFile(
         join(dir, ".lando.yml"),
-        ["name: myapp", "services:", "  web:", "    certs:", "      cert: ./certs/web.crt", ""].join("\n"),
+        [
+          "name: myapp",
+          "services:",
+          "  web:",
+          "    tls:",
+          "      cert:",
+          "        file: ./certs/web.crt",
+          "",
+        ].join("\n"),
       );
       process.chdir(dir);
 
@@ -498,7 +506,7 @@ describe("LandofileService layer", () => {
           expect(error).toBeInstanceOf(LandofileValidationError);
           if (error._tag === "LandofileValidationError") {
             expect(error.issues.map((issue) => formatValidationIssuePath(issue.path))).toContain(
-              "services.web.certs.key",
+              "services.web.tls.cert.key",
             );
             expect(error.remediation).toContain("Fix each listed value.");
           }
@@ -889,7 +897,7 @@ describe("LandofileService layer — tooling: unsupported-field rejection (US-01
     });
   });
 
-  test("accepts top-level `toolingIncludes:` and registers its namespaced tasks", async () => {
+  test("accepts a `kind: tooling` include and registers its namespaced tasks", async () => {
     await withTempCwd(async (dir) => {
       await mkdir(join(dir, "docs"), { recursive: true });
       await writeFile(
@@ -898,7 +906,14 @@ describe("LandofileService layer — tooling: unsupported-field rejection (US-01
       );
       await writeFile(
         join(dir, ".lando.yml"),
-        ["name: myapp", "toolingIncludes:", "  docs:", "    file: ./docs/.lando.tasks.yml", ""].join("\n"),
+        [
+          "name: myapp",
+          "includes:",
+          "  - source: ./docs/.lando.tasks.yml",
+          "    kind: tooling",
+          "    namespace: docs",
+          "",
+        ].join("\n"),
       );
       process.chdir(dir);
 
@@ -934,7 +949,7 @@ describe("LandofileService layer — tooling: unsupported-field rejection (US-01
           "name: myapp",
           "commandAliases:",
           "  enabled: true",
-          "  disabled:",
+          "  excludes:",
           "    - version",
           "  custom:",
           "    hi: app:greet",
@@ -949,7 +964,7 @@ describe("LandofileService layer — tooling: unsupported-field rejection (US-01
       // Then
       expect(landofile.commandAliases).toEqual({
         enabled: true,
-        disabled: ["version"],
+        excludes: ["version"],
         custom: { hi: "app:greet" },
       });
     });

@@ -216,7 +216,7 @@ describe("completing positionals", () => {
   });
 
   test("config commands complete keys of the document they edit", async () => {
-    expect(await values("lando config get netw")).toEqual(["network."]);
+    expect(await values("lando config get outboundP")).toEqual(["outboundProxy."]);
     expect(await values("lando app:config get services.w")).toEqual(["services.web."]);
     expect(await values("lando config get services.")).toEqual([]);
   });
@@ -263,7 +263,7 @@ describe("completing an app task", () => {
   });
 
   test("a disabled built-in alias is offered by its id only", async () => {
-    const disabled: CompletionSources = { ...app(), aliasPolicy: { disabled: ["uninstall"] } };
+    const disabled: CompletionSources = { ...app(), aliasPolicy: { excludes: ["uninstall"] } };
     expect(await values("lando uninst")).toEqual(["uninstall"]);
     expect(await values("lando uninst", disabled)).toEqual([]);
     expect(await values("lando meta:uninst", disabled)).toEqual(["meta:uninstall"]);

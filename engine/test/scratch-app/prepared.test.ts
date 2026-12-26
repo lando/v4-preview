@@ -73,7 +73,7 @@ const supplied = (
     {
       name: "supplied",
       provider: "test",
-      agentEnv: false,
+      agentEnv: { enabled: false },
       services: {
         web: {
           type: "compose",
@@ -153,7 +153,7 @@ test.each(["added", "changed", "removed"] as const)(
               Effect.gen(function* () {
                 if (copied)
                   yield* Effect.promise(() =>
-                    writeFile(join(root, ".lando.yml"), "name: other\nagentEnv: true\n"),
+                    writeFile(join(root, ".lando.yml"), "name: other\nagentEnv:\n  enabled: true\n"),
                   );
                 loaded = yield* supplied(root, { commandHook: copied });
                 return {
@@ -214,7 +214,7 @@ test.each(["added", "changed", "removed"] as const)(
               yield* Effect.promise(() =>
                 writeFile(
                   copiedFile,
-                  "name: replacement\nagentEnv: true\ntooling:\n  probe: {service: web, cmd: echo replacement-task}\n",
+                  "name: replacement\nagentEnv:\n  enabled: true\ntooling:\n  probe: {service: web, cmd: echo replacement-task}\n",
                 ),
               );
             }
@@ -443,7 +443,7 @@ const configWire = {
   runtime: 4,
   provider: "test",
   router: { enabled: false },
-  services: { web: { type: "compose", image: "alpine:3.22", home: false, certs: false } },
+  services: { web: { type: "compose", image: "alpine:3.22", home: false, tls: { cert: false } } },
 };
 const noMountAuthority = { allowAbsoluteMounts: false, mountRoots: [], allowSharedGlobalStorage: false };
 

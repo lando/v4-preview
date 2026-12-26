@@ -103,7 +103,7 @@ them:
 
 | Check | Where it runs |
 | --- | --- |
-| A plan-time scope (`app.*`, `proxy.*`, `services.*`) sits at a boolean, number, list, or object field | `lando app:config:lint` |
+| A plan-time scope (`app.*`, `router.*`, `services.*`) sits at a boolean, number, list, or object field | `lando app:config:lint` |
 | A load-time expression resolves to the type the field needs, so `{{ number(env.PORT) }}` at `name:` or `boolean('maybe')` at `packageCache:` fail there | `lando app:config:lint` |
 | Top-level `primary:` names a service in the merged Landofile | `lando app:config:lint` |
 | Event names match tasks your services actually contribute | `lando app:config:lint` |

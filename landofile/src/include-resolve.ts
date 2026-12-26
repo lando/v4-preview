@@ -193,11 +193,11 @@ export const resolveLandofileIncludes = Effect.fnUntraced(function* (
     { ...options, recorder, pendingSites, loadScope: scope, landofile: prepared.value },
     session,
   );
-  const folded = foldAuthoredOverlays(resolved.overlays, {
-    file,
-    layer: options.layer ?? "canonical",
-    path: [],
-  });
+  const folded = foldAuthoredOverlays(
+    resolved.overlays,
+    { file, layer: options.layer ?? "canonical", path: [] },
+    options.appRoot,
+  );
   const provenance: LandofileProvenance = { ...resolved.document.provenance, origins: folded.origins };
   const compiled = yield* finalizeLandofile(
     file,

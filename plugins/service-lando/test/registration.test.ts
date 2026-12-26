@@ -354,7 +354,7 @@ describe("@lando/service-lando registration", () => {
     const landofile: LandofileShape = {
       name: "dotnet-app",
       runtime: 4,
-      services: { [ServiceName.make("api")]: { type: "dotnet", certs: false } },
+      services: { [ServiceName.make("api")]: { type: "dotnet", tls: { cert: false } } },
     };
 
     // When
@@ -421,7 +421,7 @@ describe("@lando/service-lando registration", () => {
         name: "pma-app",
         runtime: 4,
         services: {
-          [ServiceName.make("pma")]: { type: phpmyadminType, certs: false },
+          [ServiceName.make("pma")]: { type: phpmyadminType, tls: { cert: false } },
           [ServiceName.make("database")]: {
             type: "mysql",
             healthcheck: { kind: "command", command: ["mysqladmin", "ping"] },
@@ -458,7 +458,7 @@ describe("@lando/service-lando registration", () => {
           type: "phpmyadmin",
           hosts: ["db-a", "db-b"],
           creds: { user: "pmauser", password: "pmapass" },
-          certs: false,
+          tls: { cert: false },
         },
       },
     };
@@ -482,7 +482,7 @@ describe("@lando/service-lando registration", () => {
     const landofile: LandofileShape = {
       name: "pma-bad-app",
       runtime: 4,
-      services: { [ServiceName.make("pma")]: { type: "phpmyadmin", certs: false } },
+      services: { [ServiceName.make("pma")]: { type: "phpmyadmin", tls: { cert: false } } },
     };
 
     // When / Then
@@ -745,8 +745,8 @@ describe("@lando/service-lando registration", () => {
       runtime: 4,
       services: {
         [ServiceName.make("appserver")]: { type: "nginx" },
-        [ServiceName.make("java")]: { type: "tomcat", certs: false },
-        [ServiceName.make("cache")]: { type: "varnish", backend: "appserver", certs: false },
+        [ServiceName.make("java")]: { type: "tomcat", tls: { cert: false } },
+        [ServiceName.make("cache")]: { type: "varnish", backend: "appserver", tls: { cert: false } },
       },
     };
 
@@ -867,7 +867,7 @@ describe("@lando/service-lando registration", () => {
       name: "catalog-app",
       runtime: 4,
       services: {
-        [ServiceName.make("cache")]: { type: "varnish", backend: "missing", certs: false },
+        [ServiceName.make("cache")]: { type: "varnish", backend: "missing", tls: { cert: false } },
       },
     };
 

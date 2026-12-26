@@ -1,5 +1,5 @@
 ⟨pink⟩╭─⟨reset⟩⟨bold⟩ Lando runtime ready after validating proxy and CA configuration⟨reset⟩
 ⟨pink⟩│⟨reset⟩⟨cyan⟩ · Probe corporate proxy and custom CA trust with a long operational label⟨reset⟩
-⟨pink⟩│⟨reset⟩⟨dim⟩   using LANDO_NETWORK_CA_CERTS=/very/long/path/to/corporate/root/authority.pem with⟨dim-off⟩⟨reset⟩
+⟨pink⟩│⟨reset⟩⟨dim⟩   using LANDO_TLS_CA_CERTS=/very/long/path/to/the/corporate/root/authority.pem with⟨dim-off⟩⟨reset⟩
 ⟨pink⟩│⟨reset⟩⟨dim⟩   NO_PROXY=github.com,registry.npmjs.org,packages.example.internal⟨dim-off⟩⟨reset⟩
 ⟨pink⟩╰─⟨reset⟩⟨dim⟩ done  1.5s⟨dim-off⟩⟨reset⟩

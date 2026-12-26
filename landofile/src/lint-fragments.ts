@@ -153,7 +153,8 @@ const variantExpressions = (source: SourceDocument): ConfigLintViolation[] => {
             severity: "error",
             reason: "LandofileImportRefMisuseError",
             message: "import() is not accepted here.",
-            suggestion: "Use load() for plain values or move import() under service security.ca.",
+            suggestion:
+              "Use load() for plain values, or move import() into the services.<name>.tls.ca.certs list.",
           });
         continue;
       }
@@ -230,9 +231,16 @@ const decimalModeWarnings = (source: SourceDocument): ConfigLintViolation[] => {
   });
 };
 
+/** Only a Compose fragment may name others with `include`, and loading reports its bad entries. */
+const withoutComposeInclude = ({ document, include }: SourceDocument): unknown => {
+  if (include?.kind !== "compose" || !isPlainRecord(document)) return document;
+  const { include: _include, ...rest } = document;
+  return rest;
+};
+
 export const fragmentIssues = (source: SourceDocument): readonly ConfigLintViolation[] => {
   const rejections = analyzeComposeRejections(source.document);
-  const pruned = pruneRejectedKeys(source.document, rejections);
+  const pruned = pruneRejectedKeys(withoutComposeInclude(source), rejections);
   const decoded = Schema.decodeUnknownResult(LandofileAuthoringFragmentNative)(pruned.document, {
     onExcessProperty: "error",
     errors: "all",

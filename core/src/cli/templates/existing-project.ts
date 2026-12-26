@@ -68,34 +68,24 @@ const extractLiteralLocalIncludes = (
   if (!isPlainRecord(value)) return [];
   const declaringDir = dirname(declaringFile);
   const found: string[] = [];
-  const recordSource = (raw: unknown, bases: readonly string[]) => {
+  const recordSource = (raw: unknown) => {
     const source = unwrapOverride(raw);
     if (typeof source !== "string" || containsExpressionOpener(source) || classify(source) !== "local") {
       return;
     }
-    for (const base of bases) found.push(...projectPath(appRoot, resolve(base, source)));
+    found.push(...projectPath(appRoot, resolve(declaringDir, source)));
   };
   const includes = unwrapOverride(value.includes);
   if (Array.isArray(includes)) {
     for (const entry of includes) {
       const item = unwrapOverride(entry);
-      if (typeof item === "string") recordSource(item, [declaringDir]);
-      else if (isPlainRecord(item)) recordSource(item.source, [declaringDir]);
+      if (typeof item === "string") recordSource(item);
+      else if (isPlainRecord(item)) recordSource(item.source);
     }
   }
+  // A Compose fragment lists the files it loads under `include`.
   const composeIncludes = unwrapOverride(value.include);
-  if (Array.isArray(composeIncludes)) {
-    for (const entry of composeIncludes) recordSource(entry, [declaringDir]);
-  }
-  const toolingIncludes = unwrapOverride(value.toolingIncludes);
-  if (isPlainRecord(toolingIncludes)) {
-    const bases = declaringDir === appRoot ? [appRoot] : [appRoot, declaringDir];
-    for (const entry of Object.values(toolingIncludes)) {
-      const item = unwrapOverride(entry);
-      if (typeof item === "string") recordSource(item, bases);
-      else if (isPlainRecord(item)) recordSource(item.file, bases);
-    }
-  }
+  if (Array.isArray(composeIncludes)) composeIncludes.forEach(recordSource);
   return found;
 };
 

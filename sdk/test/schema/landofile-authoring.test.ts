@@ -637,7 +637,7 @@ describe("Landofile authoring schemas", () => {
   test("accepts a missing nested required field in a fragment", () => {
     // Given / When
     const result = Schema.decodeUnknownResult(Public.LandofileAuthoringFragment)({
-      toolingIncludes: { shared: {} },
+      includes: [{ kind: "tooling" }],
     });
     // Then
     expect(result._tag).toBe("Success");
@@ -646,7 +646,7 @@ describe("Landofile authoring schemas", () => {
   test("requires a nested required field in a complete shape", () => {
     // Given / When
     const result = Schema.decodeUnknownResult(Public.LandofileAuthoringShape)({
-      toolingIncludes: { shared: {} },
+      includes: [{ kind: "tooling" }],
     });
     // Then
     expect(result._tag).toBe("Failure");

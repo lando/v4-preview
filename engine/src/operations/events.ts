@@ -31,6 +31,7 @@ import {
 } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Option } from "effect";
+import { resolvePlanAgentEnvAllowlist } from "../config/agent-env-policy.ts";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
 import { effectiveToolingForPlan } from "../planner/effective-tooling.ts";
 import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
@@ -544,6 +545,7 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
         context,
         makeEventStepRunners({
           plan,
+          agentEnvAllowlist: yield* resolvePlanAgentEnvAllowlist(plan),
           event,
           skippedItems: resolution.skippedItems,
           ...(options.defaultService === undefined ? {} : { defaultService: options.defaultService }),

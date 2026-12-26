@@ -150,19 +150,14 @@ test("rejects a public service URL in an include condition", async () => {
   ]);
 });
 
-test.each(["canonical", "shorthand"])(
-  "prunes disabled %s tooling before unresolved vars (#1569 QA25)",
-  async (form) => {
-    const include =
-      form === "canonical"
-        ? 'includes:\n  - kind: tooling\n    source: ./absent.yml\n    namespace: docs\n    when: "{{ false }}"\n    vars:\n      VALUE: "{{ env.MISSING }}"\n'
-        : 'toolingIncludes:\n  docs:\n    file: ./absent.yml\n    when: "{{ false }}"\n    vars:\n      VALUE: "{{ env.MISSING }}"\n';
-    await writeFile(join(root, ".lando.yml"), `name: conditional\n${include}`);
-    const compiled = await load();
-    expect(Object.keys(compiled.document.tooling ?? {})).toEqual([]);
-    expect(compiled.pendingSites).toEqual([]);
-  },
-);
+test("prunes disabled tooling before unresolved vars (#1569 QA25)", async () => {
+  const include =
+    'includes:\n  - kind: tooling\n    source: ./absent.yml\n    namespace: docs\n    when: "{{ false }}"\n    vars:\n      VALUE: "{{ env.MISSING }}"\n';
+  await writeFile(join(root, ".lando.yml"), `name: conditional\n${include}`);
+  const compiled = await load();
+  expect(Object.keys(compiled.document.tooling ?? {})).toEqual([]);
+  expect(compiled.pendingSites).toEqual([]);
+});
 
 test("an inactive include does not execute eager expressions in its other fields", async () => {
   await writeFile(
@@ -177,11 +172,11 @@ test("an inactive include does not execute eager expressions in its other fields
 test("disabled nested tooling is pruned before materializing its vars", async () => {
   await writeFile(
     join(root, ".lando.yml"),
-    "name: conditional\ntoolingIncludes:\n  tools:\n    file: ./tools.yml\n",
+    "name: conditional\nincludes:\n  - source: ./tools.yml\n    kind: tooling\n    namespace: tools\n",
   );
   await writeFile(
     join(root, "tools.yml"),
-    'toolingIncludes:\n  disabled:\n    file: ./absent.yml\n    when: "{{ false }}"\n    vars:\n      VALUE: "{{ env.MISSING }}"\ntooling:\n  hello: echo hello\n',
+    'includes:\n  - source: ./absent.yml\n    kind: tooling\n    namespace: disabled\n    when: "{{ false }}"\n    vars:\n      VALUE: "{{ env.MISSING }}"\ntooling:\n  hello: echo hello\n',
   );
   const compiled = await load();
   expect(Object.keys(compiled.document.tooling ?? {})).toEqual(["tools:hello"]);
@@ -192,7 +187,7 @@ test("keeps conditional failure paths in the declaring layer after pruning earli
   await writeFile(join(root, ".lando.yml"), "name: conditional\n");
   await writeFile(
     join(root, ".lando.local.yml"),
-    'includes:\n  - source: ./skipped.yml\n    when: false\n  - source: ./absent.yml\n    when: "{{ env.MISSING }}"\ntoolingIncludes:\n  docs:\n    file: ./absent-tools.yml\n    when: "{{ env.MISSING }}"\n',
+    'includes:\n  - source: ./skipped.yml\n    when: false\n  - source: ./absent.yml\n    when: "{{ env.MISSING }}"\n  - source: ./absent-tools.yml\n    kind: tooling\n    namespace: docs\n    when: "{{ env.MISSING }}"\n',
   );
   const snapshot = await Effect.runPromise(lintLandofileSnapshot({ cwd: root }, inputs()));
   expect(snapshot.result.violations.filter((issue) => issue.rule === "landofile.load")).toMatchObject([
@@ -202,42 +197,23 @@ test("keeps conditional failure paths in the declaring layer after pruning earli
       source: { file: join(root, ".lando.local.yml"), layer: "local", path: ["includes", 1, "when"] },
     },
     {
-      path: ["toolingIncludes", "docs", "when"],
+      path: ["includes", 2, "when"],
       reason: "ConfigExpressionError",
       source: {
         file: join(root, ".lando.local.yml"),
         layer: "local",
-        path: ["toolingIncludes", "docs", "when"],
+        path: ["includes", 2, "when"],
       },
     },
   ]);
 });
-
-test.each(["docs.v2", "123"])(
-  "keeps tooling namespace %s atomic in a condition failure path",
-  async (namespace) => {
-    await writeFile(
-      join(root, ".lando.yml"),
-      emitLandofileYaml({
-        name: "conditional",
-        toolingIncludes: { [namespace]: { file: "./absent.yml", when: "{{ env.MISSING }}" } },
-      }),
-    );
-    const snapshot = await Effect.runPromise(lintLandofileSnapshot({ cwd: root }, inputs()));
-    expect(
-      snapshot.result.violations
-        .filter((issue) => issue.rule === "landofile.load")
-        .map((issue) => issue.path),
-    ).toEqual([["toolingIncludes", namespace, "when"]]);
-  },
-);
 
 test("keeps the inherited layer when the same fragment has a condition failure in two layers", async () => {
   await writeFile(join(root, ".lando.yml"), "name: conditional\nincludes: [./shared.yml]\n");
   await writeFile(join(root, ".lando.local.yml"), "includes: [./shared.yml]\n");
   await writeFile(
     join(root, "shared.yml"),
-    'toolingIncludes:\n  docs:\n    file: ./absent.yml\n    when: "{{ env.MISSING }}"\n',
+    'includes:\n  - source: ./absent.yml\n    kind: tooling\n    namespace: docs\n    when: "{{ env.MISSING }}"\n',
   );
   const snapshot = await Effect.runPromise(lintLandofileSnapshot({ cwd: root }, inputs()));
   expect(
@@ -245,20 +221,20 @@ test("keeps the inherited layer when the same fragment has a condition failure i
       .filter((issue) => issue.rule === "landofile.load")
       .map((issue) => issue.source),
   ).toEqual([
-    { file: join(root, "shared.yml"), layer: "canonical", path: ["toolingIncludes", "docs", "when"] },
-    { file: join(root, "shared.yml"), layer: "local", path: ["toolingIncludes", "docs", "when"] },
+    { file: join(root, "shared.yml"), layer: "canonical", path: ["includes", 0, "when"] },
+    { file: join(root, "shared.yml"), layer: "local", path: ["includes", 0, "when"] },
   ]);
 });
 
-test("pruning a disabled tooling entry preserves a whole-map override", async () => {
+test("pruning a disabled tooling entry preserves a whole-list override", async () => {
   await writeFile(
     join(root, ".lando.yml"),
-    "name: conditional\ntoolingIncludes:\n  inherited:\n    file: ./base-tools.yml\n",
+    "name: conditional\nincludes:\n  - source: ./base-tools.yml\n    kind: tooling\n    namespace: inherited\n",
   );
   await writeFile(join(root, "base-tools.yml"), "tooling:\n  hello: echo hello\n");
   await writeFile(
     join(root, ".lando.local.yml"),
-    "toolingIncludes: !override\n  disabled:\n    file: ./absent.yml\n    when: false\n",
+    "includes: !override\n  - source: ./absent.yml\n    kind: tooling\n    namespace: disabled\n    when: false\n",
   );
   const compiled = await load();
   expect(Object.keys(compiled.document.tooling ?? {})).toEqual([]);

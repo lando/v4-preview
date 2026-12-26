@@ -31,7 +31,6 @@ import {
 } from "@lando/sdk/services";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Option } from "effect";
-import { resolveProxyDefaultDomain } from "../config/proxy-default-domain.ts";
 import { resolveRouterConfigForApp, routerEnabled } from "../config/router-config.ts";
 import {
   type DesiredAppTarget,
@@ -318,9 +317,7 @@ export const announceAppLaunch = Effect.fnUntraced(function* (input: {
         proxy.prepare === undefined
       )
         return;
-      const defaultDomain = yield* resolveProxyDefaultDomain;
-      const config = yield* resolveRouterConfigForApp(target.landofile?.document.router);
-      yield* proxy.prepare({ defaultDomain, ...config });
+      yield* proxy.prepare(yield* resolveRouterConfigForApp(target.landofile?.document.router));
     }),
     options.signal,
   );

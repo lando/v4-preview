@@ -32,42 +32,48 @@ describe("tooling fragment validation", () => {
     await rm(appRoot, { recursive: true, force: true });
   });
 
-  test("a tooling fragment rejects a nested canonical tooling include", async () => {
-    // Given a tooling fragment with a nested canonical tooling include
+  test("an invalid nested entry names the field it declares", async () => {
+    // Given a fragment whose nested include authors the unsupported dir: field
+    const file = join(appRoot, "parent.yml");
     await writeFile(
-      join(appRoot, "parent.yml"),
-      ["includes:", "  - source: ./tasks.yml", "    kind: tooling", "    namespace: api", ""].join("\n"),
-      "utf8",
+      file,
+      "includes:\n  - source: ./tasks.yml\n    kind: tooling\n    namespace: api\n    dir: ./api\n",
     );
 
     // When the fragment is resolved
-    const error = await failure({ toolingIncludes: { docs: { file: "./parent.yml" } } }, appRoot);
+    const error = await failure(
+      { includes: [{ kind: "tooling", namespace: "docs", source: "./parent.yml" }] },
+      appRoot,
+    );
 
-    // Then resolution fails closed with the include error contract
-    expect(error._tag).toBe("LandofileIncludeError");
-    if (error._tag === "LandofileIncludeError") expect(error.kind).toBe("forbidden-field");
+    // Then the failure points at that field in the fragment
+    expect(error).toMatchObject({
+      _tag: "LandofileValidationError",
+      file,
+      issues: [{ path: ["includes", 0, "dir"], suggestion: expect.stringContaining('"dir"') }],
+    });
   });
 
-  test("a nested toolingIncludes entry names the unsupported field it declares", async () => {
-    // Given a fragment whose nested include authors the unsupported dir: field
-    await writeFile(join(appRoot, "tasks.yml"), "tooling:\n  build:\n    cmd: build\n", "utf8");
-    await writeFile(
-      join(appRoot, "parent.yml"),
-      ["toolingIncludes:", "  api:", "    file: ./tasks.yml", "    dir: ./api", ""].join("\n"),
-      "utf8",
+  test("an old toolingIncludes map in a fragment says to use includes", async () => {
+    const file = join(appRoot, "parent.yml");
+    await writeFile(file, "# team tasks\ntoolingIncludes:\n  api:\n    file: ./api.yml\n");
+    const error = await failure(
+      { includes: [{ kind: "tooling", namespace: "docs", source: "./parent.yml" }] },
+      appRoot,
     );
-
-    // When the fragment is resolved
-    const error = await failure({ toolingIncludes: { docs: { file: "./parent.yml" } } }, appRoot);
-
-    // Then the failure names the offending field rather than the fragment top-level-key contract
-    expect(error._tag).toBe("LandofileIncludeError");
-    if (error._tag === "LandofileIncludeError") {
-      expect(error.kind).toBe("forbidden-field");
-      expect(error.message).toContain('"dir"');
-      expect(error.message).toContain("toolingIncludes.api");
-      expect(error.remediation).toContain("dir:");
-    }
+    expect(error).toMatchObject({
+      _tag: "LandofileValidationError",
+      file,
+      issues: [
+        {
+          path: ["toolingIncludes"],
+          line: 2,
+          source: { file, path: ["toolingIncludes"] },
+          reason: "key.renamed",
+          suggestion: expect.stringContaining("includes"),
+        },
+      ],
+    });
   });
 
   test("a fragment key that is also a rejected Compose key still fails as an include error", async () => {
@@ -79,7 +85,10 @@ describe("tooling fragment validation", () => {
     );
 
     // When the fragment is resolved
-    const error = await failure({ toolingIncludes: { docs: { file: "./parent.yml" } } }, appRoot);
+    const error = await failure(
+      { includes: [{ kind: "tooling", namespace: "docs", source: "./parent.yml" }] },
+      appRoot,
+    );
 
     // Then the fragment shape contract owns the failure instead of the Compose rejection surface
     expect(error._tag).toBe("LandofileIncludeError");
@@ -95,7 +104,10 @@ describe("tooling fragment validation", () => {
     );
 
     // When
-    const error = await failure({ toolingIncludes: { docs: { file: "./parent.yml" } } }, appRoot);
+    const error = await failure(
+      { includes: [{ kind: "tooling", namespace: "docs", source: "./parent.yml" }] },
+      appRoot,
+    );
 
     // Then
     expect(error._tag).toBe("LandofileIncludeError");
@@ -105,32 +117,31 @@ describe("tooling fragment validation", () => {
     }
   });
 
-  test("a tooling fragment rejects a bare nested include", async () => {
-    // Given a tooling fragment with an untyped nested include
-    await writeFile(join(appRoot, "parent.yml"), "includes:\n  - ./tasks.yml\n", "utf8");
+  test.each([
+    ["a bare path", "  - ./tasks.yml\n"],
+    ["a Landofile entry", "  - source: ./tasks.yml\n    kind: landofile\n"],
+    ["a Compose entry", "  - source: ./compose.yml\n    kind: compose\n"],
+    ["an entry without a kind", "  - source: ./tasks.yml\n"],
+  ])("a tooling fragment refuses %s and says what it allows", async (_case, entry) => {
+    // Given a valid entry ahead of the refused one
+    const file = join(appRoot, "parent.yml");
+    await writeFile(join(appRoot, "ok.yml"), "tooling:\n  ok: echo ok\n");
+    await writeFile(file, `includes:\n  - source: ./ok.yml\n    kind: tooling\n    namespace: ok\n${entry}`);
 
     // When the fragment is resolved
-    const error = await failure({ toolingIncludes: { docs: { file: "./parent.yml" } } }, appRoot);
-
-    // Then resolution fails closed with the include error contract
-    expect(error._tag).toBe("LandofileIncludeError");
-    if (error._tag === "LandofileIncludeError") expect(error.kind).toBe("forbidden-field");
-  });
-
-  test("a tooling fragment rejects a nested non-tooling include", async () => {
-    // Given a tooling fragment with a nested Landofile include
-    await writeFile(
-      join(appRoot, "parent.yml"),
-      ["includes:", "  - source: ./tasks.yml", "    kind: landofile", ""].join("\n"),
-      "utf8",
+    const error = await failure(
+      { includes: [{ kind: "tooling", namespace: "docs", source: "./parent.yml" }] },
+      appRoot,
     );
 
-    // When the fragment is resolved
-    const error = await failure({ toolingIncludes: { docs: { file: "./parent.yml" } } }, appRoot);
-
-    // Then resolution fails closed with the include error contract
-    expect(error._tag).toBe("LandofileIncludeError");
-    if (error._tag === "LandofileIncludeError") expect(error.kind).toBe("forbidden-field");
+    // Then the failure points at the entry in the fragment
+    expect(error).toMatchObject({
+      _tag: "LandofileIncludeError",
+      kind: "forbidden-field",
+      file,
+      path: ["includes", 1],
+      remediation: expect.stringContaining("kind: tooling"),
+    });
   });
 
   test.each([
@@ -183,18 +194,21 @@ describe("tooling fragment validation", () => {
     },
   );
 
-  test("a tooling fragment rejects a non-mapping toolingIncludes value", async () => {
-    // Given a tooling fragment whose shorthand include collection is malformed
-    await writeFile(join(appRoot, "parent.yml"), "toolingIncludes: false\n", "utf8");
+  test("a tooling fragment rejects a non-list includes value", async () => {
+    // Given
+    await writeFile(join(appRoot, "parent.yml"), "includes: false\n", "utf8");
 
     // When the fragment is resolved
-    const error = await failure({ toolingIncludes: { docs: { file: "./parent.yml" } } }, appRoot);
+    const error = await failure(
+      { includes: [{ kind: "tooling", namespace: "docs", source: "./parent.yml" }] },
+      appRoot,
+    );
 
     // Then the malformed collection fails instead of disappearing
     expect(error).toMatchObject({
       _tag: "LandofileValidationError",
       file: join(appRoot, "parent.yml"),
-      issues: expect.arrayContaining([expect.objectContaining({ path: ["toolingIncludes"] })]),
+      issues: expect.arrayContaining([expect.objectContaining({ path: ["includes"] })]),
     });
   });
 });

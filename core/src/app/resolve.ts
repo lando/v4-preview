@@ -310,7 +310,7 @@ export const buildAppHandle = Effect.fnUntraced(function* (
  * re-discovering from the host's working directory. Selector precedence is
  * `id > landofile > root > cwd`.
  * Storage list and prune revalidate the selected source before acting. Other
- * file edits, including app agentEnv:false, require re-resolution with the
+ * file edits, including app agentEnv.enabled:false, require re-resolution with the
  * original selector (and an updated shape for object selectors). Exec, deep
  * info, and tooling reuse the captured object even when agentEnv is omitted.
  * Global ConfigService policy and the process emergency veto remain live at

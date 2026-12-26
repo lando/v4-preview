@@ -88,7 +88,7 @@ export const makeTerminalPlanners = <A>(deps: TerminalPlanDeps<A>) => {
   const tokensFor = (value: A): ReadonlyArray<string> => deps.redactionTokens?.(value) ?? [];
   const onJqFailure = (failure: JqExpressionError) => deps.setResultExit(Exit.fail(failure));
 
-  const humanResultWrite = (value: A, proxyDefaultDomain: string | undefined) =>
+  const humanResultWrite = (value: A, routerDefaultDomain: string | undefined) =>
     renderBuiltInHumanResult({
       redaction,
       value,
@@ -97,7 +97,7 @@ export const makeTerminalPlanners = <A>(deps: TerminalPlanDeps<A>) => {
       renderContext: deps.renderContext,
       hostEnv,
       redactionTokens: [...extraTokens, ...tokensFor(value)],
-      proxyDefaultDomain,
+      routerDefaultDomain,
       onRedactor: deps.onRedactor,
     });
 
@@ -190,7 +190,7 @@ export const makeTerminalPlanners = <A>(deps: TerminalPlanDeps<A>) => {
     }
     const write = deps.liveOutput
       ? undefined
-      : yield* humanResultWrite(completed.value, settled.proxyDefaultDomain);
+      : yield* humanResultWrite(completed.value, settled.routerDefaultDomain);
     return { writes: humanResult(settled.rendered, write), exitCode: completed.exitCode };
   });
 

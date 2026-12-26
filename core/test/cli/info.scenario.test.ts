@@ -6,6 +6,7 @@ import { buildInfoSummary, infoApp, renderInfoAppResult } from "@lando/core/cli/
 import { ProviderUnavailableError } from "@lando/core/errors";
 import {
   AbsolutePath,
+  type AppAgentEnvConfig,
   AppId,
   type AppPlan,
   LogSource,
@@ -200,7 +201,7 @@ const runCli = (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> =>
 const makeInfoLayer = (
   state: "running" | "stopped",
   options?: {
-    readonly landofile?: { readonly agentEnv?: boolean };
+    readonly landofile?: { readonly agentEnv?: AppAgentEnvConfig };
     readonly onDiscover?: () => void;
     readonly config?: Layer.Layer<ConfigService>;
     readonly plannedApp?: AppPlan;
@@ -709,11 +710,11 @@ describe("lando info --deep — agent-context env audit", () => {
     }
   });
 
-  test("reports disabled + empty when the app opts out via agentEnv:false", async () => {
+  test("reports disabled + empty when the app opts out via agentEnv.enabled:false", async () => {
     const result = await withAgentEnvOff(undefined, () =>
       Effect.runPromise(
         infoApp({ deep: true }).pipe(
-          Effect.provide(makeInfoLayer("running", { landofile: { agentEnv: false } })),
+          Effect.provide(makeInfoLayer("running", { landofile: { agentEnv: { enabled: false } } })),
         ),
       ),
     );
@@ -733,14 +734,14 @@ describe("lando info --deep — agent-context env audit", () => {
             root: AbsolutePath.make(process.cwd()),
             app: { kind: "user", id: plan.id, root: plan.root },
             landofile: literalLandofile(
-              { name: "test-info", ...(enabled ? {} : { agentEnv: false }) },
+              { name: "test-info", ...(enabled ? {} : { agentEnv: { enabled: false } }) },
               plan.root,
             ),
           },
         ).pipe(
           Effect.provide(
             makeInfoLayer("running", {
-              landofile: { agentEnv: !enabled },
+              landofile: { agentEnv: { enabled: !enabled } },
               onDiscover: () => {
                 discoveries++;
               },

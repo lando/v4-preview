@@ -39,8 +39,11 @@ test("clones mutable defaults separately for every decode", () => {
 test("publishes reachable host defaults without changing decoded values", () => {
   expect(getJsonSchema("GlobalConfig")).toMatchObject({
     properties: {
-      allowLoadOutsideRoot: { allOf: [{ default: false }] },
-      loadMaxFileBytes: { allOf: expect.arrayContaining([expect.objectContaining({ default: 1_048_576 })]) },
+      landofileLoad: {
+        properties: {
+          allowOutsideRoot: { allOf: [{ default: false }] },
+        },
+      },
       telemetry: { allOf: [{ default: { enabled: true } }] },
       notify: {
         properties: {
@@ -52,15 +55,13 @@ test("publishes reachable host defaults without changing decoded values", () => 
     },
   });
   expect(
-    Schema.decodeUnknownSync(GlobalConfig)({ notify: {}, network: { proxy: {}, ca: {} }, proxy: {} }),
+    Schema.decodeUnknownSync(GlobalConfig)({ notify: {}, outboundProxy: {}, tls: { ca: {} }, router: {} }),
   ).toMatchObject({
     telemetry: { enabled: true },
     notify: { enabled: true, thresholdMs: 15_000, commands: [] },
-    network: {
-      proxy: { noProxy: [], injectIntoServices: false },
-      ca: { trustHost: true, certs: [], injectIntoServices: true },
-    },
-    proxy: { defaultDomain: "lndo.site" },
+    outboundProxy: { noProxy: [] },
+    tls: { ca: { trustHost: true, certs: [] } },
+    router: { defaultDomain: "lndo.site", portHelper: true },
   });
 });
 

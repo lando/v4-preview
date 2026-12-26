@@ -35,7 +35,7 @@ test.each(["http", "https"] as const)(
     const result = await Effect.runPromise(
       Effect.result(
         accumulator.add(route({ scheme, filters: [{ kind: "addPrefix", prefix: "/v2" }] }), {
-          path: ["proxy", "web", 0],
+          path: ["services", "web", "routes", 1],
           file: "/app/local.yml",
         }),
       ),
@@ -46,7 +46,7 @@ test.each(["http", "https"] as const)(
     expect(result.failure).toBeInstanceOf(RouteInputError);
     expect(result.failure).toMatchObject({
       file: "/app/local.yml",
-      path: ["proxy", "web", 0],
+      path: ["services", "web", "routes", 1],
       otherPath: ["services", "web", "routes", 0],
       otherFile: "/app/base.yml",
     });

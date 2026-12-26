@@ -1504,7 +1504,7 @@ export const acquireScratchAppWithPlan = Effect.fn("ScratchAppService.acquireScr
  * Read and decode the rendered Landofile at a scratch instance's root.
  *
  * Exec surfaces (`apps:scratch:run`) use this to honor Landofile-level
- * policy such as the `agentEnv: false` forwarding opt-out; the plan cache
+ * policy such as the `agentEnv: { enabled: false }` forwarding opt-out; the plan cache
  * intentionally does not carry those fields. Core-private: keeps the
  * rendered-Landofile coupling inside the scratch module.
  */

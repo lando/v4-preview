@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-writer";
 import { installEngineComposition } from "@lando/engine/composition";
+import { renderGlobalDist } from "@lando/engine/global-app/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { Effect } from "effect";
 import { runCli } from "../../src/cli/run.ts";
@@ -411,6 +412,13 @@ test("the managed global Landofile needs explicit approval at its own root", asy
     expect(await invoke(global, "app:trust")).toMatchObject({ code: 0 });
     expect(await invoke(root, validate)).toMatchObject({ code: 0, output: { result: { valid: true } } });
     expect(await Bun.file(marker).text()).toBe("read\nread\n");
+
+    // A generated file from before a config key was renamed no longer loads as written.
+    const olderDist = renderGlobalDist({
+      mailpit: { type: "compose", image: "mailpit", routes: ["mailpit.{{ proxy.defaultDomain }}"] },
+    });
+    await Bun.write(join(global, ".lando.dist.yml"), olderDist);
+    expect(await invoke(global, "app:trust")).toMatchObject({ code: 0 });
   } finally {
     await rm(root, { recursive: true, force: true });
   }

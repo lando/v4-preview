@@ -8,7 +8,7 @@ import type { EventError } from "@lando/sdk/errors";
 import { LandoEvent as LandoEventSchema } from "@lando/sdk/events";
 import type { CommandWarning } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
-import { ConfigService, type EventFor, EventService, type LandoEvent } from "@lando/sdk/services";
+import { type EventFor, EventService, type LandoEvent } from "@lando/sdk/services";
 import {
   Cause,
   Context,
@@ -48,7 +48,7 @@ import {
 
 const DEFAULT_HISTORY_CAP = 64;
 /** Room each live subscription has for events its consumer has not taken yet. */
-export const DEFAULT_DELIVERY_QUEUE_CAPACITY = 64;
+const DEFAULT_QUEUE_CAPACITY = 64;
 const EMPTY_HISTORY: ReadonlyArray<LandoEvent> = Object.freeze([]);
 
 type EventServiceConfig = EventDeliveryState & {
@@ -286,7 +286,7 @@ const makeEventService = (
 export const layerWith = (
   historyCap = DEFAULT_HISTORY_CAP,
   instrumentation: EventServiceInstrumentation = {},
-  deliveryQueueCapacity = DEFAULT_DELIVERY_QUEUE_CAPACITY,
+  queueCapacity = DEFAULT_QUEUE_CAPACITY,
 ): Layer.Layer<EventService | EventDispatchControl | EventDeliveryMetrics, never, never> =>
   Layer.unwrap(
     Effect.gen(function* () {
@@ -314,7 +314,7 @@ export const layerWith = (
             subscribers,
             queueSubscribers,
             historySubscribers,
-            deliveryQueueCapacity,
+            queueCapacity,
             history,
             historyCap,
             droppedEvents,
@@ -334,28 +334,13 @@ export const layerWith = (
         snapshot: Ref.get(droppedEvents).pipe(
           Effect.map(
             (droppedEvents): EventDeliveryMetricsSnapshot => ({
-              capacity: deliveryQueueCapacity,
+              capacity: queueCapacity,
               droppedEvents,
             }),
           ),
         ),
       });
       return Layer.mergeAll(events, control, metrics);
-    }),
-  );
-
-export const layerRuntimeWithConfig = (
-  deliveryQueueCapacity?: number,
-): Layer.Layer<EventService | EventDispatchControl | EventDeliveryMetrics, never, ConfigService> =>
-  Layer.unwrap(
-    Effect.gen(function* () {
-      const config = yield* ConfigService;
-      const eventConfig = yield* config.get("events");
-      return layerWith(
-        DEFAULT_HISTORY_CAP,
-        {},
-        deliveryQueueCapacity ?? eventConfig?.deliveryQueueCapacity ?? DEFAULT_DELIVERY_QUEUE_CAPACITY,
-      );
     }),
   );
 

@@ -102,7 +102,7 @@ export const checkAuthoredAuthority = Effect.fnUntraced(function* (
     return yield* refuseAuthority("Shell variables in tooling defaults need an explicit non-host service.");
   const document = authoredDocumentFrom(value, { file, layer: "canonical", path: [] });
   yield* refuseHostAccess(root, document, yield* hostItems(root, document));
-  if (["includes", "include", "toolingIncludes"].some((key) => Object.hasOwn(value, key)))
+  if (Object.hasOwn(value, "includes"))
     return yield* refuseAuthority(
       "An authored include in the Lando part requires inspection of the included files.",
     );

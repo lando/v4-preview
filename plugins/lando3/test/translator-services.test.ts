@@ -229,7 +229,7 @@ test("flattens a raw service when nested Compose fields are authored", async () 
           command: ["nginx"],
           ports: ["8080:80"],
           user: "www-data",
-          certs: true,
+          tls: { cert: true },
         },
       },
     },

@@ -176,7 +176,7 @@ tooling:
       </Step>
       <Step name="disable-without-refresh">
         <Run command="lando app:config unset commandAliases.custom" />
-        <Run command={`lando app:config set commandAliases.disabled "[version]" --type yaml`} />
+        <Run command={`lando app:config set commandAliases.excludes "[version]" --type yaml`} />
         <Verify command="lando version --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\"UnknownCommandError\"" } }} />
       </Step>
     </Hidden>

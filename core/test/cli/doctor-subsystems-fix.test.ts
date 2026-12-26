@@ -40,7 +40,7 @@ test("doctor --fix skips idle global router and sidecar readiness", async () => 
     ensureReady: Effect.die("must not launch"),
   };
   const result = await Effect.runPromise(
-    subsystemDoctor({ fix: true, sshAgent: { globalConfig: { sshAgent: { sidecar: true } } } }).pipe(
+    subsystemDoctor({ fix: true, sshAgent: { globalConfig: { sshAgent: { mode: "managed" } } } }).pipe(
       Effect.provideService(
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
@@ -107,8 +107,7 @@ for (const fix of [false, true])
         new ProxyError({
           message: "Router service missing is not installed.",
           proxyId: "missing",
-          remediation:
-            "Install a RouterService plugin or configure `defaultRouterService` to an installed id.",
+          remediation: "Install a RouterService plugin or configure `defaultRouter` to an installed id.",
         }),
       );
 

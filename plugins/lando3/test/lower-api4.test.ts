@@ -32,7 +32,13 @@ describe("API-4 service lowering", () => {
     // Then
     expect(result).toEqual({
       claims: [["api"], ["image"], ["command", 0], ["command", 1], ["certs"], ["app-mount"]],
-      patch: { type: "lando", image: service.image, command: service.command, appMount: false, certs: false },
+      patch: {
+        type: "lando",
+        image: service.image,
+        command: service.command,
+        appMount: false,
+        tls: { cert: false },
+      },
       diagnostics: [],
     });
   });
@@ -232,16 +238,20 @@ describe("API-4 service lowering", () => {
       { kind: "published", protocol: "tcp", port: 80, publication: {} },
     ]);
     expect(result.patch.ports ?? []).toEqual([]);
-    expect(result.patch.certs).toBe(true);
+    expect(result.patch.tls).toEqual({ cert: true });
     expect(paths(result, "rewritten")).toEqual([path("ports")]);
   });
-  test.each([false, "custom.crt", { cert: "custom.crt", key: "custom.key" }] as const)(
-    "keeps an authored certs value (%j) over a translated HTTPS publication",
-    (certs) => {
-      const result = lowerApi4Service({ certs, ports: ["8443/https"] }, ctx);
-      expect(result.patch.certs).toEqual(certs);
-    },
-  );
+  test.each([
+    [false, false],
+    ["certs/custom.crt", { file: "certs/custom.crt", key: "certs/cert.key" }],
+    [
+      { cert: "custom.crt", key: "custom.key" },
+      { file: "custom.crt", key: "custom.key" },
+    ],
+  ])("keeps an authored certs value (%j) over a translated HTTPS publication", (certs, cert) => {
+    const result = lowerApi4Service({ certs, ports: ["8443/https"] }, ctx);
+    expect(result.patch.tls).toEqual({ cert });
+  });
   test("converts healthcheck timing and preserves its user", () => {
     const result = lowerApi4Service(
       { healthcheck: { command: "true", user: "root", retry: 100, delay: 1000 } },
@@ -261,7 +271,7 @@ describe("API-4 service lowering", () => {
   });
   test("canonicalizes CA aliases when cas is supplied", () => {
     const result = lowerApi4Service({ security: { cas: ["./ca.pem"] } }, ctx);
-    expect(result.patch.security).toEqual({ ca: ["./ca.pem"] });
+    expect(result.patch.tls).toEqual({ ca: { certs: ["./ca.pem"] } });
     expect(paths(result, "rewritten")).toEqual([path("security", "cas")]);
   });
   test("rejects tagged commands and CA entries without reading references", () => {
@@ -275,7 +285,7 @@ describe("API-4 service lowering", () => {
       path("entrypoint"),
       path("security", "ca", 1),
     ]);
-    expect(result.patch.security).toEqual({ ca: ["./ca.pem"] });
+    expect(result.patch.tls).toEqual({ ca: { certs: ["./ca.pem"] } });
     expect(result.patch.command).toBeUndefined();
     expect(result.blocked).toBe(true);
   });
@@ -333,7 +343,7 @@ describe("API-4 service lowering", () => {
       environment: { A: "x=y" },
       volumes: ["data:/data"],
       networks: ["default"],
-      certs: { cert: "cert.pem", key: "key.pem" },
+      tls: { cert: { file: "cert.pem", key: "key.pem" } },
       ports: ["8080:80"],
     });
     expect(() => Schema.decodeUnknownSync(ServiceConfig)(result.patch)).not.toThrow();

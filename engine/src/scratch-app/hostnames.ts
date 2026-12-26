@@ -10,7 +10,7 @@ import {
 } from "@lando/sdk/schema";
 import type { ScratchAcquireInput } from "@lando/sdk/services";
 import { Effect } from "effect";
-import { resolveProxyDefaultDomain } from "../config/proxy-default-domain.ts";
+import { resolveRouterDefaultDomain } from "../config/router-default-domain.ts";
 import { refreshRouteHostnameEnv } from "../planner/route-hostname-env.ts";
 import { dedupeCertificateNames } from "../services/service-certs.ts";
 
@@ -20,11 +20,11 @@ const DNS_HOSTNAME_LIMIT = 253;
 export const suffixScratchHostname = (
   hostname: string,
   scratchId: string,
-  proxyDefaultDomain: string,
+  routerDefaultDomain: string,
 ): string | undefined => {
   const labels = hostname.split(".");
   const lowerHost = hostname.toLowerCase();
-  const domain = proxyDefaultDomain.toLowerCase();
+  const domain = routerDefaultDomain.toLowerCase();
   const domainLabels =
     lowerHost === domain || lowerHost.endsWith(`.${domain}`) ? domain.split(".").length : 2;
   const targetIndex = labels.length - domainLabels - 1;
@@ -81,7 +81,7 @@ export const applyScratchHostnames = Effect.fnUntraced(function* <P extends AppP
   input: Pick<ScratchAcquireInput, "noHostnameSuffix" | "hostnames">,
 ) {
   if (input.noHostnameSuffix === true || plan.routes.length === 0) return plan;
-  const domain = yield* resolveProxyDefaultDomain;
+  const domain = yield* resolveRouterDefaultDomain;
   const preserved = new Set(input.hostnames);
   const sources = new Map<string, string>();
   const routes: RoutePlan[] = [];

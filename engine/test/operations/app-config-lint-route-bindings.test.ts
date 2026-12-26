@@ -168,7 +168,11 @@ test("accumulates proxy binding failures without endpoint or missing-service cas
       emitYamlDocument({
         name: "binding",
         services: {
-          web: { type: "compose", image: "alpine:3", routes: ["web.lndo.site"] },
+          web: {
+            type: "compose",
+            image: "alpine:3",
+            routes: ["web.lndo.site", "alias.lndo.site", { hostname: "second.lndo.site", endpoint: "admin" }],
+          },
           broken: {
             type: "compose",
             image: "alpine:3",
@@ -177,7 +181,6 @@ test("accumulates proxy binding failures without endpoint or missing-service cas
           },
           unavailable: { type: "unknown-service", routes: ["unknown.lndo.site"] },
         },
-        proxy: { web: ["proxy.lndo.site", { hostname: "second.lndo.site", endpoint: "admin" }] },
       }),
     );
     // When
@@ -189,8 +192,8 @@ test("accumulates proxy binding failures without endpoint or missing-service cas
       result.violations.filter(({ rule }) => rule === "landofile.route").map(({ path }) => path),
     ).toEqual([
       ["services", "web", "routes", 0],
-      ["proxy", "web", 0],
-      ["proxy", "web", 1],
+      ["services", "web", "routes", 1],
+      ["services", "web", "routes", 2],
     ]);
     expect(result.violations.filter(({ rule }) => rule === "landofile.service")).toHaveLength(2);
   } finally {
@@ -244,26 +247,24 @@ test("reports only effective UDP conflicts with their original overlay indexes",
             type: "compose",
             image: "alpine:3",
             endpoints: ["udp:9000"],
-            routes: ["clear.lndo.site:9000"],
+            routes: [
+              { hostname: "replace.lndo.site", endpoint: 9000 },
+              { hostname: "conflict.lndo.site", endpoint: 9000, scheme: "both" },
+            ],
           },
-        },
-        proxy: {
-          web: [
-            { hostname: "replace.lndo.site", endpoint: 9000 },
-            { hostname: "conflict.lndo.site", endpoint: 9000, scheme: "both" },
-          ],
         },
       }),
     );
     await writeFile(
       overlay,
       emitYamlDocument({
-        services: { web: { routes: [] } },
-        proxy: {
-          web: [
-            { hostname: "replace.lndo.site", endpoint: 8080 },
-            { hostname: "another.lndo.site", endpoint: 9000 },
-          ],
+        services: {
+          web: {
+            routes: [
+              { hostname: "replace.lndo.site", endpoint: 8080 },
+              { hostname: "another.lndo.site", endpoint: 9000 },
+            ],
+          },
         },
       }),
     );
@@ -271,8 +272,14 @@ test("reports only effective UDP conflicts with their original overlay indexes",
       appConfigLint({ cwd: root }).pipe(Effect.provide(PluginRegistryLayer.layer)),
     );
     expect(result.violations).toMatchObject([
-      { reason: "route-endpoint-protocol-conflict", source: { file: base, path: ["proxy", "web", 1] } },
-      { reason: "route-endpoint-protocol-conflict", source: { file: overlay, path: ["proxy", "web", 1] } },
+      {
+        reason: "route-endpoint-protocol-conflict",
+        source: { file: base, path: ["services", "web", "routes", 1] },
+      },
+      {
+        reason: "route-endpoint-protocol-conflict",
+        source: { file: overlay, path: ["services", "web", "routes", 1] },
+      },
     ]);
   } finally {
     await rm(root, { recursive: true, force: true });

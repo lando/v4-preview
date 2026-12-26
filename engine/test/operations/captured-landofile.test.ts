@@ -72,7 +72,7 @@ const fixture = (
   let loads = 0;
   let live: LandofileShape = {
     name: "captured",
-    agentEnv: false,
+    agentEnv: { enabled: false },
     tooling: { probe: { service: "web", cmd: "echo {{ app.name }}" } },
   };
   let failure: LandofileParseError | undefined;
@@ -209,7 +209,7 @@ for (const [name, invoke] of Object.entries(operations)) {
         expect(f.loads()).toBe(2);
         f.setLive({
           name: "captured",
-          agentEnv: true,
+          agentEnv: { enabled: true },
           tooling: { probe: { service: "web", cmd: "echo fresh" } },
         });
         yield* invoke();

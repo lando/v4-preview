@@ -312,13 +312,13 @@ describe("go service type — scenario: minimal HTTP server + lando go version t
   test.each([false, true])("resolved tooling targets retain captured policy enabled=%s", async (enabled) => {
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "myapp",
-      agentEnv: !enabled,
+      agentEnv: { enabled: !enabled },
       services: { web: { type: "go:1.22" } },
       tooling: { go: { service: "web", cmd: "go" } },
     });
     const capturedLandofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "myapp",
-      ...(enabled ? {} : { agentEnv: false }),
+      ...(enabled ? {} : { agentEnv: { enabled: false } }),
       services: { web: { type: "go:1.22" } },
       tooling: { go: { service: "web", cmd: "go" } },
     });

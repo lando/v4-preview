@@ -13,7 +13,7 @@ export class SshAgentUnavailableError extends Schema.TaggedError<SshAgentUnavail
   "SshAgentUnavailableError",
   {
     message: Schema.String,
-    mode: Schema.Literals(["sidecar", "host"]),
+    mode: Schema.Literals(["managed", "host"]),
     reason: Schema.Literals([
       "host-agent-not-found",
       "socket-missing",

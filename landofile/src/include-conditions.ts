@@ -13,7 +13,7 @@ import {
 import { decideAuthoredValue } from "@lando/sdk/landofile/execution-sites";
 import { LandofileShape } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
-import { authoredSiteId } from "./compiled-sites.ts";
+import { authoredSiteId, consumeSites } from "./compiled-sites.ts";
 import { recordExpressionEnvironment } from "./environment-dependencies.ts";
 import { conditionPath, hasIncludeConditions, withoutIncludeCondition } from "./include-condition-shape.ts";
 import type { ResolveLandofileIncludesOptions } from "./include-context.ts";
@@ -29,6 +29,7 @@ import {
 import { type LandofileLoadScope, materializeLandofileLayer } from "./pipeline/materialize.ts";
 import { type AuthoredDocument, type AuthoredOrigin, normalizeReferencedFiles } from "./provenance.ts";
 import { routeUrlSiteError } from "./route-url-expression.ts";
+import { toolingIncludeIdentity } from "./tooling-include-source-roots.ts";
 import { unsupportedSecretReferenceError } from "./unsupported-secret-reference.ts";
 
 export interface IncludeMaterializationContext {
@@ -39,60 +40,33 @@ export interface IncludeMaterializationContext {
 }
 
 interface ConditionTarget {
-  readonly key: "includes" | "toolingIncludes" | "variants";
-  readonly part: string | number;
+  readonly key: "includes" | "variants";
+  readonly part: number;
   readonly value: unknown;
 }
 
 const includeCandidates = (source: AuthoredDocument) => {
-  const document = source.value;
+  const { includes } = source.value;
   const origins = source.provenance.origins;
+  const node = origins.children.get("includes");
   const projection = mergeValuesWithOrigins(
     LandofileShape,
     withValueOrigins({}, () => origins.source),
     {
-      value: Object.fromEntries(
-        ["includes", "toolingIncludes"].flatMap((key) =>
-          Object.hasOwn(document, key) ? [[key, document[key]]] : [],
-        ),
-      ),
-      origins: {
-        ...origins,
-        children: new Map(
-          (["includes", "toolingIncludes"] as const).flatMap((key) => {
-            const node = origins.children.get(key);
-            return node === undefined ? [] : [[key, node] as const];
-          }),
-        ),
-      },
+      value: { includes },
+      origins: { ...origins, children: new Map(node === undefined ? [] : [["includes", node]]) },
     },
   );
-  const projected = isPlainRecord(projection.value) ? projection.value : {};
-  const targets = [
-    ...(Array.isArray(projected.includes)
-      ? projected.includes.map((value: unknown, index) => ({
-          key: "includes" as const,
-          part: index,
-          value,
-        }))
-      : []),
-    ...(isPlainRecord(projected.toolingIncludes)
-      ? Object.entries(projected.toolingIncludes).map(([part, value]) => ({
-          key: "toolingIncludes" as const,
-          part,
-          value,
-        }))
-      : []),
-  ];
+  const projected = isPlainRecord(projection.value) ? projection.value.includes : undefined;
+  const entries: readonly unknown[] = Array.isArray(projected) ? projected : [];
   const candidates: AuthoredDocument = {
-    value: {
-      ...document,
-      ...(projected.includes === undefined ? {} : { includes: projected.includes }),
-      ...(projected.toolingIncludes === undefined ? {} : { toolingIncludes: projected.toolingIncludes }),
-    },
+    value: { ...source.value, ...(projected === undefined ? {} : { includes: projected }) },
     provenance: { ...source.provenance, origins: projection.origins },
   };
-  return { targets, candidates, projected };
+  return {
+    targets: entries.map((value, part) => ({ key: "includes" as const, part, value })),
+    candidates,
+  };
 };
 
 export const materializeConditions = Effect.fnUntraced(function* (
@@ -163,13 +137,45 @@ export const materializeConditions = Effect.fnUntraced(function* (
   return materialized;
 });
 
+/**
+ * Which tooling include an entry names, with recipe and env expressions in its namespace and source
+ * read. A skipped entry reads no files and never fails the load, so text that cannot be read stays as
+ * written and matches nothing.
+ */
+const toolingIdentity = Effect.fnUntraced(function* (
+  entry: unknown,
+  context: IncludeMaterializationContext,
+  origin: AuthoredOrigin,
+) {
+  if (!isPlainRecord(entry) || entry.kind !== "tooling") return undefined;
+  const resolved = yield* resolveLandofileLoadExpressions({
+    value: { namespace: entry.namespace, source: entry.source },
+    source: { ...context.source, sourcePath: origin.file, layer: origin.layer },
+    policy: { ...context.policy, allowFileAccess: false },
+    recorder: createLoadFailureRecorder(),
+    pendingSites: [],
+    environmentRecorder: context.scope.environmentRecorder,
+  });
+  const { env, recipe } = context.scope;
+  const read = consumeSites({
+    document: resolved.value,
+    pendingSites: resolved.pendingSites,
+    context: { env, recipe },
+    scopes: ["recipe", "env"],
+  });
+  const named = Result.isSuccess(read) ? read.success.document : resolved.value;
+  if (!isPlainRecord(named) || typeof named.source !== "string") return undefined;
+  const namespace = typeof named.namespace === "string" ? named.namespace : undefined;
+  return toolingIncludeIdentity({ namespace, source: named.source }, context.source.sourceRoot);
+});
+
 export const materializeIncludeConditions = Effect.fnUntraced(function* (
   source: AuthoredDocument,
   context: IncludeMaterializationContext,
 ) {
   const document = source.value;
   if (!hasIncludeConditions(document)) return source;
-  const { targets, candidates, projected } = includeCandidates(source);
+  const { targets, candidates } = includeCandidates(source);
   if (!targets.some(({ value }) => isPlainRecord(value) && Object.hasOwn(value, "when"))) return source;
   const recorder = context.scope.recorder ?? createLoadFailureRecorder();
   const scope = { ...context.scope, recorder, pendingSites: context.scope.pendingSites ?? [] };
@@ -178,23 +184,20 @@ export const materializeIncludeConditions = Effect.fnUntraced(function* (
   const materializedValue = materialized.value;
   const children = new Map(origins.children);
   const includes: unknown[] = [];
-  const toolingIncludes: Record<string, unknown> = {};
   const includeOrigins = new Map<string | number, ValueOrigins<AuthoredOrigin>>();
-  const toolingOrigins = new Map<string | number, ValueOrigins<AuthoredOrigin>>();
   const dependencies = [...source.provenance.referencedFiles];
   const skipped = new Set<string>();
+  const disabledTooling = new Set<string>();
   for (const target of targets) {
     const node = valueOriginAt(candidates.provenance.origins, [target.key, target.part]);
-    const container = materializedValue[target.key];
-    const entry: unknown = Array.isArray(container)
-      ? container[Number(target.part)]
-      : isPlainRecord(container)
-        ? container[String(target.part)]
-        : target.value;
+    const container = materializedValue.includes;
+    const entry: unknown = Array.isArray(container) ? container[target.part] : target.value;
     const conditional = isPlainRecord(entry) && Object.hasOwn(entry, "when");
     if (conditional && scope.includeMode !== "all") {
       if (entry.when === false) {
         skipped.add(node.source.file);
+        const key = yield* toolingIdentity(entry, context, node.source);
+        if (key !== undefined) disabledTooling.add(key);
         continue;
       }
       if (loadPathBlocked(recorder, node.source)) continue;
@@ -250,30 +253,27 @@ export const materializeIncludeConditions = Effect.fnUntraced(function* (
           }),
         );
     }
-    if (target.key === "includes") {
-      includeOrigins.set(includes.length, acceptedOrigins);
-      includes.push(accepted);
-    } else {
-      toolingOrigins.set(target.part, acceptedOrigins);
-      toolingIncludes[String(target.part)] = accepted;
+    includeOrigins.set(includes.length, acceptedOrigins);
+    includes.push(accepted);
+  }
+  // Entries of one file are siblings: an enabled one keeps the include its disabled sibling names.
+  if (disabledTooling.size > 0)
+    for (const entry of includes) {
+      const key = yield* toolingIdentity(entry, context, origins.source);
+      if (key !== undefined) disabledTooling.delete(key);
     }
-  }
-  const result = { ...materializedValue };
-  if (Array.isArray(projected.includes)) {
-    result.includes = isLandofileOverride(document.includes) ? override(includes) : includes;
-    const node = origins.children.get("includes");
-    if (node !== undefined) children.set("includes", { ...node, children: includeOrigins });
-  }
-  if (isPlainRecord(projected.toolingIncludes)) {
-    result.toolingIncludes = toolingIncludes;
-    const node = origins.children.get("toolingIncludes");
-    if (node !== undefined) children.set("toolingIncludes", { ...node, children: toolingOrigins });
-  }
+  const result: Record<string, unknown> = {
+    ...materializedValue,
+    includes: isLandofileOverride(document.includes) ? override(includes) : includes,
+  };
+  const node = origins.children.get("includes");
+  if (node !== undefined) children.set("includes", { ...node, children: includeOrigins });
   if (context.scope.recorder === undefined) yield* finishLoadStage(context.source.sourcePath, recorder);
   return {
     value: result,
     provenance: {
       ...materialized.provenance,
+      ...(disabledTooling.size === 0 ? {} : { disabledTooling }),
       documents: materialized.provenance.documents.map((document) =>
         skipped.has(document.file) ? { ...document, hasSkippedInclude: true as const } : document,
       ),

@@ -3,7 +3,7 @@ import type { ParsedPendingSite } from "@lando/sdk/schema";
 import type { EnvironmentRecorder } from "./environment-dependencies.ts";
 import type { LoadFailureRecorder } from "./load-failures.ts";
 
-export const PLAN_IDENTITY_EXPRESSION_SCOPES: readonly string[] = ["app", "proxy", "recipe", "env"];
+export const PLAN_IDENTITY_EXPRESSION_SCOPES: readonly string[] = ["app", "router", "recipe", "env"];
 export const PLAN_SERVICE_EXPRESSION_SCOPES: readonly string[] = [
   ...PLAN_IDENTITY_EXPRESSION_SCOPES,
   "services",

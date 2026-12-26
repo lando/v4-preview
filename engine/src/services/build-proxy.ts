@@ -27,10 +27,10 @@ export const resolveBuildProxy = Effect.fnUntraced(function* (
   config: Context.Service.Shape<typeof ConfigService> | undefined,
 ): Effect.fn.Return<BuildProxy> {
   if (config === undefined) return { unreachable: [] };
-  const network = yield* config.get("network");
+  const outboundProxy = yield* config.get("outboundProxy");
   const env = (yield* hostConfigReadPolicy)?.env ?? process.env;
   // Planning already read and reported the CA list; only the proxy matters here.
-  const { proxy } = resolveNetworkTrustPlan({ network }, { ...env, LANDO_NETWORK_CA_CERTS: undefined });
+  const { proxy } = resolveNetworkTrustPlan({ outboundProxy }, { ...env, LANDO_TLS_CA_CERTS: undefined });
   const reachable: { http?: string; https?: string } = {};
   const unreachable = new Set<string>();
   for (const scheme of SCHEMES) {
@@ -55,6 +55,6 @@ export const buildProxyUnreachableWarning = (hosts: readonly string[]): LandoCom
   code: "LANDO_BUILD_PROXY_UNREACHABLE",
   message: `Image builds ran without the configured proxy at ${hosts.join(" and ")}, because a build container cannot be assumed to reach that address.`,
   remediation:
-    "Make the proxy listen on this machine's LAN address or on all interfaces, not only on loopback, then set `network.proxy.http` and `network.proxy.https` to that LAN address. Builds use the address as it is, and Lando gives services one that reaches the same proxy. If builds need no proxy, ignore this warning.",
+    "Make the proxy listen on this machine's LAN address or on all interfaces, not only on loopback, then set `outboundProxy.http` and `outboundProxy.https` to that LAN address. Builds use the address as it is, and Lando gives services one that reaches the same proxy. If builds need no proxy, ignore this warning.",
   context: { proxy: hosts.join(",") },
 });

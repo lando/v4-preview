@@ -67,7 +67,7 @@ test("MCP tool calls under an outer command scope start a fresh provider selecti
       ]),
     },
   ];
-  const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProviderId: "podman" });
+  const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProvider: "podman" });
   const load = Effect.succeed(config);
   const unsupported = (name: string) =>
     Effect.fail(

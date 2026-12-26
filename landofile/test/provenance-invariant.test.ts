@@ -71,10 +71,10 @@ function composeFragmentDocuments(
 ): ReadonlyMap<string, unknown> {
   const fragments = new Map<string, unknown>();
   for (const { file, document } of documents) {
-    const entries = Predicate.isObject(document) ? Reflect.get(document, "include") : undefined;
+    const entries = Predicate.isObject(document) ? Reflect.get(document, "includes") : undefined;
     for (const entry of Array.isArray(entries) ? entries : []) {
-      if (typeof entry !== "string") continue;
-      const fragmentFile = resolve(dirname(file), entry);
+      if (!Predicate.isObject(entry) || Reflect.get(entry, "kind") !== "compose") continue;
+      const fragmentFile = resolve(dirname(file), String(Reflect.get(entry, "source")));
       const fragment = documents.find((candidate) => candidate.file === fragmentFile);
       if (fragment === undefined || !Predicate.isObject(fragment.document)) continue;
       fragments.set(
@@ -118,10 +118,9 @@ function assertProvenance(document: AuthoredDocument, appRoot: string): number {
       typeof authored === "string" &&
       typeof value === "string" &&
       path.length === 3 &&
-      ((path[0] === "includes" &&
-        path[2] === "source" &&
-        authoredValueAt(retained.document, [...source.path.slice(0, -1), "kind"]) === "tooling") ||
-        (path[0] === "toolingIncludes" && path[2] === "file"))
+      path[0] === "includes" &&
+      path[2] === "source" &&
+      authoredValueAt(retained.document, [...source.path.slice(0, -1), "kind"]) === "tooling"
     ) {
       // resolveToolingIncludeSourceRoots may absolutize a tooling file relative
       // to its declaring document, not the root app or the winning outer layer.
@@ -210,13 +209,13 @@ describe("composed Landofile provenance invariant", () => {
     );
     await Bun.write(
       join(root, ".lando.local.yml"),
-      "includes:\n  - source: ./local.yml\n    kind: tooling\n    namespace: local\ntoolingIncludes:\n  shorthand:\n    file: ./shorthand.yml\n",
+      "includes:\n  - source: ./local.yml\n    kind: tooling\n    namespace: local\n  - source: ./shorthand.yml\n    kind: tooling\n    namespace: shorthand\n",
     );
     // When: inspect the post-fold document, before tooling fragments or defaults materialize.
     const { merged } = await Effect.runPromise(composeLandofileRootLayers(root, inputs));
     // Then: no composed entry may borrow the local includes ancestor's provenance.
-    expect(merged.value.includes).toHaveLength(3);
-    expect(assertProvenance(merged, root)).toBeGreaterThanOrEqual(11);
+    expect(merged.value.includes).toHaveLength(4);
+    expect(assertProvenance(merged, root)).toBeGreaterThanOrEqual(13);
   });
 
   test("load/import descendants point at expression sites despite escaped produced text", async () => {

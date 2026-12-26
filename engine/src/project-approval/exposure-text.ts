@@ -137,9 +137,3 @@ export const agentDetail = (
     : "  They can sign as you and read what is encrypted for you, but can't copy the keys.",
   ...(socket === undefined ? [] : [`  This uses the agent at ${text.quoted(socket)}.`]),
 ];
-
-export const routerBindDetail = (text: ApprovalText, address: unknown): ApprovalDetail => [
-  "Open the app to other computers on your network",
-  ...text.lines(`router.bindAddress: ${written(address)}`),
-  "  This has no effect here: only your own Lando config can do it.",
-];

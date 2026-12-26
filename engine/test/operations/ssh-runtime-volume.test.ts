@@ -129,7 +129,7 @@ const listen = async (path: string, agent: "answers" | "silent") => {
 
 test("a real operation leaves agent forwarding open, whatever a preview could establish", async () => {
   const prepared = {
-    sshIntent: { mode: "sidecar" },
+    sshIntent: { mode: "managed" },
     gpgIntent: { forward: false },
     debuggerHost: undefined,
   } as const;
@@ -149,7 +149,7 @@ test("Docker app uses the runtime volume when the global app is realized on Dock
     resolveSshAgentUpstream({
       appId: plan.id,
       provider: ProviderId.make("docker"),
-      intent: { mode: "sidecar" },
+      intent: { mode: "managed" },
     }).pipe(
       Effect.provideService(SshService, ssh),
       Effect.provideService(GlobalAppService, {
@@ -175,7 +175,7 @@ test("global placement failure keeps its reason and remediation in the sidecar e
     resolveSshAgentUpstream({
       appId: plan.id,
       provider: ProviderId.make("docker"),
-      intent: { mode: "sidecar" },
+      intent: { mode: "managed" },
     }).pipe(
       Effect.provideService(SshService, ssh),
       Effect.provideService(GlobalAppService, {
@@ -190,7 +190,7 @@ test("global placement failure keeps its reason and remediation in the sidecar e
     ),
   );
   // Then
-  expect(failure).toMatchObject({ _tag: "SshAgentUnavailableError", mode: "sidecar", remediation });
+  expect(failure).toMatchObject({ _tag: "SshAgentUnavailableError", mode: "managed", remediation });
   expect(failure.message).toContain("Ambiguous global placement.");
 });
 
@@ -209,7 +209,7 @@ test.each(["win32", "linux", "darwin"] as const)(
           plan,
           app,
           capabilities,
-          { mode: "sidecar" },
+          { mode: "managed" },
           { use: Effect.succeed },
         );
         warnings.push(...(yield* events.query("message.warn")));
@@ -252,7 +252,7 @@ test.each([
     await using _server = await listen(socketPath, agent);
     const base = registry(state, []);
     const projected = await runWithPaths(
-      answeringSidecarVolume(plan, { mode: "sidecar" }).pipe(
+      answeringSidecarVolume(plan, { mode: "managed" }).pipe(
         Effect.flatMap((volume) => projectSshAgentOverlay(plan, app, capabilities, volume)),
         Effect.provideService(SshService, {
           ...ssh,
@@ -299,7 +299,7 @@ test("stopped sidecar warns and leaves the app without an overlay", async () => 
         plan,
         app,
         capabilities,
-        { mode: "sidecar" },
+        { mode: "managed" },
         { use: Effect.succeed },
       );
       warnings.push(...(yield* events.query("message.warn")));
@@ -351,7 +351,7 @@ test.each(["docker", "podman", "missing-volume"])(
         resolveSshAgentUpstream({
           appId: plan.id,
           provider: ProviderId.make(provider === "missing-volume" ? "lando" : provider),
-          intent: { mode: "sidecar" },
+          intent: { mode: "managed" },
         }),
       ).pipe(
         Effect.provideService(SshService, {
@@ -386,7 +386,7 @@ test("host-socket path stops waiting when the started sidecar exits", async () =
       resolveSshAgentUpstream({
         appId: plan.id,
         provider: ProviderId.make("docker"),
-        intent: { mode: "sidecar" },
+        intent: { mode: "managed" },
       }),
     ).pipe(
       Effect.provideService(SshService, {
@@ -424,7 +424,7 @@ test("stopped sidecar starts once and forwards after delayed readiness with task
       const events = yield* EventService;
       // When
       const fiber = yield* Effect.forkChild(
-        withStartedSshAgent(plan, app, capabilities, { mode: "sidecar" }, { use: Effect.succeed }),
+        withStartedSshAgent(plan, app, capabilities, { mode: "managed" }, { use: Effect.succeed }),
       );
       yield* TestClock.adjust("2 seconds");
       const overlaid = yield* Fiber.join(fiber);
@@ -488,7 +488,7 @@ test.each([
   const warnings = await Effect.runPromise(
     Effect.gen(function* () {
       const events = yield* EventService;
-      yield* withStartedSshAgent(plan, app, capabilities, { mode: "sidecar" }, { use: Effect.succeed });
+      yield* withStartedSshAgent(plan, app, capabilities, { mode: "managed" }, { use: Effect.succeed });
       return yield* events.query("message.warn");
     }).pipe(
       Effect.provideService(SshService, {

@@ -25,7 +25,7 @@ These are expected and are not vulnerabilities:
 - The documented default credentials for local development services, including databases, MinIO, RabbitMQ, and Meilisearch.
 - Commands and code you authored in a project you trust, such as `build` steps, `tooling`, lifecycle `events`, service commands, and approved host scripts or TypeScript Landofiles. Lando runs them as written.
 - A service or the router listening on an interface or port you chose to bind, such as a service port's `host_ip`, an endpoint's `publication.bindAddress`, or global `router.bindAddress`.
-- Services in a started app requesting signatures through the forwarded SSH agent sidecar, your host SSH agent when `sshAgent.sidecar` is `false`, or your host GPG agent when `gpgAgent.forward` is `true`.
+- Services in a started app requesting signatures through the forwarded SSH agent sidecar, your host SSH agent when `sshAgent.mode` is `host`, or your host GPG agent when `gpgAgent.forward` is `true`.
 - `lando setup` creating a local certificate authority and trusting it on your machine so browsers accept local HTTPS (such as `*.lndo.site` and configured app domains). Pass `--skip-install-ca` if you do not want Lando to modify host trust stores.
 - Shared cache volumes (such as package caches) being visible to other local apps running on the same provider.
 - Unsigned `v4.0.0-dev.N` alpha prerelease binaries, which currently publish `SHA256SUMS` only (see [Alpha install and bug reports](./docs/alpha-install-and-bug-reports.md#installers-and-update-manifests-not-yet-available)).

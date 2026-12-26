@@ -13,7 +13,15 @@ import {
   NotImplementedError,
   StateStoreError,
 } from "@lando/sdk/errors";
-import { ConfigAffectedPaths, GlobalConfigView, validationIssue } from "@lando/sdk/schema";
+import {
+  ConfigAffectedPaths,
+  GlobalConfigView,
+  type ValidationIssuePath,
+  formatValidationIssuePath,
+  parseValidationIssuePath,
+  renamedConfigKey,
+  validationIssue,
+} from "@lando/sdk/schema";
 import { withAdvisoryLockUsing } from "@lando/state-store/lock";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Result, Schema } from "effect";
@@ -32,6 +40,7 @@ import {
   ConfigDescribeResultSchema,
   describeConfigKey,
   isAppOnlyConfigKey,
+  unknownConfigKey,
 } from "../config-write/key-schema.ts";
 import { type ConfigWriteAttempt, configStore, editConfig, mutateConfig } from "../config-write/mutation.ts";
 import { readConfigValue } from "../config-write/selector.ts";
@@ -252,6 +261,28 @@ const hostEventsWriteError = (key: string, file: string): LandofileWriteValidati
     remediation: HOST_EVENTS_HAND_EDIT,
   });
 
+const unknownKeyError = (
+  verb: "set" | "get",
+  {
+    path,
+    unknown: { parent, suggestion },
+  }: {
+    readonly path: ValidationIssuePath;
+    readonly unknown: NonNullable<ReturnType<typeof unknownConfigKey>>;
+  },
+  file: string,
+): LandofileWriteValidationError => {
+  const key = formatValidationIssuePath(path);
+  const parentKey = formatValidationIssuePath(parent);
+  return new LandofileWriteValidationError({
+    message: `Cannot ${verb} ${key}: it is not a config.yml key.`,
+    file,
+    path: key,
+    issues: [validationIssue(path, "Not a config.yml key.", suggestion)],
+    remediation: `${suggestion === undefined ? "" : `${suggestion} `}Run \`lando config describe${parentKey === "" ? "" : ` ${shellArg(parentKey)}`}\` to list the valid keys.`,
+  });
+};
+
 const metaConfigSet = Effect.fnUntraced(function* (
   options: ConfigOptions,
 ): Effect.fn.Return<
@@ -277,9 +308,13 @@ const metaConfigSet = Effect.fnUntraced(function* (
     runSetVerb({
       ...installationDocument(path, attempt),
       key,
-      checkPath: ([root]) => {
+      checkPath: (target) => {
+        const [root] = target;
         if (root === "hostEvents") return hostEventsWriteError(key, path);
-        if (typeof root !== "string" || !isAppOnlyConfigKey(root)) return undefined;
+        const unknown = unknownConfigKey(target);
+        if (unknown === undefined) return undefined;
+        if (typeof root !== "string" || !isAppOnlyConfigKey(root))
+          return unknownKeyError("set", { path: target, unknown }, path);
         return new LandofileWriteValidationError({
           message: `Cannot set ${key} in config.yml.`,
           file: path,
@@ -521,6 +556,10 @@ export const config = Effect.fn("AppOperation.config")(function* (
       : Effect.succeed({});
     return key === undefined ? { raw, format } : yield* select(raw, key);
   }
+  const path = parseValidationIssuePath(key ?? "") ?? [];
+  const unknown = unknownConfigKey(path);
+  if (unknown !== undefined && renamedConfigKey(path) !== undefined)
+    return yield* Effect.fail(unknownKeyError("get", { path, unknown }, options.configPath));
   const stack = yield* configSourceStack(options.configPath, "invocation");
   const decoded = yield* decodeConfigStack(stack, "warn");
   if (Result.isFailure(decoded)) return yield* Effect.fail(decoded.failure);

@@ -102,7 +102,7 @@ export const COMMAND_WARNING_CODES = {
     summary:
       "The configured proxy has a loopback address, which a build container cannot be assumed to reach, so image builds ran without it.",
     remediation:
-      "Make the proxy listen on this machine's LAN address or on all interfaces, and set network.proxy.http and network.proxy.https to that LAN address. It then works for builds and for services.",
+      "Make the proxy listen on this machine's LAN address or on all interfaces, and set outboundProxy.http and outboundProxy.https to that LAN address. It then works for builds and for services.",
     context: { proxy: "Comma-separated host and port of each proxy left out." },
     owner: "@lando/engine",
   },

@@ -279,7 +279,7 @@ test.each([
 });
 
 test.each([
-  "commandAliases:\n  disabled: [doctor]\n",
+  "commandAliases:\n  excludes: [doctor]\n",
   "commandAliases:\n  enabled: false\n",
   "commandAliases:\n  custom:\n    doctor: app:doctor\n",
 ])(
@@ -294,7 +294,7 @@ test.each([
   },
 );
 
-test.each([{ disabled: ["doctor"] }, { enabled: false }])(
+test.each([{ excludes: ["doctor"] }, { enabled: false }])(
   "accepts a script a built-in alias would take once the global policy %j frees the name",
   async (global) => {
     // When
@@ -310,9 +310,9 @@ test("reports the script again when the app's own disabled list replaces the glo
   // When
   const { result } = await lint(
     { "doctor.bun.sh": script },
-    "name: scripts\ncommandAliases:\n  disabled: []\n",
+    "name: scripts\ncommandAliases:\n  excludes: []\n",
     {
-      disabled: ["doctor"],
+      excludes: ["doctor"],
     },
   );
   // Then

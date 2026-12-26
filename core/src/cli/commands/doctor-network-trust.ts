@@ -1,3 +1,4 @@
+import { resolveServiceInherit } from "@lando/http-client/network-trust";
 import { ConfigService } from "@lando/sdk/services";
 import { Effect } from "effect";
 
@@ -12,8 +13,8 @@ export const networkTrustDoctorStatus = Effect.fnUntraced(function* (
   const configService = yield* ConfigService;
   const config = yield* configService.load;
   const proxyUrls: ReadonlyArray<string | undefined> = [
-    config.network?.proxy?.http ?? undefined,
-    config.network?.proxy?.https ?? undefined,
+    config.outboundProxy?.http ?? undefined,
+    config.outboundProxy?.https ?? undefined,
   ];
   const redactionOptions = {
     hostEnv: env,
@@ -21,6 +22,7 @@ export const networkTrustDoctorStatus = Effect.fnUntraced(function* (
   };
   const { redactor } = yield* resolveSecretsRedactor(redactionOptions);
 
+  const inherit = resolveServiceInherit(config.serviceDefaults);
   return yield* resolveSetupNetworkTrust(config, env).pipe(
     Effect.match({
       onFailure: (error): DoctorFinding => {
@@ -37,19 +39,19 @@ export const networkTrustDoctorStatus = Effect.fnUntraced(function* (
           solutions: [{ kind: "manual", description: remediation, command: "lando setup" }],
         });
       },
-      onSuccess: (network): DoctorFinding =>
+      onSuccess: ({ tls, outboundProxy }): DoctorFinding =>
         passCheckNamed({
           name: "network-trust",
           recovery: "manual",
           context: {
-            caConfigured: String(network.ca.certs.length > 0),
-            caCount: String(network.ca.certs.length),
-            caLoaded: String(network.ca.loadedCerts.length),
-            caTrustHost: String(network.ca.trustHost),
-            caInjectIntoServices: String(network.ca.injectIntoServices),
-            proxyConfigured: String(network.proxy.http !== undefined || network.proxy.https !== undefined),
-            proxyInjectIntoServices: String(network.proxy.injectIntoServices),
-            noProxyCount: String(network.proxy.noProxy.length),
+            caConfigured: String(tls.ca.certs.length > 0),
+            caCount: String(tls.ca.certs.length),
+            caLoaded: String(tls.ca.loadedCerts.length),
+            caTrustHost: String(tls.ca.trustHost),
+            caInherit: String(inherit.tlsCa),
+            proxyConfigured: String(outboundProxy.http !== undefined || outboundProxy.https !== undefined),
+            proxyInherit: String(inherit.outboundProxy),
+            noProxyCount: String(outboundProxy.noProxy.length),
           },
         }),
     }),

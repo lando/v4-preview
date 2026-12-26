@@ -123,11 +123,11 @@ describe("resolveCommandNamespace precedence", () => {
   );
 
   test.each([
-    { policy: { disabled: ["version"] }, disabled: true },
-    // A binding wins over `disabled`, even before its target is known.
-    { policy: { disabled: ["version"], custom: { version: "app:hello" } }, disabled: false },
-    // With aliases off, the `disabled` list is moot.
-    { policy: { enabled: false, disabled: ["version"] }, disabled: false },
+    { policy: { excludes: ["version"] }, disabled: true },
+    // A binding wins over `excludes`, even before its target is known.
+    { policy: { excludes: ["version"], custom: { version: "app:hello" } }, disabled: false },
+    // With aliases off, the `excludes` list is moot.
+    { policy: { enabled: false, excludes: ["version"] }, disabled: false },
   ] satisfies ReadonlyArray<{ policy: CommandAliasPolicy; disabled: boolean }>)(
     "aliasDisabledByPolicy($policy) is $disabled, and lookup agrees",
     ({ policy, disabled }) => {
@@ -177,20 +177,20 @@ describe("resolveCommandNamespace alias policy", () => {
       expected: "built-in:app:start:custom",
     },
     {
-      label: "custom wins over disabled",
-      policy: { disabled: ["hi"], custom: { hi: "app:greet" } },
+      label: "custom wins over excludes",
+      policy: { excludes: ["hi"], custom: { hi: "app:greet" } },
       token: "hi",
       expected: "tooling:app:greet:custom",
     },
     {
-      label: "disabled drops a built-in alias",
-      policy: { disabled: ["list"] },
+      label: "excludes drops a built-in alias",
+      policy: { excludes: ["list"] },
       token: "list",
       expected: "alias-disabled",
     },
     {
-      label: "disabled drops a task's own name",
-      policy: { disabled: ["greet"] },
+      label: "excludes drops a task's own name",
+      policy: { excludes: ["greet"] },
       token: "greet",
       expected: "alias-disabled",
     },
@@ -214,7 +214,7 @@ describe("resolveCommandNamespace alias policy", () => {
     },
     ...[
       { enabled: false },
-      { disabled: ["run"] },
+      { excludes: ["run"] },
       { custom: { run: "app:greet" } },
       { custom: { run: "app:greet" }, globalCustom: ["run"] },
     ].map((policy) => ({
@@ -225,7 +225,7 @@ describe("resolveCommandNamespace alias policy", () => {
     })),
     ...[
       { enabled: false },
-      { disabled: ["start"] },
+      { excludes: ["start"] },
       { custom: { start: "app:greet" } },
       { custom: { start: "meta:version" }, globalCustom: ["start"] },
       { enabled: false, custom: { start: "app:greet" } },
@@ -245,7 +245,7 @@ describe("resolveCommandNamespace alias policy", () => {
     expect(lookup(policy, token)).toBe(expected);
   });
 
-  test.each([{ enabled: false }, { disabled: ["hey"] }])(
+  test.each([{ enabled: false }, { excludes: ["hey"] }])(
     "a plugin alias is a disabled alias under %j, as a built-in alias is",
     (policy) => {
       const namespace = resolveCommandNamespace({ builtIns, plugins: [plugin("fx:greet", ["hey"])], policy });
@@ -364,7 +364,7 @@ describe("toolingShadow", () => {
   test.each([
     { label: "a free name", name: "deploy", policy: {} },
     { label: "a reserved name, which is an error instead", name: "init", policy: {} },
-    { label: "a name the app disables", name: "deploy", policy: { disabled: ["deploy"] } },
+    { label: "a name the app disables", name: "deploy", policy: { excludes: ["deploy"] } },
     {
       label: "a built-in alias the app hands to the task",
       name: "version",

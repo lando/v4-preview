@@ -21,7 +21,7 @@ test("authored composition replaces object shorthand before runtime defaults", a
     ),
   );
   // When
-  const merged = foldAuthoredOverlays([lower, higher], lower.origins.source);
+  const merged = foldAuthoredOverlays([lower, higher], lower.origins.source, "/app");
   // Then
   expect(merged.value).toEqual({ services: { web: { appMount: "/new" } } });
 });
@@ -40,7 +40,7 @@ test("composition retains native deletion origins for strict missing-member fail
       { file: "/app/.lando.local.yml", layer: "local" },
     ),
   );
-  const merged = foldAuthoredOverlays([lower, higher], lower.origins.source);
+  const merged = foldAuthoredOverlays([lower, higher], lower.origins.source, "/app");
   // When
   const error = await Effect.runPromise(
     validateLandofile("/app/.lando.yml", merged.value, emptyProvenance(merged.origins)).pipe(Effect.flip),

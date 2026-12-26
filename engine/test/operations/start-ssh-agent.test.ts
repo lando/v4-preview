@@ -101,7 +101,7 @@ for (const [label, caps, reason] of [
   ["a provider lacking agentSocket", {}, "capability-missing"],
   ["sidecar not running", capabilities, "sidecar-not-running"],
 ] as const) {
-  test(`sidecar mode with ${label} starts without the overlay and warns`, async () => {
+  test(`managed mode with ${label} starts without the overlay and warns`, async () => {
     // Given
     const warnings: MessageWarnEvent[] = [];
     // When
@@ -112,7 +112,7 @@ for (const [label, caps, reason] of [
           plan,
           app,
           caps,
-          { mode: "sidecar" },
+          { mode: "managed" },
           { use: Effect.succeed },
         );
         warnings.push(...(yield* events.query("message.warn")));
@@ -243,7 +243,7 @@ test("host mode with no agent fails host-agent-not-found and never spawns a work
   expect(result).toMatchObject({ _tag: "Failure", failure: { reason: "host-agent-not-found" } });
 });
 
-test("sidecar mode uses SshService.getAgentSocket as upstream", async () => {
+test("managed mode uses SshService.getAgentSocket as upstream", async () => {
   // Given
   const root = await mkdtemp(join(tmpdir(), "agent-upstream-"));
   const socketPath = join(root, "agent.sock");
@@ -256,7 +256,7 @@ test("sidecar mode uses SshService.getAgentSocket as upstream", async () => {
     // When
     const upstream = await run(
       operation
-        .resolveSshAgentUpstream({ appId: plan.id, intent: { mode: "sidecar" }, platform: "linux" })
+        .resolveSshAgentUpstream({ appId: plan.id, intent: { mode: "managed" }, platform: "linux" })
         .pipe(
           Effect.provideService(SshService, {
             id: "sidecar",
@@ -312,7 +312,7 @@ for (const failure of [false, true]) {
   });
 }
 
-test.each(["sidecar", "host"] as const)(
+test.each(["managed", "host"] as const)(
   "%s mode handles relay failure according to its failure policy",
   async (mode) => {
     // Given
@@ -341,8 +341,8 @@ test.each(["sidecar", "host"] as const)(
       ),
     );
     // Then
-    expect(applied).toBe(mode === "sidecar");
-    expect(result._tag).toBe(mode === "sidecar" ? "Success" : "Failure");
+    expect(applied).toBe(mode === "managed");
+    expect(result._tag).toBe(mode === "managed" ? "Success" : "Failure");
   },
 );
 

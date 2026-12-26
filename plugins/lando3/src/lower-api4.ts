@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import { encodeExpressionLiteral } from "@lando/sdk/expressions";
 import { isLegacyTagged } from "@lando/sdk/landofile";
 import { type ConfigTranslateDiagnostic, isValidImageReference } from "@lando/sdk/schema";
@@ -34,6 +35,14 @@ const looksLikeDockerfilePath = (value: string): boolean =>
   value.startsWith("/") ||
   /(?:^|\/)Dockerfile(?:\.[^/]+)?$/u.test(value) ||
   (!isValidImageReference(value) && /(?:^|\/)[^/]+\.dockerfile$/iu.test(value));
+
+/** Lando 3 read a bare `certs` path as the certificate and looked for `cert.key` beside it. */
+const lowerCerts = (certs: unknown): unknown => {
+  if (typeof certs === "string") return { file: certs, key: posix.join(posix.dirname(certs), "cert.key") };
+  if (!hasPlainObjectPrototype(certs)) return certs;
+  const { cert: file, ...rest } = certs;
+  return { ...(file === undefined ? {} : { file }), ...rest };
+};
 
 /** Pure API-4 authoring translation; sibling lowerers own hooks and Compose overrides. */
 export const lowerApi4Service = (
@@ -167,9 +176,11 @@ export const lowerApi4Service = (
       );
     } else if (value !== undefined) patch[key] = value;
   }
-  for (const key of ["user", "hostnames", "certs", "volumes", "networks"]) {
+  for (const key of ["user", "hostnames", "volumes", "networks"]) {
     if (service[key] !== undefined) patch[key] = cursor.mapTo([key]);
   }
+  const tls: { cert?: unknown; ca?: { readonly certs: readonly unknown[] } } = {};
+  if (service.certs !== undefined) tls.cert = lowerCerts(cursor.mapTo(["certs"]));
   if (service.working_dir !== undefined) {
     cursor.take(["working_dir"]);
     patch.working_dir = service.working_dir;
@@ -228,7 +239,7 @@ export const lowerApi4Service = (
         else ca.push(item);
       });
     }
-    patch.security = { ca };
+    tls.ca = { certs: ca };
   }
   if (hasPlainObjectPrototype(service.packages)) {
     cursor.take(["packages"]);
@@ -267,11 +278,10 @@ export const lowerApi4Service = (
     // A translated HTTPS publication means the app serves TLS on that listener.
     // Ask for a generated leaf unless the author already decided `certs`, so the
     // router can verify the backend instead of rejecting a self-signed listener.
-    if (patch.certs === undefined && endpoints.some((entry) => entry.protocol === "https")) {
-      patch.certs = true;
-    }
+    if (tls.cert === undefined && endpoints.some((entry) => entry.protocol === "https")) tls.cert = true;
     rewrite(["ports"]);
   }
+  if (Object.keys(tls).length > 0) patch.tls = tls;
   if (ports.length > 0) patch.ports = ports;
   if (service.moreHttpPorts !== undefined) {
     cursor.acceptNoOp(["moreHttpPorts"]);

@@ -63,7 +63,7 @@ const withResourceSession = async <A, E>(
         userConfRoot: AbsolutePath.make(join(root, "config")),
         userDataRoot: AbsolutePath.make(join(root, "data")),
         userCacheRoot: AbsolutePath.make(join(root, "cache")),
-        defaultProviderId: ProviderId.make(provider.id),
+        defaultProvider: ProviderId.make(provider.id),
       },
       plugins: {
         policy: "bundled-only",

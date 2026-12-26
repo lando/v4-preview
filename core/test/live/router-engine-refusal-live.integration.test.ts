@@ -120,7 +120,7 @@ for (const target of [
         ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("LANDO_"))),
         ...tempPodmanRootEnv(directory, endpoint),
         LANDO_PROVIDER: provider,
-        LANDO_CONFIG__default_provider_id: provider,
+        LANDO_CONFIG__default_provider: provider,
         LANDO_TEST_PODMAN_SOCKET: provider === "podman" ? endpoint : undefined,
         LANDO_TEST_DOCKER_SOCKET: provider === "docker" ? endpoint : undefined,
         LANDO_SCENARIO_E2E_BINARY: resolve(binary),

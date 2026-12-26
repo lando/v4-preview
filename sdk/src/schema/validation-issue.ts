@@ -27,6 +27,7 @@ import {
   unionValueMessage,
 } from "./validation-union.ts";
 
+export { renamedConfigKey } from "./renamed-keys.ts";
 export {
   ConfigSelectorSegment,
   formatValidationIssueLine,
@@ -46,8 +47,8 @@ export const validationIssue = (
 export interface SchemaValidationIssueOptions {
   readonly fallback?: string;
   readonly extraAllowedKeys?: (path: ValidationIssuePath) => readonly string[];
-  /** Disable Landofile-only rename guidance for other document formats. */
-  readonly landofileKeyRenames?: boolean;
+  /** Whose renamed keys to name the replacement for; `landofile` by default. */
+  readonly renamedKeys?: "landofile" | "config" | "none";
   /** The decoded input, used for union selection and JSON-kind classification. */
   readonly input?: unknown;
 }
@@ -243,9 +244,9 @@ export const schemaIssueLeaves = (
 ): ReadonlyArray<SchemaIssueLeaf> =>
   distinctLeaves(
     schemaIssueLeavesInner(issue, path, options).map((leaf) =>
-      options?.landofileKeyRenames === false
+      options?.renamedKeys === "none"
         ? leaf
-        : applyRenamedConfigKey(leaf, valueAt(options?.input, leaf.path)),
+        : applyRenamedConfigKey(leaf, valueAt(options?.input, leaf.path), options?.renamedKeys),
     ),
   ).map(({ cause: _cause, ...leaf }) => leaf);
 

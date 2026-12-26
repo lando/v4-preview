@@ -5,7 +5,7 @@ import { Result, Schema } from "effect";
 const decodeDefault = Schema.decodeUnknownSync(GlobalConfig);
 const decodeStrict = Schema.decodeUnknownSync(GlobalConfig, { onExcessProperty: "error" });
 
-describe("GlobalConfig.proxy.defaultDomain", () => {
+describe("GlobalConfig.router.defaultDomain", () => {
   test.each([
     "x.test:80/a",
     "https://lndo.site",
@@ -16,7 +16,7 @@ describe("GlobalConfig.proxy.defaultDomain", () => {
     "1.2.3.4",
   ])("rejects invalid defaultDomain %j", (defaultDomain) => {
     // Given / When
-    const global = Schema.decodeUnknownResult(GlobalConfig)({ proxy: { defaultDomain } });
+    const global = Schema.decodeUnknownResult(GlobalConfig)({ router: { defaultDomain } });
     const proxy = Schema.decodeUnknownResult(ProxyConfig)({ defaultDomain });
     // Then
     expect(Result.isFailure(global)).toBe(true);
@@ -24,39 +24,39 @@ describe("GlobalConfig.proxy.defaultDomain", () => {
   });
   test.each(["Dev.Example.Test", "lndo.test"])("decodes defaultDomain %s", (defaultDomain) => {
     // Given / When
-    const decoded = decodeDefault({ proxy: { defaultDomain } });
+    const decoded = decodeDefault({ router: { defaultDomain } });
     const proxy = Schema.decodeUnknownSync(ProxyConfig)({ defaultDomain });
 
     // Then
-    expect(decoded.proxy?.defaultDomain).toBe(defaultDomain);
+    expect(decoded.router?.defaultDomain).toBe(defaultDomain);
     expect(proxy.defaultDomain).toBe(defaultDomain);
   });
   test("decodes an explicit defaultDomain", () => {
     // Given / When
-    const decoded = decodeDefault({ proxy: { defaultDomain: "example.test" } });
+    const decoded = decodeDefault({ router: { defaultDomain: "example.test" } });
 
     // Then
-    expect(decoded.proxy?.defaultDomain).toBe("example.test");
+    expect(decoded.router?.defaultDomain).toBe("example.test");
   });
 
-  test("defaults defaultDomain when proxy is present without the key", () => {
+  test("defaults defaultDomain when router is present without the key", () => {
     // Given / When
-    const decoded = decodeDefault({ proxy: {} });
+    const decoded = decodeDefault({ router: {} });
 
     // Then
-    expect(decoded.proxy?.defaultDomain).toBe("lndo.site");
+    expect(decoded.router?.defaultDomain).toBe("lndo.site");
   });
 
-  test("leaves proxy undefined when the key is omitted", () => {
+  test("leaves router undefined when the key is omitted", () => {
     // Given / When
     const decoded = decodeDefault({});
 
     // Then
-    expect(decoded.proxy).toBeUndefined();
+    expect(decoded.router).toBeUndefined();
   });
 
   test("decode(decode(x)) round-trips under default and onExcessProperty error", () => {
-    const inputs = [{}, { proxy: {} }, { proxy: { defaultDomain: "example.test" } }] as const;
+    const inputs = [{}, { router: {} }, { router: { defaultDomain: "example.test" } }] as const;
 
     for (const input of inputs) {
       for (const decode of [decodeDefault, decodeStrict]) {
@@ -65,8 +65,8 @@ describe("GlobalConfig.proxy.defaultDomain", () => {
         // When — second pass must accept the first decode's canonical output
         const twice = decode(once);
         // Then
-        expect(twice.proxy?.defaultDomain).toBe(once.proxy?.defaultDomain);
-        expect(twice.proxy).toEqual(once.proxy);
+        expect(twice.router?.defaultDomain).toBe(once.router?.defaultDomain);
+        expect(twice.router).toEqual(once.router);
       }
     }
   });

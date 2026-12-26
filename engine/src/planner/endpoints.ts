@@ -453,7 +453,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
     );
     if (coveredSecret !== undefined) return yield* coveredSecret;
 
-    const generatedCertificate = draft.normalizedConfig.certs === true;
+    const generatedCertificate = draft.normalizedConfig.tls?.cert === true;
     const tls = { certificate: draft.certs, generated: generatedCertificate };
     const routeRefs: Array<ServicePlan["routes"][number]> = [];
     if (authoredRoutes !== undefined) {
@@ -492,7 +492,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
         if (!Schema.is(RouteHostname)(hostname)) {
           const message = `Default route hostname ${hostname} exceeds the 253-character limit.`;
           const remediation =
-            "Shorten proxy.defaultDomain or author routes for this service with a shorter hostname.";
+            "Shorten router.defaultDomain or author routes for this service with a shorter hostname.";
           return yield* new LandofileValidationError({
             file: input.appRoot,
             message,

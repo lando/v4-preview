@@ -120,7 +120,7 @@ describe("fixture Landofile invalid expectations", () => {
     lintYamlDocument({
       sourcePath: ".lando.yml",
       content:
-        "services:\n  web:\n    image: nginx\n    healthcheck: !reset null\ntoolingIncludes:\n  shared: {}\n",
+        "services:\n  web:\n    image: nginx\n    healthcheck: !reset null\nincludes:\n  - kind: tooling\n",
       cwd: "/app",
       fence: { type: "code" },
       formOverride: "full",
@@ -129,7 +129,7 @@ describe("fixture Landofile invalid expectations", () => {
       diagnostics,
     });
     expect(diagnostics).toHaveLength(1);
-    expect(diagnostics[0]?.message).toStartWith("toolingIncludes.shared.");
+    expect(diagnostics[0]?.message).toStartWith("includes[0].source");
   });
 
   test.each([

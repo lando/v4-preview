@@ -78,7 +78,7 @@ const cases: Readonly<
     [
       ["no expression", "literal", "literal"],
       ["the app name", "{{ app.name }}", "trust-probe"],
-      ["the proxy domain", "{{ proxy.defaultDomain }}", "lndo.site"],
+      ["the router domain", "{{ router.defaultDomain }}", "lndo.site"],
       ["a service port", "{{ services.db.port }}", "5433"],
       ["a service credential", "{{ services.db.creds.user }}", "shopper"],
       ["the user's environment", "{{ env.LANDO_TEST_TRUST }}", "from-env"],
@@ -128,9 +128,10 @@ events:
   "a tooling include": {
     files: {
       ".lando.yml": `name: trust-probe
-toolingIncludes:
-  docs:
-    file: ./tasks.yml
+includes:
+  - source: ./tasks.yml
+    kind: tooling
+    namespace: docs
 ${services}events:
   post-start:
     - task: docs:hosty
@@ -422,7 +423,7 @@ ${services}tooling:
   });
 
   test("trust has nothing to warn about when the error leaves every service resolved", async () => {
-    const route = "proxy:\n  gone:\n    - trust.lndo.site\n";
+    const route = "    routes:\n      - bad_host!\n";
     await write({ ".lando.yml": `name: trust-probe\n${services}${route}${hostStep("echo first")}` });
     expect(await machine().trustWarnings()).toEqual([]);
   });

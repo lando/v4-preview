@@ -8,8 +8,8 @@ export const CommandAliasesShape = Schema.Struct({
   enabled: Schema.optionalKey(Schema.Boolean).annotate({
     description: "Whether top-level command aliases are enabled. Defaults to true.",
   }),
-  disabled: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
-    description: "Top-level alias tokens to disable; canonical command ids remain callable.",
+  excludes: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
+    description: "Built-in and task aliases to leave out; canonical command ids remain callable.",
   }),
   custom: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotate({
     description: "Top-level alias tokens mapped to canonical command ids.",

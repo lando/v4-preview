@@ -144,7 +144,7 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
   const skippedServices = new Map<string, PlannerIssue>();
   for (const site of input.unavailableSites ?? []) {
     const [section, name] = site.path;
-    if ((section !== "services" && section !== "proxy") || typeof name !== "string") continue;
+    if (section !== "services" || typeof name !== "string") continue;
     if (landofile.services?.[ServiceName.make(name)] === undefined) continue;
     const reason: PlannerIssue = {
       path: site.path,

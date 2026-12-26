@@ -979,7 +979,7 @@ describe("lando destroy", () => {
       message: "route removal failed",
       proxyId: "recording",
       remediation:
-        "Install or repair the `recording` router plugin and ensure `defaultRouterService` points at an installed id.",
+        "Install or repair the `recording` router plugin and ensure `defaultRouter` points at an installed id.",
     });
     const harness = makeDestroyLayer({
       providerDestroyEffect: Effect.fail(providerFailure),
@@ -1004,7 +1004,7 @@ describe("lando destroy", () => {
       message: "route removal failed",
       proxyId: "recording",
       remediation:
-        "Install or repair the `recording` router plugin and ensure `defaultRouterService` points at an installed id.",
+        "Install or repair the `recording` router plugin and ensure `defaultRouter` points at an installed id.",
     });
     const harness = makeDestroyLayer({ proxyRemoveEffect: Effect.fail(proxyFailure) });
 

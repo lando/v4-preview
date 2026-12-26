@@ -44,7 +44,7 @@ describe("compiled PHP source behavior", () => {
       composer: "2",
     });
     expect(app?.via).toBeUndefined();
-    expect(app?.routes).toEqual([{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }]);
+    expect(app?.routes).toEqual([{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }]);
     expect(loaded.document.services?.[ServiceName.make("database")]?.type).toBe("mariadb:11.4");
   });
   test("places nginx routes on an edge and leaves FPM without Apache fields", async () => {
@@ -62,7 +62,7 @@ describe("compiled PHP source behavior", () => {
     expect(loaded.document.services?.[ServiceName.make("edge")]).toMatchObject({
       backend: "appserver",
       webroot: ".",
-      routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+      routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
     });
     expect(loaded.document.services?.[ServiceName.make("database")]?.type).toBe("postgres:16");
   });

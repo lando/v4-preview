@@ -76,7 +76,7 @@ interface InvocationOptions {
   readonly user?: string;
   readonly cwd?: string;
   readonly env?: import("@lando/sdk/schema").Environment;
-  readonly agentEnvAllowlist?: ReadonlyArray<string>;
+  readonly agentEnvAllowlist: ReadonlyArray<string>;
   readonly tty?: boolean;
   readonly hostTerminal?: HostTerminal;
   readonly stdinStream?: ToolingInvocation["stdinStream"];
@@ -105,7 +105,7 @@ export const stepInvocation = (
     ...(Object.keys(step.env).length === 0 && options.env === undefined
       ? {}
       : { env: { ...step.env, ...options.env } }),
-    ...(options.agentEnvAllowlist === undefined ? {} : { agentEnvAllowlist: options.agentEnvAllowlist }),
+    agentEnvAllowlist: options.agentEnvAllowlist,
     ...(options.tty === undefined ? {} : { tty: options.tty }),
     ...(options.hostTerminal === undefined ? {} : { hostTerminal: options.hostTerminal }),
     ...(options.stdinStream === undefined ? {} : { stdinStream: options.stdinStream }),

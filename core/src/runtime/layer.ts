@@ -210,7 +210,7 @@ export const prepareRuntime = (
       },
       stderrIsTTY: invocation.io.isTTY === true,
       rendererMode: normalizeLibraryRendererMode(
-        decoded.success.renderer ?? decoded.success.config?.renderer,
+        decoded.success.renderer ?? decoded.success.config?.defaultRenderer,
       ),
       telemetryEnabled: decoded.success.telemetry ?? decoded.success.config?.telemetry?.enabled ?? false,
       pluginDiscovery: pluginPolicy.discovery,

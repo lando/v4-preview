@@ -86,7 +86,7 @@ If the stream ends without an exit status, Lando [reports a failure rather than 
 
 By default the bundled SSH-agent sidecar loads keys from the host `~/.ssh` directory when it exists (`id_rsa`, `id_ed25519`, and the other `ssh-add` defaults). Passphrase-protected keys are skipped. Every service sees the agent at `SSH_AUTH_SOCK=/run/lando/ssh-agent/agent.sock`.
 
-To use your own agent instead (1Password, YubiKey, gpg-agent), set `sshAgent.sidecar: false` in the Landofile or global config. The host agent is forwarded through a per-app relay and signs on the host. See [Use your host SSH agent](../subsystems/ssh-host-agent.mdx).
+To use your own agent instead (1Password, YubiKey, gpg-agent), set `sshAgent.mode: host` in the Landofile or global config. The host agent is forwarded through a per-app relay and signs on the host. See [Use your host SSH agent](../subsystems/ssh-host-agent.mdx).
 
 When a service must hold a key file itself, such as a deploy key for a tool that can't use an agent, deliver it as a [secret file](../config/secret-files.mdx). Set its `uid` and `gid` to the user that runs `ssh` and its `mode` to `0400`, because `ssh` refuses a private key other users can read. Then pass the path with `ssh -i`.
 
@@ -96,7 +96,7 @@ A Landofile `keys:` list is not a canonical key.
 
 ## Host keys
 
-When SSH agent forwarding is active, your services trust the hosts in your host `~/.ssh/known_hosts`. If that path is a regular file, Lando binds it read-only at `/etc/ssh/ssh_known_hosts` in each eligible service, in both sidecar and host-agent modes. Git and Composer can use those trusted hosts without a host-key prompt, including in non-interactive runs and services with `home: false`. OpenSSH also checks the service user's own known hosts, so you can still add hosts there. Lando never copies or rewrites your host file.
+When SSH agent forwarding is active, your services trust the hosts in your host `~/.ssh/known_hosts`. If that path is a regular file, Lando binds it read-only at `/etc/ssh/ssh_known_hosts` in each eligible service, in both managed and host modes. Git and Composer can use those trusted hosts without a host-key prompt, including in non-interactive runs and services with `home: false`. OpenSSH also checks the service user's own known hosts, so you can still add hosts there. Lando never copies or rewrites your host file.
 
 If you create or replace the host file after the app started, run `lando start` from your app directory. Lando recreates the affected service to mount the current file, including after an atomic replacement by `ssh-keygen -R` or a symlink retarget. Appending entries to the existing file keeps the same bind and does not require a restart. If the file disappears or becomes inaccessible, the next start omits the bind. The host file must be readable by the service user; OpenSSH creates it with mode `0644`.
 

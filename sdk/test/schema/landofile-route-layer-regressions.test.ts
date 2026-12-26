@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mergeLandofiles, mergeValues, routeInputObject } from "@lando/sdk/landofile";
 import { RouteObjectInput, ServiceConfig } from "@lando/sdk/schema";
 
-const hostname = "{{ app.name }}.{{ proxy.defaultDomain }}";
+const hostname = "{{ app.name }}.{{ router.defaultDomain }}";
 
 test.each(["bad host", "a..test", "https://a.test", "{{ incomplete", "{{ app.name }} bad.test"])(
   "keeps invalid route text unkeyed: %s",
@@ -44,33 +44,41 @@ test.each([{ baseRoute: "WEB.A.TEST:80" }, { baseRoute: { hostname: "WEB.A.TEST"
 
 test("preserves http when an https overlay matches an inherited both route", () => {
   // Given a two-scheme route and an https-only override.
-  const base = { proxy: { web: [{ hostname: "web.a.test", scheme: "both", endpoint: 80 }] } };
-  const local = { proxy: { web: [{ hostname: "web.a.test", scheme: "https", endpoint: 8080 }] } };
+  const base = { services: { web: { routes: [{ hostname: "web.a.test", scheme: "both", endpoint: 80 }] } } };
+  const local = {
+    services: { web: { routes: [{ hostname: "web.a.test", scheme: "https", endpoint: 8080 }] } },
+  };
   // When the layers merge.
   const result = mergeLandofiles([base, local]);
   // Then the http backend stays inherited.
   expect(result).toEqual({
-    proxy: {
-      web: [
-        { hostname: "web.a.test", scheme: "http", endpoint: 80 },
-        { hostname: "web.a.test", scheme: "https", endpoint: 8080 },
-      ],
+    services: {
+      web: {
+        routes: [
+          { hostname: "web.a.test", scheme: "http", endpoint: 80 },
+          { hostname: "web.a.test", scheme: "https", endpoint: 8080 },
+        ],
+      },
     },
   });
 });
 
 test("preserves same-layer duplicate route groups and never mutates inputs", () => {
-  const base = { proxy: { web: ["a.test", "a.test:80", "b.test"] } };
+  const base = { services: { web: { routes: ["a.test", "a.test:80", "b.test"] } } };
   const local = {
-    proxy: {
-      web: [
-        { hostname: "a.test", endpoint: 8080 },
-        { hostname: "a.test", endpoint: 9090 },
-      ],
+    services: {
+      web: {
+        routes: [
+          { hostname: "a.test", endpoint: 8080 },
+          { hostname: "a.test", endpoint: 9090 },
+        ],
+      },
     },
   };
   const before = structuredClone([base, local]);
-  expect(mergeLandofiles([base, local])).toEqual({ proxy: { web: [...local.proxy.web, "b.test"] } });
+  expect(mergeLandofiles([base, local])).toEqual({
+    services: { web: { routes: [...local.services.web.routes, "b.test"] } },
+  });
   expect([base, local]).toEqual(before);
 });
 

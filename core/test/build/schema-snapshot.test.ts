@@ -209,7 +209,6 @@ describe("schema snapshot", () => {
         "PluginManifest",
         "RecipeManifest",
         "IncludeEntry",
-        "ToolingIncludeShape",
       ]),
     );
   });
