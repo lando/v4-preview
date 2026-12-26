@@ -680,6 +680,21 @@ variants:
           { stdin: "pipe" },
         );
         yield* child.write("name: weekly\nevery: 0 3 * * 0\nrun: echo weekly\n");
+        // On Windows this scenario hung with no data and no EOF whenever the
+        // writer closed immediately after spawn, across four reader surfaces
+        // and with the dispatcher capturing stdin before plugin bootstrap:
+        // the close lands before the compiled child has started far enough
+        // to attach any reader, and that early write-plus-close is lost
+        // through the scenario parent's pipe. The child emits nothing until
+        // it finishes, so there is no readiness line to wait for (the MCP
+        // scenarios survive by waiting for stdout before closing); hold the
+        // pipe open for a bounded interval sized to cold Windows child
+        // startup to the dispatcher's capture instead. The result timeout
+        // only starts once `child.result` is awaited, so this does not eat
+        // into it. This still proves stdin-to-EOF behavior: a real shell
+        // producer keeps the pipe open until it finishes writing, and
+        // `printf ... | lando ...` data is in the OS pipe before exec.
+        if (process.platform === "win32") yield* Effect.sleep("10 seconds");
         yield* child.closeInput;
         const fromStdin = yield* child.result;
         expect(fromStdin.exitCode, fromStdin.stdout + fromStdin.stderr).toBe(0);

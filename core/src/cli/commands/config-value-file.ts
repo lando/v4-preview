@@ -16,13 +16,18 @@ import { stdinTerminalError } from "../command-stdio";
  * `redactValue` set so failures never echo the content back.
  *
  * A `-` value on the real CLI is captured by the dispatcher before plugin
- * bootstrap (`startConfigStdinCapture`), because a producer that writes and
+ * bootstrap (`startConfigStdinCapture`), so a producer that writes and
  * closes immediately (`printf ... | lando app:config:set ... --value-file -`)
- * must not depend on a reader attaching only after bootstrap; on Windows
- * every reader variant attached that late hung with no data and no EOF.
- * Resolution then awaits the captured read, with the same bounded reader,
- * terminal refusal, and error taxonomy as the late read it replaces, which
- * remains the path for injected IO (library, MCP, tests).
+ * is consumed promptly instead of depending on a reader attaching only
+ * after bootstrap. That timing is the right shape, but it is not a proven
+ * Windows fix on its own: the Windows guide scenario still hung with no
+ * data and no EOF when its writer closed immediately after spawn, before
+ * the child reached even this early capture, so the scenario now holds its
+ * pipe open past cold child startup (see the
+ * `set-value-file-stdin` guide case). Resolution awaits the captured read,
+ * with the same bounded reader, terminal refusal, and error taxonomy as
+ * the late read it replaces, which remains the path for injected IO
+ * (library, MCP, tests).
  *
  * Every source is read bounded: at most the 1 MiB cap plus the slack a
  * byte-order mark and one trailing line terminator can add, so a device such
@@ -193,17 +198,19 @@ export interface HostStdinSource {
 
 /**
  * Read descriptor 0 directly. Four reader variants hung identically in the
- * Windows guide scenario, with no data and no EOF, when the reader attached
- * only after plugin bootstrap and the writer had already written and
- * closed: a `Bun.stdin.stream()` reader, the `process.stdin` event adapter,
- * an async descriptor read, and finally a synchronous descriptor read. No
- * bootstrap site claims stdin first that anyone has found (the renderer's
- * key subscription is terminal-only, the interaction service attaches only
- * when a prompt runs, and the IO's stdin getter is guarded at every
- * pre-command site), so the fix is timing, not surface: the dispatcher
- * starts this read before bootstrap (`startConfigStdinCapture`), while the
- * producer pipe is still the invocation's live input, as MCP's reader does
- * relative to its writer. Windows still reads the descriptor synchronously:
+ * Windows guide scenario, with no data and no EOF, when the writer had
+ * written and closed immediately after spawn: a `Bun.stdin.stream()`
+ * reader, the `process.stdin` event adapter, an async descriptor read, and
+ * a synchronous descriptor read, including with the dispatcher's capture
+ * attaching before plugin bootstrap. No bootstrap site claims
+ * stdin first that anyone has found (the renderer's key subscription is
+ * terminal-only, the interaction service attaches only when a prompt runs,
+ * and the IO's stdin getter is guarded at every pre-command site), so the
+ * surface is not the variable; the remaining one is how early the writer
+ * closes relative to child startup, which the scenario now controls by
+ * holding its pipe open. Early capture stays because prompt consumption
+ * is correct regardless, as MCP's reader does relative to its writer.
+ * Windows still reads the descriptor synchronously:
  * a blocking read of the handle cannot spin on a nonblocking `EAGAIN` a
  * Windows pipe never reports. A terminal is refused before any read, so the
  * blocking read only ever waits on a pipe
