@@ -252,7 +252,7 @@ On Windows, Lando can't stop an export while the program reading it has stopped 
 
 ## Watch the database client's output
 
-`db:import`, `db:export`, `db:reset`, and `db:seed` run a database client inside the service, such as `mysql`, `pg_dump`, `sqlcmd`, or `mongorestore`. Whatever that client writes to stderr, such as a warning, a Postgres `NOTICE`, or `mongorestore` progress, appears in your terminal while the command runs, not after it ends. The dump itself and the answers to Lando's own checks, such as the table count it reads before an import, never show up there.
+`db:import`, `db:export`, `db:reset`, and `db:seed` run a database client inside the service, such as `mysql`, `pg_dump`, `sqlcmd`, or `mongorestore`. Whatever that client writes to stderr, such as a warning, a Postgres `NOTICE`, or `mongorestore` progress, appears in your terminal while the command runs, not after it ends. The dump itself and the answers to Lando's own checks, such as whether the database is empty before an import, never show up there.
 
 Scripts and agents get the same output as stream frames. With `--format=ndjson`, every line on stdout is one JSON frame:
 
@@ -386,7 +386,7 @@ lando db:seed --from-app shop
 lando db:seed --from-path ../shop --from-service database
 ```
 
-A dump file works from anywhere on the host, including outside the app root. Seed once: a second `db:seed`, or a seed into a database that already has tables, fails with `SqlSeedStateError`, and its remediation says which case you hit. Lando checks this before it reads the dump file or stdin, so a refused seed of a large dump returns right away. Use `db:import` to load data into a database that's already in use.
+A dump file works from anywhere on the host, including outside the app root. A second `db:seed`, or a seed into a database that [isn't empty](#confirm-destructive-work), fails with `SqlSeedStateError`. Lando checks before it reads the dump file or stdin and checks again before loading it. Use `db:import` to load data into a database that's already in use.
 
 If another service fails after Lando creates the database volume, fix that error and run `lando start` again. You can still use `db:seed` while the database stays fresh and empty. A volume Lando didn't create, or whose creation it couldn't record, isn't eligible.
 
@@ -449,7 +449,12 @@ If Lando couldn't read the version of the data it saved, `lando db:snapshots` ma
 
 ## Confirm destructive work
 
-`db:reset` and `db:restore` ask before they change a database. `db:import` asks when the database has tables, and when Lando can't count them. Importing a file into a database with no tables doesn't ask, because there is no data to replace. `db:export` asks when the file already exists, and `db:snapshots:prune` asks when it found snapshots to delete. Each question names what is lost:
+`db:import` skips the question for a file only when Lando can tell the server database is empty. Dropping the last table may not be enough. If a stored procedure remains, for example, `db:import` still asks and `db:seed` refuses.
+
+- For MySQL and MariaDB, Lando checks for tables, views, stored procedures, functions, and scheduled events that the app's database user can see in the selected database.
+- For Postgres, Lando checks every non-system schema, not just `public`, for tables (including partitioned and foreign tables), views, materialized views, sequences, and routines such as functions and procedures. Objects that belong to extensions don't count.
+
+`db:reset` and `db:restore` ask before they change a database. `db:export` asks when the file already exists, and `db:snapshots:prune` asks when it found snapshots to delete. Each question names what is lost:
 
 ```
 Reset database? This deletes all of its data.
@@ -711,6 +716,74 @@ expect(envelope).toMatchObject({ ok: false, error: { _tag: "SqlDumpNotFoundError
       <Verify file="sandbox-dumps/classic.sql" expect={{ regex: "^/\\*!999999" }} />
       <Verify file="sandbox-dumps/current.sql" expect={{ regex: "^/\\*M!999999" }} />
       <Verify file="sandbox-dumps/production.sql" expect={{ regex: "DEFINER=`produser`" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="mysql-schema-occupancy" layer="e2e" timeout={600000} render={false} reason="A procedure, view, or event alone protects a database from a seed or unconfirmed import. A visible procedure in a different database does not.">
+    <Step name="start">
+      <UseFixture name="sandbox-dumps" />
+      <Run command="lando app:config:set services.database.type mysql:8.4" />
+      <Run command="lando app:config:set services.database.creds.database shop" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="mysql-procedure-only">
+      <Run command="lando mysql -e 'CREATE PROCEDURE order_count() SELECT 17'" />
+      <Verify command="lando db:seed production.sql --service database --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"SqlSeedStateError\".*\"status\":\"fresh\"" } }} />
+      <Verify command="lando db:import production.sql --service database --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"CommandConfirmationError\".*\"reason\":\"non-interactive\"" } }} />
+      <Verify command="lando mysql -N -e 'CALL order_count()'" expect={{ stdout: { regex: "^17\\s*$" } }} />
+      <Verify command="lando db:snapshots --service database --format=json" expect={{ stdout: { regex: "\"snapshots\":\\[\\]" } }} />
+    </Step>
+    <Step name="mysql-empty-despite-visible-sibling">
+      <Run command={`lando exec database -- sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -e "CREATE DATABASE Shop; CREATE PROCEDURE Shop.order_count() SELECT 27; GRANT EXECUTE ON Shop.* TO lando"'`} />
+      <Run command="lando mysql -e 'DROP PROCEDURE order_count'" />
+      <Verify command={`lando mysql -N -e "SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema = 'Shop' AND routine_name = 'order_count'"`} expect={{ stdout: { regex: "^1\\s*$" } }} />
+      <Verify command="lando db:import production.sql --service database --format=json" expect={{ stdout: { regex: "\"ok\":true.*\"recoverySnapshotId\":" } }} />
+      <Verify command="lando mysql -N -e 'CALL shop.order_count()'" expect={{ stdout: { regex: "^2\\s*$" } }} />
+      <Verify command="lando mysql -N -e 'CALL Shop.order_count()'" expect={{ stdout: { regex: "^27\\s*$" } }} />
+    </Step>
+    <Step name="mariadb-view-only">
+      <Run command="lando mariadb -e 'CREATE VIEW order_totals AS SELECT 17 AS total'" />
+      <Verify command="lando db:import production.sql --service legacy --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"CommandConfirmationError\".*\"reason\":\"non-interactive\"" } }} />
+      <Verify command="lando mariadb -N -e 'SELECT total FROM order_totals'" expect={{ stdout: { regex: "^17\\s*$" } }} />
+    </Step>
+    <Step name="mariadb-event-only">
+      <Run command="lando mariadb -e 'DROP VIEW order_totals; CREATE EVENT reminder ON SCHEDULE EVERY 1 DAY DISABLE DO SET @n = 1'" />
+      <Verify command="lando db:seed production.sql --service legacy --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"SqlSeedStateError\".*\"status\":\"fresh\"" } }} />
+      <Run command="lando mariadb -e 'DROP EVENT reminder'" />
+      <Verify command="lando db:seed production.sql --service legacy --format=json" expect={{ stdout: { regex: "\"seedStatus\":\"seeded\"" } }} />
+      <Verify command="lando mariadb -N -e 'CALL order_count()'" expect={{ stdout: { regex: "^2\\s*$" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="postgres-routine-occupancy" layer="e2e" timeout={300000} render={false} reason="An unconfirmed import or seed must not replace a function outside public. Extension routines alone must not block a seed.">
+    <Step name="function-only">
+      <UseFixture name="one-db" />
+      <Run command="lando app:config:set services.database.type postgres:16" />
+      <Run command="lando start" />
+      <Run command={`lando psql -c "CREATE SCHEMA app; CREATE FUNCTION app.sentinel() RETURNS integer LANGUAGE sql AS 'SELECT 1'"`} />
+      <Run command="lando db:export routine.sql" />
+      <Run command={`lando psql -c "CREATE OR REPLACE FUNCTION app.sentinel() RETURNS integer LANGUAGE sql AS 'SELECT 2'"`} />
+      <Verify command="lando db:seed routine.sql --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"SqlSeedStateError\".*\"status\":\"fresh\"" } }} />
+      <Verify command="lando db:import routine.sql --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"CommandConfirmationError\".*\"reason\":\"non-interactive\"" } }} />
+      <Verify command="lando psql -tAc 'SELECT app.sentinel()'" expect={{ stdout: { regex: "^2\\s*$" } }} />
+      <Verify command="lando db:snapshots --format=json" expect={{ stdout: { regex: "\"snapshots\":\\[\\]" } }} />
+    </Step>
+    <Step name="table-only">
+      <Run command="lando psql -c 'DROP FUNCTION app.sentinel(); CREATE TABLE app.orders (id integer)'" />
+      <Verify command="lando db:seed routine.sql --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"SqlSeedStateError\".*\"status\":\"fresh\"" } }} />
+    </Step>
+    <Step name="extension-only">
+      <Run command="lando psql -c 'DROP TABLE app.orders; CREATE EXTENSION hstore WITH SCHEMA public'" />
+      <Verify command="lando db:seed routine.sql --format=json" expect={{ stdout: { regex: "\"seedStatus\":\"seeded\"" } }} />
+      <Verify command="lando psql -tAc 'SELECT app.sentinel()'" expect={{ stdout: { regex: "^1\\s*$" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />

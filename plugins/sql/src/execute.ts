@@ -45,7 +45,13 @@ import {
   registerSqlLiteralCredentials,
 } from "./environment.ts";
 import { ensureExportDestination } from "./export-destination.ts";
-import { type SqlFamily, countCommand, dumpAdjuster, dumpCompleteness } from "./families.ts";
+import {
+  type SqlFamily,
+  countCommand,
+  dumpAdjuster,
+  dumpCompleteness,
+  readinessCommand,
+} from "./families.ts";
 import { publishTree } from "./progress.ts";
 import { pruneQuestion } from "./prune-question.ts";
 import { waitForSqlDatabase } from "./readiness.ts";
@@ -167,7 +173,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
         );
       const waitForDatabase = waitForSqlDatabase(exec, {
         service: target.name,
-        command: countCommand(target.family, creds),
+        command: readinessCommand(target.family, creds),
         env,
       });
       clientRuntime = { creds, env, session, protectedEnvironment, exec, waitForDatabase };
@@ -308,15 +314,13 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
       plan: rawDeps.plan,
       service,
       serviceName: target.name,
-      count: probeCount.pipe(Effect.map(parseCount)),
+      count: probeCount.pipe(Effect.map((stdout) => parseCount(target.family, stdout))),
       failedSeedResetTarget: (store) =>
         rawDeps.failedSeedResetTarget?.(target.name, store) ?? Effect.succeed(undefined),
     });
 
   if (action === "import" && !readsStdin) {
     const count = yield* probeCount;
-    // No tables means no data to lose. A view or routine the count misses is in the recovery
-    // snapshot every import takes first. Any other output than a plain 0 asks.
     if (count.trim() !== "0") yield* rawDeps.confirm(importQuestion(target, input.dump));
   }
   if (action === "reset") yield* rawDeps.confirm(resetQuestion(target));

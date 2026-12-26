@@ -425,15 +425,16 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
         joined.includes("SHOW server_version") ||
         joined.includes("db.version()") ||
         joined.includes("SERVERPROPERTY('ProductVersion')");
-      const isCount =
-        joined.includes("information_schema") ||
+      const isProbe =
+        command.includes("SELECT 1") ||
+        joined.includes("SELECT EXISTS") ||
         joined.includes("COUNT(*)") ||
         joined.includes("db.getCollectionNames().length");
       if (isVersion) {
         execs.push({ command, ...(env === undefined ? {} : { env }) });
         return sqlResult({ exitCode: 0, stdout: options.observedVersion ?? "8.0", stderr: "" });
       }
-      if (isCount) {
+      if (isProbe) {
         return Stream.unwrap(
           Effect.map(
             Effect.sync(() => {
