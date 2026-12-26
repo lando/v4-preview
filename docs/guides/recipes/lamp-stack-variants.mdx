@@ -53,7 +53,7 @@ lando restart
 
 `composer: false` removes the `lando composer` and `lando create-project` tasks. A new `webroot` changes the directory Apache serves; Lando doesn't move your files.
 
-Changing `database` doesn't migrate data. Moving from MariaDB to MySQL is a change of engine, so export what you need first and see [Switch the database engine](../services/switching-databases.mdx). For a newer version of the same engine, see "Change versions" for [MariaDB](../services/mariadb.mdx#change-versions) or [MySQL](../services/mysql.mdx#change-versions). With MySQL, use `lando mysql` in place of `lando mariadb`.
+Moving from MariaDB to MySQL is a change of engine, and Lando doesn't convert data between engines. Export what you need first and see [Switch the database engine](../services/switching-databases.mdx). A newer version of the same engine keeps its data: see "Change versions" for [MariaDB](../services/mariadb.mdx#change-versions) or [MySQL](../services/mysql.mdx#change-versions). With MySQL, use `lando mysql` in place of `lando mariadb`.
 
 [Change recipe options after init](./recipe-options.mdx) covers setting an option for your machine only and what a restart does to containers and data.
 

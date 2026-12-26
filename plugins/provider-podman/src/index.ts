@@ -371,6 +371,7 @@ export const podmanCapabilitiesForPlatform = (
     serializesVolumeCopyUp: true,
     volumeSnapshot: "none",
     dataRootResources: true,
+    volumeSubpath: true,
     serviceFileCopy: "native",
     artifactExport: true,
     artifactImport: true,

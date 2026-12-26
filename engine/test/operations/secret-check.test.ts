@@ -383,7 +383,7 @@ test("a start whose secret file is missing keeps the container under an earlier 
         ...applyOptions,
         api,
         ctx: { providerId: "lando", remediation: "Retry.", env: {} },
-        ensureImage: () => Effect.void,
+        ensureImage: () => Effect.succeed(undefined),
       }),
   });
   expect(failureOf(outcome)).toMatchObject({ _tag: "SecretNotFoundError", secret: "token" });

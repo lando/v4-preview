@@ -21,7 +21,6 @@ import { catalogDatabaseKey } from "../operations/database-convergence/catalog.t
 import { applyAuthoredDependencies } from "../services/authored-dependencies.ts";
 import { composeBuildToArtifact, isComposeBuild } from "../services/compose-build-artifact.ts";
 import { mergeComposeKnobs } from "../services/compose-knobs.ts";
-import { dataVersionProcessWithExtraArgs } from "../services/data-version.ts";
 import type { PreFinalizationServicePlan } from "../services/draft.ts";
 import { applyPreparedService } from "../services/feature.ts";
 import { compileBuildSecrets } from "./authored-build-secrets.ts";
@@ -225,11 +224,6 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
       ...(extraArgsProcess === undefined ? {} : { command: extraArgsProcess.command }),
       mounts: withPhpConfigIdentity(composition.plan.mounts, configSourceInputs, appRoot),
     };
-    const dataVersionProcess = dataVersionProcessWithExtraArgs(
-      composition.dataVersionProcess,
-      composition.plan,
-      extraArgsProcess,
-    );
     const authoredServicePlanWithoutLabels = applyAuthoredDependencies(
       yield* applyAuthoredSqlite(applyAuthoredHealthcheck(processPlan, service), service, appRoot),
       service,
@@ -344,7 +338,6 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
     plannedServiceDrafts.push({
       name,
       ...(extraArgsProcess === undefined ? {} : { extraArgsProcess }),
-      ...(dataVersionProcess === undefined ? {} : { dataVersionProcess }),
       // Recorded before composition is finalized: the author's command, not a
       // catalog default, and not whatever a feature writes afterwards.
       ...(service.command === undefined
@@ -369,6 +362,7 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
         },
         serviceTypeId: serviceType.id,
         identity: serviceType.identity,
+        artifacts: serviceType.artifacts,
         pinnedArtifactTag: resolvedArtifactTag,
       }),
       draft: { ...draft, launcherProjectUser: composition.launcherProjectUser },

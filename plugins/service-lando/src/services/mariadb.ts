@@ -234,13 +234,7 @@ export const mariadbServiceType: ServiceType = {
           },
         },
         logSources: MARIADB_LOG_SOURCES,
-        features: [
-          databaseVersionFeature("mariadb", {
-            id: MARIADB_FEATURE_ID,
-            service: input.service,
-            image: input.service.image ?? DEFAULT_IMAGE,
-          }),
-        ],
+        features: [databaseVersionFeature("mariadb", MARIADB_FEATURE_ID)],
         tooling: mariadbToolingForConnection(ServiceName.make(input.name), {
           family: "mariadb",
           creds,

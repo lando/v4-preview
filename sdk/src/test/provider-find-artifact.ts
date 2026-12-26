@@ -15,7 +15,7 @@ export const checkFindArtifact = Effect.fnUntraced(function* (
   const { artifact } = makeTestServicePlan(fixture.provider);
   if (artifact?.kind !== "ref") return;
   const found = yield* provider
-    .findArtifact(artifact.ref)
+    .findArtifact({ ref: artifact.ref })
     .pipe(providerContractStep("findArtifact succeeds for the fixture's image"));
   yield* requireContract(found?.ref === artifact.ref, "findArtifact finds the image of a container", {
     found,
@@ -25,13 +25,13 @@ export const checkFindArtifact = Effect.fnUntraced(function* (
       .pullArtifact({ ref: artifact.ref, policy: "never" })
       .pipe(providerContractStep("pullArtifact succeeds for an image the runtime has"));
     yield* requireContract(
-      found?.digest === local.digest,
-      "findArtifact reports the digest pullArtifact reports",
+      found?.digest === local.digest && found?.imageId === local.imageId,
+      "findArtifact reports the image pullArtifact reports",
       { found, local },
     );
   }
   const missing = yield* provider
-    .findArtifact("localhost/lando-contract-missing:absent")
+    .findArtifact({ ref: "localhost/lando-contract-missing:absent" })
     .pipe(providerContractStep("findArtifact succeeds for an image the runtime does not have"));
   yield* requireContract(
     missing === undefined,

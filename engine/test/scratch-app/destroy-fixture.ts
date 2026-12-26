@@ -596,6 +596,7 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
         read: () => Stream.empty,
         snapshot: () => Effect.die("unused snapshot"),
         restore: () => Effect.die("unused restore"),
+        upgradeVolume: () => Effect.die("unused upgrade"),
         resolveSnapshot: () => Effect.die("unused resolve"),
         listSnapshots: (filter) =>
           Effect.sync(() => {

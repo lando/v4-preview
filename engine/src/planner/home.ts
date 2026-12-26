@@ -3,15 +3,20 @@
  *
  * A service keeps its home directory across rebuilds only when the planner can
  * say where that home is. The service type declares the identities inside the
- * image it ships; a service that supplies its own `image:` or Compose `build:`
- * is a custom image, so that declaration no longer describes it. When neither
- * the type nor the author names a home for the planned user, no home store is
- * planned rather than guessing a path.
+ * image it ships. An `image:` from the same repository at another tag keeps the
+ * homes that don't depend on the tag; any other image or a Compose `build:`
+ * keeps none. When neither the type nor the author names a home for the planned
+ * user, no home store is planned rather than guessing a path.
  */
 import { LandofileValidationError } from "@lando/sdk/errors";
 import type { ServiceConfig, ServiceHomePlan, ServicePlan, ServiceProjectUser } from "@lando/sdk/schema";
-import { AbsoluteContainerPath, landoServiceHomeStoreName, sameImageReference } from "@lando/sdk/schema";
-import type { ServiceImageIdentity } from "@lando/sdk/services";
+import {
+  AbsoluteContainerPath,
+  canonicalImageRepository,
+  landoServiceHomeStoreName,
+  sameImageReference,
+} from "@lando/sdk/schema";
+import type { ServiceImageIdentity, ServiceType } from "@lando/sdk/services";
 
 import { plannedContainerDestination } from "./storage.ts";
 
@@ -31,6 +36,9 @@ const homeMountKind = (mount: ServicePlan["mounts"][number]): HomeMountKind => {
   }
 };
 
+/** `defaultUser` is absent when only the exact image says which user it runs as. */
+type KnownHomes = Pick<ServiceImageIdentity, "homes"> & Partial<Pick<ServiceImageIdentity, "defaultUser">>;
+
 /** What planning knows about one service's home before the plan is finalized. */
 export interface ServiceHomeIntent {
   /** Service type id. */
@@ -41,6 +49,8 @@ export interface ServiceHomeIntent {
   readonly home?: ServiceConfig["home"];
   /** True when the effective image is custom, so `identity` cannot describe it. */
   readonly customImage?: boolean;
+  /** Homes that still hold on a custom image from the service type's own repository. */
+  readonly repositoryHomes?: KnownHomes;
 }
 
 /**
@@ -60,18 +70,52 @@ export const hasCustomImage = (service: ServiceConfig, pinnedArtifactTag?: strin
   return build !== undefined && "context" in build;
 };
 
+/** The user principal a home is keyed by: the identity without its `:group`. */
+const userPrincipal = (user: string): string => {
+  const separator = user.indexOf(":");
+  return separator === -1 ? user : user.slice(0, separator);
+};
+
+/**
+ * The homes a service type's repository keeps at every tag. Official images
+ * agree on root's home. They don't agree on the account an image runs as, whose
+ * home can also be the versioned install directory, or on an account whose home
+ * Lando prepares for one build (`php` moves `www-data` between Debian and Alpine).
+ */
+const homesAtAnyTag = ({ defaultUser, homes, preparedHomes = [] }: ServiceImageIdentity): KnownHomes => {
+  const runsAsRoot = userPrincipal(defaultUser) === "root";
+  const tagSpecific = new Set([...preparedHomes, ...(runsAsRoot ? [] : [userPrincipal(defaultUser)])]);
+  return {
+    ...(runsAsRoot ? { defaultUser } : {}),
+    homes: Object.fromEntries(Object.entries(homes).filter(([principal]) => !tagSpecific.has(principal))),
+  };
+};
+
+const isOwnRepository = (service: ServiceConfig, ownImages: ReadonlyArray<string>): boolean => {
+  const { build, image } = service;
+  if (image === undefined || (build !== undefined && "context" in build)) return false;
+  const repository = canonicalImageRepository(image);
+  return ownImages.some((own) => canonicalImageRepository(own) === repository);
+};
+
 export const serviceHomeIntent = (input: {
   readonly service: ServiceConfig;
   readonly serviceTypeId: string;
   readonly identity: ServiceImageIdentity | undefined;
+  readonly artifacts?: ServiceType["artifacts"];
   readonly pinnedArtifactTag?: string | undefined;
 }): ServiceHomeIntent => {
   const customImage = hasCustomImage(input.service, input.pinnedArtifactTag);
   const known = customImage ? undefined : input.identity;
+  const ownImages =
+    input.pinnedArtifactTag === undefined ? Object.values(input.artifacts ?? {}) : [input.pinnedArtifactTag];
   return {
     serviceType: input.serviceTypeId,
     customImage,
     ...(known === undefined ? {} : { identity: known }),
+    ...(customImage && input.identity !== undefined && isOwnRepository(input.service, ownImages)
+      ? { repositoryHomes: homesAtAnyTag(input.identity) }
+      : {}),
     ...(input.service.home === undefined ? {} : { home: input.service.home }),
   };
 };
@@ -87,11 +131,8 @@ export const homeIntentForArtifact = (
   return { ...home, customImage: true };
 };
 
-/** The user principal a home is keyed by: the identity without its `:group`. */
-const userPrincipal = (user: string): string => {
-  const separator = user.indexOf(":");
-  return separator === -1 ? user : user.slice(0, separator);
-};
+const knownHomes = (intent: ServiceHomeIntent): KnownHomes | undefined =>
+  intent.customImage ? intent.repositoryHomes : intent.identity;
 
 /**
  * Resolves the home destination for one service. Returns `undefined` when home
@@ -106,11 +147,12 @@ export const resolveHomePath = (input: {
   if (home === false) return undefined;
   if (home?.path !== undefined) return home.path;
 
-  const identity = input.intent.identity;
-  if (identity === undefined || input.intent.customImage) return undefined;
+  const known = knownHomes(input.intent);
+  const user = input.plannedUser ?? known?.defaultUser;
+  if (known === undefined || user === undefined) return undefined;
 
-  const principal = userPrincipal(input.plannedUser ?? identity.defaultUser);
-  return Object.hasOwn(identity.homes, principal) ? identity.homes[principal] : undefined;
+  const principal = userPrincipal(user);
+  return Object.hasOwn(known.homes, principal) ? known.homes[principal] : undefined;
 };
 
 /**
@@ -133,7 +175,7 @@ export const applyServiceHome = (input: {
   readonly projectUser?: ServiceProjectUser;
 }): LandofileValidationError | (ServicePlan & { readonly home: ServiceHomePlan }) => {
   const commandUser = input.projectUser?.name ?? input.servicePlan.user;
-  const user = commandUser ?? (input.intent.customImage ? undefined : input.intent.identity?.defaultUser);
+  const user = commandUser ?? knownHomes(input.intent)?.defaultUser;
   const principal = user === undefined ? undefined : userPrincipal(user);
   const knownUser = principal === undefined ? {} : { user: principal };
   const resolved = resolveHomePath({

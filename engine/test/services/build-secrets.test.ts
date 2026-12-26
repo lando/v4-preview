@@ -122,7 +122,7 @@ const setup = (options: { readonly resolver?: boolean; readonly pulls?: boolean 
             Effect.succeed({ providerId, ref, digest: `sha256:${"a".repeat(64)}` }),
         }
       : {}),
-    findArtifact: (ref: string) =>
+    findArtifact: ({ ref }: { readonly ref: string }) =>
       Effect.sync(() => (builds.some((built) => built.ref === ref) ? { providerId, ref } : undefined)),
     buildArtifact: (request: ArtifactBuildRequest) =>
       Effect.gen(function* () {

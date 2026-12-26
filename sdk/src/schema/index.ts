@@ -159,6 +159,7 @@ export {
 } from "./hostname.ts";
 export {
   canonicalImageReference,
+  canonicalImageRepository,
   imageReferenceWithVersion,
   isValidImageReference,
   sameImageReference,

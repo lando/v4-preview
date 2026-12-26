@@ -27,6 +27,7 @@ import {
   volumeArchivePublishScript,
   volumeArchiveReconcileCommand,
   volumeArchiveReconcileScript,
+  volumeArchiveStageCommand,
   volumeSnapshotCaptureCommand,
   volumeSnapshotExtractCommand,
 } from "../src/volume-archive.ts";
@@ -603,6 +604,7 @@ describe("helpers on a volume in use", () => {
   const helpers = [
     ["export", volumeArchiveExportCommand({ inUse: true })],
     ["extract", volumeArchiveExtractCommand(id, { inUse: true })],
+    ["stage", volumeArchiveStageCommand(id, { inUse: true })],
     ["snapshot-capture", volumeSnapshotCaptureCommand({ inUse: true })],
     ["snapshot-extract", volumeSnapshotExtractCommand(id, { inUse: true })],
   ] as const;
@@ -642,9 +644,12 @@ describe("helpers on a volume in use", () => {
 
         expect((await run(root, command)).exitCode).toBe(0);
         expect((await readdir(root)).sort()).toEqual(
-          kind === "extract" || kind === "snapshot-extract" ? [importName, "live.txt"] : ["live.txt"],
+          kind === "extract" || kind === "stage" || kind === "snapshot-extract"
+            ? [importName, "live.txt"]
+            : ["live.txt"],
         );
         expect(await readFile(join(root, "live.txt"), "utf8")).toBe("live");
+        if (kind === "stage") expect(await readdir(join(root, importName))).toEqual([]);
         if (kind === "snapshot-capture") expect(await readdir(snapshot)).toEqual(["live.txt"]);
       } finally {
         await rm(snapshot, { recursive: true, force: true });
@@ -665,6 +670,7 @@ describe("volume archive helper classification", () => {
   test("classifies every transactional command with its transaction id", () => {
     const calls = [
       [volumeArchiveExtractCommand(id), "extract"],
+      [volumeArchiveStageCommand(id), "stage"],
       [volumeArchivePublishCommand(id), "publish"],
       [volumeArchiveDisposeCommand(id), "dispose"],
       [volumeArchiveDiscardStagingCommand(id), "discard"],
@@ -720,6 +726,7 @@ describe("volume archive discard", () => {
 test.each([
   ["reconcile", volumeArchiveReconcileCommand()],
   ["extract", volumeArchiveExtractCommand(id)],
+  ["stage", volumeArchiveStageCommand(id)],
   ["publish", volumeArchivePublishCommand(id)],
   ["dispose", volumeArchiveDisposeCommand(id)],
   ["discard", volumeArchiveDiscardStagingCommand(id)],
