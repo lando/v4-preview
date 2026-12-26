@@ -37,18 +37,8 @@ export const CATALOG: Readonly<Record<string, CatalogEntry>> = {
   dotnet: { lando3Default: "2.1", isServer: true },
   mssql: { lando3Default: "2017-latest" },
   rabbitmq: {},
-  apache: {
-    lando3Default: "2.4",
-    configMounts: {
-      server: "/usr/local/apache2/conf/httpd.conf",
-      vhosts: "/usr/local/apache2/conf/extra/httpd-vhosts.conf",
-    },
-  },
-  nginx: {
-    lando3Default: "1.29",
-    configMounts: { server: "/etc/nginx/nginx.conf", vhosts: "/etc/nginx/conf.d/default.conf" },
-    configKeys: { params: "drop" },
-  },
+  apache: { lando3Default: "2.4" },
+  nginx: { lando3Default: "1.29", configKeys: { params: "drop" } },
   compose: {},
   lando: {},
   memcached: { lando3Default: "1" },

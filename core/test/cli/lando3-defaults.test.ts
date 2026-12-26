@@ -1121,14 +1121,37 @@ test("services that send to Mailpit still find it by the variables Lando 3 set",
   expect(mapping(mapping(own.services.appserver).environment).MAIL_HOST).toBe("smtp.test");
 });
 
-test.each(["php", "php:8.3"])("a site config follows a recipe's nginx for type: %s too", async (type) => {
-  const { services } = await convert({
+test.each(["php", "php:8.3"])("a site config for type: %s is about the recipe's nginx", async (type) => {
+  const { services, diagnostics } = await convert({
     [ONE]: `name: app\nrecipe: lemp\nservices: {appserver: {type: '${type}', config: {vhosts: site.conf}}}\n`,
   });
-  expect(services.web).toMatchObject({
-    mounts: [{ type: "bind", source: "site.conf", target: "/etc/nginx/conf.d/default.conf", readOnly: true }],
-  });
-  expect(services.appserver).not.toHaveProperty("mounts");
+  for (const name of ["web", "appserver"]) expect(services[name]).not.toHaveProperty("mounts");
+  expect(diagnostics).toContainEqual(
+    expect.objectContaining({
+      kind: "needs-review",
+      keyPath: ["services", "appserver", "config", "vhosts"],
+      remediation: expect.stringContaining("on web at /etc/nginx/conf.d/default.conf"),
+    }),
+  );
+});
+
+test("the router serves HTTPS for an app's own Apache site, whichever file has it or ssl", async () => {
+  const site = 'type: "php:8.3", config: {vhosts: site.conf}';
+  for (const [main, local] of [
+    [site, "ssl: true"],
+    ['type: "php:8.3", ssl: true', "config: {vhosts: site.conf}"],
+    [`${site}, ssl: true`, "webroot: web"],
+  ]) {
+    const files = {
+      [ONE]: `name: app\nservices: {web: {${main}}}\n`,
+      [LOCAL]: `services: {web: {${local}}}\n`,
+    };
+    const below = await convert({ [ONE]: files[ONE] ?? "" });
+    const later = await convert({ [LOCAL]: files[LOCAL] ?? "" }, below.outputs);
+    // Lando's own site for HTTPS would answer in place of the app's.
+    for (const { services } of [await convert(files), later])
+      expect(services.web).toMatchObject({ mounts: [{ source: "site.conf" }], tls: { cert: false } });
+  }
 });
 
 const ONE = ".lando.yml";

@@ -66,7 +66,6 @@ import { withHomeIntent } from "./lower-runtime-intent.ts";
 import { lowerTooling } from "./lower-tooling.ts";
 import { lowerTopLevel } from "./lower-top-level.ts";
 import {
-  type FrontendMounts,
   type LoweringPatch,
   type ServiceLoweringContext,
   type V4Wire,
@@ -96,7 +95,12 @@ import {
   reportCompanions,
   withoutFrontendVia,
 } from "./nginx-companion.ts";
-import { withoutApacheSettings, withoutPhpImageSettings, withoutUnusedSetting } from "./recipe-conflicts.ts";
+import {
+  withOwnApacheSite,
+  withoutApacheSettings,
+  withoutPhpImageSettings,
+  withoutUnusedSetting,
+} from "./recipe-conflicts.ts";
 import type { RecipePrefixFacts } from "./recipe-prefix-facts.ts";
 import { replacesImage } from "./service-config-mount.ts";
 import { droppedServiceKey, needsReviewServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
@@ -465,7 +469,6 @@ export const lowerServiceViews = (
     const unknownKeys = decodeLando3Landofile(doc).ignoredKeys;
     const appSlug = slugifyAppName(typeof doc.name === "string" ? doc.name : "app");
     const services = new Map<string, V4Wire>();
-    const frontendMounts: FrontendMounts[] = [];
     const webroots = new Map<string, unknown>();
     // A companion's overrides apply to the nginx service the PHP service generates, so they go last.
     const authoredServices = Object.entries(authored).sort(
@@ -655,7 +658,6 @@ export const lowerServiceViews = (
         isSameFolder(known?.services.get(webServer)?.webroot, known?.services.get(serviceName)?.webroot)
       )
         webroots.set(webServer, patch.webroot);
-      frontendMounts.push(...(lowered.frontendMounts ?? []));
       topLevel = mergeLandofiles([topLevel, lowered.topLevel ?? {}]);
       for (const [name, generated] of Object.entries(lowered.companions ?? {})) {
         if (Object.hasOwn(authored, name)) {
@@ -680,13 +682,6 @@ export const lowerServiceViews = (
           underTasks(moved.tasks);
         }
       }
-    }
-    for (const { service, mounts } of frontendMounts) {
-      const patch = services.get(service) ?? {};
-      services.set(service, {
-        ...patch,
-        mounts: [...(Array.isArray(patch.mounts) ? patch.mounts : []), ...mounts],
-      });
     }
     for (const [service, webroot] of webroots) services.set(service, { webroot, ...services.get(service) });
     const below = (name: string) => inherited?.services.get(name) ?? recipe?.services.get(name) ?? {};
@@ -777,8 +772,11 @@ export const lowerServiceViews = (
     /** Services whose own command could answer at the recipe's address, which via: cli has no place for. */
     const withoutAddress = new Set<string>();
     for (const [name, patch, held] of affected()) {
-      const settled = withoutPhpImageSettings(patch, { ...below(name), ...held });
-      if (settled !== undefined) services.set(name, settled);
+      const inherited = { ...below(name), ...held };
+      for (const settle of [withoutPhpImageSettings, withOwnApacheSite]) {
+        const settled = settle(services.get(name) ?? patch, inherited);
+        if (settled !== undefined) services.set(name, settled);
+      }
     }
     for (const [name, patch, held] of affected()) {
       const plain = withoutApacheSettings({ ...held, ...patch }, below(name));

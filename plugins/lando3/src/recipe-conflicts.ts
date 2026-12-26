@@ -3,6 +3,7 @@ import { isLandofileReset, isPlainRecord, reset } from "@lando/sdk/landofile";
 import { typeId } from "./catalog.ts";
 import { type V4Wire, asList, definesService, mapping } from "./lowering-contract.ts";
 import { phpSettingsMount } from "./service-config-mount.ts";
+import { hasOwnApacheSite } from "./web-server-files.ts";
 
 const APACHE_SETTINGS = ["allowOverride", "uploadDirs"] as const;
 
@@ -45,6 +46,20 @@ export const withoutPhpImageSettings = (patch: V4Wire, inherited: V4Wire): V4Wir
     ...(inherited.extensions === undefined ? {} : { extensions: reset() }),
     ...(file === undefined ? {} : { configFiles: reset(), mounts }),
   };
+};
+
+/**
+ * Lando 4's Apache has a site of its own for HTTPS, which would answer in place of the app's. Without a
+ * certificate the router sends HTTPS requests to the app's site too, as Lando 3 did.
+ */
+export const withOwnApacheSite = (patch: V4Wire, inherited: V4Wire): V4Wire | undefined => {
+  if (patch.mounts === undefined && patch.tls === undefined) return undefined;
+  const { mounts } = inherited;
+  if (!hasOwnApacheSite(patch) && !hasOwnApacheSite({ mounts })) return undefined;
+  if (!["php", "apache"].includes(typeId(patch.type ?? inherited.type))) return undefined;
+  return (mapping(patch.tls).cert ?? mapping(inherited.tls).cert) === false
+    ? undefined
+    : { ...patch, tls: { ...mapping(patch.tls), cert: false } };
 };
 
 /** Settings Lando makes part of the server's own command, so they do nothing beside another one. */

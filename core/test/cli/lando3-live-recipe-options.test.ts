@@ -218,7 +218,6 @@ const PHP_PATH =
 const NODE_PATH =
   "/app/node_modules/.bin:/var/www/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 const NODE_WORKER = { type: "node:24" };
-const VHOST = mount("conf/site.conf", "/etc/nginx/conf.d/default.conf");
 const D11 = 'recipe: drupal11\nconfig: {webroot: web, php: "8.3"}\n';
 // The databases Lando 3 ran, for the recipes with no option for one.
 const MYSQL = { services: { database: { type: "mysql:8.0" } } };
@@ -514,7 +513,7 @@ config: {webroot: web, database: "mysql:8.0", xdebug: true, config: {php: conf/p
       {
         services: {
           appserver: { webroot: "web", xdebug: true, ...OWN_PHP_INI },
-          web: { webroot: "web", mounts: [VHOST] },
+          web: { webroot: "web" },
           database: { type: "mysql:8.0" },
         },
       },
@@ -641,10 +640,7 @@ recipe: drupal11
 config: {webroot: web, php: "8.3", via: nginx, xdebug: true, config: {php: conf/php.ini, vhosts: conf/site.conf}}
 `,
     },
-    authored: ({ webserver }) => [
-      { services: { appserver: { xdebug: true, ...OWN_PHP_INI } } },
-      when(webserver === "nginx", { services: { edge: { mounts: [VHOST] } } }),
-    ],
+    authored: () => [{ services: { appserver: { xdebug: true, ...OWN_PHP_INI } } }],
   },
 ];
 
@@ -884,7 +880,7 @@ services: {chrome: {overrides: {environment: {FOO: bar}}}}
       {
         services: {
           appserver: { webroot: "web", xdebug: true },
-          web: { webroot: "web", mounts: [VHOST] },
+          web: { webroot: "web" },
           database: { type: "mysql:8.0" },
         },
       },
@@ -895,10 +891,7 @@ services: {chrome: {overrides: {environment: {FOO: bar}}}}
     recipe: "drupal",
     files: { ".lando.yml": NGINX },
     local: "config: {xdebug: true, config: {php: conf/php.ini, vhosts: conf/site.conf}}\n",
-    authored: ({ webserver }) => [
-      { services: { appserver: { xdebug: true, ...OWN_PHP_INI } } },
-      when(webserver === "nginx", { services: { edge: { mounts: [VHOST] } } }),
-    ],
+    authored: () => [{ services: { appserver: { xdebug: true, ...OWN_PHP_INI } } }],
   },
   {
     name: "a file with only config over mean",

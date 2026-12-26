@@ -353,6 +353,8 @@ Nothing falls through silently. When a key has both a supported form and a rejec
 | A tooling option's `interactive` question | `prompt` on the converted flag. See [Tooling questions](#tooling-questions) | No |
 | `volumes` directly on a `php`, `node`, `python`, `ruby`, or `dotnet` service | The same mounts. Lando 3 read a relative source from its own directory under `~/.lando/compose`, not from your app, so a relative source is `dropped` | No |
 | `ports`, `entrypoint`, or a list of directories in `path`, directly on a catalog service | `ports`, `entrypoint`, and `PATH` under `environment` | No |
+| Your own `config.vhosts` for PHP with Apache, or for `type: apache` | Mounted, and it serves the app as in Lando 3. A `build.artifact` step loads the Apache modules it had, and `tls.cert: false` lets the router serve HTTPS. On `type: apache` with `ssl: true`, a `needs-review` note asks you to remove the block for port 443 | No |
+| Your own `config.vhosts` or `config.server` for nginx, or `config.server` for `type: apache` | Not mounted, with a `needs-review` note. See [Your own web server files](#your-own-web-server-files) | No |
 | `$NAME` or `${NAME}` in a service's `command`, `environment`, `overrides`, and other settings Lando 3 gave to Compose | `{{ default(env.NAME, '') }}`, the value on your computer, as in Lando 3, with a `rewritten` note. `$$` becomes `$` | No |
 | `mailFrom`, `sendFrom`, or `hogfrom` on Mailpit or MailHog | `mailFrom` with the PHP services on the list, by their Lando 4 names. The other services get `MAIL_HOST` and `MAIL_PORT` | No |
 | `scripts`, `working_dir`, `dataHome`, `refreshCerts`, and `info` on a service | `dropped`, with what each one did in Lando 3 | No |
@@ -549,6 +551,40 @@ Lando 3 never read `PORT`. If your app sets `PORT` to a value that no route or p
 The note is `needs-review` because this changes behavior. Lando 3 never read these variables, so its server kept the default port while clients in that container used the variable. If the variable only pointed those clients at another server, remove `port:` after converting and configure that connection instead. A `portforward` publishes the service's `port:`, as it did in Lando 3.
 
 Any variable but `PORT` that disagrees with the service's `port:`, or a value that isn't a port number, is `unsupported`, because Lando 4 refuses to plan either one. That includes a `${...}` reference, which conversion can't resolve. Make the two values agree in the Lando 3 file, or replace the variable with `port:`, then convert again. The same variable on any other service type stays in `environment` unchanged.
+
+## Your own web server files
+
+Lando 4 starts nginx with its own configuration, so an nginx file from Lando 3 would do nothing or stop nginx from starting. Conversion leaves it out and writes a note. Until you follow it, Lando's own nginx site serves the app.
+
+To use a `config.vhosts` file with nginx, edit a copy and mount it:
+
+1. Add `default_server` to its `listen 80` line, so it answers instead of Lando's site.
+2. Replace `{{LANDO_WEBROOT}}` with the web root in the container, such as `/app/web`.
+3. For PHP, replace `fpm:9000` with the PHP service, such as `appserver:9000`, and `include fastcgi_params` with `include /etc/nginx/fastcgi_params`.
+4. If it names files in `/certs`, set `tls.cert: true` on the nginx service and use the paths from the note.
+
+```yaml
+services:
+  web:
+    mounts:
+      - source: conf/nginx.conf
+        target: /etc/nginx/conf.d/default.conf
+        readOnly: true
+```
+
+A `config.server` file replaced nginx's or Apache's whole main configuration, and Lando 4 keeps its own. Move the settings you still need, such as `gzip` or `add_header`, to a file of their own. For nginx, mount it at `/etc/nginx/conf.d/extra.conf`, and leave out what Lando sets itself, such as `keepalive_timeout`, because nginx doesn't start when a setting is there twice. For `type: apache`, load it with a build step:
+
+```yaml
+services:
+  web:
+    type: apache
+    build:
+      artifact:
+        - run: echo "Include /app/conf/extra.conf" >> /usr/local/apache2/conf/httpd.conf
+          user: root
+```
+
+PHP with Apache had no `config.server` in Lando 3, so conversion drops it.
 
 ## Mounts on `api: 4` services
 
@@ -942,6 +978,27 @@ Every `lando` app command (`info`, `start`, `exec`, `app:config:lint`) fails the
     </Step>
     <Step name="single-layer-cleanup">
       <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="own-web-server-files" layer="e2e" platforms={["linux"]} timeout={300000} render={false} reason="A converted Apache site file serves the app, and the edits the note gives make an nginx one do so">
+    <Step name="convert-and-start">
+      <UseFixture name="lando3-web-server-files" />
+      <Run command="lando app:config:translate --from lando3 --write --format=json" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="apache-serves-the-file">
+      <Verify command="lando exec php -- curl -si http://localhost/" expect={{ stdout: { regex: "X-Own-File: apache[\\s\\S]*own server files" } }} />
+    </Step>
+    <Step name="nginx-needs-the-edits">
+      <Verify command={`lando exec static -- sh -c 'wget -qSO- http://127.0.0.1/ 2>&1 | grep -c X-Own-File || true'`} expect={{ stdout: { regex: "(?:^|\\n)0\\r?\\n" } }} />
+      <Run command={`lando app:config:set services.static.mounts '[{"source":"conf/nginx-lando4.conf","target":"/etc/nginx/conf.d/default.conf","readOnly":true}]' --type json`} />
+      <Run command="lando start" />
+      <Verify command={`lando exec static -- sh -c 'wget -qSO- http://127.0.0.1/ 2>&1'`} expect={{ stdout: { regex: "X-Own-File: nginx[\\s\\S]*own server files" } }} />
+    </Step>
+    <Step name="own-web-server-files-cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 

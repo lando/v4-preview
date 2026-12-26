@@ -468,7 +468,7 @@ test("an overlay lowers only authored settings on inherited services", async () 
   expect(result.expectations).toEqual([]);
 });
 
-test("targets the existing nginx frontend when an inherited PHP service gets a new vhosts file", async () => {
+test("names the existing nginx frontend when an inherited PHP service gets a new vhosts file", async () => {
   const result = await convertOverlay("services: {web: {config: {vhosts: ./vhosts.conf}}}\n", [
     {
       layerId: "canonical",
@@ -480,47 +480,15 @@ test("targets the existing nginx frontend when an inherited PHP service gets a n
       },
     },
   ]);
-  expect(result.outputs[0]?.fragment).toEqual({
-    services: {
-      frontend: {
-        mounts: [
-          { type: "bind", source: "./vhosts.conf", target: "/etc/nginx/conf.d/default.conf", readOnly: true },
-        ],
-      },
-    },
-  });
-});
-
-test.each([
-  ["web", "frontend"],
-  ["frontend", "web"],
-] as const)("merges inherited frontend config mounts when %s is written before %s", async (first, second) => {
-  const updates = {
-    web: "  web: {config: {vhosts: ./vhosts.conf}}\n",
-    frontend: "  frontend: {environment: {MODE: dev}}\n",
-  };
-  const result = await convertOverlay(`services:\n${updates[first]}${updates[second]}`, [
-    {
-      layerId: "canonical",
-      fragment: {
-        services: {
-          web: { type: "php:8.4", via: "fpm" },
-          frontend: { type: "nginx", backend: "web" },
-        },
-      },
-    },
+  // Lando 4's nginx would not answer with it.
+  expect(JSON.stringify(result.outputs[0]?.fragment)).not.toContain("vhosts.conf");
+  expect(result.diagnostics).toEqual([
+    expect.objectContaining({
+      kind: "needs-review",
+      keyPath: ["services", "web", "config", "vhosts"],
+      remediation: expect.stringContaining("Mount it on frontend at /etc/nginx/conf.d/default.conf"),
+    }),
   ]);
-  expect(result.outputs[0]?.fragment).toEqual({
-    services: {
-      frontend: {
-        environment: { MODE: "dev" },
-        mounts: [
-          { type: "bind", source: "./vhosts.conf", target: "/etc/nginx/conf.d/default.conf", readOnly: true },
-        ],
-      },
-    },
-  });
-  expect(result.diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
 });
 
 test("a fresh recipe's service override keeps its first-conversion home intent over a non-recipe base", async () => {
@@ -1387,7 +1355,12 @@ const settingCases: readonly (readonly [recipe: string, config: string, services
       ] as const,
   ),
   ["lamp", "via: apache", "appserver: {via: apache}"],
-  ["drupal11", PHP_CONFIG, `appserver: {${PHP_SERVICES}}, database: {${PHP_DATABASE}}`],
+  [
+    "drupal11",
+    // PHP with Apache had no server file.
+    PHP_CONFIG.replace("server: server.conf, ", ""),
+    `appserver: {${PHP_SERVICES.replace("server: server.conf, ", "")}}, database: {${PHP_DATABASE}}`,
+  ],
   [
     "drupal11",
     "drush_uri: 'https://a.test'",
@@ -1458,7 +1431,8 @@ test("settings under services win over the recipe config, key by key", async () 
     'config: {xdebug: true, webroot: low, database: "mysql:8.4", build: [one], config: {php: low.ini, vhosts: low.conf}}\n';
   const services =
     'services: {appserver: {webroot: high, build: [two], config: {php: high.ini}}, database: {type: "mysql:8.0"}}\n';
-  const { outputs } = await convertRecipe("lemp", `${config}${services}`);
+  const { diagnostics, outputs } = await convertRecipe("lemp", `${config}${services}`);
+  expect(diagnostics.map(({ keyPath }) => keyPath)).toContainEqual(["config", "config", "vhosts"]);
   expect(outputs[0]?.fragment).toMatchObject({
     services: {
       appserver: {
@@ -1467,7 +1441,7 @@ test("settings under services win over the recipe config, key by key", async () 
         build: { prepare: [{ run: "one" }, { run: "two" }] },
         configFiles: { php: "high.ini" },
       },
-      web: { webroot: "high", mounts: [{ source: "low.conf" }] },
+      web: { webroot: "high" },
       database: { type: "mysql:8.0" },
     },
   });
