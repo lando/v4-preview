@@ -33,6 +33,10 @@ const isMapping = (value: unknown): value is Readonly<Record<string, unknown>> =
   isPlainRecord(value) && !isLegacyTagged(value);
 const mappings = (value: unknown) => (isMapping(value) ? Object.values(value).filter(isMapping) : []);
 
+/** Only Lando 4 services have `routes`. */
+const hasServiceRoutes = (root: Readonly<Record<string, unknown>>): boolean =>
+  mappings(root.services).some((service) => Object.hasOwn(service, "routes"));
+
 const isServiceCommand = (value: unknown): boolean => {
   if (!isMapping(value)) return false;
   const values = Object.values(value);
@@ -85,17 +89,21 @@ export const legacyLandofileSignals = ({
       signals.add("tooling-service-commands");
   }
   for (const [key, signal] of ROOT_KEYS) if (Object.hasOwn(root, key)) signals.add(signal);
-  // Lando 4 has routes on each service. In a file marked as Lando 4 the old key is a mistake.
-  if (root.runtime !== 4 && Object.hasOwn(root, "proxy")) signals.add("proxy");
+  // Lando 4 has routes on each service. In a Lando 4 file the old key is a mistake.
+  if (root.runtime !== 4 && Object.hasOwn(root, "proxy") && !hasServiceRoutes(root)) signals.add("proxy");
   // Lando 4 records a recipe as a mapping. Beside `runtime: 4` alone, the name is a mistake in a Lando 4 file.
   if (typeof root.recipe === "string" && (root.runtime !== 4 || hasConfig || signals.size > 0))
     signals.add("recipe-name");
   return { signals: [...signals], hasConfig };
 };
 
-/** `runtime: 4` with nothing from Lando 3 beside it. A plain recipe name there is a mistake, not Lando 3. */
-export const isLando4Runtime = (root: unknown): boolean => {
-  if (!isMapping(root) || root.runtime !== 4) return false;
+/**
+ * `runtime: 4`, or routes on a service beside `proxy`, with nothing from Lando 3 beside it. A plain recipe name
+ * or `proxy` there is a mistake, not Lando 3.
+ */
+export const isLando4WithoutSignals = (root: unknown): boolean => {
+  if (!isMapping(root)) return false;
+  if (root.runtime !== 4 && !(Object.hasOwn(root, "proxy") && hasServiceRoutes(root))) return false;
   const { signals, hasConfig } = legacyLandofileSignals({ value: root });
   return !hasConfig && signals.length === 0;
 };

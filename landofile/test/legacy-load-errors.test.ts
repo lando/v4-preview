@@ -175,6 +175,7 @@ test.each([
   "services:\n  web:\n    environment:\n      overrides: yes\nunknown: true\n",
   "x-note: |\n  recipe: lamp\n  config: {}\nunknown: true\n",
   "runtime: 4\nproxy:\n  web:\n    - web.lndo.site\n",
+  "services:\n  web:\n    type: nginx\n    routes: [web.test]\nproxy:\n  web:\n    - web.lndo.site\n",
   "config:\n  xdebug: true\n",
   "runtime: 4\nservices:\n  web:\n    type: php:8.3\n    prot: 80\n",
 ])("preserves the v4 error when content is ambiguous: %s", async (content) => {

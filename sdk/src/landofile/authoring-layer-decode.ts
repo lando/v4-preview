@@ -6,7 +6,7 @@ import { LandofileAuthoringFragmentNative, LandofileAuthoringShape } from "../sc
 import { validationIssuesFromCause } from "../schema/validation-issue.ts";
 import { decodeLandofileLayer } from "./layer-decode.ts";
 import { isLegacyTagged } from "./legacy/contract.ts";
-import { isLando4Runtime } from "./legacy/signals.ts";
+import { isLando4WithoutSignals } from "./legacy/signals.ts";
 import { mergeLandofiles } from "./overlay-merge.ts";
 import { type ParseOptions, parseLandofile } from "./parser.ts";
 import { isPlainRecord } from "./record.ts";
@@ -60,9 +60,9 @@ export const authoredRecipeId = (landofile: unknown): string | undefined => {
 
 /**
  * Whether a file says it is Lando 4, valid or not: it has the header Lando writes, a recipe mapping, or
- * `runtime: 4` without a Lando 3 signal.
+ * `runtime: 4` or service `routes` beside `proxy` without a Lando 3 signal.
  */
 export const isMarkedLando4 = (content: string, value: unknown): boolean =>
   content.startsWith(`# yaml-language-server: $schema=${LANDOFILE_EDITOR_SCHEMA_URL}`) ||
   authoredRecipeId(value) !== undefined ||
-  isLando4Runtime(value);
+  isLando4WithoutSignals(value);

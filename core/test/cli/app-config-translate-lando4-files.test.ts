@@ -269,11 +269,13 @@ test("routes under a service are Lando 4, and top-level `proxy` is Lando 3 unles
   expect(await detected({ [MAIN]: `name: a\n${web}` })).toEqual([["exact", [MAIN]]]);
   expect((await translate({ [MAIN]: `name: a\n${web}` }, [])).changed).toEqual([MAIN]);
   expect((await translate({ [MAIN]: lando4, [LOCAL]: web }, [])).changed).toEqual([LOCAL]);
-  const marked = `name: a\nruntime: 4\n${web}`;
-  expect(await detected({ [MAIN]: marked })).toEqual([]);
-  const refused = await translate({ [MAIN]: marked }, []);
-  expect(refused.changed).toEqual([]);
-  expect(refused.text).toContain("each service's routes");
+  const withRoutes = `name: a\nservices: {web: {type: "node:24", routes: [web.test]}}\nproxy: {web: [old.test]}\n`;
+  for (const broken of [`name: a\nruntime: 4\n${web}`, withRoutes]) {
+    expect(await detected({ [MAIN]: broken })).toEqual([]);
+    const refused = await translate({ [MAIN]: broken }, []);
+    expect(refused.changed).toEqual([]);
+    expect(refused.text).toContain("each service's routes");
+  }
 });
 
 test("`runtime: 4` with a mistake is a broken Lando 4 file unless something in it is Lando 3", async () => {
