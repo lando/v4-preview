@@ -1,12 +1,14 @@
 import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { RedactionService } from "@lando/redaction/service";
 import { compileTemplateSource } from "@lando/scaffold/template";
-import { type PromptAnswer, type PromptSpec, TemplateQuestion } from "@lando/sdk/schema";
+import { type PromptAnswer, type PromptSpec, type RecipePrompt, TemplateQuestion } from "@lando/sdk/schema";
 import { InteractionService } from "@lando/sdk/services";
 import { Effect, Redacted, Result, Schema } from "effect";
-import type { LoadedTemplate } from "../../src/cli/templates/files.ts";
+import { type LoadedTemplate, loadTemplate } from "../../src/cli/templates/files.ts";
 import {
   prepareTemplateRecipe,
   recipeQuestions,
@@ -698,4 +700,213 @@ steps:
       { onExcessProperty: "error" },
     ),
   ).toThrow();
+});
+
+test("expression-mapped recipe options narrow dependent questions interactively and reject excluded answers", async () => {
+  const root = mkdtempSync(join(tmpdir(), "lando-template-expr-constraint-"));
+  try {
+    writeFileSync(
+      join(root, "template.yml"),
+      `id: drupal-expr
+title: Drupal Expr
+description: Maps drupal major from a template question
+version: 1.0.0
+questions:
+  - name: major
+    type: select
+    message: Drupal major
+    choices: ["11", "12"]
+    default: "11"
+lando:
+  recipe: drupal
+  options:
+    drupal: "{{ answers.major }}"
+`,
+    );
+    const loaded = await Effect.runPromise(loadTemplate(root, root, root));
+
+    // Describe omits rules referencing non-answerable mapped options (drupal) while keeping answerable ones (php).
+    const described = await Effect.runPromise(describeTemplateQuestions(loaded));
+    expect(described.questions.find(({ name }) => name === "php")?.constraints).toBeUndefined();
+    expect(described.questions.find(({ name }) => name === "composer")?.constraints?.length).toBe(1);
+
+    const base = {
+      host: { os: process.platform, arch: process.arch },
+      template: { id: loaded.source.id, version: loaded.source.version },
+      mode: "new" as const,
+      instance: "expr-app",
+      destination: { path: join(root, "out"), name: "expr-app" },
+      project: {},
+    };
+
+    // Interactive TTY: choosing major=12 narrows php/database/composer before prompting them.
+    const seen = new Map<string, RecipePrompt>();
+    const stdin = Object.assign(new PassThrough(), { isTTY: true });
+    const stdout = Object.assign(new PassThrough(), { isTTY: true });
+    const stderr = Object.assign(new PassThrough(), { isTTY: true });
+    const interactive = makeInteractionService({
+      stdin,
+      stdout,
+      stderr,
+      resolveDriver: async () => ({
+        readRaw: async (request) => {
+          seen.set(request.prompt.name, request.prompt);
+          if (request.prompt.name === "major") return "2";
+          return "";
+        },
+      }),
+    });
+    const interactiveResolved = Result.getOrThrow(
+      await Effect.runPromise(
+        resolveTemplatePrompts(loaded, base, { explicit: {}, mode: "auto", yes: false, preview: false }).pipe(
+          Effect.provideService(InteractionService, interactive),
+          Effect.provide([makeTestSecretStore().layer, RedactionService.layer]),
+          Effect.scoped,
+          Effect.result,
+        ),
+      ),
+    );
+    expect(seen.get("php")?.choices).toEqual(["8.5", "8.6"]);
+    expect(seen.get("php")?.default).toBe("8.5");
+    expect(seen.get("database")?.choices).not.toContain("postgres:16");
+    expect(seen.get("composer")?.choices).not.toContain("2.7.7");
+    expect(interactiveResolved.root.scopes?.answers).toMatchObject({
+      major: "12",
+      php: "8.5",
+      composer: "2",
+    });
+
+    // Non-interactive --yes promotes php immediately during prompt resolution and rejects excluded explicit answers.
+    const runNonInteractive = (explicit: Readonly<Record<string, PromptAnswer>>) =>
+      Effect.runPromise(
+        resolveTemplatePrompts(loaded, base, {
+          explicit,
+          mode: "non-interactive",
+          yes: true,
+          preview: false,
+        }).pipe(
+          Effect.provideService(InteractionService, makeInteractionService()),
+          Effect.provide([makeTestSecretStore().layer, RedactionService.layer]),
+          Effect.scoped,
+          Effect.result,
+        ),
+      );
+    expect(Result.getOrThrow(await runNonInteractive({ major: "12" })).root.scopes?.answers).toMatchObject({
+      major: "12",
+      php: "8.5",
+    });
+    expect(
+      Result.getOrThrow(Result.flip(await runNonInteractive({ major: "12", php: "8.4" }))),
+    ).toMatchObject({
+      _tag: "PromptValidationError",
+      promptName: "php",
+      issue: expect.stringContaining("Drupal 12 needs PHP 8.5 or newer."),
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("child templates dropping inherited wrapped-recipe questions preserve valid constraint evaluation", async () => {
+  const root = mkdtempSync(join(tmpdir(), "lando-template-drop-constraint-"));
+  try {
+    const parentYaml = `id: drupal-parent
+title: Drupal Parent
+description: Base drupal template
+version: 1.0.0
+lando:
+  recipe: drupal
+`;
+    const dropDrupalDir = join(root, "drop-drupal");
+    const dropPhpDir = join(root, "drop-php");
+    mkdirSync(join(dropDrupalDir, "parent"), { recursive: true });
+    mkdirSync(join(dropPhpDir, "parent"), { recursive: true });
+
+    writeFileSync(join(dropDrupalDir, "parent", "template.yml"), parentYaml);
+    writeFileSync(join(dropPhpDir, "parent", "template.yml"), parentYaml);
+    writeFileSync(
+      join(dropDrupalDir, "template.yml"),
+      `id: drupal-no-version
+title: Drupal No Version
+description: Drops inherited drupal question
+version: 1.0.0
+extends: ./parent
+questions:
+  - name: drupal
+    drop: true
+`,
+    );
+    writeFileSync(
+      join(dropPhpDir, "template.yml"),
+      `id: drupal-no-php
+title: Drupal No PHP
+description: Drops inherited php question
+version: 1.0.0
+extends: ./parent
+questions:
+  - name: php
+    drop: true
+`,
+    );
+
+    const dropDrupal = await Effect.runPromise(loadTemplate(dropDrupalDir, root, root));
+    const dropDrupalDesc = await Effect.runPromise(describeTemplateQuestions(dropDrupal));
+    expect(dropDrupalDesc.questions.find(({ name }) => name === "php")?.constraints).toBeUndefined();
+    expect(dropDrupalDesc.questions.find(({ name }) => name === "database")?.constraints).toBeUndefined();
+    expect(dropDrupalDesc.questions.find(({ name }) => name === "composer")?.constraints?.length).toBe(1);
+
+    const run = (loaded: LoadedTemplate, explicit: Readonly<Record<string, PromptAnswer>>) =>
+      Effect.runPromise(
+        resolveTemplatePrompts(
+          loaded,
+          {
+            host: { os: process.platform, arch: process.arch },
+            template: { id: loaded.source.id, version: loaded.source.version },
+            mode: "new",
+            instance: "child-app",
+            destination: { path: join(root, "out"), name: "child-app" },
+            project: {},
+          },
+          { explicit, mode: "non-interactive", yes: true, preview: false },
+        ).pipe(
+          Effect.provideService(InteractionService, makeInteractionService()),
+          Effect.provide([makeTestSecretStore().layer, RedactionService.layer]),
+          Effect.scoped,
+          Effect.result,
+        ),
+      );
+
+    // Dropping drupal statically resolves its default ("11") so php/database constraints stay valid.
+    expect(Result.getOrThrow(await run(dropDrupal, {})).root.scopes?.answers).toMatchObject({
+      php: "8.4",
+      database: "mariadb:11.4",
+    });
+
+    // Dropping php hides its constraint from describe, dynamically resolves promoted php=8.5 when drupal=12,
+    // and enforces composer's options.php constraint against that effective php default.
+    const dropPhp = await Effect.runPromise(loadTemplate(dropPhpDir, root, root));
+    const dropPhpDesc = await Effect.runPromise(describeTemplateQuestions(dropPhp));
+    expect(dropPhpDesc.questions.find(({ name }) => name === "composer")?.constraints).toBeUndefined();
+    expect(dropPhpDesc.questions.find(({ name }) => name === "database")?.constraints?.length).toBe(1);
+
+    expect(Result.getOrThrow(await run(dropPhp, { drupal: "12" })).root.scopes?.answers).toMatchObject({
+      drupal: "12",
+      composer: "2",
+    });
+    expect(
+      Result.getOrThrow(Result.flip(await run(dropPhp, { drupal: "12", composer: "2.7.7" }))),
+    ).toMatchObject({
+      _tag: "PromptValidationError",
+      promptName: "composer",
+      issue: expect.stringContaining('Composer "2.7.7" cannot run on PHP 8.5.'),
+    });
+    expect(
+      Result.getOrThrow(await run(dropPhp, { drupal: "11", composer: "2.7.7" })).root.scopes?.answers,
+    ).toMatchObject({
+      drupal: "11",
+      composer: "2.7.7",
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

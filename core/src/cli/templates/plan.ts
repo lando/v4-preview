@@ -246,7 +246,15 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
   });
 
   const planStep = Effect.fnUntraced(function* (
-    { scopes, secrets, template, prefix, outputPrefix, explicitAnswers }: ResolvedTemplateApplication,
+    {
+      scopes,
+      secrets,
+      template,
+      prefix,
+      outputPrefix,
+      explicitAnswers,
+      deferredMappedDependents,
+    }: ResolvedTemplateApplication,
     step: CompiledTemplateSource["steps"][number],
     index: number,
     rules: Effect.Success<ReturnType<typeof compileRules>>,
@@ -274,6 +282,9 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
     if ("lando" in step) {
       const part = template.source.lando;
       if (part === undefined) return yield* invalidManifest(`${location}: expected a Lando part.`);
+      const expressionMappedDependents =
+        deferredMappedDependents ??
+        ("expressionMappedDependents" in template ? template.expressionMappedDependents : undefined);
       const lando = yield* planLandoPart({
         part,
         recipe: "recipe" in template ? template.recipe : undefined,
@@ -285,9 +296,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         existingLayers,
         admitOutput,
         ...(explicitAnswers === undefined ? {} : { explicitAnswers }),
-        ...("expressionMappedDependents" in template && template.expressionMappedDependents !== undefined
-          ? { expressionMappedDependents: template.expressionMappedDependents }
-          : {}),
+        ...(expressionMappedDependents === undefined ? {} : { expressionMappedDependents }),
       });
       for (const [path, output] of lando.outputs) {
         fileOutputs.delete(path);

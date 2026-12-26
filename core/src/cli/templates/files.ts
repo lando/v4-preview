@@ -37,7 +37,8 @@ import { PathsService } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Result } from "effect";
 import { isSafePathSegment } from "../../plugins/authoring-kit/path-segment";
-import { recipeQuestions, resolveTemplateRecipe } from "./lando-recipe";
+import { initOptionPrompts } from "../commands/init-option-answers";
+import { projectRecipeQuestions, recipeQuestions, resolveTemplateRecipe } from "./lando-recipe";
 
 export const conflict = (
   path: string,
@@ -155,8 +156,13 @@ export const bundledTemplate = Effect.fnUntraced(function* (id: string) {
   if (typeof part.recipe !== "string" || parseLocalSourceLocator(part.recipe)?.kind !== "bare")
     return yield* invalidManifest("A bundled template recipe must name a bundled recipe ID.");
   const recipe = yield* resolveTemplateRecipe(part.recipe, ".");
-  const { questions, recipeConstraints, recipeInitialResolved, expressionMappedDependents } =
-    yield* recipeQuestions(recipe, part, template.source.questions);
+  const {
+    questions,
+    recipeConstraints,
+    recipeInitialResolved,
+    recipeHiddenOptions,
+    expressionMappedDependents,
+  } = yield* recipeQuestions(recipe, part, template.source.questions);
   const rules = template.source.rules.map(({ mode, ...rule }) => ({
     ...rule,
     ...(mode === undefined ? {} : { mode: mode.toString(8).padStart(4, "0") }),
@@ -171,6 +177,7 @@ export const bundledTemplate = Effect.fnUntraced(function* (id: string) {
     recipeQuestionNames: questions.slice(template.source.questions.length).map(({ name }) => name),
     recipeConstraints,
     recipeInitialResolved,
+    recipeHiddenOptions,
     expressionMappedDependents,
   };
 });
@@ -190,6 +197,7 @@ type LocalTemplate = {
   readonly recipeInitialResolved?: Effect.Success<
     ReturnType<typeof recipeQuestions>
   >["recipeInitialResolved"];
+  readonly recipeHiddenOptions?: Effect.Success<ReturnType<typeof recipeQuestions>>["recipeHiddenOptions"];
   readonly expressionMappedDependents?: Effect.Success<
     ReturnType<typeof recipeQuestions>
   >["expressionMappedDependents"];
@@ -272,6 +280,7 @@ const loadLocalDeclaration = Effect.fn("Template.loadDeclaration")(function* (
       : {
           recipeConstraints: recipeResult.recipeConstraints,
           recipeInitialResolved: recipeResult.recipeInitialResolved,
+          recipeHiddenOptions: recipeResult.recipeHiddenOptions,
           expressionMappedDependents: recipeResult.expressionMappedDependents,
         }),
     hasDefaultFiles: files !== undefined,
@@ -309,6 +318,7 @@ const loadTemplateSource = Effect.fn("Template.loadSource")(function* (
     recipeQuestionNames,
     recipeConstraints,
     recipeInitialResolved,
+    recipeHiddenOptions,
     expressionMappedDependents,
     hasDefaultFiles,
   } = yield* loadLocalDeclaration(requestedRoot, acquisitionRoot);
@@ -330,6 +340,7 @@ const loadTemplateSource = Effect.fn("Template.loadSource")(function* (
             recipeQuestionNames,
             ...(recipeConstraints === undefined ? {} : { recipeConstraints }),
             ...(recipeInitialResolved === undefined ? {} : { recipeInitialResolved }),
+            ...(recipeHiddenOptions === undefined ? {} : { recipeHiddenOptions }),
             ...(expressionMappedDependents === undefined ? {} : { expressionMappedDependents }),
           }),
     };
@@ -395,28 +406,59 @@ const loadTemplateSource = Effect.fn("Template.loadSource")(function* (
     : inheritedRecipeQuestions.filter(
         (name) => !declaration.questions?.some((question) => question.name === name),
       );
-  const inheritedRecipeConstraints =
-    !replacesLandoPart && "recipeConstraints" in parent ? parent.recipeConstraints : recipeConstraints;
-  const compiledRecipeConstraints =
-    inheritedRecipeConstraints === undefined
-      ? undefined
-      : new Map(
-          [...inheritedRecipeConstraints.entries()].filter(([name]) =>
-            compiledRecipeQuestions.includes(name),
+  const droppedRecipeNames =
+    compiledRecipe !== undefined && !replacesLandoPart
+      ? (() => {
+          const mappedKeys = new Set(Object.keys(source.lando?.options ?? {}));
+          const survivingSet = new Set(compiledRecipeQuestions);
+          return new Set(
+            initOptionPrompts(compiledRecipe.manifest)
+              .map(({ name }) => name)
+              .filter((name) => !mappedKeys.has(name) && !survivingSet.has(name)),
+          );
+        })()
+      : new Set<string>();
+  const projectedInherited =
+    compiledRecipe !== undefined && !replacesLandoPart && droppedRecipeNames.size > 0
+      ? yield* projectRecipeQuestions(compiledRecipe, source.lando?.options, droppedRecipeNames)
+      : undefined;
+  const effectiveSource =
+    projectedInherited === undefined
+      ? source
+      : {
+          ...source,
+          questions: source.questions.map(
+            (question) => projectedInherited.questionByName.get(question.name) ?? question,
           ),
-        );
+        };
+  const compiledRecipeConstraints =
+    projectedInherited !== undefined
+      ? projectedInherited.recipeConstraints
+      : !replacesLandoPart && "recipeConstraints" in parent
+        ? parent.recipeConstraints
+        : recipeConstraints;
   const compiledRecipeInitialResolved =
-    !replacesLandoPart && "recipeInitialResolved" in parent
-      ? parent.recipeInitialResolved
-      : recipeInitialResolved;
+    projectedInherited !== undefined
+      ? projectedInherited.recipeInitialResolved
+      : !replacesLandoPart && "recipeInitialResolved" in parent
+        ? parent.recipeInitialResolved
+        : recipeInitialResolved;
+  const compiledRecipeHiddenOptions =
+    projectedInherited !== undefined
+      ? projectedInherited.recipeHiddenOptions
+      : !replacesLandoPart && "recipeHiddenOptions" in parent
+        ? parent.recipeHiddenOptions
+        : recipeHiddenOptions;
   const compiledExpressionDependents =
-    !replacesLandoPart && "expressionMappedDependents" in parent
-      ? parent.expressionMappedDependents
-      : expressionMappedDependents;
+    projectedInherited !== undefined
+      ? projectedInherited.expressionMappedDependents
+      : !replacesLandoPart && "expressionMappedDependents" in parent
+        ? parent.expressionMappedDependents
+        : expressionMappedDependents;
   return {
     kind: "local",
     root,
-    source,
+    source: effectiveSource,
     parent,
     inheritedAssets,
     ...(parent.kind === "local" && declaration.requires?.templates === undefined
@@ -436,6 +478,9 @@ const loadTemplateSource = Effect.fn("Template.loadSource")(function* (
           ...(compiledRecipeInitialResolved === undefined
             ? {}
             : { recipeInitialResolved: compiledRecipeInitialResolved }),
+          ...(compiledRecipeHiddenOptions === undefined
+            ? {}
+            : { recipeHiddenOptions: compiledRecipeHiddenOptions }),
           ...(compiledExpressionDependents === undefined
             ? {}
             : { expressionMappedDependents: compiledExpressionDependents }),

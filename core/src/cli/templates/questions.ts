@@ -37,17 +37,24 @@ import {
   encodeUriComponent,
 } from "@lando/sdk/schema";
 import { InteractionService, SecretStore } from "@lando/sdk/services";
-import { Effect, Redacted, Schema, Struct } from "effect";
+import { Effect, Redacted, Result, Schema, Struct } from "effect";
 import { isSafePathSegment } from "../../plugins/authoring-kit/path-segment";
-import { evaluatePromptConstraints, excludedAnswerMessage } from "../../recipes/prompts/constraints";
+import {
+  constraintReferencedOptions,
+  constraintRuleReferencedOptions,
+  evaluatePromptConstraints,
+  excludedAnswerMessage,
+} from "../../recipes/prompts/constraints";
 import { builtInMeta } from "../built-in-command-meta";
 import { InvalidCliInvocationError } from "../command-input";
+import { checkedOption } from "../commands/init-option-answers";
 import { LANDO_FLAGS } from "../lando-flags";
 import { parseAnswerFlags, readAnswersFile } from "../prompts/answer-flags";
 import { stringArrayFlag, stringFlag } from "../spec/input-coercion";
 import { TEMPLATE_CAPABILITIES } from "./capabilities";
 import { type LoadedTemplate, bundledTemplate } from "./files";
 import { portableTemplateInstancePattern } from "./instance-name";
+import type { HiddenRecipeOption } from "./lando-recipe";
 import type { TemplateProjectView } from "./project";
 
 const reserved = new Set([
@@ -91,12 +98,28 @@ const describeQuestion = <Q extends TemplateQuestion>(
   };
 };
 
+const filterDescribedConstraints = (
+  constraints: readonly PromptChoiceConstraint[] | undefined,
+  answerableNames: ReadonlySet<string>,
+): readonly PromptChoiceConstraint[] | undefined => {
+  if (constraints === undefined || constraints.length === 0) return undefined;
+  const kept = constraints.filter((rule) =>
+    [...constraintRuleReferencedOptions(rule.when)].every((ref) => answerableNames.has(ref)),
+  );
+  return kept.length === 0 ? undefined : kept;
+};
+
 export const describeQuestions = Effect.fnUntraced(function* <Q extends TemplateQuestion>(
   declarations: readonly Q[],
   recipeConstraints?: ReadonlyMap<string, readonly PromptChoiceConstraint[]>,
 ) {
+  const answerableNames = new Set(declarations.map(({ name }) => name));
   const questions = declarations.map((declaration) =>
-    describeQuestion(declaration, undefined, recipeConstraints?.get(declaration.name)),
+    describeQuestion(
+      declaration,
+      undefined,
+      filterDescribedConstraints(recipeConstraints?.get(declaration.name), answerableNames),
+    ),
   );
   const known = new Map<string, NamedQuestion>();
   for (const question of questions) {
@@ -121,10 +144,21 @@ export const describeTemplateQuestions = Effect.fnUntraced(function* (template: 
       const mappings = child.step.answers ?? {};
       const childConstraints =
         "recipeConstraints" in child.template ? child.template.recipeConstraints : undefined;
+      const unmappedNames = new Set(
+        child.template.source.questions
+          .filter((question) => !Object.hasOwn(mappings, question.name))
+          .map(({ name }) => name),
+      );
       for (const name of Object.keys(mappings)) mapped.set(qualifyTemplateName(name, address), address);
       for (const question of child.template.source.questions)
         if (!Object.hasOwn(mappings, question.name))
-          questions.push(describeQuestion(question, address, childConstraints?.get(question.name)));
+          questions.push(
+            describeQuestion(
+              question,
+              address,
+              filterDescribedConstraints(childConstraints?.get(question.name), unmappedNames),
+            ),
+          );
       describeChildren(child.template, address);
     }
   }
@@ -395,6 +429,7 @@ interface PromptSource {
   readonly skippedRecipe?: SkippedRecipe;
   readonly recipeConstraints?: ReadonlyMap<string, readonly PromptChoiceConstraint[]>;
   readonly recipeInitialResolved?: Readonly<Record<string, PromptAnswer>>;
+  readonly recipeHiddenOptions?: readonly HiddenRecipeOption[];
 }
 
 /** Recipe questions this run doesn't ask, and the options the project chose if it uses the same recipe. */
@@ -411,7 +446,14 @@ interface PendingPrompt {
 }
 
 const resolvePrompts = Effect.fnUntraced(function* (
-  { source, defaults, skippedRecipe, recipeConstraints, recipeInitialResolved }: PromptSource,
+  {
+    source,
+    defaults,
+    skippedRecipe,
+    recipeConstraints,
+    recipeInitialResolved,
+    recipeHiddenOptions,
+  }: PromptSource,
   base: Omit<TemplateScopes, "answers" | "values">,
   input: TemplatePromptInput,
   prefix?: string,
@@ -422,6 +464,8 @@ const resolvePrompts = Effect.fnUntraced(function* (
     input.mode !== "non-interactive" && !input.yes && (yield* interaction.isInteractive);
   const answers: Record<string, PromptAnswer> = {};
   const explicitAnswers = new Set<string>();
+  const deferredMappedDependents = new Set<string>();
+  const hiddenOptionNames = new Set((recipeHiddenOptions ?? []).map(({ name }) => name));
   const values: Record<string, unknown> = {};
   const secrets: Record<string, Redacted.Redacted<string>> = {};
   const scopes = { ...base, answers, values };
@@ -472,12 +516,47 @@ const resolvePrompts = Effect.fnUntraced(function* (
     ...recipeInitialResolved,
     ...answers,
   });
-  const withPriorAnswers = (batchOptions: PromptBatchOptions): PromptBatchOptions => {
-    const prior = mergedPriorAnswers();
-    return Object.keys(prior).length === 0
+  const resolveHiddenRecipeOptions = Effect.fnUntraced(function* () {
+    const resolved: Record<string, PromptAnswer> = { ...mergedPriorAnswers() };
+    const unresolvedHidden = new Set<string>();
+    for (const hidden of recipeHiddenOptions ?? []) {
+      if (hidden.kind === "unresolved") {
+        unresolvedHidden.add(hidden.name);
+        continue;
+      }
+      if (hidden.kind === "expression") {
+        const evaluated = yield* Effect.result(evaluate(hidden.expression, scopes));
+        if (Result.isFailure(evaluated)) {
+          unresolvedHidden.add(hidden.name);
+          continue;
+        }
+        const checked = checkedOption(hidden.descriptor, evaluated.success, "answer");
+        if (checked !== undefined) resolved[hidden.name] = checked;
+        else unresolvedHidden.add(hidden.name);
+        continue;
+      }
+      const refs = [...constraintReferencedOptions(hidden.prompt)];
+      if (refs.some((ref) => unresolvedHidden.has(ref))) {
+        unresolvedHidden.add(hidden.name);
+        continue;
+      }
+      const evaluated = evaluatePromptConstraints(hidden.prompt, resolved);
+      if (evaluated.kind === "ok") {
+        if (evaluated.prompt.default !== undefined) resolved[hidden.name] = evaluated.prompt.default;
+        else if (hidden.prompt.validate?.optional !== true) unresolvedHidden.add(hidden.name);
+      } else {
+        unresolvedHidden.add(hidden.name);
+      }
+    }
+    return { resolved, unresolvedHidden };
+  });
+  const withPriorAnswers = (
+    batchOptions: PromptBatchOptions,
+    prior: Readonly<Record<string, PromptAnswer>> = mergedPriorAnswers(),
+  ): PromptBatchOptions =>
+    Object.keys(prior).length === 0
       ? batchOptions
       : ({ ...batchOptions, initialResolved: prior } as PromptBatchOptions);
-  };
   const flush = Effect.fnUntraced(function* () {
     const pending = batch;
     batch = [];
@@ -551,10 +630,18 @@ const resolvePrompts = Effect.fnUntraced(function* (
     const explicit = Object.hasOwn(input.explicit, address) ? input.explicit[address] : undefined;
     const typedExplicit = explicit !== undefined && typeof explicit !== "string" ? explicit : undefined;
     const specConstraints = recipeConstraints?.get(question.name);
+    const hasHiddenConstraintDep =
+      specConstraints !== undefined &&
+      specConstraints.some((rule) =>
+        [...constraintRuleReferencedOptions(rule.when)].some(
+          (ref) => hiddenOptionNames.has(ref) || deferredMappedDependents.has(ref),
+        ),
+      );
     const independent =
       when === undefined &&
       choicesFrom === undefined &&
       (prefix === undefined || specConstraints === undefined) &&
+      !hasHiddenConstraintDep &&
       question.type !== "editor" &&
       mapping === undefined &&
       typedExplicit === undefined &&
@@ -627,14 +714,31 @@ const resolvePrompts = Effect.fnUntraced(function* (
         address,
         usingMapping ? "mapped" : "input",
       );
-    if (suppliedTyped && specConstraints !== undefined && specConstraints.length > 0) {
+    let constraintScope: Readonly<Record<string, PromptAnswer>> = mergedPriorAnswers();
+    let activeConstraints: readonly PromptChoiceConstraint[] | undefined = specConstraints;
+    if (specConstraints !== undefined && specConstraints.length > 0) {
+      const hidden =
+        recipeHiddenOptions !== undefined && recipeHiddenOptions.length > 0
+          ? yield* resolveHiddenRecipeOptions()
+          : { resolved: constraintScope, unresolvedHidden: new Set<string>() };
+      constraintScope = hidden.resolved;
+      const blockedRefs = new Set([...hidden.unresolvedHidden, ...deferredMappedDependents]);
+      if (blockedRefs.size > 0) {
+        const applicable = specConstraints.filter(
+          (rule) => ![...constraintRuleReferencedOptions(rule.when)].some((ref) => blockedRefs.has(ref)),
+        );
+        if (applicable.length < specConstraints.length) deferredMappedDependents.add(question.name);
+        activeConstraints = applicable.length > 0 ? applicable : undefined;
+      }
+    }
+    if (suppliedTyped && activeConstraints !== undefined && activeConstraints.length > 0) {
       const constraintPrompt: RecipePrompt = {
         ...question,
         name: address,
         ...(choices === undefined ? {} : { choices }),
-        constraints: specConstraints,
+        constraints: activeConstraints,
       };
-      const evaluated = evaluatePromptConstraints(constraintPrompt, mergedPriorAnswers());
+      const evaluated = evaluatePromptConstraints(constraintPrompt, constraintScope);
       if (evaluated.kind === "empty") {
         return yield* invalidAnswer(
           { promptType: question.type, issue: "No choices remain compatible with earlier answers." },
@@ -709,7 +813,7 @@ const resolvePrompts = Effect.fnUntraced(function* (
         ...(validation === undefined ? {} : { validate: validation }),
         ...(value === undefined ? {} : { default: value }),
         ...(choices === undefined ? {} : { choices }),
-        ...(!suppliedTyped && specConstraints !== undefined ? { constraints: specConstraints } : {}),
+        ...(!suppliedTyped && activeConstraints !== undefined ? { constraints: activeConstraints } : {}),
       },
       declaration,
       value,
@@ -718,18 +822,21 @@ const resolvePrompts = Effect.fnUntraced(function* (
     const result = yield* interaction
       .promptAll(
         [pending.spec],
-        withPriorAnswers({
-          mode: acceptingInput ? input.mode : "non-interactive",
-          yes: canOfferEditor ? false : input.yes,
-          answers: acceptingInput ? stringExplicit : {},
-          cwd: useEditor ? (input.editorCwd ?? base.destination.path) : base.destination.path,
-        }),
+        withPriorAnswers(
+          {
+            mode: acceptingInput ? input.mode : "non-interactive",
+            yes: canOfferEditor ? false : input.yes,
+            answers: acceptingInput ? stringExplicit : {},
+            cwd: useEditor ? (input.editorCwd ?? base.destination.path) : base.destination.path,
+          },
+          constraintScope,
+        ),
       )
       .pipe(promptFailure([pending]));
     yield* record([pending], result);
   }
   yield* flush();
-  return { scopes, secrets, explicitAnswers };
+  return { scopes, secrets, explicitAnswers, deferredMappedDependents };
 });
 
 /** The answers to report. Nobody gave the ones that stand in for skipped recipe questions. */
@@ -746,6 +853,7 @@ export interface ResolvedTemplateApplication {
   readonly scopes: TemplateScopes | undefined;
   readonly secrets: TemplateSecrets;
   readonly explicitAnswers?: ReadonlySet<string>;
+  readonly deferredMappedDependents?: ReadonlySet<string>;
 }
 
 const skippedRecipeIn = Effect.fnUntraced(function* (
@@ -801,7 +909,7 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
 ) {
   const skipRecipe = options?.skipRecipeQuestions === true;
   const skipped = skipRecipe ? yield* skippedRecipeIn(template, base) : undefined;
-  const { scopes, secrets, explicitAnswers } = yield* resolvePrompts(
+  const { scopes, secrets, explicitAnswers, deferredMappedDependents } = yield* resolvePrompts(
     {
       source: template.source,
       defaults: TEMPLATE_CAPABILITIES[template.kind].defaults,
@@ -811,6 +919,9 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
         : {}),
       ...("recipeInitialResolved" in template && template.recipeInitialResolved !== undefined
         ? { recipeInitialResolved: template.recipeInitialResolved }
+        : {}),
+      ...("recipeHiddenOptions" in template && template.recipeHiddenOptions !== undefined
+        ? { recipeHiddenOptions: template.recipeHiddenOptions }
         : {}),
     },
     base,
@@ -823,6 +934,7 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
     scopes,
     secrets,
     explicitAnswers,
+    deferredMappedDependents,
     ...(options?.rootOutputPrefix === undefined ? {} : { outputPrefix: options.rootOutputPrefix }),
   };
   const pending: ResolvedTemplateApplication[] = [root];
@@ -914,6 +1026,9 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
           ...("recipeInitialResolved" in child.template && child.template.recipeInitialResolved !== undefined
             ? { recipeInitialResolved: child.template.recipeInitialResolved }
             : {}),
+          ...("recipeHiddenOptions" in child.template && child.template.recipeHiddenOptions !== undefined
+            ? { recipeHiddenOptions: child.template.recipeHiddenOptions }
+            : {}),
         },
         {
           ...childBase,
@@ -931,6 +1046,7 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
         scopes: local.scopes,
         secrets: local.secrets,
         explicitAnswers: local.explicitAnswers,
+        deferredMappedDependents: local.deferredMappedDependents,
         ...(outputPrefix === undefined ? {} : { outputPrefix }),
       };
       children.set(address, application);
