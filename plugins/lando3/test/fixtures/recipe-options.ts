@@ -6,13 +6,21 @@ const wordpress = {
   optionTypes: { php, redis: { kind: "boolean" } },
   defaults: { php: "8.4", redis: false },
 } as const;
+const mysqlFamily = [
+  "mariadb:11.4",
+  "mariadb:11.8",
+  "mariadb:10.11",
+  "mysql:8.0",
+  "mysql:8.4",
+  "mysql:9.7",
+] as const;
 const lamp = {
   optionTypes: {
     php,
     webroot,
     database: {
       kind: "enum",
-      values: ["mariadb:11.4", "mariadb:11.8", "mariadb:10.11", "mysql:8.0", "mysql:8.4", "mysql:9.7"],
+      values: mysqlFamily,
     },
     composer: { kind: "enum", values: ["2", "2.7.7", false] },
   },
@@ -24,7 +32,10 @@ const drupal = {
     webroot,
     drupal: { kind: "enum", values: ["11", "12"] },
     webserver: { kind: "enum", values: ["apache", "nginx"] },
-    database: { kind: "enum", values: ["mariadb:11.4", "mysql:8.0", "postgres:16", "postgres:18"] },
+    database: {
+      kind: "enum",
+      values: [...mysqlFamily, "postgres:18", "postgres:19", "postgres:17", "postgres:16"],
+    },
     composer: { kind: "enum", values: ["2", "2.7.7"] },
   },
   defaults: {

@@ -1,5 +1,5 @@
 import type { RecipeSource } from "@lando/sdk/schema";
-import { drupalContribPhpunitMessage, drupalVersionMessages } from "../drupal-majors.ts";
+import { defaultDrupalMajor, drupalContribPhpunitMessage, drupalVersionMessages } from "../drupal-majors.ts";
 import { drupalTestingConfig } from "../drupal-testing.ts";
 import { drupalComposer, drupalTool } from "../drupal-tooling.ts";
 import { drupalOptions, drupalWebVariantsFor, phpAppserver } from "../source-php.ts";
@@ -53,7 +53,7 @@ export const source = {
     },
     drupal: {
       type: { kind: "string", pattern: "^[0-9]+(\\.[0-9]+)?$" },
-      default: "11",
+      default: defaultDrupalMajor,
       prompt: {
         message: "Drupal version (major, or major.minor such as 11.4)",
         validationMessage: "Enter a Drupal version as major or major.minor, such as 11 or 11.4.",

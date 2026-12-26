@@ -88,7 +88,7 @@ backups and restore behavior.
 | Piece | What you get |
 | --- | --- |
 | `web` | `ruby:3.3`, `framework: rails`, port `3000`, depends on `database` and `cache`, gets `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, and `REDIS_URL` |
-| `database` | `type: postgres` (image `postgres:16`), `creds.database: app_development` |
+| `database` | `type: postgres` (image `postgres:18`), `creds.database: app_development` |
 | `cache` | `type: redis` |
 | Tooling | `lando rails`, `lando bundle`, and `lando rake` on `web`. `rake` is `cmd: [":ruby-local", "rake"]`, so it uses your bundle once `Gemfile.lock` exists |
 
