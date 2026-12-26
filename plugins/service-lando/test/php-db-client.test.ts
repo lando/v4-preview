@@ -277,9 +277,9 @@ describe("PHP dbClient option", () => {
     ]);
     expect(
       detectPhpDbClients([
-        viewOf({ serviceName: "pgvec", serviceType: "postgres", image: "pgvector/pgvector:pg18" }),
+        viewOf({ serviceName: "pgvec", serviceType: "postgres", image: "pgvector/pgvector:pg17" }),
       ]),
-    ).toEqual([{ family: "postgres", version: "16" }]);
+    ).toEqual([{ family: "postgres", version: "18" }]);
     expect(
       detectPhpDbClients([
         viewOf({
@@ -289,7 +289,7 @@ describe("PHP dbClient option", () => {
           build: { context: "." },
         }),
       ]),
-    ).toEqual([{ family: "postgres", version: "16" }]);
+    ).toEqual([{ family: "postgres", version: "18" }]);
     expect(
       detectPhpDbClients([
         viewOf({
@@ -468,9 +468,9 @@ describe("PHP dbClient option", () => {
 
   test("Given versioned postgres with a replacement build, when planning an app, then PHP auto selection falls back to default", async () => {
     const step = await planPhpDbClientStep({ type: "postgres:19", build: { context: "." } }, "postgres");
-    expect(String(step?.command)).toContain("postgresql-client-16");
+    expect(String(step?.command)).toContain("postgresql-client-18");
     expect(step?.buildKeyInputs).toMatchObject({
-      dbClient: { family: "postgres", version: "16", source: { package: "postgresql-client-16" } },
+      dbClient: { family: "postgres", version: "18", source: { package: "postgresql-client-18" } },
     });
   });
 

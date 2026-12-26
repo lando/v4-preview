@@ -38,7 +38,9 @@ const ARTIFACTS = {
   "18": "postgres:18",
   "19": "postgres:19",
 } as const;
-const DEFAULT_IMAGE = ARTIFACTS["16"];
+/** The major an unversioned `type: postgres` runs, and the PHP image's client when no version is known. */
+export const POSTGRES_DEFAULT_VERSION = "18" satisfies keyof typeof ARTIFACTS;
+const DEFAULT_IMAGE = ARTIFACTS[POSTGRES_DEFAULT_VERSION];
 export const POSTGRES_LISTENER = {
   port: 5432,
   variables: ["PGPORT"],

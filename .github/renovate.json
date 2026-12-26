@@ -53,7 +53,7 @@
       "dependencyDashboardApproval": true
     },
     {
-      "description": "The SDK's parity test uses the js-yaml release shipped by Lando 3, not the latest release.",
+      "description": "Review js-yaml updates by hand so the SDK parity test keeps checking Lando 3 value semantics.",
       "matchFileNames": ["sdk/package.json"],
       "matchPackageNames": ["js-yaml"],
       "enabled": false

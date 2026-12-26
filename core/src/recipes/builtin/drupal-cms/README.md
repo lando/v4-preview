@@ -54,7 +54,7 @@ the Composer project (`drupal/cms`) and its bundled install profile / recipes.
 ## Generated services
 
 - `appserver`: `php:8.4`, `webroot: web`, `allowOverride: true`, with a first-start scaffold step. A root artifact step installs Git for the pinned SVG Image source. Database credentials are injected as environment variables.
-- `database`: `mariadb` or `postgres` (prompt: `database`).
+- `database` defaults to `mariadb:11.4`. Choose MariaDB (10.11, 11.4, 11.8), MySQL (8.0, 8.4, 9.7), or PostgreSQL (16 through 19).
 
 ## Generated tooling
 
