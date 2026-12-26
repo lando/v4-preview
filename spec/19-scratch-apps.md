@@ -127,7 +127,7 @@ Copy the workspace under fork containment/exclusion rules; default isolation is 
 
 Retain the `LoadScopedLandofile` and managed-root provenance with the handle/plan for later operations and cleanup; never rediscover copied configuration. Registry/listing summaries contain kind, root identity, and digest, not authored input or resolved secrets. Existing applied-plan persistence and orphan recovery remain authoritative.
 
-A `config` acquisition MAY name a `workspace` mount: one authorized host directory bound read-write at the primary service's working directory in place of a copy. Template step environments use it for the destination (§23.8). Inside a session it requires `policy.mountRoots` admission (§22.6.1).
+A `config` acquisition MAY name a `workspace` mount: one authorized host directory bound read-write at the primary service's working directory in place of a copy. Template step environments select the bound directory according to §23.8. Inside a session it requires `policy.mountRoots` admission (§22.6.1).
 
 ### 21.5 `ScratchAppService` core service
 

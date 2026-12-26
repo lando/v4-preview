@@ -215,7 +215,8 @@ A step that wants the terminal declares `interactive: true` together with `fallb
 
 Inside a `run` step:
 
-- The destination is mounted read-write at the working directory. In `--add` mode the project's `.git` directory is read-only. Nothing else from the host is mounted.
+- The read-write `workspace` bind (§21.4.3) follows the publication boundary (§23.12). For a new project, bind only the stage folder before the first `app:start`, then the published destination. Keep the container working directory stable across the move. Generated files MUST NOT record the host stage path.
+- With `--add`, bind the destination throughout and keep the project's `.git` directory read-only. Apart from the mounts described here, no other host content is mounted.
 - The template directory is mounted read-only, and `script:` names a file in it. Lando provisions Bun in every step environment, so `.bun.sh` and TypeScript scripts run everywhere; a script MAY use any other interpreter its environment provides.
 - Answers and values arrive as `LANDO_ANSWER_<SUFFIX>` variables and one `LANDO_INPUT` JSON value, using the §8.5.9 suffix and encoding rules. Secrets arrive only as bound.
 - No SSH or GPG agent socket and no host `known_hosts` are delivered unless the environment declares `sshAgent: true` (§23.11).
@@ -403,6 +404,6 @@ A failure to acquire a template source never passes through: every source-store 
 
 ### 23.18 Acceptance
 
-Conformance is proved by the template contract suite in §13.1 and by executable guides for bundled templates (§19.13). The suite MUST cover: a files-only template without a runtime; conditional questions answered entirely by flags; suffix rendering beside verbatim files that contain `{{ }}`; a generator that needs an empty directory followed by a marked replacement; `--add` with a fragment, an include edit that preserves comments, and a second instance; an interrupted create that leaves a missing destination missing and an empty one empty, a killed create whose folder any template can then use, and a file added while the project is built that is kept and named; a command step that fails before the app first starts and leaves the destination as it was, and one that fails later and leaves it as the step did; consent stored, reused, and invalidated by a script change; every trust reason refused under `--yes` alone; and refusal of host code in a Lando part.
+Conformance is proved by the template contract suite in §13.1 and by executable guides for bundled templates (§19.13). The suite MUST cover: a files-only template without a runtime; conditional questions answered entirely by flags; suffix rendering beside verbatim files that contain `{{ }}`; a generator that needs an empty directory followed by a marked replacement; `--add` with a fragment, an include edit that preserves comments, and a second instance; an interrupted create that leaves a missing destination missing and an empty one empty, a killed create whose folder any template can then use, and a file added while the project is built that is kept and named; a generator whose output still works after the stage is published and contains no host stage path; a command step that fails before the app first starts and leaves the destination as it was, and one that fails later and leaves it as the step did; consent stored, reused, and invalidated by a script change; every trust reason refused under `--yes` alone; and refusal of host code in a Lando part.
 
 ---
