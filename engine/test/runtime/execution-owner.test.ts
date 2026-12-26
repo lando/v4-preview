@@ -107,7 +107,15 @@ test("private owner borrows existing minimal services, rejects ungranted paths, 
               _tag: "ExecutionPolicyError",
               message: expect.stringContaining("sequential"),
             });
-            const handle = yield* retainExecutionOwner(decode(workspace), handler);
+            const options = decode(workspace);
+            const handle = yield* retainExecutionOwner(options, handler);
+            // Only the original owner keeps the workspace grant and two-record limit.
+            Object.assign(options, { workspaceRoot: root });
+            Object.assign(options.policy, { observationRecords: 4 });
+            Object.assign(options.policy.sourceRoots, { 0: external });
+            expect(yield* Effect.flip(retainExecutionOwner(options, handler))).toMatchObject({
+              _tag: "ExecutionPolicyError",
+            });
             const zero = yield* retainExecutionOwner(decode(workspace, [root], 2, 0), handler);
             const over = yield* Effect.flip(retainExecutionOwner(decode(workspace, [root], 2, 3), handler));
             expect(over._tag).toBe("ExecutionPolicyError");
@@ -134,7 +142,14 @@ test("private owner borrows existing minimal services, rejects ungranted paths, 
 
         expect(lifecycle).toEqual(["runtime-acquired"]);
         const metadata = { name: "check", source: "fixture", payload: root };
-        expect(yield* owner.handle.invoke(metadata, "check").pipe(Effect.withSpan("call"))).toBe("call");
+        const callSpan = yield* owner.handle
+          .invoke(metadata, "check")
+          .pipe(
+            Effect.provideService(ProcessRunner, { ...runner }),
+            Effect.provideService(RuntimeCwd, external),
+            Effect.withSpan("call"),
+          );
+        expect(callSpan).toBe("call");
         expect(yield* Effect.flip(owner.handle.invoke({ name: "failure" }, "failure"))).toBe(owner.sentinel);
         const initial = yield* owner.handle.observations;
         expect(initial.records.map(({ outcome }) => outcome)).toEqual(["succeeded", "failed"]);
