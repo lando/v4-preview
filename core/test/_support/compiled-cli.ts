@@ -1,15 +1,23 @@
-import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { lstat, mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 const coreRoot = resolve(import.meta.dirname, "../..");
 const scriptsRoot = resolve(coreRoot, "../scripts");
-/** One shared binary per checkout, outside it, so test processes neither leak copies nor touch core/dist. */
-const compiledCliDir = join(
-  tmpdir(),
-  `lando-test-compiled-cli-${createHash("sha256").update(coreRoot).digest("hex").slice(0, 12)}`,
-);
+// Git ignores .cache, so deleting the checkout also removes the binary and any interrupted builds.
+const cacheDir = join(coreRoot, ".cache");
+const compiledCliDir = join(cacheDir, "lando-test-compiled-cli");
+
+const ensureCacheDirectory = async (directory: string) => {
+  // If the checkout vanished, do not recreate its parents.
+  try {
+    await mkdir(directory);
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+  }
+  if (!(await lstat(directory)).isDirectory()) {
+    throw new Error(`Expected a checkout-local directory for the compiled CLI test cache: ${directory}`);
+  }
+};
 
 const runBuildStep = async (
   cmd: ReadonlyArray<string>,
@@ -55,15 +63,22 @@ const compileCli = async (): Promise<string> => {
   }
 
   // Concurrent test processes each build privately, then rename one complete binary into place.
-  await mkdir(compiledCliDir, { recursive: true });
+  await ensureCacheDirectory(cacheDir);
+  await ensureCacheDirectory(compiledCliDir);
   const staging = await mkdtemp(join(compiledCliDir, ".build-"));
   const binaryName = process.platform === "win32" ? "lando.exe" : "lando";
   const compiledCli = join(compiledCliDir, binaryName);
   try {
-    await compileCliTo(join(staging, binaryName));
+    // Keep the compiler's temporary assets with the build if it is interrupted.
+    await compileCliTo(join(staging, binaryName), {
+      ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(TMPDIR|TEMP|TMP)$/i.test(key))),
+      TMPDIR: staging,
+      TEMP: staging,
+      TMP: staging,
+    });
     await rename(join(staging, binaryName), compiledCli);
   } finally {
-    await rm(staging, { recursive: true, force: true });
+    await rm(staging, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   }
   return compiledCli;
 };
