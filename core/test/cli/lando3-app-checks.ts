@@ -799,8 +799,14 @@ export const checkApp = async (
           notes.push(`${keyPath.slice(0, 3).join(".")} ${message} ${remediation}`);
     }
 
-    if (isRefused(full) || typeof full === "string")
-      return { converts: false, problems: unclearRefusal(app, full) };
+    if (isRefused(full) || typeof full === "string") {
+      // A later file can take away what makes all of them together impossible, and then it has to work.
+      const errors = refusal === undefined ? (await evaluate(apart)).errors : [];
+      return {
+        converts: false,
+        problems: [...unclearRefusal(app, full), ...errors.map((error) => `lint file by file: ${error}`)],
+      };
+    }
     const problems = [
       ...misplacedComments(files, full).map((problem) => `comment: ${problem}`),
       ...leftAlone.map((error) => `left alone: ${error}`),

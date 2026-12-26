@@ -451,6 +451,49 @@ const withoutWaitingForVarnish = (
   );
 };
 
+/** Settings of two files that rarely meet by chance: the lowest one, and what the highest one changes about it. */
+const withRareChange = (
+  files: Readonly<Record<string, Mapping>>,
+  recipe: string | undefined,
+): Readonly<Record<string, Mapping>> => {
+  const entries = Object.entries(files);
+  const [first, last] = [entries[0], entries.at(-1)];
+  if (first === undefined || last === undefined || first === last || recipe === "mean") return files;
+  const [below, above]: readonly [Mapping, Mapping] =
+    recipe === undefined
+      ? [
+          {
+            api: { type: "node:22" },
+            api2: { type: "node:22" },
+            extra: { type: "node:22" },
+            cache: { type: "varnish", backends: ["api"], overrides: { depends_on: ["extra"] } },
+          },
+          { extra: false, cache: { backends: ["api2"] } },
+        ]
+      : [{ appserver: { config: { php: "php.ini" } } }, { appserver: { build: ["make install"] } }];
+  const withServices = (file: Mapping, added: Mapping): Mapping => ({
+    ...file,
+    services: {
+      ...mapping(file.services),
+      ...Object.fromEntries(
+        Object.entries(added).map(([name, service]) => [
+          name,
+          isPlainRecord(service) ? { ...mapping(mapping(file.services)[name]), ...service } : service,
+        ]),
+      ),
+    },
+  });
+  const changed = withServices(last[1], above);
+  return {
+    ...files,
+    [first[0]]: withServices(first[1], below),
+    [last[0]]:
+      recipe === undefined
+        ? changed
+        : { ...changed, config: { ...mapping(changed.config), config: { php: "other.ini" } } },
+  };
+};
+
 /** The files of one app, lowest first. */
 export const generateApp = (seed: number): Readonly<Record<string, Mapping>> => {
   const random = randomOf(seed);
@@ -477,7 +520,7 @@ export const generateApp = (seed: number): Readonly<Record<string, Mapping>> => 
   const typed = new Map<string, unknown>(
     recipe === undefined ? [] : [...names].map(([name]) => [name, recipe]),
   );
-  return withoutWaitingForVarnish(
+  const made = withoutWaitingForVarnish(
     Object.fromEntries(
       files.map((file, index) => {
         const own = fileOf(random, { recipe, names, isFirst: index === 0 });
@@ -507,6 +550,8 @@ export const generateApp = (seed: number): Readonly<Record<string, Mapping>> => 
       }),
     ),
   );
+  // Last, so that one more of these leaves every other app as it was.
+  return chance(0.06) ? withRareChange(made, recipe) : made;
 };
 
 /** A file with a setting of every kind a recipe app can have. */
