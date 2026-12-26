@@ -25,6 +25,7 @@ const BEFORE_8_4: ReadonlyArray<SupportedPhpVersion> = ["8.1", "8.2", "8.3"];
 const RECIPES = {
   amqp: { apt: ["librabbitmq-dev"] },
   apcu: {},
+  brotli: {},
   bz2: { core: ALL, apt: ["libbz2-dev"] },
   calendar: { core: ALL },
   event: { apt: ["libevent-dev", "libssl-dev"], requires: ["sockets"] },
