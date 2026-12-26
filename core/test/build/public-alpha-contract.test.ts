@@ -110,7 +110,7 @@ describe("public alpha contract", () => {
     expect(exists).toBe(true);
   });
 
-  test("documents the bundled Rails stack and non-interactive init in its executable recipe", async () => {
+  test("uses create for new Rails apps and init for existing checkouts", async () => {
     const recipe = await readText(resolve(repoRoot, "recipes/rails/README.mdx"));
     const { BUNDLED_RECIPES } = await import("@lando/scaffold/bundled-recipes");
     const manifest = BUNDLED_RECIPES.find(({ id }) => id === "rails")?.manifest;
@@ -123,7 +123,8 @@ describe("public alpha contract", () => {
     expect(recipe).toContain("Redis");
     expect(recipe).toContain("lando rails");
     expect(recipe).toContain("lando bundle");
-    expect(recipe).toContain("lando init --recipe rails --name={{appName}} --yes");
+    expect(recipe).toContain('command="lando create rails my-rails-app --yes"');
+    expect(recipe).toContain("lando init . --recipe rails --yes");
     expect(recipe).toContain("<Guide>");
   });
 
