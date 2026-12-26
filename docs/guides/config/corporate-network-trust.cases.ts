@@ -1,8 +1,9 @@
 import { expect } from "bun:test";
-import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
-import { testCaPem } from "@lando/sdk/test";
+import { mkdir, readdir } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { makeMintingCertificateAuthority, testCaPem } from "@lando/sdk/test";
 import { Effect, Schema } from "effect";
+import { acquireInterceptingProxy } from "../../../core/test/_support/intercepting-proxy.ts";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 
 const defaults = (ca: boolean, proxy: boolean) =>
@@ -44,7 +45,8 @@ const echoService = (name: string) => `  ${name}:
 export const cases: readonly GuideCase[] = [
   {
     id: "inherit-precedence",
-    reason: "A service's own inherit wins, then the app's serviceDefaults, the environment, and config.yml",
+    reason:
+      "A service's own inherit wins, then the app's serviceDefaults, the environment, and config.yml, and a Compose service takes only its own",
     tags: ["config", "security", "ca"],
     layer: "scenario",
     run: (context) =>
@@ -75,6 +77,14 @@ ${step.app ?? ""}services:
   raw:
     type: compose
     image: nginx:alpine
+  asking:
+    type: compose
+    image: nginx:alpine
+    tls:
+      ca:
+        inherit: true
+    outboundProxy:
+      inherit: true
 `,
           );
           const run = yield* context.runCli("lando info --create-config --format=json", {
@@ -98,6 +108,7 @@ ${step.app ?? ""}services:
             web: expected,
             opposite: { ca: !expected.ca, proxy: !expected.proxy },
             raw: { ca: false, proxy: false },
+            asking: { ca: true, proxy: true },
           });
         });
 
@@ -156,6 +167,83 @@ ${step.app ?? ""}services:
         expect(Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(Schema.String)))(replies)).toEqual(
           ["client /", "client /", "corp /", "corp /", "corp http://outside.example/page"],
         );
+      }),
+  },
+  {
+    id: "setup-shares-network-ca",
+    reason:
+      "On a network that re-signs HTTPS, setup reports the CA when it cannot ask, and --yes saves it so later runs trust it",
+    tags: ["config", "setup", "ca"],
+    layer: "scenario",
+    // SSL_CERT_FILE adds a root to the store Bun reads only on Linux.
+    platforms: ["linux"],
+    run: ({ testDir }) =>
+      Effect.gen(function* () {
+        const ca = makeMintingCertificateAuthority({ rootName: "Example Corp Root CA" });
+        const proxy = yield* acquireInterceptingProxy(ca);
+        const { certificate } = yield* ca.root;
+        const conf = join(testDir, "conf");
+        yield* Effect.promise(async () => {
+          await Bun.write(join(testDir, "computer-trusts.pem"), certificate);
+          // The CA plugin downloads mkcert, which this proxy does not serve.
+          await Bun.write(join(conf, "config.yml"), 'disablePlugins: ["@lando/ca-mkcert"]\n');
+        });
+        const setup = Effect.fnUntraced(function* (flag: string) {
+          const child = Bun.spawn({
+            cmd: [
+              process.execPath,
+              "--no-env-file",
+              resolve(import.meta.dirname, "../../../core/bin/lando.ts"),
+              "setup",
+              flag,
+              "--skip-provider",
+              "--skip-proxy",
+              "--skip-install-ca",
+              "--skip-file-sync",
+              "--skip-shell-integration",
+              "--format=json",
+            ],
+            cwd: testDir,
+            env: {
+              PATH: process.env.PATH,
+              HOME: testDir,
+              XDG_CONFIG_HOME: join(testDir, "xdg"),
+              LANDO_USER_CONF_ROOT: conf,
+              LANDO_USER_DATA_ROOT: join(testDir, "data"),
+              LANDO_USER_CACHE_ROOT: join(testDir, "cache"),
+              LANDO_SYSTEM_PLUGIN_ROOT: join(testDir, "system-plugins"),
+              SSL_CERT_FILE: join(testDir, "computer-trusts.pem"),
+              HTTPS_PROXY: proxy.url,
+            },
+            stdin: "ignore",
+            stdout: "pipe",
+            stderr: "pipe",
+          });
+          yield* Effect.addFinalizer(() => Effect.sync(() => child.kill()));
+          const [exitCode, stdout, stderr] = yield* Effect.promise(() =>
+            Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]),
+          );
+          expect(exitCode, stderr || stdout).toBe(0);
+          return JSON.parse(stdout);
+        });
+
+        const warning = { code: "LANDO_NETWORK_CA_NOT_SHARED", context: { ca: "Example Corp Root CA" } };
+        const unasked = yield* setup("--no-interactive");
+        expect(unasked.warnings).toContainEqual(expect.objectContaining(warning));
+        expect(unasked.result.caInheritConfigured).toBe(false);
+        expect(yield* Effect.promise(() => readdir(conf))).toEqual(["config.yml"]);
+
+        const accepted = yield* setup("--yes");
+        expect(accepted.warnings).toEqual([]);
+        expect(accepted.result.caInheritConfigured).toBe(true);
+        const [saved] = yield* Effect.promise(() => readdir(join(conf, "certs")));
+        expect(yield* Effect.promise(() => Bun.file(join(conf, "certs", saved ?? "")).text())).toBe(
+          certificate,
+        );
+
+        const later = yield* setup("--no-interactive");
+        expect(later.warnings).toEqual([]);
+        expect(later.result.caInheritConfigured).toBe(true);
       }),
   },
 ];

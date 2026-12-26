@@ -25,6 +25,8 @@ const createSshAgentServiceConfig = (paths: LandoPaths, hasHostKeys: boolean): S
     type: "compose",
     appMount: false,
     image: "alpine:3.20",
+    // The build downloads packages, so it needs the CAs a network that re-signs HTTPS uses.
+    tls: { ca: { inherit: true } },
     // Bake the tools into the image so sidecar starts never need the network.
     build: {
       artifact: [{ run: "apk add --no-cache openssh-client socat", user: "root" }],

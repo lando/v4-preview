@@ -164,7 +164,6 @@ test("injects global, project, and inline CAs into lando-base services", async (
           type: "compose",
           image: "nginx:alpine",
           home: false,
-          tls: { ca: { certs: ["../escape.pem", "definitely not a pem\n"] } },
         },
       },
     });
@@ -438,6 +437,92 @@ test("installs injected CAs before any image build step that could download", as
   );
   expect(steps.length).toBeGreaterThan(2);
   expect(steps[0]?.id).toBe("lando.security:trust-store");
+});
+
+test("a compose service takes CAs and the proxy only through its own keys", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-planner-compose-trust-"));
+  const appRoot = join(root, "app");
+  const globalPath = join(root, "global.pem");
+  const inherit = { tls: { ca: { inherit: true } }, outboundProxy: { inherit: true } };
+  const planEdge = async (keys: object, everythingOn = true) => {
+    const planned = await plan({
+      appRoot,
+      cacheRoot: join(root, "cache"),
+      config: Schema.decodeUnknownSync(GlobalConfig)(
+        everythingOn
+          ? {
+              tls: { ca: { certs: [globalPath] } },
+              outboundProxy: { https: "http://proxy.example.test:8443" },
+              serviceDefaults: inherit,
+            }
+          : {},
+      ),
+      landofile: Schema.decodeUnknownSync(LandofileShape)({
+        name: "compose-trust",
+        ...(everythingOn ? { serviceDefaults: inherit } : {}),
+        services: {
+          edge: {
+            type: "compose",
+            image: "alpine:3.20",
+            build: { artifact: [{ run: "apk add curl", user: "root" }] },
+            routes: ["edge.lndo.site"],
+            endpoints: ["http:8080"],
+            ...keys,
+          },
+        },
+      }),
+    });
+    const edge = planned.services[ServiceName.make("edge")];
+    if (edge === undefined) throw new Error("expected the edge service");
+    return edge;
+  };
+  const received = (service: ServicePlan) => {
+    const steps = serviceFeatureBuildSteps(service.extensions);
+    return {
+      cas: steps.flatMap((step) => step.caFiles ?? []).map((ca) => ca.digest),
+      nodeExtraCaCerts: service.environment.NODE_EXTRA_CA_CERTS,
+      proxy: service.environment.HTTPS_PROXY,
+      trustsLocalRoot: steps.some((step) => step.id === "lando.security:local-ca-trust"),
+      lastStep: steps.at(-1)?.command,
+    };
+  };
+  const none = {
+    cas: [],
+    nodeExtraCaCerts: undefined,
+    proxy: undefined,
+    trustsLocalRoot: false,
+    lastStep: ["sh", "-c", "apk add curl"],
+  };
+  const bundle = "/etc/lando/certs/ca-bundle.pem";
+  const proxy = "http://proxy.example.test:8443";
+  const inline = PEM("inline");
+
+  try {
+    await mkdir(appRoot, { recursive: true });
+    await writeFile(globalPath, PEM("global"), "utf-8");
+
+    const { metadata: _on, ...unasked } = await planEdge({});
+    const { metadata: _off, ...unconfigured } = await planEdge({}, false);
+    expect(unasked).toEqual(unconfigured);
+
+    const cases: ReadonlyArray<readonly [object, ReturnType<typeof received>]> = [
+      [{}, none],
+      [{ tls: { ca: { inherit: false } }, outboundProxy: { inherit: false } }, none],
+      [
+        { tls: { ca: { inherit: true } } },
+        { ...none, cas: [digest(PEM("global"))], nodeExtraCaCerts: bundle },
+      ],
+      [{ tls: { ca: { certs: [inline] } } }, { ...none, cas: [digest(inline)], nodeExtraCaCerts: bundle }],
+      [
+        { tls: { ca: { certs: [inline], inherit: true } } },
+        { ...none, cas: [digest(PEM("global")), digest(inline)], nodeExtraCaCerts: bundle },
+      ],
+      [{ outboundProxy: { inherit: true } }, { ...none, proxy }],
+    ];
+    for (const [keys, expected] of cases) expect(received(await planEdge(keys))).toEqual(expected);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("creates a CA-injected service from the image's combined bundle, with no host bind over it", async () => {

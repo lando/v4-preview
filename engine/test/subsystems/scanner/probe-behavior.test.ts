@@ -183,7 +183,9 @@ describe("makeUrlScanner probe behavior", () => {
       };
       const result = await drive(scanner.scan(appId, options));
       expect(result.endpoints[0]).toMatchObject({ statusCode: 302, verdict });
-      expect(http.requests).toEqual([{ url, method: "GET", redirect: "manual", callerId: "url-scanner" }]);
+      expect(http.requests).toEqual([
+        { url, method: "GET", redirect: "manual", callerId: "url-scanner", direct: true },
+      ]);
     },
   );
 
