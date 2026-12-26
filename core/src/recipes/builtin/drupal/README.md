@@ -30,9 +30,9 @@ A later start with an intact site skips Composer. An existing checkout with
 - `appserver`: `php:8.4` by default (app-relative webroot `web`), with a first-start scaffold step.
 - `database` defaults to `mariadb:11.4`. Choose MariaDB (10.11, 11.4, 11.8), MySQL (8.0, 8.4, 9.7), or PostgreSQL (16 through 19). Drupal 12 rejects PostgreSQL 16 and 17.
 
-The PHP prompt accepts `8.1`, `8.2`, `8.3`, `8.4`, `8.5`, and `8.6`. These
-are accepted recipe inputs, not a guarantee that every application or framework
-version supports every PHP version. Choose a version supported by your project.
+The PHP prompt accepts `8.3` through `8.6` for Drupal 11 and `8.5` or `8.6` for
+Drupal 12 (`8.4` default on Drupal 11, promoted to `8.5` on Drupal 12). Choose a
+version supported by your project.
 
 ## Generated tooling
 

@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { type TemplateScopes, evaluate, invalidManifest } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
-import { TemplatePolicyError } from "@lando/sdk/errors";
+import { PromptValidationError, TemplatePolicyError } from "@lando/sdk/errors";
 import {
   PromptAnswer,
   type PromptChoiceConstraint,
@@ -17,6 +17,7 @@ import { prepareRecipeInit } from "../../recipes/prepared-init";
 import {
   constraintRuleReferencedOptions,
   evaluatePromptConstraints,
+  excludedAnswerMessage,
 } from "../../recipes/prompts/constraints";
 import { resolveRecipeSource } from "../../recipes/resolved-source";
 import { resolveRecipeRef } from "../../recipes/source";
@@ -265,6 +266,7 @@ export const prepareTemplateRecipe = Effect.fn("Template.prepareRecipe")(functio
   readonly scopes: TemplateScopes;
   readonly appRoot: string;
   readonly appName: string;
+  readonly prefix?: string;
   readonly explicitAnswers?: ReadonlySet<string>;
   readonly expressionMappedDependents?: ReadonlySet<string>;
 }) {
@@ -291,13 +293,66 @@ export const prepareTemplateRecipe = Effect.fn("Template.prepareRecipe")(functio
     try: () => typedInitAnswers(input.compiled.snapshot.optionTypes, prompted, prompts),
     catch: () => invalidManifest("A recipe option answer does not match its declared type."),
   });
+  const combinedAnswers = Object.fromEntries([...Object.entries(publicAnswers), ...mapped]);
+  if (input.expressionMappedDependents !== undefined && input.expressionMappedDependents.size > 0) {
+    const resolved: Record<string, PromptAnswer> = {};
+    let hasInvalidAnswer = false;
+    for (const [name, descriptor] of Object.entries(input.compiled.snapshot.optionTypes)) {
+      if (Object.hasOwn(combinedAnswers, name)) {
+        const checked = checkedOption(descriptor, combinedAnswers[name], "answer");
+        if (checked !== undefined) resolved[name] = checked;
+        else hasInvalidAnswer = true;
+      } else if (Object.hasOwn(input.compiled.snapshot.defaults, name)) {
+        const def = input.compiled.snapshot.defaults[name];
+        if (def !== undefined && Schema.is(PromptAnswer)(def)) resolved[name] = def;
+      }
+    }
+    for (const prompt of hasInvalidAnswer ? [] : prompts) {
+      if (prompt.constraints === undefined || prompt.constraints.length === 0) continue;
+      const evaluated = evaluatePromptConstraints(prompt, resolved);
+      const isExplicitDeferred =
+        input.expressionMappedDependents.has(prompt.name) && input.explicitAnswers?.has(prompt.name) === true;
+      const address = input.prefix === undefined ? prompt.name : `${input.prefix}.${prompt.name}`;
+      if (evaluated.kind === "empty" || evaluated.kind === "invalid") {
+        if (isExplicitDeferred) {
+          const issue =
+            evaluated.kind === "empty"
+              ? "No choices remain compatible with earlier answers."
+              : evaluated.message;
+          return yield* new PromptValidationError({
+            message: `Invalid value for prompt "${address}": ${issue}`,
+            promptName: address,
+            promptType: prompt.type,
+            issue,
+            remediation: `Supply a valid template answer with --answer ${address}=<value>.`,
+          });
+        }
+        continue;
+      }
+      const current = Object.hasOwn(resolved, prompt.name) ? resolved[prompt.name] : undefined;
+      if (current === undefined) continue;
+      const issue = excludedAnswerMessage(current, evaluated.excluded);
+      if (issue === undefined) continue;
+      if (isExplicitDeferred) {
+        return yield* new PromptValidationError({
+          message: `Invalid value for prompt "${address}": ${issue}`,
+          promptName: address,
+          promptType: prompt.type,
+          issue,
+          remediation: `Supply a valid template answer with --answer ${address}=<value>.`,
+        });
+      }
+      if (evaluated.prompt.default !== undefined) resolved[prompt.name] = evaluated.prompt.default;
+      else delete resolved[prompt.name];
+    }
+  }
   const encoder = yield* Effect.promise(loadRecipeEncoder);
   const prepared = yield* prepareRecipeInit({
     appRoot: input.appRoot,
     appName: input.appName,
     compiled: input.compiled,
     encoder,
-    answers: Object.fromEntries([...Object.entries(publicAnswers), ...mapped]),
+    answers: combinedAnswers,
   });
   if (prepared.status === "requires-input")
     return yield* invalidManifest(`The recipe requires values for: ${prepared.missing.join(", ")}.`);

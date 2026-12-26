@@ -295,6 +295,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         existingFiles,
         existingLayers,
         admitOutput,
+        ...(prefix === undefined ? {} : { prefix }),
         ...(explicitAnswers === undefined ? {} : { explicitAnswers }),
         ...(expressionMappedDependents === undefined ? {} : { expressionMappedDependents }),
       });

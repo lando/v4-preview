@@ -112,13 +112,14 @@ const filterDescribedConstraints = (
 export const describeQuestions = Effect.fnUntraced(function* <Q extends TemplateQuestion>(
   declarations: readonly Q[],
   recipeConstraints?: ReadonlyMap<string, readonly PromptChoiceConstraint[]>,
+  recipeQuestionNames?: readonly string[],
 ) {
-  const answerableNames = new Set(declarations.map(({ name }) => name));
+  const answerableRecipeNames = new Set(recipeQuestionNames ?? declarations.map(({ name }) => name));
   const questions = declarations.map((declaration) =>
     describeQuestion(
       declaration,
       undefined,
-      filterDescribedConstraints(recipeConstraints?.get(declaration.name), answerableNames),
+      filterDescribedConstraints(recipeConstraints?.get(declaration.name), answerableRecipeNames),
     ),
   );
   const known = new Map<string, NamedQuestion>();
@@ -135,6 +136,7 @@ export const describeTemplateQuestions = Effect.fnUntraced(function* (template: 
   const { questions, known } = yield* describeQuestions(
     template.source.questions,
     "recipeConstraints" in template ? template.recipeConstraints : undefined,
+    "recipeQuestionNames" in template ? template.recipeQuestionNames : undefined,
   );
   const mapped = new Map<string, string>();
   function describeChildren(application: LoadedTemplate, prefix?: string) {
@@ -144,11 +146,11 @@ export const describeTemplateQuestions = Effect.fnUntraced(function* (template: 
       const mappings = child.step.answers ?? {};
       const childConstraints =
         "recipeConstraints" in child.template ? child.template.recipeConstraints : undefined;
-      const unmappedNames = new Set(
-        child.template.source.questions
-          .filter((question) => !Object.hasOwn(mappings, question.name))
-          .map(({ name }) => name),
-      );
+      const childRecipeNames =
+        "recipeQuestionNames" in child.template && child.template.recipeQuestionNames !== undefined
+          ? child.template.recipeQuestionNames
+          : child.template.source.questions.map(({ name }) => name);
+      const unmappedRecipeNames = new Set(childRecipeNames.filter((name) => !Object.hasOwn(mappings, name)));
       for (const name of Object.keys(mappings)) mapped.set(qualifyTemplateName(name, address), address);
       for (const question of child.template.source.questions)
         if (!Object.hasOwn(mappings, question.name))
@@ -156,7 +158,7 @@ export const describeTemplateQuestions = Effect.fnUntraced(function* (template: 
             describeQuestion(
               question,
               address,
-              filterDescribedConstraints(childConstraints?.get(question.name), unmappedNames),
+              filterDescribedConstraints(childConstraints?.get(question.name), unmappedRecipeNames),
             ),
           );
       describeChildren(child.template, address);
@@ -427,6 +429,7 @@ interface PromptSource {
   readonly source: CompiledTemplateSource;
   readonly defaults: "expression" | "literal";
   readonly skippedRecipe?: SkippedRecipe;
+  readonly recipeQuestionNames?: readonly string[];
   readonly recipeConstraints?: ReadonlyMap<string, readonly PromptChoiceConstraint[]>;
   readonly recipeInitialResolved?: Readonly<Record<string, PromptAnswer>>;
   readonly recipeHiddenOptions?: readonly HiddenRecipeOption[];
@@ -450,6 +453,7 @@ const resolvePrompts = Effect.fnUntraced(function* (
     source,
     defaults,
     skippedRecipe,
+    recipeQuestionNames,
     recipeConstraints,
     recipeInitialResolved,
     recipeHiddenOptions,
@@ -465,7 +469,15 @@ const resolvePrompts = Effect.fnUntraced(function* (
   const answers: Record<string, PromptAnswer> = {};
   const explicitAnswers = new Set<string>();
   const deferredMappedDependents = new Set<string>();
+  const recipeQuestionSet = recipeQuestionNames === undefined ? undefined : new Set(recipeQuestionNames);
   const hiddenOptionNames = new Set((recipeHiddenOptions ?? []).map(({ name }) => name));
+  const shadowedSeedNames = new Set(
+    Object.keys(recipeInitialResolved ?? {}).filter(
+      (name) =>
+        (recipeQuestionSet === undefined || !recipeQuestionSet.has(name)) &&
+        source.questions.some((question) => question.name === name),
+    ),
+  );
   const values: Record<string, unknown> = {};
   const secrets: Record<string, Redacted.Redacted<string>> = {};
   const scopes = { ...base, answers, values };
@@ -512,10 +524,16 @@ const resolvePrompts = Effect.fnUntraced(function* (
   });
   // Consecutive questions that read no earlier answer share one prompt call, so back navigation spans them.
   let batch: PendingPrompt[] = [];
-  const mergedPriorAnswers = (): Readonly<Record<string, PromptAnswer>> => ({
-    ...recipeInitialResolved,
-    ...answers,
-  });
+  const mergedPriorAnswers = (): Readonly<Record<string, PromptAnswer>> => {
+    const prior: Record<string, PromptAnswer> = {};
+    for (const [name, value] of Object.entries(answers)) {
+      if (recipeQuestionSet === undefined || recipeQuestionSet.has(name)) prior[name] = value;
+    }
+    for (const [name, value] of Object.entries(recipeInitialResolved ?? {})) {
+      if (!Object.hasOwn(prior, name)) prior[name] = value;
+    }
+    return prior;
+  };
   const resolveHiddenRecipeOptions = Effect.fnUntraced(function* () {
     const resolved: Record<string, PromptAnswer> = { ...mergedPriorAnswers() };
     const unresolvedHidden = new Set<string>();
@@ -633,7 +651,8 @@ const resolvePrompts = Effect.fnUntraced(function* (
     const hasHiddenConstraintDep =
       specConstraints?.some((rule) =>
         [...constraintRuleReferencedOptions(rule.when)].some(
-          (ref) => hiddenOptionNames.has(ref) || deferredMappedDependents.has(ref),
+          (ref) =>
+            hiddenOptionNames.has(ref) || shadowedSeedNames.has(ref) || deferredMappedDependents.has(ref),
         ),
       ) === true;
     const independent =
@@ -913,6 +932,9 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
       source: template.source,
       defaults: TEMPLATE_CAPABILITIES[template.kind].defaults,
       ...(skipped === undefined ? {} : { skippedRecipe: skipped }),
+      ...("recipeQuestionNames" in template && template.recipeQuestionNames !== undefined
+        ? { recipeQuestionNames: template.recipeQuestionNames }
+        : {}),
       ...("recipeConstraints" in template && template.recipeConstraints !== undefined
         ? { recipeConstraints: template.recipeConstraints }
         : {}),
@@ -1019,6 +1041,9 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
           source,
           defaults: TEMPLATE_CAPABILITIES[child.template.kind].defaults,
           ...(childSkipped === undefined ? {} : { skippedRecipe: childSkipped }),
+          ...("recipeQuestionNames" in child.template && child.template.recipeQuestionNames !== undefined
+            ? { recipeQuestionNames: child.template.recipeQuestionNames }
+            : {}),
           ...("recipeConstraints" in child.template && child.template.recipeConstraints !== undefined
             ? { recipeConstraints: child.template.recipeConstraints }
             : {}),

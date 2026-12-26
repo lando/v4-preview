@@ -159,6 +159,7 @@ export const planLandoPart = Effect.fn("Template.planLando")(function* (input: {
   readonly existingFiles: ExistingFileReader;
   readonly existingLayers: readonly PresentLandofileLayer[];
   readonly admitOutput: OutputAdmission;
+  readonly prefix?: string;
   readonly explicitAnswers?: ReadonlySet<string>;
   readonly expressionMappedDependents?: ReadonlySet<string>;
 }) {
@@ -196,6 +197,7 @@ export const planLandoPart = Effect.fn("Template.planLando")(function* (input: {
         scopes,
         appRoot: projectRoot,
         appName: input.appName,
+        ...(input.prefix === undefined ? {} : { prefix: input.prefix }),
         ...(input.explicitAnswers === undefined ? {} : { explicitAnswers: input.explicitAnswers }),
         ...(input.expressionMappedDependents === undefined
           ? {}

@@ -911,3 +911,162 @@ questions:
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("same-named authored questions neither leak mapped constraints in describe nor shadow seeded recipe options", async () => {
+  const root = mkdtempSync(join(tmpdir(), "lando-template-shadow-constraint-"));
+  try {
+    // Case 1: Template authors a question named `drupal` (domain: lts|next) and expression-maps recipe option `drupal`.
+    const exprDir = join(root, "expr-same-name");
+    mkdirSync(exprDir, { recursive: true });
+    writeFileSync(
+      join(exprDir, "template.yml"),
+      `id: drupal-alias
+title: Drupal Alias
+description: Authored drupal question maps to recipe drupal option
+version: 1.0.0
+questions:
+  - name: drupal
+    type: select
+    message: Release track
+    choices: ["lts", "next"]
+    default: "lts"
+lando:
+  recipe: drupal
+  options:
+    drupal: '{{ eq(answers.drupal, "next") ? "12" : "11" }}'
+`,
+    );
+    const exprLoaded = await Effect.runPromise(loadTemplate(exprDir, root, root));
+    const exprDesc = await Effect.runPromise(describeTemplateQuestions(exprLoaded));
+    expect(exprDesc.questions.find(({ name }) => name === "php")?.constraints).toBeUndefined();
+    expect(exprDesc.questions.find(({ name }) => name === "database")?.constraints).toBeUndefined();
+    expect(exprDesc.questions.find(({ name }) => name === "composer")?.constraints?.length).toBe(1);
+
+    const run = (loaded: LoadedTemplate, explicit: Readonly<Record<string, PromptAnswer>>) =>
+      Effect.runPromise(
+        resolveTemplatePrompts(
+          loaded,
+          {
+            host: { os: process.platform, arch: process.arch },
+            template: { id: loaded.source.id, version: loaded.source.version },
+            mode: "new",
+            instance: "shadow-app",
+            destination: { path: join(root, "out"), name: "shadow-app" },
+            project: {},
+          },
+          { explicit, mode: "non-interactive", yes: true, preview: false },
+        ).pipe(
+          Effect.provideService(InteractionService, makeInteractionService()),
+          Effect.provide([makeTestSecretStore().layer, RedactionService.layer]),
+          Effect.scoped,
+          Effect.result,
+        ),
+      );
+
+    expect(Result.getOrThrow(await run(exprLoaded, { drupal: "next" })).root.scopes?.answers).toMatchObject({
+      drupal: "next",
+      php: "8.5",
+    });
+    expect(
+      Result.getOrThrow(Result.flip(await run(exprLoaded, { drupal: "next", php: "8.4" }))),
+    ).toMatchObject({
+      _tag: "PromptValidationError",
+      promptName: "php",
+      issue: expect.stringContaining("Drupal 12 needs PHP 8.5 or newer."),
+    });
+
+    // Case 2: Authored question `tier` (default "starter") must not shadow static mapping `tier: "pro"`
+    // in a compound constraint referencing both `options.tier` and prompted `options.mode`.
+    const staticDir = join(root, "static-shadow");
+    mkdirSync(staticDir, { recursive: true });
+    writeFileSync(
+      join(staticDir, "template.yml"),
+      `id: tier-shadow
+title: Tier Shadow
+description: Authored tier question shares name with static recipe mapping
+version: 1.0.0
+questions:
+  - name: tier
+    type: select
+    message: Template tier
+    choices: ["starter", "enterprise"]
+    default: "starter"
+lando:
+  recipe:
+    id: compound-tier
+    title: Compound Tier
+    description: Compound constraint over static tier and prompted mode
+    version: 1.0.0
+    options:
+      tier:
+        type: { kind: enum, values: ["starter", "pro"] }
+        default: "starter"
+        prompt: { message: "Recipe tier" }
+      mode:
+        type: { kind: enum, values: ["dev", "prod"] }
+        default: "dev"
+        prompt: { message: "Mode" }
+      size:
+        type: { kind: enum, values: ["small", "large"] }
+        default: "small"
+        constraints:
+          - when: '{{ and(eq(options.tier, "pro"), eq(options.mode, "prod")) }}'
+            exclude: ["small"]
+            message: "Pro prod requires large."
+        prompt: { message: "Size" }
+    config:
+      runtime: 4
+  options:
+    tier: "pro"
+`,
+    );
+    const staticLoaded = await Effect.runPromise(loadTemplate(staticDir, root, root));
+    expect(Result.getOrThrow(await run(staticLoaded, { mode: "prod" })).root.scopes?.answers).toMatchObject({
+      tier: "starter",
+      mode: "prod",
+      size: "large",
+    });
+    expect(
+      Result.getOrThrow(Result.flip(await run(staticLoaded, { mode: "prod", size: "small" }))),
+    ).toMatchObject({
+      _tag: "PromptValidationError",
+      promptName: "size",
+      issue: "Pro prod requires large.",
+    });
+
+    // Case 3: Deferred expression-mapped explicit excluded answer fails with PromptValidationError and rule message.
+    const compiledDrupal = await Effect.runPromise(resolveTemplateRecipe("drupal", root));
+    const deferredFailure = Result.getOrThrow(
+      Result.flip(
+        await Effect.runPromise(
+          prepareTemplateRecipe({
+            compiled: compiledDrupal,
+            options: { drupal: "{{ answers.major }}" },
+            scopes: {
+              host: { os: process.platform, arch: process.arch },
+              template: { id: "deferred", version: "1.0.0" },
+              mode: "new",
+              instance: "deferred-app",
+              destination: { path: join(root, "deferred-out"), name: "deferred-app" },
+              project: {},
+              answers: { major: "12", php: "8.4" },
+              values: {},
+            },
+            appRoot: join(root, "deferred-out"),
+            appName: "deferred-app",
+            prefix: "app",
+            explicitAnswers: new Set(["major", "php"]),
+            expressionMappedDependents: new Set(["php"]),
+          }).pipe(Effect.result),
+        ),
+      ),
+    );
+    expect(deferredFailure).toMatchObject({
+      _tag: "PromptValidationError",
+      promptName: "app.php",
+      issue: "Drupal 12 needs PHP 8.5 or newer.",
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
