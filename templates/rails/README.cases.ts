@@ -7,7 +7,7 @@ import type { GuideCase } from "../../scripts/guides/guide-case.ts";
 export const cases: readonly GuideCase[] = [
   {
     id: "preview-apply-and-occupied",
-    reason: "Check the bundled Rails file plan and conflict without starting services",
+    reason: "Check the Rails file plan and keep an existing Gemfile when create refuses and init succeeds",
     tags: ["template", "rails"],
     layer: "scenario",
     run: (context) =>
@@ -63,7 +63,7 @@ export const cases: readonly GuideCase[] = [
           });
         }
         const occupied = join(context.testDir, "occupied");
-        const gemfile = "# Authored Gemfile\n";
+        const gemfile = 'source "https://rubygems.org"\ngem "rails", "~> 8.0"\n';
         yield* Effect.promise(async () => {
           await mkdir(occupied);
           await writeFile(join(occupied, "Gemfile"), gemfile);
@@ -74,6 +74,20 @@ export const cases: readonly GuideCase[] = [
         yield* Effect.promise(async () => {
           expect(await readdir(occupied)).toEqual(["Gemfile"]);
           expect(await readFile(join(occupied, "Gemfile"), "utf8")).toBe(gemfile);
+        });
+
+        const adopted = yield* context.runCli(["lando", "init", ".", "--recipe", "rails", "--yes"], {
+          cwd: occupied,
+          env: { LANDO_PROVIDER: "disabled" },
+        });
+        expect(adopted.exitCode, adopted.stdout + adopted.stderr).toBe(0);
+        yield* Effect.promise(async () => {
+          expect((await readdir(occupied)).sort()).toEqual([".lando.yml", "Gemfile"]);
+          expect(await readFile(join(occupied, "Gemfile"), "utf8")).toBe(gemfile);
+          expect(Bun.YAML.parse(await readFile(join(occupied, ".lando.yml"), "utf8"))).toMatchObject({
+            name: "occupied",
+            recipe: { id: "rails", options: { database: "postgres" } },
+          });
         });
       }),
   },
