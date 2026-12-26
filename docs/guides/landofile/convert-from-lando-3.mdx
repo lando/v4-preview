@@ -413,7 +413,8 @@ Nothing falls through silently. When a key has both a supported form and a rejec
 | `api: 4` remote `image.context` source, such as an `https://` URL or `git@host:repo` | `unsupported`. Lando 4 doesn't fetch remote build contexts. For a git repository the image build needs, `sources:` on a `build.artifact` step copies it into the image; that isn't a drop-in replacement for a remote Dockerfile context. See [Copy a repository into the image](../services/build-steps.mdx#copy-a-repository-into-the-image) | Yes |
 | Compose `tty`, `stdin_open`, `links`, `network_mode`, or `container_name`; Varnish with several backends; Elasticsearch or OpenSearch `plugins` | `unsupported` | Yes |
 | `lando pull`, `lando push`, or `lando share` in a command | `unsupported` | Yes |
-| Hosting-platform recipes, `drupal7` through `drupal10`, and unbundled recipes | Rejected with `ConfigTranslateError` | Yes |
+| `drupal8` on PHP 7 | `unsupported`. See [Drupal 7 to 10](#drupal-7-to-10) | Yes |
+| Hosting-platform recipes, `drupal6`, and unbundled recipes | Rejected with `ConfigTranslateError` | Yes |
 
 The versions that convert are exactly the ones listed in [Service type versions](../../reference/service-types.mdx). Lando 4 never builds an image for a version it doesn't ship. Bump the version in your Lando 3 file first, check the app still works on Lando 3, then convert.
 
@@ -465,7 +466,7 @@ A converted app starts on Lando 4's terms in a few places. Most need nothing fro
 
 These can need a change in your project:
 
-- **`LANDO_INFO`.** App code can't read it, and `settings.php` and `wp-config.php` often do. Write the values out: the host is the service's name, such as `database`, and the user, password, and database name are under `services.database.creds` in the converted file. The `LANDO_DB_*` variables hold the same login, but Lando 4 sets them only in the database's own container. A `drupal11`, `backdrop`, or `wordpress` app gets a `needs-review` note.
+- **`LANDO_INFO`.** App code can't read it, and `settings.php` and `wp-config.php` often do. Write the values out: the host is the service's name, such as `database`, and the user, password, and database name are under `services.database.creds` in the converted file. The `LANDO_DB_*` variables hold the same login, but Lando 4 sets them only in the database's own container. A `drupal7` through `drupal11`, `backdrop`, or `wordpress` app gets a `needs-review` note.
 - **`LANDO_MOUNT` and Lando 3's Composer variables.** Lando 4 doesn't set `LANDO_MOUNT`. Write `/app`. It doesn't set `COMPOSER_ALLOW_SUPERUSER` or `COMPOSER_MEMORY_LIMIT` either; add one under `services.appserver.environment` if a script needs it.
 - **Laravel's `.env`.** Lando 4 writes the app's database settings into `.env` at each start, with a `needs-review` note. To keep Lando out of the file, set `services.appserver.dotenv` to `!reset` in `.lando.local.yml`.
 - **Laravel's `node` service.** Lando 4's recipe builds front-end assets there. If you don't, delete the service and its tasks from the converted file.
