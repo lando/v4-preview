@@ -95,3 +95,13 @@ test("a step that runs with the app mounted leads back to a run hook before a bu
     expect(hooks.indexOf(run)).toBeLessThan(firstBuild);
   }
 });
+
+test("only the PORT variable of an environment becomes the port", () => {
+  const portOf = (...environment: (string | number)[]) =>
+    convertedPlaces(["services", "web", ...environment]).filter(({ path }) => path[2] === "port");
+  expect(portOf("environment", "PORT")).not.toEqual([]);
+  expect(portOf("environment", 0)).not.toEqual([]);
+  expect(portOf("overrides", "environment", "PORT")).not.toEqual([]);
+  expect(portOf("environment", "DEBUG")).toEqual([]);
+  expect(portOf("overrides", "environment", "DEBUG")).toEqual([]);
+});
