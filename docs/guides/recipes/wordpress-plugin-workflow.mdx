@@ -162,7 +162,7 @@ For breakpoints, map the checkout to its own path on the `appserver` service, no
 
 ## Check the config
 
-`lando app:config --format=json` shows the resolved Landofile. For the plugin init above, look for the `php:8.4` appserver with webroot `/app`, your checkout mounted at `/app/wp-content/plugins/example`, and `:php-local` in the `phpunit` tooling.
+`lando app:config --format=json` shows the resolved Landofile. For the plugin init above, look for the `php:8.5` appserver with webroot `/app`, your checkout mounted at `/app/wp-content/plugins/example`, and `:php-local` in the `phpunit` tooling.
 
 <Guide>
   <Scenario id="plugin-defaults" render>
@@ -174,7 +174,7 @@ For breakpoints, map the checkout to its own path on the `appserver` service, no
     </Hidden>
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.4\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.5\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"webroot\":\\s*\"/app\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "/app/wp-content/plugins/example" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\":php-local\"" } }} />

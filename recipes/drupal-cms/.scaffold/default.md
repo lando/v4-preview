@@ -73,7 +73,7 @@ writes to the Windows bind mount faster.
 
 ## Choose stack options
 
-`--yes` uses PHP 8.4, Apache, MariaDB 11.4, Composer 2, and webroot `web`. Pass `--answer=webroot=docroot` to use `docroot/` instead. A new scaffold needs one directory name. Pass `--answer=testing=true` to set up PHPUnit and Chrome. After init, change an answer under `recipe.options` in `.lando.yml` and run `lando restart`. See [Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/). To use PHP 8.6, pass `--answer=php=8.6`.
+`--yes` uses PHP 8.5, Apache, MariaDB 11.4, Composer 2, and webroot `web`. Pass `--answer=webroot=docroot` to use `docroot/` instead. A new scaffold needs one directory name. Pass `--answer=testing=true` to set up PHPUnit and Chrome. After init, change an answer under `recipe.options` in `.lando.yml` and run `lando restart`. See [Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/). To use PHP 8.6, pass `--answer=php=8.6`.
 
 Lando's stock PHP baseline (`10-lando-baseline.ini`) sets a 512M memory limit for Drush and web requests and accepts 100 MB uploads. Set them under `ini:` on `appserver`, for example `lando app:config:set services.appserver.ini.memory_limit 1G`, then run `lando restart`.
 
@@ -81,7 +81,7 @@ To choose a different stack, use this initialization command instead of the
 default one above. Run it from the parent directory, not inside the app:
 
 ```sh
-lando init --recipe drupal-cms --name=my-drupal-cms-app --yes --answer=php=8.5 --answer=webserver=nginx --answer=database=postgres:18 --answer=composer=2
+lando init --recipe drupal-cms --name=my-drupal-cms-app --yes --answer=php=8.6 --answer=webserver=nginx --answer=database=postgres:18 --answer=composer=2
 ```
 
 Run that optional command from the parent directory, then `cd my-drupal-cms-app` before `lando start`.
@@ -119,7 +119,7 @@ lando drush --version
 ## 5. init
 
 ```bash
-lando init --recipe drupal-cms --name=my-drupal-cms-nginx --yes --answer=php=8.5 --answer=webserver=nginx --answer=database=postgres:18 --answer=composer=2 --answer=webroot=docroot
+lando init --recipe drupal-cms --name=my-drupal-cms-nginx --yes --answer=php=8.6 --answer=webserver=nginx --answer=database=postgres:18 --answer=composer=2 --answer=webroot=docroot
 ```
 
 ## 6. inspect

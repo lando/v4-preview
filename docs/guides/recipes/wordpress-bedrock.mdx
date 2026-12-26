@@ -19,7 +19,7 @@ lando create-project roots/bedrock
 lando start
 ```
 
-`--yes` picks PHP 8.4 and MariaDB. Bedrock needs PHP 8.3 or newer, so those are the only versions the recipe offers. Pass `--answer=php=8.3` to choose one. `lando create-project` keeps your `.lando.yml`, installs Bedrock's Composer dependencies, and puts WordPress core in `web/wp`.
+`--yes` picks PHP 8.5 and MariaDB. Bedrock needs PHP 8.3 or newer, so those are the only versions the recipe offers. Pass `--answer=php=8.3` to choose one. `lando create-project` keeps your `.lando.yml`, installs Bedrock's Composer dependencies, and puts WordPress core in `web/wp`.
 
 Now [install WordPress](#install-wordpress).
 
@@ -123,7 +123,7 @@ lando destroy -y
     <Step name="init">
       <Run command="lando init . --recipe bedrock --name=bedrock-demo --yes" />
       <Verify command="lando app:config:lint" />
-      <Verify command={`lando app:config --jq '.result.landofile.services.appserver | [.webroot, .uploadDirs[]] | join(",")'`} expect={{ stdout: "web,app/uploads\n" }} />
+      <Verify command={`lando app:config --jq '.result.landofile.services.appserver | [.type, .webroot, .uploadDirs[]] | join(",")'`} expect={{ stdout: "php:8.5,web,app/uploads\n" }} />
     </Step>
     <Step name="reject-old-php">
       <Verify command="lando init --recipe bedrock --name=bedrock-old --yes --answer=php=8.2" expectExit={1} />

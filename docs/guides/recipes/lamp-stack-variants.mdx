@@ -7,13 +7,13 @@ tags: [docs, recipes, lamp, php, database]
 
 # Change a LAMP stack after init
 
-`lando init --recipe lamp` writes Apache, PHP 8.4, MariaDB 11.4, Composer 2, and webroot `.`. To change one of those later, change its recipe option and run `lando restart`. For anything the options don't cover, set it on the service.
+`lando init --recipe lamp` writes Apache, PHP 8.5, MariaDB 11.4, Composer 2, and webroot `.`. To change one of those later, change its recipe option and run `lando restart`. For anything the options don't cover, set it on the service.
 
-Init prompts for PHP 8.1 through 8.6, MariaDB or MySQL (with versions), Composer, and webroot. `--yes` keeps PHP 8.4, `mariadb:11.4`, Composer 2, and `.`. Run the commands on this page from the app directory on your host.
+Init prompts for PHP 8.1 through 8.6, MariaDB or MySQL (with versions), Composer, and webroot. `--yes` keeps PHP 8.5, `mariadb:11.4`, Composer 2, and `.`. Run the commands on this page from the app directory on your host.
 
 ## See the generated defaults
 
-The generated Landofile resolves to an Apache-backed `appserver` on `php:8.4`, port `80`, `composer: "2"`, `webroot: .`, `allowOverride: true`, a `database` service with `type: mariadb:11.4`, plus `php` and `create-project` tooling. The PHP service adds `lando composer`. In the file, those values read your answers from the `recipe.options` block, for example `type: "php:{{ recipe.php }}"`. Apache reads your application's `.htaccess` rules unless you set `allowOverride: false` on `appserver`.
+The generated Landofile resolves to an Apache-backed `appserver` on `php:8.5`, port `80`, `composer: "2"`, `webroot: .`, `allowOverride: true`, a `database` service with `type: mariadb:11.4`, plus `php` and `create-project` tooling. The PHP service adds `lando composer`. In the file, those values read your answers from the `recipe.options` block, for example `type: "php:{{ recipe.php }}"`. Apache reads your application's `.htaccess` rules unless you set `allowOverride: false` on `appserver`.
 
 <Guide>
   <Scenario id="default-recipe-output" render>
@@ -23,7 +23,7 @@ The generated Landofile resolves to an Apache-backed `appserver` on `php:8.4`, p
     </Step>
     <Step name="confirm-defaults">
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.4\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.5\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb:11\\.4\"" } }} />
       <Verify command="lando help composer --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"appserver\"[\\s\\S]*\"program\":\\s*\"composer\"" } }} />
     </Step>
@@ -39,7 +39,7 @@ recipe:
   options:
     composer: "2" # "2", 2.7.7 or false
     database: mariadb:11.4 # mariadb:11.4, mariadb:11.8, mariadb:10.11, mysql:8.0, mysql:8.4 or mysql:9.7
-    php: "8.4" # "8.1", "8.2", "8.3", "8.4", "8.5" or "8.6"
+    php: "8.5" # "8.1", "8.2", "8.3", "8.4", "8.5" or "8.6"
     webroot: "."
 ```
 

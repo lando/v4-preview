@@ -20,7 +20,7 @@ lando create-project symfony/skeleton
 lando composer require symfony/messenger symfony/doctrine-messenger symfony/orm-pack --no-interaction
 ```
 
-`lando create-project` puts Symfony in the app directory and keeps your `.lando.yml`. The current skeleton installs Symfony 8.2, which needs PHP 8.4, the recipe's default.
+`lando create-project` puts Symfony in the app directory and keeps your `.lando.yml`. The current skeleton installs Symfony 8.2, which needs PHP 8.4 or newer. This recipe's default is 8.5.
 
 The ORM pack adds Doctrine and its migrations. Flex writes `MESSENGER_TRANSPORT_DSN=doctrine://default?auto_setup=0` to `.env`, so the queue is a table in the app's Postgres database. The recipe gives `appserver` its `DATABASE_URL`, so you don't write a database URL anywhere. To use Redis as the queue instead, turn on the recipe's [`redis` option](./symfony-workflow.mdx#use-redis), which adds the service and the PHP extension Symfony's Redis transport needs. This page stays with Postgres.
 

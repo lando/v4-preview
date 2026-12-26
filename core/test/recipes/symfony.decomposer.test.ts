@@ -3,7 +3,7 @@ import { fullRecipeMigratability, renderRecipeSnapshot } from "@lando/sdk/recipe
 import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
-import { createProjectTool } from "../../src/recipes/builtin/source-php.ts";
+import { DEFAULT_PHP_VERSION, createProjectTool } from "../../src/recipes/builtin/source-php.ts";
 import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
 
 const {
@@ -13,7 +13,13 @@ const {
   manifest,
 } = bundledRecipe("symfony");
 
-const defaults = { php: "8.4", database: "postgres:18", composer: "2", webroot: "public", redis: false };
+const defaults = {
+  php: DEFAULT_PHP_VERSION,
+  database: "postgres:18",
+  composer: "2",
+  webroot: "public",
+  redis: false,
+};
 const alternate = {
   php: "8.1",
   database: "mariadb:11.4",

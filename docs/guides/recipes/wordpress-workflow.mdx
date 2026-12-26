@@ -15,7 +15,7 @@ cd wp-demo
 lando start
 ```
 
-The named init creates `wp-demo/` and writes only `.lando.yml` there. Change into it before app commands. `--yes` keeps PHP 8.4 and skips Redis. Start builds `appserver` with mysqli and checksum-verified WP-CLI, then brings up Apache and MariaDB. Confirm the tools below, then install WordPress.
+The named init creates `wp-demo/` and writes only `.lando.yml` there. Change into it before app commands. `--yes` keeps PHP 8.5 and skips Redis. Start builds `appserver` with mysqli and checksum-verified WP-CLI, then brings up Apache and MariaDB. Confirm the tools below, then install WordPress.
 
 The recipe gives `appserver` a `WP_HOME` variable holding the URL the router publishes for it, the same one `lando info` prints. WordPress reads its address from that variable.
 
@@ -80,7 +80,7 @@ The appserver sets `uploadDirs: [wp-content/uploads]` to keep PHP out of uploade
 
 | Piece | What you get |
 | --- | --- |
-| `appserver` | `php:8.4`, `framework: wordpress`, WP-CLI and mysqli, Apache on port `80` with `.htaccess` on, depends on `database` (and `cache` with Redis) |
+| `appserver` | `php:8.5`, `framework: wordpress`, WP-CLI and mysqli, Apache on port `80` with `.htaccess` on, depends on `database` (and `cache` with Redis) |
 | `database` | `type: mariadb` (MariaDB 11.4) |
 | `cache` (optional) | `type: redis` with `--answer=redis=true`, plus phpredis on `appserver` |
 | Tooling | `lando wp`, `lando wp-config`, `lando wp-install`, `lando wp-replace-url`, `lando composer`, and `lando create-project` on `appserver`, `lando mariadb` from `database`, `lando redis-cli` when `cache` exists |
@@ -240,7 +240,7 @@ Add `node` next to `appserver`, point `lando npm` at the theme with tooling
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"wp-install\":\\s*\\{[^}]*\"--url=\\{\\{ services\\.appserver\\.url \\}\\}\"" } }} />
       <Verify command="lando help wp-replace-url --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"from\",\\s*\"order\":\\s*0,\\s*\"required\":\\s*true" } }} />
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.4\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.5\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"framework\":\\s*\"wordpress\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"wp\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />

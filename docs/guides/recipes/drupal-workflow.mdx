@@ -15,7 +15,7 @@ cd drupal-demo
 lando start
 ```
 
-Init writes `.lando.yml` in `drupal-demo/`. `--yes` keeps Drupal 11, PHP 8.4, Apache, MariaDB 11.4, Composer 2, and webroot `web`.
+Init writes `.lando.yml` in `drupal-demo/`. `--yes` keeps Drupal 11, PHP 8.5, Apache, MariaDB 11.4, Composer 2, and webroot `web`.
 
 When the router serves HTTPS on a port other than 443, `lando info` includes that port in the URL, for example `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
@@ -67,13 +67,13 @@ lando open --print
 
 | Piece | What you get |
 | --- | --- |
-| `appserver` | `php:8.4`, webroot `web`, Composer `2`, Apache on port `80`, depends on `database` |
+| `appserver` | `php:8.5`, webroot `web`, Composer `2`, Apache on port `80`, depends on `database` |
 | `database` | `type: mariadb:11.4` |
 | Tooling | `lando drush`, `lando dr`, `lando composer`, `lando phpcs`, `lando phpcbf`, and `lando phpstan` on `appserver`, plus `lando mariadb` from the database service |
 
 Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass `--answer=webserver=nginx`, `--answer=database=mysql:8.0`, or `--answer=database=postgres:18` to change the default stack. To change it after init, set the same option under `recipe.options` in `.lando.yml` and restart; see [Change a Drupal stack after init](./drupal-stack-overrides.mdx).
 
-To scaffold Drupal 12 instead of Drupal 11, pass `--answer=drupal=12 --answer=php=8.5`. Drupal 12 needs PHP 8.5 or newer. With PostgreSQL it needs 18 or newer, so choose `postgres:18` or `postgres:19`: Drupal 12 rejects the `postgres:16` and `postgres:17` choices, which are there for Drupal 11. All the MariaDB and MySQL choices work with both majors.
+To scaffold Drupal 12 instead of Drupal 11, pass `--answer=drupal=12`. Drupal 12 needs PHP 8.5 or newer, which is the recipe default. With PostgreSQL it needs 18 or newer, so choose `postgres:18` or `postgres:19`: Drupal 12 rejects the `postgres:16` and `postgres:17` choices, which are there for Drupal 11. All the MariaDB and MySQL choices work with both majors.
 
 Drush 13 doesn't install on Drupal 12, and Drush 15 has no `site:install`, so the scaffold installs `14.x-dev` (`drush/drush:^14@dev`). Its dependencies also need dev stability. The scaffold sets Composer's `minimum-stability` to `dev` and defaults `prefer-stable` to `true` so Composer still prefers stable releases.
 
@@ -336,7 +336,7 @@ lando exec appserver -- php -v
     </Hidden>
     <Step name="confirm-defaults">
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.4\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.5\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb:11\\.4\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"drush\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"dr\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
@@ -361,11 +361,11 @@ lando exec appserver -- php -v
   <Scenario id="nginx-postgres" render>
     <Step name="init">
       <Variable name="appName" value="drupal-nginx" display="drupal-nginx" />
-      <Run command="lando init --recipe drupal --name={{appName}} --yes --answer=php=8.5 --answer=webserver=nginx --answer=database=postgres:18 --answer=composer=2 --answer=webroot=docroot" />
+      <Run command="lando init --recipe drupal --name={{appName}} --yes --answer=php=8.6 --answer=webserver=nginx --answer=database=postgres:18 --answer=composer=2 --answer=webroot=docroot" />
     </Step>
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.5\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.6\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"via\":\\s*\"fpm\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"nginx\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"postgres:18\"" } }} />
@@ -384,7 +384,7 @@ lando exec appserver -- php -v
   </Scenario>
   <Scenario id="drupal-12-scaffold" layer="e2e" timeout={1200000} render={false} reason="Verify that Drupal 12 scaffolds with Drush 14 and can install to the recipe database">
     <Step name="start">
-      <Run command="lando init --recipe drupal --name=drupal-12 --yes --answer=drupal=12 --answer=php=8.5" />
+      <Run command="lando init --recipe drupal --name=drupal-12 --yes --answer=drupal=12" />
       <Run command="lando start" />
       <Verify command="lando drush status --field=drupal-version" expect={{ stdout: { regex: "^12\\." } }} />
       <Verify command="lando composer show drush/drush" expect={{ stdout: { regex: "versions\\s*:\\s*\\* 14\\.x-dev" } }} />

@@ -13,7 +13,7 @@ lando init --recipe lamp --name=typo3-demo --answer=webroot=public --yes
 cd typo3-demo
 ```
 
-The named init creates `typo3-demo/` and writes only `.lando.yml` there. `--answer=webroot=public` points Apache at the directory TYPO3 serves. `--yes` keeps PHP 8.4, MariaDB 11.4, and Composer 2. TYPO3 14 needs PHP 8.2 or newer, so don't pass `--answer=php=8.1`.
+The named init creates `typo3-demo/` and writes only `.lando.yml` there. `--answer=webroot=public` points Apache at the directory TYPO3 serves. `--yes` keeps PHP 8.5, MariaDB 11.4, and Composer 2. TYPO3 14 needs PHP 8.2 or newer, so don't pass `--answer=php=8.1`.
 
 ## Add the TYPO3 pieces
 
@@ -121,7 +121,7 @@ Add `/typo3/` to the URL it prints and sign in as `admin` with the password you 
 
 | Piece | What you get |
 | --- | --- |
-| `appserver` | `php:8.4`, Apache on port `80`, webroot `public`, `.htaccess` on, PHP blocked in `fileadmin`, depends on `database` |
+| `appserver` | `php:8.5`, Apache on port `80`, webroot `public`, `.htaccess` on, PHP blocked in `fileadmin`, depends on `database` |
 | `database` | `type: mariadb:11.4` |
 | Tooling | `lando typo3`, `lando composer`, `lando create-project`, and `lando php` on `appserver`, plus `lando mariadb` from the database service |
 
@@ -209,7 +209,7 @@ lando db:restore before-update --yes
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"webroot\":\\s*\"public\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"allowOverride\":\\s*true" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"uploadDirs\":\\s*\\[\\s*\"fileadmin\"\\s*\\]" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.4\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.5\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb:11\\.4\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"typo3\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"typo3\":\\s*\\{[^}]*\"wrapper\":\\s*true" } }} />

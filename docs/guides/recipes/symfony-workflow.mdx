@@ -15,9 +15,9 @@ cd symfony-demo
 lando start
 ```
 
-The named init creates `symfony-demo/` and writes only `.lando.yml` there. Change into it before app commands. `--yes` keeps PHP 8.4, PostgreSQL 18, Composer 2, webroot `public`, and no Redis. Apache is up after start. Drop a Symfony app in so `bin/console` exists.
+The named init creates `symfony-demo/` and writes only `.lando.yml` there. Change into it before app commands. `--yes` keeps PHP 8.5, PostgreSQL 18, Composer 2, webroot `public`, and no Redis. Apache is up after start. Drop a Symfony app in so `bin/console` exists.
 
-Default PHP is 8.4, so `symfony new` / `symfony/skeleton` can install the current 8.x line. Pass `--answer=php=8.3` if you want the 7.4 LTS line.
+Default PHP is 8.5, so `symfony new` / `symfony/skeleton` can install the current 8.x line. Pass `--answer=php=8.3` if you want the 7.4 LTS line.
 
 ## Run console, Composer, and the clients
 
@@ -43,7 +43,7 @@ lando psql
 
 | Piece | What you get |
 | --- | --- |
-| `appserver` | `php:8.4`, `framework: symfony`, webroot `public`, Composer `2`, Apache on port `80`, depends on `database`, gets `DATABASE_URL` |
+| `appserver` | `php:8.5`, `framework: symfony`, webroot `public`, Composer `2`, Apache on port `80`, depends on `database`, gets `DATABASE_URL` |
 | `database` | `type: postgres:18` |
 | `cache` (optional) | `type: redis` with `--answer=redis=true`, plus phpredis and `REDIS_URL` on `appserver` |
 | Tooling | `lando console` (`php bin/console` from the app root, wherever you run it) and `lando composer` on `appserver` |
@@ -62,7 +62,7 @@ Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests r
     </Step>
     <Step name="confirm-defaults">
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.4\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.5\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"postgres:18\"" } }} />
       <Verify command={`lando app:config --jq '.result.landofile.services | [has("cache"), (.appserver.environment | has("REDIS_URL"))] | map(tostring) | join(",")'`} expect={{ stdout: "false,false\n" }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"console\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />

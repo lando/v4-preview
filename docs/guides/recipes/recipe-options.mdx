@@ -129,7 +129,7 @@ Lando doesn't check options for a recipe that came from Git, npm, or a directory
       <Verify file=".lando.yml" expect={{ not: { regex: "databse" } }} />
     </Step>
     <Step name="unquoted-version">
-      <Run command={`lando bun -e 'const file = Bun.file(".lando.yml"); await Bun.write(file, (await file.text()).replace(/php: "8.4"/, "php: 8.3"))'`} />
+      <Run command={`lando bun -e 'const file = Bun.file(".lando.yml"); await Bun.write(file, (await file.text()).replace(/php: "8.5"/, "php: 8.3"))'`} />
       <Verify command={`lando app:config:lint --format=json --jq '.result.violations[] | select(.rule == "landofile.recipe-option") | [.message, .suggestion] | join(" ")'`} expect={{ stdout: "Lando read the number 8.3 for recipe.options.php, but this option takes text. Put the value in quotes: php: \"8.3\"\n" }} />
     </Step>
     <Step name="unread-option">

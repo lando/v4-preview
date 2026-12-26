@@ -33,7 +33,7 @@ lando start
 lando info
 ```
 
-`--yes` keeps WordPress `latest`, PHP 8.4, Apache, MariaDB 11.4, and
+`--yes` keeps WordPress `latest`, PHP 8.5, Apache, MariaDB 11.4, and
 Composer 2. The first `lando start` downloads WordPress and its bundled themes
 into the volume, skipping bundled plugins. It installs your checkout's Composer
 dependencies before activation. This can take a few minutes. `lando info` shows
@@ -90,7 +90,7 @@ that matches your app. For example, use `--answer=database=mysql:8.4`.
 lando init . --recipe wordpress-plugin --name=example --yes \
   --answer=slug=hello \
   --answer=type=theme \
-  --answer=php=8.5 \
+  --answer=php=8.4 \
   --answer=webserver=nginx \
   --answer=database=mysql:8.0 \
   --answer=wordpress=6.6.2
@@ -116,7 +116,7 @@ volumes, including the WordPress site at `/app`.
     </Step>
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.4\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.5\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"webroot\":\\s*\"/app\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "/app/wp-content/plugins/example" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"/run/lando/helper/engines/lando-container-helper\",\\s*\"wordpress-plugin-sync\",\\s*\"plugin\",\\s*\"example\"" } }} />
@@ -137,11 +137,11 @@ volumes, including the WordPress site at `/app`.
 
   <Scenario id="non-default-options" render={false} reason="Test provider validates the non-default plan; the prose above shows it as an alternative init">
     <Step name="init">
-      <Run command="lando init . --recipe wordpress-plugin --name=wordpress-plugin-nginx --yes --answer=slug=hello --answer=type=theme --answer=php=8.5 --answer=webserver=nginx --answer=database=mysql:8.0 --answer=wordpress=6.6.2" />
+      <Run command="lando init . --recipe wordpress-plugin --name=wordpress-plugin-nginx --yes --answer=slug=hello --answer=type=theme --answer=php=8.4 --answer=webserver=nginx --answer=database=mysql:8.0 --answer=wordpress=6.6.2" />
     </Step>
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.5\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.4\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"via\":\\s*\"fpm\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "/app/wp-content/themes/hello" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"mysql:8\\.0\"" } }} />
@@ -155,6 +155,8 @@ volumes, including the WordPress site at `/app`.
     </Step>
     <Step name="start">
       <Run command="lando start" />
+      <Verify command="lando wp --version" expect={{ stdout: { regex: "^WP-CLI \\d+\\.\\d+\\.\\d+\\s*$" } }} />
+      <Verify command="lando wp core version" expect={{ stdout: { regex: "^\\d+\\.\\d+(?:\\.\\d+)?\\s*$" } }} />
       <Verify command="lando wp plugin list" expect={{ stdout: { regex: "example\\s+active" } }} />
       <Verify command="lando wp theme list" expect={{ stdout: { regex: "\\bactive\\b" } }} />
       <Fetch url="{{route:appserver}}/" expect={{ status: 200, body: { regex: "<!-- example-plugin-active -->" } }} />

@@ -17,6 +17,7 @@ import {
 import type { ConfigTranslatorShape } from "@lando/sdk/services";
 import { type ConfigTranslatorContractHarness, runConfigTranslatorContractSuite } from "@lando/sdk/test";
 import { Effect, Schema } from "effect";
+import { DEFAULT_PHP_VERSION } from "../../src/recipes/builtin/source-php.ts";
 
 const digest = (text: string): string =>
   `sha256:${new Bun.CryptoHasher("sha256").update(text).digest("hex")}`;
@@ -151,7 +152,7 @@ test.each(["drupal", "wordpress", "lamp", "lemp", "laravel", "symfony", "backdro
   "converts %s with the shipped PHP default",
   async (recipe) => {
     const result = await convertRecipe(recipe);
-    expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.php", "8.4");
+    expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.php", DEFAULT_PHP_VERSION);
   },
 );
 
@@ -818,7 +819,8 @@ test.each(["wordpress", "lemp"])(
 test.each(["wordpress", "lemp"])(
   "turns a pinned Composer off when a later layer asks for it in %s",
   async (recipe) => {
-    const { outputs } = await convertRecipe(recipe, 'config: {composer_version: "2.7.7"}\n');
+    const { outputs } = await convertRecipe(recipe, 'config: {php: "8.4", composer_version: "2.7.7"}\n');
+    expect(outputs[0]?.fragment).toHaveProperty("services.appserver.composer.version", "2.7.7");
     const result = await convertOverlay("config: {composer_version: false}\n", [
       { layerId: "canonical", fragment: outputs[0]?.fragment },
     ]);

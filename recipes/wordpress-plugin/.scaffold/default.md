@@ -26,7 +26,7 @@ lando start
 lando info
 ```
 
-`--yes` keeps WordPress `latest`, PHP 8.4, Apache, MariaDB 11.4, and
+`--yes` keeps WordPress `latest`, PHP 8.5, Apache, MariaDB 11.4, and
 Composer 2. The first `lando start` downloads WordPress and its bundled themes
 into the volume, skipping bundled plugins. It installs your checkout's Composer
 dependencies before activation. This can take a few minutes. `lando info` shows
@@ -83,7 +83,7 @@ that matches your app. For example, use `--answer=database=mysql:8.4`.
 lando init . --recipe wordpress-plugin --name=example --yes \
   --answer=slug=hello \
   --answer=type=theme \
-  --answer=php=8.5 \
+  --answer=php=8.4 \
   --answer=webserver=nginx \
   --answer=database=mysql:8.0 \
   --answer=wordpress=6.6.2

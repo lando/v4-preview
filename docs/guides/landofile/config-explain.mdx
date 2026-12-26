@@ -32,7 +32,7 @@ A terminal shows this as a panel. In a pipe, or with `--renderer=plain`, it read
 ```text
 Recipe: lamp 0.1.0
 Producer: bundled @lando/recipe-lamp
-Digest: sha256:85b7b2068d65926b63537a47b9036d42f2ca4e1dae03d3d667ba3c10d3eb6a49
+Digest: sha256:e0027cdabc2a39bf28321f347ba2c6a996cfd87a4084070c2095c7a3bd094c3a
 Comparison: matched against snapshot 0.1.0
 
 composer: "2"
@@ -47,7 +47,7 @@ database: "mariadb:11.4"
   references: services.database.type = {{ recipe.database }}
 
 php: "8.2"
-  default: "8.4"
+  default: "8.5"
   status: chosen-by-value
   references: services.appserver.type = php:{{ recipe.php }}
 
@@ -122,7 +122,7 @@ No defaults, no statuses, just the `{{ recipe.* }}` sites that exist in the file
       <Run command="lando app:config:explain" />
       <Run command="lando app:config:explain --format=json" />
       <Verify command="lando app:config:explain --format=json" expect={{ stdout: { regex: "\"status\":\\s*\"matched\"" } }} />
-      <Verify command="lando app:config:explain --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"php\",\\s*\"value\":\\s*\"8\\.2\",\\s*\"default\":\\s*\"8\\.4\",\\s*\"status\":\\s*\"chosen-by-value\"" } }} />
+      <Verify command="lando app:config:explain --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"php\",\\s*\"value\":\\s*\"8\\.2\",\\s*\"default\":\\s*\"8\\.5\",\\s*\"status\":\\s*\"chosen-by-value\"" } }} />
       <Verify command="lando app:config:explain --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"webroot\",\\s*\"value\":\\s*\"[.]\",\\s*\"default\":\\s*\"[.]\",\\s*\"status\":\\s*\"accepted-by-value\"" } }} />
       <Verify command="lando app:config:explain --format=json" expect={{ stdout: { regex: "\"path\":\\s*\"services\\.appserver\\.webroot\",\\s*\"expression\":\\s*\"[^\"]*recipe\\.webroot" } }} />
     </Step>
