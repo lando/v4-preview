@@ -58,11 +58,12 @@ const definedServices = (views: readonly V4Wire[]): ReadonlySet<string> =>
 
 const isDefaultRoute = (route: unknown): boolean => mapping(route).hostname === DEFAULT_HOSTNAME;
 
-/** The default address of a service, without the routes of its own beside it. */
-const defaultRoutes = (routes: unknown): V4Wire => {
-  if (!Array.isArray(routes) || routes.every(isDefaultRoute)) return {};
+/** The service with only the default address, without the routes of its own beside it. */
+const withDefaultRoutes = (service: V4Wire): V4Wire => {
+  const { routes, ...rest } = service;
+  if (!Array.isArray(routes) || routes.every(isDefaultRoute)) return service;
   const kept = routes.filter(isDefaultRoute);
-  return { routes: kept.length === 0 ? undefined : kept };
+  return kept.length === 0 ? rest : { ...rest, routes: kept };
 };
 
 const ownRoutes = (services: V4Wire): V4Wire =>
@@ -211,10 +212,9 @@ export const recipePrefixFacts = (
         const type = recipeValue(service.type, options);
         const port = recipeValue(service.port, options);
         const facts: V4Wire = {
-          ...service,
+          ...withDefaultRoutes(service),
           ...(typeof type === "string" ? { type } : {}),
           ...(typeof port === "number" ? { port } : {}),
-          ...defaultRoutes(service.routes),
         };
         const other = view === effective ? undefined : services.get(name);
         services.set(name, other === undefined ? facts : agreedSettings(other, facts));

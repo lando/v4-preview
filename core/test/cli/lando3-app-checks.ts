@@ -771,6 +771,12 @@ export const checkApp = async (
               ([path = "", values = ""]) =>
                 !isNamed(path, notes) &&
                 !(path.startsWith("proxy.") && areLostWithNotes(values, notes)) &&
+                // The recipe's address is back without the same one of the app's own, which a note names.
+                !(
+                  /^services\.[\w-]+\.routes$/u.test(path) &&
+                  values.endsWith("instead of undefined") &&
+                  namedAddresses(notes).has("app.lndo.site")
+                ) &&
                 !(path.endsWith(".dbClient") && isSameClient(values, layered.document, whole.document)) &&
                 // Tasks read the URL of the web server that a note says stays or goes.
                 !(notes.some((note) => note.includes("services.appserver-nginx")) && isSameUrl(values)) &&

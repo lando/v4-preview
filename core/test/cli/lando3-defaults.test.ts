@@ -965,6 +965,20 @@ test("a later file's route to the app's address replaces the one a recipe option
   ]);
 });
 
+test("a service with a route of its own can become PHP behind nginx", async () => {
+  const base = await convert({
+    ".lando.yml": "name: app\nservices: {web: {type: mailpit}}\nproxy: {web: ['web.lndo.site:3000']}\n",
+  });
+  const later = await convert(
+    { ".lando.local.yml": "services: {web: {type: 'php:8.4', via: nginx}}\n" },
+    base.outputs,
+  );
+  expect(later.services).toMatchObject({
+    web: { via: "fpm", routes: [{ hostname: "web.lndo.site", endpoint: 3000 }] },
+    "web-nginx": { type: "nginx", backend: "web" },
+  });
+});
+
 test("a later file that has no routes keeps the ones a Compose service got from its proxy", async () => {
   const web = "appserver: {type: compose, services: {image: traefik/whoami, command: /whoami}}";
   const base = await convert({
