@@ -103,12 +103,12 @@ events:
     - service: wbe
       cmd: echo one
     - task: biuld
-    - command: start
-    - command: app:biuld
+    - lando: start
+    - lando: app:biuld
     - task: "off"
-    - command: app:off
+    - lando: app:off
     - task: wipe
-    - command: app:wipe
+    - lando: app:wipe
       flags:
         yes: false
 `,
@@ -119,12 +119,12 @@ events:
   expect(summary).toEqual([
     ["events.post-start[0].service", "unknown-service", "error", 19],
     ["events.post-start[1].task", "unknown-task", "error", 21],
-    ["events.post-start[2].command", "unknown-command", "error", 22],
-    ["events.post-start[3].command", "unknown-command", "error", 23],
+    ["events.post-start[2].lando", "unknown-command", "error", 22],
+    ["events.post-start[3].lando", "unknown-command", "error", 23],
     ["events.post-start[4].task", "disabled-task", "error", 24],
-    ["events.post-start[5].command", "disabled-task", "error", 25],
+    ["events.post-start[5].lando", "disabled-task", "error", 25],
     ["events.post-start[6].task", "needs-yes", "error", 26],
-    ["events.post-start[7].command", "needs-yes", "error", 27],
+    ["events.post-start[7].lando", "needs-yes", "error", 27],
   ]);
   expect(targets.map(({ rule }) => rule)).toEqual(Array(8).fill("landofile.event"));
   expect(targets[0]).toMatchObject({
@@ -235,16 +235,16 @@ events:
       cmd: echo templated
     - task: build
     - task: report
-    - command: app:report
-    - command: app:cache:refresh
-    - command: fixture:export
+    - lando: app:report
+    - lando: app:cache:refresh
+    - lando: fixture:export
     - task: wipe
       flags:
         yes: true
-    - command: app:wipe
+    - lando: app:wipe
       flags:
         yes: true
-    - command: app:clean
+    - lando: app:clean
       flags:
         yes: true
     - service: nowhere
@@ -266,23 +266,23 @@ test("reports the commands no event step can run, even in a step that never runs
   const { summary, targets } = await lint({
     ".lando.yml": `${WEB}events:
   post-start:
-    - command: db:creds:apply
+    - lando: db:creds:apply
       flags:
         yes: true
-    - command: meta:setup
-    - command: meta:events:follow
+    - lando: meta:setup
+    - lando: meta:events:follow
       if: false
 `,
   });
   expect(summary).toEqual([
-    ["events.post-start[0].command", "refused-command", "error", 7],
-    ["events.post-start[1].command", "refused-command", "error", 10],
-    ["events.post-start[2].command", "refused-command", "error", 11],
+    ["events.post-start[0].lando", "refused-command", "error", 7],
+    ["events.post-start[1].lando", "refused-command", "error", 10],
+    ["events.post-start[2].lando", "refused-command", "error", 11],
   ]);
   expect(targets[0]).toMatchObject({
     rule: "landofile.event",
     message:
-      "events.post-start[0].command names command db:creds:apply, which an event step cannot run. Database credential changes cannot run from a Landofile event step.",
+      "events.post-start[0].lando names command db:creds:apply, which an event step cannot run. Database credential changes cannot run from a Landofile event step.",
     suggestion:
       "Remove this event step. Run `lando db:creds:apply` directly from the app directory while the database is running.",
   });
@@ -297,32 +297,32 @@ test("a command that always asks needs approval, wherever it comes from", async 
     cmd: make
 events:
   post-build:
-    - command: app:rebuild
-    - command: app:destroy
+    - lando: app:rebuild
+    - lando: app:destroy
       flags:
         yes: false
-    - command: fixture:wipe
-    - command: app:rebuild
+    - lando: fixture:wipe
+    - lando: app:rebuild
       flags:
         yes: true
-    - command: fixture:wipe
+    - lando: fixture:wipe
       flags:
         yes: true
-    - command: app:rebuild
+    - lando: app:rebuild
       if: false
-    - command: app:storage:prune
-    - command: fixture:trim
-    - command: meta:global:disable
+    - lando: app:storage:prune
+    - lando: fixture:trim
+    - lando: meta:global:disable
 `,
   });
   expect(summary).toEqual([
-    ["events.post-build[0].command", "needs-yes", "error", 11],
-    ["events.post-build[1].command", "needs-yes", "error", 12],
-    ["events.post-build[2].command", "needs-yes", "error", 15],
+    ["events.post-build[0].lando", "needs-yes", "error", 11],
+    ["events.post-build[1].lando", "needs-yes", "error", 12],
+    ["events.post-build[2].lando", "needs-yes", "error", 15],
   ]);
   expect(targets[0]).toMatchObject({
     message:
-      "events.post-build[0].command runs app:rebuild, which is destructive, without approving it, so the step fails.",
+      "events.post-build[0].lando runs app:rebuild, which is destructive, without approving it, so the step fails.",
     suggestion: "Set flags.yes to true on this step to approve it.",
   });
 });
@@ -347,7 +347,7 @@ const LIFECYCLE = ["app:start", "app:stop", "app:restart", "app:rebuild", "app:d
 test("reports each lifecycle command that would start the event it runs in again", async () => {
   // Given every lifecycle command, approved, in every lifecycle event
   const step = (command: string) =>
-    `    - command: ${command}\n${/rebuild|destroy/u.test(command) ? "      flags:\n        yes: true\n" : ""}`;
+    `    - lando: ${command}\n${/rebuild|destroy/u.test(command) ? "      flags:\n        yes: true\n" : ""}`;
   const { targets } = await lint({
     ".lando.yml": `${WEB}events:\n${Object.keys(REENTERS)
       .map((event) => `  ${event}:\n${LIFECYCLE.map(step).join("")}`)
@@ -361,7 +361,7 @@ test("reports each lifecycle command that would start the event it runs in again
     REENTERS,
   );
   expect(targets.find(({ path }) => path[1] === "post-start")).toMatchObject({
-    message: "events.post-start[0].command runs app:start, which starts post-start again, so the step fails.",
+    message: "events.post-start[0].lando runs app:start, which starts post-start again, so the step fails.",
     suggestion: "Remove the lifecycle command cycle or call a non-lifecycle command from this event.",
   });
 });
@@ -374,33 +374,33 @@ test("reads a step's flags before saying a command starts its event again", asyn
     cmd: make
 events:
   post-start:
-    - command: app:restart
+    - lando: app:restart
       flags:
         service:
           - web
-    - command: app:start
+    - lando: app:start
       flags:
         service:
           - web
-    - command: app:storage:reset
+    - lando: app:storage:reset
       flags:
         yes: true
         service:
           - web
   pre-stop:
-    - command: app:destroy
+    - lando: app:destroy
       flags:
         yes: true
         root: ../other
   pre-build:
-    - command: app:build
-    - command: fixture:export
+    - lando: app:build
+    - lando: fixture:export
 `,
   });
   expect(summary).toEqual([
-    ["events.post-start[1].command", "refused-command", "error", 15],
-    ["events.post-start[2].command", "refused-command", "error", 19],
-    ["events.pre-build[0].command", "refused-command", "error", 30],
+    ["events.post-start[1].lando", "refused-command", "error", 15],
+    ["events.post-start[2].lando", "refused-command", "error", 19],
+    ["events.pre-build[0].lando", "refused-command", "error", 30],
   ]);
 });
 
@@ -562,14 +562,14 @@ events:
     - service: other
       cmd: echo hi
     - task: maybe-contributed
-    - command: app:maybe-contributed
-    - command: start
+    - lando: app:maybe-contributed
+    - lando: start
 `,
   });
   // Then the unresolved service still counts as known, and its tasks may exist
   expect(summary).toEqual([
     ["events.post-start[0].service", "unknown-service", "warning", 9],
-    ["events.post-start[4].command", "unknown-command", "error", 15],
+    ["events.post-start[4].lando", "unknown-command", "error", 15],
   ]);
   expect(targets[0]?.message).toEndWith(
     "Final planning did not run, so Lando couldn't check services that plugins add.",

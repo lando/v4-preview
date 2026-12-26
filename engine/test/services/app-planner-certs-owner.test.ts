@@ -23,7 +23,6 @@ const web = ServiceName.make("web");
 const certsLandofile = (name: string) =>
   Schema.decodeUnknownSync(LandofileShape)({
     name,
-    runtime: 4,
     services: { web: { type: "node:22", tls: { cert: true } } },
   });
 

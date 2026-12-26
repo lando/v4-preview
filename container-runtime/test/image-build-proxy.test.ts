@@ -56,6 +56,7 @@ const requestFor = (artifact: NonNullable<ServicePlan["artifact"]>) => ({
 });
 
 interface Build {
+  readonly parameters: readonly string[];
   readonly args: unknown;
   readonly labels: string | null;
   readonly context: string;
@@ -84,6 +85,7 @@ const dispatch = async (
             for await (const chunk of http.stdin ?? []) chunks.push(chunk);
             const query = new URLSearchParams(http.path.split("?")[1]);
             builds.push({
+              parameters: [...query.keys()].sort(),
               args: JSON.parse(query.get("buildargs") ?? "null"),
               labels: query.get("labels"),
               context: Buffer.concat(chunks).toString("utf8"),
@@ -110,7 +112,9 @@ test("passes the proxy to Lando's own build only as build args", async () => {
   const builds = await dispatch(requestFor({ kind: "ref", ref: "debian:12" }));
 
   expect(builds.map(({ args }) => args)).toEqual([BOTH_CASES]);
-  for (const { context, labels } of builds) {
+  for (const { context, labels, parameters } of builds) {
+    // `httpproxy` would also hand the build every proxy variable of the engine's own environment.
+    expect(parameters).toEqual(["buildargs", "dockerfile", "forcerm", "labels", "t"]);
     expect(context).not.toContain("proxy.example.test");
     expect(labels).not.toContain("proxy.example.test");
   }

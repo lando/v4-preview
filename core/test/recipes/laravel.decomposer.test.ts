@@ -36,7 +36,7 @@ const alternate = {
 const validInput: RecipeDecomposeInput = { producer: laravelProducer, options: defaults, secrets: {} };
 const decomposer = laravelDecomposer({ redactor: createStandaloneRedactor("secrets") });
 const expected = {
-  runtime: 4,
+  lando: "^4",
   primary: "appserver",
   services: {
     appserver: {
@@ -253,10 +253,10 @@ describe("Laravel deterministic decomposition", () => {
           "mariadb:11.4",
           "mariadb:11.8",
           "mariadb:10.11",
-          "postgres:16",
-          "postgres:17",
           "postgres:18",
           "postgres:19",
+          "postgres:17",
+          "postgres:16",
           "postgres:15",
           "sqlite",
           ...mysqlDatabases,

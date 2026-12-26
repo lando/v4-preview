@@ -9,7 +9,7 @@ export const source = {
   authors: ["Lando Core Team"],
   tags: ["tools", "starter"],
   config: {
-    runtime: 4,
+    lando: "^4",
     primary: "toolbox",
     services: { toolbox: { type: "lando", image: TOOLBOX_IMAGE, command: "sleep infinity" } },
   },

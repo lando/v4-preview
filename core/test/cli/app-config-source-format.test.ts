@@ -20,7 +20,7 @@ const landofile = Schema.decodeUnknownSync(LandofileShape)({
     },
     options: {},
   },
-  services: { web: { api: 4, type: "node" } },
+  services: { web: { type: "node" } },
 });
 
 const resolvedResult: AppConfigResult = {
@@ -64,7 +64,7 @@ describe("app config yaml", () => {
         },
         options: { php: "8.3" },
       },
-      services: { web: { api: 4, type: "php:8.3" } },
+      services: { web: { type: "php:8.3" } },
     });
     const table = renderAppConfigResult(
       { app: "test-app-config", source: "resolved", landofile: provenanceLandofile },
@@ -157,7 +157,7 @@ describe("app config yaml", () => {
     const environment = { ...yamlRoundTripRecord(), port: "8080:80" };
     const source = {
       name: "test-app-config",
-      services: { web: { api: 4, type: "node", environment } },
+      services: { web: { type: "node", environment } },
     };
     const landofile = Schema.decodeUnknownSync(LandofileShape)(source);
 

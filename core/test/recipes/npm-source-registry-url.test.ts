@@ -35,7 +35,7 @@ test("init --registry-url acquires an npm recipe from the selected registry", as
     await mkdir(join(root, "package"));
     await writeFile(
       join(root, "package", "recipe.yml"),
-      "id: custom-registry\ntitle: Custom\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  runtime: 4\n",
+      "id: custom-registry\ntitle: Custom\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  lando: ^4\n",
     );
     const tar = Bun.spawn(["tar", "-czf", join(root, "package.tgz"), "-C", root, "package"], {
       stdout: "ignore",

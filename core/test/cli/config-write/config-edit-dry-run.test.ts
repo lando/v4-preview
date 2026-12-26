@@ -23,8 +23,8 @@ import { globalConfigLayer } from "../../_support/global-config-layer";
 
 describe("global config edit dry-run persistence", () => {
   let dir = "";
-  const original = "# original\nname: global\nruntime: 4\n";
-  const edited = "# edited\nname: global\nruntime: 4\nrouter:\n  httpPort: 8081\n";
+  const original = "# original\nname: global\n";
+  const edited = "# edited\nname: global\nrouter:\n  httpPort: 8081\n";
 
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), "lando-config-edit-dry-run-"));
@@ -92,7 +92,7 @@ describe("global config edit dry-run persistence", () => {
       globalConfigEdit(
         {
           dryRun: true,
-          editorRunner: async () => ({ kind: "edited", content: "name: global\nruntime: invalid\n" }),
+          editorRunner: async () => ({ kind: "edited", content: "name: global\nprovider: 3\n" }),
         },
         filePath,
       ).pipe(Effect.result, Effect.provide(globalConfigLayer(dir))),

@@ -40,7 +40,6 @@ const MANAGED_LANDOFILE = [
   `    recipeId: ${lampProducer.recipeId}`,
   `    sourceKind: ${lampProducer.sourceKind}`,
   `  version: ${lampProducer.manifestVersion}`,
-  "runtime: 4",
   "services:",
   "  appserver:",
   '    type: "php:{{ recipe.php }}"',

@@ -140,7 +140,7 @@ export const rebuildRootLandoOutput = Effect.fnUntraced(function* (input: {
     path: TEMPLATE_LANDOFILE,
     content: encode.encode(
       emitYamlDocument({
-        ...(existingLayers.length === 0 ? { name: appName, runtime: 4 } : {}),
+        ...(existingLayers.length === 0 ? { name: appName, lando: "^4" } : {}),
         includes: [...includedPaths],
       }),
     ),
@@ -251,8 +251,8 @@ export const planLandoPart = Effect.fn("Template.planLando")(function* (input: {
     "Lando fragment",
   );
   if (!isPlainRecord(fragment)) return yield* invalidManifest("Expected a Lando fragment mapping.");
-  if (["name", "runtime", "recipe"].some((key) => Object.hasOwn(fragment, key)))
-    return yield* invalidManifest("A Lando fragment cannot declare the project's name, runtime, or recipe.");
+  if (["name", "recipe"].some((key) => Object.hasOwn(fragment, key)))
+    return yield* invalidManifest("A Lando fragment cannot declare the project's name or recipe.");
   const fragmentFile = join(projectRoot, fragmentPath);
   yield* checkFragmentAuthority(projectRoot, fragment, fragmentFile);
   yield* Schema.decodeUnknownEffect(LandofileAuthoringFragment)(fragment, { onExcessProperty: "error" }).pipe(

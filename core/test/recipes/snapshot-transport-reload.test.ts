@@ -23,7 +23,7 @@ test("reloads encoded authored references while equal helper and option values r
     assets: [],
     template: {
       expression: obj([
-        ["runtime", lit(4)],
+        ["lando", lit("^4")],
         ["name", lit("transport")],
         [
           "services",

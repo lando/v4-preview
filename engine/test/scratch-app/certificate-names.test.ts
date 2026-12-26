@@ -28,7 +28,6 @@ const certificateHostnames = async (web: Record<string, unknown>, hostnames: Rea
       cacheRoot,
       landofile: Schema.decodeUnknownSync(LandofileShape)({
         name: id,
-        runtime: 4,
         services: { web: { ...node, ...web } },
       }),
       kind: "scratch",

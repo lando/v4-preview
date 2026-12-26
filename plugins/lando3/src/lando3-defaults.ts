@@ -10,7 +10,7 @@ import { DATABASE_FAMILY_ENV_KEYS, type DatabaseFamily } from "@lando/sdk/databa
 import { isLandofileReset, isMergeDirective, reset } from "@lando/sdk/landofile";
 import { canonicalImageReference } from "@lando/sdk/schema";
 import { DEFAULT_PASSWORD } from "@lando/sdk/secrets";
-import { LANDO3_CREDS_MEMBERS, SERVES_FILES, leavesPort, typeId } from "./catalog.ts";
+import { LANDO3_CREDS_MEMBERS, SERVES_FILES, leavesPort, readsConfigFile, typeId } from "./catalog.ts";
 import { equal } from "./layer-delta-values.ts";
 import { LANDO3_PATH } from "./lower-builder-options.ts";
 import { numericPort, targetsPort } from "./lower-listen-port.ts";
@@ -226,7 +226,8 @@ const readsHtaccess = ({ build, command, entrypoint, image, via }: V4Wire): Serv
 
 /** Where Lando 3 and Lando 4 mount an app's own PHP settings. */
 const PHP_INI_DIR = "/usr/local/etc/php/";
-const hasOwnPhpSettings = ({ mounts }: V4Wire): boolean =>
+const hasOwnPhpSettings = ({ configFiles, mounts }: V4Wire): boolean =>
+  mapping(configFiles).php !== undefined ||
   asList(mounts).some((mount) => String(mapping(mount).target).startsWith(PHP_INI_DIR));
 
 /** Commands the app's own packages install, such as phpunit or gulp, ran by name in Lando 3. */
@@ -341,7 +342,11 @@ const isCompose = ({ type }: V4Wire): boolean => ["compose", "lando"].includes(t
 /** What to remove from a service that gets another type: the settings only the one it had takes. */
 export const leftBehind = (
   inherited: V4Wire,
-  { type, listenerPort }: { readonly type: unknown; readonly listenerPort: number | undefined },
+  {
+    type,
+    configFiles,
+    listenerPort,
+  }: { readonly type: unknown; readonly configFiles: unknown; readonly listenerPort: number | undefined },
 ): V4Wire => {
   const id = typeId(type);
   if (inherited.type === undefined || typeId(inherited.type) === id) return {};
@@ -352,9 +357,20 @@ export const leftBehind = (
     // Lando 3 read these from `services`, which only type: compose has.
     ...(isCompose(inherited) ? COMPOSE_SETTINGS : []),
   ].filter((key) => inherited[key] !== undefined);
-  return Object.fromEntries(
-    [...keys, ...(leavesPort(inherited, id, listenerPort) ? ["port"] : [])].map((key) => [key, reset()]),
-  );
+  const files = Object.keys(mapping(inherited.configFiles)).filter((slot) => !readsConfigFile(id, slot));
+  return {
+    ...Object.fromEntries(
+      [...keys, ...(leavesPort(inherited, id, listenerPort) ? ["port"] : [])].map((key) => [key, reset()]),
+    ),
+    ...(files.length === 0
+      ? {}
+      : {
+          configFiles:
+            configFiles === undefined
+              ? reset()
+              : { ...Object.fromEntries(files.map((slot) => [slot, reset()])), ...mapping(configFiles) },
+        }),
+  };
 };
 
 /** Lando 3 added the ports of each file to the ones below, and published `portforward` in one place only. */
@@ -619,8 +635,8 @@ const reviewPublishedPort = (
 };
 
 const reviewPhpSettings = (name: string, patch: V4Wire, { effective, report }: DefaultsContext): void => {
-  const { ini, mounts } = mapping(effective.services.get(name));
-  if (!hasOwnPhpSettings({ mounts })) {
+  const service = mapping(effective.services.get(name));
+  if (!hasOwnPhpSettings(service)) {
     if (mapping(patch.environment).PHP_MEMORY_LIMIT !== undefined)
       report(
         "needs-review",
@@ -628,7 +644,7 @@ const reviewPhpSettings = (name: string, patch: V4Wire, { effective, report }: D
         `Lando 3's PHP settings read PHP_MEMORY_LIMIT on ${name}. Lando 4's don't, and its limit is 1G.`,
         `If the app needs another limit, set memory_limit under services.${name}.ini, or in a PHP settings file.`,
       );
-  } else if (hasOwnPhpSettings(patch) && ini !== undefined)
+  } else if (hasOwnPhpSettings(patch) && service.ini !== undefined)
     report(
       "needs-review",
       "volumes",

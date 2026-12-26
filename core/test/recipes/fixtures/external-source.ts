@@ -7,7 +7,7 @@ export const externalRecipeSource = (overrides: Partial<RecipeSource> = {}): Rec
     title: "External",
     description: "External fixture",
     version: "1.0.0",
-    config: { runtime: 4, services: { app: { type: "lando", image: "alpine:3.21" } } },
+    config: { lando: "^4", services: { app: { type: "lando", image: "alpine:3.21" } } },
     ...overrides,
   });
 export const externalRecipeYaml = (source: RecipeSource): string =>

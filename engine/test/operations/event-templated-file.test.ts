@@ -58,7 +58,7 @@ services:
       - ../shared:/shared
 events:
   post-start:
-    - command: ${options.command ?? "db:import"}
+    - lando: ${options.command ?? "db:import"}
       for: [a.sql]
       args:
         file: ${JSON.stringify(file)}

@@ -40,7 +40,6 @@ export const TRAEFIK_DIAGNOSTICS_HEALTHCHECK = {
 } as const;
 
 const diagnosticsServiceConfig = Schema.decodeUnknownSync(ServiceConfig)({
-  api: 4,
   type: "compose",
   image: TRAEFIK_DIAGNOSTICS_IMAGE,
   appMount: false,

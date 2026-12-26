@@ -269,7 +269,7 @@ const writeGlobalServiceModule = async (moduleRoot: string, router = false): Pro
   const modulePath = join(moduleRoot, router ? "fake-router-global-service.mjs" : "fake-global-service.mjs");
   await writeFile(
     modulePath,
-    `import { Effect } from "effect";\nexport default Effect.succeed({ api: 4, type: "lando", home: false${router ? ", routes: []" : ""} });\n`,
+    `import { Effect } from "effect";\nexport default Effect.succeed({ type: "lando", home: false${router ? ", routes: []" : ""} });\n`,
   );
   return modulePath;
 };
@@ -293,7 +293,7 @@ const makeHarness = async (
     const path = join(moduleRoot, `${id}-dependency-service.mjs`);
     await writeFile(
       path,
-      `import { Effect } from "effect"; export default Effect.succeed(${JSON.stringify({ api: 4, type: "lando", home: false, depends_on: dependencies.map((service) => ({ service, condition: "service_started", required: true })) })});`,
+      `import { Effect } from "effect"; export default Effect.succeed(${JSON.stringify({ type: "lando", home: false, depends_on: dependencies.map((service) => ({ service, condition: "service_started", required: true })) })});`,
     );
     dependencyModules.set(id, path);
   }
@@ -3843,7 +3843,7 @@ describe("meta:global command effects", () => {
       await materializeDist(harness);
       const root = join(harness.dataRoot, "global");
       await rm(join(root, ".lando.yml"), { force: true });
-      await writeFile(join(root, ".lando.ts"), "export default { runtime: 4 };\n");
+      await writeFile(join(root, ".lando.ts"), 'export default { lando: "^4" };\n');
 
       const result = await Effect.runPromise(
         globalConfig().pipe(

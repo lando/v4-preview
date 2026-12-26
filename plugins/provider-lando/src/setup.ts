@@ -44,6 +44,7 @@ import {
   RecordedMachineOwnership,
   providerStatePath,
   readExistingMachineOwnership,
+  readSetupState,
   reportUnverifiedOwnership,
 } from "./setup-machine-ownership.ts";
 
@@ -57,6 +58,7 @@ import { type ArtifactDownload, ProviderBundleChecksumError } from "./runtime-bu
 import { writeManagedRuntimeContainersConf } from "./runtime-config.ts";
 import { installRuntimeBundle } from "./runtime-extract.ts";
 import { prepareWindowsDockerCli } from "./windows-docker-cli.ts";
+import { wslGuestSystemdScript } from "./windows-guest-systemd.ts";
 import {
   WslUnresponsiveError,
   isUnexplainedWslExit,
@@ -219,6 +221,7 @@ export interface SetupOptions {
   readonly platform: HostPlatform;
   readonly arch?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly machineCreateEnv?: Readonly<Record<string, string | undefined>>;
   readonly socketPath?: string;
   readonly skipSocketProbe?: boolean;
   readonly runtimeBundleDownloader?: RuntimeBundleDownloader;
@@ -526,27 +529,6 @@ const runMachineCommand = (
     catch: (cause) => machineFailure(operation, cause, platform, redactor),
   });
 
-// WSL launches the guest's systemd in a separate PID and mount namespace. A
-// direct `wsl.exe --exec systemctl` cannot reach its bus, and `podman machine
-// ssh` inherits unrelated host SSH configuration. Select exactly one root
-// system manager inside this machine, then start its rootful API socket.
-const WINDOWS_WSL_PODMAN_SOCKET_ACTIVATION_SCRIPT = `
-outer_ns=$(readlink /proc/1/ns/pid)
-[ -n "$outer_ns" ] || { echo 'Host PID namespace not found' >&2; exit 1; }
-systemd_pid=
-for proc in /proc/[0-9]*; do
-  [ "$(cat "$proc/comm" 2>/dev/null)" = systemd ] || continue
-  [ "$(stat -c %u "$proc" 2>/dev/null)" = 0 ] || continue
-  guest_ns=$(readlink "$proc/ns/pid" 2>/dev/null)
-  [ -n "$guest_ns" ] && [ "$guest_ns" != "$outer_ns" ] || continue
-  [ "$(awk '/^NSpid:/ { print $NF }' "$proc/status" 2>/dev/null)" = 1 ] || continue
-  [ -z "$systemd_pid" ] || { echo 'Multiple guest systemd processes' >&2; exit 1; }
-  systemd_pid=\${proc##*/}
-done
-[ -n "$systemd_pid" ] || { echo 'Guest systemd process not found' >&2; exit 1; }
-exec nsenter --target "$systemd_pid" --mount --pid -- systemctl enable --now podman.socket
-`;
-
 const modifiedAt = (path: string): Effect.Effect<number | undefined> =>
   Effect.promise(() =>
     stat(path).then(
@@ -585,6 +567,8 @@ export const makeSystemPodmanMachineRunner = (
   platform: HostPlatform,
   spawnInput?: MachineSpawn,
   hostEnv?: Readonly<Record<string, string | undefined>>,
+  /** Creating a machine downloads its OS image, so it needs the configured proxy. */
+  createEnv = hostEnv,
 ): PodmanMachineRunner => {
   const spawn = spawnInput ?? makeDefaultMachineSpawn(hostEnv);
   const redactor = standaloneSecretsRedactor({ ...(hostEnv ?? process.env) });
@@ -620,7 +604,7 @@ export const makeSystemPodmanMachineRunner = (
         "--exec",
         "sh",
         "-c",
-        WINDOWS_WSL_PODMAN_SOCKET_ACTIVATION_SCRIPT,
+        wslGuestSystemdScript("systemctl enable --now podman.socket"),
       ],
       "activateApiSocket",
     ).pipe(
@@ -941,7 +925,14 @@ ConvertTo-Json -InputObject $rows -Compress`;
           : Effect.fail(cause);
       }),
     ),
-    create: runMachine(buildManagedMachineInitArgs(machineName, platform), "create").pipe(Effect.asVoid),
+    create: runMachineCommand(
+      spawnInput ?? makeDefaultMachineSpawn(createEnv),
+      command,
+      buildManagedMachineInitArgs(machineName, platform),
+      "create",
+      platform,
+      redactor,
+    ).pipe(Effect.asVoid),
     syncTrust: runMachine(buildManagedMachineTrustSyncArgs(machineName), "syncTrust").pipe(Effect.asVoid),
     start: runMachine(["machine", "start", "--update-connection=false", machineName], "start").pipe(
       Effect.asVoid,
@@ -1058,7 +1049,14 @@ const resolveSetupMachineRunner = (
     return Effect.succeed(options._machineRunnerFactory(podmanBin, MANAGED_MACHINE_NAME, platform));
   }
   return Effect.succeed(
-    makeSystemPodmanMachineRunner(podmanBin, MANAGED_MACHINE_NAME, platform, undefined, options.env),
+    makeSystemPodmanMachineRunner(
+      podmanBin,
+      MANAGED_MACHINE_NAME,
+      platform,
+      undefined,
+      options.env,
+      options.machineCreateEnv ?? options.env,
+    ),
   );
 };
 
@@ -1184,16 +1182,18 @@ const verifyRuntimeBundle = (bundle: RuntimeBundle) =>
         : new ProviderBundleChecksumError("Failed to verify the Lando runtime bundle checksum.", cause),
   });
 
+interface SetupState {
+  readonly podmanVersion: string;
+  readonly runtimeBundleVersion?: string;
+  readonly runtimeBundleSha256?: string;
+  readonly runtimeBinDir?: string;
+  readonly socketPath?: string;
+  readonly machine?: RecordedMachineOwnership;
+}
+
 export const persistSetupState = (
   stateDir: string,
-  state: {
-    readonly podmanVersion: string;
-    readonly runtimeBundleVersion?: string;
-    readonly runtimeBundleSha256?: string;
-    readonly runtimeBinDir?: string;
-    readonly socketPath?: string;
-    readonly machine?: RecordedMachineOwnership;
-  },
+  state: SetupState | { readonly machine: RecordedMachineOwnership },
   renameState: (from: string, to: string) => Promise<void> = rename,
 ) =>
   Effect.tryPromise({
@@ -1235,6 +1235,19 @@ export const persistSetupState = (
         cause,
       }),
   });
+
+/**
+ * Records a machine that an ordinary command made again, and keeps the rest of what setup saved.
+ * Without usable saved state the machine is all there is to record.
+ */
+export const recordRecreatedMachine = Effect.fnUntraced(function* (
+  stateDir: string,
+  runner: PodmanMachineRunner,
+): Effect.fn.Return<void, ProviderUnavailableError> {
+  const saved = yield* readSetupState(stateDir);
+  const machine = yield* createdMachineOwnership(runner);
+  yield* persistSetupState(stateDir, { ...(Predicate.isObject(saved) ? saved : {}), machine });
+});
 
 const SETUP_PARENT_ID = "provider-setup";
 

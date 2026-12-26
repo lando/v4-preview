@@ -234,13 +234,8 @@ describe("lowerCatalogCommon", () => {
       },
       patch: {
         type: "php:8.3",
+        configFiles: { php: "config/php.ini" },
         mounts: [
-          {
-            type: "bind",
-            source: "config/php.ini",
-            target: "/usr/local/etc/php/conf.d/zzz-lando-my-custom.ini",
-            readOnly: true,
-          },
           {
             type: "bind",
             source: "config/default.conf",
@@ -323,7 +318,7 @@ describe("lowerCatalogCommon", () => {
     {
       name: "Solr config directory",
       service: { type: "solr:9", config: { dir: "config/solr" } },
-      patch: { type: "solr:9", config: { dir: "config/solr" } },
+      patch: { type: "solr:9", configFiles: { dir: "config/solr" } },
       kinds: ["rewritten"],
     },
     {
@@ -469,14 +464,8 @@ describe("lowerCatalogCommon", () => {
     // When common catalog fields are lowered.
     const result = lowerCatalogCommon(service, ctx);
     // Then PHP files stay on PHP and the web server files move to the companion.
-    expect(result.patch.mounts).toEqual([
-      {
-        type: "bind",
-        source: "config/php.ini",
-        target: "/usr/local/etc/php/conf.d/zzz-lando-my-custom.ini",
-        readOnly: true,
-      },
-    ]);
+    expect(result.patch.mounts).toBeUndefined();
+    expect(result.patch.configFiles).toEqual({ php: "config/php.ini" });
     expect(result.companions).toEqual({
       "app-nginx": {
         type: "nginx",
@@ -491,6 +480,22 @@ describe("lowerCatalogCommon", () => {
         ],
       },
     });
+  });
+
+  test.each([
+    { name: "a home file", php: "~/php.ini" },
+    { name: "a file above the app", php: "./../php.ini" },
+  ])("keeps php.ini a mount for $name, which configFiles.php refuses", ({ php }) => {
+    const result = lowerCatalogCommon({ type: "php:8.3", config: { php } }, ctx);
+    expect(result.patch.configFiles).toBeUndefined();
+    expect(result.patch.mounts).toEqual([
+      {
+        type: "bind",
+        source: php,
+        target: "/usr/local/etc/php/conf.d/zzz-lando-my-custom.ini",
+        readOnly: true,
+      },
+    ]);
   });
 
   test("renames mongo when the legacy alias is used", () => {
@@ -542,7 +547,7 @@ describe("lowerCatalogCommon", () => {
     // When lowered.
     const result = lowerCatalogCommon(service, ctx);
     // Then only the mapped slot survives, with an actionable destination.
-    expect(result.patch).toEqual({ type: "postgres:16", config: { server: "config/postgresql.conf" } });
+    expect(result.patch).toEqual({ type: "postgres:16", configFiles: { server: "config/postgresql.conf" } });
     expect(result.diagnostics).toHaveLength(2);
     expect(result.diagnostics.find((diagnostic) => diagnostic.kind === "rewritten")?.message).toContain(
       "/etc/lando/postgresql.conf",
@@ -560,7 +565,7 @@ describe("lowerCatalogCommon", () => {
     // When lowered.
     const result = lowerCatalogCommon(service, ctx);
     // Then the diagnostic names the path the native service actually mounts.
-    expect(result.patch).toEqual({ type: "mysql:8.0", config: { server: "config/my.cnf" } });
+    expect(result.patch).toEqual({ type: "mysql:8.0", configFiles: { server: "config/my.cnf" } });
     expect(result.diagnostics.find((diagnostic) => diagnostic.kind === "rewritten")?.message).toContain(
       "/etc/mysql/my.cnf",
     );

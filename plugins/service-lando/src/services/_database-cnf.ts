@@ -26,7 +26,7 @@ type Cnf = NonNullable<ServiceConfig["cnf"]>;
  */
 export const MYSQL_CNF_HOME = "/etc/mysql/lando";
 
-/** The MariaDB file sorts after `99-lando.cnf`, where `config.server` is mounted. */
+/** The MariaDB file sorts after `99-lando.cnf`, where `configFiles.server` is mounted. */
 const DATABASES = {
   mysql: { label: "MySQL", target: `${MYSQL_CNF_HOME}/my.cnf` },
   mariadb: { label: "MariaDB", target: "/etc/mysql/conf.d/zz-lando-settings.cnf" },
@@ -173,10 +173,10 @@ const creationWarnings = (
       suggestion: `Set ${key} before the first lando start. For an existing database, run lando db:export first, then change ${key}, run lando storage:reset -s ${serviceName}, and import the dump with lando db:import.`,
     }));
 
-/** Effective validation for a database feature that provisions `creds` and applies `cnf`. */
+/** Effective validation for a database feature that applies `creds`, `cnf`, and `configFiles.server`. */
 export const claimsCredsAndCnf = (featureId: string) =>
   serviceFeatureValidateEffective(featureId, (ctx) => ({
-    handledServiceFields: ["creds", "cnf"],
+    handledServiceFields: ["creds", "cnf", "configFiles.server"],
     warnings: creationWarnings(ctx.normalizedConfig.cnf, ctx.serviceName),
   }));
 
@@ -194,7 +194,7 @@ export const applyDatabaseCnf = (ctx: ServiceFeatureContext, family: MysqlFamily
       content: `[mysqld]\n${settingsText("cnf", renderCnf(cnf))}`,
       authoredMounts: ctx.authoredMounts,
       reservedMountSuggestion:
-        "Remove that mount and set your own option file with config.server, which works together with cnf:, or remove cnf:.",
+        "Remove that mount and set your own option file with configFiles.server, which works together with cnf:, or remove cnf:.",
     }),
   );
   if (family === "mysql") ctx.addEnv("MYSQL_HOME", MYSQL_CNF_HOME);

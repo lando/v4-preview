@@ -30,7 +30,7 @@ events:
   post-start:
     - task: greet
   post-destroy:
-    - command: app:probe
+    - lando: app:probe
 tooling:
   greet:
     service: ":host"

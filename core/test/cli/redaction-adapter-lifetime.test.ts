@@ -35,7 +35,7 @@ test("remote output adapters use their runtime owner instead of an import-time s
   try {
     await Bun.write(
       join(root, ".lando.yml"),
-      "name: redaction\nruntime: 4\nservices: {}\nremotes:\n  dev:\n    source: test\n    endpoint: remote-adapter-private-canary\n",
+      "name: redaction\nservices: {}\nremotes:\n  dev:\n    source: test\n    endpoint: remote-adapter-private-canary\n",
     );
     // When
     const result = await Effect.runPromise(

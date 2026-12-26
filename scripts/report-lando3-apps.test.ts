@@ -163,8 +163,8 @@ test("leaves out apps a translator only finds possible", async () => {
 });
 
 test.each([
-  ["runtime: 4", "name: example\nruntime: 4\nrouter:\n  httpPort: 8080\n"],
-  ["runtime: 4 and a plain recipe name", "name: example\nruntime: 4\nrecipe: lamp\n"],
+  ["lando: ^4", "name: example\nlando: ^4\nrouter:\n  httpPort: 8080\n"],
+  ["lando: ^4 and a plain recipe name", "name: example\nlando: ^4\nrecipe: lamp\n"],
   ["a Lando 4 recipe block", "name: example\nrecipe: {id: lamp}\nrouter: {httpPort: 8080}\n"],
   [
     "the header Lando 4 writes",
@@ -178,11 +178,11 @@ test.each([
   expect(report.skipped).toEqual({ "already-lando4": 1 });
 });
 
-const lando4 = "name: example\nruntime: 4\nrouter:\n  httpPort: 8080\n";
+const lando4 = "name: example\nlando: ^4\nrouter:\n  httpPort: 8080\n";
 test.each<[string, Record<string, string>, boolean]>([
   [
     "a Lando 3 file under a Lando 4 one",
-    { ".lando.yml": "name: example\nrecipe: lamp\n", ".lando.local.yml": "runtime: 4\n" },
+    { ".lando.yml": "name: example\nrecipe: lamp\n", ".lando.local.yml": "lando: ^4\n" },
     true,
   ],
   [
@@ -199,10 +199,10 @@ test.each<[string, Record<string, string>, boolean]>([
     false,
   ],
   [
-    "runtime: 4 only in .lando.recipe.yml",
+    "lando: ^4 only in .lando.recipe.yml",
     {
       ".lando.yml": "name: example\nproxy:\n  web:\n    - example.test\n",
-      ".lando.recipe.yml": "runtime: 4\n",
+      ".lando.recipe.yml": "lando: ^4\n",
     },
     true,
   ],
@@ -223,7 +223,7 @@ test("converts the Lando 3 file of an app whose main file is already Lando 4", a
   const root = await fixture();
   await writeFile(
     join(root, ".lando.yml"),
-    "name: example\nruntime: 4\nservices:\n  web:\n    type: php:8.3\n",
+    "name: example\nlando: ^4\nservices:\n  web:\n    type: php:8.3\n",
   );
   await writeFile(
     join(root, ".lando.local.yml"),
@@ -249,9 +249,9 @@ test("converts the Lando 3 file of an app whose main file is already Lando 4", a
   expect(report).toMatchObject({ outcomes: { converted: 1 }, lint: { outcomes: { valid: 1 } } });
 });
 
-test("counts a Lando 3 app that sets runtime: 4", async () => {
+test("counts a Lando 3 app that sets lando: ^4", async () => {
   const root = await fixture();
-  await writeFile(join(root, ".lando.yml"), `runtime: 4\n${legacy}`);
+  await writeFile(join(root, ".lando.yml"), `lando: ^4\n${legacy}`);
   const report = JSON.parse(run(root, "--format=json").stdout.toString());
   expect(report.appsFound).toBe(1);
 });

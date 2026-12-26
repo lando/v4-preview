@@ -54,7 +54,7 @@ const convert = async (files: Files, established: readonly ConfigTranslateOutput
     translator.translate({
       ...legacyDocumentSet(
         // Without a recipe, only the marker tells a converted file from one Lando 3 could read.
-        Object.entries({ ...texts(established, { runtime: 4 }), ...files }).map(([name, text]) => ({
+        Object.entries({ ...texts(established, { lando: "^4" }), ...files }).map(([name, text]) => ({
           sourceId: name,
           name,
           bytes: new TextEncoder().encode(text),
@@ -176,7 +176,7 @@ test("a Lando 4 file below keeps its login, or its lack of one", async () => {
     const db = { type: "mysql:8.0", ...(creds === undefined ? {} : { creds }) };
     const { services, diagnostics } = await convert(
       { ".lando.local.yml": "services: {db: {overrides: {environment: {A: b}}}}\n" },
-      established({ name: "app", runtime: 4, services: { db } }),
+      established({ name: "app", lando: "^4", services: { db } }),
     );
     expect(services.db).toEqual({ ...db, environment: { A: "b" } });
     expect(diagnostics.filter(({ message }) => message.includes("login"))).toEqual([]);
@@ -489,7 +489,7 @@ test("a PATH a Lando 4 file sets stays", async () => {
   const web = { type: "php:8.3", environment: { PATH: "/mine" } };
   const { services } = await convert(
     { ".lando.local.yml": "tooling: {phpunit: {service: web}}\n" },
-    established({ name: "app", runtime: 4, services: { web } }),
+    established({ name: "app", lando: "^4", services: { web } }),
   );
   expect(services.web).toEqual(web);
 });
@@ -501,7 +501,7 @@ test("an app's own PHP settings file decides, also over an app that is already L
   expect(first).not.toHaveProperty("ini");
   const theirs = established({
     name: "app",
-    runtime: 4,
+    lando: "^4",
     services: { web: { type: "php:8.3", ini: { memory_limit: "3G" } } },
   });
   const kept = await convert({ ".lando.local.yml": `services: {web: {${own}}}\n` }, theirs);
@@ -509,6 +509,36 @@ test("an app's own PHP settings file decides, also over an app that is already L
   expect(kept.diagnostics.map(({ message }) => message)).toContainEqual(
     expect.stringContaining("services.web.ini, which win over"),
   );
+});
+
+test("a later file's other type leaves the settings file of the old one behind", async () => {
+  const main = 'name: app\nservices: {web: {type: "php:8.3", config: {php: my.ini}}}\n';
+  const base = await convert({ ".lando.yml": main });
+  for (const [service, configFiles] of [
+    ["type: node:22", undefined],
+    ['type: "mysql:8.0", config: {database: my.cnf}', { server: "my.cnf" }],
+  ] as const) {
+    const local = `services: {web: {${service}}}\n`;
+    const later = await convert({ ".lando.local.yml": local }, base.outputs);
+    const whole = await convert({ ".lando.yml": main, ".lando.local.yml": local });
+    for (const { services } of [later, whole]) expect(mapping(services.web).configFiles).toEqual(configFiles);
+  }
+});
+
+test("a later file's own image takes the app's PHP settings file as a mount", async () => {
+  const main = 'name: app\nservices: {web: {type: "php:8.3", config: {php: my.ini}}}\n';
+  const local = "services: {web: {overrides: {image: acme/php:1}}}\n";
+  const base = await convert({ ".lando.yml": main });
+  expect(base.services.web).toMatchObject({ configFiles: { php: "my.ini" } });
+  const later = await convert({ ".lando.local.yml": local }, base.outputs);
+  const both = await convert({ ".lando.yml": main, ".lando.local.yml": local });
+  const other = "services: {web: {config: {php: other.ini}, overrides: {image: acme/php:1}}}\n";
+  const replaced = await convert({ ".lando.local.yml": other }, base.outputs);
+  expect(replaced.services.web).toMatchObject({ mounts: [{ source: "other.ini" }] });
+  for (const { services } of [later, both]) {
+    expect(services.web).toMatchObject({ image: "acme/php:1", mounts: [{ source: "my.ini" }] });
+    expect(services.web).not.toHaveProperty("configFiles");
+  }
 });
 
 test.each([
@@ -545,7 +575,7 @@ test("one note names every version an app's services move to, whichever file has
   });
   const about = diagnostics.filter(({ message }) => message.includes("version"));
   expect(about.map(({ message }) => message)).toEqual([
-    `Lando 4 doesn't have every version this app ran in Lando 3, so these change: PHP 7.4 to 8.4, MySQL 5.7 to 8.0, Node.js 14 to ${LTS} (lts), and PostgreSQL 10 to 16.`,
+    `Lando 4 doesn't have every version this app ran in Lando 3, so these change: PHP 7.4 to 8.4, MySQL 5.7 to 8.0, Node.js 14 to ${LTS} (lts), and PostgreSQL 10 to 18.`,
   ]);
   for (const setting of [
     "recipe.options.php",
@@ -847,7 +877,7 @@ test("a webroot that starts with a slash is still a folder of the app", async ()
 test("a full webroot path in a Lando 4 file stays when a Lando 3 file turns the mount off", async () => {
   const below = established({
     name: "app",
-    runtime: 4,
+    lando: "^4",
     services: { web: { type: "php:8.3", webroot: "/app/web" } },
   });
   const { services } = await convert(
@@ -1109,7 +1139,7 @@ const oneByOne = async (first: string, second: string) => {
   // Only this tells a converted file without a recipe from one Lando 3 could read.
   const converted = below.outputs.map((output) => ({
     ...output,
-    fragment: { runtime: 4 as const, ...mapping(output.fragment) },
+    fragment: { lando: "^4" as const, ...mapping(output.fragment) },
   }));
   const above = await convert({ [LOCAL]: second }, converted);
   return {
@@ -1477,7 +1507,7 @@ test("a removed database goes from phpMyAdmin's hosts, written as one name", asy
     const fragment = mapping(output.fragment);
     const services = mapping(fragment.services);
     const pma = { ...mapping(services.pma), hosts: "db" };
-    return { ...output, fragment: { runtime: 4 as const, ...fragment, services: { ...services, pma } } };
+    return { ...output, fragment: { lando: "^4" as const, ...fragment, services: { ...services, pma } } };
   });
   const { services, notes } = await convert({ [LOCAL]: "services: {db: false}\n" }, established);
   expect(services.pma).not.toHaveProperty("hosts");

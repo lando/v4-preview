@@ -26,6 +26,7 @@ import { APP_MOUNT_TARGET as NODE_APP_MOUNT, NODE_LISTENER } from "./services/no
 import { OPENSEARCH_LISTENER } from "./services/opensearch.ts";
 import { APP_MOUNT_TARGET as PHP_APP_MOUNT, PHP_LISTENER } from "./services/php.ts";
 import { phpComposerFacts } from "./services/php-prerequisites.ts";
+import { PHP_CONFIG_FILE_PATH } from "./services/php-settings.ts";
 import { PHP_LISTENERS } from "./services/php-via.ts";
 import { PHPMYADMIN_LISTENER } from "./services/phpmyadmin.ts";
 import { POSTGRES_CONFIG_TARGET, POSTGRES_DEFAULT_VERSION, POSTGRES_LISTENER } from "./services/postgres.ts";
@@ -100,7 +101,7 @@ export type ServiceTypeFacts = {
   readonly listener?: { readonly port: number; readonly variable?: string };
   readonly httpPort?: number;
   readonly appMountTarget?: string;
-  readonly configTargets?: { readonly server?: string; readonly dir?: string };
+  readonly configTargets?: { readonly server?: string; readonly dir?: string; readonly php?: string };
   readonly composer?: typeof phpComposerFacts;
 };
 
@@ -156,7 +157,12 @@ export const buildServiceTypeFacts = (
       lts: String(NODE_RELEASES.findLast(({ lts }) => lts !== null)?.major),
     },
     opensearch: http(OPENSEARCH_LISTENER),
-    php: { ...http(PHP_LISTENER), appMountTarget: PHP_APP_MOUNT, composer: phpComposerFacts },
+    php: {
+      ...http(PHP_LISTENER),
+      appMountTarget: PHP_APP_MOUNT,
+      configTargets: { php: PHP_CONFIG_FILE_PATH },
+      composer: phpComposerFacts,
+    },
     adminer: { listener: ADMINER_LISTENER, httpPort: ADMINER_LISTENER.port },
     phpmyadmin: { listener: PHPMYADMIN_LISTENER, httpPort: PHPMYADMIN_LISTENER.port },
     postgres: {

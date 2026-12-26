@@ -13,13 +13,13 @@ lando init --recipe empty --name=my-app --yes
 cd my-app
 ```
 
-The scaffold writes only `.lando.yml`, and that file holds exactly three keys: the app `name`, `runtime: 4`, and a `recipe` object recording the `empty` recipe's identity, version, producer, and empty options. No services, no tooling, no routes. Use it when you want to choose the services yourself rather than start from a framework recipe.
+The scaffold writes only `.lando.yml`, and that file holds exactly three keys: the app `name`, `lando: "^4"`, and a `recipe` object recording the `empty` recipe's identity, version, producer, and empty options. No services, no tooling, no routes. Use it when you want to choose the services yourself rather than start from a framework recipe.
 
 Empty declares no recipe options. The only prompt is the app name, which `--name` answers, so `--yes` has nothing left to fill in. Pass an `--answer` anyway and init fails instead of quietly ignoring it.
 
 Because the Landofile declares no services, there's nothing to start yet. `lando start` has no work to do until you add one. Initialization tells you to edit the generated `.lando.yml` and declare services for your stack.
 
-In the app directory, edit `.lando.yml` to add the service and name it as `primary`. Keep the generated name, runtime, and recipe metadata in place:
+In the app directory, edit `.lando.yml` to add the service and name it as `primary`. Keep the generated `name`, `lando`, and `recipe` keys in place:
 
 ```yaml
 primary: app

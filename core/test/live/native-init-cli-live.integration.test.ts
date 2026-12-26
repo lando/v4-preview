@@ -58,7 +58,6 @@ test.skipIf(prerequisite !== undefined && !required)(
         join(root, ".lando.yml"),
         [
           `name: ${name}`,
-          "runtime: 4",
           "provider: lando",
           "router:",
           "  enabled: false",

@@ -13,7 +13,6 @@ describe("library makeLandoRuntime app bootstrap", () => {
       const service = ServiceName.make("web");
       const landofile: LandofileShape = {
         name: "embedded-app",
-        runtime: 4,
         provider: ProviderId.make(TestRuntimeProvider.id),
         services: {
           [service]: { image: "node:lts", home: false },

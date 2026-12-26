@@ -162,7 +162,7 @@ const withGlobalFiles = async <A>(
   try {
     await writeFile(
       dist,
-      "name: global\nruntime: 4\nservices:\n  mailpit:\n    type: lando\n    environment:\n      KEEP: generated\n      CHANGE: generated\n    command: [generated, command]\n",
+      "name: global\nservices:\n  mailpit:\n    type: lando\n    environment:\n      KEEP: generated\n      CHANGE: generated\n    command: [generated, command]\n",
     );
     return await use({
       root,
@@ -385,8 +385,8 @@ for (const form of [".lando.local.ts", ".lando.ts"]) {
 
 test("rejects conflicting YAML and TypeScript forms of a global layer", async () => {
   await withGlobalFiles(async ({ root, load }) => {
-    await writeFile(join(root, ".lando.local.yml"), "runtime: 4\n");
-    await writeFile(join(root, ".lando.local.ts"), "export default { runtime: 4 };\n");
+    await writeFile(join(root, ".lando.local.yml"), "services: {}\n");
+    await writeFile(join(root, ".lando.local.ts"), 'export default { lando: "^4" };\n');
     await expect(load()).rejects.toMatchObject({
       _tag: "LandofileFormConflictError",
     });
@@ -786,6 +786,21 @@ describe("a generated file from an older Lando", () => {
       });
       // Reading never rewrites the file; only a global mutation publishes it.
       expect(await readFile(dist, "utf8")).toBe(olderDist);
+    });
+  });
+
+  test("reads past the runtime: 4 line every older version wrote", async () => {
+    await withGlobalFiles(async ({ root, read }) => {
+      const [marker, hint, , name, ...rest] = renderGlobalDist({
+        mailpit: { type: "compose", image: "docker.io/axllent/mailpit:v1.0.0" },
+      }).split("\n");
+      const body = [name, "runtime: 4", ...rest].join("\n");
+      const hash = new Bun.CryptoHasher("sha256").update(body).digest("hex");
+      const dist = join(root, ".lando.dist.yml");
+      await writeFile(dist, [marker, hint, `# lando-global-dist-sha256: ${hash}`, body].join("\n"));
+      const result = await read();
+      if (!result.materialized) throw new Error("expected a materialized global app");
+      expect(result.landofile.document.services).toHaveProperty("mailpit");
     });
   });
 

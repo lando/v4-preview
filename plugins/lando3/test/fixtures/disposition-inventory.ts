@@ -536,12 +536,7 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
     disposition: "target",
     owner: "lower-catalog-common",
     golden: [
-      diagnostic(service("type: php:8.3, config: {php: php.ini}"), "rewritten", [
-        "services",
-        "s",
-        "config",
-        "php",
-      ]),
+      diagnostic(service("type: php:8.3, config: {php: php.ini}"), "rewritten", ["services", "s", "config"]),
     ],
   },
   {

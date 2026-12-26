@@ -48,6 +48,31 @@ const RENAMED_LANDOFILE_KEYS = [
   },
   { path: ["services", "*", "build", "dockerfileInline"], canonical: "dockerfile_inline" },
   { path: ["services", "*", "db_client"], canonical: "dbClient" },
+  {
+    path: ["services", "*", "config"],
+    canonical: "configFiles",
+    suggestion: "Rename config to configFiles. To mount a Compose config by name, use configs.",
+  },
+  {
+    path: ["services", "*", "api"],
+    canonical: "lando",
+    message: '"api" was removed. Lando 4 has one service format.',
+    suggestion:
+      'Remove api. To limit which Lando versions can run this app, set lando: "^4" at the top level.',
+  },
+  {
+    path: ["runtime"],
+    canonical: "lando",
+    message: '"runtime" was removed.',
+    suggestion: 'Remove runtime. To limit which Lando versions can run this app, set lando: "^4".',
+  },
+  {
+    path: ["version"],
+    canonical: "lando",
+    message: '"version" was removed. Only a Compose file has one.',
+    suggestion: 'Remove version. To limit which Lando versions can run this app, set lando: "^4".',
+  },
+  { path: ["events", "*", "*", "command"], canonical: "lando" },
   { path: ["services", "*", "scanner", "timeout"], canonical: "timeoutMs" },
   {
     path: ["services", "*", "certs"],

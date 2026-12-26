@@ -119,6 +119,31 @@ const ensureContentAndMode = async (path: string, content: string, mode: number)
   await writeFileAtomic(path, content, { mode, ownerOnly: "best-effort" });
 };
 
+/**
+ * Writes the registries file the service about to launch reads, with `mirrors` as extra entries. A
+ * running service rereads it, so only a launch may change it.
+ */
+export const writeManagedRegistriesConf = (
+  runtimeConfigDir: string,
+  mirrors?: string,
+): Effect.Effect<void, ProviderUnavailableError> =>
+  Effect.tryPromise({
+    try: () =>
+      ensureContentAndMode(
+        `${runtimeConfigDir.replace(/\/+$/u, "")}/registries.conf`,
+        mirrors === undefined ? MANAGED_REGISTRIES_CONF : `${MANAGED_REGISTRIES_CONF}\n${mirrors}`,
+        MANAGED_CONFIG_MODE,
+      ),
+    catch: (cause) =>
+      new ProviderUnavailableError({
+        providerId: "lando",
+        operation: "setup",
+        message: "Failed to write the Lando managed runtime registries.conf.",
+        remediation: "Verify the Lando runtime config directory is writable, then retry.",
+        cause,
+      }),
+  });
+
 export const writeManagedRuntimeContainersConf = (
   options: WriteManagedRuntimeContainersConfOptions,
 ): Effect.Effect<void, ProviderUnavailableError> =>
@@ -143,11 +168,6 @@ export const writeManagedRuntimeContainersConf = (
       const containersConfigDir = `${configDir}/containers`;
       await mkdir(containersConfigDir, { recursive: true, mode: 0o755 });
       await ensureContentAndMode(`${configDir}/containers.conf`, body, MANAGED_CONFIG_MODE);
-      await ensureContentAndMode(
-        `${configDir}/registries.conf`,
-        MANAGED_REGISTRIES_CONF,
-        MANAGED_CONFIG_MODE,
-      );
       await ensureContentAndMode(
         `${containersConfigDir}/policy.json`,
         MANAGED_SIGNATURE_POLICY,

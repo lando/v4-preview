@@ -153,7 +153,7 @@ expect(JSON.parse(result.stdout).error).toMatchObject({ _tag: "RecipeSourceError
   <Scenario id="lint-other-answers" render={false} reason="A clean default must not hide a finding in another variant.">
     <Step name="lint-nondefault-webroot">
       <UseFixture name="variant-lint" />
-      <Verify command={`lando meta recipes validate ./ --format=json --jq '[.result.valid, .result.lint.result.valid, .result.variants[0].answers.docs] + (.result.variants[0].result.violations[0] | [.rule, .path, .source.recipe, .source.path, .line, .column])'`} expectExit={1} expect={{ stdout: "[false,true,true,\"landofile.service\",[\"services\",\"web\",\"webroot\"],\"variant-lint\",[\"variants\",0,\"config\",\"services\",\"web\",\"webroot\"],24,11]\n" }} />
+      <Verify command={`lando meta recipes validate ./ --format=json --jq '[.result.valid, .result.lint.result.valid, .result.variants[0].answers.docs] + (.result.variants[0].result.violations[0] | [.rule, .path, .source.recipe, .source.path, .line, .column])'`} expectExit={1} expect={{ stdout: "[false,true,true,\"landofile.service\",[\"services\",\"web\",\"webroot\"],\"variant-lint\",[\"variants\",0,\"config\",\"services\",\"web\",\"webroot\"],23,11]\n" }} />
     </Step>
   </Scenario>
 

@@ -38,7 +38,6 @@ type Services = Readonly<Record<string, Readonly<Record<string, unknown>>>>;
 const app = (root: string, services: Services) => ({
   name: "cached-admission",
   provider: providerId,
-  runtime: 4,
   services,
 });
 

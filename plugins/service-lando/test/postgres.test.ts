@@ -57,7 +57,7 @@ describe("postgres ServiceType", () => {
     const plan = await planPostgres({ type: "postgres" });
 
     expect(plan.type).toBe("postgres");
-    expect(plan.artifact).toEqual({ kind: "ref", ref: "postgres:16" });
+    expect(plan.artifact).toEqual({ kind: "ref", ref: "postgres:18" });
     expect(plan.environment).toMatchObject({
       POSTGRES_USER: "lando",
       POSTGRES_PASSWORD: DEFAULT_PASSWORD,
@@ -111,7 +111,7 @@ describe("postgres ServiceType", () => {
     ]);
   });
 
-  test("publishes catalog versions 15 through 19 with default 16", async () => {
+  test("publishes catalog versions 15 through 19 with default 18", async () => {
     expect(postgresServiceType.versions).toEqual(["15", "16", "17", "18", "19"]);
     expect(postgresServiceType.artifacts).toEqual({
       "15": "postgres:15",
@@ -121,7 +121,7 @@ describe("postgres ServiceType", () => {
       "19": "postgres:19",
     });
     const plan = await planPostgres({ type: "postgres" });
-    expect(plan.artifact).toEqual({ kind: "ref", ref: "postgres:16" });
+    expect(plan.artifact).toEqual({ kind: "ref", ref: "postgres:18" });
   });
 
   test("owns the launcher for extraArgs on an official image, but not on a custom one", async () => {
@@ -283,10 +283,10 @@ describe("postgres ServiceType", () => {
     ]);
   });
 
-  test("mounts config.server read-only and passes config_file when no authored command", async () => {
+  test("mounts configFiles.server read-only and passes config_file when no authored command", async () => {
     const plan = await planPostgres({
       type: "postgres",
-      config: { server: "config/postgresql.conf" },
+      configFiles: { server: "config/postgresql.conf" },
     });
 
     expect(plan.mounts).toContainEqual({
@@ -307,11 +307,11 @@ describe("postgres ServiceType", () => {
     ]);
   });
 
-  test("keeps an authored port ahead of config.server, with conf between them", async () => {
+  test("keeps an authored port ahead of configFiles.server, with conf between them", async () => {
     const plan = await planPostgres({
       type: "postgres",
       port: 5433,
-      config: { server: "config/postgresql.conf" },
+      configFiles: { server: "config/postgresql.conf" },
       conf: { max_connections: 50 },
     });
 
@@ -333,10 +333,10 @@ describe("postgres ServiceType", () => {
     }
   });
 
-  test("mounts config.server but keeps an authored command", async () => {
+  test("mounts configFiles.server but keeps an authored command", async () => {
     const plan = await planPostgres({
       type: "postgres",
-      config: { server: "config/postgresql.conf" },
+      configFiles: { server: "config/postgresql.conf" },
       command: ["postgres", "-c", "max_connections=200"],
     });
 

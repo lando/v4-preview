@@ -201,7 +201,7 @@ Lando doesn't know which options your MySQL version has. If the server doesn't k
 [ERROR] [MY-000067] [Server] unknown variable 'max_alowed_packet=256M'.
 ```
 
-Correct the option and run the command again. An existing database keeps its data. On a new database, Lando has the server check its options from `cnf:`, `config.server`, and `extraArgs:` before it creates the data directory, so a typo on the first start leaves nothing to clean up. That check needs MySQL 8.0.16 or later, so an older `image:` such as `mysql:5.7` doesn't get it. It doesn't cover options that belong to a server plugin, such as `validate_password_policy`.
+Correct the option and run the command again. An existing database keeps its data. On a new database, Lando has the server check its options from `cnf:`, `configFiles.server`, and `extraArgs:` before it creates the data directory, so a typo on the first start leaves nothing to clean up. That check needs MySQL 8.0.16 or later, so an older `image:` such as `mysql:5.7` doesn't get it. It doesn't cover options that belong to a server plugin, such as `validate_password_policy`.
 
   <Scenario id="cnf-mistakes" render={false} reason="Lint refuses a [mysqld] section under cnf, an option Lando manages, and one option under two spellings, and warns about an option fixed when the database was created">
     <Step name="section">
@@ -236,13 +236,13 @@ Correct the option and run the command again. An existing database keeps its dat
 
 ## Use a whole option file
 
-Keep `cnf:` for individual server options. Set `config.server` to an app-relative file when you already have a `my.cnf`, or need sections other than `[mysqld]`:
+Keep `cnf:` for individual server options. Set `configFiles.server` to an app-relative file when you already have a `my.cnf`, or need sections other than `[mysqld]`:
 
 ```yaml
 services:
   db:
     type: mysql
-    config:
+    configFiles:
       server: ./config/my.cnf
 ```
 
@@ -250,13 +250,13 @@ Lando mounts that file read-only at `/etc/mysql/my.cnf`. MySQL reads it directly
 
 The path has to stay inside the app root. Absolute paths, paths that climb out of the app root, and symlinks that point outside it are rejected when Lando plans the app, before anything starts.
 
-Without `config.server`, Lando starts the official image with `--socket=/var/run/mysqld/mysqld.sock` so `mysql` inside the container can connect even when the host blocks `/etc/my.cnf`. Your `config.server` file remains the socket source when you set one.
+Without `configFiles.server`, Lando starts the official image with `--socket=/var/run/mysqld/mysqld.sock` so `mysql` inside the container can connect even when the host blocks `/etc/my.cnf`. Your `configFiles.server` file remains the socket source when you set one.
 
 Lando's generated launcher gives the planned port, `port:` or the default, precedence over a port line in your config file. If you replace the launcher, see [Change the port](#change-the-port).
 
 ## Add daemon flags
 
-[`extraArgs:`](./extra-args.mdx) appends flags to the `mysqld` command line without replacing Lando's launcher. A flag wins over the same option in `cnf:` and in `config.server`, so prefer `cnf:` for settings and keep `extraArgs:` for a flag that has to win:
+[`extraArgs:`](./extra-args.mdx) appends flags to the `mysqld` command line without replacing Lando's launcher. A flag wins over the same option in `cnf:` and in `configFiles.server`, so prefer `cnf:` for settings and keep `extraArgs:` for a flag that has to win:
 
 ```yaml
 services:
@@ -267,10 +267,10 @@ services:
 ```
 
 Lando keeps the planned port, the image socket when you have no
-`config.server`, and any `config.server` handling, then appends
-your list. Set `port:` or `config.server` rather than passing `--port`, `-P`,
+`configFiles.server`, and any `configFiles.server` handling, then appends
+your list. Set `port:` or `configFiles.server` rather than passing `--port`, `-P`,
 or `--defaults-*`. `--datadir` is also reserved: keep the default data directory
-or use `command:` for a custom launcher. With `config.server`, Lando still
+or use `command:` for a custom launcher. With `configFiles.server`, Lando still
 reads the database version from `/var/lib/mysql`, the default data directory.
 Images other than the official `mysql` one and Compose builds reject `extraArgs:`.
 
@@ -279,9 +279,9 @@ Images other than the official `mysql` one and Compose builds reject `extraArgs:
 When more than one place sets an option, the later one in this list wins:
 
 1. The image's own defaults.
-2. Your `config.server` file.
+2. Your `configFiles.server` file.
 3. `cnf:`.
-4. The flags Lando's launcher passes: the port, the socket, and `--skip-log-bin` unless `config.server` or a `log_bin` option under `cnf:` decides about binary logging.
+4. The flags Lando's launcher passes: the port, the socket, and `--skip-log-bin` unless `configFiles.server` or a `log_bin` option under `cnf:` decides about binary logging.
 5. `extraArgs:`.
 
 Lando mounts `cnf:` read-only at `/etc/mysql/lando/my.cnf` and points the server at it with `MYSQL_HOME`. Only the server reads that file. To see it:
@@ -326,7 +326,7 @@ lando restart
 
 MySQL calls this less safe because it stops checking that a function is safe to replay from the binary log. That matters for replication, not for a local database nothing replicates from.
 
-`extraArgs: [--log-bin]` also turns binary logging on, because Lando appends it after its own `--skip-log-bin`. With `config.server`, your file decides instead: Lando leaves `--skip-log-bin` off the launcher and the MySQL image default is on, so add `skip-log-bin` to that file to turn it off. Replacing the launcher with `command:` or `entrypoint:` also starts from the image default.
+`extraArgs: [--log-bin]` also turns binary logging on, because Lando appends it after its own `--skip-log-bin`. With `configFiles.server`, your file decides instead: Lando leaves `--skip-log-bin` off the launcher and the MySQL image default is on, so add `skip-log-bin` to that file to turn it off. Replacing the launcher with `command:` or `entrypoint:` also starts from the image default.
 
   <Scenario id="trigger-and-function" layer="e2e" timeout={600000} render={false} reason="Binary logging is off by default so the app user can create triggers and functions; log_bin: true turns it on, the app user then gets error 1419, and log_bin_trust_function_creators lifts it">
     <Step name="start">
@@ -451,7 +451,7 @@ lando mysql -N -e 'SELECT VERSION()'
 
 Lando stops the database for the copy, saves a restore point, and prints its ID. With `lando start --format=json`, look for `dataVersionChanges[0].restorePoint` in the final result. The version query should report 8.4. Check that your app can still read its data.
 
-Lando reads the server version from the image it pulled, not from the tag. A tag that names no version, such as `image: mysql:lts` or `mysql:latest`, gets the same check and the same restore point. So does a digest, or a copy of the image on your registry mirror. The version comes from the image's `MYSQL_VERSION` variable, which the official image sets. If an image doesn't set it, Lando can't compare the image with your data: it warns with `LANDO_DATABASE_VERSION_UNVERIFIED`, saves no restore point, and starts the service. An image you build from a Dockerfile based on the official image gets the same restore point: Lando reads the version once the image is built.
+Lando reads the server version from the image it pulled, not from the tag. A tag that names no version, such as `image: mysql:lts` or `mysql:latest`, gets the same check and the same restore point. So does a digest, or a copy of the image on your registry mirror. The version comes from the image's `MYSQL_VERSION` variable, which the official image sets. If an image doesn't set it, Lando can't compare the image with your data: it warns with `LANDO_DATABASE_VERSION_UNVERIFIED`, saves no restore point, and starts the service. An image you build from a Dockerfile based on the official image gets the same restore point: Lando reads the version once the image is built, before it stops the database.
 
 Use `--no-snapshot` only if you have another backup or accept upgrading without one. Automatic retention leaves [upgrade restore points](../tooling/db-import-export.mdx#restore-points-before-version-upgrades) in place. Use `lando db:snapshots:prune --recovery` to remove them.
 

@@ -67,12 +67,12 @@ const target = {
   user: Schema.optionalKey(Schema.String),
   ephemeral: Schema.optionalKey(Schema.Boolean),
 };
-const cmd = { ...target, cmd: Schema.String, task: forbidden, command: forbidden };
+const cmd = { ...target, cmd: Schema.String, task: forbidden, lando: forbidden };
 const task = {
   ...tail,
   cmd: forbidden,
   task: Schema.String,
-  command: forbidden,
+  lando: forbidden,
   vars: Schema.optionalKey(Schema.Record(Schema.String, ToolingVarLiteral)),
   flags: Schema.optionalKey(Schema.Struct({ yes: Schema.optionalKey(Schema.Boolean) })),
 };
@@ -80,12 +80,12 @@ const command = {
   ...tail,
   cmd: forbidden,
   task: forbidden,
-  command: Schema.String,
+  lando: Schema.String,
   flags: Schema.optionalKey(Schema.Record(Schema.String, EventCommandInputValue)),
   args: Schema.optionalKey(Schema.Record(Schema.String, EventCommandInputValue)),
   raw: Schema.optionalKey(Schema.Array(Schema.String)),
 };
-const deferredCmd = { ...target, cmd: forbidden, task: forbidden, command: forbidden, defer: Schema.String };
+const deferredCmd = { ...target, cmd: forbidden, task: forbidden, lando: forbidden, defer: Schema.String };
 
 export const CompiledEventStep = Schema.Union([
   Schema.String,

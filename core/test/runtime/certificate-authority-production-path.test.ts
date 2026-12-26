@@ -81,7 +81,6 @@ test("bundled mkcert issues certs when the production runtime prepares a plan, n
 
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "app",
-      runtime: 4,
       services: { web: { type: "node:22", tls: { cert: true } } },
     });
 

@@ -26,8 +26,7 @@ import { plan as harnessPlan, makeHarness } from "./start-progress-topology-supp
 const web = ServiceName.make("web");
 const unnamed = "services:\n  web:\n    type: node:22\n";
 
-const builtWithSecret = `runtime: 4
-secrets:
+const builtWithSecret = `secrets:
   token:
     file: ./token
 services:

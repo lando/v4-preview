@@ -329,7 +329,7 @@ test("an unapproved canonical host event refuses before the shell or provider", 
       build: { service: "web", cmd: "container-fixture" },
       child: { service: ":host", cmd: "echo inert" },
     },
-    events: { "pre-build": [{ command: "app:child" }] },
+    events: { "pre-build": [{ lando: "app:child" }] },
     omitApproval: true,
   });
   const exit = await h.runWithSignal("build", new AbortController().signal);
@@ -351,8 +351,8 @@ const reachingBuild = {
   },
   scripts: { "greet.bun.sh": "# ---\n# desc: Greet\n# ---\necho greet\n" },
   events: {
-    "post-build": [{ command: "app:child" }],
-    "pre-child": [{ cmd: "pre-host", service: ":host" }, { command: "app:leaf" }],
+    "post-build": [{ lando: "app:child" }],
+    "pre-child": [{ cmd: "pre-host", service: ":host" }, { lando: "app:leaf" }],
     "pre-leaf": [{ cmd: "nested-host", service: ":host" }],
     "post-child": [{ cmd: "post-container" }, { task: "greet" }, { cmd: "post-host", service: ":host" }],
   },
@@ -477,7 +477,7 @@ test.each(["nested-var", "nested-body"] as const)(
           ...(active === "nested-var" ? { vars: { V: { sh: "nested-var" } } } : {}),
         },
       },
-      events: { "post-build": [{ command: "app:child" }] },
+      events: { "post-build": [{ lando: "app:child" }] },
       abortOn: { label: active, controller },
       waitForAbort: active,
     });
@@ -729,7 +729,7 @@ test("canonical commands reached from events bracket the flag-selected service",
       child: { service: ":target", flags: { target: { default: "web" } }, cmd: "echo child" },
     },
     events: {
-      "pre-build": [{ command: "app:child", flags: { target: "worker" } }],
+      "pre-build": [{ lando: "app:child", flags: { target: "worker" } }],
       "pre-child": [{ cmd: "echo before" }],
       "post-child": [{ cmd: "echo after" }],
     },

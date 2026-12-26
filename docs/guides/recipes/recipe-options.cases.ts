@@ -75,7 +75,7 @@ export const cases: readonly GuideCase[] = [
           return {
             id: "factory", title: "Factory", description: "Optional worker", version: "1.0.0",
             options: { worker: { type: { kind: "boolean" }, default: false } },
-            config: { runtime: 4, services: { web: { image: "busybox:1.37" } } },
+            config: { services: { web: { image: "busybox:1.37" } } },
             variants: [{ when: "{{ recipe.worker }}", config: { services: { worker: { image: "alpine:3.21" } } } }],
           };
         };`,
@@ -319,7 +319,7 @@ services:
         yield* Effect.promise(() =>
           writeFile(
             local,
-            "recipe:\n  options:\n    webserver: ngnix\n    database: mariadb:11.8\n    databse: mysql:8.0\n",
+            "recipe:\n  options:\n    webserver: ngnix\n    database: postgres:15\n    databse: mysql:8.0\n",
           ),
         );
         const lint = yield* context.runCli("lando app:config:lint --format=json");

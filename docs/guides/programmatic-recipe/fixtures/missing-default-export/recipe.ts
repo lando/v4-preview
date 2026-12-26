@@ -7,7 +7,6 @@ export const recipe = defineRecipe({
   description: "Declares a recipe but never default-exports it.",
   version: "0.1.0",
   config: {
-    runtime: 4,
     services: {
       tools: { type: "lando", image: "busybox:1.37", command: "sleep infinity" },
     },

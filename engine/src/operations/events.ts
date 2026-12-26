@@ -38,6 +38,7 @@ import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
 import { admitRecordedApp, planAppKind } from "../providers/app-placement.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { EventCommandExecutor } from "../services/event-command-executor.ts";
+import { noteEventSteps } from "../services/operation-images.ts";
 import { registerPlanRedaction } from "../services/plan-redaction.ts";
 import {
   type EventRuntimeError,
@@ -64,7 +65,7 @@ interface EventRedactor {
 const authoredStepKind = (step: EventStep): "cmd" | "task" | "command" => {
   if (typeof step === "string") return "cmd";
   if ("task" in step && step.task !== undefined) return "task";
-  if ("command" in step && step.command !== undefined) return "command";
+  if ("lando" in step && step.lando !== undefined) return "command";
   return "cmd";
 };
 
@@ -104,7 +105,7 @@ const publishInfo = Effect.fnUntraced(function* (body: string) {
 
 const hostStepService = (step: EventStep, primary: string | undefined): string | undefined => {
   if (typeof step === "string") return primary;
-  if ("command" in step && step.command !== undefined) return undefined;
+  if ("lando" in step && step.lando !== undefined) return undefined;
   if ("service" in step && step.service !== undefined) return step.service;
   return primary;
 };
@@ -572,7 +573,11 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
             effectivePath: (site) => site.source.path,
           }),
         effectiveToolingForPlan(plan) ?? {},
-      ).pipe(mapFailureErrors((error) => eventError(error, event, first.step, redactor, first.source)));
+      ).pipe(
+        mapFailureErrors((error) => eventError(error, event, first.step, redactor, first.source)),
+        // Steps that ran before a failed one count too: a failed post-stop does not end the operation.
+        Effect.ensuring(noteEventSteps),
+      );
     }),
   );
 });

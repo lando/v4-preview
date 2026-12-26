@@ -135,14 +135,14 @@ export const parseFragment = Effect.fnUntraced(function* (
         kind: "parse-failed",
       }),
     );
-  if (Object.hasOwn(value, "name") || Object.hasOwn(value, "runtime") || Object.hasOwn(value, "recipe"))
+  if (Object.hasOwn(value, "name") || Object.hasOwn(value, "recipe"))
     return yield* Effect.fail(
       includeError({
-        message: `Include ${fragment.sourceId} must not declare top-level name:, runtime:, or recipe:.`,
+        message: `Include ${fragment.sourceId} must not declare top-level name: or recipe:.`,
         source: fragment.sourceId,
         kind: "forbidden-field",
         remediation:
-          "Remove top-level name:, runtime:, and recipe: from the fragment; the including Landofile owns the app's identity and recipe options.",
+          "Remove top-level name: and recipe: from the fragment; the including Landofile owns the app's identity and recipe options.",
       }),
     );
   // Remote snapshots live in a shared cache, not the app's bindable source tree.

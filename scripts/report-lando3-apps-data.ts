@@ -101,9 +101,9 @@ type Inspection = {
 };
 
 /**
- * Whether the whole app is Lando 4: a file says so, and Lando 4 accepts every file it reads. `runtime: 4`
- * alone isn't enough, because files in Lando 3 form can set it too. A recipe block or Lando's own header
- * is, even in a file with errors. A plain recipe name in a marked file is a mistake, not a Lando 3 app.
+ * Whether the whole app is Lando 4: a file says so, and Lando 4 accepts every file it reads. A `lando`
+ * range alone isn't enough, because files in Lando 3 form can set it too. A recipe block or Lando's own
+ * header is, even in a file with errors. A plain recipe name in a marked file is a mistake, not a Lando 3 app.
  */
 async function isLando4App(app: AppFiles, documents: readonly ConfigTranslateDocument[], parsed: Parsed) {
   let isMarked = app.hasTypeScript;
@@ -115,7 +115,7 @@ async function isLando4App(app: AppFiles, documents: readonly ConfigTranslateDoc
     const isWrittenByLando4 =
       isPlainRecord(valueAt(value, ["recipe"])) ||
       content.startsWith(LANDOFILE_LEADING_COMMENT_BLOCKS["editor-schema"][0]);
-    const says4 = isWrittenByLando4 || valueAt(value, ["runtime"]) === 4;
+    const says4 = isWrittenByLando4 || typeof valueAt(value, ["lando"]) === "string";
     const namesRecipe = typeof valueAt(value, ["recipe"]) === "string";
     if (namesRecipe && !says4) return false;
     isMarked ||= says4;

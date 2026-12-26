@@ -135,7 +135,7 @@ describe("lando app:config:translate CLI argv parsing", () => {
   );
   test("rejects a bare --from with no value instead of silently autodetecting", async () => {
     await withTempCwd(async (dir) => {
-      await writeFile(join(dir, ".lando.yml"), "name: demo\nruntime: 4\n");
+      await writeFile(join(dir, ".lando.yml"), "name: demo\n");
       const result = await runCli(["app:config:translate", "--from"], dir);
 
       expect(result.exitCode).not.toBe(0);
@@ -146,7 +146,7 @@ describe("lando app:config:translate CLI argv parsing", () => {
 
   test("rejects a bare --file with no value instead of silently running full-tree discovery", async () => {
     await withTempCwd(async (dir) => {
-      await writeFile(join(dir, ".lando.yml"), "name: demo\nruntime: 4\n");
+      await writeFile(join(dir, ".lando.yml"), "name: demo\n");
       const result = await runCli(["app:config:translate", "--file"], dir);
 
       expect(result.exitCode).not.toBe(0);
@@ -177,7 +177,7 @@ describe("lando app:config:translate CLI argv parsing", () => {
 
   test("rejects a bare --to with no value", async () => {
     await withTempCwd(async (dir) => {
-      await writeFile(join(dir, ".lando.yml"), "name: demo\nruntime: 4\n");
+      await writeFile(join(dir, ".lando.yml"), "name: demo\n");
       const result = await runCli(["app:config:translate", "--to"], dir);
 
       expect(result.exitCode).not.toBe(0);

@@ -211,9 +211,8 @@ interface Fixture {
 }
 
 const mount = (source: string, target: string) => ({ type: "bind", source, target, readOnly: true });
-const PHP_INI = mount("conf/php.ini", "/usr/local/etc/php/conf.d/zzz-lando-my-custom.ini");
 /** An app's own PHP settings file decides, so Lando 3's settings are not written over it. */
-const OWN_PHP_INI = { mounts: [PHP_INI], environment: { PHP_MEMORY_LIMIT: "1G" } };
+const OWN_PHP_INI = { configFiles: { php: "conf/php.ini" }, environment: { PHP_MEMORY_LIMIT: "1G" } };
 const PHP_PATH =
   "/app/vendor/bin:/app/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/var/www/.composer/vendor/bin";
 const NODE_PATH =

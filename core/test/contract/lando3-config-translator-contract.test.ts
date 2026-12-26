@@ -38,7 +38,7 @@ const NAME_ONLY = "name: Contract App\n";
 
 const LANDO3_APP = ["name: legacy-app", "recipe: drupal10", "config:", "  php: '8.3'", ""].join("\n");
 
-const LANDO4_APP = ["runtime: 4", "name: modern-app", "services:", "  web:", "    type: 'php:8.4'", ""].join(
+const LANDO4_APP = ["lando: ^4", "name: modern-app", "services:", "  web:", "    type: 'php:8.4'", ""].join(
   "\n",
 );
 
@@ -405,7 +405,7 @@ test.each([
       layerId: "canonical",
       fragment: {
         name: "legacy-app",
-        runtime: 4,
+        lando: "^4",
         variants: ports.map((port, index) => ({
           when: `{{ eq(env.LEGACY_DB, "${index}") }}`,
           config: { services: { legacy: { type: "mariadb", port } } },
@@ -1465,7 +1465,7 @@ test("settings under services win over the recipe config, key by key", async () 
         xdebug: true,
         webroot: "high",
         build: { prepare: [{ run: "one" }, { run: "two" }] },
-        mounts: [{ source: "high.ini" }],
+        configFiles: { php: "high.ini" },
       },
       web: { webroot: "high", mounts: [{ source: "low.conf" }] },
       database: { type: "mysql:8.0" },
@@ -1695,16 +1695,16 @@ test.each([
 test.each([
   ["lamp", "mysql", "mysql:8.0", "MySQL 5.7 to 8.0"],
   ["lamp", "mariadb", "mariadb:11.4", "MariaDB 10.3 to 11.4"],
-  ["lamp", "postgres", "postgres:16", "PostgreSQL 10 to 16"],
+  ["lamp", "postgres", "postgres:18", "PostgreSQL 10 to 18"],
   ["wordpress", "mariadb", "mariadb:11.4", "MariaDB 10.3 to 11.4"],
-  ["laravel", "postgres", "postgres:16", "PostgreSQL 10 to 16"],
+  ["laravel", "postgres", "postgres:18", "PostgreSQL 10 to 18"],
   ["drupal11", "mysql", "mysql:8.0", undefined],
   ["drupal11", "mariadb", "mariadb:11.4", "MariaDB 10.6 to 11.4"],
   ["drupal11", "postgres", "postgres:16", undefined],
   ["symfony", "mysql:8.4", "mysql:8.4", undefined],
-  // Lando 4 ships these, and the recipe's option doesn't offer them.
   ["drupal11", "mysql:8.4", "mysql:8.4", undefined],
-  ["drupal11", "postgres:17", "postgres:17", undefined],
+  // Lando 4 ships this one, and the recipe's option doesn't offer it.
+  ["drupal11", "postgres:15", "postgres:15", undefined],
 ])("config.database on %s: %s runs %s", async (recipe, database, type, change) => {
   const { diagnostics, outputs } = await convertRecipe(recipe, `config: {database: "${database}"}\n`);
   expect(serviceTypes(outputs[0]?.fragment)).toHaveProperty("database", type);
@@ -1726,14 +1726,17 @@ test.each([
 });
 
 test.each([
-  ["mysql:8.4", "mysql:8.0"],
-  ["postgres:17", "postgres:16"],
-])("a Drupal database on %s keeps the connection settings of its own software", async (database, option) => {
-  const { outputs } = await convertRecipe("drupal11", `config: {database: "${database}"}\n`);
-  const app = loadedSettings(outputs[0]?.fragment);
-  expect(app).toHaveProperty("recipe.options.database", option);
-  expect(app).toHaveProperty("services.database.type", database);
-});
+  ["mysql:8.4", "mysql:8.4", "{{ recipe.database }}"],
+  ["postgres:15", "postgres:18", "postgres:15"],
+])(
+  "a Drupal database on %s keeps the connection settings of its own software",
+  async (database, option, type) => {
+    const { outputs } = await convertRecipe("drupal11", `config: {database: "${database}"}\n`);
+    const app = loadedSettings(outputs[0]?.fragment);
+    expect(app).toHaveProperty("recipe.options.database", option);
+    expect(app).toHaveProperty("services.database.type", type);
+  },
+);
 
 test("a converted Symfony app connects to MySQL as MySQL", async () => {
   const { outputs } = await convertRecipe("symfony");

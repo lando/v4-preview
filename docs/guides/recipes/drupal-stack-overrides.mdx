@@ -9,7 +9,7 @@ tags: [docs, recipes, drupal, php, database]
 
 `lando init --recipe drupal` writes PHP 8.4, Apache, MariaDB 11.4, Composer 2, and webroot `web`. To change one of those later, change its recipe option and run `lando restart`. For anything the options don't cover, set it on the service. Run the commands on this page from the app directory on your host.
 
-Init prompts for Drupal 11 (the default) or 12, PHP 8.1 through 8.6, Apache or nginx plus FPM, MariaDB, MySQL, or PostgreSQL 16 or 18, Composer, webroot, testing, and cron. Drupal 12 needs PHP 8.5 or newer and, if you use PostgreSQL, version 18. See [Run the Drupal recipe](./drupal-workflow.mdx#see-what-the-recipe-writes) for the Drush and Composer choices the scaffold makes for Drupal 12.
+Init prompts for Drupal 11 (the default) or 12, PHP 8.1 through 8.6, Apache or nginx plus FPM, MariaDB 10.11, 11.4, or 11.8, MySQL 8.0, 8.4, or 9.7, PostgreSQL 16 through 19, Composer, webroot, testing, and cron. Drupal 12 needs PHP 8.5 or newer and, if you use PostgreSQL, version 18 or newer: it rejects `postgres:16` and `postgres:17`. See [Run the Drupal recipe](./drupal-workflow.mdx#see-what-the-recipe-writes) for the Drush and Composer choices the scaffold makes for Drupal 12.
 
 ## See the generated defaults
 
@@ -31,7 +31,7 @@ The generated Landofile resolves to an Apache-backed `appserver` on `php:8.4`, w
 
 ## Change PHP, the web server, the database, or the webroot
 
-Each init answer is an option under `recipe.options` in `.lando.yml`, with the choices init offers beside it:
+Each init answer is an option under `recipe.options` in `.lando.yml`, with most of the choices init offers beside it:
 
 ```yaml
 recipe:
@@ -39,13 +39,15 @@ recipe:
   options:
     composer: "2" # "2" or 2.7.7
     cron: false # true or false
-    database: mariadb:11.4 # mariadb:11.4, mysql:8.0, postgres:16 or postgres:18
+    database: mariadb:11.4
     drupal: "11" # "11" or "12"
     php: "8.4" # "8.1", "8.2", "8.3", "8.4", "8.5" or "8.6"
     testing: false # true or false
     webroot: web
     webserver: apache # apache or nginx
 ```
+
+`database` takes `mariadb:10.11`, `mariadb:11.4`, `mariadb:11.8`, `mysql:8.0`, `mysql:8.4`, `mysql:9.7`, or `postgres:16` through `postgres:19`.
 
 Edit a value there, or set it from the command line, then restart:
 
@@ -91,14 +93,20 @@ To adopt an existing checkout that has no Landofile yet, run `lando init . --rec
 
 ## Use a database version the option doesn't offer
 
-The `database` option covers `mariadb:11.4`, `mysql:8.0`, `postgres:16`, and `postgres:18`. For another version, set the type of the `database` service:
+The `database` option leaves out `postgres:15`, because Drupal 11 needs PostgreSQL 16 or newer. For a Drupal 10 site that still runs on it, set the type of the `database` service instead:
 
 ```sh
-lando app:config:set services.database.type mysql:8.4
+lando app:config:set services.database.type postgres:15
 lando restart
 ```
 
 This replaces `type: "{{ recipe.database }}"`, so the `database` option no longer picks the server. A newer version of the same engine keeps its data. Another engine starts empty.
+
+The option still picks the driver of the URL that [Drupal's tests](./drupal-testing.mdx) connect with. With `testing` on, set it to a version of the same engine too:
+
+```sh
+lando app:config:set recipe.options.database postgres:16
+```
 
 To run an image of your own, set `image` too. Lando can't tell from a custom image which client works with it, so name one with `dbClient`:
 
@@ -115,9 +123,10 @@ lando app:config:set services.appserver.dbClient mysql:8.4
       </Step>
     </Hidden>
     <Step name="set-the-type">
-      <Run command="lando app:config:set services.database.type mysql:8.4" />
+      <Run command="lando app:config:set services.database.type postgres:15" />
       <Run command="lando app:config:lint" />
-      <Verify command="lando app:config --format=json --jq '.result.landofile.services.database.type'" expect={{ stdout: "mysql:8.4\n" }} />
+      <Verify command="lando app:config --format=json --jq '.result.landofile.services.database.type'" expect={{ stdout: "postgres:15\n" }} />
+      <Run command="lando app:config:set recipe.options.database postgres:16" />
     </Step>
     <Step name="set-a-custom-image">
       <Run command="lando app:config:set services.database.type mysql" />
@@ -201,13 +210,15 @@ lando app:config:set services.database.cnf.max_allowed_packet 64M
 
 See [Change server settings](../services/mariadb.mdx#change-server-settings) for what `cnf:` accepts and how to read a value back from the running server.
 
-To use a whole `php.ini` of your own instead, create it in your app's `config/` directory and mount it:
+To use a whole `php.ini` of your own instead, create it in your app's `config/` directory and set `configFiles.php` to it:
 
 ```sh
-lando app:config:set 'services.appserver.volumes[+]' ./config/custom-php.ini:/usr/local/etc/php/conf.d/zzz-custom.ini:ro
+lando app:config:set services.appserver.configFiles.php ./config/custom-php.ini
 ```
 
-To check both before you start, run `lando app:cache:refresh`, then `lando info --format=json`, and look under `services[].mounts` for the `zzz-custom.ini` target and for `/etc/mysql/conf.d/zz-lando-settings.cnf`, the file Lando writes from `cnf:`.
+Lando mounts the file read-only where PHP reads it, and `ini:` settings win over it. A whole MariaDB option file works the same way with `configFiles.server` on `database`, where `cnf:` options win.
+
+To check both before you start, run `lando app:cache:refresh`, then `lando info --format=json`, and look under `services[].mounts` for your `custom-php.ini` and for `/etc/mysql/conf.d/zz-lando-settings.cnf`, the file Lando writes from `cnf:`.
 
   <Scenario id="bind-mounted-config" render>
     <Hidden reason="The page starts from a generated app with the ini file in config/">
@@ -220,7 +231,7 @@ To check both before you start, run `lando app:cache:refresh`, then `lando info 
       <Run command="lando app:config:set services.database.cnf.max_allowed_packet 64M" />
     </Step>
     <Step name="mount">
-      <Run command="lando app:config:set 'services.appserver.volumes[+]' ./config/custom-php.ini:/usr/local/etc/php/conf.d/zzz-custom.ini:ro" />
+      <Run command="lando app:config:set services.appserver.configFiles.php ./config/custom-php.ini" />
     </Step>
     <Step name="lint">
       <Run command="lando app:config:lint --format=json" />
@@ -228,13 +239,13 @@ To check both before you start, run `lando app:cache:refresh`, then `lando info 
     </Step>
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{.*\"target\":\\s*\"/usr/local/etc/php/conf\\.d/zzz-custom\\.ini\"" } }} />
+      <Verify command="lando app:config get services.appserver.configFiles.php" expect={{ stdout: "./config/custom-php.ini\n" }} />
       <Verify command="lando app:config --jq .result.landofile.services.database.cnf" expect={{ stdout: "{\"max_allowed_packet\":\"64M\"}\n" }} />
     </Step>
     <Step name="plan">
       <Run command="lando app:cache:refresh" />
       <Run command="lando info --format=json" />
-      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"bind\",\\s*\"target\":\\s*\"/usr/local/etc/php/conf\\.d/zzz-custom\\.ini\",\\s*\"source\":\\s*\"[^\"]*(?:/|\\\\\\\\)bind-mounted-config(?:/|\\\\\\\\)config(?:/|\\\\\\\\)custom-php\\.ini\",\\s*\"readOnly\":\\s*true" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"bind\",\\s*\"target\":\\s*\"/usr/local/etc/php/conf\\.d/zz-config-files\\.ini\",\\s*\"source\":\\s*\"[^\"]*(?:/|\\\\\\\\)bind-mounted-config(?:/|\\\\\\\\)config(?:/|\\\\\\\\)custom-php\\.ini\",\\s*\"readOnly\":\\s*true" } }} />
       <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"target\":\\s*\"/etc/mysql/conf\\.d/zz-lando-settings\\.cnf\"" } }} />
     </Step>
   </Scenario>

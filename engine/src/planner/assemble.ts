@@ -42,7 +42,7 @@ import { applyPreparedAppFeatures } from "../services/app-feature.ts";
 import { appFeatureCacheInput } from "../services/app-feature-preparation.ts";
 import { validateServiceDependencies } from "../services/dependency-validation.ts";
 import type { ApplicationConfig } from "../services/feature-preparation.ts";
-import { resolveSecurityFeature } from "../services/network-inject.ts";
+import { SECURITY_FEATURE_ID, resolveSecurityFeature } from "../services/network-inject.ts";
 import { certificateLeafLocation, resolveCertsFeature } from "../services/service-certs.ts";
 import { resolveGpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
 import { SSH_AGENT_FEATURE_ID } from "../subsystems/ssh/api.ts";
@@ -246,28 +246,28 @@ function* assemblePlan(
     const configSourceInputs = yield* resolveServiceConfigSources({
       appRoot,
       serviceName: name,
-      config: service.config,
+      configFiles: service.configFiles,
     });
     const resolvedAuthored = authoredStorageScopes(appRoot, name, resolution.normalizedConfig);
     const authoredStores = new Map(authored.byStore);
     for (const [store, info] of resolvedAuthored.byStore) authoredStores.set(store, info);
     const storageAuthored = { ...authored, byStore: authoredStores };
     const seededFeatureIds = plannerSeededFeatureIds(resolution.base);
-    const securityFeature =
-      resolution.base === "lando"
-        ? yield* resolveSecurityFeature({
-            appName: appSlug,
-            appRoot,
-            serviceName: name,
-            service: pinnedService,
-            serviceDefaults: [landofile.serviceDefaults, globalConfig?.serviceDefaults],
-            networkPlan,
-            globalCas,
-            fileSystem,
-            paths: pathsService,
-            routeTrust: trust,
-          })
-        : undefined;
+    const securityFeature = prepared.features.some((feature) => feature.id === SECURITY_FEATURE_ID)
+      ? yield* resolveSecurityFeature({
+          appName: appSlug,
+          appRoot,
+          serviceName: name,
+          service: pinnedService,
+          base: resolution.base,
+          serviceDefaults: [landofile.serviceDefaults, globalConfig?.serviceDefaults],
+          networkPlan,
+          globalCas,
+          fileSystem,
+          paths: pathsService,
+          routeTrust: trust,
+        })
+      : undefined;
     const certsFeature =
       resolution.base === "lando"
         ? yield* resolveCertsFeature({

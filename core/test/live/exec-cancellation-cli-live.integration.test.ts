@@ -115,7 +115,6 @@ for (const variant of variants.flatMap((entry) =>
             join(root, ".lando.yml"),
             [
               `name: ${name}`,
-              "runtime: 4",
               "provider: docker",
               "agentEnv:",
               "  enabled: false",

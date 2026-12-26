@@ -24,7 +24,7 @@ export const source = {
     webroot: webrootOption("."),
   },
   config: {
-    runtime: 4,
+    lando: "^4",
     primary: "appserver",
     services: {
       appserver: { ...phpAppserver(), allowOverride: true, port: 80, routes: defaultRoutes },

@@ -436,10 +436,10 @@ describe("retained lint snapshot", () => {
   });
 
   test("keeps physical layers distinct while merging the unchanged effective defect", async () => {
-    await write(".lando.base.yml", "runtime: wrong\n");
-    await write(".lando.yml", "name: snapshot\nruntime: wrong\n");
+    await write(".lando.base.yml", "provider: 3\n");
+    await write(".lando.yml", "name: snapshot\nprovider: 3\n");
     const snapshot = await lint();
-    const issues = snapshot.result.violations.filter((issue) => issue.path[0] === "runtime");
+    const issues = snapshot.result.violations.filter((issue) => issue.path[0] === "provider");
     expect(issues).toHaveLength(2);
     expect(
       issues.map(({ source, scopes, message }) => ({
@@ -448,8 +448,8 @@ describe("retained lint snapshot", () => {
         message,
       })),
     ).toEqual([
-      { file: join(root, ".lando.base.yml"), scopes: ["fragment"], message: "Expected 4" },
-      { file: join(root, ".lando.yml"), scopes: ["fragment", "effective"], message: "Expected 4" },
+      { file: join(root, ".lando.base.yml"), scopes: ["fragment"], message: "Expected string" },
+      { file: join(root, ".lando.yml"), scopes: ["fragment", "effective"], message: "Expected string" },
     ]);
   });
 

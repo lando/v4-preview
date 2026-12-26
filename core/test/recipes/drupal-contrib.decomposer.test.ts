@@ -84,7 +84,7 @@ describe("drupal-contrib decomposition", () => {
       tooling: Record<string, Record<string, unknown>>;
     };
     expect(config).toEqual({
-      runtime: 4,
+      lando: "^4",
       primary: "appserver",
       events: { "post-start": [{ task: "drupal-contrib-sync" }] },
       services: {

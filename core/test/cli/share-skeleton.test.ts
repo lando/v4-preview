@@ -26,7 +26,7 @@ const withTempShareApp = async <T>(run: (dir: string) => Promise<T>): Promise<T>
   const oldCacheRoot = process.env.LANDO_USER_CACHE_ROOT;
   await writeFile(
     join(dir, ".lando.yml"),
-    `name: share-skeleton\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nservices:\n  web:\n    type: node:lts\n`,
+    `name: share-skeleton\nprovider: ${TestRuntimeProvider.id}\nservices:\n  web:\n    type: node:lts\n`,
   );
   const original = process.cwd();
   process.env.LANDO_USER_DATA_ROOT = dataRoot;

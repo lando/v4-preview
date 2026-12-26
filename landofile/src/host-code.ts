@@ -58,7 +58,7 @@ export type OutsideFile =
 /** One entry for a path, by `eventPathKey`. A file without an entry stays inside the project. */
 export type OutsideFiles = ReadonlyMap<string, OutsideFile>;
 
-/** What an event step's `task:` or `command:` can name, after tooling defaults apply. */
+/** What an event step's `task:` or `lando:` can name, after tooling defaults apply. */
 export interface EventHostTargets {
   readonly tasks: Readonly<Record<string, ToolingTaskShape>>;
   readonly events: Readonly<Record<string, readonly { readonly index: number; readonly step: EventStep }[]>>;
@@ -83,10 +83,10 @@ interface EventCommandInput {
   readonly raw?: readonly string[] | undefined;
 }
 
-/** A `task:` or `command:` step whose templates a run has filled in. */
+/** A `task:` or `lando:` step whose templates a run has filled in. */
 export type ResolvedEventStep =
-  | { readonly task: string; readonly command?: never }
-  | (EventCommandInput & { readonly command: string; readonly task?: never });
+  | { readonly task: string; readonly lando?: never }
+  | (EventCommandInput & { readonly lando: string; readonly task?: never });
 
 /** One place an event step reaches the host. Every kind but `step` has an approval of its own. */
 export type EventHostSite = { readonly reach: "host" | "unresolved" } & (
@@ -186,9 +186,9 @@ const ANY_PATH = [
 
 /** The paths a step gives its command that an approval has to cover. A templated command may be any. */
 export const eventHostPaths = (step: unknown): readonly EventHostPath[] => {
-  if (!isPlainRecord(step) || typeof step.command !== "string") return [];
-  const approval = commandApproval(step.command);
-  const names = isTemplated(step.command)
+  if (!isPlainRecord(step) || typeof step.lando !== "string") return [];
+  const approval = commandApproval(step.lando);
+  const names = isTemplated(step.lando)
     ? ANY_PATH
     : typeof approval !== "object" || "except" in approval
       ? []
@@ -268,7 +268,7 @@ const readsOnlyItem = ({ template }: InvocationSite): boolean => {
  */
 export const valuesOfItems = (
   step: EventStep | ResolvedEventStep,
-  field: "task" | "command" | "service",
+  field: "task" | "lando" | "service",
   sites: InvocationProgram,
   hasData: boolean,
 ): readonly string[] | undefined => {
@@ -300,7 +300,7 @@ export const valuesOfItems = (
  * names, and every hook that fires, in that order. The inventory, the approval grants, and the event
  * runner all read this one list.
  *
- * `task:` runs only the task's own steps. `command: app:<task>` also fires `pre-<task>` and
+ * `task:` runs only the task's own steps. `lando: app:<task>` also fires `pre-<task>` and
  * `post-<task>`, including for a task a service type adds, which `targets` may not hold.
  *
  * `at` is where the step is declared, for a name written as an expression. A step whose templates a run has
@@ -312,7 +312,7 @@ export const eventStepHostSites = (
   at?: EventStepPlace,
   visited: ReadonlySet<string> = new Set(),
 ): readonly EventHostSite[] => {
-  const named = (field: "task" | "command", resolve: (name: string) => ResolvedEventStep) => {
+  const named = (field: "task" | "lando", resolve: (name: string) => ResolvedEventStep) => {
     const own = at === undefined ? [] : sitesUnder(targets.sites ?? [], at);
     const hasData = at !== undefined && targets.hasData?.(at[1]) !== false;
     return (
@@ -329,11 +329,11 @@ export const eventStepHostSites = (
       ? taskSites(name, targets)
       : scriptSites(name.startsWith("app:") ? name : `app:${name}`, targets);
   }
-  if ("command" in step && step.command !== undefined) {
-    const id = step.command;
+  if ("lando" in step && step.lando !== undefined) {
+    const id = step.lando;
     if (isTemplated(id)) {
       const { flags, args, raw } = step;
-      return named("command", (command) => ({ command, flags, args, raw }));
+      return named("lando", (lando) => ({ lando, flags, args, raw }));
     }
     const listed = commandApproval(id);
     if (listed !== undefined) return commandSites(listed, step, targets.outsideFiles);

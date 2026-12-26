@@ -96,8 +96,9 @@ import {
   reportCompanions,
   withoutFrontendVia,
 } from "./nginx-companion.ts";
-import { withoutApacheSettings, withoutExtensions, withoutUnusedSetting } from "./recipe-conflicts.ts";
+import { withoutApacheSettings, withoutPhpImageSettings, withoutUnusedSetting } from "./recipe-conflicts.ts";
 import type { RecipePrefixFacts } from "./recipe-prefix-facts.ts";
+import { replacesImage } from "./service-config-mount.ts";
 import { droppedServiceKey, needsReviewServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
 import { lando4Text } from "./source-text.ts";
 import { absoluteWebroot, keepsAppInContainer, refusesWebroot, unmountedWebroot } from "./unmounted-app.ts";
@@ -334,6 +335,8 @@ export const lowerServiceViews = (
   );
   const removedBelow = new Set([...facts.values()].flatMap(({ services }) => [...services.keys()]));
   for (const name of establishedBelow?.services.keys() ?? []) removedBelow.delete(name);
+  // A later file can replace the image, so only the last view decides.
+  const finalServices = mapping(mapping(mergedToPlain(folded.at(-1)?.merged)).services);
   for (const view of folded) {
     const legacy = mergedToPlain(view.merged);
     const fallbackSourceId = view.sourceIds.at(-1);
@@ -537,6 +540,7 @@ export const lowerServiceViews = (
         ]),
         isReachedBelow: isReachedBelow(serviceName),
         isUsedByOthers: isUsedByOthers(legacyName, authored),
+        hasOwnImage: replacesImage(finalServices[legacyName], inheritedService),
         appSlug,
         keyPath: ["services", legacyName],
         fallbackSourceId,
@@ -773,7 +777,7 @@ export const lowerServiceViews = (
     /** Services whose own command could answer at the recipe's address, which via: cli has no place for. */
     const withoutAddress = new Set<string>();
     for (const [name, patch, held] of affected()) {
-      const settled = withoutExtensions(patch, { ...below(name), ...held });
+      const settled = withoutPhpImageSettings(patch, { ...below(name), ...held });
       if (settled !== undefined) services.set(name, settled);
     }
     for (const [name, patch, held] of affected()) {
@@ -959,9 +963,16 @@ export const lowerServiceViews = (
       const oldType = kept.has(name) ? below(name).type : (established.get(name)?.type ?? below(name).type);
       const removed = leftBehind(
         { ...below(name), type: oldType },
-        { type: patch.type ?? below(name).type, listenerPort: listenerPort(typeId(oldType)) },
+        {
+          type: patch.type ?? below(name).type,
+          configFiles: patch.configFiles,
+          listenerPort: listenerPort(typeId(oldType)),
+        },
       );
-      if (Object.keys(removed).length > 0) services.set(name, { ...removed, ...patch });
+      if (Object.keys(removed).length > 0) {
+        const { configFiles = patch.configFiles } = removed;
+        services.set(name, { ...removed, ...patch, ...(configFiles === undefined ? {} : { configFiles }) });
+      }
     }
     const world: Lando3World = {
       recipe: typeof recipeName === "string" ? recipeName : recipeBelow,

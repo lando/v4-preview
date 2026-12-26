@@ -1,5 +1,10 @@
 import { networkInterfaces } from "node:os";
-import { type NetworkTrustPlan, isLexicalLoopbackHost } from "@lando/sdk/network-trust";
+import {
+  type NetworkTrustPlan,
+  isLexicalLoopbackHost,
+  parseProxyUrl,
+  proxyUrlWithHost,
+} from "@lando/sdk/network-trust";
 import type { ProviderCapabilities } from "@lando/sdk/schema";
 import { Context, Effect } from "effect";
 import { HOST_INTERNAL_ALIAS } from "../subsystems/networking.ts";
@@ -29,27 +34,6 @@ export const ContainerSharedAddresses = Context.Reference<ReadContainerSharedAdd
   { defaultValue: () => readFromHost },
 );
 
-/** A proxy variable may hold just `host:port`, which clients read as an HTTP proxy. */
-export const parseProxyUrl = (
-  value: string,
-): { readonly host: string; readonly hostname: string } | undefined => {
-  const url = value.includes("://") ? value : `http://${value}`;
-  if (!URL.canParse(url)) return undefined;
-  const { host, hostname } = new URL(url);
-  return { host, hostname: hostname.replace(/^\[|\]$/gu, "") };
-};
-
-// Edits the text instead of serializing a URL, which drops a default port that curl then replaces with 1080.
-const withHost = (url: string, host: string): string => {
-  const scheme = url.indexOf("://");
-  const authority = scheme === -1 ? 0 : scheme + 3;
-  const path = url.slice(authority).search(/[/?#]/u);
-  const end = path === -1 ? url.length : authority + path;
-  const start = Math.max(authority, url.lastIndexOf("@", end - 1) + 1);
-  const port = url.indexOf(":", url[start] === "[" ? url.indexOf("]", start) : start);
-  return url.slice(0, start) + host + url.slice(port === -1 || port > end ? end : port);
-};
-
 /**
  * The proxy as a service has to address it. A loopback address means the container itself there, so
  * it becomes the host alias, and so does an address of this machine that rootless Podman's containers
@@ -69,7 +53,7 @@ export const serviceProxy = Effect.fnUntraced(function* (
   const address = (url: string): string => {
     const host = parseProxyUrl(url)?.hostname;
     return host !== undefined && (isLexicalLoopbackHost(host) || shared.includes(host))
-      ? withHost(url, HOST_INTERNAL_ALIAS)
+      ? proxyUrlWithHost(url, HOST_INTERNAL_ALIAS)
       : url;
   };
   return {

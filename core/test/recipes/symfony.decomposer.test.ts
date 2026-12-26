@@ -13,7 +13,7 @@ const {
   manifest,
 } = bundledRecipe("symfony");
 
-const defaults = { php: "8.4", database: "postgres:16", composer: "2", webroot: "public", redis: false };
+const defaults = { php: "8.4", database: "postgres:18", composer: "2", webroot: "public", redis: false };
 const alternate = {
   php: "8.1",
   database: "mariadb:11.4",
@@ -30,7 +30,7 @@ const decomposer = symfonyDecomposer({
   },
 });
 const expected = {
-  runtime: 4,
+  lando: "^4",
   primary: "appserver",
   services: {
     appserver: {

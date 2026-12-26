@@ -248,7 +248,7 @@ export const migrateDatabase = Effect.fn("AppActivation.migrateDatabase")(functi
   context: CaptureContext,
   input: MigrateDatabaseInput,
 ) {
-  const { plan, desiredPlan, provider, stateStore, returning, phases } = context;
+  const { plan, desiredPlan, provider, stateStore, returning, moves } = context;
   const { service, mover, announce, progress } = input;
   let { upgrade } = input;
   const fail = (reason: MigrationProblem, problem: string, remediation: string, cause?: unknown) =>
@@ -406,7 +406,7 @@ export const migrateDatabase = Effect.fn("AppActivation.migrateDatabase")(functi
     if (still.kind !== "quiet") return yield* quietVolumeError(plan.name, upgrade, still);
   });
   const onCommitting = Effect.suspend(() => {
-    phases.set(upgrade.service, "committing");
+    moves.set(upgrade.service, { phase: "committing", upgrade });
     return markUpgradeTeardown(volumePlan.id);
   });
   yield* Effect.scoped(
@@ -415,7 +415,7 @@ export const migrateDatabase = Effect.fn("AppActivation.migrateDatabase")(functi
       beforeCommit,
       onCommitting,
       onCommit: () => {
-        phases.set(upgrade.service, "moved");
+        moves.set(upgrade.service, { phase: "moved", upgrade });
       },
     }),
   ).pipe(
@@ -423,7 +423,7 @@ export const migrateDatabase = Effect.fn("AppActivation.migrateDatabase")(functi
     Effect.catch((cause): Effect.Effect<never, ServiceRestorePointError | ServiceDataMigrationError> => {
       if (cause._tag === "ServiceRestorePointError" || cause._tag === "ServiceDataMigrationError")
         return Effect.fail(cause);
-      const phase = phases.get(upgrade.service);
+      const phase = moves.get(upgrade.service)?.phase;
       const dataState = phase === undefined ? "unchanged" : DATA_STATE[phase];
       const text =
         cause._tag === "MigrationStreamFailure"
@@ -448,7 +448,7 @@ export const migrateDatabase = Effect.fn("AppActivation.migrateDatabase")(functi
     // The notes describe the data now in place, so a later failure or Ctrl-C must not lose them.
     Effect.ensuring(
       Effect.suspend(() =>
-        phases.get(upgrade.service) === "moved" && notes.size > 0
+        moves.get(upgrade.service)?.phase === "moved" && notes.size > 0
           ? warnMigrationNotes({
               upgrade,
               notes: [

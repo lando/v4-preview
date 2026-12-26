@@ -82,7 +82,7 @@ test.each([
     await withStartupFixture(
       {},
       async ({ dependencies, sourceRoot }) => {
-        if (name === undefined) await Bun.write(join(sourceRoot, ".lando.yml"), "runtime: 4\nservices: {}\n");
+        if (name === undefined) await Bun.write(join(sourceRoot, ".lando.yml"), "services: {}\n");
         const mover = DataMoverLive.layerWithPrivateFileAccess.pipe(Layer.provide(dependencies));
         const layer = Scratch.layer.pipe(Layer.provideMerge(Layer.mergeAll(dependencies, mover, builder)));
         await Bun.write(join(sourceRoot, "token"), "a token");

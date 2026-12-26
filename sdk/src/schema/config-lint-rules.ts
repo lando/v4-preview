@@ -424,7 +424,7 @@ export const CONFIG_LINT_RULES = {
       {
         id: "unknown-command",
         summary:
-          "A step's `command` is not the full id of a built-in command, plugin command, tooling task, or script. Aliases such as `start` are not accepted; write `app:start`.",
+          "A step's `lando` is not the full id of a built-in command, plugin command, tooling task, or script. Aliases such as `start` are not accepted; write `app:start`.",
       },
       {
         id: "disabled-task",
@@ -438,34 +438,34 @@ export const CONFIG_LINT_RULES = {
       {
         id: "refused-command",
         summary:
-          "A `command` step names a command that exists but that Lando refuses here: one no event step can run, such as `db:creds:apply`, or one that would start the event it runs in again, such as `app:start` or `app:restart` in `post-start`.",
+          "A `lando` step names a command that exists but that Lando refuses here: one no event step can run, such as `db:creds:apply`, or one that would start the event it runs in again, such as `app:start` or `app:restart` in `post-start`.",
       },
       {
         id: "host-choice",
         summary:
-          'A step that runs on your computer uses `event.*` where only text belongs, and so could run something you never approved. It may use `event.*` in `if`, in `for`, and in `env` variables whose names start with `LANDO_EVENT_`, and `event.plan` only in `if`. The same goes for every part of a task the step runs, if any part of it runs on your computer, for a `task` or `command` name that the `for` items don\'t settle, and for a `for` item that is `":host"`. Lando does not start or trust the app until you fix it.',
+          'A step that runs on your computer uses `event.*` where only text belongs, and so could run something you never approved. It may use `event.*` in `if`, in `for`, and in `env` variables whose names start with `LANDO_EVENT_`, and `event.plan` only in `if`. The same goes for every part of a task the step runs, if any part of it runs on your computer, for a `task` or `lando` name that the `for` items don\'t settle, and for a `for` item that is `":host"`. Lando does not start or trust the app until you fix it.',
       },
       {
         id: "unknown-input",
         summary:
-          "A `command` step sets a flag or argument its command does not declare. Lando checks an installed plugin's command only after the plugin's inputs have been recorded, reports it as a warning, and never checks a value that holds an expression.",
+          "A `lando` step sets a flag or argument its command does not declare. Lando checks an installed plugin's command only after the plugin's inputs have been recorded, reports it as a warning, and never checks a value that holds an expression.",
       },
       {
         id: "missing-input",
-        summary: "A `command` step leaves out a flag or argument its command requires.",
+        summary: "A `lando` step leaves out a flag or argument its command requires.",
       },
       {
         id: "input-type",
         summary:
-          "A `command` step gives a flag or argument the wrong kind of value, such as a string for a boolean flag.",
+          "A `lando` step gives a flag or argument the wrong kind of value, such as a string for a boolean flag.",
       },
       {
         id: "input-option",
-        summary: "A `command` step gives a flag or argument a value outside the ones its command accepts.",
+        summary: "A `lando` step gives a flag or argument a value outside the ones its command accepts.",
       },
       {
         id: "raw-input",
-        summary: "A `command` step sets `raw` for a command that does not accept raw arguments.",
+        summary: "A `lando` step sets `raw` for a command that does not accept raw arguments.",
       },
       {
         id: "container-step-unavailable",

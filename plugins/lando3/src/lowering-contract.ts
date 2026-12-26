@@ -30,6 +30,8 @@ export interface ServiceLoweringContext {
   readonly isReachedBelow?: boolean;
   /** Another service of the file names this one. */
   readonly isUsedByOthers?: boolean;
+  /** Any file in this conversion, even a later one, or a lower converted file replaces the type's image. */
+  readonly hasOwnImage?: boolean;
   readonly appSlug?: string;
   readonly cursor?: ClaimCursor;
   readonly keyPath: Lando3Path;

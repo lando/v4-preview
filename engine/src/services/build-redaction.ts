@@ -1,23 +1,14 @@
 import { collectProxyUrls } from "@lando/redaction/plan-values";
-import {
-  RedactionService,
-  collectProxyCredentialValues,
-  createPayloadValues,
-  createStandaloneRedactor,
-} from "@lando/redaction/service";
+import { RedactionService, createPayloadValues, createStandaloneRedactor } from "@lando/redaction/service";
 import type { NetworkTrustPlan } from "@lando/sdk/network-trust";
 import type { AppPlanBase } from "@lando/sdk/schema";
-import {
-  type Redactor,
-  type TieredRedactionValues,
-  isPublicDefaultCredential,
-  isUsableExactRedactionValue,
-} from "@lando/sdk/secrets";
+import type { Redactor, TieredRedactionValues } from "@lando/sdk/secrets";
 import { Effect, Option } from "effect";
 
 import { advisoryAppSteps, appSteps } from "./build-app-plan.ts";
 import { resolveScopedHostEnv } from "./host-execution-context.ts";
 import { registerPlanRedaction } from "./plan-redaction.ts";
+import { proxyCredentialRedactions } from "./proxy-redaction.ts";
 
 export interface BuildRedaction {
   readonly redactor: Redactor;
@@ -55,12 +46,7 @@ export const registerBuildRedaction = Effect.fnUntraced(function* (
   const redaction = yield* Effect.serviceOption(RedactionService);
   if (Option.isSome(redaction)) {
     // The registry's own error redaction reads registered values, not this profile's options.
-    // Reject unusable values so registering a proxy credential cannot blank every string.
-    yield* redaction.value.registerValues(
-      collectProxyCredentialValues(proxyUrls).filter(
-        (value) => isUsableExactRedactionValue(value) && !isPublicDefaultCredential(value),
-      ),
-    );
+    yield* redaction.value.registerValues(proxyCredentialRedactions(proxyUrls));
     return {
       redactor: yield* redaction.value.forProfile("secrets", options),
       payloadValues: yield* redaction.value.payloadValues(options),

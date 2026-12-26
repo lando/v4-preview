@@ -12,7 +12,7 @@ import type { ToolingCommandStepLeaf } from "../tooling/step-program.ts";
 
 export type InputReason = "unknown-input" | "missing-input" | "input-type" | "input-option" | "raw-input";
 
-/** Input that a `command:` step gives its command and the command refuses. */
+/** Input that a `lando:` step gives its command and the command refuses. */
 export interface EventInputFinding {
   readonly reason: InputReason;
   /** Relative to the step. */

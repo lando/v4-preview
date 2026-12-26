@@ -163,7 +163,7 @@ describe("translate document set", () => {
     const files = {
       ".lando.local.yml": "services:\n  web:\n    environment:\n      A: b\n",
       ".lando.base.yml": "name: demo\n",
-      ".lando.yml": "runtime: 4\n",
+      ".lando.yml": "lando: ^4\n",
       ".lando.recipe.yml": "name: demo\n",
     };
     const appRoot = await makeAppDir(files);
@@ -175,7 +175,7 @@ describe("translate document set", () => {
     );
     expect(fragments).toEqual([
       { layerId: "base", fragment: { name: "demo" } },
-      { layerId: "canonical", fragment: { runtime: 4 } },
+      { layerId: "canonical", fragment: { lando: "^4" } },
       { layerId: "local", fragment: { services: { web: { environment: { A: "b" } } } } },
     ]);
     expect(unreadable).toEqual([]);
@@ -184,7 +184,7 @@ describe("translate document set", () => {
   test.each([
     'recipe: lamp\nconfig:\n  php: "7.4"\n',
     "recipe: lamp\n",
-    "runtime: [\n",
+    "services: [\n",
     "services:\n  web:\n    routes:\n      - hostname: !override web.test\n",
   ])("names a layer that is not valid Lando 4: %j", async (content) => {
     const appRoot = await makeAppDir({ ".lando.yml": content });
@@ -197,10 +197,10 @@ describe("translate document set", () => {
 
   test("surfaces a Landofile form conflict unchanged", async () => {
     // Given
-    const appRoot = await makeAppDir({ ".lando.yml": "runtime: 4\n", ".lando.ts": "export default {};" });
+    const appRoot = await makeAppDir({ ".lando.yml": "lando: ^4\n", ".lando.ts": "export default {};" });
     // When
     const exit = await Effect.runPromiseExit(
-      readLando4Layers({ appRoot, documents: [yamlDocument(".lando.yml", "runtime: 4\n")] }),
+      readLando4Layers({ appRoot, documents: [yamlDocument(".lando.yml", "lando: ^4\n")] }),
     );
     // Then
     expect(failureValue(exit)).toMatchObject({
@@ -215,7 +215,7 @@ describe("translate document set", () => {
     // Given
     const appRoot = await makeAppDir({
       ".lando.ts":
-        'await Bun.write(new URL("./executed", import.meta.url), "executed"); export default { runtime: 4 };',
+        'await Bun.write(new URL("./executed", import.meta.url), "executed"); export default { lando: "^4" };',
     });
     // When
     const { unreadable } = await Effect.runPromise(readLando4Layers({ appRoot, documents: [] }));

@@ -107,7 +107,7 @@ beforeEach(async () => {
   planned = 0;
   await writeFile(
     join(root, ".lando.dist.yml"),
-    "name: global\nruntime: 4\nservices:\n  mailpit:\n    type: compose\n    image: alpine:3.21\n",
+    "name: global\nservices:\n  mailpit:\n    type: compose\n    image: alpine:3.21\n",
   );
   await writeFile(file(), original);
 });

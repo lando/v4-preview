@@ -16,6 +16,7 @@ export const PhpServiceConfig = catalogServiceConfig({
     "via",
     "xdebug",
     "ini",
+    "configFiles",
     "extensions",
     "xhprof",
     "dbClient",

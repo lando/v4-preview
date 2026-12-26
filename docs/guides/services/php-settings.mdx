@@ -109,11 +109,11 @@ Edit the Landofile to change these settings.
 PHP reads the files in `/usr/local/etc/php/conf.d/` in name order, and the last file to set a directive wins. From first to last:
 
 1. `10-lando-baseline.ini`, [Lando's PHP baseline](./php-customization.mdx#see-the-php-baseline): a 1G memory limit, 100M uploads, a 128M post size, OPcache checks for edits on every web request, and a few more development defaults.
-2. Lando's own `zz-lando-xdebug.ini`, `zz-lando-xhprof.ini`, and `zz-lando-mailpit.ini`, when you use those features.
-3. A file you mount yourself, such as `zz-custom.ini`. See [Mount a custom php.ini](./php-customization.mdx#mount-a-custom-phpini).
+2. `zz-config-files.ini`, your own `php.ini` from `configFiles.php`. See [Mount a custom php.ini](./php-customization.mdx#mount-a-custom-phpini).
+3. Lando's own `zz-lando-xdebug.ini`, `zz-lando-xhprof.ini`, and `zz-lando-mailpit.ini`, when you use those features.
 4. `zzz-landofile.ini`, your `ini:` settings.
 
-So `ini:` overrides the baseline and a mounted file on any directive they share. The mounted file still supplies every directive `ini:` doesn't mention.
+So `ini:` overrides the baseline and your `php.ini` on any directive they share. Your `php.ini` still supplies every directive `ini:` doesn't mention.
 
 Anything that sets a value after PHP starts still wins over all four, as on any PHP install: `php -d memory_limit=64M` on a command line, or `ini_set()` in your code.
 
@@ -123,7 +123,7 @@ Keep `upload_max_filesize` below `post_max_size`, and `post_max_size` below `mem
 
 `lando app:config:lint` warns when `post_max_size` is below `upload_max_filesize`, or `memory_limit` is below `post_max_size`. It counts the values you didn't set, too. If you only raise `upload_max_filesize` to 256M, lint warns because the baseline's `post_max_size` is still 128M. The warning names both values and the one to change, and it doesn't stop `lando start`.
 
-`post_max_size: 0` and `memory_limit: -1` mean no limit, so they don't warn. Lint skips `via: cli` services, which don't receive uploads, and it doesn't read ini files you mount yourself.
+`post_max_size: 0` and `memory_limit: -1` mean no limit, so they don't warn. Lint skips `via: cli` services, which don't receive uploads. It doesn't read your `configFiles.php`, so when you use one, lint compares only the limits you set under `ini:`. It doesn't read ini files you mount yourself either.
 
 ## Change Xdebug settings
 
@@ -386,15 +386,15 @@ If a value doesn't change after a restart, look for a later override. Run `lando
     </Step>
   </Scenario>
 
-  <Scenario id="ini-precedence" layer="e2e" timeout={900000} render={false} reason="ini beats the baseline and a mounted drop-in, build steps do not see it, and an ini change keeps the built image">
+  <Scenario id="ini-precedence" layer="e2e" timeout={900000} render={false} reason="ini beats the baseline and configFiles.php, build steps do not see it, and a change to either keeps the built image">
     <Step name="start">
       <UseFixture name="php-ini-build" />
       <Run command="lando start" />
     </Step>
     <Step name="file-order">
-      <Verify command={`lando exec appserver -- php -r 'echo ini_get("memory_limit"), " ", ini_get("max_input_vars"), " ", ini_get("post_max_size"), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)2G 5000 128M\\r?\\n" } }} />
-      <Verify command="lando exec appserver -- php --ini" expect={{ stdout: { regex: "10-lando-baseline\\.ini[\\s\\S]*zz-custom\\.ini[\\s\\S]*zzz-landofile\\.ini" } }} />
-      <Verify command="lando exec appserver -- curl -s http://localhost/ini-probe.php" expect={{ stdout: { regex: "(?:^|\\n)2G 5000\\r?\\n" } }} />
+      <Verify command={`lando exec appserver -- php -r 'echo ini_get("memory_limit"), " ", ini_get("max_input_vars"), " ", ini_get("post_max_size"), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)4G 5000 128M\\r?\\n" } }} />
+      <Verify command="lando exec appserver -- php --ini" expect={{ stdout: { regex: "10-lando-baseline\\.ini[\\s\\S]*zz-config-files\\.ini[\\s\\S]*zzz-landofile\\.ini" } }} />
+      <Verify command="lando exec appserver -- curl -s http://localhost/ini-probe.php" expect={{ stdout: { regex: "(?:^|\\n)4G 5000\\r?\\n" } }} />
     </Step>
     <Step name="runtime-overrides">
       <Verify command={`lando exec appserver -- php -d memory_limit=64M -r 'echo ini_get("memory_limit"), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)64M\\r?\\n" } }} />
@@ -404,7 +404,7 @@ If a value doesn't change after a restart, look for a later override. Run `lando
       <Verify command="lando exec appserver -- sh -c 'echo x >> /usr/local/etc/php/conf.d/zzz-landofile.ini || echo refused'" expect={{ stdout: { regex: "refused" } }} />
     </Step>
     <Step name="build-steps-do-not-see-ini">
-      <Verify command="lando exec appserver -- cat /opt/build-memory-limit" expect={{ stdout: { regex: "memory_limit => \\d+M => \\d+M" } }} />
+      <Verify command="lando exec appserver -- cat /opt/build-memory-limit" expect={{ stdout: { regex: "memory_limit => (?!4G)" } }} />
       <Verify command="lando exec appserver -- cat /opt/build-memory-limit-d" expect={{ stdout: { regex: "memory_limit => 3G => 3G" } }} />
     </Step>
     <Step name="change-keeps-image">
@@ -414,6 +414,10 @@ If a value doesn't change after a restart, look for a later override. Run `lando
       <Run command="lando app:config:set services.appserver.ini.memory_limit 768M" />
       <Run command="lando restart" />
       <Verify command={`lando exec appserver -- php -r 'echo ini_get("memory_limit"), " ", ini_get("display_errors"), " ", var_export(error_reporting() === (E_ALL & ~E_DEPRECATED), true), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)768M 1 true\\r?\\n" } }} />
+      <Verify command="lando exec appserver -- sh -c 'cmp /opt/lando-built-at /app/built-at.before && echo same-image'" expect={{ stdout: { regex: "same-image" } }} />
+      <Run command="lando exec appserver -- sh -c 'echo max_input_vars=6000 > /app/custom.ini'" />
+      <Run command="lando restart" />
+      <Verify command={`lando exec appserver -- php -r 'echo ini_get("max_input_vars"), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)6000\\r?\\n" } }} />
       <Verify command="lando exec appserver -- sh -c 'cmp /opt/lando-built-at /app/built-at.before && echo same-image'" expect={{ stdout: { regex: "same-image" } }} />
     </Step>
     <Step name="cleanup">

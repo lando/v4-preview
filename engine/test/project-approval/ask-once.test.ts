@@ -74,9 +74,9 @@ const reaching = {
     leaf: { service: ":host", cmd: "echo leaf" },
   },
   events: {
-    "pre-start": [{ command: "app:build" }],
+    "pre-start": [{ lando: "app:build" }],
     "post-build": [{ task: "leaf" }],
-    "post-stop": [{ command: "app:build" }, { task: "leaf" }, { command: "app:greet" }],
+    "post-stop": [{ lando: "app:build" }, { task: "leaf" }, { lando: "app:greet" }],
     "post-destroy": [{ cmd: "echo gone", service: ":host" }],
   },
 };
@@ -87,6 +87,18 @@ const approvesEverything = async () => {
   const { questions, decide } = person();
   return { questions, machine: makeMachine(project, { decide }) };
 };
+
+test("a start asks about the script behind a `lando:` step in an app without a `task:` step", async () => {
+  await Bun.write(join(project, ".lando/scripts/greet.bun.sh"), "echo hello\n");
+  await Bun.write(
+    join(project, ".lando.yml"),
+    app({}, { events: { "post-start": [{ lando: "app:greet" }] } }),
+  );
+  const { questions, decide } = person();
+  await makeMachine(project, { decide }).start();
+  expect(questions.map(({ paths }) => paths)).toEqual([["events.post-start.0"]]);
+  expect(questions[0]?.text).toContain("It runs the script behind `lando greet` in .lando/scripts.");
+});
 
 test("a step is listed once with everything it reaches, and a yes covers its task by hand", async () => {
   const { questions, machine } = await approvesEverything();
@@ -216,8 +228,8 @@ test.each(["in.sql", "{{ default(env.LANDO_TEST_FILE, 'in.sql') }}"])(
         {
           tooling: { build: { service: ":host", cmd: "echo build" } },
           events: {
-            "post-start": [{ command: "app:build" }],
-            "post-build": [{ command: "db:import", args: { file }, flags: { yes: true } }],
+            "post-start": [{ lando: "app:build" }],
+            "post-build": [{ lando: "db:import", args: { file }, flags: { yes: true } }],
           },
         },
       ),
@@ -288,7 +300,7 @@ test("the question says that you may run a task yourself when only its hooks nee
           leaf: { service: ":host", cmd: "echo leaf" },
         },
         events: {
-          "pre-start": [{ command: "app:build" }],
+          "pre-start": [{ lando: "app:build" }],
           "pre-build": [
             { cmd: "echo hook", service: ":host", dir: "sub" },
             { task: "leaf" },
@@ -317,7 +329,7 @@ test("a hook that the user's own step reaches is shown with the folder it starts
     ),
   );
   const { questions, decide } = person();
-  const hostEvents = { "pre-start": [{ command: "app:build" }] };
+  const hostEvents = { "pre-start": [{ lando: "app:build" }] };
   const machine = makeMachine(project, { decide, hostEvents });
   expect((await machine.start()).refused).toEqual([]);
   expect(questions.map(({ text }) => text)).toEqual([
@@ -338,7 +350,7 @@ test("the question names the task that the user's own step picks from their envi
       app({}, { tooling: { leaf: { service: ":host", cmd: "echo leaf" } } }),
     );
     const { questions, decide } = person();
-    const hostEvents = { "pre-start": [{ command: "app:{{ env.LANDO_TEST_TASK }}" }] };
+    const hostEvents = { "pre-start": [{ lando: "app:{{ env.LANDO_TEST_TASK }}" }] };
     const { host, refused } = await makeMachine(project, { decide, hostEvents }).start();
     expect({ host, refused }).toEqual({ host: ["echo leaf"], refused: [] });
     expect(questions.map(({ paths }) => paths)).toEqual([["tooling.leaf.cmd"]]);
@@ -349,42 +361,42 @@ test("the question names the task that the user's own step picks from their envi
 
 const preStart = { "pre-start": [{ cmd: "echo step", service: ":host" }] };
 const nested: readonly (readonly [string, object, readonly string[], boolean?])[] = [
-  ["starts the app", { "pre-check": [{ command: "app:start" }] }, ["events.pre-start.0"]],
-  ["restarts it", { "post-check": [{ command: "app:restart" }] }, ["events.pre-start.0"]],
+  ["starts the app", { "pre-check": [{ lando: "app:start" }] }, ["events.pre-start.0"]],
+  ["restarts it", { "post-check": [{ lando: "app:restart" }] }, ["events.pre-start.0"]],
   [
     "runs a task whose hook starts it",
-    { "pre-check": [{ command: "app:build" }], "pre-build": [{ command: "app:start" }] },
+    { "pre-check": [{ lando: "app:build" }], "pre-build": [{ lando: "app:start" }] },
     ["events.pre-start.0"],
   ],
   [
     "stops it",
-    { "pre-check": [{ command: "app:stop" }], "pre-stop": [{ cmd: "echo stop", service: ":host" }] },
+    { "pre-check": [{ lando: "app:stop" }], "pre-stop": [{ cmd: "echo stop", service: ":host" }] },
     ["events.pre-stop.0"],
     false,
   ],
   [
     "destroys it",
-    { "pre-check": [{ command: "app:destroy" }], "post-stop": [{ cmd: "echo stop", service: ":host" }] },
+    { "pre-check": [{ lando: "app:destroy" }], "post-stop": [{ cmd: "echo stop", service: ":host" }] },
     ["events.post-stop.0"],
     false,
   ],
   [
     "stops it, with a step in a container of its own,",
     {
-      "pre-check": [{ command: "app:stop" }],
+      "pre-check": [{ lando: "app:stop" }],
       "pre-stop": [{ cmd: "echo", service: "web", ephemeral: true }],
     },
     [],
   ],
   [
     "names a command that only the run knows",
-    { "pre-check": [{ command: "app:{{ event.x }}" }] },
+    { "pre-check": [{ lando: "app:{{ event.x }}" }] },
     ["events.pre-check.0", "events.pre-start.0"],
   ],
   [
     "runs a task whose hook runs in a container of its own",
     {
-      "pre-check": [{ command: "app:build" }],
+      "pre-check": [{ lando: "app:build" }],
       "pre-build": [{ cmd: "echo", service: "web", ephemeral: true }],
     },
     [],
@@ -418,7 +430,7 @@ test("a task whose hook only reads the app asks nothing about its start", async 
       { mounts: ["../outside:/outside"] },
       {
         tooling: { check: { service: "web", cmd: "echo check" } },
-        events: { ...preStart, "pre-check": [{ command: "app:info" }] },
+        events: { ...preStart, "pre-check": [{ lando: "app:info" }] },
       },
     ),
   );
@@ -433,8 +445,8 @@ test("a task whose hook only reads the app asks nothing about its start", async 
 const fallback = (name: string) => `{{ default(event.x, '${name}') }}`;
 const hooks: readonly (readonly [string, object])[] = [
   ["a task", { task: fallback("leaf") }],
-  ["a command", { command: `app:${fallback("leaf")}` }],
-  ["an item", { for: [fallback("leaf"), "greet"], command: "app:{{ item }}" }],
+  ["a command", { lando: `app:${fallback("leaf")}` }],
+  ["an item", { for: [fallback("leaf"), "greet"], lando: "app:{{ item }}" }],
   ["a matrix", { for: { matrix: { name: [fallback("leaf"), "greet"] } }, task: "{{ item.name }}" }],
 ];
 describe.each([
@@ -452,7 +464,7 @@ describe.each([
     };
     for (const [tasks, events] of [
       [["build"], {}],
-      [[], { "post-start": [{ command: "app:build" }] }],
+      [[], { "post-start": [{ lando: "app:build" }] }],
     ] as const) {
       await Bun.write(
         join(project, ".lando.yml"),
@@ -480,7 +492,7 @@ test("the question says where a variable's command runs when you run its task yo
         tooling: {
           build: { service: ":host", dir: "sub", vars: { v: { sh: "echo v" } }, cmd: "echo {{ vars.v }}" },
         },
-        events: { "post-start": [{ command: "app:build" }] },
+        events: { "post-start": [{ lando: "app:build" }] },
       },
     ),
   );
@@ -657,7 +669,7 @@ test("a link behind a device or a mount that leads somewhere else asks again", a
 const steps = {
   "pre-start": [{ cmd: "echo step", service: ":host" }],
   "post-start": [{ task: "greet" }],
-  "post-stop": [{ command: "db:import", flags: { service: "web" }, args: { file: "dump.sql" } }],
+  "post-stop": [{ lando: "db:import", flags: { service: "web" }, args: { file: "dump.sql" } }],
 };
 const withSteps = async () => {
   await Bun.write(join(project, ".lando.yml"), app(broad, { events: steps }));

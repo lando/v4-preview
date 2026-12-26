@@ -1,5 +1,5 @@
 name: translate-demo
-runtime: 4
+lando: "^4"
 primary: web
 services:
   web:

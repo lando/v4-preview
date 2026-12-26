@@ -211,6 +211,7 @@ export * from "./recipe-source.ts";
 export { RecipeSourceCompileError } from "./recipe-source-error.ts";
 export * from "./reclaimable-storage.ts";
 export * from "./registered-command.ts";
+export { RegistryMirrors } from "./registry-mirrors.ts";
 export * from "./remote-sync.ts";
 export * from "./renderer-capabilities.ts";
 export * from "./renderer-mode.ts";

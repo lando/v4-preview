@@ -37,6 +37,7 @@ export * from "./recipe.ts";
 export * from "./recipe-decomposer.ts";
 export * from "./remote-sync.ts";
 export * from "./runtime-cwd.ts";
+export * from "./runtime-network.ts";
 export * from "./scratch.ts";
 export * from "./service-readiness.ts";
 export * from "./state-store.ts";

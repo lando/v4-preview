@@ -418,7 +418,7 @@ export const cases: readonly GuideCase[] = [
     run: (context) =>
       Effect.gen(function* () {
         const app = appIn(context);
-        yield* app.write(`name: shop\nruntime: 4\n${services}`);
+        yield* app.write(`name: shop\n${services}`);
         // The editor renames the app while another program adds a service to the file on disk.
         const append = [app.path(".lando.yml"), "  other:\n    type: node:22\n"].map((text) =>
           JSON.stringify(text),
@@ -429,7 +429,7 @@ export const cases: readonly GuideCase[] = [
           issues: refusal.issues,
           recoveryFile: expect.any(String),
         });
-        expect(yield* app.read()).toBe(`name: shop\nruntime: 4\n${services}  other:\n    type: node:22\n`);
+        expect(yield* app.read()).toBe(`name: shop\n${services}  other:\n    type: node:22\n`);
       }),
   },
 ];

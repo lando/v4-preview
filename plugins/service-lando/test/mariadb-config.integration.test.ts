@@ -31,7 +31,7 @@ describe("mariadb service type — live integration: file-backed server config",
               slug: SLUG,
               serviceName: "db",
               appRoot,
-              service: { type: "mariadb", config: { server: "config/my.cnf" } },
+              service: { type: "mariadb", configFiles: { server: "config/my.cnf" } },
               source: "mariadb-config.integration.test",
             });
 

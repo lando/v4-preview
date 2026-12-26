@@ -4,7 +4,7 @@ import type { ServiceFeatureContext, ServiceFeatureDefinition, ServiceType } fro
 import { Effect, Schema } from "effect";
 import { dataNameFor } from "../app-name.ts";
 import { connectionFor } from "./_connection-helpers.ts";
-import { familyEnvFor, landoDbEnvFor, resolveServiceCreds } from "./_creds-helpers.ts";
+import { claimsCreds, familyEnvFor, landoDbEnvFor, resolveServiceCreds } from "./_creds-helpers.ts";
 import {
   POSTGRES_DATA as DATA_TARGET,
   applyDatabaseVersion,
@@ -23,13 +23,12 @@ import {
   commandHealthcheck,
   rootIdentity,
   serviceFeatureApply,
-  serviceFeatureValidateEffective,
   serviceTypeResolve,
 } from "./_feature-helpers.ts";
 import { assertListenerConfig, primaryPortSelector, servicePortEndpoints } from "./_port-helpers.ts";
 import { postgresConfArgs, postgresServerSettings, validatePostgresConf } from "./_postgres-conf.ts";
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
-import { addServerConfigMount } from "./_volume-helpers.ts";
+import { addConfigFileMount } from "./_volume-helpers.ts";
 
 export const POSTGRES_VERSIONS = ["15", "16", "17", "18", "19"] as const;
 const ARTIFACTS = {
@@ -39,7 +38,8 @@ const ARTIFACTS = {
   "18": "postgres:18",
   "19": "postgres:19",
 } as const;
-export const POSTGRES_DEFAULT_VERSION = "16";
+/** The major an unversioned `type: postgres` runs, and the PHP image's client when no version is known. */
+export const POSTGRES_DEFAULT_VERSION = "18" satisfies keyof typeof ARTIFACTS;
 const DEFAULT_IMAGE = ARTIFACTS[POSTGRES_DEFAULT_VERSION];
 export const POSTGRES_LISTENER = {
   port: 5432,
@@ -77,7 +77,7 @@ if [ ! -s "$PGDATA/PG_VERSION" ] &&
 fi
 exec docker-entrypoint.sh postgres "$@"`;
 
-const CONFIG_FILE_REMEDIATION = "Set config.server instead of setting config_file in extraArgs.";
+const CONFIG_FILE_REMEDIATION = "Set configFiles.server instead of setting config_file in extraArgs.";
 const POSTGRES_EXTRA_ARGS = extraArgsCommandOptions([
   { form: "short", name: "p", remediation: PORT_EXTRA_ARGS_REMEDIATION, takesValue: true },
   { form: "short", name: "D", remediation: DATA_DIRECTORY_EXTRA_ARGS_REMEDIATION, takesValue: true },
@@ -129,7 +129,7 @@ const applyPostgresFeature = (ctx: ServiceFeatureContext): void => {
 
   const knownLauncher = hasKnownLauncher(service, "postgres");
   const processOwned = service.command !== undefined || service.entrypoint !== undefined;
-  const serverConfig = addServerConfigMount(ctx, POSTGRES_CONFIG_TARGET);
+  const serverConfig = addConfigFileMount(ctx, "server", POSTGRES_CONFIG_TARGET);
   const confArgs = postgresConfArgs(service.conf);
   const hasExtraArgs = (service.extraArgs?.length ?? 0) > 0;
   if (!processOwned && (serverConfig || (knownLauncher && (confArgs.length > 0 || hasExtraArgs)))) {
@@ -153,9 +153,7 @@ export const postgresServiceFeature: ServiceFeatureDefinition = {
   id: POSTGRES_FEATURE_ID,
   schema: Schema.Unknown,
   priority: 600,
-  validateEffective: serviceFeatureValidateEffective(POSTGRES_FEATURE_ID, () => ({
-    handledServiceFields: ["creds", "conf"],
-  })),
+  validateEffective: claimsCreds(POSTGRES_FEATURE_ID, "conf", "configFiles.server"),
   declareEndpoints: (ctx) =>
     Effect.sync(() => servicePortEndpoints(ctx, { port: connectionFor(ctx).port, protocol: "tcp" })),
   apply: serviceFeatureApply(

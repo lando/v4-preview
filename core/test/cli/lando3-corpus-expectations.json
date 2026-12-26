@@ -1125,7 +1125,7 @@
     "outcome": {
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "config.database is not a supported value for the Lando 4 laravel recipe option database. Allowed values: mariadb:11.4, mariadb:11.8, mariadb:10.11, postgres:16, postgres:17, postgres:18, postgres:19, postgres:15, sqlite, mysql:8.0, mysql:8.4, mysql:9.7."
+      "reason": "config.database is not a supported value for the Lando 4 laravel recipe option database. Allowed values: mariadb:11.4, mariadb:11.8, mariadb:10.11, postgres:18, postgres:19, postgres:17, postgres:16, postgres:15, sqlite, mysql:8.0, mysql:8.4, mysql:9.7."
     },
     "category": "expected-rejection",
     "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."
@@ -3486,7 +3486,7 @@
       "violations": [
         {
           "rule": "landofile.validation",
-          "path": ["services", "defaults", "config", "dir"],
+          "path": ["services", "defaults", "configFiles", "dir"],
           "message": "path 9.x-conf is missing, unreadable, or a dangling symlink. Create a readable source inside the app and repair any broken symlinks."
         }
       ]
@@ -3499,7 +3499,7 @@
     "outcome": {
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "config.database is not a supported value for the Lando 4 symfony recipe option database. Allowed values: postgres:16, postgres:17, postgres:18, postgres:19, postgres:15, mariadb:11.4, mariadb:11.8, mariadb:10.11, mysql:8.0, mysql:8.4, mysql:9.7."
+      "reason": "config.database is not a supported value for the Lando 4 symfony recipe option database. Allowed values: postgres:18, postgres:19, postgres:17, postgres:16, postgres:15, mariadb:11.4, mariadb:11.8, mariadb:10.11, mysql:8.0, mysql:8.4, mysql:9.7."
     },
     "category": "expected-rejection",
     "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."
@@ -3509,7 +3509,7 @@
     "outcome": {
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "config.database is not a supported value for the Lando 4 symfony recipe option database. Allowed values: postgres:16, postgres:17, postgres:18, postgres:19, postgres:15, mariadb:11.4, mariadb:11.8, mariadb:10.11, mysql:8.0, mysql:8.4, mysql:9.7."
+      "reason": "config.database is not a supported value for the Lando 4 symfony recipe option database. Allowed values: postgres:18, postgres:19, postgres:17, postgres:16, postgres:15, mariadb:11.4, mariadb:11.8, mariadb:10.11, mysql:8.0, mysql:8.4, mysql:9.7."
     },
     "category": "expected-rejection",
     "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."
@@ -3519,7 +3519,7 @@
     "outcome": {
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "config.database is not a supported value for the Lando 4 symfony recipe option database. Allowed values: postgres:16, postgres:17, postgres:18, postgres:19, postgres:15, mariadb:11.4, mariadb:11.8, mariadb:10.11, mysql:8.0, mysql:8.4, mysql:9.7."
+      "reason": "config.database is not a supported value for the Lando 4 symfony recipe option database. Allowed values: postgres:18, postgres:19, postgres:17, postgres:16, postgres:15, mariadb:11.4, mariadb:11.8, mariadb:10.11, mysql:8.0, mysql:8.4, mysql:9.7."
     },
     "category": "expected-rejection",
     "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."

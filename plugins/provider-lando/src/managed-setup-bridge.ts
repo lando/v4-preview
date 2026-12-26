@@ -35,6 +35,7 @@ export interface ManagedSetupBridgeDeps {
   readonly platform: HostPlatform;
   readonly arch: string;
   readonly effectiveEnv: Readonly<Record<string, string | undefined>>;
+  readonly machineCreateEnv: Readonly<Record<string, string | undefined>>;
   readonly shouldManageRuntime: boolean;
   readonly canEnsure: boolean;
   readonly skipSetupSocketProbe: boolean;
@@ -83,6 +84,7 @@ export const makeManagedSetupOperations = (
     platform,
     arch,
     effectiveEnv,
+    machineCreateEnv,
     shouldManageRuntime,
     canEnsure,
     skipSetupSocketProbe,
@@ -182,6 +184,7 @@ export const makeManagedSetupOperations = (
         withRuntimeLock: withLaunchLock,
         endpointOwnership: shouldManageRuntime ? "managed" : "external",
         env: effectiveEnv,
+        machineCreateEnv,
         ...(podmanApi === undefined ? {} : { podmanApi }),
         ...(podmanCommand === undefined ? {} : { podmanCommand }),
         ...(podmanMachine === undefined ? {} : { podmanMachine }),

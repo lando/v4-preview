@@ -83,7 +83,6 @@ describe("Compose config file identity", () => {
       await writeFile(configPath, "memory_limit=128M\n");
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "config-identity",
-        runtime: 4,
         configs: { phpini: { file: "./app.conf" } },
         services: {
           web: {
@@ -108,7 +107,6 @@ describe("Compose config file identity", () => {
     await withAppRoot(async () => {
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "missing-config",
-        runtime: 4,
         configs: { phpini: { file: "./missing.conf" } },
         services: {
           web: {
@@ -129,7 +127,6 @@ describe("Compose config file identity", () => {
     await withAppRoot(async () => {
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "external-config",
-        runtime: 4,
         configs: { phpini: { external: true } },
         services: {
           web: {
@@ -160,7 +157,6 @@ describe("Compose config file identity", () => {
     await withAppRoot(async () => {
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "unknown-grant",
-        runtime: 4,
         services: {
           web: {
             image: "node:lts",

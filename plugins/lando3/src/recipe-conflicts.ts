@@ -1,7 +1,8 @@
 /** Settings a recipe or service type brings that the app's own services make Lando 4 refuse. */
 import { isLandofileReset, isPlainRecord, reset } from "@lando/sdk/landofile";
 import { typeId } from "./catalog.ts";
-import { type V4Wire, definesService, mapping } from "./lowering-contract.ts";
+import { type V4Wire, asList, definesService, mapping } from "./lowering-contract.ts";
+import { phpSettingsMount } from "./service-config-mount.ts";
 
 const APACHE_SETTINGS = ["allowOverride", "uploadDirs"] as const;
 
@@ -26,12 +27,24 @@ export const withoutApacheSettings = (patch: V4Wire, inherited: V4Wire): V4Wire 
     : undefined;
 };
 
-/** Lando 4 installs `extensions` only in its own PHP image. An app's own image brings the ones it needs. */
-export const withoutExtensions = (patch: V4Wire, inherited: V4Wire): V4Wire | undefined => {
+/**
+ * Lando 4 installs `extensions` and loads `configFiles.php` only in its own PHP image. An app's own image brings the
+ * extensions it needs, and gets the file as a plain mount.
+ */
+export const withoutPhpImageSettings = (patch: V4Wire, inherited: V4Wire): V4Wire | undefined => {
   const { build = inherited.build, image = inherited.image, type = inherited.type } = patch;
-  return typeId(type) === "php" && definesService({ build, image }) && inherited.extensions !== undefined
-    ? { ...patch, extensions: reset() }
-    : undefined;
+  if (typeId(type) !== "php" || !definesService({ build, image })) return undefined;
+  const { php } = mapping(inherited.configFiles);
+  const file = typeof php === "string" ? phpSettingsMount(php) : undefined;
+  if (inherited.extensions === undefined && file === undefined) return undefined;
+  const own = asList(patch.mounts);
+  // A later file's own settings file takes the same place.
+  const mounts = own.some((mount) => mapping(mount).target === file?.target) ? own : [file, ...own];
+  return {
+    ...patch,
+    ...(inherited.extensions === undefined ? {} : { extensions: reset() }),
+    ...(file === undefined ? {} : { configFiles: reset(), mounts }),
+  };
 };
 
 /** Settings Lando makes part of the server's own command, so they do nothing beside another one. */

@@ -123,7 +123,7 @@ export const MYSQL_FAMILY_EXTRA_ARGS = extraArgsCommandOptions([
   {
     form: "long-prefix",
     prefix: "defaults-",
-    remediation: "Set config.server instead of --defaults-* in extraArgs.",
+    remediation: "Set configFiles.server instead of --defaults-* in extraArgs.",
   },
 ]);
 
@@ -138,7 +138,7 @@ export const databaseExtraArgsRemediation =
 export const configFileDbExtraArgsRemediation = (repository: Repository, daemon: string) =>
   databaseExtraArgsRemediation(
     repository,
-    `Put ${daemon} flags in command:, set config.server for a config file, or remove extraArgs.`,
+    `Put ${daemon} flags in command:, set configFiles.server for a config file, or remove extraArgs.`,
   );
 
 export const LANGUAGE_EXTRA_ARGS_REMEDIATION =

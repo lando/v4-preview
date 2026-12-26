@@ -255,7 +255,6 @@ describe("recipe option expressions in a loaded Landofile", () => {
       {
         ".lando.yml": [
           "name: recipeapp",
-          "runtime: 4",
           provenance(['    php: "8.3"', '    webroot: "/app"'].join("\n")),
           "services:",
           "  appserver:",
@@ -281,7 +280,6 @@ describe("recipe option expressions in a loaded Landofile", () => {
       {
         ".lando.yml": [
           "name: recipeapp",
-          "runtime: 4",
           provenance(['    php: "8.3"'].join("\n")),
           "services:",
           "  appserver:",
@@ -306,7 +304,6 @@ describe("recipe option expressions in a loaded Landofile", () => {
       {
         ".lando.yml": [
           "name: recipeapp",
-          "runtime: 4",
           provenance('    php: "8.3"'),
           "services:",
           "  appserver:",
@@ -335,7 +332,6 @@ describe("recipe option expressions in a loaded Landofile", () => {
       {
         ".lando.yml": [
           "name: recipeapp",
-          "runtime: 4",
           provenance('    php: "8.3"'),
           "services:",
           "  appserver:",
@@ -364,7 +360,7 @@ describe("recipe option expressions in a loaded Landofile", () => {
       {
         ".lando.yml": [
           "name: recipeapp",
-          "runtime: 4",
+          'lando: "^4"',
           "services:",
           "  appserver:",
           '    type: "php:{{ recipe.php }}"',
@@ -393,7 +389,6 @@ describe("recipe option expressions in a loaded Landofile", () => {
         {
           ".lando.yml": [
             "name: recipeapp",
-            "runtime: 4",
             provenance(['    php: "8.3"', '    note: "{{ env.LANDO_SHOULD_STAY }}"'].join("\n")),
             "services:",
             "  appserver:",
@@ -423,7 +418,6 @@ describe("env expressions in a loaded Landofile", () => {
         {
           ".lando.yml": [
             "name: envapp",
-            "runtime: 4",
             "services:",
             "  web:",
             "    image: \"node:{{ default(env.LANDO_NODE_VERSION, 'lts') }}\"",
@@ -448,7 +442,6 @@ describe("env expressions in a loaded Landofile", () => {
         {
           ".lando.yml": [
             "name: envapp",
-            "runtime: 4",
             "services:",
             "  web:",
             "    image: \"node:{{ default(env.LANDO_NODE_VERSION, 'lts') }}\"",
@@ -477,7 +470,6 @@ describe("env expressions in a loaded Landofile", () => {
         {
           ".lando.yml": [
             "name: envapp",
-            "runtime: 4",
             "services:",
             "  web:",
             '    image: "node:{{ env.LANDO_MISSING_FIXTURE }}"',
@@ -504,14 +496,9 @@ describe("env expressions in a loaded Landofile", () => {
   test("fails closed when a pure helper exceeds the load-time budget", async () => {
     await withApp(
       {
-        ".lando.yml": [
-          "name: envapp",
-          "runtime: 4",
-          "services:",
-          "  web:",
-          '    image: "{{ range(0, 50000) }}"',
-          "",
-        ].join("\n"),
+        ".lando.yml": ["name: envapp", "services:", "  web:", '    image: "{{ range(0, 50000) }}"', ""].join(
+          "\n",
+        ),
       },
       async (appRoot) => {
         // When
@@ -538,7 +525,6 @@ describe("mixed recipe and env expressions in one Landofile", () => {
         {
           ".lando.yml": [
             "name: recipeapp",
-            "runtime: 4",
             provenance(['    node: "22"', '    framework: "express"'].join("\n")),
             "services:",
             "  web:",
@@ -573,7 +559,6 @@ describe("mixed recipe and env expressions in one Landofile", () => {
         {
           ".lando.yml": [
             "name: recipeapp",
-            "runtime: 4",
             provenance('    php: "8.3"'),
             "services:",
             "  appserver:",
@@ -614,7 +599,6 @@ describe("shell parameter text alongside deferred-scope expressions", () => {
   const withTooling = (cmd: string, options: string) =>
     [
       "name: recipeapp",
-      "runtime: 4",
       provenance(options),
       "services:",
       "  appserver:",
@@ -731,7 +715,6 @@ describe("braced shell forms stay unsupported on the load path", () => {
   const landofile = (value: string, extra: ReadonlyArray<string> = []) =>
     [
       "name: recipeapp",
-      "runtime: 4",
       provenance('    php: "8.3"'),
       "services:",
       "  appserver:",

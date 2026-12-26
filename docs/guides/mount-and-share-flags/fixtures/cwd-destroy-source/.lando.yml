@@ -1,5 +1,4 @@
 name: cwd-destroy-source
-runtime: 4
 router:
   enabled: false
 services:

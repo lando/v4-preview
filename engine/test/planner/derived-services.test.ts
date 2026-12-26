@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { COMMAND_SUPERVISION_EXTENSION_KEY } from "@lando/container-runtime/command-supervision";
@@ -17,7 +17,7 @@ import {
 import { TestFileSyncEngine, TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Layer, Result } from "effect";
 import { selectRebuildPlan } from "../../src/operations/service-selection.ts";
-import { serviceFeatureBuildSteps, serviceFeatureExtension } from "../../src/planner/extensions.ts";
+import { serviceFeatureBuildSteps } from "../../src/planner/extensions.ts";
 import * as Registry from "../../src/plugins/registry.ts";
 import { buildKeyForService } from "../../src/services/build-key.ts";
 import * as FileSystem from "../../src/services/file-system.ts";
@@ -104,10 +104,9 @@ test("a worker derived from PHP with a public webroot runs from the app mount", 
   expect(String(app.services[worker]?.documentRoot)).toBe("/app/public");
 });
 
-test("reuses finalized ownership, log-redirect and config build inputs without following source logs", async () => {
+test("reuses finalized ownership, log-redirect build inputs without following source logs", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-derived-build-"));
   try {
-    await writeFile(join(root, "server.conf"), "demo config\n");
     const document = {
       name: "derived",
       services: {
@@ -117,7 +116,6 @@ test("reuses finalized ownership, log-redirect and config build inputs without f
           projectUser: "nginx",
           home: { path: "/home/nginx" },
           appMount: { target: "/app", excludes: ["vendor"] },
-          config: { server: "server.conf" },
         },
         worker: { from: "web", command: ["/app/jobs"] },
       },
@@ -149,9 +147,6 @@ test("reuses finalized ownership, log-redirect and config build inputs without f
     expect(serviceFeatureBuildSteps(derived.extensions)).toEqual(
       steps.filter(({ phase }) => phase !== "app"),
     );
-    expect(serviceFeatureExtension(derived.extensions)?.configSources).toEqual([
-      expect.objectContaining({ key: "server", authored: "server.conf", digest: expect.any(String) }),
-    ]);
     const volumes = derived.mounts.filter(({ type }) => type === "volume");
     expect(volumes).toEqual(source.mounts.filter(({ type }) => type === "volume"));
     expect(volumes.find(({ target }) => target === "/app/vendor")).toMatchObject({

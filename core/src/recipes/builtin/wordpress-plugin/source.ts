@@ -75,7 +75,7 @@ export const source = {
     composer: composerOption,
   },
   config: {
-    runtime: 4,
+    lando: "^4",
     primary: "appserver",
     // Every start, restart, and rebuild brings the site in line; an unchanged one costs no WP-CLI call.
     events: { "post-start": [{ task: "wordpress-plugin-sync" }] },

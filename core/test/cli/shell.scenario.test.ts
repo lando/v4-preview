@@ -1064,7 +1064,7 @@ describe("lando shell — CLI argv parsing", () => {
   const withTempApp = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
     const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-shell-argv-")));
     try {
-      await writeFile(join(dir, ".lando.yml"), "name: shell-argv\nruntime: 4\n");
+      await writeFile(join(dir, ".lando.yml"), "name: shell-argv\n");
       return await run(dir);
     } finally {
       await rm(dir, { recursive: true, force: true });

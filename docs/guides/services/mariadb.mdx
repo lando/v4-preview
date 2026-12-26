@@ -209,13 +209,13 @@ Lando doesn't know which options your MariaDB version has. If the server doesn't
 
 ## Use a whole option file
 
-Keep `cnf:` for individual server options. Set `config.server` to an app-relative file when you already have a `my.cnf`, or need sections other than `[mysqld]`:
+Keep `cnf:` for individual server options. Set `configFiles.server` to an app-relative file when you already have a `my.cnf`, or need sections other than `[mysqld]`:
 
 ```yaml
 services:
   db:
     type: mariadb
-    config:
+    configFiles:
       server: ./config/my.cnf
 ```
 
@@ -227,7 +227,7 @@ Lando's generated launcher gives the planned port, `port:` or the default, prece
 
 ## Add daemon flags
 
-[`extraArgs:`](./extra-args.mdx) appends flags to the server's command line without replacing Lando's launcher. A flag wins over the same option in `cnf:` and in `config.server`, so prefer `cnf:` for settings and keep `extraArgs:` for a flag that has to win:
+[`extraArgs:`](./extra-args.mdx) appends flags to the server's command line without replacing Lando's launcher. A flag wins over the same option in `cnf:` and in `configFiles.server`, so prefer `cnf:` for settings and keep `extraArgs:` for a flag that has to win:
 
 ```yaml
 services:
@@ -237,10 +237,10 @@ services:
       - --max-connections=77
 ```
 
-Lando keeps the planned port and any `config.server` handling, then appends
-your list. Set `port:` or `config.server` rather than passing `--port`, `-P`,
+Lando keeps the planned port and any `configFiles.server` handling, then appends
+your list. Set `port:` or `configFiles.server` rather than passing `--port`, `-P`,
 or `--defaults-*`. `--datadir` is also reserved: keep the default data directory
-or use `command:` for a custom launcher. With `config.server`, Lando still
+or use `command:` for a custom launcher. With `configFiles.server`, Lando still
 reads the database version from `/var/lib/mysql`, the default data directory.
 Images other than the official `mariadb` one and Compose builds reject `extraArgs:`.
 
@@ -249,7 +249,7 @@ Images other than the official `mariadb` one and Compose builds reject `extraArg
 When more than one place sets an option, the later one in this list wins:
 
 1. The image's own defaults.
-2. Your `config.server` file.
+2. Your `configFiles.server` file.
 3. `cnf:`, which Lando mounts read-only at `/etc/mysql/conf.d/zz-lando-settings.cnf`.
 4. The port Lando's launcher passes.
 5. `extraArgs:`.
@@ -342,7 +342,7 @@ Changing the MariaDB version keeps the data volume. Lando sets `MARIADB_AUTO_UPG
 
 On later starts with the same version, the image skips the upgrade. To stop the image from running `mariadb-upgrade` automatically, override Lando's default with `MARIADB_AUTO_UPGRADE: "0"` under the service's `environment:`. If you run `lando start --format=json` for the upgrade, the final result's `dataVersionChanges[0].restorePoint` identifies the snapshot. The transition itself doesn't prove that the image rewrote any files. An unchanged version record doesn't prove a downgrade is safe.
 
-Lando reads the server version from the image it pulled, not from the tag. A tag that names no version, such as `image: mariadb:latest` or `mariadb:lts`, gets the same check and the same restore point. So does a digest, or a copy of the image on your registry mirror. The version comes from the image's `MARIADB_VERSION` variable, which the official image sets. If an image doesn't set it, Lando can't compare the image with your data: it warns with `LANDO_DATABASE_VERSION_UNVERIFIED`, saves no restore point, and starts the service. An image you build from a Dockerfile based on the official image gets the same restore point: Lando reads the version once the image is built.
+Lando reads the server version from the image it pulled, not from the tag. A tag that names no version, such as `image: mariadb:latest` or `mariadb:lts`, gets the same check and the same restore point. So does a digest, or a copy of the image on your registry mirror. The version comes from the image's `MARIADB_VERSION` variable, which the official image sets. If an image doesn't set it, Lando can't compare the image with your data: it warns with `LANDO_DATABASE_VERSION_UNVERIFIED`, saves no restore point, and starts the service. An image you build from a Dockerfile based on the official image gets the same restore point: Lando reads the version once the image is built, before it stops the database.
 
 Use `--no-snapshot` only if you have another backup or accept upgrading without one. Automatic retention leaves [upgrade restore points](../tooling/db-import-export.mdx#restore-points-before-version-upgrades) in place. Use `lando db:snapshots:prune --recovery` to remove them.
 

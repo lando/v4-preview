@@ -7,7 +7,7 @@ tags: [docs, postgres, service, database]
 
 # Add PostgreSQL
 
-Add `type: postgres` under `services` in `.lando.yml`. Lando pulls `postgres:16` and listens on `5432`:
+Add `type: postgres` under `services` in `.lando.yml`. Lando pulls `postgres:18` and listens on `5432`:
 
 ```yaml
 name: postgres-demo
@@ -211,7 +211,7 @@ A `.lando.local.yml` that sets `conf:` changes the settings it names and keeps t
 
 | You wrote | What happens |
 | --- | --- |
-| `port`, `config_file`, `data_directory`, `listen_addresses`, `unix_socket_directories`, `hba_file`, or `ident_file` | Error. Lando manages these. Set `port:` on the service to move the listener and `config.server` to load your own file. |
+| `port`, `config_file`, `data_directory`, `listen_addresses`, `unix_socket_directories`, `hba_file`, or `ident_file` | Error. Lando manages these. Set `port:` on the service to move the listener and `configFiles.server` to load your own file. |
 | One setting in two letter cases, such as `TimeZone` and `timezone` | Error. The server ignores letter case, so only one would apply. Keep one spelling in every Landofile layer. |
 | A list, or a map such as `auto_explain:` with settings under it | Error. Write a list as one comma-separated value, and an extension's setting as one dotted key. |
 | `conf:` together with `command:` or `entrypoint:` | Error. Your command starts the server, so pass each setting there as `-c name=value`. |
@@ -223,7 +223,7 @@ Lando doesn't know which settings your PostgreSQL version has. If the server doe
 FATAL:  unrecognized configuration parameter "max_conections"
 ```
 
-Correct the setting and run the command again. An existing database keeps its data. On a new database, Lando has the server check its settings from `conf:`, `config.server`, and `extraArgs:` before it creates the data directory. That adds about two seconds to that database's first start.
+Correct the setting and run the command again. An existing database keeps its data. On a new database, Lando has the server check its settings from `conf:`, `configFiles.server`, and `extraArgs:` before it creates the data directory. That adds about two seconds to that database's first start.
 
   <Scenario id="conf-mistakes" render={false} reason="Lint refuses a setting Lando manages, one setting in two letter cases, conf beside an authored command, and cnf on PostgreSQL">
     <Step name="managed-setting">
@@ -253,13 +253,13 @@ Correct the setting and run the command again. An existing database keeps its da
 
 ## Use a whole postgresql.conf
 
-Keep `conf:` for individual settings. Set `config.server` to an app-relative file when you already have a `postgresql.conf`:
+Keep `conf:` for individual settings. Set `configFiles.server` to an app-relative file when you already have a `postgresql.conf`:
 
 ```yaml
 services:
   db:
     type: postgres
-    config:
+    configFiles:
       server: ./config/postgresql.conf
 ```
 
@@ -271,7 +271,7 @@ The path has to stay inside the app root. Absolute paths, paths that climb out o
 
 Lando replaces the image's file with yours, so set `listen_addresses = '*'` in it. Without that line, the server accepts connections only from inside its own container.
 
-With `config.server`, Lando still reads the database version from the default data directory, `/var/lib/postgresql/data`.
+With `configFiles.server`, Lando still reads the database version from the default data directory, `/var/lib/postgresql/data`.
 
 If you also set `command:` or `entrypoint:` on the service, yours wins. Lando won't append the `-c config_file=...` flag to a command you wrote yourself, so pass it in your own command if you still want the file loaded.
 
@@ -288,13 +288,13 @@ services:
       - "2"
 ```
 
-Set `port:` or `config.server` rather than passing `-p`, `-c port=...`, or `-c config_file=...`. `-D` and `-c data_directory=...` are also reserved: keep the default data directory or use `command:` for a custom launcher. `extraArgs:` works with the same images as `conf:`.
+Set `port:` or `configFiles.server` rather than passing `-p`, `-c port=...`, or `-c config_file=...`. `-D` and `-c data_directory=...` are also reserved: keep the default data directory or use `command:` for a custom launcher. `extraArgs:` works with the same images as `conf:`.
 
 ## Know which setting wins
 
 When more than one place sets a setting, the later one in this list wins:
 
-1. The image's own defaults, or your `config.server` file in their place.
+1. The image's own defaults, or your `configFiles.server` file in their place.
 2. A setting you saved with `ALTER SYSTEM`.
 3. `conf:`.
 4. The port Lando passes.
@@ -311,7 +311,7 @@ services:
     port: 5433
 ```
 
-Other services then connect to `db:5433`, and a `{{ services.db.port }}` expression in their config follows along. Lando sets `PGPORT` from `port:`. An authored `PGPORT` must match the planned port, or planning fails; `lando app:config:lint` reports the mismatch at `services.db.environment.PGPORT` with the `port:` value to set. With `config.server`, Lando pins `port:` or the default on its command line.
+Other services then connect to `db:5433`, and a `{{ services.db.port }}` expression in their config follows along. Lando sets `PGPORT` from `port:`. An authored `PGPORT` must match the planned port, or planning fails; `lando app:config:lint` reports the mismatch at `services.db.environment.PGPORT` with the `port:` value to set. With `configFiles.server`, Lando pins `port:` or the default on its command line.
 
 The service also exposes `LANDO_DB_PORT=5433`. The `psql` task and `lando db:*` commands pass the planned port explicitly, including for local socket connections. If you replace `command:` or `entrypoint:`, pass `-p "{{ service.port }}"` to `postgres`, including when you load your own config file. The [port expression](../landofile/expressions.mdx#your-services-own-port) supplies the value, not the flag.
 
@@ -345,7 +345,7 @@ If start warns that it couldn't update the credentials, follow [Keep database cr
 
 ## Pin a version
 
-Put the major in `type:` when `16` isn't the one you want. Lando ships Postgres 15, 16, 17, 18, and 19:
+A plain `type: postgres` runs PostgreSQL 18. Put the major in `type:` to choose another one or to stay on one. Lando ships Postgres 15, 16, 17, 18, and 19:
 
 ```yaml fixture="postgres-19/.lando.yml"
 name: postgres-19
@@ -353,6 +353,8 @@ services:
   db:
     type: postgres:19
 ```
+
+Without a version, your app follows Lando's default. When a new Lando release changes that default, the next `lando start` moves your data to the new major, the same way as [a version you change yourself](#change-versions). Earlier Lando 4 previews used 16. To keep an app on that version, set `type: postgres:16`.
 
 Any other version fails when Lando plans the app, before anything starts. Every major, including 18 and 19, keeps its data in the service's own `lando-<data-name>--<service>--postgresql-data` volume. That name follows the folder's data name across renames.
 
@@ -393,7 +395,7 @@ For vector search on Postgres 18, [use a pgvector image](./postgres-pgvector.mdx
 Set the newer version and start the app. Lando moves the data to it:
 
 ```sh
-lando app:config:set services.db.type postgres:17
+lando app:config:set services.db.type postgres:19
 lando start
 lando psql -c 'SHOW server_version;'
 ```
@@ -404,30 +406,38 @@ Lando gets the old version's image while the database still runs. Then it stops 
 
 Databases, roles and their passwords, grants, large objects, extensions, and locales come across. So do settings you saved with `ALTER SYSTEM` or wrote into `postgresql.conf` in the data directory, `pg_hba.conf`, and `pg_ident.conf`. Each extension arrives at the version the new image ships. Databases that use TimescaleDB or logical replication move too. When the move leaves something out, a `LANDO_DATABASE_MIGRATION_NOTES` warning names it and says what to do: a setting the new version no longer has, a replication slot, a subscription that arrives turned off, or a file of your own in the data directory that is larger than 256 KB.
 
-You can change the service's settings in the same edit. Both servers get what `conf:`, `extraArgs:`, `command:`, `entrypoint:`, and your configuration file give the service, whether that file comes from `config.server` or from a `config_file` setting that points into a directory you mount, so a library in `shared_preload_libraries` is loaded for the move. A setting only the new version knows doesn't stop Lando from reading the old data. A setting the new version rejects stops the move with the [`new-server`](#fix-a-move-lando-refuses) reason.
+You can change the service's settings in the same edit. Both servers get what `conf:`, `extraArgs:`, `command:`, `entrypoint:`, and your configuration file give the service, whether that file comes from `configFiles.server` or from a `config_file` setting that points into a directory you mount, so a library in `shared_preload_libraries` is loaded for the move. A setting only the new version knows doesn't stop Lando from reading the old data. A setting the new version rejects stops the move with the [`new-server`](#fix-a-move-lando-refuses) reason.
 
 You can skip versions, such as 15 to 19 in one step, and change between the Debian and Alpine images. The new server builds its copy of the data next to the old one, inside the same volume. While it loads, that copy needs free disk space of up to about one and a half times the size of the data. The restore point needs up to the size of the data on top. `lando start --no-snapshot` skips the restore point, so use it only if you have another backup.
 
-Lando reads the version from the image it pulled, not from the tag, and compares it with the version recorded in the data. `image: postgres:latest`, an Alpine tag, a digest, a copy on your registry mirror, and `pgvector/pgvector:pg18` all work. So does an image you build from a Dockerfile based on the official image: Lando reads its version after the build. Settings that exist only in that Dockerfile's `CMD` aren't used for the move. The database can be stopped, or its container gone after `lando destroy --keep-data`.
+Lando reads the version from the image it pulled, not from the tag, and compares it with the version recorded in the data. `image: postgres:latest`, an Alpine tag, a digest, a copy on your registry mirror, and `pgvector/pgvector:pg18` all work. So does an image you build from a Dockerfile based on the official image: Lando reads its version after the build, before it stops the database. Settings that exist only in that Dockerfile's `CMD` aren't used for the move. The database can be stopped, or its container gone after `lando destroy --keep-data`.
 
 If you run `lando start --format=json`, the final result's `dataVersionChanges[0]` names the service, the versions it moved `from` and `to`, and the `restorePoint`. [Restore points before version upgrades](../tooling/db-import-export.mdx#restore-points-before-version-upgrades) covers listing and pruning them.
 
   <Scenario id="change-major" layer="e2e" timeout={600000} render>
-    <Hidden reason="Start the stock PostgreSQL 16 service with a row, a role, and a saved setting to carry across">
+    <Hidden reason="Start on PostgreSQL 16 with a row, a role, and a saved setting to carry across">
       <Step name="seed">
         <UseFixture name="postgres-demo" />
+        <Run command="lando app:config:set services.db.type postgres:16" />
         <Run command="lando start" />
         <Run command={`lando psql -c "CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('still here');"`} />
         <Run command={`lando psql -c "CREATE ROLE reporter LOGIN PASSWORD 'report-pass'; GRANT SELECT ON notes TO reporter;"`} />
         <Run command={`lando psql -c "ALTER SYSTEM SET work_mem = '9MB';"`} />
       </Step>
     </Hidden>
+    <Hidden reason="An app with no version, whose data an older default wrote, moves to today's default on its next start">
+      <Step name="follow-the-default">
+        <Run command="lando app:config:set services.db.type postgres" />
+        <Verify command="lando start --format=json" expect={{ stdout: { regex: '"dataVersionChanges":\\[\\{"service":"db","from":"16","to":"18","restorePoint":"[a-f0-9-]{36}"\\}\\]' } }} />
+        <Verify command="lando psql -tA -c 'SELECT body FROM notes'" expect={{ stdout: { regex: "^still here\\s*$" } }} />
+      </Step>
+    </Hidden>
     <Step name="change-version">
-      <Run command="lando app:config:set services.db.type postgres:17" />
+      <Run command="lando app:config:set services.db.type postgres:19" />
       <Run command="lando start" />
-      <Verify command="lando psql -c 'SHOW server_version;'" expect={{ stdout: { regex: "\\b17[.]" } }} />
+      <Verify command="lando psql -c 'SHOW server_version;'" expect={{ stdout: { regex: "\\b19[.]" } }} />
     </Step>
-    <Hidden reason="The row, the role with its password and grant, and the saved setting arrived on 17, and the move left an upgrade restore point">
+    <Hidden reason="The row, the role with its password and grant, and the saved setting arrived on 19, and the move left an upgrade restore point">
       <Step name="carried-across">
         <Verify command="lando psql -tA -c 'SELECT body FROM notes'" expect={{ stdout: { regex: "^still here\\s*$" } }} />
         <Verify command="lando psql -tA -c 'SHOW work_mem'" expect={{ stdout: { regex: "^9MB\\s*$" } }} />
@@ -442,6 +452,7 @@ If you run `lando start --format=json`, the final result's `dataVersionChanges[0
   <Scenario id="go-back-and-refusal" layer="e2e" timeout={900000} render={false} reason="A move to postgres:17 is reported in dataVersionChanges, start --restore-point goes back to 16, an extension that 17 lacks and a setting that 17 rejects each stop the move with 16 still answering, a setting only 17 knows moves with the data, and the export, reset, and import fallback loads into 17">
     <Step name="move">
       <UseFixture name="postgres-demo" />
+      <Run command="lando app:config:set services.db.type postgres:16" />
       <Run command="lando start" />
       <Run command={`lando psql -c "CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('still here');"`} />
       <Run command="lando app:config:set services.db.type postgres:17" />
@@ -501,11 +512,11 @@ If you run `lando start --format=json`, the final result's `dataVersionChanges[0
 Set the old version and start the app:
 
 ```sh
-lando app:config:set services.db.type postgres:16
+lando app:config:set services.db.type postgres:18
 lando start
 ```
 
-PostgreSQL 16 can't open the 17 data, so Lando offers the restore point it saved before the move and asks whether to go back to it. Answer `y`. Lando restores the point, saves the 17 data as an undo point, and starts the app on 16. Rows you added after the move are gone from the running database. They stay in the undo point, and the output prints its ID with the commands that return to it.
+PostgreSQL 18 can't open the 19 data, so Lando offers the restore point it saved before the move and asks whether to go back to it. Answer `y`. Lando restores the point, saves the 19 data as an undo point, and starts the app on 18. Rows you added after the move are gone from the running database. They stay in the undo point, and the output prints its ID with the commands that return to it.
 
 If you answer `n`, nothing changes and the start fails with `ServiceDataVersionError`. To keep the newer data, set the newer `type:` or `image:` again and run `lando start`.
 
@@ -545,7 +556,7 @@ When Lando can't move the data, the command fails with `ServiceDataMigrationErro
 For the refusals that point here, export on the old version and import on the new one. The reset in step 3 deletes everything in `db`'s data volume without a snapshot, so check the export before you run it. Other services keep their data.
 
 1. On the old version, export the database: `lando db:export dump.sql.gz --service db`
-2. Change `type:` to the version you want: `lando app:config:set services.db.type postgres:17`
+2. Change `type:` to the version you want: `lando app:config:set services.db.type postgres:19`
 3. Reset `db` and start it on a fresh data volume: `lando storage:reset -s db -y`
 4. Load the export: `lando db:import dump.sql.gz --service db --yes`
 

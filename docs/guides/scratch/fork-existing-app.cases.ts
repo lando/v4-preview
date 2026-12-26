@@ -34,7 +34,6 @@ const refusesAccess = (stdout: string) => expect(stdout).toContain("HostApproval
 const typeScriptApp = (shared: string) =>
   `export default {
   name: "trusted-fork",
-  runtime: 4,
   router: { enabled: false },
   services: {
     web: {
@@ -64,7 +63,6 @@ export const cases: readonly GuideCase[] = [
           await Bun.write(
             landofile,
             `name: fork-approval
-runtime: 4
 router:
   enabled: false
 services:
@@ -168,7 +166,6 @@ services:
           Bun.write(
             join(app, ".lando.yml"),
             `name: trusted-git-fork
-runtime: 4
 includes:
   - source: git@git.invalid:team/private.git
     path: services.yml

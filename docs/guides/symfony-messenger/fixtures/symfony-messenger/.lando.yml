@@ -1,22 +1,22 @@
 # yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json
+lando: "^4"
 name: symfony-messenger
 primary: appserver
 recipe:
   id: symfony
   options:
     composer: "2"
-    database: postgres:16
+    database: postgres:18
     php: "8.4"
     redis: false
     webroot: public
   producer:
-    contentDigest: sha256:1e484ca2e139053da24261ccd260d3194b87ae51beb9150d1fcf9dacc7d36249
+    contentDigest: sha256:370fd5ede93f0ed28243ce3ebb3b5aafed95f7df8de85101bf7d66a8b2b81b14
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-symfony"
     recipeId: symfony
     sourceKind: bundled
   version: 0.1.0
-runtime: 4
 services:
   appserver:
     allowOverride: true

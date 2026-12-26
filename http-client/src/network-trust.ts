@@ -122,36 +122,38 @@ export const resolveServiceInherit = (...layers: ReadonlyArray<ServiceInheritDef
 export type SystemCaProvider = () => ReadonlyArray<string>;
 
 /**
- * Reads the runtime's default CA store once and caches it. On Windows, Bun's
- * default store omits roots installed in the Windows certificate store (such as
- * mkcert's local root), so include the system store explicitly.
+ * Whether Bun's default CA store leaves out roots this computer trusts. It never reads the macOS
+ * Keychain or the Windows certificate store. On Linux it reads OpenSSL's certificate paths, which
+ * hold exactly what the distribution trusts; its "system" list can add CAs that were turned off.
  */
+export const defaultStoreOmitsHostRoots = (platform: string = process.platform): boolean =>
+  platform === "darwin" || platform === "win32";
+
+export const readHostCaPems = (
+  platform: string = process.platform,
+  read: (store: "default" | "system") => ReadonlyArray<string> = tls.getCACertificates,
+): ReadonlyArray<string> =>
+  defaultStoreOmitsHostRoots(platform)
+    ? [...new Set([...read("default"), ...read("system")])]
+    : read("default");
+
+/** The roots this computer trusts, read once per process. */
 export const defaultSystemCaPems: SystemCaProvider = (() => {
   let cached: ReadonlyArray<string> | undefined;
   return () => {
-    if (cached !== undefined) return cached;
-    const tlsWithDefault = tls as typeof tls & {
-      getCACertificates?: (type?: "default" | "system") => ReadonlyArray<string>;
-    };
-    const defaults =
-      typeof tlsWithDefault.getCACertificates === "function"
-        ? [...tlsWithDefault.getCACertificates("default")]
-        : [...tls.rootCertificates];
-    cached =
-      process.platform === "win32" && typeof tlsWithDefault.getCACertificates === "function"
-        ? [...new Set([...defaults, ...tlsWithDefault.getCACertificates("system")])]
-        : defaults;
+    cached ??= readHostCaPems();
     return cached;
   };
 })();
 
-/** Bun needs Windows host roots passed as explicit TLS CAs, even for bare fetch. */
-export const withWindowsHostTrust = (
+/** Passes the host's roots as explicit TLS CAs where Bun's default store leaves some out. */
+export const withHostTrust = (
   trust: ResolvedNetworkTrust | undefined,
   hostCaPems: ReadonlyArray<string>,
   platform: string = process.platform,
 ): ResolvedNetworkTrust | undefined => {
-  if (platform !== "win32" || trust?.trustHost === false || hostCaPems.length === 0) return trust;
+  if (!defaultStoreOmitsHostRoots(platform) || trust?.trustHost === false || hostCaPems.length === 0)
+    return trust;
   return {
     proxy: trust?.proxy ?? { noProxy: [] },
     caPems: [...hostCaPems, ...(trust?.caPems ?? [])],

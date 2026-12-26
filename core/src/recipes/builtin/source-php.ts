@@ -1,4 +1,5 @@
 import type { RecipeConfigLayer, RecipeSourceOption } from "@lando/sdk/schema";
+import { drupalDatabases } from "./drupal-majors.ts";
 import { defaultRoutes } from "./source-web.ts";
 
 export const phpOption = {
@@ -71,7 +72,7 @@ export const drupalOptions = {
     prompt: { message: "Web server" },
   },
   database: {
-    type: { kind: "enum", values: ["mariadb:11.4", "mysql:8.0", "postgres:16", "postgres:18"] },
+    type: { kind: "enum", values: drupalDatabases },
     default: "mariadb:11.4",
     prompt: { message: "Database" },
   },

@@ -196,8 +196,8 @@ const eventStepSites = (
 ): { readonly field: string; readonly related: readonly ValidationIssuePath[] } => {
   const task = (name: string) => (Object.hasOwn(tasks, name) ? [["tooling", name]] : []);
   if ("task" in step && step.task !== undefined) return { field: "task", related: task(step.task) };
-  if ("command" in step && step.command !== undefined)
-    return { field: "command", related: task(step.command.replace(/^app:/u, "")) };
+  if ("lando" in step && step.lando !== undefined)
+    return { field: "lando", related: task(step.lando.replace(/^app:/u, "")) };
   return { field: "cmd" in step && step.cmd !== undefined ? "cmd" : "defer", related: [] };
 };
 

@@ -1,7 +1,10 @@
 import type { Lando3ServiceFacts, Lando3TranslatorPorts } from "./contract.ts";
 
+/** A slot of a Lando 4 service's `configFiles`. */
+export type ConfigFileSlot = "server" | "dir" | "php";
+
 export interface CatalogEntry {
-  readonly configKeys?: Readonly<Record<string, "server" | "dir" | "drop">>;
+  readonly configKeys?: Readonly<Record<string, ConfigFileSlot | "drop">>;
   readonly configMounts?: Readonly<Record<string, string>>;
   /** The version the Lando 3 plugin used when the Landofile named none. */
   readonly lando3Default?: string;
@@ -14,7 +17,7 @@ export interface CatalogEntry {
 }
 
 export const CATALOG: Readonly<Record<string, CatalogEntry>> = {
-  php: { lando3Default: "7.4" },
+  php: { configKeys: { php: "php" }, lando3Default: "7.4" },
   node: { lando3Default: "14", isServer: true },
   mysql: { configKeys: { database: "server" }, lando3Default: "5.7" },
   mariadb: { configKeys: { database: "server" }, lando3Default: "10.3" },
@@ -91,6 +94,11 @@ export const catalogTypeId = (legacyId: string): string => {
 /** The catalog name of a service's type, without its version. */
 export const typeId = (type: unknown): string =>
   typeof type === "string" ? catalogTypeId(type.split(":")[0] ?? type) : "";
+
+/** Whether a service of the type reads this slot of `configFiles`. */
+export const readsConfigFile = (id: string, slot: string): boolean =>
+  Object.hasOwn(CATALOG, id) &&
+  Object.values(CATALOG[id]?.configKeys ?? {}).some((target) => target === slot);
 
 /** Whether the type runs the app's own server, which Lando 3 reached on port 80. */
 export const isServer = (type: unknown): boolean => {

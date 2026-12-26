@@ -170,7 +170,7 @@ describe("lintLandofile", () => {
 
   test("lint stays invalid when a canonical value masks an invalid lower-layer value", async () => {
     await writeFile(join(dir, ".lando.base.yml"), "name: layered-app\nruntime: true\n", "utf8");
-    await write("runtime: 4\n");
+    await write("lando: ^4\n");
 
     const exit = await lint(dir);
 
@@ -243,12 +243,11 @@ describe("lintLandofile", () => {
     }
   });
 
-  test("top-level Compose subset keys lint clean while version is accepted as deprecated", async () => {
+  test("top-level Compose subset keys lint clean", async () => {
     await writeFile(join(dir, "compose.yml"), "services:\n  worker:\n    image: busybox\n");
     await write(
       [
         "name: myapp",
-        'version: "3.9"',
         "services:",
         "  web:",
         "    image: node:20",
@@ -432,12 +431,12 @@ describe("lintLandofile", () => {
   });
 
   test("a wrong-typed value is reported as a violation with a path", async () => {
-    await write("name: myapp\nruntime: 3\n");
+    await write("name: myapp\nprovider: 3\n");
     const exit = await lint(dir);
     expect(Exit.isSuccess(exit)).toBe(true);
     if (Exit.isSuccess(exit)) {
       expect(exit.value.valid).toBe(false);
-      expect(exit.value.violations.some((v) => v.path.includes("runtime"))).toBe(true);
+      expect(exit.value.violations.some((v) => v.path.includes("provider"))).toBe(true);
     }
   });
 

@@ -28,7 +28,7 @@ export const source = {
     php: phpOption,
     database: {
       type: { kind: "enum", values: [...postgresDatabases, ...mariaDatabases, ...mysqlDatabases] },
-      default: "postgres:16",
+      default: "postgres:18",
       prompt: { message: "Database" },
     },
     composer: composerOption,
@@ -36,7 +36,7 @@ export const source = {
     redis: redisOption,
   },
   config: {
-    runtime: 4,
+    lando: "^4",
     primary: "appserver",
     services: {
       appserver: {

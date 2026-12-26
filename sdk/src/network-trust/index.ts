@@ -17,6 +17,7 @@ import type { OutboundProxyConfig, OutboundRedirectsConfig, TlsConfig } from "..
 import { matchesIpPattern } from "./ip-match.ts";
 
 export { type IpAddressClass, classifyIpLiteral, isLexicalLoopbackHost } from "./ip-match.ts";
+export { parseProxyUrl, proxyUrlWithHost } from "./proxy-url.ts";
 
 /** Already-resolved, already-loaded outbound network trust applied to a fetch. */
 export interface ResolvedNetworkTrust {
@@ -151,7 +152,8 @@ const splitNoProxy = (value: string | undefined): ReadonlyArray<string> =>
         .map((item) => item.trim())
         .filter((item) => item.length > 0);
 
-const configProxyHasExplicitValue = (candidate: OutboundProxyConfig | undefined): boolean => {
+/** Whether `outboundProxy` in Lando config decides the proxy, so the environment does not. */
+export const hasConfiguredProxy = (candidate: OutboundProxyConfig | undefined): boolean => {
   if (candidate === undefined) return false;
   return (
     candidate.http === null ||
@@ -203,7 +205,7 @@ export const resolveNetworkTrustPlan = (
 ): NetworkTrustPlan => {
   const { outboundProxy, outboundRedirects } = config;
   const ca = config.tls?.ca;
-  const useConfigProxy = configProxyHasExplicitValue(outboundProxy);
+  const useConfigProxy = hasConfiguredProxy(outboundProxy);
   const http = useConfigProxy
     ? outboundProxy?.http === null
       ? undefined

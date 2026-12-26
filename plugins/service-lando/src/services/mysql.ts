@@ -38,7 +38,7 @@ import {
 } from "./_feature-helpers.ts";
 import { assertListenerConfig, primaryPortSelector, servicePortEndpoints } from "./_port-helpers.ts";
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
-import { addServerConfigMount } from "./_volume-helpers.ts";
+import { addConfigFileMount } from "./_volume-helpers.ts";
 
 export const MYSQL_VERSIONS = ["8.0", "8.4", "9.7"] as const;
 export const MYSQL_ARTIFACTS = {
@@ -61,7 +61,7 @@ export const MYSQL_FEATURE_ID = "service-lando.mysql";
 export const MYSQL_CONFIG_TARGET = PortablePath.make("/etc/mysql/my.cnf");
 // The image client dials this path from /etc/my.cnf. The same AppArmor denial
 // leaves mysqld on its compiled socket, so the launcher Lando owns pins
-// this path unless the author supplied config.server.
+// this path unless the author supplied configFiles.server.
 export const MYSQL_IMAGE_SOCKET = "/var/run/mysqld/mysqld.sock";
 
 /**
@@ -138,7 +138,7 @@ const applyMysqlFeature = (ctx: ServiceFeatureContext): void => {
 
   const knownLauncher = hasKnownLauncher(service, "mysql");
   const processOwned = service.command !== undefined || service.entrypoint !== undefined;
-  const serverConfig = addServerConfigMount(ctx, MYSQL_CONFIG_TARGET);
+  const serverConfig = addConfigFileMount(ctx, "server", MYSQL_CONFIG_TARGET);
   const hasCnf = applyDatabaseCnf(ctx, "mysql");
   const hasExtraArgs = (service.extraArgs?.length ?? 0) > 0;
   // The socket flag keeps the image client's path working when /etc/my.cnf is unreadable.

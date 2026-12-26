@@ -114,7 +114,7 @@ const forbiddenRouteSites = [
     ["events", "post-start", 0, "vars", "site"],
   ],
   [
-    { events: { "post-start": [{ command: "app:info", flags: { site: publicUrl } }] } },
+    { events: { "post-start": [{ lando: "app:info", flags: { site: publicUrl } }] } },
     ["events", "post-start", 0, "flags", "site"],
   ],
   [

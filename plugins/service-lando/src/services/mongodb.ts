@@ -21,7 +21,7 @@ import {
   servicePortEndpoints,
 } from "./_port-helpers.ts";
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
-import { addServerConfigMount } from "./_volume-helpers.ts";
+import { addConfigFileMount } from "./_volume-helpers.ts";
 import { mongodbProbes } from "./mongodb-probes.ts";
 
 export const MONGODB_DEFAULT_VERSION = "7";
@@ -76,7 +76,7 @@ const applyMongodbFeature = (ctx: ServiceFeatureContext): void => {
   });
 
   const custom = !hasKnownLauncher(service, "mongo");
-  const serverConfig = addServerConfigMount(ctx, MONGODB_CONFIG_TARGET);
+  const serverConfig = addConfigFileMount(ctx, "server", MONGODB_CONFIG_TARGET);
   const hasExtraArgs = (service.extraArgs?.length ?? 0) > 0;
   const processOwned = service.command !== undefined || service.entrypoint !== undefined;
   const ownsLauncher =
@@ -91,13 +91,13 @@ const applyMongodbFeature = (ctx: ServiceFeatureContext): void => {
             {
               form: "long",
               name: "config",
-              remediation: "Set config.server instead of --config in extraArgs.",
+              remediation: "Set configFiles.server instead of --config in extraArgs.",
               takesValue: true,
             },
             {
               form: "short",
               name: "f",
-              remediation: "Set config.server instead of -f in extraArgs.",
+              remediation: "Set configFiles.server instead of -f in extraArgs.",
               takesValue: true,
             },
             {
@@ -123,7 +123,7 @@ export const mongodbServiceFeature: ServiceFeatureDefinition = {
   id: MONGODB_FEATURE_ID,
   schema: Schema.Unknown,
   priority: 600,
-  validateEffective: claimsCreds(MONGODB_FEATURE_ID),
+  validateEffective: claimsCreds(MONGODB_FEATURE_ID, "configFiles.server"),
   declareEndpoints: (ctx) =>
     Effect.sync(() => servicePortEndpoints(ctx, { port: connectionFor(ctx).port, protocol: "tcp" })),
   apply: serviceFeatureApply(
@@ -157,7 +157,7 @@ export const mongodbServiceType: ServiceType = {
   plannedPort: selectPort,
   extraArgsRemediation: databaseExtraArgsRemediation(
     "mongo",
-    "Put MongoDB flags in command:, set config.server or port: so Lando owns the launcher, or remove extraArgs.",
+    "Put MongoDB flags in command:, set configFiles.server or port: so Lando owns the launcher, or remove extraArgs.",
   ),
   versions: VERSIONS,
   artifacts: ARTIFACTS,

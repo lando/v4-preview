@@ -20,7 +20,7 @@ const load = (services: Record<string, unknown>, overlay?: Record<string, unknow
 test("composes a worker across layers without copying the parent or consuming its command sites", async () => {
   const result = await Effect.runPromise(
     load(
-      { worker: { from: "web", api: 4, "x-notes": { owner: "jobs" } } },
+      { worker: { from: "web", "x-notes": { owner: "jobs" } } },
       {
         web: { image: "ruby:3.3", environment: { TOKEN: "${secret:WORKER_TOKEN}" } },
         worker: {
@@ -33,7 +33,6 @@ test("composes a worker across layers without copying the parent or consuming it
     ),
   );
   expect(result.document.services).toHaveProperty("worker", {
-    api: 4,
     from: "web",
     command: ["bin/jobs", "{{ service.port }}", ""],
     restart: "on-failure",

@@ -63,7 +63,7 @@ const RUNTIMES = [
 // These commands run inside Linux images, including on Windows hosts.
 describe.skipIf(process.platform === "win32")("Solr generated startup", () => {
   for (const hasConfig of [false, true]) {
-    test.each([...RUNTIMES])(`$runtime core startup (config.dir=${hasConfig})`, async (runtime) => {
+    test.each([...RUNTIMES])(`$runtime core startup (configFiles.dir=${hasConfig})`, async (runtime) => {
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "myapp",
         services: {
@@ -72,7 +72,7 @@ describe.skipIf(process.platform === "win32")("Solr generated startup", () => {
             image: runtime.image,
             port: 18983,
             cores: ["a.b", "second-core"],
-            ...(hasConfig ? { config: { dir: "solr/conf" } } : {}),
+            ...(hasConfig ? { configFiles: { dir: "solr/conf" } } : {}),
           },
         },
       });
