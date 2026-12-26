@@ -1,5 +1,6 @@
 import {
   isLegacyTagged,
+  isMergeDirective,
   isPlainRecord,
   landofileLayerRank,
   mergeLandofiles,
@@ -27,6 +28,7 @@ import { reviewEarlierFiles } from "./earlier-files.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
 import { withoutUnsetSections } from "./empty-sections.ts";
 import {
+  addressesOf,
   followUrl,
   moveToFrontend,
   movedDefaultRoute,
@@ -1182,8 +1184,11 @@ export const lowerServiceViews = (
       );
     const primary = lowerPrimary(primaryClaims, services, report);
     // A recipe may supply the service, so a routed name need not be written here.
-    for (const [name, routes] of ownRoutes) {
-      if (routes === undefined || missing.has(name) || followed.removed.has(name)) continue;
+    for (const name of new Set([...ownRoutes.keys(), ...services.keys()])) {
+      const routes = ownRoutes.get(name);
+      // A changed default address replaces the whole list, so it takes the routes from the files below along.
+      if (routes === undefined && !isMergeDirective(services.get(name)?.routes)) continue;
+      if (missing.has(name) || followed.removed.has(name)) continue;
       const known =
         services.has(name) || inherited?.services.has(name) === true || recipe?.services.has(name);
       if (known === true)
@@ -1196,7 +1201,7 @@ export const lowerServiceViews = (
         makeReport(provenance, undecided)(
           "dropped",
           ["proxy", legacyOf(name)],
-          `proxy.${legacyOf(name)} names a service this app does not define, so its routes lead nowhere.`,
+          `proxy.${legacyOf(name)} names a service this app does not define, so its routes lead nowhere: ${addressesOf(asList(routes))}.`,
           "If the app needs these routes, add them to the routes of the service that serves them.",
         );
     }

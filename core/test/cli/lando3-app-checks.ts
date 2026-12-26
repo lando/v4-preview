@@ -93,7 +93,7 @@ const routesOf = (value: unknown, routes: unknown): unknown => {
   if (!Array.isArray(routes)) return routes;
   const service = mapping(value);
   const { type, port = 80 } = service;
-  const isWeb = /^(?:php|apache|nginx)(?::|$)/u.test(String(type));
+  const isWeb = /^(?:php|apache|nginx|phpmyadmin)(?::|$)/u.test(String(type));
   return routes
     .flatMap((route) => {
       const { scheme = "both", endpoint, ...rest } = mapping(route);
@@ -395,6 +395,11 @@ const hasRoute = (fragment: unknown, written: string, all: readonly string[]): b
     .some((route) => isRoute(written, route, all));
 };
 
+/** A route without its path, and without the port Lando 3 used anyway. */
+const addressOf = (route: string): string => route.replace(/\/.*$/u, "").replace(/:80$/u, "");
+const namedAddresses = (notes: readonly string[]): ReadonlySet<string> =>
+  new Set(notes.flatMap((note) => note.split(/[\s,]+|\.(?=\s|$)/u).map(addressOf)));
+
 /** Routes the app's files list that the converted app doesn't have and no note names. */
 const lostRoutes = (
   files: Readonly<Record<string, unknown>>,
@@ -403,12 +408,9 @@ const lostRoutes = (
 ): readonly string[] => {
   const kept = Object.values(proxyOf(mapping(document).services)).flat();
   const written = writtenRoutes(files);
-  const words = new Set(diagnostics.flatMap(({ message }) => message.split(/[\s,]+|\.(?=\s|$)/u)));
+  const words = namedAddresses(diagnostics.map(({ message }) => message));
   return [...new Set(written)]
-    .filter(
-      (route) =>
-        !kept.some((other) => isRoute(route, other, written)) && !words.has(route.replace(/\/.*$/u, "")),
-    )
+    .filter((route) => !kept.some((other) => isRoute(route, other, written)) && !words.has(addressOf(route)))
     .map((route) => `lost without a note: ${route}`);
 };
 
@@ -636,9 +638,41 @@ const isSameUrl = (values: string): boolean => {
   return left === right;
 };
 
+/** Whether PHP gets one MySQL client, which one conversion writes and Lando 4 picks for the other. */
+const isSameClient = (values: string, ...documents: readonly unknown[]): boolean => {
+  const chosen = documents.map((document) => {
+    const [only, ...others] = Object.values(mapping(mapping(document).services)).flatMap((service) => {
+      const { image, type } = mapping(service);
+      if (!/^mysql(?::|$)/u.test(String(type))) return [];
+      return [/^mysql:(\d+\.\d+)/u.exec(String(image)) ?? /^mysql:(\d+\.\d+)$/u.exec(String(type))];
+    });
+    return others.length > 0 || !only ? undefined : `"mysql:${only[1]}"`;
+  });
+  const written = values.split(" instead of ");
+  return (
+    written.includes("undefined") &&
+    written.every((value, index) =>
+      value === "undefined" ? written.includes(chosen[index] ?? "none") : true,
+    )
+  );
+};
+
+/** Whether the routes are only gone, and notes name the address of each. */
+const areLostWithNotes = (values: string, notes: readonly string[]): boolean => {
+  const named = namedAddresses(notes);
+  return (
+    values.startsWith("undefined instead of ") &&
+    [...values.matchAll(/"hostname\\":\\"([^"\\]+)/gu)].every(([, hostname = ""]) =>
+      [...named].some((address) => address.replace(/:\d+$/u, "") === hostname),
+    )
+  );
+};
+
 /** Whether a note names the setting, or the service or task that has it. */
 const isNamed = (path: string, notes: readonly string[]): boolean => {
   const [section, name, setting] = path.split(".");
+  // Notes name a route by the service that has it now.
+  if (section === "proxy" && isNamed(["services", name, "routes"].join("."), notes)) return true;
   // Lando 3 called a mean app's server appserver.
   if (name === "api" && isNamed([section, "appserver", setting].join("."), notes)) return true;
   // A web server that comes back with another file gets a name of its own.
@@ -736,6 +770,8 @@ export const checkApp = async (
             .filter(
               ([path = "", values = ""]) =>
                 !isNamed(path, notes) &&
+                !(path.startsWith("proxy.") && areLostWithNotes(values, notes)) &&
+                !(path.endsWith(".dbClient") && isSameClient(values, layered.document, whole.document)) &&
                 // Tasks read the URL of the web server that a note says stays or goes.
                 !(notes.some((note) => note.includes("services.appserver-nginx")) && isSameUrl(values)) &&
                 // A step that a file dropped, with a note, needs no PATH.

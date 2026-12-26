@@ -85,7 +85,10 @@ export const addressesOf = (routes: readonly unknown[]): string =>
     ...new Set(
       routes
         .map((route) => mapping(route))
-        .map(({ endpoint, hostname }) => `${hostname}${endpoint === undefined ? "" : `:${endpoint}`}`),
+        .map(
+          ({ endpoint, hostname, pathPrefix = "" }) =>
+            `${hostname}${endpoint === undefined ? "" : `:${endpoint}`}${pathPrefix}`,
+        ),
     ),
   ]);
 

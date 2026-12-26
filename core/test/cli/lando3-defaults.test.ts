@@ -944,11 +944,40 @@ test("routes of a via: cli service go to what its own command serves, or away", 
   const idle = await convert({ ".lando.yml": app("") });
   expect(idle.services.web).toMatchObject({ via: "cli" });
   expect(idle.services.web).not.toHaveProperty("routes");
-  expect(idle.notes).toContainEqual(expect.stringContaining("Removed the routes of web"));
+  expect(idle.notes).toContainEqual(
+    expect.stringContaining("from the routes of web. With via: cli it runs no web server"),
+  );
   // The same when a later file is the one with via: cli.
   const base = await convert({ ".lando.yml": app("").replace(", via: cli", "") });
   const later = await convert({ ".lando.local.yml": "services: {web: {via: cli}}\n" }, base.outputs);
   expect(mapping(later.services.web).routes ?? []).toEqual([]);
+});
+
+test("a later file's route to the app's address replaces the one a recipe option adds", async () => {
+  const base = await convert({ ".lando.yml": "name: app\nrecipe: drupal11\n" });
+  const later = await convert(
+    { ".lando.local.yml": 'proxy: {appserver: ["app.lndo.site:3000"]}\n' },
+    base.outputs,
+  );
+  // Lando 4 refuses one address with two ports, so the list has to be the whole one.
+  expect(mapping(later.services.appserver).routes).toEqual([
+    { hostname: "app.lndo.site", endpoint: 3000, scheme: "both" },
+  ]);
+});
+
+test("a later file that has no routes keeps the ones a Compose service got from its proxy", async () => {
+  const web = "appserver: {type: compose, services: {image: traefik/whoami, command: /whoami}}";
+  const base = await convert({
+    ".lando.yml": `name: app\nrecipe: lamp\nservices: {${web}}\nproxy: {appserver: [own.lndo.site]}\n`,
+  });
+  const later = await convert(
+    { ".lando.local.yml": "services: {appserver: {healthcheck: false}}\n" },
+    base.outputs,
+  );
+  expect(mapping(later.services.appserver).routes).toMatchObject([
+    { hostname: "{{ app.name }}.{{ router.defaultDomain }}" },
+    { hostname: "own.lndo.site" },
+  ]);
 });
 
 test.each([

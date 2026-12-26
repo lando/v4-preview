@@ -1,5 +1,6 @@
 import { isLandofileOverride, isLandofileReset, override, reset } from "@lando/sdk/landofile";
 import { typeId } from "./catalog.ts";
+import { addressesOf } from "./frontend-move.ts";
 import { type V4Wire, asList, mapping } from "./lowering-contract.ts";
 
 /** Either part of the list, once this file wrote its part. */
@@ -46,8 +47,8 @@ export const withoutCliRoutes = (
   if ([command, entrypoint, image, mapping(build).context].every((own) => own === undefined))
     return {
       patch: undefined,
-      message: `Removed the routes of ${name}. With via: cli it runs no web server, so they led nowhere in Lando 3 too.`,
-      remediation: `To serve pages from ${name}, set services.${name}.via to apache and add its addresses to services.${name}.routes.`,
+      message: `Removed ${addressesOf(all)} from the routes of ${name}. With via: cli it runs no web server, so nothing answered there in Lando 3 either.`,
+      remediation: `To serve pages from ${name}, set services.${name}.via to apache and add the addresses to services.${name}.routes. With a server of your own, also set services.${name}.port to its port.`,
     };
   const ports = new Set(all.map((route) => mapping(route).endpoint ?? 80));
   const [served, ...others] = ports;
