@@ -86,3 +86,12 @@ test("a converted setting leads back to the Lando 3 one that gave it, and the ot
     }
   expect([...lost]).toEqual([]);
 });
+
+test("a step that runs with the app mounted leads back to a run hook before a build hook", () => {
+  const hooks = lando3Sources(["services", "web", "build", "app"]).map((path) => String(path.at(-1)));
+  const firstBuild = hooks.findIndex((hook) => hook.startsWith("build_"));
+  for (const run of ["run", "run_as_root"]) {
+    expect(hooks).toContain(run);
+    expect(hooks.indexOf(run)).toBeLessThan(firstBuild);
+  }
+});

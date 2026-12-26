@@ -1340,9 +1340,26 @@ test("a recipe above a converted database says that it publishes the database's 
   const below = await convert({
     [ONE]: "name: app\nservices: {database: {type: mysql:8.0, portforward: false}}\n",
   });
-  const { diagnostics } = await convert({ [LOCAL]: "recipe: lamp\n" }, below.outputs);
-  expect(diagnostics.map(({ message }) => message)).toContainEqual(
-    expect.stringContaining("published the port of services.database"),
+  const notes = async (own: string) =>
+    (await convert({ [LOCAL]: `recipe: lamp\n${own}` }, below.outputs)).diagnostics
+      .map(({ message }) => message)
+      .filter((message) => message.includes("published the port of services.database"));
+  expect(await notes("")).toHaveLength(1);
+  // This file's own setting wins over the recipe's in Lando 3 too, so nothing is unclear.
+  for (const portforward of [false, true, 3307])
+    expect(await notes(`services: {database: {portforward: ${portforward}}}\n`)).toEqual([]);
+});
+
+test.each([true, 443])("an Apache site file hears about its certificates with ssl: %s", async (ssl) => {
+  const { diagnostics } = await convert({
+    [ONE]: `name: app\nservices: {web: {type: apache, ssl: ${ssl}, config: {vhosts: site.conf}}}\n`,
+  });
+  expect(diagnostics).toContainEqual(
+    expect.objectContaining({
+      kind: "needs-review",
+      keyPath: ["services", "web", "config", "vhosts"],
+      message: expect.stringContaining("no certificate in /certs"),
+    }),
   );
 });
 

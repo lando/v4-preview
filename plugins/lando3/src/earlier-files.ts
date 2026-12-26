@@ -186,6 +186,7 @@ export const reviewEarlierFiles = ({
   if (
     established.recipeId === undefined &&
     isWritten(["recipe"]) &&
+    !isWritten(["services", "database", "portforward"]) &&
     database !== undefined &&
     typeId(database.type) !== "compose"
   )

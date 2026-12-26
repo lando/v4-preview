@@ -24,7 +24,7 @@ const webServerOf = (
     return {
       id,
       hasOwnImage: ctx.hasOwnImage === true,
-      hasSsl: service.ssl === true || mapping(ctx.inherited?.tls).cert === true,
+      hasSsl: Boolean(service.ssl) || mapping(ctx.inherited?.tls).cert === true,
     };
   if (id !== "php") return undefined;
   return inheritedFrontend !== undefined || /^nginx(?::|$)/u.test(String(service.via))
