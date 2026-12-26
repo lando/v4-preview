@@ -192,9 +192,9 @@ test.each([
 test.each([REMOTE, "http://127.0.0.1:3128"])(
   "the second pass of an operation with the proxy %s builds nothing again and says nothing",
   async (http) => {
-    const network = { proxy: { http, https: REMOTE } };
-    const once = await build({ network });
-    const twice = await build({ network, repeats: true });
+    const outboundProxy = { http, https: REMOTE };
+    const once = await build({ outboundProxy });
+    const twice = await build({ outboundProxy, repeats: true });
 
     expect(once.requests).toHaveLength(2);
     expect(twice.requests).toHaveLength(2);
