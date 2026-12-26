@@ -187,7 +187,7 @@ export const followChangedServices = (
         ? `Lando 3 ran no web server with via: cli, so services.${name} was removed.`
         : `${backend} no longer runs PHP, so services.${name}, the nginx in front of it, was removed.`,
       isCli
-        ? `If the command in ${backend} serves pages, add its address to services.${backend}.routes, with endpoint set to the port.`
+        ? `If the command in ${backend} serves pages, set services.${backend}.via to apache and services.${backend}.port to its port, and add the address to services.${backend}.routes.`
         : `Set services.${backend}.port if ${backend} doesn't listen on port 80.`,
     );
   }
