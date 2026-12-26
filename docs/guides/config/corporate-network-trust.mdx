@@ -74,7 +74,8 @@ lando config set tls.ca.certs '["/etc/corp/corporate-root.pem"]'
 ```
 
 `LANDO_TLS_CA_CERTS` holds a JSON array of more paths and adds to that list. Lando trusts these CAs
-for its own requests and installs them into services.
+for its own requests, installs them into services, and has
+[its runtime trust them for image pulls](#pull-images-behind-a-proxy-or-through-a-mirror).
 
 This is set-and-forget for `type: lando` services: global CAs inject by default. To opt out, set
 `tls.ca.inherit: false` on one service or under `serviceDefaults`. A service that opts out keeps its
@@ -323,11 +324,83 @@ proxy for one service, set it in that service's `build.args`.
 Don't declare `ARG HTTP_PROXY` in your own Dockerfile. The arguments work without it, and declaring one
 makes the engine record its value, including any password, in the image history.
 
-The container engine pulls base images with its own proxy and CA settings. Lando doesn't change them, so
-`outboundProxy` and `tls.ca` don't apply to those pulls.
+Base images are pulled by the container engine, not by the build's commands. The next section covers
+which settings those pulls use.
 
 Lando can't count on a build reaching a proxy URL whose host is `localhost` or another loopback address.
 It builds without such a proxy and reports `LANDO_BUILD_PROXY_UNREACHABLE`.
+
+## Pull images behind a proxy or through a mirror
+
+Lando's own runtime, the default `lando` provider, pulls service images and base images with these
+settings from the global config:
+
+| Setting | What it does for pulls |
+| --- | --- |
+| `outboundProxy` | Pulls go through this proxy, except for the hosts in `noProxy`. |
+| `tls.ca.certs` and `LANDO_TLS_CA_CERTS` | The runtime trusts these CAs, for example the one your TLS-inspecting proxy or private registry uses. |
+| `tls.ca.trustHost` | Set it to `false` to trust only the CAs you list. |
+| `registryMirrors` | The runtime tries your mirrors before the registry itself. |
+
+A CA in a service's own `tls.ca.certs` is for that service only. It doesn't affect pulls.
+
+To pull Docker Hub images through a mirror, map the registry to a list of mirrors:
+
+```sh
+lando config set registryMirrors '{"docker.io":["mirror.corp.example/dockerhub"]}'
+```
+
+That writes this to `config.yml`:
+
+```yaml
+registryMirrors:
+  docker.io:
+    - mirror.corp.example/dockerhub
+```
+
+The key is the registry as image names spell it, with no `https://`. Docker Hub is `docker.io`. Lando
+tries the mirrors in order, then the registry. Write a mirror that has no TLS as
+`http://mirror.corp.example:5000`. For one command, put the whole map in
+`LANDO_CONFIG__REGISTRY_MIRRORS` as JSON.
+
+You don't need to run setup again or stop your apps. The next command that starts, builds, or pulls
+something, such as `lando start`, applies the change, and running containers keep running. Commands that
+only read, such as `lando info`, don't apply it. An image pull or build that another terminal has in progress
+at that moment is cut off, so run it again. A Lando process that was already running, such as
+`lando mcp serve`, keeps the settings it started with. It doesn't undo your change while the runtime is
+running. To go back to the default, unset the key:
+
+```sh
+lando config unset registryMirrors
+```
+
+Proxy variables in your shell, such as `HTTPS_PROXY`, reach the runtime only when it starts. Changing
+them later has no effect until the runtime starts again, so prefer `outboundProxy`. When `outboundProxy`
+is set, the runtime ignores the shell variables.
+
+On macOS and Windows, the runtime is a virtual machine:
+
+- Lando changes only a machine it created. If you made the `podman-lando` machine yourself, set its
+  proxy, certificates, and mirrors inside it.
+- On macOS, Lando points the machine at your Mac when the proxy URL's host is `localhost`. On Windows
+  with WSL, the machine can't reach a proxy that listens only on `localhost`. See [Use a proxy on your own computer](#use-a-proxy-on-your-own-computer).
+
+### Docker, Docker Desktop, and your own Podman
+
+With `provider: docker` or `provider: podman`, the engine is yours, and Lando doesn't change how it
+pulls. None of the settings above apply. Change the engine's own settings instead, then restart it:
+
+| Engine | Proxy | Private CA | Mirrors |
+| --- | --- | --- | --- |
+| Docker Desktop | **Settings > Resources > Proxies** | Your computer's trust store | `registry-mirrors` in **Settings > Docker Engine** |
+| Docker Engine on Linux | `proxies` in `/etc/docker/daemon.json` | `/etc/docker/certs.d/<registry>/ca.crt` | `registry-mirrors` in `/etc/docker/daemon.json` |
+| Podman on Linux | Environment of the Podman service | `/etc/containers/certs.d/<registry>/ca.crt` | `/etc/containers/registries.conf` |
+| Podman machine | The same places, inside the machine | The same places, inside the machine | The same places, inside the machine |
+
+Docker's `registry-mirrors` covers Docker Hub only.
+
+When a pull can't reach the registry or doesn't trust its certificate, the error names the settings that
+apply to the provider you use.
 
 ## Use a proxy on your own computer
 
@@ -408,6 +481,21 @@ Confirm the opt-out is valid config before you start the app.
     <Step name="reject-wildcard-private-host">
       <Run command={`lando config set outboundRedirects.allowPrivateHosts '["*.corp.internal"]' --dry-run --format=json`} expectExit={1} />
       <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "allowPrivateHosts" }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="registry-mirrors-config" render={false} reason="Verify registryMirrors takes a registry-to-mirrors map and explains the usual mistakes">
+    <Step name="set-and-read">
+      <Run command={`lando config set registryMirrors '{"docker.io":["mirror.corp.example/dockerhub"]}'`} />
+      <Verify command={`lando config get 'registryMirrors["docker.io"]' --format=json`} expect={{ stdout: { regex: "mirror\\.corp\\.example/dockerhub" } }} />
+    </Step>
+    <Step name="reject-hub-api-host">
+      <Run command={`lando config set registryMirrors '{"index.docker.io":["mirror.corp.example"]}' --dry-run --format=json`} expectExit={1} />
+      <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "registryMirrors" }} />
+    </Step>
+    <Step name="unset">
+      <Run command="lando config unset registryMirrors --format=json" />
+      <Verify command="lando config --format=json" expect={{ stdout: { not: { regex: "mirror\\.corp\\.example" } } }} />
     </Step>
   </Scenario>
 

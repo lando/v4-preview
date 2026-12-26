@@ -191,7 +191,7 @@ All Lando-owned host-side egress MUST work behind corporate HTTP(S) proxies and 
 - Global `tls.ca.certs` and `LANDO_TLS_CA_CERTS` add CAs; `tls.ca.trustHost: true` uses supported host trust stores. Each configured CA file MUST contain at least one PEM certificate, and every complete certificate block MUST parse as X.509; anything else fails trust resolution, naming the path, before a request is sent.
 - `serviceDefaults.tls.ca.inherit` defaults to `true`; `serviceDefaults.outboundProxy.inherit` defaults to `false`. They are independent and may be overridden per app and per service (§6.8).
 - Setup MUST validate trust before long downloads and provide remediation for interception, authentication, missing CA, and blocked registries. It SHOULD report active CA injection for `type: lando` services.
-- Providers receive resolved trust independently of service-injection flags. A service's `tls.ca.certs` is additive and MUST NOT replace the machine-local set. Lando-contributed build downloads MUST honor resolved proxy and CA policy (§6.8, §6.13.3).
+- Providers receive resolved trust independently of service-injection flags. Lando's own runtime applies the explicit settings and `registryMirrors` to its image pulls (§5.8.1); a Docker or Podman the user owns keeps its own. A service's `tls.ca.certs` is additive and MUST NOT replace the machine-local set. Lando-contributed build downloads MUST honor resolved proxy and CA policy (§6.8, §6.13.3).
 - Host-global arbitrary Dockerfile/build-context injection is a non-goal.
 - Proxy credentials MUST be redacted from logs, telemetry, diagnostics, lockfiles, and cache metadata.
 - Offline-capable commands MUST use valid local state without contacting unavailable trust endpoints (§12.6).
