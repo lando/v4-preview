@@ -224,13 +224,6 @@ export const withoutFrontendVia = (
       );
     return rest;
   }
-  if (via === "cli")
-    report(
-      "needs-review",
-      [...path, "via"],
-      `Lando 3 ran no web server with via: cli, but the converted app still has services.${names}.`,
-      `Remove services.${names} if nothing needs it.`,
-    );
   if (!/^apache(?::|$)/u.test(String(via))) return service;
   report(
     "dropped",

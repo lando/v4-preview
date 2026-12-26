@@ -162,6 +162,7 @@ export const followChangedServices = (
     }
     if (service === undefined) continue;
     if (service.type === undefined || runsPhp(service)) continue;
+    const written = services.has(name) ? settingOf(name) : [];
     removed.add(name);
     followed.add(name);
     services.delete(name);
@@ -184,7 +185,7 @@ export const followChangedServices = (
       "needs-review",
       settingOf(backend, isCli ? "via" : "type"),
       isCli
-        ? `Lando 3 ran no web server with via: cli, so services.${name} was removed.`
+        ? `Lando 3 ran no web server with via: cli, so services.${name} was removed${written[0] === "services" ? `, with what this app sets in ${written.join(".")}` : ""}.`
         : `${backend} no longer runs PHP, so services.${name}, the nginx in front of it, was removed.`,
       isCli
         ? `If the command in ${backend} serves pages, set services.${backend}.via to apache and services.${backend}.port to its port, and add the address to services.${backend}.routes.`

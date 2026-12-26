@@ -1264,6 +1264,55 @@ test("a recipe option that replaces an earlier service setting says so, whatever
   );
 });
 
+const CLI_SERVER = 'services: {appserver: {overrides: {command: "php -S 0.0.0.0:80 -t /app"}}}\n';
+
+test.each([
+  ["in one file", [`config: {via: cli}\nproxy: {appserver: [x.lndo.site]}\n${CLI_SERVER}`]],
+  ["with the address later", [`config: {via: cli}\n${CLI_SERVER}`, "proxy: {appserver: [x.lndo.site]}\n"]],
+  ["with via: cli later", ["proxy: {appserver: [x.lndo.site]}\n", `config: {via: cli}\n${CLI_SERVER}`]],
+])(
+  "a server of the app's own under via: cli keeps the recipe's address beside the app's, %s",
+  async (_, files) => {
+    const [main = "", local] = files;
+    const first = { [ONE]: `name: app\nrecipe: lamp\n${main}` };
+    const below = await convert(first);
+    const results =
+      local === undefined
+        ? [below]
+        : [await convert({ ...first, [LOCAL]: local }), await convert({ [LOCAL]: local }, below.outputs)];
+    for (const { services } of results) {
+      expect(services.appserver).toMatchObject({ via: "apache" });
+      const { routes } = mapping(services.appserver);
+      const hostnames = (Array.isArray(routes) ? routes : []).map((route) => mapping(route).hostname);
+      expect([...new Set(hostnames)].toSorted()).toEqual([
+        "x.lndo.site",
+        "{{ app.name }}.{{ router.defaultDomain }}",
+      ]);
+    }
+  },
+);
+
+test("the port that the app's own addresses name is the one its server under via: cli listens on", async () => {
+  const { services } = await convert({
+    [ONE]:
+      'name: app\nrecipe: lamp\nconfig: {via: cli}\nproxy: {appserver: ["x.lndo.site:8080"]}\nservices: {appserver: {overrides: {command: "php -S 0.0.0.0:8080 -t /app"}}}\n',
+  });
+  expect(services.appserver).toMatchObject({ via: "apache", port: 8080 });
+});
+
+test("via: cli takes the nginx of a lemp app away, and says so once", async () => {
+  const { services, diagnostics } = await convert({
+    [ONE]:
+      "name: app\nrecipe: lemp\nconfig: {via: cli}\nproxy: {appserver: [x.lndo.site]}\nservices: {appserver: {overrides: {command: php -S 0.0.0.0:80}}, appserver_nginx: {app_mount: false}}\n",
+  });
+  expect(services).not.toHaveProperty("web");
+  expect(diagnostics.flatMap(({ message }) => (message.includes("services.web") ? [message] : []))).toEqual([
+    expect.stringMatching(/services\.web was removed, with what this app sets in services\.appserver_nginx/u),
+  ]);
+  // Nothing else has the recipe's address then.
+  expect(JSON.stringify(mapping(services.appserver).routes)).toContain("router.defaultDomain");
+});
+
 test("Varnish waits for its new backend when the same file takes a service from its list", async () => {
   const below = await convert({
     [ONE]:
@@ -1451,7 +1500,10 @@ test("a route the app gave PHP still names port 80 once nothing serves it", asyn
     "name: app\nrecipe: lamp\nproxy: {appserver: [www.lndo.site]}\n",
     "services: {appserver: {via: cli, command: php -S 0.0.0.0:80}}\n",
   ))
-    expect(ports(document, "appserver")).toEqual(["www.lndo.site:80"]);
+    expect(ports(document, "appserver")).toEqual([
+      "{{ app.name }}.{{ router.defaultDomain }}:undefined",
+      "www.lndo.site:80",
+    ]);
 });
 
 test("a database login in the image's own variables wins over creds, as in Lando 3", async () => {

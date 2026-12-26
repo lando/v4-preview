@@ -28,6 +28,7 @@ import { reviewEarlierFiles } from "./earlier-files.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
 import { withoutUnsetSections } from "./empty-sections.ts";
 import {
+  DEFAULT_HOSTNAME,
   addressesOf,
   followUrl,
   moveToFrontend,
@@ -101,7 +102,7 @@ import {
   withoutPhpImageSettings,
   withoutUnusedSetting,
 } from "./recipe-conflicts.ts";
-import type { RecipePrefixFacts } from "./recipe-prefix-facts.ts";
+import { type RecipePrefixFacts, isDefaultRoute } from "./recipe-prefix-facts.ts";
 import { replacesImage } from "./service-config-mount.ts";
 import { droppedServiceKey, needsReviewServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
 import { lando4Text } from "./source-text.ts";
@@ -222,7 +223,26 @@ const staleSettings = (
   ctx: ServiceLoweringContext,
 ): readonly ConfigTranslateDiagnostic[] => {
   const { prepare } = mapping(established.build);
+  // The command conversion writes for a MEAN app without one.
+  const installsPackages = asList(established.command).some((word) =>
+    /^(?::node-install-run$|npm install && )/u.test(String(word)),
+  );
   return [
+    ...(established.command !== undefined &&
+    !installsPackages &&
+    patch.command !== undefined &&
+    !equal(established.command, patch.command) &&
+    ctx.occurrenceAt(["command"])?.keyPath[0] === "services" &&
+    ctx.occurrenceAt(["overrides", "command"]) === undefined
+      ? [
+          needsReviewServiceKey({
+            ctx,
+            relative: ["command"],
+            message: `This replaces the command of ${ctx.serviceName} in an earlier file. If that one was under overrides, it won over this in Lando 3. An earlier file already in Lando 4 form doesn't show whether it was.`,
+            remediation: `Then remove services.${ctx.serviceName}.command from this converted file.`,
+          }),
+        ]
+      : []),
     ...(patch.appMount === false &&
     established.appMount !== false &&
     Array.isArray(prepare) &&
@@ -239,8 +259,7 @@ const staleSettings = (
       : []),
     ...(patch.command !== undefined &&
     !/\b(?:npm|yarn|pnpm|bun)\b/u.test(JSON.stringify([patch.build, established.build])) &&
-    Array.isArray(established.command) &&
-    established.command.includes(":node-install-run")
+    installsPackages
       ? [
           needsReviewServiceKey({
             ctx,
@@ -1162,25 +1181,50 @@ export const lowerServiceViews = (
       serviceFacts,
       report: reportRoutes,
       reportUnsettled: makeReport(provenance, undecided),
-      settingOf: (name, ...keys) =>
-        [["services", legacyOf(name), ...keys], ["services", legacyOf(name)], ["config"], ["recipe"]].find(
-          (path) => provenance.occurrenceAt(path) !== undefined,
-        ) ?? ["services", legacyOf(name)],
+      settingOf: (name, ...keys) => {
+        const written = [...companions].find(([, companion]) => companion === name)?.[0] ?? legacyOf(name);
+        return (
+          [["services", written, ...keys], ["services", written], ["config"], ["recipe"]].find(
+            (path) => provenance.occurrenceAt(path) !== undefined,
+          ) ?? ["services", written]
+        );
+      },
     });
     // Both read the ports that joining the files' settings left on a service.
     declareHttpListeners(followed.routes, services, reportRoutes, { external, serviceFacts });
     bindPortlessRouteDefaults(followed.routes, services, reportRoutes, { serviceFacts, external });
     const ownRoutes = new Map(Object.entries(followed.routes));
     for (const name of new Set([...ownRoutes.keys(), ...services.keys()])) {
+      const addresses = asList(below(name).routes).filter(isDefaultRoute);
+      const hasAddressElsewhere = [...converted.keys()].some(
+        (other) =>
+          other !== name &&
+          !followed.removed.has(other) &&
+          asList(mergeService(below(other), services.get(other) ?? {}).routes).some(isDefaultRoute),
+      );
+      // With via: cli an earlier file has no place for the recipe's address, and it went with the recipe's nginx.
+      const isMissing =
+        name === "appserver" &&
+        (recipe !== undefined || inherited?.recipeId !== undefined) &&
+        addresses.length === 0 &&
+        !hasAddressElsewhere;
       const settled = withoutCliRoutes(name, mergeService(below(name), services.get(name) ?? {}), {
         below: inherited?.ownRoutes[name],
         own: ownRoutes.get(name),
+        recipeAddress: isMissing || addresses.length > 0 ? `${appSlug}.lndo.site` : undefined,
       });
       if (settled === undefined) continue;
       if (settled.patch === undefined)
         ownRoutes.set(name, inherited?.ownRoutes[name] === undefined ? undefined : reset());
       else {
-        services.set(name, { ...services.get(name), ...settled.patch });
+        const { routes, ...own } = services.get(name) ?? {};
+        // Lando 3 sent the recipe's address to the command too. The app can have the same one of its own.
+        const kept = !settled.keepsRecipeAddress
+          ? routes
+          : isMissing
+            ? [{ hostname: DEFAULT_HOSTNAME }]
+            : undefined;
+        services.set(name, { ...own, ...settled.patch, ...(kept === undefined ? {} : { routes: kept }) });
         withoutAddress.delete(name);
       }
       report(
@@ -1195,7 +1239,7 @@ export const lowerServiceViews = (
       );
     }
     for (const name of withoutAddress)
-      report(
+      makeReport(provenance, undecided)(
         "needs-review",
         ["services", name, "via"],
         `Lando 4 gives ${name} no address with via: cli, so the recipe's was removed.`,
