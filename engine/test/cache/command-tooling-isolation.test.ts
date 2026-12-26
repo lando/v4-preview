@@ -22,7 +22,7 @@ test("uses real TypeScript and include sources for disabled commands without inv
   try {
     await writeFile(
       file,
-      'export default { name: "sources", tooling: { off: false }, toolingIncludes: { extra: { file: "./tasks.yml", flatten: true } } };',
+      'export default { name: "sources", tooling: { off: false }, includes: [{ kind: "tooling", namespace: "extra", source: "./tasks.yml", flatten: true }] };',
     );
     await writeFile(included, "tooling:\n  included: false\n");
     const loaded = await Effect.runPromise(

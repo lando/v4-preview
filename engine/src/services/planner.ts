@@ -20,14 +20,14 @@ import {
 } from "../planner/authored.ts";
 import { declaredCapabilitiesFrom, planWithCapabilitySource } from "../planner/capability-source.ts";
 import { readAppDataIdentity } from "../planner/data-identity.ts";
-import { DEFAULT_APP_NAME, DEFAULT_PROXY_DOMAIN } from "../planner/naming.ts";
+import { DEFAULT_ROUTER_DOMAIN } from "../planner/naming.ts";
 import { FileSyncPolicy } from "../plugins/file-sync-policy.ts";
-import { ReserveProjectApprovalPrompt, pinProjectApprovalRoot } from "../project-approval/authorize.ts";
+import { ProjectApprovalPrompt, pinProjectApprovalRoot } from "../project-approval/authorize.ts";
 import { isUnsafeScratchId, scratchPathsFor } from "../scratch-app/identity.ts";
 
 export { AppPlanner } from "@lando/sdk/services";
 export {
-  DEFAULT_PROXY_DOMAIN,
+  DEFAULT_ROUTER_DOMAIN,
   applyAuthoredDependencies,
   applyAuthoredHealthcheck,
   validateAuthoredAppMount,
@@ -45,14 +45,11 @@ export const layer = Layer.effect(
       plan: Effect.fn("AppPlanner.plan")(function* (landofile, options) {
         const registry = yield* RuntimeProviderRegistry;
         // The layer's context below would replace the caller's, and with it a preview's refusal.
-        const reserveApproval = yield* ReserveProjectApprovalPrompt;
+        const prompt = yield* ProjectApprovalPrompt;
         const kind = options.kind ?? "user";
         const projectRoot = landofile.context.appRoot;
         const scratchName = landofile.document.name;
-        const scratchId =
-          kind === "scratch" && scratchName !== undefined && !isUnsafeScratchId(scratchName)
-            ? scratchName
-            : undefined;
+        const scratchId = kind === "scratch" && !isUnsafeScratchId(scratchName) ? scratchName : undefined;
         if (kind === "scratch" && scratchId === undefined)
           return yield* Effect.fail(
             new LandofileValidationError({
@@ -90,7 +87,7 @@ export const layer = Layer.effect(
               });
         const record =
           kind === "user" ? yield* readAppDataIdentity(identity).pipe(Effect.provide(context)) : null;
-        const dataName = options.dataName ?? record?.name ?? landofile.document.name ?? DEFAULT_APP_NAME;
+        const dataName = options.dataName ?? record?.name ?? landofile.document.name;
         const dataRoot = yield* canonicalMissingAppRoot(paths.roots.userDataRoot).pipe(
           mapFailures(
             () =>
@@ -119,7 +116,7 @@ export const layer = Layer.effect(
               purpose: options.purpose,
               ...(options.readOnly === true ? { readOnly: true } : {}),
             }).pipe(
-              Effect.provideService(ReserveProjectApprovalPrompt, reserveApproval),
+              Effect.provideService(ProjectApprovalPrompt, prompt),
               Effect.provide(context),
               Effect.provideService(FileSyncPolicy, policy),
             ),

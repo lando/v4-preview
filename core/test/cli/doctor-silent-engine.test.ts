@@ -65,9 +65,9 @@ const diagnose = async (
   socket: string,
   env: DoctorOptions["env"] = {},
 ) => {
-  const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProviderId: providerId });
+  const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProvider: providerId });
   const options: DoctorOptions = { env, platform: "linux" };
-  const sections = doctorSections({ options, sourceEnv: env, budgetMs: 10_000, redact: (value) => value });
+  const sections = doctorSections({ options, hostEnv: env, budgetMs: 10_000, redact: (value) => value });
   let laterMs = Number.NaN;
   const later = runtimeSection({
     id: "subsystems",

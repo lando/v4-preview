@@ -81,7 +81,7 @@ const describe = (
       return {
         command,
         message: `${claimant} is shadowed: lando ${name} runs ${runs}. ${reaches}`,
-        suggestion: `${rename}, map the name to the task with commandAliases.custom.${name}: ${id}, or add ${name} to commandAliases.disabled so lando ${name} stops running ${command}.`,
+        suggestion: `${rename}, map the name to the task with commandAliases.custom.${name}: ${id}, or add ${name} to commandAliases.excludes so lando ${name} stops running ${command}.`,
       };
     case "built-in-command-name":
       return {

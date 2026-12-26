@@ -324,6 +324,13 @@ describe("postgres ServiceType", () => {
       "-c",
       "port=5433",
     ]);
+    // Moving the data to a new version uses the same file and settings.
+    const upgrade = plan.dataVersion?.series?.upgrade;
+    if (typeof upgrade !== "object") throw new Error("PostgreSQL plans no data migration");
+    for (const side of [upgrade.dump, upgrade.load]) {
+      expect(side.command.slice(4)).toEqual(["config_file=/etc/lando/postgresql.conf", "max_connections=50"]);
+      expect(side.mounts).toEqual(["/etc/lando/postgresql.conf"]);
+    }
   });
 
   test("mounts config.server but keeps an authored command", async () => {

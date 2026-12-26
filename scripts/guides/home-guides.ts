@@ -45,6 +45,15 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  */
 export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
+    feature: "app-name",
+    guide: "docs/guides/landofile/app-name-edge-cases.mdx",
+    sources: [
+      "landofile/src/app-name.ts",
+      "engine/src/operations/app-id-collision.ts",
+      "engine/src/operations/renamed-folder-warning.ts",
+    ],
+  },
+  {
     feature: "app-primary-service",
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: ["engine/src/planner/primary-service.ts"],
@@ -312,6 +321,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/sql/src/commands/snapshot.ts",
       "plugins/sql/src/commands/snapshots.ts",
       "core/src/cli/commands/snapshots-gc.ts",
+      "core/src/cli/restore-point-offer.ts",
       "plugins/sql/src/recovery.ts",
       "plugins/sql/src/recovery-target.ts",
       "plugins/sql/src/recovery-adoption.ts",
@@ -577,12 +587,14 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: [
       "data-mover/src/host-file.ts",
       "engine/src/operations/event-host-admission.ts",
+      "engine/src/planner/event-host-choices.ts",
       "engine/src/planner/planned-host-code.ts",
-      "engine/src/project-approval/events.ts",
+      "engine/src/project-approval/plan-exposure.ts",
       "engine/src/project-approval/host-code-lint.ts",
       "engine/src/project-approval/host-code.ts",
       "engine/src/project-approval/outside-files.ts",
       "landofile/src/event-commands.ts",
+      "landofile/src/event-host-data.ts",
       "landofile/src/host-code.ts",
     ],
   },
@@ -941,7 +953,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "scratch-fork",
     guide: "docs/guides/scratch/fork-existing-app.mdx",
     sources: [
-      "engine/src/project-approval/scratch-fork.ts",
+      "engine/src/project-approval/scratch-approval.ts",
       "engine/src/scratch-app/fork-author-dependencies.ts",
       "engine/src/scratch-app/fork-author-layout.ts",
       "engine/src/scratch-app/fork-copy.ts",
@@ -1036,7 +1048,12 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "service-ca-trust",
     guide: "docs/guides/config/corporate-network-trust.mdx",
-    sources: ["plugins/service-lando/src/features/security.ts"],
+    sources: [
+      "engine/src/planner/app-no-proxy.ts",
+      "engine/src/services/no-proxy.ts",
+      "engine/src/services/service-proxy.ts",
+      "plugins/service-lando/src/features/security.ts",
+    ],
   },
   {
     feature: "service-certs",
@@ -1186,7 +1203,9 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "service-postgres",
     guide: "docs/guides/services/postgres.mdx",
     sources: [
+      "engine/src/operations/data-migration.ts",
       "plugins/service-lando/src/services/_postgres-conf.ts",
+      "plugins/service-lando/src/services/_postgres-migration.ts",
       "plugins/service-lando/src/services/postgres.ts",
     ],
   },

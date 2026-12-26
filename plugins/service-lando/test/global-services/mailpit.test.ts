@@ -57,7 +57,7 @@ describe("mailpit global service ServiceConfig", () => {
         typeof route !== "string" && route.hostname === MAILPIT_DASHBOARD_HOSTNAME_EXPRESSION,
     );
     expect(webRoute).toBeDefined();
-    expect(webRoute?.hostname).toBe("mailpit.{{ proxy.defaultDomain }}");
+    expect(webRoute?.hostname).toBe("mailpit.{{ router.defaultDomain }}");
     expect(webRoute?.endpoint).toBe(MAILPIT_WEB_PORT);
   });
 });

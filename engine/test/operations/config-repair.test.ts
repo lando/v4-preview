@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Result } from "effect";
+import { describeConfigKey } from "../../src/config-write/key-schema.ts";
 import { type ConfigOptions, config } from "../../src/operations/config.ts";
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { GlobalConfigSources } from "../../src/services/config.ts";
@@ -53,7 +54,7 @@ test.each(["view", "get"] as const)("raw %s ignores schema errors and higher lay
 });
 
 test("rejects an invalid file candidate even when an env override masks it", async () => {
-  await writeFile(join(root, "config.yml"), "renderer: plain\n");
+  await writeFile(join(root, "config.yml"), "defaultRenderer: plain\n");
   const { result } = await run(
     { subcommand: "set", key: "router.httpPort", value: "nonsense", type: "string" },
     { LANDO_ROUTER_HTTP_PORT: "8080" },
@@ -66,7 +67,7 @@ test("rejects an invalid file candidate even when an env override masks it", asy
       { path: ["router", "httpPort"], source: { layer: "config-file", file: join(root, "config.yml") } },
     ],
   });
-  expect(await readFile(join(root, "config.yml"), "utf8")).toBe("renderer: plain\n");
+  expect(await readFile(join(root, "config.yml"), "utf8")).toBe("defaultRenderer: plain\n");
 });
 
 test.each(["  httpPort: *port", "  <<:\n    - httpPort: *port\n    - httpPort: 80"])(
@@ -95,7 +96,7 @@ test.each(["  httpPort: *port", "  <<:\n    - httpPort: *port\n    - httpPort: 8
 test.each(["env", "config-drop-in", "host"] as const)(
   "validate reports sourced %s issues",
   async (source) => {
-    await writeFile(join(root, "config.yml"), "renderer: plain\n");
+    await writeFile(join(root, "config.yml"), "defaultRenderer: plain\n");
     if (source === "config-drop-in") {
       await mkdir(join(root, "config.d"));
       await writeFile(join(root, "config.d", "bad.yml"), "router:\n  httpsPort: 99999\n");
@@ -122,7 +123,7 @@ test.each(["unset", "edit", "telemetry"] as const)(
       {
         subcommand,
         key: subcommand === "telemetry" ? "off" : "router.httpPort",
-        editorRunner: async () => ({ kind: "edited", content: "renderer: plain\n" }),
+        editorRunner: async () => ({ kind: "edited", content: "defaultRenderer: plain\n" }),
       },
       { LANDO_ROUTER_HTTPS_PORT: "99999" },
     );
@@ -202,7 +203,7 @@ test.each([
   // Given
   await writeFile(
     join(root, "config.yml"),
-    "# my comment\nrouter:\n  httpPort: 99999\ndefaultProvidreId: docker\ntracing:\n  otlp:\n    headers: scalar\n",
+    "# my comment\nrouter:\n  httpPort: 99999\ndefaultProvidre: docker\ntracing:\n  otlp:\n    headers: scalar\n",
   );
   // When
   const { result, warnings } = await run(options);
@@ -213,7 +214,7 @@ test.each([
   expect(warnings[0]?.issues).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
-        path: ["defaultProvidreId"],
+        path: ["defaultProvidre"],
         suggestion: expect.stringContaining("lando config unset"),
       }),
       expect.objectContaining({ path: ["tracing", "otlp", "headers"] }),
@@ -227,7 +228,7 @@ test.each(["router.httpPort", "router.httpsPort"])(
   "rejects an invalid set at %s without modifying the file",
   async (key) => {
     // Given
-    const before = "# my comment\nrouter:\n  httpPort: 99999\ndefaultProvidreId: docker\n";
+    const before = "# my comment\nrouter:\n  httpPort: 99999\ndefaultProvidre: docker\n";
     await writeFile(join(root, "config.yml"), before);
     // When
     const { result, warnings } = await run({ subcommand: "set", key, value: "70000", type: "number" });
@@ -269,7 +270,7 @@ test("raw view preserves a YAML ConfigError instead of attempting schema decode"
     path: join(root, "config.yml"),
     line: 1,
     column: 9,
-    remediation: expect.stringContaining("YAML syntax"),
+    remediation: expect.stringContaining("Close the list"),
   });
   expect("issues" in result.failure ? result.failure.issues : undefined).toBeUndefined();
 });
@@ -305,11 +306,11 @@ test.each([
 
 test("an edited document with a repeated key reports both declarations without saving", async () => {
   const file = join(root, "config.yml");
-  const original = "renderer: plain\n";
+  const original = "defaultRenderer: plain\n";
   await writeFile(file, original);
   const { result } = await run({
     subcommand: "edit",
-    editorRunner: async () => ({ kind: "edited", content: `${original}renderer: verbose\n` }),
+    editorRunner: async () => ({ kind: "edited", content: `${original}defaultRenderer: verbose\n` }),
   });
   expect(Result.isFailure(result)).toBe(true);
   if (Result.isSuccess(result)) return;
@@ -335,4 +336,45 @@ test("inferred set reports an invalid external layer once", async () => {
   expect(Result.isSuccess(result)).toBe(true);
   expect(warnings.filter((warning) => warning.code === "LANDO_CONFIG_OTHER_SOURCE_INVALID")).toHaveLength(1);
   expect(await readFile(join(root, "config.yml"), "utf8")).toBe("router:\n  httpPort: 8090\n");
+});
+
+test.each([
+  ["defaultProviderId: docker\n", "defaultProviderId", ["defaultProviderId"], "defaultProvider"],
+  ["network:\n  ca:\n    certs: [/corp.pem]\n", "network.ca.certs", ["network"], "tls.ca"],
+] as const)("%j is an unknown key whose messages name the current one", async (text, key, path, current) => {
+  const file = join(root, "config.yml");
+  const names = expect.stringContaining(` is now ${current}.`);
+  await writeFile(file, `${text}logLevel: debug\n`);
+  // Commands ignore it with a warning.
+  const read = await run({ subcommand: "get", key: "logLevel" });
+  expect(Result.isSuccess(read.result) && read.result.success).toMatchObject({ value: "debug" });
+  expect(read.warnings).toMatchObject([{ code: "LANDO_CONFIG_UNKNOWN_KEY", remediation: names }]);
+  const validated = await run({ subcommand: "validate" });
+  expect(Result.isFailure(validated.result) && validated.result.failure).toMatchObject({
+    issues: [{ path, suggestion: names }],
+  });
+  for (const options of [
+    { subcommand: "set", key, value: "x" } as const,
+    { subcommand: "get", key } as const,
+  ]) {
+    const { result } = await run(options);
+    expect(Result.isFailure(result) && result.failure).toMatchObject({ remediation: names });
+  }
+  const described = await Effect.runPromise(describeConfigKey("installation", key).pipe(Effect.flip));
+  expect(described).toMatchObject({ suggestion: names });
+  const unset = await run({ subcommand: "unset", key });
+  expect(Result.isSuccess(unset.result) && unset.result.success).toMatchObject({ changed: true });
+});
+
+test("a misspelled key is never offered as a key to set", async () => {
+  await writeFile(join(root, "config.yml"), "defaultProvidr: docker\n");
+  const { result } = await run({ subcommand: "validate" });
+  expect(Result.isFailure(result) && result.failure).toMatchObject({
+    issues: [{ suggestion: expect.not.stringContaining("lando config set") }],
+  });
+  const set = await run({ subcommand: "set", key: "defaultProvidr", value: "docker" });
+  expect(Result.isFailure(set.result) && set.result.failure).toMatchObject({
+    path: "defaultProvidr",
+    remediation: expect.stringContaining('Did you mean "defaultProvider"?'),
+  });
 });

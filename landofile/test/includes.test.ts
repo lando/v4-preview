@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { type LandofileShape, ServiceName } from "@lando/sdk/schema";
 import type { GitTransport } from "@lando/source-acquisition";
 import { Effect } from "effect";
@@ -399,9 +399,10 @@ describe("resolveLandofileIncludes", () => {
         "services:",
         "  api:",
         "    type: node",
-        "    security:",
+        "    tls:",
         "      ca:",
-        "        - \"{{ load('./corp.pem') }}\"",
+        "        certs:",
+        "          - \"{{ load('./corp.pem') }}\"",
         "",
       ].join("\n"),
       "utf8",
@@ -591,6 +592,7 @@ describe("resolveLandofileIncludes", () => {
     const result = await runResolve({ includes: ["./parent.yml"] }, appRoot, cacheRoot);
 
     expect(result.document).toEqual({
+      name: basename(appRoot),
       primary: ServiceName.make("api"),
       services: { [ServiceName.make("api")]: { type: "node" } },
     });

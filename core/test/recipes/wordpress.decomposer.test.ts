@@ -68,7 +68,7 @@ describe("wordpress decomposition", () => {
             port: 80,
             depends_on: options.redis ? ["database", "cache"] : ["database"],
             ...(options.redis ? { extensions: ["redis"] } : {}),
-            routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+            routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
             environment: { WP_HOME: "{{ service.url }}" },
           },
           database: { type: "mariadb" },

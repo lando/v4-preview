@@ -27,8 +27,8 @@ const guides = "docs/guides";
 const publicRegistries = new Set(["docker.io", "ghcr.io", "quay.io", "mcr.microsoft.com"]);
 const GUIDE_IMAGE_LOOKUP_BUDGET_MS = 5 * 60_000;
 
-const { include, includes } = LandofileShape.schema.fields;
-const decodeIncludes = Schema.decodeUnknownSync(Schema.Struct({ include, includes }));
+const { includes } = LandofileShape.schema.fields;
+const decodeIncludes = Schema.decodeUnknownSync(Schema.Struct({ includes }));
 
 export type GuideImageInventoryRow = {
   readonly image: string;

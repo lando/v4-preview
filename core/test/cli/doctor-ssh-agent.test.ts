@@ -93,14 +93,14 @@ describe("SSH agent doctor posture", () => {
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "doctor-app",
       services: {},
-      sshAgent: { sidecar: false, socket: "/app/agent.sock" },
+      sshAgent: { mode: "host", socket: "/app/agent.sock" },
     });
     const upstreams: unknown[] = [];
     // When
     const check = await runWithPaths(
       sshAgentPostureCheck({
         ...inputs(),
-        globalConfig: { sshAgent: { sidecar: true, socket: "/global/agent.sock" } },
+        globalConfig: { sshAgent: { mode: "managed", socket: "/global/agent.sock" } },
         discovery: { home: "/home/test", exists: async () => true },
         probe: async (upstream) => {
           upstreams.push(upstream);
@@ -134,7 +134,7 @@ describe("SSH agent doctor posture", () => {
     const check = await runWithPaths(
       sshAgentPostureCheck({
         ...inputs(),
-        globalConfig: { sshAgent: { sidecar: false } },
+        globalConfig: { sshAgent: { mode: "host" as const } },
       }).pipe(
         Effect.provideService(LandofileService, LandofileService.of({ discover: Effect.fail(failure) })),
       ),
@@ -146,7 +146,7 @@ describe("SSH agent doctor posture", () => {
     });
   });
 
-  test("reports sidecar mode with sidecar reachability", async () => {
+  test("reports managed mode with sidecar reachability", async () => {
     // Given
     const input = inputs();
     const upstreams: unknown[] = [];
@@ -165,8 +165,8 @@ describe("SSH agent doctor posture", () => {
     expect(check).toMatchObject({
       status: "pass",
       details: {
-        mode: "sidecar",
-        upstream: { source: "sidecar", reachable: true, identities: 0 },
+        mode: "managed",
+        upstream: { source: "managed", reachable: true, identities: 0 },
         delivery: "bind-directory",
       },
     });
@@ -176,7 +176,7 @@ describe("SSH agent doctor posture", () => {
     // Given
     const input = {
       ...inputs(),
-      globalConfig: { sshAgent: { sidecar: false } },
+      globalConfig: { sshAgent: { mode: "host" as const } },
       env: { SSH_AUTH_SOCK: "/host/agent.sock", API_TOKEN: "private-value" },
       discovery: { home: "/home/test", exists: async () => true },
     };
@@ -195,7 +195,7 @@ describe("SSH agent doctor posture", () => {
     // Given an explicit host socket that does not exist.
     const input = {
       ...inputs(),
-      globalConfig: { sshAgent: { sidecar: false, socket: "/missing-agent.sock" } },
+      globalConfig: { sshAgent: { mode: "host" as const, socket: "/missing-agent.sock" } },
     };
     // When
     const check = await runWithPaths(sshAgentPostureCheck(input));
@@ -234,7 +234,7 @@ describe("SSH agent doctor posture", () => {
       const check = await runWithPaths(
         sshAgentPostureCheck({
           ...inputs(),
-          globalConfig: { sshAgent: { sidecar: false } },
+          globalConfig: { sshAgent: { mode: "host" as const } },
           env: { SSH_AUTH_SOCK: dangling },
           discovery: { home: root },
         }),
@@ -267,7 +267,7 @@ describe("SSH agent doctor posture", () => {
       const check = await runWithPaths(
         sshAgentPostureCheck({
           ...inputs(),
-          globalConfig: { sshAgent: { sidecar: false } },
+          globalConfig: { sshAgent: { mode: "host" as const } },
           env: { SSH_AUTH_SOCK: dangling },
           discovery: { home: root },
         }),
@@ -289,7 +289,7 @@ describe("SSH agent doctor posture", () => {
 
   test("host mode without an agent is degraded with remediation naming sshAgent.socket", async () => {
     // Given
-    const input = { ...inputs(), globalConfig: { sshAgent: { sidecar: false } } };
+    const input = { ...inputs(), globalConfig: { sshAgent: { mode: "host" as const } } };
     // When
     const check = await runWithPaths(sshAgentPostureCheck(input));
     // Then
@@ -338,7 +338,7 @@ describe("SSH agent doctor posture", () => {
     const check = await runWithPaths(
       sshAgentPostureCheck({
         ...input,
-        globalConfig: { sshAgent: { sidecar: false } },
+        globalConfig: { sshAgent: { mode: "host" as const } },
         fix: true,
         sshService: {
           ...input.sshService,
@@ -581,7 +581,7 @@ describe("SSH agent doctor posture", () => {
     // Given
     const input = inputs();
     const config = Schema.decodeUnknownSync(GlobalConfig)({
-      sshAgent: { sidecar: false, socket: "/missing" },
+      sshAgent: { mode: "host", socket: "/missing" },
     });
     // When
     const report = await runWithPaths(
@@ -605,7 +605,7 @@ describe("SSH agent doctor posture", () => {
     const check = await runWithPaths(
       sshAgentPostureCheck({
         ...inputs(),
-        globalConfig: { sshAgent: { sidecar: false, socket: "/missing-agent.sock" } },
+        globalConfig: { sshAgent: { mode: "host" as const, socket: "/missing-agent.sock" } },
       }),
     );
     expect(posture(check).upstream).toMatchObject({
@@ -628,7 +628,7 @@ describe("SSH agent doctor posture", () => {
     // Given / When
     const check = await runWithPaths(sshAgentPostureCheck(inputs()));
     // Then
-    expect(posture(check).mode).toBe("sidecar");
+    expect(posture(check).mode).toBe("managed");
     expect(check.context.securityPosture).toBe("sidecar-managed-keys");
   });
 
@@ -636,7 +636,7 @@ describe("SSH agent doctor posture", () => {
     // Given
     const input = {
       ...inputs(),
-      globalConfig: { sshAgent: { sidecar: false } },
+      globalConfig: { sshAgent: { mode: "host" as const } },
       discovery: { home: "/home/test", exists: async () => true },
     };
     // When
@@ -651,7 +651,7 @@ describe("SSH agent doctor posture", () => {
     const input = {
       ...inputs(),
       platform: "win32",
-      globalConfig: { sshAgent: { sidecar: false } },
+      globalConfig: { sshAgent: { mode: "host" as const } },
       capabilities: { agentSocket: { delivery: "guest-bridge" as const } },
       discovery: { home: "/home/test", exists: async () => false },
       probe: async () => {

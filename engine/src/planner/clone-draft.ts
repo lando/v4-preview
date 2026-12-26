@@ -221,7 +221,6 @@ export const clonePlannedDraft = (
     readinessSource: "drop",
     listenerAuthority: "drop",
     dataVersion: "drop",
-    dataVersionProcess: "drop",
     certs: "drop",
     hostAliases: { replace: parentDraft.hostAliases.map((alias) => ({ ...alias })) },
     provenance: {
@@ -255,7 +254,6 @@ export const clonePlannedDraft = (
     buildPrepare: "drop",
     routeHostnameEnv: derived === undefined ? "drop" : "inherit",
     extraArgsProcess: "drop",
-    dataVersionProcess: "drop",
     authoredStorage: "inherit",
     // A derived service runs its author's command; a companion runs a feature's.
     authoredCommand:

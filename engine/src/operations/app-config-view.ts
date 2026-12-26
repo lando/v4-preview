@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { folderAppName } from "@lando/landofile/app-name";
 import { authoredSourceDocument } from "@lando/landofile/authored-literal";
 import { landofileLayerPaths } from "@lando/landofile/layers";
 import { provenanceOf } from "@lando/landofile/provenance";
@@ -7,7 +8,7 @@ import {
   composeLandofileRootLayers,
   finishLoadStage,
 } from "@lando/landofile/service";
-import { mapFailures } from "@lando/sdk/command-result";
+import { mapFailures, structuralRedaction } from "@lando/sdk/command-result";
 import { ConfigError, LandofileWriteValidationError } from "@lando/sdk/errors";
 import { encodeLandofileSourceValue } from "@lando/sdk/landofile";
 import {
@@ -18,7 +19,7 @@ import {
 } from "@lando/sdk/schema";
 import { LandofileService } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
-import { selectConfigValue } from "../config-write/selector.ts";
+import { authoredMasking, readConfigValue } from "../config-write/selector.ts";
 import { loadUserLandofile } from "../landofile/app-resolution.ts";
 import {
   type LandofileRedactionValues,
@@ -112,7 +113,10 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
             const selected =
               selector === undefined
                 ? tree
-                : yield* Effect.fromResult(selectConfigValue(tree, selector, source.file));
+                : yield* readConfigValue(tree, selector, source.file, {
+                    ...authoredMasking,
+                    native: variant,
+                  });
             const document =
               selected === undefined
                 ? undefined
@@ -167,11 +171,18 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
       if (selector === undefined)
         return {
           source,
+          app:
+            typeof composed.merged.value.name === "string"
+              ? composed.merged.value.name
+              : yield* folderAppName(appRoot),
           landofile,
           redactionTokens,
           layerFiles: composed.sources.map(({ source }) => basename(source.file)),
         };
-      const selected = yield* Effect.fromResult(selectConfigValue(landofile, selector, canonicalFile));
+      const selected = yield* readConfigValue(landofile, selector, canonicalFile, {
+        ...authoredMasking,
+        native: false,
+      });
       return {
         source,
         ...projection,
@@ -186,7 +197,7 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
       const provenance = provenanceOf(loadedLandofile);
       const { substring: redactionTokens } = yield* registerResolvedLandofileRedaction(loadedLandofile);
       const metadata = {
-        app: landofile.name ?? "",
+        app: landofile.name,
         sources: provenance?.includeSources ?? [],
         redactionTokens,
       };
@@ -218,9 +229,9 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
             }),
         ),
       );
-      const selected = yield* Effect.fromResult(
-        selectConfigValue(encoded, selector, provenance?.landofilePath ?? ""),
-      );
+      const selected = yield* readConfigValue(encoded, selector, provenance?.landofilePath ?? "", {
+        policy: structuralRedaction(LandofileShape),
+      });
       return {
         source,
         ...metadata,

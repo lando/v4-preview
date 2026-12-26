@@ -1,9 +1,11 @@
-import { type StructuralRedactionNode, redactStableString } from "@lando/sdk/command-result";
+import type { StructuralRedactionNode } from "@lando/sdk/command-result";
 import { McpTransportError } from "@lando/sdk/errors";
 import type { Redactor, SecretFieldRedaction } from "@lando/sdk/secrets";
 import {
   inlineMountContentMask,
+  isExemptSecretName,
   isSecretFieldName,
+  redactNumber,
   redactSecretField,
   resolveRedactedObjectKey,
 } from "@lando/sdk/secrets";
@@ -17,7 +19,7 @@ const STRING_CHUNK_CODE_UNITS = 1_024;
 const SEGMENT_CODE_UNITS = 64 * 1_024;
 const identityRedactor: Redactor = {
   redactString: (text) => text,
-  redactPrefix: (text) => text,
+  redactPrefix: (text) => ({ text, open: undefined }),
   redactStringBounded: (text) => text,
   redactValue: (value) => value,
 };
@@ -54,7 +56,6 @@ class BoundedJsonWriter {
   #pending = "";
   #bytes = 0;
   #inputBytes = 0;
-  #warnings: object | undefined;
 
   constructor(redactor: Redactor, context: string, policy?: StructuralRedactionNode) {
     this.#redactor = redactor;
@@ -87,12 +88,7 @@ class BoundedJsonWriter {
     const bounded = this.#redactor.redactStringBounded;
     if (bounded === undefined) throw serializationFailure(this.#context);
     const remaining = MAX_OUTBOUND_QUEUED_BYTES - this.#bytes;
-    // Only warning strings use the CLI token check. A command's multiline stdout must
-    // not be scanned as a single assignment with literal backslash-n separators.
-    const safe =
-      this.#warnings !== undefined && this.#ancestors.has(this.#warnings)
-        ? redactStableString(value, (text) => bounded(text, remaining))
-        : bounded(value, remaining - 2);
+    const safe = bounded(value, remaining - 2);
     if (safe === undefined) throw limitFailure(this.#context);
     return safe;
   }
@@ -218,7 +214,13 @@ class BoundedJsonWriter {
         const child = scope?.child(key, value);
         const isDeclared = scope?.keyIsDeclared(key, value) === true;
         let projectedKey = isDeclared ? key : this.#projectString(key);
-        const secretField = secret || isSecretFieldName(key) || isSecretFieldName(projectedKey);
+        // Reject a proxy before the policy reads it; its traps must never run.
+        if (typeof fieldValue === "object" && fieldValue !== null && isRuntimeProxy(fieldValue))
+          throw serializationFailure(this.#context);
+        const secretField =
+          secret ||
+          ((isSecretFieldName(key) || isSecretFieldName(projectedKey)) &&
+            !isExemptSecretName((text) => this.#projectString(text), key, fieldValue, value, scope));
         const inlineMask = inlineMountContentMask(value, key);
         const decision: SecretFieldRedaction | undefined =
           inlineMask !== undefined
@@ -284,7 +286,9 @@ class BoundedJsonWriter {
       return;
     }
     if (typeof value === "number") {
-      this.#append(Number.isFinite(value) ? String(value) : "null");
+      const shown = redactNumber((text) => this.#projectString(text), value, scope);
+      if (typeof shown === "string") this.#appendString(shown);
+      else this.#append(Number.isFinite(value) ? String(value) : "null");
       return;
     }
     if (typeof value === "boolean") {
@@ -305,8 +309,7 @@ class BoundedJsonWriter {
     this.#writeObject(value, scope);
   }
 
-  write(value: unknown, warnings?: object): string {
-    this.#warnings = warnings;
+  write(value: unknown): string {
     this.#writeValue(value, true, this.#policy);
     if (this.#segments.length === 0) return this.#pending;
     if (this.#pending.length > 0) this.#segments.push(this.#pending);
@@ -319,10 +322,9 @@ export const stringifyBoundedJson = (
   context: string,
   redactor: Redactor = identityRedactor,
   policy?: StructuralRedactionNode,
-  warnings?: readonly unknown[],
 ): Effect.Effect<string, McpTransportError> =>
   Effect.try({
-    try: () => new BoundedJsonWriter(redactor, context, policy).write(value, warnings),
+    try: () => new BoundedJsonWriter(redactor, context, policy).write(value),
     catch: (cause) => (cause instanceof McpTransportError ? cause : serializationFailure(context)),
   });
 
@@ -331,9 +333,8 @@ export const redactBoundedJsonValue = (
   redactor: Redactor,
   context: string,
   policy?: StructuralRedactionNode,
-  warnings?: readonly unknown[],
 ): Effect.Effect<import("effect").Schema.Json, McpTransportError> =>
-  stringifyBoundedJson(value, context, redactor, policy, warnings).pipe(
+  stringifyBoundedJson(value, context, redactor, policy).pipe(
     Effect.flatMap((encoded) =>
       Effect.try({
         try: (): import("effect").Schema.Json => JSON.parse(encoded),

@@ -8,7 +8,7 @@ import { withProjectEvents } from "@lando/engine/planner/effective-events";
 import { attachEffectiveTooling } from "@lando/engine/planner/effective-tooling";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
 import { PluginManifestResolution, resolvePluginManifests } from "@lando/engine/plugins/manifest-resolution";
-import { requireProjectEvent } from "@lando/engine/project-approval/events";
+import { ProjectApprovals } from "@lando/engine/project-approval/authorize";
 import { EventCommandExecutor } from "@lando/engine/services/event-command-executor";
 import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import { makeShellRunnerService } from "@lando/engine/services/shell-runner";
@@ -296,13 +296,14 @@ describe("EventCommandExecutorLayer.layer", () => {
   test("retains the executor when a canonical command enters another command-backed lifecycle event", async () => {
     // Given
     const harness = makeHarness();
-    const plan = withProjectEvents(eventPlan(), {
-      "pre-stop": [{ command: "meta:test:second" }],
-    });
+    const plan = withProjectEvents(
+      { ...eventPlan(), root: AbsolutePath.make(tmpdir()) },
+      { "pre-stop": [{ command: "meta:test:second" }] },
+    );
     let secondRan = false;
     const first = {
       ...testSpec(() =>
-        runAppEvent(plan, "pre-stop").pipe(Effect.provideService(requireProjectEvent, () => Effect.void)),
+        runAppEvent(plan, "pre-stop").pipe(Effect.provideService(ProjectApprovals, () => Effect.void)),
       ),
       id: "meta:test:first",
     } satisfies LandoCommandSpec;
@@ -479,7 +480,7 @@ describe("EventCommandExecutorLayer.layer", () => {
       command: spec.id,
       resultSchema: SecretResultSchema,
       io: directIo,
-      sourceEnv: {},
+      hostEnv: {},
       render: (result) => {
         const typed = result as { readonly password: string; readonly note: string };
         return `password=${typed.password}\nnote=${typed.note}`;
@@ -622,14 +623,17 @@ describe("EventCommandExecutorLayer.layer", () => {
         entryFor({ ...testSpec(() => Effect.void), id: "meta:test:quiet" }),
         entryFor(testSpec(() => Effect.die(crash))),
       ]);
-      const plan = withProjectEvents(eventPlan(), {
-        "post-start": [{ command: "meta:test:quiet" }, { command: "meta:test:event-command", ...step }],
-      });
+      const plan = withProjectEvents(
+        { ...eventPlan(), root: AbsolutePath.make(tmpdir()) },
+        {
+          "post-start": [{ command: "meta:test:quiet" }, { command: "meta:test:event-command", ...step }],
+        },
+      );
       return {
         harness,
         start: runPostAppEvent(plan, "post-start").pipe(
           Effect.provideService(EventCommandExecutor, executor),
-          Effect.provideService(requireProjectEvent, () => Effect.void),
+          Effect.provideService(ProjectApprovals, () => Effect.void),
           Effect.provide(harness.context),
         ),
       };
@@ -663,7 +667,7 @@ describe("EventCommandExecutorLayer.layer", () => {
         command: "app:start",
         resultSchema: Schema.Unknown,
         io,
-        sourceEnv: {},
+        hostEnv: {},
         setExitCode: (code) => {
           exitCodes.push(code);
         },
@@ -961,6 +965,18 @@ describe("EventCommandExecutorLayer.layer", () => {
 
     // Then
     expect(result).toEqual({ exitCode: 0, stdout: "", stderr: "" });
+    // A result can hold secrets, so only a caller that asks for it gets it.
+    const asked = await Effect.runPromise(
+      executor.run({
+        command: "meta:version",
+        flags: {},
+        args: {},
+        argv: [],
+        cwd: process.cwd(),
+        returnValue: true,
+      }),
+    );
+    expect(asked.value).toMatchObject({ core: expect.any(String) });
   });
 
   test("runs an app command reentrantly beneath an outer non-current resolved cwd", async () => {
@@ -2105,7 +2121,7 @@ test("an app that shadows a user plugin's certificate authority does not change 
     await Bun.write(join(app, ".lando.yml"), "name: incumbent\n");
     await Bun.write(
       join(root, "tls", "recipe.yml"),
-      "id: tls\ntitle: TLS\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  runtime: 4\n  services:\n    web:\n      type: lando\n      image: busybox:1.37\n      certs: true\n",
+      "id: tls\ntitle: TLS\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  runtime: 4\n  services:\n    web:\n      type: lando\n      image: busybox:1.37\n      tls:\n        cert: true\n",
     );
     const paths = makeLandoPaths({
       userDataRoot: data,
@@ -2224,7 +2240,7 @@ const importThroughEvent = async (swap: boolean) => {
     const context = makeHarness().context;
     const exit = await Effect.runPromiseExit(
       runAppEvent(plan, "post-start").pipe(
-        Effect.provideService(requireProjectEvent, () =>
+        Effect.provideService(ProjectApprovals, () =>
           Effect.promise(async () => {
             if (!swap) return;
             await unlink(link);

@@ -88,7 +88,7 @@ The appserver sets `uploadDirs: [images]` to keep PHP out of uploaded files.
 | `database` | `type: mariadb:11.4` |
 | Tooling | `lando joomla`, `lando composer`, and `lando php` on `appserver`, plus `lando mariadb` from the database service |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass `--answer=php=8.2` or `--answer=database=mysql:8.0` when you want those instead. To change an answer after init, set it under `recipe.options` in `.lando.yml` and run `lando restart`; see [Change a LAMP stack after init](./lamp-stack-variants.mdx).
+Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass `--answer=php=8.2` or `--answer=database=mysql:8.0` when you want those instead. To change an answer after init, set it under `recipe.options` in `.lando.yml` and run `lando restart`; see [Change a LAMP stack after init](./lamp-stack-variants.mdx).
 
 For the MySQL answer path, use `lando mysql` instead of `lando mariadb` for database commands.
 

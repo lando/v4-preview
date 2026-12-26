@@ -104,9 +104,7 @@ const collectAddLayers = Effect.fnUntraced(function* (
 });
 
 const hasUnresolvedToolingIncludes = (value: unknown): boolean =>
-  isPlainRecord(value) &&
-  ((isPlainRecord(value.toolingIncludes) && Object.keys(value.toolingIncludes).length > 0) ||
-    (Array.isArray(value.includes) && value.includes.length > 0));
+  isPlainRecord(value) && Array.isArray(value.includes) && value.includes.length > 0;
 
 const HOST_CODE_KEYS = ["tooling", "toolingDefaults", "events"];
 

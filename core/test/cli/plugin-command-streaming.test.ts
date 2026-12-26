@@ -9,7 +9,7 @@ import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { StreamFrame } from "@lando/sdk/schema";
 import { Renderer, RuntimeProviderRegistry, StreamFrameSink } from "@lando/sdk/services";
 import { Context, Effect, Layer, Option, Schema, Stream } from "effect";
-import { type ResultFormat, commandResultFormats } from "../../src/cli/format-flags.ts";
+import type { ResultFormat } from "../../src/cli/format-flags.ts";
 import { BUNDLED_COMMAND_DESCRIPTORS } from "../../src/cli/generated/bundled-command-descriptors.ts";
 import { tryPluginCommandHelp } from "../../src/cli/help-dispatch.ts";
 import { renderHelpPage } from "../../src/cli/help-page.ts";
@@ -165,12 +165,13 @@ describe("plugin command live streaming", () => {
   });
 
   test("the bundled descriptor table carries a module's live declaration for cold help", () => {
-    const run = BUNDLED_COMMAND_DESCRIPTORS.find((descriptor) => descriptor.id === "schedule:run");
-    const list = BUNDLED_COMMAND_DESCRIPTORS.find((descriptor) => descriptor.id === "schedule:list");
-    expect(run?.streamingMode).toBe("live");
-    expect(run?.flags.format?.options).toEqual([...commandResultFormats(run)]);
-    expect(run?.flags.format?.options).toContain("ndjson");
-    expect(list?.flags.format?.options).not.toContain("ndjson");
+    const formatsOf = (id: string) => {
+      const descriptor = BUNDLED_COMMAND_DESCRIPTORS.find((row) => row.id === id);
+      if (descriptor === undefined) throw new Error(`${id} is not bundled`);
+      return pluginFlagDefinitions(descriptor).format?.options;
+    };
+    expect(formatsOf("schedule:run")).toEqual(["text", "json", "yaml", "ndjson"]);
+    expect(formatsOf("schedule:list")).toEqual(["text", "json", "yaml"]);
   });
 
   test.each(["json", "ndjson"] as const)(

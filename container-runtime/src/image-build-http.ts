@@ -7,6 +7,7 @@ import { Effect, Option, Predicate, Ref, type Schema, Stream } from "effect";
 import type { EngineDialect } from "./dialect.ts";
 import { type BuildKitTraceReader, makeBuildKitTraceReader } from "./image-build-trace.ts";
 import { httpResponseDetails, redactDetails } from "./redact.ts";
+import { ContainerTransportError } from "./transport-error.ts";
 
 export interface ContainerBuildHttpRequest {
   readonly method: "GET" | "POST" | "DELETE";
@@ -37,7 +38,7 @@ export interface ContainerBuildOptions {
   readonly engine?: EngineDialect;
   readonly api: ContainerBuildHttpApi;
   /** Explicit host env snapshot for heuristic secret collection. Never process.env. */
-  readonly sourceEnv: Readonly<Record<string, string | undefined>>;
+  readonly hostEnv: Readonly<Record<string, string | undefined>>;
   /** Whether this engine's build API reads secrets; an engine that ignores them would leave the files in the context. */
   readonly buildSecrets?: boolean;
 }
@@ -75,13 +76,13 @@ const redactBuildQuery = (value: string): string =>
 /** Build once per request; never construct a redactor per log/error line. */
 const buildSecretsRedactor = Effect.fnUntraced(function* (
   input: Pick<BuildRequestInput, "secretValues" | "wholeTokenValues" | "proxyUrls">,
-  sourceEnv: Readonly<Record<string, string | undefined>>,
+  hostEnv: Readonly<Record<string, string | undefined>>,
 ) {
   const redactionOptions = {
-    sourceEnv,
+    hostEnv,
     authoritativeTokens: input.secretValues.flatMap((secret) => [secret, encodeURIComponent(secret)]),
     wholeTokenValues: input.wholeTokenValues ?? [],
-    proxyUrls: [...collectProxyUrls(sourceEnv), ...(input.proxyUrls ?? [])],
+    proxyUrls: [...collectProxyUrls(hostEnv), ...(input.proxyUrls ?? [])],
   };
   const service = yield* Effect.serviceOption(RedactionService);
   return Option.isSome(service)
@@ -101,6 +102,19 @@ const sanitizeBuildErrorValue = (value: Schema.Json): Schema.Json => {
   );
 };
 
+/** A transport error's details name the request path, whose query carries the build args. */
+const sanitizeBuildCause = (cause: unknown, redactor: Redactor): unknown =>
+  cause instanceof ContainerTransportError && cause.details !== undefined
+    ? new ContainerTransportError({
+        kind: cause.kind,
+        operation: cause.operation,
+        message: cause.message,
+        ...(cause.systemCode === undefined ? {} : { systemCode: cause.systemCode }),
+        details: sanitizeBuildErrorValue(redactDetails(cause.details, redactor)),
+        ...(cause.cause === undefined ? {} : { cause: cause.cause }),
+      })
+    : cause;
+
 const sanitizeProviderError = (
   cause: ProviderUnavailableError | ProviderInternalError,
   redactor: Redactor,
@@ -115,7 +129,7 @@ const sanitizeProviderError = (
           details: sanitizeBuildErrorValue(redactDetails(cause.details, redactor)),
         }),
     remediation: cause.remediation,
-    ...(cause.cause === undefined ? {} : { cause: cause.cause }),
+    ...(cause.cause === undefined ? {} : { cause: sanitizeBuildCause(cause.cause, redactor) }),
   };
   return cause instanceof ProviderInternalError
     ? new ProviderInternalError(input)
@@ -166,7 +180,7 @@ const buildHttpFailure = (
         : `Container image build failed with HTTP ${status}. ${reason}`,
     details: { status },
     remediation: UNAVAILABLE_REMEDIATION,
-    ...(cause === undefined ? {} : { cause }),
+    ...(cause === undefined ? {} : { cause: sanitizeBuildCause(cause, redactor) }),
   });
 };
 
@@ -289,7 +303,7 @@ export const requestContainerBuild = (
   input: BuildRequestInput,
 ): Effect.Effect<{ readonly id?: string; readonly digest?: string }, BuildRequestError> =>
   Effect.gen(function* () {
-    const redactor = yield* buildSecretsRedactor(input, input.options.sourceEnv);
+    const redactor = yield* buildSecretsRedactor(input, input.options.hostEnv);
     const state: BuildFrameState = {
       error: undefined,
       id: undefined,

@@ -390,7 +390,7 @@ describe("doctor summary", () => {
     });
     const { subtitle } = buildDoctorReportSummary(report);
     expect(subtitle).toContain("set by LANDO_PROVIDER");
-    expect(subtitle).toContain("defaultProviderId: docker");
+    expect(subtitle).toContain("defaultProvider: docker");
     expect(subtitle).not.toContain("default: lando");
   });
 
@@ -405,16 +405,16 @@ describe("doctor summary", () => {
     expect(summary.title).toBe("Healthy");
     expect(summary.tone).toBe("ok");
     expect(summary.subtitle).toContain("Lando 4.0.0-dev");
-    expect(summary.subtitle).toContain("provider podman 5.1.0 (user-installed, set by defaultProviderId)");
+    expect(summary.subtitle).toContain("provider podman 5.1.0 (user-installed, set by defaultProvider)");
     expect(summary.subtitle).toContain("runtime stopped");
     expect(summary.subtitle).not.toContain("default: lando");
-    expect(summary.subtitle).not.toContain("defaultProviderId: podman");
+    expect(summary.subtitle).not.toContain("defaultProvider: podman");
     expect(summary.sections?.find((section) => section.title === "provider")).toBeUndefined();
     expect(summary.nextSteps).toBeUndefined();
     expect(summary.footer).toBe("1 check passed · lando doctor --all lists every check");
 
     const all = buildDoctorReportSummary(report, { all: true });
-    expect(all.subtitle).toContain("defaultProviderId: podman");
+    expect(all.subtitle).toContain("defaultProvider: podman");
     expect(all.subtitle).toContain("default: lando");
     const providerRows = sectionRows(all.sections?.find((section) => section.title === "provider"));
     expect(providerRows[0]).toMatchObject({
@@ -712,7 +712,7 @@ describe("setup summary via spec render", () => {
           providerId: "podman",
           installDir: LONG_PATH,
           fileSyncStatus: "deferred",
-          networkCaInjectionConfigured: false,
+          caInheritConfigured: false,
         },
         undefined,
         ctx,
@@ -738,7 +738,7 @@ describe("setup summary via spec render", () => {
           providerId: "podman",
           installDir: "/opt/lando",
           fileSyncStatus: "satisfied",
-          networkCaInjectionConfigured: true,
+          caInheritConfigured: true,
         },
         undefined,
         ctx,
@@ -759,7 +759,7 @@ describe("setup summary via spec render", () => {
           providerId: "podman",
           installDir: "/opt/lando",
           fileSyncStatus: "satisfied",
-          networkCaInjectionConfigured: false,
+          caInheritConfigured: false,
         },
         undefined,
         ctx,
@@ -781,7 +781,7 @@ describe("setup summary via spec render", () => {
           providerId: "podman",
           installDir: "/opt/lando",
           fileSyncStatus: "installed",
-          networkCaInjectionConfigured: false,
+          caInheritConfigured: false,
         },
         undefined,
         { mode: "plain", format: "text", columns: 80, isTTY: false, colorMode: "auto" },

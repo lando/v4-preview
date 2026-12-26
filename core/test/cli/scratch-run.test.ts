@@ -192,7 +192,7 @@ const makeHarnessLayer = (recorded: Recorded, options: HarnessOptions = {}) => {
       Effect.sync(() => {
         return { providerId, ref: spec.ref, digest: "sha256:source" };
       }),
-    findArtifact: (ref) => Effect.succeed({ providerId, ref, digest: "sha256:source" }),
+    findArtifact: ({ ref }) => Effect.succeed({ providerId, ref, digest: "sha256:source" }),
     removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
     listArtifacts: () => Effect.succeed([]),
     apply: (plan, applyOptions) =>
@@ -1393,12 +1393,12 @@ describe("scratch run agent env forwarding", () => {
     });
   });
 
-  test("a rendered landofile agentEnv:false opt-out disables forwarding", async () => {
+  test("a rendered landofile agentEnv.enabled:false opt-out disables forwarding", async () => {
     await withTempProject(async () => {
       const recorded: Recorded = { appliedPlans: [], destroyCalls: [], execCalls: [] };
       const optOutLandofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "toolbox",
-        agentEnv: false,
+        agentEnv: { enabled: false },
       });
       const deps = {
         ...defaultScratchRunDeps,
@@ -1446,14 +1446,14 @@ describe("readScratchLandofile", () => {
         ),
       );
       const file = join(paths.root, ".lando.yml");
-      await writeFile(file, `${await readFile(file, "utf8")}\nagentEnv: false\n`);
+      await writeFile(file, `${await readFile(file, "utf8")}\nagentEnv:\n  enabled: false\n`);
       const updated = await Effect.runPromise(
         readScratchLandofile(result.scratchId).pipe(
           Effect.provide(layer),
           Effect.provide(testSupportLayer()),
         ),
       );
-      expect(updated.agentEnv).toBe(false);
+      expect(updated.agentEnv).toEqual({ enabled: false });
     });
   });
 });

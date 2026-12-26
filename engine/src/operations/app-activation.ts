@@ -1,7 +1,14 @@
 import type { StartAppOptions, StartAppResult, StorageResetRequest } from "@lando/sdk/app";
 import { PendingStartScopeError, type ServiceStorageResetError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
-import type { AppPlan, AppliedAppPlan, PreparedFileSyncTarget, ServiceName } from "@lando/sdk/schema";
+import type {
+  AppPlan,
+  AppPlanBase,
+  AppliedAppPlan,
+  LandoCommandWarning,
+  PreparedFileSyncTarget,
+  ServiceName,
+} from "@lando/sdk/schema";
 import { EventService, RouterService, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
 import { DateTime, Effect } from "effect";
 import {
@@ -21,13 +28,22 @@ import { assertParkedServicesSupported } from "../planner/resource-capabilities.
 import { ensureAppPlacementState, requireOwningEngine } from "../providers/app-placement.ts";
 import { type PreparedRuntimeProvider, prepareProvider } from "../providers/prepared.ts";
 import { withArtifactOutcomes } from "../services/build-artifact-outcomes.ts";
+import { registerBuildRedaction } from "../services/build-redaction.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
+import { realizesApp } from "../services/execution-identity.ts";
+import {
+  acquireDatabaseImages,
+  retryDatabaseImages,
+  withPrefetchedSourceArtifacts,
+} from "../services/source-artifact.ts";
 import { resolvePendingAcceleratedStart } from "./accelerated-start-journal.ts";
-import { digest, recordedStartCommand } from "./accelerated-start-record.ts";
+import { recordedStartCommand } from "./accelerated-start-record.ts";
+import { refuseTakenAppId, withIdCollisionAdvice } from "./app-id-collision.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import { claimAppDataIdentity, claimDataIdentityBeforeRetirement } from "./data-identity-claim.ts";
 import { reconcileDesiredDataIdentity } from "./data-identity-reconcile.ts";
-import { assessDataVersions, publishDataUpgradeNotices } from "./data-version-admission.ts";
-import type { DataUpgrade } from "./data-version-types.ts";
+import { assessDataVersions } from "./data-version-admission.ts";
+import { type DataUpgrade, awaitsImage, withContracts } from "./data-version-types.ts";
 import { runAppInitEvents } from "./events.ts";
 import { validateDesiredFileSyncEngine } from "./file-sync-acquire.ts";
 import { preflightSelectedStartFileSync } from "./file-sync-plan.ts";
@@ -35,6 +51,7 @@ import { requireSelectableRouter } from "./global-consumer-admission.ts";
 import { parkedServiceNames, selectParkedStartPlan } from "./parked-start.ts";
 import { requirePendingStartScope, sameStartSelection } from "./pending-start-scope.ts";
 import { publishRecipeOptionWarnings } from "./recipe-options.ts";
+import { renamedFolderWarnings } from "./renamed-folder-warning.ts";
 import { type SecretCheck, makeSecretCheck, usesSecrets } from "./secret-check.ts";
 import { preflightSelectedRelaunch } from "./selected-relaunch.ts";
 import { selectRebuildPlan, selectRestartPlan } from "./service-selection.ts";
@@ -59,8 +76,13 @@ import {
 import { selectionRequired } from "./storage-reset-refusals.ts";
 import type { StorageResetSelection } from "./storage-reset-selection.ts";
 import { retireSupersededRealizations, validateSelectedRename } from "./superseded-realizations.ts";
-import { type PrepareUpgrade, withUpgradeRestorePoints } from "./upgrade-restore-points.ts";
-import { warnDatabaseVersionUnverified } from "./upgrade-restore-remediation.ts";
+import {
+  type JudgeAcquired,
+  type OpenData,
+  type PrepareUpgrade,
+  withUpgradeRestorePoints,
+} from "./upgrade-restore-points.ts";
+import { AuthoredServices, warnDatabaseVersionUnverified } from "./upgrade-restore-remediation.ts";
 import {
   publishPlacementVolumeTransitionNotices,
   withVolumeTransitionNotices,
@@ -80,6 +102,9 @@ interface AdmittedBase {
   readonly secrets: SecretCheck;
   /** What a restart or rebuild finishes while the app still runs, so its failure stops nothing. */
   readonly beforeStop: BeforeStop;
+  /** Retries database images admission could not acquire and judges them, before anything stops. */
+  readonly acquireImages: ReturnType<JudgeAcquired>;
+  readonly openData: OpenData;
   readonly dataVersionChanges: () => StartAppResult["dataVersionChanges"];
   /** Services an unfinished accelerated start removed when admission resumed it. */
   readonly removedByResume: ReadonlyArray<string>;
@@ -202,11 +227,11 @@ function activate<A, E, R, TE, TR>(
       Effect.scopedWith(
         Effect.fnUntraced(function* (activationScope) {
           const reviewed = request.operation === "start" ? request.reviewed : undefined;
-          const target: DesiredAppTarget = yield* reconcileDesiredDataIdentity(
+          let target: DesiredAppTarget = yield* reconcileDesiredDataIdentity(
             yield* requireDesiredTarget(yield* resolved),
             { capabilities: "live", purpose: "create" },
           );
-          const plan = target.plan;
+          let plan = target.plan;
           if (target.app.kind === "user" && target.landofile)
             yield* publishRecipeOptionWarnings(target.landofile);
           let scoped = false;
@@ -247,7 +272,8 @@ function activate<A, E, R, TE, TR>(
           const routeError = routeUrlRouterError(plan, yield* RouterService);
           if (routeError !== undefined) return yield* routeError;
           const registry = yield* RuntimeProviderRegistry;
-          const previouslyAppliedPlan = yield* registry.readAppliedPlanStrict(plan);
+          const recorded = yield* registry.readAppliedPlanStrict(plan);
+          const previouslyAppliedPlan = recorded && realizesApp(recorded, plan) ? recorded : undefined;
           let placement = yield* ensureAppPlacementState(target.app, plan.provider);
           yield* validateSelectedRename(target, placement.superseded, scoped);
           const pending =
@@ -286,17 +312,19 @@ function activate<A, E, R, TE, TR>(
           const returning = scoped ? new Set(services) : "all";
           const discardedStores = new Set(resetSelection?.reset.map((entry) => entry.store.name) ?? []);
           const prepare = yield* Effect.cached(prepareProvider(selectedProvider));
-          const assess = () =>
+          const stateStore = yield* StateStore;
+          const withAuthoredServices = Effect.provideService(
+            AuthoredServices,
+            target.landofile?.document.services,
+          );
+          const assess = (assessed: AppPlanBase) =>
             assessDataVersions(
-              selectedPlan,
+              assessed,
               placement.plan === undefined ? placement.superseded : [placement.plan, ...placement.superseded],
               prepare,
               discardedStores,
-            );
-          // Resuming, retiring a name, and rotating file sync can all replace containers while keeping their data.
-          let assessment = yield* assess();
+            ).pipe(Effect.provideService(StateStore, stateStore), withAuthoredServices);
           if (pending !== null && !sameAttempt) {
-            const previous = digest(placement.plan ?? null);
             const { signal, managed } = request;
             resumed = yield* startAppForTarget(
               {
@@ -313,7 +341,6 @@ function activate<A, E, R, TE, TR>(
               { beforeStart: managed?.resume?.beforeStart ?? Effect.void },
             );
             placement = yield* ensureAppPlacementState(target.app, plan.provider);
-            if (previous !== digest(placement.plan ?? null)) assessment = yield* assess();
             if (!sameSelection) {
               const events = yield* EventService;
               yield* events.publish(
@@ -332,7 +359,35 @@ function activate<A, E, R, TE, TR>(
             selectedProvider,
           );
           const provider = yield* prepare;
-          if (!scoped) yield* claimDataIdentityBeforeRetirement(target, placement.superseded, provider);
+          // Our own applied record already proves the id is ours, so a warm start asks the engine nothing.
+          let folderWarnings: readonly LandoCommandWarning[] = [];
+          if (placement.plan === undefined) {
+            yield* refuseTakenAppId(target, provider, recorded);
+            // A folder that applied under another name is not new here, so its data comes along.
+            if (placement.superseded.length === 0) folderWarnings = yield* renamedFolderWarnings(target);
+          }
+          // Before any volume lock: a pull can take minutes, and nothing has stopped yet.
+          const sourceOptions = {
+            refresh: request.operation === "rebuild",
+            stateStore,
+            events: yield* EventService,
+            redactor: (yield* registerBuildRedaction(selectedPlan)).redactor,
+          };
+          const images = yield* acquireDatabaseImages({
+            provider,
+            services: Object.values(selectedPlan.services),
+            options: sourceOptions,
+          });
+          const wholeApp = selectedPlan === plan;
+          plan = withContracts(plan, images.contracts);
+          selectedPlan = wholeApp ? plan : withContracts(selectedPlan, images.contracts);
+          target = withTargetPlan(target, plan);
+          // Retiring a name and rotating file sync can replace containers while keeping their data.
+          const assessment = yield* assess(selectedPlan);
+          if (!scoped)
+            yield* claimDataIdentityBeforeRetirement(target, placement.superseded, provider).pipe(
+              withIdCollisionAdvice(target, provider),
+            );
           const secrets = makeSecretCheck({ provider, app: plan, scope: activationScope });
           const checkAllSecrets = yield* Effect.cached(
             request.operation === "start" && startCanWriteFiles(plan, waves)
@@ -375,30 +430,36 @@ function activate<A, E, R, TE, TR>(
           });
           // Rotation and retirement can replace the original too. Hold their volumes before capture.
           const { offlineChecks, dataUpgrades, unverified } = assessment;
-          for (const { service, reason } of unverified) yield* warnDatabaseVersionUnverified(service, reason);
+          for (const { service, reason } of unverified)
+            yield* warnDatabaseVersionUnverified({ service, reason, savesRestorePoint: false }).pipe(
+              withAuthoredServices,
+            );
           const hasAppliedState = placement.plan !== undefined || placement.superseded.length > 0;
           // An offline check of a relaunch can stop the services that use the volume.
           if (request.operation !== "start" && offlineChecks.length > 0) yield* beforeStop;
-          const capture = (hasAppliedState && offlineChecks.length > 0) || dataUpgrades.length > 0;
-          const retiredBeforeCapture = capture ? undefined : yield* prepareTransitions(Effect.void);
-          const stateStore = yield* StateStore;
+          const judgedLater = Object.values(selectedPlan.services).some(awaitsImage);
+          const capture =
+            (hasAppliedState && (offlineChecks.length > 0 || judgedLater)) || dataUpgrades.length > 0;
+          const retiredBeforeCapture = capture
+            ? undefined
+            : yield* prepareTransitions(Effect.void).pipe(withIdCollisionAdvice(target, provider));
           const withRestorePoints = withUpgradeRestorePoints({
             plan: selectedPlan,
             desiredPlan: plan,
             provider,
             upgrades: dataUpgrades,
             offlineChecks,
+            assess,
+            discardedStores,
             noSnapshot: request.noSnapshot,
-            refresh: request.operation === "rebuild",
             returning,
           });
           const launch = withRestorePoints(
-            Effect.fnUntraced(function* ({ prepareUpgrade: captureOnce, changes, upgrades }) {
-              const prepareUpgrade = yield* Effect.cached(
-                captureOnce.pipe(Effect.andThen(Effect.suspend(() => publishDataUpgradeNotices(changes())))),
-              );
+            Effect.fnUntraced(function* ({ prepareUpgrade, judgeAcquired, openData, changes, upgrades }) {
               const retired = capture ? yield* prepareTransitions(prepareUpgrade) : retiredBeforeCapture;
               yield* claimAppDataIdentity(target);
+              // The claim makes the next start look like any other, so the warning cannot wait for this one.
+              yield* publishCommandWarnings(folderWarnings);
               let preparedTargets: readonly PreparedFileSyncTarget[] | undefined;
               switch (request.operation) {
                 case "start":
@@ -471,6 +532,12 @@ function activate<A, E, R, TE, TR>(
                 prepareUpgrade,
                 secrets,
                 beforeStop,
+                acquireImages: retryDatabaseImages({
+                  provider,
+                  services: images.failed,
+                  options: sourceOptions,
+                }).pipe(Effect.flatMap(judgeAcquired)),
+                openData,
                 dataVersionChanges,
                 waves,
                 removedByResume: resumed?.servicesRemoved ?? [],
@@ -522,7 +589,11 @@ function activate<A, E, R, TE, TR>(
                   (request.operation !== "start" || resetSelection !== undefined) &&
                   offlineChecks.length === 0,
               }).pipe(Effect.andThen(launch())),
-          });
+          }).pipe(
+            withIdCollisionAdvice(target, provider),
+            withPrefetchedSourceArtifacts(images.acquired),
+            withAuthoredServices,
+          );
         }),
       ),
     ),

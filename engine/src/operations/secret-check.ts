@@ -122,7 +122,7 @@ export const makeSecretCheck = (input: {
       (service) => hasSecretEnvironment(service) || hasBuildSecrets(service),
     );
     const images = built
-      ? builtImages(plan)
+      ? yield* builtImages(provider, plan)
       : yield* projectServiceImages({ provider, app }, plan, imageServices);
     const builds = buildNeeds(images.builds);
     if (delivered.length === 0) {

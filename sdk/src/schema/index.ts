@@ -11,6 +11,7 @@ export {
   ExecutionSessionOptions,
 } from "../execution/contracts.ts";
 export { override, reset } from "../landofile/merge-directives.ts";
+export * from "./agent-env.ts";
 export * from "./agent-forwarding.ts";
 export * from "./app-change-preview.ts";
 export * from "./app-feature-selection.ts";
@@ -158,6 +159,7 @@ export {
 } from "./hostname.ts";
 export {
   canonicalImageReference,
+  canonicalImageRepository,
   imageReferenceWithVersion,
   isValidImageReference,
   sameImageReference,

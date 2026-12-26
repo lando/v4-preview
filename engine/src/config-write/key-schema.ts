@@ -6,6 +6,7 @@ import {
   formatValidationIssuePath,
   getJsonSchema,
   parseConfigSelector,
+  renamedConfigKey,
 } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import { parseConfigPath } from "./selector.ts";
@@ -70,7 +71,8 @@ export const describeConfigKey = Effect.fn("Config.describeKey")(function* (
     key === undefined || key === "" ? [] : yield* Effect.fromResult(parseConfigPath(key, document.label));
   const description = descriptionFor(document.schema, path);
   if (Result.isSuccess(description)) return selectedEntryKeys(description.success, key, path);
-  const { parent, ...failure } = description.failure;
+  const { parent, ...failure } =
+    (kind === "installation" ? unknownConfigKey(path) : undefined) ?? description.failure;
   const parentKey = formatValidationIssuePath(parent);
   return yield* Effect.fail(
     new ConfigKeyNotFoundError({
@@ -86,6 +88,14 @@ export const describeConfigKey = Effect.fn("Config.describeKey")(function* (
 export const configKeySummary = (name: ConfigSchemaName, path: ValidationIssuePath): string | undefined => {
   const parsed = descriptionFor(name, path);
   return Result.isSuccess(parsed) ? parsed.success.summary : undefined;
+};
+
+/** Where `path` leaves the `config.yml` schema, or undefined when it names a real key. */
+export const unknownConfigKey = (path: ValidationIssuePath) => {
+  const description = descriptionFor("GlobalConfig", path);
+  if (Result.isSuccess(description)) return undefined;
+  const suggestion = renamedConfigKey(path) ?? description.failure.suggestion;
+  return { ...description.failure, ...(suggestion === undefined ? {} : { suggestion }) };
 };
 
 export const isAppOnlyConfigKey = (key: string): boolean => {

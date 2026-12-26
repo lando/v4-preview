@@ -572,8 +572,8 @@ test("keeps an established non-recipe service and its HTTP endpoint when adding 
     ],
   );
   const local = result.outputs[0]?.fragment;
-  expect(local).toHaveProperty("services.docs", { environment: { MODE: "dev" } });
-  expect(local).toHaveProperty("proxy.docs", [{ hostname: "docs.lndo.site", scheme: "both" }]);
+  expect(local).toHaveProperty("services.docs.environment", { MODE: "dev" });
+  expect(local).toHaveProperty("services.docs.routes", [{ hostname: "docs.lndo.site", scheme: "both" }]);
 });
 
 test.each([
@@ -988,7 +988,7 @@ describe("ConfigTranslator contract — bundled lando3", () => {
           redacted += 1;
           return text;
         },
-        redactPrefix: (text: string) => text,
+        redactPrefix: (text: string) => ({ text, open: undefined }),
         redactValue: (value: unknown) => value,
       },
     });

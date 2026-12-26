@@ -215,7 +215,7 @@ services:
     image: solr:9.6
 ```
 
-Because you supply the image, Lando plans no home store for the service. See [home and host mounts](./home-and-host.mdx) if you want to keep one with `home.path`.
+Because the `solr` account's home isn't guaranteed at another tag, Lando plans no home store for the service. See [home and host mounts](./home-and-host.mdx) if you want to keep one with `home.path`.
 
 For Solr 10 with standalone cores, declare the cores directly:
 

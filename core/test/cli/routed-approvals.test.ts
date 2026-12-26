@@ -103,6 +103,28 @@ test.each(["probe", "up"])(
   60_000,
 );
 
+test("a trailing --trust-project does not approve a script that changed after the review", async () => {
+  const project = await makeProject({
+    ".lando.yml": `name: swapped\n${include}`,
+    ".lando/scripts/probe.bun.sh": script("reviewed"),
+  });
+  // Only an approved include lets routing wait for the server before it reads the flag.
+  expect((await project.run("--trust-project", "sync")).status).toBe(0);
+  await rm(project.at("cache"), { recursive: true, force: true });
+  await Bun.write(project.at("swap", ".lando/scripts/probe.bun.sh"), script("swapped"));
+  const trusted = await project.run("probe", "--trust-project");
+  expect(trusted.output).toContain("HostApprovalRequiredError");
+  expect(trusted.output).not.toContain("swapped\n");
+}, 60_000);
+
+test("--trust-project does not approve a script that appeared after the review", async () => {
+  const project = await makeProject({ ".lando.yml": `name: added\n${include}` });
+  await Bun.write(project.at("swap", ".lando/scripts/probe.bun.sh"), script("added"));
+  const trusted = await project.run("--trust-project", "probe");
+  expect(trusted.output).toContain("HostApprovalRequiredError");
+  expect(trusted.output).not.toContain("added\n");
+}, 60_000);
+
 test("--trust-project keeps the approval for the Git credentials an include needs", async () => {
   const project = await makeProject({ ".lando.yml": `name: private\n${include}` });
   const trusted = await project.run("--trust-project", "sync");

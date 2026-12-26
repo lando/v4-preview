@@ -7,6 +7,8 @@
  * secret values out of user-visible output.
  */
 
+export { credentialTokenKind } from "./credential-tokens.ts";
+export { isWholeReference } from "./env-placeholder.ts";
 export { inlineMountContentMask } from "./inline-content.ts";
 export { type SensitiveInputFieldSpec, collectSensitiveInputTokens } from "./input-redaction.ts";
 export {
@@ -19,6 +21,7 @@ export * from "./public-default-credentials.ts";
 export * from "./redactor.ts";
 export * from "./redactor-profiles.ts";
 export { type ParsedSecretReference, parseSecretReference } from "./reference.ts";
+export { isTokenCountField } from "./secret-code.ts";
 export type { OpenSecretConstruct } from "./secret-constructs.ts";
 export {
   type ContinuationBoundary,
@@ -29,18 +32,24 @@ export {
   startSecretContinuation,
 } from "./secret-continuation.ts";
 export {
+  DEFAULT_SECRET_ENV_PREFIX,
+  isCountInputName,
   isSecretEnvName,
   isSecretFieldName,
+  isSecretInputName,
   isSecretStructuralName,
   isSignedQueryName,
   nameSegments,
 } from "./secret-names.ts";
 export { redactProseField } from "./secret-prose.ts";
+export type { RedactedPrefix } from "./secret-readings.ts";
 export { findOpenSecretConstruct, maskOpenSecretConstruct } from "./secret-scanner.ts";
 export { encodeUriComponent } from "./uri-component.ts";
 export {
   type SecretFieldRedaction,
   type ValueRedactionScope,
+  isExemptSecretName,
+  redactNumber,
   redactSecretField,
   redactValueWith,
   resolveRedactedObjectKey,

@@ -26,7 +26,7 @@ import { runAppEvent } from "../../src/operations/events.ts";
 import { compileEffectiveEvents, withEventsPlan } from "../../src/planner/effective-events.ts";
 import { attachEffectiveTooling } from "../../src/planner/effective-tooling.ts";
 import { attachInvocationAuthority } from "../../src/planner/invocation-authority.ts";
-import { requireProjectEvent } from "../../src/project-approval/events.ts";
+import { ProjectApprovals } from "../../src/project-approval/authorize.ts";
 import { EventCommandExecutor } from "../../src/services/event-command-executor.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
@@ -134,7 +134,7 @@ const runEvent = async (
   });
   const run = runAppEvent(target, event).pipe(
     Effect.provideService(EventCommandExecutor, executor),
-    Effect.provideService(requireProjectEvent, () => Effect.void),
+    Effect.provideService(ProjectApprovals, () => Effect.void),
     Effect.provide(layer),
     Effect.result,
   );
@@ -265,6 +265,22 @@ describe("event step service URLs", () => {
     expect(result._tag).toBe("Success");
     expect(commandText(commands).filter((text) => text.includes(URL))).toHaveLength(3);
     expect(commandText(commands)[0]).toContain(`curl '${URL}' 'https' '8443'`);
+  });
+
+  test("a service that only a route fact turns into :host never reaches the host", async () => {
+    const service = "{{ url.parse(services.web.url).hostname == 'applied.test' ? ':host' : 'web' }}";
+    for (const kind of ["cmd", "defer"] as const) {
+      const { result, commands } = await runEvent("post-start", {
+        "post-start": [
+          kind === "cmd" ? { cmd: "echo hi", service, ignoreError: true } : { defer: "echo hi", service },
+        ],
+      });
+      expect(commands).toEqual([]);
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { message: expect.stringContaining("events.post-start[0].service") },
+      });
+    }
   });
 
   test.each([

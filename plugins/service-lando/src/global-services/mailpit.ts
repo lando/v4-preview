@@ -10,7 +10,7 @@
  *
  * Mailpit's default entrypoint binds SMTP on `0.0.0.0:1025` and the web UI / API
  * on `0.0.0.0:8025`, so no custom start script is needed. The web UI is routed
- * through the global Traefik proxy at `mailpit.<proxy.defaultDomain>`, while per-app
+ * through the global Traefik proxy at `mailpit.<router.defaultDomain>`, while per-app
  * services reach SMTP over the shared cross-app network via the projected
  * `LANDO_MAIL_HOST` / `LANDO_MAIL_PORT` contract.
  */

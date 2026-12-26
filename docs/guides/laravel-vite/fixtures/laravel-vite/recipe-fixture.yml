@@ -14,4 +14,4 @@ overlay:
         DEV_SERVER_PORT: "{{ service.publicPort }}"
         DEV_SERVER_SCHEME: "{{ service.scheme }}"
       routes:
-        - hostname: "vite.{{ app.name }}.{{ proxy.defaultDomain }}"
+        - hostname: "vite.{{ app.name }}.{{ router.defaultDomain }}"

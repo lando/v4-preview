@@ -40,7 +40,7 @@ export const MONGODB_CONFIG_TARGET = PortablePath.make("/etc/lando/mongod.conf")
 
 const credsFor = (
   input: {
-    readonly appName?: string | undefined;
+    readonly appName: string;
     readonly dataName?: string | undefined;
     readonly appRoot: string;
   },
@@ -180,13 +180,7 @@ export const mongodbServiceType: ServiceType = {
             ...familyEnvFor(FAMILY, creds),
           },
         },
-        features: [
-          databaseVersionFeature("mongo", {
-            id: MONGODB_FEATURE_ID,
-            service: input.service,
-            image: input.service.image ?? DEFAULT_IMAGE,
-          }),
-        ],
+        features: [databaseVersionFeature("mongo", MONGODB_FEATURE_ID)],
         tooling: mongodbToolingForConnection(ServiceName.make(input.name), {
           family: "mongodb",
           creds,

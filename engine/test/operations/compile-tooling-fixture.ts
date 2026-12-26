@@ -4,11 +4,12 @@ import { type CompileToolingInput, compileToolingInvocations } from "../../src/o
 import { admitToolingTask } from "../../src/operations/tooling-input-admission.ts";
 
 export const admitAndCompileTooling = Effect.fnUntraced(function* (
-  input: Omit<CompileToolingInput, "admitted"> & {
-    readonly input?: ToolingInvocationInput;
-    readonly expectedInputRevision?: ToolingInputRevision;
-  },
+  input: Omit<CompileToolingInput, "admitted" | "agentEnvAllowlist"> &
+    Partial<Pick<CompileToolingInput, "agentEnvAllowlist">> & {
+      readonly input?: ToolingInvocationInput;
+      readonly expectedInputRevision?: ToolingInputRevision;
+    },
 ) {
   const admitted = yield* admitToolingTask(input);
-  return yield* compileToolingInvocations({ ...input, admitted });
+  return yield* compileToolingInvocations({ agentEnvAllowlist: [], ...input, admitted });
 });

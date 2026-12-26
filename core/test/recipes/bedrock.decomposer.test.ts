@@ -53,7 +53,7 @@ describe("bedrock decomposition", () => {
           uploadDirs: ["app/uploads"],
           allowOverride: true,
           depends_on: ["database"],
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+          routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
           dotenv: {
             seed: ".env.example",
             values: {

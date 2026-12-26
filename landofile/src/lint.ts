@@ -10,6 +10,7 @@ import {
   authoredProbeTargetError,
 } from "@lando/sdk/schema";
 import { Effect, Result, Schema, type Scope } from "effect";
+import { folderAppName } from "./app-name.ts";
 import { createIncludeResolutionSession } from "./include-session.ts";
 import type { PresentLandofileLayer } from "./layers.ts";
 import { type LandofileLintDiagnostic, overlapsUnavailable } from "./lint-diagnostic.ts";
@@ -18,7 +19,6 @@ import { healthcheckWarnings } from "./lint-healthcheck.ts";
 import { loadFailureViolation } from "./lint-load-failure.ts";
 import { deferredRefusalFinding, loadIssueFinding } from "./lint-load-findings.ts";
 import { mergeLoadFindings } from "./lint-merge.ts";
-import { routerBindWarnings } from "./lint-router.ts";
 import { secretLiteralFiles, secretLiteralWarnings } from "./lint-secret-literals.ts";
 import {
   type UnavailableSkipFact,
@@ -229,11 +229,7 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
     documents = finalizedDocuments;
     const available = Result.isSuccess(effective) ? effective.success : diagnostic?.landofile;
     const unavailable = diagnostic?.unavailable ?? [];
-    if (available !== undefined)
-      violations.push(
-        ...healthcheckWarnings(merged, unavailable),
-        ...routerBindWarnings(merged).filter((finding) => !overlapsUnavailable(finding.path, unavailable)),
-      );
+    if (available !== undefined) violations.push(...healthcheckWarnings(merged, unavailable));
     for (const [name, service] of Object.entries(available?.document.services ?? {})) {
       for (const role of ["healthcheck", "readiness"] as const) {
         const probe = service[role];
@@ -349,8 +345,9 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
   );
   const unique = mergeLoadFindings(violations);
   const app = Result.isSuccess(finalized)
-    ? (finalized.success.document.name ?? "")
-    : (documents.map((source) => appNameOf(source.document)).find((name) => name !== "") ?? "");
+    ? finalized.success.document.name
+    : (documents.map((source) => appNameOf(source.document)).findLast((name) => name !== undefined) ??
+      (yield* folderAppName(dirname(file))));
   const primary = primaryLintFile(unique, file);
   // An unavailable entry already says why a load stopped short; otherwise a failed load says it.
   const entries = [...includeSkips, ...unavailableEntryFacts(diagnostic?.unavailable ?? [], refusedReads)];

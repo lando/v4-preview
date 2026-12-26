@@ -3,7 +3,7 @@ import { type LogLevel, ProviderCapabilities, type ResolvedPluginInput } from "@
 import { Renderer, RuntimeProvider, type RuntimeProviderRegistry } from "@lando/sdk/services";
 import { type Context, Effect, type Layer, Schema, Stream } from "effect";
 import type { LoggerMode } from "../logging/service.ts";
-import type { ObserveProjectApprovalWrite, ProjectApprovalRootPin } from "../project-approval/authorize.ts";
+import type { ProjectApprovalPrompt, ProjectApprovalRootPin } from "../project-approval/authorize.ts";
 import { CORE_VERSION } from "../version.ts";
 import type { BootstrapLifecycleTracker } from "./bootstrap-lifecycle.ts";
 import type { RuntimeLayerFactory } from "./runtime-layer-factory.ts";
@@ -37,11 +37,10 @@ export interface BootstrapLayerInputs<R = unknown> {
   readonly externalImports: boolean;
   readonly cwd: string;
   readonly projectHostApproval?: HostProjectApproval;
-  readonly reserveProjectApprovalPrompt?: () => boolean;
+  readonly projectApprovalPrompt?: NonNullable<typeof ProjectApprovalPrompt.Service>;
   readonly explicitlyTrustedProjectRoot?: string;
-  readonly trustScratchFork?: true;
+  readonly trustScratch?: true;
   readonly projectApprovalRootPin?: NonNullable<typeof ProjectApprovalRootPin.Service>;
-  readonly observeProjectApprovalWrite?: ObserveProjectApprovalWrite;
   readonly configInputs: import("../services/config.ts").GlobalConfigSources["Service"];
 }
 

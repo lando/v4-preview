@@ -127,7 +127,7 @@ const cases: ReadonlyArray<PolicyCase> = [
   { name: "app custom bindings", app: appCustom, index: "fresh", expected: appCustomExpected },
   {
     name: "app disabled aliases",
-    app: { disabled: ["version", "poweroff", "hey"] },
+    app: { excludes: ["version", "poweroff", "hey"] },
     index: "fresh",
     expected: {
       version: unlisted(aliasDisabled),
@@ -146,7 +146,7 @@ const cases: ReadonlyArray<PolicyCase> = [
   },
   {
     name: "global disabled aliases",
-    global: { disabled: ["version"] },
+    global: { excludes: ["version"] },
     index: "fresh",
     expected: { version: unlisted(aliasDisabled) },
   },
@@ -176,14 +176,14 @@ const cases: ReadonlyArray<PolicyCase> = [
     expected: shipToDeploy,
   },
   {
-    name: "explicit defaults: enabled true and disabled []",
-    app: { enabled: true, disabled: [], custom: { ship: "app:deploy" } },
+    name: "explicit defaults: enabled true and excludes []",
+    app: { enabled: true, excludes: [], custom: { ship: "app:deploy" } },
     index: "fresh",
     expected: shipToDeploy,
   },
   {
     name: "a custom binding of a disabled alias",
-    app: { disabled: ["version"], custom: { version: "app:version" } },
+    app: { excludes: ["version"], custom: { version: "app:version" } },
     index: "fresh",
     expected: { version: listedAs(task("app:version", via.app("version")), task("app:version")) },
   },
@@ -316,7 +316,7 @@ test.each([
 
 test("on a stale index whose Landofile no longer loads, every consumer follows the app policy the index recorded", async () => {
   // Given an index built while the app disabled the version alias, and a Landofile that no longer loads
-  await writeLandofile(fixture, { disabled: ["version"] });
+  await writeLandofile(fixture, { excludes: ["version"] });
   expect(await rebuildIndex(fixture)).toBe("fresh");
   await writeFile(join(fixture.app, ".lando.yml"), "name: parity\ntooling: [\n");
   const rows = await rootHelpRows(fixture);
@@ -489,15 +489,15 @@ test.each([
   {
     name: "a custom binding of a disabled alias",
     global: undefined,
-    app: { disabled: ["version"], custom: { version: "app:deploy" } } satisfies AliasLayer,
-    // A binding wins over `disabled`, so the rebuilt index routes it.
+    app: { excludes: ["version"], custom: { version: "app:deploy" } } satisfies AliasLayer,
+    // A binding wins over `excludes`, so the rebuilt index routes it.
     version: task("app:deploy", via.app("version")),
   },
   {
     name: "aliases switched off over a global disabled list",
-    global: { disabled: ["version"] } satisfies AliasLayer,
+    global: { excludes: ["version"] } satisfies AliasLayer,
     app: { enabled: false } satisfies AliasLayer,
-    // With aliases off the inherited `disabled` list is moot, and the task keeps its own name.
+    // With aliases off the inherited `excludes` list is moot, and the task keeps its own name.
     version: task("app:version", via.name("version")),
   },
 ])(

@@ -1,4 +1,5 @@
 import { ConfigDescribeResultSchema } from "@lando/engine/config-write/key-schema";
+import { selectedValue } from "@lando/sdk/command-result";
 import { AbsolutePath, ConfigAffectedPaths, LandofileShape } from "@lando/sdk/schema";
 import { Schema } from "effect";
 
@@ -23,13 +24,13 @@ const GlobalConfigProjectionResultSchema = Schema.Struct({
   subcommand: Schema.optionalKey(Schema.Never),
   source: Schema.Literal("global"),
   path: Schema.String,
-  value: Schema.optionalKey(Schema.Unknown),
+  value: Schema.optionalKey(Schema.Unknown.annotate(selectedValue)),
 });
 
 const GlobalConfigGetResultSchema = Schema.Struct({
   subcommand: Schema.Literal("get"),
   key: Schema.String,
-  value: Schema.optionalKey(Schema.Unknown),
+  value: Schema.optionalKey(Schema.Unknown.annotate(selectedValue)),
   changed: Schema.optionalKey(Schema.Never),
   dryRun: Schema.optionalKey(Schema.Never),
   filePath: Schema.optionalKey(Schema.Never),
@@ -44,7 +45,7 @@ export const GlobalConfigWriteResultSchema = Schema.Union([
     subcommand: Schema.Literal("set"),
     affectedPaths: ConfigAffectedPaths,
     key: Schema.String,
-    value: Schema.Unknown,
+    value: Schema.Unknown.annotate(selectedValue),
     ...writeReceipt,
   }),
   Schema.Struct({

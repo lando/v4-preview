@@ -7,8 +7,7 @@
  * Redacting each line independently therefore leaks such a value one line at a
  * time.
  *
- * This primitive holds a block only while the canonical patterns over the
- * already-redacted block report an open construct. It then redacts the whole
+ * This primitive holds a block only while redacting it leaves a construct open. It then redacts the whole
  * block once, so a construct that completes within the hold is masked as one
  * value and collapses to the lines the redactor produced. An unresolved
  * construct is never held without bound: at the line or byte bound, after a
@@ -43,10 +42,10 @@
 import {
   type ContinuationBoundary,
   type OpenSecretConstruct,
+  type RedactedPrefix,
   type Redactor,
   type SecretContinuation,
   continueSecretValue,
-  findOpenSecretConstruct,
   maskOpenSecretConstruct,
   startSecretContinuation,
 } from "@lando/sdk/secrets";
@@ -169,7 +168,7 @@ export const createLineStreamRedactor = (
     redactedSources.splice(line + 1, absorbed);
   };
 
-  const redactedBlock = (): string => {
+  const redactedBlock = (): RedactedPrefix => {
     if (options.onReleaseSource === undefined) return redactor.redactPrefix(held.join("\n"));
     if (held.length === 1) {
       redactedSources = heldSources;
@@ -235,8 +234,7 @@ export const createLineStreamRedactor = (
     if (heldQuote !== undefined && !overBound && !line.includes(heldQuote)) return [];
     if (heldYamlIndent !== undefined && !overBound && staysInsideYamlBlock(line, heldYamlIndent)) return [];
 
-    const output = redactedBlock();
-    const open = findOpenSecretConstruct(output);
+    const { text: output, open } = redactedBlock();
     if (open === undefined) {
       return releaseBlock(output);
     }
@@ -295,8 +293,7 @@ export const createLineStreamRedactor = (
     // A flush also releases a held block before a fragment, so an existing
     // suppression must survive it; at end of stream nothing follows.
     if (held.length === 0) return [];
-    const output = redactedBlock();
-    const open = findOpenSecretConstruct(output);
+    const { text: output, open } = redactedBlock();
     if (open !== undefined) return failClosed(output, open);
     return releaseBlock(output);
   };
@@ -334,8 +331,7 @@ export const createLineStreamRedactor = (
   const releaseFragment: LineStreamRedactor["releaseFragment"] = (text, fragmentOptions) => {
     const survivor = suppressFragment(text, fragmentOptions?.final === true);
     if (survivor.length === 0) return "";
-    const redacted = redactor.redactPrefix(survivor);
-    const open = findOpenSecretConstruct(redacted);
+    const { text: redacted, open } = redactor.redactPrefix(survivor);
     if (open === undefined) return redacted;
     // The piece cut the value before its closer: fail closed from the value and
     // keep suppressing the following pieces, exactly as a bound release does.

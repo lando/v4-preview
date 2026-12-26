@@ -456,11 +456,13 @@ describe("SDK plan-carrying error channels", () => {
       Equal<
         StartAppError,
         | LegacyStartAppError
+        | import("@lando/sdk/errors").AppIdCollisionError
         | import("@lando/sdk/errors").RouteUrlBindingError
         | import("@lando/sdk/errors").CaError
         | import("@lando/sdk/services").FileSystemError
         | ServiceNotReadyError
         | import("@lando/sdk/errors").ServiceDataVersionError
+        | import("@lando/sdk/errors").ServiceDataMigrationError
         | import("@lando/sdk/errors").ServiceRestorePointError
         | DebuggerHostUnavailableError
         | import("@lando/sdk/errors").AppPlacementError

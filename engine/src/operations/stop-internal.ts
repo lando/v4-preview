@@ -36,6 +36,7 @@ import type { PrivateFileAccessService } from "@lando/state-store/private-file-a
 import { DateTime, Effect, Exit, Option } from "effect";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
+import { STOP_EVENTS, askAboutEventSteps } from "../project-approval/plan-exposure.ts";
 import { acceleratedStartStopError } from "./accelerated-start-disposal.ts";
 import { resolvePendingAcceleratedStart } from "./accelerated-start-journal.ts";
 import { recordedSessionInventory } from "./accelerated-start-resume.ts";
@@ -407,7 +408,10 @@ export const stopAppWithPlanUnlocked = Effect.fnUntraced(function* <E>(
       ? yield* idleStopEventPlan(resolvedEvents.plan, runInitEvents)
       : resolvedEvents.plan;
 
-  if (runInitEvents) yield* runAppInitEvents(eventPlan);
+  if (runInitEvents) {
+    yield* askAboutEventSteps(eventPlan, STOP_EVENTS);
+    yield* runAppInitEvents(eventPlan);
+  }
 
   yield* events.publish(
     PreAppStopEvent.make({

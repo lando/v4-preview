@@ -44,7 +44,7 @@ test.each([
   try {
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "minio-artifact",
-      services: { store: { type: "minio", home: false, certs: false, ...artifact } },
+      services: { store: { type: "minio", home: false, tls: { cert: false }, ...artifact } },
     });
     // When
     const plan = await Effect.runPromise(

@@ -78,7 +78,7 @@ If you are looking for a public surface or policy:
 | Host execution directory identity, environment snapshots, and PWD precedence | 03 | §3.4 |
 | Lifecycle event scopes, safe `flags` projection, sensitive flag registration, and names | 03 | §3.5 |
 | CLI and embedding imperative shells | 03 | §3.6 |
-| Canonical secret and PII redaction, colliding dynamic key disambiguation (`resolveRedactedObjectKey`), unified input secret collection (`collectSensitiveInputTokens`), and unified direct/event human result redaction | 03 | §3.7 |
+| Canonical secret and PII redaction, user-chosen names (`userNamedKeys`), colliding dynamic key disambiguation (`resolveRedactedObjectKey`), unified input secret collection (`collectSensitiveInputTokens`), host-environment value check, vendor token formats, flag values, program text and token counts, other readings of the text (JSON strings, terminal sequences, shell words, quoted messages), result documents (`ResultDocument`), and unified direct/event human result redaction | 03 | §3.7 |
 | `EventService` operations and history | 03 | §11.1 |
 | Event payload schema family | 03 | §11.2 |
 | Subscriber priority, selectors, and factories | 03 | §11.3 |
@@ -99,7 +99,7 @@ If you are looking for a public surface or policy:
 | Shutdown observations: `ServiceShutdownObservation`, `FileSyncQuiesceResult`, optional `shutdownObservations` on teardown receipts, no graceful/forced verdict | 05 | §5.3.3 |
 | Stop deadline: every stop bounded by the container's own grace plus a margin, and no forced removal after an unanswered stop | 05 | §5.3.3 |
 | Durable ownership manifest and verified teardown cleanup | 05 + 12 | §5.3.1 + §12.4.2 |
-| `AppPlan` and `ServicePlan` schema families; applied-state v1–v27 readers, v7-to-v8 `kind` migration, v9 `keepAlive` intent, v10 `RouteText` environments, v11 event-intent removal, v12 planned ports, v13 route-fact members, v14 optional database version intent, v15 `publicPort` and `scheme` members, v16 service dotenv intent, v17 plan-level `primaryService` replacing per-service `primary` flag, v18 `inline` mount members, v19 optional parked services (v17 and v18 frames decode unchanged, keeping `primaryService`), v20 bind `syncOwner` and `generated-job` file-sync reason, v21 `VolumeMountPlan.initialization` for provider fresh-volume root initialization, v22 required `ServicePlan.processUser` main-process identity projected from older records, v23 optional `ServicePlan.documentRoot`, v24 binary database version records, v25 optional `ServicePlan.keyValueEndpoint`, v26 optional `ServicePlan.secretFiles` and `ServicePlan.buildSecrets`, v27 `scratch-app` file-sync reason, strict applied-map writers, newer-format protection on the stamp alone (`AppliedStateVersionError`), required contribution and registry inventory and targeted strict read | 05 | §5.3.1 + §5.5 + §5.5.2 |
+| `AppPlan` and `ServicePlan` schema families; applied-state v1–v28 readers, v7-to-v8 `kind` migration, v9 `keepAlive` intent, v10 `RouteText` environments, v11 event-intent removal, v12 planned ports, v13 route-fact members, v14 optional database version intent, v15 `publicPort` and `scheme` members, v16 service dotenv intent, v17 plan-level `primaryService` replacing per-service `primary` flag, v18 `inline` mount members, v19 optional parked services (v17 and v18 frames decode unchanged, keeping `primaryService`), v20 bind `syncOwner` and `generated-job` file-sync reason, v21 `VolumeMountPlan.initialization` for provider fresh-volume root initialization, v22 required `ServicePlan.processUser` main-process identity projected from older records, v23 optional `ServicePlan.documentRoot`, v24 binary database version records, v25 optional `ServicePlan.keyValueEndpoint`, v26 optional `ServicePlan.secretFiles` and `ServicePlan.buildSecrets`, v27 `scratch-app` file-sync reason, v28 optional `imageVersion` and `imageId` on `ServicePlan.dataVersion.series` and a `ServiceDataMigration` upgrade policy, strict applied-map writers, newer-format protection on the stamp alone (`AppliedStateVersionError`), required contribution and registry inventory and targeted strict read | 05 | §5.3.1 + §5.5 + §5.5.2 |
 | Runtime-owned helper creation mount, logical/applied-plan exclusion, non-root cache permissions, and file-log delivery | 05 + 06 + 12 | §5.5 + §6.2.1 + §6.4 + §6.14.3 + §12.1 |
 | Environment values and executable-plan eligibility | 05 + 07 | §5.5.2 + §7.3.1 |
 | Engine liveness: pings behind slow requests and the `engine-liveness` failure | 05 | §5.7 |
@@ -122,14 +122,14 @@ If you are looking for a public surface or policy:
 | Storage scopes, ownership proof and selection, labels, and cache volumes | 06 | §6.5 |
 | Image `VOLUME` paths without storage, type-owned storage, and `LANDO_IMAGE_VOLUME_UNMAPPED` | 06 | §6.5 |
 | `ServiceFeatureContext.addStorage` ownership intent (`planned-user`, `each-writer`) and shared-cache writer directories | 06 | §6.5.2 + §6.2.3 + §6.12.1 |
-| Logical endpoint identity, authored endpoint shorthand and `kind` objects, plan and applied `kind` discriminators, mandatory endpoint normalization with route-declared numeric HTTP listeners, hostnames, numeric-last-label route and default-domain policy, one-label `proxy.defaultDomain`, single-label HTTPS wildcard coverage, routes, `RouteFilter.kind`, and cross-app priority | 06 | §6.6 |
+| Logical endpoint identity, authored endpoint shorthand and `kind` objects, plan and applied `kind` discriminators, mandatory endpoint normalization with route-declared numeric HTTP listeners, hostnames, numeric-last-label route and default-domain policy, one-label `router.defaultDomain`, single-label HTTPS wildcard coverage, routes, `RouteFilter.kind`, and cross-app priority | 06 | §6.6 |
 | Independent native healthcheck and lifecycle readiness authoring, defaults, disabling, authored TCP follow-up override precedence, credential-driven SQL Server `unhealthy` startup rows, terminal dependency evidence, observed listener diagnosis, and start-failure retention | 06 | §6.7 |
 | Healthy-dependency exit watcher re-arming across an expected restart, 250 ms inspection cadence, `restarting` observation, the continuous-exit quiet window, terminal settlement, `dependencyExit` evidence (`restartCount`, `previousExitCode`, `exitCode`), and retained probe budget | 05 + 06 + 13 | §5.3 + §6.7 + §13.1 |
 | Supervision restart detection from a restart count or newer start time, barrier restart-policy re-verification before warning and final settlement, `startFailure` start-guard evidence, and the `LANDO_SERVICE_RESTARTING` `restartCount` context | 05 + 06 + 08 + 11 | §5.3 + §6.7 + §8.11.1 + §10.5.1 |
 | Retirement of the public `HealthcheckRunner` service tag and test contract; engine-owned healthcheck execution follows the selected provider | 03 + 04 + 06 + 10 + 11 + 16 | §3.4 + §4.2 + §6.7 + §9.4 + §9.5 + §10.5.1 + §18.1 |
 | Engine readiness-attempt delegation, provider start-graph ownership, and private bounded capture | 05 + 11 | §5.3 + §10.5.1 |
 | Native-health observations (including who schedules native checks, `serviceHealth`, and the managed Linux runtime's in-service scheduler) and readiness configuration metadata, without last-proof inference | 05 + 06 | §5.4 + §5.8.1 + §6.10 |
-| Certificates and trust injection | 06 | §6.8 |
+| Certificates and trust injection; the proxy services and image builds receive, `NO_PROXY`, and `LANDO_BUILD_PROXY_UNREACHABLE` | 06 | §6.8 |
 | Service environment precedence, reserved variables, and agent context | 06 | §6.9 |
 | `ServiceInfo`, `StartedService.artifact` image outcome, scoped `ServiceConnection`, `ServiceRoute`, and `ScratchPublishedRoute` | 06 + 19 | §6.10 + §6.13.5 + §21.10 |
 | `ServiceInfo.restartCount`, `ServiceInfo.startedAt`, `ServiceInfo.exitCode`, and `ServiceInfo.oomKilled`: policy restarts, the last container start, and an exited container's code and out-of-memory report, observed from the provider inspect info already makes | 05 + 06 | §5.3 + §6.10 |
@@ -163,7 +163,9 @@ If you are looking for a public surface or policy:
 | `BuildOrchestrator`, `BuildPlan`, owner-scoped results and transcripts, app-step settlement, container-bound app-step reuse, and errors | 06 + 05 + 12 | §6.13 + §5.3 + §12.1 |
 | Whole-app and selected start, convergence, failure warning, restart, rebuild, selected stop, and physical-volume lock policy | 06 | §6.15 |
 | Dry run of start, restart, and rebuild: `--dry-run`, `App.previewChanges`, `PreviewAppResult`, `PreviewedSecret`, `ServiceChangePreview`, `RuntimeProvider.previewApply`, and `RuntimeProvider.findArtifact` | 03 + 05 + 06 + 08 + 09 | §5.3 + §6.4.1 + §6.15 + §8.2 + §11.6 + §16.2 |
-| Database version checks with or without a container (`ServiceDataVersionError`, `LANDO_DATABASE_VERSION_UNVERIFIED`), version records, and upgrade restore points (`ServiceRestorePointError`) | 06 | §6.12 + §6.15 |
+| Database version checks with or without a container (`ServiceDataVersionError`, `LANDO_DATABASE_VERSION_UNVERIFIED`), version records, the version an image states, and upgrade restore points (`ServiceRestorePointError`) | 06 + 05 | §6.11 + §6.12 + §6.15 + §5.3 |
+| Moving database data to another version: `ServiceDataMigration`, `ServiceDataMigrationError`, `LANDO_DATABASE_MIGRATION_NOTES`, `DataMover.upgradeVolume`, and unsettled data changes | 06 + 11 + 12 | §6.12.1 + §6.15 + §10.11.1 + §12.4 |
+| Going back to a database restore point: `--restore-point`, `ServiceDataVersionError.restorePoint`, `LANDO_RESTORE_POINT_NOT_NEEDED`, `undoPoints`, and the MCP question | 06 + 08 + 11 | §6.15 + §8.2 + §8.11 + §10.14 |
 | Parked services: `start --park`, `StartAppOptions.park`, tooling `whenStopped`, refusals (`ServiceParkError`), the parked process contract and holder, `parkedServices` capability, parked observation, and convergence | 06 + 05 + 08 + 09 + 11 | §6.2.6 + §5.3 + §5.3.2 + §5.4 + §8.2 + §8.5.1 + §8.6 + §16.3 + §10.6.3 |
 | Storage reset (`storage:reset`, `App.storage.reset`): store selection, volume proof and holders, approval, selected-start recovery, and failure advice | 06 + 05 + 08 + 09 + 11 | §6.5.2 + §6.15 + §5.3 + §8.2 + §16.2 + §10.6.3 |
 | Storage inventory and prune (`storage:list`, `storage:prune`, `App.storage.list`/`prune`, doctor `unused-volumes`): opaque approval tokens for exact prune consent via CLI, library, or MCP; `unmatchedApprovals` result | 06 + 05 + 08 + 09 + 11 + 12 | §6.15 + §5.3.1 + §8.2 + §16.2 + §10.9 + §10.14 + §12 |
@@ -205,9 +207,11 @@ If you are looking for a public surface or policy:
 | Config translation contracts, diagnostics, and Lando 3 proxy selector lowering | 07 | §7.4.1 |
 | Translation sources, `translate:` refresh, and drift | 07 | §7.4.2 |
 | Global config keys, invocation-scoped source acquisition, runtime decoding, fresh reads, load warnings, and root resolution | 07 + 09 | §7.5 + §7.5.1 + §16.5 |
+| Renamed config keys and `key.renamed` suggestions | 07 + 16 | §7.5 + §7.8 + §18.1 |
+| Service `tls` and `outboundProxy`, and the global trust and proxy defaults they override | 06 + 11 | §6.8 + §10.3 |
 | Shared lexical and physical path containment, strict descendants, and native or explicit platform semantics | 07 | §7.5.1 |
 | Environment override naming and operation-lock timeout | 07 + 12 | §7.6 + §12.7.1 |
-| Includes, fragments, lockfile, cache, and security | 07 | §7.7 |
+| Includes, fragments, tooling include identity across layers, lockfile, cache, and security | 07 | §7.7 |
 | Project host approval for host code and host exposure | 07 | §7.9 |
 | Include-entry failure paths and declaring-file attribution | 07 | §7.7.2 |
 | Schema and generated-reference publication, build and environment input parity, encoded decoding-default metadata, indexed endpoint diagnostics, resolved `kind` encoding, and shared provider-free route listener derivation | 07 | §7.8 |
@@ -215,7 +219,7 @@ If you are looking for a public surface or policy:
 | Committed credential lint (`env.committed-secret-literal`), its git file-state port, public credential exclusions, and the docs-site root for remediation links | 03 + 07 | §3.7 + §7.8 |
 | Bare Compose variable lint (`landofile.literal-shell-parameter`) at environment values and service name and path fields, source coordinates, and quoted whole-value repairs | 07 | §7.8 |
 | Canonical authored key spelling, cross-service defaults, and unreleased spelling removals | 06 + 07 + 16 | §6.2 + §7.4–§7.6 + §7.8 + §18.1 |
-| Editor naming gate, exact debt ledger, and removed-spelling repairs | 07 + 13 | §7.8 + §13.2 |
+| Editor naming gate and removed-spelling repairs | 07 + 13 | §7.8 + §13.2 |
 | Authored HTTP route binding with route-declared listeners and TCP/UDP protocol conflicts, indexed provenance, incomplete endpoint facts, and no-realization coverage | 06 + 07 + 13 | §6.6 + §7.8 + §13.1 |
 | Node runtime inference versus package-manager selection, offline launchers, BYO toolchains, and project-file validation headlines | 06 + 07 + 12 + 13 | §6.11.0 + §6.12.1 + §6.13.3 + §7.8 + §12.1 + §13.1 |
 | Dependency environments: sharing, preparation, scheduling and cancellation, logs, storage and offline reuse, recipes, and scratch exclusion | 05 + 06 + 08 + 11 + 12 + 13 + 14 + 17 + 19 | §5.3 + §6.5.1 + §6.12.1 + §6.15 + §8.2 + §8.5 + §8.8.10 + §10.6 + §12.4 + §12.6 + §13.1 + §15.C + §15.E + §19.9 + §21.7 |
@@ -223,7 +227,8 @@ If you are looking for a public surface or policy:
 | Command kinds and namespaces | 08 | §8.1 |
 | Top-level aliases, global and app `commandAliases`, collision errors, and `CommandAliasUnresolvedError` | 08 | §8.1.2 + §8.7 |
 | Tooling tasks that lose a spelling (`built-in-command-id`, `built-in-alias`, `built-in-command-name`, `reserved-token`, `namespace-head`, `plugin-command-id`, `custom-alias`), `LANDO_TOOLING_SHADOWED` | 07 + 08 | §7.8 + §8.1.2 + §8.2.1 + §8.11.1 |
-| Event-step and tooling targets a run would refuse (`unknown-service`, `unknown-task`, `unknown-command`, `disabled-task`, `refused-command`, `needs-yes`), `LANDO_EVENT_TARGET_INVALID` | 07 + 08 | §7.8 + §8.2.1 + §8.5.7 + §8.11.1 |
+| Event data in host steps (`host-choice`), `LANDO_EVENT_*` variables | 07 + 08 | §7.9 + §8.2.1 + §8.5 + §8.5.7 |
+| Event-step and tooling targets and command input a run would refuse (`unknown-service`, `unknown-task`, `unknown-command`, `disabled-task`, `refused-command`, `needs-yes`, `unknown-input`, `missing-input`, `input-type`, `input-option`, `raw-input`), `LANDO_EVENT_TARGET_INVALID` | 07 + 08 | §7.8 + §8.2.1 + §8.5.7 + §8.11.1 |
 | Same-app wildcard route ties (`wildcard-tie`), `LANDO_ROUTE_WILDCARD_TIE` | 06 + 07 + 08 | §6.6 + §7.8 + §8.11.1 |
 | Built-in command registry | 08 | §8.2 |
 | Lint after an app config write, its filters, cap, and time limit, and the `LANDO_CONFIG_LINT_FINDINGS` warning | 07 + 08 | §7.7.5 + §8.2.1 + §8.11.1 |
@@ -268,7 +273,7 @@ If you are looking for a public surface or policy:
 | Plugin identity, discovery, and manifest schema | 10 | §9.1 + §9.4 |
 | Plugin contribution surfaces | 10 | §9.5 |
 | Plugin install, loading, trust (`trustSource`, `trustScope`, `trustStatus`, `meta:plugin:remove --revoke-trust`), Git commit pins, and source-preserving updates | 10 | §9.6 + §9.7 |
-| Installed plugin command input projection (`plugin-command-inputs`): freshness, writers, and readers | 08 + 10 + 12 | §8.11.3 + §9.7 + §12.1 |
+| Installed plugin command input projection (`plugin-command-inputs`): freshness, writers, and readers | 07 + 08 + 10 + 12 | §7.8 + §8.11.3 + §9.7 + §12.1 |
 | `LandoPluginContext` capabilities | 10 | §9.8 |
 | Durable `lando` grants, scope-local `lando-session`, and 1Password references | 10 | §9.5.1 |
 | Plugin authoring commands (`PluginLinkConflictError`, `PluginUnlinkNotLinkedError`) | 10 | §9.10 |
@@ -280,7 +285,7 @@ If you are looking for a public surface or policy:
 | In-network router listeners on published ports, HTTPS-upgrade companions, router port-pair rules, and app-network reconciliation when the router container changes | 07 + 11 | §7.5 + §10.2 |
 | Manifest-only router selection, static global-service requirements, and plan-cache identity | 04 + 10 + 11 | §4.3 + §9.5 + §10.2 |
 | Exact route-application acceptance, served-TLS proof, one-label default-domain certificates and proof hostnames, single-label HTTPS wildcard refusal, retained-route partition omission of uncoverable legacy HTTPS legs across selected stop/start/relaunch and global policy cleanup, router mutation lock, bounded convergence, warm-route reuse, and stopped-router withdrawal | 11 | §10.2.1 |
-| Certificate authority, proxy trust, Effect HTTP client, strict content decoding, redirect target policy (`network.redirects.allowPrivateHosts`), request policy, and downloads | 11 | §10.3 |
+| Certificate authority, proxy trust, Effect HTTP client, strict content decoding, redirect target policy (`outboundRedirects.allowPrivateHosts`), request policy, and downloads | 11 | §10.3 |
 | Shared certificate-pair preparation, router leaf renewal, current-root checks, issuer repair, and watched certificate reload | 11 | §10.3 + §10.2.1 |
 | `@lando/sdk/certificates` container leaf paths (`serviceLeafCertificatePaths`, `SERVICE_LEAF_CERTIFICATE_DIR`), direct and cloned `build.prepare` `LANDO_SERVICE_KEY` redaction scope | 03 + 06 + 11 | §3.7 + §6.8 + §10.3 |
 | External-tool egress exception and browser authorization | 11 | §10.3.1 + §10.3.5 |

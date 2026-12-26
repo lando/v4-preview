@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { findReservedAppName, reservedAppNameError } from "@lando/landofile/app-resolution";
+import { findReservedAppName, reservedLandofileNameError } from "@lando/landofile/app-resolution";
 import { configEditRecoveryDir } from "@lando/paths";
 import {
   type AppIdReservedError,
@@ -28,6 +28,7 @@ import { landofileSyntax } from "../config-write/document.ts";
 import type { EditorRunner } from "../config-write/editor.ts";
 import { type ConfigWriteAttempt, configStore, editConfig, mutateConfig } from "../config-write/mutation.ts";
 import { assertConfigReadable } from "../config-write/readiness.ts";
+import { authoredMasking } from "../config-write/selector.ts";
 import { variantTarget } from "../config-write/variant-target.ts";
 import { runEditVerb, runSetVerb, runUnsetVerb } from "../config-write/verbs.ts";
 import { type ValueType, writeValidationErrorFromIssues } from "../config-write/write-core.ts";
@@ -124,9 +125,7 @@ export const appConfigDocument = <ERead, EWrite, RRead>(
           ? warnUnusedRecipeOption(landofile, editedKey, file)
           : Effect.void,
       ),
-      Effect.map(({ document: { name } }) =>
-        reservedNameIssues(name === undefined ? undefined : reservedAppNameError(name)),
-      ),
+      Effect.map((landofile) => reservedNameIssues(reservedLandofileNameError(landofile))),
       Effect.catchTag("LandofileWriteValidationError", (error) =>
         invalidCandidateNameIssues(appRoot, file, content).pipe(
           Effect.map((reserved) => [...error.issues, ...reserved]),
@@ -195,6 +194,7 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
         raw,
         type,
         dryRun,
+        masking: authoredMasking,
       });
     }),
   );

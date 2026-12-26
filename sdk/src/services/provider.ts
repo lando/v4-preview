@@ -22,6 +22,7 @@ import type {
   StateStoreError,
   VolumeOperationError,
 } from "../errors/index.ts";
+import type { NetworkTrustPlan } from "../network-trust/index.ts";
 import type { PublicationObservation } from "../schema/endpoint.ts";
 import type {
   AbsolutePath,
@@ -50,7 +51,8 @@ import type {
   LandoCommandWarning,
   LogSource,
   LogSourceId,
-  NetworkConfig,
+  OutboundProxyConfig,
+  OutboundRedirectsConfig,
   PortNumber,
   PortablePath,
   PreparedFileSyncTarget,
@@ -69,6 +71,7 @@ import type {
   ServicePlan,
   ServiceRunObservation,
   ServiceRunStatus,
+  TlsConfig,
   VolumeCreationFact,
   VolumeFilter,
   VolumeIdentity,
@@ -140,7 +143,9 @@ export interface ProviderSetupInspectOptions {
   readonly force: boolean;
   readonly runtimeBundleUrl?: string;
   readonly runtimeBundleSha256?: string;
-  readonly network?: NetworkConfig;
+  readonly tls?: TlsConfig;
+  readonly outboundProxy?: OutboundProxyConfig;
+  readonly outboundRedirects?: OutboundRedirectsConfig;
   /** Parsed values of the setup flags this provider's plugin contributed via `setup.flags`. */
   readonly setupFlags?: Readonly<Record<string, unknown>>;
 }
@@ -210,6 +215,12 @@ export interface ArtifactBuildRequest {
   readonly contextTrees?: ReadonlyArray<ArtifactBuildContextTree>;
   readonly contextFiles?: ReadonlyArray<ArtifactBuildContextFile>;
   /**
+   * The proxy every build step downloads through. The provider passes it as the engine's predefined
+   * proxy build args, which stay out of the image, and keeps a proxy the service's own `build.args`
+   * sets. The URLs can carry credentials, so the provider redacts them from output and errors.
+   */
+  readonly proxy?: NetworkTrustPlan["proxy"];
+  /**
    * The service's `buildSecrets` with their content, present when it has any. The build reads each one
    * by id, and every authored `build.artifact` step also reads it at `/run/secrets/<id>` with this
    * owner and mode. Content MUST NOT reach the image, its history, output, errors, or a host file. A
@@ -228,16 +239,30 @@ export type { ProviderArtifactRef } from "../schema/artifacts.ts";
 
 export type ArtifactPullPolicy = "always" | "missing" | "never";
 
-export interface ArtifactPullSpec {
+/** Which image, and what to read back from it. */
+export interface ArtifactLookupSpec {
   readonly ref: string;
+  /** Platform of the image, in os/arch or os/arch/variant form; omitted lets the engine choose its default. */
+  readonly platform?: string;
+  /** Image environment variables to read back; the provider returns these and never any other. */
+  readonly readEnv?: ReadonlyArray<string>;
+}
+
+export interface ArtifactPullSpec extends ArtifactLookupSpec {
   /**
    * `always` (the default when omitted) acquires from the artifact's source;
    * `missing` reuses a provider-local copy and acquires only when absent;
    * `never` reuses a provider-local copy and fails without contacting the source when absent.
    */
   readonly policy?: ArtifactPullPolicy;
-  /** Platform to acquire, in os/arch or os/arch/variant form; omitted lets the engine choose its default. */
-  readonly platform?: string;
+}
+
+/** What an acquisition or a lookup found. The extra facts stay in memory: never persist, log, or report `env`. */
+export interface PulledArtifact extends ProviderArtifactRef {
+  /** The engine's local id for the acquired image. */
+  readonly imageId?: string;
+  /** Requested `readEnv` variables the image sets. */
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 export interface ApplyOptions {
@@ -541,23 +566,42 @@ export interface EphemeralRunSpec {
   readonly remove?: boolean;
 }
 
+/** The empty directory inside a volume where its new contents are built. The caller picks the target. */
+export type VolumeStagingMount = Required<Pick<VolumeMountPlan, "type" | "store" | "subpath">> & {
+  readonly readOnly: false;
+};
+
 /**
- * One staged replacement of a volume's contents. The provider owns staging,
- * extraction, publication, and cleanup; the caller supplies only the archive and
- * the last fallible check before anything live changes.
+ * Writes a volume's new contents into the staging directory. Success means that they are complete,
+ * flushed to disk, and mounted by no container any more. The directory's own owner and mode become the
+ * volume root's.
  */
-export interface VolumeArchiveImportSpec<E, R> {
+export type VolumeFill<E, R> = (staging: VolumeStagingMount) => Effect.Effect<void, E, R>;
+
+/** Where a volume's new contents come from: a tar that the provider unpacks, or the caller itself. */
+export type VolumeImportSource<E, R> =
+  | {
+      /** Uncompressed tar of the volume's contents, excluding Lando's reserved root entries. */
+      readonly archive: Stream.Stream<Uint8Array, E, R>;
+      readonly fill?: never;
+    }
+  | { readonly fill: VolumeFill<E, R>; readonly archive?: never };
+
+/**
+ * One staged replacement of a volume's contents. The provider owns staging, publication, and
+ * cleanup; the caller supplies only the new contents and the last fallible check before anything
+ * live changes.
+ */
+export type VolumeImportSpec<E, R> = VolumeImportSource<E, R> & {
   readonly target: VolumeRef;
-  /** Uncompressed tar of the volume's contents, excluding Lando's reserved root entries. */
-  readonly archive: Stream.Stream<Uint8Array, E, R>;
   /**
-   * Runs exactly once after the archive completed, was validated and extracted, and
-   * before publication. A failure leaves the live contents unchanged.
+   * Runs exactly once after the new contents are complete in staging and before publication. A
+   * failure leaves the live contents unchanged.
    */
   readonly beforeCommit: Effect.Effect<void, E, R>;
   /** Called as soon as the new contents are in place, before the previous ones are removed. */
   readonly onCommit?: () => void;
-}
+};
 
 export interface LogTarget extends ServiceSelector {
   /**
@@ -882,13 +926,15 @@ export class RuntimeProvider extends Context.Service<
     readonly buildArtifact: (
       spec: ArtifactBuildRequest,
     ) => Effect.Effect<ProviderArtifactRef, ProviderError, Scope.Scope>;
-    readonly pullArtifact: (spec: ArtifactPullSpec) => Effect.Effect<ProviderArtifactRef, ProviderError>;
+    readonly pullArtifact: (spec: ArtifactPullSpec) => Effect.Effect<PulledArtifact, ProviderError>;
     /**
-     * The runtime's own copy of an image, or `undefined` when it has none, with the digest
-     * `pullArtifact` would report for it. Only reads: never contacts a registry, and never starts,
+     * The runtime's own copy of an image, or `undefined` when it has none for that platform, as
+     * `pullArtifact` would report it. Only reads: never contacts a registry, and never starts,
      * repairs, or prepares the runtime, unlike `pullArtifact` with any policy.
      */
-    readonly findArtifact: (ref: string) => Effect.Effect<ProviderArtifactRef | undefined, ProviderError>;
+    readonly findArtifact: (
+      spec: ArtifactLookupSpec,
+    ) => Effect.Effect<PulledArtifact | undefined, ProviderError>;
     /**
      * Removes exactly the requested image ref or ID. With pruneParents, the runtime may also reclaim
      * dangling parents; otherwise parent pruning is disabled. Never forces and never starts a runtime.
@@ -1072,14 +1118,15 @@ export class RuntimeProvider extends Context.Service<
      */
     readonly exportVolume: (ref: VolumeRef) => Stream.Stream<Uint8Array, ProviderError, Scope.Scope>;
     /**
-     * Replaces the volume's contents in one operation: stage and extract the archive
-     * inside the volume, validate it inline, run `beforeCommit`, then publish and dispose
-     * of the previous contents. A failure or interruption before publication leaves the
-     * live contents unchanged and removes staging. Requires the caller to hold the
-     * physical-volume lock for the target; DataMover is the caller that does.
+     * Replaces the volume's contents in one operation: create a staging directory inside the
+     * volume, unpack and validate `archive` in it or run `fill` on it, run `beforeCommit`, then
+     * publish and dispose of the previous contents. A failure or interruption before publication
+     * leaves the live contents unchanged and removes staging. `fill` needs the `volumeSubpath`
+     * capability. Requires the caller to hold the physical-volume lock for the target; DataMover is
+     * the caller that does.
      */
     readonly importVolume: <E, R>(
-      spec: VolumeArchiveImportSpec<E, R>,
+      spec: VolumeImportSpec<E, R>,
     ) => Effect.Effect<void, ProviderError | E, Scope.Scope | R>;
     /** With `requireComplete`, fail if the engine reports an incomplete inventory. */
     readonly listVolumes: (

@@ -125,6 +125,7 @@ export const xhguiServiceType: ServiceType = {
   base: "lando",
   plannedPort: selectPort,
   extraArgsRemediation: IMAGE_DEFAULT_EXTRA_ARGS_REMEDIATION("XHGui environment"),
+  artifacts: { default: XHGUI_IMAGE },
   // ghcr.io/perftools/xhgui:0.26 sets no USER; its PHP-FPM pool runs as www-data, 82:82.
   identity: rootIdentity({ "www-data": "/home/www-data" }),
   schema: XhguiServiceConfig,

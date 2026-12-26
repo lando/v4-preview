@@ -10,8 +10,12 @@ import {
 import { IncludeEntry, type LandofileShape, type ToolingVarLiteral } from "@lando/sdk/schema";
 import { includeError } from "./include-guard.ts";
 import { includeAcquisitionView } from "./include-layer-overlays.ts";
-import type { AuthoredOrigin } from "./provenance.ts";
-import { isRemoteSource } from "./tooling-include-source-roots.ts";
+import type { AuthoredOrigin, AuthoredOverlay } from "./provenance.ts";
+import {
+  isRemoteSource,
+  normalizedToolingSource,
+  toolingIncludeIdentity,
+} from "./tooling-include-source-roots.ts";
 
 type ObjectIncludeEntry = Exclude<IncludeEntry, string>;
 
@@ -28,7 +32,7 @@ export interface NormalizedToolingInclude {
   readonly vars: Readonly<Record<string, ToolingVarLiteral>>;
 }
 
-type ToolingIncludeSurface = Pick<LandofileShape, "includes" | "toolingIncludes">;
+type ToolingIncludeSurface = Pick<LandofileShape, "includes">;
 
 const TOOLING_ONLY_FIELDS = [
   "namespace",
@@ -62,6 +66,7 @@ interface ComposedToolingInclude {
 
 const groupByNamespace = (
   source: ValueWithOrigins<AuthoredOrigin>,
+  appRoot: string,
 ): ReadonlyMap<string, ReadonlyArray<ComposedToolingInclude>> => {
   const declared = new Map<string, ComposedToolingInclude[]>();
   const origins = source.origins;
@@ -70,7 +75,7 @@ const groupByNamespace = (
     if (typeof entry === "string" || entry.kind !== "tooling") continue;
     const child = origins.children.get("includes")?.children.get(index);
     const composed = { value: entry, origins: child ?? origins };
-    const key = entry.namespace ?? entry.source;
+    const key = entry.namespace ?? normalizedToolingSource(entry.source, appRoot);
     const group = declared.get(key);
     if (group === undefined) declared.set(key, [composed]);
     else group.push(composed);
@@ -79,30 +84,30 @@ const groupByNamespace = (
 };
 
 /**
- * Compose canonical `kind: tooling` declarations across sources the way the
- * `toolingIncludes:` map composes them: a namespace redeclared by a
- * higher-precedence source overrides, and distinct namespaces accumulate.
- * Ordinary `includes:` arrays carry no merge identity key, so they replace
- * wholesale under Landofile merge rules (later layers override earlier; maps
- * deep-merge, scalar arrays replace); without this a declaration from a
- * lower-precedence layer or a sibling fragment would be dropped instead of
- * composed, breaking the equivalence between the canonical `includes:` form
- * and the `toolingIncludes:` shorthand — both must resolve through one
- * resolver and produce equivalent plans.
+ * Compose tooling includes across sources by namespace, or by source without one: a higher source
+ * adds a new include and overrides one it names again. Turning one off takes the same namespace and
+ * the same source, so a skipped entry never removes a different fragment. Ordinary `includes` entries
+ * have no such key; each file resolves its own.
  *
- * Declarations made *within* one source are siblings, not overrides: an
- * `includes:` array may legitimately point several fragments at one namespace,
- * which the shorthand map cannot even express. Only a single declaration
- * overriding a single earlier one deep-merges, so a namespace's flags survive
- * a higher layer that only redirects its source.
+ * Declarations made *within* one source are siblings, not overrides, because several fragments may
+ * share a namespace. Only a single declaration overriding a single earlier one deep-merges, so an
+ * include's options survive a higher layer that only redirects its source.
  */
 export const composeToolingIncludeEntries = (
-  sources: ReadonlyArray<ValueWithOrigins<AuthoredOrigin>>,
+  sources: ReadonlyArray<AuthoredOverlay>,
+  appRoot: string,
 ): ReadonlyArray<ComposedToolingInclude> => {
   const composed = new Map<string, ReadonlyArray<ComposedToolingInclude>>();
   for (const source of sources) {
     if (isPlainRecord(source.value) && isMergeDirective(source.value.includes)) composed.clear();
-    for (const [key, declared] of groupByNamespace(source)) {
+    const disabled = source.disabledTooling;
+    if (disabled !== undefined)
+      for (const [key, inherited] of composed) {
+        const kept = inherited.filter(({ value }) => !disabled.has(toolingIncludeIdentity(value, appRoot)));
+        if (kept.length === 0) composed.delete(key);
+        else composed.set(key, kept);
+      }
+    for (const [key, declared] of groupByNamespace(source, appRoot)) {
       const existing = composed.get(key);
       const overridden = existing?.length === 1 && declared.length === 1 ? existing[0] : undefined;
       const override = declared[0];
@@ -122,7 +127,6 @@ export const composeToolingIncludeEntries = (
 };
 
 export const hasToolingIncludes = (landofile: ToolingIncludeSurface): boolean =>
-  Object.keys(landofile.toolingIncludes ?? {}).length > 0 ||
   (landofile.includes ?? []).some((entry) => typeof entry !== "string" && entry.kind === "tooling");
 
 export const assertCompatibleIncludeFields = (
@@ -162,92 +166,31 @@ export const assertCompatibleIncludeFields = (
       remediation: KIND_REMEDIATION,
     });
   }
-  for (const [namespace, entry] of Object.entries(landofile.toolingIncludes ?? {})) {
-    if (!isRemoteSource(entry.file)) continue;
-    return includeError({
-      message: `Tooling include ${namespace} uses an unsupported remote source ${entry.file}.`,
-      source: entry.file,
-      kind: "forbidden-field",
-      path: ["toolingIncludes", namespace],
-      remediation: LOCAL_SOURCE_REMEDIATION,
-    });
-  }
   return undefined;
 };
-
-const normalizeEntry = (input: {
-  readonly varOrigins?: ValueOrigins<AuthoredOrigin> | undefined;
-  readonly origin?: AuthoredOrigin | undefined;
-  readonly source: string;
-  readonly namespace: string | undefined;
-  readonly flatten: boolean | undefined;
-  readonly internal: boolean | undefined;
-  readonly optional: boolean | undefined;
-  readonly aliases: ReadonlyArray<string> | undefined;
-  readonly excludes: ReadonlyArray<string> | undefined;
-  readonly vars: Readonly<Record<string, ToolingVarLiteral>> | undefined;
-}): NormalizedToolingInclude => ({
-  varOrigins: input.varOrigins,
-  origin: input.origin,
-  source: input.source,
-  namespace: input.namespace,
-  flatten: input.flatten === true,
-  internal: input.internal === true,
-  optional: input.optional === true,
-  aliases: input.aliases ?? [],
-  excludes: input.excludes ?? [],
-  vars: input.vars ?? {},
-});
-
-const fromIncludesArray = (
-  entries: ReadonlyArray<IncludeEntry>,
-  origins: ValueOrigins<AuthoredOrigin>,
-): ReadonlyArray<NormalizedToolingInclude> =>
-  entries.flatMap((entry, index) =>
-    typeof entry === "string" || entry.kind !== "tooling"
-      ? []
-      : [
-          normalizeEntry({
-            varOrigins: origins.children.get("includes")?.children.get(index)?.children.get("vars"),
-            origin: valueOriginAt(origins, ["includes", index]).source,
-            source: entry.source,
-            namespace: entry.namespace,
-            flatten: entry.flatten,
-            internal: entry.internal,
-            optional: entry.optional,
-            aliases: entry.aliases,
-            excludes: entry.excludes,
-            vars: entry.vars,
-          }),
-        ],
-  );
-
-const fromShorthandMap = (
-  map: NonNullable<LandofileShape["toolingIncludes"]>,
-  origins: ValueOrigins<AuthoredOrigin>,
-): ReadonlyArray<NormalizedToolingInclude> =>
-  Object.entries(map).map(([namespace, entry]) =>
-    normalizeEntry({
-      varOrigins: origins.children.get("toolingIncludes")?.children.get(namespace)?.children.get("vars"),
-      origin: valueOriginAt(origins, ["toolingIncludes", namespace]).source,
-      source: entry.file,
-      namespace,
-      flatten: entry.flatten,
-      internal: entry.internal,
-      optional: entry.optional,
-      aliases: entry.aliases,
-      excludes: entry.excludes,
-      vars: entry.vars,
-    }),
-  );
 
 export const normalizeToolingIncludes = (
   landofile: ToolingIncludeSurface,
   origins: ValueOrigins<AuthoredOrigin>,
-): ReadonlyArray<NormalizedToolingInclude> => [
-  ...fromIncludesArray(landofile.includes ?? [], origins),
-  ...fromShorthandMap(landofile.toolingIncludes ?? {}, origins),
-];
+): ReadonlyArray<NormalizedToolingInclude> =>
+  (landofile.includes ?? []).flatMap((entry, index) =>
+    typeof entry === "string" || entry.kind !== "tooling"
+      ? []
+      : [
+          {
+            varOrigins: origins.children.get("includes")?.children.get(index)?.children.get("vars"),
+            origin: valueOriginAt(origins, ["includes", index]).source,
+            source: entry.source,
+            namespace: entry.namespace,
+            flatten: entry.flatten === true,
+            internal: entry.internal === true,
+            optional: entry.optional === true,
+            aliases: entry.aliases ?? [],
+            excludes: entry.excludes ?? [],
+            vars: entry.vars ?? {},
+          },
+        ],
+  );
 
 /**
  * `aliases:` alias the include-namespace, which `flatten: true` removes, so the

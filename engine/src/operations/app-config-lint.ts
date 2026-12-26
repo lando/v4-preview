@@ -1,5 +1,5 @@
 import { dirname } from "node:path";
-import { reservedAppNameError } from "@lando/landofile/app-resolution";
+import { reservedLandofileNameError } from "@lando/landofile/app-resolution";
 import { inspectBunShellScripts } from "@lando/landofile/bun-sh-discovery";
 import {
   type LandofileReplacement,
@@ -48,6 +48,8 @@ import { providerAlternatives } from "../planner/compose-capabilities.ts";
 import { readAppDataIdentity } from "../planner/data-identity.ts";
 import { invalidServiceDnsNameReason } from "../planner/dns-name-validation.ts";
 import { eventContainerAvailabilityIssues } from "../planner/event-availability-issues.ts";
+import { readEventCommandInputs } from "../planner/event-command-inputs.ts";
+import { eventHostChoiceIssues } from "../planner/event-host-choices.ts";
 import { invocationSitesOf, resolveLandofileForLint } from "../planner/event-set.ts";
 import { pathNeverRuns } from "../planner/event-step-reach.ts";
 import { attributePlanningFailure } from "../planner/failure-attribution.ts";
@@ -246,8 +248,8 @@ const lintConfig = Effect.fnUntraced(function* (
       }
     }
   }
-  const name = candidate === undefined ? landofile?.document.name : undefined;
-  const reservedName = name === undefined ? undefined : reservedAppNameError(name);
+  const reservedName =
+    candidate !== undefined || landofile === undefined ? undefined : reservedLandofileNameError(landofile);
   const violations = mergeLintFindings([
     ...snapshot.result.violations,
     ...(landofile === undefined || reservedName === undefined
@@ -302,7 +304,7 @@ const lintConfig = Effect.fnUntraced(function* (
           ownerKey: appIdentityKey("owner", candidate.destination),
         };
   const dataName =
-    candidate?.dataName ?? (yield* readAppDataIdentity(identity))?.name ?? landofile.document.name ?? "app";
+    candidate?.dataName ?? (yield* readAppDataIdentity(identity))?.name ?? landofile.document.name;
   const declared = declaredCapabilitiesFrom(
     pluginRegistry,
     pathsService?.platform ?? normalizeHostPlatform(),
@@ -319,7 +321,7 @@ const lintConfig = Effect.fnUntraced(function* (
       return Effect.succeed(capabilities === undefined ? undefined : { provider, capabilities });
     },
     file: snapshot.landofilePath,
-    appRoot: dirname(snapshot.landofilePath),
+    appRoot: AbsolutePath.make(dirname(snapshot.landofilePath)),
     unavailableSites: loadUnavailable,
   }).pipe(
     mapFailures((error) => attributePlanningFailure(error, { landofile, file: snapshot.landofilePath })),
@@ -431,9 +433,8 @@ const lintConfig = Effect.fnUntraced(function* (
   }
   const resolution = resolved.resolution;
   // If invocation sites fail to compile, treat every pending site as unresolved so its command is not scanned.
-  const invocationSites = yield* invocationSitesOf(resolution).pipe(
-    Effect.orElseSucceed(() => resolution.pendingSites),
-  );
+  const compiledSites = yield* Effect.option(invocationSitesOf(resolution));
+  const invocationSites = Option.getOrElse(compiledSites, () => resolution.pendingSites);
   const aliasPolicy = yield* effectiveCommandAliasPolicy(resolution.landofile.commandAliases);
   const issues = [
     ...(resolved._tag === "Invalid" ? resolved.issues : []),
@@ -443,6 +444,10 @@ const lintConfig = Effect.fnUntraced(function* (
     ...toolingDeclarationIssues(resolution),
     ...toolingDynamicIssues(resolution, invocationSites),
     ...hostShellIssues(resolution, invocationSites),
+    ...eventHostChoiceIssues(
+      resolution,
+      Option.getOrElse(compiledSites, () => []),
+    ),
     ...secretCommandIssues(resolution, invocationSites),
     ...serviceUrlLintIssues({
       sites: invocationSites.filter(({ path }) => !pathNeverRuns(resolution, path)),
@@ -476,7 +481,12 @@ const lintConfig = Effect.fnUntraced(function* (
         ),
     )
     .map((issue) => attributeEffectiveLintIssue(landofile, issue));
-  const hostCode = yield* hostCodeFindings(plannedHostCode(resolution));
+  const hostCode = yield* hostCodeFindings(
+    plannedHostCode(
+      resolution,
+      Option.getOrElse(compiledSites, () => []),
+    ),
+  );
   const earlier = [...result.violations, ...hostCode, ...envFindings, ...evaluated];
   const planningFindings: ConfigLintViolation[] = [];
   let skip: ConfigLintSkip | undefined;
@@ -549,7 +559,10 @@ const lintConfig = Effect.fnUntraced(function* (
   }
   // Targets wait for planning: only the plan knows every service a run accepts. They never feed the
   // planning decision above, because a bad target fails its own step or task, not the app.
-  const targetFindings = targetIssues(resolution, { plan, scripts, sites: invocationSites })
+  const inputs = yield* readEventCommandInputs(
+    Object.values(resolution.landofile.events ?? {}).flatMap((steps) => steps ?? []),
+  );
+  const targetFindings = targetIssues(resolution, { plan, scripts, sites: invocationSites, inputs })
     .filter(
       ({ path }) =>
         !overlapsUnavailable(path, unavailable) &&

@@ -136,6 +136,7 @@ export const providerLandoCapabilitiesForPlatform = (
     serializesVolumeCopyUp: true,
     volumeSnapshot: "native",
     dataRootResources: true,
+    volumeSubpath: true,
     serviceFileCopy: "native",
     artifactExport: true,
     artifactImport: true,

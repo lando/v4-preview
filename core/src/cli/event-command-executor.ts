@@ -185,7 +185,7 @@ export const makeEventCommandExecutor = (
         yield* lifecycleRedaction.registerValues(shellRedaction.substring);
         yield* lifecycleRedaction.registerValues(classifiedToolingEnv.wholeToken, { match: "whole-token" });
         const inputRedactor = yield* lifecycleRedaction.forProfile("secrets", {
-          sourceEnv: (yield* CliInvocation).env,
+          hostEnv: (yield* CliInvocation).env,
           redactionTokens: shellRedaction.substring,
           wholeTokenValues: [...(planValues?.wholeToken ?? []), ...classifiedToolingEnv.wholeToken],
         });
@@ -271,6 +271,7 @@ export const makeEventCommandExecutor = (
           }
           return {
             exitCode,
+            ...(resolved.returnValue === true ? { value } : {}),
             stdout:
               target.kind === "tooling" &&
               typeof value === "object" &&

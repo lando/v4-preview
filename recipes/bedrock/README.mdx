@@ -78,7 +78,7 @@ To remove containers and networks but keep named data volumes, run `lando destro
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"uploadDirs\":\\s*\\[\\s*\"app/uploads\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"wp-cron\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DISABLE_WP_CRON\":\\s*\"?true" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DB_PASSWORD\":\\s*\"\\[redacted\\]\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DB_PASSWORD\":\\s*\"\\{\\{ services\\.database\\.creds\\.password \\}\\}\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"WP_HOME\":\\s*\"\\{\\{ service\\.url \\}\\}\"" } }} />
     </Step>
   </Scenario>

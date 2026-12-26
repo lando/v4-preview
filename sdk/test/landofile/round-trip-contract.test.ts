@@ -326,6 +326,17 @@ describe("@lando/sdk/landofile — native merge directive round-trip", () => {
     expect(yaml).toContain("image: !reset");
   });
 
+  test("explicitReset writes the null a bare !reset leaves out", async () => {
+    const value = { image: reset() };
+    expect(emitLandofileYaml(value)).toBe("image: !reset\n");
+    const yaml = emitLandofileYaml(value, { explicitReset: true });
+    expect(yaml).toBe("image: !reset null\n");
+    const parsed = await Effect.runPromise(
+      parseLandofile({ file: ".lando.yml", content: yaml, cwd: "/tmp" }),
+    );
+    expect(parsed).toEqual(value);
+  });
+
   test.each([
     ["an unrelated symbol key", { a: { [Symbol("other")]: 1 } }],
     ["a malformed directive wrapper", { a: { [BRAND]: "override" } }],

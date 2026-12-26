@@ -59,7 +59,7 @@ export const renderPreCommandFailure = async (input: PreCommandFailureInput): Pr
     formatError: (failure, redactor) =>
       formatBugReport({
         ...failure,
-        ...(input.context === undefined ? {} : { sourceEnv: input.context.env }),
+        ...(input.context === undefined ? {} : { hostEnv: input.context.env, io: input.context.io }),
         redactor,
         context: { commandId: input.commandId, coldConfig: input.context?.coldConfig },
         rendererMode: input.rendererMode,

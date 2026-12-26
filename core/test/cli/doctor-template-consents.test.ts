@@ -13,7 +13,7 @@ import { renderDoctorReportAsNdjson } from "./doctor-report-fixture";
 
 test("default doctor does not invoke the template approval check", async () => {
   const options = {};
-  const table = doctorSections({ options, sourceEnv: {}, budgetMs: 1000, redact: (value) => value });
+  const table = doctorSections({ options, hostEnv: {}, budgetMs: 1000, redact: (value) => value });
   const producer = table.find((section) => section.id === "template-consents");
   expect(producer?.requires).toBe("config");
   if (producer?.when === undefined) throw new Error("missing explicit template-consents condition");

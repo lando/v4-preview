@@ -2,9 +2,9 @@ name: "@lando/ssh-agent"
 summary: SSH agent sidecar for forwarding SSH keys
 description: |
   Provides SSH agent forwarding via a dedicated sidecar container.
-  Apps choose the sidecar with top-level `sshAgent.sidecar` (default true);
+  Apps choose the sidecar with top-level `sshAgent.mode: managed` (the default);
   the `lando.ssh-agent` feature wires eligible services.
   Default sidecar on the managed lando provider uses in-runtime volume
-  delivery; other providers and `sshAgent.sidecar: false` use host-relay
+  delivery; other providers and `sshAgent.mode: host` use host-relay
   or host-agent mode.
 hidden: true

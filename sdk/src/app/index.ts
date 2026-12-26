@@ -13,6 +13,7 @@ import type { Effect, Scope, Stream } from "effect";
 
 import type {
   AppDataIdentityError,
+  AppIdCollisionError,
   AppIdReservedError,
   AppLockTimeoutError,
   AppPlacementError,
@@ -77,6 +78,7 @@ import type {
   SecretNotFoundError,
   SecretReferenceInvalidError,
   SecretStoreUnavailableError,
+  ServiceDataMigrationError,
   ServiceDataVersionError,
   ServiceNotFoundError,
   ServiceNotReadyError,
@@ -140,6 +142,7 @@ export type {
   AppRemoteEntry,
   AppRemoteMutationResult,
   BuiltImageCleanup,
+  ConfigLintResult,
   DestroyAppResult,
   EndpointRef,
   ExecAppResult,
@@ -150,6 +153,8 @@ export type {
   LandofileEventsOutcome,
   PreviewAppResult,
   RebuildAppResult,
+  RemoteEnvironment,
+  RemoteTestResult,
   RestartAppResult,
   ServiceConnection,
   ServiceRoute,
@@ -164,7 +169,9 @@ export type {
   StorageResetApproval,
   StorageResetRequest,
   StorageResetScope,
+  SyncResult,
   ToolingResult,
+  TunnelSession,
 } from "../schema/index.ts";
 
 import type {
@@ -281,6 +288,7 @@ export interface StartAppOptions {
 export type AppPlanResolutionError = UserLandofileError | ProviderSelectionError | AppPlannerError;
 
 export type StartAppError =
+  | AppIdCollisionError
   | AppPlacementError
   | AppResolveError
   | CaError
@@ -288,6 +296,7 @@ export type StartAppError =
   | ServiceNotReadyError
   | ServiceParkError
   | ServiceDataVersionError
+  | ServiceDataMigrationError
   | ServiceRestorePointError
   | UserLandofileError
   | AppPlannerError

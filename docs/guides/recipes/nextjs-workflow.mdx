@@ -119,7 +119,7 @@ Init writes `.lando.yml` only and downloads nothing. The Next.js app itself come
 | `database` | `type: postgres` by default; `mariadb` with `--answer=database=mariadb`; omitted with `--answer=database=none` |
 | Tooling | `lando next` and `lando nextjs-scaffold` on `web`. The `web` service adds `lando npm` and `lando npx`, or the Yarn or pnpm commands when `package.json` declares one of those |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Auth answers (`none`, `nextauth`, `clerk`) only set the `NEXTAUTH_PROVIDER` env hint. Install and configure the helper yourself.
+Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Auth answers (`none`, `nextauth`, `clerk`) only set the `NEXTAUTH_PROVIDER` env hint. Install and configure the helper yourself.
 
 ## Init, start, and tear down
 

@@ -4,7 +4,7 @@ import { redactDetails } from "../cli/redact";
 const TIMESTAMP_PATTERN = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z\b|\b\d{10,13}\b/g;
 
 export const sanitizeTranscriptValue = (value: unknown, testDir: string): unknown => {
-  const redacted = redactDetails(value, createStandaloneRedactor("secrets", { sourceEnv: {} }));
+  const redacted = redactDetails(value, createStandaloneRedactor("secrets", { hostEnv: {} }));
   const sanitize = (input: unknown, key?: string, inEvents = false): unknown => {
     // Lifecycle events carry volatile timing; normalize it inside `events`
     // only, so frame-level durationMs keeps its schema-valid number.

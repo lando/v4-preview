@@ -131,7 +131,7 @@ const publishRedacted = Effect.fnUntraced(
   function* <A extends LandoEvent, I>(schema: Schema.Codec<A, I>, event: I) {
     const redaction = yield* RedactionService;
     const events = yield* EventService;
-    const redactor = yield* redaction.forProfile("secrets", { sourceEnv: (yield* CliInvocation).env });
+    const redactor = yield* redaction.forProfile("secrets", { hostEnv: (yield* CliInvocation).env });
     const decoded = yield* Schema.decodeUnknownEffect(schema)(
       redactValueWithPolicy(redactor, structuralRedaction(schema), event),
     );

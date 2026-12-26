@@ -121,7 +121,7 @@ The sync runs after every `lando start`, `lando restart`, and `lando rebuild`. T
 lando wordpress-plugin-sync
 ```
 
-When your Composer files change, the sync runs `composer install` in the checkout and activates the plugin or theme again. If you just added PHPUnit, the first sync reports `Updated WordPress site at /app.` The next reports that the site is up to date.
+When your Composer files change, the sync runs `composer install` in the checkout and activates the plugin or theme again. If you just added PHPUnit, the first sync reports `Updated WordPress site at /app.` The next reports that the site is up to date. If a package host refuses a download, the sync [waits and tries again](./drupal-workflow.mdx#when-a-composer-download-fails).
 
 If there's no lock file, `composer install` creates one. If the locked versions no longer satisfy `composer.json`, resolve the conflicting dependencies with Composer before syncing again.
 

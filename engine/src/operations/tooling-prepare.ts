@@ -1,14 +1,19 @@
-import { type InvocationProgram, dynamicToolingNames } from "@lando/landofile/compiled-sites";
+import { type InvocationProgram, dynamicToolingNames, sitesUnder } from "@lando/landofile/compiled-sites";
+import type { EventData } from "@lando/landofile/event-host-data";
+import { toolingHostSites } from "@lando/landofile/host-code";
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailureCause, projectToolingDiagnostic } from "@lando/sdk/command-result";
 import { ToolingCompileError, ToolingExecError } from "@lando/sdk/errors";
 import type { ExpressionContext } from "@lando/sdk/expressions";
 import type { AppPlan, ToolingInputRevision, ToolingInvocationInput } from "@lando/sdk/schema";
-import { createRedactor, isSecretEnvName } from "@lando/sdk/secrets";
+import { createRedactor, isSecretInputName } from "@lando/sdk/secrets";
 import { numberText } from "@lando/sdk/yaml";
 import { Effect, Option } from "effect";
 import { toolingSourceResolverForPlan } from "../planner/effective-tooling.ts";
-import { denyProjectTooling, requireProjectTooling } from "../project-approval/tooling.ts";
+import { shownSitesForPlan } from "../planner/invocation-authority.ts";
+import { requireApprovals } from "../project-approval/authorize.ts";
+import { projectRequest, toolingGrant } from "../project-approval/host-code.ts";
+import { firedEventNeeds, requireFiredEvents } from "../project-approval/plan-exposure.ts";
 import { registerPlanRedaction } from "../services/plan-redaction.ts";
 import { preserveInvocationRefusal } from "../tooling/event-errors.ts";
 import { resolveToolingTaskShape } from "../tooling/step-runner.ts";
@@ -28,7 +33,12 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
       readonly askMissingInput?: AskMissingToolingInput;
     };
   readonly sites: InvocationProgram;
+  /** Where the task holds a value from the user's environment, unless the plan's own copy says so. */
+  readonly environmentSites?: InvocationProgram;
   readonly context?: ExpressionContext;
+  readonly eventData?: EventData | undefined;
+  /** Set when the steps before and after the task run too, so one question covers them all. */
+  readonly bracketed?: true;
 }) {
   const planValues = yield* registerPlanRedaction(input.plan);
   const normalizationSource = {
@@ -37,11 +47,15 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
       : input.options.source),
     task: input.options.lookupKey,
   };
-  const authorize = (yield* requireProjectTooling) ?? denyProjectTooling;
   const approval = {
-    appRoot: String(input.plan.root),
     name: input.options.lookupKey,
     task: input.options.task,
+    sites: input.sites,
+    shownSites: [
+      ...(input.environmentSites ??
+        sitesUnder(shownSitesForPlan(input.plan), ["tooling", input.options.lookupKey])),
+      ...input.sites,
+    ],
     locate: (path: import("@lando/sdk/schema").ValidationIssuePath) => {
       const origin = normalizationSource.locate?.(path);
       return {
@@ -55,7 +69,8 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
   const redaction = yield* Effect.serviceOption(RedactionService);
   const register = Effect.fnUntraced(function* (name: string, value: unknown) {
     const definition = input.options.task.vars?.[name];
-    if (!(isSecretEnvName(name) || (typeof definition === "object" && definition.sensitive === true))) return;
+    if (!(isSecretInputName(name) || (typeof definition === "object" && definition.sensitive === true)))
+      return;
     if (
       (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") ||
       value === ""
@@ -78,6 +93,26 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
     source: normalizationSource,
   });
   redactionTokens.push(...admitted.redactionTokens);
+  const { lookupKey } = input.options;
+  const hooks =
+    input.bracketed === true
+      ? yield* firedEventNeeds(input.plan, [`pre-${lookupKey}`, `post-${lookupKey}`])
+      : { steps: [], exposes: undefined };
+  // A task that only may reach this computer is asked about once its inputs say that it does.
+  const asks =
+    hooks.steps.length > 0 ||
+    hooks.exposes !== undefined ||
+    toolingHostSites(input.options.task).some(({ reach }) => reach === "host");
+  const own = toolingGrant(approval, false);
+  if (asks)
+    yield* requireFiredEvents(input.plan, hooks, own === undefined ? hooks.steps : [own, ...hooks.steps]);
+  const forced = toolingGrant(approval, true);
+  const authorizeHost =
+    forced === undefined
+      ? Effect.void
+      : Effect.flatMap(projectRequest(String(input.plan.root), [forced]), (request) =>
+          requireApprovals(request, asks ? "check" : "ask"),
+        );
   return yield* Effect.gen(function* () {
     const preparedInput = { ...admitted, redactionTokens };
     const name = input.options.lookupKey;
@@ -109,17 +144,24 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
         canonicalId: `app:${name}`,
       },
     };
-    const resolved = yield* resolveToolingTaskShape(input.options.task, context, sites, {
-      name: input.options.lookupKey,
-      evaluate: makeDynamicToolingVarResolver({
-        plan: input.plan,
-        options,
-        admitted: preparedInput,
-        authorizeHost: () => authorize({ ...approval, force: true }),
-      }),
-      register,
-      validate: (task) => validateToolingTargets(task, admitted.values, input.options.lookupKey),
-    });
+    const resolved = yield* resolveToolingTaskShape(
+      input.options.task,
+      context,
+      sites,
+      {
+        name: input.options.lookupKey,
+        evaluate: makeDynamicToolingVarResolver({
+          plan: input.plan,
+          options,
+          admitted: preparedInput,
+          authorizeHost: () => authorizeHost,
+        }),
+        register,
+        validate: (task) =>
+          Effect.fromResult(validateToolingTargets(task, admitted.values, input.options.lookupKey)),
+      },
+      input.eventData,
+    );
     const compiled = yield* compileToolingInvocations(
       {
         ...options,
@@ -128,9 +170,8 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
       },
       input.plan,
     );
-    if (compiled.invocations.some((invocation) => invocation.service === ":host"))
-      yield* authorize({ ...approval, force: true });
-    return { ...compiled, admitted: preparedInput, authorizeHost: authorize({ ...approval, force: true }) };
+    if (compiled.invocations.some((invocation) => invocation.service === ":host")) yield* authorizeHost;
+    return { ...compiled, admitted: preparedInput, authorizeHost };
   }).pipe(
     Effect.catchCause((cause) =>
       Effect.gen(function* () {

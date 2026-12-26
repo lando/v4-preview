@@ -57,7 +57,7 @@ lando mariadb -e 'SELECT 1 AS ok;'
 | `database` | `type: mariadb` (MariaDB 11.4) |
 | Tooling | `lando composer`, `lando create-project <package> [<version>] [--no-scripts]`, and `lando php` on `appserver`, plus `lando mariadb` from the database service. [Run a Craft CMS site](./craft-workflow.mdx) shows `create-project` installing a project. |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass `--answer=php=8.2` when you want PHP 8.2 instead. To change it after init, set `recipe.options.php` in `.lando.yml` and run `lando restart`; see [Change recipe options after init](./recipe-options.mdx).
+Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass `--answer=php=8.2` when you want PHP 8.2 instead. To change it after init, set `recipe.options.php` in `.lando.yml` and run `lando restart`; see [Change recipe options after init](./recipe-options.mdx).
 
 `web` owns the public URL. `appserver` runs PHP-FPM only, so `lando info` lists no HTTP endpoints on it. That split is the point of LEMP: nginx takes the requests, FPM runs the PHP.
 

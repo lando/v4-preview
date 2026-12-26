@@ -10,7 +10,7 @@ services:
     depends_on:
       - database
     routes:
-      - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
+      - hostname: "{{ app.name }}.{{ router.defaultDomain }}"
   database:
     type: mariadb
   node:
@@ -23,7 +23,7 @@ services:
       DEV_SERVER_SCHEME: "{{ service.scheme }}"
       WORDPRESS_ORIGIN: "{{ services.appserver.origin }}"
     routes:
-      - hostname: "vite.{{ app.name }}.{{ proxy.defaultDomain }}"
+      - hostname: "vite.{{ app.name }}.{{ router.defaultDomain }}"
 tooling:
   wp:
     cmds:

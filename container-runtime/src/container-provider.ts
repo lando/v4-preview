@@ -194,7 +194,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
   const apiOptions = api === undefined ? {} : { api };
   const logSourceBinding = makeProviderLogSourceBinding({
     ...(ctx.redactor === undefined ? {} : { redactor: ctx.redactor }),
-    sourceEnv: ctx.env,
+    hostEnv: ctx.env,
     providerId: ctx.providerId,
     logFileAccess: options.logFileAccess,
     helperTarget: options.capabilities.hostProxy?.containerTargets[0],
@@ -389,7 +389,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
                 providerId: ctx.providerId,
                 engine: (dialect.lifecycle ?? libpodLifecycleDialect).engine,
                 api,
-                sourceEnv: ctx.env,
+                hostEnv: ctx.env,
                 buildSecrets: options.capabilities.buildSecrets,
               }),
             ),
@@ -406,21 +406,16 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
                 dialect: dialect.pull,
                 ...(spec.policy === undefined ? {} : { policy: spec.policy }),
                 ...(spec.platform === undefined ? {} : { platform: spec.platform }),
+                ...(spec.readEnv === undefined ? {} : { readEnv: spec.readEnv }),
                 publish: publishPullEvent,
-              }).pipe(
-                Effect.map((result) => ({
-                  providerId,
-                  ref: result.ref,
-                  ...(result.digest === undefined ? {} : { digest: result.digest }),
-                })),
-              ),
+              }).pipe(Effect.map((result) => ({ providerId, ...result }))),
             ),
     ),
     // Without `beforeArtifactWrite`: a lookup never prepares the runtime it reads.
-    findArtifact: (reference: string) =>
+    findArtifact: ({ ref, ...lookup }: Parameters<RuntimeProviderShape["findArtifact"]>[0]) =>
       api === undefined
         ? Effect.fail(unavailable("findArtifact"))
-        : findImage(api, reference, { ctx, dialect: dialect.pull }).pipe(
+        : findImage(api, ref, { ...lookup, ctx, dialect: dialect.pull }).pipe(
             Effect.map((found) => (found === undefined ? undefined : { providerId, ...found })),
           ),
     removeArtifact: (request: Parameters<RuntimeProviderShape["removeArtifact"]>[0]) =>

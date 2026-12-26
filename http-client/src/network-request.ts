@@ -67,7 +67,7 @@ export const requestWithNetworkTrust = async (
   const bareProxyTrust: ResolvedNetworkTrust | undefined =
     trust === undefined
       ? {
-          proxy: resolveNetworkTrustPlan({}, { ...env, LANDO_NETWORK_CA_CERTS: undefined }).proxy,
+          proxy: resolveNetworkTrustPlan({}, { ...env, LANDO_TLS_CA_CERTS: undefined }).proxy,
           caPems: [],
           trustHost: true,
         }

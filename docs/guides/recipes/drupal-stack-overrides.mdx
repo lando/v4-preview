@@ -59,7 +59,7 @@ What each option changes on a site that already exists:
 
 - `php` and `composer` move `appserver` to that version. Your Drupal major sets the minimum PHP: 8.3 for Drupal 11 and 8.5 for Drupal 12.
 - `webserver: nginx` runs `appserver` as PHP-FPM and adds an `edge` service on nginx. The site URL moves from `appserver` to `edge`, and `lando info` shows it after the restart.
-- `database` changes the `database` service's type. It doesn't migrate data: see [Switch the database engine](../services/switching-databases.mdx) before changing engines, and "Change versions" for [MariaDB](../services/mariadb.mdx#change-versions), [MySQL](../services/mysql.mdx#change-versions), or [PostgreSQL](../services/postgres.mdx#change-versions) before changing versions. Drupal's own `settings.php` still names the old driver until you change it.
+- `database` changes the `database` service's type. Lando doesn't convert data between engines: see [Switch the database engine](../services/switching-databases.mdx) before changing engines. A newer version of the same engine keeps its data: see "Change versions" for [MariaDB](../services/mariadb.mdx#change-versions), [MySQL](../services/mysql.mdx#change-versions), or [PostgreSQL](../services/postgres.mdx#change-versions). Drupal's own `settings.php` still names the old driver until you change it.
 - `webroot` changes the directory the web server serves. Lando doesn't move your files.
 - `testing` and `cron` are `true` or `false`. See [Run Drupal tests](./drupal-testing.mdx) and [Run Drupal cron on a schedule](./drupal-workflow.mdx#run-drupal-cron-on-a-schedule).
 - `drupal` picks the major the first start scaffolds. Changing it later doesn't upgrade a site that exists; use Composer for that.
@@ -98,7 +98,7 @@ lando app:config:set services.database.type mysql:8.4
 lando restart
 ```
 
-This replaces `type: "{{ recipe.database }}"`, so the `database` option no longer picks the server. Starting the new one doesn't migrate old data.
+This replaces `type: "{{ recipe.database }}"`, so the `database` option no longer picks the server. A newer version of the same engine keeps its data. Another engine starts empty.
 
 To run an image of your own, set `image` too. Lando can't tell from a custom image which client works with it, so name one with `dbClient`:
 

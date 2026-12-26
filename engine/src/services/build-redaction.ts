@@ -1,10 +1,11 @@
 import { collectProxyUrls } from "@lando/redaction/plan-values";
 import {
   RedactionService,
-  collectUrlCredentialValues,
+  collectProxyCredentialValues,
   createPayloadValues,
   createStandaloneRedactor,
 } from "@lando/redaction/service";
+import type { NetworkTrustPlan } from "@lando/sdk/network-trust";
 import type { AppPlanBase } from "@lando/sdk/schema";
 import {
   type Redactor,
@@ -15,6 +16,7 @@ import {
 import { Effect, Option } from "effect";
 
 import { advisoryAppSteps, appSteps } from "./build-app-plan.ts";
+import { resolveScopedHostEnv } from "./host-execution-context.ts";
 import { registerPlanRedaction } from "./plan-redaction.ts";
 
 export interface BuildRedaction {
@@ -25,6 +27,8 @@ export interface BuildRedaction {
 
 export const registerBuildRedaction = Effect.fnUntraced(function* (
   plan: AppPlanBase,
+  /** The proxy this operation's image builds use; no plan value carries it. */
+  buildProxy?: NetworkTrustPlan["proxy"],
 ): Effect.fn.Return<BuildRedaction> {
   const extraEnvironments: ReadonlyArray<Readonly<Record<string, string | undefined>>> = [
     ...Object.values(plan.services).flatMap((service) =>
@@ -37,9 +41,13 @@ export const registerBuildRedaction = Effect.fnUntraced(function* (
     ),
   ];
   const values = yield* registerPlanRedaction(plan, extraEnvironments);
-  const proxyUrls = collectProxyUrls(process.env);
+  const hostEnv = (yield* resolveScopedHostEnv()) ?? process.env;
+  const proxyUrls = [
+    ...collectProxyUrls(hostEnv),
+    ...[buildProxy?.http, buildProxy?.https].filter((url) => url !== undefined),
+  ];
   const options = {
-    sourceEnv: process.env,
+    hostEnv,
     redactionTokens: values.substring,
     wholeTokenValues: values.wholeToken,
     proxyUrls,
@@ -49,7 +57,7 @@ export const registerBuildRedaction = Effect.fnUntraced(function* (
     // The registry's own error redaction reads registered values, not this profile's options.
     // Reject unusable values so registering a proxy credential cannot blank every string.
     yield* redaction.value.registerValues(
-      collectUrlCredentialValues(proxyUrls).filter(
+      collectProxyCredentialValues(proxyUrls).filter(
         (value) => isUsableExactRedactionValue(value) && !isPublicDefaultCredential(value),
       ),
     );

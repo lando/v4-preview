@@ -69,6 +69,7 @@ export const valkeyServiceType: ServiceType = {
   name: "valkey",
   base: "lando",
   plannedPort: selectPort,
+  artifacts: { default: DEFAULT_IMAGE },
   identity: rootIdentity(),
   schema: Schema.Unknown,
   resolve: (input) =>

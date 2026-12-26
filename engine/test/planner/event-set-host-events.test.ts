@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadLandofileLayers } from "@lando/landofile/service";
 import { ConfigError, LandofileValidationError, PluginLoadError } from "@lando/sdk/errors";
-import { LandofileShape, type ProviderCapabilities } from "@lando/sdk/schema";
+import { AbsolutePath, LandofileShape, type ProviderCapabilities } from "@lando/sdk/schema";
 import { ConfigService, FileSystem, PluginRegistry } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
@@ -104,7 +104,7 @@ describe("planning host shell dialect", () => {
             fileSystem: yield* FileSystem,
             pathsService: undefined,
             placement: placedAs(TestRuntimeProvider.capabilities),
-            appRoot: root,
+            appRoot: AbsolutePath.make(root),
             file: join(root, ".lando.yml"),
           });
         }).pipe(Effect.provide(PluginRegistryLayer.layer), Effect.provide(BunFileSystem.layer)),

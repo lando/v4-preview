@@ -243,6 +243,21 @@ test.each([
   expect(await trusting.approvals()).toBe(true);
 });
 
+test.each(["start", "restart", "rebuild"])(
+  "%s --dry-run cannot tell whether --restore-point is needed, so it refuses the pair",
+  async (command) => {
+    const project = await makeProject({ ".lando.yml": landofile });
+    const before = await project.state();
+    const refused = await project.run(command, "--dry-run", "--restore-point", "point", "--format=json");
+    expect(refused.status).toBe(2);
+    expect(resultEnvelope(refused.stdout).error).toMatchObject({
+      field: "restore-point",
+      reason: "conflict",
+    });
+    expect(await project.state()).toEqual(before);
+  },
+);
+
 test("a preview writes no status report, so --web is refused", async () => {
   const project = await makeProject({ ".lando.yml": landofile });
   const refused = await project.run("start", "--dry-run", "--web", "--format=json");

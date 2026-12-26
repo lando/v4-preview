@@ -32,8 +32,7 @@ test.each(["8.0", "8.4", "9.7"])(
     const [step] = phpDbClientBuildStepsForSources([{ family: "mysql", version }]);
     const amd64 = String(step?.command).split(";; arm64)")[0];
     expect(amd64).toContain(`bookworm mysql-${version}${version === "8.0" ? "" : "-lts"}`);
-    expect(amd64).toContain("gpg --show-keys --with-colons");
-    expect(amd64).toContain("BCA43417C3B485DD128EC6D4B7B3B788A8D3785C");
+    expect(amd64).toContain("signed-by=/etc/apt/keyrings/mysql.gpg");
     expect(amd64).toContain(
       "apt-get -o Acquire::Retries=3 install -y --no-install-recommends mysql-community-client",
     );
@@ -50,7 +49,7 @@ test.each(["arm64", "s390x"])(
       const scripts = {
         dpkg: `printf '%s' '${architecture}'`,
         "apt-get": "exit 0",
-        php: `for name in mysql-community-common mysql-community-libs mysql-community-client-plugins mysql-community-client; do printf corrupt > "$work/$name-8.4.11-1.el9.aarch64.rpm"; done`,
+        curl: 'for argument; do case "$argument" in "$work"/*) printf corrupt > "$argument" ;; esac; done',
         bsdtar: 'printf extract >> "$TRACE"',
         cp: "exit 99",
         ldconfig: "exit 99",

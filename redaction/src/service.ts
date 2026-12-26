@@ -6,15 +6,20 @@ import {
   type Redactor,
   type TieredRedactionValues,
   type TranscriptRedactionEnv,
+  createPayloadRedactor,
   createRedactor,
   isUsableExactRedactionValue,
 } from "@lando/sdk/secrets";
 import { Context, Effect, Inspectable, Layer, Redactable } from "effect";
 
 import { LONGEST_MATCHED_VALUE, cutLongValues, expandRedactionValues } from "./exact-values.ts";
-import { collectSecretEnvValues } from "./heuristic-values.ts";
+import { collectHostSecretEnvValues, collectSecretEnvValues } from "./heuristic-values.ts";
 
-export { collectSecretEnvValues, collectSecretStructuralValues } from "./heuristic-values.ts";
+export {
+  collectHostSecretEnvValues,
+  collectSecretEnvValues,
+  collectSecretStructuralValues,
+} from "./heuristic-values.ts";
 
 export interface RedactionForProfileOptions {
   readonly redactionTokens?: Iterable<string> | undefined;
@@ -23,7 +28,10 @@ export interface RedactionForProfileOptions {
   readonly excludeWholeTokenValues?: boolean;
   /** Exact values masked like resolved secrets; an unusable one suppresses any text that contains it. */
   readonly authoritativeTokens?: Iterable<string> | undefined;
-  readonly sourceEnv?: Record<string, string | undefined> | undefined;
+  /** The inherited host shell. A secret-looking name is a guess, so weak values such as `root` are ignored. */
+  readonly hostEnv?: Readonly<Record<string, string | undefined>> | undefined;
+  /** Variables declared to Lando (service, tooling, or caller env): every secret-named value is masked. */
+  readonly declaredEnv?: Readonly<Record<string, string | undefined>> | undefined;
   readonly proxyUrls?: Iterable<string | undefined> | undefined;
   readonly transcriptEnv?: TranscriptRedactionEnv | undefined;
 }
@@ -124,9 +132,19 @@ export const collectUrlCredentialValues = (urls: Iterable<string | undefined> | 
   return values;
 };
 
+/**
+ * {@link collectUrlCredentialValues} for proxy settings, which may leave out the scheme. On its own
+ * `user:pass@host` parses as a URL whose scheme is `user:`, with no userinfo.
+ */
+export const collectProxyCredentialValues = (urls: Iterable<string | undefined> | undefined): string[] =>
+  collectUrlCredentialValues(
+    [...(urls ?? [])].map((url) => (url === undefined || url.includes("://") ? url : `http://${url}`)),
+  );
+
 const collectOptionValues = (options: RedactionForProfileOptions | undefined): string[] => [
-  ...collectSecretEnvValues(options?.sourceEnv),
-  ...collectUrlCredentialValues(options?.proxyUrls),
+  ...collectHostSecretEnvValues(options?.hostEnv),
+  ...collectSecretEnvValues(options?.declaredEnv),
+  ...collectProxyCredentialValues(options?.proxyUrls),
   ...(options?.redactionTokens ?? []),
 ];
 
@@ -253,6 +271,14 @@ export const createPayloadValues = (
     wholeToken: new RedactionValues(compiled.wholeTokenValues),
   };
   return () => values;
+};
+
+/** Mask whole text by value only, leaving what merely looks like a secret readable. */
+export const redactKnownValues = (values: () => TieredRedactionValues, text: string): string => {
+  const redactor = createPayloadRedactor(values);
+  return new TextDecoder().decode(
+    Buffer.concat([redactor.write(new TextEncoder().encode(text)), redactor.flush()]),
+  );
 };
 
 /** Explicit host owner; dispose only after all output and producer finalizers drain. */

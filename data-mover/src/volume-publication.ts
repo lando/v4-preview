@@ -7,8 +7,9 @@ import type {
   ProviderError,
   RuntimeProviderShape,
   StateStoreShape,
-  VolumeArchiveImportSpec,
+  VolumeImportSpec,
 } from "@lando/sdk/services";
+import { storeErrorRemediation } from "@lando/state-store";
 import { requireExclusiveVolumeLock } from "@lando/state-store/volume-lock";
 import { type VolumePublicationOperation, volumePublication } from "@lando/state-store/volume-publication";
 import { DateTime, Effect, type Scope } from "effect";
@@ -20,6 +21,8 @@ interface Publication {
   readonly target: VolumeRef;
   readonly operation: VolumePublicationOperation;
   readonly snapshotId?: string;
+  /** Runs between the record's `begin` and the provider's first change to live data. */
+  readonly onCommitting?: Effect.Effect<void> | undefined;
   readonly onCommit?: (() => void) | undefined;
 }
 
@@ -27,7 +30,10 @@ const recordFailure = (cause: unknown) =>
   new DataTransferError({
     message: "Lando couldn't record that it is replacing the volume's contents, so the data is unchanged.",
     operation: "record-publication",
-    remediation: "Check permissions and free space in Lando's data directory, then retry.",
+    remediation: storeErrorRemediation(
+      cause,
+      "Check permissions and free space in Lando's data directory, then retry.",
+    ),
     cause,
   });
 
@@ -79,6 +85,7 @@ const recorded = Effect.fnUntraced(function* <A, E, R>(
       });
     }).pipe(mapFailures(recordFailure));
     if (!begun) return yield* Effect.fail(recordFailure(undefined));
+    yield* input.onCommitting ?? Effect.void;
   });
   let committed = false;
   const onCommit = () => {
@@ -93,9 +100,9 @@ const recorded = Effect.fnUntraced(function* <A, E, R>(
 });
 
 /** The only DataMover path to `provider.importVolume`. */
-export const publishArchive = <E, R>(
+export const publishImport = <E, R>(
   input: Omit<Publication, "target">,
-  spec: VolumeArchiveImportSpec<E, R>,
+  spec: VolumeImportSpec<E, R>,
 ): Effect.Effect<void, ProviderError | DataTransferError | E, Scope.Scope | R> =>
   recorded({ ...input, target: spec.target }, (beforeCommit, onCommit) =>
     input.provider.importVolume<E | DataTransferError, R>({

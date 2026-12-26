@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { migrateAppliedPlan } from "@lando/container-runtime/applied-state";
+import { folderAppName, landofileNameSource } from "@lando/landofile/app-name";
 import type { DesiredAppTarget, UserAppResolution } from "@lando/landofile/app-resolution";
 import { OperationDiscovery, discoveryCwd, withDiscoveryCwd } from "@lando/landofile/operation-discovery";
 import type { LandofileRuntimeInputs } from "@lando/landofile/ports";
@@ -97,10 +98,11 @@ import {
 } from "../project-approval/authorize.ts";
 import { recheckProjectExposure } from "../project-approval/exposure.ts";
 import {
-  type ForkApproval,
-  ScratchForkApproval,
-  TrustScratchFork,
-} from "../project-approval/scratch-fork.ts";
+  CurrentScratchApproval,
+  type PinnedRoot,
+  type ScratchApproval,
+  TrustScratch,
+} from "../project-approval/scratch-approval.ts";
 import { rememberExplicitScratchCwd } from "../project-approval/scratch-infrastructure.ts";
 import { ensureAppPlacementState, requireOwningEngine } from "../providers/app-placement.ts";
 import { hostProviderId } from "../providers/host-provider.ts";
@@ -399,7 +401,7 @@ const applyScratchStartFlags = Effect.fnUntraced(function* <P extends AppPlanBas
   const final = yield* finalizeScratchPlan(
     next,
     projectRoot,
-    projectIdentity(landofile.document.name, canonicalSource),
+    projectIdentity(landofile, canonicalSource),
     input,
   );
   if (cwdTarget !== undefined) {
@@ -414,7 +416,7 @@ const applyScratchStartFlags = Effect.fnUntraced(function* <P extends AppPlanBas
       mapFailures((cause) => scratchAppError("start", cause.message, cause, cause.remediation)),
     );
   }
-  yield* recheckProjectExposure(final).pipe(
+  yield* recheckProjectExposure(final, "ask").pipe(
     mapFailures((cause) => scratchAppError("start", cause.message, cause, cause.remediation)),
   );
   return final;
@@ -959,7 +961,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
         const final = yield* finalizeScratchPlan(
           placement?.plan ?? plan,
           appRoot,
-          projectIdentity(prepared.landofile.document.name, appRoot),
+          projectIdentity(prepared.landofile, appRoot),
           {},
         ).pipe(Effect.provide(context));
         const admitWorkspacePlan =
@@ -975,6 +977,10 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
                   );
         const admitPlan = admitWorkspacePlan ?? prepared.admitPlan;
         yield* admitPlan(final);
+        yield* recheckProjectExposure(final, "ask").pipe(
+          mapFailures((cause) => scratchAppError("start", cause.message, cause, cause.remediation)),
+          Effect.provide(context),
+        );
         return {
           id,
           plan: final,
@@ -1034,6 +1040,12 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
             )
         ).pipe(
           Effect.tap(assertScratchForkLandofile),
+          // An unnamed config has no folder of its own to be named after, only the scratch id.
+          Effect.map((landofile) =>
+            landofileNameSource(landofile).kind === "folder"
+              ? scratchNamedLandofile(landofile, id)
+              : landofile,
+          ),
           Effect.map((landofile) => ({
             landofile,
             ...(workspace === undefined ? {} : { workspace }),
@@ -1057,7 +1069,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
     });
   });
 
-  const pinForkRoot = (path: string) =>
+  const pinScratchRoot = (path: string) =>
     Effect.tryPromise({
       try: async () => {
         const pin = await pinProjectApprovalRoot(path);
@@ -1066,9 +1078,9 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
       catch: (cause) =>
         scratchAppError(
           "materialize",
-          `Unable to verify the directory ${path} for the fork.`,
+          `Unable to verify the directory ${path} for the scratch app.`,
           cause,
-          "Check that the source app and Lando's data directory are readable, then retry.",
+          "Check that the directory is readable, then retry.",
         ),
     });
 
@@ -1090,14 +1102,14 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
       Effect.provideService(FileSystem, fileSystem),
       Effect.provideService(PathsService, configuredPaths),
     );
-    const fork: ForkApproval = {
-      source: yield* pinForkRoot(selected.selection.appRoot),
+    const fork = {
+      source: yield* pinScratchRoot(selected.selection.appRoot),
       full: isolate === "full",
-      trusted: yield* TrustScratchFork,
-      answered: new Set(),
-    };
+      trusted: yield* TrustScratch,
+      answered: new Set<string>(),
+    } satisfies ScratchApproval;
     return yield* acquirePinnedFork(input, hostCwd, { selected, inputs, fork }).pipe(
-      Effect.provideService(ScratchForkApproval, fork),
+      Effect.provideService(CurrentScratchApproval, fork),
     );
   });
 
@@ -1107,7 +1119,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
     source: {
       readonly selected: Effect.Success<ReturnType<typeof selectScratchForkSource>>;
       readonly inputs: LandofileRuntimeInputs;
-      readonly fork: ForkApproval;
+      readonly fork: ScratchApproval & { readonly source: PinnedRoot };
     },
   ) {
     const { inputs, fork } = source;
@@ -1128,7 +1140,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
             Effect.orElseSucceed(() => undefined),
           )
         : sourceConfig.document.name) ??
-      "app";
+      (yield* folderAppName(selection.appRoot));
     yield* verify;
     const scratchId = yield* synthesizeId(base);
     const scratchPaths = yield* paths(scratchId);
@@ -1148,7 +1160,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
         keepOnFailure: input.keepOnFailure === true,
       },
       Effect.gen(function* () {
-        const managed = yield* pinForkRoot(scratchPaths.root);
+        const managed = yield* pinScratchRoot(scratchPaths.root);
         fork.managed = managed;
         const landofile =
           sourceConfig ??
@@ -1217,6 +1229,11 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
       rootPath: String(scratchPaths.root),
       status: "acquiring",
     });
+    const approval: ScratchApproval = {
+      recipe: ref,
+      trusted: yield* TrustScratch,
+      answered: new Set(),
+    };
     return yield* acquireRegistered(
       {
         entry: registryEntry,
@@ -1224,6 +1241,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
         keepOnFailure: input.keepOnFailure === true,
       },
       Effect.gen(function* () {
+        approval.managed = yield* pinScratchRoot(scratchPaths.root);
         const interaction = yield* Effect.serviceOption(InteractionService);
         yield* Effect.tryPromise({
           try: () =>
@@ -1269,7 +1287,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
           landofile,
         };
       }),
-    );
+    ).pipe(Effect.provideService(CurrentScratchApproval, approval));
   });
 
   const acquire = Effect.fn("ScratchAppService.acquire")(function* (input: ScratchAcquireInput) {
@@ -1486,7 +1504,7 @@ export const acquireScratchAppWithPlan = Effect.fn("ScratchAppService.acquireScr
  * Read and decode the rendered Landofile at a scratch instance's root.
  *
  * Exec surfaces (`apps:scratch:run`) use this to honor Landofile-level
- * policy such as the `agentEnv: false` forwarding opt-out; the plan cache
+ * policy such as the `agentEnv: { enabled: false }` forwarding opt-out; the plan cache
  * intentionally does not carry those fields. Core-private: keeps the
  * rendered-Landofile coupling inside the scratch module.
  */

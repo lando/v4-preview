@@ -44,7 +44,7 @@ export const readConfigCliGlobals = async (
     const result = setting(path);
     return result._tag === "known" ? result.value : undefined;
   };
-  const renderer = known(["renderer"]);
+  const renderer = known(["defaultRenderer"]);
   const logLevel = known(["logLevel"]);
   const color = known(["color"]);
   const otlp = known(["tracing", "otlp"]);

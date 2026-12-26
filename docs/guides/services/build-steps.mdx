@@ -66,6 +66,8 @@ services:
 
 The Dockerfile, the files in its build context, and every step are build inputs. Change the Dockerfile and the next `lando start` builds a new image, replaces the container, and runs the `build.app` steps again.
 
+If you configured a corporate proxy in Lando, the Dockerfile and the `build.artifact` steps both use it. Changing the proxy doesn't build a new image. See [Use the proxy in image builds](../config/corporate-network-trust.mdx#use-the-proxy-in-image-builds), which also covers a private CA.
+
 When the Dockerfile or a `build.artifact` step needs a token, don't pass it as a build arg, which the image's history can keep. List a secret under `build.secrets` and read it with `RUN --mount=type=secret,id=<name>` in the Dockerfile, or from `/run/secrets/<name>` in a step. [Download with a token during the build](#download-with-a-token-during-the-build) shows a step, and [Use a secret in an image build](../config/build-secrets.mdx) has a Dockerfile.
 
 ## Choose where setup work runs
@@ -333,7 +335,7 @@ Lando also saves the full output of each step that runs. Print the output of the
 lando logs --build
 ```
 
-Image build lines are labeled `[build]` and `build.app` lines `[build:<step id>]`. Secrets Lando knows about, and text shaped like `password=...`, `password: "..."`, `{"token": "..."}`, `scheme://user:pass@host`, or `Bearer ...`, are masked as `[redacted]` in the live lines and before the output is saved. Masking follows a value across line breaks, so a quoted secret that wraps onto the next line is still hidden. Lando holds output only as long as it needs to decide, at most 64 lines or 16 KiB. If a value still has not closed at that limit or at the end of the step, Lando masks what it held and hides the rest of that value until its closing quote, for at most another 64 lines or 16 KiB, then shows later lines normally. A live line longer than 512 characters is cut there; the saved output keeps the line, up to 64 KiB.
+Image build lines are labeled `[build]` and `build.app` lines `[build:<step id>]`. Secrets Lando knows about, and text shaped like `password=...`, `password: "..."`, `{"token": "..."}`, `scheme://user:pass@host`, `--password ...`, or `Bearer ...`, and access tokens in a [well-known format](../config/secret-stores.mdx#what-gets-masked-and-where), are masked as `[redacted]` in the live lines and before the output is saved. Masking follows a value across line breaks, so a quoted secret that wraps onto the next line is still hidden. Lando holds output only as long as it needs to decide, at most 64 lines or 16 KiB. If a value still has not closed at that limit or at the end of the step, Lando masks what it held and hides the rest of that value until its closing quote, for at most another 64 lines or 16 KiB, then shows later lines normally. A live line longer than 512 characters is cut there; the saved output keeps the line, up to 64 KiB.
 
 A cached step prints nothing new, and `lando logs --build` still prints the output of the run that produced it. A successful `lando destroy` removes the app's saved build output along with its containers.
 

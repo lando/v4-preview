@@ -1,6 +1,5 @@
-import { basename } from "node:path";
 import { AppNotRunningError, CheckNotFoundError, ScannerError } from "@lando/sdk/errors";
-import type { CheckAppResult, LoadScopedLandofile, ServiceState } from "@lando/sdk/schema";
+import type { CheckAppResult, ServiceState } from "@lando/sdk/schema";
 import { LandofileService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { type ResolvedAppTarget, loadUserLandofile } from "../landofile/app-resolution.ts";
@@ -50,9 +49,6 @@ const appliedPlanOf = Effect.fnUntraced(function* (target: ResolvedAppTarget | u
   if (target === undefined) return (yield* resolveAppliedTarget)?.plan;
   return (yield* resolveAppPlacement(target.app, target.plan.provider, undefined, true)).plan;
 });
-
-const landofileAppName = (landofile: LoadScopedLandofile): string =>
-  landofile.document.name ?? basename(landofile.context.appRoot);
 
 const checkNotFound = (input: {
   readonly unknown: ReadonlyArray<string>;
@@ -106,7 +102,7 @@ export const checkApp = Effect.fn("AppOperation.check")(function* (
   const plan = yield* appliedPlanOf(target);
   if (plan === undefined) {
     // Loading the Landofile keeps a folder with no app on its own not-found error.
-    const name = target?.plan.name ?? landofileAppName(yield* loadUserLandofile(yield* LandofileService));
+    const name = target?.plan.name ?? (yield* loadUserLandofile(yield* LandofileService)).document.name;
     return yield* Effect.fail(
       new AppNotRunningError({
         message: `${name} has not been started, so it has no URLs to check.`,

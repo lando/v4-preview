@@ -1,6 +1,7 @@
 import type { BunShellScriptInspection } from "@lando/landofile/bun-sh-discovery";
+import { isInactiveEventStep } from "@lando/landofile/host-code";
 import { type LandofileProvenance, provenanceOf } from "@lando/landofile/provenance";
-import { getLandofileValueSource } from "@lando/landofile/validation";
+import { getLandofileValueSource, pathsOverlap } from "@lando/landofile/validation";
 import {
   type AppPlan,
   type AppPlanBase,
@@ -25,13 +26,19 @@ import {
   reenteredEvent,
 } from "../commands/event-command-policy.ts";
 import { pluginCommandClaims } from "../commands/plugin-command-claims.ts";
-import { builtInCommandFacts, builtInEventCommands } from "../composition.ts";
+import { type RecordedCommandSpec, builtInCommandFacts, builtInEventCommands } from "../composition.ts";
 import { isTeardownPreEvent } from "../operations/event-step-availability.ts";
 import { serviceNames, unknownServiceText } from "../tooling/service-target.ts";
 import { commandWaitsForRun, compileEventStepLeaf } from "../tooling/step-compiler.ts";
 import { type EffectiveTooling, toolingTaskSetForPlan } from "./effective-tooling.ts";
+import {
+  type EventInputFinding,
+  type InputReason,
+  commandInputFindings,
+  taskInputFindings,
+} from "./event-command-inputs.ts";
 import type { ResolvedLandofile } from "./event-set.ts";
-import { bracketDisabled, neverRuns } from "./event-step-reach.ts";
+import { bracketDisabled } from "./event-step-reach.ts";
 import { type HostShellSite, isDynamic } from "./host-shell-issues.ts";
 import { invocationAuthorityForPlan } from "./invocation-authority.ts";
 import { pathIsBlocked } from "./landofile-scopes.ts";
@@ -46,7 +53,8 @@ export type TargetReason =
   | "unknown-command"
   | "disabled-task"
   | "refused-command"
-  | "needs-yes";
+  | "needs-yes"
+  | InputReason;
 
 /** An event step or tooling task that names something the run would refuse. */
 export type TargetIssue = PlannerIssue & {
@@ -77,7 +85,11 @@ interface TargetScope {
   readonly commands: Omit<EventCommandClaims, "taskNames"> & {
     /** Plugin commands that ask before every run. */
     readonly pluginAsks: ReadonlySet<string>;
+    /** What a command accepts, for each command that records it. */
+    readonly inputs: ReadonlyMap<string, RecordedCommandSpec>;
   };
+  /** Tasks the Landofile itself declares, so their declaration is what a run reads. */
+  readonly authoredTasks: ReadonlySet<string>;
   readonly provenance: LandofileProvenance | undefined;
   readonly sites: readonly HostShellSite[];
   readonly blocked: readonly ValidationIssuePath[] | undefined;
@@ -101,7 +113,11 @@ const scriptTargets = (inspection: BunShellScriptInspection): TargetScope["scrip
 };
 
 /** What an event step can name, from command metadata only: no plugin command module is loaded. */
-const commandTargets = (manifests: readonly PluginManifest[]): TargetScope["commands"] => ({
+const commandTargets = (
+  manifests: readonly PluginManifest[],
+  inputs: ReadonlyMap<string, RecordedCommandSpec>,
+): TargetScope["commands"] => ({
+  inputs,
   builtIns: builtInCommandFacts(),
   plugins: pluginCommandClaims(manifests),
   pluginAsks: new Set(
@@ -195,7 +211,7 @@ const toolingServiceIssues = (
     const bracketLeaves = [`pre-${name}` as const, `post-${name}` as const].flatMap((event) =>
       (events?.[event] ?? []).flatMap((step, index) => {
         const leaf = compileEventStepLeaf(step, index);
-        return leaf.kind === "cmd" && leaf.service === undefined && !neverRuns(step) ? [leaf] : [];
+        return leaf.kind === "cmd" && leaf.service === undefined && !isInactiveEventStep(step) ? [leaf] : [];
       }),
     );
     const tolerated =
@@ -233,6 +249,18 @@ const taskTarget = (
   return script === undefined ? undefined : { kind: "script", name, known: script };
 };
 
+/** Whether the Landofile shows all of the task's input declaration. */
+const declaresInput = (scope: TargetScope, name: string): boolean =>
+  scope.authoredTasks.has(name) &&
+  ["flags", "args", "arguments", "wrapper", "destructive"].every((field) => {
+    const path = ["tooling", name, field];
+    return !isDynamic(scope.sites, path) && !pathIsBlocked(scope.blocked, path);
+  });
+
+/** The run refuses a `yes` it cannot read before it asks whether the step approves its command. */
+const refusesConsent = (findings: readonly EventInputFinding[]): boolean =>
+  findings.some(({ reason, target }) => reason === "input-type" && target === "yes");
+
 const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly TargetIssue[] => {
   const { event, index, step } = entry;
   if (typeof step === "string" || bracketDisabled(scope.tasks, event)) return [];
@@ -240,33 +268,49 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
   const literal = (field: string) =>
     !isDynamic(scope.sites, [...at, field]) && !pathIsBlocked(scope.blocked, [...at, field]);
   const leaf = compileEventStepLeaf(step, index);
-  const issue = (
+  const issueAt = (
     reason: TargetReason,
-    field: "task" | "command",
+    relative: ValidationIssuePath,
     target: string,
     text: {
+      /** Follows the path directly. */
       readonly message: string;
       readonly suggestion: string;
       /** Whether `ignoreError` hides this failure. It never hides a run that nobody approved. */
       readonly ignorable: boolean;
+      /** Why the run may accept this after all. Undefined when it is sure to refuse it. */
+      readonly doubt?: string | undefined;
     },
   ): TargetIssue[] => {
     const hidden = text.ignorable && leaf.ignoreError;
-    const path = [...at, field];
-    const source = getLandofileValueSource(scope.provenance, path);
+    const path = [...at, ...relative];
+    // Missing input has no line of its own, so it is located at what should hold it.
+    const source = [path, path.slice(0, -1), [...at, "command"]]
+      .map((candidate) => getLandofileValueSource(scope.provenance, candidate))
+      .find((candidate) => candidate !== undefined);
     return [
       {
         rule: "landofile.event",
         reason,
-        severity: hidden ? "warning" : "error",
+        severity: hidden || text.doubt !== undefined ? "warning" : "error",
         path,
         target,
-        message: `${formatValidationIssuePath(path)} ${text.message}${hidden ? " `ignoreError: true` hides the failure." : ""}`,
+        message: `${formatValidationIssuePath(path)}${text.message}${text.doubt === undefined ? "" : ` ${text.doubt}`}${hidden ? " `ignoreError: true` hides the failure." : ""}`,
         suggestion: text.suggestion,
         ...(source === undefined ? {} : { source }),
       },
     ];
   };
+  const issue = (
+    reason: TargetReason,
+    field: "task" | "command",
+    target: string,
+    text: Parameters<typeof issueAt>[3],
+  ) => issueAt(reason, [field], target, { ...text, message: ` ${text.message}` });
+  const inputIssues = (findings: readonly EventInputFinding[], ignorable: boolean, doubt?: string) =>
+    findings.flatMap(({ reason, path, target, message, suggestion }) =>
+      issueAt(reason, path, target, { message: `: ${message}`, suggestion, ignorable, doubt }),
+    );
   const needsApproval = (field: "task" | "command", target: string, label: string): TargetIssue[] =>
     !literal("flags") || ("flags" in step && step.flags?.yes === true)
       ? []
@@ -300,7 +344,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
   switch (leaf.kind) {
     case "cmd": {
       const path = [...at, "service"];
-      if (leaf.service === undefined || leaf.service === ":host" || neverRuns(step)) return [];
+      if (leaf.service === undefined || leaf.service === ":host" || isInactiveEventStep(step)) return [];
       return literal("service")
         ? serviceIssue(scope, {
             rule: "landofile.event",
@@ -319,7 +363,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
     }
     case "task": {
       const { task } = leaf;
-      if (!literal("task") || neverRuns(step)) return [];
+      if (!literal("task") || isInactiveEventStep(step)) return [];
       const known = taskTarget(scope, task);
       if (known !== undefined) return refused("task", task, known);
       if (!scope.tasksComplete || scope.scripts === undefined) return [];
@@ -342,13 +386,12 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
     case "command": {
       const { command } = leaf;
       if (!literal("command")) return [];
-      // The run checks a command id before the first step unless the step's input has an expression.
-      const waits = commandWaitsForRun(
-        scope.sites
-          .filter(({ path }) => at.every((part, position) => path[position] === part))
-          .map(({ path, template }) => ({ path: path.slice(at.length), template })),
-      );
-      if (waits && neverRuns(step)) return [];
+      const sites = scope.sites
+        .filter(({ path }) => at.every((part, position) => path[position] === part))
+        .map(({ path, template }) => ({ path: path.slice(at.length), template }));
+      // The run checks a command id and its input before the first step, unless an expression is in them.
+      const waits = commandWaitsForRun(sites);
+      if (waits && isInactiveEventStep(step)) return [];
       const claims = {
         ...scope.commands,
         taskNames: [...Object.keys(scope.tasks), ...(scope.scripts?.keys() ?? [])],
@@ -362,19 +405,50 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
         });
       const owner = eventCommandOwner(command, claims);
       if (owner !== undefined) {
-        if (neverRuns(step)) return [];
+        const hidden = [
+          ...sites.filter((site) => commandWaitsForRun([site])).map(({ path }) => path),
+          ...(scope.blocked ?? []).flatMap((path) => (pathsOverlap(path, at) ? [path.slice(at.length)] : [])),
+        ];
+        const inputSpec = owner === "tooling" ? undefined : scope.commands.inputs.get(command);
+        const inputFindings = inputSpec === undefined ? [] : commandInputFindings(inputSpec, leaf, hidden);
+        const lastSeen = inputSpec?.lastSeen === true;
+        const refusedInput = inputIssues(
+          inputFindings,
+          waits,
+          lastSeen ? `Checked against what Lando last saw of ${command}.` : undefined,
+        );
+        if (isInactiveEventStep(step)) return refusedInput;
         if (reenteredEvent({ command, flags: leaf.flags, tasks: scope.tasks }, [event]) !== undefined)
-          return issue("refused-command", "command", command, {
-            message: `runs ${command}, which starts ${event} again, so the step fails.`,
-            suggestion: REENTRY_REMEDIATION,
-            ignorable: false,
-          });
+          return [
+            ...refusedInput,
+            ...issue("refused-command", "command", command, {
+              message: `runs ${command}, which starts ${event} again, so the step fails.`,
+              suggestion: REENTRY_REMEDIATION,
+              ignorable: false,
+            }),
+          ];
         const known = owner === "tooling" ? taskTarget(scope, command.slice("app:".length)) : undefined;
-        if (known !== undefined) return refused("command", command, known);
+        if (known !== undefined) {
+          const found =
+            known.kind === "task" &&
+            known.known.disabled !== true &&
+            hidden.length === 0 &&
+            declaresInput(scope, known.name)
+              ? taskInputFindings(known.name, scope.tasks[known.name] ?? {}, leaf)
+              : [];
+          return [
+            ...(refusesConsent(found) ? [] : refused("command", command, known)),
+            // The run reads a task's input only when it reaches the step.
+            ...inputIssues(found, true),
+          ];
+        }
         const asks = owner === "plugin" ? scope.commands.pluginAsks : builtInEventCommands().asks;
-        return asks.has(command)
-          ? needsApproval("command", command, `${command}, which is destructive,`)
-          : [];
+        return [
+          ...refusedInput,
+          ...(asks.has(command) && (lastSeen || !refusesConsent(inputFindings))
+            ? needsApproval("command", command, `${command}, which is destructive,`)
+            : []),
+        ];
       }
       // Only an `app:<name>` id can belong to a task or script that is not known yet.
       if (command.startsWith("app:") && (!scope.tasksComplete || scope.scripts === undefined)) return [];
@@ -407,6 +481,7 @@ export const targetIssues = (
     readonly plan: AppPlanBase | undefined;
     readonly scripts: BunShellScriptInspection;
     readonly sites: readonly HostShellSite[];
+    readonly inputs: ReadonlyMap<string, RecordedCommandSpec>;
   },
 ): readonly TargetIssue[] => {
   const { landofile, blocked, toolingResolution } = resolution;
@@ -422,7 +497,8 @@ export const targetIssues = (
     tasks: toolingResolution.tasks,
     scripts: scriptTargets(facts.scripts),
     tasksComplete: resolution.unavailable.size === 0 && !pathIsBlocked(blocked, ["tooling"]),
-    commands: commandTargets(resolution.manifests),
+    commands: commandTargets(resolution.manifests, facts.inputs),
+    authoredTasks: new Set(Object.keys(landofile.tooling ?? {})),
     provenance: resolution.provenance,
     sites: facts.sites,
     blocked,
@@ -442,6 +518,7 @@ export const eventTargetWarnings = (
     readonly landofile: LoadScopedLandofile;
     readonly manifests: readonly PluginManifest[];
     readonly scripts: BunShellScriptInspection;
+    readonly inputs: ReadonlyMap<string, RecordedCommandSpec>;
   },
 ): readonly LandoCommandWarning[] => {
   const scope: TargetScope = {
@@ -449,7 +526,8 @@ export const eventTargetWarnings = (
     tasks: toolingTaskSetForPlan(plan).tasks,
     scripts: scriptTargets(facts.scripts),
     tasksComplete: true,
-    commands: commandTargets(facts.manifests),
+    commands: commandTargets(facts.manifests, facts.inputs),
+    authoredTasks: new Set(Object.keys(facts.landofile.document.tooling ?? {})),
     provenance: provenanceOf(facts.landofile),
     sites: invocationAuthorityForPlan(plan)?.sites ?? [],
     blocked: undefined,

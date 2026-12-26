@@ -1,4 +1,4 @@
-import { PortNumber } from "@lando/sdk/schema";
+import { PortNumber, withDefaultTlsCert } from "@lando/sdk/schema";
 import { TomcatServiceConfig } from "@lando/sdk/schema/services/tomcat";
 import type { ServiceFeatureContext, ServiceFeatureDefinition, ServiceType } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
@@ -126,10 +126,9 @@ const makeTomcatServiceType = (id: string, major: (typeof VERSIONS)[number]): Se
       return {
         base: "lando",
         normalizedConfig: {
-          ...input.service,
+          ...withDefaultTlsCert(input.service),
           type: "tomcat",
           image: input.service.image ?? ARTIFACTS[major],
-          certs: input.service.certs ?? true,
         },
         features: [
           {

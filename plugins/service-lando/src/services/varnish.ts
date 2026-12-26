@@ -1,5 +1,5 @@
 import { ServiceTypeError } from "@lando/sdk/errors";
-import { PortNumber, ServiceName, parseShortVolume } from "@lando/sdk/schema";
+import { PortNumber, ServiceName, parseShortVolume, withDefaultTlsCert } from "@lando/sdk/schema";
 import { VarnishServiceConfig } from "@lando/sdk/schema/services/varnish";
 import type { ServiceFeatureContext, ServiceFeatureDefinition, ServiceType } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
@@ -163,11 +163,10 @@ const makeVarnishServiceType = (id: string, image: string): ServiceType => ({
     return Effect.succeed({
       base: "lando",
       normalizedConfig: {
-        ...input.service,
+        ...withDefaultTlsCert(input.service),
         type: "varnish",
         image: input.service.image ?? image,
         backend,
-        certs: input.service.certs ?? true,
       },
       features: [{ id: VARNISH_FEATURE_ID }],
     });

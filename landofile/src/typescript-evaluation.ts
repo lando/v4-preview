@@ -1,5 +1,6 @@
 import { realpath, stat } from "node:fs/promises";
 import { HostApprovalRequiredError } from "@lando/sdk/errors";
+import { typeScriptApproval, writeApproval } from "./approval-text.ts";
 
 const approvalCapability = Symbol("project TypeScript evaluation");
 
@@ -19,7 +20,7 @@ export const typeScriptApprovalRequired = ({
 }: Pick<ReviewedSource, "appRoot" | "filePath">) =>
   new HostApprovalRequiredError({
     appRoot,
-    items: [{ kind: "typescript", file: filePath, path: [] }],
+    items: [writeApproval(typeScriptApproval(filePath))],
     message: "Lando cannot verify an approved TypeScript evaluation snapshot.",
     remediation: "Review the selected project configuration and approve it from its current root.",
   });

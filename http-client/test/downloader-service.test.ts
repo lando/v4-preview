@@ -596,7 +596,7 @@ describe("Downloader layer", () => {
     const url = "https://example.test/trust.bin";
     const trustCause = {
       message: "TLS trust verification failed",
-      remediation: "Supply the issuer CA through network.ca.certs.",
+      remediation: "Supply the issuer CA through tls.ca.certs.",
     };
     const fake = makeFakeHttpClient({
       bodies: { [url]: { kind: "fail-open", cause: trustCause } },
@@ -604,7 +604,7 @@ describe("Downloader layer", () => {
     const error = expectLeft(await download({ url, destination: { kind: "memory" } }, fake.layer));
     expect(error._tag).toBe("DownloadFetchError");
     expect(error.cause).toEqual(trustCause);
-    expect(error.remediation).toBe("Supply the issuer CA through network.ca.certs.");
+    expect(error.remediation).toBe("Supply the issuer CA through tls.ca.certs.");
   });
 
   test("a body reset after HTTP 200 reports a transport failure, not an HTTP status (#1598)", async () => {

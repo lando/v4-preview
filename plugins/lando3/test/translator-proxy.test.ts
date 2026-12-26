@@ -29,7 +29,21 @@ const translateFiles = async (files: ReadonlyArray<readonly [string, string]>) =
   }
   return { ...result, merged: mergeLandofiles(fragments) };
 };
-const translate = (proxy: string) => translateFiles([[".lando.yml", `name: routes\nproxy: ${proxy}\n`]]);
+/** Converts `proxy` in an app whose services already serve HTTP. */
+const translate = (proxy: string) =>
+  translateFiles([
+    [
+      ".lando.yml",
+      `name: routes\nservices: {appserver: {type: 'node:22'}, node: {type: 'node:22'}}\nproxy: ${proxy}\n`,
+    ],
+  ]);
+const routesOf = (fragment: unknown): Record<string, unknown> | undefined => {
+  const services = isPlainRecord(fragment) && isPlainRecord(fragment.services) ? fragment.services : {};
+  const routed = Object.entries(services).flatMap(([name, service]) =>
+    isPlainRecord(service) && service.routes !== undefined ? [[name, service.routes] as const] : [],
+  );
+  return routed.length === 0 ? undefined : Object.fromEntries(routed);
+};
 const route = (hostname: string, extra = {}) => ({ hostname, scheme: "both", ...extra });
 const strip = (prefix: string) => ({ kind: "stripPrefix", prefix });
 
@@ -40,7 +54,7 @@ describe("proxy lowering", () => {
       "{appserver: [demo.lndo.site, '*-demo.lndo.site', 'a*b.demo:65535/api/', 'root.demo/'], node: ['node.demo:1']}",
     );
     // Then
-    expect(result.merged.proxy).toEqual({
+    expect(routesOf(result.merged)).toEqual({
       appserver: [
         route("demo.lndo.site"),
         route("*-demo.lndo.site"),
@@ -67,7 +81,7 @@ describe("proxy lowering", () => {
     // Given / When
     const result = await translate(`{appserver: [${input}]}`);
     // Then
-    expect(result.merged.proxy).toEqual({ appserver: [route("demo", expected)] });
+    expect(routesOf(result.merged)).toEqual({ appserver: [route("demo", expected)] });
     expect(result.diagnostics.map(({ kind }) => kind)).toEqual(["rewritten"]);
   });
 
@@ -88,7 +102,7 @@ describe("proxy lowering", () => {
       { kind: "requestHeader", name: "req", header: "X-Count", value: "42" },
       { kind: "responseHeader", name: "res", header: "X-Text", value: "{{{{literal}}" },
     ];
-    expect(result.merged.proxy).toEqual({
+    expect(routesOf(result.merged)).toEqual({
       appserver: [
         { hostname: "demo", scheme: "http", pathPrefix: "/api", filters: plain },
         {
@@ -121,7 +135,7 @@ describe("proxy lowering", () => {
     // Given / When
     const result = await translate(`{appserver: [{hostname: demo, middlewares: [${middleware}]}]}`);
     // Then
-    expect(result.merged.proxy).toEqual({ appserver: [route("demo")] });
+    expect(routesOf(result.merged)).toEqual({ appserver: [route("demo")] });
     const dropped = result.diagnostics.filter(({ kind }) => kind === "dropped");
     expect(dropped).toHaveLength(1);
     expect(dropped[0]?.keyPath).toEqual(["proxy", "appserver", 0, "middlewares", 0]);
@@ -165,7 +179,7 @@ describe("proxy lowering", () => {
     // Given / When
     const result = await translate(`{appserver: [${input}, good.demo]}`);
     // Then
-    expect(result.merged.proxy).toEqual({ appserver: [route("good.demo")] });
+    expect(routesOf(result.merged)).toEqual({ appserver: [route("good.demo")] });
     expect(
       result.diagnostics.filter(({ kind }) => kind === "unsupported").map(({ keyPath }) => keyPath),
     ).toEqual([["proxy", "appserver", 0]]);
@@ -183,7 +197,7 @@ describe("proxy lowering", () => {
     // Given / When
     const result = await translate(input);
     // Then
-    expect(result.merged.proxy).toBeUndefined();
+    expect(routesOf(result.merged)).toBeUndefined();
     expect(
       result.diagnostics.filter(({ kind }) => kind === "unsupported").map(({ keyPath }) => keyPath),
     ).toEqual([input.startsWith("{appserver") ? ["proxy", "appserver"] : ["proxy"]]);
@@ -193,7 +207,7 @@ describe("proxy lowering", () => {
     "lowers router switch %s without addresses or mounts",
     async (input) => {
       // Given / When
-      const result = await translate(input);
+      const result = await translateFiles([[".lando.yml", `name: routes\nproxy: ${input}\n`]]);
       // Then
       const disabled = /off|false/i.test(input);
       expect(result.merged).toEqual({ name: "routes", ...(disabled ? { router: { enabled: false } } : {}) });
@@ -203,13 +217,63 @@ describe("proxy lowering", () => {
     },
   );
 
+  test("writes no service for a route whose service is missing, removed, or cannot convert", async () => {
+    // Given routes to a converted service, an undefined one, a removed one, and one with no Lando 4 name.
+    const result = await translateFiles([
+      [
+        ".lando.yml",
+        "name: routes\nservices: {web: {type: 'node:22'}, off: false, 'bad name': {type: 'node:22'}}\nproxy:\n  web: [web.demo]\n  ghost: [ghost.demo]\n  off: [off.demo]\n  'bad name': [bad.demo]\n",
+      ],
+    ]);
+    // Then only the converted service gets routes, and each dropped entry is reported once.
+    expect(Object.keys(result.merged.services ?? {})).toEqual(["web"]);
+    expect(routesOf(result.merged)).toEqual({ web: [route("web.demo")] });
+    expect(result.diagnostics.filter(({ kind }) => kind === "dropped").map(({ keyPath }) => keyPath)).toEqual(
+      [
+        ["proxy", "ghost"],
+        ["proxy", "off"],
+      ],
+    );
+    expect(
+      result.diagnostics.filter(({ kind }) => kind === "unsupported").map(({ keyPath }) => keyPath),
+    ).toEqual([["services", "bad name"]]);
+  });
+
+  test("keeps a route whose service a higher layer defines", async () => {
+    // Given a lower layer that only routes a service, and a higher layer that defines it.
+    const result = await translateFiles([
+      [".lando.upstream.yml", "proxy:\n  web: [web.demo]\n"],
+      [".lando.yml", "name: routes\nservices: {web: {type: 'node:22'}}\n"],
+    ]);
+    // Then the route survives and nothing is reported as dropped.
+    expect(routesOf(result.merged)).toEqual({ web: [route("web.demo")] });
+    expect(result.diagnostics.filter(({ kind }) => kind === "dropped")).toEqual([]);
+  });
+
+  test("moves routes of Lando 3's own nginx service to the service that replaces it", async () => {
+    // Given an nginx-fronted PHP service routed the way Lando 3 required, beside a service that authors the name itself.
+    const result = await translateFiles([
+      [
+        ".lando.yml",
+        "name: routes\nservices: {web: {type: 'php:8.3', via: nginx}, api: {type: 'php:8.3', via: nginx}, api_nginx: {type: 'node:22'}}\nproxy: {web_nginx: [web.demo, 'web.demo:8080'], api_nginx: [api.demo]}\n",
+      ],
+    ]);
+    expect(routesOf(result.merged)).toEqual({
+      "web-nginx": [route("web.demo"), route("web.demo", { endpoint: 8080 })],
+      api_nginx: [route("api.demo")],
+    });
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({ kind: "rewritten", keyPath: ["proxy", "web_nginx"] }),
+    );
+  });
+
   test("uses lowerText when header values contain shell expansions", async () => {
     // Given / When
     const result = await translate(
       "{appserver: [{hostname: demo, middlewares: [{name: good, key: headers.customrequestheaders.X-Good, value: '${NAME}'}, {name: bad, key: headers.customresponseheaders.X-Bad, value: '${NAME:-fallback}'}]}]}",
     );
     // Then
-    expect(result.merged.proxy).toEqual({
+    expect(routesOf(result.merged)).toEqual({
       appserver: [
         route("demo", {
           filters: [{ kind: "requestHeader", name: "good", header: "X-Good", value: "$NAME" }],
@@ -224,7 +288,7 @@ describe("proxy lowering", () => {
   test("merges routes by hostname and middleware by name when higher layers override", async () => {
     // Given
     const base =
-      "proxy:\n  appserver:\n    - hostname: demo:8080/api\n      middlewares:\n        - {name: change, key: headers.customrequestheaders.X-One, value: old}\n        - {name: keep, key: headers.customrequestheaders.X-Two, value: kept}\n    - stable.demo\n";
+      "services: {appserver: {type: 'node:22'}}\nproxy:\n  appserver:\n    - hostname: demo:8080/api\n      middlewares:\n        - {name: change, key: headers.customrequestheaders.X-One, value: old}\n        - {name: keep, key: headers.customrequestheaders.X-Two, value: kept}\n    - stable.demo\n";
     const overlay =
       "name: routes\nproxy:\n  appserver:\n    - hostname: demo\n      port: '8080'\n      pathname: api/\n      middlewares:\n        - {name: change, key: headers.customresponseheaders.X-New, value: new}\n        - {name: append, key: headers.customrequestheaders.X-Three, value: added}\n    - stable.demo\n    - added.demo\n";
     // When
@@ -234,7 +298,7 @@ describe("proxy lowering", () => {
     ]);
     // Then
     expect(result.outputs.map(({ targetLayer }) => targetLayer)).toEqual(["upstream", "canonical"]);
-    expect(result.merged.proxy).toEqual({
+    expect(routesOf(result.merged)).toEqual({
       appserver: [
         ...["http", "https"].map((scheme) =>
           route("demo", {
@@ -259,14 +323,17 @@ describe("proxy lowering", () => {
   test("merges a string route with an object route of the same host, port, and path", async () => {
     // Given a lower layer's string route and a higher layer's object route for that same identity.
     const result = await translateFiles([
-      [".lando.upstream.yml", "proxy:\n  appserver:\n    - demo:8080/api\n"],
+      [
+        ".lando.upstream.yml",
+        "services: {appserver: {type: 'node:22'}}\nproxy:\n  appserver:\n    - demo:8080/api\n",
+      ],
       [
         ".lando.yml",
         "name: routes\nproxy:\n  appserver:\n    - hostname: demo\n      port: 8080\n      pathname: /api\n      middlewares:\n        - {name: req, key: headers.customrequestheaders.X-One, value: on}\n",
       ],
     ]);
     // Then one route keeps the string route's prefix strip and the object route's header.
-    expect(result.merged.proxy).toEqual({
+    expect(routesOf(result.merged)).toEqual({
       appserver: [
         route("demo", {
           endpoint: 8080,
@@ -284,7 +351,7 @@ describe("proxy lowering", () => {
 test("updates split secured routes without relocation and still orders diagnostics for core", async () => {
   // Given two layers where the higher one overrides a middleware on a route split by scheme.
   const lower =
-    "name: routes\nproxy:\n  web:\n    - hostname: web.demo\n      middlewares:\n        - {name: test, key: headers.customrequestheaders.X-Test, value: kirk}\n        - {name: test-secured, key: headers.customrequestheaders.X-Ssl, value: 'on'}\n";
+    "name: routes\nservices: {web: {type: 'node:22'}}\nproxy:\n  web:\n    - hostname: web.demo\n      middlewares:\n        - {name: test, key: headers.customrequestheaders.X-Test, value: kirk}\n        - {name: test-secured, key: headers.customrequestheaders.X-Ssl, value: 'on'}\n";
   const higher =
     "proxy:\n  web:\n    - hostname: web.demo\n      middlewares:\n        - {name: test, key: headers.customrequestheaders.X-Test, value: picard}\n";
   const input = documentSet([document(".lando.yml", lower), document(".lando.local.yml", higher)]);
@@ -296,7 +363,7 @@ test("updates split secured routes without relocation and still orders diagnosti
   const merged = mergeLandofiles(
     result.outputs.map(({ fragment }) => (isPlainRecord(fragment) ? fragment : {})),
   );
-  expect(merged.proxy).toEqual({
+  expect(routesOf(merged)).toEqual({
     web: [
       route("web.demo", {
         scheme: "http",
@@ -333,7 +400,7 @@ test("lowers portless and custom Compose routes as numeric selectors without wri
   expect(
     isPlainRecord(services) && isPlainRecord(services.node) ? services.node.endpoints : undefined,
   ).toBeUndefined();
-  expect(result.merged.proxy).toEqual({
+  expect(routesOf(result.merged)).toEqual({
     who: [
       route("who.demo", { endpoint: 80 }),
       route("who.demo", { endpoint: 8080, pathPrefix: "/api", filters: [strip("/api")] }),
@@ -368,7 +435,7 @@ test("leaves portless selection alone when the service already serves HTTP", asy
   expect(isPlainRecord(appserver) ? appserver.endpoints : undefined).toEqual([
     { kind: "internal", protocol: "http", port: 80 },
   ]);
-  expect(merged.proxy).toEqual({
+  expect(routesOf(merged)).toEqual({
     appserver: [route("appserver.demo"), route("extra.demo", { endpoint: 8080 })],
   });
   expect(
@@ -411,8 +478,8 @@ test("does not rewrite an already converted recipe service when proxy only adds 
   expect(isPlainRecord(appserver) ? appserver.endpoints : undefined).toEqual([
     { kind: "internal", protocol: "http", port: 80 },
   ]);
-  expect(isPlainRecord(local) ? local.services : undefined).toBeUndefined();
-  expect(isPlainRecord(local) ? local.proxy : undefined).toEqual({
+  expect(isPlainRecord(local) ? Object.keys(local.services ?? {}) : []).toEqual(["appserver"]);
+  expect(routesOf(local)).toEqual({
     appserver: [route("extra.demo", { endpoint: 8080 })],
   });
 });
@@ -432,7 +499,7 @@ test("keeps a TCP catalog route numeric and does not invent HTTP endpoints", asy
   // portless stays without an endpoint because the type already serves HTTP.
   expect(isPlainRecord(cache) ? cache.endpoints : undefined).toBeUndefined();
   expect(isPlainRecord(app) ? app.endpoints : undefined).toBeUndefined();
-  expect(result.merged.proxy).toEqual({
+  expect(routesOf(result.merged)).toEqual({
     cache: [route("cache.demo", { endpoint: 6379 })],
     app: [route("app.demo")],
   });
@@ -460,7 +527,7 @@ test("preserves recipe shorthand endpoints and leaves custom routes numeric-only
   const appserver = isPlainRecord(merged.services) ? merged.services.appserver : undefined;
   // Then the recipe keeps the unnamed scalar alone and the route carries the custom port.
   expect(isPlainRecord(appserver) ? appserver.endpoints : undefined).toEqual(["http:80"]);
-  expect(merged.proxy).toEqual({ appserver: [route("extra.demo", { endpoint: 8080 })] });
+  expect(routesOf(merged)).toEqual({ appserver: [route("extra.demo", { endpoint: 8080 })] });
   expect(
     result.diagnostics.filter(({ kind, keyPath }) => kind === "generated" && keyPath[0] === "proxy"),
   ).toEqual([]);
@@ -485,7 +552,7 @@ test("does not default portless routes already covered by recipe shorthand HTTP"
   const appserver = isPlainRecord(merged.services) ? merged.services.appserver : undefined;
   // Then the recipe keeps the shorthand alone and no default-80 generation fires.
   expect(isPlainRecord(appserver) ? appserver.endpoints : undefined).toEqual(["http:80"]);
-  expect(merged.proxy).toEqual({ appserver: [route("appserver.demo")] });
+  expect(routesOf(merged)).toEqual({ appserver: [route("appserver.demo")] });
   expect(
     result.diagnostics.filter(({ kind, keyPath }) => kind === "generated" && keyPath[0] === "proxy"),
   ).toEqual([]);
@@ -510,7 +577,7 @@ test("defaults portless routes to 80 when a recipe service has no HTTP listener"
   const appserver = isPlainRecord(merged.services) ? merged.services.appserver : undefined;
   // Then the route gets endpoint 80 and the service still has no endpoints list.
   expect(isPlainRecord(appserver) ? appserver.endpoints : undefined).toBeUndefined();
-  expect(merged.proxy).toEqual({ appserver: [route("appserver.demo", { endpoint: 80 })] });
+  expect(routesOf(merged)).toEqual({ appserver: [route("appserver.demo", { endpoint: 80 })] });
   expect(
     result.diagnostics
       .filter(({ kind, keyPath }) => kind === "generated" && keyPath[0] === "proxy")
@@ -534,7 +601,7 @@ test("keeps raw ports intent and published API4 HTTP without synthesizing endpoi
     { kind: "published", protocol: "http", port: 80, publication: {} },
   ]);
   expect(isPlainRecord(bare) ? bare.endpoints : undefined).toBeUndefined();
-  expect(result.merged.proxy).toEqual({
+  expect(routesOf(result.merged)).toEqual({
     web: [route("web.demo")],
     bare: [route("bare.demo", { endpoint: 80 }), route("bare.demo", { endpoint: 8080 })],
   });
@@ -554,7 +621,7 @@ test("defaults both halves of a secured portless split when the service has no H
     ],
   ]);
   // Then both scheme halves receive endpoint 80 and diagnostics name each owning entry.
-  expect(result.merged.proxy).toEqual({
+  expect(routesOf(result.merged)).toEqual({
     who: [
       {
         hostname: "who.demo",

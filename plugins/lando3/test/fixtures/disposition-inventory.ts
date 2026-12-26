@@ -350,7 +350,7 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
   },
   ...(
     [
-      ["ssl", "true", "certs", true],
+      ["ssl", "true", "tls", { cert: true }],
       ["port", "3000", "port", 3000],
       ["command", "echo ok", "command", "echo ok"],
       ["user", "root", "user", "root"],
@@ -734,7 +734,7 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
       ["image", "'nginx:1.27'", "image", "nginx:1.27"],
       ["working_dir", "/tmp", "working_dir", "/tmp"],
       ["hostnames", "[example.test]", "hostnames", ["example.test"]],
-      ["certs", "false", "certs", false],
+      ["certs", "false", "tls", { cert: false }],
       ["labels", "{team: dev}", "labels", { team: "dev" }],
       ["app-mount", "false", "appMount", false],
       ["mounts", "['./src:/dst']", "mounts", [{ source: "./src", target: "/dst" }]],
@@ -744,7 +744,7 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
         "storage",
         [{ store: "lando-inventory--s--storage--data-bd47413b", target: "/data" }],
       ],
-      ["security", "{ca: [ca.crt]}", "security", { ca: ["ca.crt"] }],
+      ["security", "{ca: [ca.crt]}", "tls", { ca: { certs: ["ca.crt"] } }],
       [
         "healthcheck",
         "{command: echo ok, retry: 10, delay: 1000}",
@@ -1168,7 +1168,11 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
     disposition: "target",
     owner: "lower-proxy",
     golden: [
-      diagnostic("proxy: {s: [example.test]}\n", "rewritten", ["proxy", "s", 0]),
+      diagnostic("services: {s: {type: 'node:22'}}\nproxy: {s: [example.test]}\n", "rewritten", [
+        "proxy",
+        "s",
+        0,
+      ]),
       output("proxy: OFF\n", ["router", "enabled"], false),
       diagnostic("proxy: ON\n", "dropped", ["proxy"]),
     ],
@@ -1179,8 +1183,8 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
     owner: "lower-proxy",
     golden: [
       output(
-        "proxy: {s: [{hostname: example.test, middlewares: [{name: test, key: headers.customrequestheaders.X-Test, value: yes}]}]}\n",
-        ["proxy", "s", "0", "filters"],
+        "services: {s: {type: 'node:22'}}\nproxy: {s: [{hostname: example.test, middlewares: [{name: test, key: headers.customrequestheaders.X-Test, value: yes}]}]}\n",
+        ["services", "s", "routes", "0", "filters"],
         [{ kind: "requestHeader", name: "test", header: "X-Test", value: "yes" }],
       ),
     ],

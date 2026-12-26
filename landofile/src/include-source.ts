@@ -11,7 +11,6 @@ import {
 import type { NormalizedInclude } from "./include-context.ts";
 import { includeError } from "./include-guard.ts";
 import type { LandofileProvenance } from "./provenance.ts";
-import { hasToolingIncludes } from "./tooling-include-entries.ts";
 
 export const normalizeInclude = (entry: IncludeEntry): NormalizedInclude =>
   typeof entry === "string"
@@ -22,13 +21,13 @@ export const normalizeInclude = (entry: IncludeEntry): NormalizedInclude =>
         ...(entry.version === undefined ? {} : { version: entry.version }),
       };
 export const authoredIncludeEntries = (
-  landofile: Pick<LandofileShape, "include" | "includes">,
+  landofile: Pick<LandofileShape, "includes">,
 ): ReadonlyArray<IncludeEntry> => authoredIncludeEntriesWithPaths(landofile).map(({ entry }) => entry);
 export const authoredIncludeEntriesWithPaths = (
-  landofile: Pick<LandofileShape, "include" | "includes">,
+  landofile: Pick<LandofileShape, "includes">,
   provenance?: LandofileProvenance | undefined,
-) => [
-  ...(landofile.includes ?? []).flatMap((entry, index) =>
+) =>
+  (landofile.includes ?? []).flatMap((entry, index) =>
     typeof entry === "string" || entry.kind !== "tooling"
       ? [
           {
@@ -40,15 +39,9 @@ export const authoredIncludeEntriesWithPaths = (
           },
         ]
       : [],
-  ),
-  ...(landofile.include ?? []).map((entry, index) => ({
-    entry,
-    path: provenance?.origins.children.get("include")?.children.get(index)?.source.path ?? ["include", index],
-  })),
-];
-export const hasResolvableIncludes = (
-  landofile: Pick<LandofileShape, "include" | "includes" | "toolingIncludes">,
-): boolean => authoredIncludeEntries(landofile).length > 0 || hasToolingIncludes(landofile);
+  );
+export const hasResolvableIncludes = (landofile: Pick<LandofileShape, "includes">): boolean =>
+  (landofile.includes ?? []).length > 0;
 
 const safeRelativeSubpath = (subpath: string | undefined, source: string): string => {
   if (subpath === undefined || subpath.trim() === "")

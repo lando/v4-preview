@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ProviderId, ServiceName } from "@lando/sdk/schema";
+import { AbsolutePath, ProviderId, ServiceName, normalizeAppSlug } from "@lando/sdk/schema";
 import type { ServiceFeatureDefinition, ServiceTypeHostFacts } from "@lando/sdk/services";
 import { serviceFeatures } from "@lando/service-lando";
 import { Cause, Effect, Option, Schema } from "effect";
@@ -176,15 +176,12 @@ describe("lando base composition", () => {
     expect(plan.environment.LANDO_MAIL_PORT).toBeUndefined();
   });
 
-  test("derives LANDO_APP_NAME from app root when app name is blank", async () => {
-    const plan = await compose({
-      ...inputFor("lando"),
-      appName: "",
-      appRoot: "/srv/apps/my-cool-app",
-    });
+  test("gives an app name without ASCII letters the app slug as its LANDO_PROJECT", async () => {
+    const input = { ...inputFor("lando"), appName: "日本語" };
+    const plan = await compose(input);
 
-    expect(plan.environment.LANDO_APP_NAME).toBe("my-cool-app");
-    expect(plan.environment.LANDO_PROJECT).toBe("my-cool-app");
+    expect(plan.environment.LANDO_APP_NAME).toBe("日本語");
+    expect(plan.environment.LANDO_PROJECT).toBe(normalizeAppSlug("日本語", AbsolutePath.make(input.appRoot)));
   });
 
   test("rejects user env that collides with reserved LANDO_* keys", async () => {

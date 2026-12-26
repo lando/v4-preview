@@ -10,7 +10,7 @@ recipe:
     redis: false
     webroot: public
   producer:
-    contentDigest: sha256:bb7c283d12ad27c77080a97d22794350e3545acf54cf5a27ffa5ff744d96c427
+    contentDigest: sha256:2d46cb0fd235c5a3ac6fcf901b9557ea8eeda218e28aff88afaef90eaae8f8c9
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-symfony"
     recipeId: symfony
@@ -31,7 +31,7 @@ services:
     framework: symfony
     port: 80
     routes:
-      - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
+      - hostname: "{{ app.name }}.{{ router.defaultDomain }}"
     type: "php:{{ recipe.php }}"
     webroot: "{{ recipe.webroot }}"
   database:

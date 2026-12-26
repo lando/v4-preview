@@ -1378,7 +1378,7 @@ describe("lando start", () => {
       message: "route cleanup failed",
       proxyId: "recording",
       remediation:
-        "Install or repair the `recording` router plugin and ensure `defaultRouterService` points at an installed id.",
+        "Install or repair the `recording` router plugin and ensure `defaultRouter` points at an installed id.",
     });
     const providerCleanupFailure = new ProviderUnavailableError({
       providerId: "lando",

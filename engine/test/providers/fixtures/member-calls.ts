@@ -71,7 +71,7 @@ export const memberCalls = {
       labels: { "dev.lando.test": "member-calls" },
     }),
   pullArtifact: (p) => p.pullArtifact({ ref: "image" }),
-  findArtifact: (p) => p.findArtifact("image"),
+  findArtifact: (p) => p.findArtifact({ ref: "image" }),
   removeArtifact: (p) => p.removeArtifact(artifact),
   listArtifacts: (p) => p.listArtifacts({ labels: {} }),
   inspectAppliedFileSync: (p) => required(p.inspectAppliedFileSync)(plan),

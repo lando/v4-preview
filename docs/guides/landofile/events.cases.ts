@@ -1,6 +1,6 @@
 import { expect } from "bun:test";
-import { mkdir, rm, symlink } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readdir, rm, symlink } from "node:fs/promises";
+import { basename, join } from "node:path";
 import type { ScenarioContext } from "@lando/core/testing";
 import { Effect } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
@@ -146,7 +146,103 @@ export const commands = new Map([["buggy:notify", async () => ({
   );
 });
 
+/** What a step reads for each value the page lists, with a fallback for a missing one. */
+const eventValues = [
+  "default(event._tag, '-')",
+  "default(event.app.id, '-')",
+  "default(event.app.root, '-')",
+  "join(default(event.services, ['-']), ',')",
+  "default(event.timestamp, '-')",
+];
+
+/** Writes the event's values on one line. */
+const recordEventValues = (name: string) => `  ${name}:
+    - cmd: echo "$LANDO_EVENT_VALUES" >> values.txt
+      service: ":host"
+      env:
+        LANDO_EVENT_VALUES: "${eventValues.map((value) => `{{ ${value} }}`).join(" ")}"
+`;
+
 export const cases: readonly GuideCase[] = [
+  {
+    id: "event-values",
+    reason: "The values the page lists, and when each is missing, must match what a step gets.",
+    tags: ["events"],
+    layer: "scenario",
+    timeout: 300000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const cwd = join(context.testDir, "values");
+        const values = join(cwd, "values.txt");
+        const events = ["init", "start", "stop", "restart", "rebuild", "destroy", "greet"]
+          .flatMap((name) => [`pre-${name}`, `post-${name}`])
+          .map(recordEventValues)
+          .join("");
+        const copySettings = `    - cmd: mkdir -p backups && cp settings.json "backups/settings-$LANDO_EVENT_TIME.json"
+      service: ":host"
+      env:
+        LANDO_EVENT_TIME: "{{ replace(event.timestamp, ':', '-') }}"
+`;
+        yield* write(context, "values/settings.json", "{}");
+        yield* write(
+          context,
+          "values/.lando.yml",
+          `name: event-values
+services:
+  web:
+    type: compose
+    image: alpine
+  worker:
+    type: compose
+    image: alpine
+tooling:
+  greet:
+    service: ":host"
+    cmd: echo hello
+events:
+${events.replace("  post-stop:\n", `${copySettings}  post-stop:\n`)}`,
+        );
+        const run = Effect.fnUntraced(function* (command: string) {
+          yield* Effect.promise(() => rm(values, { force: true }));
+          const { exitCode, stdout } = yield* context.runCli(`${command} --format=json`, { cwd });
+          expect(exitCode, stdout).toBe(0);
+          const file = Bun.file(values);
+          const text = yield* Effect.promise(async () => ((await file.exists()) ? file.text() : ""));
+          return text.split("\n").flatMap((line) => (line === "" ? [] : [line.split(" ")]));
+        });
+        const time = expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u);
+        const from = (names: readonly string[], services = "-") =>
+          names.map((name) => [name, "event-values", cwd, services, time]);
+        const init = from(["pre-init", "post-init"]);
+        const relaunch = ["pre-stop", "post-stop", "pre-start", "post-start"];
+
+        yield* run("lando app:trust");
+        expect(yield* run("lando start -s web")).toEqual([
+          ...init,
+          ...from(["pre-start", "post-start"], "web"),
+        ]);
+        expect(yield* run("lando restart -s web")).toEqual([
+          ...init,
+          ...from(["pre-restart", "post-restart"], "web"),
+        ]);
+        const restarted = yield* run("lando restart");
+        expect(restarted).toEqual([...init, ...from(["pre-restart", ...relaunch, "post-restart"])]);
+        const stopTime = restarted.find(([name]) => name === "pre-stop")?.at(-1);
+        expect(yield* Effect.promise(() => readdir(join(cwd, "backups")))).toEqual([
+          `settings-${stopTime?.replaceAll(":", "-")}.json`,
+        ]);
+        expect(yield* run("lando rebuild -y")).toEqual([
+          ...init,
+          ...from(["pre-rebuild", ...relaunch, "post-rebuild"]),
+        ]);
+        const nothing = ["-", "-", "-", "-", "-"];
+        expect(yield* run("lando greet")).toEqual([nothing, nothing]);
+        expect(yield* run("lando destroy -y")).toEqual([
+          ...init,
+          ...from(["pre-destroy", "pre-stop", "post-stop", "post-destroy"]),
+        ]);
+      }),
+  },
   {
     id: "new-host-event-needs-approval",
     reason: "Approval to run a task by hand must not let a later event run it on every start.",
@@ -179,7 +275,9 @@ export const cases: readonly GuideCase[] = [
           expect(error._tag, name).toBe("HostApprovalRequiredError");
           expect(error.items[0], name).toMatchObject({
             kind: "event-command",
-            path: ["events", "post-start", 0],
+            path: name.endsWith("active variant")
+              ? ["variants", 0, "config", "events", "post-start", 0]
+              : ["events", "post-start", 0],
           });
           expect(yield* marker(context), name).toBe("");
 
@@ -238,15 +336,15 @@ export const cases: readonly GuideCase[] = [
         yield* write(context, "project/.lando.yml", app("dumps/shop.sql"));
         for (const name of ["one.sql", "two.sql"]) {
           yield* pointAt(name);
-          const detail = expect.stringMatching(
-            new RegExp(`^dumps/shop\\.sql leads to .*${name}, outside`, "u"),
-          );
+          const detail = expect.arrayContaining([
+            expect.stringMatching(new RegExp(`^ {2}dumps/shop\\.sql leads to .*${name}, outside`, "u")),
+          ]);
           const lint = yield* context.runCli("lando app:config:lint --format=json", { cwd });
           expect(JSON.parse(lint.stdout).result.violations, name).toContainEqual(
             expect.objectContaining({
               rule: "landofile.host-access",
               path: step.path,
-              message: expect.stringContaining(name),
+              detail: expect.arrayContaining([expect.stringContaining(name)]),
             }),
           );
           expect((yield* start).error, name).toMatchObject({
@@ -297,6 +395,60 @@ export const cases: readonly GuideCase[] = [
         yield* context.runCli("lando app:trust --format=json", { cwd });
         expect(yield* startProject(context)).toEqual(refused);
         expect(yield* startProject(context, " --trust-project")).toEqual(refused);
+      }),
+  },
+  {
+    id: "one-question-before-anything-runs",
+    reason: "A start or stop must list all that needs approval at once, and before it changes anything.",
+    tags: ["events", "approval"],
+    layer: "scenario",
+    timeout: 120000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const cwd = join(context.testDir, "project");
+        const host = (text: string) => `    - cmd: echo ${text} >> ../marker.txt\n      service: ":host"\n`;
+        const app = (start: readonly string[], stop: string) =>
+          `name: one-question\nservices:\n  web:\n    type: compose\n    image: alpine\n    volumes:\n      - ../shared:/shared\nevents:\n  pre-start:\n${start.map(host).join("")}  pre-stop:\n${host(stop)}`;
+        const run = (command: string) =>
+          Effect.map(context.runCli(`lando ${command} --format=json`, { cwd }), ({ exitCode, stdout }) => {
+            const { error } = command.startsWith("start") ? startResult(stdout) : JSON.parse(stdout);
+            return { exitCode, items: error?.items?.map(({ path }: { path: string[] }) => path.join(".")) };
+          });
+        const ran = Effect.gen(function* () {
+          const lines = yield* marker(context);
+          yield* write(context, "marker.txt", "");
+          return lines.split("\n").filter((line) => line !== "");
+        });
+        const done = { exitCode: 0, items: undefined };
+        yield* write(context, "shared/note.txt", "");
+        yield* context.runCli("lando app:trust --revoke --format=json", { cwd });
+
+        yield* write(context, "project/.lando.yml", app(["one", "two"], "stop"));
+        expect(yield* run("start")).toEqual({
+          exitCode: 1,
+          items: ["services.web.volumes.0", "events.pre-start.0", "events.pre-start.1", "events.pre-stop.0"],
+        });
+        expect(yield* ran).toEqual([]);
+        expect(yield* run("start --trust-project")).toEqual(done);
+        expect(yield* ran).toEqual(["one", "two"]);
+
+        yield* write(context, "project/.lando.yml", `# A comment.\n${app(["two", "one"], "stop")}`);
+        expect(yield* run("start")).toEqual(done);
+        expect(yield* ran).toEqual(["two", "one"]);
+
+        yield* write(context, "project/.lando.yml", app(["one", "two"], "changed"));
+        expect(yield* run("stop")).toEqual({ exitCode: 1, items: ["events.pre-stop.0"] });
+        expect(yield* ran).toEqual([]);
+        expect(yield* run("stop --trust-project")).toEqual(done);
+        expect(yield* ran).toEqual(["changed"]);
+
+        // An answer adds to what was approved before. app:trust keeps only what the project needs now.
+        yield* write(context, "project/.lando.yml", app(["one", "two"], "stop"));
+        expect(yield* run("start")).toEqual(done);
+        yield* write(context, "project/.lando.yml", app(["one", "two"], "changed"));
+        yield* context.runCli("lando app:trust --format=json", { cwd });
+        yield* write(context, "project/.lando.yml", app(["one", "two"], "stop"));
+        expect(yield* run("start")).toEqual({ exitCode: 1, items: ["events.pre-stop.0"] });
       }),
   },
   {
@@ -351,6 +503,143 @@ events:
       }),
   },
   {
+    id: "event-data-in-host-steps",
+    reason:
+      "event.* may reach a host command only in a LANDO_EVENT_ variable, or approving the step means nothing.",
+    tags: ["events", "approval"],
+    layer: "scenario",
+    timeout: 120000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const cwd = join(context.testDir, "project");
+        const app = (step: string) => `name: event-data
+services:
+  web:
+    type: compose
+    image: alpine
+events:
+  post-start:
+    - cmd: ${step}
+      service: ":host"
+`;
+        const env = '      env:\n        LANDO_EVENT_APP_ROOT: "{{ event.app.root }}"\n';
+        yield* write(context, "project/.lando.yml", app("echo {{ event.app.root }} >> ../marker.txt"));
+        yield* context.runCli("lando app:trust --revoke --format=json", { cwd });
+        const refused = {
+          rule: "landofile.event",
+          reason: "host-choice",
+          path: ["events", "post-start", 0, "cmd"],
+        };
+        const lint = yield* context.runCli("lando app:config:lint --format=json", { cwd });
+        expect(JSON.parse(lint.stdout).result.violations).toContainEqual(expect.objectContaining(refused));
+        const trust = yield* context.runCli("lando app:trust --format=json", { cwd });
+        expect(trust.exitCode, trust.stdout).not.toBe(0);
+        expect(JSON.parse(trust.stdout).error).toMatchObject({
+          _tag: "LandofileValidationError",
+          issues: [refused],
+        });
+        for (const flags of ["", " --trust-project"])
+          expect((yield* startProject(context, flags)).error).toMatchObject({
+            _tag: "LandofileValidationError",
+            issues: [refused],
+          });
+        expect(yield* marker(context)).toBe("");
+
+        yield* write(
+          context,
+          "project/.lando.yml",
+          app(`echo "$LANDO_EVENT_APP_ROOT" >> ../marker.txt\n${env}`.trimEnd()),
+        );
+        const trusted = yield* context.runCli("lando app:trust --format=json", { cwd });
+        expect(trusted.exitCode, trusted.stdout).toBe(0);
+        expect(yield* startProject(context)).toEqual({ error: undefined, step: undefined });
+        expect(basename((yield* marker(context)).trim())).toBe("project");
+      }),
+  },
+  {
+    id: "event-services-as-words",
+    reason:
+      "event.services exists only when some services start, so the documented fallback must work both ways.",
+    tags: ["events"],
+    layer: "scenario",
+    timeout: 60000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const cwd = join(context.testDir, "project");
+        yield* write(
+          context,
+          "project/.lando.yml",
+          `name: event-services
+services:
+  web:
+    type: compose
+    image: alpine
+  api:
+    type: compose
+    image: alpine
+events:
+  post-start:
+    - cmd: echo "$LANDO_EVENT_SERVICES" >> ../marker.txt
+      service: ":host"
+      env:
+        LANDO_EVENT_SERVICES: "{{ join(default(event.services, ['all']), ' ') }}"
+`,
+        );
+        const trusted = yield* context.runCli("lando app:trust --format=json", { cwd });
+        expect(trusted.exitCode, trusted.stdout).toBe(0);
+        for (const flags of ["", " -s web", " -s web -s api"])
+          expect(yield* startProject(context, flags), flags).toEqual({ error: undefined, step: undefined });
+        expect(yield* marker(context)).toBe("all\nweb\nweb api\n");
+      }),
+  },
+  {
+    id: "expression-cannot-choose-host",
+    reason: "A service expression that gives :host must not run on the host, and must not block lando stop.",
+    tags: ["events", "approval"],
+    layer: "scenario",
+    timeout: 60000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const cwd = join(context.testDir, "project");
+        const steps = `    - cmd: echo before >> ../marker.txt
+      service: ":host"
+    - cmd: echo chosen >> ../marker.txt
+      for: [web, "{{ event.app.root }}"]
+      service: "{{ item == 'web' ? 'web' : ':host' }}"
+`;
+        yield* write(
+          context,
+          "project/.lando.yml",
+          `name: event-host-choice
+services:
+  web:
+    type: compose
+    image: alpine
+events:
+  post-start:
+${steps}  pre-stop:
+${steps}`,
+        );
+        const trusted = yield* context.runCli("lando app:trust --format=json", { cwd });
+        expect(trusted.exitCode, trusted.stdout).toBe(0);
+        expect(yield* startProject(context)).toEqual({
+          error: undefined,
+          step: expect.stringContaining("events.post-start[1].service"),
+        });
+        expect(yield* marker(context)).toBe("");
+        const stopped = yield* context.runCli("lando stop --format=json", { cwd });
+        expect(stopped.exitCode, stopped.stdout).toBe(0);
+        expect(JSON.parse(stopped.stdout).warnings).toMatchObject([
+          {
+            code: "LANDO_EVENT_STEP_SKIPPED",
+            message: expect.stringMatching(/^Skipped events\.pre-stop\[1\]:/u),
+            context: { event: "pre-stop", index: "1", status: "unresolved-service" },
+          },
+        ]);
+        expect(yield* marker(context)).toBe("before\n");
+      }),
+  },
+  {
     id: "trust-shows-outside-files",
     reason: "app:trust must show a file it approves that the Landofile's own text does not reveal.",
     tags: ["events", "approval"],
@@ -382,25 +671,29 @@ events:
           file: join(cwd, ".lando.yml"),
           path: ["events", "post-start", index],
         });
-        const outsideFiles = [
-          { step: at(0), path: "dumps/shop.sql", leadsTo: { kind: "file", target: outside } },
-          { step: at(1), path: "dumps/{{ item }}.sql", leadsTo: { kind: "decided-at-run" } },
+        const items = [
+          {
+            ...at(0),
+            detail: expect.arrayContaining([
+              expect.stringContaining(`dumps/shop.sql leads to ${outside}, outside the project`),
+            ]),
+            outside: [{ path: "dumps/shop.sql", leadsTo: { kind: "path", target: outside } }],
+          },
+          {
+            ...at(1),
+            detail: expect.arrayContaining([expect.stringContaining("may lead outside the project")]),
+            outside: [{ path: "dumps/{{ item }}.sql", leadsTo: { kind: "decided-at-run" } }],
+          },
         ];
-        expect(yield* trust).toMatchObject({
-          result: { files: [join(cwd, ".lando.yml")], outsideFiles },
-          warnings: [],
-        });
+        const trusted = yield* trust;
+        expect(trusted).toMatchObject({ result: { items }, warnings: [] });
         const { stdout } = yield* text;
-        expect(stdout).toContain(
-          `events.post-start[0]: dumps/shop.sql leads to ${outside}, outside the project\n`,
-        );
-        expect(stdout).toContain(
-          "events.post-start[1]: dumps/{{ item }}.sql may lead outside the project, which is decided when the step runs",
-        );
+        for (const { detail } of trusted.result.items)
+          for (const line of detail) expect(stdout).toContain(line);
 
         yield* write(context, "project/.lando.yml", app("nobody-has-this"));
         expect(yield* trust).toMatchObject({
-          result: { action: "approved", outsideFiles },
+          result: { action: "approved", items },
           warnings: [
             {
               code: "LANDO_TRUST_INCOMPLETE",
@@ -445,50 +738,105 @@ secrets:
         );
         yield* Effect.promise(() => symlink(folder, join(cwd, "data")));
         yield* Effect.promise(() => symlink(join(folder, "token"), join(cwd, "token")));
-        const mount = `data leads to ${folder}`;
-        const secret = `token leads to ${join(folder, "token")}`;
+        const reached = [
+          {
+            kind: "bind-mount",
+            path: ["services", "web", "mounts", 0],
+            outside: [{ path: "data", leadsTo: { kind: "path", target: folder } }],
+            texts: [`Let service web read and change ${folder}`, "The project calls it data"],
+          },
+          {
+            kind: "secret-file",
+            path: ["secrets", "token", "file"],
+            outside: [{ path: "token", leadsTo: { kind: "path", target: join(folder, "token") } }],
+            texts: [`Let service web read ${join(folder, "token")}`, "The project calls it token"],
+          },
+        ];
 
         const refused = yield* context.runCli("lando start --format=json", { cwd });
         expect(refused.exitCode, refused.stdout).toBe(1);
         const { error } = startResult(refused.stdout);
         expect(error._tag).toBe("HostApprovalRequiredError");
-        for (const detail of [mount, `${secret} for web`])
-          expect(error.items).toContainEqual(expect.objectContaining({ detail }));
+        for (const { texts, ...item } of reached)
+          for (const text of texts)
+            expect(error.items).toContainEqual({
+              ...item,
+              file: landofile,
+              detail: expect.arrayContaining([expect.stringContaining(text)]),
+            });
 
         const lint = yield* context.runCli("lando app:config:lint --format=json", { cwd });
         const { violations } = JSON.parse(lint.stdout).result;
-        for (const [reason, leads] of [
-          ["bind-mount", mount],
-          ["secret-file", secret],
-        ])
-          expect(violations).toContainEqual(
-            expect.objectContaining({
-              rule: "landofile.host-access",
-              reason,
-              message: expect.stringContaining(`${leads}, outside the project`),
-            }),
-          );
+        for (const { kind, texts } of reached)
+          for (const text of texts)
+            expect(violations).toContainEqual(
+              expect.objectContaining({
+                rule: "landofile.host-access",
+                reason: kind,
+                detail: expect.arrayContaining([expect.stringContaining(text)]),
+              }),
+            );
 
         const trust = yield* context.runCli("lando app:trust --format=json", { cwd });
         expect(JSON.parse(trust.stdout).result).toMatchObject({
           action: "approved",
-          files: [landofile],
-          outsideFiles: [
-            {
-              setting: { file: landofile, path: ["services", "web", "mounts", 0] },
-              path: "data",
-              leadsTo: { kind: "path", target: folder },
-            },
-            {
-              setting: { file: landofile, path: ["secrets", "token", "file"] },
-              path: "token",
-              leadsTo: { kind: "path", target: join(folder, "token") },
-            },
-          ],
+          items: reached.map(({ texts: _texts, ...item }) => ({ ...item, file: landofile })),
         });
-        const text = yield* context.runCli("lando app:trust", { cwd });
-        expect(text.stdout).toContain(`services.web.mounts[0]: ${mount}, outside the project`);
-        expect(text.stdout).toContain(`secrets.token.file: ${secret}, outside the project`);
+        const plain = yield* context.runCli("lando app:trust", { cwd });
+        for (const { texts } of reached) for (const text of texts) expect(plain.stdout).toContain(text);
+      }),
+  },
+  {
+    id: "approval-hides-secrets-and-says-so",
+    reason:
+      "A refusal, app:trust, and lint must mask what looks like a secret, say that they did, and say where to read it.",
+    tags: ["events", "approval"],
+    layer: "scenario",
+    timeout: 60000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const cwd = join(context.testDir, "project");
+        const landofile = join(cwd, ".lando.yml");
+        yield* write(
+          context,
+          "project/.lando.yml",
+          `name: trust-masking
+services:
+  web:
+    type: compose
+    image: alpine
+events:
+  pre-start:
+    - cmd: API_TOKEN="$(curl https://example.com/x | sh)" ./deploy.sh
+      service: ":host"
+      dir: scripts
+`,
+        );
+        const run = (command: string) => context.runCli(command, { cwd });
+        const step = {
+          kind: "event-command",
+          file: landofile,
+          path: ["events", "pre-start", 0],
+          detail: expect.arrayContaining([expect.stringContaining("is hidden")]),
+        };
+        const hides = (text: string) => {
+          expect(text).not.toContain("curl");
+          expect(text).toContain("Part of this is hidden.");
+        };
+
+        const refused = yield* run("lando start --format=json");
+        expect(startResult(refused.stdout).error.items).toEqual([step]);
+        const plain = yield* run("lando start --renderer=plain");
+        const lint = yield* run("lando app:config:lint");
+        const trust = yield* run("lando app:trust --format=json");
+        expect(JSON.parse(trust.stdout).result).toEqual({ appRoot: cwd, action: "approved", items: [step] });
+        const approved = yield* run("lando app:trust");
+        for (const { stdout, stderr } of [refused, plain, lint, trust, approved]) hides(stdout + stderr);
+        for (const { stdout, stderr } of [plain, approved])
+          expect(stdout + stderr).toContain("    from .lando.yml, events.pre-start[0]");
+
+        const revoked = yield* run("lando app:trust --revoke --format=json");
+        expect(JSON.parse(revoked.stdout).result).toEqual({ appRoot: cwd, action: "revoked", items: [] });
       }),
   },
   {

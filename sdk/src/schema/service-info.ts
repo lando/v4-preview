@@ -269,8 +269,14 @@ export const ServiceInfo = Schema.Struct({
   secretFiles: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
-        target: PortablePath.annotate({ description: "File path inside the container." }),
-        name: Schema.String.annotate({ description: "Top-level secrets entry the file comes from." }),
+        target: PortablePath.annotate({
+          description: "File path inside the container.",
+          [SchemaNotCredentialAnnotationId]: true,
+        }),
+        name: Schema.String.annotate({
+          description: "Top-level secrets entry the file comes from.",
+          [SchemaNotCredentialAnnotationId]: true,
+        }),
         source: Schema.Literals(["content", "file", "environment"]).annotate({
           description:
             "Kind of source: text built from secret store references, a host file, or a host variable.",
@@ -279,7 +285,6 @@ export const ServiceInfo = Schema.Struct({
     ),
   ).annotate({
     description: "Secrets delivered to the service as files, never their values.",
-    [SchemaNotCredentialAnnotationId]: true,
   }),
   appMount: Schema.optionalKey(BindMountPlan).annotate({
     description: "Full resolved application source mount, absent when disabled.",

@@ -9,8 +9,8 @@ import {
   POSTGRES_DATA as DATA_TARGET,
   applyDatabaseVersion,
   databaseClientVersionMetadata,
-  databaseVersionFeature,
   hasKnownLauncher,
+  postgresVersionFeature,
 } from "./_data-version.ts";
 import {
   DATA_DIRECTORY_EXTRA_ARGS_REMEDIATION,
@@ -27,7 +27,7 @@ import {
   serviceTypeResolve,
 } from "./_feature-helpers.ts";
 import { assertListenerConfig, primaryPortSelector, servicePortEndpoints } from "./_port-helpers.ts";
-import { postgresConfArgs, validatePostgresConf } from "./_postgres-conf.ts";
+import { postgresConfArgs, postgresServerSettings, validatePostgresConf } from "./_postgres-conf.ts";
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
 import { addServerConfigMount } from "./_volume-helpers.ts";
 
@@ -86,7 +86,7 @@ const POSTGRES_EXTRA_ARGS = extraArgsCommandOptions([
 ]);
 
 const credsFor = (input: {
-  readonly appName?: string | undefined;
+  readonly appName: string;
   readonly dataName?: string | undefined;
   readonly appRoot: string;
   readonly service: ServiceConfig;
@@ -218,11 +218,10 @@ export const postgresServiceType: ServiceType = {
           },
         },
         features: [
-          databaseVersionFeature("postgres", {
-            id: POSTGRES_FEATURE_ID,
-            service: input.service,
-            image: input.service.image ?? DEFAULT_IMAGE,
-          }),
+          postgresVersionFeature(
+            POSTGRES_FEATURE_ID,
+            postgresServerSettings(input.service, POSTGRES_CONFIG_TARGET),
+          ),
         ],
         tooling: postgresToolingForConnection(ServiceName.make(input.name), {
           family: "postgres",

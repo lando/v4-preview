@@ -192,6 +192,29 @@ describe("live channel continuation suppression", () => {
     expect(drain(channel)).toEqual(["public\n"]);
   });
 
+  test.each([
+    [String.raw`"x: 1\nmysql:\/\/drupal:hunter2@database\/db ready"`, ["@database", "ready"]],
+    [
+      String.raw`lorem ipsum dolor amet yy, {"data":"password: hunter2\nhost: db token=abcdef12"} end`,
+      ["amet", "host", "end"],
+    ],
+    [String.raw`"x\tapi_key="b"'step 2 of 5\nBearer\n 5\"`, ["step"]],
+  ])("text after a masked value is delivered once wherever the piece cap cuts %s", (line, words) => {
+    for (let maxPieceBytes = 24; maxPieceBytes < 100; maxPieceBytes += 1) {
+      const channel = createLiveChannel({
+        kind: "bytes",
+        redactor: createRedactor("secrets"),
+        payloadValues: () => [],
+        maxPieceBytes,
+      });
+      channel.feed(encoder.encode(`${line}\n`));
+      channel.end();
+      const delivered = drain(channel).join("");
+      for (const word of words)
+        expect(delivered.split(word), `cap ${maxPieceBytes}: ${delivered}`).toHaveLength(2);
+    }
+  });
+
   test("an unterminated tail after a released value is suppressed at end of stream", () => {
     // Given a released value whose continuation is still open.
     const clock = liveClock();
@@ -277,6 +300,13 @@ describe("live channel piece-cap boundary splits (#2995)", () => {
       suffix: ',"password": hunter2sekret}\n',
     },
     { label: "colon-quoted cut after colon", prefixLen: 65_525, suffix: ' password: "hunter2sekret" done\n' },
+    { label: "flag cut before its value", prefixLen: 65_524, suffix: " --password hunter2sekret done\n" },
+    { label: "flag cut inside its value", prefixLen: 65_518, suffix: " --password hunter2sekret done\n" },
+    {
+      label: "vendor token straddling the 64 KiB cap",
+      prefixLen: 65_510,
+      suffix: ` pushed ghp_${"aB1".repeat(10)}hunter2sekret done\n`,
+    },
     { label: "Bearer cut inside introducer", prefixLen: 65_532, suffix: " Bearer hunter2sekret done\n" },
     {
       label: "Bearer cut after prose-like prefix",

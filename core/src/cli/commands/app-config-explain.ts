@@ -1,9 +1,15 @@
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { getAtPath } from "@lando/engine/config-write/dot-path";
+import { authoredMasking, selectConfigValue } from "@lando/engine/config-write/selector";
 import { collectRecipeSites } from "@lando/engine/landofile/recipe-sites";
+import {
+  collectAuthoredRedactionTokens,
+  registerLandofileRedaction,
+} from "@lando/engine/services/app-plan-redaction";
 import { parseLandofile } from "@lando/landofile/parser";
 import { type LandofileNotFoundError, LandofileParseError } from "@lando/sdk/errors";
+import { encodeLandofileSourceValue } from "@lando/sdk/landofile";
 import { isBareRecipeReference, validateLandofileRecipeProvenance } from "@lando/sdk/recipes";
 import type { LandofileRecipeProvenance, RecipeOptionValue, RecipeSnapshot } from "@lando/sdk/schema";
 import { sameRecipeVersion } from "@lando/sdk/schema";
@@ -19,9 +25,9 @@ import {
   matchesRecipeExpression,
   provenanceWithoutServiceMap,
   recipePaths,
-  renderCurrentValue,
   renderForDocument,
 } from "./app-config-recipe-analysis.ts";
+import { maskNamedField, readMasked } from "./config-redaction.ts";
 
 export {
   AppConfigExplainResultSchema,
@@ -174,12 +180,18 @@ const compareAgainstSnapshot = (
     const path = paths.path(site.path);
     const current = path === undefined ? undefined : getAtPath(document, path);
     if (matchesRecipeExpression(current, site.template, serviceMap)) continue;
+    const shown =
+      path === undefined
+        ? undefined
+        : Result.getOrUndefined(
+            selectConfigValue(document, path, filePath, (tree, at) => readMasked(tree, at, authoredMasking)),
+          );
     for (const option of site.options) {
       const entries = takenOver.get(option) ?? [];
       entries.push({
         path: path ?? site.path,
         generatedExpression: site.source,
-        currentValue: renderCurrentValue(current),
+        ...(shown === undefined ? {} : { currentValue: encodeLandofileSourceValue(shown) }),
       });
       takenOver.set(option, entries);
     }
@@ -309,6 +321,8 @@ export const appConfigExplain = Effect.fn("AppConfigExplain.explain")(function* 
   const parsed = yield* parseLandofile({ file: landofilePath, content, cwd: appRoot });
   const document = (typeof parsed === "object" && parsed !== null ? parsed : {}) as Record<string, unknown>;
 
+  yield* registerLandofileRedaction(collectAuthoredRedactionTokens(document, undefined));
+
   const { recipe: recipeField, ...authoring } = document;
   const { sites: currentSites } = collectRecipeSites(authoring, landofilePath);
   const read = readProvenance(recipeField);
@@ -357,8 +371,8 @@ export const appConfigExplain = Effect.fn("AppConfigExplain.explain")(function* 
     );
     return {
       name,
-      ...(value === undefined ? {} : { value }),
-      ...(declaredDefault === undefined ? {} : { default: declaredDefault }),
+      ...(value === undefined ? {} : { value: maskNamedField(name, value) }),
+      ...(declaredDefault === undefined ? {} : { default: maskNamedField(name, declaredDefault) }),
       ...(matched && value !== undefined
         ? {
             status: isDeepStrictEqual(value, declaredDefault)

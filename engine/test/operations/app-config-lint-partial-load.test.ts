@@ -91,11 +91,6 @@ ${badType}`,
     expected: [missingEnv, unsupportedType],
   },
   {
-    title: "counts an unavailable proxy target as declared",
-    yaml: `${unavailableService}proxy:\n  other: [other.demo.lndo.site]\n`,
-    expected: [missingEnv],
-  },
-  {
     title: "does not diagnose the readiness parent of an unavailable command",
     yaml: `services:
   web:
@@ -263,19 +258,17 @@ const seedFindings: readonly Finding[] = [
 ];
 
 test("reports independent expression failures, skips dependents once, and still checks a route sibling", async () => {
-  const result = await lint(`${brokenSeeds}proxy:
-  reader:
-    - hostname: "{{ services.reader.port }}.lndo.site"
-      pathPrefix: no-slash
+  const result = await lint(`${brokenSeeds}    routes:
+      - hostname: "{{ services.raw.port }}.lndo.site"
+        pathPrefix: no-slash
 `);
 
   expect(findings(result)).toEqual([
     ...seedFindings,
-    ["landofile.route", ["proxy", "reader", 0, "pathPrefix"]],
+    ["landofile.route", ["services", "reader", "routes", 0, "pathPrefix"]],
   ]);
   expect(result.skipped).toMatchObject([
     { stage: "resolve", reason: "unavailable", path: ["services", "reader"], source: { path: rawCommand } },
-    { stage: "resolve", reason: "unavailable", path: ["proxy", "reader"], source: { path: rawCommand } },
     { stage: "planning", reason: "earlier-errors" },
   ]);
 });

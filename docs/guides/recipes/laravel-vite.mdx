@@ -29,7 +29,7 @@ services:
       DEV_SERVER_PORT: "{{ service.publicPort }}"
       DEV_SERVER_SCHEME: "{{ service.scheme }}"
     routes:
-      - hostname: "vite.{{ app.name }}.{{ proxy.defaultDomain }}"
+      - hostname: "vite.{{ app.name }}.{{ router.defaultDomain }}"
 ```
 
 `{{ services.<name>.url }}` is the URL the router publishes for that service, the same one `lando info` prints, port included when the router isn't on 443. Lando fills it in when it creates the container. Laravel reads `APP_URL` on `appserver`. Vite runs in `node`, so `node` gets the app URL too.
@@ -159,7 +159,7 @@ lando app:config --format=json
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"node\":\\s*\\{[^}]*\"type\":\\s*\"node:22\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"node\":\\s*\\{[^}]*\"port\":\\s*5173" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"hostname\":\\s*\"vite\\.\\{\\{ app\\.name \\}\\}\\.\\{\\{ proxy\\.defaultDomain \\}\\}\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"hostname\":\\s*\"vite\\.\\{\\{ app\\.name \\}\\}\\.\\{\\{ router\\.defaultDomain \\}\\}\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DEV_SERVER_HOST\":\\s*\"\\{\\{ service\\.hostname \\}\\}\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DEV_SERVER_PORT\":\\s*\"\\{\\{ service\\.publicPort \\}\\}\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DEV_SERVER_SCHEME\":\\s*\"\\{\\{ service\\.scheme \\}\\}\"" } }} />

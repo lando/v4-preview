@@ -217,6 +217,7 @@ describe("assembleContainerRuntimeProvider", () => {
       providerId,
       ref: "docker.io/library/alpine:3.20",
       digest: "sha256:abcdef",
+      imageId: "sha256:1111",
     });
     expect(events.length).toBeGreaterThan(0);
   });
@@ -240,15 +241,15 @@ describe("assembleContainerRuntimeProvider", () => {
     );
     const { findArtifact: find } = operations;
 
-    expect(await Effect.runPromise(find(reference))).toEqual({
+    expect(await Effect.runPromise(find({ ref: reference }))).toEqual({
       providerId,
       ref: reference,
       digest: "sha256:abcdef",
     });
     status = 404;
-    expect(await Effect.runPromise(find(reference))).toBeUndefined();
+    expect(await Effect.runPromise(find({ ref: reference }))).toBeUndefined();
     status = 500;
-    expect(await Effect.runPromise(Effect.flip(find(reference)))).toMatchObject({
+    expect(await Effect.runPromise(Effect.flip(find({ ref: reference })))).toMatchObject({
       _tag: "ProviderUnavailableError",
       operation: "findArtifact",
     });

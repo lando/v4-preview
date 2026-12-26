@@ -71,7 +71,7 @@ test("sends GET /libpod/info once per command scope and re-queries on a new scop
       provider: providerId,
       services: {},
     });
-    const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProviderId: "podman" });
+    const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProvider: "podman" });
     const load = Effect.succeed(config);
     const unsupported = (name: string) =>
       Effect.fail(

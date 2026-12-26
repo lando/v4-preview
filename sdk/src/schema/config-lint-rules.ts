@@ -56,7 +56,7 @@ export const CONFIG_LINT_RULES = {
       {
         id: "built-in-alias",
         summary:
-          "An active built-in top-level alias takes the script's name. Rename the script, bind the name with `commandAliases.custom`, or list it under `commandAliases.disabled`.",
+          "An active built-in top-level alias takes the script's name. Rename the script, bind the name with `commandAliases.custom`, or list it under `commandAliases.excludes`.",
       },
       {
         id: "reserved-token",
@@ -145,7 +145,7 @@ export const CONFIG_LINT_RULES = {
     severities: ["error"],
     summary:
       "Layer parse errors, failed load or recipe and env expressions, `${secret:...}` references where Lando takes none, invalid include conditions, include and tooling include failures, lock mismatches, and invalid `lando:` ranges. `reason` names the cause: a nested rule such as `unsupported-expression`, or the load failure's tag.",
-    examplePaths: ["includes[1].when", "toolingIncludes.docs", "lando"],
+    examplePaths: ["includes[1].when", "includes[0]", "lando"],
   },
   "landofile.expression": {
     stages: ["resolve", "planning"],
@@ -251,7 +251,7 @@ export const CONFIG_LINT_RULES = {
     severities: ["error", "warning"],
     summary:
       "Route syntax, final generated hostnames, authored HTTP endpoint selection, app and host router provider alignment, and HTTPS routes with a wildcard below the leftmost label or over a single-label domain, which no certificate can cover. A warning flags two wildcard routes that match the same host with no rule to pick one.",
-    examplePaths: ["services.web.routes[1]", "services.web.routes[0].hostname", "proxy.web[0]"],
+    examplePaths: ["services.web.routes[1]", "services.web.routes[0].hostname"],
     reasons: [
       {
         id: "wildcard-tie",
@@ -441,6 +441,33 @@ export const CONFIG_LINT_RULES = {
           "A `command` step names a command that exists but that Lando refuses here: one no event step can run, such as `db:creds:apply`, or one that would start the event it runs in again, such as `app:start` or `app:restart` in `post-start`.",
       },
       {
+        id: "host-choice",
+        summary:
+          'A step that runs on your computer uses `event.*` where only text belongs, and so could run something you never approved. It may use `event.*` in `if`, in `for`, and in `env` variables whose names start with `LANDO_EVENT_`, and `event.plan` only in `if`. The same goes for every part of a task the step runs, if any part of it runs on your computer, for a `task` or `command` name that the `for` items don\'t settle, and for a `for` item that is `":host"`. Lando does not start or trust the app until you fix it.',
+      },
+      {
+        id: "unknown-input",
+        summary:
+          "A `command` step sets a flag or argument its command does not declare. Lando checks an installed plugin's command only after the plugin's inputs have been recorded, reports it as a warning, and never checks a value that holds an expression.",
+      },
+      {
+        id: "missing-input",
+        summary: "A `command` step leaves out a flag or argument its command requires.",
+      },
+      {
+        id: "input-type",
+        summary:
+          "A `command` step gives a flag or argument the wrong kind of value, such as a string for a boolean flag.",
+      },
+      {
+        id: "input-option",
+        summary: "A `command` step gives a flag or argument a value outside the ones its command accepts.",
+      },
+      {
+        id: "raw-input",
+        summary: "A `command` step sets `raw` for a command that does not accept raw arguments.",
+      },
+      {
         id: "container-step-unavailable",
         summary:
           'A `pre-start`, `post-stop`, or `post-destroy` step runs in a service container, but Lando runs those events while the service is not running and event steps never start a service. In `pre-start` or `post-stop`, set `ephemeral: true` to run it in a one-off container of the service. Otherwise move the command to `services.<name>.build.app`, `post-start`, `pre-stop`, or `pre-destroy`, or set `service: ":host"`.',
@@ -497,12 +524,12 @@ export const CONFIG_LINT_RULES = {
       {
         id: "reserved-alias",
         summary:
-          "A `commandAliases.custom` key or `commandAliases.disabled` entry names `run`, `scratch`, a `scratch:*` name, `init`, or `create`, which keep their built-in under every alias policy.",
+          "A `commandAliases.custom` key or `commandAliases.excludes` entry names `run`, `scratch`, a `scratch:*` name, `init`, or `create`, which keep their built-in under every alias policy.",
       },
       {
         id: "fixed-alias",
         summary:
-          "A `commandAliases.custom` key or `commandAliases.disabled` entry names a fixed alias: the short name of an `app:` built-in, such as `start`, `destroy`, or `share:list`, which always runs `app:<name>`.",
+          "A `commandAliases.custom` key or `commandAliases.excludes` entry names a fixed alias: the short name of an `app:` built-in, such as `start`, `destroy`, or `share:list`, which always runs `app:<name>`.",
       },
     ],
   },
@@ -567,19 +594,12 @@ export const CONFIG_LINT_RULES = {
       { id: "local-file-tracked", summary: "Git tracks the override, even if an ignore rule matches it." },
     ],
   },
-  "router.bind-address-global-only": {
-    stages: ["effective"],
-    severities: ["warning"],
-    summary:
-      "A Landofile `router.bindAddress` does not bind the shared router; the key is installation-wide.",
-    examplePaths: ["router.bindAddress"],
-  },
   "service.router-tls-termination": {
     stages: ["resolve"],
     severities: ["warning"],
     summary:
-      "Generated Apache serves HTTPS routes while native TLS is off because `certs: false`, custom certificate material, or a non-root `user:`; TLS terminates at the router and an app force-HTTPS rule redirects in a loop.",
-    examplePaths: ["services.appserver.certs", "services.appserver.user"],
+      "Generated Apache serves HTTPS routes while native TLS is off because `tls.cert: false`, custom certificate material, or a non-root `user:`; TLS terminates at the router and an app force-HTTPS rule redirects in a loop.",
+    examplePaths: ["services.appserver.tls.cert", "services.appserver.user"],
   },
   "healthcheck.bare-compose-marker": {
     stages: ["effective"],
@@ -642,7 +662,7 @@ export const CONFIG_LINT_RULES = {
     stages: ["fragment"],
     severities: ["warning"],
     summary:
-      "A credential is written as a literal in a Landofile YAML file that git keeps or would keep: a secret-named environment value, or a URL with a password for a host outside the app.",
+      "A credential is written as a literal in a Landofile YAML file that git keeps or would keep: a secret-named environment value, a URL with a password for a host outside the app, or an access token in a well-known vendor format under any name.",
     examplePaths: [
       "services.web.environment.STRIPE_SECRET_KEY",
       "services.web.environment.DATABASE_URL",

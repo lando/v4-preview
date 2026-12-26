@@ -60,7 +60,7 @@ export interface TerminalPlanDeps<A> {
   readonly renderContext: RenderContext;
   readonly resultSchema: Schema.Codec<unknown, unknown>;
   readonly commandWarnings: CommandWarningsShape;
-  readonly sourceEnv: Readonly<Record<string, string | undefined>>;
+  readonly hostEnv: Readonly<Record<string, string | undefined>>;
   readonly extraTokens: ReadonlyArray<string>;
   readonly rendererMode: RendererMode;
   readonly signal: AbortSignal | undefined;
@@ -84,27 +84,27 @@ const humanResult = (rendered: RenderedOutput | undefined, write: TerminalWrite 
 ];
 
 export const makeTerminalPlanners = <A>(deps: TerminalPlanDeps<A>) => {
-  const { redaction, machineTerminal, sourceEnv, extraTokens, signal } = deps;
+  const { redaction, machineTerminal, hostEnv, extraTokens, signal } = deps;
   const tokensFor = (value: A): ReadonlyArray<string> => deps.redactionTokens?.(value) ?? [];
   const onJqFailure = (failure: JqExpressionError) => deps.setResultExit(Exit.fail(failure));
 
-  const humanResultWrite = (value: A, proxyDefaultDomain: string | undefined) =>
+  const humanResultWrite = (value: A, routerDefaultDomain: string | undefined) =>
     renderBuiltInHumanResult({
       redaction,
       value,
       resultSchema: deps.resultSchema,
       render: deps.render,
       renderContext: deps.renderContext,
-      sourceEnv,
+      hostEnv,
       redactionTokens: [...extraTokens, ...tokensFor(value)],
-      proxyDefaultDomain,
+      routerDefaultDomain,
       onRedactor: deps.onRedactor,
     });
 
   const planFailed = Effect.fnUntraced(function* (settled: FailedCommand<A>) {
     const { cause, retained } = settled;
     deps.setResultExit(Exit.failCause(cause));
-    const redactor = yield* redaction.forProfile("secrets", { sourceEnv, redactionTokens: extraTokens });
+    const redactor = yield* redaction.forProfile("secrets", { hostEnv, redactionTokens: extraTokens });
     yield* recordCliDefect(cause, redactor, deps.io);
     const outcome = commandFailureOutcome(cause, signal);
     const { kind, error } = outcome;
@@ -190,7 +190,7 @@ export const makeTerminalPlanners = <A>(deps: TerminalPlanDeps<A>) => {
     }
     const write = deps.liveOutput
       ? undefined
-      : yield* humanResultWrite(completed.value, settled.proxyDefaultDomain);
+      : yield* humanResultWrite(completed.value, settled.routerDefaultDomain);
     return { writes: humanResult(settled.rendered, write), exitCode: completed.exitCode };
   });
 

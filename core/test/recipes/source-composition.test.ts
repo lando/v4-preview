@@ -311,7 +311,7 @@ variants:
           image: nginx
       runtime: 4
       includes: []
-      toolingIncludes: {}
+      lando: "*"
   - when: "{{ options.flag }}"
     config:
   - when: recipe.flag
@@ -341,7 +341,7 @@ variants:
       at(11, "defined only by a variant", "base config"),
       at(28, "cannot declare runtime", "cannot be conditional"),
       at(29, "cannot declare includes", "when:"),
-      at(30, "cannot declare toolingIncludes", "when:"),
+      at(30, "cannot declare lando", "cannot be conditional"),
       at(31, "recipe.<option>, not options.<option>"),
       at(33, "enclosed in {{ and }}"),
       at(35, "secret option 'token'"),

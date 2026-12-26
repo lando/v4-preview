@@ -1,10 +1,14 @@
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
+import type { HostApprovalRequiredError } from "@lando/sdk/errors";
 import type { StateStoreShape, StateWrite } from "@lando/sdk/services";
 import { defineTransitions, planTransition } from "@lando/sdk/transitions";
 import { Context, Effect, Schema } from "effect";
-import { ScratchForkApproval, forkCovers } from "./scratch-fork.ts";
+import { CurrentScratchApproval, scratchCovers } from "./scratch-approval.ts";
 
-export const HOST_APPROVAL_VERSION = 1;
+export const HOST_APPROVAL_VERSION = 2;
+
+/** How many approvals a project keeps, besides Git credentials and all that the last yes was given for. */
+const PROJECT_LIMIT = 1000;
 
 const CoveredDigest = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u));
 const Approval = Schema.Struct({
@@ -13,19 +17,29 @@ const Approval = Schema.Struct({
   digest: CoveredDigest,
 });
 
+/** A scope can hold several digests, so going back to content that was approved before asks nothing. */
 export const HostApprovals = Schema.Array(Approval);
 type Approval = typeof Approval.Type;
-export const PendingProjectApprovals = Context.Reference<
-  | {
-      readonly entries: Approval[];
-      readonly checks: Effect.Effect<void, import("@lando/sdk/errors").HostApprovalRequiredError>[];
-    }
-  | undefined
->("@lando/engine/PendingProjectApprovals", { defaultValue: () => undefined });
+type Covered = Pick<Approval, "scope" | "digest">;
 
-export const hostApprovalTransitions = defineTransitions<"absent" | "current" | "present">()({
-  approve: { from: ["absent", "present"], to: "current", settledIn: ["current"] },
-  revoke: { from: ["current", "present"], to: "absent", settledIn: ["absent"] },
+/** A cached include never asks for its credentials again, so no review and no later yes speaks for these. */
+const isGitCredential = ({ scope }: Covered) => scope.startsWith("git:");
+
+/** Approvals that are saved together, once everything they came from is read. */
+export interface PendingApprovals {
+  readonly entries: Approval[];
+  /** The project whose saved approvals these take the place of. */
+  readonly replaces?: string;
+  readonly checks: Effect.Effect<void, HostApprovalRequiredError>[];
+}
+export const PendingProjectApprovals = Context.Reference<PendingApprovals | undefined>(
+  "@lando/engine/PendingProjectApprovals",
+  { defaultValue: () => undefined },
+);
+
+export const hostApprovalTransitions = defineTransitions<"absent" | "present">()({
+  approve: { from: ["absent"], to: "present", settledIn: ["present"] },
+  revoke: { from: ["present"], to: "absent", settledIn: ["absent"] },
 });
 
 /** Hash the covered values from one snapshot, including selected dependency and resolved input identities. */
@@ -40,97 +54,126 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
     schema: HostApprovals,
     mode: 0o600,
     lock: "advisory",
+    onVersionMismatch: "discard",
   });
+  const same = (a: Approval, b: Approval) =>
+    a.canonicalRoot === b.canonicalRoot && a.scope === b.scope && a.digest === b.digest;
   const change = <E = never>(
-    canonicalRoot: string,
-    write: Approval | "revoke",
+    operation: "approve" | "revoke",
+    next: (entries: readonly Approval[]) => readonly Approval[],
     verify: Effect.Effect<void, E> = Effect.void,
   ) =>
-    bucket.mutate((previous): Effect.Effect<StateWrite<readonly Approval[], boolean>, E> => {
+    bucket.mutate((previous): Effect.Effect<StateWrite<readonly Approval[], void>, E> => {
       const entries = previous ?? [];
-      const matches = (entry: Approval) =>
-        entry.canonicalRoot === canonicalRoot && (write === "revoke" || entry.scope === write.scope);
-      const record = entries.find(matches);
-      const state =
-        record === undefined
-          ? "absent"
-          : write !== "revoke" && record.digest === write.digest
-            ? "current"
-            : "present";
-      const plan = planTransition(
-        hostApprovalTransitions,
-        write === "revoke" ? "revoke" : "approve",
-        state,
-        () => {
-          const others = entries.filter((entry) => !matches(entry));
-          return write === "revoke" ? others : [...others, write];
-        },
+      const wanted = next(entries);
+      const differs =
+        wanted.length !== entries.length || !wanted.every((entry) => entries.some((old) => same(old, entry)));
+      const present = (operation === "approve") !== differs;
+      const plan = planTransition(hostApprovalTransitions, operation, present ? "present" : "absent", () =>
+        wanted.length === 0 ? null : wanted,
       );
       switch (plan._tag) {
         case "Keep":
-          return Effect.as(verify, { _tag: "Keep", result: false });
+          return Effect.as(verify, { _tag: "Keep", result: undefined });
         case "Write":
           return Effect.as(
             verify,
-            plan.value === null || plan.value.length === 0
-              ? { _tag: "Remove", result: true }
-              : { _tag: "Set", value: plan.value, result: true },
+            plan.value === null
+              ? { _tag: "Remove", result: undefined }
+              : { _tag: "Set", value: plan.value, result: undefined },
           );
         case "Illegal":
           return Effect.die(plan.verdict);
       }
     });
-  const same = (a: Approval, b: Approval) =>
-    a.canonicalRoot === b.canonicalRoot && a.scope === b.scope && a.digest === b.digest;
-  const commit = <E = never>(approvals: readonly Approval[], verify: Effect.Effect<void, E> = Effect.void) =>
-    bucket.mutate(
-      (previous): Effect.Effect<StateWrite<readonly Approval[], readonly Approval[]>, E> =>
-        Effect.map(verify, (): StateWrite<readonly Approval[], readonly Approval[]> => {
-          const written = approvals.filter((approval) => !previous?.some((entry) => same(entry, approval)));
-          if (written.length === 0) return { _tag: "Keep", result: written };
-          const entries = (previous ?? []).filter(
-            (entry) =>
-              !written.some(
-                (approval) =>
-                  entry.canonicalRoot === approval.canonicalRoot && entry.scope === approval.scope,
-              ),
-          );
-          return { _tag: "Set", value: [...entries, ...written], result: written };
-        }),
-    );
-  const forkAnswers = (canonicalRoot: string) =>
-    Effect.map(ScratchForkApproval, (fork) =>
-      fork !== undefined && forkCovers(fork, canonicalRoot) ? fork.answered : undefined,
+  const scratchAnswers = (canonicalRoot: string) =>
+    Effect.map(CurrentScratchApproval, (scratch) =>
+      scratch !== undefined && scratchCovers(scratch, canonicalRoot) ? scratch.answered : undefined,
     );
   const answerKey = ({ canonicalRoot, scope, digest }: Approval) =>
     JSON.stringify([canonicalRoot, scope, digest]);
+  const commit = <E = never>(
+    added: readonly Approval[],
+    verify?: Effect.Effect<void, E>,
+    replaced: readonly Approval[] = [],
+    used: readonly Approval[] = [],
+  ) =>
+    change(
+      "approve",
+      (entries) => {
+        const stored = new Set(entries.map(answerKey));
+        const renewed = new Map(
+          [...used.filter((approval) => stored.has(answerKey(approval))), ...added].map((approval) => [
+            answerKey(approval),
+            approval,
+          ]),
+        );
+        const gone = new Set(replaced.map(answerKey));
+        // Only a project that this yes is for has a limit now.
+        const room = new Map(added.map(({ canonicalRoot }) => [canonicalRoot, PROJECT_LIMIT]));
+        const take = ({ canonicalRoot }: Approval) => {
+          const left = room.get(canonicalRoot);
+          if (left === undefined) return true;
+          room.set(canonicalRoot, left - 1);
+          return left > 0;
+        };
+        for (const approval of renewed.values()) take(approval);
+        const older = entries.filter(
+          (entry) => !renewed.has(answerKey(entry)) && !gone.has(answerKey(entry)),
+        );
+        const kept = older.reverse().filter((entry) => isGitCredential(entry) || take(entry));
+        return [...kept.reverse(), ...renewed.values()];
+      },
+      verify,
+    );
   return {
-    has: Effect.fnUntraced(function* ({ canonicalRoot, scope, digest }: Approval) {
-      const approval = { canonicalRoot, scope, digest };
-      if ((yield* forkAnswers(canonicalRoot))?.has(answerKey(approval))) return true;
+    /** What a new review of the project takes the place of. */
+    replaceable: (canonicalRoot: string) =>
+      Effect.map(bucket.get, (stored) =>
+        (stored ?? []).filter((entry) => entry.canonicalRoot === canonicalRoot && !isGitCredential(entry)),
+      ),
+    /** Those that still need an approval. */
+    missing: Effect.fnUntraced(function* <Grant extends Covered>(
+      canonicalRoot: string,
+      grants: readonly Grant[],
+    ) {
+      const answered = yield* scratchAnswers(canonicalRoot);
       const pending = yield* PendingProjectApprovals;
-      if (pending?.entries.some((entry) => same(entry, approval))) return true;
-      return (yield* bucket.get)?.some((entry) => same(entry, approval)) ?? false;
-    }),
-    /** Whether the approval was written now. An answer for a scratch fork never is. */
-    approve: Effect.fnUntraced(function* <E = never>(approval: Approval, verify?: Effect.Effect<void, E>) {
-      const answered = yield* forkAnswers(approval.canonicalRoot);
-      if (answered !== undefined) {
-        if (verify !== undefined) yield* verify;
-        answered.add(answerKey(approval));
+      const stored = (yield* bucket.get) ?? [];
+      return grants.filter(({ scope, digest }) => {
+        const approval = { canonicalRoot, scope, digest };
+        const matches = (entry: Approval) => same(entry, approval);
+        if (answered?.has(answerKey(approval)) || pending?.entries.some(matches)) return false;
+        if (!stored.some(matches)) return true;
+        if (pending?.replaces === canonicalRoot) pending.entries.push(approval);
         return false;
-      }
+      });
+    }),
+    /**
+     * Save a yes to `grants`. `used` is all that its request needs. What was approved before is renewed, so
+     * nothing in use is older than what it is used with, but not brought back if it was removed since.
+     * An answer for a scratch app is only remembered.
+     */
+    approve: Effect.fnUntraced(function* (
+      canonicalRoot: string,
+      grants: readonly Covered[],
+      verify: Effect.Effect<void, HostApprovalRequiredError>,
+      used: readonly Covered[] = [],
+    ) {
+      const approvalOf = ({ scope, digest }: Covered) => ({ canonicalRoot, scope, digest });
+      const approvals = grants.map(approvalOf);
+      const answered = yield* scratchAnswers(canonicalRoot);
       const pending = yield* PendingProjectApprovals;
-      if (pending === undefined) return yield* change(approval.canonicalRoot, approval, verify);
-      const prior = pending.entries.findIndex(
-        (entry) => entry.canonicalRoot === approval.canonicalRoot && entry.scope === approval.scope,
-      );
-      if (prior < 0) pending.entries.push(approval);
-      else pending.entries[prior] = approval;
-      return false;
+      if (answered !== undefined) {
+        yield* verify;
+        for (const approval of approvals) answered.add(answerKey(approval));
+      } else if (pending !== undefined) {
+        pending.entries.push(...approvals);
+        pending.checks.push(verify);
+      } else yield* commit(approvals, verify, [], used.map(approvalOf));
     }),
     commit,
     revoke: <E = never>(canonicalRoot: string, verify?: Effect.Effect<void, E>) =>
-      change(canonicalRoot, "revoke", verify),
+      change("revoke", (entries) => entries.filter((entry) => entry.canonicalRoot !== canonicalRoot), verify),
   };
 });

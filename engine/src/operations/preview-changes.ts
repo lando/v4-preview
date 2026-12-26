@@ -10,7 +10,6 @@ import type {
   PreviewedService,
   ServiceName,
   ServicePlan,
-  VolumeLocator,
 } from "@lando/sdk/schema";
 import {
   EnvironmentValueResolver,
@@ -24,6 +23,8 @@ import { LIFECYCLE_COMMAND_EVENTS } from "../commands/event-command-policy.ts";
 import {
   type DesiredAppTarget,
   type ResolvedAppTarget,
+  planLoadedApp,
+  plannedAppTarget,
   reloadAppliedTargetAsDesired,
   resolveDesiredAppTargetReadOnly,
   withTargetPlan,
@@ -33,7 +34,7 @@ import { routeUrlRouterError } from "../lifecycle/route-url-bindings.ts";
 import { projectServiceCertificates } from "../lifecycle/service-certificates.ts";
 import { judgeVolumeOwners } from "../lifecycle/volume-location.ts";
 import { assertParkedServicesSupported } from "../planner/resource-capabilities.ts";
-import { ReserveProjectApprovalPrompt, refusePreviewApproval } from "../project-approval/authorize.ts";
+import { ProjectApprovalPrompt } from "../project-approval/authorize.ts";
 import { recheckProjectExposure } from "../project-approval/exposure.ts";
 import { ensureAppPlacementState, requireOwningEngine } from "../providers/app-placement.ts";
 import { observeRuntime } from "../providers/runtime-observation.ts";
@@ -48,8 +49,9 @@ import {
 import type { ImageLookupProvider } from "../services/source-artifact.ts";
 import { resolvePendingAcceleratedStart } from "./accelerated-start-journal.ts";
 import { recordedStartCommand } from "./accelerated-start-record.ts";
+import { refuseTakenAppId, withIdCollisionAdvice } from "./app-id-collision.ts";
 import { reconcileDesiredDataIdentity } from "./data-identity-reconcile.ts";
-import { storedDataCheck } from "./data-version-admission.ts";
+import { withContracts } from "./data-version-types.ts";
 import { validateDesiredFileSyncEngine } from "./file-sync-acquire.ts";
 import { fileSyncPriorIsCompatibleWithDesired, preflightSelectedStartFileSync } from "./file-sync-plan.ts";
 import { requireSelectableRouter } from "./global-consumer-admission.ts";
@@ -57,9 +59,10 @@ import { mountedStoreNames } from "./mounted-stores.ts";
 import { ownedContainers } from "./owned-containers.ts";
 import { parkedServiceNames, selectParkedStartPlan } from "./parked-start.ts";
 import { requirePendingStartScope } from "./pending-start-scope.ts";
+import { uncheckedDataVersions } from "./preview-data-versions.ts";
 import { containerNeed, hasBuildSecrets, usesSecrets } from "./secret-check.ts";
 import { preflightSelectedRelaunch } from "./selected-relaunch.ts";
-import { judgeServiceChanges, projectServiceImages } from "./service-change-judgment.ts";
+import { judgeServiceChanges, projectServiceImages, readImageContracts } from "./service-change-judgment.ts";
 import { selectRebuildPlan, selectRestartPlan } from "./service-selection.ts";
 import { removedServiceContainers } from "./start-convergence.ts";
 import { prepareStartOverlays, projectStartOverlays } from "./start-overlays.ts";
@@ -73,8 +76,20 @@ import { refuseUnfinishedRename, validateSelectedRename } from "./superseded-rea
 type PreviewProvider = ImageLookupProvider &
   Pick<
     RuntimeProviderShape,
-    "engineIdentity" | "isAvailable" | "getStatus" | "list" | "inspect" | "locateVolume" | "previewApply"
+    | "engineIdentity"
+    | "isAvailable"
+    | "getStatus"
+    | "list"
+    | "listVolumes"
+    | "inspect"
+    | "locateVolume"
+    | "previewApply"
   >;
+
+const NOTHING_OBSERVED: Pick<PreviewProvider, "list" | "listVolumes"> = {
+  list: () => Effect.succeed([]),
+  listVolumes: () => Effect.succeed([]),
+};
 
 type Previews = Readonly<Record<string, ServiceChangePreview>>;
 
@@ -190,22 +205,6 @@ const mountedDataVolumes = (plans: readonly AppPlanBase[]): ReadonlySet<string> 
     }),
   );
 
-/** Services whose stored data the operation checks. A volume the runtime proves absent has none. */
-const uncheckedDataVersions = (
-  plan: AppPlan,
-  applied: readonly AppPlanBase[],
-  located: ReadonlyMap<string, VolumeLocator>,
-) => {
-  const unchecked: string[] = [];
-  for (const service of Object.values(plan.services)) {
-    const check = storedDataCheck(plan, service, applied);
-    if (check === undefined) continue;
-    if (check.changed.length > 0 || located.get(check.mount.store)?.presence !== "absent")
-      unchecked.push(service.name);
-  }
-  return unchecked;
-};
-
 const hasActiveStep = (plan: AppPlan, event: string): boolean =>
   plan.events?.[event]?.some(({ status }) => status === "active") === true;
 
@@ -288,7 +287,7 @@ const previewTarget = Effect.fnUntraced(function* (options: PreviewAppOptions, t
   const routeError = routeUrlRouterError(plan, yield* RouterService);
   if (routeError !== undefined) return yield* routeError;
   const registry = yield* RuntimeProviderRegistry;
-  yield* registry.readAppliedPlanStrict(plan);
+  const nameRecord = yield* registry.readAppliedPlanStrict(plan);
   const placement = yield* ensureAppPlacementState(target.app, plan.provider);
   const { superseded } = placement;
   yield* validateSelectedRename(target, superseded, scoped);
@@ -316,6 +315,8 @@ const previewTarget = Effect.fnUntraced(function* (options: PreviewAppOptions, t
     provider === undefined
       ? undefined
       : yield* prepareStartOverlays(withTargetPlan(target, selected), provider);
+  // Without a running runtime, only Lando's record can show that another app has the name.
+  if (applied === undefined) yield* refuseTakenAppId(target, live ?? NOTHING_OBSERVED, nameRecord);
   const volumes =
     live === undefined
       ? undefined
@@ -323,11 +324,10 @@ const previewTarget = Effect.fnUntraced(function* (options: PreviewAppOptions, t
           [plan, ...superseded, ...(operation === "start" ? [] : recorded)],
           live,
           applied !== undefined && applied.identity?.dataRoot === undefined,
-        );
+        ).pipe(withIdCollisionAdvice(target, live));
   if (scoped && operation !== "start")
     applied = yield* preflightSelectedRelaunch(target, selected, { operation, provider: live });
   const appliedPlans = [...(applied === undefined ? [] : [applied]), ...superseded];
-  const versions = uncheckedDataVersions(selected, appliedPlans, volumes?.located ?? new Map());
   const certificates = yield* projectServiceCertificates(selected);
 
   const services = Object.values(selected.services);
@@ -372,6 +372,30 @@ const previewTarget = Effect.fnUntraced(function* (options: PreviewAppOptions, t
   const imageBuilds = rebuild
     ? Object.values(artifactBuildTargets(selected.services, plan.services)).filter(dispatchesArtifactBuild)
     : images.builds;
+  // A start builds from the image the runtime has. Only a rebuild looks for a newer one first.
+  const builds = new Set(images.builds.map(({ name }) => name));
+  const versions =
+    provider?.capabilities.artifactPull === false
+      ? []
+      : yield* uncheckedDataVersions({
+          plan: withContracts(
+            images.plan,
+            live === undefined
+              ? new Map()
+              : yield* readImageContracts(
+                  live,
+                  services.filter(({ name }) => !images.settled.has(name)),
+                ),
+          ),
+          planned: selected.services,
+          applied: appliedPlans,
+          located: volumes?.located ?? new Map(),
+          pulling: new Set(
+            services.flatMap(({ name, pullPolicy }) =>
+              pullPolicy === "never" || images.settled.has(name) || builds.has(name) ? [] : [name],
+            ),
+          ),
+        });
 
   const remaining = scoped ? [{ ...plan, services: { ...applied?.services, ...selected.services } }] : [plan];
   const stillMounted = new Set(remaining.flatMap(({ services: kept }) => [...mountedStoreNames(kept)]));
@@ -423,7 +447,7 @@ const previewTarget = Effect.fnUntraced(function* (options: PreviewAppOptions, t
       : [
           {
             code: "data-version-unchecked" as const,
-            message: `The preview does not read the stored data of ${versions.join(", ")}. The command compares its version with the planned one, and refuses if it cannot use that data.`,
+            message: `The preview does not read the stored data of ${versions.join(", ")}, and it downloads no image. The command can do both. If the data is then from another version than the image, Lando moves it to the image's version, or refuses if it cannot.`,
           },
         ]),
     ...(volumes === undefined || volumes.unjudged.length === 0
@@ -471,10 +495,19 @@ export const previewAppChanges = Effect.fn("AppOperation.previewChanges")(
         ? yield* resolveDesiredAppTargetReadOnly(PLANNING.purpose)
         : resolved.phase === "applied"
           ? yield* reloadAppliedTargetAsDesired(resolved, PLANNING)
-          : resolved;
+          : resolved.landofile === undefined
+            ? resolved
+            : // An app handle plans for containers that exist, which asks for no approval.
+              {
+                ...resolved,
+                ...plannedAppTarget(
+                  yield* planLoadedApp(resolved.landofile, PLANNING),
+                  resolved.landofile,
+                  PLANNING,
+                ),
+              };
     return yield* previewTarget(options, yield* reconcileDesiredDataIdentity(target, PLANNING));
   },
   Effect.scoped,
-  // An unapproved project fails as it does without a terminal: a preview never asks for approval.
-  Effect.provideService(ReserveProjectApprovalPrompt, refusePreviewApproval),
+  Effect.provideService(ProjectApprovalPrompt, { allowed: false, dryRun: "preview" }),
 );

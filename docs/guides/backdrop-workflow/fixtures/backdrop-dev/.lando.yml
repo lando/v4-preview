@@ -12,7 +12,7 @@ services:
     depends_on:
       - database
     routes:
-      - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
+      - hostname: "{{ app.name }}.{{ router.defaultDomain }}"
     xdebug: true
     build:
       artifact:

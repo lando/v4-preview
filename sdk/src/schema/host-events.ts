@@ -127,7 +127,7 @@ export const HostEvents = Schema.Struct({
   identifier: "HostEvents",
   title: "Host Events",
   description:
-    "Host-wide lifecycle steps from <userConfRoot>/config.yml. They run for every user app and never enter GlobalConfig.events or the global-app Landofile.",
+    "Host-wide lifecycle steps from <userConfRoot>/config.yml. They run for every user app and never enter the global-app Landofile.",
 });
 export type HostEvents = typeof HostEvents.Type;
 

@@ -96,7 +96,9 @@ export const planPhpFixture = (
     root,
     {
       id: fixture.id,
-      services: { web: { type: "php:8.3", via: "apache", port: 8080, certs: false, ...fixture.service } },
+      services: {
+        web: { type: "php:8.3", via: "apache", port: 8080, tls: { cert: false }, ...fixture.service },
+      },
     },
     capabilities,
   );

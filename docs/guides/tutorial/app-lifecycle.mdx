@@ -19,7 +19,8 @@ services:
 ```
 
 The primary service is the default target whenever a command omits
-`--service`.
+`--service`. `name:` is optional: without it, Lando
+[names the app after its folder](../landofile/app-name-edge-cases.mdx).
 
 ## Run the everyday loop
 
@@ -369,10 +370,12 @@ Lando doesn't guess at what it can't know before the real command:
 
 - Your [event steps](../landofile/events.mdx) don't run. If the app has steps for the command, the report says so once, because a step can change what happens next. A step can also write a missing secret file, and the report says that too.
 - When Lando has to build or pull an image first, a service can read `keeps running, unless the new image is different`. In JSON, its `action` is `undecided` and `open` lists what is still open.
+- The report goes by the images you already have. `lando rebuild` looks for newer ones first, so it can find a change the dry run couldn't see.
+- Lando doesn't read a database's stored data. If the database's image has another version than before, the report names the service, and the versions when Lando knows them, such as `db (PostgreSQL 16 to 17)`. It also names a database whose tag doesn't fix the version, such as `mariadb:lts`, when the command would look for a newer image. The real command [reads the data and saves a restore point](../tooling/db-import-export.mdx#restore-points-before-version-upgrades) before it changes anything.
 - Lando reads host files, host variables, and the `env` store. A secret from any other store is `not checked`, so a dry run never asks you to unlock one.
 - If the container runtime isn't running, Lando says so and leaves it off. You still see the services and secrets, but not what would happen to each container.
 
-If a project needs your approval before it uses your machine, the dry run fails without asking. Review it with `lando app:trust` first. You can't combine `--dry-run` with `--trust-project`.
+If a project needs your approval before it uses your machine, the dry run fails without asking. The error lists everything `lando start` would ask about. Review it with `lando app:trust` first. You can't combine `--dry-run` with `--trust-project`. `--restore-point` doesn't work with it either, because only the stored data can tell Lando whether to go back.
 
 ## Remove a service
 
@@ -936,7 +939,7 @@ Run `lando destroy` from the app directory when you no longer need its container
 lando destroy
 ```
 
-To tear down the app but keep named data, run `lando destroy --keep-data`. You can't combine `--keep-data` with `--volumes` or `--purge`. `--volumes` explicitly selects the default deletion. The next `lando start` reuses the kept data. If Lando finds that a kept database holds data newer than the version you select now, start refuses before it creates a container. To go back to the older version, see [MySQL](../services/mysql.mdx#go-back-to-the-old-version) or [MariaDB](../services/mariadb.mdx#go-back-to-the-old-version).
+To tear down the app but keep named data, run `lando destroy --keep-data`. You can't combine `--keep-data` with `--volumes` or `--purge`. `--volumes` explicitly selects the default deletion. The next `lando start` reuses the kept data. If Lando finds that a kept database holds data newer than the version you select now, start stops before it creates a container. It offers the restore point from before the upgrade when it has one, and refuses when it doesn't. To go back to the older version, see [MySQL](../services/mysql.mdx#go-back-to-the-old-version), [MariaDB](../services/mariadb.mdx#go-back-to-the-old-version), or [PostgreSQL](../services/postgres.mdx#go-back-to-the-old-version).
 
 **Check your scripts:** `lando destroy -y` deletes data without asking. If a script relies on an earlier Lando 4 build keeping your database, change it to `lando destroy --keep-data -y`.
 

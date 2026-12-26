@@ -194,7 +194,7 @@ Unknown references such as `flags.naem` are `landofile.tooling` lint findings wi
 
 ## Protect sensitive values
 
-Set `sensitive: true` on a flag or argument, including one named `note` or another name that does not suggest a credential. The existing secret-name heuristic also marks inputs sensitive; `sensitive: false` is not an opt-out. Lando rejects defaults and choices on effectively sensitive declarations so credential literals cannot enter cached metadata or catalogs. The declaration exposes sensitivity safely, including `writeOnly: true` in MCP's input schema.
+Set `sensitive: true` on a flag or argument, including one named `note` or another name that does not suggest a credential. The existing secret-name heuristic also marks inputs sensitive; `sensitive: false` is not an opt-out. A name that counts tokens, such as `max-tokens` or `token-limit`, is not marked, so Lando shows its values; `github-tokens` and `tokens` are. Lando rejects defaults and choices on effectively sensitive declarations so credential literals cannot enter cached metadata or catalogs. The declaration exposes sensitivity safely, including `writeOnly: true` in MCP's input schema.
 
 Values remain literal: this annotation does not enable expressions or secret-provider lookup. Lando redacts supplied sensitive values before its output, errors, events, or traces become observable, including invalid, stale, and disabled calls. It cannot protect arbitrary files or external logs written by your command. Use the [fake-value script example](./bun-shell-scripts.mdx#mark-sensitive-inputs) to verify the boundary without exposing a real credential.
 
@@ -546,7 +546,7 @@ tooling:
 
 An explicit var target resets the task's `user` and `dir`, even when it names the same target as the task. Host vars use your invocation directory; container vars follow the selected service's normal working-directory policy. Invocation-level cwd and user overrides still apply. You can also select a var's service with `:<flag-name>` using a declared non-boolean flag.
 
-Set `sensitive: true` beside `sh` to mask the captured value in subsequent output and errors. Names recognized by the existing secret-name heuristic, such as `API_TOKEN` and `DB_PASSWORD`, are sensitive automatically. There is no `sensitive: false` opt-out. Lando registers each value immediately, before computing the next var, and also protects a caller override of a sensitive var. A failing sensitive var withholds its stderr entirely because Lando cannot know which part is secret. Crossing 64 KiB of stdout cancels the command promptly and fails with `ToolingExecError`; it never returns a truncated value.
+Set `sensitive: true` beside `sh` to mask the captured value in subsequent output and errors. Names recognized by the existing secret-name heuristic, such as `API_TOKEN` and `DB_PASSWORD`, are sensitive automatically. A name that counts tokens, such as `MAX_TOKENS`, is not. There is no `sensitive: false` opt-out. Lando registers each value immediately, before computing the next var, and also protects a caller override of a sensitive var. A failing sensitive var withholds its stderr entirely because Lando cannot know which part is secret. Crossing 64 KiB of stdout cancels the command promptly and fails with `ToolingExecError`; it never returns a truncated value.
 
 A non-zero exit fails the whole command before any step runs. `lando tagged` with this task and no `VERSION` file exits `1`:
 
@@ -598,7 +598,9 @@ A var can't have a `default:` or `prompt:` key. Lando rejects them at load with 
 
 ## Fix an unavailable task
 
-A task whose declaration contradicts itself doesn't take the app down with it. Two flags sharing an alias, a default outside its choices, a wrapper with two commands, an `env` key starting with `LANDO_`, and a `service: ":<flag>"` selector with no such flag all count. Unrelated tasks and `lando start` keep working unless a lifecycle hook calls the malformed task. That call follows the usual event failure policy: a failing pre-event stops the operation, while a post-event failure produces a warning. Both retain the task's diagnostic and correction.
+A task whose declaration contradicts itself doesn't take the app down with it. Two flags sharing an alias, a default outside its choices, a wrapper with two commands, a reserved `env` key, and a `service: ":<flag>"` selector with no such flag all count. Unrelated tasks and `lando start` keep working unless a lifecycle hook calls the malformed task. That call follows the usual event failure policy: a failing pre-event stops the operation, while a post-event failure produces a warning. Both retain the task's diagnostic and correction.
+
+The reserved `env` keys are `LANDO` and every name that starts with `LANDO_`, except names that start with `LANDO_EVENT_`. Any task can set those, whether or not an event runs it. They're meant for [event data](../landofile/events.mdx), but they hold whatever you write. When you run the task by hand, there is no event, so a value that reads `event.*` fails the task unless it has a fallback, such as `"{{ default(event.app.root, '') }}"`.
 
 `lando --help` lists the broken task with an `[unavailable]` marker, and `lando help --format=json` carries the reason as `loadError` on its row. The task itself refuses every request with `ToolingCompileError` before any command runs:
 

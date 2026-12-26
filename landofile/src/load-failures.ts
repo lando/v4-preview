@@ -47,9 +47,8 @@ type LoadFailureSite =
 export type RecordedLoadFailure = LoadFailureSite & { readonly error: LandofileLoadFailure };
 
 export const loadExpressionFailureKind = (path: ValidationIssueSource["path"]) =>
-  path[0] === "includes" || path[0] === "include" || path[0] === "toolingIncludes"
-    ? "missing-content"
-    : "local";
+  // A Compose fragment's own `include:` paths resolve before they become `includes` entries.
+  path[0] === "includes" || path[0] === "include" ? "missing-content" : "local";
 
 export const createLoadFailureRecorder = (): LoadFailureRecorder => {
   const failures: LandofileLoadFailure[] = [];
@@ -98,15 +97,15 @@ export const loadPathBlocked = (
   );
 };
 
-export const finishLoadStage = (file: string, recorder: LoadFailureRecorder) => {
-  const [first, ...rest] = recorder.failures;
+export const finishLoadStage = (file: string, { failures }: Pick<LoadFailureRecorder, "failures">) => {
+  const [first, ...rest] = failures;
   if (first === undefined) return Effect.void;
   if (rest.length === 0) return Effect.fail(first);
   return Effect.fail(
     new LandofileLoadError({
       file,
       failures: [first, ...rest],
-      message: `Landofile loading failed with ${recorder.failures.length} problems.`,
+      message: `Landofile loading failed with ${failures.length} problems.`,
       remediation: "Fix each listed failure, then rerun the command.",
     }),
   );

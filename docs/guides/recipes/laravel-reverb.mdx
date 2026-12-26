@@ -106,7 +106,7 @@ depends_on:
   database:
     condition: service_healthy
 routes:
-  - hostname: "ws.{{ app.name }}.{{ proxy.defaultDomain }}"
+  - hostname: "ws.{{ app.name }}.{{ router.defaultDomain }}"
 scanner:
   path: /up
 ' --type yaml
@@ -276,7 +276,7 @@ lando destroy --keep-data
         <Run command={`lando app:config:set services.worker.environment.APP_URL '{{ services.appserver.url }}'`} />
         <Run command={`lando app:config:set services.worker.command "php artisan queue:listen"`} />
         <Run command={`lando app:config:set 'variants[+]' '\nwhen: "{{ recipe.worker }}"\nconfig:\n  services:\n    worker:\n      depends_on:\n        database:\n          condition: service_healthy\n' --type yaml`} />
-        <Run command={`lando app:config:set services.reverb '\ntype: "php:{{ recipe.php }}"\nport: 8080\ncommand: "php artisan reverb:start --host=0.0.0.0 --port={{ service.port }}"\ndepends_on:\n  database:\n    condition: service_healthy\nroutes:\n  - hostname: "ws.{{ app.name }}.{{ proxy.defaultDomain }}"\nscanner:\n  path: /up\n' --type yaml`} />
+        <Run command={`lando app:config:set services.reverb '\ntype: "php:{{ recipe.php }}"\nport: 8080\ncommand: "php artisan reverb:start --host=0.0.0.0 --port={{ service.port }}"\ndepends_on:\n  database:\n    condition: service_healthy\nroutes:\n  - hostname: "ws.{{ app.name }}.{{ router.defaultDomain }}"\nscanner:\n  path: /up\n' --type yaml`} />
         <Run command={`lando app:config:set services.node.environment.VITE_REVERB_HOST '{{ services.reverb.hostname }}'`} />
         <Run command={`lando app:config:set services.node.environment.VITE_REVERB_PORT '{{ services.reverb.publicPort }}'`} />
         <Run command={`lando app:config:set services.node.environment.VITE_REVERB_SCHEME '{{ services.reverb.scheme }}'`} />
@@ -318,7 +318,7 @@ lando destroy --keep-data
       <Verify command="lando exec appserver -- php artisan migrate:status" expect={{ stdout: { regex: "create_users_table[^\\n]*Ran" } }} />
       <Run command="lando exec appserver -- php artisan migrate --no-interaction" />
       <Run command="lando exec appserver -- php artisan install:broadcasting --reverb --without-node --no-interaction" />
-      <Run command={`lando app:config:set services.reverb '\ntype: "php:{{ recipe.php }}"\nport: 8080\ncommand: "php artisan reverb:start --host=0.0.0.0 --port={{ service.port }}"\ndepends_on:\n  database:\n    condition: service_healthy\nroutes:\n  - hostname: "ws.{{ app.name }}.{{ proxy.defaultDomain }}"\nscanner:\n  path: /up\n' --type yaml`} />
+      <Run command={`lando app:config:set services.reverb '\ntype: "php:{{ recipe.php }}"\nport: 8080\ncommand: "php artisan reverb:start --host=0.0.0.0 --port={{ service.port }}"\ndepends_on:\n  database:\n    condition: service_healthy\nroutes:\n  - hostname: "ws.{{ app.name }}.{{ router.defaultDomain }}"\nscanner:\n  path: /up\n' --type yaml`} />
       <Run command={`lando app:config:set services.node.environment.VITE_REVERB_HOST '{{ services.reverb.hostname }}'`} />
       <Run command={`lando app:config:set services.node.environment.VITE_REVERB_PORT '{{ services.reverb.publicPort }}'`} />
       <Run command={`lando app:config:set services.node.environment.VITE_REVERB_SCHEME '{{ services.reverb.scheme }}'`} />

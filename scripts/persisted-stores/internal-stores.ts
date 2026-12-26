@@ -83,6 +83,11 @@ import { SNAPSHOT_INFO_VERSION, SnapshotInfo } from "../../sdk/src/schema/data-t
 import { HostChangeReceipts } from "../../sdk/src/schema/host-change.ts";
 import { VolumeInitializationRecord } from "../../sdk/src/schema/volume-initialization.ts";
 import {
+  DATABASE_MIGRATION_VERSION,
+  DatabaseMigrations,
+  transitions as databaseMigrationTransitions,
+} from "../../state-store/src/database-migration.ts";
+import {
   VOLUME_INITIALIZATION_VERSION,
   transitions as volumeInitializationTransitions,
   rootTransitions as volumeRootInitializationTransitions,
@@ -343,6 +348,14 @@ export const INTERNAL_PERSISTED_STORES = [
       schema: "Schema.NullOr(VolumePublicationRecord)",
     },
     lifecycle: volumePublicationTransitions,
+    appOwnership: { retiredBy: "deletion of the volume it describes", foundBy: "runtimeResources" },
+  },
+  {
+    id: "database-migration",
+    schema: Schema.NullOr(DatabaseMigrations),
+    version: DATABASE_MIGRATION_VERSION,
+    source: { file: "state-store/src/database-migration.ts", schema: "Schema.NullOr(DatabaseMigrations)" },
+    lifecycle: { membership: { of: "[]", transitions: databaseMigrationTransitions } },
     appOwnership: { retiredBy: "deletion of the volume it describes", foundBy: "runtimeResources" },
   },
   {

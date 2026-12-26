@@ -3,10 +3,9 @@ import { describe, expect, test } from "bun:test";
 import {
   AGENT_CONTEXT_ENV_ALLOWLIST,
   AGENT_ENV_DISABLE_ENV_VAR,
+  type HostEnv,
   filterHostProxyEnv,
-  findAgentEnvPatternNames,
   isAgentEnvForwardingDisabled,
-  isExactAgentEnvName,
   resolveAgentContextEnv,
   resolveAgentEnvAllowlist,
   resolveForwardedAgentEnvNames,
@@ -40,6 +39,13 @@ describe("agent-context env allowlist", () => {
   });
 });
 
+const contextEnv = (hostEnv: HostEnv) => resolveAgentContextEnv(hostEnv, AGENT_CONTEXT_ENV_ALLOWLIST);
+const withContextEnv = (
+  explicitEnv: Record<string, string> | undefined,
+  hostEnv: HostEnv,
+  options: { readonly lowerThanEnv?: Record<string, string> } = {},
+) => withAgentContextEnv(explicitEnv, hostEnv, { allowlist: AGENT_CONTEXT_ENV_ALLOWLIST, ...options });
+
 describe("resolveAgentContextEnv — presence-gated selection", () => {
   test.each([
     "CLAUDE_CODE_IS_COWORK",
@@ -55,12 +61,12 @@ describe("resolveAgentContextEnv — presence-gated selection", () => {
     "AI_AGENT",
   ])("forwards %s without forwarding adjacent secret or session names", (name) => {
     const host = { [name]: "present", [`${name}_TOKEN`]: "secret", [`${name}_SESSION`]: "/private/path" };
-    expect(resolveAgentContextEnv(host)).toEqual({ [name]: "present" });
+    expect(contextEnv(host)).toEqual({ [name]: "present" });
     expect(filterHostProxyEnv(host)).toEqual({ [name]: "present" });
   });
 
   test("forwards only allowlisted names that are set in the host env", () => {
-    const resolved = resolveAgentContextEnv({
+    const resolved = contextEnv({
       CLAUDECODE: "1",
       CI: "true",
       HOME: "/home/aaron",
@@ -70,48 +76,48 @@ describe("resolveAgentContextEnv — presence-gated selection", () => {
   });
 
   test("unset allowlisted names inject nothing (no empty-string vars)", () => {
-    const resolved = resolveAgentContextEnv({ CLAUDECODE: undefined, AGENT: "codex" });
+    const resolved = contextEnv({ CLAUDECODE: undefined, AGENT: "codex" });
     expect(Object.hasOwn(resolved, "CLAUDECODE")).toBe(false);
     expect(resolved).toEqual({ AGENT: "codex" });
   });
 
   test("a set-but-empty allowlisted value is present (set, not unset)", () => {
-    const resolved = resolveAgentContextEnv({ CI: "" });
+    const resolved = contextEnv({ CI: "" });
     expect(Object.hasOwn(resolved, "CI")).toBe(true);
     expect(resolved.CI).toBe("");
   });
 
   test("never forwards a host name outside the allowlist", () => {
-    const resolved = resolveAgentContextEnv({ CLAUDE_SECRET: "x", ANTHROPIC_API_KEY: "y" });
+    const resolved = contextEnv({ CLAUDE_SECRET: "x", ANTHROPIC_API_KEY: "y" });
     expect(resolved).toEqual({});
   });
 
   test("forwards GROK_AGENT only when the host value is exactly 1", () => {
-    expect(resolveAgentContextEnv({ GROK_AGENT: "1" })).toEqual({ GROK_AGENT: "1" });
+    expect(contextEnv({ GROK_AGENT: "1" })).toEqual({ GROK_AGENT: "1" });
     expect(filterHostProxyEnv({ GROK_AGENT: "1" })).toEqual({ GROK_AGENT: "1" });
   });
 
   test("drops GROK_AGENT when the host value is a definition name or path", () => {
-    expect(resolveAgentContextEnv({ GROK_AGENT: "my-agent" })).toEqual({});
-    expect(resolveAgentContextEnv({ GROK_AGENT: "/home/aaron/.grok/agents/dev" })).toEqual({});
+    expect(contextEnv({ GROK_AGENT: "my-agent" })).toEqual({});
+    expect(contextEnv({ GROK_AGENT: "/home/aaron/.grok/agents/dev" })).toEqual({});
     expect(filterHostProxyEnv({ GROK_AGENT: "my-agent" })).toEqual({});
     expect(filterHostProxyEnv({ GROK_AGENT: "/home/aaron/.grok/agents/dev" })).toEqual({});
   });
 
   test("reads fresh from the passed host env each call (never cached)", () => {
-    expect(resolveAgentContextEnv({ OPENCODE: "1" })).toEqual({ OPENCODE: "1" });
-    expect(resolveAgentContextEnv({ OPENCODE: undefined })).toEqual({});
+    expect(contextEnv({ OPENCODE: "1" })).toEqual({ OPENCODE: "1" });
+    expect(contextEnv({ OPENCODE: undefined })).toEqual({});
   });
 });
 
 describe("withAgentContextEnv — lowest-precedence merge", () => {
   test("explicit env always wins over a forwarded agent value", () => {
-    const merged = withAgentContextEnv({ CI: "explicit" }, { CI: "host", CLAUDECODE: "1" });
+    const merged = withContextEnv({ CI: "explicit" }, { CI: "host", CLAUDECODE: "1" });
     expect(merged).toEqual({ CI: "explicit", CLAUDECODE: "1" });
   });
 
   test("service-declared env wins over a forwarded agent value", () => {
-    const merged = withAgentContextEnv(
+    const merged = withContextEnv(
       undefined,
       { CI: "host", CLAUDECODE: "1" },
       { lowerThanEnv: { CI: "service" } },
@@ -120,7 +126,7 @@ describe("withAgentContextEnv — lowest-precedence merge", () => {
   });
 
   test("explicit env still wins when service env also declares the marker", () => {
-    const merged = withAgentContextEnv(
+    const merged = withContextEnv(
       { CI: "explicit" },
       { CI: "host", CLAUDECODE: "1" },
       { lowerThanEnv: { CI: "service" } },
@@ -129,49 +135,23 @@ describe("withAgentContextEnv — lowest-precedence merge", () => {
   });
 
   test("forwarded markers fill in where explicit env is silent", () => {
-    const merged = withAgentContextEnv({ APP_ENV: "dev" }, { AGENT: "codex" });
+    const merged = withContextEnv({ APP_ENV: "dev" }, { AGENT: "codex" });
     expect(merged).toEqual({ APP_ENV: "dev", AGENT: "codex" });
   });
 
   test("returns undefined when nothing is forwarded and no explicit env is given", () => {
-    expect(withAgentContextEnv(undefined, { HOME: "/home/aaron" })).toBeUndefined();
-    expect(withAgentContextEnv({}, {})).toBeUndefined();
+    expect(withContextEnv(undefined, { HOME: "/home/aaron" })).toBeUndefined();
+    expect(withContextEnv({}, {})).toBeUndefined();
   });
 
   test("returns explicit env unchanged when no markers are present", () => {
-    expect(withAgentContextEnv({ PORT: "8080" }, { HOME: "/home/aaron" })).toEqual({ PORT: "8080" });
-  });
-});
-
-describe("isExactAgentEnvName / findAgentEnvPatternNames — exact-name validation", () => {
-  test("accepts POSIX-shaped exact env names", () => {
-    expect(isExactAgentEnvName("CLAUDECODE")).toBe(true);
-    expect(isExactAgentEnvName("MY_VAR_1")).toBe(true);
-    expect(isExactAgentEnvName("_leading")).toBe(true);
-  });
-
-  test("rejects wildcards and pattern syntax", () => {
-    expect(isExactAgentEnvName("CLAUDE_*")).toBe(false);
-    expect(isExactAgentEnvName("*")).toBe(false);
-    expect(isExactAgentEnvName("A?B")).toBe(false);
-    expect(isExactAgentEnvName("1STARTS_WITH_DIGIT")).toBe(false);
-    expect(isExactAgentEnvName("has space")).toBe(false);
-    expect(isExactAgentEnvName("")).toBe(false);
-  });
-
-  test("findAgentEnvPatternNames returns only the offending pattern names, in order", () => {
-    expect(findAgentEnvPatternNames(["FOO", "CLAUDE_*", "BAR", "X-Y"])).toEqual(["CLAUDE_*", "X-Y"]);
-    expect(findAgentEnvPatternNames(["FOO", "BAR"])).toEqual([]);
+    expect(withContextEnv({ PORT: "8080" }, { HOME: "/home/aaron" })).toEqual({ PORT: "8080" });
   });
 });
 
 describe("isAgentEnvForwardingDisabled — master switch / opt-out / per-invocation", () => {
   test("disabled when global enabled is false", () => {
     expect(isAgentEnvForwardingDisabled({ enabled: false }, {})).toBe(true);
-  });
-
-  test("disabled when the app opts out via Landofile agentEnv:false", () => {
-    expect(isAgentEnvForwardingDisabled({ appOptOut: true }, {})).toBe(true);
   });
 
   test("disabled when LANDO_AGENT_ENV=0 for a single invocation", () => {
@@ -202,15 +182,8 @@ describe("resolveAgentEnvAllowlist — built-ins + allow − deny with disable s
     expect(resolveAgentEnvAllowlist({ allow: ["CI"], deny: ["CI"] }, {})).not.toContain("CI");
   });
 
-  test("silently drops wildcard allow entries (already rejected at config validation)", () => {
-    const resolved = resolveAgentEnvAllowlist({ allow: ["CLAUDE_*", "GOOD_NAME"] }, {});
-    expect(resolved).not.toContain("CLAUDE_*");
-    expect(resolved).toContain("GOOD_NAME");
-  });
-
   test("returns an empty allowlist when forwarding is disabled by any switch", () => {
     expect(resolveAgentEnvAllowlist({ enabled: false, allow: ["FOO"] }, {})).toEqual([]);
-    expect(resolveAgentEnvAllowlist({ appOptOut: true }, {})).toEqual([]);
     expect(resolveAgentEnvAllowlist({}, { LANDO_AGENT_ENV: "0" })).toEqual([]);
   });
 

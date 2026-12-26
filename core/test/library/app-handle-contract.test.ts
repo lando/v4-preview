@@ -286,7 +286,7 @@ describe("@lando/core App-handle library contract", () => {
               yield* Effect.promise(() =>
                 Bun.write(
                   selector.landofile,
-                  `name: changed-app\nruntime: 4\nagentEnv: false\nservices:\n  cache:\n    type: redis\n    security:\n      ca:\n        - "{{ load('../${basename(outsidePath)}') }}"\n`,
+                  `name: changed-app\nruntime: 4\nagentEnv:\n  enabled: false\nservices:\n  cache:\n    type: redis\n    tls:\n      ca:\n        certs:\n          - "{{ load('../${basename(outsidePath)}') }}"\n`,
                 ),
               );
               // When: the old handle reads deep info, then the host explicitly resolves the file again.
@@ -331,7 +331,7 @@ describe("@lando/core App-handle library contract", () => {
             yield* Effect.promise(() =>
               Bun.write(
                 selector.landofile,
-                "name: changed-app\nruntime: 4\nagentEnv: false\nservices:\n  cache:\n    type: redis\n    container_name: fixed-cache\n",
+                "name: changed-app\nruntime: 4\nagentEnv:\n  enabled: false\nservices:\n  cache:\n    type: redis\n    container_name: fixed-cache\n",
               ),
             );
             // When: the old handle reads deep info, then the host explicitly resolves the file again.

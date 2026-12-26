@@ -27,7 +27,7 @@ import {
   makeDockerApiClient as makeRuntimeDockerApiClient,
 } from "@lando/container-runtime/docker/api-client";
 import { compareDockerApiVersion } from "@lando/container-runtime/docker/api-version";
-import type { ProviderErrorContext } from "@lando/container-runtime/engine-api";
+import type { DockerFeatureApiVersion, ProviderErrorContext } from "@lando/container-runtime/engine-api";
 import { dockerEngineIdentity } from "@lando/container-runtime/engine-identity";
 import { isEngineSilent } from "@lando/container-runtime/engine-liveness";
 import { makeEnsureImage } from "@lando/container-runtime/image-ensure";
@@ -186,6 +186,11 @@ export interface DockerEngineFacts {
    * Omitted when no live endpoint answered, so the declaration cannot know yet.
    */
   readonly healthStartInterval?: boolean;
+  /**
+   * The request API version in use reaches 1.45, where Docker mounts a volume's `Subpath`. Older
+   * engines ignore the field and mount the volume's root.
+   */
+  readonly volumeSubpath?: boolean;
 }
 
 const healthStartIntervalLiveRemediation =
@@ -236,6 +241,7 @@ export const dockerCapabilitiesForHost = (
     serializesVolumeCopyUp: false,
     volumeSnapshot: "none",
     dataRootResources: true,
+    ...(facts.volumeSubpath === true ? { volumeSubpath: true } : {}),
     serviceFileCopy: "native",
     artifactExport: true,
     artifactImport: true,
@@ -290,14 +296,16 @@ const inspectEngine = (api: DockerApiClient, platform: HostPlatform, dockerHost 
     ),
     Effect.map((info) => {
       const engineArch = engineInfoArchitecture(info);
-      const startIntervalVersion = api.requestApiVersion?.(["1.44"]);
+      const speaks = (floor: DockerFeatureApiVersion): boolean => {
+        const version = api.requestApiVersion?.([floor]);
+        return version !== undefined && (compareDockerApiVersion(version, floor) ?? -1) >= 0;
+      };
       const capabilities = dockerCapabilitiesForHost(platform, dockerHost, {
         containerTargets: hostProxyContainerTargets(engineArch),
         rootless: engineInfoRootless(info) ?? false,
         usernsRemap: engineInfoUsernsRemap(info) ?? false,
-        healthStartInterval:
-          startIntervalVersion !== undefined &&
-          (compareDockerApiVersion(startIntervalVersion, "1.44") ?? -1) >= 0,
+        healthStartInterval: speaks("1.44"),
+        volumeSubpath: speaks("1.45"),
       });
       return { capabilities, engineIdentity: dockerEngineIdentity(info, dockerHost) };
     }),

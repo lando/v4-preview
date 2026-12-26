@@ -107,7 +107,14 @@ export type QuietVolumeExpected = PlannedVolumeLocation & {
 };
 
 export type QuietVolumeOccupant =
-  | { readonly kind: "none" }
+  | {
+      readonly kind: "none";
+      /**
+       * What a container of this app proved about the volume before it was removed, under the lock the
+       * caller still holds. Location and generation then identify it, even where its labels cannot.
+       */
+      readonly proven?: VolumeIdentity | undefined;
+    }
   | {
       readonly kind: "stopped-container";
       readonly containerId: string;
@@ -266,16 +273,29 @@ const observePlannedOwnerAndGeneration = Effect.fnUntraced(function* (input: {
   readonly adoptionReceipts?:
     | ((locator: VolumeLocator) => Effect.Effect<readonly AdoptionReceipt[], unknown>)
     | undefined;
+  readonly proven?: VolumeIdentity | undefined;
 }): Effect.fn.Return<
   | { readonly kind: "absent" }
   | { readonly kind: "matched"; readonly ref: VolumeRef; readonly identity: VolumeIdentity }
   | QuietVolumeRefusal
 > {
-  const { provider, plan, store, expected, adoptionReceipts } = input;
+  const { provider, plan, store, expected, adoptionReceipts, proven } = input;
   const ref: VolumeRef = { app: planDataId(plan), store: store.name, scope: store.scope };
   const located = yield* Effect.result(provider.locateVolume(ref));
   if (Result.isFailure(located)) return observationFailed("volume", located.failure);
   const locator = located.success;
+  const { identity } = locator;
+  if (
+    locator.presence === "present" &&
+    identity !== undefined &&
+    identity.generation === proven?.generation &&
+    identity.ownerRoot === proven.ownerRoot &&
+    [locator, identity, proven].every(
+      ({ nativeName, coordinationKey }) =>
+        nativeName === expected.nativeName && coordinationKey === expected.coordinationKey,
+    )
+  )
+    return { kind: "matched", ref, identity };
   let receipts: readonly AdoptionReceipt[] = [];
   if (
     locator.presence === "present" &&
@@ -313,7 +333,14 @@ const observeQuiet = Effect.fnUntraced(function* (
   const { provider, plan, service, store, expected, occupant, purpose, adoptionReceipts } = input;
   const volume =
     occupant.kind === "none"
-      ? yield* observePlannedOwnerAndGeneration({ provider, plan, store, expected, adoptionReceipts })
+      ? yield* observePlannedOwnerAndGeneration({
+          provider,
+          plan,
+          store,
+          expected,
+          adoptionReceipts,
+          proven: occupant.proven,
+        })
       : yield* observeBoundContainerVolume({
           provider,
           plan,
