@@ -7,6 +7,7 @@
  * list marker), so an open value reports the line start.
  */
 import { REDACTED } from "./redactor.ts";
+import { isDeclaration, isQuotedSymbol, isTokenCount } from "./secret-code.ts";
 import type { SecretConstruct } from "./secret-constructs.ts";
 import { isStructuralRun, keptSpan, maskedSpan, openQuotedConstruct } from "./secret-constructs.ts";
 import { type ClosedValue, isAssignmentStop, isBlank, readQuoted, readYamlScalar } from "./secret-lexeme.ts";
@@ -214,6 +215,9 @@ export const matchYaml = (
     YAML_TYPED_LITERAL.test(raw) ||
     isEmptyQuotedValue(raw) ||
     isQuotedOrBarePublishedDefault(raw) ||
+    isDeclaration(raw) ||
+    isQuotedSymbol(raw, text.charCodeAt(value.end)) ||
+    isTokenCount(name, raw) ||
     keepsReference(raw, text.charCodeAt(value.end), isAssignmentStop)
   )
     return keptSpan(prefixStart, value.end);

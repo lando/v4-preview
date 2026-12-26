@@ -4,6 +4,7 @@ import {
   HOST_PROXY_CREDENTIAL_ENV_NAMES,
   isPublicDefaultCredential,
   isSecretEnvName,
+  isTokenCountField,
   isUsableExactRedactionValue,
 } from "@lando/sdk/secrets";
 import type { ContainerSecrets } from "@lando/sdk/services";
@@ -58,6 +59,7 @@ export const maskedByName = ({
   return Object.entries(environment).flatMap(([name, held]) => {
     const value = Redacted.value(held);
     return isSecretEnvName(name) &&
+      !isTokenCountField(name, value) &&
       !explained.has(name) &&
       !isCertificatePath(name, value) &&
       !isPublicDefaultCredential(value) &&

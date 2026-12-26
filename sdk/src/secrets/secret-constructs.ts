@@ -16,6 +16,14 @@
 
 import { REDACTED } from "./redactor.ts";
 import {
+  isCodeValue,
+  isEmptyLiteral,
+  isOperator,
+  isQuotedSymbol,
+  isTokenCount,
+  quotedCallEnd,
+} from "./secret-code.ts";
+import {
   type ClosedValue,
   type EnclosingQuote,
   type OpenValue,
@@ -260,13 +268,16 @@ export interface OpenSecretConstruct {
   readonly maskReplacement?: string;
 }
 
-/** The construct as it stands once the text before it changed length by `offset`. */
-export const moveOpenConstruct = (open: OpenSecretConstruct, offset: number): OpenSecretConstruct => ({
+/** The construct in another form of its text, where the character at `index` stands at `moved(index)`. */
+export const moveOpenConstruct = (
+  open: OpenSecretConstruct,
+  moved: (index: number) => number,
+): OpenSecretConstruct => ({
   ...open,
-  start: open.start + offset,
-  valueStart: open.valueStart + offset,
-  ...(open.maskStart === undefined ? {} : { maskStart: open.maskStart + offset }),
-  ...(open.maskEnd === undefined ? {} : { maskEnd: open.maskEnd + offset }),
+  start: moved(open.start),
+  valueStart: moved(open.valueStart),
+  ...(open.maskStart === undefined ? {} : { maskStart: moved(open.maskStart) }),
+  ...(open.maskEnd === undefined ? {} : { maskEnd: moved(open.maskEnd) }),
 });
 
 /**
@@ -365,6 +376,7 @@ export const matchAssignment = (
   while (isBlank(text.charCodeAt(separator))) separator += 1;
   const separatorCode = text.charCodeAt(separator);
   if (separatorCode === EQUALS && isSecretFieldName(name)) {
+    if (isOperator(text, separator)) return undefined;
     let valueStart = separator + 1;
     while (isBlank(text.charCodeAt(valueStart))) valueStart += 1;
     const valueQuoteAt = valueStart + countBackslashes(text, valueStart);
@@ -387,6 +399,8 @@ export const matchAssignment = (
       if (
         isEmptyQuotedValue(raw) ||
         isQuotedOrBarePublishedDefault(raw) ||
+        isQuotedSymbol(raw, text.charCodeAt(quoted.end)) ||
+        isTokenCount(name, raw) ||
         keepsReference(raw, text.charCodeAt(quoted.end), isAssignmentStop)
       )
         return keptSpan(runStart, quoted.end);
@@ -397,10 +411,18 @@ export const matchAssignment = (
     const raw = text.slice(valueStart, value.end);
     if (
       isQuotedOrBarePublishedDefault(raw) ||
+      isEmptyLiteral(raw) ||
+      isTokenCount(name, raw) ||
       keepsReference(raw, text.charCodeAt(value.end), isAssignmentStop)
     )
       return keptSpan(runStart, value.end);
-    return maskedSpan(runStart, valueStart, value.end, REDACTED);
+    const isSpaced = separator > runEnd && valueStart > separator + 1;
+    if (isSpaced && isCodeValue(text, valueStart, value.end)) return undefined;
+    // A quote opened before the name could close inside the call.
+    const call =
+      isSpaced && !enclosingQuoteAt(context, runStart) ? quotedCallEnd(text, valueStart) : undefined;
+    const rest = call === undefined ? undefined : readUnquoted(text, call, isAssignmentStop);
+    return maskedSpan(runStart, valueStart, rest?.end ?? call ?? value.end, REDACTED);
   }
   if (separatorCode !== COLON || !isStructuralRun(name)) return undefined;
   let valueStart = separator + 1;
@@ -435,6 +457,7 @@ export const matchAssignment = (
   if (
     isEmptyQuotedValue(raw) ||
     isQuotedOrBarePublishedDefault(raw) ||
+    isQuotedSymbol(raw, terminator) ||
     keepsReference(raw, escapedSpace ? NEWLINE : terminator, isAssignmentStop)
   )
     return keptSpan(runStart, value.end);
@@ -486,6 +509,8 @@ export const matchMember = (
     MEMBER_TYPED_LITERAL.test(raw) ||
     isEmptyQuotedValue(raw) ||
     isQuotedOrBarePublishedDefault(raw) ||
+    isQuotedSymbol(raw, text.charCodeAt(value.end)) ||
+    isTokenCount(name, raw) ||
     keepsReference(raw, text.charCodeAt(value.end), isMemberStop)
   )
     return keptSpan(runStart, value.end);

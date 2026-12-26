@@ -6,6 +6,8 @@
  * result back to the escapes it came from, so only the masked bytes change.
  */
 
+import { SourceMap } from "./source-map.ts";
+
 const BACKSLASH = 92;
 const LOWER_U = 117;
 const LINE_BREAK = /[\r\n]/u;
@@ -44,9 +46,7 @@ const nextQuote = (text: string, from: number): number => {
 
 const decodeLiteral = (text: string, start: number, end: number): JsonLiteral | undefined => {
   const parts: string[] = [];
-  // One entry per escape: decoded units from `decodedAt[i]` on are written from `sourceAt[i]` on.
-  const decodedAt: number[] = [0];
-  const sourceAt: number[] = [start];
+  const map = new SourceMap(start);
   let length = 0;
   let cursor = start;
   for (let slash = text.indexOf("\\", start); slash !== -1 && slash < end; ) {
@@ -62,8 +62,8 @@ const decodeLiteral = (text: string, start: number, end: number): JsonLiteral | 
     }
     if (cursor > end) return undefined;
     parts.push(unit);
-    decodedAt.push(length, length + 1);
-    sourceAt.push(slash, cursor);
+    map.add(length, slash);
+    map.add(length + 1, cursor);
     length += 1;
     slash = text.indexOf("\\", cursor);
   }
@@ -72,16 +72,7 @@ const decodeLiteral = (text: string, start: number, end: number): JsonLiteral | 
     start,
     end,
     decoded: parts.join(""),
-    sourceOffset: (index) => {
-      let low = 0;
-      let high = decodedAt.length - 1;
-      while (low < high) {
-        const middle = (low + high + 1) >> 1;
-        if ((decodedAt[middle] ?? 0) <= index) low = middle;
-        else high = middle - 1;
-      }
-      return (sourceAt[low] ?? start) + index - (decodedAt[low] ?? 0);
-    },
+    sourceOffset: map.sourceOffset,
   };
 };
 

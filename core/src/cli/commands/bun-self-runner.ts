@@ -8,7 +8,7 @@ import {
 import { mapFailures } from "@lando/sdk/command-result";
 import { BunSelfReentryError, FileIoError, ProcessExecError, ProcessTimeoutError } from "@lando/sdk/errors";
 import type { NetworkTrustPlan } from "@lando/sdk/network-trust";
-import { isSecretEnvName } from "@lando/sdk/secrets";
+import { isSecretEnvName, isTokenCountField } from "@lando/sdk/secrets";
 import { type ProcessSpawnOptions, Renderer } from "@lando/sdk/services";
 import { DateTime, Effect, Stream } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
@@ -78,7 +78,7 @@ export const bunSelfRun = Effect.fn("BunSelfRunner.run")(function* (inputOptions
   if (service._tag === "Some")
     yield* service.value.registerValues(
       Object.entries(captured.explicitEnv)
-        .filter(([key]) => isSecretEnvName(key))
+        .filter(([key, value]) => isSecretEnvName(key) && !isTokenCountField(key, value))
         .map(([, value]) => value),
     );
   let redactor =

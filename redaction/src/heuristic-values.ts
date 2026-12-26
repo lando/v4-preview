@@ -1,9 +1,11 @@
 /** Values collected from secret-looking keys, minus published defaults and public credential identities. */
 import {
+  DEFAULT_SECRET_ENV_PREFIX,
   collectPublicCredentialValues,
   isPublicDefaultCredential,
   isSecretEnvName,
   isSecretStructuralName,
+  isTokenCountField,
   isUsableExactRedactionValue,
 } from "@lando/sdk/secrets";
 
@@ -36,12 +38,14 @@ const collectHeuristicValues = (
 
 type AcceptsEnvValue = (name: string, value: string) => boolean;
 
-/** `acceptsWithin` receives the outer variable's name and judges the entries of a JSON object it holds. */
+const isEnvSecret: AcceptsEnvValue = (name, value) =>
+  isSecretEnvName(name) && !isTokenCountField(name, value);
+
+/** `accepts` also judges the entries of a JSON object a variable holds, unless its name declares a secret. */
 const collectEnvValues = (
   env: Readonly<Record<string, string | undefined>> | undefined,
   publicValues: ReadonlySet<string> | undefined,
   accepts: AcceptsEnvValue,
-  acceptsWithin: (container: string) => AcceptsEnvValue,
 ): string[] => {
   const values = collectHeuristicValues(env, publicValues, accepts);
   // Discover exact values at collection time, not while scanning each output payload.
@@ -56,10 +60,9 @@ const collectEnvValues = (
     }
     if (typeof parsed === "object" && parsed !== null) {
       const entries: [string, unknown][] = Object.entries(parsed);
+      const within = name.startsWith(DEFAULT_SECRET_ENV_PREFIX) ? isSecretEnvName : accepts;
       if (entries.every(([, value]) => typeof value === "string")) {
-        values.push(
-          ...collectHeuristicValues(Object.fromEntries(entries), publicValues, acceptsWithin(name)),
-        );
+        values.push(...collectHeuristicValues(Object.fromEntries(entries), publicValues, within));
       }
     }
   }
@@ -70,10 +73,7 @@ const collectEnvValues = (
 export const collectSecretEnvValues = (
   env: Readonly<Record<string, string | undefined>> | undefined,
   publicValues?: ReadonlySet<string>,
-): string[] => collectEnvValues(env, publicValues, isSecretEnvName, () => isSecretEnvName);
-
-/** The built-in secret store reads variables with this prefix, so naming one declares its value a secret. */
-export const DEFAULT_SECRET_ENV_PREFIX = "LANDO_SECRET_";
+): string[] => collectEnvValues(env, publicValues, isEnvSecret);
 
 const PLAIN_WORD = /^(?:[a-z]+|[A-Z]+|[A-Z][a-z]+)$/u;
 
@@ -86,7 +86,7 @@ export const looksLikeCredential = (value: string): boolean => {
 };
 
 const isHostSecret: AcceptsEnvValue = (name, value) =>
-  isSecretEnvName(name) && (name.startsWith(DEFAULT_SECRET_ENV_PREFIX) || looksLikeCredential(value));
+  isEnvSecret(name, value) && (name.startsWith(DEFAULT_SECRET_ENV_PREFIX) || looksLikeCredential(value));
 
 /**
  * For the host shell, where a secret-looking name is only a guess: `DB_PASSWORD=root` or `APP_SECRET=true`
@@ -94,12 +94,14 @@ const isHostSecret: AcceptsEnvValue = (name, value) =>
  */
 export const collectHostSecretEnvValues = (
   env: Readonly<Record<string, string | undefined>> | undefined,
-): string[] =>
-  collectEnvValues(env, undefined, isHostSecret, (container) =>
-    container.startsWith(DEFAULT_SECRET_ENV_PREFIX) ? isSecretEnvName : isHostSecret,
-  );
+): string[] => collectEnvValues(env, undefined, isHostSecret);
 
 export const collectSecretStructuralValues = (
   fields: Record<string, string | undefined> | undefined,
   publicValues?: ReadonlySet<string>,
-): string[] => collectHeuristicValues(fields, publicValues, isSecretStructuralName);
+): string[] =>
+  collectHeuristicValues(
+    fields,
+    publicValues,
+    (name, value) => isSecretStructuralName(name) && !isTokenCountField(name, value),
+  );

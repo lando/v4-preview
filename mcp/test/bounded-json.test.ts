@@ -119,6 +119,36 @@ describe("bounded MCP JSON", () => {
     expect(encoded).not.toContain("different-secret");
   });
 
+  test("keeps a count of tokens and masks a number under any other secret name", async () => {
+    // Given
+    const value = { total_tokens: 1234, max_tokens: "4096", access_token: 1234 };
+
+    // When
+    const redacted = await Effect.runPromise(
+      redactBoundedJsonValue(value, createRedactor("secrets"), "usage payload"),
+    );
+
+    // Then
+    expect(redacted).toEqual({
+      total_tokens: 1234,
+      max_tokens: "4096",
+      access_token: "[redacted]",
+    });
+  });
+
+  test("masks a registered number even where it is a count of tokens", async () => {
+    // Given
+    const redactor = createRedactor("secrets", { values: ["128000"] });
+
+    // When
+    const redacted = await Effect.runPromise(
+      redactBoundedJsonValue({ max_tokens: 128000, total_tokens: 7 }, redactor, "usage payload"),
+    );
+
+    // Then
+    expect(redacted).toEqual({ max_tokens: "[redacted]", total_tokens: 7 });
+  });
+
   test("charges omitted properties against the aggregate traversal budget", async () => {
     // Given
     const omittedKey = "x".repeat(MAX_OUTBOUND_QUEUED_BYTES + 1);
