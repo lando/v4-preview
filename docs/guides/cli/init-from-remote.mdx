@@ -186,10 +186,16 @@ a clone.
       <Verify errorTag="RecipePromptValidationError" expect={{ regex: "Enter a Drupal version as major or major\\.minor, such as 11 or 11\\.4\\." }} />
     </Step>
   </Scenario>
-  <Scenario id="composer-follows-php-answer" render={false} reason="Recipe init still checks the Composer answer against the PHP answer">
+  <Scenario id="composer-follows-php-answer" render={false} reason="Recipe init enforces declarative option constraints across PHP, Composer, and Drupal answers">
     <Step name="reject-incompatible-composer">
       <Run command="lando init --recipe lamp --name=demo --answer=php=8.5 --answer=composer=2.7.7 --yes --no-interactive --format=json" expectExit={1} />
       <Verify errorTag="PromptValidationError" expect={{ regex: "cannot run on PHP 8\\.5" }} />
+    </Step>
+    <Step name="promote-and-reject-drupal-constraints">
+      <Run command="lando init --recipe drupal --name=drupal-bad --answer=drupal=12 --answer=php=8.4 --yes --no-interactive --format=json" expectExit={1} />
+      <Verify errorTag="PromptValidationError" expect={{ regex: "Drupal 12 needs PHP 8\\.5 or newer\\." }} />
+      <Run command="lando init --recipe drupal --name=drupal-ok --answer=drupal=12 --yes --no-interactive" />
+      <Verify file="drupal-ok/.lando.yml" expect={{ regex: 'php: "8\\.5"' }} />
     </Step>
   </Scenario>
 </Guide>

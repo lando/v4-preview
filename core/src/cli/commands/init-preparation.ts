@@ -130,6 +130,7 @@ const resolveInitInteraction = Effect.fnUntraced(function* () {
 type InternalPromptBatchOptions = PromptBatchOptions & {
   readonly chrome?: ReturnType<typeof chromeForInitNamePrompt>;
   readonly header?: string;
+  readonly initialResolved?: PromptAnswers;
 };
 
 export interface PreparedInitApp {
@@ -182,7 +183,7 @@ export const prepareInitApp = Effect.fn("InitApp.prepare")(function* (
   );
   const presetAnswers = yield* composeAnswers(options, prompts);
   yield* refuseReservedAppName(presetAnswers[APP_NAME_PROMPT], directory, options.userDataRoot);
-  yield* Effect.try({
+  const typedPreset = yield* Effect.try({
     try: () =>
       typedInitAnswers(
         manifest.snapshot.optionTypes,
@@ -191,6 +192,17 @@ export const prepareInitApp = Effect.fn("InitApp.prepare")(function* (
       ),
     catch: (cause) => cause,
   });
+  const promptNames = new Set(prompts.map(({ name }) => name));
+  const initialResolved: Record<string, PromptAnswers[string]> = {};
+  for (const name of Object.keys(manifest.snapshot.optionTypes)) {
+    if (promptNames.has(name)) continue;
+    if (Object.hasOwn(typedPreset, name) && typedPreset[name] !== undefined) {
+      initialResolved[name] = typedPreset[name];
+    } else if (Object.hasOwn(manifest.snapshot.defaults, name)) {
+      const value = manifest.snapshot.defaults[name];
+      if (value !== undefined) initialResolved[name] = value;
+    }
+  }
   const reviewEligible =
     options.yes !== true &&
     options.nonInteractive !== true &&
@@ -203,6 +215,7 @@ export const prepareInitApp = Effect.fn("InitApp.prepare")(function* (
     interactive: options.nonInteractive !== true,
     chrome: chromeForInitNamePrompt({ appRoot: options.destination ?? cwd }),
     header: manifest.title,
+    ...(Object.keys(initialResolved).length === 0 ? {} : { initialResolved }),
   } satisfies InternalPromptBatchOptions;
   const prompted = yield* Effect.scoped(interaction.promptAll(prompts, promptOptions));
   const collected = { ...presetAnswers, ...prompted };

@@ -198,4 +198,74 @@ describe("lando init — answers and prompting", () => {
       expect(transcript).toContain("App name must be lowercase kebab-case.");
     });
   });
+
+  test("enforces constraints referencing earlier promptless required and optional options", async () => {
+    await withTempCwd(async (dir) => {
+      const recipeDir = join(dir, "promptless-ref");
+      await Bun.write(
+        join(recipeDir, "recipe.yml"),
+        [
+          "id: promptless-ref",
+          "title: Promptless Ref",
+          "description: Constrained option depends on earlier promptless options.",
+          "version: 1.0.0",
+          "options:",
+          "  major:",
+          "    type:",
+          "      kind: enum",
+          '      values: ["11", "12"]',
+          '    default: "11"',
+          "  strict:",
+          "    type:",
+          "      kind: optional",
+          "      inner:",
+          "        kind: boolean",
+          "    default: false",
+          "  php:",
+          "    type:",
+          "      kind: enum",
+          '      values: ["8.4", "8.5"]',
+          '    default: "8.4"',
+          "    constraints:",
+          "      - when: '{{ or(eq(options.major, \"12\"), default(options.strict, false)) }}'",
+          '        exclude: ["8.4"]',
+          '        message: "Requires PHP 8.5."',
+          "    prompt:",
+          "      message: PHP version",
+          "config:",
+          "  runtime: 4",
+          "  services:",
+          "    appserver:",
+          '      type: "php:{{ recipe.php }}"',
+          "",
+        ].join("\n"),
+      );
+
+      const promoted = await runCli(
+        ["init", "app-major", `--recipe=${recipeDir}`, "--yes", "--no-interactive", "--answer=major=12"],
+        dir,
+      );
+      expect(promoted.exitCode, promoted.stderr).toBe(0);
+      expect(await Bun.file(join(dir, "app-major", ".lando.yml")).text()).toContain('php: "8.5"');
+
+      const rejected = await runCli(
+        [
+          "init",
+          "app-strict",
+          `--recipe=${recipeDir}`,
+          "--yes",
+          "--no-interactive",
+          "--format=json",
+          "--answer=strict=true",
+          "--answer=php=8.4",
+        ],
+        dir,
+      );
+      expect(rejected.exitCode).toBe(1);
+      expect(JSON.parse(rejected.stdout)).toMatchObject({
+        ok: false,
+        error: { _tag: "PromptValidationError", issue: "Requires PHP 8.5." },
+      });
+    });
+  });
 });

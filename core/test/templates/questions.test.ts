@@ -3,10 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RedactionService } from "@lando/redaction/service";
 import { compileTemplateSource } from "@lando/scaffold/template";
-import type { PromptAnswer, PromptSpec } from "@lando/sdk/schema";
+import { type PromptAnswer, type PromptSpec, TemplateQuestion } from "@lando/sdk/schema";
 import { InteractionService } from "@lando/sdk/services";
-import { Effect, Redacted, Result } from "effect";
+import { Effect, Redacted, Result, Schema } from "effect";
 import type { LoadedTemplate } from "../../src/cli/templates/files.ts";
+import { recipeQuestions, resolveTemplateRecipe } from "../../src/cli/templates/lando-recipe.ts";
 import { describeTemplateQuestions, resolveTemplatePrompts } from "../../src/cli/templates/questions.ts";
 import { makeInteractionService } from "../../src/interaction/service.ts";
 import { makeTestSecretStore } from "../../src/testing/secret-store.ts";
@@ -452,4 +453,76 @@ test("only a question named like a lando create flag loses its own flag", async 
     describeTemplateQuestions({ kind: "bundled", source, directories: new Map() }),
   );
   expect(questions.map(({ flag }) => flag)).toEqual(["abort", "keep-failed", undefined, undefined]);
+});
+
+test("wrapped recipe templates preserve option constraints and narrow statically mapped recipe options", async () => {
+  const compiled = await Effect.runPromise(resolveTemplateRecipe("drupal", tmpdir()));
+  const unmappedQuestions = await Effect.runPromise(recipeQuestions(compiled, { recipe: "drupal" }, []));
+  const phpQuestion = unmappedQuestions.find(({ name }) => name === "php");
+  expect(phpQuestion?.constraints?.length).toBeGreaterThan(0);
+
+  const template: LoadedTemplate = {
+    kind: "bundled",
+    source: {
+      ...Result.getOrThrow(
+        compileTemplateSource(
+          "id: drupal-wrapper\ntitle: Drupal Wrapper\ndescription: Wraps drupal recipe\nversion: 1.0.0\n",
+          false,
+          "bundled",
+        ),
+      ),
+      questions: unmappedQuestions,
+      valueBatches: Array.from({ length: unmappedQuestions.length + 1 }, () => new Map()),
+    },
+    directories: new Map(),
+  };
+  const runTemplate = (explicit: Readonly<Record<string, PromptAnswer>>) =>
+    Effect.runPromise(
+      resolveTemplatePrompts(
+        template,
+        {
+          host: { os: process.platform, arch: process.arch },
+          template: { id: template.source.id, version: template.source.version },
+          mode: "new",
+          instance: "wrapped-drupal",
+          destination: { path: tmpdir(), name: "wrapped-drupal" },
+          project: {},
+        },
+        { explicit, mode: "non-interactive", yes: true, preview: false },
+      ).pipe(
+        Effect.provideService(InteractionService, makeInteractionService()),
+        Effect.provide([makeTestSecretStore().layer, RedactionService.layer]),
+        Effect.scoped,
+        Effect.result,
+      ),
+    );
+
+  const promoted = Result.getOrThrow(await runTemplate({ drupal: "12" }));
+  expect(promoted.root.scopes?.answers).toMatchObject({ drupal: "12", php: "8.5" });
+
+  const rejected = Result.getOrThrow(Result.flip(await runTemplate({ drupal: "12", php: "8.4" })));
+  expect(rejected).toMatchObject({
+    _tag: "PromptValidationError",
+    promptName: "php",
+    issue: expect.stringContaining("Drupal 12 needs PHP 8.5 or newer."),
+  });
+
+  const mappedQuestions = await Effect.runPromise(
+    recipeQuestions(compiled, { recipe: "drupal", options: { drupal: "12" } }, []),
+  );
+  expect(mappedQuestions.find(({ name }) => name === "php")).toMatchObject({
+    default: "8.5",
+    choices: ["8.5", "8.6"],
+  });
+  expect(mappedQuestions.find(({ name }) => name === "database")?.choices).not.toContain("postgres:16");
+  expect(mappedQuestions.find(({ name }) => name === "composer")?.constraints?.length).toBe(1);
+
+  expect(() =>
+    Schema.decodeUnknownSync(TemplateQuestion)({
+      name: "apiKey",
+      type: "secret",
+      message: "API key",
+      constraints: [{ when: "{{ true }}", exclude: ["x"] }],
+    }),
+  ).toThrow();
 });

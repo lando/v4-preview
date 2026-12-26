@@ -803,6 +803,32 @@ yield* Effect.promise(async () => {
 }`} />
     </Step>
   </Scenario>
+  <Scenario id="wrapped-recipe-constraints" render={false} reason="Templates wrapping a recipe enforce its option constraints, promoting defaults and rejecting incompatible answers">
+    <Step name="create-with-wrapped-drupal-recipe">
+      <Run runtime="library" displayCode="lando create ./drupal-starter my-site --answer drupal=12 --yes" code={`{
+const starter = join(context.testDir, "drupal-starter");
+yield* Effect.promise(() => Bun.write(join(starter, "template.yml"), [
+  "id: drupal-starter",
+  "title: Drupal Starter",
+  "description: Wraps the bundled drupal recipe.",
+  "version: 1.0.0",
+  "lando:",
+  "  recipe: drupal",
+  "",
+].join("\n")));
+const rejected = yield* context.runCli("lando create ./drupal-starter bad-site --answer drupal=12 --answer php=8.4 --yes --format=json");
+expect(rejected.exitCode).toBe(1);
+expect(JSON.parse(rejected.stdout).error).toMatchObject({
+  _tag: "PromptValidationError",
+  issue: expect.stringContaining("Drupal 12 needs PHP 8.5 or newer."),
+});
+const created = yield* context.runCli("lando create ./drupal-starter good-site --answer drupal=12 --yes");
+expect(created.exitCode, created.stderr).toBe(0);
+const landofile = yield* Effect.promise(() => Bun.file(join(context.testDir, "good-site", ".lando.yml")).text());
+expect(landofile).toContain('php: "8.5"');
+}`} />
+    </Step>
+  </Scenario>
 </Guide>
 
 Each check must return true or false. Use declared answers and `values`, `instance`, the project and pure expression helpers, not answers skipped by a question’s `when` condition. Lando reports the first false check’s message as written, followed by its `remediation` when you set one.

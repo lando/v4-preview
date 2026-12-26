@@ -41,6 +41,8 @@ export interface CollectPromptsOptions {
   readonly context?: ReadonlyArray<PromptStepSummaryItem>;
   /** Mark `confirm` prompts in this batch as contextual confirmations (`mode: "confirm"`). */
   readonly contextualConfirm?: boolean;
+  /** Earlier non-prompt option answers already resolved before this batch runs. */
+  readonly initialResolved?: Readonly<Record<string, PromptAnswer>>;
 }
 
 const promptMode = (prompt: RecipePrompt, contextualConfirm: boolean | undefined): PromptDriverMode => {
@@ -180,7 +182,7 @@ export const collectPrompts = async (options: CollectPromptsOptions): Promise<Pr
           },
         };
 
-  const resolved = new Map<string, PromptAnswer>();
+  const resolved = new Map<string, PromptAnswer>(Object.entries(options.initialResolved ?? {}));
   const visitedOrder: number[] = [];
   const previousSeeds = new Map<string, string | undefined>();
   const summaryByIndex = new Map<number, PromptStepSummaryItem>();
@@ -197,6 +199,9 @@ export const collectPrompts = async (options: CollectPromptsOptions): Promise<Pr
           "No choices remain compatible with earlier answers.",
           "Choose a different earlier option.",
         );
+      }
+      if (evaluated.kind === "invalid") {
+        throw validationFail(prompt, evaluated.message, "Fix the recipe option constraint condition.");
       }
       const { prompt: effectivePrompt, excluded } = evaluated;
       if (supplied === undefined && canOmitAnswer(effectivePrompt) && (yes || !interactive)) {
@@ -285,7 +290,11 @@ export const collectPrompts = async (options: CollectPromptsOptions): Promise<Pr
   } finally {
     await closeSession();
   }
-  return Object.fromEntries(resolved);
+  const initialNames = new Set(Object.keys(options.initialResolved ?? {}));
+  const promptNames = new Set(prompts.map(({ name }) => name));
+  return Object.fromEntries(
+    [...resolved.entries()].filter(([name]) => promptNames.has(name) || !initialNames.has(name)),
+  );
 };
 
 export const parseAnswerFlags = (raw: ReadonlyArray<string>): Record<string, string> => {

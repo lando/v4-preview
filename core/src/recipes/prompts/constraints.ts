@@ -1,6 +1,7 @@
 import {
   evaluateExpressionEither,
   evaluateTemplateEither,
+  expressionScopeMembers,
   parseExpressionEither,
 } from "@lando/sdk/expressions";
 import type { PromptAnswer, RecipePrompt, RecipePromptChoice } from "@lando/sdk/schema";
@@ -20,18 +21,54 @@ const isChoiceArray = (value: PromptAnswer): value is readonly ChoiceScalar[] =>
 const choiceValue = (choice: RecipePromptChoice): ChoiceScalar =>
   typeof choice === "object" ? choice.value : choice;
 
-const evaluateCondition = (when: string, options: Readonly<Record<string, PromptAnswer>>): boolean => {
+type ConditionOutcome =
+  | { readonly ok: true; readonly value: boolean }
+  | { readonly ok: false; readonly message: string };
+
+const evaluateCondition = (
+  when: string,
+  options: Readonly<Record<string, PromptAnswer>>,
+): ConditionOutcome => {
   const source = when.includes("{{") ? when : `{{ ${when} }}`;
   const parsed = parseExpressionEither(source, { filePath: "recipe:option-constraint" });
-  if (Result.isFailure(parsed)) return false;
+  if (Result.isFailure(parsed)) return { ok: false, message: "Invalid option constraint condition." };
   const [segment, ...rest] = parsed.success.segments;
-  if (segment?.kind !== "InterpolationSegment" || rest.length > 0) return false;
+  if (segment?.kind !== "InterpolationSegment" || rest.length > 0) {
+    return { ok: false, message: "Invalid option constraint condition." };
+  }
   const evaluated = evaluateExpressionEither(
     segment.expression,
     { options },
     { budget: CONSTRAINT_EVAL_BUDGET },
   );
-  return Result.isSuccess(evaluated) && evaluated.success === true;
+  if (Result.isFailure(evaluated)) {
+    return { ok: false, message: "Option constraint condition failed to evaluate." };
+  }
+  if (typeof evaluated.success !== "boolean") {
+    return { ok: false, message: "Option constraint condition must resolve to a boolean." };
+  }
+  return { ok: true, value: evaluated.success };
+};
+
+export const constraintRuleReferencedOptions = (when: string): ReadonlySet<string> => {
+  const referenced = new Set<string>();
+  const source = when.includes("{{") ? when : `{{ ${when} }}`;
+  const parsed = parseExpressionEither(source, { filePath: "recipe:option-constraint" });
+  if (Result.isFailure(parsed)) return referenced;
+  const [segment] = parsed.success.segments;
+  if (segment?.kind !== "InterpolationSegment") return referenced;
+  for (const name of expressionScopeMembers(segment.expression, "options").members) referenced.add(name);
+  return referenced;
+};
+
+export const constraintReferencedOptions = (
+  prompt: Pick<RecipePrompt, "constraints">,
+): ReadonlySet<string> => {
+  const referenced = new Set<string>();
+  for (const rule of prompt.constraints ?? []) {
+    for (const name of constraintRuleReferencedOptions(rule.when)) referenced.add(name);
+  }
+  return referenced;
 };
 
 const renderMessage = (
@@ -51,6 +88,7 @@ const renderMessage = (
 
 export type EvaluatedPromptConstraints =
   | { readonly kind: "empty" }
+  | { readonly kind: "invalid"; readonly message: string }
   | {
       readonly kind: "ok";
       readonly prompt: RecipePrompt;
@@ -66,7 +104,9 @@ export const evaluatePromptConstraints = (
   }
   const excluded = new Map<ChoiceScalar, string>();
   for (const rule of prompt.constraints) {
-    if (!evaluateCondition(rule.when, resolved)) continue;
+    const outcome = evaluateCondition(rule.when, resolved);
+    if (!outcome.ok) return { kind: "invalid", message: outcome.message };
+    if (!outcome.value) continue;
     for (const value of rule.exclude) {
       if (!excluded.has(value)) excluded.set(value, renderMessage(rule.message, value, resolved));
     }

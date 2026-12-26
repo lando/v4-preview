@@ -507,6 +507,31 @@ test.each([
     path: ["options", "composer", "constraints", 0, "exclude", 1],
   },
   {
+    label: "rejects empty constraints array on non-enumerated option",
+    options: {
+      webroot: {
+        type: { kind: "string" },
+        default: "web",
+        prompt: { message: "Webroot" },
+        constraints: [],
+      },
+    },
+    reason: "option-descriptor",
+    path: ["options", "webroot", "constraints"],
+  },
+  {
+    label: "rejects empty constraints array without prompt declaration",
+    options: {
+      php: {
+        type: { kind: "enum", values: ["8.4", "8.5"] },
+        default: "8.4",
+        constraints: [],
+      },
+    },
+    reason: "option-descriptor",
+    path: ["options", "php", "constraints"],
+  },
+  {
     label: "rejects rule that excludes every choice",
     options: {
       php: { type: { kind: "enum", values: ["8.4", "8.5"] }, default: "8.4", prompt: { message: "PHP" } },

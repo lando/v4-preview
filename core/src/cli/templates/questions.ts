@@ -27,6 +27,7 @@ import { isPlainRecord } from "@lando/sdk/landofile";
 import {
   ConfigTranslateSecretReference,
   PromptAnswer,
+  type PromptBatchOptions,
   PromptChoice,
   type PromptMode,
   type PromptSpec,
@@ -445,6 +446,10 @@ const resolvePrompts = Effect.fnUntraced(function* (
   });
   // Consecutive questions that read no earlier answer share one prompt call, so back navigation spans them.
   let batch: PendingPrompt[] = [];
+  const withPriorAnswers = (batchOptions: PromptBatchOptions): PromptBatchOptions =>
+    Object.keys(answers).length === 0
+      ? batchOptions
+      : ({ ...batchOptions, initialResolved: { ...answers } } as PromptBatchOptions);
   const flush = Effect.fnUntraced(function* () {
     const pending = batch;
     batch = [];
@@ -452,7 +457,12 @@ const resolvePrompts = Effect.fnUntraced(function* (
     const result = yield* interaction
       .promptAll(
         pending.map(({ spec }) => spec),
-        { mode: input.mode, yes: input.yes, answers: stringExplicit, cwd: base.destination.path },
+        withPriorAnswers({
+          mode: input.mode,
+          yes: input.yes,
+          answers: stringExplicit,
+          cwd: base.destination.path,
+        }),
       )
       .pipe(promptFailure(pending));
     yield* record(pending, result);
@@ -515,6 +525,7 @@ const resolvePrompts = Effect.fnUntraced(function* (
     const independent =
       when === undefined &&
       choicesFrom === undefined &&
+      (prefix === undefined || question.constraints === undefined) &&
       question.type !== "editor" &&
       mapping === undefined &&
       typedExplicit === undefined &&
@@ -628,12 +639,15 @@ const resolvePrompts = Effect.fnUntraced(function* (
       origin: usingMapping ? "mapped" : ask ? "input" : "skipped",
     };
     const result = yield* interaction
-      .promptAll([pending.spec], {
-        mode: acceptingInput ? input.mode : "non-interactive",
-        yes: canOfferEditor ? false : input.yes,
-        answers: acceptingInput ? stringExplicit : {},
-        cwd: useEditor ? (input.editorCwd ?? base.destination.path) : base.destination.path,
-      })
+      .promptAll(
+        [pending.spec],
+        withPriorAnswers({
+          mode: acceptingInput ? input.mode : "non-interactive",
+          yes: canOfferEditor ? false : input.yes,
+          answers: acceptingInput ? stringExplicit : {},
+          cwd: useEditor ? (input.editorCwd ?? base.destination.path) : base.destination.path,
+        }),
+      )
       .pipe(promptFailure([pending]));
     yield* record([pending], result);
   }

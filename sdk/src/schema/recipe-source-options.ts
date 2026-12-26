@@ -238,7 +238,7 @@ export const compileSourceOptions = (
         ),
       );
     const optionConstraintIssues =
-      option.constraints !== undefined && option.constraints.length > 0
+      option.constraints !== undefined
         ? constraintIssues(
             source,
             name,

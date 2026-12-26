@@ -298,6 +298,19 @@ service, site sync, and tooling. They do not download Drupal:
     </Step>
   </Scenario>
 
+  <Scenario id="contrib-drupal-12-constraints" render={false} reason="Drupal contrib init promotes PHP to 8.5 for Drupal 12 and rejects incompatible PHP or PostgreSQL answers">
+    <Step name="promote-default-php">
+      <Run command="lando init --recipe drupal-contrib --name=contrib-d12-auto --yes --answer=project=example --answer=drupal=12" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.5\"" } }} />
+    </Step>
+    <Step name="reject-incompatible-answers">
+      <Run command="lando init --recipe drupal-contrib --name=contrib-d12-bad-php --yes --answer=project=example --answer=drupal=12 --answer=php=8.4 --format=json" expectExit={1} />
+      <Verify errorTag="PromptValidationError" expect={{ regex: "Drupal 12 needs PHP 8\\.5 or newer\\." }} />
+      <Run command="lando init --recipe drupal-contrib --name=contrib-d12-bad-pg --yes --answer=project=example --answer=drupal=12.1 --answer=database=postgres:16 --format=json" expectExit={1} />
+      <Verify errorTag="PromptValidationError" expect={{ regex: "Drupal 12 needs PostgreSQL 18 or newer\\." }} />
+    </Step>
+  </Scenario>
+
   <Scenario id="extension-journey" layer="e2e" timeout={1500000} render={false} reason="Exercise tests, linters, site install, and dependency sync on Drupal 11.4, then move the same site to PHP 8.5 and Drupal 12">
     <Step name="init">
       <UseFixture name="example-module" />

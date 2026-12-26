@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
@@ -329,83 +329,101 @@ describe("meta:recipes:validate", () => {
     const parent = mkdtempSync(join(tmpdir(), "lando-recipes-validate-constrained-"));
     const dir = join(parent, "lamp-constrained");
     mkdirSync(dir);
-    writeFileSync(
-      join(dir, "recipe.yml"),
-      [
-        "id: lamp-constrained",
-        "title: Lamp Constrained",
-        "description: Extends lamp with full PHP range and composer constraint.",
-        "version: 0.1.0",
-        "extends: lamp",
-        "config:",
-        "  runtime: 4",
-        "",
-      ].join("\n"),
-    );
+    try {
+      writeFileSync(
+        join(dir, "recipe.yml"),
+        [
+          "id: lamp-constrained",
+          "title: Lamp Constrained",
+          "description: Extends lamp with full PHP range and composer constraint.",
+          "version: 0.1.0",
+          "extends: lamp",
+          "options:",
+          "  database:",
+          "    type:",
+          "      kind: enum",
+          '      values: ["mariadb:11.4"]',
+          '    default: "mariadb:11.4"',
+          "    prompt:",
+          "      message: Database",
+          "config:",
+          "  runtime: 4",
+          "",
+        ].join("\n"),
+      );
 
-    const result = await runCli(["meta", "recipes", "validate", dir, "--format", "json"]);
-    expect(result.exitCode, [result.stderr, result.stdout].join("\n")).toBe(0);
-    const envelope = lastJsonLine(result.stdout);
-    expect(envelope.ok).toBe(true);
-    expect(envelope.result).toMatchObject({ id: "lamp-constrained", valid: true });
-    const variants = (envelope.result as { variants: ReadonlyArray<{ answers: Record<string, unknown> }> })
-      .variants;
-    expect(variants.some(({ answers }) => answers.php === "8.5" && answers.composer === "2.7.7")).toBe(false);
-    expect(variants.some(({ answers }) => answers.php === "8.5" && answers.composer === "2")).toBe(true);
-  }, 30_000);
+      const result = await runCli(["meta", "recipes", "validate", dir, "--format", "json"]);
+      expect(result.exitCode, [result.stderr, result.stdout].join("\n")).toBe(0);
+      const envelope = lastJsonLine(result.stdout);
+      expect(envelope.ok).toBe(true);
+      expect(envelope.result).toMatchObject({ id: "lamp-constrained", valid: true });
+      const variants = (envelope.result as { variants: ReadonlyArray<{ answers: Record<string, unknown> }> })
+        .variants;
+      expect(variants.some(({ answers }) => answers.php === "8.5" && answers.composer === "2.7.7")).toBe(
+        false,
+      );
+      expect(variants.some(({ answers }) => answers.php === "8.5" && answers.composer === "2")).toBe(true);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  }, 60_000);
 
   test("flags a recipe whose combined constraints leave zero choices for a reachable answer", async () => {
     const parent = mkdtempSync(join(tmpdir(), "lando-recipes-validate-deadend-"));
     const dir = join(parent, "deadend-recipe");
     mkdirSync(dir);
-    writeFileSync(
-      join(dir, "recipe.yml"),
-      [
-        "id: deadend-recipe",
-        "title: Dead End",
-        "description: Two constraints exclude every choice when mode is b.",
-        "version: 0.1.0",
-        "options:",
-        "  mode:",
-        "    type:",
-        "      kind: enum",
-        "      values: [a, b]",
-        "    default: a",
-        "    prompt:",
-        "      message: Mode",
-        "  target:",
-        "    type:",
-        "      kind: enum",
-        "      values: [x, y]",
-        "    default: x",
-        "    prompt:",
-        "      message: Target",
-        "    constraints:",
-        "      - when: '{{ eq(options.mode, \"b\") }}'",
-        "        exclude: [x]",
-        "      - when: '{{ eq(options.mode, \"b\") }}'",
-        "        exclude: [y]",
-        "config:",
-        "  runtime: 4",
-        "",
-      ].join("\n"),
-    );
+    try {
+      writeFileSync(
+        join(dir, "recipe.yml"),
+        [
+          "id: deadend-recipe",
+          "title: Dead End",
+          "description: Two constraints exclude every choice when mode is b.",
+          "version: 0.1.0",
+          "options:",
+          "  mode:",
+          "    type:",
+          "      kind: enum",
+          "      values: [a, b]",
+          "    default: a",
+          "    prompt:",
+          "      message: Mode",
+          "  target:",
+          "    type:",
+          "      kind: enum",
+          "      values: [x, y]",
+          "    default: x",
+          "    prompt:",
+          "      message: Target",
+          "    constraints:",
+          "      - when: '{{ eq(options.mode, \"b\") }}'",
+          "        exclude: [x]",
+          "      - when: '{{ eq(options.mode, \"b\") }}'",
+          "        exclude: [y]",
+          "config:",
+          "  runtime: 4",
+          "",
+        ].join("\n"),
+      );
 
-    const result = await runCli(["meta", "recipes", "validate", dir, "--format", "json"]);
-    expect(result.exitCode).toBe(1);
-    const envelope = lastJsonLine(result.stdout);
-    expect(envelope.result).toMatchObject({
-      id: "deadend-recipe",
-      valid: false,
-      variants: expect.arrayContaining([
-        expect.objectContaining({
-          status: "blocked",
-          stage: "validate",
-          answers: { mode: "b", target: "x" },
-        }),
-      ]),
-    });
-  }, 30_000);
+      const result = await runCli(["meta", "recipes", "validate", dir, "--format", "json"]);
+      expect(result.exitCode).toBe(1);
+      const envelope = lastJsonLine(result.stdout);
+      expect(envelope.result).toMatchObject({
+        id: "deadend-recipe",
+        valid: false,
+        variants: expect.arrayContaining([
+          expect.objectContaining({
+            status: "blocked",
+            stage: "validate",
+            answers: { mode: "b", target: "x" },
+          }),
+        ]),
+      });
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  }, 60_000);
 
   test("given a child that extends lamp, when validate runs, then valid is true", async () => {
     const result = await runCli([

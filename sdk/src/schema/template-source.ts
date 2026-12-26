@@ -23,7 +23,7 @@ const fileMode = Schema.String.annotate({
 }).check(Schema.isPattern(/^0[4-7][0-7]{2}$/u, { message: fileModeMessage }));
 
 const { exists: _, ...validationFields } = PromptValidate.fields;
-const secretQuestionRefuses = ["default", "choices", "choicesFrom", "flag"] as const;
+const secretQuestionRefuses = ["default", "choices", "choicesFrom", "constraints", "flag"] as const;
 
 export const TemplateQuestion = Schema.Struct({
   name: identifier.annotate({ description: "Unique answer name." }),
@@ -44,6 +44,7 @@ export const TemplateQuestion = Schema.Struct({
   default: PromptSpec.fields.default,
   validate: Schema.optionalKey(Schema.Struct(validationFields)),
   choices: PromptSpec.fields.choices,
+  constraints: PromptSpec.fields.constraints,
   when: Schema.optionalKey(
     text.annotate({ description: "Condition expression over available answers and values." }),
   ),

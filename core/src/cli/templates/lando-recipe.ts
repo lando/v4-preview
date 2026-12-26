@@ -2,15 +2,24 @@ import { join } from "node:path";
 import { type TemplateScopes, evaluate, invalidManifest } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
 import { TemplatePolicyError } from "@lando/sdk/errors";
-import { TemplateQuestion, type TemplateSource } from "@lando/sdk/schema";
+import {
+  PromptAnswer,
+  type PromptChoiceConstraint,
+  TemplateQuestion,
+  type TemplateSource,
+} from "@lando/sdk/schema";
 import { emitYamlDocument } from "@lando/sdk/yaml";
 import { Effect, Schema } from "effect";
 import { compileResolvedRecipe } from "../../recipes/compiled-source";
 import { prepareRecipeInit } from "../../recipes/prepared-init";
+import {
+  constraintRuleReferencedOptions,
+  evaluatePromptConstraints,
+} from "../../recipes/prompts/constraints";
 import { resolveRecipeSource } from "../../recipes/resolved-source";
 import { resolveRecipeRef } from "../../recipes/source";
 import { recipeTsConsent } from "../../recipes/ts-consent";
-import { initOptionPrompts, typedInitAnswers } from "../commands/init-option-answers";
+import { checkedOption, initOptionPrompts, typedInitAnswers } from "../commands/init-option-answers";
 import { loadRecipeEncoder } from "../commands/init-preparation";
 
 type LandoPart = NonNullable<TemplateSource["lando"]>;
@@ -58,6 +67,23 @@ export const recipeQuestions = Effect.fnUntraced(function* (
     if (!Object.hasOwn(compiled.snapshot.optionTypes, name))
       return yield* invalidManifest(`Unknown mapped recipe option ${name}.`);
   }
+  const mappedNames = new Set(Object.keys(mappings));
+  const promptNames = new Set(prompts.map(({ name }) => name));
+  const staticResolved: Record<string, PromptAnswer> = {};
+  for (const [name, descriptor] of Object.entries(compiled.snapshot.optionTypes)) {
+    if (mappedNames.has(name)) {
+      const value = mappings[name];
+      if (!(typeof value === "string" && value.includes("{{"))) {
+        const checked = checkedOption(descriptor, value, "answer");
+        if (checked !== undefined) staticResolved[name] = checked;
+      }
+      continue;
+    }
+    if (!promptNames.has(name) && Object.hasOwn(compiled.snapshot.defaults, name)) {
+      const def = compiled.snapshot.defaults[name];
+      if (def !== undefined && Schema.is(PromptAnswer)(def)) staticResolved[name] = def;
+    }
+  }
   const added: TemplateQuestion[] = [];
   for (const prompt of prompts) {
     if (Object.hasOwn(mappings, prompt.name)) continue;
@@ -68,7 +94,40 @@ export const recipeQuestions = Effect.fnUntraced(function* (
     // Recipe answers go into the Landofile, so a secret option takes a mapped reference, never a question.
     if (prompt.type === "secret")
       return yield* invalidManifest(`Recipe option ${prompt.name} needs an explicit option mapping.`);
-    const candidate = yield* Schema.decodeUnknownEffect(TemplateQuestion)(prompt).pipe(
+    let effective = prompt;
+    if (prompt.constraints !== undefined && prompt.constraints.length > 0) {
+      const staticRules: PromptChoiceConstraint[] = [];
+      const dynamicRules: PromptChoiceConstraint[] = [];
+      for (const rule of prompt.constraints) {
+        const refs = [...constraintRuleReferencedOptions(rule.when)];
+        if (refs.every((ref) => Object.hasOwn(staticResolved, ref))) {
+          staticRules.push(rule);
+        } else if (refs.every((ref) => !mappedNames.has(ref) || Object.hasOwn(staticResolved, ref))) {
+          dynamicRules.push(rule);
+        }
+      }
+      if (staticRules.length > 0) {
+        const evaluated = evaluatePromptConstraints({ ...prompt, constraints: staticRules }, staticResolved);
+        if (evaluated.kind === "empty" || evaluated.kind === "invalid") {
+          return yield* invalidManifest(
+            `Mapped recipe options leave no valid choices for recipe option ${prompt.name}.`,
+          );
+        }
+        effective = evaluated.prompt;
+      }
+      const remaining = new Set(
+        (effective.choices ?? []).map((choice) => (typeof choice === "object" ? choice.value : choice)),
+      );
+      const retained: PromptChoiceConstraint[] = [];
+      for (const rule of dynamicRules) {
+        const kept = rule.exclude.filter((value) => remaining.has(value));
+        const [first, ...rest] = kept;
+        if (first !== undefined) retained.push({ ...rule, exclude: [first, ...rest] });
+      }
+      const { constraints: _previous, ...withoutConstraints } = effective;
+      effective = retained.length > 0 ? { ...withoutConstraints, constraints: retained } : withoutConstraints;
+    }
+    const candidate = yield* Schema.decodeUnknownEffect(TemplateQuestion)(effective).pipe(
       mapFailures(() => invalidManifest(`Recipe option ${prompt.name} needs an explicit option mapping.`)),
     );
     added.push(candidate);

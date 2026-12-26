@@ -961,7 +961,9 @@ The pure SDK compiler `compileRecipeSource` processes layers in declaration orde
 | Dynamic option name | `condition-invalid` | `Condition must select options by static name.` |
 | Unknown or dropped option | `condition-invalid` | `Condition reads undeclared option '<name>'.` Suggest the closest declared option. |
 | Secret read | `condition-invalid` | `Condition reads secret option '<name>'.` |
-| Required read of an optional option with no default | `condition-invalid` | `Condition reads optional option '<name>' without a default.` Declare a default or guard the read with `default(recipe.<name>, false)` (`options` for files and messages). |
+| Forward or self option read in a constraint | `condition-invalid` | `Constraint condition must reference only earlier options, not '<name>'.` (or `Constraint message must reference only earlier options, not '<name>'.`) Declare the referenced option before the constrained option. |
+| Constraint on a promptless or non-enumerated option, or invalid `exclude` | `option-descriptor` | `Option constraints require a prompt declaration.`, `Option constraints require an enumerated option.`, `Excluded choice is not declared by the option.`, `Excluded choice is duplicated.`, or `Constraint cannot exclude every choice declared by the option.` |
+| Required read of an optional option with no default | `condition-invalid` | `Condition reads optional option '<name>' without a default.` Declare a default or guard the read with `default(recipe.<name>, false)` (`options` for constraints, files, and messages). |
 | Provably non-boolean result | `condition-invalid` | `Condition operand '<operand>' cannot resolve to a boolean.` Compare the option with a value using `eq(...)`. |
 | Root-only key in a conditional layer | `config-invalid` | `A variant cannot declare <key>.` For `name`, `runtime`, `lando`, or `recipe`: `Declare <key> in base config; it cannot be conditional.` For `includes`: `Declare the include in base config with when: "{{ recipe.<option> }}" on the entry.` For `variants`: `Add a separate entry to the recipe's variants list.` |
 | `variants` inside base `config` | `config-invalid` | `Recipe config cannot declare variants.` Add a separate entry to the recipe's `variants` list. |
@@ -971,7 +973,7 @@ The pure SDK compiler `compileRecipeSource` processes layers in declaration orde
 
 Compilation reports independent failures together. A failed source or context decode stops all later checks. Otherwise:
 
-- Each `when` reports only its first failure: parse, variant scope and braces, shared expression admission and whole-expression form (§7.3.1), static names, each referenced option's declaration, secrecy and optionality, then boolean possibility. Only file and message conditions also check snapshot depth and helpers here. A failed condition does not suppress checks of its `config` or any other condition.
+- Each `when` reports only its first failure: parse, variant scope and braces, shared expression admission and whole-expression form (§7.3.1), static names, each referenced option's declaration, secrecy and optionality, then boolean possibility. Constraint (`when` and `message`), file, and message conditions also check snapshot depth and helpers here. A failed condition does not suppress checks of its `config` or any other condition.
 - Each layer checks root-only keys, reserved bindings and `when` even if its config schema fails. A failed decode skips that layer's directive decoding, materialization and expression checks. Each expression site reports at most one issue. The variant-only binding check runs after collecting usable layers, independently of other issues, at `options.<name>.disposition.field`. Layer, variant condition or binding-target failures prevent composed-value and include-payload checks and snapshot lowering. Only successfully compiled layers undergo snapshot template validation.
 - An invalid descriptor skips only that option's default and prompt checks. Secret disposition validation requires all options to compile and reports each failing secret option once. File destinations and assets are checked independently. Core reports an unreadable asset once as `asset-invalid` at its declaring `src`, not also as a missing digest.
 
@@ -1019,7 +1021,7 @@ Recipes resolve prompts through `InteractionService`. Raw secrets MUST NOT enter
 
 Recipe `config` values use §7.3.1 expressions; option-derived values are written as `{{ recipe.<option> }}` and resolve at app load. The authored-value decision loading uses (`decideAuthoredValue`, §7.3.1), shared by source compilation and snapshot rendering, decides what a `config` string may read at its Landofile path: the scopes the generated Landofile admits there, and `${secret:...}` references wherever the generated Landofile admits them: its secret binding sites and the lowered shell command sites (§7.3.1, environment values and secret bindings). A reference at a lowered command site whose literal shell context loading would refuse (a comment, a here-document, and the other §7.3.1 refusals) fails compilation and rendering before any file is written. Its suggestion is the one loading gives at that site (`decideAuthoredValue`, §7.3.1): the env map that reaches the command, one variable per distinct reference, and `sensitive: true` for secret var output. A command that also interpolates `{{ ... }}` gets the shell-context check when it runs, as loading defers it. A list-form `KEY=value` entry (a binding-site list, `labels`, or `build.args`) refuses an expression in its key, and only its value part is an expression site, as in loading.
 
-Each recipe `when` MUST be one boolean expression using only pure §7.3.1 helpers and statically named nonsecret options. `variants[].when` requires `{{ ... }}` and admits only `recipe`, not `env` or `options`. `files[].when` and `messages[].when` admit only `options` and MAY omit the braces. Evaluated option and helper strings are data and MUST NOT be reparsed as expressions. Auxiliary templates render under §8.8.2. Recipes MUST NOT call shell or filesystem functions.
+Each recipe `when` MUST be one boolean expression using only pure §7.3.1 helpers and statically named nonsecret options. `variants[].when` requires `{{ ... }}` and admits only `recipe`, not `env` or `options`. `options.<name>.constraints[].when`, `files[].when`, and `messages[].when` admit only `options` and MAY omit the braces. Evaluated option and helper strings are data and MUST NOT be reparsed as expressions. Auxiliary templates render under §8.8.2. Recipes MUST NOT call shell or filesystem functions.
 
 #### 8.8.7 File manifest semantics
 
@@ -1404,7 +1406,7 @@ The Effect service tag `InteractionService` owns typed input for recipes, plugin
 
 #### 8.10.1 Prompt vocabulary
 
-Published schema contracts are `PromptType`, `PromptChoice`, `PromptValidate`, `PromptSpec`, `PromptAnswer`, and `ChoicesFrom`.
+Published schema contracts are `PromptType`, `PromptChoice`, `PromptChoiceConstraint`, `PromptValidate`, `PromptSpec`, `PromptAnswer`, and `ChoicesFrom`.
 
 | `PromptSpec` field | Contract |
 |---|---|
@@ -1414,9 +1416,10 @@ Published schema contracts are `PromptType`, `PromptChoice`, `PromptValidate`, `
 | `default` | Optional scalar default |
 | `validate` | Optional `PromptValidate` |
 | `choices` | Optional static `PromptChoice[]` |
+| `constraints` | Optional `PromptChoiceConstraint[]` (`{ when, exclude, message? }`) narrowing choices against earlier answers (§8.8.5) |
 | `choicesFrom` | Optional choice source: an expression that yields a list, or a plugin `templateChoices` source (§23.5, §23.14). It never runs a command |
 
-`RecipePrompt` extends `PromptSpec` with disposition and deprecation. `TemplateQuestion` extends it with `when` and `flag` (§23.5). The eight `PromptType` values are frozen on ship.
+`RecipePrompt` extends `PromptSpec` with disposition and deprecation. `TemplateQuestion` extends it with `when` and `flag` (§23.5) and refuses `constraints` on `secret` questions. The eight `PromptType` values are frozen on ship.
 
 #### 8.10.2 The service interface
 
@@ -1463,7 +1466,7 @@ Tagged errors are `InteractionRequiredError` (`RecipeMissingAnswerError` alias),
 | Interaction `_tag` | Contract |
 |---|---|
 | `InteractionRequiredError` | No explicit/default answer in non-interactive mode, or input ended where a blank line would not answer the prompt; includes prompt and remediation |
-| `PromptValidationError` | Value violates `PromptValidate`; includes name, type, issue, remediation |
+| `PromptValidationError` | Value violates `PromptValidate` or `PromptChoiceConstraint`; includes name, type, issue, remediation |
 | `InteractionCancelledError` | Prompt cancellation (such as Ctrl+C) after terminal restoration |
 | `ChoicesUnavailableError` | `choicesFrom` failed or returned no choices |
 | `InteractionUnavailableError` | Active implementation cannot satisfy request |

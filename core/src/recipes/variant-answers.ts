@@ -99,9 +99,9 @@ const classifyCandidate = (
     Object.entries(candidate).filter(([name]) => !promptNames.has(name)),
   );
   for (const prompt of prompts) {
-    if (!Object.hasOwn(candidate, prompt.name)) continue;
     const evaluated = evaluatePromptConstraints(prompt, resolved);
-    if (evaluated.kind === "empty") return "dead-end";
+    if (evaluated.kind === "empty" || evaluated.kind === "invalid") return "dead-end";
+    if (!Object.hasOwn(candidate, prompt.name)) continue;
     const value = candidate[prompt.name];
     if (value === undefined) continue;
     if (excludedAnswerMessage(value, evaluated.excluded) !== undefined) return "excluded";
@@ -113,6 +113,7 @@ const classifyCandidate = (
 const promoteDependentDefaults = (
   candidate: Record<string, RecipeOptionValue>,
   prompts: readonly RecipePrompt[],
+  optionTypes: Readonly<Record<string, RecipeOptionType>>,
   fixedName: string | undefined,
 ): Record<string, RecipeOptionValue> => {
   const promptNames = new Set(prompts.map(({ name }) => name));
@@ -121,18 +122,18 @@ const promoteDependentDefaults = (
   );
   const next: Record<string, RecipeOptionValue> = { ...candidate };
   for (const prompt of prompts) {
-    if (!Object.hasOwn(next, prompt.name)) continue;
     const evaluated = evaluatePromptConstraints(prompt, resolved);
-    if (evaluated.kind === "empty") return next;
+    if (evaluated.kind === "empty" || evaluated.kind === "invalid") return next;
+    if (!Object.hasOwn(next, prompt.name)) continue;
     const value = next[prompt.name];
     if (value === undefined) continue;
-    if (
-      prompt.name !== fixedName &&
-      excludedAnswerMessage(value, evaluated.excluded) !== undefined &&
-      evaluated.prompt.default !== undefined
-    ) {
-      next[prompt.name] = evaluated.prompt.default;
-      resolved[prompt.name] = evaluated.prompt.default;
+    if (prompt.name !== fixedName && excludedAnswerMessage(value, evaluated.excluded) !== undefined) {
+      if (evaluated.prompt.default !== undefined) {
+        next[prompt.name] = evaluated.prompt.default;
+        resolved[prompt.name] = evaluated.prompt.default;
+      } else if (optionTypes[prompt.name]?.kind === "optional") {
+        delete next[prompt.name];
+      }
       continue;
     }
     resolved[prompt.name] = value;
@@ -232,6 +233,7 @@ export const variantAnswers = (
             domains.map((domain) => domain[0]),
           ),
           prompts,
+          optionTypes,
           undefined,
         )
       : undefined;
@@ -245,7 +247,9 @@ export const variantAnswers = (
     const changedIndex = Array.isArray(entry) ? undefined : entry.changedIndex;
     const raw = toAnswerRecord(names, values);
     const candidate =
-      changedIndex !== undefined ? promoteDependentDefaults(raw, prompts, names[changedIndex]) : raw;
+      changedIndex !== undefined
+        ? promoteDependentDefaults(raw, prompts, optionTypes, names[changedIndex])
+        : raw;
     if (classifyCandidate(candidate, prompts) === "excluded") continue;
     const key = JSON.stringify(candidate);
     if (seen.has(key)) continue;

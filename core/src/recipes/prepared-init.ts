@@ -21,7 +21,11 @@ import type {
   RecipeInitPreview,
 } from "./prepared-init-types.ts";
 import { snapshotRecipeInitData } from "./prepared-init-types.ts";
-import { evaluatePromptConstraints, excludedAnswerMessage } from "./prompts/constraints.ts";
+import {
+  constraintReferencedOptions,
+  evaluatePromptConstraints,
+  excludedAnswerMessage,
+} from "./prompts/constraints.ts";
 import { parseSecretBindingField } from "./secret-binding-field.ts";
 import { planRecipeSupportFiles, renderRecipeSupportFiles } from "./support-files";
 
@@ -96,13 +100,26 @@ export const prepareRecipeInit = Effect.fn("RecipeInit.prepare")(function* (
   ).pipe(mapFailures(() => blocked("validate")));
   const answers: Record<string, (typeof rawAnswers)[string]> = { ...rawAnswers };
   const promptNames = new Set((manifest.prompts ?? []).map(({ name }) => name));
+  const missingSet = new Set(missing);
   const resolved: Record<string, (typeof rawAnswers)[string]> = Object.fromEntries(
     Object.entries(rawAnswers).filter(([name]) => !promptNames.has(name)),
   );
   for (const prompt of manifest.prompts ?? []) {
-    if (!Object.hasOwn(answers, prompt.name)) continue;
+    if (prompt.constraints !== undefined && prompt.constraints.length > 0 && missingSet.size > 0) {
+      let waitsOnMissing = false;
+      for (const referenced of constraintReferencedOptions(prompt)) {
+        if (missingSet.has(referenced)) {
+          waitsOnMissing = true;
+          break;
+        }
+      }
+      if (waitsOnMissing) continue;
+    }
     const evaluated = evaluatePromptConstraints(prompt, resolved);
-    if (evaluated.kind === "empty") return yield* Effect.fail(blocked("validate"));
+    if (evaluated.kind === "empty" || evaluated.kind === "invalid") {
+      return yield* Effect.fail(blocked("validate"));
+    }
+    if (!Object.hasOwn(answers, prompt.name)) continue;
     const current = answers[prompt.name];
     if (current === undefined) continue;
     const violation = excludedAnswerMessage(current, evaluated.excluded);
@@ -113,10 +130,15 @@ export const prepareRecipeInit = Effect.fn("RecipeInit.prepare")(function* (
     if (Object.hasOwn(supplied, prompt.name)) return yield* Effect.fail(blocked("validate"));
     const promoted = evaluated.prompt.default;
     const descriptor = presentTypes[prompt.name];
-    if (
-      promoted === undefined ||
-      (descriptor !== undefined && !optionValueMatchesDescriptor(descriptor, promoted))
-    ) {
+    if (promoted === undefined) {
+      delete answers[prompt.name];
+      if (descriptor === undefined || !optionValueMatchesDescriptor(descriptor, undefined)) {
+        missing.push(prompt.name);
+        missingSet.add(prompt.name);
+      }
+      continue;
+    }
+    if (descriptor !== undefined && !optionValueMatchesDescriptor(descriptor, promoted)) {
       return yield* Effect.fail(blocked("validate"));
     }
     answers[prompt.name] = promoted;

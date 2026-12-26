@@ -479,7 +479,47 @@ yield* Effect.promise(() => Bun.write(join(context.testDir, "stack", "recipe.yml
 ].join("\n")));
 const validated = yield* context.runCli("lando meta recipes validate ./stack --format=json");
 expect(validated.exitCode).toBe(0);
-expect(JSON.parse(validated.stdout).result.valid).toBe(true);
+const validatedBody = JSON.parse(validated.stdout).result;
+expect(validatedBody.valid).toBe(true);
+expect(
+  validatedBody.variants.some((v: { answers: Record<string, unknown> }) => v.answers.major === "2" && v.answers.php === "8.4"),
+).toBe(false);
+expect(
+  validatedBody.variants.some((v: { answers: Record<string, unknown> }) => v.answers.major === "2" && v.answers.php === "8.5"),
+).toBe(true);
+yield* Effect.promise(() => Bun.write(join(context.testDir, "bad-order", "recipe.yml"), [
+  "id: bad-order",
+  "title: Bad Order",
+  "description: References a later option from a constraint.",
+  "version: 1.0.0",
+  "options:",
+  "  php:",
+  "    type:",
+  "      kind: enum",
+  '      values: ["8.4", "8.5"]',
+  '    default: "8.4"',
+  "    constraints:",
+  '      - when: \'{{ eq(options.major, "2") }}\'',
+  '        exclude: ["8.4"]',
+  "    prompt:",
+  "      message: PHP version",
+  "  major:",
+  "    type:",
+  "      kind: enum",
+  '      values: ["1", "2"]',
+  '    default: "1"',
+  "    prompt:",
+  "      message: Major version",
+  "config:",
+  "  runtime: 4",
+  "",
+].join("\n")));
+const badOrder = yield* context.runCli("lando meta recipes validate ./bad-order --format=json");
+expect(badOrder.exitCode).toBe(1);
+expect(JSON.parse(badOrder.stdout).error).toMatchObject({
+  _tag: "RecipeManifestValidationError",
+  issues: [expect.objectContaining({ reason: "condition-invalid" })],
+});
 const described = yield* context.runCli("lando meta recipes describe ./stack --format=json");
 expect(described.exitCode).toBe(0);
 expect(JSON.parse(described.stdout).result.prompts[1].constraints).toHaveLength(1);
