@@ -166,7 +166,7 @@ describe("lando init Drupal recipe", () => {
     });
   });
 
-  test("Drupal 12 with MariaDB omits the PostgreSQL notice", async () => {
+  test("Drupal 12 with default PHP and MariaDB writes PHP 8.5 without compatibility notices", async () => {
     await withTempDir(async (dir) => {
       const result = await run(
         [
@@ -179,7 +179,6 @@ describe("lando init Drupal recipe", () => {
           "--no-interactive",
           "--answer=name=drupal-12-mariadb",
           "--answer=drupal=12",
-          "--answer=php=8.5",
         ],
         dir,
         { LANDO_USER_DATA_ROOT: join(dir, "lando-data") },
@@ -191,6 +190,8 @@ describe("lando init Drupal recipe", () => {
       expect(output.result.messages).toEqual([
         "Run 'lando start' to start the stack and scaffold Drupal with project-local Drush.",
       ]);
+      const landofile = await Bun.file(join(dir, "drupal-12-mariadb", ".lando.yml")).text();
+      expect(landofile).toMatch(/php:\s*["']?8\.5["']?/);
     });
   });
 
