@@ -359,6 +359,7 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
         },
         serviceTypeId: serviceType.id,
         identity: serviceType.identity,
+        artifacts: serviceType.artifacts,
         pinnedArtifactTag: resolvedArtifactTag,
       }),
       draft: { ...draft, launcherProjectUser: composition.launcherProjectUser },

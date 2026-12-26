@@ -23,6 +23,7 @@ import {
   HOST_IP_ENV_KEY,
 } from "../../src/subsystems/networking.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
+import { runNotice } from "../operations/volume-transition-support.ts";
 import { pathsServiceLayer } from "../paths-service.ts";
 
 const capabilities = {
@@ -76,6 +77,11 @@ const planFailure = async (appRoot: string, landofile: LandofileShape) => {
 
 const landofile = (services: Record<string, unknown>): LandofileShape =>
   Schema.decodeUnknownSync(LandofileShape)({ name: "home-app", runtime: 4, services });
+
+const digest = `sha256:${"a".repeat(64)}`;
+
+const backendFor = (type: string) => (type.startsWith("varnish") ? { backend: "origin" } : {});
+const backendService = (type: string) => (type.startsWith("varnish") ? { origin: { type: "nginx" } } : {});
 
 describe("AppPlanner home persistence and host reachability", () => {
   test.each(["elasticsearch", "elasticsearch:8"])("prepares the %s catalog home", async (type) => {
@@ -392,6 +398,84 @@ describe("AppPlanner home persistence and host reachability", () => {
       });
       expect(db?.mounts.filter((mount) => mount.type === "volume" && mount.store === store)).toHaveLength(1);
       expect(appPlan.stores).toContainEqual({ name: store, scope: "service", kind: "data" });
+    });
+  });
+
+  test.each([
+    ["mariadb", "mariadb:latest"],
+    ["mariadb:11.4", "mariadb:11.8"],
+    ["mariadb", "docker.io/library/mariadb:10.3"],
+    ["mariadb", `mariadb@${digest}`],
+    ["mariadb:11.4", `mariadb:11.8@${digest}`],
+    ["valkey", "valkey/valkey:7"],
+    ["nginx", "nginx:1.27"],
+    ["varnish:7", "varnish:6.0"],
+  ])(
+    "Given type %s on its own repository as %s, When planned, Then the home volume stays",
+    async (type, image) => {
+      await withAppRoot(async (appRoot) => {
+        const services = { db: { type, ...backendFor(type) }, ...backendService(type) };
+        const before = await plan(appRoot, landofile(services));
+        const after = await plan(appRoot, landofile({ ...services, db: { ...services.db, image } }));
+        const name = ServiceName.make("db");
+        const home = {
+          state: "persisted",
+          target: "/root",
+          store: homeStoreName(after.slug, "db", "root"),
+          user: "root",
+        } as const;
+        expect(before.services[name]?.home).toEqual(home);
+        expect(after.services[name]?.home).toEqual(home);
+        expect(await runNotice(before, after)).toEqual([]);
+      });
+    },
+  );
+
+  test("Given a node service pinned to another node tag, When planned as node, Then /home/node stays", async () => {
+    await withAppRoot(async (appRoot) => {
+      const web = { type: "node:22", user: "node" };
+      const before = await plan(appRoot, landofile({ web }));
+      const after = await plan(appRoot, landofile({ web: { ...web, image: "node:22-alpine" } }));
+      expect(after.services[ServiceName.make("web")]?.home).toMatchObject({ target: "/home/node" });
+      expect(await runNotice(before, after)).toEqual([]);
+    });
+  });
+
+  test.each([
+    ["another repository", { type: "mariadb", image: "bitnami/mariadb:11.4" }],
+    ["a mirror host", { type: "mariadb:11.4", image: "ghcr.io/library/mariadb:11.4" }],
+    ["a Dockerfile build", { type: "mariadb:11.4", build: { context: "." } }],
+    // Alpine and Debian builds of php disagree on this account's home.
+    ["a prepared account", { type: "php:8.3", image: "php:8.3-cli-alpine", user: "www-data" }],
+    ["a repository whose accounts move", { type: "apache", image: "httpd:2.4", user: "www-data" }],
+    // The home is the install directory, so an old volume would hide the new version's files.
+    ["an account the image runs as", { type: "opensearch", image: "opensearchproject/opensearch:3" }],
+    [
+      "that account named by the author",
+      { type: "opensearch", image: "opensearchproject/opensearch:3", user: "opensearch" },
+    ],
+  ])("Given %s, When planned, Then the home stays custom", async (_label, service) => {
+    await withAppRoot(async (appRoot) => {
+      const result = await plan(appRoot, landofile({ app: service }));
+      expect(result.services[ServiceName.make("app")]?.home).toMatchObject({
+        state: "unknown",
+        reason: "custom-image",
+      });
+    });
+  });
+
+  test("Given home.path on an official image, When its tag changes, Then the authored path keeps its volume", async () => {
+    await withAppRoot(async (appRoot) => {
+      const db = { type: "mariadb:11.4", home: { path: "/chosen" } };
+      const before = await plan(appRoot, landofile({ db }));
+      const after = await plan(appRoot, landofile({ db: { ...db, image: "mariadb:latest" } }));
+      expect(after.services[ServiceName.make("db")]?.home).toEqual({
+        state: "persisted",
+        target: "/chosen",
+        store: homeStoreName(after.slug, "db", "root"),
+        user: "root",
+      });
+      expect(await runNotice(before, after)).toEqual([]);
     });
   });
 

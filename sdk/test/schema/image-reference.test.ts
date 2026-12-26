@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { ServiceConfig, imageReferenceWithVersion, isValidImageReference } from "@lando/sdk/schema";
+import {
+  ServiceConfig,
+  canonicalImageRepository,
+  imageReferenceWithVersion,
+  isValidImageReference,
+} from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import {
   authoringVerdicts,
@@ -10,6 +15,20 @@ import {
 } from "./landofile-parity-harness.ts";
 
 const decodeService = Schema.decodeUnknownResult(ServiceConfig);
+
+describe("canonicalImageRepository", () => {
+  const digest = `sha256:${"a".repeat(64)}`;
+  test.each([
+    ["mariadb", "docker.io/library/mariadb"],
+    [`index.docker.io/library/mariadb:11.4@${digest}`, "docker.io/library/mariadb"],
+    [`mariadb@${digest}`, "docker.io/library/mariadb"],
+    ["valkey/valkey:8", "docker.io/valkey/valkey"],
+    ["ghcr.io/library/mariadb:11.4", "ghcr.io/library/mariadb"],
+    ["localhost:5000/mariadb:11.4", "localhost:5000/mariadb"],
+  ])("names the repository of %s", (image, repository) => {
+    expect(canonicalImageRepository(image)).toBe(repository);
+  });
+});
 
 describe("OCI container image reference validation (#3665)", () => {
   test.each([

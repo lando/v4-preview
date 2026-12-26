@@ -42,6 +42,7 @@ export const assessServiceHome = Effect.fn("ServiceHome.assess")(function* (
       service,
       serviceTypeId: serviceType.id,
       identity: serviceType.identity,
+      artifacts: serviceType.artifacts,
       pinnedArtifactTag,
     });
     const user = service.user ?? intent.identity?.defaultUser;
