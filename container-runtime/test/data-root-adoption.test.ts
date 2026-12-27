@@ -34,11 +34,13 @@ const plan = {
 
 const runAdoption = ({
   witness,
+  missingInstance,
   peer,
   prior,
   retry,
 }: {
   readonly witness?: string;
+  readonly missingInstance?: boolean;
   readonly peer?: boolean;
   readonly prior: boolean;
   readonly retry?: boolean;
@@ -66,7 +68,7 @@ const runAdoption = ({
                       "dev.lando.app": previous.id,
                       "dev.lando.scope": "app",
                       "dev.lando.store": volume.name,
-                      "dev.lando.volume-instance": "generation-1",
+                      "dev.lando.volume-instance": missingInstance ? undefined : "generation-1",
                       ...(peer ? { [LANDO_DATA_ROOT_LABEL]: "/roots/peer" } : {}),
                     },
                   }),
@@ -99,6 +101,7 @@ test("receipts retain the inspected generation and data root", async () => {
 });
 
 test.each([
+  ["the volume lacks an instance", { prior: true, missingInstance: true }],
   ["the stored witness names another generation", { prior: true, witness: "replaced" }],
   ["a peer data root is labeled", { prior: true, witness: "generation-1", peer: true }],
   ["only intent is written", { prior: false }],
