@@ -28,8 +28,8 @@ const tempDirs: string[] = [];
 afterEach(async () => {
   for (const dir of tempDirs.splice(0)) await rm(dir, { recursive: true, force: true });
 });
-const tempRoot = async (): Promise<string> => {
-  const dir = await mkdtemp(join(tmpdir(), "lando-container-helper-"));
+const tempRoot = async (parent = tmpdir()): Promise<string> => {
+  const dir = await mkdtemp(join(parent, "lando-container-helper-"));
   tempDirs.push(dir);
   return dir;
 };
@@ -320,13 +320,18 @@ describe.skipIf(process.platform !== "linux")("host-proxy client against a real 
       }).pipe(Effect.provide(sessionLayers)),
     );
     try {
+      // Give the Go client a short socket address like the container mount, even with a long TMPDIR.
+      if (session.socketPath === undefined)
+        throw new Error("Expected a Unix socket for the host-proxy session");
+      const socket = join(await tempRoot("/tmp"), "sock");
+      await symlink(session.socketPath, socket);
       const client = join(await tempRoot(), "lando");
       await symlink(session.shimPath, client);
       const proc = Bun.spawn({
         cmd: [client, "open", "--print"],
         cwd: "/tmp",
         env: {
-          LANDO_HOST_PROXY_SOCKET: session.socketPath ?? "",
+          LANDO_HOST_PROXY_SOCKET: socket,
           LANDO_HOST_PROXY_CREDENTIALS_FILE: join(
             hostProxyContainerDirectory(dirname(session.shimPath)),
             HOST_PROXY_CREDENTIALS_NAME,
