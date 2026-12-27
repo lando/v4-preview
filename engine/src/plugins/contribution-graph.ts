@@ -30,7 +30,7 @@ import {
   resolvePluginManifests,
   samePluginSelection,
 } from "./manifest-resolution.ts";
-import { type ManifestDiagnostic, selectPluginManifests } from "./manifest-selection.ts";
+import { CatalogDiagnostics, type ManifestDiagnostic, selectPluginManifests } from "./manifest-selection.ts";
 import { type PluginCapabilityIndexError, makePluginCapabilityIndex } from "./module-set.ts";
 import { type DiscoveredPlugin, systemPluginsFromModules } from "./plugin-discovery.ts";
 import type { PluginPackageRoot } from "./plugin-package-root.ts";
@@ -71,6 +71,8 @@ export interface GraphCommandCandidate {
 
 export interface PluginContributionGraphShape {
   readonly diagnostics?: readonly ManifestDiagnostic[];
+  readonly diagnosticsTruncated?: boolean;
+  readonly matchedDisables?: ReadonlySet<string>;
   readonly plugins: ReadonlyArray<LoadedPluginContribution>;
   readonly globalPlugins: ReadonlyArray<LoadedPluginContribution>;
   readonly certificateAuthorities: ReadonlyArray<GraphCertificateAuthorityCandidate>;
@@ -144,12 +146,12 @@ export class PluginContributionGraph extends Context.Service<
               ...(modules[index] === undefined ? {} : { entry: modules[index] }),
             }))
           : [];
-        const validationDiagnostics: ManifestDiagnostic[] = [];
+        const diagnostics = new CatalogDiagnostics();
         const explicit = policy.manifests.map(
           (input): LoadedPluginContribution =>
             Result.match(validateResolvedPlugin(input), {
               onFailure: (cause) => {
-                validationDiagnostics.push({
+                diagnostics.push({
                   _tag: cause._tag,
                   message: cause.message,
                   remediation: cause.remediation,
@@ -185,7 +187,7 @@ export class PluginContributionGraph extends Context.Service<
           : Option.isSome(suppliedResolution)
             ? suppliedResolution.value
             : yield* resolveAt(policy.cwd);
-        const diagnostics = [...validationDiagnostics, ...selected.diagnostics].slice(0, 100);
+        diagnostics.append(selected);
         const loadedPlugins = yield* Effect.forEach(
           [
             ...selected.plugins,
@@ -236,12 +238,14 @@ export class PluginContributionGraph extends Context.Service<
           selected.globalPlugins.some((entry) => entry.manifest === plugin.manifest),
         );
         const resolvedCommands = resolveGraphCommands(merged, selected.commands);
+        diagnostics.append(resolvedCommands);
         const graph: PluginContributionGraphShape = {
           plugins: merged,
           globalPlugins,
           certificateAuthorities: [...rawCandidates, ...pluginCertificateAuthorities(merged)],
           commands: resolvedCommands.commands,
-          diagnostics: [...diagnostics, ...resolvedCommands.diagnostics].slice(0, 100),
+          matchedDisables: selected.matchedDisables,
+          ...diagnostics,
           hostContext: rawContext,
           ...(discoverAppPlugins
             ? {

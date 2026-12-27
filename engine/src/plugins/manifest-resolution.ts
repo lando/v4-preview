@@ -5,7 +5,7 @@ import { Context, Effect } from "effect";
 import { loadInstalledPluginManifest } from "./installed-plugin-loader.ts";
 import { inspectInstalledPluginRegistry } from "./installed-registry.ts";
 import {
-  type ManifestDiagnostic,
+  CatalogDiagnostics,
   type PluginManifestEntry,
   type PluginManifestSource,
   selectPluginManifests,
@@ -26,19 +26,28 @@ export const resolvePluginManifests = Effect.fnUntraced(function* (input: Manife
   if (appRoot !== undefined) directories.push({ source: "app", path: join(appRoot, ".lando", "plugins") });
   const disabled = new Set(input.disable ?? []);
   const sources: PluginManifestEntry[][] = [[...input.bundled]];
-  const diagnostics: ManifestDiagnostic[] = [];
+  const diagnostics = new CatalogDiagnostics();
+  const matchedDisables = new Set<string>();
   for (const directory of directories) {
     const inspection = yield* Effect.promise(() => inspectInstalledPluginRegistry(directory.path));
-    for (const failure of inspection.failures.filter((entry) => !disabled.has(entry.pluginId)))
+    for (const failure of inspection.failures) {
+      if (!failure.wholeRegistry && disabled.has(failure.pluginId)) {
+        matchedDisables.add(failure.pluginId);
+        continue;
+      }
       diagnostics.push({
         _tag: "PluginManifestError",
         message: `Invalid plugin registry metadata for ${failure.pluginId}: ${String(failure.cause)}`,
         remediation: "Repair the installed plugin registry metadata.",
         loser: { pluginName: failure.pluginId, source: directory.source },
       });
+    }
     const plugins: PluginManifestEntry[] = [];
     for (const entry of Object.values(inspection.registry)) {
-      if (disabled.has(entry.name)) continue;
+      if (disabled.has(entry.name)) {
+        matchedDisables.add(entry.name);
+        continue;
+      }
       const result = yield* Effect.result(
         Effect.tryPromise({
           try: async () => {
@@ -62,15 +71,24 @@ export const resolvePluginManifests = Effect.fnUntraced(function* (input: Manife
     sources.push(plugins);
   }
   sources.push([...(input.explicit ?? [])]);
+  // Installed entries can be filtered by registry name before reading the manifest.
+  // Include names from the remaining manifests (including bundled and explicit plugins).
+  if (disabled.size > 0) {
+    for (const source of sources) {
+      for (const { manifest } of source) if (disabled.has(manifest.name)) matchedDisables.add(manifest.name);
+    }
+  }
   const selected = selectPluginManifests(sources, input.disable);
   const globalPlugins = selectPluginManifests(
     sources.map((source) => source.filter((plugin) => plugin.source !== "app")),
     input.disable,
   ).plugins;
+  diagnostics.append(selected);
   return {
     ...selected,
     globalPlugins,
-    diagnostics: [...diagnostics, ...selected.diagnostics].slice(0, 100),
+    matchedDisables,
+    ...diagnostics,
   };
 });
 

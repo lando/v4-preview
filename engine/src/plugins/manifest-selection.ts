@@ -23,6 +23,25 @@ export interface ManifestDiagnostic {
   };
   readonly loser?: CommandProvenance & { readonly commandId?: string };
 }
+export const CATALOG_DIAGNOSTIC_LIMIT = 100;
+
+// Doctor filters duplicates and covered findings after selection. Carry overflow through
+// each merge since the displayed count cannot tell us whether anything was lost.
+export class CatalogDiagnostics {
+  readonly diagnostics: ManifestDiagnostic[] = [];
+  diagnosticsTruncated = false;
+
+  push(diagnostic: ManifestDiagnostic) {
+    if (this.diagnostics.length < CATALOG_DIAGNOSTIC_LIMIT) this.diagnostics.push(diagnostic);
+    else this.diagnosticsTruncated = true;
+  }
+
+  append(source: Pick<CatalogDiagnostics, "diagnostics" | "diagnosticsTruncated">) {
+    for (const diagnostic of source.diagnostics) this.push(diagnostic);
+    this.diagnosticsTruncated ||= source.diagnosticsTruncated;
+  }
+}
+
 export interface PluginCommandEntry extends CommandProvenance {
   readonly id: string;
   readonly descriptor: CommandContribution;
@@ -37,24 +56,23 @@ export const selectPluginManifests = <T extends PluginManifestEntry>(
   const disabled = new Set(disable);
   const plugins = [...owners.values()].filter((plugin) => !disabled.has(plugin.manifest.name));
   const commands = new Map<string, PluginCommandEntry>();
-  const diagnostics: ManifestDiagnostic[] = [];
+  const diagnostics = new CatalogDiagnostics();
   for (const plugin of plugins) {
     const provenance = { pluginName: plugin.manifest.name, source: plugin.source };
     for (const descriptor of plugin.manifest.contributes?.commands ?? []) {
       const winner = commands.get(descriptor.id);
       if (winner !== undefined) {
-        if (diagnostics.length < 100)
-          diagnostics.push({
-            _tag: "PluginDescriptorMismatchError",
-            message: `Command ${descriptor.id} from ${provenance.pluginName} is shadowed by ${winner.pluginName}.`,
-            remediation: "Rename the duplicate command or disable the unwanted plugin.",
-            winner: { pluginName: winner.pluginName, source: winner.source, commandId: descriptor.id },
-            loser: { ...provenance, commandId: descriptor.id },
-          });
+        diagnostics.push({
+          _tag: "PluginDescriptorMismatchError",
+          message: `Command ${descriptor.id} from ${provenance.pluginName} is shadowed by ${winner.pluginName}.`,
+          remediation: "Rename the duplicate command or disable the unwanted plugin.",
+          winner: { pluginName: winner.pluginName, source: winner.source, commandId: descriptor.id },
+          loser: { ...provenance, commandId: descriptor.id },
+        });
         continue;
       }
       commands.set(descriptor.id, { ...provenance, id: descriptor.id, descriptor, plugin });
     }
   }
-  return { plugins, commands: [...commands.values()], diagnostics };
+  return { plugins, commands: [...commands.values()], ...diagnostics };
 };

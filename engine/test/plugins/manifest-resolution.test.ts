@@ -122,3 +122,97 @@ test("graph imports an already-selected snapshot without reading manifests again
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("disabled names match the pre-filter catalog without reading disabled manifests", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-disabled-catalog-"));
+  try {
+    const file = join(root, "registry.json");
+    await writeFile(
+      file,
+      JSON.stringify({
+        link: { name: "@example/link", version: "1.0.0", path: join(root, "missing") },
+        registry: {},
+      }),
+    );
+    const resolve = () =>
+      Effect.runPromise(
+        resolvePluginManifests({
+          bundled: [{ manifest: manifest("@example/bundled", "x:run"), source: "bundled" }],
+          explicit: [{ manifest: manifest("@example/explicit", "y:run"), source: "explicit" }],
+          directories: [{ source: "app", path: root }],
+          disable: ["@example/bundled", "@example/explicit", "@example/link", "registry", "missing"],
+        }),
+      );
+    const selected = await resolve();
+    expect([...selected.matchedDisables].sort()).toEqual([
+      "@example/bundled",
+      "@example/explicit",
+      "@example/link",
+      "registry",
+    ]);
+    expect(selected.plugins).toEqual([]);
+    expect(selected.diagnostics).toEqual([]);
+    await writeFile(file, "{");
+    const broken = await resolve();
+    expect(broken.matchedDisables.has("registry")).toBe(false);
+    expect(broken.diagnostics).toMatchObject([{ _tag: "PluginManifestError" }]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test.each([100, 101])("retains overflow information for %i shadowed commands", async (count) => {
+  const selected = await Effect.runPromise(
+    resolvePluginManifests({
+      bundled: Array.from({ length: count + 1 }, (_, i) => ({
+        manifest: manifest(`@example/owner-${i}`, "x:run"),
+        source: "bundled" as const,
+      })),
+      directories: [],
+    }),
+  );
+  expect(selected.diagnostics).toHaveLength(100);
+  expect(selected.diagnosticsTruncated).toBe(count > 100);
+  expect(selected.commands[0]?.pluginName).toBe("@example/owner-0");
+});
+
+test("overflow while merging registry and command failures survives graph construction", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-overflow-"));
+  try {
+    const rows = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`broken-${i}`, {}]));
+    await writeFile(join(root, "registry.json"), JSON.stringify(rows));
+    const selected = await Effect.runPromise(
+      resolvePluginManifests({
+        bundled: ["first", "second"].map((name) => ({
+          manifest: manifest(`@example/${name}`, "x:run"),
+          source: "bundled" as const,
+        })),
+        directories: [{ source: "system", path: root }],
+      }),
+    );
+    expect(selected.diagnostics).toHaveLength(100);
+    expect(selected.diagnosticsTruncated).toBe(true);
+    const layer = PluginContributionGraph.layer<never>(
+      {
+        cwd: root,
+        layers: [],
+        manifests: [],
+        externalImports: false,
+        discovery: { bundled: false, system: false, user: false, app: false, disable: [] },
+      },
+      [],
+    ).pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(PathsService, makeLandoPaths()),
+          Layer.succeed(PluginManifestResolution, selected),
+        ),
+      ),
+    );
+    const graph = await Effect.runPromise(Effect.scoped(PluginContributionGraph.pipe(Effect.provide(layer))));
+    expect(graph.diagnosticsTruncated).toBe(true);
+    expect(graph.diagnostics).toEqual(selected.diagnostics);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
