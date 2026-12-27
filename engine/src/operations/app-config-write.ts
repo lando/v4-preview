@@ -37,9 +37,11 @@ import {
   loadLandofileLayers,
   validateLandofileReplacement,
 } from "../services/landofile-live.ts";
-import { configWriteDebug, warnSavedConfigFindings } from "./app-config-write-findings.ts";
+import { warnSavedConfigFindings } from "./app-config-write-findings.ts";
 import { withAppMutationLock } from "./app-mutation-lock.ts";
 import { canonicalAppRoot } from "./app-root-identity.ts";
+// TEMPORARY value-file diagnostic (see config-write-debug.ts).
+import { configWriteDebug } from "./config-write-debug.ts";
 import { checkRecipeOptionEdit, warnUnusedRecipeOption } from "./recipe-options.ts";
 
 export interface AppConfigWriteOptions {

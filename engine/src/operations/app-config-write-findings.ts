@@ -1,4 +1,3 @@
-import { writeSync } from "node:fs";
 import {
   type ConfigLintViolation,
   type ValidationIssue,
@@ -10,24 +9,8 @@ import { Effect, Option } from "effect";
 import { captureCommandWarnings, publishCommandWarnings } from "../services/command-warnings.ts";
 import { withReadOnlyLandofile } from "../services/landofile-live.ts";
 import { appConfigLint } from "./app-config-lint.ts";
-
-/**
- * TEMPORARY diagnostic tracing for the Windows `set-value-file-stdin` hang
- * (PR #4295), mirroring `valueFileDebug` in core's config-value-file.ts,
- * which engine cannot import. Env-gated, synchronous fd-2 writes, stage
- * names and counts only. Remove with the core tracing once diagnosed.
- */
-export const configWriteDebug = (stage: string, detail = ""): void => {
-  if (process.env.LANDO_VALUE_FILE_DEBUG !== "1") return;
-  try {
-    writeSync(
-      2,
-      `[lando-value-file-debug] elapsedMs=${Math.round(performance.now())} stage=${stage}${detail === "" ? "" : ` ${detail}`}\n`,
-    );
-  } catch {
-    // A diagnostic line must never break or hang the command it observes.
-  }
-};
+// TEMPORARY value-file diagnostic (see config-write-debug.ts).
+import { configWriteDebug } from "./config-write-debug.ts";
 
 /** The write already succeeded, so a slow lint gives up instead of holding the command open. */
 const LINT_BUDGET = "5 seconds";

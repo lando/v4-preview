@@ -17,9 +17,9 @@ import { resolveStatePath } from "@lando/state-store/paths";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect } from "effect";
 import { SCRATCH_EXTENSION_KEY } from "../scratch-app/identity.ts";
-// TEMPORARY value-file diagnostic (see configWriteDebug in app-config-write-findings.ts).
-import { configWriteDebug } from "./app-config-write-findings.ts";
 import { installHolderEnv, isBorrowedOwner } from "./app-lock-borrow.ts";
+// TEMPORARY value-file diagnostic (see config-write-debug.ts).
+import { configWriteDebug } from "./config-write-debug.ts";
 
 export { APP_LOCK_HOLDERS_ENV } from "./app-lock-borrow.ts";
 
