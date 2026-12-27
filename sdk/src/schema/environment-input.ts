@@ -2,6 +2,7 @@ import { Effect, Schema, SchemaTransformation } from "effect";
 import { numberText } from "../yaml/index.ts";
 import { ASSIGNABLE_ENVIRONMENT_NAME, EQUALS_IN_ENVIRONMENT_NAME } from "./environment-name.ts";
 import { Environment, EnvironmentValue } from "./environment-value.ts";
+import { assignmentMerge } from "./layer-merge.ts";
 import { indexedPropertyNameCheck, propertyNameCheckedRecord } from "./property-name-check.ts";
 import { admitsSecretReference } from "./secret-site-annotation.ts";
 
@@ -84,7 +85,13 @@ export const ComposeEnvironmentInput = Schema.Union([
     ),
   )
   .annotate({ description: DESCRIPTION })
-  .pipe(Schema.annotateEncoded({ landoAuthoredInput: "ComposeEnvironmentInput" }));
+  .pipe(
+    Schema.annotateEncoded({
+      landoAuthoredInput: "ComposeEnvironmentInput",
+      ...assignmentMerge("environment"),
+    }),
+  )
+  .annotateKey(assignmentMerge("environment"));
 
 export const ToolingEnvironment = ComposeEnvironmentInput.annotate({
   description: "Environment variables supplied to a tooling task as scalar values.",
