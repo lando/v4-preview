@@ -42,6 +42,7 @@ import {
 import { detectLando3, isAppRootLando3Layer, sourceLayerForDocument } from "./detect.ts";
 import { dedupeDiagnostics, orderDiagnostics } from "./diagnostics.ts";
 import { foldToTargetLayers, legacyPrefixViews } from "./effective-views.ts";
+import { establishedAssignmentError } from "./established-assignments.ts";
 import { establishedRecipe } from "./established-recipe.ts";
 import { mergeLegacySources, mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { legacyReferenceDiagnostics } from "./legacy-references.ts";
@@ -114,8 +115,15 @@ export const makeLando3ConfigTranslator = (ports: Lando3TranslatorPorts): Config
         input.currentLowerV4Fragments.toSorted(
           (left, right) => landofileLayerRank(left.layerId) - landofileLayerRank(right.layerId),
         ),
-        (entry) =>
-          Schema.decodeUnknownEffect(LandofileAuthoringFragment)(entry.fragment, {
+        (entry) => {
+          const file = layers.find((document) => sourceLayerForDocument(document) === entry.layerId)?.path;
+          const assignmentError = establishedAssignmentError({
+            file,
+            layer: entry.layerId,
+            fragment: entry.fragment,
+          });
+          if (assignmentError !== undefined) return Effect.fail(assignmentError);
+          return Schema.decodeUnknownEffect(LandofileAuthoringFragment)(entry.fragment, {
             onExcessProperty: "error",
           }).pipe(
             Effect.flatMap((value) =>
@@ -137,7 +145,8 @@ export const makeLando3ConfigTranslator = (ports: Lando3TranslatorPorts): Config
                     "Repair the established v4 Landofile fragment so it validates, then retry conversion.",
                 }),
             ),
-          ),
+          );
+        },
       );
       const established = establishedLayers(lowerFragments, layers);
       const establishedTargets = new Set(established.map((layer) => layer.layer));

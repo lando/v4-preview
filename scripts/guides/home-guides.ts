@@ -40,8 +40,9 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  * lifecycle-lock.ts, plan.ts, registry.ts, scanner.ts, service.ts, and
  * teardown-evidence.ts; the remaining plugins/service-lando/src/services/php-*.ts files;
  * logs-input.ts; the remaining plugins/proxy-traefik sources; plugins/ca-mkcert, plugins/renderer-lando,
- * plugins/ssh-agent, plugins/lando3, and plugins/notify-lando; the remaining
- * engine/src/operations files, engine/src/planner, landofile/src; and the remaining bundled recipe sources.
+ * plugins/ssh-agent and plugins/notify-lando; the remaining plugins/lando3 sources;
+ * the remaining engine/src/operations files, engine/src/planner, landofile/src;
+ * and the remaining bundled recipe sources.
  */
 export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
@@ -129,7 +130,10 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "cli-config-translate",
     guide: "docs/guides/landofile/config-translate.mdx",
-    sources: ["core/src/cli/commands/app-config-translate.ts"],
+    sources: [
+      "core/src/cli/commands/app-config-translate.ts",
+      "plugins/lando3/src/established-assignments.ts",
+    ],
   },
   {
     feature: "cli-confirmation",
