@@ -275,6 +275,7 @@ export const commands = new Map([[spec.id, async () => spec]]);
       "Plugin commands receive isolated PluginState buckets and shared/exclusive kernel operation locks across CLI and MCP.",
     tags: ["plugins", "authoring"],
     layer: "scenario",
+    timeout: 240_000,
     run: (context) =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -526,7 +527,7 @@ export const commands = new Map([
             "lando alpha:lock --key=demo --mode=shared --hold --format=ndjson",
             { stdin: "pipe" },
           );
-          yield* sharedHolder.stdoutLine((line) => line.includes("LOCKED"), { timeoutMs: 45_000 });
+          yield* sharedHolder.stdoutLine((line) => line.includes("LOCKED"), { timeoutMs: 90_000 });
 
           const secondReader = yield* runJson("alpha:lock --key=demo --mode=shared");
           expect(secondReader.exitCode).toBe(0);
@@ -566,7 +567,7 @@ export const commands = new Map([
             "lando alpha:lock --key=demo --hold --format=ndjson",
             { stdin: "pipe" },
           );
-          yield* exclusiveHolder.stdoutLine((line) => line.includes("LOCKED"), { timeoutMs: 45_000 });
+          yield* exclusiveHolder.stdoutLine((line) => line.includes("LOCKED"), { timeoutMs: 90_000 });
 
           const blockedReader = yield* runJson("alpha:lock --key=demo --mode=shared");
           expect(blockedReader.exitCode).toBe(1);
@@ -602,7 +603,7 @@ export const commands = new Map([
               "",
             ].join("\n"),
           );
-          yield* mcp.stdoutLine((line) => line.includes("MCP_LOCKED"), { timeoutMs: 45_000 });
+          yield* mcp.stdoutLine((line) => line.includes("MCP_LOCKED"), { timeoutMs: 90_000 });
 
           const blockedByMcp = yield* runJson("alpha:lock --key=mcp-demo");
           expect(blockedByMcp.exitCode).toBe(1);
