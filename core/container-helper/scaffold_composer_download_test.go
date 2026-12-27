@@ -199,3 +199,32 @@ func TestComposerRetryAtTerminal(t *testing.T) {
 		t.Fatalf("exit %d, tries %q, waits %v", code, tries, *waits)
 	}
 }
+
+func TestDrupalCmsAuditFailure(t *testing.T) {
+	const outage = "could not reach the security advisory database"
+	const failure = "dependency audit failed"
+	for _, tc := range []struct {
+		name, status, message, diagnosis string
+		tries                            int
+	}{
+		{"Packagist unavailable", "100", "https://packagist.org/api/security-advisories/ (HTTP/2 502)", outage, 4},
+		{"Drupal unavailable", "100", "https://packages.drupal.org/8/security-advisories (HTTP/2 502)", outage, 4},
+		{"access denied", "100", "The advisory feed could not be downloaded (HTTP/2 403)", failure, 1},
+		{"advisory found", "1", "Found 1 security vulnerability advisory affecting 1 package.", failure, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newScaffoldFixture(t, map[string]string{"LANDO_TEST_COMPOSER_RECIPE": "cms"})
+			waits := failComposer(t, f, composerFailure{"audit", "9", tc.status, tc.message})
+			code := f.run(t, "drupal-cms-scaffold", "web", "--testing=false")
+			if code == 0 || len(f.composerTries(t)) != tc.tries || len(*waits) != tc.tries-1 {
+				t.Fatalf("exit %d, waits %v: %s", code, *waits, f.stderr.String())
+			}
+			output := f.stderr.String()
+			if !strings.Contains(output, tc.message) || !strings.Contains(output, tc.diagnosis) ||
+				strings.Contains(output, "Retry lando start") != (tc.diagnosis == outage) {
+				t.Fatalf("unexpected audit diagnosis: %s", output)
+			}
+			assertDirectoryNames(t, f.appRoot, nil)
+		})
+	}
+}

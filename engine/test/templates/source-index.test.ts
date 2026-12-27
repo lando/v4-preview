@@ -335,3 +335,88 @@ describe("reviewed source index", () => {
     expect(summaries as Record<string, unknown>).toEqual(titles);
   });
 });
+
+describe("v1 display metadata", () => {
+  const metadata = {
+    description: "Display only",
+    name: "another",
+    summary: "Other title",
+    runnableDigest: "Ignored",
+    ["k".repeat(64)]: "🌱".repeat(256),
+  };
+  const entry = { ...gitEntry, metadata };
+  const rejectJson = (json: string) => Effect.runPromise(Effect.flip(decodeSourceIndex(json)));
+
+  test("discards display fields before lookup while publication stays strict", async () => {
+    const typo = document([{ ...npmEntry, metadata: { descripton: "Example" } }]);
+    expect(checkPublishedFields(JSON.stringify(typo))._tag).toBe("Failure");
+    const json = JSON.stringify(document([entry, { ...npmEntry, metadata }]));
+    expect(checkPublishedFields(json)._tag).toBe("Failure");
+    const original = await decode(document([gitEntry, npmEntry]));
+    const extended = await Effect.runPromise(decodeSourceIndex(json));
+    expect(extended.entries).toStrictEqual(original.entries);
+    for (const name of [gitEntry.name, npmEntry.name, "absent", "Invalid"]) {
+      expect(extended.lookup(name)).toStrictEqual(original.lookup(name));
+    }
+    expect(extended.entries.every(Object.isFrozen)).toBe(true);
+    expect((await decode(document([gitEntry, { ...npmEntry, metadata }]))).entries).toEqual(original.entries);
+  });
+
+  test("rejects malformed metadata without echoing keys or values", async () => {
+    for (const value of [
+      null,
+      [],
+      "text",
+      { note: 1 },
+      { note: [] },
+      { note: {} },
+      { note: " " },
+      { note: "x".repeat(513) },
+      { syntheticKey: "syntheticValue\n" },
+    ]) {
+      const error = await failure(document([gitEntry, { ...npmEntry, metadata: value }]));
+      expect(error.kind).toBe("invalid-index");
+      expect(JSON.stringify(error)).not.toContain("synthetic");
+    }
+  });
+
+  test("applies key and depth limits inside metadata before checking display text", async () => {
+    const overlong = await failure(document([{ ...entry, metadata: { ["x".repeat(65)]: "text" } }]));
+    expect(overlong.issues[0]?.message).toContain("at most 64 UTF-16 code units");
+    const deep = await failure(document([{ ...entry, metadata: { syntheticKey: { child: {} } } }]));
+    expect(deep.issues[0]?.message).toContain("Unexpected nested JSON");
+    expect(JSON.stringify(deep)).not.toContain("syntheticKey");
+  });
+
+  test("checks original bytes and escaped duplicate members before discarding metadata", async () => {
+    const json = JSON.stringify(document([entry]));
+    const duplicate = json.replace('"description":', String.raw`"descripti\u006fn":"Example","description":`);
+    const error = await rejectJson(duplicate);
+    expect(error.kind).toBe("invalid-json");
+    expect(JSON.stringify(error)).not.toContain("description");
+    const exact = json.padEnd(json.length + 1_048_576 - Buffer.byteLength(json));
+    expect((await Effect.runPromise(decodeSourceIndex(exact))).entries).toEqual([gitEntry]);
+    expect((await rejectJson(`${exact} `)).issues[0]?.message).toContain("UTF-8 bytes");
+  });
+
+  test("keeps the rest of the document closed and all pin checks mandatory", async () => {
+    for (const value of [
+      { schemaVersion: 2, entries: [entry] },
+      { ...document([entry]), metadata },
+      document([{ ...entry, description: "Flat" }]),
+      document([{ ...entry, runnableDigest: "short" }]),
+      document([{ ...entry, locator: { ...gitEntry.locator, metadata } }]),
+      document([{ ...entry, locator: { ...gitEntry.locator, commit: "main" } }]),
+      ...[
+        { ...npmEntry.locator, version: "latest" },
+        { ...npmEntry.locator, integrity: { ...integrity, hex: "short" } },
+        { ...npmEntry.locator, integrity: { ...integrity, note: "Extra" } },
+      ].map((locator) => document([{ ...npmEntry, metadata, locator }])),
+    ]) {
+      expect((await failure(value)).kind).toBe("invalid-index");
+    }
+    expect((await failure(document([entry, gitEntry]))).kind).toBe("duplicate-name");
+    const many = Array.from({ length: 513 }, (_, i) => ({ ...entry, name: `sample-${i}` }));
+    expect((await failure(document(many))).issues[0]?.message).toContain("512 entries");
+  });
+});

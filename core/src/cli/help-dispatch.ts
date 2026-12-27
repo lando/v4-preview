@@ -313,7 +313,7 @@ export const tryPluginCommandHelp = async (
   const row = await catalog.resolve(token);
   if (row === undefined) return false;
   if ("unavailable" in row) {
-    if (!token.includes(":") || (await catalog.hasCloseSpelling([token]))) return false;
+    if (!token.includes(":") || (await catalog.hasLocalGuidance([token]))) return false;
     await renderHelpFailure(row.unavailable, selections, catalog.context);
     return true;
   }

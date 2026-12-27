@@ -128,6 +128,11 @@ export const createPluginCommandCatalog = (options: PluginCommandCatalogOptions 
     if (receipt.status === "fresh") freshRead = receipt;
     return receipt;
   };
+  const collisionServices = (token: string) => {
+    const collisions = freshRead?.payload.toolingCollisions;
+    const name = token.replace(/^app:/, "");
+    return collisions !== undefined && Object.hasOwn(collisions, name) ? collisions[name] : undefined;
+  };
   const appView = async (): Promise<CommandView> => {
     const receipt = await appIndexRead();
     // Unresolvable roots leave no index and no Landofile to read: the global policy alone names commands.
@@ -261,9 +266,12 @@ export const createPluginCommandCatalog = (options: PluginCommandCatalogOptions 
       const catalog = result.status === "available" ? await index(result) : undefined;
       return pluginAliasHint(token, catalog) ?? namespaceHint(token, catalog);
     },
-    /** Whether a non-plugin command is spelled close to `argv`, even when plugin discovery failed. */
-    async hasCloseSpelling(argv: ReadonlyArray<string>): Promise<boolean> {
-      return closestCommandSpellings(argv, await suggestionCatalog(await graph())).length > 0;
+    /** Local guidance still applies when plugin discovery fails. */
+    async hasLocalGuidance(argv: ReadonlyArray<string>): Promise<boolean> {
+      const catalog = await suggestionCatalog(await graph());
+      return (
+        collisionServices(argv[0] ?? "") !== undefined || closestCommandSpellings(argv, catalog).length > 0
+      );
     },
     /** Remediation for a token no command owns: the closest routable spelling first, then topic hints. */
     async unknownCommandGuidance(argv: ReadonlyArray<string>): Promise<UnknownCommandGuidance> {
@@ -275,6 +283,13 @@ export const createPluginCommandCatalog = (options: PluginCommandCatalogOptions 
         result.status === "unavailable"
           ? `Plugin commands could not be listed: ${result.message} ${result.remediation ?? ""}`.trimEnd()
           : undefined;
+      const eligibleServices = collisionServices(argv[0] ?? "");
+      if (eligibleServices !== undefined)
+        return {
+          eligibleServices,
+          execCommand: catalog.resolve("exec")?.id === "app:exec" ? "exec" : "app:exec",
+          ...(unavailable === undefined ? {} : { remediation: unavailable }),
+        };
       return unknownCommandGuidance(argv, catalog, unavailable);
     },
   };

@@ -271,6 +271,11 @@ export const isAppCommandIndexPayload = (value: unknown): value is AppCommandInd
   hasCommonFields(value) &&
   isString(own(value, "appName")) &&
   isStrings(own(value, "services")) &&
+  (!Object.hasOwn(value, "toolingCollisions") ||
+    (isCacheMapping(value.toolingCollisions) &&
+      Object.values(value.toolingCollisions).every(
+        (services) => isStrings(services) && services.length > 1,
+      ))) &&
   isString(own(value, "sourceFile")) &&
   isEnvironment(own(value, "sourceEnvironment")) &&
   isDenseArray(value.sourceProjectFiles) &&
