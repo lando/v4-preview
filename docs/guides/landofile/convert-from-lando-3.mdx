@@ -162,11 +162,12 @@ A database named without a version, such as `database: mariadb`, follows the sam
 
 A database keeps its old login too, so your app's own settings still work. In a recipe app, the user, password, and database are all the recipe's name: `lamp`, `lamp`, and `lamp`. Without a recipe, they are what Lando 3 used for that type, such as `mysql`, `mysql`, and `database`. Conversion writes them under `services.<name>.creds`, and anything you set yourself wins. A Lando 4 file below keeps its own login.
 
-Two things about logins can't stay the same. Each gets a `needs-review` note:
+Three things about logins can't stay the same. Each gets a `needs-review` note:
 
 | Database | Lando 3 | Lando 4 |
 | --- | --- | --- |
 | MySQL and MariaDB | `root` had no password | `root` has the password `lando` |
+| MySQL and MariaDB | An empty `password` under `creds` meant no password | The user has a password, which your app's connection has to name |
 | MongoDB | No login at all | Always a login, which your app's connection has to name |
 
 Postgres still lets the `postgres` user in without a password.

@@ -29,6 +29,7 @@ import { lowerScannerAndHome } from "./lower-runtime-intent.ts";
 import { lowerServiceMemory } from "./lower-service-memory.ts";
 import { lowerLegacySsl } from "./lower-ssl.ts";
 import { lowerTomcatWebroot } from "./lower-tomcat-webroot.ts";
+import { isScalar } from "./lower-tooling-prompt.ts";
 import {
   type LoweringPatch,
   type ServiceLoweringContext,
@@ -210,18 +211,21 @@ export const lowerCatalogCommon = (
         ? LANDO3_CREDS_MEMBERS[resolution.id]
         : undefined;
       for (const [key, value] of Object.entries(creds)) {
-        if (value === undefined) {
-          cursor.acceptNoOp(["creds", key]);
+        const isEmpty = value === undefined || value === null || value === "";
+        if (isEmpty && key === "password" && legacyMembers?.includes(key)) {
+          cursor.take(["creds", key]);
+          diagnostics.push(
+            needsReviewServiceKey({
+              ctx,
+              relative: ["creds", key],
+              message: `This login had no password in Lando 3. Lando 4 always gives ${ctx.serviceName} one.`,
+              remediation: `Add the password to the app's database connection. lando info ${ctx.serviceName} shows it, and services.${ctx.serviceName}.creds.password changes it.`,
+            }),
+          );
           continue;
         }
-        if (typeof value !== "string") {
-          diagnostics.push(
-            cursor.rejectTree(
-              ["creds", key],
-              `Credential member ${key} must be literal text and cannot be converted.`,
-              "Author this credential as literal text in the generated service.",
-            ),
-          );
+        if (value === undefined || value === null) {
+          cursor.acceptNoOp(["creds", key]);
           continue;
         }
         if (!legacyMembers?.includes(key)) {
@@ -232,7 +236,17 @@ export const lowerCatalogCommon = (
           );
           continue;
         }
-        lowered[key] = value;
+        if (!isScalar(value)) {
+          diagnostics.push(
+            cursor.rejectTree(
+              ["creds", key],
+              `Credential member ${key} must be literal text and cannot be converted.`,
+              "Author this credential as literal text in the generated service.",
+            ),
+          );
+          continue;
+        }
+        lowered[key] = String(value);
         cursor.take(["creds", key]);
       }
       if (Object.keys(lowered).length > 0) patch.creds = lowered;
