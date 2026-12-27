@@ -10,7 +10,7 @@ const Diagnostics = Schema.Array(ConfigTranslateDiagnostic);
 type Review = NonNullable<ConfigTranslateDiagnostic["compatibility"]>;
 
 /** Runs a conversion that has to succeed and returns its result with the PHP reviews decoded. */
-const convert = (context: ScenarioContext, command = preview) =>
+export const convert = (context: ScenarioContext, command = preview) =>
   Effect.gen(function* () {
     const run = yield* context.runCli(command);
     expect(run.exitCode, `${run.stderr}${run.stdout.slice(0, 2400)}`).toBe(0);
@@ -23,7 +23,7 @@ const convert = (context: ScenarioContext, command = preview) =>
     return { stdout: run.stdout, diagnostics, targets, reviews };
   });
 
-const reviewOf = (reviews: readonly Review[], service: string): Review => {
+export const reviewOf = (reviews: readonly Review[], service: string): Review => {
   const [review, ...others] = reviews.filter((entry) => entry.service === service);
   if (review === undefined || others.length > 0) throw new Error(`Expected one PHP review for ${service}.`);
   return review;
@@ -48,39 +48,6 @@ services:
     via: cli
 `;
 const configured = { appserver: ["redis"], jobs: [] } as const;
-
-export const compiledPhpAliasReview = (context: ScenarioContext) =>
-  Effect.gen(function* () {
-    yield* write(
-      context,
-      ".lando.dist.yml",
-      `lando: "^4"
-services:
-  web:
-    type: php:8.3
-    extensions:
-      - '{{ eq(default(env.PHP_EXTRA, "apcu"), "apcu") ? "apcu" : "bz2" }}'
-`,
-    );
-    const legacy = "name: legacy-php-alias\nservices:\n  web:\n    type: lamp-php:8.6\n";
-    yield* write(context, ".lando.yml", legacy);
-    const { reviews } = yield* convert(context, `${preview} --file .lando.yml --write`);
-    expect(reviews).toHaveLength(1);
-    const review = reviewOf(reviews, "web");
-    expect(review.phpVersion).toBe("8.6");
-    expect(review.missing).toContain("soap");
-    expect(review.uncertain).toEqual(["apcu", "bz2"]);
-    expect(review.missing).not.toContain("apcu");
-    expect(review.missing).not.toContain("bz2");
-    expect(review.unavailable).toContain("imap");
-    // An expression picks an extension, two files define the service, and --file selects one of them.
-    expect(review).not.toHaveProperty("appendSelector");
-    const local = `services:\n  web:\n    extensions: [${review.missing.join(", ")}]\n`;
-    yield* write(context, ".lando.local.yml", local);
-    const lint = yield* context.runCli("lando app:config:lint --format=json");
-    expect(lint.exitCode, lint.stdout).toBe(0);
-    expect(JSON.parse(lint.stdout).result.valid).toBe(true);
-  });
 
 export const appendOfferedExtension = (context: ScenarioContext) =>
   Effect.gen(function* () {
