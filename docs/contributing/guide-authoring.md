@@ -242,17 +242,20 @@ the same matchers:
   [AppPlan schema reference](../reference/schemas/app-plan.mdx). This is a
   shape check only: it does not run the schema's transformations or the
   extra validation its decoder applies, so a value can pass this matcher and
-  still be rejected when Lando decodes it. A name that is not published does
-  not match, so the verification fails when the test runs.
+  still be rejected when Lando decodes it. An unpublished name fails guide lint for
+  command assertions and does not match at runtime for other targets.
 - `{ anyOf: [...] }` passes when any listed matcher passes.
 - `{ not: ... }` inverts one matcher.
 
 Those are the only operators. `exact`, `allOf`, and `oneOf` are rejected,
 and a partial object may not use any of those names as a key.
 
-For `<Verify command>`, `stdout` and `stderr` are strings. Use a string for an
-exact match or an operator such as `{ regex: "ready" }` to find text. Guide
-lint rejects unknown operators such as `contains`, even inside `not` or `anyOf`.
+A `<Verify command>` compares an object with two string fields, `stdout` and
+`stderr`. Match either or both, for example `expect={{ stdout: "ready" }}` or
+`expect={{ not: { stderr: { regex: "error" } } }}`. Apply `regex` to a stream. A
+stream schema checks the raw string without parsing JSON. Guide lint checks every
+branch, including nested `not` and `anyOf`. It rejects unknown keys such as
+`contains`, empty matcher objects, empty alternatives and invalid regex patterns.
 
 ## How a command runs
 

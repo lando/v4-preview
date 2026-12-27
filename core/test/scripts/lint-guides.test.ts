@@ -518,6 +518,8 @@ diataxis: tutorial
   };
 
   test.each([
+    '{ not: { contains: "x" } }',
+    '{ anyOf: [{ not: { contains: "x" } }] }',
     '{ stdout: { contains: "x" } }',
     '{ stdout: { not: { contains: "x" } } }',
     '{ anyOf: [{ stderr: { anyOf: ["ok", { contains: "x" }] } }] }',
@@ -528,8 +530,36 @@ diataxis: tutorial
     ]);
   });
 
+  test.each([
+    "{ stdout: { not: { regex: 5 } } }",
+    '{ stdout: { not: { anyOf: "x" } } }',
+    "{ not: { anyOf: [] } }",
+    '{ not: { stdout: { regex: "[" } } }',
+    '{ not: { regex: "error" } }',
+    '{ anyOf: [{ regex: "Object" }] }',
+    '{ stderr: { anyOf: ["ok", { not: { schema: false } }] } }',
+    '{ stdout: { regex: "ok", not: { schema: "" } } }',
+    '{ stderr: { not: { schema: "UnknownGuideSchema" } } }',
+    "{ stdout: { not: null } }",
+    "{ not: { stderr: [] } }",
+    '{ not: "ok" }',
+    "{ not: {} }",
+    '{ not: { stdout: "x", regex: "ok" } }',
+  ])("rejects invalid command matcher operands in %s", (matcher) => {
+    expect(lintVerify('command="status"', matcher)).toEqual([
+      expect.stringMatching(/example.mdx:11:7: guide.verify.matcher:/),
+    ]);
+  });
+
   test("allows command output operators and leaves structured event payloads alone", () => {
     expect(lintVerify('command="status"', '{ stdout: { regex: "ok", not: "error" } }')).toEqual([]);
+    expect(lintVerify('command="status"', '{ not: { stderr: "" } }')).toEqual([]);
+    expect(
+      lintVerify(
+        'command="status"',
+        '{ anyOf: [{ stdout: { schema: "IncludeEntry" } }, { stderr: { anyOf: ["", { regex: "^ok" }] } }] }',
+      ),
+    ).toEqual([]);
     expect(lintVerify('event="status"', '{ stdout: { contains: "x" } }')).toEqual([]);
   });
 
