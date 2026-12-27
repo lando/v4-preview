@@ -164,6 +164,8 @@ test("an empty build argument name is rejected at its local list index", async (
   expect(error).toMatchObject({
     _tag: "LandofileValidationError",
     file: local,
+    message: expect.stringContaining("build.args"),
+    remediation: expect.stringContaining("build.args"),
     issues: [expect.objectContaining({ path: ["services", "web", "build", "args", 0] })],
   });
 });

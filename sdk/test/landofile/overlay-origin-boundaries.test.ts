@@ -79,3 +79,33 @@ test("retains a task form replacement through a later object merge", () => {
   expect(result.value).toEqual({ tooling: { task: { cmd: "echo object", description: "user" } } });
   expect(valueOriginAt(result.origins, ["tooling", "task"]).replaced).toBe(true);
 });
+
+test.each([
+  {
+    field: "extensions",
+    lower: ["pdo"],
+    clear: override(["redis"]),
+    higher: ["soap"],
+    expected: ["redis", "soap"],
+  },
+  { field: "extensions", lower: ["pdo"], clear: [], higher: ["soap"], expected: ["soap"] },
+  ...[["http:81"], ["api=http:81", "api=https:443"]].map((endpoints) => ({
+    field: "endpoints",
+    lower: ["old=http:80"],
+    clear: override(endpoints),
+    higher: ["new=https:443"],
+    expected: ["new=https:443"],
+  })),
+  { field: "environment", lower: ["OLD=1"], clear: [], higher: ["NEW=2"], expected: { NEW: "2" } },
+])("regrouping $field preserves $clear before a later merge", ({ field, lower, clear, higher, expected }) => {
+  const service = (value: unknown) => ({ services: { web: { [field]: value } } });
+  const cleared = mergeValuesWithOrigins(
+    LandofileShape,
+    layer({}, "empty"),
+    layer(service(clear), "base.yml"),
+  );
+  const projected = mergeValuesWithOrigins(LandofileShape, cleared, layer(service(higher), "local.yml"));
+  const result = mergeValuesWithOrigins(LandofileShape, layer(service(lower), "include.yml"), projected);
+  expect(result.value).toEqual(service(expected));
+  expect(valueOriginAt(result.origins, ["services", "web", field]).replaced).toBe(true);
+});
