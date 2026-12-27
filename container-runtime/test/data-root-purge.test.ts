@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
@@ -322,6 +322,55 @@ const withInventory = async (run: (opts: typeof options, pluginRoot: string) => 
     await rm(root, { recursive: true, force: true });
   }
 };
+
+const expectInventoryRefusal = async (dataRoot: string) => {
+  const api: EngineHttpApi = {
+    request: () => Effect.die("Purge must verify ownership before probing the engine"),
+  };
+  await expect(
+    Effect.runPromise(preflightDataRootPurge(api, ctx, { ...options, dataRoot })),
+  ).rejects.toMatchObject({
+    _tag: "ProviderUnavailableError",
+    operation: "resource-ownership",
+  });
+};
+
+test("purge accepts the canonical root with missing inventory but refuses its alias", () =>
+  withInventory(async ({ dataRoot }) => {
+    const root = join(dataRoot, process.platform === "win32" ? "installation" : "literal\\..");
+    const alias = join(dataRoot, "alias");
+    await mkdir(root);
+    await symlink(root, alias, "junction");
+    await expectInventoryRefusal(alias);
+    const { api } = fixture();
+    const result = await Effect.runPromise(preflightDataRootPurge(api, ctx, { ...options, dataRoot: root }));
+    expect(result.kind).toBe("reachable");
+  }));
+
+test("purge refuses a dangling link in place of a missing inventory", () =>
+  withInventory(async ({ dataRoot }, pluginRoot) => {
+    await mkdir(pluginRoot, { recursive: true });
+    await symlink(join(dataRoot, "missing"), join(pluginRoot, "resource-ownership"), "junction");
+    await expectInventoryRefusal(dataRoot);
+  }));
+
+test("purge refuses a data root whose parent traversal crosses a directory link", () =>
+  withInventory(async ({ dataRoot }) => {
+    const child = join(dataRoot, "physical", "child");
+    await mkdir(child, { recursive: true });
+    const alias = join(dataRoot, "alias");
+    await symlink(child, alias, "junction");
+    await expectInventoryRefusal(`${alias}/..`);
+  }));
+
+test("purge refuses an inventory linked outside the canonical data root", () =>
+  withInventory(async ({ dataRoot }) => {
+    const root = join(dataRoot, "installation");
+    const pluginRoot = makeLandoPaths({ userDataRoot: root }).pluginStateDir(pluginId);
+    await mkdir(pluginRoot, { recursive: true });
+    await symlink(dataRoot, join(pluginRoot, "resource-ownership"), "junction");
+    await expectInventoryRefusal(root);
+  }));
 
 test("purge needs the recorded daemon, including when a different socket aliases it", () =>
   withInventory(async (opts, pluginRoot) => {
