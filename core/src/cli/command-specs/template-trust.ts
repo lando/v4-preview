@@ -156,11 +156,14 @@ export const templateTrustSpec: LandoCommandSpec<TemplateTrustResult> = {
     }
     if (revokeAll) return yield* revokeAllTemplateConsents();
     if (selector === undefined) return { receipts: yield* listTemplateConsents() };
+    const inputField =
+      action === "revoke"
+        ? ({ kind: "arg", field: "receipt" } as const)
+        : ({ kind: "flag", field: "revoke" } as const);
     if (!Schema.is(TemplateConsentSelector)(selector)) {
       return yield* new CommandInputValidationError({
         target: "meta:templates:trust",
-        kind: "flag",
-        field: "revoke",
+        ...inputField,
         reason: "invalid",
         message: "Expected a template approval receipt ID or an 8+ character lowercase hex prefix.",
         remediation: "Run `lando templates:trust` to see receipt IDs.",
@@ -171,8 +174,7 @@ export const templateTrustSpec: LandoCommandSpec<TemplateTrustResult> = {
       case "ambiguous":
         return yield* new CommandInputValidationError({
           target: "meta:templates:trust",
-          kind: "flag",
-          field: "revoke",
+          ...inputField,
           reason: "ambiguous",
           message: `Receipt ID prefix "${escapeDiagnosticText(selector)}" matched ${outcome.matches.length} saved approvals.`,
           remediation: "Run `lando templates:trust` and pass a longer prefix or full receipt ID.",
@@ -180,7 +182,15 @@ export const templateTrustSpec: LandoCommandSpec<TemplateTrustResult> = {
       case "revoked":
         return { receipts: outcome.receipts, revoked: true, revokedId: outcome.id };
       case "not-found":
-        return { receipts: outcome.receipts, revoked: false };
+        // The original flag is idempotent when a saved approval is already absent.
+        if (action !== "revoke") return { receipts: outcome.receipts, revoked: false };
+        return yield* new CommandInputValidationError({
+          target: "meta:templates:trust",
+          ...inputField,
+          reason: "unknown",
+          message: "No saved template approval matches this receipt ID or prefix.",
+          remediation: "Run `lando templates:trust list` to see saved approvals.",
+        });
     }
   }),
   render: (result) =>
