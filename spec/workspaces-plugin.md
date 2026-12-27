@@ -79,7 +79,7 @@ The plugin needs these generic operations through `@lando/sdk`. This file does n
 | Exact-root user-app operations with the native commands' admission, §7.9, and policy checks and with app-local plugin discovery off: detached start of named services and required dependencies, with no profile activation, that outlives the command (§16.6) and reaches §6.7 readiness; the effective service set before start; whole-app stop that drains file sync; observed state including sync drain; tooling-program inspection; tooling invocation that starts no service and grants no host-proxy. | §6.15, §8.6, §9.3, §16.3 | Start, stop, reconcile, run. |
 | Named sandbox service resolution, and attach with an operation-owned pseudo-terminal. | §24.3.3 | `--agent`, attach. |
 | Read-only §7.9 status for an exact root. | §7.9 | Approval refusal. |
-| Inert inspection of a pinned Git directory, common directory and worktree: commit presence, tree listing, cleanliness, untracked and ignored paths, managed override identity and branch containment. Recursively verify and inspect populated submodules regardless of Git's ignore settings. Include their identities, commit pointers and local changes in the inspection digest. Never run configured hooks, fsmonitor, filters, drivers or helpers. | §3.3 | Source, export, removal. |
+| Inert inspection of a pinned Git directory, common directory and worktree: commit presence, tree listing, cleanliness, untracked and ignored paths, managed override identity and branch containment. Recursively verify and inspect populated submodules regardless of Git's ignore settings. Report and digest their identities, commit pointers, local changes and any worktree-owned submodule metadata, even after deinitialization. Never run configured hooks, fsmonitor, filters, drivers or helpers. | §3.3 | Source, export, removal. |
 | From that inspection and a base commit, the Git owner returns a bounded, byte-exact Git patch stream (binary payloads, file modes and gitlinks included) or reports that a change cannot be represented. Distinguish a changed gitlink from edits inside a submodule; never initialize or fetch a submodule. | §3.3 | Export. |
 | Private tunnel to a route target, owned by the caller's scope and closed when it ends. | §10.2.2 | Preview. |
 
@@ -290,7 +290,11 @@ One kernel **operation lock** per `workspaceId` (§12.7): lifecycle requests, `e
 `workspace:remove` is a host CLI command, not a peer method; elsewhere it fails `not-host` with the target action. Every run, a repeat after `partial` included, does all of this under the exclusive operation lock, for whatever remains:
 
 1. **Quiesced.** Observe the app stopped and file sync drained, else `not-stopped`.
-2. **Guards.** Verify the Git pin and inspect. Refuse `dirty` (tracked changes), `untracked` (untracked files Git does not ignore, or a managed override that differs from what Lando wrote), `unmerged` (commits on the workspace branch that no other branch or remote-tracking ref contains), `main-checkout`, and, without `--include-ignored`, `ignored` (any other Git-ignored file). No flag overrides the first four; the remedy is ordinary Git in that directory.
+2. **Guards.** Verify the Git pin and inspect. No flag overrides these refusals:
+   - `main-checkout`, `dirty` (tracked changes), `untracked` (non-ignored untracked files or a changed managed override), or `unmerged` (workspace commits no other branch or remote-tracking ref contains).
+   - `submodule` if any submodule at any depth is populated, its state cannot be verified, or worktree-owned submodule metadata remains. Even a clean checkout can have local commits in that metadata. Name the affected paths so the person can preserve the work. Never deinitialize or force removal. An uninitialized gitlink alone does not block removal.
+
+   Refuse `ignored` for other ignored files in the parent worktree unless `--include-ignored` is set. That flag never authorizes deleting submodule contents or metadata.
 3. **Consent.** `CommandConfirmation.require` names the volumes, the checkout, and, with `--include-ignored`, the ignored files by count and first entries.
 4. **Delete.** Guarded destroy with the identity from step 2 repeats steps 1 and 2 under the root mutation lock immediately before deleting volumes and again before removing the worktree. A difference fails `changed` and deletes nothing further.
 5. **Settle.** Record each finished step; a failure leaves `partial`. The branch is kept and returned.
@@ -325,7 +329,7 @@ Tagged errors with `message`, `remediation`, and a closed `reason`; the receipt,
 | `WorkspaceRunError` | `unknown-task`, `invalid-input`, `sensitive-input`, `host-task`, `destructive-task`, `unresolved-task`, `agent-not-permitted`, `not-running` |
 | `WorkspaceUseEndedError` | `revoked`, `app-stopped`, `expired` |
 | `WorkspaceExportError` | `not-stopped`, `too-large`, `unstable`, `unrepresentable`, `output-exists`, `output-unsafe`, `output-in-source`, `base-missing` |
-| `WorkspaceRemoveRefusedError` | `not-host`, `not-stopped`, `dirty`, `untracked`, `ignored`, `unmerged`, `main-checkout`, `changed` |
+| `WorkspaceRemoveRefusedError` | `not-host`, `not-stopped`, `dirty`, `untracked`, `ignored`, `unmerged`, `main-checkout`, `submodule`, `changed` |
 
 Owner errors pass through unchanged, including `CommandConfirmationError`, `WorktreeEnvironmentError`, provider and readiness failures, `AgentProviderUnavailableError`, `TunnelVisibilityError`, `CommandStdioError`, and `StateStoreError`.
 
@@ -366,6 +370,7 @@ Tests use doubles for SSH and the Workspaces §3.1 operations and MUST prove eac
 | Export | Over 512 KiB; over `--max-size`; not quiesced; bad destination; untracked or ignored files; change mid-stream | Byte-exact; `too-large`; `not-stopped`; refused; `omitted`, incomplete; `unstable`; no file on failure |
 | Tracked changes | Binary, executable bit and submodule pointer changed; dirty nested submodule hidden by `ignore=all`; submodule edit during transfer | Applying the patch at the base reproduces all three; `unrepresentable` before transfer or `unstable` during it, no output file |
 | Removal | Remote or MCP caller; not quiesced; each guard; ignored file; change after the answer; rerun after `partial` | Refused; guards refuse before question and deletion, `--yes` or not; `ignored` unless `--include-ignored`, then counted; `changed`; rechecks and asks again; branch kept |
+| Submodule removal | Nested edits, untracked or ignored files hidden by `ignore=all`; clean populated checkout; metadata after deinit; initialization after consent | `submodule` before consent or volume deletion even with `--yes --include-ignored`; a later change stops deletion at the next guard |
 | Unbinding | Records exist; `--yes` alone; `--forget-workspaces`; lost client | `in-use`; nothing forgotten; listed and dropped; host removes natively |
 | MCP | Defaults; allowed create; `list` flags; `never` ids; sandbox bridge; `lando:` step | None; `auto` accepted; rejected; never admitted; absent; refused |
 | State | Corrupt `target` bucket | Fails closed; nothing freed |
