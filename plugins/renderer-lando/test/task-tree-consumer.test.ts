@@ -52,8 +52,6 @@ interface TranscriptTailReaderShape {
 }
 
 const ts = "2026-05-19T12:00:00.000Z";
-const ESC = String.fromCharCode(27);
-const ansiPattern = new RegExp(`${ESC}\\[[0-9;]*[A-Za-z]`, "g");
 
 const treeStart = (children: ReadonlyArray<string>, parentId = "build", label = "Building"): LandoEvent =>
   Schema.decodeUnknownSync(TaskTreeStartEvent)({
@@ -113,6 +111,7 @@ type ControllerCall =
 
 class FakeController {
   readonly calls: ControllerCall[] = [];
+  onCheckpoint?: () => void;
   readonly #footerListeners = new Set<(lines: ReadonlyArray<string>) => void>();
 
   constructor(private readonly onFooter?: (lines: ReadonlyArray<string>) => void) {}
@@ -144,6 +143,7 @@ class FakeController {
   }
   commitScrollback(text: string): void {
     this.calls.push({ kind: "commitScrollback", text });
+    if (text.includes("consumer checkpoint")) this.onCheckpoint?.();
   }
   rememberScrollback(text: string): void {
     this.calls.push({ kind: "rememberScrollback", text });
@@ -248,8 +248,21 @@ const ttyIo = () => {
   };
 };
 
-const tailVisible = (lines: ReadonlyArray<string>): boolean =>
-  lines.some((line) => Bun.stripANSI(line).includes("╰─ tail"));
+const hasText = (text: string) => (lines: ReadonlyArray<string>) =>
+  lines.some((line) => Bun.stripANSI(line).includes(text));
+
+const tailVisible = hasText("╰─ tail");
+const spinner = (lines: ReadonlyArray<string>) => lines.join("").match(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/u)?.[0];
+
+// A warning goes through the same serialized consumer after the preceding transition.
+const checkpoint = (controller: FakeController) =>
+  Effect.gen(function* () {
+    const events = yield* EventService;
+    const committed = Promise.withResolvers<void>();
+    controller.onCheckpoint = committed.resolve;
+    yield* events.publish(warn("consumer checkpoint"));
+    yield* Effect.promise(() => committed.promise);
+  });
 
 const awaitExpand = <Event extends { readonly _tag: string }>(queue: Queue.Dequeue<Event>) =>
   Effect.gen(function* () {
@@ -262,12 +275,13 @@ const drive = (
   io: RendererIO,
   createLiveRegion: (options: LiveRegionControllerOptions) => Promise<FakeController>,
   events: ReadonlyArray<LandoEvent>,
+  beforeClose: Effect.Effect<void> = Effect.void,
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
       const svc = yield* EventService;
       for (const event of events) yield* svc.publish(event);
-      yield* Effect.sleep("20 millis");
+      yield* beforeClose.pipe(Effect.timeout("4 seconds"));
     }).pipe(
       Effect.provide(
         Layer.provideMerge(makeLandoEventConsumer(io, { createLiveRegion }), LandoEventService.layer),
@@ -309,12 +323,19 @@ describe("makeLandoEventConsumer — split-footer substrate routing", () => {
           return Promise.resolve(controller);
         },
         [treeStart(["web"]), taskStart("web")],
+        Effect.gen(function* () {
+          yield* controller.waitForFooter(hasText("1/1 running"));
+          if (resize === undefined) throw new Error("the controller did not receive a resize callback");
+          const beforeResize = controller.calls.length;
+          resize(60, 18);
+          expect(controller.calls.length).toBeGreaterThan(beforeResize);
+        }),
       ),
     );
     const callsAfterClose = controller.calls.length;
 
-    resize?.(40, 12);
-    await Bun.sleep(20);
+    if (resize === undefined) throw new Error("the controller did not receive a resize callback");
+    resize(40, 12);
 
     expect(controller.calls).toHaveLength(callsAfterClose);
   });
@@ -334,7 +355,7 @@ describe("makeLandoEventConsumer — split-footer substrate routing", () => {
           yield* events.publish(treeStart(["a", "b"]));
           yield* events.publish(taskStart("a", pathA));
           yield* events.publish(taskStart("b", pathB));
-          yield* Effect.sleep("20 millis");
+          yield* controller.waitForFooter(hasText("2/2 running"));
           yield* events.publish(
             Schema.decodeUnknownSync(TaskDetailExpandEvent)({
               _tag: "task.detail.expand",
@@ -342,9 +363,7 @@ describe("makeLandoEventConsumer — split-footer substrate routing", () => {
               timestamp: ts,
             }),
           );
-          yield* Effect.sleep("20 millis");
-          const afterA = [...controller.calls].reverse().find((call) => call.kind === "setFooter");
-          expect(afterA?.kind === "setFooter" && afterA.lines.join("\n")).toContain("alpha output");
+          yield* controller.waitForFooter(hasText("alpha output"));
           yield* events.publish(
             Schema.decodeUnknownSync(TaskDetailExpandEvent)({
               _tag: "task.detail.expand",
@@ -352,11 +371,11 @@ describe("makeLandoEventConsumer — split-footer substrate routing", () => {
               timestamp: ts,
             }),
           );
-          yield* Effect.sleep("20 millis");
-          const afterB = [...controller.calls].reverse().find((call) => call.kind === "setFooter");
-          expect(afterB?.kind === "setFooter" && afterB.lines.join("\n")).toContain("bravo output");
-          expect(afterB?.kind === "setFooter" && afterB.lines.join("\n")).not.toContain("alpha output");
+          yield* controller.waitForFooter(hasText("bravo output"));
+          const afterB = controller.calls.findLast((call) => call.kind === "setFooter");
+          expect(afterB?.lines.join("\n")).not.toContain("alpha output");
         }).pipe(
+          Effect.timeout("4 seconds"),
           Effect.provide(
             Layer.provideMerge(
               makeLandoEventConsumer(io, {
@@ -375,20 +394,14 @@ describe("makeLandoEventConsumer — split-footer substrate routing", () => {
   test("does not publish expand when the alternate-screen transition fails", async () => {
     const { io } = ttyIo();
     const controller = new FakeController();
+    const failed = Promise.withResolvers<void>();
     controller.enterFullTail = () => {
+      failed.resolve();
       throw new Error("alternate screen unavailable");
     };
     const transcriptReader = new FakeTranscriptReader();
     const transcriptPath = AbsolutePath.make("/tmp/lando/builds/web.log");
     transcriptReader.set(transcriptPath, ["raw output"]);
-    let inject: ((raw: string) => void) | undefined;
-    const interactiveIo = {
-      ...io,
-      subscribeInput: (listener: (raw: string) => void) => {
-        inject = listener;
-        return () => {};
-      },
-    };
 
     const published = await Effect.runPromise(
       Effect.scoped(
@@ -397,14 +410,16 @@ describe("makeLandoEventConsumer — split-footer substrate routing", () => {
           const collector = yield* events.subscribeQueue;
           yield* events.publish(treeStart(["web"]));
           yield* events.publish(taskStart("web", transcriptPath));
-          yield* Effect.sleep("20 millis");
-          inject?.("\r");
-          yield* Effect.sleep("20 millis");
+          yield* controller.waitForFooter(hasText("1/1 running"));
+          io.injectKey("\r");
+          yield* Effect.promise(() => failed.promise);
+          yield* checkpoint(controller);
           return [...(yield* Queue.clear(collector))];
         }).pipe(
+          Effect.timeout("4 seconds"),
           Effect.provide(
             Layer.provideMerge(
-              makeLandoEventConsumer(interactiveIo, {
+              makeLandoEventConsumer(io, {
                 createLiveRegion: () => Promise.resolve(controller),
                 transcriptReader,
               }),
@@ -421,17 +436,10 @@ describe("makeLandoEventConsumer — split-footer substrate routing", () => {
   test("does not publish collapse when restoring split-footer mode fails", async () => {
     const { io } = ttyIo();
     const controller = new FakeController();
+    const failed = Promise.withResolvers<void>();
     const transcriptReader = new FakeTranscriptReader();
     const transcriptPath = AbsolutePath.make("/tmp/lando/builds/web.log");
     transcriptReader.set(transcriptPath, ["raw output"]);
-    let inject: ((raw: string) => void) | undefined;
-    const interactiveIo = {
-      ...io,
-      subscribeInput: (listener: (raw: string) => void) => {
-        inject = listener;
-        return () => {};
-      },
-    };
 
     const published = await Effect.runPromise(
       Effect.scoped(
@@ -440,19 +448,22 @@ describe("makeLandoEventConsumer — split-footer substrate routing", () => {
           const collector = yield* events.subscribeQueue;
           yield* events.publish(treeStart(["web"]));
           yield* events.publish(taskStart("web", transcriptPath));
-          yield* Effect.sleep("20 millis");
-          inject?.("\r");
-          yield* Effect.sleep("20 millis");
+          yield* controller.waitForFooter(hasText("1/1 running"));
+          io.injectKey("\r");
+          yield* awaitExpand(collector);
           controller.exitFullTail = () => {
+            failed.resolve();
             throw new Error("split footer unavailable");
           };
-          inject?.("\x1b");
-          yield* Effect.sleep("20 millis");
+          io.injectKey("\x1b");
+          yield* Effect.promise(() => failed.promise);
+          yield* checkpoint(controller);
           return [...(yield* Queue.clear(collector))];
         }).pipe(
+          Effect.timeout("4 seconds"),
           Effect.provide(
             Layer.provideMerge(
-              makeLandoEventConsumer(interactiveIo, {
+              makeLandoEventConsumer(io, {
                 createLiveRegion: () => Promise.resolve(controller),
                 transcriptReader,
               }),
@@ -463,24 +474,16 @@ describe("makeLandoEventConsumer — split-footer substrate routing", () => {
       ),
     );
 
-    expect(published.some((event) => event._tag === "task.detail.expand")).toBe(true);
     expect(published.some((event) => event._tag === "task.detail.collapse")).toBe(false);
   });
 
   test("a retried Esc collapses once after the first split-footer restore fails", async () => {
     const { io } = ttyIo();
     const controller = new FakeController();
+    const failed = Promise.withResolvers<void>();
     const transcriptReader = new FakeTranscriptReader();
     const transcriptPath = AbsolutePath.make("/tmp/lando/builds/web.log");
     transcriptReader.set(transcriptPath, ["raw output"]);
-    let inject: ((raw: string) => void) | undefined;
-    const interactiveIo = {
-      ...io,
-      subscribeInput: (listener: (raw: string) => void) => {
-        inject = listener;
-        return () => {};
-      },
-    };
     // The bus hands subscribers a copy of each published event, never the published object;
     // the consumer must recognise its own expand/collapse echoes without object identity.
     const copyingEvents = Layer.effect(
@@ -497,23 +500,30 @@ describe("makeLandoEventConsumer — split-footer substrate routing", () => {
           const collector = yield* events.subscribeQueue;
           yield* events.publish(treeStart(["web"]));
           yield* events.publish(taskStart("web", transcriptPath));
-          yield* Effect.sleep("20 millis");
-          inject?.("\r");
-          yield* Effect.sleep("20 millis");
+          yield* controller.waitForFooter(hasText("1/1 running"));
+          io.injectKey("\r");
+          yield* awaitExpand(collector);
           const workingExit = controller.exitFullTail.bind(controller);
           controller.exitFullTail = () => {
+            failed.resolve();
             throw new Error("split footer unavailable");
           };
-          inject?.("\x1b");
-          yield* Effect.sleep("20 millis");
+          io.injectKey("\x1b");
+          yield* Effect.promise(() => failed.promise);
+          yield* checkpoint(controller);
+          expect((yield* Queue.clear(collector)).some((event) => event._tag === "task.detail.collapse")).toBe(
+            false,
+          );
           controller.exitFullTail = workingExit;
-          inject?.("\x1b");
-          yield* Effect.sleep("20 millis");
-          return [...(yield* Queue.clear(collector))];
+          io.injectKey("\x1b");
+          const first = yield* Queue.take(collector);
+          yield* checkpoint(controller);
+          return [first, ...(yield* Queue.clear(collector))];
         }).pipe(
+          Effect.timeout("4 seconds"),
           Effect.provide(
             Layer.provideMerge(
-              makeLandoEventConsumer(interactiveIo, {
+              makeLandoEventConsumer(io, {
                 createLiveRegion: () => Promise.resolve(controller),
                 transcriptReader,
               }),
@@ -538,14 +548,6 @@ describe("makeLandoEventConsumer — split-footer substrate routing", () => {
     await writeFile(transcriptPath, "persisted output\n");
     const { io } = ttyIo();
     const controller = new FakeController();
-    let inject: ((raw: string) => void) | undefined;
-    const interactiveIo = {
-      ...io,
-      subscribeInput: (listener: (raw: string) => void) => {
-        inject = listener;
-        return () => {};
-      },
-    };
     const dependencies = Layer.merge(
       LandoEventService.layer,
       Layer.succeed(PathsService, PathsService.of(makeLandoPaths({ userDataRoot: root }))),
@@ -558,35 +560,14 @@ describe("makeLandoEventConsumer — split-footer substrate routing", () => {
             const events = yield* EventService;
             yield* events.publish(treeStart(["web"]));
             yield* events.publish(taskStart("web", transcriptPath));
-            let taskPainted = false;
-            for (let attempt = 0; attempt < 40; attempt += 1) {
-              taskPainted = controller.calls.some(
-                (call) =>
-                  call.kind === "setFooter" &&
-                  call.lines.some((line) => line.includes("web") && !line.includes("◌")),
-              );
-              if (inject !== undefined && taskPainted) break;
-              yield* Effect.sleep("25 millis");
-            }
-            expect(taskPainted).toBe(true);
-            const sendInput = inject;
-            if (sendInput === undefined) {
-              throw new Error("interactive input subscription was not installed");
-            }
-            sendInput("\r");
-            for (let attempt = 0; attempt < 80; attempt += 1) {
-              const latest = [...controller.calls].reverse().find((call) => call.kind === "setFooter");
-              if (latest?.kind === "setFooter" && latest.lines.join("\n").includes("persisted output")) {
-                return;
-              }
-              yield* Effect.sleep("25 millis");
-            }
-            const latest = [...controller.calls].reverse().find((call) => call.kind === "setFooter");
-            expect(latest?.kind === "setFooter" && latest.lines.join("\n")).toContain("persisted output");
+            yield* controller.waitForFooter(hasText("1/1 running"));
+            io.injectKey("\r");
+            yield* controller.waitForFooter(hasText("persisted output"));
           }).pipe(
+            Effect.timeout("4 seconds"),
             Effect.provide(
               Layer.provideMerge(
-                makeLandoEventConsumer(interactiveIo, {
+                makeLandoEventConsumer(io, {
                   createLiveRegion: () => Promise.resolve(controller),
                 }),
                 dependencies,
@@ -611,10 +592,10 @@ describe("makeLandoEventConsumer — split-footer substrate routing", () => {
           yield* renderer.message.info("before tree");
           yield* events.publish(treeStart(["web"]));
           yield* events.publish(taskStart("web"));
-          yield* Effect.sleep("20 millis");
+          yield* controller.waitForFooter(hasText("1/1 running"));
           yield* renderer.output.stdout("after tree\n");
-          yield* Effect.sleep("20 millis");
         }).pipe(
+          Effect.timeout("4 seconds"),
           Effect.provide(
             Layer.mergeAll(
               makeLandoService(io, () => RENDERER_CAPABILITIES_TTY),
@@ -643,26 +624,18 @@ describe("makeLandoEventConsumer — split-footer substrate routing", () => {
     const transcriptReader = new FakeTranscriptReader();
     const transcriptPath = AbsolutePath.make("/tmp/lando/builds/web.log");
     transcriptReader.set(transcriptPath, ["raw secret one"]);
-    let inject: ((raw: string) => void) | undefined;
     let publishedRawTranscript = false;
-    const interactiveIo = {
-      ...io,
-      subscribeInput: (listener: (raw: string) => void) => {
-        inject = listener;
-        return () => {};
-      },
-    };
     const program = Effect.gen(function* () {
       const svc = yield* EventService;
       const collector = yield* svc.subscribeQueue;
       yield* svc.publish(treeStart(["web"]));
       yield* svc.publish(taskStart("web", transcriptPath));
       yield* svc.publish(taskDetail("web", "[redacted]"));
-      yield* Effect.sleep("20 millis");
-      inject?.("\r");
-      yield* Effect.sleep("20 millis");
+      yield* controller.waitForFooter(hasText("[redacted]"));
+      io.injectKey("\r");
+      yield* controller.waitForFooter(hasText("raw secret one"));
       yield* transcriptReader.append(transcriptPath, "raw secret two");
-      yield* Effect.sleep("20 millis");
+      yield* controller.waitForFooter(hasText("raw secret two"));
       publishedRawTranscript = [...(yield* Queue.clear(collector))].some((event) =>
         JSON.stringify(event).includes("raw secret"),
       );
@@ -671,9 +644,10 @@ describe("makeLandoEventConsumer — split-footer substrate routing", () => {
     await Effect.runPromise(
       Effect.scoped(
         program.pipe(
+          Effect.timeout("4 seconds"),
           Effect.provide(
             Layer.provideMerge(
-              makeLandoEventConsumer(interactiveIo, {
+              makeLandoEventConsumer(io, {
                 createLiveRegion: () => Promise.resolve(controller),
                 transcriptReader,
               }),
@@ -751,35 +725,29 @@ describe("makeLandoEventConsumer — split-footer substrate routing", () => {
     const transcriptReader = new FakeTranscriptReader();
     const transcriptPath = AbsolutePath.make("/tmp/lando/builds/web.log");
     transcriptReader.set(transcriptPath, ["persisted raw output"]);
-    let inject: ((raw: string) => void) | undefined;
-    const interactiveIo = {
-      ...io,
-      subscribeInput: (listener: (raw: string) => void) => {
-        inject = listener;
-        return () => {};
-      },
-    };
     const program = Effect.gen(function* () {
       const svc = yield* EventService;
       yield* svc.publish(treeStart(["web"]));
       yield* svc.publish(taskStart("web", transcriptPath));
-      yield* Effect.sleep("20 millis");
-      inject?.("\r");
-      yield* Effect.sleep("20 millis");
-      inject?.("\x1b");
+      yield* controller.waitForFooter(hasText("1/1 running"));
+      io.injectKey("\r");
+      yield* controller.waitForFooter(tailVisible);
+      io.injectKey("\x1b");
+      yield* controller.waitForFooter((lines) => !tailVisible(lines));
       yield* svc.publish(taskComplete("web"));
       yield* svc.publish(treeComplete());
-      yield* Effect.sleep("20 millis");
-      inject?.("\r");
-      yield* Effect.sleep("20 millis");
+      yield* controller.waitForFooter((lines) => lines.length === 0);
+      io.injectKey("\r");
+      yield* controller.waitForFooter(hasText("persisted raw output"));
     });
 
     await Effect.runPromise(
       Effect.scoped(
         program.pipe(
+          Effect.timeout("4 seconds"),
           Effect.provide(
             Layer.provideMerge(
-              makeLandoEventConsumer(interactiveIo, {
+              makeLandoEventConsumer(io, {
                 createLiveRegion: () => Promise.resolve(controller),
                 transcriptReader,
               }),
@@ -802,10 +770,12 @@ describe("makeLandoEventConsumer — split-footer substrate routing", () => {
       drive(io, () => Promise.resolve(controller), [treeStart(["web"]), taskStart("web"), warn("heads up")]),
     );
     const setFooters = controller.calls.filter((c) => c.kind === "setFooter");
-    expect(setFooters.length).toBeGreaterThan(0);
-    expect(setFooters.at(-1)?.kind === "setFooter" && setFooters.at(-1)?.lines.join("\n")).toContain("web");
+    const statuses = setFooters.map((call) => Bun.stripANSI(call.lines.at(-1) ?? ""));
+    // Animation can repaint a status without changing it.
+    expect([...new Set(statuses)]).toEqual(["╰─ 0/1 running", "╰─ 1/1 running"]);
+    expect(setFooters.at(-1)?.lines.join("\n")).toContain("web");
     const commits = controller.calls.filter((c) => c.kind === "commitScrollback");
-    expect(commits.some((c) => c.kind === "commitScrollback" && c.text.includes("heads up"))).toBe(true);
+    expect(commits.map((call) => call.text)).toEqual([expect.stringContaining("heads up")]);
   });
 
   test("tree.complete paints the finished tree without re-committing it as scrollback", async () => {
@@ -832,40 +802,30 @@ describe("makeLandoEventConsumer — split-footer substrate routing", () => {
     const transcriptReader = new FakeTranscriptReader();
     const transcriptPath = AbsolutePath.make("/tmp/lando/builds/web.log");
     transcriptReader.set(transcriptPath, ["raw output"]);
-    let inject: ((raw: string) => void) | undefined;
-    const interactiveIo = {
-      ...io,
-      subscribeInput: (listener: (raw: string) => void) => {
-        inject = listener;
-        return () => {};
-      },
-    };
-    let exitsAfterCompletion = -1;
-    let tailVisibleAfterCompletion = false;
     const program = Effect.gen(function* () {
       const svc = yield* EventService;
       yield* svc.publish(treeStart(["web"]));
       yield* svc.publish(taskStart("web", transcriptPath));
-      yield* Effect.sleep("20 millis");
-      inject?.("\r");
-      yield* Effect.sleep("20 millis");
+      yield* controller.waitForFooter(hasText("1/1 running"));
+      io.injectKey("\r");
+      yield* controller.waitForFooter(tailVisible);
       yield* svc.publish(taskComplete("web"));
       yield* svc.publish(treeComplete());
-      yield* Effect.sleep("20 millis");
-      exitsAfterCompletion = controller.calls.filter((call) => call.kind === "exitFullTail").length;
-      const latestFooter = [...controller.calls].reverse().find((call) => call.kind === "setFooter");
-      tailVisibleAfterCompletion =
-        latestFooter?.kind === "setFooter" &&
-        latestFooter.lines.some((line) => line.replace(ansiPattern, "").includes("╰─ tail"));
-      inject?.("\x1b");
-      yield* Effect.sleep("20 millis");
+      yield* checkpoint(controller);
+      expect(controller.calls.filter((call) => call.kind === "exitFullTail")).toHaveLength(0);
+      expect(tailVisible(controller.calls.findLast((call) => call.kind === "setFooter")?.lines ?? [])).toBe(
+        true,
+      );
+      io.injectKey("\x1b");
+      yield* controller.waitForFooter(hasText("╭─ done"));
     });
     await Effect.runPromise(
       Effect.scoped(
         program.pipe(
+          Effect.timeout("4 seconds"),
           Effect.provide(
             Layer.provideMerge(
-              makeLandoEventConsumer(interactiveIo, {
+              makeLandoEventConsumer(io, {
                 createLiveRegion: () => Promise.resolve(controller),
                 transcriptReader,
               }),
@@ -883,8 +843,6 @@ describe("makeLandoEventConsumer — split-footer substrate routing", () => {
         index > exit && call.kind === "setFooter" && call.lines.some((line) => line.includes("ready")),
     );
     expect(enter).toBeGreaterThanOrEqual(0);
-    expect(exitsAfterCompletion).toBe(0);
-    expect(tailVisibleAfterCompletion).toBe(true);
     expect(exit).toBeGreaterThan(enter);
     expect(restored).toBeGreaterThan(exit);
   });
@@ -895,14 +853,6 @@ describe("makeLandoEventConsumer — split-footer substrate routing", () => {
     const transcriptReader = new FakeTranscriptReader();
     const transcriptPath = AbsolutePath.make("/tmp/lando/builds/web.log");
     transcriptReader.set(transcriptPath, ["raw output"]);
-    let inject: ((raw: string) => void) | undefined;
-    const interactiveIo = {
-      ...io,
-      subscribeInput: (listener: (raw: string) => void) => {
-        inject = listener;
-        return () => {};
-      },
-    };
     const program = Effect.gen(function* () {
       const svc = yield* EventService;
       for (const event of [
@@ -913,19 +863,20 @@ describe("makeLandoEventConsumer — split-footer substrate routing", () => {
       ]) {
         yield* svc.publish(event);
       }
-      yield* Effect.sleep("20 millis");
-      inject?.("\r");
-      yield* Effect.sleep("20 millis");
-      inject?.("\x1b");
-      yield* Effect.sleep("20 millis");
+      yield* controller.waitForFooter((lines) => lines.length === 0);
+      io.injectKey("\r");
+      yield* controller.waitForFooter(tailVisible);
+      io.injectKey("\x1b");
+      yield* controller.waitForFooter(hasText("╭─ done"));
     });
 
     await Effect.runPromise(
       Effect.scoped(
         program.pipe(
+          Effect.timeout("4 seconds"),
           Effect.provide(
             Layer.provideMerge(
-              makeLandoEventConsumer(interactiveIo, {
+              makeLandoEventConsumer(io, {
                 createLiveRegion: () => Promise.resolve(controller),
                 transcriptReader,
               }),
@@ -956,14 +907,6 @@ describe("makeLandoEventConsumer — split-footer substrate routing", () => {
     const dbPath = AbsolutePath.make("/tmp/lando/builds/db.log");
     transcriptReader.set(webPath, ["completed web transcript"]);
     transcriptReader.set(dbPath, ["running db transcript"]);
-    let inject: ((raw: string) => void) | undefined;
-    const interactiveIo = {
-      ...io,
-      subscribeInput: (listener: (raw: string) => void) => {
-        inject = listener;
-        return () => {};
-      },
-    };
 
     // When
     await Effect.runPromise(
@@ -976,21 +919,26 @@ describe("makeLandoEventConsumer — split-footer substrate routing", () => {
           yield* events.publish(treeComplete("build-web", "web done"));
           yield* events.publish(treeStart(["db"], "build-db", "Building database"));
           yield* events.publish(taskStart("db", dbPath, "build-db"));
-          yield* Effect.sleep("130 millis");
-          inject?.("\t");
-          yield* Effect.sleep("20 millis");
-          inject?.("\r");
-          yield* Effect.sleep("20 millis");
-          inject?.("\x1b");
-          yield* Effect.sleep("20 millis");
-          inject?.("\t");
-          yield* Effect.sleep("20 millis");
-          inject?.("\r");
-          yield* Effect.sleep("20 millis");
+          yield* controller.waitForFooter(
+            (lines) => hasText("Building database")(lines) && spinner(lines) !== undefined,
+          );
+          io.injectKey("\t");
+          yield* controller.waitForFooter(hasText("web done"));
+          io.injectKey("\r");
+          yield* controller.waitForFooter(hasText("completed web transcript"));
+          io.injectKey("\x1b");
+          yield* controller.waitForFooter(hasText("web done"));
+          io.injectKey("\t");
+          yield* controller.waitForFooter(hasText("Building database"));
+          io.injectKey("\r");
+          yield* controller.waitForFooter(hasText("running db transcript"));
+          expect(controller.calls.filter((call) => call.kind === "requestLive")).toHaveLength(2);
+          expect(controller.calls.filter((call) => call.kind === "dropLive")).toHaveLength(1);
         }).pipe(
+          Effect.timeout("4 seconds"),
           Effect.provide(
             Layer.provideMerge(
-              makeLandoEventConsumer(interactiveIo, {
+              makeLandoEventConsumer(io, {
                 createLiveRegion: () => Promise.resolve(controller),
                 transcriptReader,
               }),
@@ -1002,13 +950,8 @@ describe("makeLandoEventConsumer — split-footer substrate routing", () => {
     );
 
     // Then
-    const footers = controller.calls.filter((call) => call.kind === "setFooter");
-    expect(
-      footers.some((call) => call.kind === "setFooter" && call.lines.join("\n").includes("web done")),
-    ).toBe(true);
     expect(transcriptReader.opened).toEqual([webPath, dbPath]);
-    expect(controller.calls.some((call) => call.kind === "requestLive")).toBe(true);
-    expect(controller.calls.some((call) => call.kind === "dropLive")).toBe(true);
+    expect(controller.calls.filter((call) => call.kind === "dropLive")).toHaveLength(2);
   });
 
   test("recomputes the live footer when the substrate reports a resize", async () => {
@@ -1191,39 +1134,33 @@ describe("makeLandoEventConsumer — split-footer substrate routing", () => {
     expect(latest?.kind === "setFooter" && latest.lines.join("\n")).toContain("detail 07");
   });
 
-  test("a running task requests live rendering only after the spinner threshold and drops on progress", async () => {
+  test("the spinner keeps advancing through progress and drops live rendering on disposal", async () => {
     const { io } = ttyIo();
     const controller = new FakeController();
     const program = Effect.gen(function* () {
       const svc = yield* EventService;
       yield* svc.publish(treeStart(["web"]));
       yield* svc.publish(taskStart("web"));
-      yield* Effect.sleep("50 millis");
-      expect(controller.calls.some((call) => call.kind === "requestLive")).toBe(false);
-
-      yield* Effect.sleep("70 millis");
-      const footer = [...controller.calls].reverse().find((call) => call.kind === "setFooter");
-      expect(controller.calls.filter((call) => call.kind === "requestLive")).toHaveLength(1);
-      expect(footer?.kind === "setFooter" && footer.lines.join("\n")).toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/u);
-
-      yield* Effect.sleep("40 millis");
-      const nextFooter = [...controller.calls].reverse().find((call) => call.kind === "setFooter");
-      expect(nextFooter).not.toEqual(footer);
-
-      yield* svc.publish(
-        Schema.decodeUnknownSync(TaskDetailEvent)({
-          _tag: "task.detail",
-          taskId: "web",
-          stream: "stdout",
-          line: "progress",
-          timestamp: ts,
-        }),
+      yield* controller.waitForFooter(hasText("1/1 running"));
+      yield* controller.waitForFooter((lines) => spinner(lines) !== undefined);
+      yield* svc.publish(taskDetail("web", "progress"));
+      yield* controller.waitForFooter(hasText("progress"));
+      const first = spinner(controller.calls.findLast((call) => call.kind === "setFooter")?.lines ?? []);
+      expect(first).toBeDefined();
+      yield* controller.waitForFooter(
+        (lines) => hasText("progress")(lines) && spinner(lines) !== undefined && spinner(lines) !== first,
       );
-      yield* Effect.sleep("20 millis");
+      const running = controller.calls.findIndex(
+        (call) => call.kind === "setFooter" && hasText("1/1 running")(call.lines),
+      );
+      expect(controller.calls.findIndex((call) => call.kind === "requestLive")).toBeGreaterThan(running);
+      expect(controller.calls.filter((call) => call.kind === "requestLive")).toHaveLength(1);
+      expect(controller.calls.filter((call) => call.kind === "dropLive")).toHaveLength(0);
     });
     await Effect.runPromise(
       Effect.scoped(
         program.pipe(
+          Effect.timeout("4 seconds"),
           Effect.provide(
             Layer.provideMerge(
               makeLandoEventConsumer(io, { createLiveRegion: () => Promise.resolve(controller) }),
@@ -1241,7 +1178,12 @@ describe("makeLandoEventConsumer — split-footer substrate routing", () => {
     const { io } = ttyIo();
     const controller = new FakeController();
     await Effect.runPromise(
-      drive(io, () => Promise.resolve(controller), [treeStart(["web"]), taskStart("web")]),
+      drive(
+        io,
+        () => Promise.resolve(controller),
+        [treeStart(["web"]), taskStart("web")],
+        controller.waitForFooter(hasText("1/1 running")),
+      ),
     );
     expect(controller.calls.filter((c) => c.kind === "dispose")).toHaveLength(1);
   });
