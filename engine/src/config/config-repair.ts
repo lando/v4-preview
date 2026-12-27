@@ -38,21 +38,26 @@ export const configSourceStack = Effect.fnUntraced(function* (
   });
 });
 
-export const validateConfigCandidate = Effect.fnUntraced(function* (
+export const validateConfigRevision = Effect.fnUntraced(function* (
   input: unknown,
   file: string,
-  options: { readonly reportOtherSources?: boolean } = {},
+  role: "candidate" | "baseline",
 ) {
   if (!configRecord(input)) return decodeGlobalConfigFile(input, file);
   const stack = yield* configSourceStack(file);
   const replacement: ConfigLayer = { layer: "config-file", file, tree: input };
-  const candidateStack = stack.some((layer) => layer.layer === "config-file")
-    ? stack.map((layer) => (layer.layer === "config-file" ? replacement : layer))
-    : [stack[0] ?? { layer: "default", tree: {} }, replacement, ...stack.slice(1)];
+  const persisted = stack.find((layer) => layer.layer === "config-file");
+  const candidateStack =
+    persisted !== undefined
+      ? stack.map((layer) => (layer.layer === "config-file" ? replacement : layer))
+      : [stack[0] ?? { layer: "default", tree: {} }, replacement, ...stack.slice(1)];
   const inputs = yield* GlobalConfigSources;
   const commandIds = yield* configCommandIds(candidateStack, inputs, "error");
-  const candidate = decodeGlobalConfigFile(input, file, commandIds);
-  if (Result.isFailure(candidate) || options.reportOtherSources === false) return candidate;
+  const candidate = decodeGlobalConfigFile(input, file, {
+    ...commandIds,
+    ...(role === "candidate" ? { persistedFileTree: persisted?.tree ?? {} } : {}),
+  });
+  if (Result.isFailure(candidate) || role === "baseline") return candidate;
   const full = decodeGlobalConfigSources(candidateStack, { excessKeys: "error", ...commandIds });
   if (Result.isFailure(full)) {
     yield* publishCommandWarnings([

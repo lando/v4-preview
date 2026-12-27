@@ -451,7 +451,9 @@ expect(JSON.parse(ambiguous.stdout).error.issues).toMatchObject([{ path: ["jobs"
 
 `set` works out the value type for you. It reads `true` and `false` as booleans wherever the key accepts one. It tries any other value as text first, then as a YAML document: a number, null, or a flow collection such as `[a, b]` or `{key: value}`. It keeps the first reading the config schema accepts. Pass `--type` when a field accepts more than one type and you want a later reading, for example `--type=number` to store `8080` as a number in a field that also accepts text, `--type=string` to store the word `true` there, or `--type yaml` to store a list in a field that also accepts text.
 
-When no reading of the value fits, the error reports the one that got past the type check, so `lando config set router.httpPort 99999999` fails with `Expected a value between 1 and 65535`, and its remediation names what the key takes: an integer from 1 to 65535. Each issue in `--format=json` carries `kind`: `type` when the value is the wrong kind of value, `value` when the kind fits but a limit or allowed value rejects it, and `unexpected` or `missing` for a key that shouldn't or must be there.
+When no reading of the value fits, the error reports the one that got past the type check. For example, `lando config set router.httpPort 99999999` fails with `Expected a value between 1 and 65535`. In `--format=json`, the issue's `kind` is `value` for a failed range or allowed-value check, `type` for the wrong type, and `unexpected` or `missing` for a key that shouldn't or must be there.
+
+If `kind` is `key-name`, correct the name, not the value. For example, use `docker.io` rather than `index.docker.io` under `registryMirrors`. If `set` rejected a new key, there's nothing to undo. If the invalid name is already in `config.yml`, `lando config validate` tells you how to remove it.
 
   <Scenario id="secret-named-settings" render={false} reason="config.yml settings with secret-looking names stay readable, and a key Lando does not know is still masked">
     <Step name="read-settings-as-written">

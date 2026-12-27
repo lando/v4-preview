@@ -8,6 +8,7 @@ import { ROOT_ENV_VARIABLES } from "@lando/paths/overlay";
 import { shellArg } from "@lando/paths/shell-quote";
 import { ConfigError } from "@lando/sdk/errors";
 import { type ValidationIssue, formatValidationIssuePath } from "@lando/sdk/schema";
+import { getAtPath } from "../config-write/dot-path.ts";
 
 const UNKNOWN_KEY_MESSAGE = "Not a config.yml key.";
 
@@ -34,7 +35,11 @@ export const envVariablesAt = (
   };
 };
 
-export const attributeConfigIssue = (issue: ValidationIssue, origin: ConfigOrigin): ValidationIssue => {
+export const attributeConfigIssue = (
+  issue: ValidationIssue,
+  origin: ConfigOrigin,
+  persistedFileTree?: Record<string, unknown>,
+): ValidationIssue => {
   const { layer } = origin;
   const path = origin.path;
   const key = formatValidationIssuePath(issue.path);
@@ -44,8 +49,14 @@ export const attributeConfigIssue = (issue: ValidationIssue, origin: ConfigOrigi
   let fix: string;
   switch (layer.layer) {
     case "config-file": {
-      const definition = configReferenceLocation(layer.tree, path);
       source = { layer: layer.layer, file: layer.file, path };
+      if (persistedFileTree !== undefined && getAtPath(persistedFileTree, issue.path) === undefined) {
+        fix = removeKey
+          ? "Correct the key name in the proposed config.yml change."
+          : "Correct the setting in the proposed config.yml change.";
+        break;
+      }
+      const definition = configReferenceLocation(persistedFileTree ?? layer.tree, path);
       fix = definition
         ? `Edit ${formatValidationIssuePath(definition.path)} at line ${definition.line} of ${layer.file} directly (YAML anchor or merge).`
         : path[0] === "hostEvents"
