@@ -253,7 +253,13 @@ const installationDocument = (
   syntax: { ...configYamlSyntax, parse: parseConfigText(path) },
   configCommand: "lando config",
   schema: "GlobalConfig" as const,
-  decode: (input: unknown) => decodeConfigRevision(input, path, "candidate"),
+  // The mutation tree carries values but not the candidate YAML's anchor and merge locations.
+  decode: (input: unknown, candidateText?: string) =>
+    candidateText === undefined
+      ? decodeConfigRevision(input, path, "candidate")
+      : parseConfigText(path)(candidateText).pipe(
+          Effect.flatMap((tree) => decodeConfigRevision(tree, path, "candidate")),
+        ),
   decodeBaseline: (input: unknown) => decodeConfigRevision(input, path, "baseline"),
   writeText: attempt.writeText,
 });

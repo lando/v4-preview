@@ -31,7 +31,7 @@ type Validation<D, E, R> =
   | { readonly validateText: (text: string) => D | Effect.Effect<D, E, R> }
   | {
       readonly validateText?: undefined;
-      readonly decode: (tree: unknown) => D | Effect.Effect<D, E, R>;
+      readonly decode: (tree: unknown, candidateText?: string) => D | Effect.Effect<D, E, R>;
       /** Compare pre-existing issues without reporting other sources' warnings. */
       readonly decodeBaseline?: (tree: unknown) => D | Effect.Effect<D, E, R>;
     };
@@ -69,7 +69,7 @@ const validateRevision = <D, E, R>(
   Effect.suspend(() => {
     if (validation.validateText) return resolveDocumentEffect(validation.validateText(revision.text));
     const decode = role === "baseline" ? (validation.decodeBaseline ?? validation.decode) : validation.decode;
-    return resolveDocumentEffect(decode(revision.tree));
+    return resolveDocumentEffect(decode(revision.tree, role === "candidate" ? revision.text : undefined));
   });
 
 export const validateWrite = Effect.fnUntraced(function* <

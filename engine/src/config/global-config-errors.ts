@@ -50,16 +50,23 @@ export const attributeConfigIssue = (
   switch (layer.layer) {
     case "config-file": {
       source = { layer: layer.layer, file: layer.file, path };
-      if (persistedFileTree !== undefined && getAtPath(persistedFileTree, issue.path) === undefined) {
+      if (
+        persistedFileTree !== undefined &&
+        (path.length === 0 || getAtPath(persistedFileTree, path) === undefined)
+      ) {
         fix = removeKey
           ? "Correct the key name in the proposed config.yml change."
           : "Correct the setting in the proposed config.yml change.";
         break;
       }
-      const definition = configReferenceLocation(persistedFileTree ?? layer.tree, path);
-      fix = definition
-        ? `Edit ${formatValidationIssuePath(definition.path)} at line ${definition.line} of ${layer.file} directly (YAML anchor or merge).`
-        : path[0] === "hostEvents"
+      const definition = configReferenceLocation(layer.tree, path);
+      if (definition) {
+        const location = persistedFileTree === undefined ? `at line ${definition.line} of` : "in";
+        fix = `Edit ${formatValidationIssuePath(definition.path)} ${location} ${layer.file} directly (YAML anchor or merge).`;
+        break;
+      }
+      fix =
+        path[0] === "hostEvents"
           ? "Edit hostEvents in config.yml directly or use `lando config edit`."
           : removeKey
             ? `Run \`lando config unset ${shellArg(key)}\`.`

@@ -52,13 +52,13 @@ export const validateConfigRevision = Effect.fnUntraced(function* (
       ? stack.map((layer) => (layer.layer === "config-file" ? replacement : layer))
       : [stack[0] ?? { layer: "default", tree: {} }, replacement, ...stack.slice(1)];
   const inputs = yield* GlobalConfigSources;
-  const commandIds = yield* configCommandIds(candidateStack, inputs, "error");
-  const candidate = decodeGlobalConfigFile(input, file, {
-    ...commandIds,
+  const options = {
+    ...(yield* configCommandIds(candidateStack, inputs, "error")),
     ...(role === "candidate" ? { persistedFileTree: persisted?.tree ?? {} } : {}),
-  });
+  };
+  const candidate = decodeGlobalConfigFile(input, file, options);
   if (Result.isFailure(candidate) || role === "baseline") return candidate;
-  const full = decodeGlobalConfigSources(candidateStack, { excessKeys: "error", ...commandIds });
+  const full = decodeGlobalConfigSources(candidateStack, { excessKeys: "error", ...options });
   if (Result.isFailure(full)) {
     yield* publishCommandWarnings([
       {
