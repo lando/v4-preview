@@ -76,7 +76,7 @@ The appserver sets `uploadDirs: [storage]` beneath webroot `public` to keep PHP 
 | `database` | `type: mariadb:11.4` |
 | `cache` (optional) | `type: redis` with `--answer=redis=true`, plus phpredis on `appserver` and `worker` |
 | `node` | `node:22`, no `command`, idle until `lando npm` runs |
-| `worker` (optional) | `php:8.5`, `via: cli`, `command: php artisan queue:work` with `--answer=worker=true` |
+| `worker` (optional) | `from: appserver`, `command: php artisan queue:work`, `restart: unless-stopped` with `--answer=worker=true` |
 | Tooling | `lando artisan` (`php artisan` from the app root, wherever you run it) and `lando composer` on `appserver`. The `node` service adds `lando npm` and `lando npx` |
 
 Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass `--answer=database=postgres:18` when you want Postgres instead. After init, set `recipe.options.database` in `.lando.yml`, restart, and run `lando artisan migrate` against the new, empty database; Lando doesn't move data between engines. See [Change recipe options after init](./recipe-options.mdx).
@@ -147,6 +147,12 @@ Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests r
       <Run command="lando app:config:set recipe.options.worker false" />
       <Run command="lando app:config:set recipe.options.database postgres:18" />
       <Verify command={`lando app:config --format=json --jq '.result.landofile.services | [.appserver.schedule[0].name, has("worker"), .database.type]'`} expect={{ stdout: "[\"laravel-scheduler\",false,\"postgres:18\"]\n" }} />
+      <Run command="lando app:config:set recipe.options.redis true" />
+      <Run command="lando app:config:set recipe.options.worker true" />
+      <Run command="lando app:config:set services.appserver.environment.SHARED_WORKER_SETTING expected" />
+      <Run command="lando app:config:set 'services.appserver.extensions[+]' soap" />
+      <Verify command={`lando app:config --jq '.result.landofile.services.appserver.extensions | sort | join(",")'`} expect={{ stdout: "redis,soap\n" }} />
+      <Verify command={`lando info --create-config --jq '.result.services[] | select(.service == "worker") | [.createConfig.environment[].name | select(. == "SHARED_WORKER_SETTING" or . == "DB_PASSWORD")] | sort | join(",")'`} expect={{ stdout: "DB_PASSWORD,SHARED_WORKER_SETTING\n" }} />
     </Step>
   </Scenario>
 </Guide>
@@ -159,9 +165,13 @@ Add a queue worker at init with `--answer=worker=true`:
 lando init --recipe laravel --name=laravel-worker --yes --answer=worker=true
 ```
 
-The `appserver` and `worker` services mount the same project directory, so
-they share `vendor`. The worker runs `php artisan queue:work`, which needs
-`artisan`. Install Laravel before the first start:
+The recipe [derives the worker from `appserver`](../services/derived-services.mdx).
+Set PHP extensions, system packages, environment variables, and dependencies on
+`appserver` once. The worker uses the same image and project directory, including
+`vendor` and `.env`, without serving web requests.
+
+The worker runs `php artisan queue:work`, which needs `artisan`. Install Laravel
+before the first start:
 
 ```sh
 cd laravel-worker
@@ -180,6 +190,11 @@ lando logs --service=worker
 ```
 
 The worker's `restart: unless-stopped` policy brings it back if it crashes later.
+
+For an existing checkout, you can put `composer install` in
+[`appserver`'s `build.app` steps](../services/build-steps.mdx). When you start
+both services, the worker waits for those steps to finish. Starting only the
+worker with `lando start -s worker` doesn't run them.
 
 To add the worker to an app you already run, turn on the option and restart:
 

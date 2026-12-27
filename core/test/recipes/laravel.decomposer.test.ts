@@ -78,6 +78,11 @@ const redisDotenv = {
   ...expected.services.appserver.dotenv,
   values: { ...expected.services.appserver.dotenv.values, REDIS_HOST: "cache" },
 };
+const queueWorker = {
+  from: "appserver",
+  command: "php artisan queue:work",
+  restart: "unless-stopped",
+};
 
 describe("Laravel deterministic decomposition", () => {
   test("satisfies the provider-free decomposer contract", async () => {
@@ -104,8 +109,7 @@ describe("Laravel deterministic decomposition", () => {
     });
   });
 
-  test("includes the CLI queue worker and a Redis client for both PHP services with non-default options", () => {
-    // Given alternate options; when decomposed; then both PHP services share host vendor.
+  test("derives the queue worker from the Redis-enabled appserver", () => {
     const { fragment, provenance } = Effect.runSync(
       decomposer.decompose({ ...validInput, options: alternate }),
     );
@@ -128,16 +132,7 @@ describe("Laravel deterministic decomposition", () => {
             },
           ],
         },
-        worker: {
-          type: "php:{{ recipe.php }}",
-          via: "cli",
-          command: "php artisan queue:work",
-          restart: "unless-stopped",
-          depends_on: ["database", "cache"],
-          extensions: ["redis"],
-          dotenv: redisDotenv,
-          environment: { DB_PASSWORD: "{{ services.database.creds.password }}" },
-        },
+        worker: queueWorker,
         cache: { type: "redis" },
       },
     });
@@ -168,7 +163,7 @@ describe("Laravel deterministic decomposition", () => {
   test.each([
     [false, undefined],
     [true, ["cache"]],
-  ])("with SQLite and redis %p, the PHP services depend on %j", (redis, dependsOn) => {
+  ])("with SQLite and redis %p, only appserver declares dependencies %j", (redis, dependsOn) => {
     const { fragment } = Effect.runSync(
       decomposer.decompose({
         ...validInput,
@@ -178,7 +173,8 @@ describe("Laravel deterministic decomposition", () => {
     const { services } = selectedFragment(fragment) as {
       services: Record<string, { depends_on?: ReadonlyArray<string> }>;
     };
-    expect([services.appserver?.depends_on, services.worker?.depends_on]).toEqual([dependsOn, dependsOn]);
+    expect(services.appserver?.depends_on).toEqual(dependsOn);
+    expect<unknown>(services.worker).toEqual(queueWorker);
     expect(Object.keys(services).sort()).toEqual([
       "appserver",
       ...(redis ? ["cache"] : []),
@@ -187,7 +183,7 @@ describe("Laravel deterministic decomposition", () => {
     ]);
   });
 
-  test("gives a MariaDB queue worker the same database settings as the appserver", () => {
+  test("keeps MariaDB settings on the worker's appserver", () => {
     const { fragment } = Effect.runSync(
       decomposer.decompose({
         ...validInput,
@@ -200,10 +196,7 @@ describe("Laravel deterministic decomposition", () => {
           dotenv: expected.services.appserver.dotenv,
           environment: expected.services.appserver.environment,
         },
-        worker: {
-          dotenv: expected.services.appserver.dotenv,
-          environment: expected.services.appserver.environment,
-        },
+        worker: queueWorker,
       },
     });
   });

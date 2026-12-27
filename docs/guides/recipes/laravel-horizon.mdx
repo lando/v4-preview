@@ -18,24 +18,24 @@ lando init --recipe laravel --name=horizon-demo --yes --answer=worker=true --ans
 cd horizon-demo
 ```
 
-`--answer=worker=true` adds a `worker` service that mounts the same project directory as `appserver`, `vendor` included. `--answer=redis=true` adds the `cache` service, gives both PHP services the phpredis extension, and sets `REDIS_HOST` in `.env`. In an app you already initialized, set `recipe.options.worker` and `recipe.options.redis` to `true` instead, as [Change recipe options after init](./recipe-options.mdx) shows.
+`--answer=worker=true` adds a `worker` service [derived from `appserver`](../services/derived-services.mdx). They share the PHP build, environment, and project directory, `vendor` included. `--answer=redis=true` adds the `cache` service, gives both PHP services the phpredis extension, and sets `REDIS_HOST` in `.env`. In an app you already initialized, set `recipe.options.worker` and `recipe.options.redis` to `true` instead, as [Change recipe options after init](./recipe-options.mdx) shows.
 
-Before the first start, give both services the app's URL and run Horizon in the worker:
+Before the first start, set the URL on `appserver` for both services. Change only the worker's command to run Horizon:
 
 ```sh
 lando app:config:set services.appserver.environment.APP_URL '{{ services.appserver.url }}'
-lando app:config:set services.worker.environment.APP_URL '{{ services.appserver.url }}'
 lando app:config:set services.worker.command "php artisan horizon"
 ```
 
-Then make the worker wait until Redis and MariaDB are healthy. The recipe sets the worker's `depends_on` in two `variants:` entries, so this command adds an entry at the end of the list, where it wins over both:
+Make both services wait until Redis and MariaDB are healthy. The worker inherits `depends_on` from `appserver`. Append a variant so these health checks take precedence over the recipe's database and Redis settings when both services are present:
 
 ```sh
 lando app:config:set 'variants[+]' '
-when: "{{ recipe.worker }}"
+when: >-
+  {{ and(recipe.redis, ne(recipe.database, "sqlite")) }}
 config:
   services:
-    worker:
+    appserver:
       depends_on:
         database:
           condition: service_healthy
@@ -212,9 +212,8 @@ lando destroy --keep-data
       </Step>
       <Step name="run-horizon">
         <Run command={`lando app:config:set services.appserver.environment.APP_URL '{{ services.appserver.url }}'`} />
-        <Run command={`lando app:config:set services.worker.environment.APP_URL '{{ services.appserver.url }}'`} />
         <Run command={`lando app:config:set services.worker.command "php artisan horizon"`} />
-        <Run command={`lando app:config:set 'variants[+]' '\nwhen: "{{ recipe.worker }}"\nconfig:\n  services:\n    worker:\n      depends_on:\n        database:\n          condition: service_healthy\n        cache:\n          condition: service_healthy\n' --type yaml`} />
+        <Run command={`lando app:config:set 'variants[+]' '\nwhen: >-\n  {{ and(recipe.redis, ne(recipe.database, "sqlite")) }}\nconfig:\n  services:\n    appserver:\n      depends_on:\n        database:\n          condition: service_healthy\n        cache:\n          condition: service_healthy\n' --type yaml`} />
       </Step>
     </Hidden>
     <Step name="check-config">
@@ -224,8 +223,9 @@ lando destroy --keep-data
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"restart\":\\s*\"unless-stopped\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"APP_URL\":\\s*\"\\{\\{ services\\.appserver\\.url \\}\\}\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"cache\":\\s*\\{[^}]*\"type\":\\s*\"redis\"" } }} />
-      <Verify command={`lando app:config --jq '[.result.landofile.services.appserver.extensions, .result.landofile.services.worker.extensions] | flatten | join(",")'`} expect={{ stdout: "redis,redis\n" }} />
-      <Verify command={`lando app:config --jq '.result.landofile.services.worker.depends_on | [.cache.condition, .database.condition] | join(",")'`} expect={{ stdout: "service_healthy,service_healthy\n" }} />
+      <Verify command={`lando app:config --jq '.result.landofile.services | [.worker.from, .appserver.extensions[0]] | join(",")'`} expect={{ stdout: "appserver,redis\n" }} />
+      <Verify command={`lando app:config --jq '.result.landofile.services.appserver.depends_on | [.cache.condition, .database.condition] | join(",")'`} expect={{ stdout: "service_healthy,service_healthy\n" }} />
+      <Verify command={`lando info --create-config --jq '.result.services[] | select(.service == "worker") | .createConfig.environment[] | select(.name == "APP_URL") | .kind'`} expect={{ stdout: "route\n" }} />
     </Step>
     <Step name="start">
       <Run command="lando start" />
@@ -240,9 +240,8 @@ lando destroy --keep-data
     <Step name="install-horizon">
       <Run command="lando init . --recipe laravel --name=laravel-horizon --yes --answer=worker=true --answer=redis=true" />
       <Run command={`lando app:config:set services.appserver.environment.APP_URL '{{ services.appserver.url }}'`} />
-      <Run command={`lando app:config:set services.worker.environment.APP_URL '{{ services.appserver.url }}'`} />
       <Run command={`lando app:config:set services.worker.command "php artisan horizon"`} />
-      <Run command={`lando app:config:set 'variants[+]' '\nwhen: "{{ recipe.worker }}"\nconfig:\n  services:\n    worker:\n      depends_on:\n        database:\n          condition: service_healthy\n        cache:\n          condition: service_healthy\n' --type yaml`} />
+      <Run command={`lando app:config:set 'variants[+]' '\nwhen: >-\n  {{ and(recipe.redis, ne(recipe.database, "sqlite")) }}\nconfig:\n  services:\n    appserver:\n      depends_on:\n        database:\n          condition: service_healthy\n        cache:\n          condition: service_healthy\n' --type yaml`} />
       <Verify command="lando app:config --jq .result.landofile.services.worker.command" expect={{ stdout: "php artisan horizon\n" }} />
       <Run command={`lando create-project laravel/laravel "^13"`} />
       <Run command="lando composer require laravel/horizon --no-interaction" />

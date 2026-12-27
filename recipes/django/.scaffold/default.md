@@ -32,7 +32,14 @@ lando init --recipe django --name=my-django --yes \
 | `database` | `postgres`, `sqlite` | `postgres` |
 | `celery` | `true`, `false` | `false` |
 
-The scaffold writes only `.lando.yml`. It declares a `web` service on `python:3.12` with the `django` framework on port 8000, a `database` service on `postgres`, and a `cache` service on `redis` that `web` waits on. Answer `celery=true` to add a worker with `command: celery -A config worker --loglevel=info` and `endpoints: []`, so it gets no route (update `-A config` if your Django package has another name). The Python services share `/app/.venv` automatically. On a fresh clone, `lando start` installs `requirements.txt` for both services. After editing it in a running app, run `lando restart`.
+The scaffold writes only `.lando.yml`. It declares a `web` service on `python:3.12` with the `django` framework on port 8000, a `database` service on `postgres`, and a `cache` service on `redis` that `web` waits on.
+
+Answer `celery=true` to add a worker that runs `celery -A config worker --loglevel=info`.
+Change `-A config` in `services.worker.command` if your Django package has another name.
+With `from: web`, the worker shares the build, environment, and `/app/.venv` with
+`web` but gets no route. Add packages and environment variables to `web`, not to
+`worker`. On a fresh clone, `lando start` installs `requirements.txt` for both
+services. After editing it in a running app, run `lando restart`.
 
 Python has no default healthcheck; add `healthcheck:` if start should wait for your application to serve requests. The Celery worker uses `restart: unless-stopped`, so it comes back if it crashes later. Install Django and Celery with `lando pip` before the first `lando start`. That command starts `web` and the services it depends on, and leaves the worker down until the project exists. An exhausted healthcheck still fails start regardless of restart policy. Check the worker with:
 
