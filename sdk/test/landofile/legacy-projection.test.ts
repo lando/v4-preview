@@ -138,6 +138,15 @@ describe("legacy scalar projection", () => {
     // When / Then
     expect(project(input).value).toEqual(["true", "007\n", "null"]);
   });
+  test("skips one leading BOM without shifting source offsets or counting it as a column", () => {
+    const content = "\ufeffname: demo\napi: 3\n";
+    const { root, value } = Effect.runSync(
+      parseLegacyLandofile({ mode: "legacy", file: ".lando.yml", content }),
+    );
+    expect(value).toEqual({ name: "demo", api: 3 });
+    expect(root?.span.start).toEqual({ line: 1, column: 1, offset: 1 });
+    expect(content.slice(root?.span.start.offset, root?.span.end.offset)).toBe("name: demo\napi: 3");
+  });
   test("distinguishes an empty document from explicit null", () => {
     // Given / When / Then
     expect(project(tree(null))).toEqual({ value: undefined, tags: [] });
@@ -315,7 +324,7 @@ describe("legacy merges and tags", () => {
     expect(value).toMatchObject({
       tag: "!root",
       value: {
-        items: { tag: "!list", value: [{ tag: "!item", value: { name: { tag: "!leaf", value: true } } }] },
+        items: { tag: "!list", value: [{ tag: "!item", value: { name: { tag: "!leaf", value: "true" } } }] },
       },
     });
   });

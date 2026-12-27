@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { LEAF_RENEWAL_MARGIN_MS, certificateIsCurrent } from "@lando/sdk/certificates";
+import {
+  LEAF_RENEWAL_MARGIN_MS,
+  certificateIsCurrent,
+  certificatePairIsCurrent,
+} from "@lando/sdk/certificates";
 import { TEST_CERTIFICATES as certs } from "@lando/sdk/test";
 
 test.each([
@@ -59,4 +63,16 @@ test.each([
   expect(
     certificateIsCurrent(certificate, { names: [name], root, now, renewalMarginMs: LEAF_RENEWAL_MARGIN_MS }),
   ).toBe(expected);
+});
+
+test.each([
+  [certs.oneYearValidTo, -1],
+  [certs.oneYearValidTo, Number.NaN],
+  [certs.validFrom, -1],
+  [certs.validFrom, Number.POSITIVE_INFINITY],
+  [Number.NaN, 0],
+])("rejects invalid currency inputs for both checks (now %p, margin %p)", (now, renewalMarginMs) => {
+  const options = { names: ["web"], now, renewalMarginMs };
+  expect(certificateIsCurrent(certs.serviceOneYear.certificate, options)).toBe(false);
+  expect(certificatePairIsCurrent(certs.serviceOneYear, options)).toBe(false);
 });

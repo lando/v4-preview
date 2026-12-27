@@ -27,6 +27,8 @@ describe("legacy tree — structural boundaries", () => {
     ['1: a\n"1": b', /Duplicate.*1.*1.*2/, 2, 1],
     ["{a: 1, a: 2}", /Duplicate.*a/, 1, 8],
     ["- a: 1\n  a: 2", /Duplicate.*a/, 2, 3],
+    ["a: !one\n  !two 007", /two tags/, 2, 8],
+    ["a: &one\n  &two 007", /two anchors/, 2, 8],
     ["a: &x 1\nb: &x 2", /Duplicate YAML anchor &x\./, 2, 4],
     ["a: *missing", /Unknown YAML alias \*missing\./, 1, 4],
     ["a: *x\nb: &x 1", /Unknown YAML alias \*x\./, 1, 4],

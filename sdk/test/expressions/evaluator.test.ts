@@ -501,3 +501,33 @@ describe("evaluateExpression eval errors", () => {
     expect(String(error)).not.toContain(secret);
   });
 });
+
+test.each(["secrets.TOKEN", "upper(secrets.TOKEN)", "vars.message"])(
+  "keeps computed required diagnostics private for %s",
+  (message) => {
+    const marker = "INERT-MARKER";
+    const failure = evaluateExpressionFailure(`{{ required(env.MISSING, ${message}) }}`, {
+      env: {},
+      secrets: { TOKEN: marker },
+      vars: { message: marker },
+    });
+    expect(failure._tag).toBe("LandofileExpressionEvalError");
+    expect(JSON.stringify(failure)).not.toContain(marker);
+    expect(String(failure)).not.toContain(marker);
+    expect(failure.message).toContain("env.MISSING");
+  },
+);
+
+test.each(["map", "filter"])("keeps computed %s helper names out of required errors", (helper) => {
+  for (const marker of ["INERT-MARKER", "fs.INERT-MARKER"]) {
+    const failure = evaluateExpressionFailure(`{{ required(env.MISSING, ${helper}([1], secrets.TOKEN)) }}`, {
+      env: {},
+      secrets: { TOKEN: marker },
+    });
+    expect(failure.message).toContain("<computed>");
+    expect(JSON.stringify(failure)).not.toContain(marker);
+    expect(String(failure)).not.toContain(marker);
+  }
+  const literal = evaluateExpressionFailure(`{{ ${helper}([1], "missingHelper") }}`);
+  expect(literal.message).toContain("missingHelper");
+});
