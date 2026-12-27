@@ -76,7 +76,8 @@ describe("version embedding (bundled artifact)", () => {
   });
 
   test("falls back to the workspace package version when no version is stamped", async () => {
-    const fallbackRoot = join(root, "fallback");
+    // The bundle checks two levels above its directory for .git. Keep that lookup inside the fixture.
+    const fallbackRoot = join(root, "installed", "bin");
     const bundle = await buildCliBundle(fallbackRoot);
 
     const versionOut = await runCommand([process.execPath, bundle, "version"]);
