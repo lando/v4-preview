@@ -199,3 +199,41 @@ test("returns unknown rather than missing when all ingress probes fail", async (
   expect(evidence.observation).toEqual({ status: "unknown" });
   expect(fixture.mutations).toEqual([]);
 });
+
+test("preview uses the observed pair only while startup can reuse it", async () => {
+  const { service, requests, mutations } = makeObserveFixture();
+  const router = { httpPort: 38080, httpsPort: 38443 };
+  const config = { defaultDomain: "example.test", router };
+  for (const changed of [
+    { router: { ...router, httpPort: 8888 } },
+    { router: { ...router, bindAddress: "0.0.0.0" } },
+    { routerPin: { httpsPort: 443 } },
+  ]) {
+    const result = await Effect.runPromise(service.observeRoutes(app, [route], { ...config, ...changed }));
+    expect(result.observation.status).toBe("unknown");
+  }
+  expect(requests).toEqual([]);
+  const result = await Effect.runPromise(service.observeRoutes(app, [route], config));
+  expect(result.observation.status).toBe("present");
+  expect(mutations).toEqual([]);
+});
+
+test("preview leaves fallback ports open when setup could activate an installed helper", async () => {
+  const { files, paths, service, mutations } = makeObserveFixture();
+  files.set(
+    acquisitionStateFile(paths),
+    JSON.stringify({
+      ...acquisition,
+      mode: "fallback",
+      helperInstalled: true,
+      fallbackReasons: { http: "permission-denied", https: "permission-denied" },
+      fingerprint: { bindAddress: "127.0.0.1", http: [80, 38080], https: [443, 38443] },
+    }),
+  );
+  const config = { defaultDomain: "example.test" };
+  const observe = (portHelper: boolean) =>
+    Effect.runPromise(service.observeRoutes(app, [route], { ...config, portHelper }));
+  expect((await observe(true)).observation.status).toBe("unknown");
+  expect((await observe(false)).observation.status).toBe("present");
+  expect(mutations).toEqual([]);
+});

@@ -18,8 +18,9 @@ import {
   type RuntimeProviderShape,
   type ServiceChangePreview,
 } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import { LIFECYCLE_COMMAND_EVENTS } from "../commands/event-command-policy.ts";
+import { resolveRouterConfigForApp, routerEnabled } from "../config/router-config.ts";
 import {
   type DesiredAppTarget,
   type ResolvedAppTarget,
@@ -30,10 +31,15 @@ import {
   withTargetPlan,
 } from "../landofile/app-resolution.ts";
 import { activationWaves } from "../lifecycle/activation-waves.ts";
-import { routeUrlRouterError } from "../lifecycle/route-url-bindings.ts";
+import {
+  lowerRouteUrls,
+  prepareRouteUrlBindings,
+  routeUrlRouterError,
+} from "../lifecycle/route-url-bindings.ts";
 import { projectServiceCertificates } from "../lifecycle/service-certificates.ts";
 import { judgeVolumeOwners } from "../lifecycle/volume-location.ts";
 import { assertParkedServicesSupported } from "../planner/resource-capabilities.ts";
+import { routeUrlConsumers } from "../planner/route-url-validation.ts";
 import { ProjectApprovalPrompt } from "../project-approval/authorize.ts";
 import { recheckProjectExposure } from "../project-approval/exposure.ts";
 import { ensureAppPlacementState, requireOwningEngine } from "../providers/app-placement.ts";
@@ -50,6 +56,7 @@ import type { ImageLookupProvider } from "../services/source-artifact.ts";
 import { resolvePendingAcceleratedStart } from "./accelerated-start-journal.ts";
 import { recordedStartCommand } from "./accelerated-start-record.ts";
 import { refuseTakenAppId, withIdCollisionAdvice } from "./app-id-collision.ts";
+import { observePlanRoutes } from "./connection-collector.ts";
 import { reconcileDesiredDataIdentity } from "./data-identity-reconcile.ts";
 import { withContracts } from "./data-version-types.ts";
 import { hasActiveStep } from "./event-step-availability.ts";
@@ -63,6 +70,8 @@ import { requirePendingStartScope } from "./pending-start-scope.ts";
 import { uncheckedDataVersions } from "./preview-data-versions.ts";
 import { containerNeed, hasBuildSecrets, usesSecrets } from "./secret-check.ts";
 import { preflightSelectedRelaunch } from "./selected-relaunch.ts";
+import { selectedAppliedRecord } from "./selected-relaunch-record.ts";
+import { refuseRetainedRouteConsumers, retainedRouteReferences } from "./selected-route-url-bindings.ts";
 import { judgeServiceChanges, projectServiceImages, readImageContracts } from "./service-change-judgment.ts";
 import { selectRebuildPlan, selectRestartPlan } from "./service-selection.ts";
 import { removedServiceContainers } from "./start-convergence.ts";
@@ -273,6 +282,45 @@ const secretNeeds = (
   return { certain, possible };
 };
 
+/** Only a router answering on its recorded ports fixes the URLs of the next start. */
+const previewRouteUrls = Effect.fnUntraced(function* (
+  target: DesiredAppTarget,
+  selected: AppPlan,
+  applied: AppPlanBase | undefined,
+  request: {
+    readonly operation: PreviewAppOptions["operation"];
+    readonly scoped: boolean;
+    readonly canPreview: boolean;
+  },
+) {
+  const { operation, scoped, canPreview } = request;
+  const retained = scoped ? retainedRouteReferences(applied, selected) : [];
+  if (retained.length === 0 && (!canPreview || routeUrlConsumers(selected).length === 0)) return selected;
+  const record = scoped ? selectedAppliedRecord(target.plan, selected, applied) : selected;
+  if (!routerEnabled(record) || record.routes.length === 0) {
+    yield* refuseRetainedRouteConsumers({ retained, runtimePlan: selected, proof: undefined, operation });
+    return selected;
+  }
+  const config = yield* resolveRouterConfigForApp(target.landofile?.document.router);
+  const evidence = yield* observePlanRoutes(record, config);
+  if (evidence === undefined || evidence.observation.status === "unknown") return selected;
+
+  // Use the ports from that observation even when a new hostname isn't published yet.
+  const prepared = yield* Effect.result(
+    prepareRouteUrlBindings({
+      plan: selected,
+      routes: record.routes,
+      observedAuthorities: evidence.configuredAuthorities,
+      appliedPlan: scoped ? applied : undefined,
+      retainedTargets: new Set(retained.map(({ service }) => service)),
+    }),
+  );
+  if (Result.isFailure(prepared)) return selected;
+  const proof = prepared.success;
+  yield* refuseRetainedRouteConsumers({ retained, runtimePlan: selected, proof, operation });
+  return yield* Effect.fromResult(lowerRouteUrls(selected, proof));
+});
+
 /** One preview of an admitted plan: what is read from the runtime, and what the plan alone tells. */
 const previewTarget = Effect.fnUntraced(function* (options: PreviewAppOptions, target: DesiredAppTarget) {
   const { operation } = options;
@@ -352,7 +400,14 @@ const previewTarget = Effect.fnUntraced(function* (options: PreviewAppOptions, t
       ? { ...images, plan: projected.plan }
       : yield* projectServiceImages({ provider: live, app: plan }, projected.plan, services);
     previews = yield* judgeServiceChanges(live, {
-      images,
+      images: {
+        ...images,
+        plan: yield* previewRouteUrls(target, images.plan, applied, {
+          operation,
+          scoped,
+          canPreview: live.previewApply !== undefined,
+        }),
+      },
       names: services.map(({ name }) => name),
       reconcile,
       afterStop,

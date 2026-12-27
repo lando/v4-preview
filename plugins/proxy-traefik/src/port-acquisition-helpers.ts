@@ -348,7 +348,7 @@ export const pinMismatch = (
 };
 
 export const pinDiffers = (
-  previous: PersistedPair,
+  previous: Pick<PersistedPair, "httpPort" | "httpsPort">,
   pin: NonNullable<TraefikProxyDependencies["routerPin"]>,
 ): boolean =>
   (pin.httpPort !== undefined && pin.httpPort !== previous.httpPort) ||

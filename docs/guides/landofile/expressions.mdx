@@ -491,6 +491,7 @@ A real scope or helper can still be off limits at a field. In an `environment` v
       <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"url\":\\s*\"https://expressions-public-url\\.lndo\\.site(:[0-9]+)?\"" } }} />
     </Step>
     <Step name="check-warm-public-url-live">
+      <Verify command="lando start --dry-run --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"web\",\\s*\"action\":\\s*\"keep\"" } }} />
       <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"container\":\\s*\\{\\s*\"action\":\\s*\"kept\"" } }} />
     </Step>
     <Step name="cleanup-public-url-live">

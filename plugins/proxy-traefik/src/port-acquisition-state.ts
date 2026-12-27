@@ -1,6 +1,8 @@
 import { RouterPortsExhausted } from "@lando/sdk/errors";
-import { routerPortPairIssues } from "@lando/sdk/schema";
+import { type ProxyConfig, routerPortPairIssues } from "@lando/sdk/schema";
 import { Effect } from "effect";
+import { hasOwnedForwarderPlist } from "./loopback-forwarder-host.ts";
+import { usesDefaultForwarderPorts } from "./loopback-forwarder-plan.ts";
 import { enrichOccupiedFallbackSelection } from "./occupied-port-peers.ts";
 import {
   type AcquisitionDecision,
@@ -110,6 +112,37 @@ const compatibleOwnedPair = (
   previous.fingerprint.https[0] === current.fingerprint.https[0] &&
   current.httpTryList.includes(previous.httpPort) &&
   current.httpsTryList.includes(previous.httpsPort);
+
+/** A preview cannot activate a helper or choose another pair to find out what setup would serve. */
+export const canPreviewPorts = Effect.fnUntraced(function* (
+  dependencies: TraefikProxyDependencies,
+  state: AcquisitionState,
+  config: ProxyConfig,
+) {
+  if (config.routerPin !== undefined && pinDiffers(state, config.routerPin)) return false;
+  const lists = resolveTryLists({
+    ...dependencies,
+    ...(config.router === undefined ? {} : { router: config.router }),
+    ...(config.routerPin === undefined ? {} : { routerPin: config.routerPin }),
+  });
+  if (!compatibleOwnedPair(state, lists)) return false;
+  if (config.portHelper === false || state.mode === "socket-helper") return true;
+  if (state.helperInstalled) return false;
+  const { paths, loopbackForwarder } = dependencies;
+  if (
+    state.mode === "fallback" &&
+    paths.platform === "darwin" &&
+    paths.userDataRoot !== undefined &&
+    loopbackForwarder !== undefined &&
+    usesDefaultForwarderPorts(lists)
+  ) {
+    // Startup can reload installed LaunchAgents before it reuses the fallback ports.
+    return !(yield* hasOwnedForwarderPlist(loopbackForwarder, paths.userDataRoot).pipe(
+      Effect.orElseSucceed(() => true),
+    ));
+  }
+  return true;
+});
 
 export type PortAcquisition = AcquisitionDecision & {
   readonly routerServing: boolean;
