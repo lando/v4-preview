@@ -723,8 +723,10 @@ the in-process CLI. For the compiled CLI and a live provider, choose
 
 ## Register coverage
 
-A guide under `docs/guides/**` needs a `Shipped` row in
-[`docs/guides/INDEX.md`](../guides/INDEX.md). If the guide is a feature's
+Add a `Shipped` row to [`docs/guides/INDEX.md`](../guides/INDEX.md) for each
+guide under `docs/guides/**` and each bundled template README. In the
+[template table](../guides/INDEX.md#bundled-template-guides), use the template's
+own `templates/<id>/README.mdx` path. If the guide is a feature's
 home, it also needs an entry in
 [`scripts/guides/home-guides.ts`](../../scripts/guides/home-guides.ts):
 
@@ -750,8 +752,8 @@ bun run check:public-transcripts
 `check:guide-coverage` checks INDEX statuses and requires each `Shipped`
 guide to exist. The map must be nonempty. Each feature appears once, each
 source matches a Git-visible file, and no file has two owners. Every home
-guide must parse and contain an MDX scenario or a TypeScript case. Home guides under
-`docs/guides/` need an INDEX row; recipe READMEs do not.
+guide must parse and contain an MDX scenario or a TypeScript case. Recipe READMEs
+can serve as home guides without an INDEX row.
 
 ### Keep the home guide current
 

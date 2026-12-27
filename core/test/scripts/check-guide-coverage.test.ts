@@ -145,6 +145,20 @@ test("a home guide with no scenario fails the gate", async () => {
   expect(codesFor(result.diagnostics)).toContain("registry.guide-without-scenario");
 });
 
+test("a template home guide needs its own INDEX row even when the create guide is listed", async () => {
+  const guidePath = "templates/demo/README.mdx";
+  const root = await scaffold({
+    "docs/guides/INDEX.md": indexDoc([row({ guidePath: "docs/guides/cli/create-project.mdx" })]),
+    "docs/guides/cli/create-project.mdx": guide("create-project", true),
+    [guidePath]: guide("template-demo", true),
+    "templates/demo/template.yml": "id: demo\n",
+  });
+  const result = await checkGuideCoverageOnDisk(root, {
+    entries: [{ feature: "template-demo", guide: guidePath, sources: ["templates/demo/template.yml"] }],
+  });
+  expect(codesFor(result.diagnostics)).toEqual(["coverage.home-guide-missing-index-row"]);
+});
+
 test("a recipe README home guide needs no INDEX row", async () => {
   const root = await scaffold({
     "docs/guides/INDEX.md": indexDoc([]),

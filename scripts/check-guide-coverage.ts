@@ -6,9 +6,8 @@ import { type HomeGuideEntry, loadHomeGuideRegistry } from "./guides/home-guide-
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 
-const GUIDE_PATH_PATTERN = /docs\/guides\/[A-Za-z0-9._/-]+\.mdx/;
+const GUIDE_PATH_PATTERN = /(?:docs\/guides\/[A-Za-z0-9._/-]+|templates\/[A-Za-z0-9._-]+\/README)\.mdx/;
 const VALID_STATUSES = new Set(["Shipped", "Planned"]);
-const HOME_GUIDE_PREFIX = "docs/guides/";
 
 export interface GuideCoverageRow {
   readonly prd: string;
@@ -112,12 +111,13 @@ export const checkGuideCoverage = (input: CheckGuideCoverageInput): CoverageResu
   for (const problem of input.indexProblems ?? []) {
     diagnostics.push({
       code: "coverage.malformed-index-row",
-      message: `docs/guides/INDEX.md:${problem.line} is a guide-table row without a \`docs/guides/**.mdx\` path: "${problem.text}". Fix the Guide Path cell or remove the row.`,
+      message: `docs/guides/INDEX.md:${problem.line} is a guide-table row without a documentation or template guide path: "${problem.text}". Fix the Guide Path cell or remove the row.`,
     });
   }
 
   for (const guide of new Set(input.homeGuides)) {
-    if (!guide.startsWith(HOME_GUIDE_PREFIX) || indexPaths.has(guide)) continue;
+    if (!guide.startsWith("docs/guides/") && !guide.startsWith("templates/")) continue;
+    if (indexPaths.has(guide)) continue;
     diagnostics.push({
       code: "coverage.home-guide-missing-index-row",
       message: `${guide} is a home guide in scripts/guides/home-guides.ts, but docs/guides/INDEX.md has no matching row. Add a row, or point the map at the page that is registered.`,

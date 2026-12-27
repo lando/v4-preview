@@ -34,10 +34,10 @@ const loadChecker = async (): Promise<CheckPublicTranscriptsModule> => {
   return importModule("../../../scripts/check-public-transcripts.ts");
 };
 
-const writeRenderableGuideFixture = async (root: string): Promise<void> => {
+const writeRenderableGuideFixture = async (root: string, path = "docs/guides/demo.mdx"): Promise<void> => {
   await mkdir(join(root, "docs/guides"), { recursive: true });
   await Bun.write(
-    join(root, "docs/guides/demo.mdx"),
+    join(root, path),
     [
       "---",
       "id: demo",
@@ -54,6 +54,7 @@ const writeRenderableGuideFixture = async (root: string): Promise<void> => {
       "",
     ].join("\n"),
   );
+  const cell = path.startsWith("templates/") ? `[\`${path}\`](../../${path})` : `\`${path}\``;
   await Bun.write(
     join(root, "docs/guides/INDEX.md"),
     [
@@ -61,7 +62,7 @@ const writeRenderableGuideFixture = async (root: string): Promise<void> => {
       "",
       "| PRD | US | Feature | Guide Path | Status |",
       "|---|---|---|---|---|",
-      "| PRD-01 | US-001 | Demo | `docs/guides/demo.mdx` | Shipped |",
+      `| PRD-01 | US-001 | Demo | ${cell} | Shipped |`,
       "",
     ].join("\n"),
   );
@@ -150,23 +151,26 @@ describe("check:public-transcripts", () => {
     }
   });
 
-  test("keeps missing diagnostics by default when the corpus is empty", async () => {
-    const root = await mkdtemp(join(tmpdir(), "lando-public-tx-default-"));
-    try {
-      await writeRenderableGuideFixture(root);
+  test.each(["docs/guides/demo.mdx", "templates/demo/README.mdx"])(
+    "reports a missing transcript for %s by default",
+    async (path) => {
+      const root = await mkdtemp(join(tmpdir(), "lando-public-tx-default-"));
+      try {
+        await writeRenderableGuideFixture(root, path);
 
-      const { checkPublicTranscriptsOnDisk } = await loadChecker();
-      expect((await checkPublicTranscriptsOnDisk(root)).diagnostics).toEqual([
-        {
-          code: "transcript.missing",
-          message:
-            "Shipped guide is missing its public transcript artifact: dist/transcripts/public/guides/demo/reader-path.json",
-        },
-      ]);
-    } finally {
-      await rm(root, { force: true, recursive: true });
-    }
-  });
+        const { checkPublicTranscriptsOnDisk } = await loadChecker();
+        expect((await checkPublicTranscriptsOnDisk(root)).diagnostics).toEqual([
+          {
+            code: "transcript.missing",
+            message:
+              "Shipped guide is missing its public transcript artifact: dist/transcripts/public/guides/demo/reader-path.json",
+          },
+        ]);
+      } finally {
+        await rm(root, { force: true, recursive: true });
+      }
+    },
+  );
 
   test("checks shipped renderable guide scenarios against emitted artifacts on disk", async () => {
     const root = await mkdtemp(join(tmpdir(), "lando-public-tx-check-"));
