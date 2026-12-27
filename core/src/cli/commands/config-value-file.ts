@@ -316,13 +316,56 @@ export interface HostStdinReleaseDeps {
   readonly unref: () => void;
   readonly closeDescriptor: (fd: number) => void;
   readonly openNullDevice: (path: string) => number;
+  /** Windows only: point the Win32 standard input handle at the null device. */
+  readonly replaceStandardInput: () => boolean;
 }
+
+let standardInputReplaced = false;
+
+/**
+ * Windows keeps two stdin tables: the CRT descriptor 0 and the Win32
+ * standard input handle that child processes inherit. Closing descriptor 0
+ * leaves the standard handle naming the spent producer pipe, and the write
+ * mutation's first act on Windows is spawning the private-file ACL worker,
+ * whose PowerShell then never answers on windows-x64 (PR #4295): the
+ * request write succeeds, the response never arrives, while the same
+ * command with a file value or on windows-arm64 completes. Replacing the
+ * standard handle with an inheritable null-device handle makes every later
+ * spawn inherit EOF instead of the spent pipe, which is the honest
+ * post-consumption state. The handle stays open for the process lifetime,
+ * like the libc bindings in engine. Best-effort: any failure returns false
+ * and the command continues with the descriptor release alone.
+ */
+const replaceWindowsStandardInputWithNullDevice = (): boolean => {
+  if (standardInputReplaced) return true;
+  try {
+    const ffi: typeof import("bun:ffi") = require("bun:ffi");
+    const { symbols } = ffi.dlopen("kernel32.dll", {
+      CreateFileW: { args: ["ptr", "u32", "u32", "ptr", "u32", "u32", "u64"], returns: "u64" },
+      SetHandleInformation: { args: ["u64", "u32", "u32"], returns: "i32" },
+      SetStdHandle: { args: ["u32", "u64"], returns: "i32" },
+    });
+    const name = Buffer.from("NUL\0", "utf16le");
+    // GENERIC_READ, read/write sharing, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL.
+    const handle = symbols.CreateFileW(ffi.ptr(name), 0x8000_0000, 3, null, 3, 0x80, 0n);
+    if (handle === 0xffff_ffff_ffff_ffffn) return false;
+    // HANDLE_FLAG_INHERIT, so a child that inherits standard input gets EOF.
+    symbols.SetHandleInformation(handle, 1, 1);
+    // STD_INPUT_HANDLE is (DWORD)-10.
+    if (symbols.SetStdHandle(0xffff_fff6, handle) === 0) return false;
+    standardInputReplaced = true;
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 const realHostStdinReleaseDeps: HostStdinReleaseDeps = {
   pause: () => process.stdin.pause(),
   unref: () => (process.stdin as { unref?: () => void }).unref?.(),
   closeDescriptor: (fd) => closeSync(fd),
   openNullDevice: (path) => openSync(path, "r"),
+  replaceStandardInput: replaceWindowsStandardInputWithNullDevice,
 };
 
 /**
@@ -332,8 +375,14 @@ const realHostStdinReleaseDeps: HostStdinReleaseDeps = {
  * descriptor 0 for an unrelated file. The close and reopen are synchronous
  * with no await between them, so nothing else in this process can take the
  * descriptor in between; an open that still lands elsewhere is closed again
- * rather than leaked. Best-effort throughout: the value is already read,
- * and a failed release must not fail the command.
+ * rather than leaked. Windows reserves the standard descriptors, so there
+ * the reopen lands above 0 and descriptor 0 simply stays closed; closing
+ * the descriptor alone still left the Win32 standard input handle naming
+ * the spent pipe for later spawns to inherit, so on Windows the standard
+ * handle is replaced with the null device first (see
+ * `replaceWindowsStandardInputWithNullDevice`). Best-effort throughout:
+ * the value is already read, and a failed release must not fail the
+ * command.
  */
 export const releaseConsumedHostStdin = (
   platform: NodeJS.Platform = process.platform,
@@ -345,6 +394,16 @@ export const releaseConsumedHostStdin = (
   } catch {
     // TEMPORARY value-file diagnostic (see valueFileDebug).
     valueFileDebug("stdin-release-pause-failed");
+  }
+  if (platform === "win32") {
+    let replaced = false;
+    try {
+      replaced = deps.replaceStandardInput();
+    } catch {
+      replaced = false;
+    }
+    // TEMPORARY value-file diagnostic (see valueFileDebug).
+    valueFileDebug("stdin-stdhandle-replaced", `outcome=${replaced ? "yes" : "no"}`);
   }
   try {
     deps.closeDescriptor(0);
@@ -358,12 +417,12 @@ export const releaseConsumedHostStdin = (
     if (fd !== 0) {
       deps.closeDescriptor(fd);
       // TEMPORARY value-file diagnostic (see valueFileDebug).
-      valueFileDebug("stdin-release-failed", `step=reopen fd=${fd}`);
+      valueFileDebug("stdin-released", `fd=closed reopenFd=${fd}`);
       return;
     }
   } catch {
     // TEMPORARY value-file diagnostic (see valueFileDebug).
-    valueFileDebug("stdin-release-failed", "step=reopen");
+    valueFileDebug("stdin-released", "fd=closed reopen=failed");
     return;
   }
   // TEMPORARY value-file diagnostic (see valueFileDebug).

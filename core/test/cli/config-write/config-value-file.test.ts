@@ -552,8 +552,19 @@ describe("readStdinConfigValue host selection", () => {
           calls.push(`open:${path}`);
           return 0;
         },
+        replaceStandardInput: () => {
+          calls.push("replace-stdhandle");
+          return true;
+        },
       });
-      expect(calls, platform).toEqual(["pause", "unref", "close:0", `open:${nullDevice}`]);
+      // Windows also replaces the Win32 standard input handle: closing the
+      // CRT descriptor alone left it naming the spent pipe for the write
+      // mutation's ACL worker spawn to inherit (PR #4295).
+      expect(calls, platform).toEqual(
+        platform === "win32"
+          ? ["pause", "unref", "replace-stdhandle", "close:0", `open:${nullDevice}`]
+          : ["pause", "unref", "close:0", `open:${nullDevice}`],
+      );
     }
   });
 
@@ -565,6 +576,7 @@ describe("readStdinConfigValue host selection", () => {
       unref: () => undefined,
       closeDescriptor: (fd) => calls.push(`close:${fd}`),
       openNullDevice: () => 7,
+      replaceStandardInput: () => true,
     });
     expect(calls).toEqual(["close:0", "close:7"]);
     // A failed close means no reopen is attempted over a live descriptor.
@@ -581,6 +593,7 @@ describe("readStdinConfigValue host selection", () => {
         opens += 1;
         return 0;
       },
+      replaceStandardInput: () => true,
     });
     expect(opens).toBe(0);
     // A failed reopen after a successful close is swallowed: the value is
@@ -591,6 +604,9 @@ describe("readStdinConfigValue host selection", () => {
       closeDescriptor: () => undefined,
       openNullDevice: () => {
         throw new Error("open failed");
+      },
+      replaceStandardInput: () => {
+        throw new Error("replace failed");
       },
     });
   });
