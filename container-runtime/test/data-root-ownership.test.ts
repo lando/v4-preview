@@ -13,6 +13,7 @@ const receipts: readonly AdoptionReceipt[] = [
   { ...receiptOwner, kind: "network", nativeName: "demo-net", nativeId: "network-id" },
   { ...receiptOwner, kind: "volume", nativeName: "demo-db", volumeInstance: "instance-id" },
   { ...receiptOwner, kind: "volume", nativeName: "old-cache" },
+  { ...receiptOwner, kind: "volume", nativeName: "empty", volumeInstance: "" },
 ];
 const container = {
   kind: "container",
@@ -58,10 +59,16 @@ const table: readonly [string, DataRootResource, string, ReturnType<typeof decid
     "unknown",
   ],
   [
-    "owns a receipted volume that predates instance labels",
+    "cannot distinguish a replacement when both the receipt and volume lack an instance",
     { ...volume, nativeName: "old-cache", volumeInstance: undefined },
     dataRoot,
-    "owned",
+    "unknown",
+  ],
+  [
+    "rejects an empty instance on both sides",
+    { ...volume, nativeName: "empty", volumeInstance: "" },
+    dataRoot,
+    "unknown",
   ],
   [
     "does not transfer an instance-less receipt to a witnessed volume",
