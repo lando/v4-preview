@@ -407,6 +407,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
                 ...(spec.policy === undefined ? {} : { policy: spec.policy }),
                 ...(spec.platform === undefined ? {} : { platform: spec.platform }),
                 ...(spec.readEnv === undefined ? {} : { readEnv: spec.readEnv }),
+                ...(spec.readCommand === undefined ? {} : { readCommand: spec.readCommand }),
                 publish: publishPullEvent,
               }).pipe(Effect.map((result) => ({ providerId, ...result }))),
             ),

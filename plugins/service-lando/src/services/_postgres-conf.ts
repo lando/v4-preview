@@ -104,33 +104,52 @@ export const postgresConfArgs = (conf: ServiceConfig["conf"]): ReadonlyArray<str
     .sort(([left], [right]) => (left < right ? -1 : 1))
     .flatMap(([key, value]) => ["-c", `${key}=${valueText(value)}`]);
 
-/** The server's own arguments in an authored process: an array, a string, or a shell script. */
-const serverArgs = (process: ServiceConfig["command"]): ReadonlyArray<string> => {
+/** Only the service's own shell knows what an expansion gives. */
+const serverArgs = (
+  process: ServiceConfig["command"],
+  source: "service" | "image" = "service",
+): ReadonlyArray<string> => {
   const argv = typeof process === "string" ? ["sh", "-c", process] : (process ?? []);
   const [program = "", flag, script] = argv;
   const inShell = /(?:^|\/)(?:ba|da|a)?sh$/u.test(program) && flag === "-c" && script !== undefined;
-  // Only the service's own shell knows what an expansion gives.
-  const words = inShell
-    ? (splitComposeCommand(script)?.argv ?? []).map((word) => (word.includes("$") ? "" : word))
-    : argv;
+  let words = argv;
+  if (inShell) {
+    const line = source === "image" ? (script.split(/[\r\n]/u, 1)[0] ?? "") : script;
+    words = (splitComposeCommand(line)?.argv ?? []).map((word) =>
+      word.includes("$") || (source === "image" && word.includes("`")) ? "" : word,
+    );
+  }
+  if (source === "image") {
+    // Don't mistake another program's arguments (echo postgres -c ...) for a server launch.
+    const end = words.findIndex((word) => word === "--" || (inShell && word.startsWith("#")));
+    if (end !== -1) words = words.slice(0, end);
+    if (inShell && words[0] === "exec") words = words.slice(1);
+    if (inShell && words[0]?.startsWith("-")) return [];
+    if (/(?:^|\/)docker-entrypoint[.]sh$/u.test(words[0] ?? "")) words = words.slice(1);
+  }
   // Options alone go to the server that the image's own entrypoint starts.
   if (words[0]?.startsWith("-") === true) return words;
   const server = words.findIndex((word) => /^(?:[^=]*\/)?postgres$/u.test(word));
-  return server === -1 ? [] : words.slice(server + 1);
+  return server === -1 || (source === "image" && server !== 0) ? [] : words.slice(server + 1);
 };
 
-/** What the server gets as `-c name=value`, however the service sets it. The last one of a name counts. */
-export const postgresServerSettings = (service: ServiceConfig, configFile: string): ReadonlyArray<string> => {
-  const ownsProcess = service.command !== undefined || service.entrypoint !== undefined;
-  const args = ownsProcess
-    ? [...serverArgs(service.entrypoint), ...serverArgs(service.command)]
-    : [
-        ...((service.configFiles?.server?.length ?? 0) > 0 ? ["-c", `config_file=${configFile}`] : []),
-        ...postgresConfArgs(service.conf),
-        ...(service.extraArgs ?? []),
-      ];
-  return args.flatMap((token, index) => {
+const serverSettings = (args: ReadonlyArray<string>): ReadonlyArray<string> =>
+  args.flatMap((token, index) => {
+    if (!(token === "-c" ? args[index + 1] : token)?.includes("=")) return [];
     const setting = postgresSettingOf(token, args[index + 1]);
     return setting === undefined || setting.name === "" ? [] : [`${setting.name}=${setting.value}`];
   });
+
+export const postgresImageSettings = (command: ReadonlyArray<string>) =>
+  serverSettings(serverArgs(command, "image"));
+
+/** What the server gets as `-c name=value`, however the service sets it. The last one of a name counts. */
+export const postgresServerSettings = (service: ServiceConfig, configFile: string): ReadonlyArray<string> => {
+  if (service.command !== undefined || service.entrypoint !== undefined)
+    return serverSettings([...serverArgs(service.entrypoint), ...serverArgs(service.command)]);
+  return serverSettings([
+    ...((service.configFiles?.server?.length ?? 0) > 0 ? ["-c", `config_file=${configFile}`] : []),
+    ...postgresConfArgs(service.conf),
+    ...(service.extraArgs ?? []),
+  ]);
 };
