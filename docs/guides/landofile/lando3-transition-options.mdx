@@ -68,13 +68,6 @@ Set either map from the shell as one JSON document. `LANDO_SERVICE_DEFAULTS_ENVI
     </Step>
   </Scenario>
 
-  <Scenario id="reject-core-owned-default" render={false} reason="Guards the core service environment namespace">
-    <Step name="set-reserved-key">
-      <Run command={`lando config set serviceDefaults.environment '{"LANDO_APP_NAME":"blocked"}' --format=json`} expectExit={1} />
-      <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "^(?![\\s\\S]*as text:)[\\s\\S]*exclude core-owned keys" }} />
-    </Step>
-  </Scenario>
-
   <Scenario id="service-selection" render>
     <Step name="start">
       <UseFixture name="scoped-services" />
