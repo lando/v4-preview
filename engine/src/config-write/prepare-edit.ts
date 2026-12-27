@@ -1,3 +1,4 @@
+import { isLandofileOverride } from "@lando/sdk/landofile";
 import { type ValidationIssuePath, validationIssue } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import { type DocumentSyntax, resolveDocumentEffect } from "./document";
@@ -29,11 +30,6 @@ export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
   const document = input.document ?? readEditDocument(input.source, input.syntax.policy);
   const spliced = Result.flatMap(document, (doc) => spliceYamlEdit(doc, edit, input.syntax.policy));
   if (Result.isSuccess(spliced) && (yield* verify(spliced.success))) return spliced.success;
-  const canonical =
-    Result.isFailure(spliced) && spliced.failure.reason === "uncertain-syntax"
-      ? undefined
-      : canonicalRewrite(input.source, input.tree, input.next);
-  if (canonical !== undefined && (yield* verify(canonical))) return canonical;
   const refusal: UnsupportedEdit = Result.isFailure(spliced)
     ? spliced.failure
     : {
@@ -50,6 +46,21 @@ export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
         remediation: `${remediation} The file was left unchanged.`,
       }),
     );
+  const fallback = input.local
+    ? editConfigInstruction(input)
+    : `${editConfigInstruction(input)} or edit the file by hand`;
+  // Reads descend into !override's payload, but a path mutation would edit the wrapper.
+  // That tree cannot verify a rewrite or a replacement suggestion below the tag.
+  if (
+    refusal.reason === "tag-or-merge-key" &&
+    refusal.path.length < input.path.length &&
+    isLandofileOverride(getAtPath(input.tree, refusal.path))
+  )
+    return yield* fail(undefined, `${fallback}.`);
+  if (refusal.reason !== "uncertain-syntax") {
+    const canonical = canonicalRewrite(input.source, input.tree, input.next);
+    if (canonical !== undefined && (yield* verify(canonical))) return canonical;
+  }
   if (refusal.suggestion) {
     const suggestion = refusal.suggestion(input);
     return yield* fail(suggestion, suggestion);
@@ -75,8 +86,5 @@ export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
     }
   }
   const suggestion = replaceable === undefined ? undefined : replacementSuggestion(input, replaceable);
-  const fallback = input.local
-    ? editConfigInstruction(input)
-    : `${editConfigInstruction(input)} or edit the file by hand`;
   return yield* fail(suggestion, `${suggestion === undefined ? "" : `${suggestion} `}${fallback}.`);
 });

@@ -1434,6 +1434,21 @@ for (const { source, includes } of sources) {
       <Verify command={`lando app:config --jq '.result.landofile.services.web.environment | [has("B"), has("A")]'`} expect={{ stdout: "[false,true]\n" }} />
     </Step>
   </Scenario>
+  <Scenario id="writes-below-override" render={false} reason="A write below !override must not report success without changing the selected field">
+    <Step name="refuse-to-unset-a-local-override-field">
+      <Run command={`lando bun -e 'await Bun.write(".lando.yml", "services:\\n  web:\\n    type: node:22\\n    environment: [A=1]\\n"); await Bun.write(".lando.local.yml", "services:\\n  web:\\n    environment: !override\\n      A: \\"2\\"\\n")'`} />
+      <Verify command={`lando app:config unset services.web.environment.A --local --dry-run --jq '.error.issues[] | [.reason, .path, has("suggestion")]'`} expectExit={1} expect={{ stdout: '["tag-or-merge-key",["services","web","environment"],false]\n' }} />
+      <Verify command={`lando app:config unset services.web.environment.A --local --jq '.error.issues[] | [.reason, .path, has("suggestion")]'`} expectExit={1} expect={{ stdout: '["tag-or-merge-key",["services","web","environment"],false]\n' }} />
+      <Verify command={`lando app:config get services.web.environment.A --jq '[.result.value]'`} expect={{ stdout: '["2"]\n' }} />
+    </Step>
+    <Step name="keep-a-field-named-value-distinct-from-the-override-payload">
+      <Run command={`lando bun -e 'await Bun.write(".lando.yml", "services:\\n  web:\\n    type: node:22\\nx-map: !override\\n  value:\\n    nested: old\\n  other: keep\\n")'`} />
+      <Verify command={`lando app:config set x-map.value.nested changed --jq '.error.issues[] | [.reason, .path]'`} expectExit={1} expect={{ stdout: '["tag-or-merge-key",["x-map"]]\n' }} />
+      <Verify command={`lando app:config unset x-map.other --jq '.error.issues[] | [.reason, .path]'`} expectExit={1} expect={{ stdout: '["tag-or-merge-key",["x-map"]]\n' }} />
+      <Verify command={`lando app:config set x-other ok --jq '.result.affectedPaths'`} expect={{ stdout: '["x-other"]\n' }} />
+      <Verify command={`lando app:config get x-map --jq '.result.value | [.value.nested, .other, has("nested")]'`} expect={{ stdout: '["old","keep",false]\n' }} />
+    </Step>
+  </Scenario>
   <Scenario id="config-set-reports-refused-values" render={false} reason="A saved change the app would refuse is reported in text and JSON, and a multi-step edit ends quiet">
     <Step name="save-a-refused-value">
       <UseFixture name="list-item-edits" />
