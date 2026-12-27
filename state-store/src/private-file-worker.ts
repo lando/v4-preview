@@ -1,6 +1,30 @@
+import { writeSync } from "node:fs";
 import { win32 } from "node:path";
 import { Schema } from "effect";
 import { withAclDeadline } from "./private-file-worker-deadline.ts";
+
+/**
+ * TEMPORARY diagnostic tracing for the Windows `set-value-file-stdin` hang
+ * (PR #4295), mirroring `valueFileDebug` in core's config-value-file.ts,
+ * which state-store cannot import. The hang localized inside the config
+ * write mutation, whose first Windows act is this worker through the app
+ * mutation lock's verify, so spawn, request, and response stages are traced
+ * with a heartbeat while a response is awaited: a slow PowerShell cold
+ * start and a deadlocked spawn look identical from outside otherwise.
+ * Env-gated, synchronous fd-2 writes, stage names and counts only, never
+ * paths. Remove with the core tracing once diagnosed.
+ */
+export const privateFileDebug = (stage: string, detail = ""): void => {
+  if (process.env.LANDO_VALUE_FILE_DEBUG !== "1") return;
+  try {
+    writeSync(
+      2,
+      `[lando-value-file-debug] elapsedMs=${Math.round(performance.now())} stage=${stage}${detail === "" ? "" : ` ${detail}`}\n`,
+    );
+  } catch {
+    // A diagnostic line must never break or hang the command it observes.
+  }
+};
 
 const POWERSHELL_RELATIVE_PATH = ["System32", "WindowsPowerShell", "v1.0", "powershell.exe"] as const;
 const PWSH_RELATIVE_PATH = ["PowerShell", "7", "pwsh.exe"] as const;
@@ -226,13 +250,20 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
     reader = undefined;
     lineState.buffer = "";
     if (current === undefined) return;
+    // TEMPORARY value-file diagnostic (see privateFileDebug).
+    privateFileDebug("worker-close-start", `exited=${current.exitCode === null ? "no" : "yes"}`);
     if (current.exitCode === null) current.kill();
     await withAclDeadline(() => Promise.all([current.exited, stderrDrained]), operationTimeoutMs);
     stderrDrained = undefined;
+    // TEMPORARY value-file diagnostic (see privateFileDebug).
+    privateFileDebug("worker-close-end");
   };
 
   const start = (): PrivateFileAccessProcess => {
     const executable = options.powershellPath ?? win32.join(options.systemRoot, ...POWERSHELL_RELATIVE_PATH);
+    // TEMPORARY value-file diagnostic (see privateFileDebug): distinguishes
+    // the spawn call itself blocking from the child never answering.
+    privateFileDebug("worker-spawn-start");
     const child = options.spawn(
       [
         executable,
@@ -251,6 +282,8 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
             : options.env,
       },
     );
+    // TEMPORARY value-file diagnostic (see privateFileDebug).
+    privateFileDebug("worker-spawn-returned");
     processHandle = child;
     reader = child.stdout.getReader();
     stderrDrained = (async () => {
@@ -272,6 +305,21 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
     sequence += 1;
     const id = String(sequence);
     let ok: boolean;
+    // TEMPORARY value-file diagnostic (see privateFileDebug): the heartbeat
+    // separates a slow cold start (response eventually lands) from a spawn
+    // or write that never settles, within one scenario timeout window.
+    const requestStartedAt = performance.now();
+    privateFileDebug(
+      "worker-request-start",
+      `operation=${operation} cold=${running === undefined ? "yes" : "no"}`,
+    );
+    const heartbeat = setInterval(() => {
+      privateFileDebug(
+        "worker-response-wait",
+        `operation=${operation} waitedMs=${Math.round(performance.now() - requestStartedAt)}`,
+      );
+    }, 2_000);
+    heartbeat.unref?.();
     try {
       const pathBase64 = Buffer.from(path, "utf16le").toString("base64");
       const result = await withAclDeadline(
@@ -281,6 +329,8 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
           if (stdout === undefined) throw new TypeError("Private file ACL worker stdout is unavailable.");
           await child.stdin.write(`${JSON.stringify({ id, operation, pathBase64 })}\n`);
           await child.stdin.flush();
+          // TEMPORARY value-file diagnostic (see privateFileDebug).
+          privateFileDebug("worker-request-written", `operation=${operation}`);
           return Promise.race([
             readLine(stdout, lineState).then((line) => ({ kind: "response" as const, line })),
             child.exited.then((exitCode) => ({ kind: "exit" as const, exitCode })),
@@ -288,14 +338,26 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
         },
         running === undefined ? coldStartTimeoutMs : operationTimeoutMs,
       );
+      // TEMPORARY value-file diagnostic (see privateFileDebug).
+      privateFileDebug(
+        result.kind === "response" ? "worker-response" : "worker-exit-observed",
+        `operation=${operation} waitedMs=${Math.round(performance.now() - requestStartedAt)}`,
+      );
       if (result.kind === "exit")
         throw new TypeError(`Private file ACL worker exited with ${result.exitCode}.`);
       const response = decodeResponse(JSON.parse(result.line));
       if (response.id !== id) throw new TypeError("Private file ACL worker answered another request.");
       ok = response.ok;
     } catch (cause) {
+      // TEMPORARY value-file diagnostic (see privateFileDebug).
+      privateFileDebug(
+        "worker-request-failed",
+        `operation=${operation} waitedMs=${Math.round(performance.now() - requestStartedAt)}`,
+      );
       await closeProcess();
       throw cause;
+    } finally {
+      clearInterval(heartbeat);
     }
     // A refusal is an answer: the process stays usable, and starting another takes longer than a probe allows.
     if (!ok) throw new TypeError("Private file ACL worker rejected the request.");

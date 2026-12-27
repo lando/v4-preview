@@ -22,6 +22,7 @@ import {
   readBoundedStream,
   readFileValue,
   readStdinConfigValue,
+  releaseConsumedHostStdin,
   resolveConfigSetValue,
   startConfigStdinCapture,
 } from "../../../src/cli/commands/config-value-file.ts";
@@ -532,6 +533,66 @@ describe("readStdinConfigValue host selection", () => {
     const result = await readStdin(createBufferedRendererIO(), host);
     expect(Result.isFailure(result)).toBe(true);
     expect(releases).toBe(0);
+  });
+
+  test("releasing replaces descriptor 0 with the null device", () => {
+    // Pausing alone left the consumed pipe inheritable by the write
+    // mutation's Windows ACL worker spawn (PR #4295), so the release closes
+    // descriptor 0 and immediately reopens the null device onto it.
+    for (const [platform, nullDevice] of [
+      ["win32", "NUL"],
+      ["linux", "/dev/null"],
+    ] as const) {
+      const calls: string[] = [];
+      releaseConsumedHostStdin(platform, {
+        pause: () => calls.push("pause"),
+        unref: () => calls.push("unref"),
+        closeDescriptor: (fd) => calls.push(`close:${fd}`),
+        openNullDevice: (path) => {
+          calls.push(`open:${path}`);
+          return 0;
+        },
+      });
+      expect(calls, platform).toEqual(["pause", "unref", "close:0", `open:${nullDevice}`]);
+    }
+  });
+
+  test("releasing never throws and never leaks a misplaced descriptor", () => {
+    const calls: string[] = [];
+    // A reopen that lands elsewhere is closed again, not leaked.
+    releaseConsumedHostStdin("linux", {
+      pause: () => undefined,
+      unref: () => undefined,
+      closeDescriptor: (fd) => calls.push(`close:${fd}`),
+      openNullDevice: () => 7,
+    });
+    expect(calls).toEqual(["close:0", "close:7"]);
+    // A failed close means no reopen is attempted over a live descriptor.
+    let opens = 0;
+    releaseConsumedHostStdin("linux", {
+      pause: () => {
+        throw new Error("pause failed");
+      },
+      unref: () => undefined,
+      closeDescriptor: () => {
+        throw new Error("close failed");
+      },
+      openNullDevice: () => {
+        opens += 1;
+        return 0;
+      },
+    });
+    expect(opens).toBe(0);
+    // A failed reopen after a successful close is swallowed: the value is
+    // already read and the command must not fail for its release.
+    releaseConsumedHostStdin("win32", {
+      pause: () => undefined,
+      unref: () => undefined,
+      closeDescriptor: () => undefined,
+      openNullDevice: () => {
+        throw new Error("open failed");
+      },
+    });
   });
 });
 

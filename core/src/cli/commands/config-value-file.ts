@@ -1,4 +1,4 @@
-import { constants, fstatSync, read as readFd, writeSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, read as readFd, writeSync } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { type RendererIO, isHostStdinStream, isStdioRendererIO } from "@lando/renderer/io";
@@ -245,12 +245,19 @@ export interface HostStdinSource {
   readonly read: (buffer: Buffer, offset: number, length: number) => Promise<number>;
   /**
    * Release the host stdin handle once the value has been read to EOF (or
-   * refused as oversize): pause and unref `process.stdin` so a stream surface
-   * some other layer claimed over the same pipe cannot keep the process
-   * alive, or be waited on, after the value is consumed. The descriptor read
-   * itself leaves nothing attached, but on Windows the post-resolve hang
-   * (PR #4295) sits after EOF with no output, so the consumed pipe must not
-   * remain a live handle for later layers, child spawns, or process exit.
+   * refused as oversize): pause and unref `process.stdin`, then replace
+   * descriptor 0 itself with the null device, so neither a stream surface
+   * some other layer claimed over the same pipe nor the consumed pipe
+   * handle can keep the process alive, be waited on, or be inherited by a
+   * later child spawn. Pausing alone did not clear the Windows post-resolve
+   * hang (PR #4295), which tracing localized inside the config write
+   * mutation, whose first act on Windows spawns the private-file ACL
+   * PowerShell worker: a child spawned from a process whose stdin is a
+   * consumed pipe is the remaining difference from the passing file path,
+   * and on Windows every inheritable handle is inherited, pipe included.
+   * After this the command's stdin is the null device, which is also the
+   * honest state: the value consumed stdin to EOF, so a later prompt or
+   * child reading stdin sees EOF instead of the spent producer pipe.
    * Injected test sources omit it; nothing of theirs needs releasing.
    */
   readonly release?: () => void;
@@ -303,31 +310,78 @@ const readDescriptorAsync: AsyncDescriptorRead = (buffer, offset, length) =>
     });
   });
 
+/** The descriptor operations `releaseConsumedHostStdin` performs, injectable for tests. */
+export interface HostStdinReleaseDeps {
+  readonly pause: () => void;
+  readonly unref: () => void;
+  readonly closeDescriptor: (fd: number) => void;
+  readonly openNullDevice: (path: string) => number;
+}
+
+const realHostStdinReleaseDeps: HostStdinReleaseDeps = {
+  pause: () => process.stdin.pause(),
+  unref: () => (process.stdin as { unref?: () => void }).unref?.(),
+  closeDescriptor: (fd) => closeSync(fd),
+  openNullDevice: (path) => openSync(path, "r"),
+};
+
+/**
+ * Replace a consumed stdin with the null device: pause and unref the stream
+ * surface, close descriptor 0, and immediately reopen the null device onto
+ * it, so no later spawn inherits the spent pipe and no later open can claim
+ * descriptor 0 for an unrelated file. The close and reopen are synchronous
+ * with no await between them, so nothing else in this process can take the
+ * descriptor in between; an open that still lands elsewhere is closed again
+ * rather than leaked. Best-effort throughout: the value is already read,
+ * and a failed release must not fail the command.
+ */
+export const releaseConsumedHostStdin = (
+  platform: NodeJS.Platform = process.platform,
+  deps: HostStdinReleaseDeps = realHostStdinReleaseDeps,
+): void => {
+  try {
+    deps.pause();
+    deps.unref();
+  } catch {
+    // TEMPORARY value-file diagnostic (see valueFileDebug).
+    valueFileDebug("stdin-release-pause-failed");
+  }
+  try {
+    deps.closeDescriptor(0);
+  } catch {
+    // TEMPORARY value-file diagnostic (see valueFileDebug).
+    valueFileDebug("stdin-release-failed", "step=close");
+    return;
+  }
+  try {
+    const fd = deps.openNullDevice(platform === "win32" ? "NUL" : "/dev/null");
+    if (fd !== 0) {
+      deps.closeDescriptor(fd);
+      // TEMPORARY value-file diagnostic (see valueFileDebug).
+      valueFileDebug("stdin-release-failed", `step=reopen fd=${fd}`);
+      return;
+    }
+  } catch {
+    // TEMPORARY value-file diagnostic (see valueFileDebug).
+    valueFileDebug("stdin-release-failed", "step=reopen");
+    return;
+  }
+  // TEMPORARY value-file diagnostic (see valueFileDebug).
+  valueFileDebug("stdin-released", "fd=null");
+};
+
 export const hostStdinSource = (
-  // The platform is named only so tests can pin that Windows takes the same
-  // async descriptor read as every other platform; it selects nothing.
-  _platform: NodeJS.Platform = process.platform,
+  // The platform is named so tests can pin that Windows takes the same async
+  // descriptor read as every other platform; it selects only the null
+  // device name the release reopens.
+  platform: NodeJS.Platform = process.platform,
   asyncRead: AsyncDescriptorRead = readDescriptorAsync,
 ): HostStdinSource => ({
   isTTY: process.stdin.isTTY === true,
   read: asyncRead,
   // Only the real descriptor reader releases the real stdin; an injected
-  // reader in tests must not pause the test runner's own stdin.
-  ...(asyncRead === readDescriptorAsync
-    ? {
-        release: () => {
-          try {
-            process.stdin.pause();
-            (process.stdin as { unref?: () => void }).unref?.();
-            // TEMPORARY value-file diagnostic (see valueFileDebug).
-            valueFileDebug("stdin-released", `paused=${process.stdin.isPaused() ? "yes" : "no"}`);
-          } catch {
-            // Releasing is best-effort; the value is already read.
-            valueFileDebug("stdin-release-failed");
-          }
-        },
-      }
-    : {}),
+  // reader in tests must not pause or replace the test runner's own stdin.
+  ...(asyncRead === readDescriptorAsync ? { release: () => releaseConsumedHostStdin(platform) } : {}),
 });
 
 const readBoundedHostStdin = async (

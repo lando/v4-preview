@@ -12,6 +12,8 @@ import { makeLockReentryGuard } from "./lock-reentry.ts";
 import { describeLockHolder, holderDetails, lockWaitBudget, makeLockWait } from "./lock-wait.ts";
 import { NativeLockLoader, UnsafeSentinelError, checkSentinel } from "./native-lock.ts";
 import type { PrivateFileAccess } from "./private-file-access.ts";
+// TEMPORARY value-file diagnostic (see privateFileDebug in private-file-worker.ts).
+import { privateFileDebug } from "./private-file-worker.ts";
 
 export { LockHolder } from "./lock-holder.ts";
 export { type AdvisoryLockRecord, peekAdvisoryLockRecord } from "./lock-record.ts";
@@ -107,8 +109,12 @@ const acquire = Effect.fnUntraced(function* (
     }
   }
 
+  // TEMPORARY value-file diagnostic (see privateFileDebug).
+  privateFileDebug("lock-acquire-start", `operation=${operation} wait=${options.wait ?? "brief"}`);
   const load = yield* NativeLockLoader;
   const openNative = yield* Effect.tryPromise({ try: load, catch: (cause) => error(lockPath, cause) });
+  // TEMPORARY value-file diagnostic (see privateFileDebug).
+  privateFileDebug("lock-native-loaded", `operation=${operation}`);
   if (timeoutMs > 0 && (yield* wait.remaining) <= 0) return yield* wait.timeout();
   const token = randomUUID();
   const attempt = Effect.fnUntraced(function* () {
@@ -149,8 +155,15 @@ const acquire = Effect.fnUntraced(function* (
           }),
       );
       if (handle === undefined) return "replaced" as const;
+      // TEMPORARY value-file diagnostic (see privateFileDebug).
+      privateFileDebug("lock-probe-open", `operation=${operation} created=${handle.created ? "yes" : "no"}`);
       const enforce = Effect.tryPromise({
-        try: () => options.privateFileAccess.enforce(lockPath),
+        try: async () => {
+          // TEMPORARY value-file diagnostic (see privateFileDebug).
+          privateFileDebug("lock-enforce-start", `operation=${operation}`);
+          await options.privateFileAccess.enforce(lockPath);
+          privateFileDebug("lock-enforce-end", `operation=${operation}`);
+        },
         catch: (cause) => error(lockPath, cause),
       });
       if (handle.created && handle.unlinkIfCurrent === undefined) yield* enforce;
@@ -160,6 +173,11 @@ const acquire = Effect.fnUntraced(function* (
           const outcome = handle.tryLock(mode);
           acquired = outcome === "acquired";
           if (acquired) current = handle.verifyIdentity();
+          // TEMPORARY value-file diagnostic (see privateFileDebug).
+          privateFileDebug(
+            "lock-trylock",
+            `operation=${operation} outcome=${outcome} current=${current ? "yes" : "no"}`,
+          );
           return outcome;
         },
         catch: (cause) => error(lockPath, cause),
@@ -167,7 +185,12 @@ const acquire = Effect.fnUntraced(function* (
       if (acquired && !current) return "replaced" as const;
       if (handle.created && current && handle.unlinkIfCurrent !== undefined) yield* enforce;
       yield* Effect.tryPromise({
-        try: () => options.privateFileAccess.verify(lockPath),
+        try: async () => {
+          // TEMPORARY value-file diagnostic (see privateFileDebug).
+          privateFileDebug("lock-verify-start", `operation=${operation}`);
+          await options.privateFileAccess.verify(lockPath);
+          privateFileDebug("lock-verify-end", `operation=${operation}`);
+        },
         catch: (cause) => error(lockPath, cause),
       });
       if (acquired && mode === "exclusive")
@@ -209,7 +232,11 @@ const acquire = Effect.fnUntraced(function* (
   let delay = 5;
   while (true) {
     const outcome = yield* attempt();
-    if (outcome === "acquired") return { token };
+    if (outcome === "acquired") {
+      // TEMPORARY value-file diagnostic (see privateFileDebug).
+      privateFileDebug("lock-acquired", `operation=${operation}`);
+      return { token };
+    }
     if (outcome === "contended") {
       const record = options.refuseOnContention === undefined ? null : peekAdvisoryLockRecord(lockPath);
       if (

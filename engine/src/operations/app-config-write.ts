@@ -194,6 +194,9 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
   const dryRun = options.dryRun === true;
   const outcome = yield* mutateConfig(store, { verb: "set", dryRun }, (attempt) =>
     Effect.gen(function* () {
+      // TEMPORARY value-file diagnostic (see configWriteDebug): the lock is
+      // held and the current file has been read by this point.
+      configWriteDebug("write-attempt-enter", `textBytes=${attempt.text.length}`);
       const checkedValue = yield* checkRecipeOptionEdit(
         { appRoot: root, targetFile: store.file, content: attempt.text },
         key,
@@ -201,7 +204,9 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
         type,
         options.redactValue === true,
       );
-      return yield* runSetVerb({
+      // TEMPORARY value-file diagnostic (see configWriteDebug).
+      configWriteDebug("write-recipe-check-complete");
+      const verbOutcome = yield* runSetVerb({
         ...appConfigDocument(root, store.file, attempt, "set", key),
         checkedValue,
         selectTarget: variantTarget,
@@ -212,6 +217,10 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
         dryRun,
         masking: authoredMasking,
       });
+      // TEMPORARY value-file diagnostic (see configWriteDebug): validation
+      // and publication are done; lock release is next.
+      configWriteDebug("write-verb-complete", `changed=${verbOutcome.changed ? "yes" : "no"}`);
+      return verbOutcome;
     }),
   );
   // TEMPORARY value-file diagnostic (see configWriteDebug): the mutation

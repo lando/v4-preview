@@ -706,6 +706,10 @@ variants:
         expect(fromStdin.stderr).toContain("stage=capture-settled");
         expect(fromStdin.stderr).toContain("stage=resolve-stdin-complete");
         expect(fromStdin.stderr).toContain("stage=stdin-released");
+        expect(fromStdin.stderr).toContain("stage=mutation-lock-acquired");
+        expect(fromStdin.stderr).toContain("stage=write-attempt-enter");
+        expect(fromStdin.stderr).toContain("stage=write-verb-complete");
+        expect(fromStdin.stderr).toContain("stage=mutation-body-end");
         expect(fromStdin.stderr).toContain("stage=write-complete");
         expect(fromStdin.stderr).toContain("stage=run-app-config-exit");
         expect(fromStdin.stderr).toContain("stage=terminal-commit-end");
