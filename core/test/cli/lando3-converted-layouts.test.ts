@@ -257,6 +257,23 @@ test("keeps whose mail an earlier file caught when a later one names MailHog aga
   expect(hog).toMatchObject({ type: "mailpit", mailFrom: ["web"] });
 });
 
+test("a later web root moves the script that a converted task runs", async () => {
+  const files = {
+    [MAIN]: "name: a\nrecipe: laravel\nconfig: {webroot: site/public}\n",
+    ".lando.local.yml": "config: {webroot: other/public}\n",
+  };
+  const before = await converted(files, [MAIN]);
+  expect(Bun.YAML.parse(before.files[MAIN] ?? "")).toHaveProperty(
+    "tooling.artisan.cmd",
+    "php /app/site/artisan",
+  );
+  const after = await converted(before.files, [".lando.local.yml"]);
+  expect(Bun.YAML.parse(after.files[".lando.local.yml"] ?? "")).toHaveProperty(
+    "tooling.artisan.cmd",
+    "php /app/other/artisan",
+  );
+});
+
 test("a later file's PHP version replaces the exact Composer in recipe.options that it can't run", async () => {
   const before = await converted({
     [MAIN]: "name: app\nrecipe: symfony\nconfig: {php: '8.2', composer_version: 2.7.7}\n",

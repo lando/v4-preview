@@ -111,12 +111,18 @@ const recipeOf = (value: V4Wire): AppFile["recipe"] => {
 
 /**
  * Whether a file is Lando 4 except for keys Lando 4 has since renamed or removed, one of them a version. Lando 3
- * had `runtime: 4` and `api: 4` too, so the rest of the file decides.
+ * had `runtime: 4` and `api: 4` too, so the rest of the file decides. Only Lando 3 loads `.lando.recipe.yml`,
+ * so a load takes a failing `.lando.yml` beside it for Lando 3.
  */
-const isOlderLando4 = (failure: ReadFailure, value: V4Wire, lower: ReadonlyMap<string, V4Wire>): boolean => {
+const isOlderLando4 = (
+  failure: ReadFailure,
+  value: V4Wire,
+  lower: ReadonlyMap<string, V4Wire>,
+  isBesideRecipeFile: boolean,
+): boolean => {
   if (failure._tag !== "LandofileValidationError") return false;
   if (isOlderLando4ServiceApi(value, failure.issues)) return true;
-  if (!failure.issues.every(({ reason }) => reason === "key.renamed")) return false;
+  if (isBesideRecipeFile || !failure.issues.every(({ reason }) => reason === "key.renamed")) return false;
   const hasApi4 = Object.values(mapping(value.services)).some((service) => mapping(service).api === 4);
   return (value.runtime === 4 || hasApi4) && isOnlyLando4(value, lower);
 };
@@ -146,6 +152,7 @@ export const readAppFiles = Effect.fnUntraced(function* (
         lando3SourceLayerOrder(sourceLayerForDocument(left)) -
         lando3SourceLayerOrder(sourceLayerForDocument(right)),
     );
+  const hasRecipeFile = ordered.some((document) => sourceLayerForDocument(document) === "recipe");
   for (const document of ordered) {
     const name = document.path ?? String(document.sourceId);
     const layer = sourceLayerForDocument(document);
@@ -159,7 +166,8 @@ export const readAppFiles = Effect.fnUntraced(function* (
       if (layer === "recipe") return "lando3";
       if (Result.isFailure(native))
         return isMarkedLando4(content, value) ||
-          (signals.length === 0 && isOlderLando4(native.failure, value, lower))
+          (signals.length === 0 &&
+            isOlderLando4(native.failure, value, lower, layer === "canonical" && hasRecipeFile))
           ? "broken-lando4"
           : "lando3";
       if (isMarkedLando4(content, value)) return "lando4";
@@ -196,11 +204,14 @@ export const convertibleFiles = (files: readonly AppFile[]): readonly AppFile[] 
   return files.filter((file) => {
     switch (file.dialect) {
       case "lando3":
-        // Without settings, .lando.recipe.yml has nothing to add to a file that is already Lando 4.
+        // Without settings, .lando.recipe.yml has nothing to add to a file that stays as it is.
         return (
           file.layer !== "recipe" ||
           file.hasSettings ||
-          !files.some(({ layer, dialect }) => layer === "dist" && dialect === "lando4")
+          !files.some(
+            ({ layer, dialect }) =>
+              layer === "dist" && (dialect === "lando4" || (dialect === "both" && isMixed)),
+          )
         );
       case "both":
         // .lando.recipe.yml becomes part of .lando.dist.yml, so the two convert together.

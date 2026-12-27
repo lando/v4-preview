@@ -21,10 +21,14 @@ export const lowerHealthcheck = (service: V4Wire, ctx: ServiceLoweringContext): 
   let blocked = false;
   const health = cursor.take(["healthcheck"]);
   // Lando 3 ran the check as root, whatever user the service has.
-  const { user = mapping(service.overrides).user ?? mapping(service.services).user } = service;
-  const defaultUser = /^(?:root|0)(?::|$)/u.test(String(user ?? ctx.inherited?.user ?? "root"))
-    ? undefined
-    : "root";
+  const user =
+    mapping(service.overrides).user ??
+    service.meUser ??
+    service.user ??
+    mapping(service.services).user ??
+    ctx.inherited?.user ??
+    "root";
+  const defaultUser = /^(?:root|0)(?::|$)/u.test(String(user)) ? undefined : "root";
   if (isLegacyTagged(health)) {
     blocked = true;
     diagnostics.push(

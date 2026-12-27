@@ -725,6 +725,9 @@ const isNamed = (path: string, notes: readonly string[]): boolean => {
     return true;
   // It signs in to the database, whose type is a difference itself.
   if (path === "services.pma.creds.password" && isNamed("services.database.type", notes)) return true;
+  // A Composer that the PHP version of its file can't run, which a later file changes.
+  if (/\.composer$/u.test(path) && notes.some((note) => note.includes("; conversion selects major")))
+    return true;
   // Notes name a route by the service that has it now.
   if (section === "proxy" && isNamed(["services", name, "routes"].join("."), notes)) return true;
   // Lando 3 called a mean app's server appserver.

@@ -155,9 +155,13 @@ const eitherNote = (
       files.filter((other) => other !== file),
       convert,
     ) !== undefined;
-  const command = convertCommand(
-    needsOthers ? [...convert, file].toSorted((left, right) => order(left) - order(right)) : [file],
-  );
+  const together = needsOthers
+    ? [...convert, file].toSorted((left, right) => order(left) - order(right))
+    : [file];
+  const command =
+    blockedBy(together, files) === undefined
+      ? convertCommand(together)
+      : `${PLAIN}. Then run: ${convertCommand([file])}`;
   return note(
     file,
     `${file.name} is valid in both Lando 3 and Lando 4, so it was left alone. ${

@@ -21,6 +21,7 @@ const NOTHING = "Already Lando 4, nothing to convert";
 
 const MAIN = ".lando.yml";
 const LOCAL = ".lando.local.yml";
+const BASE = ".lando.base.yml";
 const DIST = ".lando.dist.yml";
 const UPSTREAM = ".lando.upstream.yml";
 const RECIPE = ".lando.recipe.yml";
@@ -121,6 +122,24 @@ test("a file valid in both versions converts unless another file is Lando 4", as
   expect(beside.text.split("\n").filter((line) => line.includes(command))).toHaveLength(1);
   expect(beside.outcomes[1]?.changed).toEqual([LOCAL]);
   expect(beside.outcomes[2]).toMatchObject({ changed: [], notes: [] });
+});
+
+test("the command for a file valid in both works when another such file loads below it", async () => {
+  const files = { [BASE]: 'lando: "^4"\n', [MAIN]: `${both}    api: 3\n`, [LOCAL]: both, [USER]: both };
+  const { notes } = await translate(files, []);
+  const note = notes.find((text) => text.startsWith(USER)) ?? "";
+  const commands = [...note.matchAll(/translate --from lando3((?: --file \S+)*) --write/gu)].map(([, args]) =>
+    (args ?? "").split(" --file ").slice(1),
+  );
+  const { outcomes } = await translate(files, ...commands);
+  expect(outcomes.map(({ changed }) => changed)).toEqual([[MAIN], [USER]]);
+});
+
+test("a .lando.recipe.yml with only comments doesn't replace a .lando.dist.yml that stays", async () => {
+  const files = { [DIST]: `name: a\n${both}`, [RECIPE]: "# About the recipe\n", [MAIN]: lando4 };
+  const { changed, after } = await translate(files, []);
+  expect(changed).toEqual([]);
+  expect(after).toEqual(files);
 });
 
 test.each<[string, Files, readonly string[]]>([
@@ -324,7 +343,7 @@ test("`lando: ^4` with a mistake is a broken Lando 4 file unless something in it
 });
 
 /** What loading the app says about its main file. */
-const loadError = async (content: string) => {
+const loadError = async (content: string, others: Files = {}) => {
   let text = "";
   await withFixture(
     async ({ root }) => {
@@ -333,7 +352,7 @@ const loadError = async (content: string) => {
       );
       if (Result.isFailure(result)) text = JSON.stringify(result.failure);
     },
-    { [MAIN]: content },
+    { [MAIN]: content, ...others },
   );
   return text;
 };
@@ -372,6 +391,15 @@ test.each([
     // Loading must not send the author to a conversion that refuses the file.
     expect(load).not.toContain(COMMAND);
   }
+});
+
+test("loading and converting agree that a failing .lando.yml beside .lando.recipe.yml is Lando 3", async () => {
+  const main = "name: a\nruntime: 4\nservices:\n  web:\n    type: nginx\n    working_dir: /app\n";
+  const others = { [RECIPE]: "# About the recipe\n" };
+  expect(await loadError(main, others)).toContain(COMMAND);
+  expect((await translate({ [MAIN]: main, ...others }, [])).changed).toContain(MAIN);
+  expect(await loadError(main)).not.toContain(COMMAND);
+  expect((await translate({ [MAIN]: main }, [])).changed).toEqual([]);
 });
 
 test("the refusal for a Lando 4 file with an error names the error, so fixing it is enough", async () => {
@@ -488,8 +516,10 @@ test.each([
     `includes: [{source: ${RECIPE}, kind: tooling, flatten: true}]\n`,
     "tooling: {hello: {cmd: echo hi, service: appserver}}\n",
   ],
+  ["includes: [layer.yml]\n", "services: {cache: {type: redis}}\n"],
 ])("a kept include prevents deleting its source during conversion: %s", async (include, fragment) => {
   const files = {
+    "layer.yml": `includes: [${RECIPE}]\n`,
     [MAIN]: "name: example\nrecipe: lamp\n",
     [RECIPE]: fragment,
     [LOCAL]: `lando: ^4\n${include}`,

@@ -116,7 +116,8 @@ const emitRoutes = (group: RouteGroup, reporting: ClaimReporter): readonly Route
     const filter = lowerMiddleware(middleware, reporting);
     if (filter === undefined) continue;
     // Lando 4 merges filters by name. Lando 3 let one name set several headers.
-    const name = names.has(filter.name) ? `${filter.name}-${filter.kind}-${filter.header}` : filter.name;
+    let { name } = filter;
+    while (names.has(name)) name += `-${filter.kind}-${filter.header}`;
     names.add(name);
     (filter.name.endsWith("-secured") ? secured : plain).push({ ...filter, name });
   }

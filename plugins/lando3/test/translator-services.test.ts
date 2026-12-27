@@ -218,6 +218,15 @@ test.each([
   expect(outputs[0]?.fragment).toMatchObject({ services: { db: { user: "1001", readiness } } });
 });
 
+test("runs the check as root on a service whose user comes from meUser", async () => {
+  const { outputs } = await translate(
+    "services: {web: {type: 'php:8.3', meUser: www-data, healthcheck: 'id -u'}}",
+  );
+  expect(outputs[0]?.fragment).toMatchObject({
+    services: { web: { user: "www-data", readiness: { command: "id -u", user: "root" } } },
+  });
+});
+
 test.each([
   ["certs: true", "true", ["certs"]],
   ["", "true", ["command"]],

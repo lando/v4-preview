@@ -78,6 +78,17 @@ proxy: {appserver: ['my.demo:8888']}
     });
   });
 
+  test("gives every filter a name of its own, also when a middleware already has the longer name", async () => {
+    const result = await translate(`{appserver: [{hostname: demo, middlewares: [
+      {name: branding-responseHeader-X-Two, key: headers.customresponseheaders.X-One, value: first},
+      {name: branding, key: headers.customresponseheaders.X-Three, value: third},
+      {name: branding, key: headers.customresponseheaders.X-Two, value: second}
+    ]}]}`);
+    const [{ filters }] = (routesOf(result.merged) as { appserver: [{ filters: { name: string }[] }] })
+      .appserver;
+    expect(new Set(filters.map(({ name }) => name)).size).toBe(3);
+  });
+
   test("emits ordered objects when strings contain wildcards, ports and prefixes", async () => {
     // Given / When
     const result = await translate(

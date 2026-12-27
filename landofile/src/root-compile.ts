@@ -424,7 +424,10 @@ export const composeProjectLandofileDocument = (
     onSkipNonLocalInclude,
   }).pipe(Effect.map(({ document }) => document));
 
-/** Read the local files that the given layers include, as a load does. Nothing is fetched or written. */
+/**
+ * Read the local files that the given layers include, as a load does, and return their paths. Nothing is
+ * fetched or written.
+ */
 export const checkLocalIncludes = Effect.fn("Landofile.checkLocalIncludes")(function* (
   appRoot: string,
   layers: ComposeInput["layers"],
@@ -448,7 +451,7 @@ export const checkLocalIncludes = Effect.fn("Landofile.checkLocalIncludes")(func
     ...scope,
     siteFilter: ({ path: [key] }) => key === "includes" || key === "toolingIncludes",
   });
-  yield* resolveToolingIncludes({
+  const tooling = yield* resolveToolingIncludes({
     document: acquired,
     loadScope: scope,
     appRoot,
@@ -466,4 +469,8 @@ export const checkLocalIncludes = Effect.fn("Landofile.checkLocalIncludes")(func
         ),
       );
   }
+  return [
+    ...document.provenance.documents.flatMap(({ include, file }) => (include === undefined ? [] : [file])),
+    ...tooling.localFragmentPaths,
+  ];
 });
