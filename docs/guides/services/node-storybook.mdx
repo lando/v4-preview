@@ -24,7 +24,7 @@ lando start
 lando exec web -- npm install
 ```
 
-`lando exec web` names the service explicitly. Once both `web` and `storybook` use npm, [Lando can't choose between them](./node.mdx#apps-with-more-than-one-node-service), so it no longer adds `lando npm` or `lando npx` automatically.
+`lando exec web` names the service explicitly. Once both `web` and `storybook` use npm, [Lando can't choose between them](./node.mdx#apps-with-more-than-one-node-service), so it no longer adds `lando npm` or `lando npx` automatically. Run `lando help npm` to see both services and the command for each.
 
 ### Or create a new app
 

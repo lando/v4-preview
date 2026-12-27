@@ -71,6 +71,7 @@ export interface WriteAppCommandCacheOptions extends CommandIndexScopeOptions {
   readonly entries: ReadonlyArray<CommandIndexEntry>;
   /** Plan service names when entries were compiled against the plan rather than only the Landofile. */
   readonly services?: readonly string[];
+  readonly toolingCollisions?: AppCommandIndexPayload["toolingCollisions"];
   readonly cwd?: string;
   readonly now?: () => number;
   readonly sourceScripts?: readonly CommandScriptFingerprint[];
@@ -100,6 +101,7 @@ const readAppCommandCacheTask = async (
     const payload = decodeAppCommandIndex(new Uint8Array(await readFile(cachePath)));
     if (payload === null) return null;
     if (payload.landoVersion !== CORE_VERSION) return null;
+    if (JSON.stringify(payload.toolingCollisions) !== JSON.stringify(options.toolingCollisions)) return null;
     if (JSON.stringify(payload.services) !== JSON.stringify(serviceNamesFor(options))) return null;
     if (payload.sourceEnvironment.hash !== commandEnvironmentHash(payload.sourceEnvironment, options.env))
       return null;
@@ -190,6 +192,7 @@ const writeAppCommandCacheTask = async (
     landoVersion: CORE_VERSION,
     appName,
     services: serviceNamesFor(options),
+    ...(options.toolingCollisions === undefined ? {} : { toolingCollisions: options.toolingCollisions }),
     sourceFile: filePath,
     sourceEnvironment,
     sourceContentHash: contentHash,

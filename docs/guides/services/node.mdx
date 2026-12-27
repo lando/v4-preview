@@ -510,7 +510,13 @@ name. Two npm services both claim `npm` and `npx`, so neither gets them. A pnpm
 service beside a Yarn service keeps `lando pnpm`, `lando pnpx`, and
 `lando yarn`, because no name collides.
 
-When names collide, say which service you mean in the Landofile:
+Run `lando help npm` to see which services offer npm. Lando leaves the
+command unassigned even when one service is primary. With `web` and `worker`
+running, use `lando exec web -- npm install` or `lando exec worker -- npm install`
+to choose where to run it. Scripts can read `error.eligibleServices` from
+`lando help npm --format=json` or `lando --format=json npm --version`.
+
+To make that choice permanent, define the commands in your Landofile:
 
 ```yaml
 primary: web
@@ -529,8 +535,6 @@ tooling:
     cmd: [npm]
     wrapper: true
 ```
-
-`lando exec worker -- npm install` also works without any tooling.
 
 A task you define yourself replaces the one Lando adds, including its
 `whenStopped: park`. Add `whenStopped: park` to your task if it should work

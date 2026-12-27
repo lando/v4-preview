@@ -15,7 +15,7 @@ import type { CommandScriptFingerprint } from "./command-script-observations.ts"
 
 import type { ProjectFileFingerprint } from "./project-file-fingerprint.ts";
 
-export const COMMAND_INDEX_SCHEMA_VERSION = 25n;
+export const COMMAND_INDEX_SCHEMA_VERSION = 26n;
 
 export const APP_COMMAND_MAGIC = new Uint8Array([0x4c, 0x43, 0x41, 0x43]);
 
@@ -87,6 +87,7 @@ export interface AppCommandIndexPayload {
   readonly landoVersion: string;
   readonly appName: string;
   readonly services: readonly string[];
+  readonly toolingCollisions?: Readonly<Record<string, readonly string[]>>;
   readonly sourceFile: string;
   readonly sourceEnvironment: CommandEnvironment;
   readonly sourceContentHash?: string;
