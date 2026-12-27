@@ -17,7 +17,7 @@ import {
   probeBind,
   uniquePorts,
 } from "./port-acquisition.ts";
-import { type HolderLookup, holderOfFailedBind } from "./port-acquisition-holders.ts";
+import { type HolderLookup, holdersOfFailedBinds } from "./port-acquisition-holders.ts";
 import { ownedRouterPorts } from "./port-acquisition-ownership.ts";
 import { systemProcWalk } from "./proc-walk.ts";
 import type { TraefikProxyDependencies, TraefikStateObservation } from "./proxy-types.ts";
@@ -244,7 +244,11 @@ export const probeCandidates = Effect.fn("TraefikRouter.probeCandidates")(functi
 export const probeCurrent = Effect.fn("TraefikRouter.probeCurrent")(function* (
   dependencies: TraefikProxyDependencies,
   lists: ResolvedTryLists,
-  options: { readonly holders: HolderLookup; readonly only?: ReadonlySet<number> },
+  options: {
+    readonly holders: HolderLookup;
+    readonly only?: ReadonlySet<number>;
+    readonly running?: readonly number[];
+  },
 ): Effect.fn.Return<ProbedAcquisition, unknown> {
   const { httpBinds, httpsBinds, guestOccupied } = yield* probeCandidates(dependencies, lists, options.only);
   const override = dependencies.socketProxy?.classifyOverride;
@@ -253,21 +257,26 @@ export const probeCurrent = Effect.fn("TraefikRouter.probeCurrent")(function* (
   const preferredHttps = lists.httpsTryList[0] ?? DESIRED_HTTPS_PORT;
   const httpBind = httpBinds[preferredHttp] ?? { kind: "other-error" as const };
   const httpsBind = httpsBinds[preferredHttps] ?? { kind: "other-error" as const };
-  const walk = dependencies.procWalk ?? systemProcWalk;
-  const holderOf = (port: number, bind: BindOutcome) =>
-    holderOfFailedBind(walk, options.holders, { address: lists.bindAddress, port, bind });
-  const httpHolder = yield* holderOf(preferredHttp, httpBind);
-  const httpsHolder = yield* holderOf(preferredHttps, httpsBind);
+  const holders = yield* holdersOfFailedBinds(
+    dependencies.procWalk ?? systemProcWalk,
+    options.holders,
+    lists.bindAddress,
+    [
+      { port: preferredHttp, bind: httpBind },
+      { port: preferredHttps, bind: httpsBind },
+    ],
+    options.running,
+  );
   return {
     http: {
       bind: httpBind,
       forward: { kind: "failure" as const },
-      ...(httpHolder === undefined ? {} : httpHolder),
+      ...holders.get(preferredHttp),
     },
     https: {
       bind: httpsBind,
       forward: { kind: "failure" as const },
-      ...(httpsHolder === undefined ? {} : httpsHolder),
+      ...holders.get(preferredHttps),
     },
     httpBinds,
     httpsBinds,
