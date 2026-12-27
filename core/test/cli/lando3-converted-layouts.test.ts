@@ -257,10 +257,13 @@ test("keeps whose mail an earlier file caught when a later one names MailHog aga
   expect(hog).toMatchObject({ type: "mailpit", mailFrom: ["web"] });
 });
 
-test("a later web root moves the script that a converted task runs", async () => {
+test.each([
+  ["other/public", "php /app/other/artisan"],
+  ["public", "php /app/artisan"],
+])("a later web root of %s moves the script that a converted task runs", async (webroot, command) => {
   const files = {
     [MAIN]: "name: a\nrecipe: laravel\nconfig: {webroot: site/public}\n",
-    ".lando.local.yml": "config: {webroot: other/public}\n",
+    ".lando.local.yml": `config: {webroot: ${webroot}}\n`,
   };
   const before = await converted(files, [MAIN]);
   expect(Bun.YAML.parse(before.files[MAIN] ?? "")).toHaveProperty(
@@ -270,7 +273,7 @@ test("a later web root moves the script that a converted task runs", async () =>
   const after = await converted(before.files, [".lando.local.yml"]);
   expect(Bun.YAML.parse(after.files[".lando.local.yml"] ?? "")).toHaveProperty(
     "tooling.artisan.cmd",
-    "php /app/other/artisan",
+    command,
   );
 });
 

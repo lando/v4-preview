@@ -492,11 +492,10 @@ const consoleTask = (
   if (console === undefined || typeof webroot !== "string" || occurrence === undefined) return undefined;
   const { task, script } = console;
   const commandFor = (root: string) => `php ${posix.resolve("/app", root, "..", script)}`;
-  const cmd = mapping(mapping(below.tooling)[task]).cmd ?? [":php-local", script];
-  const isCustom =
-    !equal(cmd, [":php-local", script]) &&
-    cmd !== commandFor(String(mapping(mapping(below.recipe).options).webroot));
-  if (isCustom || !posix.resolve("/app", webroot, "..").startsWith("/app/")) return undefined;
+  const { cmd } = mapping(mapping(below.tooling)[task]);
+  if (cmd === undefined || equal(cmd, [":php-local", script])) {
+    if (commandFor(webroot) === `php /app/${script}`) return undefined;
+  } else if (cmd !== commandFor(String(mapping(mapping(below.recipe).options).webroot))) return undefined;
   return mergeValue(
     nested(["tooling", task, "service"], scalarAt("appserver", occurrence)),
     nested(["tooling", task, "cmd"], scalarAt(commandFor(webroot), occurrence)),
