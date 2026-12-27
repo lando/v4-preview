@@ -352,5 +352,6 @@ Tooling fast path emits `cli-<canonical-id>-init`, `pre-<tool>`, optional `tooli
 - Subscriber errors at `post-*` log at warn and do not abort unless the manifest sets `abortOnError: true`.
 - A dry run of `app:start`, `app:restart`, or `app:rebuild` (§6.15) MUST NOT publish `cli-*` events: a subscriber would take them for the real command.
 - Subscriber errors at `cli-*` log at debug and MUST NOT change exit status.
+- When an event service is available, a failed `pre-bun-self-exec` MUST prevent the spawn. A blocking `post-bun-self-exec` failure after a successful staged plugin build or test stops the next phase. A completion observation MUST NOT mask a primary failure, a nonzero child exit or an already committed publication.
 
 ---

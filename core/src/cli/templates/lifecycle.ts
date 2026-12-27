@@ -6,7 +6,7 @@ import {
   recordTemplateCompletionTelemetry,
 } from "@lando/telemetry/events";
 import { Cause, DateTime, Effect, type Exit, Option } from "effect";
-import { publishOptionalEvent } from "../commands/optional-event-publish";
+import { preserveOperationResult, publishOptionalEvent } from "../commands/optional-event-publish";
 
 const settlementOutcome = (exit: Exit.Exit<unknown, unknown>) =>
   exit._tag === "Success" ? "success" : Cause.hasInterruptsOnly(exit.cause) ? "interrupted" : "failure";
@@ -26,13 +26,14 @@ export const observeTemplateAcquire = Effect.fnUntraced(function* <A, E, R>(
     Effect.andThen(execute),
     Effect.onExit((exit) =>
       Effect.gen(function* () {
-        yield* publishOptionalEvent({
+        const settle = publishOptionalEvent({
           _tag: "post-template-acquire",
           scope: "template",
           sourceKind,
           timestamp: yield* DateTime.now,
           outcome: settlementOutcome(exit),
         });
+        yield* exit._tag === "Success" ? settle : settle.pipe(preserveOperationResult);
       }),
     ),
   );

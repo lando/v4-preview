@@ -2,10 +2,12 @@ import { expect, test } from "bun:test";
 import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import * as LandoEventService from "@lando/engine/services/event-service";
 import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import {
   BunSelfReentryError,
+  EventError,
   FileIoError,
   PluginPackageOperationError,
   ProcessExecError,
@@ -18,11 +20,20 @@ import { processRunnerFor } from "../_support/process-runner.ts";
 import { withEnvVar } from "../_support/temp-cwd.ts";
 
 const noOutput = processRunnerFor(() => Effect.succeed({ exitCode: 0 }));
-const eventsLayer = (events: LandoEvent[]) =>
+const eventsLayer = (events: LandoEvent[], reject?: LandoEvent["_tag"]) =>
   Layer.succeed(
     EventService,
     EventService.of({
-      publish: (event) => Effect.sync(() => events.push(event)),
+      publish: (event) =>
+        Effect.sync(() => events.push(event)).pipe(
+          Effect.andThen(
+            event._tag === reject
+              ? Effect.fail(
+                  new EventError({ message: "Subscriber failed", remediation: "Check the subscriber." }),
+                )
+              : Effect.void,
+          ),
+        ),
       subscribe: () => Stream.empty,
       subscribeQueue: Queue.unbounded<never>(),
       subscribeWithHistory: () => Effect.never,
@@ -278,24 +289,32 @@ test("redacts package failure context without changing observed status", async (
   });
 });
 
-test("redacts free-text Bun lifecycle fields without adding output", async () => {
-  const events: LandoEvent[] = [];
+test("the renderer queue receives only redacted Bun lifecycle events and the observed exit", async () => {
   const root = await mkdtemp(join(tmpdir(), "topsecret-project-"));
   try {
-    await Effect.runPromise(
-      bunSelfRun({
-        argv: ["install", "--registry=https://topsecret.example"],
-        cwd: root,
-        env: { BUN_AUTH_TOKEN: "topsecret" },
-        callerSubsystem: "plugin-topsecret",
-        verb: "install-topsecret",
+    const events = await Effect.runPromise(
+      Effect.gen(function* () {
+        const bus = yield* EventService;
+        const queue = yield* bus.subscribeQueue;
+        yield* bunSelfRun({
+          argv: ["install", "--registry=https://topsecret.example", "delivery-canary"],
+          cwd: root,
+          env: { BUN_AUTH_TOKEN: "topsecret" },
+          callerSubsystem: "plugin-topsecret",
+          verb: "install-topsecret",
+          blockOnPostEventFailure: true,
+        });
+        return yield* Queue.clear(queue);
       }).pipe(
+        Effect.scoped,
         Effect.provideService(ProcessRunner, noOutput),
-        Effect.provide(eventsLayer(events)),
+        Effect.provideService(LandoEventService.EventRedactionTokens, ["delivery-canary"]),
+        Effect.provide(LandoEventService.layer),
         Effect.provide(RedactionService.layer),
       ),
     );
-    expect(events).toHaveLength(2);
+    expect(events.map((event) => event._tag)).toEqual(["pre-bun-self-exec", "post-bun-self-exec"]);
+    expect(events[1]).toMatchObject({ exitCode: 0, mode: "embedded" });
     for (const event of events) {
       expect(Object.keys(event).sort()).toEqual(
         event._tag === "pre-bun-self-exec"
@@ -303,11 +322,45 @@ test("redacts free-text Bun lifecycle fields without adding output", async () =>
           : ["_tag", "argv", "callerSubsystem", "cwd", "exitCode", "mode", "timestamp", "verb"],
       );
       expect(JSON.stringify(event)).not.toContain("topsecret");
+      expect(JSON.stringify(event)).not.toContain("delivery-canary");
       expect(JSON.stringify(event)).toContain("[redacted]");
     }
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("the event service rejects malformed Bun events before delivering them", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const bus = yield* EventService;
+      const queue = yield* bus.subscribeQueue;
+      const pre = {
+        _tag: "pre-bun-self-exec",
+        timestamp: "2026-07-18T00:00:00.000Z",
+        argv: ["install"],
+        callerSubsystem: "plugin",
+        verb: "install",
+        mode: "embedded",
+        cwd: "/project",
+      };
+      const post = { ...pre, _tag: "post-bun-self-exec" };
+      for (const event of [
+        { ...pre, argv: [1] },
+        { ...pre, mode: "external" },
+        { ...pre, timestamp: "invalid" },
+        { ...pre, exitCode: 0 },
+        { ...pre, env: {} },
+        post,
+        { ...post, exitCode: 1.5 },
+        { ...post, exitCode: 0, stdout: "unwanted" },
+        { ...pre, _tag: "other-bun-self-exec" },
+      ]) {
+        expect(yield* Effect.flip(bus.publish(event))).toBeInstanceOf(EventError);
+      }
+      expect(yield* Queue.clear(queue)).toHaveLength(0);
+    }).pipe(Effect.scoped, Effect.provide(LandoEventService.layer)),
+  );
 });
 
 test("captured Bun retains bounded stdout, stderr, and a nonzero status", async () => {
@@ -469,3 +522,64 @@ test("strict package verb receives --cafile and not NODE_EXTRA_CA_CERTS", async 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test.each(["pre-bun-self-exec", "post-bun-self-exec"] as const)(
+  "subscriber failure at %s respects the process boundary",
+  async (reject) => {
+    const events: LandoEvent[] = [];
+    let ran = false;
+    const exit = await Effect.runPromise(
+      bunSelfRun({ argv: ["--version"], execPath: "/bin/bun" }).pipe(
+        Effect.provideService(
+          ProcessRunner,
+          processRunnerFor(() =>
+            Effect.sync(() => {
+              ran = true;
+              return { exitCode: 7 };
+            }),
+          ),
+        ),
+        Effect.provide(eventsLayer(events, reject)),
+        Effect.exit,
+      ),
+    );
+    if (reject === "pre-bun-self-exec") {
+      expect(ran).toBe(false);
+      expect(exit).toMatchObject({ _tag: "Failure" });
+      if (Exit.isFailure(exit))
+        expect(Cause.findErrorOption(exit.cause)).toMatchObject({ value: { _tag: "EventError" } });
+    } else {
+      expect(ran).toBe(true);
+      expect(exit).toMatchObject({ _tag: "Success", value: { exitCode: 7 } });
+    }
+  },
+);
+
+test.each([
+  { exitCode: 0, blockOnPostEventFailure: true, fails: true },
+  { exitCode: 7, blockOnPostEventFailure: true, fails: false },
+  { exitCode: 0, blockOnPostEventFailure: false, fails: false },
+])(
+  "post-exec failure respects exit $exitCode and blocking opt-in $blockOnPostEventFailure",
+  async ({ exitCode, blockOnPostEventFailure, fails }) => {
+    const events: LandoEvent[] = [];
+    const exit = await Effect.runPromise(
+      bunSelfRun({ argv: ["--version"], execPath: "/bin/bun", blockOnPostEventFailure }).pipe(
+        Effect.provideService(
+          ProcessRunner,
+          processRunnerFor(() => Effect.succeed({ exitCode })),
+        ),
+        Effect.provide(eventsLayer(events, "post-bun-self-exec")),
+        Effect.exit,
+      ),
+    );
+    if (fails) {
+      expect(exit).toMatchObject({ _tag: "Failure" });
+      if (Exit.isFailure(exit))
+        expect(Cause.findErrorOption(exit.cause)).toMatchObject({ value: { _tag: "EventError" } });
+    } else {
+      expect(exit).toMatchObject({ _tag: "Success", value: { exitCode } });
+    }
+    expect(events.map((event) => event._tag)).toEqual(["pre-bun-self-exec", "post-bun-self-exec"]);
+  },
+);

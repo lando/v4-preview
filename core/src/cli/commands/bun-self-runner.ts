@@ -6,7 +6,13 @@ import {
   createStandaloneRedactor,
 } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
-import { BunSelfReentryError, FileIoError, ProcessExecError, ProcessTimeoutError } from "@lando/sdk/errors";
+import {
+  BunSelfReentryError,
+  EventError,
+  FileIoError,
+  ProcessExecError,
+  ProcessTimeoutError,
+} from "@lando/sdk/errors";
 import type { NetworkTrustPlan } from "@lando/sdk/network-trust";
 import { isSecretEnvName, isTokenCountField } from "@lando/sdk/secrets";
 import { type ProcessSpawnOptions, Renderer } from "@lando/sdk/services";
@@ -16,7 +22,7 @@ import { ChildOutput } from "../child-output.ts";
 import { finishCommandProgress } from "../command-progress.ts";
 import { projectBunChildNetwork } from "./bun-child-network.ts";
 import { applyRemoveEnv } from "./bun-child-network-policy.ts";
-import { publishOptionalEvent } from "./optional-event-publish.ts";
+import { preserveOperationResult, publishOptionalEvent } from "./optional-event-publish.ts";
 
 export interface BunSelfRunOptions {
   readonly argv: readonly string[];
@@ -36,6 +42,8 @@ export interface BunSelfRunOptions {
   readonly output?: "native" | "managed" | "quiet";
   readonly stdin?: string | Uint8Array;
   readonly signal?: AbortSignal;
+  /** Honor a blocking post-event subscriber while work is still safe to abandon. */
+  readonly blockOnPostEventFailure?: boolean;
 }
 
 export type BunSelfRunResult =
@@ -214,15 +222,18 @@ export const bunSelfRun = Effect.fn("BunSelfRunner.run")(function* (inputOptions
           }
           return result;
         }).pipe(
-          Effect.ensuring(
+          Effect.onExit((exit) =>
             Effect.gen(function* () {
               if (observedExit === undefined) return;
-              yield* publishOptionalEvent({
+              const completed = publishOptionalEvent({
                 ...event,
                 _tag: "post-bun-self-exec",
                 exitCode: observedExit,
                 timestamp: DateTime.formatIso(yield* DateTime.now),
               });
+              yield* options.blockOnPostEventFailure && exit._tag === "Success" && observedExit === 0
+                ? completed
+                : completed.pipe(preserveOperationResult);
             }),
           ),
         );
@@ -235,6 +246,12 @@ export const bunSelfRun = Effect.fn("BunSelfRunner.run")(function* (inputOptions
         remediation: redactor.redactString(error.remediation),
       };
       switch (error._tag) {
+        case "EventError":
+          return new EventError({
+            ...fields,
+            ...(error.event === undefined ? {} : { event: redactor.redactString(error.event) }),
+            ...(error.reason === undefined ? {} : { reason: error.reason }),
+          });
         case "FileIoError":
           return new FileIoError({
             ...fields,
