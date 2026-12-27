@@ -402,7 +402,8 @@ export const releaseConsumedHostStdin = (
     } catch {
       replaced = false;
     }
-    // TEMPORARY value-file diagnostic (see valueFileDebug).
+    // TEMPORARY value-file diagnostic (see valueFileDebug): confirms the
+    // standard-handle replacement actually landed on Windows.
     valueFileDebug("stdin-stdhandle-replaced", `outcome=${replaced ? "yes" : "no"}`);
   }
   try {
