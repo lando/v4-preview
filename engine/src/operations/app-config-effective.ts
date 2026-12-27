@@ -1,5 +1,10 @@
 import { provenanceOf } from "@lando/landofile/provenance";
-import { isPlainRecord, landofileLayerRank, landofilePolicyPath } from "@lando/sdk/landofile";
+import {
+  isPlainRecord,
+  keyValueEntryPath,
+  landofileLayerRank,
+  landofilePolicyPath,
+} from "@lando/sdk/landofile";
 import type { ValidationIssuePath } from "@lando/sdk/schema";
 import { Result } from "effect";
 import type { AppConfigTarget } from "../config-write/app-config-file.ts";
@@ -40,7 +45,14 @@ const effectiveAt = (decoded: AppConfigCandidate, path: ValidationIssuePath) => 
   // A name reset leaves a folder-derived name with the resetting file but no authored value path.
   if (path.length === 1 && path[0] === "name" && authored.length === 0)
     return node.replaced ? { kind: "reset" as const, layer, file } : undefined;
-  if (!samePath(authored, path)) return undefined;
+  // The named child above proves the assignment. Its source keeps the original list index.
+  const namedAssignment =
+    !node.deleted &&
+    path[0] === "services" &&
+    typeof authored.at(-1) === "number" &&
+    samePath(authored.slice(0, -1), path.slice(0, -1)) &&
+    keyValueEntryPath(authored);
+  if (!samePath(authored, path) && !namedAssignment) return undefined;
   if (node.deleted) return { kind: "reset" as const, layer, file };
   const value = getAtPath(document, path);
   if (value === undefined || (typeof value === "object" && value !== null)) return undefined;
