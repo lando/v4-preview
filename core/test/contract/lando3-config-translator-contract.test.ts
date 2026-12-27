@@ -873,21 +873,27 @@ test("preserves established Composer tasks and names them for review when a late
   expect(review?.message).toContain("create-project");
 });
 
-test.each(["wordpress", "lemp"])("keeps a %s Composer pin and flags PHP incompatibility", async (recipe) => {
-  const { outputs } = await convertRecipe(recipe, 'config: {php: "8.4", composer_version: "2.7.7"}\n');
-  const fragment = outputs[0]?.fragment;
-  expect(fragment).toHaveProperty("services.appserver.composer.version", "2.7.7");
-  const result = await convertOverlay('config: {php: "8.5"}\n', [{ layerId: "canonical", fragment }]);
-  expect(result.outputs[0]?.fragment).toEqual({ recipe: { options: { php: "8.5" } } });
-  expect(result.diagnostics).toContainEqual(
-    expect.objectContaining({
-      kind: "needs-review",
-      sourceId: "app:.lando.local.yml",
-      keyPath: ["config", "php"],
-      message: expect.stringMatching(/2\.7\.7.*8\.5/),
-    }),
-  );
-});
+test.each(["wordpress", "lemp"])(
+  "replaces a %s Composer pin that the new PHP version can't run",
+  async (recipe) => {
+    const { outputs } = await convertRecipe(recipe, 'config: {php: "8.4", composer_version: "2.7.7"}\n');
+    const fragment = outputs[0]?.fragment;
+    expect(fragment).toHaveProperty("services.appserver.composer.version", "2.7.7");
+    const result = await convertOverlay('config: {php: "8.5"}\n', [{ layerId: "canonical", fragment }]);
+    expect(result.outputs[0]?.fragment).toEqual({
+      recipe: { options: { php: "8.5" } },
+      services: { appserver: { composer: { version: "2" } } },
+    });
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({
+        kind: "needs-review",
+        sourceId: "app:.lando.local.yml",
+        keyPath: ["config", "php"],
+        message: expect.stringMatching(/8\.5.*2\.7\.7/),
+      }),
+    );
+  },
+);
 
 test("brackets a task in established context but not a task from a higher layer", async () => {
   const { outputs } = await convertRecipe("wordpress", 'config: {php: "8.4"}\n');
