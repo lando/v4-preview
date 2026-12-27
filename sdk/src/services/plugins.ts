@@ -21,6 +21,7 @@ import type {
   ProviderId,
   ServiceConfig,
   ServiceCreds,
+  ServiceDataMigration,
   ServiceName,
   ServiceProjectUser,
   ToolingTaskShape,
@@ -221,6 +222,10 @@ export interface ServiceType {
    */
   readonly artifacts?: Readonly<Record<string, string>>;
   readonly identity?: ServiceImageIdentity;
+  /** Migration commands when the service inherits its image's CMD. Never stored in the plan. */
+  readonly migrationForImageCommand?: (
+    command: ReadonlyArray<string>,
+  ) => Pick<ServiceDataMigration, "dump" | "load"> | undefined;
   readonly toolingForConnection?: (
     name: ServiceName,
     connection: DatabaseConnection,

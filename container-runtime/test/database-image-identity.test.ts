@@ -57,6 +57,16 @@ describe.each([
     },
   );
 
+  test("only a lookup asking for the image command gets it", async () => {
+    const command = ["postgres", "-c", "shared_preload_libraries=pg_stat_statements"];
+    const { api } = engine(inspectedImage(id, { Config: { Cmd: command } }));
+    expect(await Effect.runPromise(findImage(api, reference, { ctx, dialect }))).not.toHaveProperty(
+      "command",
+    );
+    const found = await Effect.runPromise(findImage(api, reference, { ctx, dialect, readCommand: true }));
+    expect(found?.command).toEqual(command);
+  });
+
   test("a lookup reports what a pull without a registry reports", async () => {
     const { api, pulls } = engine(inspectedImage(id));
     const options = { ctx, dialect, readEnv: ["MARIADB_VERSION"] } as const;
