@@ -25,18 +25,18 @@ export interface ToolingComposition {
 
 const compareOrdinal = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
 
-export const toolingContributors = ({
-  services,
-  primary,
-}: Pick<ToolingComposition, "services" | "primary">) => {
+const toolingContributors = ({ services, primary }: Pick<ToolingComposition, "services" | "primary">) => {
   const winners = new Map<string, ToolingServiceContribution>();
-  const nodeClaims = new Map<string, number>();
+  const nodeClaims = new Map<string, string[]>();
   const isNode = (service: ToolingServiceContribution) =>
     service.serviceTypeId === "node" || service.serviceTypeId?.startsWith("node:");
   for (const service of services) {
     if (isNode(service)) {
-      for (const name of Object.keys(service.tooling ?? {}))
-        nodeClaims.set(name, (nodeClaims.get(name) ?? 0) + 1);
+      for (const name of Object.keys(service.tooling ?? {})) {
+        const claims = nodeClaims.get(name) ?? [];
+        claims.push(service.name);
+        nodeClaims.set(name, claims);
+      }
     }
   }
   const ordered = [...services].sort(
@@ -45,32 +45,44 @@ export const toolingContributors = ({
   );
   for (const service of ordered) {
     for (const name of Object.keys(service.tooling ?? {}).sort(compareOrdinal)) {
-      if (isNode(service) && nodeClaims.get(name) !== 1) continue;
+      if (isNode(service) && nodeClaims.get(name)?.length !== 1) continue;
       if (!winners.has(name)) winners.set(name, service);
     }
   }
-  return winners;
+  return { winners, nodeClaims };
 };
 
-export const toolingBeforeDefaults = (input: ToolingComposition): EffectiveTooling => {
+export const composeTooling = (input: ToolingComposition) => {
+  const { winners, nodeClaims } = toolingContributors(input);
   const contributed: Record<string, ToolingTaskShape> = {};
-  for (const [name, service] of toolingContributors(input)) {
+  for (const [name, service] of winners) {
     const task = service.tooling?.[name];
     if (task !== undefined) contributed[name] = { service: service.name, ...task };
   }
-  return { ...contributed, ...input.landofile.tooling };
+  const beforeDefaults = { ...contributed, ...input.landofile.tooling };
+  const tasks: EffectiveTooling = Object.fromEntries(
+    Object.entries(applyToolingDefaults(beforeDefaults, input.landofile.toolingDefaults) ?? {}).sort(
+      ([left], [right]) => compareOrdinal(left, right),
+    ),
+  );
+  // An authored task (even a disabled one) or a non-Node winner owns the name.
+  const collisions = Object.fromEntries(
+    [...nodeClaims]
+      .filter(([name, services]) => services.length > 1 && !Object.hasOwn(tasks, name))
+      .map(([name, services]) => [name, services.sort(compareOrdinal)] as const),
+  );
+  return { tasks, beforeDefaults, collisions, contributors: winners };
 };
 
 export const compileEffectiveTooling = (input: ToolingComposition): EffectiveTooling =>
-  Object.fromEntries(
-    Object.entries(
-      applyToolingDefaults(toolingBeforeDefaults(input), input.landofile.toolingDefaults) ?? {},
-    ).sort(([left], [right]) => compareOrdinal(left, right)),
-  );
+  composeTooling(input).tasks;
 
-export const connectionClientOwners = (input: ToolingComposition): Readonly<Record<string, ServiceName>> =>
+export const connectionClientOwners = (
+  input: ToolingComposition,
+  contributors = toolingContributors(input).winners,
+): Readonly<Record<string, ServiceName>> =>
   Object.fromEntries(
-    [...toolingContributors(input)].flatMap(([name, service]) =>
+    [...contributors].flatMap(([name, service]) =>
       !Object.hasOwn(input.landofile.tooling ?? {}, name) && service.connectionClientNames?.includes(name)
         ? [[name, ServiceName.make(service.name)]]
         : [],
