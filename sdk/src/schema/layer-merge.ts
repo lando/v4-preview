@@ -11,7 +11,7 @@ export const LayerMergeRule = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("assignments").annotate({ description: "Merge map and list assignments by name." }),
     syntax: Schema.Literals(["environment", "labels", "args"]).annotate({
-      description: "The service field whose list syntax supplies assignment names.",
+      description: "The list syntax that supplies assignment names.",
     }),
   }),
   Schema.Struct({
@@ -50,7 +50,7 @@ const mergeAnnotations = (rule: LayerMergeRule) => ({
   "x-lando-merge": rule,
 });
 
-/** Annotate the service field, since tooling shares its environment codec but replaces lists. */
+/** Apply the same assignment policy to encoded and decoded views of a field. */
 export const assignmentMerge = (syntax: AssignmentSyntax) =>
   mergeAnnotations({ kind: "assignments", syntax });
 
