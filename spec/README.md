@@ -395,6 +395,7 @@ If you are looking for a public surface or policy:
 | Private-by-default tunnels (`TunnelVisibility`, owning-identity auth, `Host` pinning, sensitive-target `--allow-public` guard) | 04 + 08 + 10 + 11 + 22 | §4.2 + §8.2 + §9.5 + §10.2.2 + §24.6 |
 | Multi-store app checkpoints (`app:checkpoint:*`, `AppCheckpointInfo`, `SnapshotInfo` v5, snapshot participants) over `DataMover` | 08 + 11 + 12 + 22 | §8.2 + §10.11.3 + §12.4 + §24.7 |
 | Parallel git worktree environments (`app:worktree:*`, `runtime.worktrees`) | 08 + 09 + 22 | §8.2 + §16.3 + §24.8 |
+| Workspaces (`@lando/workspaces`, `workspace:*`): local and SSH placement, resource budgets, and recovery | companion + 01 + 10 + 11 + 22 | [`workspaces-plugin.md`](./workspaces-plugin.md) + §1.4 + §9.3 + §10.14 + §24.8 |
 | Pre-trusted verification browser (`cdp`/`bidi` endpoint), structured log queries, app-scoped `MailCaptureInspector` (`app:mail:*`), and `app:agent:setup` onboarding | 04 + 08 + 10 + 22 | §4.2 + §8.2 + §9.5 + §24.9–§24.11 |
 
 ---
@@ -429,6 +430,7 @@ Canonical owners:
 - Landofile value parse, inert `recipe` region, secret reference sites, and the authored-value decision: `parseLandofileValueEither` on `@lando/sdk/expressions`, `inertLandofilePath`, `SECRET_BINDING_SITES`, and `SECRET_LOWERED_COMMAND_SITES` on `@lando/sdk/landofile`, and `decideAuthoredValue`, `secretCommandBinding`, and the secret reference advice `unsupportedSecretReference` on `@lando/sdk/landofile/execution-sites` ([§7.3.1](./07-landofile-and-config.md#731-configuration-expressions)).
 - Offline GitHub Actions alias diagnostics: [plugin plan, early offline inspection](./github-actions-plugin-plan.md#early-offline-inspection-1856).
 - Offline GitHub Actions event planning (`github-actions:plan`, `planWorkflows` and their report schema): [plugin plan, offline plan slice](./github-actions-plugin-plan.md#offline-plan-slice-1777-plan-half-1767-1769-1765-1784).
+- Workspaces commands, results, errors, peer protocol, and state: [Workspaces plugin specification](./workspaces-plugin.md), a normative companion to §24.8. Its command table sets MCP eligibility (§10.14).
 - Template step kinds and the `command` step allowlist: generated from command metadata (§23.7).
 - Acceptance checklist items: stable ids mapped to tests and public surfaces (§15, §17.9).
 - Deprecation notices: schema annotations, contract fields, manifest fields, or TSDoc tags per §18.5, merged by `DeprecationService` (§18.3) and published as `dist/schemas/deprecation-notice.json` (§18.2).
