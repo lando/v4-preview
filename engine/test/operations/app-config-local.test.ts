@@ -75,6 +75,21 @@ test("a higher layer shadows a set even when the two names agree or the write is
   });
 });
 
+test.each(['">=0.0.2"', "!reset"])(
+  "set and unset omit effective for cumulative lando constraints when a higher layer has lando: %s",
+  async (higher) => {
+    await Bun.write(join(root, ".lando.yml"), 'name: canonical\nlando: ">=0.0.1"\n');
+    await Bun.write(join(root, ".lando.user.yml"), `lando: ${higher}\n`);
+
+    const written = await run(set("lando", ">=0.0.3"));
+    const removed = await run(unset("lando"));
+    for (const result of [written, removed]) {
+      expect(result.changed).toBe(true);
+      expect(result).not.toHaveProperty("effective");
+    }
+  },
+);
+
 test("canonical writes report a local winner without returning its secret", async () => {
   const key = "services.web.environment.API_TOKEN";
   await Bun.write(join(root, ".lando.yml"), "name: app\nservices:\n  web:\n    image: alpine\n");
@@ -124,11 +139,25 @@ test("an ancestor override, a merged map and a list index do not prove an effect
   expect(await run(unset("x-list[0]"))).not.toHaveProperty("effective");
 });
 
-test("a higher variant is not a direct source for an ordinary key", async () => {
-  await Bun.write(join(root, ".lando.user.yml"), "variants:\n  - config:\n      x-mode: active\n");
+test.each(["active", "!reset"])("a higher variant with x-mode: %s is not a direct source", async (value) => {
+  await Bun.write(join(root, ".lando.user.yml"), `variants:\n  - config:\n      x-mode: ${value}\n`);
   expect(await run(set("x-mode", "local"))).not.toHaveProperty("effective");
   expect(await run(unset("x-mode"))).not.toHaveProperty("effective");
 });
+
+test.each(["x-mode", "x-map.drop"])(
+  "unset reports %s absent when an active variant only adds other keys",
+  async (key) => {
+    await Bun.write(
+      join(root, ".lando.yml"),
+      "name: canonical\nx-mode: old\nx-map: {drop: old}\nvariants:\n  - config:\n      x-map: {keep: active}\n",
+    );
+    await expect(run(appConfigUnset({ cwd: root, key, dryRun: true }))).resolves.toMatchObject({
+      changed: true,
+      effective: { kind: "absent" },
+    });
+  },
+);
 
 test("tolerating an unrelated pre-existing issue supplies no effective outcome", async () => {
   await Bun.write(localFile(), "badKey: true\n");

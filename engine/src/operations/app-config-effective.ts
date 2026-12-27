@@ -1,5 +1,5 @@
 import { provenanceOf } from "@lando/landofile/provenance";
-import { isPlainRecord, landofileLayerRank } from "@lando/sdk/landofile";
+import { isPlainRecord, landofileLayerRank, landofilePolicyPath } from "@lando/sdk/landofile";
 import type { ValidationIssuePath } from "@lando/sdk/schema";
 import { Result } from "effect";
 import type { AppConfigTarget } from "../config-write/app-config-file.ts";
@@ -14,6 +14,8 @@ const samePath = (authored: ValidationIssuePath, path: ValidationIssuePath) =>
 const effectiveAt = (decoded: AppConfigCandidate, path: ValidationIssuePath) => {
   if (Result.isFailure(decoded) || decoded.success === undefined) return undefined;
   if (path[0] === "variants" || path[0] === "includes") return undefined;
+  // The displayed range's origin does not describe the accumulated version constraints.
+  if (path.length === 1 && path[0] === "lando") return undefined;
   const { document } = decoded.success;
   const provenance = provenanceOf(decoded.success);
   if (provenance === undefined) return undefined;
@@ -27,7 +29,17 @@ const effectiveAt = (decoded: AppConfigCandidate, path: ValidationIssuePath) => 
       // Only a missing leaf in an intact mapping proves absence. A decoded map can come from a list.
       if (index !== path.length - 1 || replacedAncestor || node.children.has(0)) return undefined;
       const parentPath = path.slice(0, -1);
-      if (!samePath(node.source.path, parentPath)) return undefined;
+      const { file, layer, path: authored } = node.source;
+      if (!samePath(authored, parentPath)) {
+        // A variant can contribute the parent mapping without supplying the leaf.
+        if (!samePath(landofilePolicyPath(authored), parentPath)) return undefined;
+        if (
+          !provenance.documents.some(
+            (source) => source.file === file && source.layer === layer && source.include === undefined,
+          )
+        )
+          return undefined;
+      }
       const parent = getAtPath(document, parentPath);
       return isPlainRecord(parent) && !Object.hasOwn(parent, key) ? { kind: "absent" as const } : undefined;
     }
