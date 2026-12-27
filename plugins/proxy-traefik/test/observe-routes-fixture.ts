@@ -109,6 +109,11 @@ export const makeObserveFixture = (payload: unknown = liveGraph()) => {
       ensureProviderReady: mutate("provider-ready"),
       ensureRunning: () => mutate("start").pipe(Effect.as([])),
       restartRunningService: () => mutate("restart").pipe(Effect.as(true)),
+      observePublishPorts: (_service, ports, bindAddress) =>
+        Effect.sync(() => {
+          ownedRequests.push([...ports]);
+          return { owned: ports, running: bindAddress === "127.0.0.1" ? ports : [] };
+        }),
       ownedPublishPorts: (_service, ports) =>
         Effect.sync(() => {
           ownedRequests.push([...ports]);

@@ -31,6 +31,7 @@ export const observeRoutes = Effect.fn("TraefikRouter.observeRoutes")(function* 
     dependencies,
     acquisition,
     requestedRoutes.flatMap(routeSchemes),
+    previewConfig === undefined ? [] : "preview",
   ).pipe(
     Effect.timeout("5 seconds"),
     Effect.catch(() => Effect.succeed(undefined)),
@@ -54,6 +55,7 @@ export const observeRoutes = Effect.fn("TraefikRouter.observeRoutes")(function* 
   const publications = matches.flatMap(({ matched, publication }) => (matched ? [publication] : []));
   return {
     configuredAuthorities,
+    ...(previewConfig === undefined ? {} : { previewPortsStable: true as const }),
     observation: publications.length === 0 ? { status: "missing" } : { status: "present", publications },
   };
 });

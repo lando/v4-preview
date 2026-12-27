@@ -69,7 +69,7 @@ The forwarder needs no administrator access and listens only on `127.0.0.1`, so 
 
 If neither the engine nor the forwarder can serve the preferred ports, Lando uses the configured fallback ports, usually 8080 and 8443. `lando start` never installs the forwarder. Use `lando info` for the actual URLs.
 
-If the router uses fallback ports and the next start could reactivate an installed forwarder, [`lando start --dry-run`](../tutorial/app-lifecycle.mdx#see-what-a-command-would-change) leaves public URLs open. Reactivating the forwarder could move them back to ports 80 and 443.
+[`lando start --dry-run`](../tutorial/app-lifecycle.mdx#see-what-a-command-would-change) leaves public URLs open when a helper serves the ports. Startup checks both forwarding targets before reusing them. A fallback URL can also change if startup reactivates an installed forwarder on ports 80 and 443.
 
 Run `lando doctor --all` to check an installed `loopback-forwarder`. An absent forwarder or files that do not belong to Lando get no separate finding. `lando doctor --fix` can offer to install it and asks before making the change. `lando uninstall --purge` removes the forwarder if this Lando installation owns it.
 To stop future offers, [turn off the port helper](#turn-off-the-port-helper).

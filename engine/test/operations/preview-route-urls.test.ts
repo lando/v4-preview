@@ -34,7 +34,7 @@ const applied = appWith(
 const running = { ...reader, environment: { SITE_URL: `${url}/app` } };
 
 const world = (
-  status: "present" | "missing" | "unknown" | "error" | "incomplete" | "unavailable",
+  status: "present" | "missing" | "unknown" | "error" | "incomplete" | "legacy" | "unavailable",
   hostname = route.hostname,
 ) => {
   const desired = hostname
@@ -48,7 +48,11 @@ const world = (
       expect(previewConfig?.router?.enabled).toBe(true);
       if (status === "unavailable" || !hostname) return Effect.die("unexpected router observation");
       if (status === "incomplete")
-        return Effect.succeed({ configuredAuthorities: [], observation: { status: "missing" as const } });
+        return Effect.succeed({
+          previewPortsStable: true as const,
+          configuredAuthorities: [],
+          observation: { status: "missing" as const },
+        });
       if (status === "error")
         return Effect.fail(new ProxyError({ proxyId: "test", message: "offline", remediation: "Retry." }));
       const publications = routes.map((route) => ({
@@ -56,8 +60,12 @@ const world = (
         authority: { hostname: route.hostname, scheme: "http" as const, port: 8080 },
       }));
       return Effect.succeed({
+        ...(status === "legacy" ? {} : { previewPortsStable: true as const }),
         configuredAuthorities: publications.map(({ authority }) => authority),
-        observation: status === "present" ? { status: "present" as const, publications } : { status },
+        observation:
+          status === "present" || status === "legacy"
+            ? { status: "present" as const, publications }
+            : { status },
       });
     },
   });
@@ -84,7 +92,7 @@ test("a hostname the running router has yet to publish changes the setting", asy
   });
 });
 
-test.each(["unknown", "error", "incomplete"] as const)(
+test.each(["unknown", "error", "incomplete", "legacy"] as const)(
   "a router reporting %s leaves the URL open",
   async (status) => {
     const result = Result.getOrThrow(await world(status, "new.test").preview({ operation: "start" }));
@@ -115,7 +123,7 @@ test("a selected reader binds the unselected target's applied hostname", async (
   expect(result.services).toEqual([{ service: "app", action: "keep" }]);
 });
 
-test.each(["unknown", "error", "incomplete"] as const)(
+test.each(["unknown", "error", "incomplete", "legacy"] as const)(
   "a router reporting %s cannot prove a retained reader would lose its URL",
   async (status) => {
     const result = await world(status, "new.test").preview({ operation: "start", services: [web.name] });

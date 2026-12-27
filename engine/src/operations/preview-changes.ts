@@ -303,7 +303,7 @@ const previewRouteUrls = Effect.fnUntraced(function* (
   }
   const config = yield* resolveRouterConfigForApp(target.landofile?.document.router);
   const evidence = yield* observePlanRoutes(record, config);
-  if (evidence === undefined || evidence.observation.status === "unknown") return selected;
+  if (evidence?.previewPortsStable !== true || evidence.observation.status === "unknown") return selected;
 
   // Use the ports from that observation even when a new hostname isn't published yet.
   const prepared = yield* Effect.result(

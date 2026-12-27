@@ -126,7 +126,16 @@ export const canPreviewPorts = Effect.fnUntraced(function* (
     ...(config.routerPin === undefined ? {} : { routerPin: config.routerPin }),
   });
   if (!compatibleOwnedPair(state, lists)) return false;
-  if (config.portHelper === false || state.mode === "socket-helper") return true;
+  // Even with helpers disabled, startup retains a helper only after verifying its identity and both hops.
+  if (state.mode === "socket-helper") return false;
+  if (state.engine !== undefined) {
+    if (dependencies.globalApp.publishEngine === undefined) return false;
+    const current = yield* dependencies.globalApp
+      .publishEngine({ ready: false })
+      .pipe(Effect.orElseSucceed(() => undefined));
+    if (!samePublishEngine(state.engine, current)) return false;
+  }
+  if (config.portHelper === false) return true;
   if (state.helperInstalled) return false;
   const { paths, loopbackForwarder } = dependencies;
   if (
