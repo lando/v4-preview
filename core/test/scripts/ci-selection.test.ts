@@ -712,13 +712,24 @@ describe("CI selection", () => {
     const expected = [
       { name: "Typecheck", run: "bun run typecheck", if: "matrix.platform == 'linux-x64'" },
       {
+        name: "Typecheck generated guide scenarios",
+        run: "bun run typecheck:guides",
+        if: "matrix.platform == 'linux-x64'",
+      },
+      {
         name: "Typecheck with tsc",
         run: "bun run typecheck:tsc --verbose",
         if: "matrix.platform == 'linux-x64'",
         "timeout-minutes": 10,
       },
     ];
-    expect(typechecks(jobs["static-checks-platform"]?.steps ?? [])).toEqual(expected);
+    const steps = jobs["static-checks-platform"]?.steps ?? [];
+    expect(typechecks(steps)).toEqual(expected);
+    const commands = steps.map((step) => step.run);
+    expect(commands).toContain("bun run codegen:check");
+    expect(commands.indexOf("bun run codegen:check")).toBeLessThan(
+      commands.indexOf("bun run typecheck:guides"),
+    );
     expect(typechecks(Object.values(jobs).flatMap((job) => job.steps))).toEqual(expected);
     // The merge gate checks with the compiler that builds the packages, not only with bun check.
     expect(rootManifest.scripts["typecheck:tsc"]).toBe(

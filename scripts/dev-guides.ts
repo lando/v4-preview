@@ -16,6 +16,8 @@ import {
   computeAffectedGuides,
   normalize,
   parseDevGuidesArgs,
+  scenarioGuideIds,
+  scenarioTargets,
   uniqueSorted,
 } from "./guides/dev-guides-selection.ts";
 import { isRecipeGuideSource, pagePathFor, recipeGuideRoot } from "./guides/discovery.ts";
@@ -50,7 +52,7 @@ const buildGuideIndex = async (): Promise<AffectedGuidesContext> => {
     if (companion) guidePathToId.set(companion.path, guide.frontmatter.id);
   }
   return {
-    allGuideIds: uniqueSorted(asts.map((guide) => guide.frontmatter.id)),
+    allGuideIds: scenarioGuideIds(asts),
     guidePathToId,
   };
 };
@@ -146,9 +148,10 @@ const main = async (): Promise<void> => {
         recover && singleGuideId === undefined
           ? index.allGuideIds
           : uniqueSorted(changed.flatMap((path) => computeAffectedGuides(path, ctx)));
-      const isAll = singleGuideId === undefined && affected.length === index.allGuideIds.length;
+      const targets = scenarioTargets(affected, ctx);
+      const isAll = singleGuideId === undefined && targets.length === index.allGuideIds.length;
       if (isShuttingDown()) return;
-      await runIteration(affected, isAll);
+      await runIteration(targets, isAll, affected);
     } finally {
       running = false;
       if (!isShuttingDown() && pending.size > 0) schedule();
