@@ -29,17 +29,8 @@ const effectiveAt = (decoded: AppConfigCandidate, path: ValidationIssuePath) => 
       // Only a missing leaf in an intact mapping proves absence. A decoded map can come from a list.
       if (index !== path.length - 1 || replacedAncestor || node.children.has(0)) return undefined;
       const parentPath = path.slice(0, -1);
-      const { file, layer, path: authored } = node.source;
-      if (!samePath(authored, parentPath)) {
-        // A variant can contribute the parent mapping without supplying the leaf.
-        if (!samePath(landofilePolicyPath(authored), parentPath)) return undefined;
-        if (
-          !provenance.documents.some(
-            (source) => source.file === file && source.layer === layer && source.include === undefined,
-          )
-        )
-          return undefined;
-      }
+      // A variant can contribute the parent mapping without supplying the leaf.
+      if (!samePath(landofilePolicyPath(node.source.path), parentPath)) return undefined;
       const parent = getAtPath(document, parentPath);
       return isPlainRecord(parent) && !Object.hasOwn(parent, key) ? { kind: "absent" as const } : undefined;
     }

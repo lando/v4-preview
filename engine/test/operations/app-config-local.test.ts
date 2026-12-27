@@ -145,19 +145,23 @@ test.each(["active", "!reset"])("a higher variant with x-mode: %s is not a direc
   expect(await run(unset("x-mode"))).not.toHaveProperty("effective");
 });
 
-test.each(["x-mode", "x-map.drop"])(
-  "unset reports %s absent when an active variant only adds other keys",
-  async (key) => {
-    await Bun.write(
-      join(root, ".lando.yml"),
-      "name: canonical\nx-mode: old\nx-map: {drop: old}\nvariants:\n  - config:\n      x-map: {keep: active}\n",
-    );
-    await expect(run(appConfigUnset({ cwd: root, key, dryRun: true }))).resolves.toMatchObject({
-      changed: true,
-      effective: { kind: "absent" },
-    });
-  },
-);
+test.each([
+  { key: "x-mode", source: "canonical" },
+  { key: "x-map.drop", source: "canonical" },
+  { key: "x-map.drop", source: "included" },
+])("unset reports $key absent beside keys from $source variants", async ({ key, source }) => {
+  const base = "name: canonical\nx-mode: old\nx-map: {drop: old, other: base}\n";
+  const variant = "variants:\n  - config:\n      x-map: {keep: active}\n";
+  if (source === "included") {
+    await Bun.write(join(root, ".lando.user.yml"), "includes: [fragment.yml]\n");
+    await Bun.write(join(root, "fragment.yml"), variant);
+  }
+  await Bun.write(join(root, ".lando.yml"), base + (source === "canonical" ? variant : ""));
+  await expect(run(appConfigUnset({ cwd: root, key, dryRun: true }))).resolves.toMatchObject({
+    changed: true,
+    effective: { kind: "absent" },
+  });
+});
 
 test("tolerating an unrelated pre-existing issue supplies no effective outcome", async () => {
   await Bun.write(localFile(), "badKey: true\n");
