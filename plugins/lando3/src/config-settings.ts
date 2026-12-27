@@ -491,7 +491,10 @@ const consoleTask = (
   const occurrence = occurrencesAt(config, ["webroot"]).at(-1);
   if (console === undefined || typeof webroot !== "string" || occurrence === undefined) return undefined;
   const { task, script } = console;
-  const commandFor = (root: string) => `php ${posix.resolve("/app", root, "..", script)}`;
+  const commandFor = (root: string) => {
+    const folder = posix.resolve("/app", root, "..");
+    return `php ${posix.join(folder.startsWith("/app/") ? folder : "/app", script)}`;
+  };
   const { cmd } = mapping(mapping(below.tooling)[task]);
   if (cmd === undefined || equal(cmd, [":php-local", script])) {
     if (commandFor(webroot) === `php /app/${script}`) return undefined;

@@ -8,6 +8,7 @@
  * flag's `prompt`.
  */
 import { isLegacyTagged } from "@lando/sdk/landofile";
+import { isSecretInputName } from "@lando/sdk/secrets";
 import type { ClaimReporter } from "./claims.ts";
 import type { Lando3Path } from "./contract.ts";
 import { applyQuestion, isScalar, readQuestion } from "./lower-tooling-prompt.ts";
@@ -85,13 +86,25 @@ const lowerCommonInput = (
   }
 };
 
-/** Resolves required/default/choices combinations Lando 4 refuses to decode. */
+/** Resolves required/default/choices combinations, and names, that Lando 4 refuses to decode. */
 const reconcile = (
+  name: string,
   out: Record<string, unknown>,
   spec: Record<string, unknown>,
   path: Lando3Path,
   report: Report,
 ): void => {
+  if (isSecretInputName(name))
+    for (const key of ["default", "choices"]) {
+      if (out[key] === undefined) continue;
+      Reflect.deleteProperty(out, key);
+      report(
+        "dropped",
+        [...path, key],
+        `Lando 4 protects the value of an input with this name, which takes no ${key}.`,
+        "Remove it; pass the value when the task runs.",
+      );
+    }
   const choices = asStringArray(out.choices);
   if (out.default !== undefined && choices !== undefined && !choices.includes(String(out.default))) {
     Reflect.deleteProperty(out, "default");
@@ -238,7 +251,7 @@ export const lowerFlags = (
         );
       }
     }
-    reconcile(out, spec, flagPath, report);
+    reconcile(flag, out, spec, flagPath, report);
     flags[flag] = out;
   }
   if (Object.keys(flags).length === 0) return undefined;
@@ -331,7 +344,7 @@ export const lowerPositionals = (
           "Remove it, or enforce it inside the command.",
         );
       }
-      reconcile(out, spec, specPath, report);
+      reconcile(name, out, spec, specPath, report);
     } else if (Object.hasOwn(specs, name))
       report(
         "dropped",

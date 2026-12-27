@@ -553,6 +553,15 @@ test.each([
 });
 
 const LTS = serviceTypeFacts().node?.lts;
+// Lando 3 ran the newest Composer 2 on these PHP versions, so a new Lando 4 default needs a decision here.
+test.each(["lamp", "laravel", "symfony", "drupal11"])(
+  "a %s app that names no Composer keeps Lando 3's",
+  async (recipe) => {
+    const { services } = await convert({ ".lando.yml": `name: app\nrecipe: ${recipe}\n` });
+    expect(services.appserver).toHaveProperty("composer", "2");
+  },
+);
+
 test.each([
   ["php", `php:${DEFAULT_PHP_VERSION}`, `PHP 7.4 to ${DEFAULT_PHP_VERSION}`],
   ["node", "node:lts", `Node.js 14 to ${LTS} (lts)`],

@@ -503,6 +503,8 @@ tooling:
 | `type: list`, `rawlist`, or `expand` with `choices` | `choices`, a list question |
 | `type: password` | `sensitive: true`, a masked question. Its `default` is dropped |
 
+Lando 4 protects an input whose name looks like a secret, such as `password` or `api-key`, so its `default` and `choices` are `dropped`, whether or not it asks. Pass the value when you run the task.
+
 Read these diagnostics before you rely on a converted question:
 
 - Lando 3 asked only while the option had no value or the value `false`, so an option with any other `default` never asked. Conversion keeps that default and reports the question as `dropped`. Add `prompt` to the flag by hand if you want Lando 4 to ask. An option with `default: false` still asked, and Enter gave the question's own `default`, so that becomes the flag default, with a `rewritten` note.

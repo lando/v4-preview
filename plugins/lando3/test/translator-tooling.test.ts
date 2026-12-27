@@ -293,6 +293,32 @@ describe("tooling", () => {
     ]);
   });
 
+  test("drops the default and choices of an input that Lando 4 protects for its name", async () => {
+    const result = await translate(
+      [
+        "tooling:",
+        "  ask [secret]:",
+        "    service: web",
+        "    cmd: ask",
+        "    options: {password: {default: hunter2}, api-key: {choices: [a, b]}, token: {boolean: true, default: true}}",
+        "    positionals: {secret: {default: hunter2}}",
+      ].join("\n"),
+    );
+    expect(fragment(result).tooling).toMatchObject({
+      ask: {
+        flags: { password: {}, "api-key": {}, token: { boolean: true } },
+        args: { secret: { order: 0 } },
+      },
+    });
+    expect(JSON.stringify(result)).not.toContain("hunter2");
+    expect(summary(result).filter((line) => line.startsWith("dropped"))).toEqual([
+      "dropped tooling.ask [secret].options.password.default",
+      "dropped tooling.ask [secret].options.api-key.choices",
+      "dropped tooling.ask [secret].options.token.default",
+      "dropped tooling.ask [secret].positionals.secret.default",
+    ]);
+  });
+
   test("keeps the question of an option whose default is false or null, which Lando 3 still asked", async () => {
     // Given: Lando 3 asked while the option's value, default included, was null, undefined, or false.
     const result = await translate(
