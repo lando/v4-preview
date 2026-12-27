@@ -697,8 +697,14 @@ Flags:
 
 ## `lando app:trust`
 
-Approve host access for the current project in place of its earlier approvals, or revoke it.
+Approve or revoke host access for this project, or list all approved project roots.
 
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `action` | List saved projects (list) or remove this project's approvals (revoke). Omit to approve. |
 
 Flags:
 
@@ -1794,6 +1800,13 @@ Flags:
 List or revoke saved template source approvals.
 
 Aliases: `lando templates:trust`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `action` | List saved approvals (list, the default) or remove one (revoke). |
+| `receipt` | Receipt ID or unique 8+ character hex prefix to revoke. |
 
 Flags:
 

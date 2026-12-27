@@ -12,7 +12,7 @@ import { Effect, Predicate, Schema } from "effect";
 import { builtInMeta } from "../built-in-command-meta";
 import { uiDocumentResult } from "../renderer-boundary";
 import { type LandoCommandSpec, embeddingExemptErrorForMeta } from "../spec/command-spec";
-import { booleanFlag, specFlagsOf, stringFlag } from "../spec/input-coercion";
+import { booleanFlag, specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
 
 const Result = Schema.Struct({
   receipts: Schema.Array(TemplateConsent),
@@ -125,8 +125,25 @@ export const templateTrustSpec: LandoCommandSpec<TemplateTrustResult> = {
     if (!Predicate.isObject(input) || !("hostIo" in input) || input.hostIo !== "cli")
       return yield* embeddingExemptErrorForMeta(META);
     const flags = specFlagsOf(input);
-    const selector = stringFlag(flags, "revoke");
+    const args = specArgsOf(input);
+    const action = stringFlag(args, "action");
+    const receipt = stringFlag(args, "receipt");
+    const legacy = stringFlag(flags, "revoke");
+    const selector = action === "revoke" ? receipt : legacy;
     const revokeAll = booleanFlag(flags, "revoke-all") === true;
+    if (
+      (action !== undefined && (legacy !== undefined || revokeAll)) ||
+      (action !== "revoke" && (receipt !== undefined || (action !== undefined && action !== "list"))) ||
+      (action === "revoke" && receipt === undefined)
+    )
+      return yield* new CommandInputValidationError({
+        target: "meta:templates:trust",
+        kind: "arg",
+        field: action === "revoke" ? "receipt" : "action",
+        reason: legacy !== undefined || revokeAll ? "conflict" : action === "revoke" ? "required" : "invalid",
+        message: "Expected list or revoke <receipt-id> without revocation flags.",
+        remediation: "Run `lando templates:trust list` or `lando templates:trust revoke <receipt-id>`.",
+      });
     if (selector !== undefined && revokeAll) {
       return yield* new CommandInputValidationError({
         target: "meta:templates:trust",

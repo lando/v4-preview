@@ -253,9 +253,16 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "app:trust",
     namespace: "app",
-    summary: "Approve host access for the current project in place of its earlier approvals, or revoke it.",
+    summary: "Approve or revoke host access for this project, or list all approved project roots.",
     bootstrap: "plugins",
     topLevelAlias: false,
+    args: {
+      action: Args.string({
+        description:
+          "List saved projects (list) or remove this project's approvals (revoke). Omit to approve.",
+        required: false,
+      }),
+    },
     flags: {
       revoke: Flags.boolean({ description: "Remove the project's saved host approvals.", default: false }),
     },
@@ -2006,6 +2013,16 @@ const RAW_BUILT_IN_COMMAND_META = [
     embeddingExempt: {
       reason: "Saved template approvals are managed only through the native CLI.",
       remediation: "Run `lando templates:trust` from the CLI.",
+    },
+    args: {
+      action: Args.string({
+        description: "List saved approvals (list, the default) or remove one (revoke).",
+        required: false,
+      }),
+      receipt: Args.string({
+        description: "Receipt ID or unique 8+ character hex prefix to revoke.",
+        required: false,
+      }),
     },
     flags: {
       revoke: Flags.string({

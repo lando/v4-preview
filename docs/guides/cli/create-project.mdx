@@ -1010,10 +1010,12 @@ Saved trust is for new projects only. To apply a Git or index template with `--a
 `lando templates:trust` lists each receipt with its source and the scope `new projects, any destination`. Approvals saved by earlier releases are ignored and left in place until the next trust grant rewrites the file. To inspect or revoke saved approvals (by full receipt ID, a unique prefix of at least 8 hex characters, or all at once), run:
 
 ```sh
-lando templates:trust
-lando templates:trust --revoke <receipt-id>
+lando templates:trust list
+lando templates:trust revoke <receipt-id>
 lando templates:trust --revoke-all
 ```
+
+The original `lando templates:trust` and `lando templates:trust --revoke <receipt-id>` still work. For other saved permissions, run `lando plugin:trust list` or `lando app:trust list`.
 
 Without `--add`, Lando reports `TemplateTargetError` for a nonempty directory instead of overwriting files. A folder that holds only the leftovers of [an interrupted create](#if-a-create-is-interrupted) counts as empty.
 
