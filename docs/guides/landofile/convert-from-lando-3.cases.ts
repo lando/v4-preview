@@ -748,6 +748,40 @@ export const cases: readonly GuideCase[] = [
       }),
   },
   {
+    id: "name-the-first-lint-error",
+    reason:
+      "Preview and write give the first lint error of the converted app, which passes once that is fixed.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const canonical = Bun.file(join(context.testDir, ".lando.yml"));
+        yield* Effect.promise(() =>
+          Bun.write(
+            canonical,
+            "name: mail\nservices:\n  web:\n    type: php:8.3\n    config:\n      php: conf/php.ini\n  inbox:\n    type: mailhog\n    hogfrom:\n      - web\n    overrides:\n      ports:\n        - 9001:80\n",
+          ),
+        );
+        for (const command of [preview, write]) {
+          const converted = yield* context.runCli(command);
+          expect(converted.exitCode, converted.stdout).toBe(0);
+          expect(JSON.parse(converted.stdout).result.diagnostics).toContainEqual(
+            expect.objectContaining({
+              kind: "needs-review",
+              keyPath: ["services", "web", "configFiles", "php"],
+              message: expect.stringContaining("conf/php.ini"),
+            }),
+          );
+        }
+        yield* Effect.promise(() => Bun.write(join(context.testDir, "conf/php.ini"), "memory_limit = 1G\n"));
+        const lint = yield* context.runCli("lando app:config:lint --format=json");
+        expect(JSON.parse(lint.stdout).result, lint.stdout).toMatchObject({ valid: true });
+        expect(Bun.YAML.parse(yield* Effect.promise(() => canonical.text()))).toMatchObject({
+          services: { inbox: { type: "mailpit", mailFrom: ["web"], ports: ["9001:8025"] } },
+        });
+      }),
+  },
+  {
     id: "mixed-event-follows-web-server",
     reason: "An event that mixes nginx and PHP steps drops only the nginx steps when the web server changes.",
     tags: ["translate"],
