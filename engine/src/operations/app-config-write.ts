@@ -17,6 +17,7 @@ import { variantTarget } from "../config-write/variant-target.ts";
 import { runEditVerb, runSetVerb, runUnsetVerb } from "../config-write/verbs.ts";
 import { type ValueType, writeValidationErrorFromIssues } from "../config-write/write-core.ts";
 import { findDiscoveredLandofilePath, loadLandofileLayers } from "../services/landofile-live.ts";
+import { setOutcome, unsetOutcome } from "./app-config-effective.ts";
 import { appConfigDocument, appConfigStore } from "./app-config-write-document.ts";
 import { warnSavedConfigFindings } from "./app-config-write-findings.ts";
 import { canonicalAppRoot } from "./app-root-identity.ts";
@@ -114,6 +115,7 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
         readText: Effect.succeed(content),
         checkedValue,
         selectTarget: variantTarget,
+        project: setOutcome(target),
         key,
         raw,
         type,
@@ -134,6 +136,7 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
     affectedPaths: outcome.affectedPaths,
     changed: outcome.changed,
     dryRun: outcome.dryRun,
+    ...outcome.projection,
   };
 });
 
@@ -148,6 +151,7 @@ export const appConfigUnset = Effect.fn("AppConfig.unset")(function* (options: A
     runUnsetVerb({
       ...appConfigDocument(target, attempt, { verb: "unset", key }),
       selectTarget: variantTarget,
+      project: unsetOutcome(target),
       key,
       dryRun,
     }),
@@ -160,6 +164,7 @@ export const appConfigUnset = Effect.fn("AppConfig.unset")(function* (options: A
     filePath: store.file,
     changed: outcome.changed,
     dryRun: outcome.dryRun,
+    ...outcome.projection,
   };
 });
 

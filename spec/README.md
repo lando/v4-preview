@@ -234,6 +234,7 @@ If you are looking for a public surface or policy:
 | Built-in command registry | 08 | §8.2 |
 | Config verb inputs, supported flags, positional arguments, and duplicate selectors for `config`, `global:config`, and `app:config` | 08 | §8.2.1 + §8.2.2 |
 | Checkout-only Landofile writes (`app:config set` and `unset` with `--local`), layer precedence, and Git warnings | 07 + 08 | §7.2 + §7.8 + §8.2.1 |
+| App `set` and `unset` results: authored `changed` versus `effective` source, resets and absence, including dry runs and no-ops | 08 | §8.2.1 |
 | Lint after an app config write, its filters, cap, and time limit, and the `LANDO_CONFIG_LINT_FINDINGS` warning | 07 + 08 | §7.7.5 + §8.2.1 + §8.11.1 |
 | App and global config commands, write remediation for invalid key names and values, shell, Bun, open, and MCP commands | 08 | §8.2.1 + §8.2.6 |
 | `LandoCommandSpec`, `ExecutableCommandFlagSpec.sensitive`/`ExecutableCommandArgSpec.sensitive`, command input, and command errors | 08 | §8.3 |

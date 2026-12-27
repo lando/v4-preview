@@ -51,6 +51,7 @@ for (const verb of ["set", "unset"] as const) {
     );
     const { value, warnings } = await edit(verb, key);
     expect(value).toMatchObject({ key, changed: true });
+    expect(value).not.toHaveProperty("effective");
     expect(warnings).toMatchObject(
       Array.from({ length: count }, (_, index) => ({
         code: "LANDO_CONFIG_VARIANT_OVERRIDE",
