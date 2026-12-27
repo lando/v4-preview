@@ -7,36 +7,25 @@ tags: [alpha2, docs, node, postgres]
 
 # Scaffold a Node and Postgres app
 
-After [installing Lando and completing setup](./install/path-and-setup.mdx), initialize the bundled `node-postgres` example in a separate directory. It creates a small Node server and a Postgres service. Run `lando start` from the directory containing the generated `.lando.yml`:
+Install Lando and run the create command from the directory where you want the
+new app folder. The starter writes its files before you need a container provider.
+[Complete provider setup](./install/path-and-setup.mdx) before running `lando start`.
 
 ```sh
-lando init --recipe node-postgres --name=node-postgres --yes
-cd node-postgres
+lando create node-postgres my-node-pg --yes
+cd my-node-pg
 lando start
+lando info
 ```
 
-`--yes` is consent. It skips prompts. It does not pick a provider.
+Open the `web` URL from `lando info` in a browser to see the welcome page.
+The starter serves HTML at `/` for requests that accept `text/html`. A default
+`curl` request gets `Hello from Lando` in plain text.
 
-The default provider is `lando` (managed Podman). If default setup fails and you have working system Docker, run `lando setup --provider=docker`. See [Pick a container provider](./setup/provider-selection.mdx).
-
-## Init and start
+The default provider is `lando` (managed Podman). If default setup fails, see
+[Pick a container provider](./setup/provider-selection.mdx) for fallback options.
 
 <Guide>
-  <Scenario id="reader-path" render>
-    <Step name="scaffold">
-      <Variable name="appName" value="node-postgres" display="Node/Postgres" />
-      <Run command="lando init --recipe node-postgres --name={{appName}} --yes" />
-    </Step>
-    <Step name="start">
-      <Run command="lando start" />
-      <Verify event="post-start" />
-    </Step>
-    <Step name="cleanup">
-      <Cleanup />
-      <Run command="lando destroy -y" />
-    </Step>
-  </Scenario>
-
   <Scenario id="invalid-service-type" render={false} reason="Regression coverage for invalid Landofile service type remediation">
     <Step name="start-invalid-app">
       <UseFixture name="invalid-service-type" />
@@ -48,18 +37,21 @@ The default provider is `lando` (managed Podman). If default setup fails and you
 
 ## Read the scaffold
 
-The recipe writes `.lando.yml`, `package.json`, and `server.js`. It does not run a package manager after init.
+The template writes `.lando.yml`, `package.json`, and `server.js`. The Landofile
+selects the `node-postgres` recipe.
 
 The `web` service uses `node:lts`, publishes container port 3000 on host port 3000, and mounts the app root at `/app`. The `database` service uses Postgres.
+
+To change the response, edit the request handler in `server.js` and run
+`lando restart`.
+
+## Add Lando to an existing project
+
+From the root of an existing Node project with a `server.js` entry point, run
+`lando init . --recipe node-postgres --yes`. See the
+[Node + Postgres recipe](../../recipes/node-postgres/README.mdx) for service
+configuration and package manager tooling.
 
 ## Use another recipe
 
 For another starting stack, use a bundled recipe such as `drupal`, `drupal-cms`, `lamp`, `lemp`, `toolbox`, or `wordpress`.
-
-## Verify
-
-```sh
-lando info
-```
-
-Open the `web` URL in a browser to see the welcome page. The starter serves HTML at `/` when the request explicitly accepts `text/html`. A default `curl` request gets `Hello from Lando` in plain text. To change the response, edit the request handler in `server.js` and run `lando restart`.

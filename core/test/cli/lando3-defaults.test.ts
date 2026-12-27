@@ -9,6 +9,7 @@ import { isPlainRecord } from "@lando/sdk/landofile";
 import { type ConfigTranslateOutput, ConfigTranslateSourceId } from "@lando/sdk/schema";
 import { serviceTypeFacts } from "@lando/service-lando";
 import { Effect, Result } from "effect";
+import { DEFAULT_PHP_VERSION } from "../../src/recipes/builtin/source-php.ts";
 import { loadLando3TranslatorPorts } from "../../src/recipes/lando3-ports.ts";
 import {
   convertedFileName,
@@ -553,7 +554,7 @@ test.each([
 
 const LTS = serviceTypeFacts().node?.lts;
 test.each([
-  ["php", "php:8.4", "PHP 7.4 to 8.4"],
+  ["php", `php:${DEFAULT_PHP_VERSION}`, `PHP 7.4 to ${DEFAULT_PHP_VERSION}`],
   ["node", "node:lts", `Node.js 14 to ${LTS} (lts)`],
   ["python", "python:3.12", "Python 3.7 to 3.12"],
   ["ruby", "ruby:3.3", "Ruby 2.7 to 3.3"],
@@ -575,7 +576,7 @@ test("one note names every version an app's services move to, whichever file has
   });
   const about = diagnostics.filter(({ message }) => message.includes("version"));
   expect(about.map(({ message }) => message)).toEqual([
-    `Lando 4 doesn't have every version this app ran in Lando 3, so these change: PHP 7.4 to 8.4, MySQL 5.7 to 8.0, Node.js 14 to ${LTS} (lts), and PostgreSQL 10 to 18.`,
+    `Lando 4 doesn't have every version this app ran in Lando 3, so these change: PHP 7.4 to ${DEFAULT_PHP_VERSION}, MySQL 5.7 to 8.0, Node.js 14 to ${LTS} (lts), and PostgreSQL 10 to 18.`,
   ]);
   for (const setting of [
     "recipe.options.php",
@@ -637,7 +638,7 @@ test.each(["image: 'my/image:1'", "overrides: {image: 'my/image:1'}", "overrides
   async (own) => {
     for (const [type, converted] of [
       // Lando 4 has no php type without a version, and reads project files for a bare node one.
-      ["php", "php:8.4"],
+      ["php", `php:${DEFAULT_PHP_VERSION}`],
       ["node", "node:lts"],
       ["mysql", "mysql"],
     ]) {

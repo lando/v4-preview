@@ -121,7 +121,7 @@ describe("executeDbCommand", () => {
   });
 
   for (const family of ["mysql", "mariadb", "postgres", "mongodb"] as const) {
-    test(`seeds ${family} from a running app through one logical transfer`, async () => {
+    test(`seeds ${family} from a running app with one source read and one delivery`, async () => {
       // Given: an unrelated running source app and a fresh target with distinct credentials.
       const source = sourcePlan("/unrelated/shop", `${family}:8.0`);
       const harness = makeSqlTestDeps({
@@ -137,22 +137,21 @@ describe("executeDbCommand", () => {
       });
       // When: seeding by app id.
       const exit = await run(harness.deps, { action: "seed", fromApp: "shop" });
-      // Then: a single credential-safe transfer crosses app ids and preserves seed semantics.
+      // Then: each service uses its own credentials, never in the command line.
       expect(Exit.isSuccess(exit)).toBe(true);
       if (!Exit.isSuccess(exit)) return;
       expect(exit.value.seedStatus).toBe("seeded");
+      expect(harness.reads()).toHaveLength(1);
       expect(harness.transfers()).toHaveLength(1);
-      const transfer = harness.transfers()[0];
-      if (transfer?.from._tag !== "serviceCmd" || transfer.to._tag !== "serviceCmd")
-        throw new Error("expected command transfer");
-      expect([transfer.from.app, transfer.to.app]).toEqual([AppId.make("shop"), AppId.make("sql-app")]);
-      expect(transfer.from.command).toEqual(
-        dumpCommand(family, {
-          user: "source-user",
-          database: "source-db",
-          port: DATABASE_FAMILY_DEFAULT_PORTS[family],
-        }),
-      );
+      const [transfer] = harness.transfers();
+      const [read] = harness.reads();
+      if (
+        read?._tag !== "serviceCmd" ||
+        transfer?.from._tag !== "hostPath" ||
+        transfer.to._tag !== "serviceCmd"
+      )
+        throw new Error("expected a dump from the source app staged for the target database client");
+      expect([read.app, transfer.to.app]).toEqual([AppId.make("shop"), AppId.make("sql-app")]);
       expect(transfer.to.command).toEqual(
         loadCommand(
           family,
@@ -160,10 +159,10 @@ describe("executeDbCommand", () => {
           "source-db",
         ),
       );
-      expect(Object.values(transfer.from.env ?? {}).join(" ")).toContain("source-secret");
+      expect(Object.values(read.env ?? {}).join(" ")).toContain("source-secret");
       expect(Object.values(transfer.to.env ?? {}).join(" ")).toContain(SECRET);
-      expect([...transfer.from.command, ...transfer.to.command].join(" ")).not.toContain("source-secret");
-      expect([...transfer.from.command, ...transfer.to.command].join(" ")).not.toContain(SECRET);
+      expect([...read.command, ...transfer.to.command].join(" ")).not.toContain("source-secret");
+      expect([...read.command, ...transfer.to.command].join(" ")).not.toContain(SECRET);
       expect(harness.lifecycle()).toEqual(["lock"]);
       expect(harness.snapshots()).toEqual([]);
     });
@@ -206,7 +205,7 @@ describe("executeDbCommand", () => {
     const exit = await run(deps, { action: "seed", fromPath: ".." });
     // Then: the source app id comes from the applied plan.
     expect(Exit.isSuccess(exit)).toBe(true);
-    expect(harness.transfers()[0]?.from).toMatchObject({ _tag: "serviceCmd", app: "shop" });
+    expect(harness.reads()[0]).toMatchObject({ _tag: "serviceCmd", app: "shop" });
   });
 
   for (const [names, requested, expected] of [
@@ -228,7 +227,7 @@ describe("executeDbCommand", () => {
       });
       // Then: the selected source command targets the expected service.
       expect(Exit.isSuccess(exit)).toBe(true);
-      expect(harness.transfers()[0]?.from).toMatchObject({ service: expected });
+      expect(harness.reads()[0]).toMatchObject({ service: expected });
     });
   }
 
@@ -319,6 +318,8 @@ describe("executeDbCommand", () => {
       // Then: the existing freshness gate prevents transfer.
       if (!Exit.isFailure(exit)) throw new Error("expected failure");
       expect(Option.getOrThrow(Cause.findErrorOption(exit.cause))).toBeInstanceOf(SqlSeedStateError);
+      expect(harness.reads()).toEqual([]);
+      expect(harness.lifecycle()).toEqual([]);
       expect(harness.transfers()).toEqual([]);
     });
   }
@@ -335,6 +336,8 @@ describe("executeDbCommand", () => {
     // Then: the emptiness gate prevents transfer.
     if (!Exit.isFailure(exit)) throw new Error("expected failure");
     expect(Option.getOrThrow(Cause.findErrorOption(exit.cause))).toBeInstanceOf(SqlSeedStateError);
+    expect(harness.reads()).toEqual([]);
+    expect(harness.lifecycle()).toEqual([]);
     expect(harness.transfers()).toEqual([]);
   });
 
@@ -759,7 +762,7 @@ describe("executeDbCommand", () => {
       expect.arrayContaining(["/var/opt/mssql/backup", "/var/opt/mssql/backup/sql-app.bak"]),
       expect.arrayContaining(["/opt/mssql-tools18/bin/sqlcmd", "-C"]),
     ]);
-    expect(exit.value.sizeBytes).toBe(12);
+    expect(exit.value.sizeBytes).toBe(1);
   });
 
   test("exports zstd when the destination ends with .zst", async () => {
@@ -1016,11 +1019,12 @@ describe("executeDbCommand", () => {
         {
           ...harness.deps,
           confirm: refuseConfirmation,
-          transfer: (spec) =>
+          prepareServiceTransfer: harness.prepareWithDelivery((spec) =>
             Effect.suspend(() => {
               recoveryAtDelivery = harness.snapshots()[0]?.metadata?.recoveryReason;
-              return harness.deps.transfer(spec);
+              return harness.deliver(spec);
             }),
+          ),
         },
         { action: "import", file },
       );

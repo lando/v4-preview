@@ -37,7 +37,9 @@ lando db:import backups/app.sql.zst --service database --yes
 
 Before an import or seed changes anything, Lando reads the dump to its end, or up to the first thing [the database can't take](#load-a-dump-the-database-cant-take). Whichever problem comes first is the one it reports. An empty dump fails with `SqlDumpIncompleteError`, and so does a dump that a dump tool stopped writing partway: a mysqldump or mariadb-dump dump without its final `-- Dump completed` line, a pg_dump dump without its `-- PostgreSQL database dump complete` comment, or a mongodump archive in which a collection never finished. Lando checks for the marker of the target database's own dump tool, so a MySQL dump is checked when you import into MySQL or MariaDB, not when you import it into Postgres. The database and its seed eligibility stay as they were, and no recovery snapshot is taken. SQL you wrote yourself and SQL Server `.bak` files have no such marker, so they aren't checked for truncation.
 
-This check catches a dump tool that stopped early. It can't prove the dump is valid: a dump edited by hand, or one whose ending was faked, gets past it, and the database client still reports errors in the statements themselves.
+`db:export` also checks for a complete MySQL, MariaDB, Postgres, or MongoDB dump before replacing a backup file, even when the dump tool exits successfully. If you're [streaming to stdout](#stream-a-dump-through-stdout-or-stdin), check the exit status: bytes already sent can't be taken back.
+
+These checks catch a dump tool that stopped early. They can't prove the dump is valid: a dump edited by hand, or one whose ending was faked, gets past them, and the database client still reports errors in the statements themselves.
 
 MySQL, MariaDB, and Postgres execute the dump through the client without automatically resetting the database first; what changes depends on the dump statements. MongoDB restores its archive without automatically dropping collections. SQL Server uses `sqlcmd` backup and restore files, and its restore replaces the target database.
 
@@ -61,6 +63,16 @@ then copies the backup to your host. Import uploads the backup before running
 `RESTORE DATABASE` from `master`. A failed backup stops before copying a stale
 file. Export never creates a missing database; the
 [catalog service startup](../services/mssql.mdx) owns default database creation.
+
+### Move MySQL and MariaDB procedures and functions
+
+`lando db:export` includes stored procedures, functions, and the database's default character set and collation. You don't need to match the two databases' names or defaults before you run `lando db:import`. A [direct copy from another app](#seed-a-fresh-database) with `lando db:seed --from-app` or `--from-path` reads the source the same way, so it brings them over too.
+
+The dump sets the defaults on the database you load it into before it creates any tables or routines. That way, a procedure parameter that gets its collation from the database still matches a column that inherited the same collation. New tables use those defaults too. Changing the defaults doesn't convert existing columns, but the dump can replace tables and routines of the same name. If the target lacks a collation, Lando [replaces it or refuses the dump](#load-collations-from-another-server).
+
+If the dump tool reports that the app's database user can't read a routine definition, the export fails. Ask the routine owner or a database administrator for read access, then run `lando db:export` again.
+
+A MySQL or MariaDB export copies one database, not the whole server. It doesn't back up accounts, grants, or other databases, and Lando doesn't request scheduled events. Lando skips server-wide masking policy definitions when the dump tool supports it. If a column uses a masking policy, check that the target server has the policy before loading the dump.
 
 ### Import a dump from another MySQL or MariaDB server
 
@@ -87,7 +99,7 @@ The import client also refuses client commands, the instructions such as `\!` (r
 
 ### Load collations from another server
 
-A collation decides how text sorts and which values count as equal. A dump records one for each table, and sometimes for a column or for the text a stored function takes or returns. Before it loads a dump, Lando asks the database which collations it has. A name the database has stays as it is. For one it lacks, Lando uses the first replacement in this table that the database has:
+A collation decides how text sorts and which values count as equal. A dump records one for each table, and sometimes for a column or for the text a stored function takes or returns. A Lando export also records the database's default. Before it loads a dump, Lando asks the database which collations it has. A name the database has stays as it is. For one it lacks, Lando uses the first replacement in this table that the database has:
 
 | In the dump | Replacement | Match |
 | --- | --- | --- |
@@ -119,7 +131,7 @@ Lando warns about each replacement before the load starts, with code `LANDO_DUMP
 { "kind": "collation", "from": "utf8mb4_0900_ai_ci", "to": "utf8mb4_uca1400_nopad_ai_ci", "basis": "alias", "count": 1 }
 ```
 
-A dump doesn't say which collation the source database used by default. Where a stored procedure or function names no collation, such as for a parameter, it uses the default of the database it loads into. If one fails with `Illegal mix of collations` when you call it, give the database the collation of the table it reads, and import again. For a MariaDB table that `lando db:import` loaded with `utf8mb4_uca1400_nopad_ai_ci`:
+Older exports and dumps from other tools can omit the database default. If a routine fails with `Illegal mix of collations` after loading one of those dumps, run `SELECT @@character_set_database, @@collation_database` with the source database selected. Don't infer the default from a table, which can set its own collation. Set the target's default to the source collation or its replacement **before** importing again. For example, if the source used `utf8mb4_0900_ai_ci` and Lando reported `utf8mb4_uca1400_nopad_ai_ci` as its replacement on MariaDB:
 
 ```sh
 lando mariadb -e "ALTER DATABASE COLLATE utf8mb4_uca1400_nopad_ai_ci"
@@ -252,7 +264,7 @@ On Windows, Lando can't stop an export while the program reading it has stopped 
 
 ## Watch the database client's output
 
-`db:import`, `db:export`, `db:reset`, and `db:seed` run a database client inside the service, such as `mysql`, `pg_dump`, `sqlcmd`, or `mongorestore`. Whatever that client writes to stderr, such as a warning, a Postgres `NOTICE`, or `mongorestore` progress, appears in your terminal while the command runs, not after it ends. The dump itself and the answers to Lando's own checks, such as the table count it reads before an import, never show up there.
+`db:import`, `db:export`, `db:reset`, and `db:seed` run a database client inside the service, such as `mysql`, `pg_dump`, `sqlcmd`, or `mongorestore`. Whatever that client writes to stderr, such as a warning, a Postgres `NOTICE`, or `mongorestore` progress, appears in your terminal while the command runs, not after it ends. The dump itself and the answers to Lando's own checks, such as whether the database is empty before an import, never show up there.
 
 Scripts and agents get the same output as stream frames. With `--format=ndjson`, every line on stdout is one JSON frame:
 
@@ -261,6 +273,8 @@ lando db:import backups/app.sql.gz --service database --yes --format=ndjson
 ```
 
 Each `stderr` frame carries a piece of the client's output with the `service` that wrote it, `event` frames report Lando's lifecycle events, and the last line is a single `result` frame that holds the command envelope. `--format=json` writes the same frames. `--format=yaml` doesn't stream: it prints one document after the command ends, without the client's output. Over [MCP](../agent-native/mcp.mdx), an allowed `db:*` call delivers the client's output as progress notifications before its result.
+
+When you [seed from another app](#seed-a-fresh-database), reading the source dump and loading it into the destination each have their own `pre-data-transfer` and `post-data-transfer` events. Check the final `result` to tell whether the seed succeeded.
 
 A SQLite file target runs `sqlite3` in a short-lived helper container instead, and its output reaches you only in the error when the helper fails.
 
@@ -379,14 +393,18 @@ Restore replaces the whole volume, so it refuses when another service in your ap
 
 Reset does not request rebuild refresh. Normal pull policy still applies; snapshot seed requires the exact observed server version and immutable image, and a fresh eligible store. If the server version or image no longer matches, load a `db:export` dump with `lando db:seed <file> --service <service>` instead.
 
-`db:seed` also copies straight from another running Lando app of the same database type on the selected provider. The apps can have different owners. `--from-app` takes the source app's id (the [machine name](../landofile/app-name-edge-cases.mdx#read-the-planner-naming-rules) of its Landofile `name`, or of its folder's name when the Landofile sets none), `--from-path` takes its folder (relative to the calling directory or absolute), and `--from-service` picks the source's database service when it has more than one. Lando streams the dump between the two containers through a checked temp file in its own scratch space; nothing lands in your checkout and credentials stay off the command line:
+`db:seed` also copies straight from another running Lando app of the same database type on the selected provider. The apps can have different owners. `--from-app` takes the source app's id (the [machine name](../landofile/app-name-edge-cases.mdx#read-the-planner-naming-rules) of its Landofile `name`, or of its folder's name when the Landofile sets none), `--from-path` takes its folder (relative to the calling directory or absolute), and `--from-service` picks the source's database service when it has more than one. Nothing lands in your checkout and credentials stay off the command line:
 
 ```sh
 lando db:seed --from-app shop
 lando db:seed --from-path ../shop --from-service database
 ```
 
-A dump file works from anywhere on the host, including outside the app root. Seed once: a second `db:seed`, or a seed into a database that already has tables, fails with `SqlSeedStateError`, and its remediation says which case you hit. Lando checks this before it reads the dump file or stdin, so a refused seed of a large dump returns right away. Use `db:import` to load data into a database that's already in use.
+A direct copy gets the same checks, the same [changes for MySQL and MariaDB](#import-a-dump-from-another-mysql-or-mariadb-server), and the same warnings as a seed from a dump file. MySQL and MariaDB copies include [procedures, functions, and the database defaults](#move-mysql-and-mariadb-procedures-and-functions). A MongoDB copy lands in the new app's database even when the source's database has another name. Lando's cache directory needs room for the uncompressed dump while the copy runs.
+
+If the source dump fails, for example because the source database stops partway, nothing was loaded and you can seed again. A failure while the copy loads into the new database counts as a [failed seed](#load-a-dump-the-database-cant-take).
+
+A dump file works from anywhere on the host, including outside the app root. A second `db:seed`, or a seed into a database that [isn't empty](#confirm-destructive-work), fails with `SqlSeedStateError`. Lando checks before it reads a file or stdin or starts dumping another app, then checks again before loading the data. Use `db:import` to load data into a database that's already in use.
 
 If another service fails after Lando creates the database volume, fix that error and run `lando start` again. You can still use `db:seed` while the database stays fresh and empty. A volume Lando didn't create, or whose creation it couldn't record, isn't eligible.
 
@@ -449,7 +467,12 @@ If Lando couldn't read the version of the data it saved, `lando db:snapshots` ma
 
 ## Confirm destructive work
 
-`db:reset` and `db:restore` ask before they change a database. `db:import` asks when the database has tables, and when Lando can't count them. Importing a file into a database with no tables doesn't ask, because there is no data to replace. `db:export` asks when the file already exists, and `db:snapshots:prune` asks when it found snapshots to delete. Each question names what is lost:
+`db:import` skips the question for a file only when Lando can tell the server database is empty. Dropping the last table may not be enough. If a stored procedure remains, for example, `db:import` still asks and `db:seed` refuses.
+
+- For MySQL and MariaDB, Lando checks for tables, views, stored procedures, functions, and scheduled events that the app's database user can see in the selected database.
+- For Postgres, Lando checks every non-system schema, not just `public`, for tables (including partitioned and foreign tables), views, materialized views, sequences, and routines such as functions and procedures. Objects that belong to extensions don't count.
+
+`db:reset` and `db:restore` ask before they change a database. `db:export` asks when the file already exists, and `db:snapshots:prune` asks when it found snapshots to delete. Each question names what is lost:
 
 ```
 Reset database? This deletes all of its data.
@@ -718,6 +741,74 @@ expect(envelope).toMatchObject({ ok: false, error: { _tag: "SqlDumpNotFoundError
     </Step>
   </Scenario>
 
+  <Scenario id="mysql-schema-occupancy" layer="e2e" timeout={600000} render={false} reason="A procedure, view, or event alone protects a database from a seed or unconfirmed import. A visible procedure in a different database does not.">
+    <Step name="start">
+      <UseFixture name="sandbox-dumps" />
+      <Run command="lando app:config:set services.database.type mysql:8.4" />
+      <Run command="lando app:config:set services.database.creds.database shop" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="mysql-procedure-only">
+      <Run command="lando mysql -e 'CREATE PROCEDURE order_count() SELECT 17'" />
+      <Verify command="lando db:seed production.sql --service database --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"SqlSeedStateError\".*\"status\":\"fresh\"" } }} />
+      <Verify command="lando db:import production.sql --service database --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"CommandConfirmationError\".*\"reason\":\"non-interactive\"" } }} />
+      <Verify command="lando mysql -N -e 'CALL order_count()'" expect={{ stdout: { regex: "^17\\s*$" } }} />
+      <Verify command="lando db:snapshots --service database --format=json" expect={{ stdout: { regex: "\"snapshots\":\\[\\]" } }} />
+    </Step>
+    <Step name="mysql-empty-despite-visible-sibling">
+      <Run command={`lando exec database -- sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -e "CREATE DATABASE Shop; CREATE PROCEDURE Shop.order_count() SELECT 27; GRANT EXECUTE ON Shop.* TO lando"'`} />
+      <Run command="lando mysql -e 'DROP PROCEDURE order_count'" />
+      <Verify command={`lando mysql -N -e "SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema = 'Shop' AND routine_name = 'order_count'"`} expect={{ stdout: { regex: "^1\\s*$" } }} />
+      <Verify command="lando db:import production.sql --service database --format=json" expect={{ stdout: { regex: "\"ok\":true.*\"recoverySnapshotId\":" } }} />
+      <Verify command="lando mysql -N -e 'CALL shop.order_count()'" expect={{ stdout: { regex: "^2\\s*$" } }} />
+      <Verify command="lando mysql -N -e 'CALL Shop.order_count()'" expect={{ stdout: { regex: "^27\\s*$" } }} />
+    </Step>
+    <Step name="mariadb-view-only">
+      <Run command="lando mariadb -e 'CREATE VIEW order_totals AS SELECT 17 AS total'" />
+      <Verify command="lando db:import production.sql --service legacy --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"CommandConfirmationError\".*\"reason\":\"non-interactive\"" } }} />
+      <Verify command="lando mariadb -N -e 'SELECT total FROM order_totals'" expect={{ stdout: { regex: "^17\\s*$" } }} />
+    </Step>
+    <Step name="mariadb-event-only">
+      <Run command="lando mariadb -e 'DROP VIEW order_totals; CREATE EVENT reminder ON SCHEDULE EVERY 1 DAY DISABLE DO SET @n = 1'" />
+      <Verify command="lando db:seed production.sql --service legacy --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"SqlSeedStateError\".*\"status\":\"fresh\"" } }} />
+      <Run command="lando mariadb -e 'DROP EVENT reminder'" />
+      <Verify command="lando db:seed production.sql --service legacy --format=json" expect={{ stdout: { regex: "\"seedStatus\":\"seeded\"" } }} />
+      <Verify command="lando mariadb -N -e 'CALL order_count()'" expect={{ stdout: { regex: "^2\\s*$" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="postgres-routine-occupancy" layer="e2e" timeout={300000} render={false} reason="An unconfirmed import or seed must not replace a function outside public. Extension routines alone must not block a seed.">
+    <Step name="function-only">
+      <UseFixture name="one-db" />
+      <Run command="lando app:config:set services.database.type postgres:16" />
+      <Run command="lando start" />
+      <Run command={`lando psql -c "CREATE SCHEMA app; CREATE FUNCTION app.sentinel() RETURNS integer LANGUAGE sql AS 'SELECT 1'"`} />
+      <Run command="lando db:export routine.sql" />
+      <Run command={`lando psql -c "CREATE OR REPLACE FUNCTION app.sentinel() RETURNS integer LANGUAGE sql AS 'SELECT 2'"`} />
+      <Verify command="lando db:seed routine.sql --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"SqlSeedStateError\".*\"status\":\"fresh\"" } }} />
+      <Verify command="lando db:import routine.sql --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"CommandConfirmationError\".*\"reason\":\"non-interactive\"" } }} />
+      <Verify command="lando psql -tAc 'SELECT app.sentinel()'" expect={{ stdout: { regex: "^2\\s*$" } }} />
+      <Verify command="lando db:snapshots --format=json" expect={{ stdout: { regex: "\"snapshots\":\\[\\]" } }} />
+    </Step>
+    <Step name="table-only">
+      <Run command="lando psql -c 'DROP FUNCTION app.sentinel(); CREATE TABLE app.orders (id integer)'" />
+      <Verify command="lando db:seed routine.sql --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"SqlSeedStateError\".*\"status\":\"fresh\"" } }} />
+    </Step>
+    <Step name="extension-only">
+      <Run command="lando psql -c 'DROP TABLE app.orders; CREATE EXTENSION hstore WITH SCHEMA public'" />
+      <Verify command="lando db:seed routine.sql --format=json" expect={{ stdout: { regex: "\"seedStatus\":\"seeded\"" } }} />
+      <Verify command="lando psql -tAc 'SELECT app.sentinel()'" expect={{ stdout: { regex: "^1\\s*$" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
   <Scenario id="large-rows" layer="e2e" timeout={600000} render={false} reason="Export writes a row larger than the dump client's default packet limit, an import of it stops at the server's default max_allowed_packet, and raising the limit under cnf loads it">
     <Step name="make-large-row">
       <UseFixture name="one-db" />
@@ -758,7 +849,7 @@ expect(envelope).toMatchObject({ ok: false, error: { _tag: "SqlDumpNotFoundError
     </Step>
   </Scenario>
 
-  <Scenario id="refused-dump-way-forward" layer="e2e" timeout={600000} render={false} reason="Both ways to load a dump the database can't take, and the way to fix a procedure that mixes collations, work as the page and the error describe them">
+  <Scenario id="refused-dump-way-forward" layer="e2e" timeout={600000} render={false} reason="Verify both ways to load a refused dump and the advice for third-party dumps that omit the database default">
     <Step name="refused">
       <UseFixture name="refused-dump" />
       <Run command="lando start" />

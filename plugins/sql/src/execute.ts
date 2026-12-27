@@ -45,7 +45,13 @@ import {
   registerSqlLiteralCredentials,
 } from "./environment.ts";
 import { ensureExportDestination } from "./export-destination.ts";
-import { type SqlFamily, countCommand, dumpAdjuster, dumpCompleteness } from "./families.ts";
+import {
+  type SqlFamily,
+  countCommand,
+  dumpAdjuster,
+  dumpCompleteness,
+  readinessCommand,
+} from "./families.ts";
 import { publishTree } from "./progress.ts";
 import { pruneQuestion } from "./prune-question.ts";
 import { waitForSqlDatabase } from "./readiness.ts";
@@ -61,7 +67,7 @@ import { type ObservedSqlRuntime, observeDatabaseVersion, resumeSqlRuntime } fro
 import type { DbCommandResult, DbCommandStep } from "./schemas.ts";
 import { executeSeed } from "./seed.ts";
 import { precheckSeedEligibility } from "./seed-eligibility.ts";
-import { resolveSeedSource } from "./seed-source.ts";
+import { prepareAppSeedDump, resolveSeedSource } from "./seed-source.ts";
 import { requireRestoreCompatibleSnapshot } from "./snapshot-compatibility.ts";
 import { DEFAULT_SNAPSHOT_KEEP_LATEST, removeConfirmedSnapshots } from "./snapshot-retention.ts";
 import { resolveSnapshotSource } from "./snapshot-source.ts";
@@ -167,7 +173,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
         );
       const waitForDatabase = waitForSqlDatabase(exec, {
         service: target.name,
-        command: countCommand(target.family, creds),
+        command: readinessCommand(target.family, creds),
         env,
       });
       clientRuntime = { creds, env, session, protectedEnvironment, exec, waitForDatabase };
@@ -303,20 +309,18 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
     ),
   );
 
-  if (action === "seed" && readsDump)
+  if (action === "seed" && (readsDump || seedSource !== undefined))
     yield* precheckSeedEligibility(recoveryDeps, {
       plan: rawDeps.plan,
       service,
       serviceName: target.name,
-      count: probeCount.pipe(Effect.map(parseCount)),
+      count: probeCount.pipe(Effect.map((stdout) => parseCount(target.family, stdout))),
       failedSeedResetTarget: (store) =>
         rawDeps.failedSeedResetTarget?.(target.name, store) ?? Effect.succeed(undefined),
     });
 
   if (action === "import" && !readsStdin) {
     const count = yield* probeCount;
-    // No tables means no data to lose. A view or routine the count misses is in the recovery
-    // snapshot every import takes first. Any other output than a plain 0 asks.
     if (count.trim() !== "0") yield* rawDeps.confirm(importQuestion(target, input.dump));
   }
   if (action === "reset") yield* rawDeps.confirm(resetQuestion(target));
@@ -386,8 +390,22 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
           secrets: eagerClient.protectedEnvironment.secrets,
         };
 
+  const appDump =
+    seedSource === undefined || eagerClient === undefined
+      ? undefined
+      : yield* prepareAppSeedDump(rawDeps, seedSource, eagerClient.session);
+  const dumpSource =
+    appDump !== undefined
+      ? { source: appDump.dump }
+      : readsDump
+        ? {
+            file: dump.path,
+            completeness: dumpCompleteness(target.family),
+            ...(dump.stdio?._tag === "stdin" ? { stdin: dump.stdio.stream } : {}),
+          }
+        : undefined;
   const dumpTarget =
-    readsDump &&
+    dumpSource !== undefined &&
     eagerClient !== undefined &&
     clientIo !== undefined &&
     (target.family === "mysql" || target.family === "mariadb")
@@ -395,19 +413,16 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
           Effect.provideService(SqlEnvironmentSession, eagerClient.session),
         )
       : undefined;
-  // The whole dump is read (stdin, decompression, completeness, digest) after confirmation and
-  // before the recovery snapshot, so a bad dump fails without touching the database.
+  // Read and verify the whole dump before a recovery snapshot or seed claim.
   const prepared =
-    readsDump && eagerClient !== undefined && clientIo !== undefined
+    dumpSource !== undefined && eagerClient !== undefined && clientIo !== undefined
       ? yield* prepareServiceDump(recoveryDeps, {
-          file: dump.path,
-          completeness: dumpCompleteness(target.family),
+          ...dumpSource,
           adjuster: dumpAdjuster(target.family, dumpTarget),
-          to: yield* importTarget(clientIo).pipe(
+          to: yield* importTarget({ ...clientIo, sourceDatabase: appDump?.database }).pipe(
             Effect.provideService(SqlEnvironmentSession, eagerClient.session),
           ),
-          ...(dump.stdio?._tag === "stdin" ? { stdin: dump.stdio.stream } : {}),
-        }).pipe(Effect.provideService(SqlEnvironmentSession, eagerClient.session))
+        })
       : undefined;
   if (prepared !== undefined) yield* warnAboutDump(rawDeps.publish, target.name, prepared);
   let snapshotId: string | undefined;
@@ -656,13 +671,11 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
       if (eagerClient === undefined || clientIo === undefined)
         return yield* Effect.die("Seed client runtime was not prepared.");
       const source =
-        seedSource !== undefined
-          ? { kind: "app" as const, app: seedSource }
-          : restoreSource !== undefined
-            ? { kind: "snapshot" as const, snapshot: restoreSource }
-            : prepared === undefined
-              ? undefined
-              : { kind: "dump" as const, prepared: prepared.transfer };
+        restoreSource !== undefined
+          ? { kind: "snapshot" as const, snapshot: restoreSource }
+          : prepared === undefined
+            ? undefined
+            : { kind: "dump" as const, prepared: prepared.transfer };
       if (source === undefined) return yield* Effect.die("Seed source was not prepared.");
       transfer = yield* withPhysicalVolumeLock({
         deps: recoveryDeps,
@@ -718,7 +731,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
     service: target.name,
     family: target.family,
     steps,
-    redactionTokens: [...redactionTokens, ...(seedSource?.redactionTokens ?? [])],
+    redactionTokens: [...redactionTokens, ...(appDump?.tokens() ?? [])],
     ...(dump === undefined ? {} : { file: dump.path }),
     ...(snapshotId === undefined ? {} : { snapshotId }),
     ...(nextStep === undefined ? {} : { nextStep }),

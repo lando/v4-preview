@@ -91,37 +91,82 @@ export const typedInitAnswers = (
     }),
   );
 
+const synthesizeOptionPrompt = (
+  name: string,
+  descriptor: RecipeOptionType,
+  value: unknown,
+): RecipePrompt | undefined => {
+  let type: RecipePrompt["type"];
+  switch (descriptor.kind) {
+    case "boolean":
+      type = "confirm";
+      break;
+    case "number":
+      type = "number";
+      break;
+    case "enum":
+      type = "select";
+      break;
+    case "array":
+    case "string":
+      type = "text";
+      break;
+    case "optional":
+      return undefined;
+    default:
+      descriptor satisfies never;
+      return undefined;
+  }
+  return {
+    name,
+    type,
+    message: name,
+    ...(value === undefined
+      ? {}
+      : { default: Array.isArray(value) ? JSON.stringify(value) : (value as string | number | boolean) }),
+    ...(descriptor.kind === "enum" ? { choices: descriptor.values } : {}),
+  };
+};
+
 export const initOptionPrompts = (manifest: RecipeManifest): readonly RecipePrompt[] => {
-  const prompts = [...(manifest.prompts ?? [])];
-  for (const [name, descriptor] of Object.entries(manifest.snapshot?.optionTypes ?? {})) {
-    if (prompts.some((prompt) => prompt.name === name) || descriptor.kind === "optional") continue;
-    const value = manifest.snapshot?.defaults[name];
-    let type: RecipePrompt["type"];
-    switch (descriptor.kind) {
-      case "boolean":
-        type = "confirm";
-        break;
-      case "number":
-        type = "number";
-        break;
-      case "enum":
-        type = "select";
-        break;
-      case "array":
-      case "string":
-        type = "text";
-        break;
-      default:
-        descriptor satisfies never;
-        continue;
+  const authored = manifest.prompts ?? [];
+  const authoredByName = new Map(authored.map((prompt) => [prompt.name, prompt]));
+  const optionEntries = Object.entries(manifest.snapshot?.optionTypes ?? {});
+  const optionNames = new Set(optionEntries.map(([name]) => name));
+  const emitted = new Set<string>();
+  const prompts: RecipePrompt[] = [];
+  let authoredCursor = 0;
+  const flushLeadingNonOptionPrompts = (): void => {
+    while (authoredCursor < authored.length) {
+      const candidate = authored[authoredCursor];
+      if (candidate === undefined || optionNames.has(candidate.name)) break;
+      if (!emitted.has(candidate.name)) {
+        prompts.push(candidate);
+        emitted.add(candidate.name);
+      }
+      authoredCursor += 1;
     }
-    prompts.push({
-      name,
-      type,
-      message: name,
-      ...(value === undefined ? {} : { default: Array.isArray(value) ? JSON.stringify(value) : value }),
-      ...(descriptor.kind === "enum" ? { choices: descriptor.values } : {}),
-    });
+  };
+  for (const [name, descriptor] of optionEntries) {
+    flushLeadingNonOptionPrompts();
+    const existing = authoredByName.get(name);
+    if (existing !== undefined) {
+      prompts.push(existing);
+      emitted.add(name);
+      if (authored[authoredCursor]?.name === name) authoredCursor += 1;
+      continue;
+    }
+    const synthesized = synthesizeOptionPrompt(name, descriptor, manifest.snapshot?.defaults[name]);
+    if (synthesized !== undefined) {
+      prompts.push(synthesized);
+      emitted.add(name);
+    }
+  }
+  for (const prompt of authored) {
+    if (!emitted.has(prompt.name)) {
+      prompts.push(prompt);
+      emitted.add(prompt.name);
+    }
   }
   return prompts;
 };

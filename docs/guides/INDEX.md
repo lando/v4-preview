@@ -170,16 +170,22 @@ End-to-end tutorials that exercise several capabilities at once.
 | PRD | User Story | Feature | Guide Path | Status |
 |---|---|---|---|---|
 | - | - | everyday app lifecycle (start / inspect / exec / restart / destroy) | `docs/guides/tutorial/app-lifecycle.mdx` | Shipped |
-| - | - | Node + Postgres app scaffolded from a recipe | `docs/guides/node-postgres.mdx` | Shipped |
+| - | - | Create and run a Node + Postgres app | `docs/guides/node-postgres.mdx` | Shipped |
 | - | - | port a Compose service block and remediate rejected keys | `docs/guides/config/compose-service-block.mdx` | Shipped |
 | - | - | share tooling fragments through `includes:` with `kind: tooling` | `docs/guides/tooling/tooling-includes.mdx` | Shipped |
+
+## Bundled template guides
+
+| Template | Starter | Guide Path | Status |
+|---|---|---|---|
+| `node-postgres` | Node.js and PostgreSQL | `templates/node-postgres/README.mdx` | Shipped |
 
 ## Recipe stacks (executable recipe READMEs, no PRD mapping)
 
 Each bundled application-stack recipe ships an executable `recipes/<id>/README.mdx`
-guide that scaffolds the stack with `lando init --recipe <id>`, starts it, and tears
-it down. These run on the same `provider: test` scenario harness; their paths are
-outside `docs/guides/` so they are not gate-validated here.
+guide for configuring and running the stack. Guides use `lando create` when a
+bundled starter provides the new-project path and `lando init` to configure a
+project through its recipe.
 
 | Recipe | Stack | Guide Path | Status |
 |---|---|---|---|
@@ -371,3 +377,4 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | stream a production Drupal database into Lando, sanitize it, check custom tables and mail, log in with a one-time link, and repeat it with a tooling task | `docs/guides/recipes/drupal-production-copy.mdx` | Shipped |
 | - | - | tooling flags and args that ask for a missing value on a terminal | `docs/guides/tooling/flags-and-args.mdx` | Shipped |
 | - | - | deploy PHP apps with Deployer v8, local sshd rehearsal, atomic releases, and rollback | `docs/guides/tooling/php-deployer.mdx` | Shipped |
+| - | - | Storybook in its own Node service beside a Next.js app, with its own route and a static build | `docs/guides/services/node-storybook.mdx` | Shipped |

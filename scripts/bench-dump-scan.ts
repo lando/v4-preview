@@ -2,15 +2,16 @@
 /**
  * Database dump scan benchmark.
  *
- * Streams a generated multi-gigabyte `mysqldump` file through the import adjuster into the
+ * Streams a generated multi-gigabyte `mysqldump` file through the adjusted import pipeline into the
  * same private stage `db:import` uses, and reports throughput, CPU time, and peak memory. Three
  * dumps cover the shapes that cost most: `rows` (extended INSERTs), `escapes` (every value full of
  * escapes and quotes), and `short` (one small INSERT per row). Each ends with a table whose
  * collation has to change, so a scan that gives up early shows as `rewrites: 0`.
  *
- * `--repo <path>` loads the adjuster from another checkout to compare revisions, and `--no-scan`
- * stages the same bytes without an adjuster, which is the ceiling. Numbers are for reading, not a
- * gate: they depend on the disk under `--dir`.
+ * `--repo <path>` measures the generated dumps with that checkout's own `scripts/bench-dump-scan.ts`.
+ * The checkout must contain the benchmark and have its dependencies installed. `--no-scan` stages
+ * the same bytes directly, which is the ceiling. Numbers are for reading, not a gate:
+ * they depend on the disk under `--dir`.
  *
  *   bun run bench:dump-scan -- --size-gb 2 [--repo <path>] [--no-scan] [--dir <path>]
  */
@@ -20,6 +21,10 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { stageVerifiedStream } from "@lando/data-mover/staged-stream";
 import { Effect, Stream } from "effect";
+import { makeMysqlDumpAdjuster } from "../plugins/sql/src/dump-adjustments.ts";
+import { adjustDumpStream } from "../plugins/sql/src/dump-file.ts";
+import { dumpCompleteness } from "../plugins/sql/src/families.ts";
+import { parseMysqlServer } from "../plugins/sql/src/mysql-collations.ts";
 
 const MIB = 1024 * 1024;
 const SOURCE = "utf8mb4_0900_ai_ci";
@@ -72,17 +77,8 @@ const writeDump = async (path: string, shape: Shape, sizeBytes: number): Promise
   }
 };
 
-const measure = async (path: string, stagingDir: string, repo: string, scan: boolean) => {
-  const source = join(resolve(repo), "plugins/sql/src");
-  const { makeMysqlDumpAdjuster, adjustDumpStream }: typeof import("../plugins/sql/src/dump-adjustments.ts") =
-    await import(join(source, "dump-adjustments.ts"));
-  // Each revision reads the answer itself, because the description's shape is its own business.
-  const collations = join(source, "mysql-collations.ts");
-  const server = (await Bun.file(collations).exists())
-    ? (
-        (await import(collations)) as typeof import("../plugins/sql/src/mysql-collations.ts")
-      ).parseMysqlServer(SERVER_ANSWER)
-    : undefined;
+const measure = async (path: string, stagingDir: string, scan: boolean) => {
+  const server = parseMysqlServer(SERVER_ANSWER);
   const adjuster = scan
     ? makeMysqlDumpAdjuster(
         "mariadb",
@@ -91,13 +87,24 @@ const measure = async (path: string, stagingDir: string, repo: string, scan: boo
     : undefined;
   const { size } = await stat(path);
   const dump = Bun.file(path).stream();
-  const body = adjuster === undefined ? dump : dump.pipeThrough(adjustDumpStream(adjuster));
+  const stream = Stream.fromReadableStream({ evaluate: () => dump, onError: (cause) => cause });
+  const body =
+    adjuster === undefined
+      ? stream
+      : adjustDumpStream(stream, adjuster, {
+          label: path,
+          rule: dumpCompleteness("mariadb"),
+          remediation: {
+            empty: "Generate a new benchmark dump.",
+            truncated: "Generate a new benchmark dump.",
+          },
+        });
   const cpu = process.cpuUsage();
   const started = performance.now();
   await Effect.runPromise(
     Effect.scoped(
       stageVerifiedStream({
-        body: Stream.fromReadableStream({ evaluate: () => body, onError: (cause) => cause }),
+        body,
         transferStagingDir: stagingDir,
         prefix: "bench",
         privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
@@ -128,20 +135,19 @@ const { values: options } = parseArgs({
 });
 
 if (options.measure === undefined) {
-  const directory = await mkdtemp(join(options.dir, "lando-dump-scan-"));
+  const repo = resolve(options.repo);
+  const benchmark = join(repo, "scripts", "bench-dump-scan.ts");
+  if (!(await Bun.file(benchmark).exists())) {
+    throw new Error(`Missing benchmark at ${benchmark}. --repo must point to a checkout containing it.`);
+  }
+  const directory = await mkdtemp(resolve(options.dir, "lando-dump-scan-"));
   try {
     for (const shape of shapes) {
       const path = join(directory, `${shape}.sql`);
       await writeDump(path, shape, Number(options["size-gb"]) * 1024 * MIB);
       const child = Bun.spawnSync(
-        [
-          process.execPath,
-          import.meta.path,
-          `--measure=${path}`,
-          `--repo=${options.repo}`,
-          ...(options["no-scan"] ? ["--no-scan"] : []),
-        ],
-        { stderr: "inherit" },
+        [process.execPath, benchmark, `--measure=${path}`, ...(options["no-scan"] ? ["--no-scan"] : [])],
+        { cwd: repo, stderr: "inherit" },
       );
       if (!child.success) throw new Error(`Measuring ${shape} failed.`);
       console.log(JSON.stringify({ dump: shape, ...JSON.parse(child.stdout.toString()) }));
@@ -152,5 +158,5 @@ if (options.measure === undefined) {
   }
 } else {
   const stagingDir = `${options.measure}-stage`;
-  console.log(JSON.stringify(await measure(options.measure, stagingDir, options.repo, !options["no-scan"])));
+  console.log(JSON.stringify(await measure(options.measure, stagingDir, !options["no-scan"])));
 }

@@ -256,3 +256,310 @@ test("a late sibling TypeScript Landofile blocks static publication", async () =
   expect(await Bun.file(join(f.appRoot, ".lando.ts")).text()).toBe("competitor");
   expect(await Bun.file(join(f.appRoot, ".lando.yml")).exists()).toBe(false);
 });
+
+test("prepareRecipeInit promotes excluded defaults and rejects explicitly supplied excluded choices", async () => {
+  const f = await fixture();
+  const compiled = await compileTestSource(
+    {
+      ...testSource,
+      options: {
+        drupal: {
+          type: { kind: "enum", values: ["11", "12"] },
+          default: "11",
+          prompt: { message: "Drupal" },
+        },
+        php: {
+          type: { kind: "enum", values: ["8.4", "8.5", "8.6"] },
+          default: "8.4",
+          constraints: [
+            {
+              when: '{{ eq(options.drupal, "12") }}',
+              exclude: ["8.4"],
+              message: "Drupal 12 needs PHP 8.5 or newer.",
+            },
+          ],
+          prompt: { message: "PHP" },
+        },
+      },
+      config: { services: { appserver: { type: "php:{{ recipe.php }}" } } },
+    },
+    f.sourceRoot,
+  );
+  const loader = plugin.configTranslators?.get("lando4");
+  if (loader === undefined) throw new Error("Missing encoder");
+  const encoder = await loader();
+
+  const promoted = await Effect.runPromise(
+    prepareRecipeInit({
+      compiled,
+      appRoot: f.appRoot,
+      appName: "prepared",
+      answers: { drupal: "12" },
+      encoder,
+    }),
+  );
+  expect(promoted).toMatchObject({ status: "ready", answers: { drupal: "12", php: "8.5" } });
+
+  const rejected = await Effect.runPromise(
+    Effect.result(
+      prepareRecipeInit({
+        compiled,
+        appRoot: f.appRoot,
+        appName: "prepared",
+        answers: { drupal: "12", php: "8.4" },
+        encoder,
+      }),
+    ),
+  );
+  expect(Result.isFailure(rejected) && rejected.failure).toMatchObject({
+    _tag: "RecipeInitBlockedError",
+    stage: "validate",
+  });
+});
+
+test("prepareRecipeInit blocks when combined constraints exclude every choice", async () => {
+  const f = await fixture();
+  const compiled = await compileTestSource(
+    {
+      ...testSource,
+      options: {
+        mode: {
+          type: { kind: "enum", values: ["a", "b"] },
+          default: "a",
+          prompt: { message: "Mode" },
+        },
+        target: {
+          type: { kind: "enum", values: ["x", "y"] },
+          default: "x",
+          constraints: [
+            { when: '{{ eq(options.mode, "b") }}', exclude: ["x"] },
+            { when: '{{ eq(options.mode, "b") }}', exclude: ["y"] },
+          ],
+          prompt: { message: "Target" },
+        },
+      },
+      config: { "x-target": "{{ recipe.target }}" },
+    },
+    f.sourceRoot,
+  );
+  const loader = plugin.configTranslators?.get("lando4");
+  if (loader === undefined) throw new Error("Missing encoder");
+  const encoder = await loader();
+
+  const blocked = await Effect.runPromise(
+    Effect.result(
+      prepareRecipeInit({
+        compiled,
+        appRoot: f.appRoot,
+        appName: "prepared",
+        answers: { mode: "b" },
+        encoder,
+      }),
+    ),
+  );
+  expect(Result.isFailure(blocked) && blocked.failure).toMatchObject({
+    _tag: "RecipeInitBlockedError",
+    stage: "validate",
+  });
+});
+
+test("prepareRecipeInit blocks an omitted optional option whose combined constraints leave zero choices", async () => {
+  const f = await fixture();
+  const compiled = await compileTestSource(
+    {
+      ...testSource,
+      options: {
+        mode: {
+          type: { kind: "enum", values: ["a", "b"] },
+          default: "a",
+          prompt: { message: "Mode" },
+        },
+        target: {
+          type: { kind: "optional", inner: { kind: "enum", values: ["x", "y"] } },
+          constraints: [
+            { when: '{{ eq(options.mode, "b") }}', exclude: ["x"] },
+            { when: '{{ eq(options.mode, "b") }}', exclude: ["y"] },
+          ],
+          prompt: { message: "Target" },
+        },
+      },
+      config: { "x-mode": "{{ recipe.mode }}" },
+    },
+    f.sourceRoot,
+  );
+  const loader = plugin.configTranslators?.get("lando4");
+  if (loader === undefined) throw new Error("Missing encoder");
+  const encoder = await loader();
+
+  const blocked = await Effect.runPromise(
+    Effect.result(
+      prepareRecipeInit({
+        compiled,
+        appRoot: f.appRoot,
+        appName: "prepared",
+        answers: { mode: "b" },
+        encoder,
+      }),
+    ),
+  );
+  expect(Result.isFailure(blocked) && blocked.failure).toMatchObject({
+    _tag: "RecipeInitBlockedError",
+    stage: "validate",
+  });
+});
+
+test("prepareRecipeInit omits an optional multiselect and requests input for a required multiselect when minItems drops the default", async () => {
+  const f = await fixture();
+  const loader = plugin.configTranslators?.get("lando4");
+  if (loader === undefined) throw new Error("Missing encoder");
+  const encoder = await loader();
+
+  const optionalCompiled = await compileTestSource(
+    {
+      ...testSource,
+      options: {
+        mode: {
+          type: { kind: "enum", values: ["all", "strict"] },
+          default: "all",
+          prompt: { message: "Mode" },
+        },
+        tags: {
+          type: {
+            kind: "optional",
+            inner: { kind: "array", items: { kind: "enum", values: ["a", "b", "c"] }, minItems: 2 },
+          },
+          default: ["a", "b"],
+          constraints: [{ when: '{{ eq(options.mode, "strict") }}', exclude: ["a"] }],
+          prompt: { message: "Tags" },
+        },
+      },
+      config: { "x-mode": "{{ recipe.mode }}" },
+    },
+    f.sourceRoot,
+  );
+  const optionalPrepared = await Effect.runPromise(
+    prepareRecipeInit({
+      compiled: optionalCompiled,
+      appRoot: f.appRoot,
+      appName: "prepared",
+      answers: { mode: "strict" },
+      encoder,
+    }),
+  );
+  expect(optionalPrepared).toMatchObject({ status: "ready", answers: { mode: "strict" } });
+
+  const requiredCompiled = await compileTestSource(
+    {
+      ...testSource,
+      options: {
+        mode: {
+          type: { kind: "enum", values: ["all", "strict"] },
+          default: "all",
+          prompt: { message: "Mode" },
+        },
+        tags: {
+          type: { kind: "array", items: { kind: "enum", values: ["a", "b", "c"] }, minItems: 2 },
+          default: ["a", "b"],
+          constraints: [{ when: '{{ eq(options.mode, "strict") }}', exclude: ["a"] }],
+          prompt: { message: "Tags" },
+        },
+      },
+      config: { "x-mode": "{{ recipe.mode }}" },
+    },
+    f.sourceRoot,
+  );
+  const requiredPrepared = await Effect.runPromise(
+    prepareRecipeInit({
+      compiled: requiredCompiled,
+      appRoot: f.appRoot,
+      appName: "prepared",
+      answers: { mode: "strict" },
+      encoder,
+    }),
+  );
+  expect(requiredPrepared).toEqual({ status: "requires-input", missing: ["tags"], conflicts: [] });
+});
+
+test("prepareRecipeInit blocks when a constraint condition resolves to a non-boolean value at runtime", async () => {
+  const f = await fixture();
+  const compiled = await compileTestSource(
+    {
+      ...testSource,
+      options: {
+        raw: { type: { kind: "string" }, default: '{"flag":"not-bool"}', prompt: { message: "Raw" } },
+        choice: {
+          type: { kind: "enum", values: ["a", "b"] },
+          default: "a",
+          constraints: [{ when: "{{ get(fromJson(options.raw), 'flag') }}", exclude: ["a"] }],
+          prompt: { message: "Choice" },
+        },
+      },
+      config: { "x-choice": "{{ recipe.choice }}" },
+    },
+    f.sourceRoot,
+  );
+  const loader = plugin.configTranslators?.get("lando4");
+  if (loader === undefined) throw new Error("Missing encoder");
+  const encoder = await loader();
+
+  const blocked = await Effect.runPromise(
+    Effect.result(
+      prepareRecipeInit({
+        compiled,
+        appRoot: f.appRoot,
+        appName: "prepared",
+        answers: {},
+        encoder,
+      }),
+    ),
+  );
+  expect(Result.isFailure(blocked) && blocked.failure).toMatchObject({
+    _tag: "RecipeInitBlockedError",
+    stage: "validate",
+  });
+});
+
+test("prepareRecipeInit returns requires-input when a chained constraint transitively depends on a missing required option", async () => {
+  const f = await fixture();
+  const compiled = await compileTestSource(
+    {
+      ...testSource,
+      options: {
+        tier: {
+          type: { kind: "enum", values: ["standard", "next"] },
+          prompt: { message: "Tier" },
+        },
+        php: {
+          type: { kind: "enum", values: ["8.4", "8.5"] },
+          default: "8.4",
+          constraints: [{ when: '{{ eq(options.tier, "next") }}', exclude: ["8.4"] }],
+          prompt: { message: "PHP" },
+        },
+        composer: {
+          type: { kind: "enum", values: ["2", "2.7.7"] },
+          default: "2",
+          constraints: [{ when: '{{ eq(options.php, "8.5") }}', exclude: ["2.7.7"] }],
+          prompt: { message: "Composer" },
+        },
+      },
+      config: {
+        services: { appserver: { type: "php:{{ recipe.php }}", composer: "{{ recipe.composer }}" } },
+      },
+    },
+    f.sourceRoot,
+  );
+  const loader = plugin.configTranslators?.get("lando4");
+  if (loader === undefined) throw new Error("Missing encoder");
+  const encoder = await loader();
+
+  const missing = await Effect.runPromise(
+    prepareRecipeInit({
+      compiled,
+      appRoot: f.appRoot,
+      appName: "prepared",
+      answers: {},
+      encoder,
+    }),
+  );
+  expect(missing).toEqual({ status: "requires-input", missing: ["tier"], conflicts: [] });
+});

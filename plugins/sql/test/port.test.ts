@@ -32,15 +32,16 @@ for (const family of ["mysql", "mariadb", "postgres", "mongodb"] as const) {
       Effect.scoped(executeDbCommand(harness.deps, { action: "seed", fromApp: "shop" })),
     );
     expect(result.seedStatus).toBe("seeded");
+    const sourceRead = harness.reads()[0];
     const transfer = harness.transfers()[0];
-    if (transfer?.from._tag !== "serviceCmd" || transfer.to._tag !== "serviceCmd")
-      throw new Error("expected command transfer");
+    if (sourceRead?._tag !== "serviceCmd" || transfer?.to._tag !== "serviceCmd")
+      throw new Error("expected database command endpoints");
     if (family === "mongodb") {
-      expect(transfer.from.env?.MONGO_URI).toContain("127.0.0.1:43210/");
+      expect(sourceRead.env?.MONGO_URI).toContain("127.0.0.1:43210/");
       expect(transfer.to.env?.MONGO_URI).toContain("127.0.0.1:43211/");
       for (const exec of harness.execs()) expect(exec.env?.MONGO_URI).toContain("127.0.0.1:43211/");
     } else {
-      expect(transfer.from.command).toContain("43210");
+      expect(sourceRead.command).toContain("43210");
       expect(transfer.to.command).toContain("43211");
       expect(harness.execs().length).toBeGreaterThan(0);
       for (const exec of harness.execs()) expect(exec.command).toContain("43211");

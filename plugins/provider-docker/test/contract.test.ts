@@ -26,7 +26,9 @@ import {
   volumeArchiveFakeStart,
   volumeArchiveFakeStdin,
 } from "@lando/container-runtime/testing/volume-archive-fake";
+import { logsAppForTarget } from "@lando/engine/operations/logs";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
+import { outputRegisteredTestProvider } from "@lando/engine/testing/output-provider";
 import { makeTestStateStore, withTestVolumeLocks } from "@lando/engine/testing/state-store";
 import {
   type DockerApiClient,
@@ -47,17 +49,19 @@ import {
   type ServicePlan,
   appIdentityKey,
 } from "@lando/sdk/schema";
-import { RuntimeProvider } from "@lando/sdk/services";
+import { RuntimeProvider, RuntimeProviderRegistry } from "@lando/sdk/services";
 import {
   makeExecutableAppPlanFixture,
   makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
   runProviderContract,
   runProviderContractMatrix,
   runProviderDataPlaneContract,
   runProviderStartRetentionContract,
   runProviderVolumeCreationContract,
 } from "@lando/sdk/test";
-import { Cause, DateTime, Effect, Exit, Fiber, Option, Schema, Stream } from "effect";
+import { Cause, DateTime, Duration, Effect, Exit, Fiber, Option, Schema, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
 import { metadata, providerId, serviceName } from "./support/contract-plan.ts";
 import { makeProviderLayer, testPluginState } from "./support/contract-provider-layer.ts";
@@ -500,6 +504,29 @@ const makeFakeApi = () => {
   installSupervisedExecFixture(api);
   installSecretFileArchives(api);
   return { api, calls };
+};
+
+const requestCostMs = 10;
+// The provider captures the info effect at construction. Start counting only after apply.
+const installRequestTrace = (api: DockerApiClient) => {
+  const { request, stream, info } = api;
+  if (!request || !stream) throw new Error("Missing Docker transport");
+  let requests: string[] | undefined;
+  const roundTrip = ({ method, path }: DockerHttpRequest) =>
+    Effect.suspend(() => {
+      if (!requests) return Effect.void;
+      requests.push(`${method} ${path.split("?")[0]}`);
+      return TestClock.adjust(requestCostMs);
+    });
+  Object.assign(api, {
+    info: Effect.andThen(roundTrip({ method: "GET", path: "/info" }), info),
+    request: (input) => Effect.andThen(roundTrip(input), () => request(input)),
+    stream: (input) => Stream.unwrap(Effect.map(roundTrip(input), () => stream(input))),
+  } satisfies DockerApiClient);
+  return () => {
+    requests = [];
+    return requests;
+  };
 };
 
 const concatBytes = (chunks: ReadonlyArray<Uint8Array>): Uint8Array => {
@@ -1265,6 +1292,65 @@ describe("provider-docker RuntimeProvider contract", () => {
       }
     }
   });
+
+  test.each(["exec", "logs"] as const)(
+    "%s Docker request budget with output registration",
+    async (command) => {
+      const { api } = makeFakeApi();
+      const startTrace = installRequestTrace(api);
+      const provider = await Effect.runPromise(makeRuntimeProvider({ platform: "linux", dockerApi: api }));
+      const plan = makePlan();
+      await Effect.runPromise(Effect.scoped(provider.apply(plan, { reconcile: true })));
+      const registered = outputRegisteredTestProvider(provider, plan);
+
+      const expected = [
+        "GET /containers/json",
+        "GET /containers/lando-myapp--web-id/json",
+        ...(command === "exec"
+          ? [
+              "GET /containers/lando-myapp--web/json",
+              "POST /containers/lando-myapp--web-id/exec",
+              "POST /exec/lando-myapp--web-exec/start",
+              "GET /exec/lando-myapp--web-exec/json",
+            ]
+          : ["GET /containers/lando-myapp--web/logs"]),
+      ];
+      const requests = startTrace();
+      const result = await Effect.runPromiseExit(
+        Effect.gen(function* () {
+          if (command === "exec") {
+            const target = { app: appId, service: serviceName, plan };
+            return yield* registered
+              .execStream(target, { command: ["echo", "ok"] })
+              .pipe(Stream.runCollect, Effect.scoped);
+          }
+          return yield* logsAppForTarget(
+            { services: [serviceName] },
+            { plan, root: plan.root, app: { kind: "user", id: appId, root: plan.root } },
+          ).pipe(
+            Stream.runCollect,
+            Effect.provideService(
+              RuntimeProviderRegistry,
+              makeTestRuntimeProviderRegistry({ select: () => Effect.succeed(registered) }),
+            ),
+          );
+        }).pipe(Effect.timed, Effect.provide(TestClock.layer())),
+      );
+      expect(requests).toEqual(expected);
+      if (Exit.isFailure(result)) throw Cause.squash(result.cause);
+      const [duration, output] = result.value;
+      if (command === "exec") {
+        expect(output).toEqual([
+          { kind: "stdout", chunk: new TextEncoder().encode("exec-ok\n") },
+          { exitCode: 0 },
+        ]);
+      } else {
+        expect(output[0]).toMatchObject({ line: "ready" });
+      }
+      // Cumulative simulated transport cost, independent of host scheduling.
+      expect(Duration.toMillis(duration)).toBe(command === "exec" ? 60 : 30);
+    },
+  );
 
   test("covers apply, inspect, exec, logs, and destroy with a fake client", async () => {
     const fake = makeFakeApi();

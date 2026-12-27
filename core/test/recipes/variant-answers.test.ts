@@ -101,3 +101,74 @@ test("condition selectors still get a turn when there are more options than slot
   expect(plan.answers[0]?.flag255).toBe(true);
   expect(plan.truncated).toBe(true);
 });
+
+test("omits constrained-out combinations and promotes dependent defaults for single changes", () => {
+  const plan = variantAnswers(
+    {
+      optionTypes: {
+        drupal: { kind: "enum", values: ["11", "12"] },
+        php: { kind: "enum", values: ["8.3", "8.4", "8.5"] },
+        composer: { kind: "enum", values: ["2", "2.7.7"] },
+      },
+      defaults: { drupal: "11", php: "8.4", composer: "2" },
+    },
+    [],
+    [],
+    [
+      { name: "drupal", type: "select", message: "Drupal", choices: ["11", "12"], default: "11" },
+      {
+        name: "php",
+        type: "select",
+        message: "PHP",
+        choices: ["8.3", "8.4", "8.5"],
+        default: "8.4",
+        constraints: [{ when: '{{ eq(options.drupal, "12") }}', exclude: ["8.3", "8.4"] }],
+      },
+      {
+        name: "composer",
+        type: "select",
+        message: "Composer",
+        choices: ["2", "2.7.7"],
+        default: "2",
+        constraints: [{ when: '{{ eq(options.php, "8.5") }}', exclude: ["2.7.7"] }],
+      },
+    ],
+  );
+  // Valid combinations:
+  // drupal 11: php 8.3 (2, 2.7.7), php 8.4 (2 [default], 2.7.7), php 8.5 (2) => 5 (4 non-default)
+  // drupal 12: php 8.5 (2) => 1
+  expect(plan.truncated).toBe(false);
+  expect(plan.answers).toHaveLength(5);
+  expect(plan.answers).toContainEqual({ drupal: "12", php: "8.5", composer: "2" });
+  expect(plan.answers).not.toContainEqual({ drupal: "12", php: "8.4", composer: "2" });
+  expect(plan.answers).not.toContainEqual({ drupal: "11", php: "8.5", composer: "2.7.7" });
+});
+
+test("retains dead-end combinations when multiple constraints exclude every choice", () => {
+  const plan = variantAnswers(
+    {
+      optionTypes: {
+        mode: { kind: "enum", values: ["a", "b"] },
+        target: { kind: "enum", values: ["x", "y"] },
+      },
+      defaults: { mode: "a", target: "x" },
+    },
+    [],
+    [],
+    [
+      { name: "mode", type: "select", message: "Mode", choices: ["a", "b"], default: "a" },
+      {
+        name: "target",
+        type: "select",
+        message: "Target",
+        choices: ["x", "y"],
+        default: "x",
+        constraints: [
+          { when: '{{ eq(options.mode, "b") }}', exclude: ["x"] },
+          { when: '{{ eq(options.mode, "b") }}', exclude: ["y"] },
+        ],
+      },
+    ],
+  );
+  expect(plan.answers).toContainEqual({ mode: "b", target: "x" });
+});

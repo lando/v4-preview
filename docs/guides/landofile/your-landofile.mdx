@@ -192,7 +192,7 @@ the filesystem root or the 64-parent limit.
 
 ## Write maps in YAML
 
-Indent a map under its key, or write it on one line in braces. Both forms mean the same thing, and one-line maps and lists can hold each other:
+Indent a map under its key, or write it on one line in braces. Both forms mean the same thing, and one-line maps and lists can hold each other. Write top-level keys on separate lines. A file containing only `{}` and optional comments counts as an empty layer.
 
 ```yaml fixture="one-line-maps/.lando.yml"
 name: one-line-maps

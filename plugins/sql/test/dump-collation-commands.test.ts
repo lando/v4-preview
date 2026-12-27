@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { annotateFailureRole } from "@lando/sdk/command-result";
 import { DataTransferError, SqlCommandFailedError, SqlDumpIncompatibleError } from "@lando/sdk/errors";
-import { Cause, Effect, Exit, Fiber, Option, Stream } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Option, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import type { DbCommandInput, SqlCommandDeps } from "../src/command-types.ts";
 import { executeDbCommand } from "../src/execute.ts";
@@ -45,8 +45,9 @@ test.each(["import", "seed"] as const)(
           Effect.sync(() => order.push("snapshot")).pipe(
             Effect.andThen(harness.deps.snapshot(store, options)),
           ),
-        transfer: (spec) =>
-          Effect.sync(() => order.push("load")).pipe(Effect.andThen(harness.deps.transfer(spec))),
+        prepareServiceTransfer: harness.prepareWithDelivery((spec) =>
+          Effect.sync(() => order.push("load")).pipe(Effect.andThen(harness.deliver(spec))),
+        ),
       },
       action,
     );
@@ -72,8 +73,9 @@ test.each(["import", "seed"] as const)("%s says once where it stopped changing t
         Effect.sync(() => {
           if (event._tag === "message.warn") order.push(event);
         }),
-      transfer: (spec) =>
-        Effect.sync(() => order.push("load")).pipe(Effect.andThen(harness.deps.transfer(spec))),
+      prepareServiceTransfer: harness.prepareWithDelivery((spec) =>
+        Effect.sync(() => order.push("load")).pipe(Effect.andThen(harness.deliver(spec))),
+      ),
     },
     action,
   );
@@ -151,19 +153,22 @@ test("a collation query that never answers times out", async () => {
   const harness = await setup("SELECT 1;");
   const error = await Effect.runPromise(
     Effect.gen(function* () {
+      const asked = yield* Deferred.make<void>();
       const fiber = yield* Effect.forkChild(
         Effect.flip(
           executeDbCommand(
             {
               ...harness.deps,
               exec: (service, command, env) =>
-                asking(command) ? Stream.never : harness.deps.exec(service, command, env),
+                asking(command)
+                  ? Stream.fromEffect(Deferred.succeed(asked, undefined).pipe(Effect.andThen(Effect.never)))
+                  : harness.deps.exec(service, command, env),
             },
             { action: "import", file: "dump.sql" },
           ),
         ),
       );
-      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      yield* Deferred.await(asked);
       yield* TestClock.adjust("31 seconds");
       return yield* Fiber.join(fiber);
     }).pipe(Effect.provide(TestClock.layer())),
@@ -231,10 +236,10 @@ test.each([
     const exit = await run(
       {
         ...harness.deps,
-        transfer: () => {
+        prepareServiceTransfer: harness.prepareWithDelivery(() => {
           loads += 1;
           return Effect.fail(loadError({ stderrTail }));
-        },
+        }),
       },
       "import",
     );
@@ -257,7 +262,13 @@ test.each([
 test("db:seed names the collation to write instead, like db:import", async () => {
   const harness = await setup("SELECT 1;");
   const stderrTail = REJECTED.replace("utf8mb4_ja_0900_as_cs", "utf8mb4_0900_as_cs");
-  const exit = await run({ ...harness.deps, transfer: () => Effect.fail(loadError({ stderrTail })) }, "seed");
+  const exit = await run(
+    {
+      ...harness.deps,
+      prepareServiceTransfer: harness.prepareWithDelivery(() => Effect.fail(loadError({ stderrTail }))),
+    },
+    "seed",
+  );
   expect(failureOf(exit)).toMatchObject({
     _tag: "SqlDumpIncompatibleError",
     remediation: expect.stringContaining("Write utf8mb4_uca1400_nopad_as_cs instead of utf8mb4_0900_as_cs"),
@@ -271,9 +282,9 @@ test.each([
   ["ERROR 2013 (HY000) at line 38: Lost connection to MySQL server during query\n"],
 ])("names max_allowed_packet when the server drops a load: %j", async (stderrTail) => {
   const harness = await setup("SELECT 1;");
-  const transfer = () => Effect.fail(loadError({ stderrTail }));
+  const prepareServiceTransfer = harness.prepareWithDelivery(() => Effect.fail(loadError({ stderrTail })));
   for (const action of ["import", "seed"] as const) {
-    const error = failureOf(await run({ ...harness.deps, transfer }, action));
+    const error = failureOf(await run({ ...harness.deps, prepareServiceTransfer }, action));
     if (!(error instanceof DataTransferError)) throw new Error("expected a transfer failure");
     expect(error).toMatchObject({ operation: "exec", reason: "exit", exitCode: 1, stderrTail });
     expect(error.message).toContain("max_allowed_packet");
@@ -311,7 +322,13 @@ test.each([
   ["another step", loadError({ operation: "copyToService" })],
 ])("%s stays a transfer failure", async (_label, failure) => {
   const harness = await setup("SELECT 1;");
-  const exit = await run({ ...harness.deps, transfer: () => Effect.fail(failure) }, "import");
+  const exit = await run(
+    {
+      ...harness.deps,
+      prepareServiceTransfer: harness.prepareWithDelivery(() => Effect.fail(failure)),
+    },
+    "import",
+  );
   const error = failureOf(exit);
   expect(error).toBeInstanceOf(DataTransferError);
   expect(error).toMatchObject({ remediation: expect.not.stringContaining("max_allowed_packet") });
@@ -320,6 +337,12 @@ test.each([
 test("a cleanup failure that names a collation stays a transfer failure", async () => {
   const harness = await setup("SELECT 1;");
   const cleanup = annotateFailureRole(Cause.fail(loadError()), "cleanup");
-  const exit = await run({ ...harness.deps, transfer: () => Effect.failCause(cleanup) }, "import");
+  const exit = await run(
+    {
+      ...harness.deps,
+      prepareServiceTransfer: harness.prepareWithDelivery(() => Effect.failCause(cleanup)),
+    },
+    "import",
+  );
   expect(failureOf(exit)).toBeInstanceOf(DataTransferError);
 });

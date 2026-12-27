@@ -1029,7 +1029,8 @@ test.each(["wordpress", "lemp"])(
 test.each(["wordpress", "lemp"])(
   "turns a pinned Composer off when a later layer asks for it in %s",
   async (recipe) => {
-    const { outputs } = await convertRecipe(recipe, 'config: {composer_version: "2.7.7"}\n');
+    const { outputs } = await convertRecipe(recipe, 'config: {php: "8.4", composer_version: "2.7.7"}\n');
+    expect(outputs[0]?.fragment).toHaveProperty("services.appserver.composer.version", "2.7.7");
     const result = await convertOverlay("config: {composer_version: false}\n", [
       { layerId: "canonical", fragment: outputs[0]?.fragment },
     ]);
@@ -1263,6 +1264,7 @@ describe("ConfigTranslator contract — bundled lando3", () => {
 });
 
 import { serviceTypeFacts } from "@lando/service-lando";
+import { DEFAULT_PHP_VERSION } from "../../src/recipes/builtin/source-php.ts";
 import { loadLando3TranslatorPorts } from "../../src/recipes/lando3-ports.ts";
 import { emitConverted } from "../cli/lando3-corpus-fixture.ts";
 
@@ -1636,13 +1638,25 @@ test("a MEAN port an earlier file sets through PORT is kept", async () => {
 
 // Each row: the version Lando 3 ran and what the app runs now, as the note lists them.
 test.each([
-  ["lamp", { php: "8.4", database: "mysql:8.0", webroot: "." }, ["PHP 7.4 to 8.4", "MySQL 5.7 to 8.0"]],
+  [
+    "lamp",
+    { php: DEFAULT_PHP_VERSION, database: "mysql:8.0", webroot: "." },
+    [`PHP 7.4 to ${DEFAULT_PHP_VERSION}`, "MySQL 5.7 to 8.0"],
+  ],
   ["lemp", { php: "8.3", database: "mysql:8.0", webroot: "." }, ["MySQL 5.7 to 8.0"]],
   ["laravel", { php: "8.3", database: "mysql:8.0", webroot: "." }, ["MySQL 5.7 to 8.0"]],
   ["symfony", { php: "8.2", database: "mysql:8.0", webroot: "." }, ["MySQL 5.7 to 8.0"]],
-  ["wordpress", { php: "8.4", database: "mysql:8.0" }, ["PHP 7.4 to 8.4", "MySQL 5.7 to 8.0"]],
+  [
+    "wordpress",
+    { php: DEFAULT_PHP_VERSION, database: "mysql:8.0" },
+    [`PHP 7.4 to ${DEFAULT_PHP_VERSION}`, "MySQL 5.7 to 8.0"],
+  ],
   ["backdrop", { php: "8.2", database: "mariadb:11.4", webroot: "." }, ["MariaDB 10.6 to 11.4"]],
-  ["joomla", { php: "8.4", database: "mysql:8.0", webroot: "." }, ["PHP 7.4 to 8.4", "MySQL 5.7 to 8.0"]],
+  [
+    "joomla",
+    { php: DEFAULT_PHP_VERSION, database: "mysql:8.0", webroot: "." },
+    [`PHP 7.4 to ${DEFAULT_PHP_VERSION}`, "MySQL 5.7 to 8.0"],
+  ],
   ["drupal11", { php: "8.3", database: "mysql:8.0", webroot: "." }, []],
   ["mean", { node: "lts", database: "mongodb:7" }, ["Node.js 18 to 26 (lts)"]],
 ] as const)("a bare %s app keeps what Lando 3 ran, or says what changes", async (recipe, runs, changes) => {

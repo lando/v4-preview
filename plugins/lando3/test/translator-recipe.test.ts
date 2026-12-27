@@ -55,7 +55,7 @@ const wordpressApp = (
   };
 };
 const versionsNote = expect.objectContaining({
-  message: expect.stringContaining("PHP 7.4 to 8.4 and MySQL 5.7 to 8.0"),
+  message: expect.stringContaining("PHP 7.4 to 8.5 and MySQL 5.7 to 8.0"),
 });
 const infoNote = expect.objectContaining({ message: expect.stringContaining("LANDO_INFO") });
 const loginNote = expect.objectContaining({
@@ -182,7 +182,7 @@ test("a later option change preserves complete provenance in the merged recipe",
     id: "wordpress",
     version: "1.0.0",
     producer: { recipeId: "wordpress", sourceKind: "bundled" },
-    options: { php: "8.4", redis: false },
+    options: { php: "8.5", redis: false },
   });
 });
 

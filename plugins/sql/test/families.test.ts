@@ -11,6 +11,7 @@ import {
   isSqlServiceType,
   loadCommand,
   parseObservedVersion,
+  readinessCommand,
   resetCommand,
   versionCommand,
 } from "../src/families.ts";
@@ -59,7 +60,7 @@ describe("family command builders", () => {
     "uses the planned port for every %s client operation",
     (family) => {
       const expected = family === "mssql" ? "localhost,43210" : "43210";
-      for (const build of [loadCommand, countCommand, resetCommand, versionCommand]) {
+      for (const build of [loadCommand, countCommand, readinessCommand, resetCommand, versionCommand]) {
         expect(build(family, creds)).toContain(expected);
       }
     },
@@ -125,6 +126,9 @@ describe("family command builders", () => {
 
   test("mysql dump uses restore-oriented mysqldump flags without -p", () => {
     expect(dumpCommand("mysql", creds)).toEqual([
+      "sh",
+      "-c",
+      expect.any(String),
       "mysqldump",
       "-h",
       "127.0.0.1",
@@ -138,30 +142,40 @@ describe("family command builders", () => {
       "--max-allowed-packet=1G",
       "--set-gtid-purged=OFF",
       "--no-tablespaces",
+      "--skip-compact",
+      "--comments",
+      "--set-charset",
+      "--routines",
       "--",
       "appdb",
     ]);
   });
 
   test("mariadb dump uses restore-oriented dump flags without GTID", () => {
-    expect(dumpCommand("mariadb", creds)).toEqual(
-      mysqlFamilyToolArgv("mariadb", "dump", [
-        "-h",
-        "127.0.0.1",
-        "-P",
-        "43210",
-        "-u",
-        "alice",
-        "--skip-ssl-verify-server-cert",
-        "--default-character-set=utf8mb4",
-        "--single-transaction",
-        "--quick",
-        "--max-allowed-packet=1G",
-        "--no-tablespaces",
-        "--",
-        "appdb",
-      ]),
-    );
+    expect(dumpCommand("mariadb", creds)).toEqual([
+      "sh",
+      "-c",
+      expect.any(String),
+      "mariadb-dump",
+      "-h",
+      "127.0.0.1",
+      "-P",
+      "43210",
+      "-u",
+      "alice",
+      "--skip-ssl-verify-server-cert",
+      "--default-character-set=utf8mb4",
+      "--single-transaction",
+      "--quick",
+      "--max-allowed-packet=1G",
+      "--no-tablespaces",
+      "--skip-compact",
+      "--comments",
+      "--set-charset",
+      "--routines",
+      "--",
+      "appdb",
+    ]);
   });
 
   test("states the loopback TLS choice for mariadb clients only", () => {
@@ -269,9 +283,10 @@ describe("family command builders", () => {
       "appdb",
       "-N",
       "-e",
-      "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_type='BASE TABLE'",
+      expect.stringMatching(/^SELECT EXISTS .*information_schema\.tables WHERE table_schema=DATABASE\(\)/u),
     ]);
-    expect(countCommand("postgres", creds)).toEqual([
+    const postgres = countCommand("postgres", creds);
+    expect(postgres).toEqual([
       "psql",
       "-X",
       "-v",
@@ -283,8 +298,12 @@ describe("family command builders", () => {
       "-d",
       "appdb",
       "-tAc",
-      "SELECT COUNT(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S') AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_' AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d WHERE d.classid = 'pg_catalog.pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')",
+      expect.stringContaining("FROM pg_catalog.pg_class WHERE relkind IN ('r', 'p', 'v', 'm', 'f', 'S')"),
     ]);
+    const query = postgres.at(-1);
+    expect(query).toContain("pronamespace FROM pg_catalog.pg_proc");
+    expect(query).toContain("n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'");
+    expect(query).toContain("d.classid = obj.classid AND d.objid = obj.objid AND d.deptype = 'e'");
     const mongoCount = countCommand("mongodb", creds);
     expect(mongoCount).toEqual([
       "mongosh",

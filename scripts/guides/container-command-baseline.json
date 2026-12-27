@@ -289,8 +289,6 @@
     "lando psql",
     "lando psql -c 'SELECT 1'",
     "lando rails --version",
-    "lando rails db:prepare",
-    "lando rails new . --database=postgresql --force",
     "lando rails new . --database=sqlite3 --force",
     "lando rails server -b 0.0.0.0",
     "lando rake --version",

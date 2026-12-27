@@ -1,0 +1,262 @@
+---
+id: node-storybook
+provider: test
+timeout: 90000
+tags: [docs, node, nextjs, storybook, react, service]
+---
+
+# Run Storybook beside a Next.js app
+
+Run Storybook at its own `lndo.site` URL alongside your Next.js app. Both services share the app directory.
+
+You need Lando 4 with a ready provider (run [`lando setup`](../setup/provider-auto-setup.mdx) once) and network access to download packages. The default provider is `lando` (managed Podman). You don't need Node or npm on your host.
+
+Run every command on this page from the app directory on your host.
+
+## Start from your Next.js app
+
+Use these steps if your Next.js recipe app uses npm and doesn't have Storybook yet. If a teammate already added Storybook, skip to [Install packages in a fresh checkout](#install-packages-in-a-fresh-checkout).
+
+Start the app and install its packages in `web`:
+
+```sh
+lando start
+lando exec web -- npm install
+```
+
+`lando exec web` names the service explicitly. Once both `web` and `storybook` use npm, [Lando can't choose between them](./node.mdx#apps-with-more-than-one-node-service), so it no longer adds `lando npm` or `lando npx` automatically.
+
+### Or create a new app
+
+No app yet? Start in an empty directory instead. Storybook doesn't need a database, so pass `database=none` at init:
+
+```sh
+lando init --recipe nextjs --name=nextjs-storybook --answer=database=none --yes .
+lando start
+lando nextjs-scaffold
+```
+
+`--yes` skips prompts, and the trailing `.` writes `.lando.yml` into the current directory. [`lando nextjs-scaffold`](../recipes/nextjs-workflow.mdx#scaffold-nextjs-then-run-it) writes a TypeScript Next.js app into the app root and installs its packages in `web` with npm, so you can skip the install command above.
+
+## Add Storybook
+
+Run Storybook's installer inside `web`, then check the version it installed:
+
+```sh
+lando exec web -- npx --yes storybook@11.1.0 init --yes --no-dev --features docs a11y --disable-telemetry
+lando exec web -- npx storybook --version
+```
+
+The second command prints `11.1.0`. To try a newer release, change the version in the first command.
+
+- `--yes` accepts the installer's defaults.
+- `--no-dev` stops the installer from launching Storybook when it finishes. The `storybook` service you add next runs it instead.
+- `--features docs a11y` selects the docs and accessibility addons.
+- `--disable-telemetry` turns off Storybook's usage reporting for this run.
+
+The installer adds example stories and two scripts to `package.json`: `storybook` and `build-storybook`.
+
+## Add the Storybook service
+
+Save this as `storybook.yml` beside `.lando.yml`:
+
+```yaml fixture="nextjs-storybook/storybook.yml"
+services:
+  storybook:
+    type: "node:{{ recipe.node }}"
+    port: 6006
+    command: [":node-install-run", "storybook", "--host", "0.0.0.0", "--ci"]
+    readiness:
+      kind: http
+      url: http://localhost:6006/index.json
+      intervalSeconds: 2
+      retries: 60
+```
+
+- `type:` reads `recipe.node`, so Storybook uses the same Node version as `web`.
+- `port:` tells Lando where Storybook listens, 6006 in the generated `storybook` script. Lando gives the service a default URL from its name, `storybook.<app name>.lndo.site`, and sends it to that port. See [Pass `port:` to your app](./node.mdx#pass-port-to-your-app).
+- `command:` uses [`:node-install-run`](./node.mdx#install-dependencies-then-start-your-server), which installs packages and then runs the `storybook` script. The install is needed because each Node service keeps its own `node_modules` volume. `--host 0.0.0.0` lets the proxy reach Storybook, and `--ci` skips prompts and doesn't open a browser.
+- `readiness:` makes `lando start` wait until Storybook answers `/index.json`, its list of stories.
+
+Then list the file under the top-level `includes:` key in `.lando.yml`. If the key already exists, add the entry to its list and keep the others. Leave the `recipe:` block and the `web` service unchanged:
+
+```yaml
+includes:
+  - ./storybook.yml
+```
+
+[Include Landofile fragments](../landofile/includes-and-lockfile.mdx) explains how Lando merges the file into your app.
+
+Start the app again and look up its URLs:
+
+```sh
+lando start
+lando info
+```
+
+Open the `storybook` URL to see the example stories. For the new app above, it defaults to `https://storybook.nextjs-storybook.lndo.site`. Your URL uses your app's name and may include a [fallback port](../subsystems/proxy-traefik.mdx#fallback-ports) such as `:8443`.
+
+For scripts, print just the Storybook URL:
+
+```sh
+lando info --service storybook --jq '.result.services[].routes[].url'
+```
+
+## Run Next.js beside Storybook
+
+`lando start` starts the `web` container but not Next.js, so Storybook works on its own. To see the app too, run [`lando next dev`](../recipes/nextjs-workflow.mdx#scaffold-nextjs-then-run-it) in a second terminal, where it stays in the foreground, and open the `web` URL. Each dev server answers at its own URL, and both read the same source files.
+
+To restart Storybook without stopping Next.js, name the service:
+
+```sh
+lando restart -s storybook
+```
+
+## Build the static Storybook
+
+Run the build in `storybook` with `lando exec`. It writes the static site to `storybook-static/` in the app directory:
+
+```sh
+lando exec storybook -- npm run build-storybook
+lando exec storybook -- test -s storybook-static/index.json
+```
+
+The second command exits 0 when the build wrote its story list.
+
+## Install packages in a fresh checkout
+
+Commit `.lando.yml`, `storybook.yml`, and the files the installer added or changed, including `package.json`, `package-lock.json`, `.storybook/`, and `stories/`.
+
+After a fresh checkout or a volume reset, both `node_modules` volumes are empty. The `storybook` service installs its packages each time its process starts. Running `lando start` again while that process is still running doesn't repeat the install. For `web`, install packages yourself after `lando start` finishes:
+
+```sh
+lando start
+lando exec web -- npm install
+```
+
+Don't run the two installs at the same time, because both can update `package-lock.json` in the shared app directory. Then run `lando next dev` to start Next.js.
+
+## If Storybook doesn't answer
+
+- Run `lando logs -s storybook` to see whether `npm install` or `npm run storybook` failed. If the install fails, the script never runs.
+- If `storybook` exits right after you add it, check that `package.json` has the `storybook` script. Restore the missing script and run `lando restart -s storybook`.
+- If the URL returns a gateway error, check that `port:` matches the port in the `storybook` script.
+
+## Tear down
+
+`lando destroy --keep-data` removes the app's containers and networks. It asks before it runs. Your source files and the app's named volumes stay.
+
+```sh
+lando destroy --keep-data
+```
+
+Without `--keep-data`, Lando also deletes the app's volumes: the `node_modules` volumes of `web` and `storybook`, and any database the app stores in one.
+
+<Guide>
+  <Scenario id="storybook-config" render={false} reason="Included fragment on a default recipe app and its default route">
+    <Step name="init-and-include">
+      <UseFixture name="nextjs-storybook" />
+      <Run command="lando init --recipe nextjs --name=nextjs-storybook --answer=database=none --yes ." />
+      <Run command={`lando app:config:set includes '["./storybook.yml"]' --type json`} />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+      <Verify command={`lando app:config --jq '.result.landofile.services | [.web.type, .storybook.type, (.storybook.port | tostring), .storybook.readiness.url] | join(" ")'`} expect={{ stdout: "node:lts node:lts 6006 http://localhost:6006/index.json\n" }} />
+    </Step>
+    <Step name="default-route">
+      <Run command="lando start" />
+      <Verify command={`lando info --jq '[.result.services[] | select(.service == "storybook") | .routes[] | .protocol + "://" + .host + " -> " + (.endpoint.port | tostring)] | join(",")'`} expect={{ stdout: "https://storybook.nextjs-storybook.lndo.site -> 6006\n" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+  <Scenario id="storybook-follows-recipe-node" render={false} reason="The fragment follows a non-default recipe Node version">
+    <Step name="init-and-include">
+      <UseFixture name="nextjs-storybook" />
+      <Run command="lando init --recipe nextjs --name=nextjs-storybook --answer=node=22 --answer=database=none --yes ." />
+      <Run command={`lando app:config:set includes '["./storybook.yml"]' --type json`} />
+      <Verify command={`lando app:config --jq '.result.landofile.services | [.web.type, .storybook.type] | join(" ")'`} expect={{ stdout: "node:22 node:22\n" }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+  <Scenario id="storybook-beside-nextjs" layer="e2e" timeout={600000} render={false} reason="Live app, Storybook alone, a cold checkout, then Next.js beside Storybook and a static build">
+    <Step name="create-app">
+      <UseFixture name="nextjs-storybook" />
+      <Run command="lando init --recipe nextjs --name=nextjs-storybook --answer=database=none --yes ." />
+      <Run command="lando start" />
+      <Run command="lando nextjs-scaffold" />
+    </Step>
+    <Step name="add-storybook">
+      <Run command="lando exec web -- npx --yes storybook@11.1.0 init --yes --no-dev --features docs a11y --disable-telemetry" />
+      <Verify command="lando exec web -- npx storybook --version" expect={{ stdout: { regex: "11[.]1[.]0" } }} />
+    </Step>
+    <Hidden reason="Prove the installer's package.json scripts serve on port 6006 and build, read as parsed JSON">
+      <Step name="scripts">
+        <Verify command={`lando exec web -- node -p 'require("./package.json").scripts.storybook'`} expect={{ stdout: { regex: "^storybook dev\\b.*(?:-p|--port)[ =]6006\\s*$" } }} />
+        <Verify command={`lando exec web -- node -p 'require("./package.json").scripts["build-storybook"]'`} expect={{ stdout: { regex: "^storybook build\\b" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Include the page's storybook.yml from the .lando.yml that init wrote">
+      <Step name="configure">
+        <Run command={`lando app:config:set includes '["./storybook.yml"]' --type json`} />
+        <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+      </Step>
+    </Hidden>
+    <Step name="serve">
+      <Verify command={`lando start --jq '[.result.checks[] | .service + ":" + .verdict] | sort | join(",")'`} expect={{ stdout: "storybook:ready,web:expected\n" }} />
+      <Run command="lando info" />
+      <Verify command={`lando info --service storybook --jq '.result.services[].routes[].url'`} expect={{ stdout: { regex: "^https://storybook[.]nextjs-storybook[.]lndo[.]site(?::[0-9]+)?/?\\s*$" } }} />
+      <Verify command={`lando info --service web --jq '.result.services[].routes[].url'`} expect={{ stdout: { regex: "^https://nextjs-storybook[.]lndo[.]site(?::[0-9]+)?/?\\s*$" } }} />
+      <Fetch url="{{route:storybook}}/" expect={{ status: 200, body: { regex: "<title>storybook - Storybook</title>" } }} />
+      <Fetch url="{{route:storybook}}/index.json" expect={{ status: 200, body: { regex: "example-button--primary" } }} />
+      <Fetch url="{{route:storybook}}/iframe.html?id=example-button--primary&viewMode=story" expect={{ status: 200 }} />
+      <Run command="lando logs -s storybook" />
+    </Step>
+    <Hidden reason="Delete both node_modules volumes to stand in for a fresh checkout of the finished app">
+      <Step name="empty-volumes">
+        <Run command="lando destroy -y" />
+      </Step>
+    </Hidden>
+    <Step name="fresh-checkout">
+      <Verify command={`lando start --jq '[.result.checks[] | select(.service == "storybook" and .verdict == "ready") | .url][0]'`} expect={{ stdout: { regex: "^\\s*https://storybook[.]nextjs-storybook[.]lndo[.]site(?::[0-9]+)?/" } }} />
+      <Verify command="lando exec web -- test -e node_modules/.bin/next" expectExit={1} />
+      <Run command="lando exec web -- npm install" />
+    </Step>
+    <Hidden reason="lando next dev stays in the foreground, so run the same Next.js server in the background of web and print its log if it never answers">
+      <Step name="next-beside-storybook">
+        <Run command={`lando exec web -- sh -c 'nohup npm exec --no -- next dev > /tmp/next-dev.log 2>&1 < /dev/null & curl -fsS -o /dev/null --retry 30 --retry-connrefused --retry-delay 2 --max-time 30 --retry-max-time 90 http://127.0.0.1:3000/ || { cat /tmp/next-dev.log >&2; exit 1; }'`} />
+        <Fetch url="{{route:web}}/" expect={{ status: 200, body: { regex: "<div>Hello world!</div>" } }} />
+        <Fetch url="{{route:storybook}}/index.json" expect={{ status: 200, body: { regex: "example-button--primary" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Without the storybook script the selected restart fails fast and leaves Next.js serving; the original package.json is put back for the next step">
+      <Step name="storybook-script-missing">
+        <Run command="lando exec web -- cp package.json /tmp/package.json.orig" />
+        <Run command="lando exec web -- npm pkg delete scripts.storybook" />
+        <Verify command={`lando restart -s storybook --jq '.error | [._tag, .service, .reason] | join(":")'`} expectExit={1} expect={{ stdout: { regex: "^ServiceNotReadyError:storybook:not-running\\s*$" } }} />
+        <Fetch url="{{route:web}}/" expect={{ status: 200, body: { regex: "<div>Hello world!</div>" } }} />
+        <Run command="lando exec web -- cp /tmp/package.json.orig package.json" />
+      </Step>
+    </Hidden>
+    <Step name="restart-storybook">
+      <Verify command={`lando restart -s storybook --jq '[.result.servicesStarted[] | .name + ":" + .container.action] | join(",")'`} expect={{ stdout: "storybook:started\n" }} />
+      <Fetch url="{{route:web}}/" expect={{ status: 200, body: { regex: "<div>Hello world!</div>" } }} />
+      <Fetch url="{{route:storybook}}/index.json" expect={{ status: 200, body: { regex: "example-button--primary" } }} />
+    </Step>
+    <Step name="static-build">
+      <Run command="lando exec storybook -- npm run build-storybook" />
+      <Verify command="lando exec storybook -- test -s storybook-static/index.json" />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+</Guide>
+
+## Next
+
+- [Run the Next.js recipe](../recipes/nextjs-workflow.mdx) for scaffolding, the dev server, and recipe options
+- [Add Node](../services/node.mdx) for versions, `node_modules` volumes, and `:node-install-run`
+- [Make start wait for your app](../services/wait-for-your-app.mdx) for more `readiness:` options
+- [Write routes as shorthand strings](../proxy/route-shorthand.mdx) for a hostname other than the default

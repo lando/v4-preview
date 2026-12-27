@@ -151,10 +151,10 @@ A Lando 3 recipe name becomes the matching bundled Lando 4 recipe block, and any
 
 A `config` key that isn't an option of the Lando 4 recipe becomes a setting on its services, as it did in Lando 3. `webroot`, `xdebug`, and your PHP config files go to the PHP service, `database` sets the database service's `type`, `composer` lists global Composer packages for the PHP service, and `cache` adds a cache service. In Laravel and Symfony, `cache: redis` turns on the recipe's `redis` option, which also adds PHP's Redis extension. The same setting under `services` wins. A key Lando 3 ignored, or one Lando 4 can't follow, is `dropped` with the reason.
 
-Settings you left out keep what Lando 3 ran, not what a new Lando 4 app would use. `recipe: laravel` stays on PHP 8.3 and serves the app root, where `lando init` would pick PHP 8.4 and `public`. When Lando 4 doesn't have the old version, conversion stays on the same software and picks a version Lando 4 has. One `needs-review` note lists every change and names the setting to edit:
+Settings you left out keep what Lando 3 ran, not what a new Lando 4 app would use. `recipe: laravel` stays on PHP 8.3 and serves the app root, where `lando init` would pick PHP 8.5 and `public`. When Lando 4 doesn't have the old version, conversion stays on the same software and picks a version Lando 4 has. One `needs-review` note lists every change and names the setting to edit:
 
 ```text
-Lando 4 doesn't have every version this app ran in Lando 3, so these change: PHP 7.4 to 8.4 and MySQL 5.7 to 8.0.
+Lando 4 doesn't have every version this app ran in Lando 3, so these change: PHP 7.4 to 8.5 and MySQL 5.7 to 8.0.
 Next: Export the database with Lando 3 before you start this app in Lando 4. To use a different version, change recipe.options.php or recipe.options.database.
 ```
 
@@ -420,7 +420,7 @@ Converted `build` hooks run the same way where file sync accelerates the service
 
 An exact release such as `node:24.7.0` converts to the version line Lando 4 ships that contains it, here `node:24`, which tracks the newest 24.x release. The `needs-review` note tells you to check the app on that line.
 
-When a Lando 3 service names no version, Lando 3 used its plugin's default, such as `mysql` 5.7, `postgres` 10, or `node` 14. Conversion keeps that version when Lando 4 ships it. When Lando 4 doesn't, the service moves to Lando 4's own default version of the same software, such as `mysql:8.0`, `php:8.4`, or `node:lts`. One `needs-review` note lists every version that changed and the setting that picks it. Export a database from Lando 3 before you start the app in Lando 4. If your file names an image, the image decides the version, so no note mentions it.
+When a Lando 3 service names no version, Lando 3 used its plugin's default, such as `mysql` 5.7, `postgres` 10, or `node` 14. Conversion keeps that version when Lando 4 ships it. When Lando 4 doesn't, the service moves to Lando 4's own default version of the same software, such as `mysql:8.0`, `php:8.5`, or `node:lts`. One `needs-review` note lists every version that changed and the setting that picks it. Export a database from Lando 3 before you start the app in Lando 4. If your file names an image, the image decides the version, so no note mentions it.
 
 A version your file does name, such as `php:7.4`, is `unsupported` when Lando 4 doesn't ship it.
 

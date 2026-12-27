@@ -13,7 +13,7 @@ tags: [docs, cli, template, git]
 Run `lando create` without a template in a terminal to choose a bundled or reviewed Git template; Lando then asks for a new or empty folder. Run `lando create --add` to choose from the templates that support existing projects; Lando then asks which folder in your project to use. If you choose a reviewed Git template that you haven't already trusted, Lando prints a bounded summary of the planned files and asks you to choose **Cancel** (the default), **Approve once**, or **Approve and trust this revision** (the last isn't offered with `--add`).
 In a script, run `lando templates` to list available template IDs and pass one to `lando create`. The `USE` column says whether a bundled template starts a new project, adds to one you have, or does either. It shows `-` for a template from the reviewed index; run `lando templates:describe index:<name>` to find out.
 A plain ID such as `hugo` is a template bundled with Lando. An ID that starts with `index:`, such as `index:static-site`, is a reviewed Git template from Lando's index. If you mistype an ID, the error suggests a close match when there is one. Support for templates contributed by installed plugins is deferred.
-To use another index, set `sources.indexUrl` in global user configuration or pass `--index-url`, which takes precedence. Both accept credential-free HTTPS URLs.
+To use another index, set `sources.indexUrl` in global user configuration or pass `--index-url`, which takes precedence. Both accept credential-free HTTPS URLs. `lando templates` lists the index's Git templates alongside the bundled templates. It skips npm templates and recipe entries.
 For example, `lando create index:static-site my-site --dry-run` previews its files. Add `--yes` in a separate invocation for one-time approval, `--trust` to save trust for the exact source revision, or pass the digest from `--dry-run` to `--approve` to apply that exact plan.
 Approve once writes the files without saving approval. Approve and trust this revision saves the source revision for new projects at any destination. Use `lando templates:trust` to list saved approvals and `lando templates:trust --revoke <id>` to revoke one. Approvals saved by earlier releases are ignored.
 Saved trust covers new files-only projects at any destination with any answers for that exact source revision, including its runnable manifest and raw admitted source files. It does not cover another revision, another source kind or subdirectory, changed source files, or a run with `--add`.
@@ -799,6 +799,59 @@ for (const command of [
 yield* Effect.promise(async () => {
   await expect(lstat(destination)).rejects.toMatchObject({ code: "ENOENT" });
 });
+}`} />
+    </Step>
+  </Scenario>
+  <Scenario id="wrapped-recipe-constraints" render={false} reason="Templates wrapping a recipe enforce its option constraints, promoting defaults and rejecting incompatible answers">
+    <Step name="create-with-wrapped-drupal-recipe">
+      <Run runtime="library" displayCode="lando create ./drupal-starter my-site --answer drupal=12 --yes" code={`{
+const starter = join(context.testDir, "drupal-starter");
+yield* Effect.promise(() => Bun.write(join(starter, "template.yml"), [
+  "id: drupal-starter",
+  "title: Drupal Starter",
+  "description: Wraps the bundled drupal recipe.",
+  "version: 1.0.0",
+  "lando:",
+  "  recipe: drupal",
+  "",
+].join("\n")));
+const described = yield* context.runCli("lando templates:describe ./drupal-starter --format=json");
+expect(described.exitCode, described.stderr).toBe(0);
+expect(
+  JSON.parse(described.stdout).result.questions.find((q: { name: string }) => q.name === "php").constraints.length,
+).toBeGreaterThan(0);
+const rejected = yield* context.runCli("lando create ./drupal-starter bad-site --answer drupal=12 --answer php=8.4 --yes --format=json");
+expect(rejected.exitCode).toBe(1);
+expect(JSON.parse(rejected.stdout).error).toMatchObject({
+  _tag: "PromptValidationError",
+  issue: expect.stringContaining("Drupal 12 needs PHP 8.5 or newer."),
+});
+const created = yield* context.runCli("lando create ./drupal-starter good-site --answer drupal=12 --yes");
+expect(created.exitCode, created.stderr).toBe(0);
+const landofile = yield* Effect.promise(() => Bun.file(join(context.testDir, "good-site", ".lando.yml")).text());
+expect(landofile).toContain('php: "8.5"');
+const mapped = join(context.testDir, "drupal-mapped");
+yield* Effect.promise(() => Bun.write(join(mapped, "template.yml"), [
+  "id: drupal-mapped",
+  "title: Drupal Mapped",
+  "description: Maps Drupal major from a template question.",
+  "version: 1.0.0",
+  "questions:",
+  "  - name: major",
+  "    type: select",
+  "    message: Major",
+  '    choices: ["11", "12"]',
+  '    default: "12"',
+  "lando:",
+  "  recipe: drupal",
+  "  options:",
+  '    drupal: "{{ answers.major }}"',
+  "",
+].join("\n")));
+const mappedCreated = yield* context.runCli("lando create ./drupal-mapped mapped-site --yes");
+expect(mappedCreated.exitCode, mappedCreated.stderr).toBe(0);
+const mappedLandofile = yield* Effect.promise(() => Bun.file(join(context.testDir, "mapped-site", ".lando.yml")).text());
+expect(mappedLandofile).toContain('php: "8.5"');
 }`} />
     </Step>
   </Scenario>

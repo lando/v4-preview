@@ -147,6 +147,7 @@ If you are looking for a public surface or policy:
 | Authored versus resolved service credentials, `connectionUrl`, and explicit credential claims | 06 | §6.11 + §6.12.4 |
 | Catalog database credential convergence on activation, managed `lando_admin`, MySQL/MariaDB scoped test-schema grants, native-container-bound writes, `credentialChanges`, `db:creds:apply`, and observe-only doctor | 05 + 06 + 08 + 11 | §5.3 + §6.12.4 + §6.15 + §8.3.1 + §10.7 + §10.9.1 |
 | Credential-free catalog database liveness probes and SQL Server stock process/health | 06 | §6.7 + §6.12.1 |
+| SQL helpers: `db:import` confirmation, `db:seed` eligibility, database emptiness checks, and logical dumps | 11 | §10.7 |
 | MySQL and MariaDB client environment: `MYSQL_PWD` projection and the UTF-8 client default (`--default-character-set=utf8mb4`) | 06 | §6.12.4 |
 | Default database name, system-database refusal, `service.system-database`, remembered convergence failures, and `LANDO_DATABASE_CREDENTIAL_RETRY_NOT_RECORDED` | 06 + 07 + 08 + 11 + 12 | §6.12.4 + §7.8 + §8.2.1 + §8.11.1 + §10.7 + §12.4 + §12.7.2 |
 | `DatabaseCredentialConvergence` SDK port and `UserAppResolver` | 03 + 09 + 10 | §3.2 + §3.4 + §9.2 + §16.3 |
@@ -248,7 +249,7 @@ If you are looking for a public surface or policy:
 | Strict load failures versus per-task normalization errors, unavailable tasks, and `LANDO_TOOLING_INVALID` | 07 + 08 + 12 | §7.8 + §8.2.1 + §8.5 + §8.7 + §12.2 |
 | Shared CLI cancellation tag, signal status, and cleanup failure preservation | 08 | §8.4.1 |
 | `ToolingEngine` and compilation pipeline | 08 | §8.6 + §8.7 |
-| Recipe catalog, sources, prompts, compilation, and diagnostics | 08 | §8.8 + §8.8.3 + §8.8.6 + §8.8.14 + §8.8.15 |
+| Recipe catalog, sources, prompts, option choice constraints, compilation, and diagnostics | 08 | §8.8 + §8.8.3 + §8.8.5 + §8.8.6 + §8.8.14 + §8.8.15 |
 | Live recipe options in initialized and converted apps, ordered overlays, fresh-init equivalence, and Lando 3 translation | 07 + 08 + 13 + 14 | §7.2 + §7.4.1 + §8.8.3 + §8.8.10 + §13.1 + §15.C |
 | One-time recipe files and messages | 08 | §8.8.2 + §8.8.8 |
 | Bundled recipe stacks, tasks, web servers, cron switching, and the `redis` option, including WordPress and Bedrock | 08 | §8.8.10 |
@@ -258,7 +259,7 @@ If you are looking for a public surface or policy:
 | Drupal version table, per-major Drush and PHP policy, and recipe option parity | 08 | §8.8.16 |
 | Renderer events, capability snapshots, first paint, task trees, keymaps, and query-free notifications | 08 | §8.9 |
 | Color mode (`--color`, `LANDO_COLOR`, `color:`), host color opt-out (`NO_COLOR`, `TERM=dumb`) and force (`FORCE_COLOR`, `CLICOLOR_FORCE`) for narration, result decoration, help, hyperlinks, and container forwarding | 08 | §8.3 + §8.4.2 + §8.9 |
-| `InteractionService`, prompt schemas, and interaction errors | 08 | §8.10 |
+| `InteractionService`, prompt schemas (`PromptChoiceConstraint`), and interaction errors | 08 | §8.10 |
 | Command completion, elected-primary and child-scope failure mapping (`mapFailures`/`mapStreamCause`), human remediation deduplication, result projection, machine envelopes, early-failure output format and stream, bounded output capture, streams, closed pipes, and shared stdio descriptors | 08 + 11 | §8.3 + §8.11 + §10.14 |
 | `apps:list --prune` selection, `pruneFailures`, and partial-failure completion with a retained result | 05 + 08 | §5.5.2 + §8.2 + §8.11.1 |
 | Output routing table, JSON frame-stream events, and dropped-event warnings | 08 | §8.11.3 |
@@ -394,6 +395,7 @@ If you are looking for a public surface or policy:
 | Private-by-default tunnels (`TunnelVisibility`, owning-identity auth, `Host` pinning, sensitive-target `--allow-public` guard) | 04 + 08 + 10 + 11 + 22 | §4.2 + §8.2 + §9.5 + §10.2.2 + §24.6 |
 | Multi-store app checkpoints (`app:checkpoint:*`, `AppCheckpointInfo`, `SnapshotInfo` v5, snapshot participants) over `DataMover` | 08 + 11 + 12 + 22 | §8.2 + §10.11.3 + §12.4 + §24.7 |
 | Parallel git worktree environments (`app:worktree:*`, `runtime.worktrees`) | 08 + 09 + 22 | §8.2 + §16.3 + §24.8 |
+| Workspaces (`@lando/workspaces`, `workspace:*`): local and SSH placement, resource budgets, and recovery | companion + 01 + 10 + 11 + 22 | [`workspaces-plugin.md`](./workspaces-plugin.md) + §1.4 + §9.3 + §10.14 + §24.8 |
 | Pre-trusted verification browser (`cdp`/`bidi` endpoint), structured log queries, app-scoped `MailCaptureInspector` (`app:mail:*`), and `app:agent:setup` onboarding | 04 + 08 + 10 + 22 | §4.2 + §8.2 + §9.5 + §24.9–§24.11 |
 
 ---
@@ -428,6 +430,7 @@ Canonical owners:
 - Landofile value parse, inert `recipe` region, secret reference sites, and the authored-value decision: `parseLandofileValueEither` on `@lando/sdk/expressions`, `inertLandofilePath`, `SECRET_BINDING_SITES`, and `SECRET_LOWERED_COMMAND_SITES` on `@lando/sdk/landofile`, and `decideAuthoredValue`, `secretCommandBinding`, and the secret reference advice `unsupportedSecretReference` on `@lando/sdk/landofile/execution-sites` ([§7.3.1](./07-landofile-and-config.md#731-configuration-expressions)).
 - Offline GitHub Actions alias diagnostics: [plugin plan, early offline inspection](./github-actions-plugin-plan.md#early-offline-inspection-1856).
 - Offline GitHub Actions event planning (`github-actions:plan`, `planWorkflows` and their report schema): [plugin plan, offline plan slice](./github-actions-plugin-plan.md#offline-plan-slice-1777-plan-half-1767-1769-1765-1784).
+- Workspaces commands, results, errors, peer protocol, and state: [Workspaces plugin specification](./workspaces-plugin.md), a normative companion to §24.8. Its command table sets MCP eligibility (§10.14).
 - Template step kinds and the `command` step allowlist: generated from command metadata (§23.7).
 - Acceptance checklist items: stable ids mapped to tests and public surfaces (§15, §17.9).
 - Deprecation notices: schema annotations, contract fields, manifest fields, or TSDoc tags per §18.5, merged by `DeprecationService` (§18.3) and published as `dist/schemas/deprecation-notice.json` (§18.2).

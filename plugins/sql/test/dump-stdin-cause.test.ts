@@ -3,9 +3,12 @@ import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { failureOutcomeFromCause, orDieWithRole } from "@lando/sdk/command-result";
-import { CommandStdioError } from "@lando/sdk/errors";
-import { Cause, Context, Effect, Exit, Stream } from "effect";
+import { CommandStdioError, SqlDumpIncompleteError } from "@lando/sdk/errors";
+import { Cause, Context, Effect, Exit, Fiber, Option, Stream } from "effect";
+import { makeMysqlDumpAdjuster } from "../src/dump-adjustments.ts";
 import { prepareDumpFile } from "../src/dump-file.ts";
+import { dumpCompleteness } from "../src/families.ts";
+import { readServiceDump } from "./support/prepared-dump.ts";
 
 class SourceAnnotation extends Context.Service<SourceAnnotation, string>()("sql/test/StdinAnnotation") {}
 
@@ -23,7 +26,23 @@ const prepare = (stdin: Stream.Stream<Uint8Array, CommandStdioError>, stagingDir
     stagingDir,
     stdin,
     privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
-  });
+  }).pipe(Effect.asVoid);
+
+const prepareAdjusted = (
+  stdin: Stream.Stream<Uint8Array, CommandStdioError>,
+  stagingDir = join(root, "stage"),
+) =>
+  readServiceDump(stagingDir, {
+    file: "-",
+    stdin,
+    completeness: dumpCompleteness("mysql"),
+    adjuster: makeMysqlDumpAdjuster("mysql"),
+  }).pipe(Effect.asVoid);
+
+const preparations = [
+  ["file", prepare],
+  ["adjusted", prepareAdjusted],
+] as const;
 
 const stdioFailure = () =>
   new CommandStdioError({
@@ -33,6 +52,48 @@ const stdioFailure = () =>
     reason: "read",
     remediation: "Supply the complete dump.",
   });
+
+test("interrupting active adjusted staging releases stdin and removes the partial stage", async () => {
+  const blocked = Promise.withResolvers<void>();
+  const bytes = new TextEncoder().encode("INSERT INTO t VALUES (1);\n");
+  let released = false;
+  const stdin = Stream.concat(
+    Stream.fromIterable(Array.from({ length: 8 }, () => bytes)),
+    Stream.unwrap(
+      Effect.sync(() => {
+        blocked.resolve();
+        return Stream.never;
+      }),
+    ),
+  ).pipe(
+    Stream.ensuring(
+      Effect.sync(() => {
+        released = true;
+      }),
+    ),
+  );
+
+  const fiber = Effect.runFork(prepareAdjusted(stdin));
+  try {
+    await blocked.promise;
+    expect(await readdir(join(root, "stage"))).not.toEqual([]);
+  } finally {
+    await Effect.runPromise(Fiber.interrupt(fiber));
+  }
+  expect(released).toBe(true);
+  expect(await readdir(join(root, "stage"))).toEqual([]);
+});
+
+test("adjusted staging rejects a truncated gzip dump from stdin and removes the partial stage", async () => {
+  const dump = "-- MySQL dump 10.13  Distrib 8.4.3\n--\nCREATE TABLE t (id int);\n";
+  const exit = await Effect.runPromiseExit(prepareAdjusted(Stream.make(Bun.gzipSync(dump))));
+
+  if (!Exit.isFailure(exit)) throw new Error("expected an incomplete dump failure");
+  const error = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
+  expect(error).toBeInstanceOf(SqlDumpIncompleteError);
+  expect(error).toMatchObject({ reason: "truncated", path: "stdin" });
+  expect(await readdir(join(root, "stage"))).toEqual([]);
+});
 
 for (const compression of ["none", "gzip", "zstd"] as const) {
   const payload = new TextEncoder().encode("select 1;\n".repeat(100));
@@ -89,7 +150,7 @@ for (const compression of ["none", "gzip", "zstd"] as const) {
     );
   }
 
-  test(`${compression} stdin preserves source cleanup and appends outer cleanup`, async () => {
+  test.each(preparations)(`${compression} %s stage keeps cleanup order`, async (_kind, run) => {
     const failure = stdioFailure();
     const sourceCleanup = new Error("source cleanup");
     const outerCleanup = new Error("outer cleanup");
@@ -99,7 +160,7 @@ for (const compression of ["none", "gzip", "zstd"] as const) {
 
     const exit = await Effect.runPromiseExit(
       Effect.scoped(
-        prepare(source).pipe(Effect.ensuring(Effect.die(outerCleanup).pipe(orDieWithRole("cleanup")))),
+        run(source).pipe(Effect.ensuring(Effect.die(outerCleanup).pipe(orDieWithRole("cleanup")))),
       ),
     );
 
@@ -113,7 +174,7 @@ for (const compression of ["none", "gzip", "zstd"] as const) {
     expect(await readdir(join(root, "stage"))).toEqual([]);
   });
 
-  test(`${compression} prefetched producer failure does not replace independent staging failure`, async () => {
+  test.each(preparations)(`${compression} %s stage failure beats prefetch failure`, async (_kind, run) => {
     const stagingDir = join(root, "blocked");
     await writeFile(stagingDir, "keep");
     let producerFailed = false;
@@ -127,7 +188,7 @@ for (const compression of ["none", "gzip", "zstd"] as const) {
       ),
     );
 
-    const exit = await Effect.runPromiseExit(Effect.scoped(prepare(source, stagingDir)));
+    const exit = await Effect.runPromiseExit(Effect.scoped(run(source, stagingDir)));
 
     if (!Exit.isFailure(exit)) throw new Error("expected staging failure");
     expect(producerFailed).toBe(true);

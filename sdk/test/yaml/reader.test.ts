@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, mock, test } from "bun:test";
 import {
   YamlReadError,
   type YamlReadLimits,
@@ -91,11 +91,65 @@ const problem = (text: string, limits?: YamlReadLimits) => {
   }
   throw new Error("Expected read failure");
 };
+test("an empty root flow mapping retains its span without expanding the document", () => {
+  const text = "\ufeff# local settings\r\n{ } # keep\r\n";
+  const doc = readYamlDocument(text, plain);
+  expect(doc.root.style).toBe("flow");
+  expect(text.slice(doc.root.start, doc.root.end)).toBe("{ }");
+  expect(yamlDocumentValue(doc)).toEqual({});
+});
+test("a populated flow mapping at the root reports the opener without authored content", () => {
+  expect(problem('# header\n{name: "private # value"} # trailing')).toEqual({
+    code: "flow",
+    form: "root-mapping",
+    opener: "{",
+    at: { line: 2, column: 1 },
+  });
+});
+test("root flow handling reaches value hooks only for projected fields", () => {
+  const hooks = {
+    plainScalar: mock((spelling: string) => spelling),
+    tag: mock((_name: string, value: unknown) => ({ value })),
+  };
+  const project = (text: string) => yamlDocumentValue(readYamlDocument(text, landofile), hooks);
+  expect(project("{}")).toEqual({});
+  expect(() => project("{name: shop}")).toThrow(YamlReadError);
+  expect(hooks.plainScalar).not.toHaveBeenCalled();
+  expect(hooks.tag).not.toHaveBeenCalled();
+
+  expect(project("outer: !override {count: 7}")).toEqual({ outer: { value: { count: "7" } } });
+  expect(hooks.plainScalar).toHaveBeenCalledWith("7", ["outer", "count"]);
+  expect(hooks.tag).toHaveBeenCalledTimes(1);
+});
+test("bounding the root diagnostic leaves caller limits in effect for accepted mappings", () => {
+  const value = `${"[".repeat(64)}0${"]".repeat(64)}`;
+  const limits = { maxDepth: 65 };
+  const at = { line: 1, column: 1 };
+  expect(problem(`{x: ${value}}`, limits)).toEqual({ code: "line", at });
+  expect(problem(`{x: ${value}}`, { maxDepth: Number.POSITIVE_INFINITY })).toEqual({ code: "line", at });
+  expect(() => readYamlDocument(`x: ${value}`, plain, limits)).not.toThrow();
+  expect(problem("{x: [0]}", { maxDepth: 1 })).toEqual({ code: "line", at });
+  expect(problem("{}", { maxDepth: 0 })).toEqual({ code: "depth", limit: 0, at });
+  expect(problem("{}", { maxBytes: 1 })).toEqual({ code: "size", bytes: 2, limit: 1 });
+});
+test("duplicate keys retain their locations inside an accepted mapping", () => {
+  expect(problem("{name: shop, name: other}")).toEqual({ code: "line", at: { line: 1, column: 1 } });
+  expect(problem("x: {a: 1, a: 2}")).toEqual({
+    code: "duplicate-key",
+    key: "a",
+    first: { line: 1, column: 5 },
+    at: { line: 1, column: 11 },
+  });
+});
 test.each([
   ["a: True\n#\r", "line-break", 2, 2],
   ["a:\n \tb: 0", "tab", 2, 2],
   ["x: |\n  a\n \t\n\n    b", "tab", 3, 2],
   ["x: [a,,b]", "flow", 1, 4],
+  ["{name: shop", "line", 1, 1],
+  ["{name: }", "line", 1, 1],
+  ["{{ private }}", "line", 1, 1],
+  ["{}\nname: shop", "line", 2, 1],
   ["k:\n  malformed", "line", 2, 3],
   ["a: x\n  b: y", "indentation", 2, 3],
   ["x:y", "colon-space", 1, 3],
