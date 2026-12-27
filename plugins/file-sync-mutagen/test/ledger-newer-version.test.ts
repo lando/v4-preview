@@ -16,7 +16,7 @@ test("hasDurableMutagenOwnership preserves newer-version upgrade remediation", a
   const base = makePluginStateStore(memory.service, AbsolutePath.make("/tmp/mutagen-nv"), privateFileAccess);
   const store: PluginStateStore = {
     open: base.open,
-    withLock: <A, E>(_key: string, _body: Effect.Effect<A, E>) =>
+    withLock: <A, E, R>(_key: string, _body: Effect.Effect<A, E, R>) =>
       Effect.fail(
         new StateStoreError({
           reason: "newer-version",
@@ -26,7 +26,7 @@ test("hasDurableMutagenOwnership preserves newer-version upgrade remediation", a
           supportedVersion: 1,
           remediation: upgrade,
         }),
-      ) as Effect.Effect<A, E | StateStoreError>,
+      ) as Effect.Effect<A, E | StateStoreError, R>,
   };
   const exit = await Effect.runPromiseExit(hasDurableMutagenOwnership(store));
   expect(Exit.isFailure(exit)).toBe(true);

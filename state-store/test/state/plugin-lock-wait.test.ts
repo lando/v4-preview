@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AbsolutePath } from "@lando/sdk/schema";
@@ -79,6 +79,25 @@ test("plugin lock rejects an unbounded runtime wait before opening a lock", asyn
   expect(error._tag).toBe("StateStoreError");
   expect(error.reason).toBe("lock");
   expect(error.remediation).toContain("finite plugin lock wait");
+});
+
+test("plugin lock rejects an unknown runtime mode before touching its lock directory", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "lando-invalid-plugin-lock-mode-")));
+  try {
+    const store = makePluginStateStore(makeTestStateStore().service, AbsolutePath.make(root), lockTestAccess);
+    const options = { timeoutMs: 0 };
+    Reflect.set(options, "mode", "upgrade");
+    const result = await Effect.runPromise(
+      Effect.result(store.withLock(pluginLockKey, Effect.void, options)),
+    );
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "StateStoreError", reason: "lock", operation: "withLock" },
+    });
+    expect(await readdir(root)).toEqual([]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("plugin lock ignores stale diagnostic bytes and old .lock suffixes", async () => {

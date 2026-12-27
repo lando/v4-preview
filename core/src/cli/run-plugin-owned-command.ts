@@ -50,6 +50,7 @@ import {
   createPluginCommandCatalog,
 } from "./plugin-command-catalog";
 import type { PluginCommandDiagnostic } from "./plugin-command-diagnostic";
+import { withPluginCommandState } from "./plugin-command-state";
 import { pluginFlagDefinitions } from "./plugin-flag-definitions";
 import { withPluginInvocationConsent } from "./plugin-invocation-consent";
 import { pluginOwnedCliFlagError, pluginOwnedCommandInputFromArgv } from "./plugin-owned-command-input";
@@ -68,6 +69,7 @@ const PLUGIN_OWNED_COMMAND_ID = /^[a-z][a-z0-9-]*(:[a-z][a-z0-9-]*)+$/u;
 export const isPluginOwnedCommandId = (token: string): boolean => PLUGIN_OWNED_COMMAND_ID.test(token);
 
 export interface RunPluginOwnedCommandOptions {
+  readonly pluginName?: string;
   readonly context?: CliInvocationContext;
   readonly io?: RendererIO;
   readonly stdin?: CommandStdioStdin;
@@ -77,6 +79,7 @@ export interface RunPluginOwnedCommandOptions {
 }
 
 export interface PluginOwnedCommandEffectOptions {
+  readonly pluginName?: string;
   readonly stdin?: CommandStdioStdin;
   readonly stdinStream?: ReadableStream<Uint8Array>;
   readonly stdoutIsTTY?: boolean;
@@ -135,6 +138,7 @@ const withGrantedStdio = Effect.fnUntraced(function* <A, E, R>(
   spec: InvokedPluginCommand<A, E, R>,
   input: ExecutableCommandInput,
   {
+    pluginName,
     redactionTokens,
     ...grantOptions
   }: PluginOwnedCommandEffectOptions & {
@@ -167,8 +171,12 @@ const withGrantedStdio = Effect.fnUntraced(function* <A, E, R>(
   // command does not read as data.
   // The interaction service still requires a terminal for the question and its answer.
   const canAsk = !(yield* isUnattendedOutput(resultFormat));
+  const invoke =
+    pluginName === undefined
+      ? () => spec.run(grantedInput)
+      : () => withPluginCommandState(pluginName, spec.run(grantedInput));
   return yield* withRunOutput(
-    withPluginInvocationConsent(() => spec.run(grantedInput), {
+    withPluginInvocationConsent(invoke, {
       command: spec,
       flags: input.flags,
       canAsk,
@@ -323,7 +331,10 @@ const runPluginOwnedCommand = (
               timestamp: DateTime.nowUnsafe(),
             });
         }
-        return yield* withGrantedStdio(spec, normalizedInput, stdio);
+        return yield* withGrantedStdio(spec, normalizedInput, {
+          ...stdio,
+          ...(options.pluginName === undefined ? {} : { pluginName: options.pluginName }),
+        });
       });
       const cwd = options.context?.cwd ?? (await Effect.runPromise(discoveryCwd()));
       const snapshot = createInvocationSnapshot(
@@ -410,6 +421,7 @@ const dispatchPluginOwnedCommand = async (
   if (await emitJsonListModeIfRequested(selections, spec.resultSchema, catalog.context)) return "dispatched";
   const notice = commandDescriptorNotice(row.descriptor, token);
   await runPluginOwnedCommand(spec, tokens, {
+    pluginName: row.pluginName,
     selections,
     ...(catalog.context === undefined ? {} : { context: catalog.context, io: catalog.context.io }),
     ...(signal === undefined ? {} : { signal }),

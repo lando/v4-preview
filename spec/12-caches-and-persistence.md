@@ -262,7 +262,7 @@ Detached host-proxy and agent-relay worker locks MUST live under the resolved us
 
 #### 12.7.3 Plugins and embedding hosts
 
-Plugins receive a `stateStore` factory pre-namespaced to `plugins/<plugin-id>/` under user data and MUST NOT access core or other-plugin state (§9.8). Embedding hosts MAY open explicitly isolated buckets (§16.5). `@lando/core/testing` supplies `TestStateStore`; `@lando/sdk/test` supplies `runStateStoreContract` and `StateStoreContractHarness`.
+Plugins receive a `stateStore` factory pre-namespaced to `plugins/<plugin-id>/` under user data and MUST NOT access core or other-plugin state (§9.8); plugin command handlers receive the same store through the SDK `PluginState` service (§8.3). Embedding hosts MAY open explicitly isolated buckets (§16.5). `@lando/core/testing` supplies `TestStateStore`; `@lando/sdk/test` supplies `runStateStoreContract` and `StateStoreContractHarness`.
 
 ### 12.8 Source store
 

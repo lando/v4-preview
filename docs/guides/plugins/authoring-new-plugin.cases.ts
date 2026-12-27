@@ -269,4 +269,364 @@ export const commands = new Map([[spec.id, async () => spec]]);
         }
       }),
   },
+  {
+    id: "command-plugin-state",
+    reason:
+      "Plugin commands receive isolated PluginState buckets and shared/exclusive kernel operation locks across CLI and MCP.",
+    tags: ["plugins", "authoring"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const plugins = join(context.testDir, ".lando", "plugins");
+          const alphaDir = join(plugins, "alpha");
+          const betaDir = join(plugins, "beta");
+          const alphaName = "@acme/lando-plugin-alpha";
+          const betaName = "@acme/lando-plugin-beta";
+          yield* Effect.promise(async () => {
+            await mkdir(alphaDir, { recursive: true });
+            await mkdir(betaDir, { recursive: true });
+            await Promise.all([
+              Bun.write(join(context.testDir, ".lando.yml"), "name: plugin-state-guide\n"),
+              Bun.write(
+                join(plugins, "registry.json"),
+                JSON.stringify({
+                  [alphaName]: { name: alphaName, version: "1.0.0", path: alphaDir },
+                  [betaName]: { name: betaName, version: "1.0.0", path: betaDir },
+                }),
+              ),
+              Bun.write(
+                join(alphaDir, "package.json"),
+                JSON.stringify({
+                  landoPlugin: {
+                    name: alphaName,
+                    version: "1.0.0",
+                    api: 4,
+                    entry: "index.ts",
+                    contributes: {
+                      commands: [
+                        { id: "alpha:lock", summary: "Acquire a plugin operation lock." },
+                        { id: "alpha:hold", summary: "Hold a plugin lock until stopped." },
+                        { id: "alpha:record", summary: "Write a plugin metadata record." },
+                        { id: "alpha:none", summary: "Attempt PluginState at bootstrap none." },
+                      ],
+                    },
+                  },
+                }),
+              ),
+              Bun.write(
+                join(alphaDir, "index.ts"),
+                `import { raceJoined } from "@lando/sdk/command-result";
+import { CommandStop, PluginState, StreamFrameSink } from "@lando/sdk/services";
+import { Effect, Option, Schema } from "effect";
+
+const RecordSchema = Schema.Struct({ owner: Schema.String });
+const waitForStdinEof = () =>
+  new Promise<void>((resolve) => {
+    if (process.stdin.readableEnded) {
+      resolve();
+      return;
+    }
+    process.stdin.resume();
+    process.stdin.once("end", () => resolve());
+    process.stdin.once("close", () => resolve());
+  });
+
+const lockSpec = {
+  id: "alpha:lock",
+  namespace: "alpha",
+  bootstrap: "minimal",
+  streamingMode: "live",
+  flags: {
+    key: { type: "string", required: true, description: "Lock key." },
+    mode: { type: "string", description: "Optional lock mode (shared or exclusive)." },
+    hold: { type: "boolean", description: "Hold the lock until stdin closes." },
+  },
+  resultSchema: Schema.Struct({
+    key: Schema.String,
+    mode: Schema.String,
+    locked: Schema.Boolean,
+  }),
+  run: Effect.fn("Alpha.lock")(function* (input: {
+    flags: { key: string; mode?: string; hold?: boolean };
+  }) {
+    const state = yield* PluginState;
+    const sink = yield* Effect.serviceOption(StreamFrameSink);
+    const lockOptions =
+      input.flags.mode === "shared" || input.flags.mode === "exclusive"
+        ? { mode: input.flags.mode, timeoutMs: 0 }
+        : { timeoutMs: 0 };
+    return yield* state.withLock(
+      input.flags.key,
+      Effect.gen(function* () {
+        if (input.flags.hold === true) {
+          if (Option.isSome(sink)) {
+            yield* sink.value.emit({ _tag: "stdout", kind: "record", chunk: "LOCKED" });
+          }
+          yield* Effect.promise(waitForStdinEof);
+        }
+        return {
+          key: input.flags.key,
+          mode: input.flags.mode ?? "default",
+          locked: true,
+        };
+      }),
+      lockOptions,
+    );
+  }),
+};
+
+const recordSpec = {
+  id: "alpha:record",
+  namespace: "alpha",
+  bootstrap: "minimal",
+  resultSchema: Schema.Struct({ owner: Schema.String }),
+  run: Effect.fn("Alpha.record")(function* () {
+    const state = yield* PluginState;
+    const bucket = yield* state.open({
+      key: "metadata.json",
+      schema: RecordSchema,
+      version: 1,
+      lock: "advisory",
+    });
+    yield* bucket.set({ owner: "alpha" });
+    return (yield* bucket.get) ?? { owner: "missing" };
+  }),
+};
+
+const holdSpec = {
+  id: "alpha:hold",
+  namespace: "alpha",
+  bootstrap: "minimal",
+  streamingMode: "live",
+  resultSchema: Schema.Struct({ released: Schema.Boolean }),
+  run: Effect.fn("Alpha.hold")(function* () {
+    const state = yield* PluginState;
+    const stop = yield* CommandStop;
+    const sink = yield* Effect.serviceOption(StreamFrameSink);
+    return yield* state.withLock(
+      "mcp-demo",
+      Effect.gen(function* () {
+        if (Option.isSome(sink)) {
+          yield* sink.value.emit({ _tag: "stdout", kind: "record", chunk: "MCP_LOCKED" });
+        }
+        yield* raceJoined(Effect.never, stop.requested);
+        return { released: true };
+      }),
+      { mode: "shared", timeoutMs: 0 },
+    );
+  }),
+};
+
+const noneSpec = {
+  id: "alpha:none",
+  namespace: "alpha",
+  bootstrap: "none",
+  resultSchema: Schema.Boolean,
+  run: Effect.fn("Alpha.none")(function* () {
+    const state = yield* PluginState;
+    return yield* state.withLock("demo", Effect.succeed(true), { timeoutMs: 0 });
+  }),
+};
+
+export const commands = new Map([
+  [lockSpec.id, async () => lockSpec],
+  [holdSpec.id, async () => holdSpec],
+  [recordSpec.id, async () => recordSpec],
+  [noneSpec.id, async () => noneSpec],
+]);
+`,
+              ),
+              Bun.write(
+                join(betaDir, "package.json"),
+                JSON.stringify({
+                  landoPlugin: {
+                    name: betaName,
+                    version: "1.0.0",
+                    api: 4,
+                    entry: "index.ts",
+                    contributes: {
+                      commands: [
+                        { id: "beta:lock", summary: "Acquire a plugin operation lock for beta." },
+                        { id: "beta:record", summary: "Read beta metadata record." },
+                      ],
+                    },
+                  },
+                }),
+              ),
+              Bun.write(
+                join(betaDir, "index.ts"),
+                `import { PluginState } from "@lando/sdk/services";
+import { Effect, Schema } from "effect";
+
+const RecordSchema = Schema.Struct({ owner: Schema.String });
+
+const lockSpec = {
+  id: "beta:lock",
+  namespace: "beta",
+  bootstrap: "minimal",
+  flags: {
+    key: { type: "string", required: true, description: "Lock key." },
+  },
+  resultSchema: Schema.Struct({ key: Schema.String, locked: Schema.Boolean }),
+  run: Effect.fn("Beta.lock")(function* (input: { flags: { key: string } }) {
+    const state = yield* PluginState;
+    return yield* state.withLock(
+      input.flags.key,
+      Effect.succeed({ key: input.flags.key, locked: true }),
+      { timeoutMs: 0 },
+    );
+  }),
+};
+
+const recordSpec = {
+  id: "beta:record",
+  namespace: "beta",
+  bootstrap: "minimal",
+  resultSchema: Schema.Struct({ existing: Schema.NullOr(RecordSchema) }),
+  run: Effect.fn("Beta.record")(function* () {
+    const state = yield* PluginState;
+    const bucket = yield* state.open({
+      key: "metadata.json",
+      schema: RecordSchema,
+      version: 1,
+      lock: "advisory",
+    });
+    return { existing: yield* bucket.get };
+  }),
+};
+
+export const commands = new Map([
+  [lockSpec.id, async () => lockSpec],
+  [recordSpec.id, async () => recordSpec],
+]);
+`,
+              ),
+            ]);
+          });
+
+          const runJson = (args: string) =>
+            context.runCli(`lando ${args} --format=json`).pipe(
+              Effect.map((run) => {
+                const lines = run.stdout
+                  .split("\n")
+                  .map((line) => line.trim())
+                  .filter((line) => line.length > 0);
+                expect(lines.length, `stdout=${run.stdout}\nstderr=${run.stderr}`).toBeGreaterThan(0);
+                const parsed = JSON.parse(lines.at(-1) ?? "");
+                return {
+                  exitCode: run.exitCode,
+                  body: parsed?._tag === "result" ? parsed.envelope : parsed,
+                };
+              }),
+            );
+
+          // 1. Shared reader holds "demo": another shared reader, another key, bucket metadata, and another plugin proceed; default exclusive writer fails.
+          const sharedHolder = yield* context.startCli(
+            "lando alpha:lock --key=demo --mode=shared --hold --format=ndjson",
+            { stdin: "pipe" },
+          );
+          yield* sharedHolder.stdoutLine((line) => line.includes("LOCKED"), { timeoutMs: 15_000 });
+
+          const secondReader = yield* runJson("alpha:lock --key=demo --mode=shared");
+          expect(secondReader.exitCode).toBe(0);
+          expect(secondReader.body).toMatchObject({
+            ok: true,
+            result: { key: "demo", mode: "shared", locked: true },
+          });
+
+          const blockedWriter = yield* runJson("alpha:lock --key=demo");
+          expect(blockedWriter.exitCode).toBe(1);
+          expect(blockedWriter.body.error).toMatchObject({
+            _tag: "StateStoreError",
+            reason: "lock",
+          });
+
+          const otherKey = yield* runJson("alpha:lock --key=other");
+          expect(otherKey.exitCode).toBe(0);
+
+          const alphaBucket = yield* runJson("alpha:record");
+          expect(alphaBucket.exitCode).toBe(0);
+          expect(alphaBucket.body).toMatchObject({ ok: true, result: { owner: "alpha" } });
+
+          const betaLock = yield* runJson("beta:lock --key=demo");
+          expect(betaLock.exitCode).toBe(0);
+          expect(betaLock.body).toMatchObject({ ok: true, result: { key: "demo", locked: true } });
+
+          const betaBucket = yield* runJson("beta:record");
+          expect(betaBucket.exitCode).toBe(0);
+          expect(betaBucket.body).toMatchObject({ ok: true, result: { existing: null } });
+
+          yield* sharedHolder.closeInput;
+          const sharedDone = yield* sharedHolder.result;
+          expect(sharedDone.exitCode, sharedDone.stderr).toBe(0);
+
+          // 2. Default exclusive writer holds "demo": both shared readers and exclusive writers fail until it exits.
+          const exclusiveHolder = yield* context.startCli(
+            "lando alpha:lock --key=demo --hold --format=ndjson",
+            { stdin: "pipe" },
+          );
+          yield* exclusiveHolder.stdoutLine((line) => line.includes("LOCKED"), { timeoutMs: 15_000 });
+
+          const blockedReader = yield* runJson("alpha:lock --key=demo --mode=shared");
+          expect(blockedReader.exitCode).toBe(1);
+          expect(blockedReader.body.error).toMatchObject({
+            _tag: "StateStoreError",
+            reason: "lock",
+          });
+
+          const blockedSecondWriter = yield* runJson("alpha:lock --key=demo");
+          expect(blockedSecondWriter.exitCode).toBe(1);
+          expect(blockedSecondWriter.body.error).toMatchObject({
+            _tag: "StateStoreError",
+            reason: "lock",
+          });
+
+          yield* exclusiveHolder.closeInput;
+          const exclusiveDone = yield* exclusiveHolder.result;
+          expect(exclusiveDone.exitCode, exclusiveDone.stderr).toBe(0);
+
+          const afterRelease = yield* runJson("alpha:lock --key=demo");
+          expect(afterRelease.exitCode).toBe(0);
+
+          // 3. MCP tool call holds a shared PluginState lock and releases it when the client closes stdin.
+          const mcp = yield* context.startCli("lando mcp --allow alpha:hold", { stdin: "pipe" });
+          yield* mcp.write(
+            [
+              '{"jsonrpc":"2.0","id":"init","method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"guide","version":"1"}}}',
+              '{"jsonrpc":"2.0","method":"notifications/initialized"}',
+              '{"jsonrpc":"2.0","id":"hold","method":"tools/call","params":{"name":"alpha:hold","arguments":{},"_meta":{"progressToken":"hold-lock"}}}',
+              "",
+            ].join("\n"),
+          );
+          yield* mcp.stdoutLine((line) => line.includes("MCP_LOCKED"), { timeoutMs: 15_000 });
+
+          const blockedByMcp = yield* runJson("alpha:lock --key=mcp-demo");
+          expect(blockedByMcp.exitCode).toBe(1);
+          expect(blockedByMcp.body.error).toMatchObject({
+            _tag: "StateStoreError",
+            reason: "lock",
+          });
+
+          const sharedWithMcp = yield* runJson("alpha:lock --key=mcp-demo --mode=shared");
+          expect(sharedWithMcp.exitCode).toBe(0);
+
+          yield* mcp.closeInput;
+          const mcpDone = yield* mcp.result;
+          expect(mcpDone.exitCode, mcpDone.stderr).toBe(0);
+          expect(mcpDone.stdout).toContain('"released":true');
+
+          const afterMcpRelease = yield* runJson("alpha:lock --key=mcp-demo");
+          expect(afterMcpRelease.exitCode).toBe(0);
+
+          // 4. Bootstrap "none" fails closed with StateStoreError (reason: "io").
+          const bootstrapNone = yield* runJson("alpha:none");
+          expect(bootstrapNone.exitCode).toBe(1);
+          expect(bootstrapNone.body.error).toMatchObject({
+            _tag: "StateStoreError",
+            reason: "io",
+          });
+        }),
+      ),
+  },
 ];
