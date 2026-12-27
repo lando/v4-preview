@@ -1,37 +1,24 @@
-import { type ValidationIssuePath, formatValidationIssuePath, validationIssue } from "@lando/sdk/schema";
+import { type ValidationIssuePath, validationIssue } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import { type DocumentSyntax, resolveDocumentEffect } from "./document";
 import { appendedListPath, getAtPath } from "./dot-path";
 import type { UnsupportedEdit } from "./unsupported-edit";
+import { type ConfigWriteAdvice, editConfigInstruction, replacementSuggestion } from "./write-advice.ts";
 import { writeValidationErrorFromIssues } from "./write-core";
 import { type YamlEdit, spliceYamlEdit } from "./yaml-edit";
 import { readEditDocument } from "./yaml-locate";
 import { authoredTreesEqual, canonicalRewrite } from "./yaml-verify";
 
-const shellQuoted = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`;
-
-/** A template command, never authored values: they may hold secrets. */
-export const replacementSuggestion = (
-  configCommand: string,
-  path: ValidationIssuePath,
-  type = "yaml",
-): string => {
-  const selector = formatValidationIssuePath(path);
-  const command = `${configCommand} set ${shellQuoted(selector)} "<value>"${type === "infer" ? "" : ` --type ${type}`}`;
-  return `Replace \`${selector}\` as a whole: \`${command}\`, where \`<value>\` is a template for its complete new value.`;
-};
-
 export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
-  input: Omit<YamlEdit, "operation"> & {
-    readonly source: string;
-    readonly operation: "set" | "unset";
-    readonly file: string;
-    readonly key: string;
-    readonly tree: Record<string, unknown>;
-    readonly configCommand: string;
-    readonly syntax: DocumentSyntax<E, R>;
-    readonly document?: ReturnType<typeof readEditDocument>;
-  },
+  input: Omit<YamlEdit, "operation"> &
+    ConfigWriteAdvice & {
+      readonly source: string;
+      readonly operation: "set" | "unset";
+      readonly key: string;
+      readonly tree: Record<string, unknown>;
+      readonly syntax: DocumentSyntax<E, R>;
+      readonly document?: ReturnType<typeof readEditDocument>;
+    },
 ) {
   const verify = Effect.fnUntraced(function* (text: string) {
     const parsed = yield* Effect.result(resolveDocumentEffect(input.syntax.parse(text)));
@@ -64,7 +51,7 @@ export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
       }),
     );
   if (refusal.suggestion) {
-    const suggestion = refusal.suggestion(input.configCommand);
+    const suggestion = refusal.suggestion(input);
     return yield* fail(suggestion, suggestion);
   }
   // The nearest ancestor below the root whose whole replacement passes the same splice and verifier.
@@ -87,10 +74,9 @@ export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
       break;
     }
   }
-  const suggestion =
-    replaceable === undefined ? undefined : replacementSuggestion(input.configCommand, replaceable);
-  return yield* fail(
-    suggestion,
-    `${suggestion === undefined ? "Use" : `${suggestion} Otherwise, use`} \`${input.configCommand} edit\` or edit the file by hand.`,
-  );
+  const suggestion = replaceable === undefined ? undefined : replacementSuggestion(input, replaceable);
+  const fallback = input.local
+    ? editConfigInstruction(input)
+    : `${editConfigInstruction(input)} or edit the file by hand`;
+  return yield* fail(suggestion, `${suggestion === undefined ? "" : `${suggestion} `}${fallback}.`);
 });

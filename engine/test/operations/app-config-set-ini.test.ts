@@ -7,7 +7,7 @@ import { PathsService, StateStore } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect } from "effect";
-import { type AppConfigWriteOptions, appConfigSet } from "../../src/operations/app-config-write.ts";
+import { type AppConfigSetOptions, appConfigSet } from "../../src/operations/app-config-write.ts";
 
 let root = "";
 beforeEach(async () => {
@@ -18,7 +18,7 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-const set = (key: string, value: string, type?: AppConfigWriteOptions["type"]) =>
+const set = (key: string, value: string, type?: AppConfigSetOptions["type"]) =>
   Effect.runPromise(
     appConfigSet({ cwd: root, key, value, ...(type === undefined ? {} : { type }) }).pipe(
       Effect.provideService(
@@ -77,7 +77,7 @@ describe("app:config:set on ini", () => {
         issues: [
           expect.objectContaining({
             path: ["services", "appserver", "ini", "date"],
-            message: expect.stringContaining(`'services.<service>.ini["date.timezone"]'`),
+            message: expect.stringMatching(/'services\.<service>\.ini\["date\.timezone"\]'.*--local/),
           }),
         ],
       },

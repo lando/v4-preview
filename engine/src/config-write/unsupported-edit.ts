@@ -1,5 +1,6 @@
 import type { ValidationIssuePath } from "@lando/sdk/schema";
 import { Result } from "effect";
+import type { ConfigWriteAdvice } from "./write-advice.ts";
 
 /** Why the source editor refused an edit, as a stable code; the message says it for people. */
 export type UnsupportedEditReason =
@@ -20,7 +21,7 @@ export interface UnsupportedEdit {
   readonly message: string;
   /** The path prefix where the editor stopped; empty for the document root or the whole document. */
   readonly path: ValidationIssuePath;
-  readonly suggestion?: (configCommand: string) => string;
+  readonly suggestion?: (advice: ConfigWriteAdvice) => string;
   readonly definitionPath?: ValidationIssuePath;
 }
 
