@@ -63,44 +63,6 @@ const convertDatabasePort =
 
 export const cases: readonly GuideCase[] = [
   {
-    id: "laravel-queue-worker",
-    reason: "The converted Laravel worker runs the queue command with the appserver's PHP and environment.",
-    tags: ["translate"],
-    layer: "scenario",
-    run: (context) =>
-      Effect.gen(function* () {
-        yield* Effect.promise(() =>
-          Bun.write(
-            join(context.testDir, ".lando.yml"),
-            `name: legacy-queue
-recipe: laravel
-config:
-  php: "8.3"
-  database: mariadb:11.4
-  cache: redis
-  worker: true
-`,
-          ),
-        );
-        const written = yield* context.runCli(`${preview} --write`);
-        expect(written.exitCode, written.stdout).toBe(0);
-        const edit = yield* context.runCli(
-          "lando app:config:set services.appserver.environment.SHARED_WORKER_SETTING expected",
-        );
-        expect(edit.exitCode, edit.stdout + edit.stderr).toBe(0);
-        const info = yield* context.runCli("lando info --create-config --format=json");
-        expect(info.exitCode, info.stdout).toBe(0);
-        const { services } = JSON.parse(info.stdout).result;
-        expect(services).toContainEqual(expect.objectContaining({ service: "cache", type: "redis" }));
-        const worker = services.find(({ service }: { service: string }) => service === "worker");
-        expect(worker).toMatchObject({ type: "php:8.3", routes: [] });
-        expect(worker.createConfig.entrypoint.at(-1)).toBe("php artisan queue:work");
-        for (const name of ["DB_PASSWORD", "SHARED_WORKER_SETTING"]) {
-          expect(worker.createConfig.environment).toContainEqual(expect.objectContaining({ name }));
-        }
-      }),
-  },
-  {
     id: "reserved-app-name-blocks-write",
     reason: "A Lando 3 app whose name Lando 4 reserves gets a usable name before anything is written.",
     tags: ["translate"],
@@ -157,6 +119,44 @@ config:
         yield* write(".lando.local.yml", "name: shop\n");
         const written = yield* context.runCli(convert);
         expect(written.exitCode, written.stdout).toBe(0);
+      }),
+  },
+  {
+    id: "laravel-queue-worker",
+    reason: "The converted Laravel worker runs the queue command with the appserver's PHP and environment.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(context.testDir, ".lando.yml"),
+            `name: legacy-queue
+recipe: laravel
+config:
+  php: "8.3"
+  database: mariadb:11.4
+  cache: redis
+  worker: true
+`,
+          ),
+        );
+        const written = yield* context.runCli(`${preview} --write`);
+        expect(written.exitCode, written.stdout).toBe(0);
+        const edit = yield* context.runCli(
+          "lando app:config:set services.appserver.environment.SHARED_WORKER_SETTING expected",
+        );
+        expect(edit.exitCode, edit.stdout + edit.stderr).toBe(0);
+        const info = yield* context.runCli("lando info --create-config --format=json");
+        expect(info.exitCode, info.stdout).toBe(0);
+        const { services } = JSON.parse(info.stdout).result;
+        expect(services).toContainEqual(expect.objectContaining({ service: "cache", type: "redis" }));
+        const worker = services.find(({ service }: { service: string }) => service === "worker");
+        expect(worker).toMatchObject({ type: "php:8.3", routes: [] });
+        expect(worker.createConfig.entrypoint.at(-1)).toBe("php artisan queue:work");
+        for (const name of ["DB_PASSWORD", "SHARED_WORKER_SETTING"]) {
+          expect(worker.createConfig.environment).toContainEqual(expect.objectContaining({ name }));
+        }
       }),
   },
   {
