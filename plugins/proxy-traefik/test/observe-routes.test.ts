@@ -243,7 +243,7 @@ test("preview leaves fallback ports open when setup could activate an installed 
 });
 
 test.each([false, true])(
-  "live ingress alone cannot prove helper reuse with portHelper=%s",
+  "live ingress alone cannot prove helper reuse with portHelper=%p",
   async (portHelper) => {
     const { files, paths, service, mutations } = makeObserveFixture();
     files.set(acquisitionStateFile(paths), JSON.stringify(activeHelper));
