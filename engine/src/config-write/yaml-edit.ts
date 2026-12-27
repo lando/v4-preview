@@ -133,6 +133,12 @@ export const spliceYamlEdit = (
     const { key, prefix, indent, insert } = located.success;
     const emitted = fragment(key, getAtPath(input.next, prefix), indent, ending);
     if (Result.isFailure(emitted)) return unrepresentable(emitted.failure);
+    if (doc.root.style === "flow" && doc.root.entries.length === 0) {
+      const line = yamlLine(doc, doc.root.start);
+      const comment = source.slice(doc.root.end, line.contentEnd);
+      const [first, ...rest] = emitted.success.split(ending);
+      return splice(doc.root.start, line.contentEnd, [first + comment, ...rest].join(ending));
+    }
     return typeof insert === "number"
       ? insertLine(insert, emitted.success)
       : childrenUnder(insert, emitted.success, indent);

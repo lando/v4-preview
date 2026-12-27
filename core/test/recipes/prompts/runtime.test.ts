@@ -947,7 +947,7 @@ describe("resolveEditorCommand", () => {
   });
 });
 
-describe("collectPrompts — PHP Composer compatibility", () => {
+describe("collectPrompts — declarative option choice constraints", () => {
   const phpComposerPrompts = [
     prompt({
       name: "php",
@@ -959,18 +959,26 @@ describe("collectPrompts — PHP Composer compatibility", () => {
       name: "composer",
       type: "select",
       message: "Composer version",
-      choices: ["2", "2.7.7", "false"],
+      choices: ["2", "2.7.7", false],
+      default: "2",
+      constraints: [
+        {
+          when: '{{ semver.satisfies(join([options.php, "0"], "."), ">=8.5.0") }}',
+          exclude: ["2.7.7"],
+          message:
+            'Composer "2.7.7" cannot run on PHP {{ options.php }}. Set composer: "2" (2.10.2) or a newer exact pin.',
+        },
+      ],
     }),
   ];
 
   const validationText = (error: RecipePromptValidationError): string => `${error.message}\n${error.issue}`;
 
-  test("non-interactive: PHP 8.5 + Composer 2.7.7 raises RecipePromptValidationError", async () => {
+  test("non-interactive: PHP 8.5 + Composer 2.7.7 raises RecipePromptValidationError with rendered message", async () => {
     const promise = collectPrompts({
       prompts: phpComposerPrompts,
       answers: { php: "8.5", composer: "2.7.7" },
       nonInteractive: true,
-      phpComposerCompat: true,
     });
     await expect(promise).rejects.toBeInstanceOf(RecipePromptValidationError);
     const error = await promise.catch((cause: unknown) => cause);
@@ -986,7 +994,6 @@ describe("collectPrompts — PHP Composer compatibility", () => {
       prompts: phpComposerPrompts,
       answers: { php: "8.4", composer: "2.7.7" },
       nonInteractive: true,
-      phpComposerCompat: true,
     });
     expect(answers.composer).toBe("2.7.7");
   });
@@ -996,14 +1003,14 @@ describe("collectPrompts — PHP Composer compatibility", () => {
       prompts: phpComposerPrompts,
       answers: { php: "8.5", composer: "2" },
       nonInteractive: true,
-      phpComposerCompat: true,
     });
     expect(answers.composer).toBe("2");
   });
 
-  test("without the recipe opt-in, PHP 8.5 leaves Composer 2.7.7 selectable", async () => {
+  test("without constraints declared, PHP 8.5 leaves Composer 2.7.7 selectable", async () => {
+    const unconstrained = phpComposerPrompts.map(({ constraints: _constraints, ...entry }) => entry);
     const answers = await collectPrompts({
-      prompts: phpComposerPrompts,
+      prompts: unconstrained,
       answers: { php: "8.5", composer: "2.7.7" },
       nonInteractive: true,
     });
@@ -1015,10 +1022,61 @@ describe("collectPrompts — PHP Composer compatibility", () => {
     const answers = await collectPrompts({
       prompts: phpComposerPrompts,
       io,
-      phpComposerCompat: true,
     });
     expect(answers.php).toBe("8.5");
     expect(answers.composer).toBe("2");
     expect(io.stdout()).not.toContain("2.7.7");
+  });
+
+  test("promotes an excluded default to the first remaining compatible choice under --yes", async () => {
+    const prompts = [
+      prompt({
+        name: "drupal",
+        type: "select",
+        message: "Drupal major",
+        choices: ["11", "12"],
+        default: "11",
+      }),
+      prompt({
+        name: "php",
+        type: "select",
+        message: "PHP version",
+        choices: ["8.3", "8.4", "8.5", "8.6"],
+        default: "8.4",
+        constraints: [
+          {
+            when: '{{ eq(options.drupal, "12") }}',
+            exclude: ["8.3", "8.4"],
+            message: "Drupal 12 needs PHP 8.5 or newer.",
+          },
+        ],
+      }),
+    ];
+    const answers = await collectPrompts({
+      prompts,
+      answers: { drupal: "12" },
+      yes: true,
+      nonInteractive: true,
+    });
+    expect(answers).toEqual({ drupal: "12", php: "8.5" });
+  });
+
+  test("fails closed when combined constraints exclude every choice", async () => {
+    const prompts = [
+      prompt({ name: "mode", type: "select", message: "Mode", choices: ["strict"] }),
+      prompt({
+        name: "target",
+        type: "select",
+        message: "Target",
+        choices: ["a", "b"],
+        constraints: [
+          { when: '{{ eq(options.mode, "strict") }}', exclude: ["a"] },
+          { when: '{{ eq(options.mode, "strict") }}', exclude: ["b"] },
+        ],
+      }),
+    ];
+    await expect(
+      collectPrompts({ prompts, answers: { mode: "strict", target: "a" }, nonInteractive: true }),
+    ).rejects.toBeInstanceOf(RecipePromptValidationError);
   });
 });

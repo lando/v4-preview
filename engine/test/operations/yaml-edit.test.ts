@@ -45,6 +45,13 @@ const fixtures = [
   },
   { source: "a: 1", key: "b.c.d", value: 2, expected: "a: 1\nb:\n  c:\n    d: 2" },
   { source: "", key: "a", value: 2, expected: "a: 2\n" },
+  {
+    source: "# leading\r\n{}\t# keep\r\n# trailing",
+    key: "a.b",
+    value: 3,
+    expected: "# leading\r\na:\t# keep\r\n  b: 3\r\n# trailing",
+  },
+  { source: "{}", key: "a", value: 2, expected: "a: 2" },
   // An empty `{}` left by unsetting the last child becomes a block mapping again.
   { source: "# c\na: {} # keep\nc: 2\n", key: "a.b", value: 3, expected: "# c\na: # keep\n  b: 3\nc: 2\n" },
   { source: "a: {}", key: "a.b.c", value: 3, expected: "a:\n  b:\n    c: 3" },

@@ -16,7 +16,7 @@ lando start
 lando info
 ```
 
-The named init creates `my-symfony-app/`. Change into it before app commands. `--yes` uses PHP 8.4, PostgreSQL 18, Composer 2, webroot `public`, and no Redis. Pass `--answer` to change those. After init, change an answer under `recipe.options` in `.lando.yml` and run `lando restart`. See [Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/). PHP 8.6 is a valid `--answer=php=8.6`.
+The named init creates `my-symfony-app/`. Change into it before app commands. `--yes` uses PHP 8.5, PostgreSQL 18, Composer 2, webroot `public`, and no Redis. Pass `--answer` to change those. After init, change an answer under `recipe.options` in `.lando.yml` and run `lando restart`. See [Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/). PHP 8.6 is a valid `--answer=php=8.6`.
 
 Match your application's requirements when you choose PostgreSQL (15 through 19), MariaDB (10.11, 11.4, 11.8), or MySQL (8.0, 8.4, 9.7).
 Pass `--answer=database=mysql:8.4` during `lando init`, or set `recipe.options.database` in `.lando.yml` later. Lando doesn't convert data between engines. A newer version of the same engine keeps its data.
@@ -26,7 +26,7 @@ default one above. Run it from the parent directory, not inside the app:
 
 ```sh
 lando init --recipe symfony --name=my-symfony-app --yes \
-  --answer=php=8.5 \
+  --answer=php=8.6 \
   --answer=database=mariadb:11.4 \
   --answer=composer=2 \
   --answer=webroot=public \
@@ -71,7 +71,7 @@ lando info
 ## 4. init
 
 ```bash
-lando init --recipe symfony --name=my-symfony-mariadb --yes --answer=php=8.5 --answer=database=mariadb:11.4 --answer=composer=2 --answer=webroot=public --answer=redis=true
+lando init --recipe symfony --name=my-symfony-mariadb --yes --answer=php=8.6 --answer=database=mariadb:11.4 --answer=composer=2 --answer=webroot=public --answer=redis=true
 ```
 
 ## 5. inspect

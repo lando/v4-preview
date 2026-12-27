@@ -21,7 +21,7 @@ test.each([{ action: "import" as const }, { action: "seed" as const }])(
         {
           ...harness.deps,
           exec: (service, command, env) =>
-            command.some((argument) => argument.includes("COUNT(*)"))
+            command.some((argument) => argument.includes("information_schema.tables"))
               ? sqlResult({
                   exitCode: 23,
                   stdout: "PRIVATE COUNT PAYLOAD",
@@ -49,7 +49,7 @@ test("preserves a transfer failure as the primary error after recovery capture",
     executeDbCommand(
       {
         ...harness.deps,
-        transfer: () =>
+        prepareServiceTransfer: harness.prepareWithDelivery(() =>
           Effect.fail(
             new DataTransferError({
               message: "Database load failed",
@@ -60,6 +60,7 @@ test("preserves a transfer failure as the primary error after recovery capture",
               remediation: "Fix database credentials or the dump file, then retry import.",
             }),
           ),
+        ),
       },
       { action: "import", file: "dump.sql" },
     ).pipe(Effect.result),
@@ -119,14 +120,15 @@ test("a failed RESTORE keeps its primary tag and safe diagnostics beside recover
     executeDbCommand(
       {
         ...harness.deps,
-        transfer: (spec) =>
-          harness.deps.transfer(spec).pipe(
+        prepareServiceTransfer: harness.prepareWithDelivery((spec) =>
+          harness.deliver(spec).pipe(
             Effect.tap(() =>
               Effect.sync(() => {
                 uploaded = true;
               }),
             ),
           ),
+        ),
         exec: (service, command, env) =>
           command.some((arg) => arg.startsWith("RESTORE DATABASE"))
             ? Stream.unwrap(

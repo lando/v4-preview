@@ -1,6 +1,7 @@
 import { expect } from "bun:test";
 import { join } from "node:path";
-import { Effect, Schema } from "effect";
+import { makeMintingCertificateAuthority } from "@lando/sdk/test";
+import { Effect, Redacted, Schema } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 
 const decodeFrame = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
@@ -15,20 +16,66 @@ const decodeCall = Schema.decodeUnknownSync(
 const toolName = "meta:templates:list";
 const validateTool = "meta:templates:validate";
 
+const serveTemplateIndex = Effect.fnUntraced(function* (testDir: string) {
+  const leaf = yield* makeMintingCertificateAuthority().issueCert({ cn: "127.0.0.1", sans: ["127.0.0.1"] });
+  const requests = new Set<string>();
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    tls: { cert: leaf.certificate, key: Redacted.value(leaf.privateKey) },
+    fetch(request) {
+      const { origin, pathname } = new URL(request.url);
+      requests.add(pathname);
+      if (pathname !== "/index.json") return new Response(null, { status: 404 });
+      return Response.json({
+        schemaVersion: 1,
+        entries: [
+          {
+            name: "guide-site",
+            kind: "template",
+            summary: "Reviewed guide site",
+            locator: { kind: "git", url: `${origin}/guide.git`, commit: "a".repeat(40) },
+            runnableDigest: "b".repeat(64),
+          },
+        ],
+      });
+    },
+  });
+  yield* Effect.addFinalizer(() => Effect.sync(() => server.stop(true)));
+
+  const conf = join(testDir, "host", "config");
+  const ca = join(conf, "index-ca.pem");
+  yield* Effect.promise(() => Bun.write(ca, leaf.root.certificate));
+  yield* Effect.promise(() =>
+    Bun.write(
+      join(conf, "config.yml"),
+      `sources:
+  indexUrl: ${server.url.origin}/index.json
+tls:
+  ca:
+    certs: ${JSON.stringify([ca])}
+`,
+    ),
+  );
+  return requests;
+});
+
 export const cases: readonly GuideCase[] = [
   {
     id: "list-bundled-templates",
-    reason: "Check the default MCP template catalog against the CLI without an app or a provider.",
+    reason: "Check that MCP and the CLI list the same bundled and reviewed templates offline.",
     tags: ["mcp", "templates"],
     layer: "scenario",
     run: (context) =>
       Effect.gen(function* () {
+        const requests = yield* serveTemplateIndex(context.testDir);
         const cli = yield* context.runCli("lando templates --format=json");
-        expect(cli.exitCode, cli.stderr).toBe(0);
+        expect(cli.exitCode, `${cli.stdout}\n${cli.stderr}`).toBe(0);
         const expected = decodeFrame(cli.stdout).result;
         expect(expected).toEqual({
           templates: expect.arrayContaining([
             { id: "drupal-module", title: expect.any(String), target: "either" },
+            { id: "index:guide-site", title: "Reviewed guide site" },
           ]),
         });
 
@@ -65,6 +112,7 @@ export const cases: readonly GuideCase[] = [
         expect(call.isError, JSON.stringify(call.structuredContent)).toBe(false);
         expect(call.structuredContent).toMatchObject({ command: toolName, ok: true });
         expect(call.structuredContent.result).toEqual(expected);
+        expect(requests).toEqual(new Set(["/index.json"]));
         yield* child.closeInput;
         expect(yield* child.result).toMatchObject({ exitCode: 0, stderr: "" });
       }),

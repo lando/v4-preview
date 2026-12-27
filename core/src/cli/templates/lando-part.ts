@@ -159,6 +159,9 @@ export const planLandoPart = Effect.fn("Template.planLando")(function* (input: {
   readonly existingFiles: ExistingFileReader;
   readonly existingLayers: readonly PresentLandofileLayer[];
   readonly admitOutput: OutputAdmission;
+  readonly prefix?: string;
+  readonly explicitAnswers?: ReadonlySet<string>;
+  readonly expressionMappedDependents?: ReadonlySet<string>;
 }) {
   const { part, scopes, planned, admitOutput, projectRoot, existingFiles, existingLayers } = input;
   const { instance, mode } = scopes;
@@ -194,6 +197,11 @@ export const planLandoPart = Effect.fn("Template.planLando")(function* (input: {
         scopes,
         appRoot: projectRoot,
         appName: input.appName,
+        ...(input.prefix === undefined ? {} : { prefix: input.prefix }),
+        ...(input.explicitAnswers === undefined ? {} : { explicitAnswers: input.explicitAnswers }),
+        ...(input.expressionMappedDependents === undefined
+          ? {}
+          : { expressionMappedDependents: input.expressionMappedDependents }),
       });
       const existingRoot = prepared.conflicts[0];
       if (existingRoot !== undefined) return yield* failConflict(existingRoot);

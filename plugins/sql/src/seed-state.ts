@@ -37,8 +37,8 @@ export const seedStateError = (
         };
       case "fresh":
         return {
-          message: `Cannot seed ${service}: the database is not empty.`,
-          remediation: `Seeding only fills an empty database, and this one already has tables or collections, or its emptiness check returned no count. To load into it anyway, run \`${importCommand}\`.`,
+          message: `Cannot seed ${service}: Lando couldn't confirm that the database is empty.`,
+          remediation: `Check for existing database objects or collections. To load into this database anyway, run \`${importCommand}\`.`,
         };
       default:
         return absurd<never>(status);

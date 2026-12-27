@@ -131,7 +131,6 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
       ["via", "nginx", "webserver", "nginx"],
       ["webroot", "/app/public", "webroot", "/app/public"],
       ["database", "postgres:16", "database", "postgres:16"],
-      ["composer_version", "'2.7.7'", "composer", "2.7.7"],
     ] as const
   ).map(
     ([key, value, target, expected]): DispositionEntry => ({
@@ -141,6 +140,14 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
       golden: [output(recipe(`${key}: ${value}`), ["recipe", "options", target], expected)],
     }),
   ),
+  {
+    pattern: ["config", "composer_version"],
+    disposition: "target",
+    owner: "recipe-options",
+    golden: [
+      output(recipe("php: '8.4', composer_version: '2.7.7'"), ["recipe", "options", "composer"], "2.7.7"),
+    ],
+  },
   ...[
     "xdebug",
     "ssl",

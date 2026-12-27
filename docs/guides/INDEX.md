@@ -170,16 +170,22 @@ End-to-end tutorials that exercise several capabilities at once.
 | PRD | User Story | Feature | Guide Path | Status |
 |---|---|---|---|---|
 | - | - | everyday app lifecycle (start / inspect / exec / restart / destroy) | `docs/guides/tutorial/app-lifecycle.mdx` | Shipped |
-| - | - | Node + Postgres app scaffolded from a recipe | `docs/guides/node-postgres.mdx` | Shipped |
+| - | - | Create and run a Node + Postgres app | `docs/guides/node-postgres.mdx` | Shipped |
 | - | - | port a Compose service block and remediate rejected keys | `docs/guides/config/compose-service-block.mdx` | Shipped |
 | - | - | share tooling fragments through `includes:` with `kind: tooling` | `docs/guides/tooling/tooling-includes.mdx` | Shipped |
+
+## Bundled template guides
+
+| Template | Starter | Guide Path | Status |
+|---|---|---|---|
+| `node-postgres` | Node.js and PostgreSQL | `templates/node-postgres/README.mdx` | Shipped |
 
 ## Recipe stacks (executable recipe READMEs, no PRD mapping)
 
 Each bundled application-stack recipe ships an executable `recipes/<id>/README.mdx`
-guide that scaffolds the stack with `lando init --recipe <id>`, starts it, and tears
-it down. These run on the same `provider: test` scenario harness; their paths are
-outside `docs/guides/` so they are not gate-validated here.
+guide for configuring and running the stack. Guides use `lando create` when a
+bundled starter provides the new-project path and `lando init` to configure a
+project through its recipe.
 
 | Recipe | Stack | Guide Path | Status |
 |---|---|---|---|

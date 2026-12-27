@@ -11,6 +11,12 @@ export const yamlFlowProblemText = (
     };
   const kind = problem.opener === "{" ? "mapping" : "list";
   switch (problem.form) {
+    case "root-mapping":
+      return {
+        message: "A populated YAML document root must use a block mapping",
+        remediation:
+          "Replace the outer braces and separating commas with one top-level key: value pair per line.",
+      };
     case "malformed":
       return { message: `Malformed inline ${kind}` };
     case "unclosed":

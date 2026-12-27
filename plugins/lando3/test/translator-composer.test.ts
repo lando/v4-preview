@@ -12,13 +12,26 @@ test.each([
   ["2-latest", "2", "rewritten"],
   ["2.0.7", "2", "needs-review"],
   ["2.2", "2", "needs-review"],
-  ["2.7.7", "2.7.7", "rewritten"],
+  ["2.7.7", "2", "needs-review"],
 ])("translates recipe Composer %s to %s with %s", async (requested, selected, kind) => {
   const result = await translate(`recipe: lamp\nconfig: {composer_version: ${requested}}\n`);
   expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.composer", selected);
   expect(result.diagnostics).toContainEqual(
     expect.objectContaining({
       kind,
+      sourceId: ".lando.yml",
+      keyPath: ["config", "composer_version"],
+      span: expect.any(Object),
+    }),
+  );
+});
+
+test("translates recipe Composer 2.7.7 to 2.7.7 with rewritten when PHP is 8.4", async () => {
+  const result = await translate(`recipe: lamp\nconfig: {php: '8.4', composer_version: 2.7.7}\n`);
+  expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.composer", "2.7.7");
+  expect(result.diagnostics).toContainEqual(
+    expect.objectContaining({
+      kind: "rewritten",
       sourceId: ".lando.yml",
       keyPath: ["config", "composer_version"],
       span: expect.any(Object),
@@ -86,7 +99,7 @@ test("uses the authored appserver Composer version instead of a shadowed recipe 
 
 test("checks a recipe Composer pin against the PHP version authored on appserver", async () => {
   const result = await translate(
-    "recipe: lamp\nconfig: {composer_version: 2.7.7}\nservices: {appserver: {type: 'php:8.5'}}\n",
+    "recipe: lamp\nconfig: {php: '8.4', composer_version: 2.7.7}\nservices: {appserver: {type: 'php:8.5'}}\n",
   );
   expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.composer", "2");
   expect(result.diagnostics).toContainEqual(
@@ -112,7 +125,7 @@ test.each([
 });
 
 test.each([
-  ["recipe: lamp\nconfig: {composer_version: 2.7.7}\n", "recipe.options.composer"],
+  ["recipe: lamp\nconfig: {php: '8.4', composer_version: 2.7.7}\n", "recipe.options.composer"],
   [
     "services: {appserver: {type: 'php:8.4', composer_version: 2.7.7}}\n",
     "services.appserver.composer.version",

@@ -1,0 +1,8 @@
+id: node-postgres
+title: Node + Postgres starter
+description: Create a minimal Node.js HTTP server with a PostgreSQL service.
+version: 0.1.0
+lando:
+  recipe: node-postgres
+steps:
+  - lando: true

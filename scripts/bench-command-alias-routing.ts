@@ -72,7 +72,7 @@ leave the index as it found it.
 Options:
   --binary <path>     Lando binary to benchmark (default: core/dist/lando)
   --baseline <path>   Baseline JSON path (default: scripts/bench-baselines.json)
-  --runs <n>          Warm runs per case (default: baseline warmRuns)
+  --runs <n>          Override the warm runs for every case (default: case or baseline warmRuns)
   --json              Emit a JSON summary
 `;
 
@@ -114,7 +114,10 @@ const BaselineFile = Schema.Struct({
     allowedRegressionPercent: Budget,
     coldRuns: Count,
     warmRuns: Count,
-    cases: Schema.Record(Schema.String, Schema.Struct({ baselineWarmP95Ms: Budget })),
+    cases: Schema.Record(
+      Schema.String,
+      Schema.Struct({ baselineWarmP95Ms: Budget, warmRuns: Schema.optionalKey(Count) }),
+    ),
   }),
 });
 
@@ -238,7 +241,7 @@ const sampleProblem = (benchCase: BenchCase, stdout: string, rebuilt: boolean): 
   return ran === intended ? undefined : `it ran ${String(ran)}, not ${intended}`;
 };
 
-const percentile95 = (values: ReadonlyArray<number>): number => {
+export const percentile95 = (values: ReadonlyArray<number>): number => {
   const sorted = [...values].sort((left, right) => left - right);
   return sorted[Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * 0.95))] ?? Number.NaN;
 };
@@ -294,11 +297,12 @@ export const runBenchmark = async (
     const fixture = await makeFixture(options.binary, sandbox);
     const summaries: CaseSummary[] = [];
     for (const benchCase of CASES) {
+      const caseBaseline = baseline.cases[benchCase.id];
       const { coldMs, warmMs } = await runCase(options.binary, fixture, benchCase, {
         cold: baseline.coldRuns,
-        warm: options.runs ?? baseline.warmRuns,
+        warm: options.runs ?? caseBaseline?.warmRuns ?? baseline.warmRuns,
       });
-      const baselineWarmP95Ms = baseline.cases[benchCase.id]?.baselineWarmP95Ms ?? Number.NaN;
+      const baselineWarmP95Ms = caseBaseline?.baselineWarmP95Ms ?? Number.NaN;
       summaries.push({
         id: benchCase.id,
         argv: benchCase.argv,

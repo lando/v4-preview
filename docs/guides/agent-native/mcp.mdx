@@ -420,7 +420,7 @@ Without `yes`, when Lando asks depends on where the command comes from:
 
 | Command | When Lando asks |
 | --- | --- |
-| Built-in, or from a bundled plugin such as `@lando/sql` | When the command would on the command line, with the same question. `db:import` of a file into a database with no tables doesn't ask. |
+| Built-in, or from a bundled plugin such as `@lando/sql` | When the command would on the command line, with the same question. `db:import` of a file into an [empty server database](../tooling/db-import-export.mdx#confirm-destructive-work) doesn't ask. |
 | Built-in that never asks on the command line, such as `scratch:destroy` | Before every call |
 | From a plugin you installed or linked | Before every call, even when its manifest says `when-needed` |
 | Tooling task with `destructive: true` | Before every call |

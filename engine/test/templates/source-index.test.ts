@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { taggedErrorJson } from "@lando/sdk/command-result";
 import { describeFailure } from "@lando/sdk/renderer";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { decodeSourceIndex } from "../../src/templates/source-index";
 
 const commit = "a".repeat(40);
@@ -26,6 +26,36 @@ const npmEntry = {
 const document = (entries: unknown[]) => ({ schemaVersion: 1, entries });
 const decode = (value: unknown) => Effect.runPromise(decodeSourceIndex(JSON.stringify(value)));
 const failure = (value: unknown) => Effect.runPromise(Effect.flip(decodeSourceIndex(JSON.stringify(value))));
+
+// Keep the publication allowlist independent of what installed readers accept.
+// decodeSourceIndex checks the same text for duplicate keys, limits and pin validity.
+const PublishedEntry = Schema.Struct({
+  name: Schema.String,
+  kind: Schema.Literals(["template", "recipe"]),
+  summary: Schema.String,
+  locator: Schema.Union([
+    Schema.Struct({
+      kind: Schema.Literal("git"),
+      url: Schema.String,
+      commit: Schema.String,
+      subdir: Schema.optionalKey(Schema.String),
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("npm"),
+      name: Schema.String,
+      version: Schema.String,
+      integrity: Schema.Struct({ algorithm: Schema.String, hex: Schema.String }),
+      subdir: Schema.optionalKey(Schema.String),
+    }),
+  ]),
+  runnableDigest: Schema.String,
+});
+const checkPublishedFields = Schema.decodeUnknownResult(
+  Schema.fromJsonString(
+    Schema.Struct({ schemaVersion: Schema.Literal(1), entries: Schema.Array(PublishedEntry) }),
+  ),
+  { onExcessProperty: "error" },
+);
 
 describe("reviewed source index", () => {
   test("decodes pinned entries and distinguishes lookup outcomes", async () => {
@@ -264,11 +294,33 @@ describe("reviewed source index", () => {
     }
   });
 
-  test("published summaries match the titles of the templates they pin", async () => {
+  test("publication accepts the v1 fields for Git and npm", () => {
+    expect(checkPublishedFields(JSON.stringify(document([gitEntry, npmEntry])))._tag).toBe("Success");
+  });
+
+  test.each([
+    ["unsupported version", { schemaVersion: 2, entries: [gitEntry] }],
+    ["document field", { ...document([gitEntry]), description: "Catalog" }],
+    ["entry field", document([{ ...gitEntry, description: "Example" }])],
+    ["metadata", document([{ ...gitEntry, metadata: { description: "Example" } }])],
+    ["Git locator typo", document([{ ...gitEntry, locator: { ...gitEntry.locator, subdr: "example" } }])],
+    ["npm locator typo", document([{ ...npmEntry, locator: { ...npmEntry.locator, subdr: "example" } }])],
+    [
+      "integrity field",
+      document([
+        { ...npmEntry, locator: { ...npmEntry.locator, integrity: { ...integrity, note: "Example" } } },
+      ]),
+    ],
+  ] as const)("publication rejects %s", (_, value) => {
+    expect(checkPublishedFields(JSON.stringify(value))._tag).toBe("Failure");
+  });
+
+  test("published index uses only reviewed fields and summaries match template titles", async () => {
     const root = resolve(import.meta.dirname, "../../..");
-    const index = await Effect.runPromise(
-      decodeSourceIndex(await Bun.file(join(root, "source-index.json")).text()),
-    );
+    const bytes = await Bun.file(join(root, "source-index.json")).bytes();
+    const json = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    const index = await Effect.runPromise(decodeSourceIndex(json));
+    expect(checkPublishedFields(json)._tag).toBe("Success");
     const titles: Record<string, unknown> = {};
     const summaries: Record<string, string> = {};
     for (const { name, summary, locator } of index.entries) {

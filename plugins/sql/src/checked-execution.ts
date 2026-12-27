@@ -14,6 +14,7 @@ export const sqlCommandFailure = (
   service: string,
   command: ReadonlyArray<string>,
   evidence: CommandOutputFailure,
+  remediation = "Inspect the service logs, then retry the import, export, or reset.",
 ) =>
   new SqlCommandFailedError({
     message: `Database command failed in ${service}.`,
@@ -24,7 +25,7 @@ export const sqlCommandFailure = (
     stderrTail: evidence.stderrTail,
     ...(evidence.cause === undefined ? {} : { cause: evidence.cause }),
     remediation:
-      (evidence.cause?.remediation ?? "Inspect the service logs, then retry the import, export, or reset.") +
+      (evidence.cause?.remediation ?? remediation) +
       (evidence.role === "cleanup"
         ? " Resolve cleanup before retrying; the command may already have completed."
         : ""),
@@ -45,6 +46,7 @@ export const checkedSqlExecution = Effect.fnUntraced(function* <E, R>(
     readonly stdoutLimit?: number;
     /** Give up when the command has not finished by then. */
     readonly deadline?: Duration.Input;
+    readonly remediation?: string;
   },
 ) {
   // Resolution triggers credential registration before reading the secret tiers.
@@ -64,13 +66,16 @@ export const checkedSqlExecution = Effect.fnUntraced(function* <E, R>(
     ...(Option.isSome(sink) ? { live: { sink: sink.value, service: context.service } } : {}),
     // Failure-tail tokens are substring-only.
     authoritativeTokens: secrets.substring,
-    failure: (evidence) => sqlCommandFailure(context.service, context.command, evidence),
+    failure: (evidence) => sqlCommandFailure(context.service, context.command, evidence, context.remediation),
   });
   if (context.deadline === undefined) return yield* captured;
   return yield* captured.pipe(
     Effect.timeoutOrElse({
       duration: context.deadline,
-      orElse: () => Effect.fail(sqlCommandFailure(context.service, context.command, { reason: "timeout" })),
+      orElse: () =>
+        Effect.fail(
+          sqlCommandFailure(context.service, context.command, { reason: "timeout" }, context.remediation),
+        ),
     }),
   );
 });

@@ -1,27 +1,37 @@
 import { resolve } from "node:path";
 
-const terminateWindowsProcessTree = async (pid: number): Promise<void> => {
+const runTaskkill = async (cmd: string[]) => {
   const taskkill = Bun.spawn({
-    cmd: ["taskkill.exe", "/PID", String(pid), "/T", "/F"],
+    cmd,
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
   });
-  const [exitCode, stdout, stderr] = await Promise.all([
+  return Promise.all([
     taskkill.exited,
     new Response(taskkill.stdout).text(),
     new Response(taskkill.stderr).text(),
   ]);
-  const detail = `${stderr}${stdout}`;
-  // 0 = killed; 128 = process already gone (classic). Windows also returns 255 with
-  // "There is no running instance of the task." when the tree races to exit first.
-  const alreadyGone =
-    exitCode === 128 || (exitCode === 255 && /no running instance of the task/i.test(detail));
-  if (exitCode !== 0 && !alreadyGone) {
-    throw new Error(
-      `Failed to terminate Windows PTY process tree ${String(pid)} (exit ${String(exitCode)}): ${detail}`,
-    );
-  }
+};
+
+export const terminateWindowsProcessTree = async (
+  proc: Pick<Bun.Subprocess, "pid" | "exited">,
+  taskkill = runTaskkill,
+): Promise<void> => {
+  const pid = String(proc.pid);
+  const [exitCode, stdout, stderr] = await taskkill(["taskkill.exe", "/PID", pid, "/T", "/F"]);
+  if (exitCode === 0) return;
+
+  // taskkill can report failure while winpty is exiting. Its subprocess handle tracks the original child.
+  const { promise: deadline, resolve: expire } = Promise.withResolvers<false>();
+  const timeout = setTimeout(expire, 500, false);
+  const childExited = await Promise.race([proc.exited.then(() => true), deadline]).finally(() =>
+    clearTimeout(timeout),
+  );
+  if (childExited) return;
+  throw new Error(
+    `Failed to terminate Windows PTY process tree ${pid} (exit ${exitCode}): ${stderr}${stdout}`,
+  );
 };
 
 const closeSpawnStdin = async (proc: { readonly stdin: { end(): unknown } }): Promise<void> => {
@@ -70,9 +80,9 @@ export const runPrompt = async (
       await Bun.sleep(20);
     }
     try {
-      if (!exited) await terminateWindowsProcessTree(proc.pid);
+      if (!exited) await terminateWindowsProcessTree(proc);
     } catch (cause) {
-      proc.kill();
+      if (!exited) proc.kill();
       await proc.exited;
       await closeSpawnStdin(proc);
       throw cause;

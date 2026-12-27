@@ -6,10 +6,10 @@ recipe:
   id: wordpress
   options:
     cron: false
-    php: "8.4"
+    php: "8.5"
     redis: false
   producer:
-    contentDigest: sha256:6ee26f5e434a6e0ecefb44edc6b8f8f8f96807cfa21c13730cff907bcc8f1fd9
+    contentDigest: sha256:dfdcca0aaeb5711562dfd06d26193feaa1b73a5337890e6d4115f3a434c8681b
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-wordpress"
     recipeId: wordpress

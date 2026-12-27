@@ -16,7 +16,9 @@ test("does not fabricate command evidence for a malformed wire failure", async (
   const fixture = await makeRetentionTestDeps();
   const deps = {
     ...fixture.deps,
-    transfer: () => Effect.fail({ _tag: "DataTransferError", message: "failed", exitCode: "invalid" }),
+    prepareServiceTransfer: fixture.harness.prepareWithDelivery(() =>
+      Effect.fail({ _tag: "DataTransferError", message: "failed", exitCode: "invalid" }),
+    ),
   };
 
   const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "import", file: "dump.sql" }));
@@ -61,7 +63,10 @@ test.each(["transfer", "resume"] as const)(
     const wire = Schema.encodeUnknownSync(Schema.Union([DataTransferError, SqlCommandFailedError]))(failure);
     const deps =
       phase === "transfer"
-        ? { ...fixture.deps, transfer: () => Effect.fail(wire) }
+        ? {
+            ...fixture.deps,
+            prepareServiceTransfer: fixture.harness.prepareWithDelivery(() => Effect.fail(wire)),
+          }
         : { ...fixture.deps, resume: () => Effect.fail(wire) };
 
     const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "import", file: "dump.sql" }));
@@ -95,7 +100,10 @@ test("keeps the provider failure behind a transfer failure as its cause", async 
     cause: providerFailure,
     remediation: providerFailure.remediation,
   });
-  const deps = { ...fixture.deps, transfer: () => Effect.fail(failure) };
+  const deps = {
+    ...fixture.deps,
+    prepareServiceTransfer: fixture.harness.prepareWithDelivery(() => Effect.fail(failure)),
+  };
 
   const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "import", file: "dump.sql" }));
 
