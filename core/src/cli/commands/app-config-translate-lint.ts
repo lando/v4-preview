@@ -19,8 +19,9 @@ import {
   type LandofileLayer,
 } from "@lando/sdk/schema";
 import { FileSystem, PluginRegistry } from "@lando/sdk/services";
-import { Effect, Option } from "effect";
+import { Effect, Option, Result } from "effect";
 import type { DocumentSetShape, UnreadableLayer } from "./app-config-translate-document-set.ts";
+import { describeFailure } from "./app-config-translate-encode.ts";
 
 export interface Translation {
   readonly shape: DocumentSetShape;
@@ -72,6 +73,15 @@ const lintNote = (
   };
 };
 
+/** Lint could not run, for example because Lando can't read what it saved about the app. */
+const unlintedNote = (document: ConfigTranslateDocument, cause: unknown): ConfigTranslateDiagnostic => ({
+  kind: "needs-review",
+  sourceId: document.sourceId,
+  keyPath: [],
+  message: `Conversion couldn't lint the converted app. ${describeFailure(cause)}`,
+  remediation: "To see what to fix, and to lint the app after that, run: lando app:config:lint",
+});
+
 export const lintTranslation = Effect.fnUntraced(function* (
   initial: Translation,
   args: {
@@ -118,7 +128,7 @@ export const lintTranslation = Effect.fnUntraced(function* (
       return yield* appConfigLint({ cwd: appRoot, layers });
     },
     Effect.provideService(PluginRegistry, registry.value),
-    Effect.option,
+    Effect.result,
   );
   const translateWith = (files: readonly ConfigTranslateDocument[]) =>
     args.translate([...converted, ...files].map(sourceOf)).pipe(Effect.option);
@@ -144,14 +154,14 @@ export const lintTranslation = Effect.fnUntraced(function* (
   const misleading = notesOn(blocked);
   const notes = initial.result.diagnostics.filter((note) => !misleading.includes(note));
   const checked = yield* lint(initial);
-  if (Option.isSome(checked) && checked.value.valid) return withDiagnostics(initial, notes);
+  if (Result.isSuccess(checked) && checked.success.valid) return withDiagnostics(initial, notes);
 
   /** The conversion that also takes these files, when the app passes lint with it. */
   const passing = Effect.fnUntraced(function* (files: readonly ConfigTranslateDocument[]) {
     const candidate = Option.filter(yield* translateWith(files), (translation) => !isBlocked(translation));
     if (Option.isNone(candidate)) return undefined;
     const result = yield* lint(candidate.value);
-    return Option.isSome(result) && result.value.valid ? candidate.value : undefined;
+    return Result.isSuccess(result) && result.success.valid ? candidate.value : undefined;
   });
   let selected: readonly ConfigTranslateDocument[] = convertible;
   let settled = selected.length === 0 ? undefined : yield* passing(selected);
@@ -167,10 +177,15 @@ export const lintTranslation = Effect.fnUntraced(function* (
     const stays = convertible.filter((file) => !selected.includes(file));
     return withDiagnostics(settled, [...notesOn(stays), ...settled.result.diagnostics]);
   }
-  if (Option.isNone(checked)) return withDiagnostics(initial, notes);
+  const [about] = [...converted, ...kept];
+  if (Result.isFailure(checked))
+    return withDiagnostics(initial, [
+      ...notes,
+      ...(about === undefined ? [] : [unlintedNote(about, checked.failure)]),
+    ]);
   return withDiagnostics(initial, [
     ...notes,
-    lintNote(checked.value, {
+    lintNote(checked.success, {
       appRoot,
       unnamed: isPlain ? [] : kept.map(sourceOf),
       plainCommand: args.plainCommand,

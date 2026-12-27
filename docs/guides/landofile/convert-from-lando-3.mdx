@@ -34,7 +34,7 @@ Three guarantees come with that transaction:
 - Edited a file after the preview? `--write` converts what the file says now, so preview it again first. If a file changes during the write, the write fails and the originals stay untouched.
 - Want Lando 3 back? Copy each `.bak.<sha256>` file over its original name and delete `.lando.dist.yml` if the conversion created it. Lando 4 does not adopt Lando 3 containers or volumes, so the Lando 3 app is exactly where you left it.
 
-Conversion lints the app it gives, in the preview too. If something doesn't pass, such as a file your settings name that's missing, one `needs-review` note gives the first error and how many more there are. `lando app:config:lint` lists them all. Once it passes, `lando start` runs the result as an ordinary Lando 4 app. Review every `needs-review` diagnostic before that first start.
+Conversion lints the app it gives, in the preview too. If something doesn't pass, such as a file your settings name that's missing, one `needs-review` note gives the first error and how many more there are. If Lando couldn't lint the app at all, a note says why. `lando app:config:lint` lists them all. Once it passes, `lando start` runs the result as an ordinary Lando 4 app. Review every `needs-review` diagnostic before that first start.
 
 ## Detect or say so
 

@@ -2,9 +2,11 @@
 import { expect, test } from "bun:test";
 import { rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
+import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { loadLandofileLayers } from "@lando/landofile/service";
+import { StateStoreError } from "@lando/sdk/errors";
 import { GlobalConfig, LANDOFILE_EDITOR_SCHEMA_URL } from "@lando/sdk/schema";
-import { ConfigService } from "@lando/sdk/services";
+import { ConfigService, StateStore } from "@lando/sdk/services";
 import { Effect, Result, Schema } from "effect";
 import {
   type AppConfigTranslateOptions,
@@ -173,6 +175,31 @@ test("a file valid in both stays as written when converting it would not make th
     expect(changed).toEqual([]);
     expect(notes).toContainEqual(expect.stringContaining("The app doesn't pass lint"));
   }
+});
+
+test("conversion says so when it can't lint the app", async () => {
+  const unreadable = new StateStoreError({ reason: "decode", operation: "get", remediation: "Restore it." });
+  await withFixture(
+    async ({ root, run }) => {
+      const result = await Effect.runPromise(
+        run({ write: true }).pipe(
+          Effect.provideService(StateStore, {
+            ...makeTestStateStore().service,
+            open: () => Effect.fail(unreadable),
+          }),
+        ),
+      );
+      if (result.mode !== "write") throw new Error("Expected a write.");
+      expect((await snapshot(root))[MAIN]).toContain("id: lamp");
+      expect(result.diagnostics.filter(({ message }) => message.includes("couldn't lint"))).toEqual([
+        expect.objectContaining({
+          kind: "needs-review",
+          remediation: expect.stringContaining("lando app:config:lint"),
+        }),
+      ]);
+    },
+    { [MAIN]: lando3Recipe },
+  );
 });
 
 test("a service's healthcheck is Lando 3 unless it has the form only Lando 4 reads", async () => {
