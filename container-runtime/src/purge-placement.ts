@@ -19,7 +19,7 @@ import {
   readPurgeClaims,
   readUnattributablePurgeRecords,
 } from "./purge-records.ts";
-import { openPurgeState } from "./resource-ownership-records.ts";
+import { openPurgeStates } from "./resource-ownership-records.ts";
 
 /** The provider's own applied-state record operations, injected so purge never guesses their layout. */
 export type AppliedPlanRecords = {
@@ -105,12 +105,16 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
   found: ProviderPurgePreflight,
   current?: Effect.Effect<EngineIdentity | undefined>,
 ) {
-  const { state, pluginRoot } = yield* openPurgeState(providerId, input);
+  const states = yield* openPurgeStates(providerId, input);
   const failure = (message: string, remediation: string) =>
     new ProviderUnavailableError({ providerId, operation: "uninstall.purge", message, remediation });
-  const { plans, unreadable } = yield* inventory
-    .list(state, pluginRoot)
-    .pipe(mapFailures((cause) => failure(cause.message, cause.remediation)));
+  const sources = yield* Effect.forEach(states, ({ state, pluginRoot }) =>
+    inventory.list(state, pluginRoot).pipe(
+      mapFailures((cause) => failure(cause.message, cause.remediation)),
+      Effect.map(({ plans, unreadable }) => ({ providerId, pluginRoot, state, plans, unreadable })),
+    ),
+  );
+  const unreadable = sources.flatMap((source) => source.unreadable);
   const observed = current === undefined ? undefined : yield* current;
   const skipped = found.kind === "skipped";
   const probed = skipped && observed !== undefined ? { probeAnswered: true as const } : {};
@@ -124,11 +128,10 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
   const selected = skipped ? undefined : observed;
   const waived = new Set(input.forgetEngines ?? []);
 
-  const source = { providerId, pluginRoot, state, plans };
-  const recorded = readPurgeClaims(source);
+  const recorded = readPurgeClaims(sources);
   const claims = yield* recorded;
   const unverified = claims.filter((claim) => !verifiedAgainst(claim, selected)).map(publicClaim);
-  const unattributableRecords = yield* readUnattributablePurgeRecords(source);
+  const unattributableRecords = yield* readUnattributablePurgeRecords(sources);
 
   const unattributableReason = (records: ReadonlyArray<ProviderPurgeUnattributableRecord>) =>
     `Purge cannot verify ${plural(records.length, "record")} that names no engine: ${records
@@ -210,10 +213,11 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
       } satisfies ProviderPurgeResult;
     const forgotten = yield* forgetPurgeClaims({
       providerId,
-      state,
       claims: still,
-      removeAppliedPlan: (id) =>
-        inventory.remove(state, id).pipe(mapFailures((cause) => failure(cause.message, cause.remediation))),
+      removeAppliedPlan: (claimState, id) =>
+        inventory
+          .remove(claimState, id)
+          .pipe(mapFailures((cause) => failure(cause.message, cause.remediation))),
     });
     const result = yield* sweep();
     return {

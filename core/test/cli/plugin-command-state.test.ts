@@ -315,7 +315,7 @@ describe("PluginState in CLI plugin command dispatch", () => {
         result: {
           before: null,
           after: { count: 1, owner: "fixture:alpha" },
-          path: join(root, "plugins", "@example", "alpha", "state.json"),
+          path: join(root, "plugin-state", "@example", "alpha", "state.json"),
         },
       });
       // Beta sees null, never alpha's or core's record.
@@ -325,7 +325,7 @@ describe("PluginState in CLI plugin command dispatch", () => {
         result: {
           before: null,
           after: { count: 2, owner: "fixture:beta" },
-          path: join(root, "plugins", "@example", "beta", "state.json"),
+          path: join(root, "plugin-state", "@example", "beta", "state.json"),
         },
       });
       // Alpha still reads its own prior write, and core's record stays untouched.
@@ -744,7 +744,7 @@ describe("PluginState in event step execution", () => {
               returnValue: true,
             });
             expect(alphaResult.value).toEqual({
-              path: join(root, "plugins", "@example", "alpha", "state.json"),
+              path: join(root, "plugin-state", "@example", "alpha", "state.json"),
               before: null,
             });
 
@@ -764,7 +764,7 @@ describe("PluginState in event step execution", () => {
               })
               .pipe(Effect.provideService(PluginState, fakeOuterStore));
             expect(betaResult.value).toEqual({
-              path: join(root, "plugins", "@example", "beta", "state.json"),
+              path: join(root, "plugin-state", "@example", "beta", "state.json"),
               before: null,
             });
 

@@ -15,7 +15,7 @@ import {
   type RegisteredCommand,
   StateStore,
 } from "@lando/sdk/services";
-import { resolvePluginStateRoot } from "@lando/state-store/plugin";
+import { preparePluginStateRoot } from "@lando/state-store/plugin";
 import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { type Context, Effect, Layer, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -164,9 +164,7 @@ export const layer = (
       const index = yield* closure.close({ builtIns });
       const handlers = new Map<IndexedSubscriber, Effect.Effect<RuntimeSubscriberHandler, PluginLoadError>>();
       for (const subscriber of index.subscribers) {
-        const pluginStateRoot = yield* Effect.fromResult(
-          resolvePluginStateRoot(paths, subscriber.pluginName),
-        );
+        const pluginStateRoot = yield* preparePluginStateRoot(paths, subscriber.pluginName);
         const context = makeLandoPluginContext({
           id: subscriber.pluginName,
           managedFileService: managedFiles,

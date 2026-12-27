@@ -16,6 +16,7 @@
  * needs one, in an order a person can run them.
  */
 import { join } from "node:path";
+import { PLUGIN_STATE_DIR_NAME } from "@lando/paths";
 import { quoteShellPath } from "@lando/paths/shell-quote";
 import { FileSystem, type LandoPaths } from "@lando/sdk/services";
 import { Clock, Effect } from "effect";
@@ -136,7 +137,12 @@ export const scanRootOwnership = Effect.fn("RootOwnership.scan")(function* (inpu
   const { roots } = paths;
   const storage = paths.runtimeStorageDir;
   const ids = { uid: input.uid, gid: input.gid, storage };
-  const descend = new Set([paths.pluginsDir, paths.binDir, join(roots.userDataRoot, "setup")]);
+  const descend = new Set([
+    paths.pluginsDir,
+    join(roots.userDataRoot, PLUGIN_STATE_DIR_NAME),
+    paths.binDir,
+    join(roots.userDataRoot, "setup"),
+  ]);
   const maxEntries = input.maxEntries ?? DEFAULT_MAX_ENTRIES;
   const deadline = (yield* Clock.currentTimeMillis) + (input.budgetMs ?? DEFAULT_BUDGET_MS);
   let seen = 0;

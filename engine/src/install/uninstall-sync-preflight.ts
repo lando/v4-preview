@@ -23,67 +23,77 @@ const assertPersistedSyncSafe = async (userDataRoot: string): Promise<void> => {
   const paths = makeLandoPaths({ userDataRoot });
   const providerId = "lando";
   const layout = "per-app";
-  const stateDir = AbsolutePath.make(paths.pluginStateDir("@lando/provider-lando"));
-  const inventory = await Effect.runPromise(
-    Effect.gen(function* () {
-      const privateFileAccess = yield* PrivateFileAccessService;
-      const stateStore = makeStateStore({ privateFileAccess, roots: paths.roots, writer: CORE_VERSION });
-      const pluginStore = makePluginStateStore(stateStore, stateDir, privateFileAccess, {
-        writer: CORE_VERSION,
-      });
-      return yield* makeAppliedPlanStore({ providerId, layout }).listAppliedPlans(pluginStore, stateDir);
-    }).pipe(Effect.provide(PrivateFileAccessService.layer), Effect.result),
-  );
-  if (Result.isFailure(inventory))
-    throw uninstallCleanupFailure(inventory.failure.message, inventory.failure);
-  const issue = inventory.success.unreadable[0];
-  if (issue !== undefined) {
-    const cause = protectedSlotError(providerId, issue);
-    throw uninstallCleanupFailure(
-      cause._tag === "AppliedStateVersionError" ? `${cause.message} ${cause.remediation}` : cause.message,
-      cause,
+  const stateDirs = [
+    AbsolutePath.make(paths.pluginStateDir("@lando/provider-lando")),
+    AbsolutePath.make(join(paths.pluginsDir, "@lando", "provider-lando")),
+  ];
+  for (const stateDir of stateDirs) {
+    const inventory = await Effect.runPromise(
+      Effect.gen(function* () {
+        const privateFileAccess = yield* PrivateFileAccessService;
+        const stateStore = makeStateStore({ privateFileAccess, roots: paths.roots, writer: CORE_VERSION });
+        const pluginStore = makePluginStateStore(stateStore, stateDir, privateFileAccess, {
+          writer: CORE_VERSION,
+        });
+        return yield* makeAppliedPlanStore({ providerId, layout }).listAppliedPlans(pluginStore, stateDir);
+      }).pipe(Effect.provide(PrivateFileAccessService.layer), Effect.result),
     );
-  }
-  for (const plan of inventory.success.plans) {
-    if (
-      plan.fileSync.length > 0 ||
-      Object.values(plan.services).some((service) =>
-        service.mounts?.some((mount) => mount.type === "bind" && mount.realization === "accelerated"),
-      )
-    )
+    if (Result.isFailure(inventory))
+      throw uninstallCleanupFailure(inventory.failure.message, inventory.failure);
+    const issue = inventory.success.unreadable[0];
+    if (issue !== undefined) {
+      const cause = protectedSlotError(providerId, issue);
       throw uninstallCleanupFailure(
-        `Cannot safely purge while saved plan ${plan.id} contains accelerated sync state. Run lando stop to flush, then lando destroy --volumes before retrying.`,
+        cause._tag === "AppliedStateVersionError" ? `${cause.message} ${cause.remediation}` : cause.message,
+        cause,
+      );
+    }
+    for (const plan of inventory.success.plans) {
+      if (
+        plan.fileSync.length > 0 ||
+        Object.values(plan.services).some((service) =>
+          service.mounts?.some((mount) => mount.type === "bind" && mount.realization === "accelerated"),
+        )
+      )
+        throw uninstallCleanupFailure(
+          `Cannot safely purge while saved plan ${plan.id} contains accelerated sync state. Run lando stop to flush, then lando destroy --volumes before retrying.`,
+        );
+    }
+  }
+  const ledgers = [
+    join(paths.pluginStateDir("@lando/file-sync-mutagen"), "sessions", "mutagen.json"),
+    join(paths.pluginsDir, "@lando", "file-sync-mutagen", "sessions", "mutagen.json"),
+  ];
+  for (const ledger of ledgers) {
+    let content: string;
+    try {
+      content = await readFile(ledger, "utf8");
+    } catch (cause) {
+      if (missing(cause)) continue;
+      throw uninstallCleanupFailure(
+        "Cannot inspect durable Mutagen session state; preserve the managed runtime.",
+        cause,
+      );
+    }
+    const Ledger = Schema.fromJsonString(
+      Schema.Struct({
+        version: Schema.Literal(1),
+        data: Schema.Struct({ sessions: Schema.Array(Schema.Unknown) }),
+      }),
+    );
+    const stamp = Schema.decodeUnknownResult(Schema.fromJsonString(Schema.Struct({ version: Schema.Int })))(
+      content,
+    );
+    if (Result.isSuccess(stamp) && stamp.success.version > 1)
+      throw uninstallCleanupFailure(
+        `Mutagen session state at ${ledger} was written by a newer Lando. Leave the file in place and run a Lando that supports format ${stamp.success.version} before retrying purge.`,
+      );
+    const decoded = Schema.decodeUnknownResult(Ledger)(content);
+    if (Result.isFailure(decoded) || decoded.success.data.sessions.length > 0)
+      throw uninstallCleanupFailure(
+        "Cannot safely purge while durable Mutagen session state is active or unreadable. Run lando stop to flush, then lando destroy --volumes before retrying.",
       );
   }
-  const ledger = join(paths.pluginsDir, "@lando", "file-sync-mutagen", "sessions", "mutagen.json");
-  let content: string;
-  try {
-    content = await readFile(ledger, "utf8");
-  } catch (cause) {
-    if (missing(cause)) return;
-    throw uninstallCleanupFailure(
-      "Cannot inspect durable Mutagen session state; preserve the managed runtime.",
-      cause,
-    );
-  }
-  const Ledger = Schema.fromJsonString(
-    Schema.Struct({
-      version: Schema.Literal(1),
-      data: Schema.Struct({ sessions: Schema.Array(Schema.Unknown) }),
-    }),
-  );
-  const stamp = Schema.decodeUnknownResult(Schema.fromJsonString(Schema.Struct({ version: Schema.Int })))(
-    content,
-  );
-  if (Result.isSuccess(stamp) && stamp.success.version > 1)
-    throw uninstallCleanupFailure(
-      `Mutagen session state at ${ledger} was written by a newer Lando. Leave the file in place and run a Lando that supports format ${stamp.success.version} before retrying purge.`,
-    );
-  const decoded = Schema.decodeUnknownResult(Ledger)(content);
-  if (Result.isFailure(decoded) || decoded.success.data.sessions.length > 0)
-    throw uninstallCleanupFailure(
-      "Cannot safely purge while durable Mutagen session state is active or unreadable. Run lando stop to flush, then lando destroy --volumes before retrying.",
-    );
 };
 
 export const assertUninstallSyncSafe = async (input: {

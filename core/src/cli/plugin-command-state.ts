@@ -3,7 +3,7 @@ import { StateStoreError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import type { BootstrapLevel } from "@lando/sdk/schema";
 import { PathsService, PluginState, StateStore } from "@lando/sdk/services";
-import { isSafePluginStateId, makePluginStateStore, resolvePluginStateRoot } from "@lando/state-store/plugin";
+import { isSafePluginStateId, makePluginStateStore, preparePluginStateRoot } from "@lando/state-store/plugin";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Option, Result } from "effect";
 
@@ -14,7 +14,7 @@ const failingPluginState = (error: (operation: string) => StateStoreError): Plug
 
 /**
  * Bind `PluginState` for one plugin command invocation to `pluginName`'s own
- * durable-state subtree (`<userDataRoot>/plugins/<pluginName>/`).
+ * durable-state subtree (`<userDataRoot>/plugin-state/<pluginName>/`).
  *
  * Always replaces `PluginState` in the command's fiber so no command can escape
  * its namespace or inherit another plugin's store. Unsafe plugin ids fail closed
@@ -65,7 +65,7 @@ export const withPluginCommandState = Effect.fnUntraced(function* <A, E, R>(
     );
   }
 
-  const root = resolvePluginStateRoot(pathsOption.value, pluginName);
+  const root = yield* Effect.result(preparePluginStateRoot(pathsOption.value, pluginName));
   if (Result.isFailure(root)) {
     return yield* effect.pipe(
       Effect.provideService(
@@ -73,7 +73,7 @@ export const withPluginCommandState = Effect.fnUntraced(function* <A, E, R>(
         failingPluginState(
           (operation) =>
             new StateStoreError({
-              reason: "path",
+              reason: root.failure.reason,
               operation,
               path: root.failure.path,
               cause: root.failure,

@@ -1,10 +1,16 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdir, realpath, symlink } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { makeLandoPathsFromRoots } from "@lando/paths";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
-import { makePluginStateStore, resolvePluginStateRoot } from "../../src/plugin.ts";
+import {
+  isLegacyPluginStateOnlyDir,
+  makePluginStateStore,
+  migrateLegacyPluginState,
+  preparePluginStateRoot,
+  resolvePluginStateRoot,
+} from "../../src/plugin.ts";
 import { makeStateStore } from "../../src/service.ts";
 import { lockTestAccess } from "./lock-test-access.ts";
 import { removeDir, tempLockDir } from "./native-lock-support.ts";
@@ -146,4 +152,116 @@ test.each([
   if (Result.isFailure(resolved)) {
     expect(resolved.failure).toMatchObject({ _tag: "StateStoreError", reason: "path" });
   }
+});
+
+test("migrateLegacyPluginState atomically moves legacy state-only directories and cleans empty scope dirs", async () => {
+  const paths = makeLandoPathsFromRoots(
+    { userConfRoot: base, userCacheRoot: base, userDataRoot: base, systemPluginRoot: base },
+    "linux",
+  );
+  const pluginId = "@lando/provider-lando";
+  const legacyDir = join(paths.pluginsDir, pluginId);
+  const appliedDir = join(legacyDir, "applied-plans");
+  const locksDir = join(legacyDir, "locks");
+  const hostProxyDir = join(legacyDir, "host-proxy");
+  await mkdir(appliedDir, { recursive: true });
+  await mkdir(locksDir, { recursive: true });
+  await mkdir(hostProxyDir, { recursive: true });
+  await writeFile(join(appliedDir, "alpha.json"), "{corrupt-but-known-namespace");
+  await writeFile(
+    join(appliedDir, "alpha.json.tmp-12345678-1234-1234-1234-123456789abc"),
+    "partial-atomic-write",
+  );
+  await writeFile(join(locksDir, "runtime.lck"), "lock");
+  await writeFile(join(hostProxyDir, "machine-known-hosts-deadbeef"), "host-key");
+  await writeFile(join(legacyDir, "custom.json"), JSON.stringify({ version: 1, data: { ok: true } }));
+
+  expect(await isLegacyPluginStateOnlyDir(legacyDir, paths.pluginsDir, pluginId)).toBe(true);
+  const prepared = await Effect.runPromise(preparePluginStateRoot(paths, pluginId));
+  expect(String(prepared)).toBe(paths.pluginStateDir(pluginId));
+  expect(await readFile(join(prepared, "applied-plans", "alpha.json"), "utf8")).toBe(
+    "{corrupt-but-known-namespace",
+  );
+  expect(await readFile(join(prepared, "host-proxy", "machine-known-hosts-deadbeef"), "utf8")).toBe(
+    "host-key",
+  );
+  expect(await readFile(join(prepared, "custom.json"), "utf8")).toBe(
+    JSON.stringify({ version: 1, data: { ok: true } }),
+  );
+  await expect(lstat(legacyDir)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(lstat(join(paths.pluginsDir, "@lando"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+test("migrateLegacyPluginState preserves installed packages, symlinks, registered plugins, unrelated files, and existing targets", async () => {
+  const paths = makeLandoPathsFromRoots(
+    { userConfRoot: base, userCacheRoot: base, userDataRoot: base, systemPluginRoot: base },
+    "linux",
+  );
+
+  // Installed package with package.json is never migrated.
+  const installed = join(paths.pluginsDir, "installed-pkg");
+  await mkdir(installed, { recursive: true });
+  await writeFile(join(installed, "package.json"), '{"name":"installed-pkg"}');
+  expect(await migrateLegacyPluginState(paths, "installed-pkg")).toBe("conflict");
+  expect((await lstat(installed)).isDirectory()).toBe(true);
+
+  // Unrelated file even inside a known namespace directory is never migrated.
+  const unrelated = join(paths.pluginsDir, "unrelated-dir");
+  await mkdir(join(unrelated, "sessions"), { recursive: true });
+  await writeFile(join(unrelated, "sessions", "notes.txt"), "user notes");
+  expect(await migrateLegacyPluginState(paths, "unrelated-dir")).toBe("conflict");
+  expect((await lstat(unrelated)).isDirectory()).toBe(true);
+
+  // Registered plugin directory is never migrated even if its contents look like state.
+  const registered = join(paths.pluginsDir, "registered-plugin");
+  await mkdir(registered, { recursive: true });
+  await writeFile(join(registered, "state.json"), JSON.stringify({ version: 1, data: {} }));
+  await writeFile(
+    join(paths.pluginsDir, "registry.json"),
+    JSON.stringify({
+      "registered-plugin": { name: "registered-plugin", version: "1.0.0", path: registered },
+    }),
+  );
+  expect(await migrateLegacyPluginState(paths, "registered-plugin")).toBe("conflict");
+
+  // Symlinked linked checkout is never followed or moved.
+  const checkout = join(base, "linked-checkout");
+  await mkdir(checkout, { recursive: true });
+  await writeFile(join(checkout, "state.json"), JSON.stringify({ version: 1, data: {} }));
+  const linked = join(paths.pluginsDir, "linked-plugin");
+  await symlink(checkout, linked, "junction");
+  expect(await migrateLegacyPluginState(paths, "linked-plugin")).toBe("conflict");
+  expect((await lstat(linked)).isSymbolicLink()).toBe(true);
+
+  // Existing destination in plugin-state/ is never overwritten.
+  const dual = join(paths.pluginsDir, "dual-plugin");
+  const dualTarget = paths.pluginStateDir("dual-plugin");
+  await mkdir(dual, { recursive: true });
+  await mkdir(dualTarget, { recursive: true });
+  await writeFile(join(dual, "state.json"), JSON.stringify({ version: 1, data: { from: "legacy" } }));
+  await writeFile(join(dualTarget, "state.json"), JSON.stringify({ version: 1, data: { from: "current" } }));
+  expect(await migrateLegacyPluginState(paths, "dual-plugin")).toBe("none");
+  expect(await readFile(join(dualTarget, "state.json"), "utf8")).toContain("current");
+  expect(await readFile(join(dual, "state.json"), "utf8")).toContain("legacy");
+});
+
+test("preparePluginStateRoot refuses symlinked plugin-state destination parents with reason path", async () => {
+  const outside = join(base, "outside");
+  const dataRoot = join(base, "data-symlink-guard");
+  await mkdir(outside, { recursive: true });
+  await mkdir(dataRoot, { recursive: true });
+  const paths = makeLandoPathsFromRoots(
+    { userConfRoot: dataRoot, userCacheRoot: dataRoot, userDataRoot: dataRoot, systemPluginRoot: dataRoot },
+    "linux",
+  );
+  const pluginId = "@acme/escaped";
+  const legacyDir = join(paths.pluginsDir, pluginId);
+  await mkdir(legacyDir, { recursive: true });
+  await writeFile(join(legacyDir, "state.json"), JSON.stringify({ version: 1, data: { kept: true } }));
+  await symlink(outside, join(dataRoot, "plugin-state"), "junction");
+
+  const result = await Effect.runPromise(Effect.result(preparePluginStateRoot(paths, pluginId)));
+  expect(result).toMatchObject(pathFailure);
+  expect((await lstat(legacyDir)).isDirectory()).toBe(true);
+  await expect(lstat(join(outside, "@acme", "escaped"))).rejects.toMatchObject({ code: "ENOENT" });
 });
