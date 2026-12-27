@@ -1,7 +1,6 @@
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import { serviceCursor } from "./claims.ts";
-import { translateComposerVersion } from "./composer-version.ts";
-import type { ComposerFacts } from "./contract.ts";
+import { incompatibleComposerPin, translateComposerVersion } from "./composer-version.ts";
 import { lowerXdebugObject, unknownXdebugModes, xdebugMode } from "./lower-xdebug-object.ts";
 import {
   type LoweringPatch,
@@ -19,34 +18,6 @@ import {
   serviceDiagnostic,
 } from "./service-diagnostics.ts";
 import { lando3Webroot } from "./unmounted-app.ts";
-
-/** The Composer to use instead of an exact version that the PHP version can't run. */
-export const incompatibleComposerPin = (
-  pin: unknown,
-  php: string | undefined,
-  facts: ComposerFacts | undefined,
-) => {
-  if (
-    typeof pin !== "string" ||
-    !/^\d+\.\d+\.\d+$/.test(pin) ||
-    php === undefined ||
-    facts === undefined ||
-    facts.exactVersionsFor(php).includes(pin)
-  ) {
-    return undefined;
-  }
-  const [value] = Object.entries(facts.majors).find(([, version]) => version === facts.defaultVersion) ?? [];
-  return value === undefined
-    ? undefined
-    : {
-        value,
-        diagnostic: {
-          kind: "needs-review" as const,
-          message: `PHP ${php} can't run Composer ${pin}, so this changed to Composer ${value}.`,
-          remediation: `If the app needs an exact version, pin one that runs on PHP ${php}.`,
-        },
-      };
-};
 
 export const lowerPhpOptions = (
   service: Record<string, unknown>,

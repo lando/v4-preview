@@ -104,8 +104,8 @@ export const lintTranslation = Effect.fnUntraced(function* (
   // The app loads once every file is converted, and the translator says so.
   if (!kept.every(isLando4)) return initial;
 
-  const lint = (candidate: Translation) =>
-    Effect.gen(function* () {
+  const lint = Effect.fnUntraced(
+    function* (candidate: Translation) {
       const layers = new Map(
         candidate.result.outputs.length === 0 ? [] : yield* args.encode(candidate.result),
       );
@@ -116,7 +116,10 @@ export const lintTranslation = Effect.fnUntraced(function* (
           layers.set(layer, decoder.decode(document.bytes));
       }
       return yield* appConfigLint({ cwd: appRoot, layers });
-    }).pipe(Effect.provideService(PluginRegistry, registry.value), Effect.option);
+    },
+    Effect.provideService(PluginRegistry, registry.value),
+    Effect.option,
+  );
   const translateWith = (files: readonly ConfigTranslateDocument[]) =>
     args.translate([...converted, ...files].map(sourceOf)).pipe(Effect.option);
 
@@ -144,13 +147,12 @@ export const lintTranslation = Effect.fnUntraced(function* (
   if (Option.isSome(checked) && checked.value.valid) return withDiagnostics(initial, notes);
 
   /** The conversion that also takes these files, when the app passes lint with it. */
-  const passing = (files: readonly ConfigTranslateDocument[]) =>
-    Effect.gen(function* () {
-      const candidate = Option.filter(yield* translateWith(files), (translation) => !isBlocked(translation));
-      if (Option.isNone(candidate)) return undefined;
-      const result = yield* lint(candidate.value);
-      return Option.isSome(result) && result.value.valid ? candidate.value : undefined;
-    });
+  const passing = Effect.fnUntraced(function* (files: readonly ConfigTranslateDocument[]) {
+    const candidate = Option.filter(yield* translateWith(files), (translation) => !isBlocked(translation));
+    if (Option.isNone(candidate)) return undefined;
+    const result = yield* lint(candidate.value);
+    return Option.isSome(result) && result.value.valid ? candidate.value : undefined;
+  });
   let selected: readonly ConfigTranslateDocument[] = convertible;
   let settled = selected.length === 0 ? undefined : yield* passing(selected);
   if (settled !== undefined) {

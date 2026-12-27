@@ -11,6 +11,7 @@ import {
 } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import {
+  incompatibleComposerPin,
   isAppserverComposerTask,
   recipeComposerVersion,
   recipePhpVersion,
@@ -19,7 +20,6 @@ import {
 import type { ComposerFacts, LegacyOccurrence } from "./contract.ts";
 import { fragmentDelta } from "./layer-delta.ts";
 import { equal } from "./layer-delta-values.ts";
-import { incompatibleComposerPin } from "./lower-php.ts";
 import type { V4Wire } from "./lowering-contract.ts";
 import { spanOf } from "./service-diagnostics.ts";
 
