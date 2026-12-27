@@ -9,7 +9,12 @@ import { Effect, Layer, Queue, Schema } from "effect";
 import { makeLandoEventConsumer } from "../src/renderer-runtime.ts";
 
 class FakeLiveRegion {
-  setFooter(): void {}
+  constructor(private readonly taskCount: number) {}
+  readonly running = Promise.withResolvers<void>();
+  setFooter(lines: ReadonlyArray<string>): void {
+    if (lines.some((line) => line.includes(`${this.taskCount}/${this.taskCount} running`)))
+      this.running.resolve();
+  }
   clearFooter(): void {}
   commitScrollback(): void {}
   rememberScrollback(): void {}
@@ -75,6 +80,7 @@ describe("lando renderer (TTY keybindings)", () => {
   test("Enter expands the focused task and publishes task.detail.expand; Esc collapses and publishes task.detail.collapse", async () => {
     const base = createBufferedRendererIO({ isTTY: true, terminalRows: 40 });
     const io = substrateIo(base);
+    const region = new FakeLiveRegion(1);
 
     const program = Effect.gen(function* () {
       const svc = yield* EventService;
@@ -83,91 +89,59 @@ describe("lando renderer (TTY keybindings)", () => {
       yield* svc.publish(treeStart("build", "Building", ["a"]));
       yield* svc.publish(taskStart("a", "step a", "build"));
       for (let n = 0; n < 10; n += 1) yield* svc.publish(detail("a", `line-${n}`));
-      yield* Effect.sleep("40 millis");
+      yield* Effect.promise(() => region.running.promise);
+      yield* Queue.clear(collector);
 
       base.injectKey("\r");
-      yield* Effect.sleep("40 millis");
-
+      const expand = yield* Queue.take(collector);
       base.injectKey("\x1b");
-      yield* Effect.sleep("40 millis");
-
-      const drained = yield* Queue.clear(collector);
-      return [...drained];
+      const collapse = yield* Queue.take(collector);
+      return [expand, collapse, ...(yield* Queue.clear(collector))];
     });
 
     const layer = Layer.provideMerge(
       makeLandoEventConsumer(io, {
-        createLiveRegion: () => Promise.resolve(new FakeLiveRegion()),
+        createLiveRegion: () => Promise.resolve(region),
         transcriptReader,
       }),
       LandoEventService.layer,
     );
-    const published = await Effect.runPromise(Effect.scoped(program.pipe(Effect.provide(layer))));
+    const published = await Effect.runPromise(
+      Effect.scoped(program.pipe(Effect.timeout("2 seconds"), Effect.provide(layer))),
+    );
 
-    const tags = published.map((event) => event._tag);
-    expect(tags).toContain("task.detail.expand");
-    expect(tags).toContain("task.detail.collapse");
-    const expand = published.find((event) => event._tag === "task.detail.expand");
-    const collapse = published.find((event) => event._tag === "task.detail.collapse");
-    expect(expand).toBeDefined();
-    expect(collapse).toBeDefined();
-    expect(Reflect.get(expand ?? {}, "taskId")).toBe("a");
-    expect(Reflect.get(collapse ?? {}, "taskId")).toBe("a");
-    expect(tags.indexOf("task.detail.expand")).toBeLessThan(tags.indexOf("task.detail.collapse"));
+    expect(published).toMatchObject([
+      { _tag: "task.detail.expand", taskId: "a" },
+      { _tag: "task.detail.collapse", taskId: "a" },
+    ]);
   });
 
-  test("Ctrl-C raises the command-runtime interrupt without publishing a tree key action", async () => {
-    const base = createBufferedRendererIO({ isTTY: true, terminalRows: 40 });
-    const io = substrateIo(base);
-    let interrupts = 0;
-    const deps = {
-      createLiveRegion: () => Promise.resolve(new FakeLiveRegion()),
-      raiseInterrupt: () => {
-        interrupts += 1;
-      },
-    };
-
-    const program = Effect.gen(function* () {
-      const svc = yield* EventService;
-      const collector = yield* svc.subscribeQueue;
-      yield* svc.publish(treeStart("build", "Building", ["a"]));
-      yield* svc.publish(taskStart("a", "step a", "build"));
-      yield* Effect.sleep("20 millis");
-
-      base.injectKey("\x03");
-      yield* Effect.sleep("20 millis");
-
-      return [...(yield* Queue.clear(collector))];
-    });
-    const layer = Layer.provideMerge(makeLandoEventConsumer(io, deps), LandoEventService.layer);
-    const published = await Effect.runPromise(Effect.scoped(program.pipe(Effect.provide(layer))));
-
-    expect(interrupts).toBe(1);
-    expect(published.some((event) => event._tag === "task.detail.expand")).toBe(false);
-    expect(published.some((event) => event._tag === "task.detail.collapse")).toBe(false);
-  });
-
-  test.each(["a\x03", "\x03\x1b[B"])(
-    "a chunk containing Ctrl-C raises exactly one interrupt before key handling: %p",
+  test.each(["\x03", "a\x03", "\x03\r", "\x03\x1b[B"])(
+    "Ctrl-C raises exactly one interrupt without publishing a tree key action: %p",
     async (raw) => {
       const base = createBufferedRendererIO({ isTTY: true, terminalRows: 40 });
       const io = substrateIo(base);
+      const tasks = ["a", "b", "c"];
+      const region = new FakeLiveRegion(tasks.length);
       let interrupts = 0;
       const program = Effect.gen(function* () {
         const svc = yield* EventService;
         const collector = yield* svc.subscribeQueue;
-        yield* svc.publish(treeStart("build", "Building", ["a"]));
-        yield* svc.publish(taskStart("a", "step a", "build"));
-        yield* Effect.sleep("20 millis");
+        yield* svc.publish(treeStart("build", "Building", tasks));
+        for (const task of tasks) yield* svc.publish(taskStart(task, `step ${task}`, "build"));
+        yield* Effect.promise(() => region.running.promise);
+        yield* Queue.clear(collector);
 
         base.injectKey(raw);
-        yield* Effect.sleep("20 millis");
-
-        return [...(yield* Queue.clear(collector))];
+        // A subsequent Down + Enter must be the first action and target the second task.
+        base.injectKey("\x1b[B");
+        base.injectKey("\r");
+        return [yield* Queue.take(collector), ...(yield* Queue.clear(collector))];
       });
       const layer = Layer.provideMerge(
         makeLandoEventConsumer(io, {
-          createLiveRegion: () => Promise.resolve(new FakeLiveRegion()),
+          createLiveRegion: () => Promise.resolve(region),
+          transcriptReader,
           raiseInterrupt: () => {
             interrupts += 1;
           },
@@ -175,11 +149,12 @@ describe("lando renderer (TTY keybindings)", () => {
         LandoEventService.layer,
       );
 
-      const published = await Effect.runPromise(Effect.scoped(program.pipe(Effect.provide(layer))));
+      const published = await Effect.runPromise(
+        Effect.scoped(program.pipe(Effect.timeout("2 seconds"), Effect.provide(layer))),
+      );
 
       expect(interrupts).toBe(1);
-      expect(published.some((event) => event._tag === "task.detail.expand")).toBe(false);
-      expect(published.some((event) => event._tag === "task.detail.collapse")).toBe(false);
+      expect(published).toMatchObject([{ _tag: "task.detail.expand", taskId: "b" }]);
     },
   );
 });
