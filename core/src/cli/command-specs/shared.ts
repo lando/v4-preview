@@ -43,6 +43,21 @@ export const configWriteOptionsFromInput = <F extends ResultFormat>(
   };
 };
 
+export const configSelectorConflict = (
+  target: string,
+  { key, path }: { readonly key?: unknown; readonly path?: unknown },
+): CommandInputValidationError | undefined =>
+  key === undefined || path === undefined
+    ? undefined
+    : new CommandInputValidationError({
+        target,
+        kind: "flag",
+        field: "path",
+        reason: "conflict",
+        message: "The key was supplied twice.",
+        remediation: "Pass the key either as an argument or with --path.",
+      });
+
 export const validateConfigInput = (
   target: keyof typeof CONFIG_VERB_INPUTS,
   input: unknown,
@@ -84,12 +99,8 @@ export const validateConfigInput = (
       `Remove --${field}. It applies only to: ${supported.join(", ")}.`,
     );
   }
-  if (flags.path !== undefined && args.key !== undefined)
-    return conflict(
-      "path",
-      "The key was supplied twice.",
-      "Pass the key either as an argument or with --path.",
-    );
+  const selectorConflict = configSelectorConflict(target, { key: args.key, path: flags.path });
+  if (selectorConflict !== undefined) return selectorConflict;
   if (flags.summary !== undefined && flags.path !== undefined)
     return conflict("summary", "--summary requires a full view.", "Remove --summary or --path.");
   if (subcommand === "telemetry" && args.key !== "off" && flags["dry-run"] !== undefined)
