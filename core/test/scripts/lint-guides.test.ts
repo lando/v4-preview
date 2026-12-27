@@ -499,6 +499,40 @@ describe("lint:guides", () => {
     expect(await lintFixture("verify-matcher-green")).toEqual([]);
   });
 
+  const lintVerify = (target: string, matcher: string) => {
+    const source = `---
+id: verify-output
+provider: test
+diataxis: tutorial
+---
+
+<Guide>
+  <Scenario id="reader-path">
+    <Step name="run">
+      <Run command="status" />
+      <Verify ${target} expect={${matcher}} />
+    </Step>
+  </Scenario>
+</Guide>`;
+    return lintGuideContent("example.mdx", source).diagnostics.map(formatGuideLintDiagnostic);
+  };
+
+  test.each([
+    '{ stdout: { contains: "x" } }',
+    '{ stdout: { not: { contains: "x" } } }',
+    '{ anyOf: [{ stderr: { anyOf: ["ok", { contains: "x" }] } }] }',
+    '{ stderr: { regex: "ok", contains: "x" } }',
+  ])("rejects unknown command output matchers in %s", (matcher) => {
+    expect(lintVerify('command="status"', matcher)).toEqual([
+      expect.stringMatching(/example.mdx:11:7: guide.verify.matcher: .*contains.*regex, schema, anyOf, not/),
+    ]);
+  });
+
+  test("allows command output operators and leaves structured event payloads alone", () => {
+    expect(lintVerify('command="status"', '{ stdout: { regex: "ok", not: "error" } }')).toEqual([]);
+    expect(lintVerify('event="status"', '{ stdout: { contains: "x" } }')).toEqual([]);
+  });
+
   test("reports a <Verify> whose expect matcher fails MatcherSchema", async () => {
     const diagnostics = await lintFixture("verify-matcher-bad");
 

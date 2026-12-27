@@ -1,3 +1,4 @@
+import { MATCHER_OPERATORS } from "../../core/src/docs/guide-compiler/command-matchers.ts";
 import { SERVICE_LOGS_TIMEOUT_MS } from "../../core/src/testing/scenario-service-logs.ts";
 import { type GuideHost, scenarioDisposition } from "./disposition.ts";
 import type { GuideScenarioAst, GuideScenarioNode, GuideVariant } from "./model.ts";
@@ -193,7 +194,7 @@ const matchesExpected = (actual: unknown, expected: unknown): boolean => {
 };
 
 // An object of operators is their conjunction: { regex, not } needs both to hold.
-const MATCHER_OPERATORS = new Set(["regex", "schema", "anyOf", "not"]);
+const MATCHER_OPERATORS = new Set(${JSON.stringify(MATCHER_OPERATORS)});
 const matchesOperator = (actual: unknown, operator: string, value: unknown): boolean => {
   switch (operator) {
     case "regex":

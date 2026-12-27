@@ -250,6 +250,10 @@ the same matchers:
 Those are the only operators. `exact`, `allOf`, and `oneOf` are rejected,
 and a partial object may not use any of those names as a key.
 
+For `<Verify command>`, `stdout` and `stderr` are strings. Use a string for an
+exact match or an operator such as `{ regex: "ready" }` to find text. Guide
+lint rejects unknown operators such as `contains`, even inside `not` or `anyOf`.
+
 ## How a command runs
 
 Write `command` exactly as a reader would type it into a POSIX shell such as
