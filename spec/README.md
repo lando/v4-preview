@@ -205,7 +205,7 @@ If you are looking for a public surface or policy:
 | Landofile self-port scope, planner text rendering, and deferred list-form `extra_hosts` | 07 | §7.3.1 |
 | Landofile self port, public service route facts, and activation evidence | 06 + 07 + 12 + 19 | §6.11 + §7.3.1 + §7.3.1.1 + §12.1 + §21.9 |
 | Top-level Landofile and Compose-subset keys, per-folder data identity, rename reconciliation, and retirement notices | 07 | §7.4 |
-| Config translation contracts, diagnostics, and Lando 3 proxy selector lowering | 07 | §7.4.1 |
+| Config translation contracts, diagnostics, Lando 3 proxy selector lowering, and PHP extension migration notes | 07 | §7.4.1 |
 | Translation sources, `translate:` refresh, and drift | 07 | §7.4.2 |
 | Global config keys, invocation-scoped source acquisition, runtime decoding, fresh reads, load warnings, and root resolution | 07 + 09 | §7.5 + §7.5.1 + §16.5 |
 | Renamed config keys and `key.renamed` suggestions | 07 + 16 | §7.5 + §7.8 + §18.1 |

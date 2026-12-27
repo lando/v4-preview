@@ -33,6 +33,30 @@ export const ConfigTranslateSpan = Schema.Struct({
   end: Schema.optionalKey(Position.annotate({ description: "Optional end of the source span." })),
 }).annotate(metadata("ConfigTranslateSpan", "Diagnostic source span."));
 
+const PhpExtensions = Schema.Struct({
+  _tag: Schema.Literal("PhpExtensions"),
+  service: Schema.String,
+  phpVersion: Schema.String,
+  configured: Schema.Array(Schema.String).annotate({
+    description: "Legacy cohort names certainly selected.",
+  }),
+  missing: Schema.Array(Schema.String).annotate({
+    description: "Installable legacy extensions certainly absent.",
+  }),
+  uncertain: Schema.Array(Schema.String).annotate({
+    description: "Installable legacy extensions possibly selected.",
+  }),
+  unavailable: Schema.Array(Schema.String).annotate({
+    description: "Cohort names not offered by the target runtime's extensions list.",
+  }),
+  appendSelector: Schema.optionalKey(Schema.String).annotate({
+    description: "Safe append path for missing names in the converted canonical file.",
+  }),
+  projectRequires: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
+    description: "Cohort names declared as project requirements, not service requirements.",
+  }),
+});
+
 export const ConfigTranslateDiagnostic = Schema.Struct({
   kind: ConfigTranslateDiagnosticKind.annotate({ description: "Diagnostic classification." }),
   sourceId: ConfigTranslateSourceId.annotate({ description: "Input source responsible for the diagnostic." }),
@@ -42,6 +66,7 @@ export const ConfigTranslateDiagnostic = Schema.Struct({
   span: Schema.optionalKey(ConfigTranslateSpan.annotate({ description: "Optional source location." })),
   message: Schema.String.annotate({ description: "Human-readable diagnostic message." }),
   remediation: Schema.optionalKey(Schema.String.annotate({ description: "Suggested corrective action." })),
+  compatibility: Schema.optionalKey(PhpExtensions),
 }).annotate(metadata("ConfigTranslateDiagnostic", "Source-attributed translation diagnostic."));
 
 export type ConfigTranslateSourceId = typeof ConfigTranslateSourceId.Type;

@@ -48,6 +48,7 @@ import { legacyReferenceDiagnostics } from "./legacy-references.ts";
 import { lowerAppNames } from "./lower-top-level.ts";
 import { decodeLando3Landofile } from "./model.ts";
 import { withSourceLayouts } from "./output-layout.ts";
+import { phpExtensionReviews } from "./php-extension-review.ts";
 import { recipeLayerOutputs } from "./recipe-layer-outputs.ts";
 import { type EstablishedLayer, lowerRecipeViews } from "./recipe-lowering.ts";
 import { recipePrefixFacts } from "./recipe-prefix-facts.ts";
@@ -160,7 +161,9 @@ export const makeLando3ConfigTranslator = (ports: Lando3TranslatorPorts): Config
         ),
       );
       const authored = lowerServiceViews(folded, ports.serviceFacts, (layer) => facts.get(layer));
-      const decoded = decodeLando3Landofile(mergedToPlain(merged));
+      const legacy = mergedToPlain(merged);
+      const decoded = decodeLando3Landofile(legacy);
+      const authoredServices = isPlainRecord(legacy) && isPlainRecord(legacy.services) ? legacy.services : {};
 
       const writable = new Set<LandofileLayer>(input.writableLayerIds);
       const planned = yield* recipeLayerOutputs(
@@ -190,17 +193,41 @@ export const makeLando3ConfigTranslator = (ports: Lando3TranslatorPorts): Config
       const recipePresent =
         establishedRecipe(lower) !== undefined || folded.some((view) => view.recipe !== undefined);
       const diagnostics = orderDiagnostics(
-        dedupeDiagnostics([
-          ...topLevelDispositions(merged, fallback),
-          ...legacyReferenceDiagnostics(merged, fallback),
-          ...(recipePresent ? [] : orphanConfigDiagnostic(merged, fallback)),
-          ...planned.diagnostics,
-          ...authored.diagnostics,
-          ...prefixes.flatMap(({ merged }) =>
-            unknownKeyDiagnostics(decodeLando3Landofile(mergedToPlain(merged)).unknownKeys, merged, fallback),
-          ),
-          ...unknownKeyDiagnostics(decoded.unknownKeys, merged, fallback),
-        ]),
+        [
+          ...dedupeDiagnostics([
+            ...topLevelDispositions(merged, fallback),
+            ...legacyReferenceDiagnostics(merged, fallback),
+            ...(recipePresent ? [] : orphanConfigDiagnostic(merged, fallback)),
+            ...planned.diagnostics,
+            ...authored.diagnostics,
+            ...prefixes.flatMap(({ merged }) =>
+              unknownKeyDiagnostics(
+                decodeLando3Landofile(mergedToPlain(merged)).unknownKeys,
+                merged,
+                fallback,
+              ),
+            ),
+            ...unknownKeyDiagnostics(decoded.unknownKeys, merged, fallback),
+          ]),
+          ...phpExtensionReviews({
+            phpExtensions: ports.serviceFacts.php?.phpExtensions,
+            merged,
+            layers: planned.layers,
+            authored: authored.convertedServices,
+            recipeCandidates: lowered.phpCandidates,
+            legacyServices: authoredServices,
+            writableCanonical:
+              input.mode === "full" &&
+              layers.length === 1 &&
+              planned.layers.length === 1 &&
+              outputs.length === 1 &&
+              outputs[0]?.targetLayer === "canonical" &&
+              writable.has("canonical") &&
+              isPlainRecord(outputs[0].fragment)
+                ? outputs[0].fragment
+                : undefined,
+          }),
+        ],
         (sourceId) => ranks.get(sourceId) ?? 0,
       );
 
@@ -209,8 +236,6 @@ export const makeLando3ConfigTranslator = (ports: Lando3TranslatorPorts): Config
           isPlainRecord(fragment) && isPlainRecord(fragment.services) ? Object.keys(fragment.services) : [],
         ),
       );
-      const legacy = mergedToPlain(merged);
-      const authoredServices = isPlainRecord(legacy) && isPlainRecord(legacy.services) ? legacy.services : {};
       const recipeSource = occurrencesAt(merged, ["recipe"]).at(-1)?.sourceId ?? fallback;
       const expectations = [
         ...authored.expectations,
