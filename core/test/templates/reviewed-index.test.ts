@@ -105,6 +105,19 @@ test.each([
   );
 });
 
+test("an unsupported index version neither serves nor overwrites a valid cached index", async () => {
+  await using site = await fixture();
+  await site.cache();
+  const before = await Bun.file(site.cacheFile).bytes();
+  const unsupported = HttpClient.make((request) =>
+    Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({ schemaVersion: 2, entries: [] }))),
+  );
+  const loading = site.withClient(unsupported)(loadReviewedIndex(undefined, () => true));
+  const error = await Effect.runPromise(Effect.flip(loading));
+  expect(error).toMatchObject({ _tag: "SourceIndexDecodeError", kind: "invalid-index" });
+  expect(await Bun.file(site.cacheFile).bytes()).toEqual(before);
+});
+
 test("a temporary server error uses the cached index and otherwise reports the status", async () => {
   await using site = await fixture();
   const overloaded = HttpClient.make((request) =>
