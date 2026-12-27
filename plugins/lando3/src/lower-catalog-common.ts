@@ -1,4 +1,5 @@
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
+import { DEFAULT_PASSWORD } from "@lando/sdk/secrets";
 import {
   CATALOG,
   type CatalogResolution,
@@ -214,12 +215,14 @@ export const lowerCatalogCommon = (
         const isEmpty = value === undefined || value === null || value === "";
         if (isEmpty && key === "password" && legacyMembers?.includes(key)) {
           cursor.take(["creds", key]);
+          // The images Lando 4 runs create no user without one.
+          lowered[key] = DEFAULT_PASSWORD;
           diagnostics.push(
             needsReviewServiceKey({
               ctx,
               relative: ["creds", key],
-              message: `This login had no password in Lando 3. Lando 4 always gives ${ctx.serviceName} one.`,
-              remediation: `Add the password to the app's database connection. lando info ${ctx.serviceName} shows it, and services.${ctx.serviceName}.creds.password changes it.`,
+              message: `This login had no password in Lando 3. Lando 4's databases always have one, so ${ctx.serviceName} gets ${DEFAULT_PASSWORD}.`,
+              remediation: `Add it to the app's connection to ${ctx.serviceName}. To use another one, change services.${ctx.serviceName}.creds.password.`,
             }),
           );
           continue;

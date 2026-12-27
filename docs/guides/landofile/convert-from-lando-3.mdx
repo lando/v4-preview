@@ -167,7 +167,7 @@ Three things about logins can't stay the same. Each gets a `needs-review` note:
 | Database | Lando 3 | Lando 4 |
 | --- | --- | --- |
 | MySQL and MariaDB | `root` had no password | `root` has the password `lando` |
-| MySQL and MariaDB | An empty `password` under `creds` meant no password | The user has a password, which your app's connection has to name |
+| MySQL and MariaDB | An empty `password` under `creds` meant no password | The user has the password `lando`, which your app's connection has to name |
 | MongoDB | No login at all | Always a login, which your app's connection has to name |
 
 Postgres still lets the `postgres` user in without a password.

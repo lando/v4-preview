@@ -104,12 +104,11 @@ describe("lowerCatalogCommon", () => {
       emitted: { user: "app", password: "5566" },
       findings: [],
     },
-    // The images Lando 4 runs create no user without a password.
     ...[null, ""].map(
       (password): CredentialCase => ({
         type: "mysql:8.0",
         creds: { user: "app", password },
-        emitted: { user: "app" },
+        emitted: { user: "app", password: "lando" },
         findings: [["needs-review", [...ctx.keyPath, "creds", "password"]]],
       }),
     ),

@@ -11,7 +11,7 @@ import { isLegacyTagged } from "@lando/sdk/landofile";
 import { isSecretInputName } from "@lando/sdk/secrets";
 import type { ClaimReporter } from "./claims.ts";
 import type { Lando3Path } from "./contract.ts";
-import { applyQuestion, isScalar, readQuestion } from "./lower-tooling-prompt.ts";
+import { applyQuestion, dropProtected, isScalar, readQuestion } from "./lower-tooling-prompt.ts";
 import { type V4Wire, asStringArray, hasPlainObjectPrototype } from "./lowering-contract.ts";
 import { type Report, lowerText } from "./lowering-report.ts";
 
@@ -95,15 +95,10 @@ const reconcile = (
   report: Report,
 ): void => {
   if (isSecretInputName(name))
-    for (const key of ["default", "choices"]) {
+    for (const key of ["default", "choices"] as const) {
       if (out[key] === undefined) continue;
       Reflect.deleteProperty(out, key);
-      report(
-        "dropped",
-        [...path, key],
-        `Lando 4 protects the value of an input with this name, which takes no ${key}.`,
-        "Remove it; pass the value when the task runs.",
-      );
+      dropProtected(key, path, report);
     }
   const choices = asStringArray(out.choices);
   if (out.default !== undefined && choices !== undefined && !choices.includes(String(out.default))) {

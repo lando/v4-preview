@@ -512,6 +512,8 @@ test("an include whose condition the converted recipe does not meet is not read"
 
 test.each([
   [`includes: [${RECIPE}]\n`, "services: {cache: {type: redis}}\n"],
+  [`includes: [${RECIPE}]\n`, "recipe: lamp\n"],
+  [`includes: [${RECIPE}]\n`, "config: {php: '8.3'}\n"],
   [
     `includes: [{source: ${RECIPE}, kind: tooling, flatten: true}]\n`,
     "tooling: {hello: {cmd: echo hi, service: appserver}}\n",
