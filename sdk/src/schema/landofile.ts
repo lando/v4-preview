@@ -53,7 +53,7 @@ import {
 export { IncludeEntry } from "./landofile-includes.ts";
 
 import { StringImportRef } from "./landofile-reference.ts";
-import { type LayerMergeRule, layerMerge } from "./layer-merge.ts";
+import { type LayerMergeRule, assignmentMerge, layerMerge } from "./layer-merge.ts";
 import { LogSourceInput } from "./log-source.ts";
 import { mapInputWithPrecheck } from "./map-input.ts";
 import { StorageScope } from "./mounts.ts";
@@ -801,13 +801,21 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
       description:
         'PHP database client selection: "auto" detects database service families, false installs none, or "<family>:<version>" forces one client.',
     }),
-    environment: Schema.optionalKey(ComposeEnvironmentInput),
+    environment: Schema.optionalKey(
+      ComposeEnvironmentInput.pipe(Schema.annotateEncoded(assignmentMerge("environment"))).annotateKey(
+        assignmentMerge("environment"),
+      ),
+    ),
     env_file: Schema.optionalKey(ComposeEnvFileInput),
     dotenv: Schema.optionalKey(ServiceDotenvConfig).annotate({
       description:
         "Settings Lando keeps in a fenced block of an app-relative dotenv file, such as .env, instead of this service's process environment. Values must be literal text after evaluation; a secret reference belongs under environment.",
     }),
-    labels: Schema.optionalKey(ComposeLabelsInput),
+    labels: Schema.optionalKey(
+      ComposeLabelsInput.pipe(Schema.annotateEncoded(assignmentMerge("labels"))).annotateKey(
+        assignmentMerge("labels"),
+      ),
+    ),
 
     ...ComposeServiceKnobFields,
     init: ComposeInitServiceField,

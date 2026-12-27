@@ -1,5 +1,6 @@
 import { Predicate, Schema } from "effect";
 import { EnvironmentAssignment } from "../schema/environment-input.ts";
+import type { AssignmentSyntax } from "../schema/layer-merge.ts";
 import { keyValueEntryPath } from "./key-value-entries.ts";
 import { isLandofileOverride, isLandofileReset, override } from "./merge-directives.ts";
 import type { ValueOrigins, ValueWithOrigins } from "./overlay-origins.ts";
@@ -8,6 +9,42 @@ import { eligibleBindingPath } from "./secret-binding-sites.ts";
 
 const isEnvironmentAssignment = Schema.is(EnvironmentAssignment);
 type Path = readonly (string | number)[];
+
+export const normalizeAssignmentList = <Source>(
+  value: readonly unknown[],
+  origins: ValueOrigins<Source>,
+  syntax: AssignmentSyntax,
+) => {
+  const environment = syntax === "environment";
+  const children = new Map<string | number, typeof origins>();
+  const values: [string, string][] = [];
+  const invalid: number[] = [];
+  for (const [index, item] of value.entries()) {
+    const origin = origins.children.get(index) ?? origins;
+    const equal = typeof item === "string" ? item.indexOf("=") : -1;
+    if (typeof item === "string" && equal < 0 && syntax === "labels") {
+      children.set(item, origin);
+      values.push([item, ""]);
+      continue;
+    }
+    if (
+      typeof item !== "string" ||
+      (syntax === "args" && equal === 0) ||
+      (environment ? !isEnvironmentAssignment(item) : equal < 0 || item.slice(0, equal) === "__proto__")
+    ) {
+      invalid.push(index);
+      continue;
+    }
+    const key = item.slice(0, equal);
+    children.set(key, origin);
+    values.push([key, item.slice(equal + 1)]);
+  }
+  return {
+    normalized: { value: Object.fromEntries(values), origins: { ...origins, children } },
+    environment,
+    invalid,
+  };
+};
 
 /** Normalize each overlay before merging so list and map assignments share a key space. */
 export const normalizeEnvironmentSites = <Source>(
@@ -32,31 +69,15 @@ export const normalizeEnvironmentSites = <Source>(
       return { value: override(payload.value), origins: payload.origins };
     }
     if (Array.isArray(value) && keyValueEntryPath([...path, 0])) {
-      const environment = eligibleBindingPath([...path, 0]);
-      const children = new Map<string | number, typeof origins>();
-      const values: [string, string][] = [];
-      const invalid: number[] = [];
-      for (const [index, item] of value.entries()) {
-        const origin = origins.children.get(index) ?? origins;
-        const equal = typeof item === "string" ? item.indexOf("=") : -1;
-        if (typeof item === "string" && equal < 0 && path[2] === "labels") {
-          children.set(item, origin);
-          values.push([item, ""]);
-          continue;
-        }
-        if (
-          typeof item !== "string" ||
-          (environment ? !isEnvironmentAssignment(item) : equal < 0 || item.slice(0, equal) === "__proto__")
-        ) {
-          invalid.push(index);
-          continue;
-        }
-        const key = item.slice(0, equal);
-        children.set(key, origin);
-        values.push([key, item.slice(equal + 1)]);
-      }
+      // An empty service list clears inherited assignments. Turning it into {} before folding would keep them.
+      if (path[0] === "services" && value.length === 0) return entry;
+      const { normalized, environment, invalid } = normalizeAssignmentList(
+        value,
+        origins,
+        eligibleBindingPath([...path, 0]) ? "environment" : path[2] === "labels" ? "labels" : "args",
+      );
       if (invalid.length) onInvalid({ value, origins, path, environment, invalid });
-      return { value: Object.fromEntries(values), origins: { ...origins, children } };
+      return normalized;
     }
     if (Array.isArray(value) || isPlainRecord(value)) {
       let changed: { value: object; children: Map<string | number, typeof origins> } | undefined;

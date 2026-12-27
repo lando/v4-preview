@@ -2,6 +2,7 @@ import type { Schema } from "effect";
 import { LandofileShape } from "../schema/landofile.ts";
 import { resolveLayerMergeRule } from "./layer-merge-rules.ts";
 import { isLandofileOverride, isLandofileReset } from "./merge-directives.ts";
+import { normalizeAssignmentList } from "./normalize-environment-sites.ts";
 import type { ValueOrigins, ValueWithOrigins } from "./overlay-origins.ts";
 import { isPlainRecord } from "./record.ts";
 
@@ -77,6 +78,22 @@ class OverlayMerge<Source> {
     const rule = resolveLayerMergeRule(this.root, path);
     if ((Array.isArray(right.value) && right.value.length === 0) || rule.replacesRecord)
       return this.materialize(right);
+    // Regrouping a later merge with an override or empty list must not revive earlier entries.
+    const carryReplacement = (node: ValueWithOrigins<Source>): ValueWithOrigins<Source> =>
+      this.tracked && (left.origins.replaced || (Array.isArray(left.value) && left.value.length === 0))
+        ? { ...node, origins: { ...node.origins, replaced: true } }
+        : node;
+    if (rule.descriptor.kind === "assignments" && (Array.isArray(left.value) || Array.isArray(right.value))) {
+      const { syntax } = rule.descriptor;
+      const project = (node: ValueWithOrigins<Source>) => {
+        if (!Array.isArray(node.value)) return isPlainRecord(node.value) ? node : undefined;
+        const { normalized, invalid } = normalizeAssignmentList(node.value, node.origins, syntax);
+        return invalid.length === 0 ? normalized : undefined;
+      };
+      const base = project(left);
+      const overlay = project(right);
+      if (base && overlay) return this.merge(carryReplacement(base), overlay, path);
+    }
     if (rule.descriptor.kind === "keyed") {
       const project = (node: ValueWithOrigins<Source>) => {
         const values = rule.entries(node.value);
@@ -94,12 +111,13 @@ class OverlayMerge<Source> {
       if (base !== undefined && overlay !== undefined) {
         const baseKeys = base.map((node) => rule.key(node.value));
         const overlayKeys = overlay.map((node) => rule.key(node.value));
-        if (baseKeys.includes(undefined) || overlayKeys.includes(undefined)) return this.materialize(right);
         if (
-          rule.requiresUniqueKeys &&
-          (new Set(baseKeys).size !== baseKeys.length || new Set(overlayKeys).size !== overlayKeys.length)
+          baseKeys.includes(undefined) ||
+          overlayKeys.includes(undefined) ||
+          (rule.requiresUniqueKeys &&
+            (new Set(baseKeys).size !== baseKeys.length || new Set(overlayKeys).size !== overlayKeys.length))
         )
-          return this.materialize(right);
+          return this.materialize(carryReplacement(right));
         const normalize = (
           node: ValueWithOrigins<Source>,
           side: "left" | "right",
@@ -168,7 +186,11 @@ class OverlayMerge<Source> {
         }
         if (merged !== undefined) {
           const finalized = rule.finalize(left.value, right.value, merged);
-          return this.result(right, finalized.value, this.tracked ? new Map(finalized.children) : undefined);
+          return this.result(
+            carryReplacement(right),
+            finalized.value,
+            this.tracked ? new Map(finalized.children) : undefined,
+          );
         }
       }
     }
@@ -208,11 +230,7 @@ class OverlayMerge<Source> {
         delete result[String(key)];
       }
     }
-    return this.result(
-      left.origins.replaced ? { ...right, origins: { ...right.origins, replaced: true } } : right,
-      result,
-      children,
-    );
+    return this.result(carryReplacement(right), result, children);
   }
 }
 
