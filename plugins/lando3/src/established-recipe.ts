@@ -19,6 +19,7 @@ import {
 import type { ComposerFacts, LegacyOccurrence } from "./contract.ts";
 import { fragmentDelta } from "./layer-delta.ts";
 import { equal } from "./layer-delta-values.ts";
+import { incompatibleComposerPin } from "./lower-php.ts";
 import type { V4Wire } from "./lowering-contract.ts";
 import { spanOf } from "./service-diagnostics.ts";
 
@@ -241,23 +242,20 @@ export const reconcileEstablishedRecipe = (input: {
   const composer = recipeComposerVersion(fragment);
   const pin = composer === "{{ recipe.composer }}" ? options.composer : composer;
   const php = recipePhpVersion(fragment, options);
-  if (
-    typeof pin === "string" &&
-    /^\d+\.\d+\.\d+$/.test(pin) &&
-    php !== undefined &&
+  const fallback =
     php !== recipePhpVersion(established.fragment, established.provenance.options) &&
-    composerFacts !== undefined &&
-    !composerFacts.exactVersionsFor(php).includes(pin) &&
     composer === establishedComposer &&
     (composer !== "{{ recipe.composer }}" || pin === established.provenance.options.composer)
-  ) {
-    diagnostics.push(
-      review(
-        optionOccurrences.get("php") ?? occurrence,
-        `Conversion kept Composer ${pin}, which is not available for PHP ${php}.`,
-        `Pin a Composer version that supports PHP ${php}.`,
-      ),
-    );
-  }
-  return { fragment, diagnostics };
+      ? incompatibleComposerPin(pin, php, composerFacts)
+      : undefined;
+  if (fallback === undefined) return { fragment, diagnostics };
+  const { value, diagnostic } = fallback;
+  diagnostics.push(
+    review(optionOccurrences.get("php") ?? occurrence, diagnostic.message, diagnostic.remediation),
+  );
+  const override =
+    composer === "{{ recipe.composer }}"
+      ? { recipe: { options: { composer: value } } }
+      : { services: { appserver: { composer: { version: value } } } };
+  return { fragment: mergeLandofiles([fragment, override]), diagnostics };
 };

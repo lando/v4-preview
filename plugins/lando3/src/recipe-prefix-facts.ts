@@ -44,6 +44,7 @@ export interface RecipePrefixFacts {
   readonly ownRoutes: V4Wire;
   readonly hasRecipe: boolean;
   readonly recipeId: string | undefined;
+  readonly options: V4Wire;
   readonly primary: string | undefined;
 }
 
@@ -266,6 +267,7 @@ export const recipePrefixFacts = (
     ownRoutes: ownRoutes(mapping(effective.services)),
     hasRecipe: establishedRecipe(effective) !== undefined,
     recipeId: establishedRecipe(effective)?.provenance.id,
+    options,
     primary: typeof effective.primary === "string" ? effective.primary : undefined,
   };
 };

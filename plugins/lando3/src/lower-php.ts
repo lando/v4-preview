@@ -1,6 +1,7 @@
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import { serviceCursor } from "./claims.ts";
 import { translateComposerVersion } from "./composer-version.ts";
+import type { ComposerFacts } from "./contract.ts";
 import { lowerXdebugObject, unknownXdebugModes, xdebugMode } from "./lower-xdebug-object.ts";
 import {
   type LoweringPatch,
@@ -8,7 +9,9 @@ import {
   type V4Wire,
   asStringArray,
   hasPlainObjectPrototype,
+  mapping,
 } from "./lowering-contract.ts";
+import { recipeValue } from "./recipe-prefix-facts.ts";
 import {
   droppedServiceKey,
   generatedService,
@@ -16,6 +19,34 @@ import {
   serviceDiagnostic,
 } from "./service-diagnostics.ts";
 import { lando3Webroot } from "./unmounted-app.ts";
+
+/** The Composer to use instead of an exact version that the PHP version can't run. */
+export const incompatibleComposerPin = (
+  pin: unknown,
+  php: string | undefined,
+  facts: ComposerFacts | undefined,
+) => {
+  if (
+    typeof pin !== "string" ||
+    !/^\d+\.\d+\.\d+$/.test(pin) ||
+    php === undefined ||
+    facts === undefined ||
+    facts.exactVersionsFor(php).includes(pin)
+  ) {
+    return undefined;
+  }
+  const [value] = Object.entries(facts.majors).find(([, version]) => version === facts.defaultVersion) ?? [];
+  return value === undefined
+    ? undefined
+    : {
+        value,
+        diagnostic: {
+          kind: "needs-review" as const,
+          message: `PHP ${php} can't run Composer ${pin}, so this changed to Composer ${value}.`,
+          remediation: `If the app needs an exact version, pin one that runs on PHP ${php}.`,
+        },
+      };
+};
 
 export const lowerPhpOptions = (
   service: Record<string, unknown>,
@@ -91,18 +122,30 @@ export const lowerPhpOptions = (
 
   if (Object.hasOwn(service, "webroot")) patch.webroot = lando3Webroot(cursor.mapTo(["webroot"]));
 
+  const composerFacts = ctx.serviceFacts.php?.composer;
+  const inherited = mapping(ctx.inherited?.composer).version ?? ctx.inherited?.composer;
+  const pin = recipeValue(inherited, ctx.recipeOptions ?? {});
+  const fallback =
+    !Object.hasOwn(service, "composer_version") &&
+    typeof service.type === "string" &&
+    ctx.inherited?.type !== `php:${phpVersion}`
+      ? incompatibleComposerPin(pin, phpVersion, composerFacts)
+      : undefined;
   const composer = Object.hasOwn(service, "composer_version")
-    ? translateComposerVersion(service.composer_version, ctx.serviceFacts.php?.composer, {
+    ? translateComposerVersion(service.composer_version, composerFacts, {
         phpVersion,
         key: `services.${ctx.serviceName}.composer.version`,
       })
-    : undefined;
+    : fallback;
   if (composer?.diagnostic !== undefined) {
     diagnostics.push(
       serviceDiagnostic(composer.diagnostic.kind, {
         ctx,
-        relative: ["composer_version"],
-        message: composer.diagnostic.message,
+        relative: [fallback === undefined ? "composer_version" : "type"],
+        message:
+          fallback === undefined || pin === inherited
+            ? composer.diagnostic.message
+            : `${composer.diagnostic.message} services.${ctx.serviceName}.composer has it now, not recipe.options.composer.`,
         remediation: composer.diagnostic.remediation,
       }),
     );

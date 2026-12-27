@@ -28,6 +28,9 @@ const rewriteText = (value: unknown, rewrite: (text: string) => string): unknown
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, rewriteText(item, rewrite)]));
 };
 
+/** Each expression in a text. Four braces are how Lando 4 spells two that start none, so they match by themselves. */
+export const EXPRESSION = /\{{4}|\{\{.*?\}\}/gsu;
+
 /**
  * The entries that read the URL Lando publishes for `service`, reading `frontend`'s instead. In the settings of
  * another service, `service.url` is that one's own.
@@ -42,10 +45,11 @@ export const followUrl = (
   const quoted = `services["${service}"].`;
   const own = new RegExp(String.raw`(?<!\.)\bservice\.(?=(?:${FACTS})\b)`, "gu");
   const target = `services["${frontend}"].`;
-  const rewrite = (text: string) => {
-    const moved = text.replaceAll(quoted, target).replace(named, target);
-    return isOther ? moved : moved.replace(own, target);
-  };
+  const rewrite = (text: string) =>
+    text.replace(EXPRESSION, (expression) => {
+      const moved = expression.replaceAll(quoted, target).replace(named, target);
+      return isOther ? moved : moved.replace(own, target);
+    });
   return Object.fromEntries(
     Object.entries(mapping(entries)).flatMap(([key, value]) => {
       const moved = rewriteText(value, rewrite);

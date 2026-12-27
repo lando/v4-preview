@@ -322,6 +322,7 @@ export const lando3LoginOf = (database: V4Wire, recipeId: unknown): Readonly<Rec
 /** Settings Lando 4 takes only on some types. Lando 3 ignored another type's. */
 const SETTING_OWNERS: Readonly<Record<string, readonly string[]>> = {
   allowOverride: ["php", "apache"],
+  creds: [...Object.keys(DATABASE_FAMILY_ENV_KEYS), "redis", "phpmyadmin"],
   webroot: [...SERVES_FILES],
   uploadDirs: ["php"],
   via: ["php"],

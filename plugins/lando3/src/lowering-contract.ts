@@ -21,6 +21,8 @@ export interface ServiceLoweringContext {
   readonly serviceFacts: Lando3TranslatorPorts["serviceFacts"];
   readonly serviceName: string;
   readonly inherited?: V4Wire;
+  /** The recipe options the inherited service reads. */
+  readonly recipeOptions?: V4Wire;
   /** The recipe being converted defines the inherited service, so no file holds it yet. */
   readonly inheritedFromRecipe?: true;
   readonly inheritedNginxFrontend?: string;

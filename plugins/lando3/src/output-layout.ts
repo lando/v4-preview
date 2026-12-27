@@ -330,7 +330,10 @@ export const withSourceLayouts = (
           .map((name) => resolve(["services", name, "routes"]))
           .find((place) => place !== undefined);
       if (!isHook) return undefined;
-      return listHolding(rewrittenItem([...path, 0], [...moved, 0], first, moves.names));
+      return (
+        listHolding(rewrittenItem([...path, 0], [...moved, 0], first, moves.names)) ??
+        resolve([...moved.slice(0, 2), "build"])
+      );
     };
     /**
      * The converted route that one of a service's `written` routes became, on that service or the nginx in

@@ -98,8 +98,12 @@ export const lowerCatalogCommon = (
     case "resolved":
       if (service.type !== undefined) patch.type = resolution.v4Type;
       if (!overlay && resolution.renamedFrom === "mailhog") {
-        // MailHog's default hogfrom was empty; native Mailpit otherwise wires every PHP service.
-        if (service.hogfrom === undefined && service.mailFrom === undefined && service.sendFrom === undefined)
+        // MailHog caught the mail of no service unless hogfrom named it. Mailpit catches every PHP service's.
+        if (
+          [service.hogfrom, service.mailFrom, service.sendFrom, ctx.inherited?.mailFrom].every(
+            (senders) => senders === undefined,
+          )
+        )
           patch.mailFrom = false;
         diagnostics.push(
           needsReviewServiceKey({

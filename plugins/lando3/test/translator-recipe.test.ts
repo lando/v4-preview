@@ -330,6 +330,49 @@ test("reports config that has no recipe", async () => {
 /** Stands for the converted file whose fragment the request holds. */
 const LANDO4 = "recipe:\n  id: wordpress\n";
 
+test.each([
+  ["config: {php: '8.5'}\n", ["config", "php"]],
+  ["services: {appserver: {type: php}}\n", ["services", "appserver", "type"]],
+] as const)("single-layer conversion replaces an incompatible Composer pin for %s", async (yaml, keyPath) => {
+  const fake = fakeDecomposers(false, false, { type: "php:{{ recipe.php }}" });
+  const translator = makeLando3ConfigTranslator({ decomposers: fake.decomposers });
+  const { outputs } = await Effect.runPromise(
+    translator.translate(
+      documentSet([
+        document(
+          ".lando.yml",
+          "name: app\nrecipe: lamp\nconfig: {php: '8.3'}\nservices: {appserver: {composer_version: '2.7.7', composer: {vendor/tool: '^1'}}}\n",
+        ),
+      ]),
+    ),
+  );
+  const base = outputs[0]?.fragment;
+  expect(base).toHaveProperty("services.appserver.composer.version", "2.7.7");
+  if (base === undefined) throw new Error("expected canonical output");
+  const local = document(".lando.local.yml", yaml);
+  const result = await Effect.runPromise(
+    translator.translate({
+      ...documentSet([document(".lando.yml", "recipe:\n  id: lamp\n"), local]),
+      mode: "single-layer",
+      selectedSourceIds: [local.sourceId],
+      writableLayerIds: ["local"],
+      currentLowerV4Fragments: [{ layerId: "canonical", fragment: base }],
+    }),
+  );
+  expect(result.outputs.map(({ targetLayer }) => targetLayer)).toEqual(["local"]);
+  expect(result.outputs[0]?.fragment).toHaveProperty("services.appserver.composer.version", "2");
+  expect(
+    mergeLandofiles([asRecord(base), ...result.outputs.map(({ fragment }) => asRecord(fragment))]),
+  ).toHaveProperty("services.appserver.composer", { version: "2", packages: { "vendor/tool": "^1" } });
+  const notes = result.diagnostics.filter(
+    ({ kind, message }) => kind === "needs-review" && message.includes("Composer"),
+  );
+  expect(notes).toHaveLength(1);
+  expect(notes[0]).toMatchObject({ sourceId: local.sourceId, keyPath });
+  expect(notes[0]?.message).toContain("2.7.7");
+  expect(notes[0]?.message).toContain("8.5");
+});
+
 test("single-layer conversion merges established deltas before applying a later option", async () => {
   const { fake, translator } = setup();
   const full = await Effect.runPromise(

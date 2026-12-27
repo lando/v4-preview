@@ -565,6 +565,7 @@ export const lowerServiceViews = (
         serviceFacts,
         serviceName,
         ...(inheritedService === undefined ? {} : { inherited: inheritedService }),
+        recipeOptions: source?.options ?? {},
         ...(inheritedFromRecipe ? { inheritedFromRecipe } : {}),
         ...(frontend === undefined ? {} : { inheritedNginxFrontend: frontend }),
         routedPorts: routedPorts(mapping(doc.proxy)[legacyName], [
@@ -1158,17 +1159,6 @@ export const lowerServiceViews = (
         }
       if (JSON.stringify(listed) !== JSON.stringify(held)) services.set(name, { ...patch, mailFrom: listed });
     }
-    reviewEarlierFiles({
-      authored,
-      config: mapping(doc.config),
-      established: establishedBelow,
-      frontends: [...(recipe?.nginxFrontends.get("appserver") ?? [])],
-      services,
-      isRecipeName,
-      isWritten: (path) => provenance.occurrenceAt(path) !== undefined,
-      newName: (legacy) => renames.get(legacy) ?? legacy,
-      report,
-    });
     // An earlier file turned Composer off, and only this one brings the recipe's tasks that run it.
     if (
       establishedBelow?.recipeId === undefined &&
@@ -1210,6 +1200,18 @@ export const lowerServiceViews = (
           ) ?? ["services", written]
         );
       },
+    });
+    reviewEarlierFiles({
+      authored,
+      config: mapping(doc.config),
+      established: establishedBelow,
+      frontends: [...(recipe?.nginxFrontends.get("appserver") ?? [])],
+      services,
+      removed: followed.removed,
+      isRecipeName,
+      isWritten: (path) => provenance.occurrenceAt(path) !== undefined,
+      newName: (legacy) => renames.get(legacy) ?? legacy,
+      report,
     });
     // Both read the ports that joining the files' settings left on a service.
     declareHttpListeners(followed.routes, services, reportRoutes, { external, serviceFacts });

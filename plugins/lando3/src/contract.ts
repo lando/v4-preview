@@ -105,6 +105,8 @@ export interface Lando3Source {
   readonly layer: Lando3SourceLayer;
   readonly file: string;
   readonly value: MergedLegacyValue | undefined;
+  /** Whether a recipe file has comments to keep. */
+  readonly hasComments?: boolean;
 }
 
 /**
