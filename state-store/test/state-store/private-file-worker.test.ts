@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
 import { Effect, Result } from "effect";
 import { ADVISORY_LOCK_SUFFIX, acquireAdvisoryLockAt } from "../../src/lock.ts";
-import { makePrivateFileAccessWorker, privateFileAclExecutable } from "../../src/private-file-worker.ts";
+import {
+  childProcessPrivateFileAccessSpawn,
+  makePrivateFileAccessWorker,
+  privateFileAclExecutable,
+} from "../../src/private-file-worker.ts";
 import { type WorkerOutcome, makeRecordingWorkerSpawn } from "../private-file-worker.ts";
 
 const makeWorker = (spawn: ReturnType<typeof makeRecordingWorkerSpawn>) =>
@@ -268,5 +272,43 @@ describe("private-file ACL worker lifecycle", () => {
     } finally {
       globalThis.removeEventListener("unhandledrejection", onUnhandled);
     }
+  });
+});
+
+describe("child-process ACL worker spawn", () => {
+  test("wires the protocol pipes to a real child and settles exit", async () => {
+    // Given a child that answers each stdin line on stdout, like the
+    // PowerShell worker loop
+    const script =
+      "let buffer='';process.stdin.on('data',(chunk)=>{buffer+=chunk;let i;while((i=buffer.indexOf('\\n'))>=0){const line=buffer.slice(0,i);buffer=buffer.slice(i+1);process.stdout.write('ack:'+line+'\\n');}});";
+    const child = childProcessPrivateFileAccessSpawn([process.execPath, "-e", script], { env: process.env });
+    try {
+      // When a request line is written and flushed
+      await child.stdin.write("ping\n");
+      await child.stdin.flush();
+
+      // Then the response arrives on the stdout pipe
+      const reader = child.stdout.getReader();
+      const decoder = new TextDecoder();
+      let received = "";
+      while (!received.includes("\n")) {
+        const next = await reader.read();
+        if (next.done || next.value === undefined) break;
+        received += decoder.decode(next.value, { stream: true });
+      }
+      expect(received).toBe("ack:ping\n");
+      expect(child.exitCode).toBeNull();
+    } finally {
+      child.kill();
+    }
+    // And killing settles the exit promise with a recorded exit code
+    await child.exited;
+    expect(child.exitCode).not.toBeNull();
+  });
+
+  test("settles exit when the executable does not exist", async () => {
+    const child = childProcessPrivateFileAccessSpawn(["lando-no-such-executable-4295"], { env: process.env });
+    await expect(child.exited).resolves.toBe(1);
+    expect(child.exitCode).toBe(1);
   });
 });

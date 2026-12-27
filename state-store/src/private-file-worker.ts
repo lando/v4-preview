@@ -1,5 +1,7 @@
+import { spawn } from "node:child_process";
 import { writeSync } from "node:fs";
 import { win32 } from "node:path";
+import { Readable } from "node:stream";
 import { Schema } from "effect";
 import { withAclDeadline } from "./private-file-worker-deadline.ts";
 
@@ -386,13 +388,80 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
   };
 };
 
-export const bunPrivateFileAccessSpawn: PrivateFileAccessSpawn = (command, options) => {
-  const child = Bun.spawn([...command], {
-    env: { ...options.env },
-    stdin: "pipe",
-    stdout: "pipe",
-    stderr: "pipe",
+/**
+ * Spawn the ACL worker through node:child_process rather than Bun.spawn.
+ * On Windows x64, a Bun.spawn'ed PowerShell 5.1 worker never answered its
+ * first request when the parent had consumed its own stdin pipe to EOF
+ * (PR #4295): spawn returned, the request write flushed, and no response
+ * arrived, even after the parent closed descriptor 0 and replaced the
+ * standard input handle with NUL. The same command with stdin untouched
+ * (file-sourced value) and the pwsh worker on Windows ARM both answer.
+ * child_process wires the child's standard handles through libuv's process
+ * spawn, independent of the parent's stdin state, so the protocol pipe is
+ * the child's stdin by construction. The worker stays persistent; only
+ * the spawn mechanism changes.
+ */
+export const childProcessPrivateFileAccessSpawn: PrivateFileAccessSpawn = (command, options) => {
+  const [executable, ...args] = command;
+  if (executable === undefined) throw new TypeError("Private file ACL worker command is empty.");
+  const env = Object.fromEntries(
+    Object.entries(options.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
+  );
+  const child = spawn(executable, args, {
+    env,
+    stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
   });
-  return child;
+  // TEMPORARY value-file diagnostic (see privateFileDebug).
+  privateFileDebug("worker-spawn-mechanism", "mechanism=child-process");
+  let exitCode: number | null = null;
+  let resolveExited: (code: number) => void = () => undefined;
+  const exited = new Promise<number>((resolve) => {
+    resolveExited = resolve;
+  });
+  const settleExit = (code: number): void => {
+    if (exitCode !== null) return;
+    exitCode = code;
+    resolveExited(code);
+  };
+  child.once("exit", (code) => settleExit(code ?? 1));
+  // A spawn failure (missing executable) emits error and may never emit
+  // exit; settle as a failed exit so requests reject instead of hanging.
+  child.once("error", () => settleExit(1));
+  const stdin = child.stdin;
+  const stdout = child.stdout;
+  const stderr = child.stderr;
+  if (stdin === null || stdout === null || stderr === null) {
+    child.kill();
+    throw new TypeError("Private file ACL worker stdio pipes are unavailable.");
+  }
+  // Writes after the worker dies surface through the request deadline and
+  // exit race; an unhandled stdin error would crash the host process.
+  stdin.on("error", () => undefined);
+  return {
+    stdin: {
+      write: (data) =>
+        new Promise<number>((resolve, reject) => {
+          stdin.write(data, (cause) => {
+            if (cause) reject(cause);
+            else resolve(typeof data === "string" ? Buffer.byteLength(data) : data.byteLength);
+          });
+        }),
+      // The write callback fires once the bytes are flushed to the pipe.
+      flush: () => 0,
+      end: () =>
+        new Promise<number>((resolve) => {
+          stdin.end(() => resolve(0));
+        }),
+    },
+    stdout: Readable.toWeb(stdout) as ReadableStream<Uint8Array>,
+    stderr: Readable.toWeb(stderr) as ReadableStream<Uint8Array>,
+    exited,
+    get exitCode() {
+      return exitCode;
+    },
+    kill: () => {
+      child.kill();
+    },
+  };
 };
