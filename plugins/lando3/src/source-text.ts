@@ -29,7 +29,7 @@ const COMPOSE_SETTINGS: ReadonlySet<string> = new Set([
   "working_dir",
 ]);
 
-const REFERENCE = /\$\$|\$\{([A-Za-z_]\w*)(?:(:?[-?])([^${}]*))?\}|\$([A-Za-z_]\w*)|[^$]+|\$/gu;
+const REFERENCE = /\$\$|\$\{([A-Za-z_]\w*)(?:(:?[-?+])([^${}]*))?\}|\$([A-Za-z_]\w*)|[^$]+|\$/gu;
 
 const NESTED = /\$\{\w+:?[-?+][^{}]*\$\{[^{}]*\}[^{}]*\}/u;
 
@@ -52,26 +52,29 @@ const fromCompose = (text: string, names: Set<string>): string => {
     names.add(name);
     const fallback = argument.replaceAll("\\", "\\\\").replaceAll("'", "\\'");
     // Compose stopped when a variable marked with `?` was missing, and left any other one empty.
-    result +=
-      operator?.endsWith("?") === true ? `{{ env.${name} }}` : `{{ default(env.${name}, '${fallback}') }}`;
+    if (operator === "+" || operator === ":+") {
+      const missing = operator === "+" ? "null" : "''";
+      result += `{{ ne(default(env.${name}, ${missing}), ${missing}) ? '${fallback}' : '' }}`;
+    } else {
+      result +=
+        operator?.endsWith("?") === true ? `{{ env.${name} }}` : `{{ default(env.${name}, '${fallback}') }}`;
+    }
   }
   endPlain();
   return result;
 };
 
-const EXPRESSION = /\{\{ (?:default\()?env\.\w+[^}]*\}\}/gu;
+const EXPRESSION = /\{\{ (?:default\(|ne\(default\()?env\.\w+[^}]*\}\}|\ue000/gu;
 
 /** Split a command, keeping each expression whole. */
 export const splitAround = <A>(
   command: string,
   split: (text: string) => A,
 ): { readonly result: A; readonly restore: (word: string) => string } => {
-  const expressions: string[] = [];
-  const result = split(
-    command.replace(EXPRESSION, (match) => String.fromCharCode(0xe000 + expressions.push(match) - 1)),
-  );
+  const tokens: string[] = [];
+  const result = split(command.replace(EXPRESSION, (match) => `\ue000${tokens.push(match) - 1}\ue001`));
   const restore = (word: string): string =>
-    word.replace(/[\ue000-\uf8ff]/gu, (held) => expressions[held.charCodeAt(0) - 0xe000] ?? held);
+    word.replace(/\ue000(\d+)\ue001/gu, (held, index: string) => tokens[Number(index)] ?? held);
   return { result, restore };
 };
 

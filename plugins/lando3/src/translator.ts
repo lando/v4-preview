@@ -122,11 +122,11 @@ const convertFiles = Effect.fnUntraced(function* (
   const merged = mergeLegacySources(sources);
   const prefixes = legacyPrefixViews(sources);
   const establishedId = establishedRecipe(lower)?.provenance.id;
-  const versioned = withLando3Versions(
-    foldToTargetLayers(prefixes),
-    { recipeId: establishedId, settings: settingsNow(established.map(({ fragment }) => fragment)) },
-    ports,
-  );
+  const below = {
+    recipeId: establishedId,
+    settings: settingsNow(established.map(({ fragment }) => fragment)),
+  };
+  const versioned = withLando3Versions(foldToTargetLayers(prefixes), below, ports);
   const folded = versioned.views;
   const lowered = yield* lowerRecipeViews(ports, folded, established);
   const facts = new Map(
@@ -134,7 +134,7 @@ const convertFiles = Effect.fnUntraced(function* (
       (layer) => [layer, recipePrefixFacts(layer, established, lowered, ports.recipeOptions)] as const,
     ),
   );
-  const settled = withConfigSettings(folded, establishedId, ports.recipeOptions);
+  const settled = withConfigSettings(folded, below, ports.recipeOptions);
   const authored = lowerServiceViews(settled.views, ports.serviceFacts, facts);
   const decoded = decodeLando3Landofile(mergedToPlain(merged));
 

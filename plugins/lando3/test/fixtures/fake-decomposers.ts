@@ -38,13 +38,14 @@ export const fakeDecomposers = (
   nested = false,
   withEndpoint: boolean | "scalar" = false,
   appserver: { readonly type: string } | { readonly image: string } = { type: "php:8.3" },
+  frameworks: readonly string[] = [],
 ) => {
   const calls: RecipeDecomposeInput[] = [];
   const receivedPorts: RecipeDecomposerPorts[] = [];
   const results: RecipeDecomposeResult[] = [];
   const methods: string[] = [];
   const decomposers = new Map<string, RecipeDecomposerFactory>();
-  for (const recipeId of ["wordpress", "drupal", "lamp"]) {
+  for (const recipeId of ["wordpress", "drupal", "lamp", ...frameworks]) {
     decomposers.set(recipeId, (ports) => {
       receivedPorts.push(ports);
       const producer = {
@@ -94,6 +95,15 @@ export const fakeDecomposers = (
                         ...(recipeId === "lamp" ? { database: { type: "{{ recipe.database }}" } } : {}),
                         ...(input.options.redis === true ? { redis: { image: "redis:7" } } : {}),
                       },
+                      ...(recipeId === "laravel"
+                        ? { tooling: { artisan: { cmd: [":php-local", "artisan"], service: "appserver" } } }
+                        : recipeId === "symfony"
+                          ? {
+                              tooling: {
+                                console: { cmd: [":php-local", "bin/console"], service: "appserver" },
+                              },
+                            }
+                          : {}),
                     };
             const result = {
               fragment,

@@ -83,6 +83,7 @@ import {
   list,
   makeReport,
 } from "./lowering-report.ts";
+import { withoutMailHogProgram } from "./mailhog.ts";
 import { decodeLando3Landofile } from "./model.ts";
 import { slugifyAppName } from "./naming.ts";
 import {
@@ -583,7 +584,10 @@ export const lowerServiceViews = (
           includeLocations: top.appMountIncludeLocations ?? [],
         },
       };
-      const { service, diagnostics: textNotes } = lando4Text(written, location);
+      const { service, diagnostics: textNotes } = lando4Text(
+        withoutMailHogProgram(written, location, diagnostics),
+        location,
+      );
       const cursor = new ClaimCursor(service, location);
       const ctx: ServiceLoweringContext = { ...location, cursor };
       const key = decodeServiceKey({ services: { [serviceName]: {} } });
@@ -1222,7 +1226,7 @@ export const lowerServiceViews = (
       // With via: cli an earlier file has no place for the recipe's address, and it went with the recipe's nginx.
       const isMissing =
         name === "appserver" &&
-        (recipe !== undefined || inherited?.recipeId !== undefined) &&
+        (recipe?.hasRecipe === true || inherited?.hasRecipe === true) &&
         addresses.length === 0 &&
         !hasAddressElsewhere;
       const settled = withoutCliRoutes(name, mergeService(below(name), services.get(name) ?? {}), {

@@ -41,6 +41,7 @@ import {
 import {
   droppedMoreHttpPorts,
   generatedService,
+  needsReviewServiceKey,
   rewrittenMeUser,
   rewrittenServiceKey,
   unsupportedServiceKey,
@@ -96,7 +97,20 @@ export const lowerCatalogCommon = (
   switch (resolution._tag) {
     case "resolved":
       if (service.type !== undefined) patch.type = resolution.v4Type;
-      if (!overlay && resolution.renamedFrom !== undefined) {
+      if (!overlay && resolution.renamedFrom === "mailhog") {
+        // MailHog's default hogfrom was empty; native Mailpit otherwise wires every PHP service.
+        if (service.hogfrom === undefined && service.mailFrom === undefined && service.sendFrom === undefined)
+          patch.mailFrom = false;
+        diagnostics.push(
+          needsReviewServiceKey({
+            ctx,
+            relative: ["type"],
+            message: "Lando 4 replaces MailHog with Mailpit. Both catch mail on SMTP port 1025.",
+            remediation:
+              "Switch scripts that call the MailHog API to Mailpit's API. Replace any MH_* settings with their Mailpit equivalents.",
+          }),
+        );
+      } else if (!overlay && resolution.renamedFrom !== undefined) {
         rewrite(["type"], `Renamed ${resolution.renamedFrom} to ${resolution.id}.`);
       }
       break;

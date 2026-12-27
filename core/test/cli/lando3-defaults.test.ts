@@ -1863,13 +1863,14 @@ test("MailHog follows the rules of Mailpit", async () => {
   }).then(({ diagnostics, ...all }) => ({ ...all, notes: diagnostics.map(({ message }) => message) }));
   for (const name of ["php", "n"])
     expect(services[name]).toHaveProperty("environment", expect.objectContaining({ MAIL_HOST: "hog" }));
-  expect(services.pit).toMatchObject({ mailFrom: false });
+  expect(services.hog).toMatchObject({ type: "mailpit", mailFrom: ["php"] });
+  expect(services.pit).toMatchObject({ type: "mailpit", mailFrom: false });
   expect(notes).toContainEqual(expect.stringContaining("Two mail servers catch the mail of php."));
 });
 
 test("a removed mail server says whose mail nothing catches now", async () => {
   const { notes } = await oneByOne(
-    "name: app\nrecipe: lamp\nservices: {pit: {type: mailpit}, hog: {type: mailhog}}\n",
+    "name: app\nrecipe: lamp\nservices: {pit: {type: mailpit}, hog: {type: mailhog, hogfrom: [appserver]}}\n",
     "services: {hog: false}\n",
   );
   expect(notes).toContainEqual(

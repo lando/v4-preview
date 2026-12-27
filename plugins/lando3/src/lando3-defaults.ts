@@ -25,7 +25,7 @@ export const recipeServices = (recipe: string | undefined): readonly string[] =>
   recipe === undefined ? [] : [/^mean\d*$/u.test(recipe) ? "api" : "appserver", "database"];
 
 /** Whether the service catches the mail of the ones its `mailFrom` lists. */
-export const isMailServer = ({ type }: V4Wire): boolean => ["mailpit", "mailhog"].includes(typeId(type));
+export const isMailServer = ({ type }: V4Wire): boolean => typeId(type) === "mailpit";
 
 interface RecipeDefaults {
   readonly php?: string;
@@ -331,7 +331,7 @@ const SETTING_OWNERS: Readonly<Record<string, readonly string[]>> = {
   extensions: ["php"],
   globals: ["node"],
   cores: ["solr"],
-  mailFrom: ["mailpit", "mailhog"],
+  mailFrom: ["mailpit"],
   maxMessages: ["mailpit"],
   hosts: ["phpmyadmin"],
   backend: ["varnish"],

@@ -34,6 +34,37 @@ const setup = (nested = false) => {
     }),
   };
 };
+
+test.each([
+  ["laravel", "artisan", "php /app/site/artisan", [":php-local", "artisan"]],
+  ["symfony", "console", "php /app/site/bin/console", [":php-local", "bin/console"]],
+] as const)("keeps the %s command beside the webroot's parent", async (recipe, task, command, normal) => {
+  const fake = fakeDecomposers(false, false, undefined, [recipe]);
+  const snapshot = fake.recipeOptions.get("lamp");
+  if (snapshot === undefined) throw new Error("Expected PHP recipe options");
+  const translator = makeLando3ConfigTranslator({
+    decomposers: fake.decomposers,
+    recipeOptions: new Map([[recipe, snapshot]]),
+  });
+  const check = async (config: string, override = "") => {
+    const result = await Effect.runPromise(
+      translator.translate(
+        documentSet([
+          document(".lando.dist.yml", `config: {webroot: ${config}}\n`),
+          document(".lando.yml", `recipe: ${recipe}\n${override}`),
+        ]),
+      ),
+    );
+    return mergeLandofiles(result.outputs.map(({ fragment }) => asRecord(fragment)));
+  };
+  expect(await check("site/public")).toHaveProperty(`tooling.${task}.cmd`, command);
+  expect(await check("public")).toHaveProperty(`tooling.${task}.cmd`, normal);
+  expect(await check("site/public", `tooling: {${task}: {cmd: 'echo custom'}}`)).toHaveProperty(
+    `tooling.${task}.cmd`,
+    "echo custom",
+  );
+});
+
 /** The recipe over the database Lando 3 ran, which the fake recipe doesn't define. */
 const wordpressApp = (
   recipe: { readonly provenance: unknown; readonly fragment: unknown } | undefined,

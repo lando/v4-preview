@@ -16,6 +16,104 @@ const translate = (text: string) => {
   return Effect.runPromise(translator.translate(documentSet([document(".lando.yml", text)])));
 };
 
+test("replaces a versioned MailHog with Mailpit, keeping mail wiring and its UI publication", async () => {
+  const result = await Effect.runPromise(
+    makeLando3ConfigTranslator().translate(
+      documentSet([
+        document(
+          ".lando.yml",
+          `
+name: dev-mail
+services:
+  appserver: {type: php:8.3}
+  mail: {type: 'mailhog:v1.0.0', hogfrom: [appserver], services: {image: 'old/arm64:latest'}}
+proxy: {mail: ['mail.demo:80']}
+`,
+        ),
+        document(
+          ".lando.local.yml",
+          `
+services:
+  mail:
+    overrides: {image: 'other/arm64:latest', entrypoint: [before], command: [MailHog], ports: ['9001:80']}
+`,
+        ),
+      ]),
+    ),
+  );
+  const effective = mergeLandofiles(
+    result.outputs.map(({ fragment }) => Schema.decodeUnknownSync(LandofileAuthoringFragment)(fragment)),
+  );
+  expect(effective).toMatchObject({
+    services: {
+      mail: {
+        type: "mailpit",
+        mailFrom: ["appserver"],
+        ports: ["9001:8025"],
+        routes: [{ hostname: "mail.demo" }],
+      },
+    },
+  });
+  expect(effective).not.toHaveProperty("services.mail.image");
+  expect(effective).not.toHaveProperty("services.mail.command");
+  expect(effective).not.toHaveProperty("services.mail.entrypoint");
+  expect(
+    result.diagnostics.filter(({ kind, keyPath }) => kind === "needs-review" && keyPath.at(-1) === "type"),
+  ).toContainEqual(expect.objectContaining({ keyPath: ["services", "mail", "type"] }));
+  for (const [sourceId, section, key] of [
+    [".lando.yml", "services", "image"],
+    [".lando.local.yml", "overrides", "image"],
+    [".lando.local.yml", "overrides", "entrypoint"],
+    [".lando.local.yml", "overrides", "command"],
+  ]) {
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({
+        kind: "dropped",
+        sourceId,
+        keyPath: ["services", "mail", section, key],
+      }),
+    );
+  }
+});
+
+test.each(["", ", hogfrom: false"])("does not wire MailHog without senders (%s)", async (senders) => {
+  const result = await translate(`services: {appserver: {type: php:8.3}, mail: {type: mailhog${senders}}}`);
+  expect(result.outputs[0]?.fragment).toHaveProperty("services.mail", { type: "mailpit", mailFrom: false });
+});
+
+test("does not convert MailHog already authored in a Lando 4 file", async () => {
+  const dist = { lando: "^4", services: { mail: { type: "mailhog" } } };
+  const result = await Effect.runPromise(
+    makeLando3ConfigTranslator().translate({
+      ...documentSet([
+        document(".lando.dist.yml", 'lando: "^4"\nservices: {mail: {type: mailhog}}\n'),
+        document(".lando.yml", "services: {mail: {overrides: {environment: {MH_UI_WEB_PATH: /mail}}}}"),
+      ]),
+      currentLowerV4Fragments: [{ layerId: "dist", fragment: dist }],
+    }),
+  );
+  expect(result.outputs.map(({ targetLayer }) => targetLayer)).toEqual(["canonical"]);
+  expect(result.outputs[0]?.fragment).not.toHaveProperty("services.mail.type");
+  expect(result.outputs[0]?.fragment).toHaveProperty("services.mail.environment.MH_UI_WEB_PATH", "/mail");
+});
+
+test("publishes the port the web server has now for a type that left port 80", async () => {
+  const { outputs, diagnostics } = await translate(`
+services:
+  java: {type: 'tomcat:10', overrides: {ports: ['9002:80', '127.0.0.1:9003:80/tcp', '9004:8009']}}
+  web: {type: 'php:8.3', overrides: {ports: ['9005:80']}}
+`);
+  expect(outputs[0]?.fragment).toMatchObject({
+    services: {
+      java: { ports: ["9002:8080", "127.0.0.1:9003:8080/tcp", "9004:8009"] },
+      web: { ports: ["9005:80"] },
+    },
+  });
+  expect(diagnostics.filter(({ keyPath }) => keyPath.at(-1) === "ports")).toEqual([
+    expect.objectContaining({ kind: "rewritten", keyPath: ["services", "java", "overrides", "ports"] }),
+  ]);
+});
+
 test("keeps only honored credentials when translating catalog services", async () => {
   const result = await translate(`services:
   cache: {type: "redis:7", password: actual, creds: {user: ignored, password: ignored}}
@@ -107,6 +205,39 @@ test.each([
     expect(Result.isSuccess(validateConfigTranslateResult(input, result))).toBe(true);
   },
 );
+
+test.each([
+  ["'test -r /root/check'", { command: "test -r /root/check", user: "root" }],
+  ['["test", "-r", "/root/check"]', { command: ["test", "-r", "/root/check"], user: "root" }],
+  ["{command: id, delay: 250}", { command: "id", user: "root", intervalSeconds: 0.25 }],
+  ["{command: id, user: '1002', delay: 250}", { command: "id", user: "1002", intervalSeconds: 0.25 }],
+])("preserves Lando 3 readiness identity and delay for %s", async (healthcheck, readiness) => {
+  const { outputs } = await translate(
+    `services: {db: {type: mysql:8.0, user: '1001', healthcheck: ${healthcheck}}}`,
+  );
+  expect(outputs[0]?.fragment).toMatchObject({ services: { db: { user: "1001", readiness } } });
+});
+
+test.each([
+  ["certs: true", "true", ["certs"]],
+  ["", "true", ["command"]],
+  ["certs: false", "false", null],
+])("reports an API 4 certificate path change when configured as %s", async (certs, enabled, path) => {
+  const { outputs, diagnostics } = await translate(`
+services:
+  web:
+    api: 4
+    type: lando
+    image: alpine:3
+    command: [test, -r, /etc/lando/certs/cert.crt]
+    ${certs}
+`);
+  expect(outputs[0]?.fragment).toMatchObject({ services: { web: { tls: { cert: enabled === "true" } } } });
+  const notes = diagnostics.filter(({ remediation }) => remediation?.includes("LANDO_SERVICE_CERT"));
+  expect(notes.map(({ kind, keyPath }) => [kind, keyPath])).toEqual(
+    path === null ? [] : [["needs-review", ["services", "web", ...path]]],
+  );
+});
 
 test("runs a catalog service healthcheck once at start, not as a container monitor", async () => {
   // Given

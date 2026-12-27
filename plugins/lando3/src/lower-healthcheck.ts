@@ -7,6 +7,7 @@ import {
   type ServiceLoweringContext,
   type V4Wire,
   hasPlainObjectPrototype,
+  mapping,
 } from "./lowering-contract.ts";
 import { unsupportedServiceKey } from "./service-diagnostics.ts";
 
@@ -19,6 +20,11 @@ export const lowerHealthcheck = (service: V4Wire, ctx: ServiceLoweringContext): 
   const diagnostics: LoweringPatch["diagnostics"][number][] = [];
   let blocked = false;
   const health = cursor.take(["healthcheck"]);
+  // Lando 3 ran the check as root, whatever user the service has.
+  const { user = mapping(service.overrides).user ?? mapping(service.services).user } = service;
+  const defaultUser = /^(?:root|0)(?::|$)/u.test(String(user ?? ctx.inherited?.user ?? "root"))
+    ? undefined
+    : "root";
   if (isLegacyTagged(health)) {
     blocked = true;
     diagnostics.push(
@@ -48,7 +54,7 @@ export const lowerHealthcheck = (service: V4Wire, ctx: ServiceLoweringContext): 
     patch.readiness = false;
   else if (typeof health === "string" || Array.isArray(health)) {
     cursor.mapTo(["healthcheck"]);
-    patch.readiness = health;
+    patch.readiness = defaultUser === undefined ? health : { command: health, user: defaultUser };
   } else if (hasPlainObjectPrototype(health)) {
     for (const key of ["command", "cmd", "user", "retry", "delay"]) cursor.mapTo(["healthcheck", key]);
     if (health.user !== undefined && !Schema.is(ContainerUser)(health.user)) {
@@ -63,11 +69,12 @@ export const lowerHealthcheck = (service: V4Wire, ctx: ServiceLoweringContext): 
       );
     }
     const command = health.command ?? health.cmd;
+    const checkUser = health.user ?? defaultUser;
     patch.readiness = {
       ...(command === undefined ? {} : { command }),
-      ...(health.user === undefined ? {} : { user: health.user }),
+      ...(checkUser === undefined ? {} : { user: checkUser }),
       ...(health.retry === undefined ? {} : { retries: health.retry }),
-      ...(typeof health.delay === "number" ? { intervalSeconds: Math.round(health.delay / 1000) } : {}),
+      ...(typeof health.delay === "number" ? { intervalSeconds: health.delay / 1000 } : {}),
     };
   }
   return { patch, diagnostics, claims: cursor.claims, ...(blocked ? { blocked: true as const } : {}) };

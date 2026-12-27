@@ -69,10 +69,12 @@ interface RouteGroup {
   readonly middlewares: Map<string | symbol, Middleware>;
 }
 
+type HeaderFilter = Extract<RouteFilter, { readonly header: string }> & { readonly name: string };
+
 const lowerMiddleware = (
   { value, path }: Middleware,
   { cursor, report }: ClaimReporter,
-): RouteFilter | undefined => {
+): HeaderFilter | undefined => {
   const entry = hasPlainObjectPrototype(value) && !isLegacyTagged(value) ? value : {};
   const { name, key, value: raw } = entry;
   const match =
@@ -109,9 +111,14 @@ const lowerMiddleware = (
 const emitRoutes = (group: RouteGroup, reporting: ClaimReporter): readonly RouteWire[] => {
   const plain: RouteFilter[] = [...(group.route.filters ?? [])];
   const secured: RouteFilter[] = [];
+  const names = new Set<string>();
   for (const middleware of group.middlewares.values()) {
     const filter = lowerMiddleware(middleware, reporting);
-    if (filter !== undefined) (filter.name?.endsWith("-secured") ? secured : plain).push(filter);
+    if (filter === undefined) continue;
+    // Lando 4 merges filters by name. Lando 3 let one name set several headers.
+    const name = names.has(filter.name) ? `${filter.name}-${filter.kind}-${filter.header}` : filter.name;
+    names.add(name);
+    (filter.name.endsWith("-secured") ? secured : plain).push({ ...filter, name });
   }
   if (secured.length > 0)
     return [
@@ -233,9 +240,11 @@ export const lowerProxy = (
         return;
       }
       object.middlewares.forEach((middleware: unknown, middlewareIndex) => {
-        const name =
-          hasPlainObjectPrototype(middleware) && !isLegacyTagged(middleware) ? middleware.name : undefined;
-        const key = typeof name === "string" ? name : Symbol();
+        const { name, key: setting } = mapping(middleware);
+        const key =
+          typeof name === "string" && typeof setting === "string"
+            ? JSON.stringify([name, setting.toLowerCase()])
+            : Symbol();
         const previous = group.middlewares.get(key);
         if (previous !== undefined) {
           for (const field of ["name", "key", "value"]) cursor.mapTo([...previous.path, field]);

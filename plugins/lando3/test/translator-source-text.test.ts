@@ -1,6 +1,7 @@
 /** Text that Lando 4 would read as its own syntax, and text Compose changed before a container saw it. */
 import { expect, test } from "bun:test";
-import { Effect } from "effect";
+import { evaluateTemplateEither, parseLandofileValueEither } from "@lando/sdk/expressions";
+import { Effect, Result } from "effect";
 import { mapping } from "../src/lowering-contract.ts";
 import { document, documentSet } from "./fixtures/fake-decomposers.ts";
 import { makeTestTranslator } from "./fixtures/test-ports.ts";
@@ -24,6 +25,8 @@ test.each([
   ["node ${PORT}", `node ${PORT}`],
   ["node ${PORT:-it's}", "node {{ default(env.PORT, 'it\\'s') }}"],
   ["node ${PORT:?set it}", "node {{ env.PORT }}"],
+  ["node ${PORT:+other port}", "node {{ ne(default(env.PORT, ''), '') ? 'other port' : '' }}"],
+  ["node ${PORT+other port}", "node {{ ne(default(env.PORT, null), null) ? 'other port' : '' }}"],
   ["node $${PORT} {{ x }} $1", "node $${PORT} {{{{ x }} $1"],
 ])("a command runs what Compose made of %s", async (command, expected) => {
   expect((await convert({ command })).web.command).toBe(expected);
@@ -44,6 +47,34 @@ test("a command Compose split keeps a filled-in variable whole, and a note names
     keyPath: ["services", "web", "overrides", "command"],
   });
 });
+
+test("split commands keep private-use characters and whole substitutions", async () => {
+  const { web } = await convert({ overrides: { command: "echo \uE000 \uE001 ${FLAG:+some words}" } });
+  expect(web.command).toEqual([
+    "echo",
+    "\uE000",
+    "\uE001",
+    "{{ ne(default(env.FLAG, ''), '') ? 'some words' : '' }}",
+  ]);
+});
+
+test.each([
+  [":+", "", "", "enabled"],
+  ["+", "", "enabled", "enabled"],
+])(
+  "a Compose %s alternative distinguishes an unset variable from an empty one",
+  async (operator, missing, empty, set) => {
+    const { web } = await convert({ overrides: { environment: { MODE: `\${FLAG${operator}enabled}` } } });
+    const source = mapping(web.environment).MODE;
+    if (typeof source !== "string") throw new Error("Expected a converted environment value");
+    const expression = Result.getOrThrow(parseLandofileValueEither(source, { filePath: ".lando.yml" }));
+    expect(
+      [{}, { FLAG: "" }, { FLAG: "yes" }].map((env) =>
+        Result.getOrThrow(evaluateTemplateEither(expression, { env })),
+      ),
+    ).toEqual([missing, empty, set]);
+  },
+);
 
 test("every setting Compose never read keeps its shell and template text", async () => {
   const text = "echo ${A} $$ {{ b }}";

@@ -800,8 +800,9 @@ export const checkApp = async (
     }
 
     if (isRefused(full) || typeof full === "string") {
-      // A later file can take away what makes all of them together impossible, and then it has to work.
-      const errors = refusal === undefined ? (await evaluate(apart)).errors : [];
+      // A later file can take away what makes all of them together impossible. Then it has to work, or say so.
+      const isSaid = lastNotes.some((note) => note.includes("The app doesn't pass lint"));
+      const errors = refusal === undefined && !isSaid ? (await evaluate(apart)).errors : [];
       return {
         converts: false,
         problems: [...unclearRefusal(app, full), ...errors.map((error) => `lint file by file: ${error}`)],
@@ -864,6 +865,8 @@ export const checkApp = async (
                   )
                 ) &&
                 !(path.endsWith(".dbClient") && isSameClient(values, layered.document, whole.document)) &&
+                // Over a file already converted, nothing says that this Mailpit was MailHog.
+                !/^services\.hog\.(?:image|command|entrypoint)$/u.test(path) &&
                 // Tasks read the URL of the web server that a note says stays or goes.
                 !(notes.some((note) => note.includes("services.appserver-nginx")) && isSameUrl(values)) &&
                 // A step that a file dropped, with a note, needs no PATH.

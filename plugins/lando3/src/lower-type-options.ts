@@ -179,8 +179,7 @@ export const lowerTypeOptions = (
       if (cores !== undefined) patch.cores = cores;
       break;
     }
-    case "mailpit":
-    case "mailhog": {
+    case "mailpit": {
       // Canonical mailFrom wins over sendFrom, which wins over hogfrom.
       for (const key of ["hogfrom", "sendFrom", "mailFrom"]) {
         cursor.mapTo([key]);
@@ -335,7 +334,7 @@ const TYPE_OPTION_OWNERS: Readonly<Record<string, readonly string[]>> = {
   persist: ["redis"],
   core: ["solr"],
   mailFrom: ["mailpit"],
-  hogfrom: ["mailhog"],
+  hogfrom: ["mailpit"],
   maxMessages: ["mailpit"],
   hosts: ["phpmyadmin"],
   backends: ["varnish"],

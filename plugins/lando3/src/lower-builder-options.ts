@@ -3,10 +3,11 @@
  * Every API 3 service passed through one base builder, so most of these worked on any type.
  */
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
-import { catalogTypeId, isLando3Builder } from "./catalog.ts";
+import { CATALOG, catalogTypeId, isLando3Builder } from "./catalog.ts";
 import { serviceCursor } from "./claims.ts";
 import { lowerComposeFields } from "./compose-fields.ts";
 import { volumeSource, volumeTarget } from "./compose-volume-entries.ts";
+import { equal } from "./layer-delta-values.ts";
 import {
   type LoweringPatch,
   type ServiceLoweringContext,
@@ -14,9 +15,11 @@ import {
   asList,
   emptyPatch,
   isAppMountDisabled,
+  mapping,
   mergePatches,
 } from "./lowering-contract.ts";
 import { BUILDER_INTERNALS } from "./model.ts";
+import { rewrittenServiceKey } from "./service-diagnostics.ts";
 
 /** Builders that ran `command` in a shell, and a list of them one after the other. */
 const SHELL_BUILDERS = ["node", "python", "ruby", "go", "dotnet", "solr"];
@@ -153,6 +156,14 @@ const lowerVolumes = (
   return mergePatches(lowered, { patch: { volumes: [...kept, ...overrides] }, diagnostics });
 };
 
+/** A published port with the one the type's web server has now, where it named the port 80 it had in Lando 3. */
+const withWebPort = (entry: unknown, port: number): unknown => {
+  if (typeof entry === "string") return entry.replace(/(^|:)80(?=$|\/tcp$)/u, `$1${port}`);
+  if (entry === 80) return port;
+  const { target, protocol = "tcp" } = mapping(entry);
+  return Number(target) === 80 && protocol === "tcp" ? { ...mapping(entry), target: port } : entry;
+};
+
 /**
  * These options with `overrides` on top. Lando 3 gave Compose `earlier`, then the options, then `overrides`, and
  * a list kept the entries of all three.
@@ -240,7 +251,20 @@ export const lowerBuilderOptions = (
           ctx,
           { basePath: [] },
         );
-  const added = [...asList(fields.patch.ports), ...asList(overrides.patch.ports)];
+  const published = [...asList(fields.patch.ports), ...asList(overrides.patch.ports)];
+  const webPort =
+    CATALOG[type.id]?.movedFromPort80 === true ? ctx.serviceFacts[type.id]?.httpPort : undefined;
+  const added =
+    webPort === undefined ? published : published.map((entry: unknown) => withWebPort(entry, webPort));
+  if (webPort !== undefined && !equal(added, published))
+    diagnostics.push(
+      rewrittenServiceKey({
+        ctx,
+        relative: applies("ports") ? ["ports"] : ["overrides", "ports"],
+        message: `The web server listened on port 80 in Lando 3, and listens on ${webPort} in Lando 4. The host port is the same.`,
+        remediation: `Use port ${webPort} in anything else that reaches this service on port 80.`,
+      }),
+    );
   return mergePatches(
     { patch: environment === undefined ? {} : { environment }, diagnostics },
     fields,
