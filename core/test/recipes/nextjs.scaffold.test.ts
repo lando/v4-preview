@@ -45,7 +45,7 @@ const fixture = async (mode = "success") => {
       "#!/bin/sh",
       "set -eu",
       'printf "%s\\n" "$@" > "$TEST_CALLS"',
-      'test "$1" = --yes && test "$2" = create-next-app@16.4.0',
+      'test "$1" = --yes && test "$2" = create-next-app@16.4.6',
       "target=$3; shift 3",
       'test "$(basename "$target")" = nextjs-app',
       'test "$*" = "--yes --skip-install --disable-git --use-npm --ts --eslint --no-tailwind --app --no-src-dir --import-alias @/* --no-react-compiler --empty"',

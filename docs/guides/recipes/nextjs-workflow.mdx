@@ -25,7 +25,7 @@ With the app running, generate a fresh Next.js project into the app root:
 lando nextjs-scaffold
 ```
 
-That runs `create-next-app@16.4.0` inside `web`, generates in a temp directory, then copies the result into the app root without overwriting `.lando.yml` or anything else you already have. It finishes with `npm install` in `/app`. Dependencies live in the service's `node_modules` volume, mounted at `/app/node_modules`, not in your host tree. You can work in the app root once the scaffold completes.
+That runs `create-next-app@16.4.6` inside `web`, generates in a temp directory, then copies the result into the app root without overwriting `.lando.yml` or anything else you already have. It finishes with `npm install` in `/app`. Dependencies live in the service's `node_modules` volume, mounted at `/app/node_modules`, not in your host tree. You can work in the app root once the scaffold completes.
 
 The generated project is the empty TypeScript App Router template: ESLint on, Tailwind off, no `src/` directory, `@/*` import alias, Turbopack.
 
