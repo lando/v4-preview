@@ -3,6 +3,11 @@ import { join } from "node:path";
 import { emitLandofileYamlEither, isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
 import { Effect } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
+import {
+  appendOfferedExtension,
+  compiledPhpAliasReview,
+  composerRequirementsReview,
+} from "./convert-from-lando-3-php-case-support.ts";
 
 const preview = "lando app:config:translate --from lando3 --format=json";
 const writeLocal = `${preview} --file .lando.local.yml --write`;
@@ -511,5 +516,26 @@ name: orchard
         const content = yield* Effect.promise(() => Bun.file(file).text());
         expect(content.slice(content.indexOf("\n") + 1)).toBe(after);
       }),
+  },
+  {
+    id: "compiled-php-extension-review",
+    reason: "The compiled CLI reports both extensions an expression can pick as uncertain.",
+    tags: ["translate", "php"],
+    layer: "e2e",
+    run: compiledPhpAliasReview,
+  },
+  {
+    id: "php-extension-review-append-selector",
+    reason: "Appending with the selector a review names must keep redis and every other setting.",
+    tags: ["translate", "php"],
+    layer: "scenario",
+    run: appendOfferedExtension,
+  },
+  {
+    id: "php-extension-review-composer-requirements",
+    reason: "Only require ext-* names from a readable composer.json reach a review, never the files.",
+    tags: ["translate", "php"],
+    layer: "scenario",
+    run: composerRequirementsReview,
   },
 ];

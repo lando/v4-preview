@@ -30,6 +30,17 @@ test("full write folds recipe content and backs up every overwritten or removed 
     expect(result.mode).toBe("write");
     if (result.mode !== "write") throw new Error("expected write");
     expect(result.removed).toEqual([join(root, ".lando.recipe.yml")]);
+    expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([
+      expect.objectContaining({
+        keyPath: ["config", "php"],
+        compatibility: expect.objectContaining({
+          _tag: "PhpExtensions",
+          service: "appserver",
+          phpVersion: "8.3",
+          missing: expect.arrayContaining(["soap"]),
+        }),
+      }),
+    ]);
     expect(result.written.map((path) => basename(path)).sort()).toEqual([
       ".lando.dist.yml",
       ".lando.local.yml",
@@ -55,6 +66,9 @@ test("full write folds recipe content and backs up every overwritten or removed 
           ),
         ),
       );
+    const canonical = Bun.YAML.parse(files[".lando.yml"] ?? "");
+    expect(canonical).toMatchObject({ services: { appserver: { type: expect.any(String) } } });
+    expect(canonical).not.toHaveProperty("services.appserver.extensions");
     expect(Bun.YAML.parse(files[".lando.dist.yml"] ?? "")).toMatchObject({
       services: { cache: { type: "redis:7" } },
     });
@@ -85,9 +99,17 @@ test("a layered recipe removal emits native tags without relocation diagnostics"
     const local = result.targets.find(({ path }) => basename(path) === ".lando.local.yml");
     expect(local?.content).toContain("!reset");
     expect(local?.content).toContain("!override");
-    expect(
-      result.diagnostics.filter(({ kind }) => kind === "needs-review").map(({ keyPath }) => keyPath),
-    ).toEqual([["recipe"]]);
+    expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([
+      expect.objectContaining({ keyPath: ["recipe"] }),
+      expect.objectContaining({
+        keyPath: ["recipe"],
+        compatibility: expect.objectContaining({
+          _tag: "PhpExtensions",
+          service: "appserver",
+          missing: expect.arrayContaining(["soap"]),
+        }),
+      }),
+    ]);
   }));
 
 const boundaries: readonly (readonly [BatchCheckpoint, number, "unchanged" | "converted"])[] = [

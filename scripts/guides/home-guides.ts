@@ -40,7 +40,7 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  * lifecycle-lock.ts, plan.ts, registry.ts, scanner.ts, service.ts, and
  * teardown-evidence.ts; the remaining plugins/service-lando/src/services/php-*.ts files;
  * logs-input.ts; the remaining plugins/proxy-traefik sources; plugins/ca-mkcert, plugins/renderer-lando,
- * plugins/ssh-agent, plugins/lando3, and plugins/notify-lando; the remaining
+ * plugins/ssh-agent, the remaining plugins/lando3 sources, and plugins/notify-lando; the remaining
  * engine/src/operations files, engine/src/planner, landofile/src; and the remaining bundled recipe sources.
  */
 export const HOME_GUIDES: readonly HomeGuideEntry[] = [
@@ -604,6 +604,18 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "landofile/src/event-commands.ts",
       "landofile/src/event-host-data.ts",
       "landofile/src/host-code.ts",
+    ],
+  },
+  {
+    feature: "lando3-php-extensions",
+    guide: "docs/guides/landofile/convert-from-lando-3.mdx",
+    sources: [
+      "core/src/cli/commands/app-config-translate-diagnostics.ts",
+      "core/src/cli/commands/app-config-translate-php.ts",
+      "plugins/lando3/src/php-extension-review.ts",
+      "plugins/lando3/src/php-extension-selection.ts",
+      "plugins/lando3/src/recipe-layer-choices.ts",
+      "plugins/lando3/src/recipe-php-candidates.ts",
     ],
   },
   {

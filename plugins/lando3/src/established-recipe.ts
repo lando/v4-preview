@@ -1,8 +1,3 @@
-import {
-  containsExpressionOpener,
-  expressionScopeMembers,
-  parseLandofileValueEither,
-} from "@lando/sdk/expressions";
 import { isMergeDirective, isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
 import {
   type ConfigTranslateDiagnostic,
@@ -20,6 +15,7 @@ import type { ComposerFacts, LegacyOccurrence } from "./contract.ts";
 import { fragmentDelta } from "./layer-delta.ts";
 import { equal } from "./layer-delta-values.ts";
 import type { V4Wire } from "./lowering-contract.ts";
+import { recipeReads } from "./recipe-layer-choices.ts";
 import { spanOf } from "./service-diagnostics.ts";
 
 export interface RecipeView {
@@ -101,10 +97,8 @@ const recipeReaders = (fragments: readonly V4Wire[], options: ReadonlySet<string
   const readers = new Map<string, Map<string, string>>();
   const visit = (value: unknown, path: Path): void => {
     if (shadowedBy !== undefined && path[0] === "variants") return;
-    if (typeof value === "string" && containsExpressionOpener(value) && value !== at(shadowedBy, path)) {
-      const parsed = parseLandofileValueEither(value, { filePath: "recipe conversion" });
-      if (parsed._tag === "Failure") return;
-      for (const option of expressionScopeMembers(parsed.success, "recipe").members) {
+    if (typeof value === "string" && value !== at(shadowedBy, path)) {
+      for (const option of recipeReads(value)?.members ?? []) {
         if (options.has(option))
           readers.set(
             option,
