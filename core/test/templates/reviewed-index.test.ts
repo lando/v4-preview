@@ -4,15 +4,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { createBufferedRendererIO } from "@lando/renderer/io";
+import { makeJsonRenderer, makePlainRenderer } from "@lando/renderer/runtime";
+import { InteractionService, Renderer } from "@lando/sdk/services";
 import { layerAt } from "@lando/state-store";
 import { Deferred, Effect, Fiber, Layer } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { TestClock } from "effect/testing";
 import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
-import { listSpec } from "../../src/cli/command-specs/templates.ts";
+import { createSpec, listSpec } from "../../src/cli/command-specs/templates.ts";
+import { acquire as acquireLocated, locate } from "../../src/cli/templates/pipeline.ts";
 import { loadReviewedIndex } from "../../src/cli/templates/reviewed-index.ts";
 import { acquireTemplate, locateTemplate } from "../../src/cli/templates/source.ts";
+import { makeInteractionService } from "../../src/interaction/service.ts";
 import { CliInvocation } from "../../src/runtime/invocation-context.ts";
 
 const entry = (name: string) => ({
@@ -56,6 +60,8 @@ async function fixture() {
     return <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(services));
   };
   return {
+    root,
+    env,
     cacheFile: join(env.LANDO_USER_CACHE_ROOT, "source-index.json"),
     withClient,
     cache: () => Effect.runPromise(withClient(respond)(loadReviewedIndex(undefined, () => false))),
@@ -148,4 +154,100 @@ test("an unusable cached index only drops its suggestions", async () => {
     expect(error.kind).toBe("unknown-template");
     expect(error.remediation).toContain("Did you mean hugo?");
   }
+});
+
+test.each([
+  { caller: "native-cli", name: "slow" },
+  { caller: "native-cli", name: "picker" },
+  { caller: "native-cli", name: "fast failure" },
+  { caller: "native-cli", name: "interrupted" },
+  { caller: "native-cli", name: "piped" },
+  { caller: "native-cli", name: "JSON renderer" },
+  { caller: "native-cli", name: "machine format" },
+  { caller: "mcp", name: "MCP" },
+  { caller: "embedded", name: "embedded" },
+] as const)("reviewed template acquisition progress for $name", async ({ caller, name }) => {
+  await using site = await fixture();
+  const io = createBufferedRendererIO({ isTTY: name !== "piped" });
+  const renderer = name === "JSON renderer" ? makeJsonRenderer(io) : makePlainRenderer(io);
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const requested = yield* Deferred.make<void>();
+      let picked = false;
+      const silent = HttpClient.make((request) => {
+        if (name === "picker" && !picked)
+          return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(reviewed)));
+        return Deferred.succeed(requested, undefined).pipe(
+          Effect.andThen(
+            name === "fast failure"
+              ? Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 404 })))
+              : Effect.never,
+          ),
+        );
+      });
+      const run = Effect.gen(function* () {
+        if (caller === "native-cli") {
+          const args = name === "picker" ? ["--describe"] : ["index:static-site", "--describe"];
+          const input = compiledCommandInputFromArgv("apps:create", [...args, "--index-url", indexUrl], {
+            resultFormat: name === "machine format" ? "json" : "text",
+          });
+          return yield* createSpec.run(input);
+        }
+        const located = yield* locate({
+          ref: "index:static-site",
+          operation: "describe",
+          commandId: "meta:templates:describe",
+          caller,
+          indexUrl,
+        });
+        return yield* acquireLocated(located, {
+          cwd: site.root,
+          home: site.root,
+          describing: true,
+          humanOutput: true,
+        });
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(InteractionService, {
+          ...makeInteractionService(),
+          isInteractive: Effect.succeed(true),
+          select: (spec) =>
+            Effect.sync(() => {
+              const choice = spec.choices
+                .map((item) => (typeof item === "object" ? item.value : item))
+                .find((value) => value === "index:static-site");
+              if (choice === undefined) throw new Error("missing reviewed template");
+              picked = true;
+              return choice;
+            }),
+        }),
+        Effect.provideService(Renderer, renderer),
+        Effect.provideService(CliInvocation, {
+          cwd: site.root,
+          env: site.env,
+          io,
+          setExitCode: () => undefined,
+        }),
+      );
+      const fiber = yield* Effect.forkChild(site.withClient(silent)(run));
+      yield* Deferred.await(requested);
+      if (name === "fast failure") expect((yield* Fiber.await(fiber))._tag).toBe("Failure");
+      yield* TestClock.adjust(999);
+      expect(io.stderr()).toBe("");
+      if (name === "interrupted") yield* Fiber.interrupt(fiber);
+      yield* TestClock.adjust(1);
+      const lines = io.stderrLines();
+      if (name === "slow" || name === "picker") {
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toContain("Fetching reviewed template index:static-site...");
+        expect(io.stderr()).not.toContain("index.invalid");
+        expect(io.stderr()).not.toContain("example.invalid");
+      } else expect(lines).toEqual([]);
+      yield* TestClock.adjust(2000);
+      yield* Fiber.interrupt(fiber);
+      yield* TestClock.adjust(2000);
+      expect(io.stderrLines()).toEqual(lines);
+      expect(io.stdout()).toBe("");
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
 });

@@ -118,9 +118,11 @@ const reviewedHugoTitle = "Reviewed Hugo site with a deliberately long title for
 /** Serve a mixed index with one Git template that shares a bundled name. */
 const serveReviewedHugo = Effect.fnUntraced(function* (testDir: string) {
   const requests: string[] = [];
-  const { origin, env } = yield* serveTrusted(testDir, (request) => {
+  const { origin, env } = yield* serveTrusted(testDir, async (request) => {
     const { pathname, origin } = new URL(request.url);
     requests.push(pathname);
+    // Keep the selected source pending past the terminal notice threshold.
+    if (pathname.startsWith("/reviewed.git/")) await Bun.sleep(1300);
     if (pathname !== "/index.json") return new Response(null, { status: 404 });
     return Response.json({
       schemaVersion: 1,
@@ -719,6 +721,7 @@ version: 1.0.0
         expect(beforeChoice).toMatch(/^ +\d+\) index:hugo \(Reviewed Hugo site/mu);
         // The fixture serves no repository, so only a pick of the reviewed source fails here.
         expect(picked.exit, picked.text).toBe(1);
+        expect(picked.text.match(/Fetching reviewed template index:hugo/g)).toHaveLength(1);
         expect(picked.text).toMatch(/^code: TemplateSourceError\r?$/mu);
         expect(requests.some((path) => path.startsWith("/reviewed.git/"))).toBe(true);
       }),
