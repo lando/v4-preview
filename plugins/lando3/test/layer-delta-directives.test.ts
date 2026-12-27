@@ -98,6 +98,7 @@ test("three decoded prefixes preserve an existing assignment list and remove obs
   ];
   const layers = Effect.runSync(replayDecodedDeltas(prefixes, planLayerDeltas(prefixes).emitted));
   expect(layers[0]?.fragment).toEqual(first);
+  expect(layers[1]?.fragment).toEqual({ services: { web: { environment: { OLD: reset(), NEW: "3" } } } });
   let effective = {};
   for (const [index, layer] of layers.entries()) {
     const decoded = Effect.runSync(decodeLandofileAuthoringLayer(layer.layer, layer.fragment, effective));
