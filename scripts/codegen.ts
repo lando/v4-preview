@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 /** Runs generators in dependency waves so independent entries can proceed together. */
+import { defaultInterruptSignals } from "@lando/engine/runtime/process-signals";
 import {
   CODEGEN_CATALOG,
   type CodegenCommand,
@@ -60,8 +61,11 @@ const main = async (): Promise<void> => {
     interrupted = code;
     stop();
   };
+  const handleHangup = defaultInterruptSignals().includes("SIGHUP");
+  const onHup = () => interrupt(129);
   const onInt = () => interrupt(130);
   const onTerm = () => interrupt(143);
+  if (handleHangup) process.on("SIGHUP", onHup);
   process.on("SIGINT", onInt);
   process.on("SIGTERM", onTerm);
   try {
@@ -82,6 +86,7 @@ const main = async (): Promise<void> => {
     }
   } finally {
     await Promise.allSettled(Array.from(active, (child) => child.exited));
+    if (handleHangup) process.off("SIGHUP", onHup);
     process.off("SIGINT", onInt);
     process.off("SIGTERM", onTerm);
     if (interrupted) process.exitCode = interrupted;

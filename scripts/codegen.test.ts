@@ -1,7 +1,14 @@
 import { expect, test } from "bun:test";
-import { copyFile, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { copyFile, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { makeProcessTestDir } from "./test-preload-teardown.ts";
+
+const copyRunner = async (cwd: string) => {
+  await copyFile(join(import.meta.dirname, "codegen.ts"), join(cwd, "codegen.ts"));
+  const signals = "@lando/engine/runtime/process-signals";
+  const paths = { [signals]: [Bun.resolveSync(signals, import.meta.dirname)] };
+  await Bun.write(join(cwd, "tsconfig.json"), JSON.stringify({ compilerOptions: { paths } }));
+};
 
 const writer = `
   import { appendFileSync } from "node:fs";
@@ -31,16 +38,24 @@ const generator = `
   }
 `;
 
-for (const reason of ["failure", "SIGINT", "SIGTERM"] as const) {
+for (const [reason, expectedCode] of [
+  ["failure", 1],
+  ["SIGHUP", 129],
+  ["nohup", 143],
+  ["SIGINT", 130],
+  ["SIGTERM", 143],
+] as const) {
   test.skipIf(process.platform === "win32" && reason !== "failure")(
-    `codegen stops a wave and its nested writer on ${reason}`,
+    reason === "nohup"
+      ? "codegen preserves inherited hangup ignore and still stops on SIGTERM"
+      : `codegen stops a wave and its nested writer on ${reason}`,
     async () => {
-      const cwd = await mkdtemp(join(tmpdir(), "codegen-wave-"));
+      const cwd = makeProcessTestDir("codegen-wave-");
       const file = (name: string) => Bun.file(join(cwd, name));
       try {
         const wave = ["slow"];
         if (reason === "failure") wave.push("fail");
-        await copyFile(join(import.meta.dirname, "codegen.ts"), join(cwd, "codegen.ts"));
+        await copyRunner(cwd);
         await Bun.write(file("package.json"), '{"scripts":{"codegen":"bun run codegen.ts"}}');
         await Bun.write(
           file("codegen-catalog.ts"),
@@ -62,7 +77,11 @@ for (const reason of ["failure", "SIGINT", "SIGTERM"] as const) {
         const runner = Bun.spawn({
           // The unit runner propagates --no-orphans, which would clean up even a broken runner.
           env: { ...process.env, BUN_FEATURE_FLAG_NO_ORPHANS: undefined },
-          cmd: [process.execPath, "run", "codegen"],
+          // Invoke the script directly so it inherits the ignore set by nohup.
+          cmd:
+            reason === "nohup"
+              ? ["nohup", process.execPath, "run", "codegen.ts"]
+              : [process.execPath, "run", "codegen"],
           detached: process.platform !== "win32",
           cwd,
           stdout: "ignore",
@@ -73,10 +92,19 @@ for (const reason of ["failure", "SIGINT", "SIGTERM"] as const) {
         if (reason !== "failure") {
           while (!(await file("slow").exists()) && runner.exitCode === null && runner.signalCode === null)
             await Bun.sleep(10);
-          if (runner.exitCode === null && runner.signalCode === null) process.kill(-runner.pid, reason);
+          if (reason === "nohup" && runner.exitCode === null && runner.signalCode === null) {
+            process.kill(-runner.pid, "SIGHUP");
+            const target = file("slow").size + 10;
+            while (file("slow").size < target && runner.exitCode === null && runner.signalCode === null)
+              await Bun.sleep(10);
+            expect(file("slow").size).toBeGreaterThanOrEqual(target);
+          }
+          if (runner.exitCode === null && runner.signalCode === null)
+            process.kill(-runner.pid, reason === "nohup" ? "SIGTERM" : reason);
         }
         const exitCode = await runner.exited;
-        expect(exitCode).toBe(reason === "failure" ? 1 : reason === "SIGINT" ? 130 : 143);
+        expect(runner.signalCode).toBeNull();
+        expect(exitCode).toBe(expectedCode);
         if (reason === "failure") expect(await file("log").text()).toContain("exit code 7");
         const pid = Number(await file("pid").text());
         expect(() => process.kill(pid, 0)).toThrow();
