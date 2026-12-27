@@ -1,10 +1,10 @@
-import type { ValueType } from "@lando/engine/config-write/write-core";
 import type { LogsAppResult } from "@lando/engine/operations/logs";
 import { redactLineSequence } from "@lando/redaction/line-stream";
 import { RedactionService } from "@lando/redaction/service";
 import { CommandInputValidationError } from "@lando/sdk/errors";
 import { Effect, Option } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
+import { CONFIG_VALUE_TYPES, CONFIG_VERB_INPUTS, builtInMeta } from "../built-in-command-meta";
 import type { ResultFormat } from "../spec/format-capabilities";
 import {
   booleanFlag,
@@ -26,9 +26,7 @@ export const configWriteOptionsFromInput = <F extends ResultFormat>(
   const subcommand = stringFlag(args, "subcommand");
   const key = stringFlag(args, "key");
   const value = stringFlag(args, "value");
-  const type = ["string", "number", "boolean", "json", "yaml"].find(
-    (candidate): candidate is ValueType => candidate === flags.type,
-  );
+  const type = CONFIG_VALUE_TYPES.find((candidate) => candidate === flags.type);
   const selected = commandResultFormat(input);
   const format = options.formats.find((candidate) => candidate === selected) ?? options.defaultFormat;
   const path = stringFlag(flags, "path");
@@ -43,6 +41,64 @@ export const configWriteOptionsFromInput = <F extends ResultFormat>(
     ...(editor === undefined ? {} : { editor }),
     ...(booleanFlag(flags, "dry-run") ? { dryRun: true } : {}),
   };
+};
+
+export const validateConfigInput = (
+  target: keyof typeof CONFIG_VERB_INPUTS,
+  input: unknown,
+): CommandInputValidationError | undefined => {
+  const args = specArgsOf(input);
+  const flags = specFlagsOf(input);
+  const subcommand = stringFlag(args, "subcommand") ?? "view";
+  const verb = CONFIG_VERB_INPUTS[target][subcommand];
+  for (const field of ["key", "value"]) {
+    if (args[field] === undefined || verb?.args?.[field] !== undefined) continue;
+    return new CommandInputValidationError({
+      target,
+      kind: "arg",
+      field,
+      reason: "unexpected",
+      message: `The ${subcommand} subcommand does not take a ${field} argument.`,
+      remediation: `Remove the extra ${field} argument.`,
+    });
+  }
+
+  const conflict = (field: string, message: string, remediation: string) =>
+    new CommandInputValidationError({
+      target,
+      kind: "flag",
+      field,
+      reason: "conflict",
+      message,
+      remediation,
+    });
+  // Inspect command-owned flags only. The dispatcher also supplies format and json.
+  for (const field of Object.keys(builtInMeta(target).flags ?? {})) {
+    if (flags[field] === undefined || verb?.flags?.[field] !== undefined) continue;
+    const supported = Object.entries(CONFIG_VERB_INPUTS[target])
+      .filter(([, input]) => input.flags?.[field] !== undefined)
+      .map(([name]) => (name === "telemetry" ? "telemetry off" : name));
+    return conflict(
+      field,
+      `The ${subcommand} subcommand does not take --${field}.`,
+      `Remove --${field}. It applies only to: ${supported.join(", ")}.`,
+    );
+  }
+  if (flags.path !== undefined && args.key !== undefined)
+    return conflict(
+      "path",
+      "The key was supplied twice.",
+      "Pass the key either as an argument or with --path.",
+    );
+  if (flags.summary !== undefined && flags.path !== undefined)
+    return conflict("summary", "--summary requires a full view.", "Remove --summary or --path.");
+  if (subcommand === "telemetry" && args.key !== "off" && flags["dry-run"] !== undefined)
+    return conflict(
+      "dry-run",
+      "Only telemetry off changes the config.",
+      "Remove --dry-run to check telemetry status.",
+    );
+  return undefined;
 };
 
 export const logOptionsFromInput = (input: unknown) => {
