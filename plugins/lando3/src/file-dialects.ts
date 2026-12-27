@@ -4,7 +4,13 @@
  *
  * A file is Lando 4 only when it is valid Lando 4 and has something Lando 3 could not have meant.
  */
-import { authoredRecipeId, isMarkedLando4, isPlainRecord, readLandofileFragment } from "@lando/sdk/landofile";
+import {
+  authoredRecipeId,
+  isMarkedLando4,
+  isOlderLando4ServiceApi,
+  isPlainRecord,
+  readLandofileFragment,
+} from "@lando/sdk/landofile";
 import {
   type ConfigTranslateDocument,
   type LandofileLayer,
@@ -109,13 +115,10 @@ const recipeOf = (value: V4Wire): AppFile["recipe"] => {
  */
 const isOlderLando4 = (failure: ReadFailure, value: V4Wire, lower: ReadonlyMap<string, V4Wire>): boolean => {
   if (failure._tag !== "LandofileValidationError") return false;
+  if (isOlderLando4ServiceApi(value, failure.issues)) return true;
   if (!failure.issues.every(({ reason }) => reason === "key.renamed")) return false;
-  const api4 = Object.values(mapping(value.services))
-    .map(mapping)
-    .filter(({ api }) => api === 4);
-  // Lando 3 built its catalog types with api 3 only.
-  if (api4.some(({ type }) => type !== undefined && type !== "lando" && type !== "l337")) return true;
-  return (value.runtime === 4 || api4.length > 0) && isOnlyLando4(value, lower);
+  const hasApi4 = Object.values(mapping(value.services)).some((service) => mapping(service).api === 4);
+  return (value.runtime === 4 || hasApi4) && isOnlyLando4(value, lower);
 };
 
 type ReadFailure = Effect.Error<ReturnType<typeof readLandofileFragment>>;

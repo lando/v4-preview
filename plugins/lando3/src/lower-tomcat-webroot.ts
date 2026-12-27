@@ -49,7 +49,7 @@ export const lowerTomcatWebroot = (
     diagnostics: [
       needsReviewServiceKey({
         ctx,
-        relative: ["webroot"],
+        relative: [Object.hasOwn(service, "webroot") ? "webroot" : "type"],
         message: `Lando 4 serves only the ROOT webapp at /; other webapps or WAR files under ${webapps} are not deployed.`,
         remediation:
           "Review the generated webroot and configure any other webapps or WAR deployments by hand.",

@@ -1,3 +1,4 @@
+import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { LANDOFILE_LAYER_POSITIONS } from "@lando/landofile/layers";
 import { mapFailures } from "@lando/sdk/command-result";
@@ -61,7 +62,7 @@ export const readTranslateDocuments = Effect.fnUntraced(function* (
 });
 
 const ROOT_LANDOFILES = [
-  ...LANDOFILE_LAYER_POSITIONS.map(({ basename }) => `${basename}.yml`),
+  ...LANDOFILE_LAYER_POSITIONS.flatMap(({ basename }) => [`${basename}.yml`, `${basename}.ts`]),
   ".lando.recipe.yml",
 ];
 
@@ -72,17 +73,20 @@ export const rejectUnreadLandofiles = Effect.fnUntraced(function* (
 ): Effect.fn.Return<void, ConfigTranslateError> {
   for (const file of ROOT_LANDOFILES) {
     if (documents.some(({ path }) => path === file)) continue;
-    if (!(yield* Effect.promise(() => Bun.file(join(appRoot, file)).exists()))) continue;
+    const entry = yield* Effect.promise(() => lstat(join(appRoot, file)).catch(() => undefined));
+    if (entry?.isFile() !== true && entry?.isSymbolicLink() !== true) continue;
     yield* resolveContainedSourcePath(appRoot, PortablePath.make(file)).pipe(
       mapFailures(
         (cause) =>
           new ConfigTranslateError({
-            message: `${file} is a link to a file outside the app, which conversion doesn't read.`,
+            message: `${file} is a link to a file that is outside the app or doesn't exist, so conversion can't read it.`,
             cause,
-            remediation: `Replace ${file} with a copy of the file it links to, then run the command again.`,
+            remediation: `Replace ${file} with a copy of the file it links to, or remove it, then run the command again.`,
           }),
       ),
     );
+    // Conversion never reads a TypeScript Landofile.
+    if (file.endsWith(".ts")) continue;
     return yield* new ConfigTranslateError({
       message: `${file} is larger than 1 MiB, so Lando didn't read it.`,
       remediation: `Make ${file} at most 1 MiB, then run the command again.`,

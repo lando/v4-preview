@@ -85,7 +85,7 @@ export const resolveEntries = Effect.fnUntraced(function* (
       const namespaceFailure = assertNamespacing(entry);
       if (namespaceFailure !== undefined) return yield* Effect.fail(namespaceFailure);
 
-      const filePath = yield* locateFragment(entry, ctx.appRoot, ctx.sourceRoot);
+      const filePath = yield* locateFragment(entry, ctx);
       if (filePath === undefined) return;
       const identity = yield* Effect.promise(() => realpathOrSelf(filePath));
       if (hasIncludeCycle(stack, identity)) {

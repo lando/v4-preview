@@ -155,7 +155,7 @@ describe("tooling", () => {
       php: false,
     });
     expect(summary(result)).toEqual([
-      "generated tooling.git.cmd",
+      "generated tooling.git",
       "generated tooling.git",
       "generated tooling.drush",
       "needs-review tooling.test.cmd",

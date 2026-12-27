@@ -482,6 +482,25 @@ test("an include whose condition the converted recipe does not meet is not read"
   expect(changed, text).toEqual([MAIN]);
 });
 
+test.each([
+  [`includes: [${RECIPE}]\n`, "services: {cache: {type: redis}}\n"],
+  [
+    `includes: [{source: ${RECIPE}, kind: tooling, flatten: true}]\n`,
+    "tooling: {hello: {cmd: echo hi, service: appserver}}\n",
+  ],
+])("a kept include prevents deleting its source during conversion: %s", async (include, fragment) => {
+  const files = {
+    [MAIN]: "name: example\nrecipe: lamp\n",
+    [RECIPE]: fragment,
+    [LOCAL]: `lando: ^4\n${include}`,
+  };
+  const { after, text, notes } = await translate(files, []);
+  expect(notes).toEqual(["failed"]);
+  expect(text).toContain(LOCAL);
+  expect(text).toContain(RECIPE);
+  expect(after).toEqual(files);
+});
+
 const BIG = `${lando3Recipe}# ${"x".repeat(1_048_576)}\n`;
 test.each([
   ["the only file", { [MAIN]: BIG }],
@@ -495,15 +514,48 @@ test.each([
   await expect(detected(files)).rejects.toThrow("larger than 1 MiB");
 });
 
-test("a Landofile linked from outside the app stops the conversion", async () => {
+test.each([
+  [LOCAL, true, null],
+  [LOCAL, false, null],
+  [".lando.local.ts", true, null],
+  [LOCAL, false, "indirect.yml"],
+])(
+  "a Landofile linked outside the app stops conversion: %s, target exists: %s, through: %s",
+  async (file, exists, via) => {
+    await withFixture(
+      async ({ root, run }) => {
+        const outside = `${root}-outside${file.endsWith(".ts") ? ".ts" : ".yml"}`;
+        try {
+          if (exists)
+            await Bun.write(
+              outside,
+              file.endsWith(".ts") ? 'throw new Error("Do not run");\n' : lando3Recipe,
+            );
+          if (via !== null) await symlink(outside, join(root, via));
+          await symlink(via ?? outside, join(root, file));
+          const result = await Effect.runPromise(Effect.result(run({ write: true })));
+          if (Result.isSuccess(result))
+            throw new Error(`Conversion wrote through with ${file} linked outside.`);
+          expect(result.failure.message).toContain(`${file} is a link`);
+          expect(await Bun.file(join(root, MAIN)).text()).toBe(lando3Recipe);
+        } finally {
+          if (exists) await rm(outside);
+        }
+      },
+      { [MAIN]: lando3Recipe },
+    );
+  },
+);
+
+test("a kept TypeScript link inside the app and a non-Landofile link outside do not block conversion", async () => {
   await withFixture(
     async ({ root, run }) => {
-      const outside = `${root}-outside.yml`;
-      await Bun.write(outside, lando3Recipe);
-      await symlink(outside, join(root, LOCAL));
-      const result = await Effect.runPromise(Effect.result(run({ write: true })));
-      await rm(outside);
-      expect(String(Result.isFailure(result) && result.failure.message)).toContain(`${LOCAL} is a link`);
+      await Bun.write(join(root, "layer.ts"), 'throw new Error("Do not run");\n');
+      await symlink("layer.ts", join(root, ".lando.local.ts"));
+      await symlink("../absent.yml", join(root, "unrelated.yml"));
+      const result = await Effect.runPromise(run({ write: true }));
+      if (result.mode !== "write") throw new Error("Expected a write.");
+      expect(result.written).toEqual([join(root, MAIN)]);
     },
     { [MAIN]: lando3Recipe },
   );

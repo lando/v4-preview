@@ -21,7 +21,6 @@ import {
 } from "@lando/sdk/errors";
 import {
   type ConfigTranslateDiagnostic,
-  type ConfigTranslateLayerFragment,
   type ConfigTranslateResult,
   ConfigTranslateSourceId,
 } from "@lando/sdk/schema";
@@ -39,7 +38,7 @@ import { encodeTranslateOutputs } from "./app-config-translate-encode.ts";
 import { validateTranslatedIncludeTargets } from "./app-config-translate-includes.ts";
 import { checkKeptIncludes } from "./app-config-translate-kept-includes.ts";
 import { maskOutputLayouts } from "./app-config-translate-layout.ts";
-import { settleLeftAloneFiles } from "./app-config-translate-left-alone.ts";
+import { lintTranslation } from "./app-config-translate-lint.ts";
 import { reservedTranslatedNameDiagnostics } from "./app-config-translate-name.ts";
 import type { AppConfigTranslateResult } from "./app-config-translate-output.ts";
 import { renderTranslateTargets } from "./app-config-translate-output.ts";
@@ -205,50 +204,42 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
   });
   const { redactor } = yield* resolveSecretsRedactor({ hostEnv: (yield* CliInvocation).env });
   const { encode } = target;
-  const encodeResult = (
-    { outputs, expectations }: ConfigTranslateResult,
-    lando4Layers: readonly ConfigTranslateLayerFragment[],
-  ) =>
+  const encodeResult = ({ outputs, expectations }: ConfigTranslateResult) =>
     encodeTranslateOutputs(
       { appRoot, inputPath },
       {
         outputs: options.write === true ? outputs : maskOutputLayouts(outputs, redactor),
-        currentLowerV4Fragments: lando4Layers,
+        currentLowerV4Fragments,
         unreadable,
         ...(expectations === undefined ? {} : { expectations }),
       },
       encode,
     );
-  const {
-    shape,
-    result: { outputs, diagnostics: frontendDiagnostics, deletions, ...frontend },
-  } =
-    explicit.length > 0
-      ? yield* translate(explicit.map(String))
-      : yield* settleLeftAloneFiles(yield* translate(undefined), {
-          appRoot,
-          documents,
-          lando4Layers: currentLowerV4Fragments,
-          unreadable,
-          translate,
-          encode: (result, lando4Layers) =>
-            encodeResult(result, lando4Layers).pipe(
-              Effect.map((encoded) => new Map(encoded.map(({ target }) => [target.layer, target.content]))),
-            ),
-        });
-  const encoded =
-    outputs.length === 0 || frontendDiagnostics.some((diagnostic) => diagnostic.kind === "unsupported")
-      ? []
-      : yield* encodeResult(
-          { outputs, diagnostics: frontendDiagnostics, deletions, ...frontend },
-          currentLowerV4Fragments,
-        );
-  if (encoded.length > 0)
+  const { shape, result } = yield* lintTranslation(
+    yield* translate(explicit.length > 0 ? explicit.map(String) : undefined),
+    {
+      appRoot,
+      documents,
+      lando4Layers: currentLowerV4Fragments,
+      unreadable,
+      plainCommand: `lando app:config:translate --from ${selected.id} --write`,
+      translate,
+      encode: (candidate) =>
+        encodeResult(candidate).pipe(
+          Effect.map((encoded) => new Map(encoded.map(({ target }) => [target.layer, target.content]))),
+        ),
+    },
+  );
+  const { outputs, diagnostics: frontendDiagnostics, deletions } = result;
+  const isBlocked = frontendDiagnostics.some((diagnostic) => diagnostic.kind === "unsupported");
+  const encoded = outputs.length === 0 || isBlocked ? [] : yield* encodeResult(result);
+  if (!isBlocked && outputs.length + deletions.length > 0)
     yield* checkKeptIncludes({
       appRoot,
       documents,
       lando4Layers: currentLowerV4Fragments,
       converted: new Map(encoded.map(({ target }) => [target.layer, target.content])),
+      deletions,
     });
   const encodingDiagnostics = [...frontendDiagnostics, ...encoded.flatMap((result) => result.diagnostics)];
   const includeDiagnostics = yield* validateTranslatedIncludeTargets(appRoot, outputs);

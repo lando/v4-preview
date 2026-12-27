@@ -156,10 +156,10 @@ for (const service of ["api: 4, type: lando", "type: lando, services: {image: 'a
 }
 
 test.each([
-  ["", "webapps/ROOT"],
-  [', webroot: "."', "webapps/ROOT"],
-  [', webroot: "/site"', "site/webapps/ROOT"],
-])("translates the legacy Tomcat ROOT webapp with options %s", async (options, webroot) => {
+  ["", "webapps/ROOT", "type"],
+  [', webroot: "."', "webapps/ROOT", "webroot"],
+  [', webroot: "/site"', "site/webapps/ROOT", "webroot"],
+])("translates the legacy Tomcat ROOT webapp with options %s", async (options, webroot, authored) => {
   // Given / When: a complete Lando 3 document deploys webapps under its source webroot.
   const result = await translate(`services: {java: {type: "tomcat:10"${options}}}`);
   // Then: the translated service selects ROOT and flags other webapps for review.
@@ -174,7 +174,7 @@ test.each([
     },
   ]);
   expect(result.diagnostics).toEqual([
-    expect.objectContaining({ kind: "needs-review", keyPath: ["services", "java", "webroot"] }),
+    expect.objectContaining({ kind: "needs-review", keyPath: ["services", "java", authored] }),
   ]);
 });
 

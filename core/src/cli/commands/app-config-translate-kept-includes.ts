@@ -2,8 +2,9 @@ import { basename, relative } from "node:path";
 import { landofileLayerPaths } from "@lando/landofile/layers";
 import { checkLocalIncludes } from "@lando/landofile/root-compile";
 import { mapFailures } from "@lando/sdk/command-result";
-import { ConfigTranslateError, LandofileValidationError } from "@lando/sdk/errors";
+import { ConfigTranslateError, LandofileIncludeError, LandofileValidationError } from "@lando/sdk/errors";
 import {
+  type ConfigTranslateDeletion,
   type ConfigTranslateDocument,
   type ConfigTranslateLayerFragment,
   type LandofileLayer,
@@ -30,24 +31,31 @@ export const checkKeptIncludes = Effect.fnUntraced(function* (args: {
   readonly documents: readonly ConfigTranslateDocument[];
   readonly lando4Layers: readonly ConfigTranslateLayerFragment[];
   readonly converted: ReadonlyMap<LandofileLayer, string>;
+  readonly deletions: readonly ConfigTranslateDeletion[];
 }) {
   const { appRoot, documents, converted } = args;
+  const removed = args.deletions.map(({ sourceId }) => String(sourceId));
   const kept = args.lando4Layers.filter(({ layerId }) => !converted.has(layerId));
   if (!kept.some(hasIncludes)) return;
   const decoder = new TextDecoder();
   const layers = landofileLayerPaths(appRoot).flatMap(({ yamlPath, typescriptPath: _, ...position }) => {
-    const document = kept.some(({ layerId }) => layerId === position.layer)
-      ? documents.find(({ path }) => path === basename(yamlPath))
-      : undefined;
+    const file = basename(yamlPath);
+    const document =
+      kept.some(({ layerId }) => layerId === position.layer) && !removed.includes(file)
+        ? documents.find(({ path }) => path === file)
+        : undefined;
     const content = converted.get(position.layer) ?? (document && decoder.decode(document.bytes));
     return content === undefined ? [] : [{ layer: { ...position, filePath: yamlPath }, content }];
   });
-  yield* checkLocalIncludes(appRoot, layers).pipe(
+  yield* checkLocalIncludes(appRoot, layers, removed).pipe(
     mapFailures(
       (cause) =>
         new ConfigTranslateError({
           message: `The app would not load with the converted files. ${
-            cause instanceof LandofileValidationError ? `${relative(appRoot, cause.file)}, ` : ""
+            (cause instanceof LandofileValidationError || cause instanceof LandofileIncludeError) &&
+            cause.file !== undefined
+              ? `${relative(appRoot, cause.file)}, `
+              : ""
           }${describeFailure(cause)}`,
           cause,
           remediation: `${"remediation" in cause ? cause.remediation : "Fix the include."} Then translate again. Nothing was written.`,

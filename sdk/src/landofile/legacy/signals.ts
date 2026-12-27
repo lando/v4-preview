@@ -1,3 +1,4 @@
+import type { ValidationIssue } from "../../schema/validation-issue.ts";
 import { isPlainRecord } from "../record.ts";
 import { type LegacyDocument, isLegacyTagged } from "./contract.ts";
 
@@ -112,3 +113,12 @@ export const isLando4WithoutSignals = (root: unknown): boolean => {
   const { signals, hasConfig } = legacyLandofileSignals({ value: root });
   return !hasConfig && signals.length === 0;
 };
+
+/** Lando 3 used API 4 for raw services, not for its catalog types. */
+export const isOlderLando4ServiceApi = (root: unknown, issues: readonly ValidationIssue[]): boolean =>
+  issues.length > 0 &&
+  issues.every(({ reason }) => reason === "key.renamed") &&
+  isMapping(root) &&
+  mappings(root.services).some(
+    ({ api, type }) => api === 4 && type !== undefined && type !== "lando" && type !== "l337",
+  );

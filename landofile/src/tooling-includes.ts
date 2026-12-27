@@ -33,6 +33,7 @@ export interface ResolveToolingIncludesOptions {
   readonly appRoot: string;
   readonly sourceRoot: string;
   readonly maxDepth?: number;
+  readonly removedPaths?: ReadonlySet<string> | undefined;
   readonly loadPolicy?: LandofileLoadPolicy;
   readonly onRelaxedRead?: ToolingSourceContext["onRelaxedRead"];
 }
@@ -127,6 +128,7 @@ export const resolveToolingIncludes = Effect.fnUntraced(function* (
       maxDepth: options.maxDepth ?? 8,
       loadScope: { ...options.loadScope, recorder: options.recorder ?? options.loadScope.recorder },
       loadPolicy: options.loadPolicy ?? DEFAULT_LANDOFILE_LOAD_POLICY,
+      removedPaths: options.removedPaths,
       onRelaxedRead: options.onRelaxedRead,
     },
     { depth: 0, stack: [] },

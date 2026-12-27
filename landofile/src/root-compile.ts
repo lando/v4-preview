@@ -16,7 +16,7 @@ import { captureCompilationContext } from "./compilation.ts";
 import { rejectComposeKeys } from "./compose/rejections.ts";
 import { withoutIncludeConditions } from "./include-condition-shape.ts";
 import type { ProjectIncludeReader } from "./include-context.ts";
-import { assertUnderRoot } from "./include-guard.ts";
+import { assertRetainedInclude, assertUnderRoot, realpathOrSelf } from "./include-guard.ts";
 import { readFragment } from "./include-local.ts";
 import { type IncludeResolutionSession, createIncludeResolutionSession } from "./include-session.ts";
 import { type PresentLandofileLayer, landofileLayerPaths, presentLandofileLayers } from "./layers.ts";
@@ -428,8 +428,16 @@ export const composeProjectLandofileDocument = (
 export const checkLocalIncludes = Effect.fn("Landofile.checkLocalIncludes")(function* (
   appRoot: string,
   layers: ComposeInput["layers"],
+  deletions: readonly string[],
 ) {
   const { policy } = yield* loadContext(appRoot);
+  const removedPaths =
+    deletions.length === 0
+      ? undefined
+      : yield* Effect.promise(async () => {
+          const root = await realpathOrSelf(appRoot);
+          return new Set(deletions.map((file) => resolve(root, file)));
+        });
   const { document, scope } = yield* composeLayerContents(appRoot, {
     layers,
     env: hostExpressionEnvironment(),
@@ -438,6 +446,7 @@ export const checkLocalIncludes = Effect.fn("Landofile.checkLocalIncludes")(func
       Effect.tryPromise({
         try: async () => {
           const filePath = await assertUnderRoot(appRoot, resolve(sourceRoot, source), source);
+          if (removedPaths !== undefined) assertRetainedInclude(filePath, source, removedPaths);
           return { ...(await readFragment(filePath, source)), filePath };
         },
         catch: (cause) => cause,
@@ -454,6 +463,7 @@ export const checkLocalIncludes = Effect.fn("Landofile.checkLocalIncludes")(func
     appRoot,
     sourceRoot: appRoot,
     loadPolicy: policy,
+    removedPaths,
   });
   for (const source of document.provenance.documents) {
     if (source.include === undefined) continue;

@@ -17,7 +17,7 @@ import { mountedEntry, mountedMissing } from "./candidate-root.ts";
 import { rejectComposeKeys } from "./compose/rejections.ts";
 import { materializeIncludeConditions } from "./include-conditions.ts";
 import type { LandofileRelaxedRead } from "./include-context.ts";
-import { assertUnderRoot } from "./include-guard.ts";
+import { assertRetainedInclude, assertUnderRoot } from "./include-guard.ts";
 import { includeAcquisitionView } from "./include-layer-overlays.ts";
 import { includeReadError } from "./include-read-error.ts";
 import { prepareIncludeAcquisition } from "./load-acquisition.ts";
@@ -67,6 +67,7 @@ export interface ToolingSourceContext {
   readonly appRoot: string;
   readonly loadScope: LandofileLoadScope;
   readonly loadPolicy: LandofileLoadPolicy;
+  readonly removedPaths?: ReadonlySet<string> | undefined;
   readonly onRelaxedRead?: ((read: LandofileRelaxedRead) => Effect.Effect<void>) | undefined;
 }
 const ToolingWire = Schema.Struct({
@@ -82,13 +83,19 @@ const readFragment = (
   });
 export const locateFragment = (
   entry: NormalizedToolingInclude,
-  appRoot: string,
-  sourceRoot: string,
+  {
+    appRoot,
+    sourceRoot,
+    removedPaths,
+  }: Pick<ToolingSourceContext, "appRoot" | "removedPaths"> & {
+    readonly sourceRoot: string;
+  },
 ): Effect.Effect<string | undefined, LandofileIncludeError> =>
   Effect.tryPromise({
     try: async (): Promise<string | undefined> => {
       const candidate = isAbsolute(entry.source) ? entry.source : resolve(sourceRoot, entry.source);
       const contained = await assertUnderRoot(appRoot, candidate, entry.source);
+      if (removedPaths !== undefined) assertRetainedInclude(contained, entry.source, removedPaths);
       const mounted = mountedEntry(contained);
       try {
         if (mounted === undefined) await stat(contained);

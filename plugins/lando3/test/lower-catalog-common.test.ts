@@ -131,7 +131,10 @@ describe("lowerCatalogCommon", () => {
       expect(result.patch).toEqual({ type: "tomcat:10", webroot: "webapps/ROOT" });
       expect(result.blocked).toBeUndefined();
       expect(result.diagnostics).toEqual([
-        expect.objectContaining({ kind: "needs-review", keyPath: [...ctx.keyPath, "webroot"] }),
+        expect.objectContaining({
+          kind: "needs-review",
+          keyPath: [...ctx.keyPath, webroot === undefined ? "type" : "webroot"],
+        }),
       ]);
     },
   );

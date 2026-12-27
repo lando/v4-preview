@@ -147,13 +147,22 @@ const eitherNote = (
         ? { ...other, dialect: "lando4", recipe: other.recipe && { ...other.recipe, isLando4: true } }
         : other,
   );
-  // The owner can run it on a preview, or after the other files are converted.
   const canConvert = [files, converted].every((state) => blockedBy([file], state) === undefined);
+  // On a preview, the files below have to convert in the same command.
+  const needsOthers =
+    needsUnselected(
+      [file],
+      files.filter((other) => other !== file),
+      convert,
+    ) !== undefined;
+  const command = convertCommand(
+    needsOthers ? [...convert, file].toSorted((left, right) => order(left) - order(right)) : [file],
+  );
   return note(
     file,
     `${file.name} is valid in both Lando 3 and Lando 4, so it was left alone. ${
       canConvert
-        ? `To convert it anyway, run: ${convertCommand([file])}`
+        ? `To convert it anyway, run: ${command}`
         : "Lando can't convert it below a Lando 4 recipe, so change it by hand if the app needs it."
     }`,
   );
