@@ -22,6 +22,8 @@ import {
   Stream,
   Tracer,
 } from "effect";
+import { retainDiagnosticTokens } from "../services/diagnostic-redaction.ts";
+import { preserveHostEventMarker } from "./host-event-marker.ts";
 
 interface LandoLogDefaults {
   readonly loggers?: ReadonlySet<Logger.Logger<unknown, unknown>> | undefined;
@@ -89,10 +91,10 @@ export const runtimeServiceContext = <Services>(
 
 /** The retained services under `host`'s observability, marked as inside a Lando boundary. */
 const boundaryContext = <Services>(host: Context.Context<never>, runtime: Context.Context<Services>) => {
-  const services = runtimeServiceContext(runtime);
+  const services = preserveHostEventMarker(host, runtimeServiceContext(runtime));
   const loggers = hasHostLoggers(host) ? Context.omit(References.CurrentLoggers)(services) : services;
   const context = hasHostLogLevel(host) ? Context.omit(References.MinimumLogLevel)(loggers) : loggers;
-  return Context.add(context, InsideErrorBoundary, true);
+  return Context.add(retainDiagnosticTokens(host, context), InsideErrorBoundary, true);
 };
 
 /**

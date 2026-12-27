@@ -1,8 +1,4 @@
-import {
-  type RedactionForProfileOptions,
-  RedactionService,
-  createStandaloneRedactor,
-} from "@lando/redaction/service";
+import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
 import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
 import type { EventError } from "@lando/sdk/errors";
 import { LandoEvent as LandoEventSchema } from "@lando/sdk/events";
@@ -23,6 +19,7 @@ import {
   Stream,
 } from "effect";
 import { CommandWarnings, admitWarning, decodePublishedWarning } from "./command-warnings.ts";
+import { diagnosticRedactionOptions } from "./diagnostic-redaction.ts";
 import {
   EventCommitObserver,
   EventDeliveryMetrics,
@@ -30,7 +27,6 @@ import {
   type EventDeliveryState,
   makeEventDelivery,
 } from "./event-delivery.ts";
-import { HostExecutionDefaults } from "./host-execution-context.ts";
 
 export {
   EventCommitObserver,
@@ -144,12 +140,8 @@ const redactForHistory = Effect.fnUntraced(function* (
   redaction: Option.Option<Context.Service.Shape<typeof RedactionService>>,
   event: LandoEvent,
 ) {
-  const host = yield* HostExecutionDefaults;
   const redactionTokens = yield* EventRedactionTokens;
-  const options: RedactionForProfileOptions = {
-    hostEnv: host?.env ?? process.env,
-    ...(redactionTokens.length === 0 ? {} : { redactionTokens }),
-  };
+  const options = yield* diagnosticRedactionOptions(redactionTokens);
   const redactor = Option.isSome(redaction)
     ? yield* redaction.value.forProfile(HISTORY_REDACTION_PROFILE, options)
     : createStandaloneRedactor(HISTORY_REDACTION_PROFILE, options);
