@@ -209,6 +209,8 @@ variants:
           shm_size: 3gb
 ```
 
+With Drupal testing on, you can add `environment: [APP_TRACE=1]` under `services.appserver` in `.lando.local.yml` without losing the recipe's `SIMPLETEST_DB`. Lando [merges environment variables by name](../landofile/your-landofile.mdx#override-a-list-in-a-local-layer).
+
   <Scenario id="override-a-variant" render={false} reason="Check the edit inside a variant, a local override, and where explain reports an option">
     <Step name="edit-the-value-an-option-sets">
       <Run command="lando init . --recipe drupal --name=recipe-options-drupal --yes --answer=testing=true" />
@@ -220,6 +222,10 @@ variants:
     <Step name="warn-when-a-variant-wins">
       <Run command="lando app:config:set recipe.options.cron true" />
       <Verify command={`lando app:config:set services.appserver.environment.DRUSH_OPTIONS_URI https://plain.lndo.site --format=json --jq '.warnings[].message'`} expect={{ stdout: { regex: "variants\\[[0-9]+\\]\\.config\\.services\\.appserver\\.environment\\.DRUSH_OPTIONS_URI" } }} />
+    </Step>
+    <Step name="keep-testing-variables">
+      <Run command={`lando bun -e 'await Bun.write(".lando.local.yml", "services:\\n  appserver:\\n    environment: [APP_TRACE=1]\\n")'`} />
+      <Verify command={`lando app:config --format=json --jq '.result.landofile.services.appserver.environment | [.APP_TRACE, has("SIMPLETEST_DB")]'`} expect={{ stdout: "[\"1\",true]\n" }} />
     </Step>
   </Scenario>
   <Scenario id="override-locally" render={false} reason="A conditioned local override follows the option, and an unconditioned one is reported">
