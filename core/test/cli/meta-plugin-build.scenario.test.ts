@@ -5,16 +5,18 @@ import { join } from "node:path";
 import { layer as processRunnerLayer } from "@lando/engine/services/process-runner";
 import { makeManagedFileBatches } from "@lando/managed-file/batch";
 import { FailureRoleAnnotation, failureOutcomeFromCause } from "@lando/sdk/command-result";
-import { ProcessExecError } from "@lando/sdk/errors";
+import { EventError, ProcessExecError } from "@lando/sdk/errors";
 import { EventService, type LandoEvent } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Cause, Context, Effect, Exit, Layer, Queue, Stream } from "effect";
+import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Queue, Stream } from "effect";
+import { publishOptionalEvent } from "../../src/cli/commands/optional-event-publish.ts";
 import { pluginBuild, renderPluginBuildResult } from "../../src/cli/commands/plugin-build.ts";
 import { preflightPluginBuildReceipt } from "../../src/cli/commands/plugin-build-output";
 import { pluginPublish } from "../../src/cli/commands/plugin-publish";
 import { authoringManifestPins } from "../../src/plugins/authoring-kit";
 import { loadWorkspaceAuthoringKit } from "../../src/plugins/authoring-kit/plan-source.ts";
 import { parseNpmRegistryConfig } from "../../src/recipes/npm-registry-config";
+import { makeTestEventService } from "../../src/testing/test-runtime-events";
 import { withProcess } from "../_support/process-runner.ts";
 import { listTree } from "./_util/fs-tree.ts";
 import { bundleOutput, declarationOutput, emitPluginBuildOutput } from "./_util/plugin-build-emit";
@@ -191,6 +193,33 @@ describe("meta:plugin:build command", () => {
     expect(result.outputs).toEqual(["dist/index.d.ts", "dist/index.js", "dist/package.json"]);
     expect(await readFile(join(root, buildReceiptPath), "utf8")).toContain("index.d.ts");
   }, 30_000);
+
+  test("a blocking post-exec subscriber stops staged artifacts from reaching dist", async () => {
+    await writePlugin(root);
+    const events: LandoEvent[] = [];
+    const service = makeTestEventService(events);
+    const blocked = new EventError({ message: "Subscriber failed", remediation: "Check the subscriber." });
+    const error = await Effect.runPromise(
+      pluginBuild({ cwd: root }).pipe(
+        withProcess((spawn) => emitPluginBuildOutput(spawn)),
+        Effect.provideService(EventService, {
+          ...service,
+          publish: (event) =>
+            service
+              .publish(event)
+              .pipe(Effect.andThen(event._tag === "post-bun-self-exec" ? Effect.fail(blocked) : Effect.void)),
+        }),
+        Effect.flip,
+      ),
+    );
+    expect(error).toMatchObject({ _tag: "EventError" });
+    await expect(stat(join(root, "dist", "index.js"))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(events.map((event) => event._tag)).toEqual([
+      "cli-meta:plugin:build-start",
+      "pre-bun-self-exec",
+      "post-bun-self-exec",
+    ]);
+  });
 
   test("preflight retries once if a complete generation replaces the receipt during its read", async () => {
     await writePlugin(root);
@@ -795,3 +824,51 @@ describe("meta:plugin:build command", () => {
     expect(spawns).toEqual([]);
   });
 });
+
+test.each(["build", "test", "publish"] as const)(
+  "plugin %s start ignores subscriber errors but stops on cancellation",
+  async (command) => {
+    const event = { _tag: `cli-meta:plugin:${command}-start` };
+    const blocked = new EventError({
+      event: event._tag,
+      message: "Fixture observer failed.",
+      remediation: "Inspect the fixture observer.",
+    });
+    const observe = (publish: Effect.Effect<void, EventError>) =>
+      publishOptionalEvent(event).pipe(
+        Effect.provideService(EventService, { ...makeTestEventService([]), publish: () => publish }),
+      );
+    await Effect.runPromise(observe(Effect.fail(blocked)));
+    const cancellation = Cause.interrupt(1);
+    const subscriber = Cause.fail(blocked);
+    for (const cause of [
+      cancellation,
+      Cause.combine(cancellation, subscriber),
+      Cause.combine(subscriber, cancellation),
+    ]) {
+      const stopped = await Effect.runPromiseExit(observe(Effect.failCause(cause)));
+      expect(Exit.isFailure(stopped) && Cause.hasInterrupts(stopped.cause)).toBe(true);
+    }
+
+    let started = false;
+    const exit = await Effect.runPromise(
+      Effect.gen(function* () {
+        const ready = yield* Deferred.make<void>();
+        const worker = yield* Effect.forkChild(
+          observe(Deferred.succeed(ready, undefined).pipe(Effect.andThen(Effect.never))).pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                started = true;
+              }),
+            ),
+          ),
+        );
+        yield* Deferred.await(ready);
+        yield* Fiber.interrupt(worker);
+        return yield* Fiber.await(worker);
+      }).pipe(Effect.timeout("2 seconds")),
+    );
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+    expect(started).toBe(false);
+  },
+);
