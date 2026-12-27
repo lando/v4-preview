@@ -23,7 +23,7 @@ const EVERY_CANDIDATE = new Set([
 const BACKENDS = [...DEFAULT_BACKEND_HTTP_TRY_LIST, ...DEFAULT_BACKEND_HTTPS_TRY_LIST];
 
 /** `/proc` as systemd's lando-proxy socket units listening on 80 and 443 leave it. */
-const helperListeningProc = (listening: boolean): ProcWalk => {
+const helperListeningProc = (listening: boolean, reads: string[]): ProcWalk => {
   const listen = (port: number, inode: number) =>
     `   0: 0100007F:${port.toString(16).toUpperCase().padStart(4, "0")} 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 ${inode}`;
   const files = new Map<string, string>([
@@ -36,7 +36,10 @@ const helperListeningProc = (listening: boolean): ProcWalk => {
     ["/proc/1/fd/4", "socket:[4431]"],
   ]);
   return {
-    names: async (path) => (path === "/proc" ? ["1"] : path === "/proc/1/fd" ? ["3", "4"] : undefined),
+    names: async (path) => {
+      reads.push(path);
+      return path === "/proc" ? ["1"] : path === "/proc/1/fd" ? ["3", "4"] : undefined;
+    },
     text: async (path) => files.get(path),
     link: async (path) => links.get(path),
   };
@@ -63,11 +66,12 @@ const router = async (setup: {
         ? { kind: "EADDRINUSE", code: "EADDRINUSE" }
         : { kind: "success" };
   const owned = (ports: readonly number[]) => ports.filter((port) => setup.owned.includes(port));
+  const procReads: string[] = [];
   const service = makeTraefikRouterService({
     ...dependencies,
     events: { publish: (event) => Effect.sync(() => void events.push(event)) },
     socketProxy,
-    procWalk: helperListeningProc((setup.listening ?? setup.helper) === "owned"),
+    procWalk: helperListeningProc((setup.listening ?? setup.helper) === "owned", procReads),
     probeBind: (_host, port) =>
       Effect.sync(() => {
         probedPorts.push(port);
@@ -84,6 +88,7 @@ const router = async (setup: {
   if (prepare === undefined) throw new Error("Traefik requires prepare");
   return {
     probedPorts,
+    procReads,
     events,
     service,
     prepare: () => Effect.runPromise(prepare(config)),
@@ -118,6 +123,7 @@ describe("router port probes on socket-helper reuse (#3112)", () => {
     // When
     await f.prepare();
     // Then
+    expect(f.procReads).toEqual(["/proc", "/proc/1/fd"]);
     expect(new Set(f.probedPorts)).toEqual(EVERY_CANDIDATE);
     expect(await f.selection()).toMatchObject({
       mode: "fallback",

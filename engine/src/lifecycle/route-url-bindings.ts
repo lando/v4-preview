@@ -71,6 +71,8 @@ export const prepareRouteUrlBindings = Effect.fn("Activation.prepareRouteUrlBind
   readonly plan: AppPlanBase;
   readonly routes: readonly RoutePlan[];
   readonly router?: RouterServiceShape | undefined;
+  /** A preview must use the same authorities that its live observation proved. */
+  readonly observedAuthorities?: readonly ProxyAuthority[];
   readonly retainedTargets?: ReadonlySet<string>;
   readonly appliedPlan?: AppPlanBase | undefined;
 }) {
@@ -82,13 +84,15 @@ export const prepareRouteUrlBindings = Effect.fn("Activation.prepareRouteUrlBind
   ];
   const first = targets[0];
   if (first === undefined) return undefined;
-  const { router } = input;
-  if (router?.routeAuthorities === undefined) return yield* unsupported(first);
   const { servable: routes } = partitionServableRetainedRoutes(
     input.routes,
     new Set(Object.keys(input.plan.services)),
   );
-  const available = yield* router.routeAuthorities(routes);
+  let available = input.observedAuthorities;
+  if (available === undefined) {
+    if (input.router?.routeAuthorities === undefined) return yield* unsupported(first);
+    available = yield* input.router.routeAuthorities(routes);
+  }
   const known = new Set([
     ...Object.keys(input.appliedPlan?.services ?? {}),
     ...Object.keys(input.plan.services),
@@ -103,7 +107,8 @@ export const prepareRouteUrlBindings = Effect.fn("Activation.prepareRouteUrlBind
     }
     const authorized = authorizedRouteFacts(route, available);
     if (authorized === undefined) {
-      if (input.retainedTargets?.has(service)) continue;
+      // An incomplete observation cannot prove that a retained target lost its URL.
+      if (input.observedAuthorities === undefined && input.retainedTargets?.has(service)) continue;
       return yield* unsupported(service);
     }
     authorities.set(service, authorized.authority);

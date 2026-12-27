@@ -7,6 +7,7 @@ import { makeLoopbackForwarderDoctor } from "../src/doctor-loopback-forwarder.ts
 import { forwarderAgents } from "../src/loopback-forwarder-host.ts";
 import { FORWARDER_PROGRAM } from "../src/loopback-forwarder-plist.ts";
 import { readAcquisitionState, writeAcquisitionState } from "../src/port-acquisition-record.ts";
+import { canPreviewPorts } from "../src/port-acquisition-state.ts";
 import { launchctlFixture as fixture } from "./_support/launchctl-fixture.ts";
 import { forwarderFixture } from "./loopback-forwarder-fixture.ts";
 
@@ -210,6 +211,8 @@ test.each([true, false])(
         [8080, 8443],
       ]);
       expect(selected).toMatchObject({ mode: "fallback", httpPort: 8080, httpsPort: 8443 });
+      if (selected === undefined) throw new Error("Expected fallback ports");
+      expect(await Effect.runPromise(canPreviewPorts(cold.dependencies, selected, cold.config))).toBe(false);
       expect(await temp.jobs()).toEqual([]);
       expect((await readdir(temp.host.directory)).filter((file) => file.endsWith(".plist"))).toHaveLength(2);
     }
