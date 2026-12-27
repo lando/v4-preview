@@ -1,0 +1,10 @@
+services:
+  storybook:
+    type: "node:{{ recipe.node }}"
+    port: 6006
+    command: [":node-install-run", "storybook", "--host", "0.0.0.0", "--ci"]
+    readiness:
+      kind: http
+      url: http://localhost:6006/index.json
+      intervalSeconds: 2
+      retries: 60
