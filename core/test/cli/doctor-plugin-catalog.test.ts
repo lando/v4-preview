@@ -107,7 +107,7 @@ test("reports truncation even when every retained user manifest finding is cover
   ]);
 });
 
-test.each([100, 101])("reports overflow for %i dropped aliases only when diagnostics were lost", (count) => {
+test.each([100, 101])("reports overflow for %d dropped aliases only when diagnostics were lost", (count) => {
   const commands = Array.from({ length: count }, (_, i) => {
     const id = `example:inspect-${i}`;
     return {

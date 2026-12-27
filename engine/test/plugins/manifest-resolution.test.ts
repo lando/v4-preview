@@ -161,7 +161,7 @@ test("disabled names match the pre-filter catalog without reading disabled manif
   }
 });
 
-test.each([100, 101])("retains overflow information for %i shadowed commands", async (count) => {
+test.each([100, 101])("retains overflow information for %d shadowed commands", async (count) => {
   const selected = await Effect.runPromise(
     resolvePluginManifests({
       bundled: Array.from({ length: count + 1 }, (_, i) => ({
