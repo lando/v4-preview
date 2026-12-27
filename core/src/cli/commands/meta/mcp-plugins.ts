@@ -77,7 +77,7 @@ const pluginSpec = (candidate: GraphCommandCandidate, spec: ResolvedPluginComman
         interaction: "non-interactive" as const,
       };
       return yield* withPluginInvocationConsent(
-        () => withPluginCommandState(candidate.pluginName, spec.run(pluginInput)),
+        () => withPluginCommandState(candidate.pluginName, spec.run(pluginInput), spec.bootstrap),
         {
           command: spec,
           flags: input.flags,

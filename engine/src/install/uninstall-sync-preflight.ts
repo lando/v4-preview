@@ -7,6 +7,7 @@ import { makePluginStateStore } from "@lando/state-store/plugin";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Result, Schema } from "effect";
+import { CORE_VERSION } from "../version.ts";
 import { uninstallCleanupFailure } from "./uninstall-cleanup-error.ts";
 import {
   type RuntimeExec,
@@ -26,8 +27,10 @@ const assertPersistedSyncSafe = async (userDataRoot: string): Promise<void> => {
   const inventory = await Effect.runPromise(
     Effect.gen(function* () {
       const privateFileAccess = yield* PrivateFileAccessService;
-      const stateStore = makeStateStore({ privateFileAccess, roots: paths.roots });
-      const pluginStore = makePluginStateStore(stateStore, stateDir, privateFileAccess);
+      const stateStore = makeStateStore({ privateFileAccess, roots: paths.roots, writer: CORE_VERSION });
+      const pluginStore = makePluginStateStore(stateStore, stateDir, privateFileAccess, {
+        writer: CORE_VERSION,
+      });
       return yield* makeAppliedPlanStore({ providerId, layout }).listAppliedPlans(pluginStore, stateDir);
     }).pipe(Effect.provide(PrivateFileAccessService.layer), Effect.result),
   );

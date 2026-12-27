@@ -1,6 +1,7 @@
 import { CORE_VERSION } from "@lando/engine/version";
 import { StateStoreError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
+import type { BootstrapLevel } from "@lando/sdk/schema";
 import { PathsService, PluginState, StateStore } from "@lando/sdk/services";
 import { isSafePluginStateId, makePluginStateStore, resolvePluginStateRoot } from "@lando/state-store/plugin";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
@@ -17,12 +18,13 @@ const failingPluginState = (error: (operation: string) => StateStoreError): Plug
  *
  * Always replaces `PluginState` in the command's fiber so no command can escape
  * its namespace or inherit another plugin's store. Unsafe plugin ids fail closed
- * with `reason: "path"`, and invocations below `minimal` (without `StateStore`
- * and `PathsService`) fail closed with `reason: "io"`.
+ * with `reason: "path"`, and commands declaring `bootstrap: "none"` or running
+ * without `StateStore` and `PathsService` fail closed with `reason: "io"`.
  */
 export const withPluginCommandState = Effect.fnUntraced(function* <A, E, R>(
   pluginName: string,
   effect: Effect.Effect<A, E, R>,
+  bootstrap?: BootstrapLevel,
 ): Effect.fn.Return<A, E, Exclude<R, PluginState>> {
   if (!isSafePluginStateId(pluginName)) {
     return yield* effect.pipe(
@@ -44,7 +46,7 @@ export const withPluginCommandState = Effect.fnUntraced(function* <A, E, R>(
 
   const storeOption = yield* Effect.serviceOption(StateStore);
   const pathsOption = yield* Effect.serviceOption(PathsService);
-  if (Option.isNone(storeOption) || Option.isNone(pathsOption)) {
+  if (bootstrap === "none" || Option.isNone(storeOption) || Option.isNone(pathsOption)) {
     return yield* effect.pipe(
       Effect.provideService(
         PluginState,

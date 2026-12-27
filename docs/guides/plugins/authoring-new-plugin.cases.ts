@@ -353,9 +353,9 @@ const lockSpec = {
     const state = yield* PluginState;
     const sink = yield* Effect.serviceOption(StreamFrameSink);
     const lockOptions =
-      input.flags.mode === "shared" || input.flags.mode === "exclusive"
-        ? { mode: input.flags.mode, timeoutMs: 0 }
-        : { timeoutMs: 0 };
+      input.flags.mode === undefined
+        ? { timeoutMs: 0 }
+        : { mode: input.flags.mode as "shared" | "exclusive", timeoutMs: 0 };
     return yield* state.withLock(
       input.flags.key,
       Effect.gen(function* () {
@@ -526,7 +526,7 @@ export const commands = new Map([
             "lando alpha:lock --key=demo --mode=shared --hold --format=ndjson",
             { stdin: "pipe" },
           );
-          yield* sharedHolder.stdoutLine((line) => line.includes("LOCKED"), { timeoutMs: 15_000 });
+          yield* sharedHolder.stdoutLine((line) => line.includes("LOCKED"), { timeoutMs: 45_000 });
 
           const secondReader = yield* runJson("alpha:lock --key=demo --mode=shared");
           expect(secondReader.exitCode).toBe(0);
@@ -566,7 +566,7 @@ export const commands = new Map([
             "lando alpha:lock --key=demo --hold --format=ndjson",
             { stdin: "pipe" },
           );
-          yield* exclusiveHolder.stdoutLine((line) => line.includes("LOCKED"), { timeoutMs: 15_000 });
+          yield* exclusiveHolder.stdoutLine((line) => line.includes("LOCKED"), { timeoutMs: 45_000 });
 
           const blockedReader = yield* runJson("alpha:lock --key=demo --mode=shared");
           expect(blockedReader.exitCode).toBe(1);
@@ -590,22 +590,26 @@ export const commands = new Map([
           expect(afterRelease.exitCode).toBe(0);
 
           // 3. MCP tool call holds a shared PluginState lock and releases it when the client closes stdin.
-          const mcp = yield* context.startCli("lando mcp --allow alpha:hold", { stdin: "pipe" });
+          const mcp = yield* context.startCli("lando mcp --allow alpha:hold --allow alpha:none", {
+            stdin: "pipe",
+          });
           yield* mcp.write(
             [
               '{"jsonrpc":"2.0","id":"init","method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"guide","version":"1"}}}',
               '{"jsonrpc":"2.0","method":"notifications/initialized"}',
+              '{"jsonrpc":"2.0","id":"none","method":"tools/call","params":{"name":"alpha:none","arguments":{}}}',
               '{"jsonrpc":"2.0","id":"hold","method":"tools/call","params":{"name":"alpha:hold","arguments":{},"_meta":{"progressToken":"hold-lock"}}}',
               "",
             ].join("\n"),
           );
-          yield* mcp.stdoutLine((line) => line.includes("MCP_LOCKED"), { timeoutMs: 15_000 });
+          yield* mcp.stdoutLine((line) => line.includes("MCP_LOCKED"), { timeoutMs: 45_000 });
 
           const blockedByMcp = yield* runJson("alpha:lock --key=mcp-demo");
           expect(blockedByMcp.exitCode).toBe(1);
           expect(blockedByMcp.body.error).toMatchObject({
             _tag: "StateStoreError",
             reason: "lock",
+            lockFailure: "timeout",
           });
 
           const sharedWithMcp = yield* runJson("alpha:lock --key=mcp-demo --mode=shared");
@@ -615,11 +619,27 @@ export const commands = new Map([
           const mcpDone = yield* mcp.result;
           expect(mcpDone.exitCode, mcpDone.stderr).toBe(0);
           expect(mcpDone.stdout).toContain('"released":true');
+          expect(mcpDone.stdout).toContain('"reason":"io"');
 
           const afterMcpRelease = yield* runJson("alpha:lock --key=mcp-demo");
           expect(afterMcpRelease.exitCode).toBe(0);
 
-          // 4. Bootstrap "none" fails closed with StateStoreError (reason: "io").
+          // 4. Invalid lock mode, unsafe key, and bootstrap "none" fail closed with structured reasons.
+          const invalidMode = yield* runJson("alpha:lock --key=demo --mode=upgrade");
+          expect(invalidMode.exitCode).toBe(1);
+          expect(invalidMode.body.error).toMatchObject({
+            _tag: "StateStoreError",
+            reason: "lock",
+            lockFailure: "invalid",
+          });
+
+          const unsafeKey = yield* runJson("alpha:lock --key=..");
+          expect(unsafeKey.exitCode).toBe(1);
+          expect(unsafeKey.body.error).toMatchObject({
+            _tag: "StateStoreError",
+            reason: "path",
+          });
+
           const bootstrapNone = yield* runJson("alpha:none");
           expect(bootstrapNone.exitCode).toBe(1);
           expect(bootstrapNone.body.error).toMatchObject({

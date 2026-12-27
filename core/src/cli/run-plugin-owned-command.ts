@@ -124,7 +124,10 @@ const compiledPluginOptions = (spec: ExecutableCommandSpec, options: RunPluginOw
 type InvokedPluginCommand<A, E, R> = Pick<
   ExecutableCommandSpec<A, E, R>,
   "id" | "summary" | "flags" | "args" | "run"
-> & { readonly destructive?: DestructivePolicy };
+> & {
+  readonly bootstrap?: ExecutableCommandSpec<A, E, R>["bootstrap"];
+  readonly destructive?: DestructivePolicy;
+};
 
 const collectPluginOwnedSensitiveTokens = (
   spec: Pick<ExecutableCommandSpec, "flags" | "args">,
@@ -174,7 +177,7 @@ const withGrantedStdio = Effect.fnUntraced(function* <A, E, R>(
   const invoke =
     pluginName === undefined
       ? () => spec.run(grantedInput)
-      : () => withPluginCommandState(pluginName, spec.run(grantedInput));
+      : () => withPluginCommandState(pluginName, spec.run(grantedInput), spec.bootstrap);
   return yield* withRunOutput(
     withPluginInvocationConsent(invoke, {
       command: spec,
@@ -192,6 +195,7 @@ export const pluginOwnedCommandEffect = <A, E, R>(
     ExecutableCommandSpec<A, E, R>,
     "id" | "summary" | "flags" | "args" | "strict" | "run" | "render" | "redactionTokens" | "completion"
   > & {
+    readonly bootstrap?: ExecutableCommandSpec<A, E, R>["bootstrap"];
     readonly resultSchema?: ExecutableCommandSpec<A, E, R>["resultSchema"];
     readonly destructive?: DestructivePolicy;
   },

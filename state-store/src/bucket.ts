@@ -145,10 +145,13 @@ export const buildStateBucket = <A, I>(
     }
     return schema.encode(value).pipe(
       mapFailures((cause) => codecError("set", file, cause)),
-      Effect.flatMap((encoded) => {
-        const body = encodeFrame(codec, spec.version, encoded, value, writer);
-        return backend.writeBytes(file, body, "set", writeOptions);
-      }),
+      Effect.flatMap((encoded) =>
+        Effect.try({
+          try: () => encodeFrame(codec, spec.version, encoded, value, writer),
+          catch: (cause) => codecError("set", file, cause),
+        }),
+      ),
+      Effect.flatMap((body) => backend.writeBytes(file, body, "set", writeOptions)),
     );
   };
 

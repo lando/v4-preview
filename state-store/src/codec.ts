@@ -5,6 +5,13 @@ import { FrameDecodeError, readJsonFrame } from "./json-frame.ts";
 
 export { FrameDecodeError } from "./json-frame.ts";
 
+export class FrameEncodeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "FrameEncodeError";
+  }
+}
+
 const BINARY_MAGIC = new Uint8Array([0x4c, 0x53, 0x42, 0x31]); // "LSB1"
 const BINARY_HEADER_LEN = BINARY_MAGIC.length + 4;
 
@@ -31,6 +38,30 @@ const writeUint32BE = (value: number): Uint8Array => {
 const readUint32BE = (bytes: Uint8Array, offset: number): number =>
   new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(offset, false);
 
+function jsonPayloadReplacer(this: unknown, _key: string, value: unknown): unknown {
+  if (typeof value === "number" && !Number.isFinite(value)) {
+    throw new FrameEncodeError(`State frame cannot serialize non-finite number (${String(value)}).`);
+  }
+  if (typeof value === "bigint" || typeof value === "symbol" || typeof value === "function") {
+    throw new FrameEncodeError(`State frame cannot serialize ${typeof value} values.`);
+  }
+  if (Array.isArray(this) && value === undefined) {
+    throw new FrameEncodeError("State frame cannot serialize undefined array elements.");
+  }
+  return value;
+}
+
+const stringifyStrictJson = (value: unknown, space?: number): string => {
+  if (value === undefined) {
+    throw new FrameEncodeError("State frame payload cannot be undefined.");
+  }
+  const encoded = JSON.stringify(value, jsonPayloadReplacer, space);
+  if (encoded === undefined) {
+    throw new FrameEncodeError("State frame payload produced no JSON text.");
+  }
+  return encoded;
+};
+
 export const encodeFrame = <A, I>(
   codec: StateCodec<A, I> | undefined,
   version: number,
@@ -42,14 +73,16 @@ export const encodeFrame = <A, I>(
     return codec.encode(value);
   }
   if (codec === "binary") {
-    const body = textEncoder.encode(JSON.stringify(data));
+    const body = textEncoder.encode(stringifyStrictJson(data));
     const out = new Uint8Array(BINARY_HEADER_LEN + body.length);
     out.set(BINARY_MAGIC, 0);
     out.set(writeUint32BE(version), BINARY_MAGIC.length);
     out.set(body, BINARY_HEADER_LEN);
     return out;
   }
-  return `${JSON.stringify({ version, writtenBy: sanitizeStateWriter(writer), data }, null, 2)}\n`;
+  // Validate the payload itself before wrapping so top-level undefined never drops `data`.
+  stringifyStrictJson(data);
+  return `${stringifyStrictJson({ version, writtenBy: sanitizeStateWriter(writer), data }, 2)}\n`;
 };
 
 /**

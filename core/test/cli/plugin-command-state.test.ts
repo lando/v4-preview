@@ -551,9 +551,21 @@ describe("PluginState in MCP plugin command dispatch", () => {
           ),
       };
 
+      const noneMcpSpec: ExecutableCommandSpec<unknown, unknown, PluginState> = {
+        id: "alpha:none",
+        namespace: "alpha",
+        bootstrap: "none",
+        resultSchema: Schema.Unknown,
+        run: () =>
+          Effect.flatMap(PluginState, (state) =>
+            state.withLock("ws-1", Effect.succeed(true), { timeoutMs: 0 }),
+          ),
+      };
+
       const layer = mcpFixture(root, [
         { pluginName: "@example/alpha", spec: holdSpec as ExecutableCommandSpec },
         { pluginName: "@example/alpha", spec: probeAlphaSpec as ExecutableCommandSpec },
+        { pluginName: "@example/alpha", spec: noneMcpSpec as ExecutableCommandSpec },
         { pluginName: "@example/beta", spec: probeBetaSpec as ExecutableCommandSpec },
       ]);
 
@@ -564,7 +576,7 @@ describe("PluginState in MCP plugin command dispatch", () => {
             const client = yield* startStdioClient(
               service.serve({
                 transport: "stdio",
-                allow: ["alpha:hold", "alpha:probe", "beta:probe"],
+                allow: ["alpha:hold", "alpha:probe", "alpha:none", "beta:probe"],
               }),
             );
             const holdCall = yield* client.sendRequest("tools/call", { name: "alpha:hold", arguments: {} });
@@ -599,6 +611,16 @@ describe("PluginState in MCP plugin command dispatch", () => {
                 structuredContent: {
                   ok: true,
                   result: { acquired: true, stored: { count: 10, owner: "alpha" } },
+                },
+              },
+            });
+            // A bootstrap: "none" command fails closed over MCP too, even though MCP runs at app tier.
+            const noneRefused = yield* client.request("tools/call", { name: "alpha:none", arguments: {} });
+            expect(noneRefused).toMatchObject({
+              result: {
+                structuredContent: {
+                  ok: false,
+                  error: { _tag: "StateStoreError", reason: "io", operation: "withLock" },
                 },
               },
             });
@@ -656,6 +678,17 @@ describe("PluginState in event step execution", () => {
 
       const alphaSpec = readWriteSpec("alpha:step", "alpha");
       const betaSpec = readWriteSpec("beta:step", "beta");
+      const noneEventSpec: ExecutableCommandSpec<unknown, unknown, PluginState> = {
+        id: "alpha:none-step",
+        summary: "Fail closed when bootstrap is none.",
+        namespace: "alpha",
+        bootstrap: "none",
+        resultSchema: Schema.Boolean,
+        run: () =>
+          Effect.flatMap(PluginState, (state) =>
+            state.withLock("step", Effect.succeed(true), { timeoutMs: 0 }),
+          ),
+      };
 
       const runtimeLayer = Layer.mergeAll(
         StateStoreLayer.layerAt(roots),
@@ -681,6 +714,13 @@ describe("PluginState in event step execution", () => {
               source: "explicit",
               descriptor: { id: betaSpec.id, summary: betaSpec.summary ?? "" },
               load: async () => betaSpec as ExecutableCommandSpec,
+            },
+            {
+              id: noneEventSpec.id,
+              pluginName: "@example/alpha",
+              source: "explicit",
+              descriptor: { id: noneEventSpec.id, summary: noneEventSpec.summary ?? "" },
+              load: async () => noneEventSpec as ExecutableCommandSpec,
             },
           ],
         }),
@@ -741,6 +781,22 @@ describe("PluginState in event step execution", () => {
             );
             expect(Exit.isSuccess(builtInExit)).toBe(true);
             expect(builtInSawPluginState).toBe(false);
+
+            // A bootstrap: "none" plugin command fails closed in event steps too.
+            const noneStepResult = yield* Effect.result(
+              executor.run({
+                command: "alpha:none-step",
+                flags: {},
+                args: {},
+                argv: [],
+                cwd: root,
+                returnValue: true,
+              }),
+            );
+            expect(noneStepResult).toMatchObject({
+              _tag: "Failure",
+              failure: { _tag: "StateStoreError", reason: "io", operation: "withLock" },
+            });
           }),
         ),
       );

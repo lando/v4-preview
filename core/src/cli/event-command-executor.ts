@@ -201,7 +201,8 @@ export const makeEventCommandExecutor = (
         const run =
           target.kind === "plugin"
             ? withPluginInvocationConsent(
-                () => withPluginCommandState(target.pluginName, target.spec.run(input)),
+                () =>
+                  withPluginCommandState(target.pluginName, target.spec.run(input), target.spec.bootstrap),
                 {
                   command: target.spec,
                   flags: input.flags,

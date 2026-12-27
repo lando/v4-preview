@@ -92,7 +92,7 @@ test("plugin lock rejects an unknown runtime mode before touching its lock direc
     );
     expect(result).toMatchObject({
       _tag: "Failure",
-      failure: { _tag: "StateStoreError", reason: "lock", operation: "withLock" },
+      failure: { _tag: "StateStoreError", reason: "lock", lockFailure: "invalid", operation: "withLock" },
     });
     expect(await readdir(root)).toEqual([]);
   } finally {

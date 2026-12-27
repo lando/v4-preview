@@ -27,6 +27,7 @@ import type { Context, Scope } from "effect";
 import { Effect } from "effect";
 import type * as HttpClient from "effect/http/HttpClient";
 
+import { CORE_VERSION } from "../version.ts";
 import { type PluginStateStore, makePluginStateStore } from "./context-state.ts";
 
 type ManagedFileServiceImpl = Context.Service.Shape<typeof ManagedFileService>;
@@ -197,7 +198,9 @@ export const makeLandoPluginContext = (input: {
 }): LandoPluginContext => ({
   id: input.id,
   managedFiles: makePluginManagedFiles(input.id, input.managedFileService),
-  stateStore: makePluginStateStore(input.stateStore, input.pluginStateRoot, input.privateFileAccess),
+  stateStore: makePluginStateStore(input.stateStore, input.pluginStateRoot, input.privateFileAccess, {
+    writer: CORE_VERSION,
+  }),
   httpClient: input.httpClient,
   events: {
     publishRender: input.publishRender ?? publishRenderNotWired,

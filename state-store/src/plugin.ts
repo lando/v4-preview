@@ -141,6 +141,7 @@ export const makePluginStateStore = (
       return Effect.fail(
         new StateStoreError({
           reason: "lock",
+          lockFailure: "invalid",
           operation: "withLock",
           path: pluginStateRoot,
           remediation:
@@ -149,7 +150,7 @@ export const makePluginStateStore = (
       );
     }
 
-    return resolveStatePath({ path: pluginStateRoot }, "locks", key, "plugin-lock").pipe(
+    return resolveStatePath({ path: pluginStateRoot }, "locks", key, "plugin-lock", undefined, "lock").pipe(
       Effect.flatMap(({ file }) => resolvePluginFile(file, "plugin-lock")),
       Effect.flatMap((file) =>
         Effect.scopedWith((scope) =>
