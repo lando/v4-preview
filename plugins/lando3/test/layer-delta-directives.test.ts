@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { decodeLandofileLayer, mergeLandofiles, override, reset } from "@lando/sdk/landofile";
+import {
+  decodeLandofileAuthoringLayer,
+  decodeLandofileLayer,
+  mergeLandofiles,
+  override,
+  reset,
+} from "@lando/sdk/landofile";
 import { Effect } from "effect";
 import { planLayerDeltas } from "../src/layer-delta.ts";
 import { replayDecodedDeltas } from "../src/layer-delta-replay.ts";
@@ -77,4 +83,25 @@ test("legacy assignment replacements drop names omitted from the desired prefix"
   ];
   const layers = Effect.runSync(replayDecodedDeltas(prefixes, planLayerDeltas(prefixes).emitted));
   expect(mergeLandofiles(layers.map(({ fragment }) => fragment))).toEqual(second);
+});
+
+test("three decoded prefixes preserve an existing assignment list and remove obsolete names", () => {
+  const first = { services: { web: { environment: ["OLD=1", "KEEP=2"] } } };
+  const prefixes = [
+    { layer: "dist" as const, sourceIds: [], existing: first, desired: first },
+    {
+      layer: "canonical" as const,
+      sourceIds: [],
+      desired: { services: { web: { environment: { KEEP: "2", NEW: "3" } } } },
+    },
+    { layer: "local" as const, sourceIds: [], desired: { services: { web: { environment: ["NEW=4"] } } } },
+  ];
+  const layers = Effect.runSync(replayDecodedDeltas(prefixes, planLayerDeltas(prefixes).emitted));
+  expect(layers[0]?.fragment).toEqual(first);
+  let effective = {};
+  for (const [index, layer] of layers.entries()) {
+    const decoded = Effect.runSync(decodeLandofileAuthoringLayer(layer.layer, layer.fragment, effective));
+    effective = mergeLandofiles([effective, decoded]);
+    expect<unknown>(effective).toEqual(prefixes[index]?.desired);
+  }
 });
