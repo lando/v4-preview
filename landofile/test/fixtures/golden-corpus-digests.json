@@ -1911,6 +1911,10 @@
       "digest": "a9c5d23d76c646f8f1c68d0663c3b8f9cb9a649b1d40fdbd2349946f0fde9e4c"
     },
     {
+      "fixture": "docs/guides/postgres/fixtures/postgres-image-command",
+      "digest": "6d1369664babdcd795b4bf2594b64db8713f456625fa47c22c358565da41806c"
+    },
+    {
       "fixture": "docs/guides/postgres/fixtures/postgres-port-url",
       "digest": "18912e4e95ad3efa2884995314b1a7346335dd5e8652a37f1bdce6550321145f"
     },
