@@ -47,7 +47,7 @@ export const classifyLoadFailure = Effect.fnUntraced(function* (
 > {
   if (isDuplicateKeyFailure(error)) return yield* Effect.fail(error);
   const { appRoot, documents } = context;
-  // Composition attributes a surviving recipe to its own file, even when another issue leads the error.
+  // A recipe written as a name says more than the first error, which can be in another file.
   const recipeOrigin =
     error._tag === "LandofileValidationError"
       ? error.issues.find(({ path }) => path.length === 1 && path[0] === "recipe")?.source

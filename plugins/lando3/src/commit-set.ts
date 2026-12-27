@@ -14,7 +14,7 @@ export const completeLando3CommitSet = (
   const outputs = [...planned];
   for (const { layer, sourceId, hasComments } of converted) {
     const targetLayer = lando3TargetLayer(layer);
-    // An empty delta still replaces the Lando 3 file. The recipe file goes away, so only its comments need one.
+    // An empty delta still replaces the Lando 3 file. The recipe file goes away, so it gets one only for its comments.
     if (
       (layer !== "recipe" || hasComments) &&
       !outputs.some((output) => output.targetLayer === targetLayer)

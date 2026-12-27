@@ -496,8 +496,7 @@ test.each([
   };
   const { after, text, notes } = await translate(files, []);
   expect(notes).toEqual(["failed"]);
-  expect(text).toContain(LOCAL);
-  expect(text).toContain(RECIPE);
+  expect(text).toContain(`includes ${RECIPE}, which this conversion removes`);
   expect(after).toEqual(files);
 });
 

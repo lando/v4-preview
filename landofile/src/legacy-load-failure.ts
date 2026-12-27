@@ -5,7 +5,7 @@ import {
   type LandofileParseError,
   type LandofileValidationError,
 } from "@lando/sdk/errors";
-import { Effect, Option, Result } from "effect";
+import { Effect, Option } from "effect";
 
 export interface LegacyFailureSource {
   readonly appRoot: string;
@@ -86,20 +86,9 @@ export const legacyLoadFailure = Effect.fnUntraced(function* (
       }));
     if (!hasRecipeLayer) return yield* Effect.fail(original);
     if (original._tag === "LandofileValidationError") {
-      const { isOlderLando4ServiceApi, readLandofileFragment } = yield* Effect.promise(
-        () => import("@lando/sdk/landofile"),
-      );
-      const fragment = yield* readLandofileFragment({
-        file: source.sourceFile,
-        content,
-        cwd: ".",
-      }).pipe(Effect.result);
-      if (
-        Result.isFailure(fragment) &&
-        fragment.failure._tag === "LandofileValidationError" &&
-        isOlderLando4ServiceApi(inspected.value.root, fragment.failure.issues)
-      )
-        return yield* Effect.fail(original);
+      const { isOlderLando4ServiceApi } = yield* Effect.promise(() => import("@lando/sdk/landofile"));
+      // Conversion refuses this file too.
+      if (isOlderLando4ServiceApi(inspected.value.root, original.issues)) return yield* Effect.fail(original);
     }
   }
   if (isWholeApp) return yield* Effect.fail(lando3Detected(source.appRoot, source.sourceFile));

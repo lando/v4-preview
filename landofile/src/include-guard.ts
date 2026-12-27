@@ -1,5 +1,4 @@
 import { realpath } from "node:fs/promises";
-import { basename } from "node:path";
 import { isPathWithin } from "@lando/paths";
 
 import { LandofileIncludeError } from "@lando/sdk/errors";
@@ -50,22 +49,6 @@ export const attributeIncludeError = <E>(
         layer: error.layer ?? provenance?.layer,
       })
     : error;
-
-/** A conversion must not leave a live include pointing at a removed source. */
-export const assertRetainedInclude = (
-  filePath: string,
-  source: string,
-  removedPaths: ReadonlySet<string>,
-): void => {
-  if (!removedPaths.has(filePath)) return;
-  const target = basename(filePath);
-  throw includeError({
-    message: `Conversion would remove ${target}, which is still included${source === target ? "" : ` as ${source}`}.`,
-    source,
-    kind: "fetch-failed",
-    remediation: "Remove the include or point it at a file that will remain after conversion.",
-  });
-};
 
 // A mounted candidate holds no links and exists only in memory, so its paths are already real.
 export const realpathOrSelf = (path: string): Promise<string> =>
