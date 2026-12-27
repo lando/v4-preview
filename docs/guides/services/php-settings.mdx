@@ -176,7 +176,9 @@ services:
 
 ## Fix a refused setting
 
-Lando checks `ini:` before it starts anything. If you change a setting with `lando app:config:set`, the command saves it and warns you right away when the app won't start with it. After editing the file by hand, run the check yourself:
+Lando checks `ini:` before it starts anything. `lando app:config:set` leaves the file unchanged if the directive name or value type is invalid. Lando checks the form of the name, not whether PHP recognizes the directive. If the command rejects the name, correct it and retry with the same value.
+
+The command can save a setting and still warn that the app can't use it, for example if you set `ini:` on a service that isn't PHP. After editing the file by hand, run the check yourself:
 
 ```sh
 lando app:config:lint
@@ -226,7 +228,8 @@ If a value doesn't change after a restart, look for a later override. Run `lando
     </Hidden>
     <Hidden reason="A key that is not a directive name is refused at write time">
       <Step name="bad-key-refused">
-        <Verify command={`lando app:config:set 'services.appserver.ini["memory.limit!"]' 1G --format=json`} expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"settings\\.key\"[\\s\\S]*is not a php\\.ini directive name" } }} />
+        <Verify command={`lando app:config:set 'services.appserver.ini["memory.limit!"]' 1G --format=json`} expectExit={1} expect={{ stdout: { regex: "^(?=[\\s\\S]*\"kind\":\\s*\"key-name\")[\\s\\S]*\"reason\":\\s*\"settings\\.key\"[\\s\\S]*is not a php\\.ini directive name", not: { regex: "takes text" } } }} />
+        <Verify command="lando app:config:set services.appserver.ini.memory_limit 2G --dry-run --format=json" expect={{ stdout: { regex: "\"dryRun\":\\s*true" } }} />
       </Step>
     </Hidden>
     <Hidden reason="extension takes a list, and a number stays valid">

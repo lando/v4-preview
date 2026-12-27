@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ConfigError } from "@lando/sdk/errors";
+import { isPlainRecord } from "@lando/sdk/landofile";
 import { type ValidationIssue, validationIssue, validationIssuesFromCause } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import { configYamlSyntax } from "../../src/config-write/document.ts";
@@ -295,6 +296,42 @@ describe("config write verbs", () => {
       expect(result.failure.remediation).toBe(
         "Choose a built-in or installed plugin command id such as app:start. Fix the reported issue(s), then retry the write. The file was left unchanged.",
       );
+  });
+
+  test("does not offer a different parse when every interpretation rejects the written name", async () => {
+    const { io } = fixture();
+    const issue = {
+      path: ["registryMirrors", "index.docker.io"],
+      kind: "key-name",
+      message: "Write docker.io for Docker Hub.",
+    } as const;
+    const decode = (tree: unknown) => {
+      if (!isPlainRecord(tree) || !isPlainRecord(tree.registryMirrors)) return Result.succeed(tree);
+      return Result.fail([
+        ...(Array.isArray(tree.registryMirrors["index.docker.io"])
+          ? [{ path: [...issue.path, 0], message: "Mirror is invalid.", kind: "value" } as const]
+          : []),
+        issue,
+      ]);
+    };
+    const result = await Effect.runPromise(
+      Effect.result(
+        runSetVerb({
+          ...io,
+          decode,
+          schema: "GlobalConfig",
+          key: 'registryMirrors["index.docker.io"]',
+          raw: '["mirror.gcr.io"]',
+          dryRun: true,
+        }),
+      ),
+    );
+
+    expect(Result.isFailure(result) && result.failure.remediation).toContain(issue.message);
+    if (Result.isFailure(result)) {
+      expect(result.failure.remediation).not.toContain("--type");
+      expect(result.failure.remediation).not.toContain(" takes ");
+    }
   });
 
   test("labels disagreeing refinements when both interpreted kinds are accepted", async () => {

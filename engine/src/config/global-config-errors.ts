@@ -38,8 +38,8 @@ export const attributeConfigIssue = (issue: ValidationIssue, origin: ConfigOrigi
   const { layer } = origin;
   const path = origin.path;
   const key = formatValidationIssuePath(issue.path);
-  // No value makes a key that does not exist valid.
   const unknown = issue.kind === "unexpected";
+  const removeKey = unknown || issue.kind === "key-name";
   let source: NonNullable<ValidationIssue["source"]>;
   let fix: string;
   switch (layer.layer) {
@@ -50,20 +50,20 @@ export const attributeConfigIssue = (issue: ValidationIssue, origin: ConfigOrigi
         ? `Edit ${formatValidationIssuePath(definition.path)} at line ${definition.line} of ${layer.file} directly (YAML anchor or merge).`
         : path[0] === "hostEvents"
           ? "Edit hostEvents in config.yml directly or use `lando config edit`."
-          : unknown
+          : removeKey
             ? `Run \`lando config unset ${shellArg(key)}\`.`
             : `Run \`lando config unset ${key}\` or \`lando config set ${key} <value>\`.`;
       break;
     }
     case "config-drop-in":
       source = { layer: layer.layer, file: layer.file, path };
-      fix = unknown ? `Edit ${layer.file} and remove ${key}.` : `Edit ${layer.file}.`;
+      fix = removeKey ? `Edit ${layer.file} and remove ${key}.` : `Edit ${layer.file}.`;
       break;
     case "env": {
       const { names, within } = envVariablesAt(layer, path);
       const [variable = "LANDO_CONFIG__"] = names;
       source = { layer: "env", variable, path };
-      fix = !unknown
+      fix = !removeKey
         ? `Unset ${variable} or set it to a valid value.`
         : within.length === 0
           ? `Unset ${names.join(" and ")}.`
@@ -78,11 +78,14 @@ export const attributeConfigIssue = (issue: ValidationIssue, origin: ConfigOrigi
     }
     case "host":
       source = { layer: "host", path };
-      fix = unknown ? `Remove \`${key}\` from the host config.` : `Fix the \`${key}\` host config option.`;
+      fix = removeKey ? `Remove \`${key}\` from the host config.` : `Fix the \`${key}\` host config option.`;
       break;
     case "default":
       source = { layer: "default", path };
-      fix = `Fix the \`${key}\` default config option.`;
+      fix =
+        issue.kind === "key-name"
+          ? `Rename or remove \`${key}\` in the default config.`
+          : `Fix the \`${key}\` default config option.`;
       break;
   }
   return {
@@ -133,7 +136,10 @@ export const globalConfigIssuesError = (issues: readonly ValidationIssue[], file
                   `Unset or fix the environment override for ${formatValidationIssuePath(issue.path)}.`,
               ),
             ...(remediationIssues.some(
-              (issue) => issue.source?.layer === "config-file" && issue.path[0] !== "hostEvents",
+              (issue) =>
+                issue.source?.layer === "config-file" &&
+                issue.path[0] !== "hostEvents" &&
+                issue.kind !== "key-name",
             )
               ? [
                   "Run `lando config validate`. Use `lando config edit` for anchors or merges; for ordinary settings use `lando config set <key> <value>` or `lando config unset <key>`.",

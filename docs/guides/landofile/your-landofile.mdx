@@ -514,7 +514,7 @@ lando app:config describe services.web
 lando app:config describe 'services.web.environment["x.dotted"]'
 ```
 
-The first line says what the key takes, for example `` `services.web.port` takes an integer from 1 to 65535. ``, followed by its description and any default. Describing a mapping such as `services.web` also lists its keys. When `set` rejects a value, its remediation names the same accepted type.
+The first line says what the key takes, for example `` `services.web.port` takes an integer from 1 to 65535. ``, followed by its description and any default. Describing a mapping such as `services.web` also lists its keys. When `set` rejects a value, its remediation names the same accepted type. When the key's name is the problem, such as `services.web.environment["A=B"]`, the remediation says what a name there can be and leaves the value out of it. In JSON, that issue's `kind` is `key-name`.
 
 Under `recipe.options`, `set` takes the type from the option when the recipe ships with Lando. For any other recipe, it keeps the type of the value already in `.lando.yml`: `lando app:config set recipe.options.testing true` changes `false` to `true`, but it changes `"false"` to `"true"`. There, use `--type boolean` to turn text into a boolean.
 
@@ -1333,6 +1333,12 @@ for (const { source, includes } of sources) {
       <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "not a valid config path" }} />
       <Verify command="lando app:config set 'services.web.ports[x]' 1 --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\"services\\.web\\.ports\\[x\\]\"" } }} />
     </Step>
+    <Hidden reason="A name the map refuses is reported as a name problem, and the same value saves under a valid name">
+      <Step name="reject-invalid-key-name">
+        <Verify command={`lando app:config set 'services.web.environment["A=B"]' 5 --format=json`} expectExit={1} expect={{ stdout: { regex: "\"kind\":\\s*\"key-name\"", not: { regex: "takes text" } } }} />
+        <Verify command="lando app:config set services.web.environment.A_B 5 --dry-run --format=json" expect={{ stdout: { regex: "\"dryRun\":\\s*true" } }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup-selector-app">
       <Cleanup />
     </Step>

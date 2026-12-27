@@ -85,7 +85,11 @@ export const indexedPropertyNameCheck = (
         const issue = {
           path: [key],
           issue: new SchemaIssue.InvalidValue(
-            { message: typeof message === "string" ? message : message(key), "lando/issue-reason": reason },
+            {
+              message: typeof message === "string" ? message : message(key),
+              "lando/issue-kind": "key-name",
+              "lando/issue-reason": reason,
+            },
             key,
             options,
           ),

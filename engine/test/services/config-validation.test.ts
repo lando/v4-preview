@@ -194,6 +194,25 @@ test("retains specific expected-value diagnostics without rejected values", () =
   expect(result.failure.remediation).toContain("<value>`. Run");
 });
 
+test("tells the author to remove or rename an invalid registry name, not change its value", () => {
+  const file = join(root, "config.yml");
+  const result = decodeGlobalConfigFile({ registryMirrors: { "index.docker.io": ["mirror.gcr.io"] } }, file);
+
+  expect(result._tag).toBe("Failure");
+  if (result._tag !== "Failure") return;
+  expect(result.failure.issues).toMatchObject([
+    {
+      kind: "key-name",
+      path: ["registryMirrors", "index.docker.io"],
+      message: expect.stringContaining("Write docker.io for Docker Hub"),
+      suggestion: expect.stringContaining("lando config unset"),
+      source: { layer: "config-file", file },
+    },
+  ]);
+  expect(result.failure.issues?.[0]?.suggestion).not.toContain("lando config set");
+  expect(result.failure.remediation).not.toContain("lando config set");
+});
+
 test("attributes unknown notify command ids and suggests the closest registered id", () => {
   // Given a misspelled id in an environment-authored notification allowlist.
   const variable = "LANDO_CONFIG__NOTIFY__COMMANDS";
