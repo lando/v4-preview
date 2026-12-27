@@ -70,8 +70,9 @@ export const propertyNameCheckedRecord = <A, I>(
   );
 };
 
+/** A predicate checks names at runtime; callers publish their JSON Schema constraints separately. */
 export const indexedPropertyNameCheck = (
-  pattern: RegExp,
+  matches: RegExp | ((key: string) => boolean),
   message: string | ((key: string) => string),
   reason?: string,
 ) =>
@@ -80,7 +81,7 @@ export const indexedPropertyNameCheck = (
       if (!Predicate.isObject(input)) return undefined;
       let issues: Array<Schema.FilterIssue> | undefined;
       for (const key of Object.keys(input)) {
-        if (pattern.test(key)) continue;
+        if (typeof matches === "function" ? matches(key) : matches.test(key)) continue;
         // This declaration calls check.run directly, so there is no Filter wrapper.
         const issue = {
           path: [key],
@@ -103,6 +104,7 @@ export const indexedPropertyNameCheck = (
     {
       "lando/indexed-property-names": true,
       "~structural": true,
-      toJsonSchema: () => ({ propertyNames: { pattern: pattern.source } }),
+      toJsonSchema: () =>
+        typeof matches === "function" ? [{}, true] : { propertyNames: { pattern: matches.source } },
     },
   );
