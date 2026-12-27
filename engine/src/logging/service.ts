@@ -27,6 +27,7 @@ import {
   absurd,
 } from "effect";
 import { withLandoLogDefaults } from "../runtime/observability.ts";
+import { diagnosticRedactionOptions } from "../services/diagnostic-redaction.ts";
 import {
   type DiagnosticLineWriter,
   type LoggerMode,
@@ -81,16 +82,12 @@ const redactPayload = Effect.fnUntraced(function* (
   readonly data: Readonly<Record<string, unknown>> | undefined;
 }> {
   const redaction = yield* Effect.serviceOption(RedactionService);
-  return yield* Option.match(redaction, {
-    onNone: () => Effect.succeed({ message, data }),
-    onSome: (service) =>
-      service.forProfile("secrets", { hostEnv: process.env }).pipe(
-        Effect.map((redactor) => ({
-          message: redactor.redactString(message),
-          data: data === undefined ? undefined : redactRecord(redactor, data),
-        })),
-      ),
-  });
+  if (Option.isNone(redaction)) return { message, data };
+  const redactor = yield* redaction.value.forProfile("secrets", yield* diagnosticRedactionOptions());
+  return {
+    message: redactor.redactString(message),
+    data: data === undefined ? undefined : redactRecord(redactor, data),
+  };
 });
 
 const log = (

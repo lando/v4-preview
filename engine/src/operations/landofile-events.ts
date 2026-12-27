@@ -16,6 +16,7 @@ import {
 import { DateTime, Effect, Option, Result, Schema } from "effect";
 import { type ResolvedAppTarget, loadUserLandofileAt } from "../landofile/app-resolution.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
+import { diagnosticRedactionOptions } from "../services/diagnostic-redaction.ts";
 import type { UnavailableTeardownStep } from "./events.ts";
 
 type LandofileEventSource =
@@ -140,8 +141,7 @@ export const prepareLandofileEventPlan = Effect.fnUntraced(function* (
       ? ""
       : `. ${(
           yield* redaction.value.forProfile("secrets", {
-            hostEnv: process.env,
-            redactionTokens: values.substring,
+            ...(yield* diagnosticRedactionOptions(values.substring)),
             wholeTokenValues: values.wholeToken,
           })
         ).redactString(source.detail)}`;
