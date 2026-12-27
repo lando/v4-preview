@@ -213,6 +213,34 @@ test("tells the author to remove or rename an invalid registry name, not change 
   expect(result.failure.remediation).not.toContain("lando config set");
 });
 
+test("directs repair to the invalid registry key, not the anchor supplying its value", async () => {
+  const file = join(root, "config.yml");
+  await writeFile(file, "registryMirrors:\n  docker.io: &m [mirror.gcr.io]\n  index.docker.io: *m\n");
+  const stack = readGlobalConfigSources({
+    env: {},
+    rootOverrides: { userConfRoot: root },
+    sources: { user: true, env: false },
+  });
+
+  const result = decodeGlobalConfigSources(stack, { excessKeys: "error" });
+
+  expect(result._tag).toBe("Failure");
+  if (result._tag !== "Failure") return;
+  const path = ["registryMirrors", "index.docker.io"];
+  const location = `registryMirrors["index.docker.io"] at line 3 of ${file}`;
+  expect(result.failure.issues).toMatchObject([
+    {
+      kind: "key-name",
+      path,
+      source: { layer: "config-file", file, path },
+      suggestion: expect.stringContaining(location),
+    },
+  ]);
+  expect(result.failure.issues?.[0]?.suggestion).not.toContain("lando config unset");
+  expect(result.failure.remediation).toContain(location);
+  expect(result.failure.remediation).not.toContain("lando config unset");
+});
+
 test("attributes unknown notify command ids and suggests the closest registered id", () => {
   // Given a misspelled id in an environment-authored notification allowlist.
   const variable = "LANDO_CONFIG__NOTIFY__COMMANDS";

@@ -59,10 +59,12 @@ export const attributeConfigIssue = (
           : "Correct the setting in the proposed config.yml change.";
         break;
       }
-      const definition = configReferenceLocation(layer.tree, path);
+      const target = issue.kind === "key-name" ? "key" : "value";
+      const definition = configReferenceLocation(layer.tree, path, target);
       if (definition) {
         const location = persistedFileTree === undefined ? `at line ${definition.line} of` : "in";
-        fix = `Edit ${formatValidationIssuePath(definition.path)} ${location} ${layer.file} directly (YAML anchor or merge).`;
+        const action = target === "key" ? "Rename or remove" : "Edit";
+        fix = `${action} ${formatValidationIssuePath(definition.path)} ${location} ${layer.file} directly (YAML anchor or merge).`;
         break;
       }
       fix =
