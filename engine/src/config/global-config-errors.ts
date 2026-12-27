@@ -59,7 +59,7 @@ export const attributeConfigIssue = (
           : "Correct the setting in the proposed config.yml change.";
         break;
       }
-      const target = issue.kind === "key-name" ? "key" : "value";
+      const target = removeKey ? "key" : "value";
       const definition = configReferenceLocation(layer.tree, path, target);
       if (definition) {
         const location = persistedFileTree === undefined ? `at line ${definition.line} of` : "in";

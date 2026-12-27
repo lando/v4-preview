@@ -213,33 +213,48 @@ test("tells the author to remove or rename an invalid registry name, not change 
   expect(result.failure.remediation).not.toContain("lando config set");
 });
 
-test("directs repair to the invalid registry key, not the anchor supplying its value", async () => {
-  const file = join(root, "config.yml");
-  await writeFile(file, "registryMirrors:\n  docker.io: &m [mirror.gcr.io]\n  index.docker.io: *m\n");
-  const stack = readGlobalConfigSources({
-    env: {},
-    rootOverrides: { userConfRoot: root },
-    sources: { user: true, env: false },
-  });
+test.each([
+  {
+    kind: "key-name",
+    entry: "  index.docker.io: *m",
+    path: ["registryMirrors", "index.docker.io"],
+    selector: 'registryMirrors["index.docker.io"]',
+  },
+  {
+    kind: "unexpected",
+    entry: "unknownThing: *m",
+    path: ["unknownThing"],
+    selector: "unknownThing",
+  },
+])(
+  "directs $kind repair to the invalid key, not its value anchor",
+  async ({ kind, entry, path, selector }) => {
+    const file = join(root, "config.yml");
+    await writeFile(file, `registryMirrors:\n  docker.io: &m [mirror.gcr.io]\n${entry}\n`);
+    const stack = readGlobalConfigSources({
+      env: {},
+      rootOverrides: { userConfRoot: root },
+      sources: { user: true, env: false },
+    });
 
-  const result = decodeGlobalConfigSources(stack, { excessKeys: "error" });
+    const result = decodeGlobalConfigSources(stack, { excessKeys: "error" });
 
-  expect(result._tag).toBe("Failure");
-  if (result._tag !== "Failure") return;
-  const path = ["registryMirrors", "index.docker.io"];
-  const location = `registryMirrors["index.docker.io"] at line 3 of ${file}`;
-  expect(result.failure.issues).toMatchObject([
-    {
-      kind: "key-name",
-      path,
-      source: { layer: "config-file", file, path },
-      suggestion: expect.stringContaining(location),
-    },
-  ]);
-  expect(result.failure.issues?.[0]?.suggestion).not.toContain("lando config unset");
-  expect(result.failure.remediation).toContain(location);
-  expect(result.failure.remediation).not.toContain("lando config unset");
-});
+    expect(result._tag).toBe("Failure");
+    if (result._tag !== "Failure") return;
+    const repair = `Rename or remove ${selector} at line 3 of ${file}`;
+    expect(result.failure.issues).toMatchObject([
+      {
+        kind,
+        path,
+        source: { layer: "config-file", file, path },
+        suggestion: expect.stringContaining(repair),
+      },
+    ]);
+    expect(result.failure.issues?.[0]?.suggestion).not.toContain("lando config unset");
+    expect(result.failure.remediation).toContain(repair);
+    if (kind === "key-name") expect(result.failure.remediation).not.toContain("lando config unset");
+  },
+);
 
 test("attributes unknown notify command ids and suggests the closest registered id", () => {
   // Given a misspelled id in an environment-authored notification allowlist.
