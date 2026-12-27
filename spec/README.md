@@ -197,7 +197,7 @@ If you are looking for a public surface or policy:
 | Library log follow (`App.logs`): live delivery, arrival merging, backpressure, provider stream release, and raw lines | 06 + 09 | §6.14.4 + §6.14.5 + §16.3 |
 | Landofile discovery and file forms | 07 | §7.1 |
 | Host-owned SDK and Effect modules for author code | 07 | §7.1.1 |
-| Six-layer Landofile merge, endpoint alias, filter-kind, and PHP `extensions` identities, form and kind replacement, empty-list clearing, and effective-only route listener derivation | 07 | §7.2 |
+| Six-layer Landofile merge, assignments by name, endpoint alias, filter-kind, and PHP `extensions` identities, form and kind replacement, empty-list clearing, and effective-only route listener derivation | 07 | §7.2 |
 | Conditional Landofile `variants`, recipe and environment switches, merge order, indexed edits and inspection | 07 + 08 | §7.2 + §8.2.1 |
 | Private overrides: per-user Git excludes, setup and uninstall ownership, start, lint and doctor warnings | 06 + 07 + 11 | §6.15 + §7.2 + §7.8 + §10.8 + §10.9 |
 | Compilation carrier and evaluation stages | 07 | §7.2.1 |

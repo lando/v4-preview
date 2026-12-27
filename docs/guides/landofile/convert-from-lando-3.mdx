@@ -69,6 +69,8 @@ Each Lando 3 layer converts to the v4 layer of the same name:
 
 `.lando.recipe.yml` has no v4 counterpart. Its recipe, config, and comments land in `.lando.dist.yml`, and the preview lists the file under `deletions` with the reason. `--write` removes it in the same transaction that writes the others, with a backup like every other replaced file.
 
+If a Lando 3 `environment` list replaced a lower map, the converted layer can contain `!reset` for variables that disappeared. Keep those resets if you want the same environment. Lando 4 [merges assignments by name](./your-landofile.mdx#override-a-list-in-a-local-layer), so removing a reset brings the inherited value back.
+
 ### Comments, order, and scripts
 
 A converted file still reads like yours. Your comments, key order, blank lines between sections, and multi-line scripts carry over. This Lando 3 file:

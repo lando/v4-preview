@@ -126,6 +126,27 @@ describe("mergeLandofiles", () => {
     });
   });
 
+  test("merges assignment lists by name without interpreting other lists or dropping invalid input", () => {
+    const base = {
+      services: { web: { environment: ["A=1"], labels: ["bare"], build: { args: { OLD: "1" } } } },
+      tooling: { task: { env: ["KEEP=1"], cmd: ["echo", "KEEP=1"] } },
+    };
+    const local = {
+      services: {
+        web: { environment: {}, labels: ["KEY=a=b"], build: { args: override([]) } },
+        broken: { environment: ["BAD"] },
+      },
+      tooling: { task: { env: { NEW: "2" }, cmd: ["echo", "NEW=2"] } },
+    };
+    expect(mergeLandofiles([base, local])).toEqual({
+      services: {
+        web: { environment: { A: "1" }, labels: { bare: "", KEY: "a=b" }, build: { args: {} } },
+        broken: { environment: ["BAD"] },
+      },
+      tooling: { task: { env: { KEEP: "1", NEW: "2" }, cmd: ["echo", "NEW=2"] } },
+    });
+  });
+
   test("replaces scalar arrays instead of concatenating", () => {
     const result = mergeLandofiles([
       { services: { web: { ports: ["80", "443"] } } },

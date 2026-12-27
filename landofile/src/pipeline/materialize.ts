@@ -1,4 +1,4 @@
-import { ConfigExpressionError, LandofileValidationError } from "@lando/sdk/errors";
+import { ConfigExpressionError } from "@lando/sdk/errors";
 import {
   expressionInterpolationsTouchOnlyScopes,
   expressionScopeMembers,
@@ -14,7 +14,6 @@ import { conditionPath } from "../include-condition-shape.ts";
 import { siteExpression } from "../invocation-sites.ts";
 import { templateExpression } from "../load-expression-shape.ts";
 import { loadExpressionFailureKind, loadPathBlocked } from "../load-failures.ts";
-import { normalizeEnvironmentSites } from "../normalize-environment-sites.ts";
 import type { AuthoredDocument } from "../provenance.ts";
 import {
   type LandofileLoadScope,
@@ -88,27 +87,14 @@ export const materializeLandofileLayer = Effect.fnUntraced(function* (
   scope: LandofileLoadScope,
 ) {
   const value = document.value;
-  const normalized = yield* Effect.try({
-    try: () =>
-      normalizeEnvironmentSites({
-        value,
-        recorder: scope.recorder,
-        origins: document.provenance.origins,
-      }),
-    catch: (cause) => {
-      if (cause instanceof LandofileValidationError) return cause;
-      throw cause;
-    },
-  });
-  const origins = normalized.origins;
   const withValue = (materialized: Record<string, unknown>): AuthoredDocument => ({
     value: materialized,
-    provenance: { ...document.provenance, origins },
+    provenance: document.provenance,
   });
-  const surviving = survivingSites(origins, scope.pendingSites ?? []);
+  const surviving = survivingSites(document.provenance.origins, scope.pendingSites ?? []);
   const sites = scope.siteFilter === undefined ? surviving : surviving.filter(scope.siteFilter);
   if (scope.recorder !== undefined) {
-    let materialized: unknown = normalized.value;
+    let materialized: unknown = value;
     const consumed = new Set<string>();
     for (const site of sites) {
       if (loadPathBlocked(scope.recorder, site.source)) continue;
@@ -226,7 +212,7 @@ export const materializeLandofileLayer = Effect.fnUntraced(function* (
     );
   const result = yield* Effect.fromResult(
     consumeSites({
-      document: normalized.value,
+      document: value,
       pendingSites: sites,
       context: { env: scope.env, recipe: scope.recipe },
       scopes: ["recipe", "env"],

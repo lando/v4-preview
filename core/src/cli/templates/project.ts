@@ -16,7 +16,6 @@ import { sensitiveLandofileOccurrences } from "@lando/landofile/authored-literal
 import { landofileLayerPaths } from "@lando/landofile/layers";
 import { makeLandofileLoadHelperOverrides } from "@lando/landofile/load-expression-decoders";
 import { DEFAULT_LANDOFILE_LOAD_POLICY, LandofileFileSession } from "@lando/landofile/load-expression-file";
-import { normalizeEnvironmentSites } from "@lando/landofile/normalize-environment-sites";
 import type { SourceDocument } from "@lando/landofile/provenance";
 import { composeProjectLandofileDocument } from "@lando/landofile/root-compile";
 import { landofileSourceDigest } from "@lando/landofile/source-file";
@@ -355,15 +354,7 @@ function projectLandofile(
   );
   if (Exit.isFailure(result)) throw projectError("Could not read the declarative project Landofile.");
   const { value: composed, provenance } = result.value;
-  // A single layer keeps KEY=value lists as authored; expressions always read a mapping.
-  const normalized = Result.try({
-    try: () => normalizeEnvironmentSites({ value: composed, origins: provenance.origins }).value,
-    catch: () => projectError("Could not read the declarative project Landofile."),
-  });
-  const value = rootServicesFirst(
-    Result.getOrThrowWith(normalized, (error) => error),
-    provenance.documents,
-  );
+  const value = rootServicesFirst(composed, provenance.documents);
   const values = Array.from(sensitiveLandofileOccurrences(value), ({ value }) => value);
   return createRedactor("secrets", { values }).redactValue(value);
 }

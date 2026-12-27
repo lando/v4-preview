@@ -198,6 +198,8 @@ When one `variants:` entry defines the service, Lando edits that entry and print
 
 When several entries set the same key, add your own at the end of the list with `lando app:config:set 'variants[+]'`. Entries apply in order, so the last one wins. Give it the same `when` so your settings follow the option. [Run Laravel Horizon queues on Redis](./laravel-horizon.mdx#scaffold-laravel-with-a-worker) shows one.
 
+For [environment variables](../landofile/your-landofile.mdx#override-a-list-in-a-local-layer), only a matching name wins. With Drupal testing enabled, setting `services.appserver.environment` to `[APP_TRACE=1]` in `.lando.local.yml` adds `APP_TRACE` and keeps the recipe's `SIMPLETEST_DB`.
+
 To change a value only for yourself, use `.lando.local.yml`, which applies after `.lando.yml`. A service that only an option adds isn't there when the option is off, so put your setting under the same condition:
 
 ```yaml fixture="local-settings/chrome.yml"
@@ -220,6 +222,10 @@ variants:
     <Step name="warn-when-a-variant-wins">
       <Run command="lando app:config:set recipe.options.cron true" />
       <Verify command={`lando app:config:set services.appserver.environment.DRUSH_OPTIONS_URI https://plain.lndo.site --format=json --jq '.warnings[].message'`} expect={{ stdout: { regex: "variants\\[[0-9]+\\]\\.config\\.services\\.appserver\\.environment\\.DRUSH_OPTIONS_URI" } }} />
+    </Step>
+    <Step name="keep-testing-variables">
+      <Run command={`lando bun -e 'await Bun.write(".lando.local.yml", "services:\\n  appserver:\\n    environment: [APP_TRACE=1]\\n")'`} />
+      <Verify command={`lando app:config --format=json --jq '.result.landofile.services.appserver.environment | [.APP_TRACE, has("SIMPLETEST_DB")]'`} expect={{ stdout: "[\"1\",true]\n" }} />
     </Step>
   </Scenario>
   <Scenario id="override-locally" render={false} reason="A conditioned local override follows the option, and an unconditioned one is reported">

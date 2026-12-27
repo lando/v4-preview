@@ -14,6 +14,7 @@ import { acquireIncludeRequest } from "./include-request.ts";
 import { authoredIncludeEntriesWithPaths } from "./include-source.ts";
 import { prepareIncludeAcquisition } from "./load-acquisition.ts";
 import { loadPathBlocked } from "./load-failures.ts";
+import { normalizeDocumentAssignments } from "./normalize-environment-sites.ts";
 import { buildLandofileLoadScope, materializeLandofileLayer } from "./pipeline/materialize.ts";
 import {
   type AuthoredDocument,
@@ -81,9 +82,10 @@ export const resolveTree: (
       ...(ctx.onRelaxedRead === undefined ? {} : { onRelaxedRead: ctx.onRelaxedRead }),
     };
     const conditioned = yield* materializeIncludeConditions(document, context);
+    const normalized = yield* normalizeDocumentAssignments(conditioned, ctx.recorder);
     let sourced: AuthoredDocument = {
-      value: resolveToolingIncludeSourceRoots(conditioned.value, ctx.sourceRoot, ctx.appRoot),
-      provenance: conditioned.provenance,
+      value: resolveToolingIncludeSourceRoots(normalized.value, ctx.sourceRoot, ctx.appRoot),
+      provenance: normalized.provenance,
     };
     if (ctx.loadScope !== undefined) {
       sourced = yield* materializeLandofileLayer(source, sourced, {

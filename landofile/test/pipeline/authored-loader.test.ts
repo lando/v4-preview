@@ -91,17 +91,17 @@ test("a higher layer drops deferred vars when replacing a scalar included task",
 });
 
 test.each([
-  ["environment", { KEEP: "lower" }, ["WIN=upper"], { WIN: "upper" }],
-  ["environment", ["KEEP=lower"], { WIN: "upper" }, { WIN: "upper" }],
-  ["labels", { KEEP: "lower" }, ["WIN=upper"], { WIN: "upper" }],
-  ["labels", ["KEEP=lower"], { WIN: "upper" }, { WIN: "upper" }],
+  ["environment", { KEEP: "lower" }, ["WIN=upper"], { KEEP: "lower", WIN: "upper" }],
+  ["environment", ["KEEP=lower"], { WIN: "upper" }, { KEEP: "lower", WIN: "upper" }],
+  ["labels", { KEEP: "lower" }, ["WIN=upper", "bare"], { KEEP: "lower", WIN: "upper", bare: "" }],
+  ["labels", ["KEEP=lower"], { WIN: "upper" }, { KEEP: "lower", WIN: "upper" }],
   ["appMount", { target: "/old", excludes: ["vendor"] }, "/new", { target: "/new" }],
   ["appMount", "/old", { target: "/new", excludes: ["vendor"] }, { target: "/new", excludes: ["vendor"] }],
   ["build", { context: "old", args: { OLD: "old" } }, "new", { context: "new" }],
   ["build", "old", { args: { WIN: "new" } }, { context: ".", args: { WIN: "new" } }],
   ["healthcheck", { command: "old", retries: 3 }, "new", { kind: "command", command: "new" }],
   ["healthcheck", "old", { retries: 7 }, { retries: 7 }],
-  ["environment", { OLD: "old" }, [], {}],
+  ["environment", { OLD: "old" }, [], { OLD: "old" }],
 ])("composes authored %s forms before interpretation (%#)", async (field, lower, higher, expected) => {
   // Given
   await withApp(
@@ -116,6 +116,78 @@ test.each([
       // Then
       expect(Schema.encodeSync(LandofileShape)(result.document).services?.web).toEqual({
         [String(field)]: expected,
+      });
+    },
+  );
+});
+
+test("root assignments keep the winning list indexes, pending expressions and secret bindings", async () => {
+  await withApp(
+    {
+      ".lando.yml": `name: forms
+services:
+  web:
+    environment: ["WIN={{ recipe.missing }}", "KEEP={{ app.name }}", "TOKEN=\${secret:PASS}"]
+tooling:
+  task:
+    cmd: echo hello
+    env: [A=1]
+toolingDefaults:
+  env: { A: "1" }
+`,
+      ".lando.local.yml": `services:
+  web:
+    environment: [WIN=first, "WIN={{ app.name }}", VALUE=a=b]
+tooling:
+  task:
+    env: { B: "2" }
+toolingDefaults:
+  env: [B=2]
+`,
+    },
+    async (root) => {
+      const result = await Effect.runPromise(load(root));
+      expect(result.document.services?.[ServiceName.make("web")]?.environment).toEqual({
+        KEEP: "{{ app.name }}",
+        WIN: "{{ app.name }}",
+        VALUE: "a=b",
+        TOKEN: { _tag: "SecretRef", reference: "PASS" },
+      });
+      expect(result.pendingSites).toHaveLength(2);
+      for (const [key, file] of [
+        ["KEEP", ".lando.yml"],
+        ["WIN", ".lando.local.yml"],
+      ] as const) {
+        expect(result.pendingSites.find((site) => site.path.at(-1) === key)).toMatchObject({
+          path: ["services", "web", "environment", key],
+          source: { file: join(root, file), path: ["services", "web", "environment", 1] },
+        });
+      }
+      expect(result.document.tooling?.task?.env).toEqual({ A: "1", B: "2" });
+      expect(result.document.toolingDefaults?.env).toEqual({ A: "1", B: "2" });
+    },
+  );
+});
+
+test("a higher map does not hide an invalid lower list entry or move its diagnostic", async () => {
+  await withApp(
+    {
+      ".lando.yml": "name: forms\nservices:\n  web:\n    environment: [A=1, BARE]\n",
+      ".lando.local.yml": 'services:\n  web:\n    environment: { B: "2" }\n',
+    },
+    async (root) => {
+      const path = ["services", "web", "environment", 1];
+      await expect(Effect.runPromise(load(root))).rejects.toMatchObject({
+        _tag: "LandofileValidationError",
+        issues: [
+          {
+            reason: "environment.bare-entry",
+            path,
+            line: 4,
+            column: 24,
+            source: { file: join(root, ".lando.yml"), layer: "canonical", path },
+          },
+        ],
       });
     },
   );

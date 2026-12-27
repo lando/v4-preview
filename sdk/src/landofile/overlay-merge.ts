@@ -2,6 +2,7 @@ import type { Schema } from "effect";
 import { LandofileShape } from "../schema/landofile.ts";
 import { resolveLayerMergeRule } from "./layer-merge-rules.ts";
 import { isLandofileOverride, isLandofileReset } from "./merge-directives.ts";
+import { normalizeEnvironmentSites } from "./normalize-environment-sites.ts";
 import type { ValueOrigins, ValueWithOrigins } from "./overlay-origins.ts";
 import { isPlainRecord } from "./record.ts";
 
@@ -242,9 +243,16 @@ export const mergeValuesWithOrigins = <Source>(
   return { ...result, value: result.value === ABSENT ? undefined : result.value };
 };
 
-/** Fold Landofile fragments from lowest to highest precedence; validation belongs to the caller. */
-export const mergeLandofiles = (layers: ReadonlyArray<Record<string, unknown>>): Record<string, unknown> =>
+export const mergeAuthoredLayers = (
+  layers: ReadonlyArray<Record<string, unknown>>,
+  onInvalid?: Parameters<typeof normalizeEnvironmentSites<undefined>>[1],
+): Record<string, unknown> =>
   layers.reduce<Record<string, unknown>>((left, right) => {
-    const merged = mergeValues(LandofileShape, left, right);
+    const normalized = normalizeEnvironmentSites({ value: right, origins: untracked }, onInvalid);
+    const merged = mergeValues(LandofileShape, left, normalized.value);
     return isPlainRecord(merged) ? merged : {};
   }, {});
+
+/** Fold Landofile fragments from lowest to highest precedence; validation belongs to the caller. */
+export const mergeLandofiles = (layers: ReadonlyArray<Record<string, unknown>>): Record<string, unknown> =>
+  mergeAuthoredLayers(layers);

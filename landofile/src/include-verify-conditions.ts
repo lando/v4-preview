@@ -4,6 +4,7 @@ import { isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
 import { Effect, Result } from "effect";
 import { materializeIncludeConditions } from "./include-conditions.ts";
 import type { ResolveContext } from "./include-context.ts";
+import { acquisitionProjection } from "./include-layer-overlays.ts";
 import { classify, normalizeInclude, parseGitInclude, parseNpmInclude } from "./include-source.ts";
 import { DEFAULT_LANDOFILE_LOAD_POLICY } from "./load-expression-file.ts";
 import { createLoadFailureRecorder, loadPathBlocked } from "./load-failures.ts";
@@ -26,7 +27,7 @@ export const includeVerifyConditions = (
           : request.origin.path.reduce<unknown>(
               (value, key) =>
                 isPlainRecord(value) || Array.isArray(value) ? Reflect.get(value, key) : undefined,
-              mergeLandofiles([parent.document]),
+              mergeLandofiles([acquisitionProjection(parent.document)]),
             );
       if (
         !disabled &&

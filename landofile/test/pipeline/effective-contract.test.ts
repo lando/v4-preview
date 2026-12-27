@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { reset } from "@lando/sdk/landofile";
+import { override, reset } from "@lando/sdk/landofile";
 import { LandofileShape, ServiceName } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { loadAuthoredDocuments } from "../../src/root-compile.ts";
@@ -77,14 +77,51 @@ test.each([
   [
     { context: "./site", args: ["BASE=lower"] },
     { args: ["MODE=local"] },
-    { context: "./site", args: { MODE: "local" } },
+    { context: "./site", args: { BASE: "lower", MODE: "local" } },
   ],
   [{ app: ["echo lower"] }, { app: ["echo higher"] }, { app: ["echo higher"] }],
   [{ artifact: ["echo lower"] }, { artifact: [] }, { artifact: [] }],
-])("replaces a lower build scalar or list instead of merging it (%#)", async (lower, higher, expected) => {
-  const result = await Effect.runPromise(load({ build: lower }, { build: higher }));
-  expect(result.document.services?.[ServiceName.make("web")]?.build).toEqual(expected);
+])(
+  "merges build arguments by name but replaces build scripts and scalar forms (%#)",
+  async (lower, higher, expected) => {
+    const result = await Effect.runPromise(load({ build: lower }, { build: higher }));
+    expect(result.document.services?.[ServiceName.make("web")]?.build).toEqual(expected);
+  },
+);
+
+test.each([
+  [
+    { A: "1", WIN: "old" },
+    { B: "2", WIN: "new" },
+  ],
+  [{ A: "1", WIN: "old" }, ["B=2", "WIN=new"]],
+  [["A=1", "WIN=old"], { B: "2", WIN: "new" }],
+  [
+    ["A=1", "WIN=old"],
+    ["B=2", "WIN=new"],
+  ],
+])("merges service assignments regardless of root layer spelling (%#)", async (lower, higher) => {
+  const service = (entries: unknown) => ({ environment: entries, labels: entries, build: { args: entries } });
+  const result = await Effect.runPromise(load(service(lower), service(higher)));
+  expect(result.document.services?.[ServiceName.make("web")]).toMatchObject(
+    service({ A: "1", B: "2", WIN: "new" }),
+  );
 });
+
+test.each([
+  [{}, { A: "1" }],
+  [[], { A: "1" }],
+  [override([]), {}],
+  [override(["B=2"]), { B: "2" }],
+  [{ A: reset() }, {}],
+  [reset(), undefined],
+])(
+  "distinguishes empty assignments from explicit replacement and removal (%#)",
+  async (environment, expected) => {
+    const result = await Effect.runPromise(load({ environment: ["A=1"] }, { environment }));
+    expect(result.document.services?.[ServiceName.make("web")]?.environment).toEqual(expected);
+  },
+);
 
 test.each([
   [{ working_dir: "/lower" }, { working_dir: "/higher" }, { working_dir: "/higher" }],

@@ -25,6 +25,7 @@ import { prepareIncludeAcquisition } from "./load-acquisition.ts";
 import { ensureConsistentRoot } from "./load-context.ts";
 import { DEFAULT_LANDOFILE_LOAD_POLICY } from "./load-expression-file.ts";
 import { createLoadFailureRecorder } from "./load-failures.ts";
+import { normalizeDocumentAssignments } from "./normalize-environment-sites.ts";
 import { finalizeLandofile } from "./pipeline/finalize.ts";
 import { foldAuthoredOverlays } from "./pipeline/fold.ts";
 import { buildLandofileLoadScope } from "./pipeline/materialize.ts";
@@ -63,18 +64,20 @@ const resolveIncludes: (
         validationErrorFromCause(file, landofile.value, cause, { provenance: landofile.provenance }),
     });
     const includes = hasResolvableIncludes(acquisition);
-    if (!includes && !Object.hasOwn(landofile.value, "variants"))
+    if (!includes && !Object.hasOwn(landofile.value, "variants")) {
+      const normalized = yield* normalizeDocumentAssignments(landofile, options.recorder);
       return {
         document: {
-          value: landofile.value,
+          value: normalized.value,
           provenance: {
-            ...landofile.provenance,
+            ...normalized.provenance,
             appRoot: options.appRoot,
             versionConstraints: ownVersionConstraintEntries(landofile, file, layer, order),
           },
         },
-        overlays: [asOverlay(landofile)],
+        overlays: [asOverlay(normalized)],
       };
+    }
     const pins =
       includes && options.projectFiles === undefined
         ? yield* loadIncludePins({

@@ -65,6 +65,7 @@ export const replayDecodedDeltas = Effect.fnUntraced(function* (
       const decoded = yield* Effect.result(
         decodeLandofileAuthoringLayer(prefix.layer, candidate, accumulated),
       );
+      let path: Path;
       if (Result.isSuccess(decoded)) {
         const merged = mergeLandofiles([accumulated, decoded.success]);
         if (equal(merged, expected)) {
@@ -72,12 +73,15 @@ export const replayDecodedDeltas = Effect.fnUntraced(function* (
           result.push({ layer: prefix.layer, fragment: candidate });
           break;
         }
+        path = differencePath(merged, expected) ?? [];
+        // A named assignment has no editable key in a list-form candidate.
+        if (Array.isArray(valueAt(candidate, path.slice(0, -1)))) path = path.slice(0, -1);
+      } else {
+        path =
+          decoded.failure._tag === "LandofileValidationError"
+            ? (decoded.failure.issues[0]?.path.slice(0, -1) ?? [])
+            : [];
       }
-      let path = Result.isFailure(decoded)
-        ? decoded.failure._tag === "LandofileValidationError"
-          ? (decoded.failure.issues[0]?.path.slice(0, -1) ?? [])
-          : []
-        : (differencePath(mergeLandofiles([accumulated, decoded.success]), expected) ?? []);
       const arrayIndex = path.findIndex((segment) => typeof segment === "number");
       if (arrayIndex >= 0) path = path.slice(0, arrayIndex);
       while (path.length > 0 && replaced.has(JSON.stringify(path))) path = path.slice(0, -1);
@@ -89,7 +93,7 @@ export const replayDecodedDeltas = Effect.fnUntraced(function* (
           }),
         );
       replaced.add(JSON.stringify(path));
-      const desired = valueAt(prefix.desired, path);
+      const desired = valueAt(expected, path);
       candidate = replaceAt(candidate, path, desired === undefined ? reset() : override(desired));
     }
   }

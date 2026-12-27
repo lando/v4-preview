@@ -10,8 +10,8 @@ import {
   makeTestLandofileStateStore,
 } from "./support.ts";
 
-test("environment list normalization happens after list replacement across layers", async () => {
-  const root = await mkdtemp(join(tmpdir(), "lando-list-replacement-"));
+test("environment lists add pending expressions without replacing inherited names", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-assignments-"));
   try {
     await Bun.write(
       join(root, ".lando.base.yml"),
@@ -27,7 +27,10 @@ test("environment list normalization happens after list replacement across layer
         templates: { modules: [] },
       }),
     );
-    expect(loaded.services?.[ServiceName.make("web")]?.environment).toEqual({ UPPER: "{{ app.name }}" });
+    expect(loaded.services?.[ServiceName.make("web")]?.environment).toEqual({
+      LOWER: "lower",
+      UPPER: "{{ app.name }}",
+    });
   } finally {
     await rm(root, { recursive: true, force: true });
   }

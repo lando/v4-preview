@@ -3,7 +3,12 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { evaluateTemplateEither, parseExpressionEither } from "@lando/sdk/expressions";
-import { type ValueOrigins, isLandofileOverride, isLandofileReset } from "@lando/sdk/landofile";
+import {
+  type ValueOrigins,
+  isLandofileOverride,
+  isLandofileReset,
+  keyValueEntryPath,
+} from "@lando/sdk/landofile";
 import { Effect, Predicate, Result } from "effect";
 import { composeIncludeDefaults } from "../src/include-compose-defaults.ts";
 import { LANDOFILE_LAYER_POSITIONS } from "../src/layers.ts";
@@ -100,11 +105,17 @@ function assertProvenance(document: AuthoredDocument, appRoot: string): number {
     ).toBeDefined();
     if (retained === undefined) throw new Error(`Unretained source ${source.file}`);
     const composeFragment = composeFragments.get(source.file);
-    const authored =
+    let authored =
       composeFragment === undefined
         ? authoredValueAt(retained.document, source.path)
         : // Injected defaults point at their service; extend the origin by the composed suffix.
           authoredValueAt(composeFragment, [...source.path, ...path.slice(source.path.length)]);
+    if (typeof authored === "string" && typeof source.path.at(-1) === "number" && keyValueEntryPath(path)) {
+      const equal = authored.indexOf("=");
+      if (equal < 0) expect(path.at(-2)).toBe("labels");
+      expect(path.at(-1), JSON.stringify(source)).toBe(equal < 0 ? authored : authored.slice(0, equal));
+      authored = equal < 0 ? "" : authored.slice(equal + 1);
+    }
     checked++;
     if (
       typeof authored === "string" &&

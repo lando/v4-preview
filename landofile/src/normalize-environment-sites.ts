@@ -1,24 +1,45 @@
 import { LandofileValidationError } from "@lando/sdk/errors";
-import { normalizeEnvironmentSites as normalizeSites, valueOriginAt } from "@lando/sdk/landofile";
+import {
+  isPlainRecord,
+  normalizeEnvironmentSites as normalizeSites,
+  valueOriginAt,
+} from "@lando/sdk/landofile";
 import { ToolingEnvironment, type ValidationIssuePath } from "@lando/sdk/schema";
-import { Result, Schema, SchemaIssue } from "effect";
+import { Effect, Result, Schema, SchemaIssue } from "effect";
 import type { LoadFailureRecorder } from "./load-failures.ts";
 import type { PreparedOverlay } from "./pipeline/prepare.ts";
-import type { SourceDocument } from "./provenance.ts";
+import type { AuthoredDocument, SourceDocument } from "./provenance.ts";
 import { issueCoordinates } from "./source-coordinates.ts";
 import { landofileIssuesFromSchema } from "./validation-suggestions.ts";
 
 type EnvironmentOverlay = PreparedOverlay & {
   readonly recorder?: LoadFailureRecorder | undefined;
-  readonly documents?: readonly SourceDocument[];
+  readonly documents: readonly SourceDocument[];
 };
 
 const assignmentLocation = (input: EnvironmentOverlay, path: ValidationIssuePath) => {
   const source = valueOriginAt(input.origins, path).source;
-  return input.documents === undefined
-    ? { path, source }
-    : { path: source.path, source, ...issueCoordinates(source, input.documents) };
+  return { path: source.path, source, ...issueCoordinates(source, input.documents) };
 };
+
+/** Rebase assignment destinations before a layer can displace another layer's names. */
+export const normalizeDocumentAssignments = (document: AuthoredDocument, recorder?: LoadFailureRecorder) =>
+  Effect.try({
+    try: (): AuthoredDocument => {
+      const { value, origins } = normalizeEnvironmentSites({
+        value: document.value,
+        origins: document.provenance.origins,
+        documents: document.provenance.documents,
+        recorder,
+      });
+      if (value === document.value || !isPlainRecord(value)) return document;
+      return { value, provenance: { ...document.provenance, origins } };
+    },
+    catch: (cause) => {
+      if (cause instanceof LandofileValidationError) return cause;
+      throw cause;
+    },
+  });
 
 export const normalizeEnvironmentSites = (input: EnvironmentOverlay) =>
   normalizeSites(input, ({ value, path, origins, environment, invalid }) => {

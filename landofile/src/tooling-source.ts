@@ -10,8 +10,8 @@ import {
   type LandofileValidationError,
   type NotImplementedError,
 } from "@lando/sdk/errors";
-import { isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
-import { type LandofileLayer, type LandofileShape, ToolingTaskInput } from "@lando/sdk/schema";
+import { isPlainRecord, mergeValues } from "@lando/sdk/landofile";
+import { type LandofileLayer, LandofileShape, ToolingTaskInput } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { mountedEntry, mountedMissing } from "./candidate-root.ts";
 import { rejectComposeKeys } from "./compose/rejections.ts";
@@ -27,6 +27,7 @@ import {
 } from "./load-expression.ts";
 import type { LandofileLoadPolicy } from "./load-expression-file.ts";
 import type { LoadFailureRecorder } from "./load-failures.ts";
+import { normalizeDocumentAssignments } from "./normalize-environment-sites.ts";
 import { parseLandofile, withLandofileParseLayer } from "./parser.ts";
 import { type LandofileLoadScope, materializeLandofileLayer } from "./pipeline/materialize.ts";
 import { prepareOverlay } from "./pipeline/prepare.ts";
@@ -128,7 +129,7 @@ export const loadFragment = Effect.fnUntraced(function* (
       ]
     : [];
   const fragment = yield* assertToolingFragment(
-    isPlainRecord(parsed) ? mergeLandofiles([parsed]) : parsed,
+    isPlainRecord(parsed) ? mergeValues(LandofileShape, {}, parsed) : parsed,
     entry.source,
     { file: filePath, layer, path: [] },
     documents,
@@ -177,9 +178,10 @@ export const loadFragment = Effect.fnUntraced(function* (
     scope: context.loadScope,
     ...(context.onRelaxedRead === undefined ? {} : { onRelaxedRead: context.onRelaxedRead }),
   });
-  const materialized = yield* materializeLandofileLayer(filePath, conditioned, context.loadScope);
+  const normalized = yield* normalizeDocumentAssignments(conditioned, context.loadScope.recorder);
+  const materialized = yield* materializeLandofileLayer(filePath, normalized, context.loadScope);
   const effective = yield* assertToolingFragment(
-    mergeLandofiles([materialized.value]),
+    mergeValues(LandofileShape, {}, materialized.value),
     entry.source,
     { file: filePath, layer, path: [] },
     documents,
@@ -187,7 +189,7 @@ export const loadFragment = Effect.fnUntraced(function* (
   // An expression can produce the whole list; authored entries were already checked in place.
   if (!Array.isArray(fragment.includes)) yield* assertNestedToolingIncludes(effective, entry.source, nesting);
   if (!context.recorder?.blocked.some((source) => "file" in source && source.file === filePath))
-    yield* Schema.decodeUnknownEffect(ToolingWire)(mergeLandofiles([materialized.value]), {
+    yield* Schema.decodeUnknownEffect(ToolingWire)(effective, {
       errors: "all",
     }).pipe(
       mapFailures((cause) =>

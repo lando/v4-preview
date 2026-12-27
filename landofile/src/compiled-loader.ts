@@ -2,6 +2,8 @@ import { mapFailures } from "@lando/sdk/command-result";
 import type { ValueOrigins } from "@lando/sdk/landofile";
 import { ComposedCompiledLandofile, type ParsedPendingSite } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
+import { createLoadFailureRecorder } from "./load-failures.ts";
+import { normalizeDocumentAssignments } from "./normalize-environment-sites.ts";
 import { finalizeLandofile } from "./pipeline/finalize.ts";
 import { prepareOverlay } from "./pipeline/prepare.ts";
 import { type AuthoredDocument, type AuthoredOrigin, emptyProvenance, provenanceOf } from "./provenance.ts";
@@ -43,9 +45,12 @@ export const loadCompiledLandofile = Effect.fn("Landofile.loadCompiled")(functio
       origins: rebase(prepared.origins),
     },
   };
-  return yield* finalizeLandofile(file, document, {
+  const recorder = createLoadFailureRecorder();
+  const normalized = yield* normalizeDocumentAssignments(document, recorder);
+  return yield* finalizeLandofile(file, normalized, {
     appRoot: compiled.context.appRoot,
     env: compiled.context.env,
     pendingSites,
+    recorder,
   });
 });

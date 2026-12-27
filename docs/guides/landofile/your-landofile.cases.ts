@@ -79,6 +79,48 @@ services:
 
 export const cases: readonly GuideCase[] = [
   {
+    id: "local-environment-assignments",
+    reason: "Removing the last local variable leaves the shared list in effect unless explicitly cleared.",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(context.testDir, ".lando.yml"),
+            "name: layers\nservices:\n  web:\n    type: node:22\n    environment: [A=1]\n",
+          ),
+        );
+        const local = (value: string) =>
+          Effect.promise(() =>
+            Bun.write(
+              join(context.testDir, ".lando.local.yml"),
+              `services:\n  web:\n    environment: ${value}\n`,
+            ),
+          );
+        const read = Effect.fnUntraced(function* (source?: "raw" | "merged") {
+          const result = yield* context.runCli(
+            `lando app:config get services.web.environment --format=json${source ? ` --source ${source}` : ""}`,
+          );
+          expect(result.exitCode, result.stdout).toBe(0);
+          return JSON.parse(result.stdout).result.value;
+        });
+        yield* local('{B: "2"}');
+        expect(yield* read("raw")).toMatchObject([
+          { layer: "canonical", document: ["A=1"] },
+          { layer: "local", document: { B: "2" } },
+        ]);
+        expect(yield* read("merged")).toEqual({ A: "1", B: "2" });
+        expect(yield* read()).toEqual({ A: "1", B: "2" });
+        for (const empty of ["{}", "[]"]) {
+          yield* local(empty);
+          expect(yield* read()).toEqual({ A: "1" });
+        }
+        yield* local("!override []");
+        expect(yield* read()).toEqual({});
+      }),
+  },
+  {
     id: "root-flow-mappings",
     reason: "An empty mapping loads as an empty layer and a populated root map gets private repair advice",
     tags: ["landofile"],

@@ -21,7 +21,7 @@ lando app:config --source resolved --format=json
 
 Raw lists layers from low to high precedence. Each entry carries its `layer`, `file`, `form`, and parsed `document`. YAML templates render and TypeScript runs in its sandbox, but includes and load helpers don't run. Merge directives use JSON envelopes; literal maps that resemble those envelopes are escaped.
 
-Merged shows the authored composition, including included fragments and canonical service aliases. Expressions stay authored. Defaults and tooling contributions haven't been assembled yet.
+Merged shows the authored composition, including included fragments and canonical service aliases. Where raw shows each layer's `environment` list or map, merged shows one map with the [winning value for each name](./your-landofile.mdx#override-a-list-in-a-local-layer). Expressions stay authored. Defaults and tooling contributions haven't been assembled yet.
 
 Resolved is the default. It shows the canonical configuration after expression materialization and validation. Raw and merged still work when a later runtime-schema check would reject the configuration. A syntax error can still stop raw; a broken include can stop merged.
 
@@ -221,6 +221,12 @@ for (const source of ["resolved", "merged", "raw"]) {
   "      ADMIN_PASSWORD: canary-task-3",
   "",
 ].join(String.fromCharCode(10))));
+yield* Effect.promise(() => Bun.write(context.testDir + "/.lando.local.yml", [
+  "services:",
+  "  web:",
+  "    environment: [API_TOKEN=canary-local-4]",
+  "",
+].join(String.fromCharCode(10))));
 const reference = "$" + "{secret:EXISTING}";
 for (const source of ["raw", "merged", "resolved"]) {
   const run = yield* context.runCli(["app:config", "--source", source, "--format=json"]);
@@ -233,7 +239,9 @@ for (const source of ["raw", "merged", "resolved"]) {
   expect(view.services.web.environment).toEqual({
     STORE_TOKEN: resolved ? { _tag: "SecretRef", reference: "EXISTING" } : reference,
     DB_PASSWORD: "[redacted]",
+    ...(source === "raw" ? {} : { API_TOKEN: "[redacted]" }),
   });
+  if (source === "raw") expect(result.layers[1].document.services.web.environment).toEqual(["API_TOKEN=[redacted]"]);
   expect(view.services["auth-token"]).toMatchObject({
     type: "node:22",
     command: "sleep infinity",

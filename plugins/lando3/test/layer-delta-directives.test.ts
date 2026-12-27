@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { decodeLandofileLayer, mergeLandofiles, override, reset } from "@lando/sdk/landofile";
+import {
+  decodeLandofileAuthoringLayer,
+  decodeLandofileLayer,
+  mergeLandofiles,
+  override,
+  reset,
+} from "@lando/sdk/landofile";
 import { Effect } from "effect";
 import { planLayerDeltas } from "../src/layer-delta.ts";
 import { replayDecodedDeltas } from "../src/layer-delta-replay.ts";
@@ -23,6 +29,52 @@ test("mapping removals preserve every decoded prefix without relocation", () => 
     ]);
     expect(effective).toEqual(desired[index] ?? {});
   }
+});
+
+test("decoded prefixes keep established list assignments but remove names lost in the legacy fold", () => {
+  const web = (environment: unknown) => ({ services: { web: { environment } } });
+  const established = web(["BASE=1", "OLD=old"]);
+  const prefixes = [
+    { layer: "dist" as const, sourceIds: [], desired: established, existing: established },
+    { layer: "canonical" as const, sourceIds: [], desired: web({ BASE: "1", OLD: "old", ADDED: "2" }) },
+    { layer: "local" as const, sourceIds: [], desired: web(["ADDED=3"]) },
+  ];
+  const layers = Effect.runSync(replayDecodedDeltas(prefixes, planLayerDeltas(prefixes).emitted));
+  expect(layers[0]?.fragment).toEqual(established);
+  expect(layers[1]?.fragment).toEqual(web({ ADDED: "2" }));
+  expect(layers[2]?.fragment).toEqual(web({ BASE: reset(), OLD: reset(), ADDED: "3" }));
+  const replayed = [];
+  let effective: Record<string, unknown> = {};
+  for (const layer of layers) {
+    const decoded = Effect.runSync(decodeLandofileAuthoringLayer(layer.layer, layer.fragment, effective));
+    effective = mergeLandofiles([effective, decoded]);
+    replayed.push(effective);
+  }
+  expect(replayed).toEqual([
+    web({ BASE: "1", OLD: "old" }),
+    web({ BASE: "1", OLD: "old", ADDED: "2" }),
+    web({ ADDED: "3" }),
+  ]);
+});
+
+test("decoded replay repairs a list that would reintroduce an inherited assignment", () => {
+  const base = { services: { web: { environment: { OLD: "1" } } } };
+  const local = { services: { web: { environment: ["NEW=2", "KEEP=3"] } } };
+  const layers = Effect.runSync(
+    replayDecodedDeltas(
+      [
+        { layer: "dist", sourceIds: [], desired: base },
+        { layer: "local", sourceIds: [], desired: local },
+      ],
+      [
+        { layer: "dist", fragment: base },
+        { layer: "local", fragment: local },
+      ],
+    ),
+  );
+  expect(mergeLandofiles(layers.map(({ fragment }) => fragment))).toEqual({
+    services: { web: { environment: { NEW: "2", KEEP: "3" } } },
+  });
 });
 
 test("keyed collection removal becomes a native override", () => {

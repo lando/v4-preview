@@ -80,12 +80,13 @@ export const planLayerDeltas = (
   const emitted: { layer: LandofileLayer; fragment: Record<string, unknown> }[] = [];
   let accumulated: Record<string, unknown> = {};
   for (const prefix of prefixes) {
+    const desired = mergeLandofiles([prefix.desired]);
     const candidate =
-      prefix.existing !== undefined && equal(mergeLandofiles([accumulated, prefix.existing]), prefix.desired)
+      prefix.existing !== undefined && equal(mergeLandofiles([accumulated, prefix.existing]), desired)
         ? prefix.existing
-        : fragmentDelta(accumulated, prefix.desired);
+        : fragmentDelta(accumulated, desired);
     accumulated = mergeLandofiles([accumulated, candidate]);
-    if (!equal(accumulated, prefix.desired)) throw new Error(`Layer delta replay failed at ${prefix.layer}`);
+    if (!equal(accumulated, desired)) throw new Error(`Layer delta replay failed at ${prefix.layer}`);
     emitted.push({ layer: prefix.layer, fragment: candidate });
   }
   return { emitted };

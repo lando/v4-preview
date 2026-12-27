@@ -4030,6 +4030,10 @@ services:
 `,
           );
           await writeFile(join(listed, ".lando", "early.yml"), "services:\n  assets:\n    type: node:22\n");
+          await writeFile(
+            join(listed, ".lando.local.yml"),
+            "services:\n  web:\n    environment: [TRACE=1]\n",
+          );
           await writeFile(join(typescript, ".lando.ts"), 'export default { name: "typed" };\n');
         });
         const stack = join(context.testDir, "stack");
@@ -4061,13 +4065,13 @@ steps:
             Bun.YAML.parse(await readFile(join(project, ".lando", `${name}.yml`), "utf8")),
           );
 
-        // The root's own service is first, ahead of the included one, and its list of variables reads as names.
+        // The root's own service is first, and the template sees variable names from both layers.
         const added = yield* runJson(0, ["create", template, "--add"], listed);
         expect(added.result.answers).toEqual({ service: "web" });
         expect(yield* services(listed, "queue")).toEqual({
           services: {
             queue: { type: "redis" },
-            web: { environment: { QUEUE_HOST: "queue", SEEN: '["MODE"]' } },
+            web: { environment: { QUEUE_HOST: "queue", SEEN: '["MODE","TRACE"]' } },
           },
         });
         const unknown = yield* runJson(

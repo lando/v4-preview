@@ -63,6 +63,38 @@ const convertDatabasePort =
 
 export const cases: readonly GuideCase[] = [
   {
+    id: "convert-environment-layers",
+    reason: "Reload each translated prefix: a legacy list replaces a map, then the next list adds entries.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const canonical = join(context.testDir, ".lando.yml");
+        const local = join(context.testDir, ".lando.local.yml");
+        const user = join(context.testDir, ".lando.user.yml");
+        yield* Effect.promise(async () => {
+          await Bun.write(
+            canonical,
+            'name: layers\nservices:\n  web:\n    type: node:22\n    environment: {A: "1", WIN: old}\n',
+          );
+          await Bun.write(local, "services:\n  web:\n    environment: [B=2, WIN=local]\n");
+          await Bun.write(user, "services:\n  web:\n    environment: [C=3, WIN=user]\n");
+        });
+        const converted = yield* context.runCli(`${preview} --write`);
+        expect(converted.exitCode, converted.stdout).toBe(0);
+        const check = Effect.fnUntraced(function* (expected: Record<string, string>) {
+          const config = yield* context.runCli("lando app:config get services.web.environment --format=json");
+          expect(config.exitCode, config.stdout).toBe(0);
+          expect(JSON.parse(config.stdout).result.value).toEqual(expected);
+        });
+        yield* check({ B: "2", C: "3", WIN: "user" });
+        yield* Effect.promise(() => Bun.write(user, "{}\n"));
+        yield* check({ B: "2", WIN: "local" });
+        yield* Effect.promise(() => Bun.write(local, "{}\n"));
+        yield* check({ A: "1", WIN: "old" });
+      }),
+  },
+  {
     id: "reserved-app-name-blocks-write",
     reason: "A Lando 3 app whose name Lando 4 reserves gets a usable name before anything is written.",
     tags: ["translate"],

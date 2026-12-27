@@ -232,7 +232,7 @@ layer, then run the command again to check the remaining configuration.
 
 Maps deep-merge and scalars use the later value. Collection rules come from each field's schema, not the properties of its entries. Included Landofiles follow the same rules.
 
-These are authored values: Lando merges before interpreting shorthand or adding defaults. A local `appMount: /site` replaces an inherited app-mount object, including its `excludes`. Across root layers such as `.lando.yml` and `.lando.local.yml`, a list or a change between list and map forms of `environment` or `labels` replaces the earlier value. Use maps in both layers to merge individual keys. Literal `false` under `healthcheck` or `readiness` discards that policy's inherited probe before later layers; disabled object spellings still participate in ordinary map merging. Disabling native health does not disable explicit or contributed readiness, while disabled readiness blocks fallback to native health.
+Lando merges before interpreting shorthand or adding defaults. A local `appMount: /site` replaces an inherited app-mount object, including its `excludes`. Literal `false` under `healthcheck` or `readiness` discards that policy's inherited probe before later layers; disabled object spellings still participate in ordinary map merging. Disabling native health does not disable explicit or contributed readiness, while disabled readiness blocks fallback to native health.
 
 The same rule applies to tooling: `tooling.lint: echo local` or `tooling.lint: false` replaces an inherited task wholesale, including its `service`, `cmds`, and flags. Lando interprets those shorthands only after composing the layers. The bare string `disabled` is rejected; use `false` to disable a task.
 
@@ -240,6 +240,7 @@ Inspect the effective result with `lando app:config --format=json`. A bad local 
 
 Compare individual layers with `lando app:config --source raw --format=json`, or inspect their authored composition with `--source merged`. Both can show values that effective validation rejects. See [Inspect each stage of your Landofile](./config-views.mdx). To change a layer from the command line instead of an editor, see [Set, unset, and edit from the CLI](#set-unset-and-edit-from-the-cli).
 
+- Service `environment`, `labels`, `build.args` and tooling `env` merge by name. Each layer can use a map or a `KEY=value` list. The later layer wins only for the names it sets.
 - Routes match by scheme, case-insensitive hostname, and path prefix in either shorthand or object spelling. Omitted scheme means HTTPS and omitted path means `/`. A `both` route participates in both scheme identities; an HTTPS-only overlay leaves its HTTP route alone. Backends and filters are not route identity.
 - `depends_on` matches by service, as a list of names or a condition map. Logs match by `id`, which defaults to the path basename.
 - Route filters match by `name`, otherwise by `type`. Named filters never match unnamed ones. Changing a matched filter's type replaces that entry.
@@ -252,7 +253,9 @@ The settings maps `ini`, `cnf`, and `conf` are maps, not lists, so they merge ke
 
 Route identities with template expressions match by their literal text, including case. Untouched `both` entries stay authored; matching one of their schemes splits only that entry.
 
-An explicitly empty array (`[]`) clears any inherited list. Omit a key to leave its inherited value alone. To replace a value whole or delete a key, use `!override` or `!reset` ([below](#replace-or-remove-a-value-with-override-and-reset)). See the generated [Landofile schema reference](../../reference/schemas/landofile-shape.mdx#layer-merge-rules) for per-field rules.
+If `services.web.environment` is `[A=1]` in `.lando.yml` and `{B: "2"}` in `.lando.local.yml`, run `lando app:config get services.web.environment --format=json` to see both variables. If you remove `B` and leave `environment: {}` or `environment: []`, you still get `A`. To clear all inherited variables, write `environment: !override []`.
+
+For other lists, `[]` clears the inherited entries. Omit a key to leave its inherited value alone. To replace a value whole or delete a key, use `!override` or `!reset` ([below](#replace-or-remove-a-value-with-override-and-reset)). See the generated [Landofile schema reference](../../reference/schemas/landofile-shape.mdx#layer-merge-rules) for per-field rules.
 
 For example, start with this `.lando.yml`:
 
@@ -353,7 +356,7 @@ Lando applies settings in this order:
 3. Every matching variant in list order. A later match wins for the same scalar.
 4. Higher layers. For example, `.lando.local.yml` can override a variant in `.lando.yml`.
 
-Within one file, matching variants merge `environment`, `labels`, `build.args` and tooling environment entries by name, just like included fragments. If the file sets `A=1` and a variant sets `B=2`, you get both, whether you use lists or maps. Use `!override` to replace the whole value. The [root layer rules](#override-a-list-in-a-local-layer) still apply between files such as `.lando.yml` and `.lando.local.yml`.
+Matching variants follow the [same merge rules](#override-a-list-in-a-local-layer) as included fragments and root layers. If a variant sets `B=2` and your local file sets `C=3`, both survive unless you replace the whole environment with `!override`.
 
 Keep `name`, `lando`, and `recipe` at the top level. Put another variant beside the first one, not inside `config`. To switch a separate file on or off, put [`when` on the include](./includes-and-lockfile.mdx#include-a-fragment-only-when-a-condition-holds) instead of putting `includes` inside `config`.
 
@@ -381,7 +384,7 @@ A higher layer has four moves at any mapping key:
 | You write | Result |
 | --- | --- |
 | A plain value | Merges. Maps deep-merge, lists follow their schema rule, scalars win. |
-| `[]` | Clears the inherited list. The key stays, holding an empty list. |
+| `[]` | Clears an inherited list such as `routes`. For assignments such as `environment`, it sets no names and keeps inherited values. |
 | `!override` and a value | Replaces the inherited value whole. No deep merge, no list identity matching. |
 | `!reset` | Deletes the key, as if no lower layer ever set it. |
 

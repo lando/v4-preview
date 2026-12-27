@@ -5,10 +5,11 @@ import { LandofileLoadFailure } from "@lando/sdk/errors";
 import {
   type ValueOrigins,
   isMergeDirective,
-  mergeLandofiles,
+  mergeValues,
   override,
   valueOriginAt,
 } from "@lando/sdk/landofile";
+import { LandofileShape } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import { hasIncludeCycle } from "./include-graph.ts";
 import { attributeIncludeError, includeError, realpathOrSelf } from "./include-guard.ts";
@@ -129,9 +130,9 @@ export const resolveEntries = Effect.fnUntraced(function* (
               isMergeDirective(task) ? task : override(task),
             ]),
           );
-      const local = mergeLandofiles([{ tooling: Object.fromEntries(nested.tasks) }, { tooling: overlay }]);
-      const localNames = mergeLandofiles([{ tooling: overlay }]).tooling ?? {};
-      const contributed = new Map<string, unknown>(Object.entries(local.tooling ?? {}));
+      const local = mergeValues(LandofileShape, Object.fromEntries(nested.tasks), overlay, ["tooling"]);
+      const localNames = mergeValues(LandofileShape, {}, overlay, ["tooling"]) ?? {};
+      const contributed = new Map<string, unknown>(Object.entries(local ?? {}));
       for (const name of excluded) contributed.delete(name);
 
       for (const [name, task] of contributed) {

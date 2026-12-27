@@ -13,6 +13,29 @@ import { emitCompiledLandofileYaml } from "../src/serializer.ts";
 import { loadLandofileLayers } from "../src/service.ts";
 import { makeTestLandofilePorts } from "./support.ts";
 
+test("compiled input reports independent assignment errors at their list indexes", async () => {
+  const error = await Effect.runPromise(
+    Effect.flip(
+      loadCompiledLandofile({
+        stage: "composed",
+        context: { appRoot: AbsolutePath.make("/app"), env: {} },
+        document: {
+          services: { web: { environment: ["A=1", "BARE"] } },
+          tooling: { task: { cmd: "echo ok", env: ["=bad"] } },
+        },
+        pendingSites: [],
+      }),
+    ),
+  );
+  expect(error).toMatchObject({
+    _tag: "LandofileLoadError",
+    failures: [
+      { issues: [{ path: ["services", "web", "environment", 1], reason: "environment.bare-entry" }] },
+      { issues: [{ path: ["tooling", "task", "env", 0], reason: "environment.empty-name" }] },
+    ],
+  });
+});
+
 test("retains origins across dependency shorthand, label lists and build-argument lists", async () => {
   const compiled = await Effect.runPromise(
     loadAuthoredDocuments(

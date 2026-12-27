@@ -1,5 +1,6 @@
 import type { Schema } from "effect";
 import * as AST from "effect/SchemaAST";
+import { keyValueEntryPath } from "../landofile/key-value-entries.ts";
 import { listLayerMergeRules } from "../landofile/layer-merge-trie.ts";
 import { type DeprecationNotice, formatDeprecationNotice, getSchemaDeprecation } from "./deprecation.ts";
 import { getJsonSchemaWithDeprecations } from "./json-schema-deprecations.ts";
@@ -516,13 +517,13 @@ const renderIndexSignatureRows = (ast: AST.Objects, jsonSchema: JsonObject): Rea
   return rows;
 };
 
-const LAYER_MERGE_DOCUMENTED_SCHEMAS = new Set([
-  "LandofileShape",
-  "ServiceConfig",
-  "ServiceConfigInput",
-  "ToolingTaskShape",
-  "IncludeEntry",
-  "LandofileEvents",
+const LAYER_MERGE_ROOTS = new Map<string, readonly (string | number)[]>([
+  ["LandofileShape", []],
+  ["ServiceConfig", ["services", "*"]],
+  ["ServiceConfigInput", ["services", "*"]],
+  ["ToolingTaskShape", ["tooling", "*"]],
+  ["IncludeEntry", ["includes", 0]],
+  ["LandofileEvents", ["events"]],
 ]);
 
 export const renderSchemaReferenceMarkdown = <S extends SchemaLike>(
@@ -565,20 +566,25 @@ export const renderSchemaReferenceMarkdown = <S extends SchemaLike>(
     lines.push("## Schema details", "", ...renderIndexSignatureRows(ast, jsonSchema), "");
   }
 
-  if (LAYER_MERGE_DOCUMENTED_SCHEMAS.has(name)) {
+  const root = LAYER_MERGE_ROOTS.get(name);
+  if (root !== undefined) {
     const rules = listLayerMergeRules(schema);
     if (rules.length > 0) {
       lines.push(
         "## Layer merge rules",
         "",
-        "Later layers deep-merge maps and override scalar values. An empty array clears inherited entries. Opaque extension arrays replace.",
+        "Later layers deep-merge maps and override scalar values. For assignments, a map or a `KEY=value` list sets only the names it contains. Use `!override []` to clear them. For other lists, `[]` clears inherited entries. Step lists and opaque extension arrays replace as a whole.",
         "",
         "| Path | Rule |",
         "| --- | --- |",
       );
       for (const { path, rule } of rules) {
-        const policy =
-          rule.kind === "replace"
+        const segments = path
+          .split(".")
+          .flatMap((part) => (part.endsWith("[]") ? [part.slice(0, -2), 0] : [part]));
+        const policy = keyValueEntryPath([...root, ...segments, 0])
+          ? "Merge by assignment name"
+          : rule.kind === "replace"
             ? "Replace wholesale"
             : `Keyed by ${rule.identity}; unkeyed entries replace; matches ${rule.onMatch}`;
         lines.push(`| ${codeValue(path)} | ${policy} |`);

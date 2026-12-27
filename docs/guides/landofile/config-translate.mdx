@@ -86,6 +86,8 @@ lando app:config:translate --file .lando.local.yml --write
 
 `--file` is repeatable. Paths must sit inside the app root and stay under 1 MiB.
 
+If you're [converting a single Lando 3 layer](./convert-from-lando-3.mdx#convert-one-layer), the lower files already follow Lando 4's merge rules. A local `environment` entry keeps variables with other names from those files, even if they use `KEY=value` lists.
+
 ## Pick a translator or target
 
 ```sh

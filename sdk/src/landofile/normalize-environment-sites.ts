@@ -9,10 +9,10 @@ import { eligibleBindingPath } from "./secret-binding-sites.ts";
 const isEnvironmentAssignment = Schema.is(EnvironmentAssignment);
 type Path = readonly (string | number)[];
 
-/** Normalize each overlay before merging so list and map assignments share a key space. */
+/** Without a diagnostic sink, leave malformed lists intact for the caller's validation. */
 export const normalizeEnvironmentSites = <Source>(
   input: ValueWithOrigins<Source>,
-  onInvalid: (list: {
+  onInvalid?: (list: {
     readonly value: readonly unknown[];
     readonly origins: ValueOrigins<Source>;
     readonly path: Path;
@@ -55,7 +55,10 @@ export const normalizeEnvironmentSites = <Source>(
         children.set(key, origin);
         values.push([key, item.slice(equal + 1)]);
       }
-      if (invalid.length) onInvalid({ value, origins, path, environment, invalid });
+      if (invalid.length) {
+        if (onInvalid === undefined) return entry;
+        onInvalid({ value, origins, path, environment, invalid });
+      }
       return { value: Object.fromEntries(values), origins: { ...origins, children } };
     }
     if (Array.isArray(value) || isPlainRecord(value)) {

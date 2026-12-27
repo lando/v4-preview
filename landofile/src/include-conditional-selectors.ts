@@ -3,6 +3,7 @@ import { isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
 import { Effect, Result } from "effect";
 import type { ResolveContext } from "./include-context.ts";
 import { attributeIncludeError } from "./include-guard.ts";
+import { acquisitionProjection } from "./include-layer-overlays.ts";
 import { reserveIncludeSelector } from "./include-selector.ts";
 import { classify, parseGitInclude, parseNpmInclude } from "./include-source.ts";
 import type { AuthoredDocument, AuthoredOrigin } from "./provenance.ts";
@@ -12,7 +13,7 @@ export const reserveConditionalSelectors = Effect.fnUntraced(function* (
   ctx: ResolveContext,
   source: AuthoredOrigin,
 ) {
-  const includes = mergeLandofiles([document.value]).includes;
+  const includes = mergeLandofiles([acquisitionProjection(document.value)]).includes;
   if (!Array.isArray(includes)) return;
   for (const [index, value] of includes.entries()) {
     if (
