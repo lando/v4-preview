@@ -16,6 +16,8 @@ import (
 // (Installer::ERROR_TRANSPORT_EXCEPTION).
 const composerDownloadFailed = 100
 
+var errComposerDownloadExhausted = errors.New("a download still failed")
+
 // GitHub asks a client it is limiting to wait at least a minute.
 var composerDownloadWaits = [...]time.Duration{5 * time.Second, 20 * time.Second, 60 * time.Second}
 
@@ -63,7 +65,7 @@ func (s *scaffold) retryComposerDownload(dir string, args []string, prepareRepea
 			return err
 		}
 		if attempt == len(composerDownloadWaits) {
-			return fmt.Errorf("a download still failed after %d tries: %w", attempt+1, err)
+			return fmt.Errorf("%w after %d tries: %w", errComposerDownloadExhausted, attempt+1, err)
 		}
 		wait := composerDownloadWaits[attempt]
 		fmt.Fprintf(s.streams.stderr, "Composer could not finish a download. Trying again in %d seconds (retry %d of %d).\n",
