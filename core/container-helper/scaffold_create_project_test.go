@@ -167,6 +167,25 @@ func TestCreateProjectRefusesExistingComposerJSON(t *testing.T) {
 	}
 }
 
+func TestCreateProjectRefusesComposerJSONAddedDuringDownload(t *testing.T) {
+	fixture := newScaffoldFixture(t, map[string]string{"LANDO_TEST_COMPOSER_HOOKS": "both"})
+	path := filepath.Join(fixture.appRoot, "composer.json")
+	const authored = "{}\n"
+	code := runCreateProject([]string{"laravel/laravel"}, fixture.streams, func(point string) {
+		if point == "generated" {
+			if err := os.WriteFile(path, []byte(authored), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	if code == 0 || !strings.Contains(fixture.stderr.String(), `required output "composer.json"`) {
+		t.Fatalf("expected a composer.json conflict, got exit %d: %s", code, fixture.stderr.String())
+	}
+	mustEqualStrings(t, fixture.calls(t), []string{"create-project"})
+	assertDirectoryNames(t, fixture.appRoot, []string{"composer.json"})
+	assertFileText(t, path, authored)
+}
+
 func TestCreateProjectRefusesCompletedProjectOnRerun(t *testing.T) {
 	fixture := newScaffoldFixture(t, nil)
 	if code := fixture.run(t, "create-project", "laravel/laravel"); code != 0 {
