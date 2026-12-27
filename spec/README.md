@@ -301,7 +301,7 @@ If you are looking for a public surface or policy:
 | SQL dump paths, invocation directory, and relative `--from-path` selectors | 11 | §10.7 |
 | Dump adjustments, collation replacement, SQL mode removal, and source database name removal (`database-name`): `dumpAdjustments`, `LANDO_DUMP_COLLATION_REPLACED`, `LANDO_DUMP_ADJUSTMENTS_STOPPED`, `SqlDumpIncompatibleError` | 11 | §10.7 |
 | Setup and host integration | 11 | §10.8 |
-| Doctor diagnostics and resilience | 11 | §10.9 |
+| Doctor diagnostics and resilience, including `disablePlugins` matches and `plugin-catalog-truncated` | 11 | §10.9 |
 | Doctor `host-dns` probe and dual-stack loopback acceptance | 11 | §10.9 |
 | Host-proxy protocol and errors | 11 | §10.10 |
 | In-container helper: static Go client, Lando-built toolchain, embedding, `probe-http` / `probe-tcp`, `exec-run` / `service-run` / `init-volume-roots` / scheduler role contracts | 02 + 05 + 06 + 11 + 15 | §2.1 + §5.3 + §5.5.2 + §6.7 + §10.10.2 + §17.3 |
