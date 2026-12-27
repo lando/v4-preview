@@ -1,8 +1,29 @@
 import { expect, test } from "bun:test";
-import { Effect } from "effect";
+import { mergeLandofiles } from "@lando/sdk/landofile";
+import { LandofileAuthoringFragment } from "@lando/sdk/schema";
+import { Effect, Schema } from "effect";
 import { lowerComposeFields } from "../src/compose-fields.ts";
 import { document, documentSet } from "./fixtures/fake-decomposers.ts";
 import { makeTestTranslator } from "./fixtures/test-ports.ts";
+
+test.each([
+  { base: "[X=1]", local: "[Y=2]", expected: { X: "1", Y: "2" } },
+  { base: '{X: "1"}', local: "[Y=2]", expected: { Y: "2" } },
+  { base: "[X=1]", local: '{Y: "2"}', expected: { X: "1" } },
+])(
+  "translated layers replay legacy environment semantics for $base then $local",
+  async ({ base, local, expected }) => {
+    const input = documentSet([
+      document(".lando.yml", `services: {db: {type: postgres:17, environment: ${base}}}`),
+      document(".lando.local.yml", `services: {db: {environment: ${local}}}`),
+    ]);
+    const { outputs } = await Effect.runPromise(makeTestTranslator().translate(input));
+    const layers = outputs.map(({ fragment }) =>
+      Schema.decodeUnknownSync(LandofileAuthoringFragment)(fragment),
+    );
+    expect(mergeLandofiles(layers)).toHaveProperty("services.db.environment", expected);
+  },
+);
 
 test("keeps valid siblings and claims superseded list assignments", async () => {
   // Given

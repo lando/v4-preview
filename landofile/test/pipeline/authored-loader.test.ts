@@ -91,10 +91,10 @@ test("a higher layer drops deferred vars when replacing a scalar included task",
 });
 
 test.each([
-  ["environment", { KEEP: "lower" }, ["WIN=upper"], { WIN: "upper" }],
-  ["environment", ["KEEP=lower"], { WIN: "upper" }, { WIN: "upper" }],
-  ["labels", { KEEP: "lower" }, ["WIN=upper"], { WIN: "upper" }],
-  ["labels", ["KEEP=lower"], { WIN: "upper" }, { WIN: "upper" }],
+  ["environment", { KEEP: "lower" }, ["WIN=upper"], { KEEP: "lower", WIN: "upper" }],
+  ["environment", ["KEEP=lower"], { WIN: "upper" }, { KEEP: "lower", WIN: "upper" }],
+  ["labels", { KEEP: "lower" }, ["WIN=upper"], { KEEP: "lower", WIN: "upper" }],
+  ["labels", ["KEEP=lower"], { WIN: "upper" }, { KEEP: "lower", WIN: "upper" }],
   ["appMount", { target: "/old", excludes: ["vendor"] }, "/new", { target: "/new" }],
   ["appMount", "/old", { target: "/new", excludes: ["vendor"] }, { target: "/new", excludes: ["vendor"] }],
   ["build", { context: "old", args: { OLD: "old" } }, "new", { context: "new" }],

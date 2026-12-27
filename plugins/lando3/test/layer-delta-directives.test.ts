@@ -63,3 +63,18 @@ test("decoded replay keeps a valid partial credential delta narrow", () => {
     expect<unknown>(effective).toEqual(prefixes[index]?.desired);
   }
 });
+
+test("legacy assignment replacements drop names omitted from the desired prefix", () => {
+  const first = {
+    services: { web: { environment: ["OLD=1"], labels: { old: "1" }, build: { args: ["OLD=1"] } } },
+  };
+  const second = {
+    services: { web: { environment: { NEW: "2" }, labels: ["new"], build: { args: ["NEW=2"] } } },
+  };
+  const prefixes = [
+    { layer: "dist" as const, sourceIds: [], desired: first },
+    { layer: "canonical" as const, sourceIds: [], desired: second },
+  ];
+  const layers = Effect.runSync(replayDecodedDeltas(prefixes, planLayerDeltas(prefixes).emitted));
+  expect(mergeLandofiles(layers.map(({ fragment }) => fragment))).toEqual(second);
+});

@@ -77,14 +77,17 @@ test.each([
   [
     { context: "./site", args: ["BASE=lower"] },
     { args: ["MODE=local"] },
-    { context: "./site", args: { MODE: "local" } },
+    { context: "./site", args: { BASE: "lower", MODE: "local" } },
   ],
   [{ app: ["echo lower"] }, { app: ["echo higher"] }, { app: ["echo higher"] }],
   [{ artifact: ["echo lower"] }, { artifact: [] }, { artifact: [] }],
-])("replaces a lower build scalar or list instead of merging it (%#)", async (lower, higher, expected) => {
-  const result = await Effect.runPromise(load({ build: lower }, { build: higher }));
-  expect(result.document.services?.[ServiceName.make("web")]?.build).toEqual(expected);
-});
+])(
+  "merges build arguments by name and replaces build scripts or scalar contexts (%#)",
+  async (lower, higher, expected) => {
+    const result = await Effect.runPromise(load({ build: lower }, { build: higher }));
+    expect(result.document.services?.[ServiceName.make("web")]?.build).toEqual(expected);
+  },
+);
 
 test.each([
   [{ working_dir: "/lower" }, { working_dir: "/higher" }, { working_dir: "/higher" }],
@@ -151,5 +154,16 @@ test("keyed list issue locations retain the authored index after relocation", as
         source: { file: local, layer: "local", path: ["services", "web", "logs", 0, "stream"] },
       }),
     ]),
+  });
+});
+
+test("an empty build argument name is rejected at its local list index", async () => {
+  const error = await Effect.runPromise(
+    load({ build: { args: { BASE: "1" } } }, { build: { args: ["=invalid"] } }).pipe(Effect.flip),
+  );
+  expect(error).toMatchObject({
+    _tag: "LandofileValidationError",
+    file: local,
+    issues: [expect.objectContaining({ path: ["services", "web", "build", "args", 0] })],
   });
 });

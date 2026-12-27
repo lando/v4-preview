@@ -21,6 +21,34 @@ const identities = [
 ] as const;
 
 describe("mergeLandofiles", () => {
+  const assignments = (value: unknown) => ({
+    services: { web: { environment: value, labels: value, build: { args: value } } },
+  });
+  test.each([
+    [
+      { A: "1", B: "old" },
+      { B: "new", C: "x=y" },
+    ],
+    [{ A: "1", B: "old" }, ["B=new", "C=x=y"]],
+    [["A=1", "B=old"], { B: "new", C: "x=y" }],
+    [
+      ["A=1", "B=old"],
+      ["B=new", "C=x=y"],
+    ],
+  ] as const)("merges service assignments by name (%j with %j)", (base, local) => {
+    expect(mergeLandofiles([assignments(base), assignments(local)])).toEqual(
+      assignments({ A: "1", B: "new", C: "x=y" }),
+    );
+  });
+
+  test("an empty map inherits assignments, while explicit replacement and reset discard them", () => {
+    const base = assignments(["A=1"]);
+    expect(mergeLandofiles([base, assignments({})])).toEqual(assignments({ A: "1" }));
+    expect(mergeLandofiles([base, assignments([])])).toEqual(assignments([]));
+    expect(mergeLandofiles([base, assignments(override(["B=2"]))])).toEqual(assignments(["B=2"]));
+    expect(mergeLandofiles([base, assignments({ A: reset() })])).toEqual(assignments({}));
+  });
+
   test("replaces tooling cmds when a local layer overrides one of several services", () => {
     // Given inherited steps targeting different services.
     const base = {

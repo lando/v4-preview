@@ -48,7 +48,13 @@ const delta = (left: unknown, right: unknown, path: ReadonlyArray<string | numbe
         : changes
       : override(right);
   }
-  if (rule.replacesRecord || !isPlainRecord(left) || !isPlainRecord(right)) return right;
+  if (rule.replacesRecord) return right;
+  if (!isPlainRecord(left) || !isPlainRecord(right)) {
+    // A legacy replacement may now inherit names through a list/map merge.
+    if (rule.descriptor.kind === "assignments")
+      return equal(mergeValues(LandofileShape, left, right, path), right, path) ? right : override(right);
+    return right;
+  }
   const fragment: Record<string, unknown> = {};
   for (const key of Object.keys(left).sort()) if (!Object.hasOwn(right, key)) fragment[key] = reset();
   for (const key of orderedKeys(right, path)) {

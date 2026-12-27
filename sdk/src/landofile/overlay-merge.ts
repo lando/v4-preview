@@ -2,6 +2,7 @@ import type { Schema } from "effect";
 import { LandofileShape } from "../schema/landofile.ts";
 import { resolveLayerMergeRule } from "./layer-merge-rules.ts";
 import { isLandofileOverride, isLandofileReset } from "./merge-directives.ts";
+import { normalizeAssignmentList } from "./normalize-environment-sites.ts";
 import type { ValueOrigins, ValueWithOrigins } from "./overlay-origins.ts";
 import { isPlainRecord } from "./record.ts";
 
@@ -77,6 +78,17 @@ class OverlayMerge<Source> {
     const rule = resolveLayerMergeRule(this.root, path);
     if ((Array.isArray(right.value) && right.value.length === 0) || rule.replacesRecord)
       return this.materialize(right);
+    if (rule.descriptor.kind === "assignments" && (Array.isArray(left.value) || Array.isArray(right.value))) {
+      const { syntax } = rule.descriptor;
+      const project = (node: ValueWithOrigins<Source>) => {
+        if (!Array.isArray(node.value)) return isPlainRecord(node.value) ? node : undefined;
+        const { normalized, invalid } = normalizeAssignmentList(node.value, node.origins, syntax);
+        return invalid.length === 0 ? normalized : undefined;
+      };
+      const base = project(left);
+      const overlay = project(right);
+      if (base && overlay) return this.merge(base, overlay, path);
+    }
     if (rule.descriptor.kind === "keyed") {
       const project = (node: ValueWithOrigins<Source>) => {
         const values = rule.entries(node.value);
