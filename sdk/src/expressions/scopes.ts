@@ -1,6 +1,7 @@
-import { type ExpressionAnalysis, analyzeExpression, isTemplate } from "./analysis.ts";
+import { type ExpressionAnalysis, analyzeExpression } from "./analysis.ts";
 import type { ExpressionNode, ExpressionTemplate, PathSegment } from "./ast.ts";
 import { PURE_EXPRESSION_HELPER_NAMES } from "./evaluator.ts";
+import { visitReads } from "./reads.ts";
 
 const readsOnly = (
   analysis: ExpressionAnalysis,
@@ -110,50 +111,6 @@ export const expressionScopeMemberPaths = (
     if (member !== undefined) paths.push([member, staticSegment(segments[1])]);
     else analyzable = false;
   };
-  const visit = (node: ExpressionNode): void => {
-    switch (node.kind) {
-      case "Literal":
-        return;
-      case "Path":
-        visitPath(node.head, node.segments);
-        for (const segment of node.segments) if (segment.type === "dynamic") visit(segment.expr);
-        return;
-      case "Access":
-        if (node.target.kind === "Path" && node.target.head === scope) {
-          visitPath(scope, [...node.target.segments, ...node.segments]);
-          for (const segment of node.target.segments) if (segment.type === "dynamic") visit(segment.expr);
-        } else {
-          visit(node.target);
-        }
-        for (const segment of node.segments) if (segment.type === "dynamic") visit(segment.expr);
-        return;
-      case "ArrayLiteral":
-        for (const element of node.elements) visit(element);
-        return;
-      case "ObjectLiteral":
-        for (const entry of node.entries) visit(entry.value);
-        return;
-      case "Conditional":
-        visit(node.test);
-        visit(node.consequent);
-        visit(node.alternate);
-        return;
-      case "Call":
-        for (const [index, argument] of node.args.entries()) {
-          // Only a direct lookup can pass a missing value to default; nested calls resolve their inputs.
-          if (reads === "required" && node.callee === "default" && index === 0 && argument.kind === "Path") {
-            for (const segment of argument.segments) if (segment.type === "dynamic") visit(segment.expr);
-          } else visit(argument);
-        }
-        return;
-    }
-  };
-  if (isTemplate(ast)) {
-    for (const segment of ast.segments) {
-      if (segment.kind === "InterpolationSegment") visit(segment.expression);
-    }
-  } else {
-    visit(ast);
-  }
+  visitReads(ast, { path: visitPath, requiredOnly: reads === "required" });
   return { paths, analyzable };
 };

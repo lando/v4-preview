@@ -61,7 +61,11 @@ export type LandofileExpressionEvaluationError =
   | LandofileLoadOutsideRootError;
 
 type ResolvedValue = unknown;
-type Helper = (args: ReadonlyArray<ResolvedValue>, state: EvaluationState) => ResolvedValue;
+type Helper = (
+  args: ReadonlyArray<ResolvedValue>,
+  state: EvaluationState,
+  nodes?: readonly ExpressionNode[],
+) => ResolvedValue;
 
 type MissingRead = {
   readonly value: typeof MISSING | undefined;
@@ -601,28 +605,39 @@ const evaluateCall = (
 
   const args = nodes.map((node) => resolveNode(node, state));
   if (callee !== "concat" && callee !== "url.encodeComponent") argumentsHaveBindings(args);
-  const result = helper(args, state);
+  const result = helper(args, state, nodes);
   if (callee !== "concat" && callee !== "url.encodeComponent" && containsReservedBinding(result))
     throw bindingExpressionError("Helper results cannot construct reserved binding tags.", state.options);
   return result;
 };
 
+// Only an authored helper name is safe to quote in a diagnostic.
+interface HelperTarget {
+  readonly name: string;
+  readonly diagnostic: string;
+}
+
+const helperTarget = (name: string, node: ExpressionNode | undefined): HelperTarget => ({
+  name,
+  diagnostic: node?.kind === "Literal" ? name : "<computed>",
+});
+
 const callHelperByName = (
-  helperName: string,
+  target: HelperTarget,
   args: ReadonlyArray<ResolvedValue>,
   state: EvaluationState,
 ): ResolvedValue => {
-  if (state.budget !== undefined) return checkCollections(callHelperValue(helperName, args, state), state);
-  return callHelperValue(helperName, args, state);
+  const value = callHelperValue(target, args, state);
+  return state.budget === undefined ? value : checkCollections(value, state);
 };
 
 const callHelperValue = (
-  helperName: string,
+  { name: helperName, diagnostic }: HelperTarget,
   args: ReadonlyArray<ResolvedValue>,
   state: EvaluationState,
 ): ResolvedValue => {
   if (args.some(containsReservedBinding))
-    throw bindingExpressionError(`Helper "${helperName}" cannot consume a binding.`, state.options);
+    throw bindingExpressionError(`Helper "${diagnostic}" cannot consume a binding.`, state.options);
   const overrides = state.options.helperOverrides;
   const override = overrides?.[helperName];
   if (override !== undefined && overrides !== undefined && Object.hasOwn(overrides, helperName)) {
@@ -632,14 +647,14 @@ const callHelperValue = (
     );
   }
   if (helperName === "fs" || helperName.startsWith("fs.") || FORBIDDEN_HELPERS.has(helperName)) {
-    throw forbiddenError(helperName, state.options);
+    throw forbiddenError(diagnostic, state.options);
   }
   if (UNSUPPORTED_DECODERS.has(helperName)) {
-    throw unsupportedDecoderError(helperName, state.options);
+    throw unsupportedDecoderError(diagnostic, state.options);
   }
   const helper = HELPERS[helperName];
   if (helper === undefined) {
-    throw evalError(`Unknown expression helper "${helperName}".`, state.options);
+    throw evalError(`Unknown expression helper "${diagnostic}".`, state.options);
   }
   const result = helper(args, state);
   if (containsReservedBinding(result))
@@ -1181,15 +1196,18 @@ const HELPERS: Record<string, Helper> = {
     assertArgCount("default", args, state, 2);
     return isUnavailable(args[0], state) ? requireResolved(args[1], state) : args[0];
   },
-  required: (args, state) => {
+  required: (args, state, nodes) => {
     assertArgCount("required", args, state, 1, 2);
     const value = args[0];
     const unavailable = isUnavailable(value, state);
-    if (unavailable && args.length === 1) throw missingError(value, state);
     if (unavailable || value === null || value === "") {
-      const message =
-        args.length === 2 ? asString("required", args[1], state) : "Required expression value is missing.";
-      throw evalError(message, state.options);
+      // Computed text can contain plain secrets from a caller-supplied context.
+      if (args.length === 2) {
+        const message = asString("required", args[1], state);
+        if (nodes?.[1]?.kind === "Literal") throw evalError(message, state.options);
+      }
+      if (unavailable) throw missingError(value, state);
+      throw evalError("Required expression value is missing.", state.options);
     }
     return requireResolved(value, state);
   },
@@ -1404,23 +1422,23 @@ const HELPERS: Record<string, Helper> = {
     }
     return output;
   },
-  map: (args, state) => {
+  map: (args, state, nodes) => {
     assertArgCount("map", args, state, 2);
     const values = asArray("map", args[0], state);
-    const helperName = asString("map", args[1], state);
+    const target = helperTarget(asString("map", args[1], state), nodes?.[1]);
     // Expressions have no lambda node, so map/filter accept a helper-name string.
     return values.map((value) => {
       if (state.budget !== undefined) countSteps(state);
-      return requireResolved(callHelperByName(helperName, [value], state), state);
+      return requireResolved(callHelperByName(target, [value], state), state);
     });
   },
-  filter: (args, state) => {
+  filter: (args, state, nodes) => {
     assertArgCount("filter", args, state, 2);
     const values = asArray("filter", args[0], state);
-    const helperName = asString("filter", args[1], state);
+    const target = helperTarget(asString("filter", args[1], state), nodes?.[1]);
     return values.filter((value) => {
       if (state.budget !== undefined) countSteps(state);
-      return isTruthy(requireResolved(callHelperByName(helperName, [value], state), state));
+      return isTruthy(requireResolved(callHelperByName(target, [value], state), state));
     });
   },
   json: (args, state) => {

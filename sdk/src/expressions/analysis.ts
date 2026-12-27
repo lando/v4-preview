@@ -1,5 +1,6 @@
 import { Schema } from "effect";
-import type { ExpressionNode, ExpressionTemplate, PathSegment, ShellParamSegment } from "./ast.ts";
+import type { ExpressionNode, ExpressionTemplate, ShellParamSegment } from "./ast.ts";
+import { visitReads } from "./reads.ts";
 
 export const ExpressionValueKind = Schema.Literals([
   "string",
@@ -46,92 +47,79 @@ const helperKinds: ReadonlyMap<string, ExpressionValueKind> = new Map([
   ...["number", "length", "semver.compare"].map((name) => [name, "number"] as const),
 ]);
 
-const agree = (
-  left: ExpressionValueKind | undefined,
-  right: ExpressionValueKind | undefined,
-): ExpressionValueKind => (left === right ? (left ?? "unknown") : "unknown");
-
-interface Accumulator {
-  readonly scopes: Set<string>;
-  readonly callees: Set<string>;
-  dispatchKnown: boolean;
-}
-
-const visitSegments = (segments: ReadonlyArray<PathSegment>, into: Accumulator): void => {
-  for (const segment of segments) if (segment.type === "dynamic") visitNode(segment.expr, into);
-};
-
-const visitNode = (node: ExpressionNode, into: Accumulator): ExpressionValueKind => {
-  switch (node.kind) {
-    case "Literal": {
-      if (node.value === null) return "unknown";
-      const kind = typeof node.value;
-      return kind === "string" || kind === "number" || kind === "boolean" ? kind : "object";
-    }
-    case "ArrayLiteral":
-      for (const element of node.elements) visitNode(element, into);
-      return "array";
-    case "ObjectLiteral":
-      for (const entry of node.entries) visitNode(entry.value, into);
-      return "object";
-    case "Path":
-      into.scopes.add(node.head);
-      visitSegments(node.segments, into);
-      return "unknown";
-    case "Access":
-      visitNode(node.target, into);
-      visitSegments(node.segments, into);
-      return "unknown";
-    case "Conditional":
-      // Evaluation is lazy, but analysis unions every branch so the reads cannot
-      // change with runtime values or hide a helper in the branch not taken.
-      visitNode(node.test, into);
-      return agree(visitNode(node.consequent, into), visitNode(node.alternate, into));
-    case "Call": {
-      into.callees.add(node.callee);
-      const args = node.args.map((argument) => visitNode(argument, into));
-      if (node.callee === "map" || node.callee === "filter") {
-        // These dispatch to the helper their second argument names.
-        const target = node.args[1];
-        if (target?.kind === "Literal" && typeof target.value === "string") into.callees.add(target.value);
-        else into.dispatchKnown = false;
+// Only branches and value-selecting helpers need their children's kinds.
+// Their result is known exactly when every possible result has the same kind.
+const resultKind = (root: ExpressionNode): ExpressionValueKind => {
+  const pending = [root];
+  let result: ExpressionValueKind | undefined;
+  while (pending.length > 0) {
+    const node = pending.pop();
+    if (node === undefined) break;
+    let kind: ExpressionValueKind;
+    switch (node.kind) {
+      case "Literal": {
+        const type = typeof node.value;
+        kind = type === "string" || type === "number" || type === "boolean" ? type : "unknown";
+        break;
       }
-      if (node.callee === "default" || node.callee === "and" || node.callee === "or")
-        return agree(args[0], args[1]);
-      return node.callee.startsWith("path.") ? "string" : (helperKinds.get(node.callee) ?? "unknown");
+      case "ArrayLiteral":
+        kind = "array";
+        break;
+      case "ObjectLiteral":
+        kind = "object";
+        break;
+      case "Path":
+      case "Access":
+        return "unknown";
+      case "Conditional":
+        pending.push(node.consequent, node.alternate);
+        continue;
+      case "Call":
+        if (node.callee === "default" || node.callee === "and" || node.callee === "or") {
+          const [left, right] = node.args;
+          if (!left || !right) return "unknown";
+          pending.push(left, right);
+          continue;
+        }
+        kind = node.callee.startsWith("path.") ? "string" : (helperKinds.get(node.callee) ?? "unknown");
+        break;
     }
+    if (result !== undefined && result !== kind) return "unknown";
+    result = kind;
   }
+  return result ?? "unknown";
 };
-
-export const isTemplate = (ast: ExpressionTemplate | ExpressionNode): ast is ExpressionTemplate =>
-  "whole" in ast;
 
 export const analyzeExpression = (ast: ExpressionTemplate | ExpressionNode): ExpressionAnalysis => {
-  const into: Accumulator = { scopes: new Set(), callees: new Set(), dispatchKnown: true };
-  if (!isTemplate(ast)) {
-    const kind = visitNode(ast, into);
-    return { ...into, shellParameters: [], secretReferences: [], kind };
-  }
+  const scopes = new Set<string>();
+  const callees = new Set<string>();
+  let dispatchKnown = true;
+  visitReads(ast, {
+    path: (head) => scopes.add(head),
+    call: (node) => callees.add(node.callee),
+    afterCall(node) {
+      if (node.callee !== "map" && node.callee !== "filter") return;
+      const target = node.args[1];
+      if (target?.kind === "Literal" && typeof target.value === "string") callees.add(target.value);
+      else dispatchKnown = false;
+    },
+  });
   const shellParameters: ShellParamSegment[] = [];
   const secretReferences: string[] = [];
-  let kind: ExpressionValueKind = "unknown";
-  for (const segment of ast.segments) {
-    switch (segment.kind) {
-      case "InterpolationSegment":
-        kind = visitNode(segment.expression, into);
-        break;
-      case "ShellParamSegment":
-        shellParameters.push(segment);
-        break;
-      case "SecretRefSegment":
-        secretReferences.push(segment.name);
-        break;
-      case "LiteralSegment":
-      case "CommentSegment":
-        break;
-      default:
-        segment satisfies never;
+  let last: ExpressionNode | undefined;
+  if ("whole" in ast) {
+    for (const segment of ast.segments) {
+      if (segment.kind === "InterpolationSegment") last = segment.expression;
+      if (segment.kind === "ShellParamSegment") shellParameters.push(segment);
+      if (segment.kind === "SecretRefSegment") secretReferences.push(segment.name);
     }
-  }
-  return { ...into, shellParameters, secretReferences, kind };
+  } else last = ast;
+  return {
+    scopes,
+    callees,
+    dispatchKnown,
+    shellParameters,
+    secretReferences,
+    kind: last ? resultKind(last) : "unknown",
+  };
 };
