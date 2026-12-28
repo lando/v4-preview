@@ -5,8 +5,8 @@ import { podmanEngineIdentity } from "./engine-identity.ts";
 import {
   type SnapshotEngine,
   deleteSnapshotImage,
-  fullId,
   inspectSnapshotImage,
+  requestImageId,
   verificationFailure,
 } from "./snapshot-image-store.ts";
 
@@ -26,7 +26,7 @@ export const restoreSnapshotImage = Effect.fnUntraced(function* (
         "The saved snapshot image is missing from the local engine.",
       ),
     );
-  return fullId(digest);
+  return requestImageId(digest);
 });
 
 export const removeSnapshotImage = Effect.fnUntraced(function* (

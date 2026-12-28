@@ -736,7 +736,7 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
             Schema.Struct({ Labels: Schema.Record(Schema.String, Schema.String) }),
           )(request.body);
           const id = sha256Hex(JSON.stringify({ labels, snapshotCount }));
-          snapshots.set(`sha256:${id}`, {
+          snapshots.set(id, {
             tag: `${repo}:${tag}`,
             labels,
             files: new Uint8Array(volumes.get(volume ?? "") ?? new Uint8Array()),
@@ -750,13 +750,15 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
           request.method === "GET"
         ) {
           const ref = decodeURIComponent(request.path.slice("/images/".length, -"/json".length));
-          const match = [...snapshots].find(([id, image]) => id === ref || image.tag === ref);
+          const match = [...snapshots].find(
+            ([id, image]) => id === ref || `sha256:${id}` === ref || image.tag === ref,
+          );
           if (!match) return { status: 404, body: "{}" };
           const [id, payload] = match;
           return {
             status: 200,
             body: JSON.stringify({
-              Id: id,
+              Id: `sha256:${id}`,
               RepoTags: [payload.tag],
               Config: { Labels: payload.labels },
               Size: payload.files.byteLength + payload.archives.byteLength,

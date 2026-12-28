@@ -49,14 +49,20 @@ export class FakeAssets {
   }
 
   image(ref: string) {
-    return this.images.get(ref) ?? [...this.images.values()].find((image) => image.Id === ref);
+    const local =
+      this.images.get(ref) ??
+      [...this.images.values()].find((image) => image.Id === ref || image.Id === `sha256:${ref}`);
+    // Podman compat normalizes an unresolved sha256:<hex> like a short repository:tag.
+    return local ?? (ref.startsWith("sha256:") ? this.images.get(`docker.io/library/${ref}`) : undefined);
   }
 
   removeImage(ref: string) {
     const image = this.image(ref);
+    if (!image && /^[0-9a-f]{64}$/u.test(ref)) return json(500, { message: "invalid repository name" });
     if (!image) return missing(ref);
-    for (const [key, candidate] of this.images)
-      if (key === ref || candidate.Id === ref) this.images.delete(key);
+    if (image.Id === ref || image.Id === `sha256:${ref}`) {
+      for (const [key, candidate] of this.images) if (candidate.Id === image.Id) this.images.delete(key);
+    } else if (!this.images.delete(ref)) this.images.delete(`docker.io/library/${ref}`);
     return json(200, [{ Deleted: image.Id }]);
   }
 

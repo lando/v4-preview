@@ -113,7 +113,7 @@ describe("snapshot artifact removal", () => {
       api: engine.api,
     });
     await Effect.runPromise(Effect.scoped(plane.removeVolumeSnapshot(removableSnapshot)));
-    expect(requests).toEqual([`DELETE /images/${encodeURIComponent(snapshotDigest)}?noprune=true`]);
+    expect(requests).toEqual([`DELETE /images/${snapshotDigest.slice(7)}?noprune=true`]);
   });
 
   test("native removal fails tagged on an image in use", async () => {
@@ -451,7 +451,7 @@ describe("provider data plane", () => {
         throw new Error("Expected a committed image and failed inspection");
       expect(
         engine.requests.filter(({ operation }) => operation === "image.delete").map(({ path }) => path),
-      ).toEqual([`/images/${encodeURIComponent(committedId)}?noprune=true`]);
+      ).toEqual([`/images/${committedId.slice(7)}?noprune=true`]);
       const outcome = failureOutcomeFromCause(result.cause);
       expect(outcome.error).toMatchObject({
         _tag: "VolumeOperationError",

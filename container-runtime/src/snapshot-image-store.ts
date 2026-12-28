@@ -21,8 +21,10 @@ export const SnapshotImageId = Schema.String.check(Schema.isPattern(/^(?:sha256:
 export type SnapshotImageId = typeof SnapshotImageId.Type;
 const ImageSize = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0));
 const Labels = Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.String)));
-export const fullId = (id: SnapshotImageId) => (id.startsWith("sha256:") ? id : `sha256:${id}`);
-const imagePath = (id: SnapshotImageId) => `/images/${encodeURIComponent(fullId(id))}` as const;
+// Podman compat can normalize a missing sha256:<hex> to docker.io/library/sha256:<hex>.
+// A bare 64-hex ID cannot be a repository name.
+export const requestImageId = (id: SnapshotImageId) => id.replace(/^sha256:/u, "");
+export const catalogImageId = (id: SnapshotImageId) => `sha256:${requestImageId(id)}`;
 
 const SnapshotImage = Schema.fromJsonString(
   Schema.Struct({
@@ -95,7 +97,10 @@ const requireMissingImage = Effect.fnUntraced(function* (
   operation: SnapshotOperation | SnapshotWrite,
 ) {
   if (!engine.api.request) return yield* Effect.fail(verificationFailure(engine, operation));
-  const response = yield* engine.api.request({ method: "GET", path: `${imagePath(digest)}/json` });
+  const response = yield* engine.api.request({
+    method: "GET",
+    path: `/images/${encodeURIComponent(catalogImageId(digest))}/json`,
+  });
   if (response.status !== 404)
     return yield* Effect.fail(
       verificationFailure(
@@ -146,7 +151,10 @@ export const deleteSnapshotImage = Effect.fnUntraced(function* (
 ) {
   const request = engine.api.request;
   if (!request) return yield* Effect.fail(verificationFailure(engine, operation));
-  const response = yield* request({ method: "DELETE", path: `${imagePath(image.digest)}?noprune=true` });
+  const response = yield* request({
+    method: "DELETE",
+    path: `/images/${requestImageId(image.digest)}?noprune=true`,
+  });
   if (response.status === 404) {
     // A raced 404 is not proof that the name and its recorded image have both disappeared.
     if (yield* readSnapshotImage(engine, image.id, operation))
@@ -193,7 +201,7 @@ export const listNativeSnapshots = Effect.fn("ProviderDataPlane.listVolumeSnapsh
       ref: {
         provider: options.providerId,
         id: labels[SNAPSHOT_ID_LABEL] ?? tag.slice(nativeSnapshotRepo.length + 1),
-        digest: fullId(image.Id),
+        digest: catalogImageId(image.Id),
         sizeBytes: image.Size,
         format: "native",
       },

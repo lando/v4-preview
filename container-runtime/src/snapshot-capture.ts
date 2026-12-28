@@ -17,8 +17,8 @@ import {
 import {
   type SnapshotEngine,
   SnapshotImageId,
+  catalogImageId,
   deleteSnapshotImage,
-  fullId,
   nativeSnapshotRepo,
   nativeSnapshotTag,
   readSnapshotImage,
@@ -87,7 +87,7 @@ export const captureSnapshotImage = Effect.fnUntraced(function* (
     return {
       provider: providerId,
       id,
-      digest: fullId(receipt),
+      digest: catalogImageId(receipt),
       sizeBytes: image.sizeBytes,
       format: "native" as const,
     };

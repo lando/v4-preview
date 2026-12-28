@@ -47,7 +47,7 @@ test.each([false, true])(
     engine.observers.set("container.create", () => engine.assets.images.set(tag, replacement));
     await Effect.runPromise(Effect.scoped(planeFor(engine, pulled).restoreVolume({ ...restore, overwrite })));
     expect(engine.containers.history[0]?.imageId).toBe(original.Id);
-    expect(engine.containers.history[0]?.config.Image).toBe(original.Id);
+    expect(engine.containers.history[0]?.config.Image).toBe(original.Id.slice(7));
     expect(pulled).toEqual(overwrite ? [dataHelperImage.ref] : []);
     expect(engine.requests.filter(({ operation }) => operation === "image.pull")).toEqual([]);
   },
@@ -57,6 +57,7 @@ test("a local image that vanishes at container create cannot fall back to a repl
   const engine = restoreEngine();
   const pulled: string[] = [];
   engine.assets.images.set(tag, original);
+  engine.assets.images.set(`docker.io/library/${original.Id}`, replacement);
   engine.observers.set("container.create", () => engine.assets.images.set(tag, replacement));
   const result = await Effect.runPromise(
     Effect.scoped(planeFor(engine, pulled).restoreVolume(restore)).pipe(Effect.result),
@@ -66,6 +67,32 @@ test("a local image that vanishes at container create cannot fall back to a repl
   expect(pulled).toEqual([dataHelperImage.ref]);
   expect(engine.requests.some(({ operation }) => operation === "image.pull")).toBe(false);
 });
+
+test.each(["removal", "rollback"])(
+  "a vanished ID never deletes a similarly named local tag during %s",
+  async (operation) => {
+    const engine = new FakeEngine();
+    engine.assets.images.set(tag, original);
+    let unrelated: string | undefined;
+    engine.observers.set("image.delete", () => {
+      const saved = engine.assets.images.get(tag);
+      if (!saved) throw new Error("Expected the saved image before deletion");
+      unrelated = `docker.io/library/${saved.Id}`;
+      engine.assets.images.delete(tag);
+      engine.assets.images.set(unrelated, { ...replacement, RepoTags: [unrelated] });
+    });
+    const plane = planeFor(engine);
+    if (operation === "rollback") engine.fail("image.inspect", { status: 500, body: "" });
+    const action =
+      operation === "rollback"
+        ? plane.snapshotVolume(capture).pipe(Effect.asVoid)
+        : plane.removeVolumeSnapshot(snapshot);
+    const result = await Effect.runPromise(Effect.scoped(action).pipe(Effect.result));
+    expect(result._tag).toBe("Failure");
+    if (!unrelated) throw new Error("Deletion was not attempted");
+    expect(engine.assets.images.get(unrelated)?.Id).toBe(replacement.Id);
+  },
+);
 
 test.each([
   { reason: "retagged", image: replacement },
