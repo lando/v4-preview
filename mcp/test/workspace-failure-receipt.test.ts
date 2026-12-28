@@ -31,25 +31,26 @@ const receipt = {
   ],
 } as const satisfies WorkspaceReceipt;
 
+const workspace = {
+  workspaceId: "fix-cart",
+  name: "fix-cart",
+  project: "store",
+  machine: "local",
+  state: "partial",
+  commit: "a".repeat(40),
+  expired: false,
+  fresh: false,
+  directory: "/host/worktrees/fix-cart",
+} as const;
+
 test.each(["annotation", "diagnostic", "both"] as const)(
   "MCP dispatch exposes recovery choices from %s without the host worktree directory",
   async (source) => {
-    const directory = "/host/worktrees/fix-cart";
     const secret = "private-workspace-token";
     const workspaceReceipt = {
       ...receipt,
       warnings: [`Reconciliation failed for ${secret}`],
-      workspace: {
-        workspaceId: "fix-cart",
-        name: "fix-cart",
-        project: "store",
-        machine: "local",
-        state: "partial",
-        commit: "a".repeat(40),
-        expired: false,
-        fresh: false,
-        directory,
-      },
+      workspace,
     } satisfies WorkspaceReceipt;
     const detail = { machineHint: "local" };
     const diagnostic = new WorkspaceUncertainError({
@@ -102,7 +103,7 @@ test.each(["annotation", "diagnostic", "both"] as const)(
         },
       },
     });
-    expect(result.text).not.toContain(directory);
+    expect(result.text).not.toContain(workspace.directory);
   },
 );
 
@@ -128,18 +129,71 @@ test("MCP preserves non-workspace diagnostic receipts", () => {
   expect(envelope.error?.context).toEqual({ receipt: otherReceipt });
 });
 
-test.each(["annotation", "nested field"] as const)(
+test.each([
+  "invalid delivery",
+  "missing next",
+  "workspace-only diagnostic",
+  "nested cause",
+  "grouped failure",
+] as const)("MCP rejects a malformed diagnostic workspace receipt with %s", (malformation) => {
+  const { next: _next, ...incomplete } = receipt;
+  const malformed =
+    malformation === "invalid delivery"
+      ? { ...receipt, workspace, delivery: "invalid" }
+      : malformation === "missing next"
+        ? { ...incomplete, workspace }
+        : { workspace: { directory: workspace.directory } };
+  const error = {
+    _tag:
+      malformation === "invalid delivery" || malformation === "missing next"
+        ? "StartError"
+        : "WorkspaceUncertainError",
+    message: "Start failed.",
+    context: { receipt: malformed },
+  };
+  const result = Effect.runSync(
+    Effect.result(
+      inspectMcpCommandOutcome({
+        _tag: "failure",
+        error:
+          malformation === "nested cause"
+            ? { _tag: "WrapperError", message: "Failed.", cause: error }
+            : malformation === "grouped failure"
+              ? { _tag: "GroupError", message: "Failed.", failures: [error] }
+              : error,
+        additionalErrors: [],
+      }),
+    ),
+  );
+
+  expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "McpTransportError" } });
+  expect(JSON.stringify(result)).not.toContain(workspace.directory);
+});
+
+test.each(["annotation", "annotated field", "diagnostic field"] as const)(
   "MCP rejects a receipt %s accessor without invoking it",
   (location) => {
     let calls = 0;
-    const outcome = {
-      _tag: "failure" as const,
-      error: "start failed",
-      additionalErrors: [],
-      workspaceReceipt: { ...receipt },
-    };
+    const withAccessor = { ...receipt };
+    const outcome =
+      location === "diagnostic field"
+        ? {
+            _tag: "failure" as const,
+            error: {
+              _tag: "WorkspaceUncertainError",
+              message: "Start failed.",
+              context: { receipt: withAccessor },
+            },
+            additionalErrors: [],
+          }
+        : {
+            _tag: "failure" as const,
+            error: "start failed",
+            additionalErrors: [],
+            workspaceReceipt: withAccessor,
+          };
     Object.defineProperty(
-      location === "annotation" ? outcome : outcome.workspaceReceipt,
+      location === "annotation" ? outcome : withAccessor,
       location === "annotation" ? "workspaceReceipt" : "warnings",
       {
         enumerable: true,

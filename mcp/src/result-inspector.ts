@@ -51,10 +51,11 @@ const ownString = (value: object, key: string): string | undefined => {
   return typeof descriptor.value === "string" && descriptor.value.length > 0 ? descriptor.value : undefined;
 };
 
-const inspectWorkspaceReceipt = (value: unknown): WorkspaceReceipt | undefined => {
-  const inspected = new BoundedDataInspector("MCP command failure").inspect(value);
+const inspectWorkspaceReceipt = (value: unknown): WorkspaceReceipt => {
+  const context = "MCP command failure";
+  const inspected = new BoundedDataInspector(context).inspect(value);
   const decoded = Schema.decodeUnknownResult(WorkspaceReceipt)(inspected);
-  if (Result.isFailure(decoded)) return undefined;
+  if (Result.isFailure(decoded)) throw inspectionFailure(context);
   const receipt = decoded.success;
   if (receipt.workspace === undefined) return receipt;
   // Only the native CLI on the hosting machine may disclose this directory.
@@ -62,27 +63,59 @@ const inspectWorkspaceReceipt = (value: unknown): WorkspaceReceipt | undefined =
   return { ...receipt, workspace };
 };
 
-const projectFailure = (error: unknown): object => {
+const resemblesWorkspaceReceipt = (receipt: unknown): boolean => {
+  if (receipt === null || typeof receipt !== "object" || isRuntimeProxy(receipt)) return false;
+  if (["requestId", "workspaceId", "method", "delivery", "next"].every((key) => Object.hasOwn(receipt, key)))
+    return true;
+  const workspace: unknown = Object.getOwnPropertyDescriptor(receipt, "workspace")?.value;
+  return (
+    workspace !== null &&
+    typeof workspace === "object" &&
+    !isRuntimeProxy(workspace) &&
+    Object.hasOwn(workspace, "directory") &&
+    (Object.hasOwn(receipt, "workspaceId") || Object.hasOwn(workspace, "workspaceId"))
+  );
+};
+
+const inspectDiagnosticReceipt = (error: object): WorkspaceReceipt | undefined => {
+  const context: unknown = Object.getOwnPropertyDescriptor(error, "context")?.value;
+  if (context === null || typeof context !== "object" || isRuntimeProxy(context)) return undefined;
+  const receipt = Object.getOwnPropertyDescriptor(context, "receipt");
+  // Workspace errors own this key; other errors may carry a workspace receipt or unrelated data.
+  if (
+    receipt === undefined ||
+    !(/^Workspace.*Error$/u.test(ownString(error, "_tag") ?? "") || resemblesWorkspaceReceipt(receipt.value))
+  )
+    return undefined;
+  return inspectWorkspaceReceipt(receipt.value);
+};
+
+const projectDiagnosticReceipts = (diagnostic: unknown, workspaceReceipt?: WorkspaceReceipt): unknown => {
+  if (diagnostic === null || typeof diagnostic !== "object") return diagnostic;
+  // The SDK projection already bounded and normalized the nested diagnostics.
+  const cause: unknown = Object.getOwnPropertyDescriptor(diagnostic, "cause")?.value;
+  const failures: unknown = Object.getOwnPropertyDescriptor(diagnostic, "failures")?.value;
+  const context: unknown = Object.getOwnPropertyDescriptor(diagnostic, "context")?.value;
+  const receipt = workspaceReceipt ?? inspectDiagnosticReceipt(diagnostic);
+  return {
+    ...diagnostic,
+    ...(receipt !== undefined && context !== null && typeof context === "object"
+      ? { context: { ...context, receipt } }
+      : {}),
+    ...(cause === undefined ? {} : { cause: projectDiagnosticReceipts(cause) }),
+    ...(Array.isArray(failures)
+      ? { failures: failures.map((failure: unknown) => projectDiagnosticReceipts(failure)) }
+      : {}),
+  };
+};
+
+const projectFailure = (error: unknown): unknown => {
   if (error === null || typeof error !== "object") return taggedErrorJson(error);
   if (isRuntimeProxy(error)) throw inspectionFailure("MCP command failure");
   for (const field of ["_tag", "message", "remediation", "reason"]) ownString(error, field);
-
-  const context: unknown = Object.getOwnPropertyDescriptor(error, "context")?.value;
-  if (context === null || typeof context !== "object" || isRuntimeProxy(context))
-    return taggedErrorJson(error);
-  const receipt: unknown = Object.getOwnPropertyDescriptor(context, "receipt")?.value;
-  // Other diagnostics can use this key for unrelated data. Inspect only workspace receipt candidates.
-  const workspaceReceipt =
-    receipt !== null &&
-    typeof receipt === "object" &&
-    !isRuntimeProxy(receipt) &&
-    ["requestId", "workspaceId", "method", "delivery", "next"].every((key) => Object.hasOwn(receipt, key))
-      ? inspectWorkspaceReceipt(receipt)
-      : undefined;
-  const diagnostic = taggedErrorJson(error);
-  return workspaceReceipt !== undefined && diagnostic.context === context
-    ? { ...diagnostic, context: { ...context, receipt: workspaceReceipt } }
-    : diagnostic;
+  // Inspect the raw receipt before the SDK can omit it as unsafe.
+  const receipt = inspectDiagnosticReceipt(error);
+  return projectDiagnosticReceipts(taggedErrorJson(error), receipt);
 };
 
 const inspectAdditionalFailures = (
@@ -118,9 +151,7 @@ const inspectAnnotatedReceipt = (outcome: ProjectedFailure): WorkspaceReceipt | 
   const context = "MCP command failure";
   if (!("value" in descriptor)) throw inspectionFailure(context);
   if (descriptor.value === undefined) return undefined;
-  const receipt = inspectWorkspaceReceipt(descriptor.value);
-  if (receipt === undefined) throw inspectionFailure(context);
-  return receipt;
+  return inspectWorkspaceReceipt(descriptor.value);
 };
 
 export const inspectMcpCommandOutcome = (
