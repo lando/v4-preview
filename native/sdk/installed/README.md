@@ -64,3 +64,67 @@ bytes. Ambiguous, malformed or unsupported evidence refuses the snapshot.
 The reference can skip individual bad records. Rich descriptors, aliases,
 hidden/deprecated claims, runtime inputs, localized ordering, terminal help,
 non-Bash protocols and non-Linux platforms remain unqualified.
+
+## Single-request SDK to discovery bridge
+
+The separate bridge exercises the discovery owner's pure command and cursor
+functions. The narrow display adapter above continues to refuse hidden and
+aliased output. Both use the same selection code. This fixture has one
+synthetic app, default alias policy, no disabled names and no cached inputs.
+It does not establish production source completeness.
+
+1. Stage `native/discovery` from public `8b77c316cd12a02a2ad35181e7e8dacb97ea6ed5`
+   in a disposable directory. Apply only the commands.blood and cursor.blood
+   hunks of the discovery owner's `8ec033f2..1ff622ff` review diff. The resulting
+   Git blobs are `94451651e93b48a0d9360acd55017d6a2932780d` and
+   `a2a1b8afb7592276c7d9aff1d956509cce3b96d5`. These changes are a separate
+   unpublished dependency. The current SDK checkout alone lacks those functions.
+2. From native/sdk run the following with that local diff, the pinned reference
+   source and its compiled binary. The harness checks all five discovery inputs
+   by SHA-256 before compiling. It stages only the types and pure helpers from
+   index.blood and main.blood. No filesystem capability is granted.
+
+```sh
+stage=$(mktemp -d)
+git -C ../.. archive 8b77c316cd12a02a2ad35181e7e8dacb97ea6ed5 native/discovery | tar -x -C "$stage"
+git -C "$stage" apply --include=native/discovery/commands.blood --include=native/discovery/cursor.blood "$absolute_review_diff"
+python3 -B installed/bridge.py "$stage/native/discovery" "$reference_source" "$reference_binary"
+```
+
+### Exact conversion
+
+The fixture host fixes its root independently at build time. The driver
+creates all three registries at known paths and provides their exact bytes.
+Every request must match all three expected roots. Missing observations,
+wrong roots, duplicate scopes, invalid declarations and more than 512 selected
+commands refuse the request. A checked empty registry is explicit. The driver
+never follows a path supplied in registry JSON. A production host must
+separately establish canonical roots, absence, current version, policy and
+coherent file identity. The SDK cannot verify those from a data document.
+
+* Call `sdk.discover_for_completion(1, sources, occupied, disabled)`. Keep the
+  resulting `sdk.Installed` for this invocation only. Preserve owner, source
+  tier, version and manifest digest on each SDK row. These fields identify
+  observations and confer no implementation identity or trust.
+* Convert with `entries_for(snapshot)` in the discovery namespace. One
+  `discovery.Command` per selected row uses the same id and summary, source
+  `plugin`, accepted spellings `[id, ...aliases]` and names equal to accepted
+  unless hidden, when names is empty. Boolean topLevelAlias drops the first
+  namespace and precedes up to 32 ordered, deduplicated string aliases.
+  Deprecation objects and custom topLevelAlias spellings are unsupported.
+* No loaded inputs exist. Encode a Target with services false, more true and
+  all global flags owned except --format, --json, -j, --jq, --help and -h.
+  Discovery resolves final ownership and visibility in `command_catalog`,
+  then `complete_catalog` and `encode` produce the protocol reply. No custom
+  inputs, service suggestions, executable route or targeted help are inferred.
+* For the owner's future `complete_with_metadata` adapter, construct
+  `InstalledSnapshot { version, home, app, entries: entries_for(snapshot) }`
+  inside discovery from the same verified request context. Discard after use.
+  This proof tests the pure functions beneath that API. Its filesystem router,
+  cache and host verification remain separate integration steps.
+
+The 41 exact Linux x64 Bash comparisons cover scope changes, removal,
+unknown inputs, aliases, reserved spellings, competing owners and hidden
+commands. Nine candidate refusals cover direct, alias and JSON help,
+invocation and invalid observations. Direct help needs a loaded descriptor.
+Only completion queries run against the compiled reference in this bridge.

@@ -21,6 +21,8 @@ pub struct InstalledCommand {
     pub provenance: str
     pub version: str
     pub manifest_digest: str
+    pub aliases: Vec<str>
+    pub hidden: bool
 }
 
 pub struct Installed {
@@ -34,7 +36,9 @@ priv struct Registration { name: str, version: str, path: str }
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
-priv struct Declaration { id: str, summary: str }
+priv struct Declaration {
+    id: str, summary: str, aliases: Vec<str> = [], topLevelAlias: bool = false, hidden: bool = false
+}
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
@@ -86,6 +90,11 @@ priv fn read_descriptor(source: InstalledSource, row: Registration) -> Observed 
         for cmd in commands {
             if (try check_id(cmd.id)).is_err() || !printable(cmd.summary, 160)
                 || cmd.summary.trim().is_empty() { fail .UnsupportedRequest }
+            if cmd.aliases.len() > 32 { fail .UnsupportedRequest }
+            for alias in cmd.aliases {
+                if alias.len() > 96 { fail .UnsupportedRequest }
+                for part in alias.split(":") { if !token(part) { fail .UnsupportedRequest } }
+            }
             if seen.contains(cmd.id) { fail .Conflict }
             seen.push(cmd.id.clone())
         }
@@ -148,6 +157,17 @@ priv fn validate_sources(sources: Vec<InstalledSource>) fails { DiscoveryError }
 // data only. It grants no authority and cannot attest to entry module contents.
 pub fn discover_installed(api: u64, sources: Vec<InstalledSource>, occupied: Vec<str>,
     disabled: Vec<str>) -> Installed fails { DiscoveryError } {
+    let snapshot = discover_for_completion(api, sources, occupied, disabled)?
+    for cmd in snapshot.commands {
+        if cmd.hidden || !cmd.aliases.is_empty() { fail .UnsupportedRequest }
+    }
+    snapshot
+}
+
+// Alias claims are ordered declarations. Only discovery may resolve them
+// against active spelling policy, tooling and other command owners.
+pub fn discover_for_completion(api: u64, sources: Vec<InstalledSource>, occupied: Vec<str>,
+    disabled: Vec<str>) -> Installed fails { DiscoveryError } {
     if api != 1 { fail .UnsupportedApi }
     validate_sources(sources)?
     if occupied.len() > 4096 || disabled.len() > 128 { fail .UnsupportedRequest }
@@ -182,9 +202,14 @@ pub fn discover_installed(api: u64, sources: Vec<InstalledSource>, occupied: Vec
         for cmd in desc.contributes.commands {
             if taken.contains(cmd.id) { continue }
             taken.push(cmd.id.clone())
+            let aliases: Vec<str> = []
+            if cmd.topLevelAlias { aliases.push(cmd.id[cmd.id.split(":")[0].len()+1..].clone()) }
+            for alias in cmd.aliases {
+                if alias != cmd.id && !aliases.contains(alias) { aliases.push(alias.clone()) }
+            }
             commands.push(InstalledCommand { id: cmd.id.clone(), summary: cmd.summary.clone(),
                 plugin: desc.name.clone(), version: desc.version.clone(), provenance: owner.scope.clone(),
-                manifest_digest: owner.digest.clone() })
+                manifest_digest: owner.digest.clone(), aliases, hidden: cmd.hidden })
         }
     }
     let parts: Vec<str> = ["installed-v1", std.json.encode(sources), protected_ids, std.json.encode(disabled)]

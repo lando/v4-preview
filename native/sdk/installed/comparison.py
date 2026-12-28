@@ -19,22 +19,23 @@ def _wire(data):
     return json.dumps(data, separators=(",", ":")).encode()
 
 
-def _observation(scope, root, summary, extra=False):
+def _observation(scope, root, summary, extra=False, *, other=False, claims=None):
     # Fixed synthetic paths only. The registry is data, never a source of paths to open.
     plugins = root / "plugins"
-    package = plugins / "@example-fx"
+    identity = {**IDENTITY, "name": "@example/other"} if other else IDENTITY
+    package = plugins / ("@example-other" if other else "@example-fx")
     plugins.mkdir(parents=True, exist_ok=True)
     registry = {}
     packages = []
     if summary is not None:
         package.mkdir(exist_ok=True)
-        commands = [{"id": "fx:dump", "summary": summary}]
+        commands = [{"id": "fx:other" if other else "fx:dump", "summary": summary, **(claims or {})}]
         if extra:
             commands.append({"id": "fx:abc", "summary": "A second command."})
-        descriptor = {**IDENTITY, "api": 4, "entry": "index.ts", "contributes": {"commands": commands}}
-        body = json.dumps({**IDENTITY, "landoPlugin": descriptor})
+        descriptor = {**identity, "api": 4, "entry": "index.ts", "contributes": {"commands": commands}}
+        body = json.dumps({**identity, "landoPlugin": descriptor})
         (package / "package.json").write_text(body)
-        registry[IDENTITY["name"]] = {**IDENTITY, "path": str(package)}
+        registry[identity["name"]] = {**identity, "path": str(package)}
         packages.append({"path": str(package), "body": body})
     # On unregister, leave package.json in place. It must no longer contribute.
     raw = json.dumps(registry)

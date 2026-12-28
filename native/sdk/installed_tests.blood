@@ -76,3 +76,25 @@ test "disabled external owners need no package bytes, bundled policy is separate
     assert result.commands.len() == 1 && result.commands[0].plugin == "@example/other"
     assert (try discover_installed(1, [], [], [builtins()[0].name.clone()])).is_err()
 }
+
+test "completion keeps hidden acceptance and ordered alias claims separate from display" {
+    let app = synthetic("app", "fx", "fx:sub:dump")
+    let body = std.json.decode<Envelope>(app.packages[0].body)?
+    let before = discover_for_completion(1, [app.clone()], [], [])?
+    let command = Declaration { id: "fx:sub:dump", summary: "Run fx:dump.", hidden: true,
+        aliases: ["fx:dump", "sub:dump", "fx:dump", "fx:sub:dump"], topLevelAlias: true }
+    body.landoPlugin.contributes.commands[0] = command
+    app.packages[0].body = std.json.encode(body)
+    let after = discover_for_completion(1, [app.clone()], [], [])?
+    assert before.digest != after.digest
+    assert after.commands[0].hidden
+    assert after.commands[0].aliases.len() == 2
+    assert after.commands[0].aliases[0] == "sub:dump"
+    assert after.commands[0].aliases[1] == "fx:dump"
+    assert (try discover_installed(1, [app.clone()], [], [])).is_err()
+    for alias in ["", ":", "two words", "-h", "one::two"] {
+        body.landoPlugin.contributes.commands[0].aliases = [alias.clone()]
+        app.packages[0].body = std.json.encode(body)
+        assert (try discover_for_completion(1, [app.clone()], [], [])).is_err()
+    }
+}
