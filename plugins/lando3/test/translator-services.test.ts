@@ -477,7 +477,7 @@ test("resets a removed service when a higher layer disables it", async () => {
   expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([]);
 });
 
-test("moves Compose includes and excludes when top-level settings are authored", async () => {
+test("moves Compose includes without turning top-level excludes into mount masks", async () => {
   // Given / When
   const result = await translate(
     'compose: [docker-compose.yml]\nexcludes: [vendor]\nservices: {node: {type: "node:22"}}',
@@ -489,14 +489,13 @@ test("moves Compose includes and excludes when top-level settings are authored",
       services: {
         node: {
           type: "node:22",
-          appMount: { target: "/app", excludes: ["vendor"], includes: [] },
         },
       },
     },
   ]);
   expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([
     { kind: "rewritten", keyPath: ["compose", 0] },
-    { kind: "rewritten", keyPath: ["excludes"] },
+    { kind: "dropped", keyPath: ["excludes"] },
   ]);
 });
 
@@ -612,7 +611,7 @@ test("dispatches API-4 services with hooks and Compose overrides", async () => {
   ]);
 });
 
-test("stamps top-level excludes only on app-mounted services", async () => {
+test("drops top-level excludes without masking folders on any catalog service", async () => {
   // Given / When
   const result = await translate(
     'excludes: [vendor, "!vendor/keep"]\nservices:\n  appserver: {type: "php:8.3"}\n  database: {type: "mysql:8.0"}\n  cache: {type: "redis:7"}\n',
@@ -624,7 +623,6 @@ test("stamps top-level excludes only on app-mounted services", async () => {
         appserver: {
           type: "php:8.3",
           ...LANDO3_PHP_APACHE,
-          appMount: { target: "/app", excludes: ["vendor"], includes: ["vendor/keep"] },
         },
         database: { type: "mysql:8.0", creds: { user: "mysql", password: "mysql", database: "database" } },
         cache: { type: "redis:7" },
@@ -632,12 +630,12 @@ test("stamps top-level excludes only on app-mounted services", async () => {
     },
   ]);
   expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([
-    { kind: "rewritten", keyPath: ["excludes"] },
+    { kind: "dropped", keyPath: ["excludes"] },
     { kind: "needs-review", keyPath: ["services", "database"] },
   ]);
 });
 
-test("keeps top-level excludes on API-4 default and string app mounts", async () => {
+test("keeps API-4 app mount targets without applying top-level excludes", async () => {
   // Given / When
   const result = await translate(
     "excludes: [vendor]\nservices:\n  leet:\n    api: 4\n    image: custom:1\n  rooted:\n    api: 4\n    image: custom:1\n    appMount: /srv/app\n  quiet:\n    api: 4\n    image: custom:1\n    appMount: false\n",
@@ -650,13 +648,12 @@ test("keeps top-level excludes on API-4 default and string app mounts", async ()
           type: "lando",
           image: "custom:1",
           tls: { cert: true },
-          appMount: { target: "/app", excludes: ["vendor"] },
         },
         rooted: {
           type: "lando",
           image: "custom:1",
           tls: { cert: true },
-          appMount: { target: "/srv/app", excludes: ["vendor"] },
+          appMount: { target: "/srv/app" },
         },
         quiet: { type: "lando", image: "custom:1", appMount: false, tls: { cert: true } },
       },

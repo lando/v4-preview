@@ -15,7 +15,6 @@ const ctx: ServiceLoweringContext = {
   keyPath: ["services", "app"],
   fallbackSourceId: "base",
   occurrenceAt: () => undefined,
-  topLevel: { excludes: [], includes: [] },
 };
 const diagnostic = (kind: string, ...relative: string[]) => ({
   kind,

@@ -50,7 +50,6 @@ import {
 import { equal } from "./layer-delta-values.ts";
 import { mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { lowerApi4Service } from "./lower-api4.ts";
-import { lowerCatalogAppMountMasks } from "./lower-catalog-app-mount-masks.ts";
 import { lowerCatalogService } from "./lower-catalog-service.ts";
 import { type EventLoweringInput, defaultEventService, lowerEvents } from "./lower-events.ts";
 import { isPortNote, isUsedByOthers, lando3ReachedPort } from "./lower-listen-port.ts";
@@ -582,11 +581,6 @@ export const lowerServiceViews = (
         keyPath: ["services", legacyName],
         fallbackSourceId,
         occurrenceAt: (relative) => occurrencesAt(view.merged, ["services", legacyName, ...relative]).at(-1),
-        topLevel: {
-          excludes: top.appMountExcludes,
-          includes: top.appMountIncludes,
-          includeLocations: top.appMountIncludeLocations ?? [],
-        },
       };
       const { service, diagnostics: textNotes } = lando4Text(
         withoutMailHogProgram(written, location, diagnostics),
@@ -629,20 +623,18 @@ export const lowerServiceViews = (
       for (const expectation of lowered.expectations ?? []) expectations.set(serviceName, expectation);
       if (lowered.blocked === true) continue;
       const known = source ?? recipe;
-      const masked =
-        service.api === 4 ? lowered.patch : lowerCatalogAppMountMasks(lowered.patch, top, serviceFacts);
       // Lando 4 keeps the version and the packages in one setting, so packages alone would replace the version.
       const version = known?.services.get(serviceName)?.composer;
       const patch =
-        hasPlainObjectPrototype(masked.composer) && typeof version === "string"
+        hasPlainObjectPrototype(lowered.patch.composer) && typeof version === "string"
           ? {
-              ...masked,
+              ...lowered.patch,
               composer: {
                 version: version === "{{ recipe.composer }}" ? known?.composerVersion : version,
-                ...masked.composer,
+                ...lowered.patch.composer,
               },
             }
-          : masked;
+          : lowered.patch;
       if (source?.establishedServices.has(serviceName) === true && inheritedService !== undefined)
         diagnostics.push(...staleSettings(inheritedService, patch, ctx));
       if (

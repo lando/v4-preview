@@ -11,7 +11,6 @@ const ctx: ServiceLoweringContext = {
   keyPath: ["services", "leet"],
   fallbackSourceId: "source",
   occurrenceAt: () => undefined,
-  topLevel: { excludes: [], includes: [] },
 };
 const paths = (result: LoweringPatch, kind: string) =>
   result.diagnostics.filter((diagnostic) => diagnostic.kind === kind).map((diagnostic) => diagnostic.keyPath);

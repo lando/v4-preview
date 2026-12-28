@@ -10,7 +10,6 @@ const context: ServiceLoweringContext = {
   keyPath: ["services", "web"],
   fallbackSourceId: ".lando.yml",
   occurrenceAt: () => undefined,
-  topLevel: { excludes: [], includes: [] },
 };
 
 test.each(["service", "app", "project"])(

@@ -1251,7 +1251,6 @@ test("a later command of a MEAN app without Node.js says that nothing installs i
 test.each([
   ["proxy", "proxy: {appserver: [a.lndo.site, b.lndo.site]}", "proxy:"],
   ["proxy.appserver", "proxy: {appserver: [a.lndo.site, b.lndo.site]}", "proxy: {appserver: }"],
-  ["excludes", "excludes: [vendor]\nservices: {worker: {type: node:22}}", "excludes:"],
 ])("an empty %s says that converted files still set it", async (setting, main, local) => {
   const below = await convert({ [ONE]: `name: app\nrecipe: lamp\n${main}\n` });
   const { diagnostics } = await convert({ [LOCAL]: `${local}\n` }, below.outputs);

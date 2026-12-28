@@ -125,6 +125,37 @@ const diagnoseLegacyLayer =
 
 export const cases: readonly GuideCase[] = [
   {
+    id: "drop-legacy-sharing-excludes",
+    reason: "Legacy sharing exclusions must not hide project files from converted services.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const file = Bun.file(join(context.testDir, ".lando.yml"));
+        yield* Effect.promise(() =>
+          Bun.write(
+            file,
+            'name: orchard\nrecipe: lamp\nexcludes: [vendor, "!vendor/keep"]\nservices:\n  worker: {type: "node:24"}\n  raw: {api: 4, image: busybox}\n',
+          ),
+        );
+        const result = yield* context.runCli(write);
+        expect(result.exitCode, result.stdout).toBe(0);
+        const notes = JSON.parse(result.stdout).result.diagnostics;
+        expect(
+          notes.filter(({ keyPath }: { keyPath: readonly string[] }) => keyPath[0] === "excludes"),
+        ).toEqual([
+          expect.objectContaining({ sourceId: ".lando.yml", keyPath: ["excludes"], kind: "dropped" }),
+        ]);
+        const config = yield* context.runCli("lando app:config --format=json");
+        expect(config.exitCode, config.stdout).toBe(0);
+        const { appserver, worker, raw } = JSON.parse(config.stdout).result.landofile.services;
+        for (const service of [appserver, worker, raw]) {
+          expect(service.appMount?.excludes).toBeUndefined();
+          expect(service.appMount?.includes).toBeUndefined();
+        }
+      }),
+  },
+  {
     id: "diagnose-legacy-layer-with-init-variants",
     reason: "Live variants from init must not hide the translation remedy for a local layer.",
     tags: ["translate"],

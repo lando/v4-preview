@@ -10,11 +10,6 @@ import { mapping } from "./recipe-layer-choices.ts";
 
 export type V4Wire = Readonly<Record<string, unknown>>;
 
-export type MountFilterLocation = {
-  readonly keyPath: Lando3Path;
-  readonly occurrence: LegacyOccurrence | undefined;
-};
-
 export interface ServiceLoweringContext {
   readonly serviceFacts: Lando3TranslatorPorts["serviceFacts"];
   readonly serviceName: string;
@@ -38,11 +33,6 @@ export interface ServiceLoweringContext {
   readonly fallbackSourceId: string;
   /** Looks up a path relative to this service, such as ["overrides", "tty"]. */
   readonly occurrenceAt: (relative: Lando3Path) => LegacyOccurrence | undefined;
-  readonly topLevel: {
-    readonly excludes: ReadonlyArray<string>;
-    readonly includes: ReadonlyArray<string>;
-    readonly includeLocations?: readonly MountFilterLocation[];
-  };
 }
 
 export const isInheritedServiceOverlay = (service: V4Wire, ctx: ServiceLoweringContext): boolean =>
