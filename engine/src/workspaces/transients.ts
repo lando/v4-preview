@@ -1,5 +1,6 @@
 import { lstat, mkdir, open, readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { writeAccessVerdict } from "@lando/paths/private-write";
 import { StateStoreError, isErrnoCode } from "@lando/sdk/errors";
 import { ADVISORY_LOCK_SUFFIX } from "@lando/state-store/lock";
 import { advisoryLockContended } from "@lando/state-store/lock-probe";
@@ -13,15 +14,13 @@ import {
 } from "@lando/state-store/stage-claims";
 import { Effect, type Scope } from "effect";
 import { runAllAndMergeFailures } from "../lifecycle/failure-compensation.ts";
+import { isWorkspacePathId } from "./workspace-id.ts";
 
 const kinds = ["run", "exec", "attach", "fetch", "preview"] as const;
 type UseKind = (typeof kinds)[number];
 type Counts = Partial<Record<UseKind, number>>;
 const useClaims = makeStageClaims("workspace use marker", (prefix) => kinds.some((kind) => kind === prefix));
 const bundleClaims = makeStageClaims("workspace bundle", (prefix) => prefix === "bundle");
-
-const validId = (id: string) =>
-  /^[A-Za-z0-9_-]{1,255}$/u.test(id) && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/iu.test(id);
 
 const io = <A>(path: string, run: () => Promise<A>) =>
   Effect.tryPromise({
@@ -57,7 +56,8 @@ const workspaceRoot = (directory: string, create: boolean) =>
     if (
       !root.isDirectory() ||
       root.isSymbolicLink() ||
-      (process.platform !== "win32" && (root.uid !== process.getuid?.() || (root.mode & 0o022) !== 0))
+      (process.platform !== "win32" &&
+        (root.uid !== process.getuid?.() || !writeAccessVerdict(root.mode, [root.uid], root.gid).private))
     )
       throw new PrivateFileAccessError(directory);
     return true;
@@ -83,7 +83,7 @@ export const makeWorkspaceTransients = (directory: string) => {
   const uses = join(directory, "uses");
   const staging = join(directory, "staging");
   const usePath = (id: string) =>
-    validId(id)
+    isWorkspacePathId(id)
       ? Effect.succeed(join(uses, id))
       : Effect.fail(
           new StateStoreError({
@@ -144,7 +144,7 @@ export const makeWorkspaceTransients = (directory: string) => {
       if (!root) return;
       yield* runAllAndMergeFailures(
         (yield* entries(root))
-          .filter((entry) => entry.isDirectory() && validId(entry.name))
+          .filter((entry) => entry.isDirectory() && isWorkspacePathId(entry.name))
           .map((entry) => sweepDirectory(join(uses, entry.name), useClaims)),
       );
     });

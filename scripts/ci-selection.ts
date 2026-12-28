@@ -219,6 +219,7 @@ const affectsPlatformBuild = (path: string): boolean =>
   NATIVE_LOCK_SOURCE.test(path) ||
   path === "engine/src/lifecycle/failure-compensation.ts" ||
   path === "engine/src/workspaces/transients.ts" ||
+  path === "engine/src/workspaces/workspace-id.ts" ||
   path === "state-store/src/stage-claims.ts" ||
   path === "state-store/src/stage-directory.ts" ||
   path === "state-store/src/path-resolution.ts" ||
