@@ -23,12 +23,12 @@ const parseConfig = (command: string, argv: readonly string[]) => {
   });
 };
 
-test("app:config rejects a misspelled flag on set", () => {
-  const parsed = parseConfig("app:config", ["set", "name", "foo", "--dry-rnu"]);
+test("app:config refuses a misspelled --local instead of preparing a canonical write", () => {
+  const parsed = parseConfig("app:config", ["set", "name", "foo", "--locla", "--dry-run"]);
 
   expect(parsed).toMatchObject({
     _tag: "Failure",
-    failure: { _tag: "UnknownCliFlagError", flag: "--dry-rnu" },
+    failure: { _tag: "UnknownCliFlagError", flag: "--locla" },
   });
 });
 
@@ -108,6 +108,8 @@ for (const command of ["app:config", "meta:global:config"]) {
     ["set", ["name", "shop", "--source=raw"]],
     ["unset", ["name", "--type=string"]],
     ["validate", ["--dry-run"]],
+    ["validate", ["--local"]],
+    ["edit", ["--local"]],
     ["describe", ["--editor=vim"]],
   ] as const)(`${command}:%s refuses another verb's flag`, (verb, argv) => {
     expect(parseConfig(`${command}:${verb}`, argv)).toMatchObject({
@@ -133,9 +135,29 @@ for (const command of ["app:config", "meta:global:config"]) {
 }
 
 test.each([
+  ["set", ["name", "shop"]],
+  ["unset", ["name"]],
+] as const)("only app:config:%s can target the local layer", (verb, argv) => {
+  const args = [...argv, "--local", "--dry-run"];
+  const parsed = parseConfig(`app:config:${verb}`, args);
+  if (parsed._tag === "Failure") throw parsed.failure;
+  expect(appConfigOptionsFromInput(parsed.success.input, verb)).toMatchObject({
+    subcommand: verb,
+    key: "name",
+    local: true,
+    dryRun: true,
+  });
+  expect(parseConfig(`meta:global:config:${verb}`, args)).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "UnknownCliFlagError", flag: "--local" },
+  });
+});
+
+test.each([
   [appConfigSpec, ["view", "name"], "key"],
   [metaGlobalConfigSpec, ["view", "name"], "key"],
-  [appConfigSpec, ["set", "name", "shop", "--source=raw"], "source"],
+  [appConfigSpec, ["set", "name", "shop", "--source=raw", "--local"], "source"],
+  [appConfigSpec, ["unset", "name", "--type=string", "--local"], "type"],
   [appConfigSpec, ["get", "name", "--summary"], "summary"],
   [appConfigSpec, ["--path=name", "--summary"], "summary"],
   [metaConfigSpec, ["view", "name", "--path=name"], "path"],
@@ -155,7 +177,8 @@ test.each([
 });
 
 test.each([
-  [appConfigSpec, ["unset", "name", "wrong", "--dry-run"]],
+  [appConfigSpec, ["unset", "name", "local", "--dry-run"]],
+  [appConfigSpec, ["unset", "name", "--local", "wrong"]],
   [metaConfigSpec, ["unset", "router.httpPort", "wrong"]],
   [metaGlobalConfigSpec, ["unset", "name", "wrong"]],
   [metaConfigSpec, ["telemetry", "off", "wrong"]],
@@ -174,6 +197,7 @@ test.each([
 });
 
 test.each([
+  [appConfigSpec, ["unset", "--path", "name", "--local"]],
   [appConfigSpec, ["--source=merged", "--summary"]],
   [appConfigSpec, ["get", "name", "--source=raw"]],
   [metaConfigSpec, ["telemetry"]],
@@ -192,11 +216,34 @@ test.each([
   expect(spec.validateInput?.(parsed.success.input)).toBeUndefined();
 });
 
+test.each(["", "describe"])("app:config rejects --local before invoking %j", (subcommand) => {
+  const parsed = parseConfig("app:config", ["--local", ...(subcommand === "" ? [] : [subcommand])]);
+  if (parsed._tag === "Failure") throw parsed.failure;
+
+  expect(appConfigSpec.validateInput?.(parsed.success.input)).toMatchObject({
+    _tag: "CommandInputValidationError",
+    target: "app:config",
+    kind: "flag",
+    field: "local",
+    reason: "conflict",
+  });
+});
+
+test("app:config rejects --local=false before choosing a layer", () => {
+  const parsed = parseConfig("app:config", ["set", "name", "foo", "--local=false"]);
+
+  expect(parsed).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "MalformedCliFlagValueError", flag: "local", issue: "unexpected" },
+  });
+});
+
 test.each([
-  ["", ["", "--dry-run"]],
-  ["--local", ["--dry-run", "--", "--local"]],
-  ["-1", ["--dry-run", "--", "-1"]],
-] as const)("app:config set binds %s as a named value and keeps flags separate", (value, tail) => {
+  ["lando", ["lando", "--local", "--dry-run"], true],
+  ["", ["", "--dry-run"], undefined],
+  ["--local", ["--dry-run", "--", "--local"], undefined],
+  ["-1", ["--dry-run", "--", "-1"], undefined],
+] as const)("app:config set binds %s as a named value and keeps flags separate", (value, tail, local) => {
   const parsed = parseConfig("app:config", ["set", "x-options", ...tail]);
   if (parsed._tag === "Failure") throw parsed.failure;
 
@@ -207,6 +254,7 @@ test.each([
     value,
     dryRun: true,
     format: "json",
+    ...(local === undefined ? {} : { local }),
   });
 });
 

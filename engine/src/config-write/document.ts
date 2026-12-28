@@ -14,6 +14,7 @@ import { preexistingConfigIssuesWarning } from "../config/config-warnings.ts";
 import { captureCommandWarnings } from "../services/command-warnings.ts";
 import { republishCommandWarnings } from "../services/republish-command-warnings.ts";
 import type { ConfigSchemaName } from "./key-schema.ts";
+import type { ConfigWriteAdvice } from "./write-advice.ts";
 import { blockingIssues, originalIssueSelector } from "./write-issues";
 
 export interface DocumentSyntax<E, R> {
@@ -43,18 +44,16 @@ export type ConfigDocument<
   EAfter = never,
   R = never,
   EParse = never,
-> = Validation<D, EAfter | EParse, R> & {
-  readonly file: string;
-  /** Persisted text, never the seeded editor buffer. An absent file reads as empty text. */
-  readonly readText: Effect.Effect<string, ERead, R>;
-  readonly syntax: DocumentSyntax<EParse, R>;
-  /** The command namespace for this document, such as `lando app:config`; refusals name its verbs. */
-  readonly configCommand: string;
-  readonly afterDecode?: (decoded: D) => EAfter | undefined;
-  /** Schema that describes this document's keys; set failures name what the written key takes. */
-  readonly schema?: ConfigSchemaName | undefined;
-  readonly writeText: (file: string, text: string) => Effect.Effect<void, EWrite, R>;
-};
+> = Validation<D, EAfter | EParse, R> &
+  ConfigWriteAdvice & {
+    /** Persisted text, never the seeded editor buffer. An absent file reads as empty text. */
+    readonly readText: Effect.Effect<string, ERead, R>;
+    readonly syntax: DocumentSyntax<EParse, R>;
+    readonly afterDecode?: (decoded: D) => EAfter | undefined;
+    /** Schema that describes this document's keys; set failures name what the written key takes. */
+    readonly schema?: ConfigSchemaName | undefined;
+    readonly writeText: (file: string, text: string) => Effect.Effect<void, EWrite, R>;
+  };
 
 export const resolveDocumentEffect = <A, E, R>(value: A | Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   Effect.isEffect(value) ? value : Effect.succeed(value);

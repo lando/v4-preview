@@ -1,13 +1,4 @@
-import { join } from "node:path";
-import { findReservedAppName, reservedLandofileNameError } from "@lando/landofile/app-resolution";
-import { configEditRecoveryDir } from "@lando/paths";
-import {
-  type AppIdReservedError,
-  type AppLockTimeoutError,
-  ConfigError,
-  LandofileWriteValidationError,
-  type StateStoreError,
-} from "@lando/sdk/errors";
+import { LandofileWriteValidationError } from "@lando/sdk/errors";
 import { encodeLandofileSourceValue } from "@lando/sdk/landofile";
 import {
   LandofileSourceValue,
@@ -15,139 +6,67 @@ import {
   formatValidationIssuePath,
   validationIssue,
 } from "@lando/sdk/schema";
-import { PathsService } from "@lando/sdk/services";
-import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Effect, Result, Schema } from "effect";
-import {
-  appConfigFileAtRoot,
-  mutableAppConfigText,
-  resolveAppConfigFile,
-} from "../config-write/app-config-file.ts";
+import { Effect, Schema } from "effect";
+import { appConfigTarget } from "../config-write/app-config-file.ts";
 import { changedLocations } from "../config-write/definition-edit.ts";
 import { landofileSyntax } from "../config-write/document.ts";
 import type { EditorRunner } from "../config-write/editor.ts";
-import { type ConfigWriteAttempt, configStore, editConfig, mutateConfig } from "../config-write/mutation.ts";
-import { assertConfigReadable } from "../config-write/readiness.ts";
+import { editConfig, mutateConfig } from "../config-write/mutation.ts";
 import { authoredMasking } from "../config-write/selector.ts";
 import { variantTarget } from "../config-write/variant-target.ts";
 import { runEditVerb, runSetVerb, runUnsetVerb } from "../config-write/verbs.ts";
 import { type ValueType, writeValidationErrorFromIssues } from "../config-write/write-core.ts";
-import {
-  findDiscoveredLandofilePath,
-  loadLandofileLayers,
-  validateLandofileReplacement,
-} from "../services/landofile-live.ts";
+import { findDiscoveredLandofilePath, loadLandofileLayers } from "../services/landofile-live.ts";
+import { appConfigDocument, appConfigStore } from "./app-config-write-document.ts";
 import { warnSavedConfigFindings } from "./app-config-write-findings.ts";
-import { withAppMutationLock } from "./app-mutation-lock.ts";
 import { canonicalAppRoot } from "./app-root-identity.ts";
-import { checkRecipeOptionEdit, warnUnusedRecipeOption } from "./recipe-options.ts";
+import { checkRecipeOptionEdit } from "./recipe-options.ts";
 
-export interface AppConfigWriteOptions {
+interface AppConfigKeyOptions {
+  readonly cwd?: string;
   readonly key?: string;
   readonly path?: string;
+  readonly dryRun?: boolean;
+  readonly local?: boolean | undefined;
+  readonly editorRunner?: never;
+}
+
+export interface AppConfigSetOptions extends AppConfigKeyOptions {
   readonly value?: string;
   readonly type?: ValueType;
-  readonly dryRun?: boolean;
+}
+
+export interface AppConfigUnsetOptions extends AppConfigKeyOptions {
+  readonly value?: never;
+  readonly type?: never;
+}
+
+interface AppConfigDocumentOptions {
   readonly cwd?: string;
+  readonly local?: never;
+  readonly key?: never;
+  readonly path?: never;
+  readonly value?: never;
+  readonly type?: never;
+}
+
+export interface AppConfigValidateOptions extends AppConfigDocumentOptions {
+  readonly dryRun?: never;
+  readonly editorRunner?: never;
+}
+
+export interface AppConfigEditOptions extends AppConfigDocumentOptions {
+  readonly dryRun?: boolean;
   readonly editorRunner?: EditorRunner;
 }
 
-const missingKey = (verb: string) =>
+const missingKey = (verb: "set" | "unset", local?: boolean) =>
   new LandofileWriteValidationError({
     message: `\`app config ${verb}\` requires a <key.path>${verb === "set" ? " and a <value>" : ""}.`,
     file: "",
     issues: [validationIssue([], "Missing key path or value.")],
-    remediation: `Usage: \`lando app config ${verb} <key.path>${verb === "set" ? " <value>" : ""}\`.`,
+    remediation: `Usage: \`lando app config ${verb}${local ? " --local" : ""} <key.path>${verb === "set" ? " <value>" : ""}\`.`,
   });
-
-type AppConfigVerb = "set" | "unset" | "edit";
-
-export const appConfigStore = (root: string, verb: AppConfigVerb) => {
-  const file = join(root, ".lando.yml");
-  return configStore({
-    file,
-    command: "lando app:config",
-    commandId: "app:config",
-    label: "app Landofile",
-    ready: appConfigFileAtRoot(root, verb).pipe(Effect.andThen(assertConfigReadable(root))),
-    readFailure: (cause) =>
-      new ConfigError({
-        message: `Failed to read ${file}`,
-        path: file,
-        cause,
-        remediation: `Fix permissions on ${file} or restore it from version control.`,
-      }),
-    writeFailure: (cause) =>
-      new ConfigError({
-        message: `Failed to write ${file}`,
-        path: file,
-        cause,
-        remediation: `Make ${file} and its parent directory writable, then retry.`,
-      }),
-    recoveryDir: PathsService.pipe(
-      Effect.map((paths) => configEditRecoveryDir(paths.roots.userDataRoot, paths.platform)),
-    ),
-  }).lockedBy<AppLockTimeoutError | StateStoreError, PathsService | PrivateFileAccessService>((body) =>
-    withAppMutationLock({ id: root, root, kind: "user" }, body),
-  );
-};
-
-/**
- * A reserved app name as an issue, so a write is judged for it like for any other problem. It has no
- * `source`: the name must read as the same issue before and after a write that repairs the file.
- */
-const reservedNameIssues = (refusal: AppIdReservedError | undefined): readonly ValidationIssue[] =>
-  refusal === undefined ? [] : [validationIssue(["name"], refusal.message, refusal.remediation)];
-
-const invalidCandidateNameIssues = Effect.fnUntraced(function* (
-  appRoot: string,
-  file: string,
-  content: string,
-) {
-  const document = yield* landofileSyntax(file, appRoot)
-    .parse(content)
-    .pipe(Effect.orElseSucceed(() => undefined));
-  const found = yield* findReservedAppName(appRoot, new Map([["canonical", document]]));
-  return reservedNameIssues(found?.refusal);
-});
-
-export const appConfigDocument = <ERead, EWrite, RRead>(
-  appRoot: string,
-  file: string,
-  attempt: ConfigWriteAttempt<ERead, EWrite, RRead>,
-  verb: AppConfigVerb,
-  editedKey?: string,
-) => {
-  const validateText = (content: string) =>
-    validateLandofileReplacement({ appRoot, targetFile: file, content }).pipe(
-      Effect.tap((landofile) =>
-        editedKey !== undefined && content !== attempt.text
-          ? warnUnusedRecipeOption(landofile, editedKey, file)
-          : Effect.void,
-      ),
-      Effect.map((landofile) => reservedNameIssues(reservedLandofileNameError(landofile))),
-      Effect.catchTag("LandofileWriteValidationError", (error) =>
-        invalidCandidateNameIssues(appRoot, file, content).pipe(
-          Effect.map((reserved) => [...error.issues, ...reserved]),
-        ),
-      ),
-      Effect.map(
-        (issues): Result.Result<undefined, readonly ValidationIssue[]> =>
-          issues.length === 0 ? Result.succeed(undefined) : Result.fail(issues),
-      ),
-    );
-  return {
-    file,
-    readText: verb === "edit" ? Effect.succeed(attempt.text) : mutableAppConfigText(file, attempt.text, verb),
-    configCommand: "lando app:config",
-    schema: "LandofileShape" as const,
-    syntax: landofileSyntax(file, appRoot),
-    // A rejected candidate is a validation result; discovery, I/O, and sibling-layer
-    // parse failures stay fatal so inference never mistakes them for a wrong type.
-    validateText,
-    writeText: attempt.writeText,
-  };
-};
 
 export const mutationRoot = (cwd: string | undefined) =>
   findDiscoveredLandofilePath(cwd).pipe(Effect.flatMap(({ appRoot }) => canonicalAppRoot(appRoot)));
@@ -171,23 +90,28 @@ const warnMutationFindings = (
       })
     : Effect.void;
 
-export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppConfigWriteOptions) {
+export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppConfigSetOptions) {
   const key = options.key ?? options.path;
-  if (key === undefined || options.value === undefined) return yield* Effect.fail(missingKey("set"));
+  if (key === undefined || options.value === undefined)
+    return yield* Effect.fail(missingKey("set", options.local));
   const { value: raw, type } = options;
   const root = yield* mutationRoot(options.cwd);
-  const store = appConfigStore(root, "set");
+  const target = appConfigTarget(root, options.local ? "local" : "canonical");
+  const store = appConfigStore(target, "set");
   const dryRun = options.dryRun === true;
   const outcome = yield* mutateConfig(store, { verb: "set", dryRun }, (attempt) =>
     Effect.gen(function* () {
+      const document = appConfigDocument(target, attempt, { verb: "set", key });
+      const content = yield* document.readText;
       const checkedValue = yield* checkRecipeOptionEdit(
-        { appRoot: root, targetFile: store.file, content: attempt.text },
+        { appRoot: root, targetFile: target.file, content },
         key,
         raw,
         type,
       );
       return yield* runSetVerb({
-        ...appConfigDocument(root, store.file, attempt, "set", key),
+        ...document,
+        readText: Effect.succeed(content),
         checkedValue,
         selectTarget: variantTarget,
         key,
@@ -213,15 +137,16 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
   };
 });
 
-export const appConfigUnset = Effect.fn("AppConfig.unset")(function* (options: AppConfigWriteOptions) {
+export const appConfigUnset = Effect.fn("AppConfig.unset")(function* (options: AppConfigUnsetOptions) {
   const key = options.key ?? options.path;
-  if (key === undefined) return yield* Effect.fail(missingKey("unset"));
+  if (key === undefined) return yield* Effect.fail(missingKey("unset", options.local));
   const root = yield* mutationRoot(options.cwd);
-  const store = appConfigStore(root, "unset");
+  const target = appConfigTarget(root, options.local ? "local" : "canonical");
+  const store = appConfigStore(target, "unset");
   const dryRun = options.dryRun === true;
   const outcome = yield* mutateConfig(store, { verb: "unset", dryRun }, (attempt) =>
     runUnsetVerb({
-      ...appConfigDocument(root, store.file, attempt, "unset", key),
+      ...appConfigDocument(target, attempt, { verb: "unset", key }),
       selectTarget: variantTarget,
       key,
       dryRun,
@@ -238,8 +163,11 @@ export const appConfigUnset = Effect.fn("AppConfig.unset")(function* (options: A
   };
 });
 
-export const appConfigValidate = Effect.fn("AppConfig.validate")(function* (options: AppConfigWriteOptions) {
-  const { appRoot, inputPath } = yield* resolveAppConfigFile(options.cwd, "validate");
+export const appConfigValidate = Effect.fn("AppConfig.validate")(function* (
+  options: AppConfigValidateOptions,
+) {
+  const { appRoot } = yield* findDiscoveredLandofilePath(options.cwd);
+  const { file: inputPath } = appConfigTarget(appRoot);
   yield* loadLandofileLayers(appRoot, inputPath).pipe(
     Effect.catchTag("LandofileValidationError", (error) =>
       Effect.fail(writeValidationErrorFromIssues({ file: error.file, issues: error.issues })),
@@ -265,9 +193,10 @@ const editedPaths = (
   );
 };
 
-export const appConfigEdit = Effect.fn("AppConfig.edit")(function* (options: AppConfigWriteOptions) {
+export const appConfigEdit = Effect.fn("AppConfig.edit")(function* (options: AppConfigEditOptions) {
   const root = yield* mutationRoot(options.cwd);
-  const store = appConfigStore(root, "edit");
+  const target = appConfigTarget(root);
+  const store = appConfigStore(target, "edit");
   const runner = options.editorRunner;
   const dryRun = options.dryRun === true;
   let change: { readonly before: string; readonly after: string } | undefined;
@@ -282,7 +211,7 @@ export const appConfigEdit = Effect.fn("AppConfig.edit")(function* (options: App
       const { edited } = attempt;
       if (edited?.kind === "edited") change = { before: attempt.text, after: edited.content };
       return runEditVerb({
-        ...appConfigDocument(root, store.file, attempt, "edit"),
+        ...appConfigDocument(target, attempt, { verb: "edit" }),
         dryRun,
         openEditor: edited === undefined ? undefined : () => Effect.succeed(edited),
       });

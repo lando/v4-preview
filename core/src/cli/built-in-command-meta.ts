@@ -219,12 +219,21 @@ const configVerbs = {
     args: { key: Args.string({ description: "Dot-path key; omit to list root keys.", required: false }) },
   },
 };
-// Only the umbrellas expose --path as an alternative to the positional unset/describe key.
-const umbrellaVerbs = {
+const localAppConfigFlag = Flags.boolean({
+  description: "Target .lando.local.yml instead of the main Landofile (set and unset only).",
+});
+const appConfigVerbs = {
   ...configVerbs,
-  unset: { args: configSelector, flags: { ...configVerbs.unset.flags, ...configPath } },
-  describe: { ...configVerbs.describe, flags: configPath },
+  set: { ...configVerbs.set, flags: { ...configVerbs.set.flags, local: localAppConfigFlag } },
+  unset: { ...configVerbs.unset, flags: { ...configVerbs.unset.flags, local: localAppConfigFlag } },
 };
+
+// Only the umbrellas expose --path as an alternative to the positional unset/describe key.
+const umbrellaVerbs = (verbs: typeof configVerbs) => ({
+  ...verbs,
+  unset: { args: configSelector, flags: { ...verbs.unset.flags, ...configPath } },
+  describe: { ...verbs.describe, flags: configPath },
+});
 
 type ConfigVerbs = Readonly<Record<string, Pick<BuiltInCommandMeta, "args" | "flags">>>;
 export const CONFIG_VERB_INPUTS: Readonly<
@@ -240,17 +249,17 @@ export const CONFIG_VERB_INPUTS: Readonly<
       },
     },
     get: { args: configSelector, flags: appConfigRead },
-    ...umbrellaVerbs,
+    ...umbrellaVerbs(appConfigVerbs),
   },
   "meta:global:config": {
     view: { flags: configPath },
     get: { args: configSelector, flags: configPath },
-    ...umbrellaVerbs,
+    ...umbrellaVerbs(configVerbs),
   },
   "meta:config": {
     view: { args: configSelector, flags: installationConfigRead },
     get: { args: configSelector, flags: installationConfigRead },
-    ...umbrellaVerbs,
+    ...umbrellaVerbs(configVerbs),
     telemetry: {
       args: { key: Args.string({ description: "Telemetry action (status or off)." }) },
       flags: configDryRun,
@@ -400,7 +409,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     mcpAllowed: true,
     rendersTable: true,
     skipBootstrapPromotion: true,
-    ...configVerbs.describe,
+    ...appConfigVerbs.describe,
   },
   {
     id: "app:config:edit",
@@ -408,7 +417,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     summary: "Edit the app's Landofile in $EDITOR.",
     bootstrap: "plugins",
     topLevelAlias: false,
-    ...configVerbs.edit,
+    ...appConfigVerbs.edit,
   },
   {
     id: "app:config:explain",
@@ -452,7 +461,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     summary: "Set a value in the app's Landofile.",
     bootstrap: "plugins",
     topLevelAlias: false,
-    ...configVerbs.set,
+    ...appConfigVerbs.set,
   },
   {
     id: "app:config:translate",
@@ -492,7 +501,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     summary: "Remove a key from the app's Landofile.",
     bootstrap: "plugins",
     topLevelAlias: false,
-    ...configVerbs.unset,
+    ...appConfigVerbs.unset,
   },
   {
     id: "app:config:validate",
@@ -500,7 +509,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     summary: "Validate the app's Landofile against the schema.",
     bootstrap: "plugins",
     topLevelAlias: false,
-    ...configVerbs.validate,
+    ...appConfigVerbs.validate,
   },
   {
     id: "app:destroy",
