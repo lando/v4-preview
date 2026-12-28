@@ -109,3 +109,24 @@ share the same file bytes for the base answers. The host must keep the
 original plan and answers. A caller who controls all three inputs can
 recompute every digest. Successful validation establishes consistency only.
 The live SDK transport and arbitrary API 4 authoring remain untested.
+
+### Synthetic supervisor
+
+From `native/templates` run `python3 -B -m fixture.manifest.check` on Linux
+x86-64 with Blood 0.0.26, system Python 3 and Bubblewrap. The opt-in test
+builds a source-pinned verifier in a temporary workspace. It runs the fixed
+synthetic producer and compiled verifier inside one disposable namespace
+with read-only mounts, a fresh empty working directory and no project or
+external network. Missing isolation fails the test.
+
+Each invocation gets new anonymous pipes. The supervisor retains the eleven
+answer sets and captured plan expectations separately from the pinned reply
+table. It preserves the proposal line including its LF, checks the exact
+verifier response, and exercises replay, framing, diagnostics, early close,
+output limits and timeout. No file is published.
+
+The producer can read the entire synthetic reply table. This fixture assumes
+trusted children and permits identical replies to identical inputs. It does
+not authenticate a sender or run an SDK host. A future integration needs a
+reviewed public SDK revision, exact source pins and a separate build before
+testing its fixed opt-in command with the same retained plans.

@@ -2,7 +2,6 @@
 from hashlib import sha256
 import json
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 import unittest
@@ -68,25 +67,48 @@ def altered(case, **fields):
     return case | dict(proposal=line(json.loads(case["proposal"]) | fields))
 
 
+def reference_cases():
+    cases = [(dict(variant=variant), pin) for variant, pin in VECTORS.items()]
+    cases.extend([
+        (dict(variant="provider", package="demo_one.v2", cspace="app2", description="Sample service for a team"),
+         ("c83b68e0f58ccb1b305d348c9d913c0ab0ab0b681784659491966a70903b105d", 348)),
+        (dict(variant="template-engine", package="@org2/demo-kit", cspace="site-d3", description="Team's toolkit: v2"),
+         ("f0e69ca8880ea7daa8b51a7fd72dec669eff9b78144f13051d809ccf61a10797", 356)),
+        (dict(variant="bare", package="a"*96, cspace="z"*32, description="x"*256),
+         ("d098fe0027e97520dd2f1163ac1f616de94aed868d862a9363d55bb04d427d5c", 647)),
+    ])
+    return cases
+
+
+def build_validator(root, pins=None):
+    for package, source in (("manifest", "validate"), ("probe", "probe")):
+        target = root / package
+        target.mkdir()
+        path = SOURCE / f"{source}.blood"
+        if path.is_symlink():
+            raise RuntimeError("Unexpected validator symlink")
+        data = path.read_bytes()
+        if pins is not None and sha256(data).hexdigest() != pins[path.name]:
+            raise RuntimeError("Review the validator changes before updating pins")
+        (target / path.name).write_bytes(data)
+    (root / "manifest/package.blood").write_text('Package { name: "manifest", caps: [] }\n')
+    (root / "probe/package.blood").write_text(
+        'Package { name: "probe", entry: "probe.main", caps: [.Stdio], '
+        'deps: [Dep { name: "manifest", caps: [] }] }\n')
+    (root / "workspace.blood").write_text(
+        'Workspace { toolchain: "0.0.26", members: ["manifest", "probe"] }\n')
+    subprocess.run(["blood", "--frozen", "build", "probe.main", "--release", "-o", "verify"],
+                   cwd=root, timeout=120, check=True)
+    return root / "verify"
+
+
 class ManifestTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         temp = tempfile.TemporaryDirectory(dir="/tmp")
         cls.addClassCleanup(temp.cleanup)
         root = Path(temp.name)
-        for package, source in (("manifest", "validate"), ("probe", "probe")):
-            target = root / package
-            target.mkdir()
-            shutil.copyfile(SOURCE / f"{source}.blood", target / f"{source}.blood")
-        (root / "manifest/package.blood").write_text('Package { name: "manifest", caps: [] }\n')
-        (root / "probe/package.blood").write_text(
-            'Package { name: "probe", entry: "probe.main", caps: [.Stdio], '
-            'deps: [Dep { name: "manifest", caps: [] }] }\n')
-        (root / "workspace.blood").write_text(
-            'Workspace { toolchain: "0.0.26", members: ["manifest", "probe"] }\n')
-        subprocess.run(["blood", "--frozen", "build", "probe.main", "--release", "-o", "verify"],
-                       cwd=root, timeout=120, check=True)
-        cls.binary = root / "verify"
+        cls.binary = build_validator(root)
 
     def setUp(self):
         self.fixture = Fixture()
@@ -109,16 +131,8 @@ class ManifestTests(unittest.TestCase):
             return report["receipt"]
 
     def test_reference_receipts(self):
-        cases = [(sample(variant), pin) for variant, pin in VECTORS.items()]
-        cases.extend([
-            (sample("provider", package="demo_one.v2", cspace="app2", description="Sample service for a team"),
-             ("c83b68e0f58ccb1b305d348c9d913c0ab0ab0b681784659491966a70903b105d", 348)),
-            (sample("template-engine", package="@org2/demo-kit", cspace="site-d3", description="Team's toolkit: v2"),
-             ("f0e69ca8880ea7daa8b51a7fd72dec669eff9b78144f13051d809ccf61a10797", 356)),
-            (sample("bare", package="a"*96, cspace="z"*32, description="x"*256),
-             ("d098fe0027e97520dd2f1163ac1f616de94aed868d862a9363d55bb04d427d5c", 647)),
-        ])
-        for request, (digest, size) in cases:
+        for fields, (digest, size) in reference_cases():
+            request = sample(**fields)
             # Replace the generated expectation with the separately captured plan.
             request["plan"].update(digest=digest, byteLength=size)
             expected = dict(path="plugin.yaml", action="render", mode="0644", replaced=False,
