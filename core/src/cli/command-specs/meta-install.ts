@@ -30,5 +30,5 @@ export const installSpec: LandoCommandSpec<typeof InstallResultSchema.Type> = {
     }
     return installResult({ path, version, status }, invocation);
   }),
-  render: renderInstallResult,
+  render: (result, _input, ctx) => renderInstallResult(result, ctx),
 };
