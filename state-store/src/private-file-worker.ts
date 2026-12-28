@@ -214,39 +214,38 @@ $workerStream = $client.GetStream()
 # accounting showed every byte flushed (PR #4295). Reading chunks directly
 # removes that buffered-reader layer; the TEMPORARY chunk-received stage
 # (counts only) proves whether request bytes reach this process at all.
-$workerPending = [IO.MemoryStream]::new()
-$workerChunk = [byte[]]::new(4096)
+# Pending bytes are kept as one script-scoped string, not a MemoryStream:
+# frames are ASCII JSON, so decoding each chunk is exact, and the pending
+# state between calls is a single immutable value the next call re-reads,
+# with no stream Position/Length pair to keep in sync across calls. The
+# MemoryStream version enforced successfully and then failed every
+# subsequent verify on native Windows (PR #4295).
+$script:workerPendingText = ''
+$script:workerChunk = [byte[]]::new(4096)
 $script:workerTotalBytes = 0
 function Read-WorkerLine {
   while ($true) {
-    $bytes = $workerPending.ToArray()
-    $newline = [Array]::IndexOf($bytes, [byte]10)
+    $newline = $script:workerPendingText.IndexOf("\`n")
     if ($newline -ge 0) {
-      $lineLength = $newline
-      if ($lineLength -gt 0 -and $bytes[$lineLength - 1] -eq 13) { $lineLength -= 1 }
-      $lineBytes = [byte[]]::new($lineLength)
-      if ($lineLength -gt 0) { [Array]::Copy($bytes, 0, $lineBytes, 0, $lineLength) }
-      $rest = $bytes.Length - $newline - 1
-      $workerPending.SetLength(0)
-      $workerPending.Position = 0
-      if ($rest -gt 0) { $workerPending.Write($bytes, $newline + 1, $rest) }
-      return [Text.Encoding]::UTF8.GetString($lineBytes)
+      $line = $script:workerPendingText.Substring(0, $newline)
+      $script:workerPendingText = $script:workerPendingText.Substring($newline + 1)
+      if ($line.EndsWith("\`r")) { $line = $line.Substring(0, $line.Length - 1) }
+      return $line
     }
     # A request line is one JSON frame whose longest field is a base64
     # UTF-16 path; 256 KiB bounds a peer that never sends a newline while
     # leaving room for the longest Windows path.
-    if ($workerPending.Length -gt 262144) { return $null }
-    $read = $workerStream.Read($workerChunk, 0, $workerChunk.Length)
+    if ($script:workerPendingText.Length -gt 262144) { return $null }
+    $read = $workerStream.Read($script:workerChunk, 0, $script:workerChunk.Length)
     if ($read -le 0) {
-      if ($workerPending.Length -eq 0) { return $null }
-      $tail = $workerPending.ToArray()
-      $workerPending.SetLength(0)
-      $workerPending.Position = 0
-      return [Text.Encoding]::UTF8.GetString($tail)
+      if ($script:workerPendingText.Length -eq 0) { return $null }
+      $tail = $script:workerPendingText
+      $script:workerPendingText = ''
+      return $tail
     }
-    $workerPending.Write($workerChunk, 0, $read)
+    $script:workerPendingText += [Text.Encoding]::UTF8.GetString($script:workerChunk, 0, $read)
     $script:workerTotalBytes += $read
-    Write-WorkerDebugStage "chunk-received bytes=$read total=$script:workerTotalBytes"
+    $null = Write-WorkerDebugStage "chunk-received bytes=$read total=$script:workerTotalBytes"
   }
 }
 Write-WorkerDebugStage 'reader-open'

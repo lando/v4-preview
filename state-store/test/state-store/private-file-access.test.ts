@@ -74,11 +74,16 @@ describe("owner-only private file access", () => {
     // Request lines are read as raw byte chunks off the socket, not through
     // a StreamReader: PowerShell 5.1 read the token line and then never
     // returned from the next buffered ReadLine although every request byte
-    // had been written before it accepted (PR #4295).
+    // had been written before it accepted (PR #4295). Pending bytes are one
+    // script-scoped string, not a MemoryStream: the MemoryStream reader
+    // enforced successfully and then failed every subsequent verify on
+    // native Windows, so no Position/Length state crosses calls.
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain(
-      "$workerStream.Read($workerChunk, 0, $workerChunk.Length)",
+      "$workerStream.Read($script:workerChunk, 0, $script:workerChunk.Length)",
     );
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("$script:workerPendingText.IndexOf(");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[IO.StreamReader]");
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[IO.MemoryStream]");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[Console]::In");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[Console]::Out");
   });
