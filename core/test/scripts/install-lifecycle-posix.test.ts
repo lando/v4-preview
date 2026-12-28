@@ -8,7 +8,6 @@ import { ProcessRunner, Telemetry } from "@lando/sdk/services";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { Effect, Schema } from "effect";
 import {
-  checksumVerifierFor,
   createFakeGpg,
   createReleaseFixture,
   fetcherForSelfUpdate,
@@ -196,10 +195,8 @@ describe("hostile Lando 3 lifecycle", () => {
           fetchManifestBytes: fetcherForSelfUpdate({
             manifest,
             binaryBytes,
-            checksumsText: `${binarySha}  ./dist/lando-linux-x64\n`,
           }),
           verifyManifestSignature: verifierFor(),
-          verifyChecksumSignature: checksumVerifierFor(),
           updateStatePath: join(dataRoot, "update-manifest-state.json"),
           selfUpdate: {
             installRecordFile: join(dataRoot, "install", "record.json"),

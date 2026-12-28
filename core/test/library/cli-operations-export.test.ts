@@ -40,7 +40,6 @@ describe("@lando/core/cli/operations update exports", () => {
     expect(operations.UpdateMinimumVersionError).toBeFunction();
     expect(operations.UpdateDowngradeError).toBeFunction();
     expect(operations.UpdateManifestReplayError).toBeFunction();
-    expect(operations.UpdateChecksumSignatureVerificationError).toBeFunction();
     expect(operations.UpdateChecksumVerificationError).toBeFunction();
     expect(operations.UpdateLaunchProbeError).toBeFunction();
     expect(operations.UpdatePermissionError).toBeFunction();

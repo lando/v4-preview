@@ -1,9 +1,9 @@
 /**
- * Opt-in compiled component proof, not a default-CLI/cosign release-trust test.
+ * Opt-in compiled component proof using an injected verifier, not release trust.
  * Compile with `bun build --compile --format=esm` and run in an isolated Linux
  * sandbox with a fixture directory argument. It must contain two real Lando
  * builds (lando-old / lando-candidate), manifest.json + manifest.sig,
- * SHA256SUMS + SHA256SUMS.sig, and a separately provisioned Ed25519 trust.pem.
+ * and a separately provisioned Ed25519 trust.pem.
  * Sign exact file bytes. Never include the private key in this helper or transport.
  * Expected build stamps: 4.0.0-dev.9531 and 4.0.0-dev.9532.
  */
@@ -39,8 +39,6 @@ assert.notEqual(oldHash, candidateHash);
 const trust = createPublicKey(await Bun.file(join(fixtures, "trust.pem")).text());
 const manifest = await Bun.file(join(fixtures, "manifest.json")).bytes();
 const manifestSig = await Bun.file(join(fixtures, "manifest.sig")).bytes();
-const sums = await Bun.file(join(fixtures, "SHA256SUMS")).bytes();
-const sumsSig = await Bun.file(join(fixtures, "SHA256SUMS.sig")).bytes();
 const manifestUrl = resolveUpdateManifestUrl("dev");
 const corrupted = (bytes: Uint8Array) => {
   const result = bytes.slice();
@@ -54,7 +52,6 @@ const verifyBytes = (bytes: Uint8Array, signature: Uint8Array) =>
 const cases = [
   { name: "success", tag: undefined },
   { name: "manifest-signature", tag: "UpdateSignatureVerificationError" },
-  { name: "checksum-signature", tag: "UpdateChecksumSignatureVerificationError" },
   { name: "artifact-bytes", tag: "UpdateChecksumVerificationError" },
   { name: "post-swap-launch-failure", tag: "UpdateLaunchProbeError" },
 ] as const;
@@ -93,14 +90,10 @@ for (const scenario of cases) {
     );
     const transport = new Map<string, Uint8Array>([
       [manifestUrl, manifest],
-      [`${manifestUrl}.sig`, scenario.name === "manifest-signature" ? corrupted(manifestSig) : manifestSig],
-      [`${manifestUrl}.crt`, new Uint8Array()],
-      ["https://fixture.invalid/SHA256SUMS", sums],
       [
-        "https://fixture.invalid/SHA256SUMS.sig",
-        scenario.name === "checksum-signature" ? corrupted(sumsSig) : sumsSig,
+        `${manifestUrl}.sigstore.json`,
+        scenario.name === "manifest-signature" ? corrupted(manifestSig) : manifestSig,
       ],
-      ["https://fixture.invalid/SHA256SUMS.crt", new Uint8Array()],
       [
         "https://fixture.invalid/lando-linux-x64",
         scenario.name === "artifact-bytes" ? corrupted(candidateBytes) : candidateBytes,
@@ -150,7 +143,6 @@ for (const scenario of cases) {
             return bytes;
           },
           verifyManifestSignature: (input) => verifyBytes(input.manifestBytes, input.signatureBytes),
-          verifyChecksumSignature: (input) => verifyBytes(input.checksumsBytes, input.signatureBytes),
           selfUpdate: {
             argv: [installed, "/$bunfs/root/lando.js", "update", "--only", "core"],
             env: { PATH: process.env.PATH },

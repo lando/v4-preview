@@ -24,7 +24,11 @@ Without a `--channel` flag, update derives the channel from the running version.
 
 ## What update verifies
 
-Update downloads the manifest, its cosign signature, and its certificate, and verifies the signature against the release workflow identity before it trusts anything inside. It then downloads the binary for your platform and `SHA256SUMS` with its signature, verifies that signature, and checks the binary's checksum against the verified manifest. Only then does it stage and swap the executable.
+Update downloads the channel manifest and the Sigstore bundle published beside it. For `stable`, that's `stable.json` and `stable.json.sigstore.json`. The bundle holds the release workflow's signature over the manifest, the signing certificate, and the transparency-log record. Lando checks the downloaded manifest bytes against the bundle before it reads any field.
+
+That check runs inside `lando`, using the Sigstore public-good trust root built into the binary. It doesn't call `cosign`, so you don't need `cosign` installed to update, and the check itself needs no network access.
+
+The verified manifest lists the size and SHA-256 of the binary for each platform. Update downloads the binary for yours, compares both values, and only then stages and swaps the executable. It doesn't download `SHA256SUMS`. A binary with the wrong size or digest is discarded and the installed `lando` stays as it was.
 
 Update also keeps a freshness record per channel. A verified manifest whose version is older than the last verified version seen for that channel is refused as a possible replay. The remediation is to wait for a newer signed release; freshness checks cannot be disabled from the command line.
 
@@ -33,6 +37,10 @@ If Lando reports that a newer Lando wrote the local freshness record, leave that
 Run `lando update --dry-run` to see the resolved channel and target version without changing anything. See [Update permission errors](./permission-errors.mdx) when the swap cannot write the install path.
 
 Use `lando update --only=plugins --dry-run --format=json` to preview plugin changes without checking for a core binary update.
+
+### When an old Lando can't verify the manifest
+
+The trust root is fixed when a binary is built. A Lando that is old enough can fail to verify a manifest signed today, because Sigstore's root has changed since. Run `lando update` again first, in case a download was interrupted. If it keeps failing, install a current release with the [POSIX installer](../install/posix-installer.mdx), the [Windows installer](../install/windows-installer.mdx), or [a GitHub release binary](../install/github-releases.mdx). The new binary carries a current trust root.
 
 ## Share one data root carefully
 

@@ -57,15 +57,10 @@ import {
   writeDownloadedBinary,
 } from "./self-update.ts";
 import {
-  type UpdateChecksumSignatureVerifier,
   type UpdateManifestSignatureVerifier,
-  artifactNameFromUrl,
-  checksumCertificateUrlFor,
-  defaultVerifyChecksumSignature,
   defaultVerifyManifestSignature,
-  verifyBinaryChecksum,
-  verifyChecksumSignature,
   verifyManifestSignature,
+  verifyUpdateBinary,
 } from "./verify.ts";
 import {
   type UpdateWindowsReplacementInput,
@@ -81,7 +76,6 @@ export interface UpdateOptions {
   readonly fetchManifestBytes?: UpdateManifestFetcher;
   readonly selfUpdate?: false | UpdateSelfUpdateOptions;
   readonly verifyManifestSignature?: UpdateManifestSignatureVerifier;
-  readonly verifyChecksumSignature?: UpdateChecksumSignatureVerifier;
   readonly updateStatePath?: string;
   readonly only?: Exclude<UpdateSelection, "all">;
   readonly runPluginUpdates?: PluginUpdateRunner;
@@ -436,20 +430,16 @@ const defaultUpdate = Effect.fn("Update.defaultUpdate")(function* (
 ): Effect.fn.Return<DefaultUpdateSuccess, UpdateError, ProcessRunner> {
   let selfUpdate = yield* withConfigRootResolution(() => resolveSelfUpdateOptions(options.selfUpdate));
   const manifestUrl = resolveUpdateManifestUrl(options.channel);
-  const signatureUrl = `${manifestUrl}.sig`;
-  const certificateUrl = `${manifestUrl}.crt`;
-  const [manifestBytes, signatureBytes, certificateBytes] = yield* Effect.all([
+  const signatureUrl = `${manifestUrl}.sigstore.json`;
+  const [manifestBytes, signatureBytes] = yield* Effect.all([
     fetchBytes(options.fetchManifestBytes, manifestUrl),
     fetchBytes(options.fetchManifestBytes, signatureUrl),
-    fetchBytes(options.fetchManifestBytes, certificateUrl),
   ]);
   yield* verifyManifestSignature(options.verifyManifestSignature, {
     manifestUrl,
     manifestBytes,
     signatureUrl,
     signatureBytes,
-    certificateUrl,
-    certificateBytes,
   });
   const manifest = yield* parseJson(manifestBytes, manifestUrl).pipe(
     Effect.flatMap((json) => decodeManifest(json, manifestUrl)),
@@ -483,10 +473,6 @@ const defaultUpdate = Effect.fn("Update.defaultUpdate")(function* (
       }),
     );
   }
-  const binaryUrl = binary.url;
-  const checksumsUrl = manifest.checksums.url;
-  const checksumSignatureUrl = manifest.checksums.signature;
-  const checksumCertificateUrl = checksumCertificateUrlFor(checksumSignatureUrl);
   yield* enforceMinimumVersion(manifest, options.currentVersion);
   yield* enforceNoDowngrade(manifest, options.currentVersion);
   yield* enforceManifestFreshness(manifest, options.updateStatePath, { persist: !options.dryRun });
@@ -542,27 +528,8 @@ const defaultUpdate = Effect.fn("Update.defaultUpdate")(function* (
         recordFile: selfUpdate.installRecordFile,
         platform: selfUpdate.platform,
       });
-      const [binaryBytes, checksumsBytes, checksumSignatureBytes, checksumCertificateBytes] =
-        yield* Effect.all([
-          fetchBytes(options.fetchManifestBytes, binaryUrl),
-          fetchBytes(options.fetchManifestBytes, checksumsUrl),
-          fetchBytes(options.fetchManifestBytes, checksumSignatureUrl),
-          fetchBytes(options.fetchManifestBytes, checksumCertificateUrl),
-        ]);
-      yield* verifyChecksumSignature(options.verifyChecksumSignature, {
-        checksumsUrl,
-        checksumsBytes,
-        signatureUrl: checksumSignatureUrl,
-        signatureBytes: checksumSignatureBytes,
-        certificateUrl: checksumCertificateUrl,
-        certificateBytes: checksumCertificateBytes,
-      });
-      yield* verifyBinaryChecksum({
-        artifact: artifactNameFromUrl(binaryUrl),
-        binaryBytes,
-        checksumsBytes,
-        manifestSha256: binary.sha256,
-      });
+      const binaryBytes = yield* fetchBytes(options.fetchManifestBytes, binary.url);
+      yield* verifyUpdateBinary(binary, binaryBytes);
       yield* applySelfUpdate({
         attemptedVersion: manifest.latest,
         binaryBytes,
@@ -628,7 +595,6 @@ interface RequiredUpdateOptions {
   readonly fetchManifestBytes: UpdateManifestFetcher;
   readonly selfUpdate: false | UpdateSelfUpdateOptions | undefined;
   readonly updateStatePath: string;
-  readonly verifyChecksumSignature: UpdateChecksumSignatureVerifier;
   readonly verifyManifestSignature: UpdateManifestSignatureVerifier;
   readonly only?: Exclude<UpdateSelection, "all">;
   readonly runPluginUpdates?: PluginUpdateRunner;
@@ -644,7 +610,6 @@ const resolvedOptions = (options: UpdateOptions): RequiredUpdateOptions => ({
     ((url, signal) => defaultFetchManifestBytes(url, undefined, undefined, signal)),
   selfUpdate: options.selfUpdate,
   updateStatePath: options.updateStatePath ?? updateManifestStatePath(),
-  verifyChecksumSignature: options.verifyChecksumSignature ?? defaultVerifyChecksumSignature,
   verifyManifestSignature: options.verifyManifestSignature ?? defaultVerifyManifestSignature,
   ...(options.only === undefined ? {} : { only: options.only }),
   ...(options.runPluginUpdates === undefined ? {} : { runPluginUpdates: options.runPluginUpdates }),
