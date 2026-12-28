@@ -32,12 +32,16 @@ export type PhpRuntimePolicy = typeof PhpRuntimePolicy.Type;
 export const phpArtifactSource = (
   service: Pick<ServiceConfig, "image" | "build">,
   version: string,
-): PhpRuntimePolicy["artifactSource"] =>
-  service.build !== undefined && "context" in service.build
-    ? "context-build"
-    : service.image === undefined || sameImageReference(service.image, phpImageFor(version, "apache"))
-      ? "stock"
-      : "image";
+  via: PhpVia = "apache",
+): PhpRuntimePolicy["artifactSource"] => {
+  const { build, image } = service;
+  if (build !== undefined && "context" in build) return "context-build";
+  // The planner writes the Apache tag for every via mode. An author can name the one that via runs.
+  const stock = [phpImageFor(version, "apache"), phpImageFor(version, via)];
+  return image === undefined || stock.some((reference) => sameImageReference(image, reference))
+    ? "stock"
+    : "image";
+};
 
 /** Resolve ownership once; the catalog image may already be stamped on this config. */
 export const resolvePhpRuntimePolicy = (
@@ -45,7 +49,7 @@ export const resolvePhpRuntimePolicy = (
   version: string,
   via: PhpVia,
 ): PhpRuntimePolicy => {
-  const artifactSource = phpArtifactSource(service, version);
+  const artifactSource = phpArtifactSource(service, version, via);
   const processAuthority =
     service.command !== undefined || service.entrypoint !== undefined
       ? "authored"

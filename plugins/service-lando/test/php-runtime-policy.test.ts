@@ -89,6 +89,18 @@ for (const via of ["apache", "fpm", "cli"] satisfies readonly PhpVia[]) {
       baseFamily: { evidence: "stock" },
     });
   });
+  test.each(aliases)(`takes the catalog's own ${via} image as stock through %s`, (repository) => {
+    const service = Schema.decodeUnknownSync(ServiceConfig)({
+      type: "php:8.3",
+      via,
+      image: `${repository}:8.3-${via}-bookworm`,
+    });
+    expect(resolvePhpRuntimePolicy(service, "8.3", via)).toMatchObject({
+      artifactSource: "stock",
+      processAuthority: "lando",
+      reference: phpImageFor("8.3", via),
+    });
+  });
   test.each(aliases)(
     `proves external bullseye family without claiming ${via} process authority through %s`,
     (repository) => {
@@ -110,6 +122,18 @@ for (const via of ["apache", "fpm", "cli"] satisfies readonly PhpVia[]) {
     },
   );
 }
+
+test("keeps an image for another via mode custom", () => {
+  const service = Schema.decodeUnknownSync(ServiceConfig)({
+    type: "php:8.3",
+    via: "cli",
+    image: "php:8.3-fpm-bookworm",
+  });
+  expect(resolvePhpRuntimePolicy(service, "8.3", "cli")).toMatchObject({
+    artifactSource: "image",
+    reference: "php:8.3-fpm-bookworm",
+  });
+});
 
 test("PHP application honors feature policy when normalized config suggests the opposite ownership", async () => {
   // Given
