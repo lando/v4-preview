@@ -285,6 +285,7 @@ export const executeUninstall = async (
     error: cause.message,
   });
   let blockUserDataRoot = false;
+  let hostProxyCleanupFailed = false;
   // Roots may be one directory (macOS keeps config and data together) or nest
   // through overrides. A step whose target holds the data root must not bypass
   // the data root's guards, so it waits at its place for that root's fate.
@@ -415,6 +416,7 @@ export const executeUninstall = async (
         );
         executed.push(removalDetail(step, [...new Set(retained)]));
       } catch (cause) {
+        hostProxyCleanupFailed = true;
         if (cause instanceof UninstallProtectedPathError) unresolvedContainment = cause;
         executed.push(
           cause instanceof UninstallProtectedPathError
@@ -464,7 +466,9 @@ export const executeUninstall = async (
                 outcome: "manual",
                 detail: `Review ${step.target} and remove any remaining shellenv blocks for this installation by hand.`,
               }
-            : { ...step, outcome: unresolved ? "manual" : "completed" },
+            : unresolved
+              ? { ...step, outcome: "manual" }
+              : { ...step, outcome: "completed" },
         );
       } catch (cause) {
         const error = causeMessage(cause);
@@ -513,17 +517,16 @@ export const executeUninstall = async (
       return;
     }
     try {
-      if (step.id === "user-data-root" && blockUserDataRoot) {
-        // Owned contribution failure or ownership loss keeps the data root so the
-        // uninstall report and residual evidence remain for resume. outcome failed
-        // so the overall result writes a report and failed is true.
+      if (step.id === "user-data-root" && (blockUserDataRoot || hostProxyCleanupFailed)) {
+        const cleanup = hostProxyCleanupFailed
+          ? "Host-proxy session cleanup"
+          : "A host-maintainer contribution or host-change undo";
         executed.push({
           ...step,
           outcome: "failed",
           detail:
-            "Preserve the data root because a host-maintainer contribution or a recorded host-change undo failed or lost ownership; inspect the uninstall report and rerun after fixing the failure.",
-          error:
-            "A host-maintainer contribution or host-change undo did not complete; data root preserved for inspection and resume.",
+            "Keep the data root for retry. Resolve the cleanup failure shown in the uninstall report, then rerun.",
+          error: `${cleanup} did not complete; data root preserved.`,
         });
         return;
       }

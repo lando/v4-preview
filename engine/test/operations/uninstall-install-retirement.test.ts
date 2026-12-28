@@ -118,6 +118,31 @@ test("Windows purge reports a possible interrupted self-uninstall without claimi
   });
 });
 
+test("purge keeps the data root and installation when a host-proxy worker could not be stopped", async () => {
+  const roots = makeUninstallRoots();
+  const { binary, record } = installLando(roots);
+  const hostProxyRoot = makeLandoPaths(roots).hostProxyRunRoot;
+  mkdirSync(hostProxyRoot, { recursive: true });
+  const evidence = join(hostProxyRoot, "worker-state");
+  writeFileSync(evidence, "needed to retry");
+
+  const result = await uninstall(
+    sandboxUninstallOptions(roots, {
+      yes: true,
+      purge: true,
+      teardownHostProxySessions: async () => {
+        throw new Error("fixture worker still running");
+      },
+    }),
+  );
+
+  expect(result.failed).toBe(true);
+  expect(result.steps.find(({ id }) => id === "host-proxy-sessions")?.outcome).toBe("failed");
+  expect(result.steps.find(({ id }) => id === "user-data-root")?.outcome).toBe("failed");
+  expect(readFileSync(evidence, "utf8")).toBe("needed to retry");
+  expect([binary, record].every(existsSync)).toBe(true);
+});
+
 test.skipIf(process.platform === "win32")(
   "record removal leaves no executable stage in an external directory",
   async () => {
