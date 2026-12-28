@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Schema } from "effect";
@@ -10,6 +10,9 @@ import {
   assertLifecycleRemoval,
   runLifecycle,
 } from "../../../scripts/install-lifecycle-journey-runner.ts";
+import { assertLifecycleExecutable } from "../../../scripts/install-lifecycle-journey-update.ts";
+import { ensureCompiledCli } from "../_support/compiled-cli.ts";
+import { runLifecycleChild } from "./install-lifecycle-support.ts";
 
 const actionsFor = (failAt?: keyof LifecycleActions) => {
   const calls: string[] = [];
@@ -20,6 +23,7 @@ const actionsFor = (failAt?: keyof LifecycleActions) => {
   const actions: LifecycleActions = {
     preflight: action("preflight"),
     install: action("install"),
+    replace: action("replace"),
     setup: action("setup"),
     start: action("start"),
     functional: action("functional"),
@@ -41,6 +45,7 @@ describe("install lifecycle behavior", () => {
     expect(fixture.calls).toEqual([
       "preflight",
       "install",
+      "replace",
       "setup",
       "start",
       "functional",
@@ -64,7 +69,7 @@ describe("install lifecycle behavior", () => {
     },
   );
 
-  test.each(["install", "setup"] as const)(
+  test.each(["install", "replace", "setup"] as const)(
     "uninstalls partial installation after %s fails",
     async (phase) => {
       // Given installation or setup may have partially changed owned paths.
@@ -74,6 +79,7 @@ describe("install lifecycle behavior", () => {
       // Then no app starts, but uninstall and removal are still attempted.
       expect(result.classification.exitCode).toBe(1);
       expect(fixture.calls).not.toContain("start");
+      if (phase === "replace") expect(fixture.calls).not.toContain("setup");
       expect(fixture.calls.slice(-2)).toEqual(["uninstall", "removal"]);
     },
   );
@@ -113,78 +119,47 @@ describe("install lifecycle behavior", () => {
     }
   });
 
-  test("verifies actual fixture payload bytes through the real platform installer", async () => {
-    // Given a distribution fixture with genuine SHA256 and test-only signature trust.
+  test("installs the compiled release payload and records its ownership", async () => {
     const root = await mkdtemp(join(tmpdir(), "lifecycle-install-"));
-    const source = join(root, "payload");
-    const work = join(root, "work");
-    await mkdir(work);
-    await writeFile(source, "unit-test payload, never executed");
     try {
-      const distribution = await prepareLifecycleDistribution(source, work);
-      const destination = join(root, "bin");
-      const run = async () => {
-        const proc = Bun.spawn({
-          cmd: distribution.argv,
-          env: {
-            ...process.env,
-            ...distribution.env,
-            HOME: root,
-            LANDO_USER_DATA_ROOT: join(root, "data"),
-            LANDO_INSTALL_DIR: destination,
-          },
-          stdout: "pipe",
-          stderr: "pipe",
-        });
-        const [exitCode, stderr] = await Promise.all([
-          proc.exited,
-          new Response(proc.stderr).text(),
-          new Response(proc.stdout).text(),
-        ]);
-        return { exitCode, stderr };
+      const source = await ensureCompiledCli();
+      const version = (await runLifecycleChild([source, "--version"], {})).stdout.trim();
+      const distribution = await prepareLifecycleDistribution(source, root, version);
+      const directory = join(root, "bin");
+      const env = {
+        ...distribution.env,
+        HOME: root,
+        LANDO_USER_CONF_ROOT: join(root, "conf"),
+        LANDO_USER_DATA_ROOT: join(root, "data"),
+        LANDO_USER_CACHE_ROOT: join(root, "cache"),
+        LANDO_SYSTEM_PLUGIN_ROOT: join(root, "system-plugins"),
+        LANDO_INSTALL_DIR: directory,
       };
-      // When the real installer checks and publishes the payload.
-      const result = await run();
-      // Then ownership was produced by the installer and content was preserved.
-      expect(result).toEqual({ exitCode: 0, stderr: "" });
-      expect(
-        await readFile(join(destination, process.platform === "win32" ? "lando.exe" : "lando"), "utf8"),
-      ).toBe("unit-test payload, never executed");
-      expect(await Bun.file(join(root, "data", "install", "record.json")).exists()).toBe(true);
+      const result = await runLifecycleChild(distribution.argv, env);
+      expect(result.exitCode, result.stderr).toBe(0);
+      const installed = join(directory, process.platform === "win32" ? "lando.exe" : "lando");
+      expect((await runLifecycleChild([installed, "--version"], env)).stdout.trim()).toBe(version);
+      assertLifecycleExecutable(join(root, "data", "install", "record.json"), installed, distribution.sha256);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
-  });
+  }, 120_000);
 
-  test("rejects corrupted payload even with fixture signature verification", async () => {
+  test("rejects an artifact changed after the installer was rendered", async () => {
     const root = await mkdtemp(join(tmpdir(), "lifecycle-checksum-"));
     const source = join(root, "payload");
-    const work = join(root, "work");
-    await mkdir(work);
-    await writeFile(source, "original bytes");
     try {
-      const distribution = await prepareLifecycleDistribution(source, work);
-      const artifact = process.platform === "win32" ? "lando-windows-x64.exe" : "lando-linux-x64";
-      await writeFile(join(work, "distribution-fixture", artifact), "tampered bytes");
-      const proc = Bun.spawn({
-        cmd: distribution.argv,
-        env: {
-          ...process.env,
-          ...distribution.env,
-          HOME: root,
-          LANDO_USER_DATA_ROOT: join(root, "data"),
-          LANDO_INSTALL_DIR: join(root, "bin"),
-        },
-        stdout: "pipe",
-        stderr: "pipe",
+      await writeFile(source, "original bytes");
+      const distribution = await prepareLifecycleDistribution(source, root, "4.0.0-lifecycle.1");
+      await writeFile(distribution.payload, "tampered bytes");
+      const { exitCode, stderr } = await runLifecycleChild(distribution.argv, {
+        ...distribution.env,
+        HOME: root,
+        LANDO_USER_DATA_ROOT: join(root, "data"),
+        LANDO_INSTALL_DIR: join(root, "bin"),
       });
-      const [exitCode, stderr] = await Promise.all([
-        proc.exited,
-        new Response(proc.stderr).text(),
-        new Response(proc.stdout).text(),
-      ]);
       expect(exitCode).not.toBe(0);
-      expect(stderr).toContain("Checksum mismatch");
+      expect(stderr).toContain("SHA-256 checksum mismatch");
       expect(
         await Bun.file(join(root, "bin", process.platform === "win32" ? "lando.exe" : "lando")).exists(),
       ).toBe(false);

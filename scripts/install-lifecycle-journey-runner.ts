@@ -6,6 +6,7 @@ export type LifecycleAction = () => Promise<void>;
 export type LifecycleActions = {
   readonly preflight: LifecycleAction;
   readonly install: LifecycleAction;
+  readonly replace: LifecycleAction;
   readonly setup: LifecycleAction;
   readonly start: LifecycleAction;
   readonly functional: LifecycleAction;
@@ -38,7 +39,7 @@ export const runLifecycle = async (actions: LifecycleActions) => {
     if (await attempt("preflight")) {
       // Installers may publish a binary before a later step fails.
       installed = true;
-      if ((await attempt("install")) && (await attempt("setup"))) {
+      if ((await attempt("install")) && (await attempt("replace")) && (await attempt("setup"))) {
         appAttempted = true;
         if (await attempt("start")) await attempt("functional");
       }
