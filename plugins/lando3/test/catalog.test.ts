@@ -28,12 +28,12 @@ const cases: ReadonlyArray<readonly [string, CatalogResolution]> = [
   ["constructor", { _tag: "unknown-type", id: "constructor" }],
   ["php:8.3:extra", { _tag: "unsupported-version", id: "php", version: "8.3:extra", supported: phpVersions }],
   ["mysql:", { _tag: "unsupported-version", id: "mysql", version: "", supported: ["8.0", "8.4", "9.7"] }],
-  ["go", { _tag: "resolved", id: "go", version: "1.23", v4Type: "go:1.23", lando3Default: "1.26" }],
+  ["go", { _tag: "resolved", id: "go", version: "1.26", v4Type: "go:1.26", lando3Default: "1.26" }],
   [
     "python",
-    { _tag: "resolved", id: "python", version: "3.12", v4Type: "python:3.12", lando3Default: "3.7" },
+    { _tag: "resolved", id: "python", version: "3.15", v4Type: "python:3.15", lando3Default: "3.7" },
   ],
-  ["ruby", { _tag: "resolved", id: "ruby", version: "3.3", v4Type: "ruby:3.3", lando3Default: "2.7" }],
+  ["ruby", { _tag: "resolved", id: "ruby", version: "4.1", v4Type: "ruby:4.1", lando3Default: "2.7" }],
   ["php:8.2.10", { _tag: "resolved", id: "php", version: "8.2", v4Type: "php:8.2", narrowedFrom: "8.2.10" }],
   [
     "mysql:8.0.36",

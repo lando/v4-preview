@@ -16,13 +16,16 @@ const ctx: ServiceLoweringContext = {
   topLevel: { excludes: [], includes: [] },
 };
 
-test("pins the exact Lando 3 default when the catalog ships it", () => {
-  // Given a catalog that still ships Lando 3's MySQL default.
-  const context = { ...ctx, serviceFacts: { ...ctx.serviceFacts, mysql: { versions: ["5.7", "8.0"] } } };
+test.each([
+  ["mysql", "5.7", ["5.7", "8.0"]],
+  ["go", "1.26", ctx.serviceFacts.go?.versions ?? []],
+] as const)("pins the exact Lando 3 %s default when the catalog ships it", (type, version, versions) => {
+  // Given a catalog that ships the legacy default alongside a newer release.
+  const context = { ...ctx, serviceFacts: { ...ctx.serviceFacts, [type]: { versions } } };
   // When lowering an unversioned service.
-  const result = lowerCatalogCommon({ type: "mysql" }, context);
+  const result = lowerCatalogCommon({ type }, context);
   // Then the old default is preserved explicitly, without requesting review.
-  expect(result.patch).toEqual({ type: "mysql:5.7" });
+  expect(result.patch).toEqual({ type: `${type}:${version}` });
   expect(result.diagnostics).toEqual([
     expect.objectContaining({ kind: "rewritten", keyPath: [...ctx.keyPath, "type"] }),
   ]);

@@ -105,7 +105,7 @@ test.each([
   [{ type: "adminer" }, "command:"],
   [{ type: "dotnet" }, "command:"],
   [{ type: "elasticsearch" }, "environment"],
-  [{ type: "go:1.22" }, "command:"],
+  [{ type: "go:1.26" }, "command:"],
   [{ type: "localstack" }, "environment"],
   [{ type: "mailhog" }, "environment"],
   [{ type: "mailpit" }, "environment"],

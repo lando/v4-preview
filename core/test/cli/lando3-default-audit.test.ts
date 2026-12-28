@@ -131,7 +131,7 @@ const SERVICES: Readonly<Record<string, readonly Row[]>> = {
   ],
   "python:3.12": serverRows(8000),
   "ruby:3.3": serverRows(3000),
-  "go:1.23": serverRows(8080),
+  "go:1.27": serverRows(8080),
   "dotnet:9.0": serverRows(5000),
   apache: [
     ...webRows,
