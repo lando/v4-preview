@@ -270,19 +270,19 @@ describe("scripts/install.sh", () => {
   });
 
   test.each([
-    "owned",
-    "no-record",
-    "directory",
-    "symlink",
-    "dangling",
-    "digest-drift",
-    "size-drift",
-    "corrupt",
-    "version",
-    "wrong-path",
-    "pending-owned",
-    "pending-mixed",
-  ])("bounds replacement when destination is %s", async (kind) => {
+    { kind: "owned" },
+    { kind: "no-record" },
+    { kind: "directory" },
+    { kind: "symlink" },
+    { kind: "dangling" },
+    { kind: "digest-drift" },
+    { kind: "size-drift" },
+    { kind: "corrupt" },
+    { kind: "version" },
+    { kind: "wrong-path" },
+    { kind: "pending-owned", pendingSizeOffset: 0 },
+    { kind: "pending-mixed", pendingSizeOffset: 1 },
+  ])("bounds replacement when destination is $kind", async ({ kind, pendingSizeOffset }) => {
     // Given a destination with independently seeded ownership evidence.
     const root = makeTempRoot();
     const fixture = await createReleaseFixture(root);
@@ -292,6 +292,16 @@ describe("scripts/install.sh", () => {
     const destination = join(installDir, "lando");
     const target = join(root, "target");
     const bytes = await readFile(fixture.binaryPath);
+    const previous = Buffer.alloc(bytes.length + 1, 65);
+    const current = pendingSizeOffset === undefined ? bytes : previous;
+    const pending =
+      pendingSizeOffset === undefined
+        ? undefined
+        : {
+            sha256: sha256(bytes),
+            size: bytes.length + pendingSizeOffset,
+            releaseVersion: "4.0.0-test",
+          };
     await writeFile(target, "untouched target", { mode: 0o700 });
     switch (kind) {
       case "directory":
@@ -320,30 +330,11 @@ describe("scripts/install.sh", () => {
               data: {
                 executable: {
                   path: kind === "wrong-path" ? target : destination,
-                  // An interrupted self-update published the pending candidate
-                  // (the destination bytes) before refreshing the record, so
-                  // the recorded executable still names the previous binary.
-                  sha256:
-                    kind === "pending-owned" || kind === "pending-mixed"
-                      ? sha256(new TextEncoder().encode("previous binary"))
-                      : sha256(bytes),
-                  size:
-                    kind === "pending-owned" || kind === "pending-mixed"
-                      ? "previous binary".length
-                      : bytes.length,
+                  sha256: sha256(current),
+                  size: current.length,
                   channel: "stable",
                   platform: "linux-x64",
-                  ...(kind === "pending-owned" || kind === "pending-mixed"
-                    ? {
-                        pending: {
-                          sha256: sha256(bytes),
-                          // Mixed pairs the pending digest with a size that
-                          // is not the candidate's: that proves nothing.
-                          size: kind === "pending-owned" ? bytes.length : bytes.length + 1,
-                          releaseVersion: "4.0.0-test",
-                        },
-                      }
-                    : {}),
+                  pending,
                 },
                 shellProfiles: [],
               },
@@ -386,7 +377,6 @@ describe("scripts/install.sh", () => {
     expect(await readFile(target, "utf8")).toBe("untouched target");
     expect(await readdir(installDir)).toEqual(["lando"]);
     if (kind === "pending-owned") {
-      // Recovery rewrites the record for the installed bytes, pending cleared.
       const record = JSON.parse(await readFile(recordPath, "utf8"));
       expect(record.data.executable.sha256).toBe(sha256(bytes));
       expect(record.data.executable.pending).toBeUndefined();

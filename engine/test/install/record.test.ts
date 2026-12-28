@@ -421,31 +421,19 @@ describe("recording shell profiles", () => {
 
   test("an update that read the record earlier keeps a profile recorded meanwhile", () =>
     withRecord(async (file) => {
-      // Given an update holding the record it read before setup recorded a profile.
-      const before = await recorded(file);
+      const replacement = { recordFile: file, destination: executable.path, candidate: pending };
+      await writeFile(file, JSON.stringify(recordWithPending));
       await Effect.runPromise(
         recordInstallShellProfile(file, profile(1)).pipe(Effect.provide(BunFileSystem.layer)),
       );
 
       // When the update rewrites the record for its new executable.
-      await Effect.runPromise(
-        refreshInstallRecord({
-          recordFile: file,
-          record: before,
-          sha256: "b".repeat(64),
-          size: 5,
-          releaseVersion: "4.1.0",
-        }),
-      );
+      await Effect.runPromise(refreshInstallRecord(replacement, pending));
 
       // Then the record names the new executable and still lists the profile.
       const result = await recorded(file);
-      expect(result.data.executable).toMatchObject({
-        sha256: "b".repeat(64),
-        size: 5,
-        releaseVersion: "4.1.0",
-      });
-      expect(result.data.shellProfiles).toEqual([profile(1)]);
+      expect(result.data.executable).toEqual({ ...executable, ...pending });
+      expect(result.data.shellProfiles).toEqual([...record.data.shellProfiles, profile(1)]);
     }));
 
   test("recording a profile keeps a pending update candidate", () =>

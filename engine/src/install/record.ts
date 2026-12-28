@@ -13,26 +13,24 @@ const ByteSize = Schema.Number.pipe(
   Schema.check(Schema.isGreaterThanOrEqualTo(0)),
 );
 
-/**
- * The candidate a self-update is about to publish, recorded in the record
- * itself before the binary swap (#2090). Keeping it in the v1 record (rather
- * than a sidecar file) makes recording it, accepting it, and clearing it on
- * refresh one atomic rewrite under the record lock, and every record reader
- * sees it without a second file to keep consistent or clean up. The cost is
- * that a pre-#2090 binary rejects a record carrying `pending` as excess
- * property; that state is transient (only between recording the candidate
- * and the refresh that clears it, or after an interruption in that window),
- * and the only binary that can roll back into it is the one that recorded
- * it, which understands it. A manual downgrade to a pre-#2090 binary while
- * `pending` is present fails closed with the installer remediation instead
- * of adopting an unrecognized executable.
- */
 const PendingInstallCandidate = Schema.Struct({
   sha256: Sha256,
   size: ByteSize,
   releaseVersion: Schema.String,
 });
 export type PendingInstallCandidate = typeof PendingInstallCandidate.Type;
+export type ExecutableIdentity = Pick<PendingInstallCandidate, "sha256" | "size">;
+
+export const matchesExecutableIdentity = (a: ExecutableIdentity, b: ExecutableIdentity): boolean =>
+  a.sha256 === b.sha256 && a.size === b.size;
+
+export const matchesInstallCandidate = (
+  recorded: PendingInstallCandidate | undefined,
+  candidate: PendingInstallCandidate,
+): boolean =>
+  recorded !== undefined &&
+  recorded.releaseVersion === candidate.releaseVersion &&
+  matchesExecutableIdentity(recorded, candidate);
 
 export const InstallRecord = Schema.Struct({
   version: Schema.Literal(1),
@@ -116,11 +114,6 @@ export type InstallRecordOwnership =
         | "no-record";
     };
 
-// Four required arguments prevent callers from omitting the record, path, metadata, or content proof.
-// The digest/size pair must match one candidate whole: the installed
-// executable, or the pending candidate an interrupted self-update published
-// before it could refresh the record (#2090). A digest from one candidate
-// paired with the size of the other proves nothing.
 export const installRecordOwnsDestination = (
   record: InstallRecord,
   destination: string,
@@ -132,7 +125,9 @@ export const installRecordOwnsDestination = (
   if (!stat.isFile || stat.isSymbolicLink || stat.isDirectory)
     return { owned: false, reason: "not-regular-file" };
   const candidates = executable.pending === undefined ? [executable] : [executable, executable.pending];
-  if (candidates.some((candidate) => candidate.sha256 === digest && candidate.size === stat.size)) {
+  if (
+    candidates.some((candidate) => matchesExecutableIdentity(candidate, { sha256: digest, size: stat.size }))
+  ) {
     return { owned: true };
   }
   if (candidates.some((candidate) => candidate.sha256 === digest))
@@ -236,7 +231,8 @@ export const withInstallRecordLock = <A, E, R>(
     withAdvisoryLockUsing(access, { resource: "Lando install record", wait: "operation" })(
       file,
       operation,
-      body,
+      // An atomic write already in flight must finish before the lock is released.
+      body.pipe(Effect.uninterruptible),
     );
   return Effect.serviceOption(PrivateFileAccessService).pipe(
     Effect.flatMap((access) =>

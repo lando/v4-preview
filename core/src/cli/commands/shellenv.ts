@@ -100,8 +100,6 @@ const onlyKeys = (value: Readonly<Record<string, unknown>>, keys: readonly strin
   Object.keys(value).every((key) => keys.includes(key));
 const sha256Value = (value: unknown): value is string =>
   typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
-// The candidate an interrupted self-update published before refreshing the
-// record (#2090); ownership accepts it alongside the installed executable.
 const pendingValue = (
   value: unknown,
 ): value is { readonly sha256: string; readonly size: number; readonly releaseVersion: string } =>
@@ -130,6 +128,7 @@ const parseExecutable = (json: string, file: string) => {
   }
   const data = objectValue(value) ? value.data : undefined;
   const executable = objectValue(data) ? data.executable : undefined;
+  const pending = objectValue(executable) ? executable.pending : undefined;
   if (
     !objectValue(value) ||
     value.version !== 1 ||
@@ -154,7 +153,7 @@ const parseExecutable = (json: string, file: string) => {
     typeof executable.channel !== "string" ||
     typeof executable.platform !== "string" ||
     ("releaseVersion" in executable && typeof executable.releaseVersion !== "string") ||
-    ("pending" in executable && !pendingValue(executable.pending))
+    (pending !== undefined && !pendingValue(pending))
   ) {
     throw new ShellenvInstallRecordError(
       "schema",
@@ -162,12 +161,11 @@ const parseExecutable = (json: string, file: string) => {
       "Install record does not match the version 1 schema.",
     );
   }
-  const pending = "pending" in executable ? executable.pending : undefined;
   return {
     path: executable.path,
     sha256: executable.sha256,
     size: executable.size,
-    ...(pendingValue(pending) ? { pending: { sha256: pending.sha256, size: pending.size } } : {}),
+    ...(pending === undefined ? {} : { pending }),
   };
 };
 

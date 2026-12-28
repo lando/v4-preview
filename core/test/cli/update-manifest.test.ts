@@ -145,11 +145,11 @@ const bytes = (value: unknown): Uint8Array => encoder.encode(JSON.stringify(valu
 const textBytes = (value: string): Uint8Array => encoder.encode(value);
 const sha256 = (value: Uint8Array): string => createHash("sha256").update(value).digest("hex");
 
-const seedOwnedBinary = async (root: string, platform = "linux"): Promise<string> => {
+const seedOwnedBinary = async (root: string, platform = "linux", interrupted = false): Promise<string> => {
   const executablePath = join(root, "bin", platform === "win32" ? "lando4.exe" : "lando4");
   await mkdir(dirname(executablePath), { recursive: true });
   await mkdir(join(root, "install"), { recursive: true });
-  await writeFile(executablePath, "old-binary", { mode: 0o755 });
+  await writeFile(executablePath, interrupted ? "previously-published" : "old-binary", { mode: 0o755 });
   await writeFile(join(root, "bin", "lando"), "hostile-lando3", { mode: 0o755 });
   await writeFile(
     join(root, "install", "record.json"),
@@ -163,6 +163,15 @@ const seedOwnedBinary = async (root: string, platform = "linux"): Promise<string
           channel: "stable",
           platform: platform === "win32" ? "windows-x64" : "linux-x64",
           releaseVersion: "4.2.0",
+          ...(interrupted
+            ? {
+                pending: {
+                  sha256: sha256(textBytes("previously-published")),
+                  size: 20,
+                  releaseVersion: "4.3.0",
+                },
+              }
+            : {}),
         },
         shellProfiles: [{ path: join(root, ".bashrc"), blockSha256: "a".repeat(64) }],
       },
@@ -893,96 +902,106 @@ describe("update signed manifest", () => {
     expect(execs).toEqual([[executablePath, "update", "--channel", "stable"]]);
   });
 
-  test("Windows self-update schedules replacement without overwriting the running exe", async () => {
-    const root = await makeTempRoot("lando-self-update-windows-");
-    const executablePath = await seedOwnedBinary(root, "win32");
+  test.each([
+    { interrupted: false, installed: "old-binary", releaseVersion: "4.2.0" },
+    { interrupted: true, installed: "previously-published", releaseVersion: "4.3.0" },
+  ])(
+    "Windows scheduling leaves the running exe owned (previously interrupted: $interrupted)",
+    async ({ interrupted, installed, releaseVersion }) => {
+      const root = await makeTempRoot("lando-self-update-windows-");
+      const executablePath = await seedOwnedBinary(root, "win32", interrupted);
 
-    const binaryBytes = textBytes("new-windows-binary");
-    const binarySha = sha256(binaryBytes);
-    const manifest = manifestWithBinary({
-      binarySha,
-      binarySize: binaryBytes.byteLength,
-      platform: "windows-x64",
-    });
-    const probes: string[] = [];
-    const renames: Array<readonly [string, string]> = [];
-    const replacements: Array<{
-      readonly executablePath: string;
-      readonly stagedBinaryPath: string;
-      readonly backupPath: string;
-      readonly manualFallback: string;
-    }> = [];
-    const processRunner = ProcessRunner.of({
-      run: (input: Parameters<typeof ProcessRunner.Service.run>[0]) =>
-        Effect.sync(() => {
-          probes.push(input.cmd);
-          return { exitCode: 0, stdout: "", stderr: "" };
-        }),
-      stream: noopProcessRunner.stream,
-      streamWithExit: noopProcessRunner.streamWithExit,
-    } satisfies typeof ProcessRunner.Service);
+      const binaryBytes = textBytes("new-windows-binary");
+      const binarySha = sha256(binaryBytes);
+      const manifest = manifestWithBinary({
+        binarySha,
+        binarySize: binaryBytes.byteLength,
+        platform: "windows-x64",
+      });
+      const probes: string[] = [];
+      const renames: Array<readonly [string, string]> = [];
+      const replacements: Array<{
+        readonly executablePath: string;
+        readonly stagedBinaryPath: string;
+        readonly backupPath: string;
+        readonly manualFallback: string;
+      }> = [];
+      const processRunner = ProcessRunner.of({
+        run: (input: Parameters<typeof ProcessRunner.Service.run>[0]) =>
+          Effect.sync(() => {
+            probes.push(input.cmd);
+            return { exitCode: 0, stdout: "", stderr: "" };
+          }),
+        stream: noopProcessRunner.stream,
+        streamWithExit: noopProcessRunner.streamWithExit,
+      } satisfies typeof ProcessRunner.Service);
 
-    const result = await Effect.runPromise(
-      update({
-        channel: "stable",
-        currentVersion: "4.2.0",
-        fetchManifestBytes: fetcherForSelfUpdate({
-          manifest,
-          binaryBytes,
-          checksumsText: `${binarySha}  ./dist/lando-windows-x64.exe\n`,
-        }),
-        selfUpdate: {
-          platform: "win32",
-          execve: () => Effect.void,
-          arch: "x64",
-          argv: [executablePath, "update", "--channel=stable"],
-          env: { Path: "C:\\Windows" },
-          rename: async (from, to) => {
-            renames.push([from, to]);
-            await rename(from, to);
+      const result = await Effect.runPromise(
+        update({
+          channel: "stable",
+          currentVersion: "4.2.0",
+          fetchManifestBytes: fetcherForSelfUpdate({
+            manifest,
+            binaryBytes,
+            checksumsText: `${binarySha}  ./dist/lando-windows-x64.exe\n`,
+          }),
+          selfUpdate: {
+            platform: "win32",
+            execve: () => Effect.void,
+            arch: "x64",
+            argv: [executablePath, "update", "--channel=stable"],
+            env: { Path: "C:\\Windows" },
+            rename: async (from, to) => {
+              renames.push([from, to]);
+              await rename(from, to);
+            },
+            replaceWindows: (input) =>
+              Effect.sync(() => {
+                replacements.push(input);
+              }),
           },
-          replaceWindows: (input) =>
-            Effect.sync(() => {
-              replacements.push(input);
-            }),
-        },
-        updateStatePath: join(root, "state.json"),
-        verifyChecksumSignature: checksumVerifierFor(),
-        verifyManifestSignature: verifierFor(),
-      }).pipe(
-        Effect.provideService(ProcessRunner, processRunner),
-        Effect.provideService(Telemetry, noopTelemetry),
-      ),
-    );
+          updateStatePath: join(root, "state.json"),
+          verifyChecksumSignature: checksumVerifierFor(),
+          verifyManifestSignature: verifierFor(),
+        }).pipe(
+          Effect.provideService(ProcessRunner, processRunner),
+          Effect.provideService(Telemetry, noopTelemetry),
+        ),
+      );
 
-    expect(result).toEqual({
-      updatedCore: false,
-      coreReplacementPending: true,
-      updatedPlugins: [],
-      coreUpdateAvailable: true,
-    });
-    expect(await readFile(executablePath, "utf8")).toBe("old-binary");
-    expect(renames).toEqual([]);
-    expect(probes).toHaveLength(1);
-    expect(dirname(dirname(probes[0] ?? ""))).toBe(join(root, "bin"));
-    expect(replacements).toHaveLength(1);
-    const replacement = replacements[0];
-    expect(replacement?.executablePath).toBe(executablePath);
-    expect(replacement?.backupPath).toBe(`${executablePath}.bak`);
-    expect(replacement?.manualFallback).toContain("Close every running Lando process");
-    expect(replacement?.manualFallback).toContain("lando4.exe.bak");
-    expect(replacement?.stagedBinaryPath).not.toBe(executablePath);
-    expect(await readFile(replacement?.stagedBinaryPath ?? "", "utf8")).toBe("new-windows-binary");
-    // The candidate is recorded before the deferred swap (#2090), while the
-    // record still names the running binary as current.
-    const record = await Bun.file(join(root, "install", "record.json")).json();
-    expect(record.data.executable.sha256).toBe(sha256(textBytes("old-binary")));
-    expect(record.data.executable.pending).toEqual({
-      sha256: binarySha,
-      size: binaryBytes.byteLength,
-      releaseVersion: "4.4.0",
-    });
-  });
+      expect(result).toEqual({
+        updatedCore: false,
+        coreReplacementPending: true,
+        updatedPlugins: [],
+        coreUpdateAvailable: true,
+      });
+      expect(await readFile(executablePath, "utf8")).toBe(installed);
+      expect(renames).toEqual([]);
+      expect(probes).toHaveLength(1);
+      expect(dirname(dirname(probes[0] ?? ""))).toBe(join(root, "bin"));
+      expect(replacements).toHaveLength(1);
+      const replacement = replacements[0];
+      expect(replacement?.executablePath).toBe(executablePath);
+      expect(replacement?.backupPath).toBe(`${executablePath}.bak`);
+      expect(replacement?.manualFallback).toContain("Close every running Lando process");
+      expect(replacement?.manualFallback).toContain("lando4.exe.bak");
+      expect(replacement?.stagedBinaryPath).not.toBe(executablePath);
+      expect(await readFile(replacement?.stagedBinaryPath ?? "", "utf8")).toBe("new-windows-binary");
+      const { record } = await Effect.runPromise(
+        resolveOwnedExecutable({ recordFile: join(root, "install", "record.json"), platform: "win32" }),
+      );
+      expect(record.data.executable).toMatchObject({
+        sha256: sha256(textBytes(installed)),
+        size: installed.length,
+        releaseVersion,
+      });
+      expect(record.data.executable.pending).toEqual({
+        sha256: binarySha,
+        size: binaryBytes.byteLength,
+        releaseVersion: "4.4.0",
+      });
+    },
+  );
 
   test("Windows self-update reports manual fallback instructions when replacement scheduling fails", async () => {
     const root = await makeTempRoot("lando-self-update-windows-fallback-");

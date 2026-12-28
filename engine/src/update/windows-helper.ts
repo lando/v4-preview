@@ -5,10 +5,10 @@ import * as StateStoreLayer from "@lando/state-store/service";
 import { Duration, Effect, Result, Schema } from "effect";
 import {
   clearPendingInstallCandidate,
-  recordPendingInstallCandidate,
   refreshInstallRecord,
   resolveOwnedExecutable,
 } from "../install/owned-executable.ts";
+import { matchesInstallCandidate } from "../install/record.ts";
 import { CORE_VERSION } from "../version.ts";
 import { binarySwapFileSystem, swapBinary } from "./binary-swap.ts";
 import { CoreReplacementPreconditionSchema, guardCoreReplacement } from "./compatibility.ts";
@@ -52,9 +52,6 @@ export const runWindowsReplacement = Effect.fn("Update.runWindowsReplacement")(f
           platform: "win32",
           destination: input.executablePath,
         });
-        // Record the staged candidate before publication (#2090), as the
-        // POSIX path does; the scheduling process already recorded it, and
-        // recording the staged bytes again covers a helper run on its own.
         const stagedBytes = yield* Effect.tryPromise({
           try: () => Bun.file(input.stagedBinaryPath).bytes(),
           catch: swapError,
@@ -64,14 +61,7 @@ export const runWindowsReplacement = Effect.fn("Update.runWindowsReplacement")(f
           size: stagedBytes.byteLength,
           releaseVersion: input.attemptedVersion,
         };
-        // A candidate the scheduling process already recorded is the one this
-        // helper was asked to publish; staged bytes that differ from it were
-        // swapped after recording and must not be adopted by re-recording.
-        const recorded = owned.record.data.executable.pending;
-        if (
-          recorded !== undefined &&
-          (recorded.sha256 !== candidate.sha256 || recorded.size !== candidate.size)
-        ) {
+        if (!matchesInstallCandidate(owned.record.data.executable.pending, candidate)) {
           return yield* Effect.fail(
             new UpdatePermissionError({
               message:
@@ -87,7 +77,6 @@ export const runWindowsReplacement = Effect.fn("Update.runWindowsReplacement")(f
           destination: input.executablePath,
           candidate,
         };
-        yield* recordPendingInstallCandidate(pending);
         yield* swapBinary(
           input,
           Effect.gen(function* () {
@@ -95,12 +84,9 @@ export const runWindowsReplacement = Effect.fn("Update.runWindowsReplacement")(f
               try: () => Bun.file(input.executablePath).bytes(),
               catch: swapError,
             });
-            yield* refreshInstallRecord({
-              recordFile: input.installRecordFile,
-              record: owned.record,
+            yield* refreshInstallRecord(pending, {
               sha256: Bun.SHA256.hash(bytes, "hex"),
               size: bytes.byteLength,
-              releaseVersion: input.attemptedVersion,
             });
           }),
           {
@@ -123,9 +109,7 @@ export const runWindowsReplacement = Effect.fn("Update.runWindowsReplacement")(f
               }),
           },
         ).pipe(
-          // Best-effort, as on POSIX: a retained candidate is safe, and
-          // clearing must never mask the replacement failure. It keeps the
-          // candidate while that candidate is the binary on disk.
+          // Cleanup must not mask the replacement failure.
           Effect.tapError(() => clearPendingInstallCandidate(pending).pipe(Effect.catch(() => Effect.void))),
         );
       }),

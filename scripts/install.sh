@@ -298,11 +298,7 @@ check_destination() {
     [ ! -L "$record" ] || reject_destination
     [ -f "$record" ] || reject_destination
     [ -r "$record" ] || reject_destination
-    # Compare encoded paths, never evaluate file content as shell code. The
-    # destination is owned when it matches the recorded executable whole, or
-    # the whole pending candidate an interrupted self-update published before
-    # refreshing the record; a digest from one paired with the size of the
-    # other proves nothing.
+    # Compare encoded paths, never evaluate file content as shell code.
     RECORD_PATH=$(json_string "$destination") RECORD_SHA="\"$(file_digest "$destination")\"" \
       RECORD_SIZE=$(wc -c < "$destination" | tr -d '[:space:]') LC_ALL=C awk "$json_document_awk"'
       END {

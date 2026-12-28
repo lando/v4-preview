@@ -256,21 +256,11 @@ const applyPosixSelfUpdate = ({
               platform: selfUpdate.platform,
               destination: executablePath,
             });
-            // Record the candidate before publication (#2090): dying after
-            // the swap but before the refresh then still leaves a binary
-            // the record owns, instead of a stale digest every later update
-            // or uninstall refuses.
-            const candidate = {
+            const pending = yield* recordPendingInstallCandidate(selfUpdate.installRecordFile, owned, {
               sha256: sha256Hex(binaryBytes),
               size: binaryBytes.byteLength,
               releaseVersion: attemptedVersion,
-            };
-            const pending = {
-              recordFile: selfUpdate.installRecordFile,
-              destination: executablePath,
-              candidate,
-            };
-            yield* recordPendingInstallCandidate(pending);
+            });
             yield* swapBinary(
               { executablePath, stagedBinaryPath: tempBinaryPath, backupPath },
               Effect.gen(function* () {
@@ -285,12 +275,9 @@ const applyPosixSelfUpdate = ({
                       cause,
                     }),
                 });
-                yield* refreshInstallRecord({
-                  recordFile: selfUpdate.installRecordFile,
-                  record: owned.record,
+                yield* refreshInstallRecord(pending, {
                   sha256: sha256Hex(installedBytes),
                   size: installedBytes.byteLength,
-                  releaseVersion: attemptedVersion,
                 });
               }),
               {
@@ -313,10 +300,7 @@ const applyPosixSelfUpdate = ({
                       }),
               },
             ).pipe(
-              // A failed replacement restored the previous binary (or never
-              // published), so the candidate no longer needs recording.
-              // Best-effort: retaining it is safe, and clearing must never
-              // mask the replacement failure.
+              // Cleanup must not mask the replacement failure.
               Effect.tapError(() =>
                 clearPendingInstallCandidate(pending).pipe(Effect.catch(() => Effect.void)),
               ),
@@ -403,19 +387,16 @@ const applyWindowsSelfUpdate = Effect.fn("Update.applyWindowsSelfUpdate")(functi
   let schedulingAttempted = false;
   yield* guardCoreReplacement(
     Effect.gen(function* () {
-      // Record the candidate before scheduling the deferred swap (#2090),
-      // so the helper, an interruption, and the manual fallback below all
-      // publish a binary the record already owns. It is deliberately not
-      // cleared when scheduling fails: the manual fallback moves the same
-      // staged candidate into place by hand.
-      yield* recordPendingInstallCandidate({
+      const owned = yield* resolveOwnedExecutable({
         recordFile: selfUpdate.installRecordFile,
+        platform: selfUpdate.platform,
         destination: executablePath,
-        candidate: {
-          sha256: sha256Hex(binaryBytes),
-          size: binaryBytes.byteLength,
-          releaseVersion: attemptedVersion,
-        },
+      });
+      // A scheduling failure retains the candidate for the manual swap.
+      yield* recordPendingInstallCandidate(selfUpdate.installRecordFile, owned, {
+        sha256: sha256Hex(binaryBytes),
+        size: binaryBytes.byteLength,
+        releaseVersion: attemptedVersion,
       });
       yield* Effect.suspend(() => {
         schedulingAttempted = true;

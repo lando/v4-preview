@@ -148,9 +148,6 @@ function Assert-OwnedDestination([string] $Destination, [string] $RecordPath) {
     if ($owned.sha256 -isnot [string] -or $owned.sha256 -cnotmatch '^[0-9a-f]{64}$') { Fail $message }
     if ($owned.size -isnot [long] -and $owned.size -isnot [int]) { Fail $message }
     $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $Destination).Hash.ToLowerInvariant()
-    # Owned whole by the recorded executable, or by the pending candidate an
-    # interrupted self-update published before refreshing the record; a digest
-    # from one paired with the size of the other proves nothing.
     if ($owned.sha256 -ceq $digest -and $owned.size -eq $item.Length) { return }
     $pending = $owned.pending
     if ($pending -is [System.Management.Automation.PSCustomObject] -and

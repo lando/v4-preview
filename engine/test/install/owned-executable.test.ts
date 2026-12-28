@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -211,195 +211,85 @@ describe("pending install candidate (#2090)", () => {
   const readRecord = async (recordFile: string) =>
     Effect.runPromise(decodeInstallRecord(await readFile(recordFile, "utf8"), recordFile));
 
-  test("an update interrupted after publishing the candidate still owns it", async () => {
-    // Given the candidate recorded before publication, then published with
-    // no refresh (the process died in the window).
-    const fixture = await seed();
-    await Effect.runPromise(
-      recordPendingInstallCandidate({
-        recordFile: fixture.recordFile,
-        destination: fixture.executablePath,
-        candidate,
-      }),
-    );
-    await writeFile(fixture.executablePath, candidateBytes);
-    // When the next run resolves ownership / Then the candidate is owned,
-    // so update and uninstall proceed instead of refusing it as foreign.
+  const begin = async (fixture: Seed) => {
     const owned = await Effect.runPromise(
       resolveOwnedExecutable({ recordFile: fixture.recordFile, platform: "linux" }),
     );
-    expect(owned.sha256).toBe(candidate.sha256);
-    expect(owned.record.data.executable.sha256).toBe(sha256(fixture.bytes));
-    expect(owned.record.data.executable.pending).toEqual(candidate);
-  });
+    const replacement = await Effect.runPromise(
+      recordPendingInstallCandidate(fixture.recordFile, owned, candidate),
+    );
+    return { owned, replacement };
+  };
 
-  test("an update interrupted before publishing still owns the installed binary", async () => {
+  test("refresh promotes the candidate without changing install metadata", async () => {
     const fixture = await seed();
-    await Effect.runPromise(
-      recordPendingInstallCandidate({
-        recordFile: fixture.recordFile,
-        destination: fixture.executablePath,
-        candidate,
-      }),
-    );
-    const owned = await Effect.runPromise(
-      resolveOwnedExecutable({ recordFile: fixture.recordFile, platform: "linux" }),
-    );
-    expect(owned.sha256).toBe(sha256(fixture.bytes));
-    // Recording the candidate changed nothing else in the record.
-    const record = await readRecord(fixture.recordFile);
-    expect(record.data.executable).toMatchObject({
-      path: fixture.executablePath,
-      sha256: sha256(fixture.bytes),
-      size: Buffer.byteLength(fixture.bytes),
-      releaseVersion: "4.2.0",
-      pending: candidate,
-    });
-    expect(record.data.shellProfiles).toEqual(owned.record.data.shellProfiles);
-    const stat = await Bun.file(fixture.recordFile).stat();
-    expect(stat.mode & 0o777).toBe(0o600);
-  });
-
-  test("refresh clears the pending candidate it promotes", async () => {
-    const fixture = await seed();
-    const owned = await Effect.runPromise(
-      resolveOwnedExecutable({ recordFile: fixture.recordFile, platform: "linux" }),
-    );
-    await Effect.runPromise(
-      recordPendingInstallCandidate({
-        recordFile: fixture.recordFile,
-        destination: fixture.executablePath,
-        candidate,
-      }),
-    );
+    const { owned, replacement } = await begin(fixture);
     await writeFile(fixture.executablePath, candidateBytes);
-    await Effect.runPromise(
-      refreshInstallRecord({
-        recordFile: fixture.recordFile,
-        record: owned.record,
-        sha256: candidate.sha256,
-        size: candidate.size,
-        releaseVersion: candidate.releaseVersion,
-      }),
+    await Effect.runPromise(refreshInstallRecord(replacement, candidate));
+    const refreshed = await Effect.runPromise(
+      resolveOwnedExecutable({ recordFile: fixture.recordFile, platform: "linux" }),
     );
-    const record = await readRecord(fixture.recordFile);
-    expect(record.data.executable.sha256).toBe(candidate.sha256);
-    expect(record.data.executable.pending).toBeUndefined();
+    expect(refreshed.record.data.executable).toEqual({ ...owned.record.data.executable, ...candidate });
+    expect(refreshed.record.data.shellProfiles).toEqual(owned.record.data.shellProfiles);
+    expect((await Bun.file(fixture.recordFile).stat()).mode & 0o777).toBe(0o600);
   });
 
   test("clearing drops the candidate only while another binary is installed", async () => {
     const fixture = await seed();
-    const pending = { recordFile: fixture.recordFile, destination: fixture.executablePath, candidate };
-    await Effect.runPromise(recordPendingInstallCandidate(pending));
+    const { replacement } = await begin(fixture);
     // The candidate landed: clearing must keep its only ownership proof.
     await writeFile(fixture.executablePath, candidateBytes);
-    await Effect.runPromise(clearPendingInstallCandidate(pending));
+    await Effect.runPromise(clearPendingInstallCandidate(replacement));
     expect((await readRecord(fixture.recordFile)).data.executable.pending).toEqual(candidate);
     // Rollback restored the previous binary: the candidate is dropped.
     await writeFile(fixture.executablePath, fixture.bytes);
-    await Effect.runPromise(clearPendingInstallCandidate(pending));
+    await Effect.runPromise(clearPendingInstallCandidate(replacement));
     expect((await readRecord(fixture.recordFile)).data.executable.pending).toBeUndefined();
   });
 
   test("clearing never drops a different candidate", async () => {
     const fixture = await seed();
-    await Effect.runPromise(
-      recordPendingInstallCandidate({
-        recordFile: fixture.recordFile,
-        destination: fixture.executablePath,
-        candidate,
-      }),
-    );
+    const { replacement } = await begin(fixture);
     await Effect.runPromise(
       clearPendingInstallCandidate({
-        recordFile: fixture.recordFile,
-        destination: fixture.executablePath,
+        ...replacement,
         candidate: { ...candidate, releaseVersion: "4.4.0" },
       }),
     );
     expect((await readRecord(fixture.recordFile)).data.executable.pending).toEqual(candidate);
   });
 
-  test("recording refuses a foreign path and a missing record", async () => {
-    const fixture = await seed();
-    expect(
-      (
-        await refusal(
-          recordPendingInstallCandidate({
-            recordFile: fixture.recordFile,
-            destination: join(fixture.root, "bin", "other-cli"),
-            candidate,
-          }),
-        )
-      ).reason,
-    ).toBe("path-mismatch");
-    expect(
-      (
-        await refusal(
-          recordPendingInstallCandidate({
-            recordFile: join(fixture.root, "install", "absent.json"),
-            destination: fixture.executablePath,
-            candidate,
-          }),
-        )
-      ).reason,
-    ).toBe("no-record");
-    expect((await readRecord(fixture.recordFile)).data.executable.pending).toBeUndefined();
-  });
-});
+  test.each([
+    { changed: "missing", reason: "no-record" },
+    { changed: "invalid", reason: "record-invalid" },
+    { changed: "different path", reason: "path-mismatch" },
+  ])(
+    "rewrites refuse a $changed record rather than recreating it from stale data",
+    async ({ changed, reason }) => {
+      const fixture = await seed();
+      const { owned, replacement } = await begin(fixture);
+      const { recordFile } = fixture;
+      const other = JSON.stringify({
+        ...owned.record,
+        data: {
+          ...owned.record.data,
+          executable: {
+            ...owned.record.data.executable,
+            path: join(fixture.root, "other", "lando"),
+            pending: candidate,
+          },
+        },
+      });
+      const saved = changed === "invalid" ? "{broken" : other;
+      if (changed === "missing") await rm(recordFile);
+      else await writeFile(recordFile, saved);
 
-describe("refreshInstallRecord", () => {
-  test("rewrites only the executable digest, size, and release version", async () => {
-    const fixture = await seed();
-    const owned = await Effect.runPromise(
-      resolveOwnedExecutable({ recordFile: fixture.recordFile, platform: "linux" }),
-    );
-    const replacement = "a-brand-new-lando4-binary";
-    await writeFile(fixture.executablePath, replacement);
-    await Effect.runPromise(
-      refreshInstallRecord({
-        recordFile: fixture.recordFile,
-        record: owned.record,
-        sha256: sha256(replacement),
-        size: Buffer.byteLength(replacement),
-        releaseVersion: "4.3.0",
-      }),
-    );
-
-    const refreshed = await Effect.runPromise(
-      decodeInstallRecord(await readFile(fixture.recordFile, "utf8"), fixture.recordFile),
-    );
-    expect(refreshed.data.executable.sha256).toBe(sha256(replacement));
-    expect(refreshed.data.executable.size).toBe(Buffer.byteLength(replacement));
-    expect(refreshed.data.executable.releaseVersion).toBe("4.3.0");
-    expect(refreshed.data.executable.path).toBe(fixture.executablePath);
-    expect(refreshed.data.executable.channel).toBe("stable");
-    expect(refreshed.data.executable.platform).toBe("linux-x64");
-    expect(refreshed.data.shellProfiles).toEqual(owned.record.data.shellProfiles);
-
-    const stat = await Bun.file(fixture.recordFile).stat();
-    expect(stat.mode & 0o777).toBe(0o600);
-  });
-
-  test("a refreshed record proves ownership of the replaced binary", async () => {
-    const fixture = await seed();
-    const owned = await Effect.runPromise(
-      resolveOwnedExecutable({ recordFile: fixture.recordFile, platform: "linux" }),
-    );
-    const replacement = "the-replacement-binary";
-    await writeFile(fixture.executablePath, replacement);
-    await Effect.runPromise(
-      refreshInstallRecord({
-        recordFile: fixture.recordFile,
-        record: owned.record,
-        sha256: sha256(replacement),
-        size: Buffer.byteLength(replacement),
-        releaseVersion: "4.3.0",
-      }),
-    );
-    const reowned = await Effect.runPromise(
-      resolveOwnedExecutable({ recordFile: fixture.recordFile, platform: "linux" }),
-    );
-    expect(reowned.sha256).toBe(sha256(replacement));
-  });
+      expect((await refusal(recordPendingInstallCandidate(recordFile, owned, candidate))).reason).toBe(
+        reason,
+      );
+      expect((await refusal(refreshInstallRecord(replacement, candidate))).reason).toBe(reason);
+      if (changed === "missing") expect(await Bun.file(recordFile).exists()).toBe(false);
+      else expect(await readFile(recordFile, "utf8")).toBe(saved);
+    },
+  );
 });

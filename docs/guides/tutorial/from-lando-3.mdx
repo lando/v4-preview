@@ -72,9 +72,9 @@ Lando 4 writes an install record when it installs itself. Update reads that reco
 
 If the record is missing, points somewhere else, or no longer matches the file, update refuses and tells you to rerun the installer. It does not guess, and it never adopts a binary it did not install. Installed Lando 4 some other way, such as through a package manager? Update it the same way you installed it.
 
-Windows cannot replace a running executable, so Lando 4 stages the new binary, exits, and lets a helper finish the swap. The helper re-reads the install record before it moves anything, moves only the recorded executable, and puts the original back if the swap fails. You see the result on your next `lando` command.
+Windows cannot replace a running executable, so Lando 4 stages the new binary, exits, and lets a helper finish the swap. The helper checks that the staged binary still matches the update listed in the install record before it moves anything. You see the result on your next `lando` command.
 
-After a successful swap Lando 4 rewrites the record to describe the new binary, so the next update and any later uninstall still recognize it. The previous binary stays beside it as `<recorded-executable>.bak` and is yours to delete.
+Lando records the verified replacement before swapping it in. If the update is interrupted, `lando update` and `lando uninstall` still recognize whichever of the two binaries is in place. After a successful swap, the previous binary stays beside it as `<recorded-executable>.bak` and is yours to delete.
 
 ## Uninstall lando
 

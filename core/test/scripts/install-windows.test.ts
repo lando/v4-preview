@@ -526,10 +526,8 @@ describe("Windows installer ownership", () => {
 
   for (const kind of ["pending-owned", "pending-mixed"] as const) {
     powershellTest(`bounds replacement when destination is ${kind}`, async () => {
-      // Given an interrupted self-update: the destination holds the pending
-      // candidate, the recorded executable still names the previous binary.
       const fixture = await ownershipFixture();
-      const previous = new TextEncoder().encode("previous binary");
+      const previous = Buffer.alloc(fixture.bytes.length + 1, 65);
       await writeFile(fixture.destination, fixture.bytes);
       await mkdir(join(fixture.env.LANDO_USER_DATA_ROOT, "install"), { recursive: true });
       await writeFile(
@@ -544,9 +542,7 @@ describe("Windows installer ownership", () => {
               size: previous.length,
               pending: {
                 sha256: sha256(fixture.bytes),
-                // Mixed pairs the pending digest with a size that is not the
-                // candidate's: that proves nothing.
-                size: kind === "pending-owned" ? fixture.bytes.length : fixture.bytes.length + 1,
+                size: kind === "pending-owned" ? fixture.bytes.length : previous.length,
                 releaseVersion: "4.0.0-test",
               },
             },
