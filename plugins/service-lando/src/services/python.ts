@@ -9,7 +9,7 @@ import { appMountTarget } from "./_volume-helpers.ts";
 import { PYTHON_PREPARE_SCRIPT, PYTHON_UV_PIN } from "./python-dependency-environment.ts";
 import { pythonServiceLaunchers } from "./python-local-launcher.ts";
 
-export const SUPPORTED_PYTHON_VERSIONS = ["3.12"] as const;
+export const SUPPORTED_PYTHON_VERSIONS = ["3.11", "3.12", "3.13", "3.14", "3.15"] as const;
 export type SupportedPythonVersion = (typeof SUPPORTED_PYTHON_VERSIONS)[number];
 const PYTHON_ARTIFACTS = Object.fromEntries(
   SUPPORTED_PYTHON_VERSIONS.map((version) => [version, `python:${version}-slim`]),

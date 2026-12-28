@@ -4,14 +4,14 @@ export const serviceFacts: Lando3TranslatorPorts["serviceFacts"] = {
   apache: { versions: [], listener: { port: 80 }, httpPort: 80, appMountTarget: "/app" },
   compose: { versions: [], appMountTarget: "/app" },
   dotnet: {
-    versions: ["8.0", "9.0"],
+    versions: ["8.0", "9.0", "10.0", "11.0"],
     listener: { port: 5000, variable: "ASPNETCORE_HTTP_PORTS" },
     httpPort: 5000,
     appMountTarget: "/app",
   },
   elasticsearch: { versions: ["8"], listener: { port: 9200, variable: "http.port" } },
   go: {
-    versions: ["1.22", "1.23"],
+    versions: ["1.26", "1.27"],
     listener: { port: 8080, variable: "PORT" },
     httpPort: 8080,
     appMountTarget: "/app",
@@ -70,7 +70,7 @@ export const serviceFacts: Lando3TranslatorPorts["serviceFacts"] = {
     configTargets: { server: "/etc/lando/postgresql.conf" },
   },
   python: {
-    versions: ["3.12"],
+    versions: ["3.11", "3.12", "3.13", "3.14", "3.15"],
     listener: { port: 8000, variable: "PORT" },
     httpPort: 8000,
     appMountTarget: "/app",
@@ -80,9 +80,9 @@ export const serviceFacts: Lando3TranslatorPorts["serviceFacts"] = {
     listener: { port: 5672, variable: "RABBITMQ_NODE_PORT" },
     httpPort: 15672,
   },
-  redis: { versions: ["7"], listener: { port: 6379 } },
+  redis: { versions: ["7", "8"], listener: { port: 6379 } },
   ruby: {
-    versions: ["3.3"],
+    versions: ["3.3", "3.4", "4.0", "4.1"],
     listener: { port: 3000, variable: "PORT" },
     httpPort: 3000,
     appMountTarget: "/app",

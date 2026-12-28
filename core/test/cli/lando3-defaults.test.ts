@@ -394,7 +394,7 @@ test.each([
   expect(web24.notes.filter((note) => note.includes("Set port"))).toEqual([]);
 });
 
-test.each(["python:3.12", "ruby:3.3", "go:1.23", "dotnet:8.0"])("%s listens on port 80 too", async (type) => {
+test.each(["python:3.12", "ruby:3.3", "go:1.26", "dotnet:8.0"])("%s listens on port 80 too", async (type) => {
   expect(
     await service(`services: {web: {type: "${type}", command: serve, portforward: true}}`, "web"),
   ).toMatchObject({ port: 80, ports: [{ target: 80 }] });
@@ -567,9 +567,8 @@ test.each(["lamp", "laravel", "symfony", "drupal11"])(
 test.each([
   ["php", `php:${DEFAULT_PHP_VERSION}`, `PHP 7.4 to ${DEFAULT_PHP_VERSION}`],
   ["node", "node:lts", `Node.js 14 to ${LTS} (lts)`],
-  ["python", "python:3.12", "Python 3.7 to 3.12"],
-  ["ruby", "ruby:3.3", "Ruby 2.7 to 3.3"],
-  ["go", "go:1.23", "Go 1.26 to 1.23"],
+  ["python", "python:3.15", "Python 3.7 to 3.15"],
+  ["ruby", "ruby:4.1", "Ruby 2.7 to 4.1"],
   ["mysql", "mysql:8.0", "MySQL 5.7 to 8.0"],
   ["tomcat", "tomcat:11", "Tomcat 8 to 11"],
 ])("type: %s without a version moves to %s and says so", async (type, converted, change) => {
@@ -1103,7 +1102,7 @@ test("routes to a PHP service reach the nginx service that answers for it", asyn
   expect(diagnostics.filter(({ message }) => message.includes(moved))).toEqual([]);
 });
 
-test.each(["node:24", "python:3.12", "ruby:3.3", "go:1.23", "dotnet:8.0"])(
+test.each(["node:24", "python:3.12", "ruby:3.3", "go:1.26", "dotnet:8.0"])(
   "a list of commands on %s runs one after the other in a shell",
   async (type) => {
     const run = (command: string) =>
@@ -1307,7 +1306,7 @@ test.each([
     ...(await bothWays(`name: app\nrecipe: laravel\n${cache}`, image)),
     ...(await bothWays(`name: app\nrecipe: laravel\n${image}`, cache)),
   ]) {
-    expect(services.cache).toMatchObject({ type: "redis:7" });
+    expect(services.cache).toMatchObject({ type: "redis:8" });
     expect(services.appserver).not.toHaveProperty("extensions");
   }
 });

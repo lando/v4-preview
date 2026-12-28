@@ -14,7 +14,7 @@ import type {
   ServicePlan,
   StorageScope,
 } from "@lando/sdk/schema";
-import { validationIssue } from "@lando/sdk/schema";
+import { canonicalImageReference, validationIssue } from "@lando/sdk/schema";
 import type {
   PluginRegistry,
   ServiceType,
@@ -60,10 +60,16 @@ export const serviceTypeFor = (
   if (imageIs(image, "httpd")) return "apache";
   if (image?.startsWith("php:8.2")) return "php:8.2";
   if (image?.startsWith("php:8.3")) return "php:8.3";
-  if (image?.startsWith("python:3.12")) return "python:3.12";
-  if (image?.startsWith("ruby:3.3")) return "ruby:3.3";
-  if (image?.startsWith("golang:1.22")) return "go:1.22";
-  if (image?.startsWith("golang:1.23")) return "go:1.23";
+  if (image !== undefined) {
+    const language = /^docker\.io\/library\/(python|ruby|golang):(\d+\.\d+)(?=$|[.@-])/u.exec(
+      canonicalImageReference(image),
+    );
+    if (language !== null) {
+      const [, repository, version] = language;
+      const inferred = `${repository === "golang" ? "go" : repository}:${version}`;
+      if (registeredTypeIds.includes(inferred)) return inferred;
+    }
+  }
   const hasArtifact = image !== undefined || (service.build !== undefined && isComposeBuild(service.build));
   if (hasArtifact && !registeredTypeIds.includes(name)) return "lando";
   return name;

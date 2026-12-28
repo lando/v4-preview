@@ -986,14 +986,8 @@
         {
           "sourceId": "go/examples/1.x/.lando.yml",
           "kind": "unsupported",
-          "keyPath": ["services", "defaults", "type"],
-          "message": "go version 1.26 is not available in Lando 4."
-        },
-        {
-          "sourceId": "go/examples/1.x/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "cli", "type"],
-          "message": "go version 1.26 is not available in Lando 4."
+          "keyPath": ["services", "patch", "type"],
+          "message": "go version 1.23.1 is not available in Lando 4."
         }
       ]
     },
@@ -3201,34 +3195,6 @@
     "reason": "Translation emitted the exact blocking diagnostics recorded here; lint is deliberately not attempted. Catalog-version rejections include known hand-copied catalog drift, not just genuine unavailable versions."
   },
   {
-    "fixture": "redis/examples/8.x",
-    "outcome": {
-      "stage": "unsupported",
-      "diagnostics": [
-        {
-          "sourceId": "redis/examples/8.x/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "defaults", "type"],
-          "message": "redis version 8 is not available in Lando 4."
-        },
-        {
-          "sourceId": "redis/examples/8.x/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "patch", "type"],
-          "message": "redis version 8.0.2 is not available in Lando 4."
-        },
-        {
-          "sourceId": "redis/examples/8.x/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "password", "type"],
-          "message": "redis version 8 is not available in Lando 4."
-        }
-      ]
-    },
-    "category": "unsupported-diagnostics",
-    "reason": "Translation emitted the exact blocking diagnostics recorded here; lint is deliberately not attempted. Catalog-version rejections include known hand-copied catalog drift, not just genuine unavailable versions."
-  },
-  {
     "fixture": "ruby/examples/2.x",
     "outcome": {
       "stage": "unsupported",
@@ -3252,54 +3218,8 @@
         {
           "sourceId": "ruby/examples/3.x/.lando.yml",
           "kind": "unsupported",
-          "keyPath": ["services", "defaults", "type"],
-          "message": "ruby version 3.4 is not available in Lando 4."
-        },
-        {
-          "sourceId": "ruby/examples/3.x/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "cli", "type"],
-          "message": "ruby version 3.4 is not available in Lando 4."
-        },
-        {
-          "sourceId": "ruby/examples/3.x/.lando.yml",
-          "kind": "unsupported",
           "keyPath": ["services", "v3_2", "type"],
           "message": "ruby version 3.2 is not available in Lando 4."
-        },
-        {
-          "sourceId": "ruby/examples/3.x/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "v3_4", "type"],
-          "message": "ruby version 3.4 is not available in Lando 4."
-        }
-      ]
-    },
-    "category": "unsupported-diagnostics",
-    "reason": "Translation emitted the exact blocking diagnostics recorded here; lint is deliberately not attempted. Catalog-version rejections include known hand-copied catalog drift, not just genuine unavailable versions."
-  },
-  {
-    "fixture": "ruby/examples/4.x",
-    "outcome": {
-      "stage": "unsupported",
-      "diagnostics": [
-        {
-          "sourceId": "ruby/examples/4.x/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "defaults", "type"],
-          "message": "ruby version 4.0 is not available in Lando 4."
-        },
-        {
-          "sourceId": "ruby/examples/4.x/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "custom", "type"],
-          "message": "ruby version 4.0 is not available in Lando 4."
-        },
-        {
-          "sourceId": "ruby/examples/4.x/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "cli", "type"],
-          "message": "ruby version 4.0 is not available in Lando 4."
         }
       ]
     },
