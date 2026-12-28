@@ -93,9 +93,14 @@ when comparing changes. These numbers describe the earlier probe only.
 
 ### Native Windows x64 validation
 
-`ci/windows-x64.yml` is an inactive draft. The proposed workflow is limited
-to relevant pushes on `lando/v4-preview` branch `blood`. It checks out the
-triggering public SHA anonymously into a path with spaces and
+`ci/windows-x64.yml` is an inactive draft for `lando/v4-preview` on `blood`.
+After activation, only changes to the workflow itself or the marker
+`native/platform/ci/qualification-trigger` trigger a run. Once a candidate
+passes the product gate, intentionally replace the marker with its commit
+SHA in a marker-only commit on `blood`. Ordinary native changes skip this
+job. Qualification creates no release and requests no token permissions.
+
+The job checks out the triggering public SHA anonymously into a path with spaces and
 uses an ephemeral Windows 2022 x64 runner. Its PowerShell entry point
 selects the preinstalled MSVC developer environment, Windows SDK, native
 Clang, lld-link and Node 24 for the duration of the step. It publishes

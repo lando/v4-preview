@@ -1,13 +1,12 @@
 # Inactive draft. If reviewed and activated, use the workflow path below.
 name: Blood Windows x64 qualification
+permissions: {}
 on:
   push:
     branches: [blood]
     paths:
       - .github/workflows/blood-windows-x64.yml
-      - native/**
-      - paths/src/paths-platform.ts
-      - .bun-version
+      - native/platform/ci/qualification-trigger
 
 jobs:
   windows-x64:
