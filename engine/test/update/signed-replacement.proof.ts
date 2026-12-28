@@ -13,14 +13,12 @@ import { chmod, copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises
 import { hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { ProcessRunner, StateStore, Telemetry } from "@lando/sdk/services";
+import { ProcessRunner, Telemetry } from "@lando/sdk/services";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { Effect, Result } from "effect";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
-import { makeUpdateHandoff } from "../../src/update/handoff.ts";
 import { resolveUpdateManifestUrl } from "../../src/update/manifest.ts";
 import { update } from "../../src/update/operation.ts";
-import type { UpdateExecveInput } from "../../src/update/self-update.ts";
 
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const oldVersion = "4.0.0-dev.9531";
@@ -62,14 +60,14 @@ const cases = [
 for (const scenario of cases) {
   // Given: only this newly owned target may be replaced; state is per scenario.
   const root = await mkdtemp(join(tmpdir(), "lando-signed-component-"));
-  const installed = join(root, "lando4");
+  const installed = join(root, "lando");
   process.env.LANDO_USER_CACHE_ROOT = join(root, "cache");
   process.env.LANDO_USER_DATA_ROOT = join(root, "data");
   process.env.LANDO_USER_CONF_ROOT = join(root, "config");
   try {
     await copyFile(join(fixtures, "lando-old"), installed);
     await chmod(installed, 0o755);
-    // Only the recorded, digest-matched lando4 may be replaced, so seed the record
+    // Only the recorded, digest-matched lando may be replaced, so seed the record
     // the installer would have written for this binary.
     const installedBytes = await Bun.file(installed).bytes();
     await mkdir(join(root, "data", "install"), { recursive: true });
@@ -80,11 +78,9 @@ for (const scenario of cases) {
         data: {
           executable: {
             path: installed,
-            sha256: sha256(installedBytes),
-            size: installedBytes.byteLength,
-            channel: "dev",
-            platform: "linux-x64",
-            releaseVersion: oldVersion,
+            builds: [
+              { sha256: sha256(installedBytes), size: installedBytes.byteLength, version: oldVersion },
+            ],
           },
           shellProfiles: [],
         },
@@ -107,12 +103,9 @@ for (const scenario of cases) {
       ],
     ]);
     const probes: { readonly cmd: string; readonly stdout: string; readonly exitCode: number }[] = [];
-    const execCalls: UpdateExecveInput[] = [];
     const evidence = await Effect.runPromise(
       Effect.gen(function* () {
         const live = yield* ProcessRunner;
-        const store = yield* StateStore;
-        const handoff = makeUpdateHandoff(store);
         const initial = yield* live.run({ cmd: installed, args: ["--version"], timeoutMs: 15_000 });
         assert.equal(initial.exitCode, 0);
         assert.ok(initial.stdout.includes(oldVersion));
@@ -137,13 +130,12 @@ for (const scenario of cases) {
             );
           }),
         };
-        // When: production update handles every trust/checksum/replace/handoff decision.
+        // When: production update handles verification and replacement.
         const outcome = yield* update({
           only: "core",
           channel: "dev",
           currentVersion: oldVersion,
           updateStatePath: join(root, "update-state.json"),
-          handoff,
           fetchManifestBytes: async (url) => {
             const bytes = transport.get(url);
             assert.ok(bytes, `Unexpected fixture request ${url}`);
@@ -151,14 +143,7 @@ for (const scenario of cases) {
           },
           verifyManifestSignature: (input) => verifyBytes(input.manifestBytes, input.signatureBytes),
           verifyChecksumSignature: (input) => verifyBytes(input.checksumsBytes, input.signatureBytes),
-          selfUpdate: {
-            argv: [installed, "/$bunfs/root/lando.js", "update", "--only", "core"],
-            env: { PATH: process.env.PATH },
-            execve: (input) =>
-              Effect.sync(() => {
-                execCalls.push(input);
-              }),
-          },
+          selfUpdate: {},
         }).pipe(Effect.provideService(ProcessRunner, observed), Effect.result);
         // Then: actual bytes and executed process observations, not just planned assertions.
         const targetHash = sha256(yield* Effect.promise(() => Bun.file(installed).bytes()));
@@ -166,7 +151,9 @@ for (const scenario of cases) {
           assert.ok(Result.isSuccess(outcome));
           assert.equal(outcome.success.updatedCore, true);
           assert.equal(targetHash, candidateHash);
-          const backupHash = sha256(yield* Effect.promise(() => Bun.file(`${installed}.bak`).bytes()));
+          const backupHash = sha256(
+            yield* Effect.promise(() => Bun.file(join(root, ".lando-install", oldHash)).bytes()),
+          );
           assert.equal(backupHash, oldHash);
           assert.equal(probes.length, 2);
           assert.notEqual(probes[0]?.cmd, installed);
@@ -175,22 +162,13 @@ for (const scenario of cases) {
             assert.equal(probe.exitCode, 0);
             assert.ok(probe.stdout.includes(newVersion));
           }
-          assert.equal(execCalls.length, 1);
-          const exec = execCalls[0];
-          assert.ok(exec);
-          assert.equal(exec.path, installed);
-          assert.deepEqual(exec.argv, [installed, "update", "--only", "core"]);
-          const token = exec.env.LANDO_UPDATE_HANDOFF_TOKEN;
-          assert.ok(token);
-          const receipt = yield* update({ handoff: makeUpdateHandoff(store, token) });
-          assert.equal(receipt.updatedCore, true);
-          assert.deepEqual(receipt.updatedPlugins, []);
-          return { targetHash, backupHash, receipt, reexecArgv: exec.argv, probes };
+          assert.equal(outcome.success.fromVersion, oldVersion);
+          assert.equal(outcome.success.toVersion, newVersion);
+          return { targetHash, backupHash, result: outcome.success, probes };
         }
         assert.ok(Result.isFailure(outcome));
         assert.equal(outcome.failure._tag, scenario.tag);
         assert.equal(targetHash, oldHash);
-        assert.equal(execCalls.length, 0);
         assert.equal(probes.length, scenario.name === "post-swap-launch-failure" ? 2 : 0);
         const restored = yield* live.run({ cmd: installed, args: ["--version"], timeoutMs: 15_000 });
         assert.equal(restored.exitCode, 0);

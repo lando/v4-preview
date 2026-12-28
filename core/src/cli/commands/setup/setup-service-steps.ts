@@ -22,6 +22,7 @@ import {
   awaitRuntimeSshAgent,
 } from "@lando/engine/subsystems/ssh-agent/session";
 import { makeLandoPaths } from "@lando/paths";
+import { PathEnvironmentError } from "@lando/paths/executable";
 import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
 import { SshAgentUnavailableError } from "@lando/sdk/errors";
@@ -30,11 +31,7 @@ import { type HostChangeApplier, RouterService, SshService } from "@lando/sdk/se
 import { Duration, Effect, Result } from "effect";
 import { CliInvocation } from "../../../runtime/invocation-context";
 import { resolveSecretsRedactor } from "../../commands/secrets-redactor";
-import {
-  ShellenvInstallRecordError,
-  renderShellenv,
-  shellProfileShellenvShell,
-} from "../../commands/shellenv";
+import { renderShellenv, shellProfileShellenvShell } from "../../commands/shellenv";
 import { inputBooleanFlag } from "./setup-inputs";
 import { SYSTEM_RUNTIME_PROVIDERS } from "./setup-provider-selection";
 import { type SetupReadinessRecorder, ShellProfileIntegrationError } from "./setup-steps";
@@ -190,12 +187,12 @@ export const runShellProfileSetupStep = Effect.fn("SetupCommand.runShellProfileS
     try: () =>
       landoShellenvBlock(renderShellenv(shellProfileShellenvShell(process.platform, env), userDataRoot)),
     catch: (cause) => {
-      if (!(cause instanceof ShellenvInstallRecordError)) throw cause;
+      if (!(cause instanceof PathEnvironmentError)) throw cause;
       return new ShellProfileIntegrationError({
         message: "Shell profile integration failed.",
-        path: cause.file,
+        path: cause.directory,
         stderr: cause.message,
-        remediation: SHELL_PROFILE_REMEDIATION,
+        remediation: cause.remediation,
       });
     },
   }).pipe(Effect.tapError((cause) => recorder.recordFailure("shell-profile", cause.stderr)));

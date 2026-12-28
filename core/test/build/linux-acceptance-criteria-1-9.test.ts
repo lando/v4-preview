@@ -98,12 +98,17 @@ describe("release acceptance criteria 1-9 on linux-x64", () => {
     async () => {
       const updateSpotChecks: ReadonlyArray<string> = [
         "verifies the sibling signature and certificate before parsing or trusting manifest fields",
-        "POSIX core-only self-update re-execs with a one-shot result handoff",
-        "POSIX self-update restores the backup when the replaced binary fails its launch probe",
-        "POSIX self-update reports rollback EACCES as UpdatePermissionError",
+        "POSIX self-update fails before probe or rename when the binary checksum does not match",
       ];
       for (const filter of updateSpotChecks) {
         await expectPassingSpotCheck("core/test/cli/update-manifest.test.ts", filter);
+      }
+      for (const filter of [
+        "replaces in place, preserves mode and a foreign sibling, and rolls back in both directions",
+        "restores the runnable previous binary after a real launch probe failure",
+        "leaves a runnable installation every lifecycle command recognizes",
+      ]) {
+        await expectPassingSpotCheck("engine/test/install/replace-executable.test.ts", filter);
       }
     },
     longHarness,

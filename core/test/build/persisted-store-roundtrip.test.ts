@@ -75,7 +75,6 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
   "host-change-receipts": [],
   "scratch-registry": [],
   "tunnel-registry": [],
-  "update-handoff-receipt": null,
   "artifact-pull-checks": {},
   "accelerated-start": {
     attemptId: "attempt-1",

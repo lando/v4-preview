@@ -1084,7 +1084,6 @@ const surfaces: ReadonlyArray<{
           updatedPlugins: [],
           coreUpdateAvailable: false,
           coreBlocked: false,
-          coreReplacementPending: false,
           pluginResults: [],
           hasFailures: false,
         },

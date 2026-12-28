@@ -5,7 +5,6 @@ import {
   type PluginUpdatePlanRow,
   type PluginUpdateRunner,
   checkCoreReplacement,
-  guardCoreReplacement,
   planUpdates,
 } from "@lando/engine/operations/update";
 import {
@@ -238,7 +237,6 @@ export const makePluginUpdateRunner = Effect.fnUntraced(function* (
       }
       const coreReplacementPrecondition = {
         pluginsRoot,
-        currentCoreVersion: input.currentCoreVersion,
         targetCoreVersion: input.targetCoreVersion,
       };
       const blockCore =
@@ -248,8 +246,6 @@ export const makePluginUpdateRunner = Effect.fnUntraced(function* (
         updatedPlugins,
         blockCore,
         hasFailures: blockCore || plan.hasFailures || rows.some((row) => row.status === "failed"),
-        coreReplacementPrecondition,
-        guardCoreReplacement: (body) => guardCoreReplacement(coreReplacementPrecondition, body),
       };
     });
 });

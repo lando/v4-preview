@@ -1,361 +1,99 @@
-import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { expect, test } from "bun:test";
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { Effect, Option, Result, Schema } from "effect";
-import { refreshInstallRecord } from "../../src/install/owned-executable.ts";
-import {
-  InstallRecord,
-  decodeInstallRecord,
-  installRecordOwnsDestination,
-  readInstallRecord,
-  recordInstallShellProfile,
-  verifyInstallRecordOwnership,
-} from "../../src/install/record.ts";
-import * as BunFileSystem from "../../src/services/file-system.ts";
+import { Effect } from "effect";
+import { decodeInstallRecord, readInstallRecord, recordInstallShellProfile } from "../../src/install/record";
+import * as BunFileSystem from "../../src/services/file-system";
 
-const digest = "a".repeat(64);
-const executable = {
-  path: resolve("lando4"),
-  sha256: digest,
-  size: 4,
-  channel: "dev",
-  platform: "linux-x64",
-};
-const record = {
+const build = { sha256: "a".repeat(64), size: 4, version: "4.0.0-dev.1" };
+const input = (builds: readonly unknown[]) => ({
   version: 1,
-  data: { executable, shellProfiles: [{ path: "/home/test/.profile", blockSha256: digest }] },
-} as const;
-const regular = { isFile: true, isSymbolicLink: false, isDirectory: false, size: 4 };
+  data: { executable: { path: resolve("lando"), builds }, shellProfiles: [] },
+});
 
-describe("install record decoding", () => {
-  test.each([undefined, "4.0.0-dev.1"])("accepts canonical v1 with releaseVersion %s", (releaseVersion) => {
-    // Given
-    const input = {
-      ...record,
-      data: {
-        ...record.data,
-        executable: { ...executable, ...(releaseVersion === undefined ? {} : { releaseVersion }) },
-      },
-    };
-    // When
-    const result = Effect.runSync(decodeInstallRecord(JSON.stringify(input), "record.json"));
-    // Then
-    expect(result).toEqual(input);
-    expect(Schema.is(InstallRecord)(result)).toBe(true);
-  });
+test("decodes the bounded build inventory", () => {
+  const record = input([build, { ...build, sha256: "b".repeat(64), version: "4.0.0-dev.2" }]);
+  expect(Effect.runSync(decodeInstallRecord(JSON.stringify(record), "record.json"))).toEqual(record);
+});
 
-  const cases = [
-    { name: "future version", value: { ...record, version: 2 }, reason: "unsupported-version" },
-    {
-      name: "missing digest",
-      value: { ...record, data: { ...record.data, executable: { ...executable, sha256: undefined } } },
-      reason: "schema",
-    },
-    ...["bad", "A".repeat(64), "g".repeat(64)].map((sha256) => ({
-      name: `digest ${sha256}`,
-      value: { ...record, data: { ...record.data, executable: { ...executable, sha256 } } },
-      reason: "schema",
-    })),
-    ...[-1, 1.5].map((size) => ({
-      name: `size ${size}`,
-      value: { ...record, data: { ...record.data, executable: { ...executable, size } } },
-      reason: "schema",
-    })),
-    {
-      name: "bad block digest",
-      value: {
-        ...record,
-        data: { ...record.data, shellProfiles: [{ path: ".profile", blockSha256: "bad" }] },
-      },
-      reason: "schema",
-    },
-    { name: "missing version", value: { data: record.data }, reason: "schema" },
-    { name: "null", value: null, reason: "schema" },
-  ];
-  test.each(cases)("rejects $name", ({ value, reason }) => {
-    // Given / When
-    const result = Effect.runSync(Effect.result(decodeInstallRecord(JSON.stringify(value), "record.json")));
-    // Then
-    expect(Result.isFailure(result)).toBe(true);
-    if (Result.isFailure(result))
-      expect(result.failure).toMatchObject({ _tag: "InstallRecordError", reason, file: "record.json" });
-  });
-  test("rejects non-JSON text", () => {
-    // Given / When
-    const result = Effect.runSync(Effect.result(decodeInstallRecord("not json", "record.json")));
-    // Then
-    expect(Result.isFailure(result)).toBe(true);
-    if (Result.isFailure(result))
-      expect(result.failure).toMatchObject({ _tag: "InstallRecordError", reason: "invalid-json" });
+test.each([
+  ["future format", JSON.stringify({ ...input([build]), version: 2 }), "unsupported-version"],
+  ["invalid JSON", "{", "invalid-json"],
+  ["empty inventory", JSON.stringify(input([])), "schema"],
+  ["too many builds", JSON.stringify(input([build, build, build, build])), "schema"],
+  ["duplicate builds", JSON.stringify(input([build, build])), "schema"],
+  ["invalid digest", JSON.stringify(input([{ ...build, sha256: "x".repeat(64) }])), "schema"],
+  ["invalid size", JSON.stringify(input([{ ...build, size: -4 }])), "schema"],
+  ["missing version", JSON.stringify(input([{ sha256: build.sha256, size: build.size }])), "schema"],
+])("refuses a record with %s", (_name, json, reason) => {
+  expect(Effect.runSync(Effect.result(decodeInstallRecord(json, "record.json")))).toMatchObject({
+    failure: { _tag: "InstallRecordError", reason },
   });
 });
 
-describe("destination ownership", () => {
-  test.each([executable.path, resolve("subdir", "..", "lando4")])(
-    "owns matching resolved path %s",
-    (destination) => {
-      // Given / When
-      const result = installRecordOwnsDestination(record, destination, regular, digest);
-      // Then
-      expect(result).toEqual({ owned: true });
-    },
-  );
-  test.each([
-    {
-      name: "different path",
-      destination: resolve("other"),
-      stat: regular,
-      hash: digest,
-      reason: "path-mismatch",
-    },
-    {
-      name: "parent-relative different path",
-      destination: "../lando4",
-      stat: regular,
-      hash: digest,
-      reason: "path-mismatch",
-    },
-    {
-      name: "symlink",
-      destination: executable.path,
-      stat: { ...regular, isSymbolicLink: true },
-      hash: digest,
-      reason: "not-regular-file",
-    },
-    {
-      name: "directory",
-      destination: executable.path,
-      stat: { ...regular, isDirectory: true },
-      hash: digest,
-      reason: "not-regular-file",
-    },
-    {
-      name: "special file",
-      destination: executable.path,
-      stat: { ...regular, isFile: false },
-      hash: digest,
-      reason: "not-regular-file",
-    },
-    {
-      name: "digest drift",
-      destination: executable.path,
-      stat: regular,
-      hash: "b".repeat(64),
-      reason: "digest-mismatch",
-    },
-    {
-      name: "size drift",
-      destination: executable.path,
-      stat: { ...regular, size: 5 },
-      hash: digest,
-      reason: "size-mismatch",
-    },
-  ])("rejects $name", ({ destination, stat, hash, reason }) => {
-    // Given / When
-    const result = installRecordOwnsDestination(record, destination, stat, hash);
-    // Then
-    expect(result).toEqual({ owned: false, reason });
-  });
-});
-
-describe("install record filesystem integration", () => {
-  test("keeps an inspection failure distinct from a missing install record", async () => {
-    const root = await mkdtemp(join(tmpdir(), "lando-record-inspection-"));
-    try {
-      const loop = join(root, "loop");
-      await symlink(loop, loop);
-      const result = await Effect.runPromise(
-        readInstallRecord(join(loop, "record.json")).pipe(Effect.provide(BunFileSystem.layer), Effect.result),
-      );
-      expect(Result.isFailure(result)).toBe(true);
-      if (Result.isFailure(result)) {
-        expect(result.failure.cause).toMatchObject({ _tag: "FileIoError", path: join(loop, "record.json") });
-      }
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-
-  test.each(["absent", "regular", "symlink", "directory", "corrupt"] as const)(
-    "reads %s record",
-    async (kind) => {
-      // Given
-      const root = await mkdtemp(join(tmpdir(), "lando-install-record-"));
-      try {
-        const file = join(root, "record.json");
-        switch (kind) {
-          case "absent":
-            break;
-          case "regular":
-            await writeFile(file, JSON.stringify(record));
-            break;
-          case "symlink":
-            await symlink(join(root, "missing-target"), file);
-            break;
-          case "directory":
-            await mkdir(file);
-            break;
-          case "corrupt":
-            await writeFile(file, "{");
-            break;
-        }
-        // When
-        const result = await Effect.runPromise(
-          readInstallRecord(file).pipe(Effect.result, Effect.provide(BunFileSystem.layer)),
-        );
-        // Then
-        if (kind === "absent" || kind === "regular") {
-          expect(result).toEqual(Result.succeed(kind === "absent" ? Option.none() : Option.some(record)));
-        } else {
-          expect(Result.isFailure(result)).toBe(true);
-          if (Result.isFailure(result))
-            expect(result.failure).toMatchObject({
-              _tag: "InstallRecordError",
-              reason: kind === "corrupt" ? "invalid-json" : "not-regular-file",
-            });
-        }
-      } finally {
-        await rm(root, { recursive: true, force: true });
-      }
-    },
-  );
-
-  test.each(["owned", "no-record", "symlink", "directory", "digest-mismatch", "size-mismatch"] as const)(
-    "verifies %s destination",
-    async (kind) => {
-      // Given
-      const root = await mkdtemp(join(tmpdir(), "lando-install-ownership-"));
-      try {
-        const file = join(root, "record.json");
-        const destination = join(root, "lando4");
-        const bytes = "lando";
-        const sha256 = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
-        const input = {
-          ...record,
-          data: {
-            ...record.data,
-            executable: { ...executable, path: destination, sha256, size: kind === "size-mismatch" ? 6 : 5 },
-          },
-        };
-        if (kind !== "no-record") await writeFile(file, JSON.stringify(input));
-        if (kind === "symlink") await symlink(join(root, "absent"), destination);
-        else if (kind === "directory") await mkdir(destination);
-        else if (kind !== "no-record")
-          await writeFile(destination, kind === "digest-mismatch" ? "drift" : bytes);
-        // When
-        const result = await Effect.runPromise(
-          verifyInstallRecordOwnership(file, destination).pipe(Effect.provide(BunFileSystem.layer)),
-        );
-        // Then
-        expect(result).toEqual(
-          kind === "owned"
-            ? { owned: true }
-            : {
-                owned: false,
-                reason: kind === "symlink" || kind === "directory" ? "not-regular-file" : kind,
-              },
-        );
-      } finally {
-        await rm(root, { recursive: true, force: true });
-      }
-    },
-  );
-});
-
-describe("recording shell profiles", () => {
-  const withRecord = async (run: (file: string) => Promise<void>) => {
-    const root = await mkdtemp(join(tmpdir(), "lando-install-record-profiles-"));
-    try {
-      const file = join(root, "record.json");
-      await writeFile(file, JSON.stringify({ ...record, data: { ...record.data, shellProfiles: [] } }));
-      await run(file);
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  };
-  const profile = (index: number) => ({ path: `/home/test/profile-${index}`, blockSha256: digest });
-  const recorded = async (file: string) =>
-    Effect.runPromise(decodeInstallRecord(await readFile(file, "utf8"), file));
-
-  test(
-    "keeps every profile that concurrent setups record",
-    () =>
-      withRecord(async (file) => {
-        // When four setup processes record ten profiles each at the same time.
-        const script = [
-          `import { Effect } from "effect";`,
-          `import { recordInstallShellProfile } from ${JSON.stringify(resolve(import.meta.dir, "../../src/install/record.ts"))};`,
-          `import * as BunFileSystem from ${JSON.stringify(resolve(import.meta.dir, "../../src/services/file-system.ts"))};`,
-          "const [file, writer] = process.argv.slice(1);",
-          "for (let index = 0; index < 10; index++) {",
-          `  await Effect.runPromise(recordInstallShellProfile(file, { path: \`/home/test/\${writer}-\${index}\`, blockSha256: "${digest}" }).pipe(Effect.provide(BunFileSystem.layer)));`,
-          "}",
-        ].join("\n");
-        const writers = ["a", "b", "c", "d"];
-        const exits = await Promise.all(
-          writers.map(
-            (writer) =>
-              Bun.spawn([process.execPath, "-e", script, file, writer], {
-                stdout: "ignore",
-                stderr: "inherit",
-              }).exited,
-          ),
-        );
-        expect(exits).toEqual([0, 0, 0, 0]);
-
-        // Then none of them was lost to another's rewrite.
-        const result = await recorded(file);
-        expect(result.data.shellProfiles.map(({ path }) => path).sort()).toEqual(
-          writers
-            .flatMap((writer) => Array.from({ length: 10 }, (_, index) => `/home/test/${writer}-${index}`))
-            .sort(),
-        );
-      }),
-    30_000,
-  );
-
-  test("an update that read the record earlier keeps a profile recorded meanwhile", () =>
-    withRecord(async (file) => {
-      // Given an update holding the record it read before setup recorded a profile.
-      const before = await recorded(file);
-      await Effect.runPromise(
-        recordInstallShellProfile(file, profile(1)).pipe(Effect.provide(BunFileSystem.layer)),
-      );
-
-      // When the update rewrites the record for its new executable.
-      await Effect.runPromise(
-        refreshInstallRecord({
-          recordFile: file,
-          record: before,
-          sha256: "b".repeat(64),
-          size: 5,
-          releaseVersion: "4.1.0",
-        }),
-      );
-
-      // Then the record names the new executable and still lists the profile.
-      const result = await recorded(file);
-      expect(result.data.executable).toMatchObject({
-        sha256: "b".repeat(64),
-        size: 5,
-        releaseVersion: "4.1.0",
+test("keeps a symlink, directory, and inspection failure distinct from an absent record", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-install-read-"));
+  try {
+    const broken = join(root, "broken");
+    const directory = join(root, "directory");
+    await mkdir(directory);
+    await symlink(broken, broken);
+    expect(await Effect.runPromise(readInstallRecord(join(root, "absent")))).toBeUndefined();
+    for (const target of [directory, broken]) {
+      expect(await Effect.runPromise(Effect.result(readInstallRecord(target)))).toMatchObject({
+        failure: { reason: "not-regular-file" },
       });
-      expect(result.data.shellProfiles).toEqual([profile(1)]);
-    }));
-
-  test("never creates a record", async () => {
-    const root = await mkdtemp(join(tmpdir(), "lando-install-record-absent-"));
-    try {
-      const file = join(root, "install", "record.json");
-      const listed = await Effect.runPromise(
-        recordInstallShellProfile(file, profile(1)).pipe(Effect.provide(BunFileSystem.layer)),
-      );
-      expect(listed).toBe(false);
-      // Not even the directory the record and its lock would live in.
-      expect(await readdir(root)).toEqual([]);
-    } finally {
-      await rm(root, { recursive: true, force: true });
     }
-  });
+    expect(
+      await Effect.runPromise(Effect.result(readInstallRecord(join(broken, "record.json")))),
+    ).toMatchObject({
+      failure: { reason: "io" },
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
+
+test("setup records every profile from concurrent writers without creating an install record", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-install-profiles-"));
+  try {
+    const file = join(root, "record.json");
+    const profiles = ["bash", "zsh", "fish", "csh"].map((shell) => ({
+      path: join(root, shell),
+      blockSha256: build.sha256,
+    }));
+    const first = profiles[0];
+    if (first === undefined) throw new Error("Missing profile fixture.");
+    expect(
+      await Effect.runPromise(
+        recordInstallShellProfile(file, first).pipe(Effect.provide(BunFileSystem.layer)),
+      ),
+    ).toBe(false);
+    expect(await readdir(root)).toEqual([]);
+    await writeFile(file, JSON.stringify(input([build])));
+    const script = [
+      'import { Effect } from "effect";',
+      `import { recordInstallShellProfile } from ${JSON.stringify(resolve(import.meta.dir, "../../src/install/record.ts"))};`,
+      `import * as BunFileSystem from ${JSON.stringify(resolve(import.meta.dir, "../../src/services/file-system.ts"))};`,
+      "const [file, profile] = process.argv.slice(1);",
+      "await Effect.runPromise(recordInstallShellProfile(file, JSON.parse(profile)).pipe(Effect.provide(BunFileSystem.layer)));",
+    ].join("\n");
+    expect(
+      await Promise.all(
+        profiles.map(
+          (profile) =>
+            Bun.spawn([process.execPath, "-e", script, file, JSON.stringify(profile)], { stderr: "inherit" })
+              .exited,
+        ),
+      ),
+    ).toEqual([0, 0, 0, 0]);
+    const record = await Effect.runPromise(readInstallRecord(file));
+    expect(record?.data.shellProfiles.map(({ path }) => path).sort()).toEqual(
+      profiles.map(({ path }) => path).sort(),
+    );
+    expect(record?.data.executable.builds).toEqual([build]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);

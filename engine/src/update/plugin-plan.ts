@@ -83,7 +83,10 @@ export interface PlanUpdatesInput {
   readonly plugins: ReadonlyArray<PluginUpdateInventoryItem>;
 }
 
-const supportsCore = (requires: Readonly<Record<string, string>> | undefined, version: string): boolean => {
+export const supportsCore = (
+  requires: Readonly<Record<string, string>> | undefined,
+  version: string,
+): boolean => {
   const range = requires?.["@lando/core"];
   return range !== undefined && satisfiesRange(version, range);
 };

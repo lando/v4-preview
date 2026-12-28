@@ -49,11 +49,6 @@ import {
 } from "../../engine/src/templates/consent-receipts.ts";
 import { TUNNEL_REGISTRY_VERSION, TunnelRegistryEntries } from "../../engine/src/tunnel/registry-migrate.ts";
 import {
-  UPDATE_HANDOFF_RECEIPT_VERSION,
-  UpdateHandoffReceiptSchema,
-  receiptTransitions as updateHandoffTransitions,
-} from "../../engine/src/update/handoff.ts";
-import {
   UPDATE_MANIFEST_STATE_VERSION,
   UpdateManifestStateSchema,
 } from "../../engine/src/update/manifest.ts";
@@ -286,21 +281,6 @@ export const INTERNAL_PERSISTED_STORES = [
       retiredBy: "the next share, once the tunnel's process has ended",
       foundBy: { notNeeded: "an entry names a process, not a folder" },
     },
-  },
-  {
-    id: "update-handoff-receipt",
-    schema: Schema.NullOr(UpdateHandoffReceiptSchema),
-    version: UPDATE_HANDOFF_RECEIPT_VERSION,
-    source: { file: "engine/src/update/handoff.ts", schema: "Schema.NullOr(UpdateHandoffReceiptSchema)" },
-    lifecycle: {
-      fields: {
-        deferred: updateHandoffTransitions,
-        // Per-plugin update outcomes recorded for the re-executed binary to report.
-        "completedRows[].status": "none",
-        "result.pluginResults[].status": "none",
-      },
-    },
-    appOwnership: "not-per-app",
   },
   {
     id: "artifact-pull-checks",

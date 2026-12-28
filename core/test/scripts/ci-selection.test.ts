@@ -144,7 +144,7 @@ describe("CI selection", () => {
     "engine/src/planner/file-sync.ts",
     "engine/src/plugins/file-sync-policy.ts",
     "engine/src/lifecycle/service-certificates.ts",
-    "engine/src/update/windows.ts",
+    "engine/src/install/windows-file.ts",
     "scripts/assemble-runtime-bundle.ts",
     "scripts/build-runtime-bundle.ts",
     "scripts/runtime-bundle-sources.ts",

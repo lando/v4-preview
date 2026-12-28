@@ -34,7 +34,8 @@ export type UpdateManifestFetcher = (url: string, signal?: AbortSignal) => Promi
 import { CoreUpdateFailureSchema } from "./errors.ts";
 
 export const UpdateResultSchema = Schema.Struct({
-  coreReplacementPending: Schema.optionalKey(Schema.Boolean),
+  fromVersion: Schema.optionalKey(Schema.String),
+  toVersion: Schema.optionalKey(Schema.String),
   coreFailure: Schema.optionalKey(CoreUpdateFailureSchema),
   updatedCore: Schema.Boolean,
   updatedPlugins: Schema.Array(Schema.String),
