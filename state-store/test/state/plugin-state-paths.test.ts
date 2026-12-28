@@ -233,6 +233,17 @@ test("migrateLegacyPluginState preserves installed packages, symlinks, registere
   expect(await migrateLegacyPluginState(paths, "linked-plugin")).toBe("conflict");
   expect((await lstat(linked)).isSymbolicLink()).toBe(true);
 
+  // A nested directory junction or symlink inside a legacy directory is never followed or migrated.
+  const nestedJunctionDir = join(paths.pluginsDir, "nested-junction-plugin");
+  await mkdir(nestedJunctionDir, { recursive: true });
+  await writeFile(join(nestedJunctionDir, "state.json"), JSON.stringify({ version: 1, data: {} }));
+  await symlink(checkout, join(nestedJunctionDir, "sessions"), "junction");
+  expect(await migrateLegacyPluginState(paths, "nested-junction-plugin")).toBe("conflict");
+  expect((await lstat(nestedJunctionDir)).isDirectory()).toBe(true);
+  await expect(lstat(paths.pluginStateDir("nested-junction-plugin"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+
   // Existing destination in plugin-state/ is never overwritten.
   const dual = join(paths.pluginsDir, "dual-plugin");
   const dualTarget = paths.pluginStateDir("dual-plugin");

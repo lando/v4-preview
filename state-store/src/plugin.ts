@@ -1,3 +1,4 @@
+import { constants } from "node:fs";
 import { lstat, mkdir, open, readFile, readdir, rename, rmdir } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { PLUGIN_STATE_DIR_NAME, isPathWithin } from "@lando/paths";
@@ -95,6 +96,7 @@ const isLandoStateFile = async (
   name: string,
   depth: number,
   parentLower: string | undefined,
+  expectedStats: { readonly dev: number; readonly ino: number },
 ): Promise<boolean> => {
   const lower = name.toLowerCase();
   if (
@@ -121,9 +123,26 @@ const isLandoStateFile = async (
   }
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
-    handle = await open(filePath, "r");
+    handle = await open(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     const stats = await handle.stat();
-    if (!stats.isFile() || stats.size === 0 || stats.size > MAX_JSON_PROBE_BYTES) return false;
+    if (
+      !stats.isFile() ||
+      stats.dev !== expectedStats.dev ||
+      stats.ino !== expectedStats.ino ||
+      stats.size === 0 ||
+      stats.size > MAX_JSON_PROBE_BYTES
+    ) {
+      return false;
+    }
+    const postStats = await lstat(filePath);
+    if (
+      postStats.isSymbolicLink() ||
+      !postStats.isFile() ||
+      postStats.dev !== stats.dev ||
+      postStats.ino !== stats.ino
+    ) {
+      return false;
+    }
     const buffer = Buffer.alloc(stats.size);
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
     if (bytesRead === 0) return false;
@@ -204,10 +223,14 @@ export const isLegacyPluginStateOnlyDir = async (
       const lower = entry.name.toLowerCase();
       if (PACKAGE_MARKER_NAMES.has(lower) || entry.isSymbolicLink()) return false;
       const fullPath = join(dir, entry.name);
-      if (entry.isDirectory()) {
+      // Classify via lstat rather than Dirent flags so Windows directory junctions and
+      // file reparse points are detected as links and never descended into or followed.
+      const entryStats = await lstat(fullPath).catch(() => undefined);
+      if (entryStats === undefined || entryStats.isSymbolicLink()) return false;
+      if (entryStats.isDirectory()) {
         if (!(await inspectDir(fullPath, depth + 1, lower))) return false;
-      } else if (entry.isFile()) {
-        if (!(await isLandoStateFile(fullPath, entry.name, depth, parentLower))) return false;
+      } else if (entryStats.isFile()) {
+        if (!(await isLandoStateFile(fullPath, entry.name, depth, parentLower, entryStats))) return false;
         foundStateFile = true;
       } else {
         return false;
