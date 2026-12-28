@@ -52,13 +52,14 @@ const encodeResult = (schema: Schema.Codec<unknown, unknown>, value: unknown) =>
 const projectFailure = (outcome: ProjectedFailure, redactor: Redactor) => {
   const diagnostic = projectCommandDiagnostic(outcome.error, redactor);
   const existing = diagnostic.context;
+  const { failureContext, workspaceReceipt } = outcome;
   const context =
-    outcome.workspaceReceipt === undefined
-      ? outcome.failureContext
+    failureContext === undefined && workspaceReceipt === undefined
+      ? undefined
       : {
           ...(Predicate.isObjectOrArray(existing) && !Array.isArray(existing) ? existing : {}),
-          ...outcome.failureContext,
-          receipt: outcome.workspaceReceipt,
+          ...failureContext,
+          ...(workspaceReceipt === undefined ? {} : { receipt: workspaceReceipt }),
         };
   return {
     ...diagnostic,

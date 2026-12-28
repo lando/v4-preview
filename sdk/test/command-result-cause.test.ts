@@ -13,8 +13,8 @@ import { createRedactor } from "@lando/sdk/secrets";
 import { Cause, Effect, Schema } from "effect";
 
 describe("command failure projection", () => {
-  test("publishes the primary workspace receipt alongside existing context and rollback diagnostics", () => {
-    const receipt = {
+  test.each([false, true])("merges workspace context (receipt annotated: %s)", (annotate) => {
+    const diagnosticReceipt = {
       requestId: "request-1",
       workspaceId: "workspace-1",
       method: "start",
@@ -25,18 +25,16 @@ describe("command failure projection", () => {
       _tag: "ServiceStartError",
       message: "start failed",
       remediation: "Retry start.",
-      context: Object.freeze({ service: "app" }),
+      context: Object.freeze({ service: "app", receipt: diagnosticReceipt }),
     });
     const rollback = { _tag: "ServiceStopError", message: "stop failed", remediation: "Retry stop." };
     const flat = { steps: ["resolve"] };
-    const cause = annotateWorkspaceReceipt(
-      annotateFailureContext(
-        Cause.combine(annotateFailureRole(Cause.fail(rollback), "rollback"), Cause.fail(primary)),
-        flat,
-      ),
-      receipt,
+    const cause = annotateFailureContext(
+      Cause.combine(annotateFailureRole(Cause.fail(rollback), "rollback"), Cause.fail(primary)),
+      flat,
     );
-    const outcome = failureOutcomeFromCause(cause);
+    const receipt = annotate ? { ...diagnosticReceipt, requestId: "request-2" } : undefined;
+    const outcome = failureOutcomeFromCause(receipt ? annotateWorkspaceReceipt(cause, receipt) : cause);
     const line = Effect.runSync(
       encodeCommandResult({
         command: "apps:workspace:start",
@@ -48,7 +46,7 @@ describe("command failure projection", () => {
     const envelope = Schema.decodeUnknownSync(CommandResultEnvelope)(JSON.parse(line));
     expect(envelope.error).toEqual({
       ...primary,
-      context: { service: "app", ...flat, receipt },
+      context: { service: "app", ...flat, receipt: receipt ?? diagnosticReceipt },
       additionalErrors: [{ ...rollback, role: "rollback" }],
     });
     expect(outcome.workspaceReceipt).toEqual(receipt);
