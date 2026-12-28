@@ -624,8 +624,11 @@ Lando edits `.lando.yml` only when it can check the result without running your 
 - the root is `.lando.ts`, or uses a `template:` directive
 - part of your configuration can't be read offline, for example a Git include, and the fragment does more than add container services
 - one of your `variants:` doesn't apply right now and sets tasks, tooling defaults or events that could affect the fragment
+- Lando can't tell where a task or event will run because it can't read a task, `toolingDefaults:` or an event step the fragment depends on
 
 The command then prints the line to add, such as `Add "- .lando/checks.yml" under includes: in .lando.yml to load this fragment.` In JSON, that fragment has `included: false`.
+
+For example, if a task sets `env: bad`, Lando won't automatically include an event that runs that task. Run [`lando app:config:lint`](../landofile/config-lint.mdx) and fix the `env` entry before adding the line. The same error doesn't stop Lando from adding an unrelated database service.
 
 ### Add a Git template
 

@@ -4282,6 +4282,10 @@ ${fragmentYaml}`,
         );
         const invalid = yield* runJson(1, ["create", envTpl, "--add", "--dry-run"], project);
         expect(invalid.error._tag).toBe("TemplateManifestError");
+        expect(invalid.error.message).toMatch(/\.lando\.yml:5\b.*index 0/u);
+        expect(invalid.error.remediation).toContain("KEY=value");
+        expect(JSON.stringify(invalid.error)).not.toMatch(/DEBUG|MODE=dev/u);
+        expect(JSON.stringify(invalid.error)).not.toContain(project);
 
         // A fragment can't change an existing host task or run one from an event, and the error names it.
         const hostileFragments = [
@@ -4392,6 +4396,89 @@ ${fragmentYaml}`,
             message: expect.stringContaining(message),
           });
         }
+
+        const local = join(project, ".lando.local.yml");
+        yield* Effect.promise(() =>
+          writeFile(
+            local,
+            `tooling:
+  dynamic:
+    cmd: echo dynamic
+    service: '{{ default(env.TARGET, ":host") }}'
+events:
+  pre-start:
+    - task: dynamic
+`,
+          ),
+        );
+        const independent = yield* runJson(0, ["create", eventTpl, "--add", "--dry-run"], project);
+        expect(independent.result.lando.fragments).toEqual([
+          { path: ".lando/container-task-event.yml", included: true },
+        ]);
+        const dynamicEventTpl = yield* Effect.promise(() =>
+          makeFragTpl("dynamic-task-event", "    events:\n      post-start:\n        - task: dynamic\n"),
+        );
+        const uncertain = yield* runJson(1, ["create", dynamicEventTpl, "--add", "--dry-run"], project);
+        expect(uncertain.error._tag).toBe("TemplatePolicyError");
+        yield* Effect.promise(() =>
+          writeFile(
+            local,
+            "events:\n  pre-start:\n    - cmd: echo dynamic\n      service: '{{ env.TARGET }}'\n",
+          ),
+        );
+        const independentOfEvent = yield* runJson(0, ["create", eventTpl, "--add", "--dry-run"], project);
+        expect(independentOfEvent.result.lando.fragments).toEqual([
+          { path: ".lando/container-task-event.yml", included: true },
+        ]);
+
+        const includedList = join(context.testDir, "included-list");
+        yield* Effect.promise(async () => {
+          await mkdir(includedList);
+          await writeFile(join(includedList, ".lando.yml"), "name: included-list\nincludes: [extra.yml]\n");
+          await writeFile(
+            join(includedList, "extra.yml"),
+            "services:\n  appserver:\n    image: alpine\n    environment: [DEBUG, MODE=dev]\n",
+          );
+        });
+        const includedInvalid = yield* runJson(1, ["create", envTpl, "--add", "--dry-run"], includedList);
+        expect(includedInvalid.error).toMatchObject({
+          _tag: "TemplateManifestError",
+          message: expect.stringMatching(/extra\.yml:4\b.*index 0/u),
+          remediation: expect.stringContaining("lando app:config:lint"),
+        });
+
+        for (const [name, overlay] of [
+          ["task-list", "tooling:\n  deploy:\n    env: [DEBUG, MODE=dev]\n"],
+          ["task-scalar", "tooling:\n  deploy:\n    env: bad\n"],
+          ["defaults-list", "toolingDefaults:\n  env: [DEBUG, MODE=dev]\n"],
+          ["event-step", "events:\n  pre-start:\n    - cmd: echo before\n      unknown: true\n"],
+        ] as const) {
+          yield* Effect.promise(() => writeFile(local, overlay));
+          const tpl = name === "event-step" ? eventTpl : join(context.testDir, "hijack-event-task");
+          const manual = yield* runJson(0, ["create", tpl, "--add", "--name", name, "--dry-run"], project);
+          expect(manual.result.lando.fragments, name).toEqual([
+            { path: `.lando/${name}.yml`, included: false },
+          ]);
+          if (name === "defaults-list") {
+            const newTask = yield* Effect.promise(() =>
+              makeFragTpl(
+                "extra-lint",
+                "    tooling:\n      extra-lint:\n        service: appserver\n        cmd: echo lint\n",
+              ),
+            );
+            const blocked = yield* runJson(0, ["create", newTask, "--add", "--dry-run"], project);
+            expect(blocked.result.lando.fragments).toEqual([
+              { path: ".lando/extra-lint.yml", included: false },
+            ]);
+          }
+          const known = yield* runJson(
+            1,
+            ["create", join(context.testDir, "hijack-event-script"), "--add", "--dry-run"],
+            project,
+          );
+          expect(known.error._tag).toBe("TemplatePolicyError");
+        }
+        yield* Effect.promise(() => rm(local));
 
         // A step in a host task's hook runs in the app's main service, and moving the user's own host event is fine.
         yield* Effect.promise(async () => {
@@ -4527,6 +4614,88 @@ includes:
             const added = yield* runJson(0, ["create", template, "--add"], cwd);
             expect(added.result.lando.fragments, `${name}: ${template}`).toMatchObject([{ included }]);
           }
+        }
+      }),
+  },
+  {
+    id: "add-mode-opaque-host-task",
+    reason: "A malformed task or defaults cannot hide an existing host execution target.",
+    tags: ["template", "add"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const runJson = runAddCaseCli(context);
+        const template = join(context.testDir, "adjust");
+        const project = join(context.testDir, "project");
+        yield* Effect.promise(async () => {
+          await mkdir(template);
+          await mkdir(project);
+          await writeFile(
+            join(template, "template.yml"),
+            "id: adjust\ntitle: Adjust\ndescription: Changes a task directory\nversion: 1.0.0\ntarget: existing\nlando:\n  fragment:\n    tooling:\n      deploy:\n        dir: /work\n",
+          );
+        });
+        for (const [config, expectedExit] of [
+          ["toolingDefaults: {service: ':host', env: bad}\ntooling: {deploy: {cmd: echo deploy}}", 1],
+          ["toolingDefaults: {service: ':host', env: [DEBUG]}\ntooling: {deploy: {cmd: echo deploy}}", 1],
+          ["toolingDefaults: {env: [DEBUG]}\ntooling: {deploy: {service: ':host', cmd: echo deploy}}", 1],
+          ["tooling: {deploy: {service: ':host', cmd: echo deploy, env: bad}}", 1],
+          [
+            "tooling: {deploy: {service: web, cmds: [{service: ':host', cmd: echo deploy}, {cmd: echo other, env: bad}]}}",
+            1,
+          ],
+          ["tooling: {deploy: {service: ':host', cmds: [{service: web, cmd: echo deploy, env: bad}]}}", 0],
+          [
+            "toolingDefaults: {service: ':host', env: bad}\ntooling: {deploy: {service: web, cmd: echo deploy}}",
+            0,
+          ],
+        ] as const) {
+          yield* Effect.promise(() =>
+            writeFile(
+              join(project, ".lando.yml"),
+              `name: project\nservices: {web: {image: alpine}}\n${config}\n`,
+            ),
+          );
+          const plan = yield* runJson(expectedExit, ["create", template, "--add", "--dry-run"], project);
+          if (expectedExit === 1) expect(plan.error._tag).toBe("TemplatePolicyError");
+          else expect(plan.result.lando.fragments).toEqual([{ path: ".lando/adjust.yml", included: false }]);
+        }
+      }),
+  },
+  {
+    id: "add-mode-assignment-merge-diagnostic",
+    reason: "Incompatible assignment collections identify the authored entry without exposing its value.",
+    tags: ["template", "add"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const runJson = runAddCaseCli(context);
+        const template = join(context.testDir, "extend");
+        const project = join(context.testDir, "project");
+        yield* Effect.promise(async () => {
+          await mkdir(template);
+          await mkdir(project);
+          await writeFile(join(project, ".lando.yml"), "name: project\nincludes: [extra.yml]\n");
+        });
+        for (const [authored, fragment] of [
+          ["labels: ['=hidden-label']", "labels: {tier: app}"],
+          ["build: {args: [HIDDEN_ARG]}", "build: {args: {MODE: dev}}"],
+          ["environment: ['=hidden-env']", "environment: {MODE: dev}"],
+        ] as const) {
+          yield* Effect.promise(async () => {
+            await writeFile(join(project, "extra.yml"), `services:\n  web:\n    ${authored}\n`);
+            await writeFile(
+              join(template, "template.yml"),
+              `id: extend\ntitle: Extend\ndescription: Adds an assignment\nversion: 1.0.0\ntarget: existing\nlando:\n  fragment:\n    services:\n      web:\n        ${fragment}\n`,
+            );
+          });
+          const refusal = yield* runJson(1, ["create", template, "--add", "--dry-run"], project);
+          expect(refusal.error).toMatchObject({
+            _tag: "TemplateManifestError",
+            message: expect.stringMatching(/extra\.yml:3\b.*index 0/u),
+            remediation: expect.stringContaining("lando app:config:lint"),
+          });
+          expect(JSON.stringify(refusal.error)).not.toMatch(/hidden|HIDDEN/u);
         }
       }),
   },

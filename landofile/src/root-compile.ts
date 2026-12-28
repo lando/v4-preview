@@ -392,7 +392,7 @@ export const composeProjectLandofileDocument = Effect.fnUntraced(function* (
   appRoot: string,
   layers: readonly { readonly layer: PresentLandofileLayer; readonly content: string }[],
   projectFiles: ProjectIncludeReader,
-  onSkipNonLocalInclude?: () => void,
+  options?: { readonly offlineComparison: { readonly onSkipNonLocalInclude: () => void } },
 ) {
   const context = {
     appRoot,
@@ -420,10 +420,10 @@ export const composeProjectLandofileDocument = Effect.fnUntraced(function* (
   const { document } = yield* composePreparedLayers(prepared, context, {
     session,
     projectFiles,
-    ...(onSkipNonLocalInclude === undefined ? {} : { onSkipNonLocalInclude }),
+    ...options?.offlineComparison,
   });
   // Only the gap-aware --add comparison can use an intact assignment list as-is.
-  yield* onSkipNonLocalInclude === undefined
+  yield* options?.offlineComparison === undefined
     ? checkInvalidAssignments(normalizeAssignmentDocument(document))
     : checkInvalidAssignments(document, undefined, "merged");
   return document;

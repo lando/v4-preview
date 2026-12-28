@@ -5,8 +5,9 @@ import { landofileSourceDigest } from "@lando/landofile/source-file";
 import { detectTemplateDirective } from "@lando/landofile/template-render";
 import { isPathWithin } from "@lando/paths";
 import { invalidManifest } from "@lando/scaffold/template";
-import { containsExpressionOpener } from "@lando/sdk/expressions";
-import { isPlainRecord } from "@lando/sdk/landofile";
+import { TemplateManifestError } from "@lando/sdk/errors";
+import { isPlainRecord, landofilePolicyPath, resolveLayerMergeRule } from "@lando/sdk/landofile";
+import { LandofileShape } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import type { ExistingFileReader } from "./existing-file";
 import type { Output } from "./files";
@@ -142,8 +143,12 @@ export const composeAddLandoBefore = Effect.fn("Template.composeAddLandoBefore")
         const content = yield* decodeCandidate(existing.content);
         return { content, digest: landofileSourceDigest(existing.content), filePath };
       }),
-    () => {
-      skippedNonLocal = true;
+    {
+      offlineComparison: {
+        onSkipNonLocalInclude: () => {
+          skippedNonLocal = true;
+        },
+      },
     },
   ).pipe(Effect.result);
 
@@ -190,67 +195,37 @@ export const composeAddLandoAfter = Effect.fn("Template.composeAddLandoAfter")(f
         const content = yield* decodeCandidate(bytes);
         return { content, digest: landofileSourceDigest(bytes), filePath };
       }),
-    () => undefined,
+    { offlineComparison: { onSkipNonLocalInclude: () => undefined } },
   );
 });
 
-const isLiteralNonHostService = (value: unknown): boolean =>
-  typeof value === "string" && value.length > 0 && value !== ":host" && !containsExpressionOpener(value);
-
-/**
- * Whether a rendered fragment's execution surface is self-evidently service-only
- * (every tooling task and event command names a literal non-host service, no toolingDefaults,
- * no event step invokes a task, command, or script we cannot inspect, and no variant of the project
- * could move one of its tasks to the host).
- */
-export const isFragmentSelfEvidentlyServiceOnly = (
-  fragment: Record<string, unknown>,
-  variantTasks: ReadonlySet<string>,
-): boolean => {
-  if (Object.hasOwn(fragment, "toolingDefaults") && fragment.toolingDefaults !== undefined) return false;
-  if (Object.hasOwn(fragment, "tooling") && fragment.tooling !== undefined) {
-    if (!isPlainRecord(fragment.tooling)) return false;
-    for (const [name, task] of Object.entries(fragment.tooling)) {
-      if (!isPlainRecord(task) || variantTasks.has(name)) return false;
-      if (!isLiteralNonHostService(task.service)) return false;
-      if (Array.isArray(task.cmds)) {
-        for (const step of task.cmds) {
-          if (isPlainRecord(step) && step.service !== undefined && !isLiteralNonHostService(step.service)) {
-            return false;
-          }
-        }
-      }
-      if (isPlainRecord(task.vars)) {
-        for (const variable of Object.values(task.vars)) {
-          if (
-            isPlainRecord(variable) &&
-            typeof variable.sh === "string" &&
-            variable.service !== undefined &&
-            !isLiteralNonHostService(variable.service)
-          ) {
-            return false;
-          }
-        }
-      }
+export const invalidAddLandoCandidate = (
+  root: string,
+  error: Effect.Error<ReturnType<typeof composeAddLandoAfter>>,
+) => {
+  const failures = error._tag === "LandofileLoadError" ? error.failures : [error];
+  for (const failure of failures) {
+    if (failure._tag !== "LandofileValidationError") continue;
+    for (const issue of failure.issues) {
+      if (issue.rule !== "landofile.validation" || !issue.source || !("file" in issue.source)) continue;
+      const { file, path } = issue.source;
+      const index = path.at(-1);
+      if (typeof index !== "number" || !isPathWithin(root, file)) continue;
+      const { descriptor } = resolveLayerMergeRule(LandofileShape, landofilePolicyPath(path.slice(0, -1)));
+      if (descriptor.kind !== "assignments") continue;
+      const field = descriptor.syntax === "args" ? "build.args" : descriptor.syntax;
+      const location = relative(root, file) + (issue.line === undefined ? "" : `:${issue.line}`);
+      const message = `The template cannot merge the project ${field} list at ${JSON.stringify(location)} (index ${index}).`;
+      const entries =
+        descriptor.syntax === "labels" ? "label names or KEY=value entries" : "KEY=value entries";
+      return new TemplateManifestError({
+        message,
+        issues: [{ path: [index], message }],
+        remediation: `Use ${entries} with nonempty, nonreserved names, or use a mapping. Run lando app:config:lint for details.`,
+      });
     }
   }
-  if (Object.hasOwn(fragment, "events") && fragment.events !== undefined) {
-    if (!isPlainRecord(fragment.events)) return false;
-    for (const steps of Object.values(fragment.events)) {
-      if (!Array.isArray(steps)) return false;
-      for (const step of steps) {
-        if (!isPlainRecord(step)) return false;
-        if (step.task !== undefined || step.lando !== undefined) return false;
-        if (
-          (step.cmd !== undefined || typeof step.defer === "string") &&
-          !isLiteralNonHostService(step.service)
-        ) {
-          return false;
-        }
-      }
-    }
-  }
-  return true;
+  return invalidManifest("The template produced an invalid Landofile configuration.");
 };
 
 export const decodeCandidate = (content: Uint8Array) =>

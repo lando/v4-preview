@@ -171,6 +171,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/templates/consent-receipts.ts",
       "core/src/cli/templates/existing-project.ts",
       "core/src/cli/templates/lando-authority.ts",
+      "core/src/cli/templates/lando-offline-authority.ts",
       "core/src/cli/templates/lando-part.ts",
       "core/src/cli/templates/lando-candidate.ts",
       "core/src/cli/templates/lando-recipe.ts",
