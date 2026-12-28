@@ -1,0 +1,130 @@
+namespace ui
+
+// Project both forms from the same validated, redacted issue. Layout must
+// not have to parse a display string to recover the machine-readable fields.
+pub struct WarningIssue {
+    pub line: str,
+    pub value: std.json.Value,
+}
+
+pub struct Warning {
+    pub body: str,
+    pub code: Option<str> = .None,
+    pub remediation: Option<str> = .None,
+    pub context: Option<Map<str, str>> = .None,
+    pub issues: Option<Vec<WarningIssue>> = .None,
+}
+
+// Message events are narration. A terminal command failure uses Report.
+pub enum Message {
+    Info { body: str },
+    Warn { warning: Warning },
+    Error { body: str, remediation: Option<str> },
+}
+
+pub fn warning_notice(warning: Warning) -> str {
+    let text = warning.body.clone()
+    if warning.issues is .Some(issues) {
+        for issue in issues { text.push("\n${issue.line}") }
+    }
+    if warning.remediation is .Some(hint) {
+        let multiline = text.contains("\r") || text.contains("\n")
+        text.push(if multiline { "\n" } else { " " })
+        text.push(hint)
+    }
+    text
+}
+
+pub fn plain_message(message: Message) -> str {
+    match message {
+        .Info { body } => "ℹ $body",
+        .Warn { warning } => "⚠ ${warning_notice(warning)}",
+        .Error { body, remediation } => {
+            if remediation is .Some(hint) { return "✗ $body\n  ↳ $hint" }
+            "✗ $body"
+        },
+    }
+}
+
+// sdk/src/renderer/format.ts orders common keys before warning metadata.
+// Verbose lines use exactly the same payload without the outer event frame.
+priv fn message_json(message: Message, timestamp: str, framed: bool) -> str {
+    let tag = match message {
+        .Info { .. } => "message.info",
+        .Warn { .. } => "message.warn",
+        .Error { .. } => "message.error",
+    }
+    let out = std.json.Writer.new()
+    if framed {
+        out.begin_object()
+        out.field_str("_tag", "event")
+        out.field_str("event", tag)
+        out.key("payload")
+    }
+    out.begin_object()
+    out.field_str("_tag", tag)
+    match message {
+        .Info { body } => out.field_str("body", body),
+        .Warn { warning } => {
+            out.field_str("body", warning.body)
+            out.field_opt("remediation", warning.remediation)
+        },
+        .Error { body, remediation } => {
+            out.field_str("body", body)
+            out.field_opt("remediation", remediation)
+        },
+    }
+    out.field_str("timestamp", timestamp)
+    if message is .Warn { warning } {
+        out.field_opt("code", warning.code)
+        out.field_opt("context", warning.context)
+        if warning.issues is .Some(issues) {
+            out.key("issues")
+            out.begin_array()
+            for issue in issues { out.value(issue.value) }
+            out.end_array()
+        }
+    }
+    out.end_object()
+    if framed { out.end_object() }
+    out.finish()
+}
+
+pub fn json_message(message: Message, timestamp: str) -> str {
+    message_json(message, timestamp, true)
+}
+
+pub fn verbose_message(message: Message, timestamp: str) -> str {
+    "${plain_message(message)}\n  ⋯ ${message_json(message, timestamp, false)}"
+}
+
+test "plain events preserve error remediation and warning line boundaries" {
+    assert plain_message(.Info { body: "fetched 3 plugins" }) == "ℹ fetched 3 plugins"
+    assert plain_message(.Error { body: "Failed", remediation: .None }) == "✗ Failed"
+    assert plain_message(.Error { body: "Failed", remediation: .Some("Retry.") }) == "✗ Failed\n  ↳ Retry."
+    let warning = Warning { body: "Deprecated.", remediation: .Some("Replace it.") }
+    assert plain_message(.Warn { warning }) == "⚠ Deprecated. Replace it."
+    assert warning_notice(Warning { body: "First\rSecond", remediation: .Some("Replace it.") }) == "First\rSecond\nReplace it."
+}
+
+test "JSON events distinguish absent and empty remediation and escape body" {
+    let at = "2026-05-19T12:00:00.000Z"
+    let event = Message.Error { body: "Failed", remediation: .None }
+    assert json_message(event, at) == r#"{"_tag":"event","event":"message.error","payload":{"_tag":"message.error","body":"Failed","timestamp":"2026-05-19T12:00:00.000Z"}}"#
+    assert json_message(.Error { body: "A\nB", remediation: .Some("") }, at) == r#"{"_tag":"event","event":"message.error","payload":{"_tag":"message.error","body":"A\nB","remediation":"","timestamp":"2026-05-19T12:00:00.000Z"}}"#
+    let payload = r#"{"_tag":"message.info","body":"Ready","timestamp":"2026-05-19T12:00:00.000Z"}"#
+    assert verbose_message(.Info { body: "Ready" }, at) == "ℹ Ready\n  ⋯ $payload"
+}
+
+test "warnings retain structured issues after the stable payload keys" {
+    let context = Map.new<str, str>()
+    context.insert("service", "web")
+    let issue = (try std.json.decode<std.json.Value>(r#"{"path":["port"],"message":"Invalid"}"#)).ok() ?? .Null
+    let warning = Warning {
+        body: "Check config.", code: .Some("INVALID"), remediation: .Some("Retry."),
+        context: .Some(context), issues: .Some([WarningIssue { line: "port: Invalid", value: issue }]),
+    }
+    let message = Message.Warn { warning }
+    assert plain_message(message) == "⚠ Check config.\nport: Invalid\nRetry."
+    assert json_message(message, "2026-05-19T12:00:00.000Z") == r#"{"_tag":"event","event":"message.warn","payload":{"_tag":"message.warn","body":"Check config.","remediation":"Retry.","timestamp":"2026-05-19T12:00:00.000Z","code":"INVALID","context":{"service":"web"},"issues":[{"path":["port"],"message":"Invalid"}]}}"#
+}

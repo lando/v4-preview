@@ -21,7 +21,7 @@ The CLI dispatcher is a separate integration step.
 3. Use `policy.result_format(ui.FormatFlags { ... })` then
    `policy.route(ui.Output { format, ... })`. An empty serialization field means
    the route has no envelope. Callers supply frame, report, live and projection
-   facts and own event consumption and result serialization.
+   facts and own event consumption, result validation and projection.
 4. Redact fields upstream, before layout or encoding. Strip ANSI from help
    and redact row summaries and asides as mid-line text. Apply streaming
    redaction before constructing chunks. Never pass unfiltered plugin data,
@@ -41,28 +41,79 @@ The CLI dispatcher is a separate integration step.
    A failed write stops the document. Broken pipes return 141 and other I/O
    errors return 1. Later commits retain the first status.
 
+## Machine output
+
+Supply an upstream-redacted `Envelope` with a typed `Outcome`. Success always
+carries a result. For failures, `partial: .None` omits the result while
+`.Some(.Null)` emits JSON null. `json_envelope`, `yaml_envelope`, `result_frame`
+and `event_frame` return text without a final newline. YAML emission can fail
+with `std.json.Bad` or `YamlError`. Plan the full terminal document before
+calling the existing committer. For framed output, emit exactly one terminal
+result frame. The caller owns status and streaming order.
+
+- Use `selection_diagnostic` on an already-redacted selection error.
+  `tagged_diagnostic` projects supported fields into the command envelope.
+  Unsupported fields, repeated scalar fields, display-only tails and blank
+  remediation fail explicitly. A command with additional typed fields needs
+  its own projection. The machine encoder accepts schema-validated wire values
+  in wire order, including trace, deprecations, issues and failure context.
+  It strips a direct result's private `redactionTokens` property. No secret
+  scanner, schema decoder or jq evaluator runs inside this package.
+- Use `project_report` for a display diagnostic. Give it the primary error
+  and nearest causes first. It considers four causes, deduplicates advice
+  and distinguishes cleanup, peer and rollback details. The caller owns
+  domain guidance, approval suppression, template exposure handling and
+  already-redacted paths, issue lines and output tails.
+- `plain_message`, `json_message` and `verbose_message` support info, warning
+  and error narration. `LogEvent.attributes` carries redacted JSON values
+  and takes precedence over same-name string annotations. Never feed raw
+  logs, exceptions or environment data to these APIs.
+- The warning budget is 100 entries and 65,536 UTF-8 bytes including array
+  delimiters and any omission notice. The dropped-event notice follows it.
+
 ## Verification and size
 
 Run `./test.sh` on Linux x86-64 with Blood 0.0.26, Clang 19, binutils,
 Bash, Python 3 and Bun 1.5.0 on PATH. It builds a temporary workspace
 offline. Only the test oracle uses Bun. The runner compares 320 routing
 decisions, 16 help layouts and an eight-block document against the checkout's
-TypeScript functions. Other checks use fixed synthetic expectations. The
-probe accepts only fixture switches and has no app or provider access.
+TypeScript functions. With the repository dependencies installed, the
+machine probe also compares 29 complete outputs against this checkout's
+SDK and Effect 4.2.1. Those cover six sets of JSON, YAML and terminal frames,
+one event frame, nine message renderings and a structured log. A projected
+bug report has a fixed synthetic expectation. If dependencies are absent,
+that SDK comparison prints SKIP. To run it with an isolated install, set
+`UI_SDK_MODULES` to an absolute directory containing Effect 4.2.1 and semver
+7.8.6. The test stages the SDK source and disables Bun auto-install.
 
-The stripped release probe was 280,984 bytes on Debian 13, 204,880 bytes
-above a 76,104-byte write-only entry. That delta includes probe code and
-fixture data. The only ELF dependency was libc. The script measures 50 fresh
-help processes with warm filesystem caches, including Python launch overhead.
-These figures do not predict the size or startup time of an integrated CLI.
+Stripped release probes measured on Debian 13 with Blood 0.0.26 and Clang 19
+using `--release --opt z` linked only libc.
+
+| Probe | Bytes |
+| --- | ---: |
+| Minimal write | 76,104 |
+| Previous UI at 8fcdb34e1 | 280,984 |
+| New UI without the fixture's YAML calls | 354,712 |
+| New UI with YAML | 420,248 |
+
+The increase of 139,264 bytes includes the fixture and test data. In a
+disposable build removing the two YAML lines in the machine probe saved
+65,536 bytes but dropped YAML output. Keep YAML reachable for a complete
+CLI. The script measures 50 fresh help processes with warm filesystem caches,
+including Python launch overhead. These figures do not predict the installed
+size or startup time of the integrated CLI.
 
 ## Remaining work
 
 - Only Linux x86-64 has been exercised. Linux arm64, macOS, Windows and
   other targets are unverified. Windows TTY newline translation is absent.
 - Four renderer modes and five result formats have routing coverage. Actual
-  event consumers, envelope/result/event encoders, YAML and jq belong to
-  integration. Only stdout/stderr chunk frames are encoded here.
+  event consumption, jq, schema-specific projections and encode-error
+  fallback documents remain open. Arbitrary diagnostic rest fields and
+  nested machine error causes are unsupported. The YAML emitter supports
+  the default scalar style and up to 256 nested levels. It preserves integer
+  tokens, including values beyond JavaScript's safe integer range. Inputs
+  with different numeric lexemes or key ordering can differ from Bun.
 - Interactive coverage ends at gating and quiet interruption output. Prompt
   delivery, leases, raw input, resize handling and cancellation of blocked
   writes remain open. No global quiet switch was found in the reference.
@@ -73,7 +124,7 @@ These figures do not predict the size or startup time of an integrated CLI.
 - Plain diagnostics omit wrapping of leading details. Diagnostic escaping
   also escapes emoji joiners. CJK line-break punctuation is approximate.
   Empty usage and aside strings count as absent. Logs accept only string
-  messages and annotations. Extras with reserved keys cannot override
+  messages with structured annotations. Extras with reserved keys cannot override
   diagnostic identity.
 - The existing 17 renderer and 54 renderer-lando test files, the wider
   TypeScript gates and the integrated CLI have not run in this isolated pass.

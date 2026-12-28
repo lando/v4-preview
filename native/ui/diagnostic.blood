@@ -140,6 +140,8 @@ pub struct LogEvent {
     pub timestamp: str
     pub fiber_id: u64
     pub annotations: Map<str, str> = Map.new<str, str>()
+    // Schema-projected JSON annotations take precedence over string defaults.
+    pub attributes: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
     pub spans: Map<str, u64> = Map.new<str, u64>()
     pub cause: str = ""
 }
@@ -155,7 +157,7 @@ priv fn severity(level: LogLevel) -> (u8, str) {
     }
 }
 
-// Effect Logger.formatJson for string messages and string annotations.
+// Effect Logger.formatJson for string messages and projected metadata.
 // An empty result suppresses the write entirely, including its newline.
 pub fn log_json(threshold: LogLevel, event: LogEvent) -> str {
     let level = severity(event.level)
@@ -166,7 +168,16 @@ pub fn log_json(threshold: LogLevel, event: LogEvent) -> str {
     out.field_str("level", level.1)
     out.field_str("timestamp", event.timestamp)
     if !event.cause.is_empty() { out.field_str("cause", event.cause) }
-    out.field("annotations", event.annotations)
+    out.key("annotations")
+    out.begin_object()
+    for key in event.annotations.keys_view() {
+        if event.attributes.contains(key) { continue }
+        if event.annotations.get_view(key) is .Some(value) { out.field_str(key, value) }
+    }
+    for key in event.attributes.keys_view() {
+        if event.attributes.get_view(key) is .Some(value) { out.field(key, value) }
+    }
+    out.end_object()
     out.field("spans", event.spans)
     out.field_str("fiberId", "#${event.fiber_id}")
     out.end_object()

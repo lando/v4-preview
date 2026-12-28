@@ -1,0 +1,224 @@
+namespace ui
+
+@derive(Show)
+pub struct YamlError { pub message: str }
+
+priv fn yaml_control(c: u32) -> bool {
+    c >= 127 && c <= 159 || c == 0x2028 || c == 0x2029 || c == 0xfeff || c == 0xfffe || c == 0xffff
+}
+
+priv fn yaml_quote(s: str, key: bool) -> str {
+    let single = !key && (s.contains("\"") || s.contains("\\")) && !s.contains("'")
+    let extra = false
+    for c in s.chars() {
+        if c < 32 { single = false }
+        if yaml_control(c) { extra = true }
+    }
+    if single && !extra { return "'$s'" }
+    let quoted = std.json.encode(s)
+    if !extra { return quoted }
+    let out = ""
+    for c in quoted.chars() {
+        if yaml_control(c) { out.push("\\u${std.text.fmt_hex_u64(c.to_u64(), 4)}") }
+        else { out.push_scalar(c) }
+    }
+    out
+}
+
+// Scan only ASCII tokens that passed the plain scalar allowlist.
+priv fn yaml_digits(s: str, start: u64) -> u64 {
+    let i = start
+    while i < s.len() && std.text.is_ascii_digit(s.byte(i)) { i += 1 }
+    i
+}
+
+priv fn yaml_sign(s: str, i: u64) -> u64 {
+    if i < s.len() && (s.byte(i) == 43 || s.byte(i) == 45) { i + 1 } else { i }
+}
+
+priv fn yaml_exponent(s: str, i: u64) -> bool {
+    if i >= s.len() || s.byte(i) != 101 { return false }
+    let start = yaml_sign(s, i + 1)
+    start < s.len() && yaml_digits(s, start) == s.len()
+}
+
+priv fn yaml_numeric(s: str) -> bool {
+    let start = yaml_sign(s, 0)
+    if start == s.len() { return false }
+    if s.len() > start + 2 && s.byte(start) == 48 {
+        let radix = s.byte(start + 1)
+        if radix == 98 || radix == 111 || radix == 120 {
+            for i in start + 2..s.len() {
+                let b = s.byte(i)
+                if radix == 120 {
+                    if !std.text.is_ascii_hexdigit(b) { return false }
+                } else if b < 48 || b > (if radix == 98 { 49u8 } else { 55u8 }) { return false }
+            }
+            return true
+        }
+    }
+    let i = yaml_digits(s, start)
+    if i < s.len() && s.byte(i) == 46 { i = yaml_digits(s, i + 1) }
+    i == s.len() || yaml_exponent(s, i)
+}
+
+priv fn yaml_timestamp(s: str) -> bool {
+    if s.len() < 8 || yaml_digits(s, 0) != 4 || s.byte(4) != 45 { return false }
+    let month = yaml_digits(s, 5)
+    if month < 6 || month > 7 || month >= s.len() || s.byte(month) != 45 { return false }
+    let day = yaml_digits(s, month + 1)
+    day > month + 1 && day <= month + 3 && (day == s.len() || s.byte(day) == 116)
+}
+
+priv fn yaml_sexagesimal(s: str) -> bool {
+    let i = yaml_sign(s, 0)
+    if i >= s.len() || !std.text.is_ascii_digit(s.byte(i)) { return false }
+    while i < s.len() && (std.text.is_ascii_digit(s.byte(i)) || s.byte(i) == 95) { i += 1 }
+    if i == s.len() || s.byte(i) != 58 { return false }
+    while i < s.len() && s.byte(i) == 58 {
+        let end = yaml_digits(s, i + 1)
+        if end == i + 1 || end > i + 3 || end == i + 3 && s.byte(i + 1) > 53 { return false }
+        i = end
+    }
+    if i == s.len() { return true }
+    if s.byte(i) != 46 { return false }
+    for j in i + 1..s.len() {
+        if !std.text.is_ascii_digit(s.byte(j)) && s.byte(j) != 95 { return false }
+    }
+    true
+}
+
+priv fn yaml_plain(s: str, key: bool) -> bool {
+    if s.is_empty() || s.starts_with("@") || s.ends_with(":") { return false }
+    if key && !std.text.is_ascii_alpha(s.byte(0)) && !s.starts_with("_") { return false }
+    let punctuation = if key { "_./-" } else { "._~:/@+-" }
+    for c in s.chars() {
+        if c > 127 || !std.text.is_ascii_alnum(c.to_u8()) && !punctuation.contains(std.text.from_scalar(c)) {
+            return false
+        }
+    }
+    let lower = std.text.ascii_lower_str(s)
+    match lower {
+        "true" | "false" | "null" | "yes" | "no" | "on" | "off" | "y" | "n" => return false,
+        _ => (),
+    }
+    if key { return !yaml_exponent(lower, 0) }
+    match s {
+        "~" | "-" | "---" | "..." | ".nan" | ".NaN" | ".NAN" => return false,
+        _ => (),
+    }
+    let unsigned = s[yaml_sign(s, 0)..s.len()]
+    if unsigned == ".inf" || unsigned == ".Inf" || unsigned == ".INF" { return false }
+    let numeric = lower.replace("_", "")
+    // Legacy resolvers accept even a payload consisting solely of underscores.
+    if unsigned.len() > 2 && (unsigned.starts_with("0x") || unsigned.starts_with("0X") ||
+        unsigned.starts_with("0b") || unsigned.starts_with("0B")) && numeric.len() == yaml_sign(s, 0) + 2 {
+        return false
+    }
+    !yaml_numeric(numeric) && !yaml_timestamp(lower) && !yaml_sexagesimal(s)
+}
+
+priv fn yaml_key(s: str) -> str {
+    let text = if yaml_plain(s, true) { s.clone() } else { yaml_quote(s, true) }
+    // The SDK measures the escaped key in UTF-16 code units.
+    if text.len() > 1024 {
+        let units = 0u64
+        for c in text.chars() { units += if c > 65535 { 2 } else { 1 } }
+        if units > 1024 { return "? $text\n" }
+    }
+    text
+}
+
+priv fn yaml_decimal(value: std.json.Value) -> str fails { YamlError } {
+    let number = value.as_f64() ?? fail YamlError { message: "YAML requires finite numbers." }
+    if !number.is_finite() { fail YamlError { message: "YAML requires finite numbers." } }
+    let lexeme = value.encode()
+    if !lexeme.contains(".") && !lexeme.contains("e") && !lexeme.contains("E") { return lexeme }
+    let s = std.json.encode(number)
+    let e = s.find("e") ?? s.len()
+    if e == s.len() { return s.strip_suffix(".0") ?? s.clone() }
+    let sign = if number < 0.0 { "-" } else { "" }
+    let mantissa = s[sign.len()..e].clone()
+    let digits = mantissa.replace(".", "")
+    let exponent = std.text.parse_i64(s[e + 1..s.len()].clone().replace("+", "")) ?? fail YamlError { message: "Invalid exponent." }
+    let point = (mantissa.find(".") ?? mantissa.len()).to_i64() + exponent
+    if point <= 0 { return "${sign}0.${std.text.repeat("0", (-point).to_u64())}$digits" }
+    let offset = point.to_u64()
+    if offset >= digits.len() { return "$sign$digits${std.text.repeat("0", offset - digits.len())}" }
+    "$sign${digits[0..offset]}.${digits[offset..digits.len()]}"
+}
+
+priv fn yaml_emit(mut out: str, value: std.json.Value, indent: str) fails { YamlError } {
+    if indent.len() > 512 { fail YamlError { message: "YAML nesting exceeds 256 levels." } }
+    match value {
+        .Str(s) => out.push(if yaml_plain(s, false) { s.clone() } else { yaml_quote(s, false) }),
+        .Number(_) => out.push(yaml_decimal(value)?),
+        .List(items) => {
+            if items.len() == 0 { out.push("[]") }
+            let nested = "$indent  "
+            for i in 0..items.len() {
+                if i > 0 { out.push("\n$indent") }
+                out.push("- ")
+                yaml_emit(mut out, items[i], nested)?
+            }
+        },
+        .Object { keys, values } => {
+            if keys.len() != values.len() {
+                fail YamlError { message: "YAML requires matching object keys and values." }
+            }
+            if keys.len() == 0 { out.push("{}") }
+            let nested = "$indent  "
+            for i in 0..keys.len() {
+                if i > 0 { out.push("\n$indent") }
+                let key = yaml_key(keys[i])
+                out.push(key)
+                if key.ends_with("\n") { out.push(indent) }
+                let child = values[i]
+                if (child.is_object() || child.is_array()) && child.len() > 0 { out.push(":\n$nested") }
+                else { out.push(": ") }
+                yaml_emit(mut out, child, nested)?
+            }
+        },
+        _ => out.push(value.encode()),
+    }
+}
+
+// Already projected, redacted JSON in wire order. Default scalar style only,
+// no blockText extension. The terminal writer owns the final LF.
+pub fn yaml_document(value: std.json.Value) -> str fails { YamlError } {
+    let text = ""
+    yaml_emit(mut text, value, "")?
+    text
+}
+
+test "YAML aligns compact sequence records and empty collections" {
+    let value = std.json.Value.parse(r#"{"items":[{"name":"db","nested":{"ports":["8080:80"]},"empty":[]}],"other":{}}"#)?
+    assert yaml_document(value)? == "items:\n  - name: db\n    nested:\n      ports:\n        - 8080:80\n    empty: []\nother: {}"
+}
+
+test "YAML quotes implicit scalars, keys and portable control escapes" {
+    let value = std.json.Value.parse(r#"{"true":["0b_","0x_","e0","1:30","2026-12-01T10:00Z","off","a\u0085b","C:\\path"],"e1":null}"#)?
+    assert yaml_document(value)? == "\"true\":\n  - \"0b_\"\n  - \"0x_\"\n  - \"e0\"\n  - \"1:30\"\n  - \"2026-12-01T10:00Z\"\n  - \"off\"\n  - \"a\\u0085b\"\n  - 'C:\\path'\n\"e1\": null"
+}
+
+test "YAML expands positive and negative exponents without losing signed zero" {
+    let value = std.json.Value.parse("[1e21,1e-7,-0,-1.25,1.0]")?
+    assert yaml_document(value)? == "- 1000000000000000000000\n- 0.0000001\n- -0\n- -1.25\n- 1"
+}
+
+test "YAML measures escaped keys in UTF-16 units" {
+    let key = std.text.repeat("😀", 512)
+    let value = std.json.Value.parse("[{\"$key\":true}]")?
+    assert yaml_document(value)? == "- ? \"$key\"\n  : true"
+}
+
+test "YAML rejects numbers outside the finite range" {
+    let value = std.json.Value.parse("1e399")?
+    assert (try yaml_document(value)).is_err()
+}
+
+
+test "plain integer tokens retain precision during YAML emission" {
+    let numbers = std.json.Value.parse("[9007199254740993,-9007199254740993]")?
+    assert yaml_document(numbers)? == "- 9007199254740993\n- -9007199254740993"
+}

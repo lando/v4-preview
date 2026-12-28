@@ -77,15 +77,19 @@ pub struct Chunk {
 }
 
 pub fn chunk_frame(chunk: Chunk) -> str {
-    let tag = if chunk.channel == .Stdout { "stdout" } else { "stderr" }
     let out = std.json.Writer.new()
+    write_chunk(mut out, chunk)
+    out.finish()
+}
+
+priv fn write_chunk(mut out: std.json.Writer, chunk: Chunk) {
+    let tag = if chunk.channel == .Stdout { "stdout" } else { "stderr" }
     out.begin_object()
     out.field_str("_tag", tag)
     out.field_str("chunk", chunk.text)
     out.field_opt("service", chunk.service)
     out.field_opt("source", chunk.source)
     out.end_object()
-    out.finish()
 }
 
 pub enum Write {

@@ -1,0 +1,105 @@
+namespace probe
+
+priv fn sample_cases() -> Vec<ui.Envelope> fails { std.json.Bad, ui.ProjectionError } {
+    let docs: Vec<ui.Envelope> = []
+    let context = Map.new<str, str>()
+    context.insert("service", "web")
+    let result = std.json.Value.parse(r#"{"name":"demo","ports":[80,443],"ready":true,"redactionTokens":["private-fixture"]}"#)?
+    docs.push(ui.Envelope {
+        command: "info", outcome: .Success(result),
+        output: .Some(ui.CommandOutput {
+            chunks: [
+                ui.Chunk { channel: .Stdout, text: "hello\n" },
+                ui.Chunk { channel: .Stderr, text: "✓", service: .Some("web"), source: .Some("app") },
+            ],
+            truncated: true,
+        }),
+        trace: .Some(std.json.Value.parse(r#"{"totalDurationMs":2,"spans":[],"droppedSpans":0}"#)?),
+        warnings: [ui.CommandWarning {
+            code: "DEMO", message: "Check.", remediation: .Some("Retry."),
+            context: .Some(context),
+        }],
+        omitted: 2, dropped_events: 1,
+    })
+    docs.push(ui.Envelope {
+        command: "cli:unknown", outcome: .Failure(ui.CommandFailure {
+            error: ui.TaggedError {
+                tag: "UnknownCommandError", message: "Unknown.", remediation: "Help.",
+                command_token: .Some("bad"), suggestions: .Some(["help"]),
+            },
+        }),
+    })
+    let error = ui.TaggedError {
+        tag: "StartError", message: "Failure", remediation: "Retry", reason: .Some("test"),
+        service: .Some("web"), steps: .Some(["go"]),
+    }
+    let secondary = error.clone()
+    secondary.service = .Some("db")
+    docs.push(ui.Envelope {
+        command: "start", outcome: .Failure(ui.CommandFailure {
+            error, partial: .Some(.Null), additional: [ui.Secondary { role: .Cleanup, error: secondary }],
+            context: .Some(std.json.Value.parse(r#"{"phase":"boot"}"#)?),
+        }),
+    })
+    let many: Vec<ui.CommandWarning> = []
+    for i in 0..101 { many.push(ui.CommandWarning { code: "W", message: "$i" }) }
+    docs.push(ui.Envelope { command: "list", outcome: .Success(.Null), warnings: many })
+    docs.push(ui.Envelope {
+        command: "list", outcome: .Success(.Bool(false)),
+        warnings: [
+            ui.CommandWarning { code: "W", message: "kept" },
+            ui.CommandWarning { code: "W", message: std.text.repeat("界", 22000) },
+            ui.CommandWarning { code: "W", message: "omitted" },
+        ],
+    })
+    let diagnostic = ui.selection_diagnostic(ui.SelectionError {
+        _tag: "ColorSelectionError", message: "Invalid.", remediation: "Fix.", value: "bad", source: "flag",
+    })
+    docs.push(ui.Envelope {
+        command: "cli:color-selection",
+        outcome: .Failure(ui.CommandFailure { error: ui.tagged_diagnostic(diagnostic)? }),
+    })
+    docs
+}
+
+fn machine() -> u8 needs { std.sys.Stdio } {
+    let docs = try { sample_cases()? } catch { _ => return 1 }
+    let lines: Vec<ui.Write> = []
+    for doc in docs {
+        lines.push(ui.line(.Stdout, ui.json_envelope(doc)))
+        lines.push(ui.line(.Stdout, ui.result_frame(doc)))
+        let yaml = try { ui.yaml_envelope(doc)? } catch { _ => return 1 }
+        lines.push(ui.line(.Stdout, std.json.encode(yaml)))
+    }
+    lines.push(ui.line(.Stdout, ui.event_frame("test.progress", .Str("done\n"))))
+    let at = "2025-01-03T14:28:57.508Z"
+    let messages: Vec<ui.Message> = [
+        .Info("Ready"),
+        .Error { body: "Stopped", remediation: .Some("Try again.") },
+        .Warn(ui.Warning { body: "Check.", code: .Some("WARN"), remediation: .Some("Retry.") }),
+    ]
+    for msg in messages {
+        lines.push(ui.line(.Stdout, ui.json_message(msg, at)))
+        lines.push(ui.line(.Stdout, std.json.encode(ui.plain_message(msg))))
+        lines.push(ui.line(.Stdout, std.json.encode(ui.verbose_message(msg, at))))
+    }
+    let log = ui.LogEvent { level: .Info, message: "Done", timestamp: at.clone(), fiber_id: 7 }
+    log.attributes.insert("count", std.json.Value.from_u64(2))
+    log.attributes.insert("complete", .Bool(true))
+    log.spans.insert("work", 125)
+    lines.push(ui.line(.Stdout, ui.log_json(.Info, log)))
+    let report = ui.project_report(ui.Projection {
+        command_id: "app:start", cache_root: "/cache/",
+        primary: ui.Chain {
+            error: ui.Diagnostic {
+                code: "StartError", message: "Failed.", remediation: "Retry.", fields: [.Path("/primary")],
+            },
+            causes: [ui.Diagnostic {
+                code: "IOError", message: "Missing.", remediation: "Retry.", fields: [.Path("/inner")],
+            }],
+        },
+    })
+    lines.push(ui.line(.Stdout, ui.json_report(report, at)))
+    let terminal = ui.committer()
+    terminal.commit(lines, 0)
+}

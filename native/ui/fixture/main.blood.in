@@ -36,6 +36,7 @@ priv fn value(arg: str, start: u64) -> Option<str> {
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     let args = std.os.args()
     if args.is_empty() { return 2 }
+    if args[0] == "machine" { return machine() }
     let flags = ui.Flags {}
     for arg in args.slice(1, args.len()) {
         if arg.starts_with("--color=") { flags.color.push(value(arg, 8)) }

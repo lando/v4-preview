@@ -1,0 +1,322 @@
+namespace ui
+
+// Inputs are already schema-encoded, projected and redacted by the command
+// boundary. In particular, never pass an exception, raw output or a log here.
+pub struct CommandWarning {
+    pub code: str,
+    pub message: str,
+    pub remediation: Option<str> = .None,
+    pub issues: Option<Vec<std.json.Value>> = .None,
+    pub context: Option<Map<str, str>> = .None,
+}
+
+pub struct CommandOutput {
+    pub chunks: Vec<Chunk>,
+    pub truncated: bool,
+}
+
+pub struct TaggedError {
+    pub tag: str,
+    pub message: str,
+    pub remediation: str,
+    pub service: Option<str> = .None,
+    pub steps: Option<Vec<str>> = .None,
+    pub reason: Option<str> = .None,
+    pub issues: Option<Vec<std.json.Value>> = .None,
+    pub duplicate_key: Option<std.json.Value> = .None,
+    pub value: Option<str> = .None,
+    pub source: Option<str> = .None,
+    pub path: Option<str> = .None,
+    pub services: Option<Vec<str>> = .None,
+    pub operation: Option<str> = .None,
+    pub proxy_id: Option<str> = .None,
+    pub file: Option<str> = .None,
+    pub step: Option<u64> = .None,
+    pub exit_code: Option<i64> = .None,
+    pub command_token: Option<str> = .None,
+    pub suggestions: Option<Vec<str>> = .None,
+}
+
+// Accept only the redacted selection. Never attach the original argv or environment.
+pub fn selection_diagnostic(redacted: SelectionError) -> Diagnostic {
+    Diagnostic {
+        code: redacted._tag.clone(), message: redacted.message.clone(),
+        remediation: redacted.remediation.clone(),
+        fields: [.Value(redacted.value.clone()), .Source(redacted.source.clone())],
+    }
+}
+
+@derive(Copy, Show)
+pub enum ProjectionError { UnsupportedField, MissingRemediation }
+
+// Machine errors use typed fields rather than human display lines. Refuse
+// richer diagnostic records until the command supplies a dedicated projection.
+pub fn tagged_diagnostic(input: Diagnostic) -> TaggedError fails { ProjectionError } {
+    if input.remediation.trim().is_empty() { fail .MissingRemediation }
+    let data = input.structured
+    if data.items.is_some() || data.holders.is_some() || data.port_reasons.is_some() ||
+       data.failures.is_some() || !input.app_id.is_empty() || !input.provider_id.is_empty() {
+        fail .UnsupportedField
+    }
+    let err = TaggedError {
+        tag: input.code.clone(), message: input.message.clone(),
+        remediation: input.remediation.clone(), issues: data.issues.clone(),
+    }
+    for field in input.fields {
+        match field {
+            .Path(v) if err.path.is_none() => err.path = .Some(v.clone()),
+            .Service(v) if err.service.is_none() => err.service = .Some(v.clone()),
+            .Services(v) if err.services.is_none() => err.services = .Some(v.clone()),
+            .ProxyId(v) if err.proxy_id.is_none() => err.proxy_id = .Some(v.clone()),
+            .Operation(v) if err.operation.is_none() => err.operation = .Some(v.clone()),
+            .Reason(v) if err.reason.is_none() => err.reason = .Some(v.clone()),
+            .Source(v) if err.source.is_none() => err.source = .Some(v.clone()),
+            .Value(v) if err.value.is_none() => err.value = .Some(v.clone()),
+            .File(v) if err.file.is_none() => err.file = .Some(v.clone()),
+            .Steps(v) if err.steps.is_none() => err.steps = .Some(v.clone()),
+            .Step(v) if err.step.is_none() => err.step = .Some(v),
+            .ExitCode(v) if err.exit_code.is_none() => err.exit_code = .Some(v),
+            .Issues(_) if data.issues.is_some() => (),
+            _ => fail .UnsupportedField,
+        }
+    }
+    err
+}
+
+pub struct Secondary {
+    pub role: FailureRole,
+    pub error: TaggedError,
+}
+
+pub struct CommandFailure {
+    pub error: TaggedError,
+    pub partial: Option<std.json.Value> = .None,
+    pub additional: Vec<Secondary> = [],
+    pub context: Option<std.json.Value> = .None,
+}
+
+pub enum Outcome {
+    Success { result: std.json.Value },
+    Failure { failure: CommandFailure },
+}
+
+pub struct Envelope {
+    pub command: str,
+    pub outcome: Outcome,
+    pub output: Option<CommandOutput> = .None,
+    pub warnings: Vec<CommandWarning> = [],
+    pub omitted: u64 = 0,
+    pub dropped_events: u64 = 0,
+    pub deprecations: Vec<std.json.Value> = [],
+    pub trace: Option<std.json.Value> = .None,
+}
+
+priv fn warning(mut out: std.json.Writer, item: CommandWarning) {
+    out.begin_object()
+    out.field_str("code", item.code)
+    out.field_str("message", item.message)
+    out.field_opt("remediation", item.remediation)
+    out.field_opt("issues", item.issues)
+    out.field_opt("context", item.context)
+    out.end_object()
+}
+
+priv fn notice(count: u64) -> CommandWarning {
+    let context = Map.new<str, str>()
+    context.insert("omitted", "$count")
+    CommandWarning {
+        code: "LANDO_WARNINGS_OMITTED",
+        message: "$count further warnings were omitted to keep this result within its size limits.",
+        remediation: .Some("Fix the reported warnings, then re-run the command to see any that remain."),
+        context: .Some(context),
+    }
+}
+
+priv fn warning_size(item: CommandWarning) -> u64 {
+    let out = std.json.Writer.new()
+    warning(mut out, item)
+    out.len()
+}
+
+// Find the longest prefix whose compact JSON array fits both SDK limits,
+// reserving a slot for omissions. Dropped events are outside both budgets.
+priv fn warnings(mut out: std.json.Writer, doc: Envelope) {
+    let sizes: Vec<u64> = [2]
+    for item in doc.warnings {
+        let kept = sizes.len() - 1
+        if kept == 100 { break }
+        let size = sizes[kept] + warning_size(item) + (if kept == 0 { 0u64 } else { 1u64 })
+        if size > 65536 { break }
+        sizes.push(size)
+    }
+    let kept = sizes.len() - 1
+    let total = doc.omitted.saturating_add(doc.warnings.len())
+    let omitted = total - kept
+    while omitted > 0 && kept > 0 {
+        if kept < 100 && sizes[kept] + 1 + warning_size(notice(omitted)) <= 65536 { break }
+        kept -= 1
+        omitted += 1
+    }
+    out.begin_array()
+    for i in 0..kept { warning(mut out, doc.warnings[i]) }
+    if omitted > 0 { warning(mut out, notice(omitted)) }
+    if doc.dropped_events > 0 {
+        warning(mut out, CommandWarning {
+            code: "LANDO_EVENT_FRAMES_DROPPED",
+            message: "${doc.dropped_events} events were dropped because the output reader fell behind.",
+        })
+    }
+    out.end_array()
+}
+
+priv fn error_fields(mut out: std.json.Writer, err: TaggedError) {
+    out.field_str("_tag", err.tag)
+    out.field_str("message", err.message)
+    out.field_str("remediation", err.remediation)
+    out.field_opt("service", err.service)
+    out.field_opt("steps", err.steps)
+    out.field_opt("reason", err.reason)
+    out.field_opt("issues", err.issues)
+    out.field_opt("duplicateKey", err.duplicate_key)
+}
+
+priv fn command_fields(mut out: std.json.Writer, err: TaggedError) {
+    out.field_opt("value", err.value)
+    out.field_opt("source", err.source)
+    out.field_opt("path", err.path)
+    out.field_opt("services", err.services)
+    out.field_opt("operation", err.operation)
+    out.field_opt("proxyId", err.proxy_id)
+    out.field_opt("file", err.file)
+    out.field_opt("step", err.step)
+    out.field_opt("exitCode", err.exit_code)
+    out.field_opt("commandToken", err.command_token)
+    out.field_opt("suggestions", err.suggestions)
+}
+
+priv fn failure_fields(mut out: std.json.Writer, failure: CommandFailure) {
+    out.begin_object()
+    error_fields(mut out, failure.error)
+    if !failure.additional.is_empty() {
+        out.key("additionalErrors")
+        out.begin_array()
+        for item in failure.additional {
+            out.begin_object()
+            error_fields(mut out, item.error)
+            out.field_str("role", match item.role {
+                .Peer => "peer", .Rollback => "rollback", .Cleanup => "cleanup",
+            })
+            command_fields(mut out, item.error)
+            out.end_object()
+        }
+        out.end_array()
+    }
+    command_fields(mut out, failure.error)
+    out.field_opt("context", failure.context)
+    out.end_object()
+}
+
+priv fn result_field(mut out: std.json.Writer, value: std.json.Value) {
+    // The SDK strips this private property on the direct result object only.
+    if value is .Object { keys, values } {
+        out.key("result")
+        out.begin_object()
+        for i in 0..keys.len() {
+            if keys[i] != "redactionTokens" { out.field(keys[i], values[i]) }
+        }
+        out.end_object()
+    } else { out.field("result", value) }
+}
+
+priv fn envelope(mut out: std.json.Writer, doc: Envelope) {
+    out.begin_object()
+    out.field_str("apiVersion", "v4")
+    out.field_str("command", doc.command)
+    out.field_bool("ok", doc.outcome is .Success(_))
+    match doc.outcome {
+        .Success(value) => result_field(mut out, value),
+        .Failure(failure) => {
+            if failure.partial is .Some(value) { result_field(mut out, value) }
+        },
+    }
+    if doc.output is .Some(output) {
+        out.key("output")
+        out.begin_object()
+        out.key("chunks")
+        out.begin_array()
+        for chunk in output.chunks { write_chunk(mut out, chunk) }
+        out.end_array()
+        out.field_bool("truncated", output.truncated)
+        out.end_object()
+    }
+    if doc.outcome is .Failure(failure) {
+        out.key("error")
+        failure_fields(mut out, failure)
+    }
+    out.key("warnings")
+    warnings(mut out, doc)
+    out.field("deprecations", doc.deprecations)
+    out.field_opt("trace", doc.trace)
+    out.end_object()
+}
+
+pub fn json_envelope(doc: Envelope) -> str {
+    let out = std.json.Writer.new()
+    envelope(mut out, doc)
+    out.finish()
+}
+
+pub fn result_frame(doc: Envelope) -> str {
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_str("_tag", "result")
+    out.key("envelope")
+    envelope(mut out, doc)
+    out.end_object()
+    out.finish()
+}
+
+pub fn event_frame(event: str, payload: std.json.Value) -> str {
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_str("_tag", "event")
+    out.field_str("event", event)
+    out.field("payload", payload)
+    out.end_object()
+    out.finish()
+}
+
+// Only YAML crosses this conversion boundary. JSON and NDJSON write once.
+pub fn yaml_envelope(doc: Envelope) -> str fails { std.json.Bad, YamlError } {
+    yaml_document(std.json.Value.parse(json_envelope(doc))?)?
+}
+
+test "command errors refuse display-only output instead of forwarding a raw tail" {
+    let input = Diagnostic {
+        code: "RunError", message: "Failed", remediation: "Check.", fields: [.OutputTail("fixture")],
+    }
+    assert (try tagged_diagnostic(input)).is_err()
+    input.fields = [.Path("/one"), .Path("/two")]
+    assert (try tagged_diagnostic(input)).is_err()
+    input.fields = [.ExitCode(42), .Services(["web", "db"])]
+    let failure = CommandFailure { error: tagged_diagnostic(input)? }
+    let line = json_envelope(Envelope { command: "run", outcome: .Failure(failure) })
+    assert line.contains(r#""services":["web","db"],"exitCode":42"#)
+    assert !line.contains("fixture")
+}
+
+test "byte budget includes brackets and omission notice" {
+    let warning = CommandWarning { code: "W", message: "" }
+    let remaining = 65536 - 2 - warning_size(warning)
+    warning.message = std.text.repeat("a", remaining)
+    let doc = Envelope { command: "list", outcome: .Success(.Null), warnings: [warning] }
+    assert !json_envelope(doc).contains("LANDO_WARNINGS_OMITTED")
+    doc.warnings[0].message.push("x")
+    assert json_envelope(doc).contains("LANDO_WARNINGS_OMITTED")
+}
+
+test "only direct private result tokens are omitted" {
+    let value = std.json.Value.parse(r#"{"redactionTokens":["private"],"public":"ok"}"#)?
+    let doc = Envelope { command: "info", outcome: .Success(value) }
+    assert json_envelope(doc) == r#"{"apiVersion":"v4","command":"info","ok":true,"result":{"public":"ok"},"warnings":[],"deprecations":[]}"#
+}

@@ -1,0 +1,335 @@
+namespace ui
+
+// The caller projects and redacts each component before composition.
+// A closed list keeps arbitrary plugin properties out of the report.
+pub enum DiagnosticField {
+    Path(str), Service(str), Services(Vec<str>), ProxyId(str), Operation(str),
+    Reason(str), Source(str), Value(str), File(str), Step(u64), ExitCode(i64),
+    OutputTail(str), Issues(Vec<str>), Failures(Vec<str>), Items(Vec<str>),
+    Holders(Vec<str>), PortReasons(Vec<str>), Steps(Vec<str>),
+}
+
+pub struct Diagnostic {
+    pub code: str,
+    pub message: str,
+    pub remediation: str,
+    pub app_id: str = "",
+    pub provider_id: str = "",
+    pub fields: Vec<DiagnosticField> = [],
+    pub structured: StructuredDetails = StructuredDetails {},
+}
+
+pub struct Chain {
+    pub error: Diagnostic,
+    // Nearest cause first.
+    pub causes: Vec<Diagnostic> = [],
+    // Domain-specific advice, for example socket guidance, comes from the owner.
+    pub plain_remediation: Option<str> = .None,
+}
+
+pub struct RelatedFailure { pub role: FailureRole, pub chain: Chain }
+
+pub struct Projection {
+    pub command_id: str,
+    pub primary: Chain,
+    pub additional: Vec<RelatedFailure> = [],
+    pub context: Vec<DiagnosticField> = [],
+    pub app_id: str = "",
+    pub provider_id: str = "",
+    pub cache_root: str = "",
+    pub usage: bool = false,
+}
+
+priv fn expand_tabs(text: str) -> str {
+    let out = ""
+    let column = 0u64
+    for c in text.chars() {
+        if c == 9 {
+            out.push(std.text.repeat(" ", 8 - column % 8))
+            column = 0
+        } else {
+            out.push_scalar(c)
+            // JS string lengths count UTF-16 code units.
+            column = if c == 10 { 0 } else if c > 0xffff { column + 2 } else { column + 1 }
+        }
+    }
+    out
+}
+
+priv fn display_field(field: DiagnosticField) -> (str, str) {
+    match field {
+        .Path(v) => ("path", v.clone()),
+        .Service(v) => ("service", v.clone()),
+        .Services(v) => ("services", std.text.join(v, ", ")),
+        .ProxyId(v) => ("proxyId", v.clone()),
+        .Operation(v) => ("operation", v.clone()),
+        .Reason(v) => ("reason", v.clone()),
+        .Source(v) => ("source", v.clone()),
+        .Value(v) => ("value", v.clone()),
+        .File(v) => ("file", v.clone()),
+        .Steps(v) => ("steps", std.text.join(v, ", ")),
+        .Step(v) => ("step", "$v"),
+        .ExitCode(v) => ("exitCode", "$v"),
+        .OutputTail(v) => ("outputTail", expand_tabs(v)),
+        .Issues(v) => ("issues", if v.is_empty() { "" } else { "\n${std.text.join(v, "\n")}" }),
+        .Failures(v) => ("failures", std.text.join(v, "\n")),
+        .Items(v) => ("items", "\n${std.text.join(v, "\n\n")}\n"),
+        .Holders(v) => ("holders", std.text.join(v, "\n")),
+        .PortReasons(v) => ("portReasons", std.text.join(v, "\n")),
+    }
+}
+
+priv fn merge_fields(mut out: Vec<Detail>, fields: Vec<DiagnosticField>) {
+    for field in fields {
+        let (key, value) = display_field(field)
+        if value.is_empty() { continue }
+        let seen = for existing in out {
+            if existing.key == key { break true }
+        } else { false }
+        if !seen { out.push(Detail { key, value }) }
+    }
+}
+
+priv fn js_space(c: u32) -> bool {
+    c >= 9 && c <= 13 || c == 32 || c == 160 || c == 0x1680 ||
+    c >= 0x2000 && c <= 0x200a || c == 0x2028 || c == 0x2029 ||
+    c == 0x202f || c == 0x205f || c == 0x3000 || c == 0xfeff
+}
+
+// Compare normalized sentences, retaining the original complete block if
+// any sentence adds information. Keep message and remediation sets separate.
+priv struct Blocks {
+    kept: Vec<str> = [],
+    seen: Set<str> = Set.new<str>(),
+}
+
+priv fn record(mut blocks: Blocks, text: str) {
+    let sentence = ""
+    let gap = false
+    let fresh = false
+    for c in "$text\n".chars() {
+        if js_space(c) {
+            if c == 10 || sentence.ends_with(".") || sentence.ends_with("?") || sentence.ends_with("!") {
+                if !sentence.is_empty() && !blocks.seen.contains(sentence) {
+                    blocks.seen.insert(sentence.clone())
+                    fresh = true
+                }
+                sentence = ""
+            }
+            gap = !sentence.is_empty()
+        } else {
+            if gap { sentence.push(" ") }
+            sentence.push_scalar(c)
+            gap = false
+        }
+    }
+    if fresh { blocks.kept.push(text.clone()) }
+}
+
+priv fn project_chain(chain: Chain, context: Vec<DiagnosticField>) -> Failure {
+    let depth = std.num.min(chain.causes.len(), 4)
+    let extra: Vec<Detail> = []
+    if depth > 0 {
+        extra.push(Detail { key: "cause", value: chain.causes[depth - 1].code.clone() })
+    }
+    for i in 0..depth { merge_fields(mut extra, chain.causes[depth - i - 1].fields) }
+    merge_fields(mut extra, chain.error.fields)
+    merge_fields(mut extra, context)
+
+    let messages = Blocks {}
+    let advice = Blocks {}
+    let structured = StructuredDetails { failures: chain.error.structured.failures.clone() }
+    let issues: Vec<std.json.Value> = []
+    for i in 0..(depth + 1) {
+        let item = if i == 0 { chain.error } else { chain.causes[i - 1] }
+        record(mut messages, item.message)
+        record(mut advice, item.remediation)
+        let data = item.structured
+        if data.issues is .Some(rows) { for row in rows { issues.push(row.clone()) } }
+        if structured.items.is_none() { structured.items = data.items.clone() }
+        if structured.holders.is_none() { structured.holders = data.holders.clone() }
+        if structured.port_reasons.is_none() { structured.port_reasons = data.port_reasons.clone() }
+    }
+    if !issues.is_empty() { structured.issues = .Some(issues) }
+    Failure {
+        code: chain.error.code.clone(), body: std.text.join(messages.kept, "\n"),
+        remediation: std.text.join(advice.kept, " "), plain_remediation: chain.plain_remediation.clone(),
+        extra, structured,
+    }
+}
+
+priv fn provider(chain: Chain, override_id: str) -> str {
+    if !override_id.is_empty() { return override_id.clone() }
+    if !chain.error.provider_id.is_empty() { return chain.error.provider_id.clone() }
+    for i in 0..std.num.min(chain.causes.len(), 4) {
+        if !chain.causes[i].provider_id.is_empty() { return chain.causes[i].provider_id.clone() }
+    }
+    ""
+}
+
+priv fn distinct_details(primary: Failure, secondary: Failure, app_id: str, provider_id: str) -> Vec<Detail> {
+    let fields: Vec<Detail> = []
+    if !app_id.is_empty() { fields.push(Detail { key: "appId", value: app_id.clone() }) }
+    if !provider_id.is_empty() { fields.push(Detail { key: "providerId", value: provider_id.clone() }) }
+    for item in secondary.extra {
+        let duplicate = for field in primary.extra {
+            if field.key == item.key && field.value == item.value { break true }
+        } else { false }
+        if !duplicate { fields.push(item.clone()) }
+    }
+    fields
+}
+
+priv fn brief_step(step: str) -> str {
+    let out = ""
+    let length = 0u64
+    let gap = false
+    // UTF-8 byte offset before the 300th scalar, where a truncation ellipsis goes.
+    let last = 0u64
+    for c in step.chars() {
+        if js_space(c) {
+            gap = length > 0
+            continue
+        }
+        if gap {
+            if length == 299 { last = out.len() }
+            out.push(" ")
+            length = length + 1
+            gap = false
+        }
+        if length >= 300 { return "${out[..last]}…" }
+        if length == 299 { last = out.len() }
+        out.push_scalar(c)
+        length = length + 1
+    }
+    out
+}
+
+priv fn display_steps(error: Diagnostic) -> Vec<str> {
+    if error.code != "CommandConfirmationError" { return [] }
+    let unanswered = false
+    for field in error.fields {
+        if field is .Reason(reason) { unanswered = reason == "non-interactive" }
+    }
+    if !unanswered { return [] }
+    let lines: Vec<str> = []
+    for field in error.fields {
+        if field is .Steps(steps) {
+            for i in 0..std.num.min(20, steps.len()) { lines.push(brief_step(steps[i])) }
+            if steps.len() > 20 { lines.push("and ${steps.len() - 20} more") }
+            break
+        }
+    }
+    lines
+}
+
+pub fn project_report(input: Projection) -> Report {
+    let primary = project_chain(input.primary, input.context)
+    let app_id = if input.app_id.is_empty() { input.primary.error.app_id.clone() } else { input.app_id.clone() }
+    let provider_id = provider(input.primary, input.provider_id)
+    let additional: Vec<AdditionalError> = []
+    for other in input.additional {
+        let failure = project_chain(other.chain, [])
+        let app = other.chain.error.app_id
+        let engine = provider(other.chain, input.provider_id)
+        failure.extra = distinct_details(primary, failure,
+            if app == app_id || !input.app_id.is_empty() { "" } else { app.clone() },
+            if engine == provider_id { "" } else { engine.clone() })
+        additional.push(AdditionalError { role: other.role, failure })
+    }
+    let report = Report {
+        primary, command_id: input.command_id.clone(), app_id, provider_id, additional, usage: input.usage,
+        steps: display_steps(input.primary.error),
+    }
+    if !input.cache_root.is_empty() {
+        report.cache_dir = input.cache_root.clone()
+        let end = input.cache_root.len()
+        while end > 0 && input.cache_root.byte(end - 1) == 47 { end = end - 1 }
+        report.logs_dir = "${input.cache_root[..end]}/logs"
+    }
+    report
+}
+
+test "projection keeps only distinct secondary details and identities" {
+    let report = project_report(Projection {
+        command_id: "app:start", cache_root: "/cache/",
+        primary: Chain { error: Diagnostic {
+            code: "ProxyApplyError", message: "Apply failed.", remediation: "Repair apply.",
+            app_id: "shop", provider_id: "lando", fields: [.ProxyId("traefik"), .Path("/primary")],
+        } },
+        additional: [RelatedFailure { role: .Rollback, chain: Chain {
+            error: Diagnostic {
+                code: "ProxyError", message: "Router route removal failed.", remediation: "Repair router.",
+                app_id: "shop", fields: [.ProxyId("traefik"), .Path("/outer")],
+            },
+            causes: [Diagnostic {
+                code: "FilePermissionError", message: "EACCES: unlink", remediation: "Repair  router.",
+                provider_id: "docker", fields: [.Path("/certs")],
+            }],
+        } }],
+    })
+    assert plain_report(report) == r#"Apply failed.
+  ↳ Repair apply.
+Rollback also failed (ProxyError): Router route removal failed.
+  EACCES: unlink
+  ↳ Repair router.
+  providerId: docker
+  cause: FilePermissionError
+  path: /certs
+code: ProxyApplyError
+commandId: app:start
+appId: shop
+providerId: lando
+proxyId: traefik
+path: /primary
+logsDir: /cache/logs
+cacheDir: /cache/"#
+    assert json_report(report, "now").contains(r#""additionalErrors":[{"providerId":"docker","cause":"FilePermissionError","path":"/certs","role":"rollback""#)
+}
+
+test "projection separates display advice and issues from machine fields and bounds causes" {
+    let causes: Vec<Diagnostic> = []
+    for i in 1..6 {
+        causes.push(Diagnostic {
+            code: "Cause$i", message: "Failed.", remediation: "Retry.", fields: [.Path("/$i")],
+            structured: StructuredDetails { issues: .Some([.Str("$i")]) },
+        })
+    }
+    let report = project_report(Projection {
+        command_id: "check", usage: true, context: [.Path("/context"), .Service("web")],
+        primary: Chain {
+            error: Diagnostic {
+                code: "Check", message: "Failed. Invalid.", remediation: "Fix. Retry.",
+                fields: [.Issues(["first"]), .OutputTail("a\tb")],
+            },
+            plain_remediation: .Some("Fix now."), causes,
+        },
+    })
+    assert plain_report(report) == std.text.join([
+        "Failed. Invalid.", "  ↳ Fix now.", "code: Check", "commandId: check",
+        "cause: Cause4", "path: /4", "issues: ", "first", "outputTail: a       b", "service: web",
+    ], "\n")
+    let json = json_report(report, "now")
+    assert json.contains(r#""issues":["1","2","3","4"]"#)
+    assert json.contains(r#""remediation":"Fix. Retry.""#)
+    assert !json.contains("first")
+}
+
+test "confirmation steps are bounded only for display and hidden after a decline" {
+    let steps: Vec<str> = ["Reset\n  database", std.text.repeat("é", 301)]
+    for i in 2..22 { steps.push("step $i") }
+    let input = Projection {
+        command_id: "destroy", primary: Chain { error: Diagnostic {
+            code: "CommandConfirmationError", message: "Confirm.", remediation: "Retry.",
+            fields: [.Reason("non-interactive"), .Steps(steps.clone())],
+        } },
+    }
+    let report = project_report(input)
+    assert report.steps.len() == 21
+    assert report.steps[0] == "Reset database"
+    assert report.steps[1] == "${std.text.repeat("é", 299)}…"
+    assert report.steps[20] == "and 2 more"
+    assert json_report(report, "now").contains("step 21")
+    input.primary.error.fields = [.Reason("declined"), .Steps(steps)]
+    assert !plain_report(project_report(input)).contains("database")
+}
