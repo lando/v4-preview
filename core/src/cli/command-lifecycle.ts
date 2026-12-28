@@ -255,7 +255,7 @@ export const runCommandLifecycle: <A, E, R>(
     ),
   withCommandEventService,
   (body, _command, options) =>
-    withCommandInUse(options.invocation.commandId, body).pipe(
+    withCommandInUse(options.invocation, body).pipe(
       Effect.catch((error) => Effect.succeed(Exit.fail(error))),
     ),
 );

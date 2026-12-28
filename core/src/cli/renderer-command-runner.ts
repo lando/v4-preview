@@ -404,5 +404,5 @@ export const runCommandInScope = <A, E, R, RE>(
   });
   // Bootstrap and its finalizers may touch the data root too. Lifecycle calls
   // made inside it inherit this hold rather than opening a second handle.
-  return invocation === undefined ? runAndClose : withCommandInUse(command, runAndClose, options.context);
+  return invocation === undefined ? runAndClose : withCommandInUse(invocation, runAndClose, options.context);
 };
