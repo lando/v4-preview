@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { LEGACY_TAGGED } from "@lando/sdk/landofile";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect } from "effect";
 import { lowerCatalogCommon } from "../src/lower-catalog-common.ts";
@@ -15,7 +14,6 @@ const ctx: ServiceLoweringContext = {
   occurrenceAt: () => undefined,
   topLevel: { excludes: [], includes: [] },
 };
-const taggedRoot = { [LEGACY_TAGGED]: true, tag: "!load", value: "deploy-root.txt" };
 const translate = (text: string) =>
   Effect.runPromise(
     makeLando3ConfigTranslator({ decomposers: new Map(), redactor: createRedactor("secrets") }).translate(
@@ -41,28 +39,6 @@ describe("Tomcat legacy webroot lowering", () => {
     ]);
   });
 
-  for (const app_mount of [false, "disabled", "off"]) {
-    test.each([{}, { webroot: "target/app" }, { webroot: "/site" }, { webroot: taggedRoot }])(
-      `omits webroot for app_mount ${app_mount} with %j`,
-      (definition) => {
-        // Given: a legacy Tomcat service without an app-code mount.
-        const service = { type: "tomcat:10", app_mount, ...definition };
-        // When: the service is lowered.
-        const result = lowerCatalogCommon(service, ctx);
-        // Then: no relative root is invented and image-provided content needs review.
-        expect(result.patch).toEqual({ type: "tomcat:10", appMount: false });
-        expect(result.diagnostics).toEqual([
-          expect.objectContaining({
-            kind: "needs-review",
-            keyPath: [...ctx.keyPath, "webroot"],
-            remediation: expect.stringContaining("absolute webroot"),
-          }),
-          expect.objectContaining({ kind: "rewritten", keyPath: [...ctx.keyPath, "app_mount"] }),
-        ]);
-      },
-    );
-  }
-
   test.each(["!load", "!import"])(
     "reports a parsed %s webroot as unsupported without emitting its marker",
     async (tag) => {
@@ -86,24 +62,18 @@ describe("Tomcat legacy webroot lowering", () => {
     },
   );
 
-  test.each([false, "disabled", "off"])(
-    "translates app_mount %s without a relative webroot",
-    async (appMount) => {
-      // Given: a legacy document that disables its Tomcat app mount.
-      const text = `services: {java: {type: "tomcat:10", app_mount: ${appMount}}}`;
-      // When: the complete document is translated.
-      const result = await translate(text);
-      // Then: only appMount is emitted and an absolute image webroot is requested.
-      expect(result.outputs.map(({ fragment }) => fragment)).toEqual([
-        { services: { java: { type: "tomcat:10", appMount: false } } },
-      ]);
-      expect(result.diagnostics).toContainEqual(
-        expect.objectContaining({
-          kind: "needs-review",
-          keyPath: [...ctx.keyPath, "webroot"],
-          remediation: expect.stringContaining("absolute webroot"),
-        }),
+  test.each([
+    ["", "/app/webapps/ROOT"],
+    [", webroot: site", "/app/site/webapps/ROOT"],
+    [", webroot: /site", "/app/site/webapps/ROOT"],
+  ])("serves the same directory without the app mounted%s", async (webroot, expected) => {
+    for (const appMount of [false, "disabled", "off"]) {
+      const result = await translate(
+        `services: {java: {type: "tomcat:10", app_mount: ${appMount}${webroot}}}`,
       );
-    },
-  );
+      expect(result.outputs.map(({ fragment }) => fragment)).toEqual([
+        { services: { java: { type: "tomcat:10", appMount: false, webroot: expected } } },
+      ]);
+    }
+  });
 });

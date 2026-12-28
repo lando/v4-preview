@@ -13,8 +13,9 @@ import {
 import { launcherAuthority, primaryPortSelector, servicePortEndpoints } from "./_port-helpers.ts";
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
 
+export const REDIS_DEFAULT_VERSION = "8";
 const ARTIFACTS = { "7": "redis:7", "8": "redis:8" } as const;
-const DEFAULT_IMAGE = ARTIFACTS["8"];
+const DEFAULT_IMAGE = ARTIFACTS[REDIS_DEFAULT_VERSION];
 const DEFAULT_COMMAND = ["redis-server", "--appendonly", "yes"];
 const EPHEMERAL_COMMAND = ["redis-server", "--appendonly", "no", "--save", ""];
 const AUTH_START =

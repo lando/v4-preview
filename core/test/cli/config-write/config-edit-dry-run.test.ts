@@ -107,7 +107,7 @@ describe("global config edit dry-run persistence", () => {
 describe("config edit dry-run CLI input", () => {
   for (const [spec, positionals, optionsFromInput] of [
     [appConfigSpec, ["edit"], appConfigOptionsFromInput],
-    [appConfigEditSpec, [], appConfigOptionsFromInput],
+    [appConfigEditSpec, [], (input: unknown) => appConfigOptionsFromInput(input, "edit")],
     [metaGlobalConfigSpec, ["edit"], globalConfigOptionsFromInput],
     [metaGlobalConfigEditSpec, [], globalConfigOptionsFromInput],
   ] as const) {

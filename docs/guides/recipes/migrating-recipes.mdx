@@ -115,14 +115,11 @@ Some inputs stop the chain before it starts. Nothing is written, and the report 
 
 | Situation | Reason |
 | --- | --- |
-| Bare `recipe: lamp` with no options or producer | `bare-provenance` |
 | `includes:` present (never followed) | `includes-present` |
 | A `.lando.ts` in the app root (never executed) | `programmatic-landofile` |
 | No installed recipe publishes that id | `unknown-recipe` |
 | Recorded provenance fails validation | `invalid-provenance` |
 | `recipe.services` doesn't match the service map | `invalid-service-map` |
-
-Bare provenance is the common one for apps hand-written before `lando init` recorded producers. Re-run `lando init` with the recipe to record the producer identity and options, then migrate.
 
 <Guide>
   <Scenario id="already-current" render>
@@ -142,18 +139,6 @@ Bare provenance is the common one for apps hand-written before `lando init` reco
       <Verify file="migrate-demo/.lando.yml" expect={{ regex: "sourceKind: bundled" }} />
     </Step>
     <Step name="current-cleanup">
-      <Cleanup />
-    </Step>
-  </Scenario>
-
-  <Scenario id="blocked-bare" render>
-    <Step name="migrate-bare">
-      <UseFixture name="bare-recipe" />
-      <Run command="lando app:config:migrate --dry-run" />
-      <Verify command="lando app:config:migrate --dry-run --format=json" expect={{ stdout: { regex: "\"bare-provenance\"" } }} />
-      <Verify file="bare-recipe/.lando.yml" expect={{ regex: "recipe: lamp" }} />
-    </Step>
-    <Step name="bare-cleanup">
       <Cleanup />
     </Step>
   </Scenario>

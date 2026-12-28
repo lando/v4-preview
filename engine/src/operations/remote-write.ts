@@ -4,10 +4,12 @@ import { RemoteError } from "@lando/sdk/errors";
 import { isLandofileOverride, isPlainRecord } from "@lando/sdk/landofile";
 import { type AppRemoteMutationResult, RemoteConfig, formatValidationIssuePath } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
+import { appConfigTarget } from "../config-write/app-config-file.ts";
 import { mutateConfig } from "../config-write/mutation.ts";
 import { runSetVerb, runUnsetVerb } from "../config-write/verbs.ts";
 import { scopedLandofileRuntimeInputs } from "../services/landofile-live.ts";
-import { appConfigDocument, appConfigStore, mutationRoot } from "./app-config-write.ts";
+import { mutationRoot } from "./app-config-write.ts";
+import { appConfigDocument, appConfigStore } from "./app-config-write-document.ts";
 
 type RemoteEdit = { readonly name: string; readonly cwd?: string } & (
   | { readonly verb: "set"; readonly config: RemoteConfig }
@@ -49,12 +51,13 @@ const otherOwner = (documents: readonly SourceDocument[], name: string, file: st
 
 export const writeRemote = Effect.fnUntraced(function* (edit: RemoteEdit) {
   const root = yield* mutationRoot(edit.cwd);
-  const store = appConfigStore(root, edit.verb);
+  const target = appConfigTarget(root);
+  const store = appConfigStore(target, edit.verb);
   const { file } = store;
   const { name, verb } = edit;
   return yield* mutateConfig(store, { verb, dryRun: false }, (attempt) =>
     Effect.gen(function* () {
-      const document = appConfigDocument(root, file, attempt, verb);
+      const document = appConfigDocument(target, attempt, { verb });
       // Attribute ownership to the same bytes the editor will replace, including on a retry.
       const { documents: sources, value } = yield* inspectReplacementSources(
         {

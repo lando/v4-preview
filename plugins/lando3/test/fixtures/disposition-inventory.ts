@@ -141,6 +141,34 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
     }),
   ),
   {
+    pattern: ["config", "xdebug"],
+    disposition: "target",
+    owner: "config-settings",
+    golden: [
+      output("recipe: wordpress\nconfig: {xdebug: true}\n", ["services", "appserver", "xdebug"], true),
+    ],
+  },
+  {
+    pattern: ["config", "build"],
+    disposition: "target",
+    owner: "config-settings",
+    golden: [
+      diagnostic("recipe: wordpress\nconfig: {build: [echo ok]}\n", "needs-review", ["config", "build"]),
+    ],
+  },
+  {
+    pattern: ["config", "config"],
+    disposition: "target",
+    owner: "config-settings",
+    golden: [
+      diagnostic("recipe: wordpress\nconfig: {config: {php: php.ini}}\n", "rewritten", [
+        "config",
+        "config",
+        "php",
+      ]),
+    ],
+  },
+  {
     pattern: ["config", "composer_version"],
     disposition: "target",
     owner: "recipe-options",
@@ -149,11 +177,8 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
     ],
   },
   ...[
-    "xdebug",
     "ssl",
     "drush",
-    "build",
-    "config",
     "bee",
     "cache",
     "node",
@@ -171,7 +196,7 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
     (key): DispositionEntry => ({
       pattern: ["config", key],
       disposition: "drop",
-      owner: "recipe-options",
+      owner: "config-settings",
       golden: [diagnostic(recipe(`${key}: false`), "dropped", ["config", key])],
     }),
   ),
@@ -269,7 +294,7 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
     owner: "lower-catalog-common",
     golden: [
       output(service("type: mongo:7"), ["services", "s", "type"], "mongodb:7"),
-      diagnostic(service("type: php:8.3"), "needs-review", ["services", "s", "type"]),
+      diagnostic(service("type: php:8.2.10"), "needs-review", ["services", "s", "type"]),
     ],
   },
   ...(
@@ -362,7 +387,13 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
       pattern: ["services", "*", key],
       disposition: "target",
       owner: "lower-catalog-common",
-      golden: [output(service(`type: mysql:8.0, ${key}: ${value}`), ["services", "s", target], expected)],
+      golden: [
+        output(
+          service(`type: ${key === "command" ? "node:22" : "mysql:8.0"}, ${key}: ${value}`),
+          ["services", "s", target],
+          expected,
+        ),
+      ],
     }),
   ),
   ...(
@@ -418,6 +449,8 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
         { user: "app", password: "app", database: "app" },
       ),
       output(service("type: mysql:8.0, creds: {database: app}"), ["services", "s", "creds"], {
+        user: "mysql",
+        password: "mysql",
         database: "app",
       }),
     ],
@@ -450,14 +483,24 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
       diagnostic(service("type: php:8.3, app_mount: cached"), "dropped", ["services", "s", "app_mount"]),
     ],
   },
-  ...["path", "scriptsDir", "moreHttpPorts"].map(
-    (key): DispositionEntry => ({
-      pattern: ["services", "*", key],
-      disposition: "drop",
-      owner: "lower-catalog-common",
-      golden: [diagnostic(service(`type: node:22, ${key}: [test]`), "dropped", ["services", "s", key])],
-    }),
-  ),
+  {
+    pattern: ["services", "*", "moreHttpPorts"],
+    disposition: "drop",
+    owner: "lower-catalog-common",
+    golden: [
+      diagnostic(service("type: node:22, moreHttpPorts: [test]"), "dropped", [
+        "services",
+        "s",
+        "moreHttpPorts",
+      ]),
+    ],
+  },
+  {
+    pattern: ["services", "*", "path"],
+    disposition: "target",
+    owner: "lower-builder-options",
+    golden: [diagnostic(service("type: node:22, path: [test]"), "rewritten", ["services", "s", "path"])],
+  },
   {
     pattern: ["services", "*", "meUser"],
     disposition: "target",
@@ -533,7 +576,7 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
         diagnostic(
           service(`type: node:22, ${key}: [echo ok]`),
           key.startsWith("build") ? "needs-review" : "rewritten",
-          ["services", "s", "build"],
+          ["services", "s", key],
         ),
       ],
     }),
@@ -591,7 +634,14 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
       pattern: ["services", "*", key],
       disposition: "target",
       owner: "lower-type-options",
-      golden: [output(service(`type: ${type}, ${key}: ${value}`), outputPath, expected)],
+      golden: [
+        output(
+          // mailFrom keeps only the PHP services of the app.
+          `${service(`type: ${type}, ${key}: ${value}`)}${key === "mailFrom" ? "  appserver: {type: 'php:8.3'}\n" : ""}`,
+          outputPath,
+          expected,
+        ),
+      ],
     }),
   ),
   {
@@ -739,7 +789,7 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
         "storage",
         [{ store: "lando-inventory--s--storage--data-bd47413b", target: "/data" }],
       ],
-      ["security", "{ca: [ca.crt]}", "tls", { ca: { certs: ["ca.crt"] } }],
+      ["security", "{ca: [ca.crt]}", "tls", { cert: true, ca: { certs: ["ca.crt"] } }],
       [
         "healthcheck",
         "{command: echo ok, retry: 10, delay: 1000}",
@@ -980,34 +1030,63 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
     owner: "lower-api4",
     golden: [diagnostic(api4("packages: {git: true}"), "dropped", ["services", "s", "packages", "git"])],
   },
-  ...["tag", "buildx", "buildkit", "context", "groups", "steps"].map(
+  ...["tag", "buildx", "buildkit", "groups"].map(
     (key): DispositionEntry => ({
       pattern: ["services", "*", "image", key],
       disposition: "drop",
-      owner: "lower-api4",
+      owner: "lower-api4-image",
       golden: [
         diagnostic(
           service(
-            `api: 4, image: {imagefile: 'FROM nginx', ${key}: ${["context", "groups", "steps"].includes(key) ? "[local]" : "true"}}`,
+            `api: 4, image: {imagefile: 'FROM nginx', ${key}: ${key === "groups" ? "[local]" : "true"}}`,
           ),
           "dropped",
-          ["services", "s", "image", key, ...(["context", "groups", "steps"].includes(key) ? [0] : [])],
+          ["services", "s", "image", key],
         ),
       ],
     }),
   ),
-  ...["owner", "permissions", "user", "group"].map(
-    (key): DispositionEntry => ({
+  {
+    pattern: ["services", "*", "image", "steps"],
+    disposition: "unsupported",
+    owner: "lower-api4-image",
+    golden: [
+      diagnostic(api4("image: {imagefile: alpine, steps: [{instructions: RUN true}]}"), "unsupported", [
+        "services",
+        "s",
+        "image",
+        "steps",
+      ]),
+    ],
+  },
+  {
+    pattern: ["services", "*", "image", "context"],
+    disposition: "target",
+    owner: "lower-api4-image-context",
+    golden: [
+      output(
+        api4("image: {imagefile: alpine, context: [./src]}"),
+        ["services", "s", "build", "dockerfile_inline"],
+        'FROM alpine\nCOPY ["src","/src"]',
+      ),
+    ],
+  },
+  ...(
+    [
+      ["owner", "owner: 'nginx:staff'", "--chown=nginx:staff "],
+      ["permissions", "permissions: '640'", "--chmod=640 "],
+      ["user", "user: nginx", "--chown=nginx "],
+    ] as const
+  ).map(
+    ([key, setting, flags]): DispositionEntry => ({
       pattern: ["services", "*", "image", "context", "*", key],
-      disposition: "drop",
-      owner: "lower-api4",
+      disposition: "target",
+      owner: "lower-api4-image-context",
       golden: [
-        diagnostic(
-          api4(
-            `image: {imagefile: 'FROM nginx', context: [{source: ./src, destination: /dst, ${key}: nginx}]}`,
-          ),
-          "dropped",
-          ["services", "s", "image", "context", 0, key],
+        output(
+          api4(`image: {imagefile: nginx, context: [{source: ./src, destination: /dst, ${setting}}]}`),
+          ["services", "s", "build", "dockerfile_inline"],
+          `FROM nginx\nCOPY ${flags}["src","/dst"]`,
         ),
       ],
     }),
@@ -1047,7 +1126,7 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
   {
     pattern: ["services", "*", "image", "ssh"],
     disposition: "unsupported",
-    owner: "lower-api4",
+    owner: "lower-api4-image",
     golden: [
       diagnostic(service("api: 4, image: {imagefile: 'FROM nginx', ssh: true}"), "unsupported", [
         "services",
@@ -1061,7 +1140,7 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
     (key): DispositionEntry => ({
       pattern: ["services", "*", "image", key],
       disposition: "target",
-      owner: "lower-api4",
+      owner: "lower-api4-image",
       golden: [
         output(
           service("api: 4, image: {imagefile: 'FROM nginx', args: {VERSION: bookworm}}"),
@@ -1086,7 +1165,7 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
   {
     pattern: ["services", "leet", "image", "context", "7"],
     disposition: "unsupported",
-    owner: "lower-api4",
+    owner: "lower-api4-image-context",
     golden: [
       diagnostic(
         service(
@@ -1194,6 +1273,27 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
         ["events", "post-start"],
         [{ cmd: "echo ok", service: "appserver" }],
       ),
+    ],
+  },
+  {
+    pattern: ["events", "*", "*"],
+    disposition: "target",
+    owner: "lower-events",
+    golden: [output("events: {post-start: [echo ok]}", ["events", "post-start", "0", "cmd"], "echo ok")],
+  },
+  {
+    pattern: ["events", "*", "*", "*"],
+    disposition: "target",
+    owner: "lower-events",
+    golden: [
+      output("events: {post-start: [{web: echo ready}]}", ["events", "post-start", "0"], {
+        service: "web",
+        cmd: "echo ready",
+      }),
+      output("events: {post-start: [{web: [echo, ready]}]}", ["events", "post-start", "0"], {
+        service: "web",
+        cmd: "echo ready",
+      }),
     ],
   },
   {

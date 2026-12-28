@@ -1,10 +1,45 @@
 import { describe, expect, test } from "bun:test";
-import { GlobalConfig } from "@lando/sdk/schema";
+import { GlobalConfig, validationIssuesFromCause } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 
 const decode = (input: unknown) => Schema.decodeUnknownResult(GlobalConfig)(input);
 
 describe("GlobalConfig serviceDefaults", () => {
+  test.each([
+    ["environment", { "A=B": "valid" }, [["key-name", "A=B"]]],
+    ["environment", { LANDO_APP_NAME: "valid" }, [["key-name", "LANDO_APP_NAME"]]],
+    ["labels", { "bad=key": "valid" }, [["key-name", "bad=key"]]],
+    ["labels", { "dev.lando.owner": "valid" }, [["key-name", "dev.lando.owner"]]],
+    ["labels", { ["é".repeat(127)]: "valid" }, [["key-name", "é".repeat(127)]]],
+    [
+      "environment",
+      { "A=B": 42 },
+      [
+        ["key-name", "A=B"],
+        ["type", "A=B"],
+      ],
+    ],
+    ["labels", { "example.label": "é".repeat(2_049) }, [["value", "example.label"]]],
+    [
+      "environment",
+      Object.fromEntries(Array.from({ length: 257 }, (_, index) => [`KEY_${index}`, "x"])),
+      [["value"]],
+    ],
+  ] as const)("classifies and locates serviceDefaults.%s failures", (field, values, expected) => {
+    const input = { serviceDefaults: { [field]: values } };
+    const result = Schema.decodeUnknownResult(GlobalConfig)(input, { errors: "all", reportInput: false });
+    const issues = Result.isFailure(result)
+      ? validationIssuesFromCause(result.failure, { input, renamedKeys: "config" })
+      : [];
+    expect(issues).toHaveLength(expected.length);
+    for (const [kind, ...entry] of expected) {
+      expect(issues.map(({ kind, path }) => ({ kind, path }))).toContainEqual({
+        kind,
+        path: ["serviceDefaults", field, ...entry],
+      });
+    }
+  });
+
   test.each(["environment", "labels"] as const)(
     "accepts exactly 256 entries in serviceDefaults.%s",
     (field) => {

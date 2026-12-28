@@ -10,7 +10,7 @@ export interface LegacyPrefixView {
   readonly targetLayer: LandofileLayer;
   /** Every source folded into this prefix, in Lando 3 layer order. */
   readonly sourceIds: ReadonlyArray<ConfigTranslateSourceId>;
-  /** Foreign-merged value of every layer with order <= this layer. */
+  /** Foreign-merged value through this layer, including every lower layer. */
   readonly merged: MergedLegacyValue | undefined;
   readonly recipe: MergedLegacyValue | undefined;
   readonly config: MergedLegacyValue | undefined;

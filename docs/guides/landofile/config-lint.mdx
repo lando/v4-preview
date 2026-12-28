@@ -343,7 +343,7 @@ Each finding uses the `landofile.event` rule, sits at the flag or argument, and 
 
 | `reason` | What it means | In this example |
 | --- | --- | --- |
-| `unknown-input` | The command has no flag or argument with that name. | `events.post-start[0].flags.nope`: `app:config:unset` takes only `dry-run`. `events.post-start[4].flags.folow` gets `Did you mean "follow"?` |
+| `unknown-input` | The command has no flag or argument with that name. | `events.post-start[0].flags.nope`: `app:config:unset` takes `dry-run` and `local`, not `nope`. `events.post-start[4].flags.folow` gets `Did you mean "follow"?` |
 | `missing-input` | A flag or argument the command requires is missing. A missing value has no line of its own, so `line` points at the step's `flags` or `args`, whichever should hold it, or at the step when it doesn't set that. | `events.post-start[0].args.key`: `app:config:unset` needs a `key`. |
 | `input-type` | The value is the wrong kind, such as text for a true-or-false flag. | `events.post-start[1].flags.timestamps` is `"yes"`, not `true`. |
 | `input-option` | The value is outside the ones the flag or argument accepts. | `events.post-start[3].flags.level` is `verbose`, and `report` declares `short` and `full`. |
@@ -920,7 +920,7 @@ expect(JSON.parse(run.stdout).error.issues).toContainEqual(expect.objectContaini
     <Step name="lint-command-input">
       <UseFixture name="config-lint-command-input" />
       <Run command="lando app:config:lint" expectExit={1} />
-      <Verify command={`lando app:config:lint --jq '[.result.violations[] | [.reason, .line, .suggestion]]'`} expectExit={1} expect={{ stdout: "[[\"unknown-input\",17,\"Remove nope, or use one of: dry-run.\"],[\"missing-input\",15,\"Provide key.\"],[\"input-type\",20,\"Pass true or false for timestamps.\"],[\"raw-input\",22,\"Remove raw arguments.\"],[\"input-option\",25,\"level takes one of: short, full.\"],[\"unknown-input\",30,\"Did you mean \\\"follow\\\"?\"]]\n" }} />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | [.reason, .line, .suggestion]]'`} expectExit={1} expect={{ stdout: "[[\"unknown-input\",17,\"Remove nope, or use one of: dry-run, local.\"],[\"missing-input\",15,\"Provide key.\"],[\"input-type\",20,\"Pass true or false for timestamps.\"],[\"raw-input\",22,\"Remove raw arguments.\"],[\"input-option\",25,\"level takes one of: short, full.\"],[\"unknown-input\",30,\"Did you mean \\\"follow\\\"?\"]]\n" }} />
     </Step>
     <Hidden reason="Refresh reports the same refused input as warnings and still succeeds">
       <Step name="refresh-warns-for-command-input">

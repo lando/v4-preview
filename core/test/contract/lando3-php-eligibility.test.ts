@@ -190,6 +190,18 @@ test("moves an otherwise configured name to uncertain when a variant replaces th
   expect(extensionNotes[0]?.compatibility.appendSelector).toBeUndefined();
 });
 
+test("offers an append path to a recipe app, whose variants add to the list", async () => {
+  const { extensionNotes, outputs } = await convert("recipe: laravel\nconfig: {php: '8.3', cache: redis}\n");
+  expect(outputs[0]?.fragment).toHaveProperty("variants");
+  expect(extensionNotes.map(({ compatibility }) => compatibility)).toEqual([
+    expect.objectContaining({
+      service: "appserver",
+      configured: ["redis"],
+      appendSelector: "services.appserver.extensions[+]",
+    }),
+  ]);
+});
+
 test("does not give a bare append path for a service with a dotted name", async () => {
   const { extensionNotes } = await convert("services: {web.app: {type: 'php:8.3', via: cli}}\n");
   expect(extensionNotes.map(({ compatibility }) => compatibility)).toEqual([

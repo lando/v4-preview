@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
@@ -13,6 +13,7 @@ import { appConfigEdit, appConfigSet, appConfigUnset } from "../../src/operation
 import * as Plugins from "../../src/plugins/registry.ts";
 import { captureCommandWarnings } from "../../src/services/command-warnings.ts";
 import * as Events from "../../src/services/event-service.ts";
+import { layer as processRunnerLayer } from "../../src/services/process-runner.ts";
 
 const LINT_CODE = "LANDO_CONFIG_LINT_FINDINGS";
 const bundled = Plugins.layerWith({ app: false, user: false }, bundledPluginModules());
@@ -24,7 +25,7 @@ const registryListing = (list: PluginRegistry["Service"]["list"]) =>
 
 let root = "";
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), "lando-write-findings-"));
+  root = await realpath(await mkdtemp(join(tmpdir(), "lando-write-findings-")));
 });
 afterEach(() => rm(root, { recursive: true, force: true }));
 
@@ -161,6 +162,145 @@ test("a dry run and an unchanged write report nothing", async () => {
   expect(await set(mode, "debug", true)).toEqual([]);
   expect(await set(mode, "develop")).toEqual([]);
 });
+
+const trackedLocalFile = async (content: string, name = ".lando.local.yml") => {
+  const file = join(root, name);
+  await Bun.write(file, content);
+  for (const args of [
+    ["init", "--quiet"],
+    ["add", "--force", "--", name],
+  ]) {
+    const git = Bun.spawnSync(["git", ...args], {
+      cwd: root,
+      env: {
+        PATH: process.env.PATH,
+        SYSTEMROOT: process.env.SYSTEMROOT,
+        HOME: root,
+        GIT_CONFIG_NOSYSTEM: "1",
+      },
+    });
+    if (git.exitCode !== 0) throw new Error(git.stderr.toString());
+  }
+  return file;
+};
+
+const gitWarnings = async (options: Parameters<typeof appConfigSet>[0]) =>
+  (await Effect.runPromise(warned(appConfigSet(options)).pipe(Effect.provide(processRunnerLayer)))).warnings;
+
+const trackedCredential = "services:\n  app:\n    environment:\n      API_TOKEN: canary-1234\n";
+const credentialKey = "services.app.environment.API_TOKEN";
+const phpWithEnvironment = `${php}    environment:\n      A: before\n`;
+
+for (const { name, sourceFile, layer, local } of [
+  {
+    name: "a credential finding in a local include follows the changed key",
+    sourceFile: "extras.yml",
+    layer: "local",
+    local: false,
+  },
+  {
+    name: "a canonical write reports a tracked local credential that shadows the changed key",
+    sourceFile: ".lando.local.yml",
+    layer: "local",
+    local: false,
+  },
+  {
+    name: "a local write reports a tracked user credential that shadows the changed key",
+    sourceFile: ".lando.user.yml",
+    layer: "user",
+    local: true,
+  },
+] as const) {
+  test.skipIf(!Bun.which("git"))(name, async () => {
+    await seed(phpWithEnvironment);
+    if (sourceFile === "extras.yml") {
+      await Bun.write(join(root, ".lando.local.yml"), "includes:\n  - ./extras.yml\n");
+    }
+    if (local) {
+      await Bun.write(join(root, ".gitignore"), ".lando.local.yml\n");
+      await Bun.write(
+        join(root, ".lando.local.yml"),
+        "services:\n  app:\n    environment:\n      A: local\n",
+      );
+    }
+    const file = await trackedLocalFile(trackedCredential, sourceFile);
+    const warnings = await gitWarnings({
+      cwd: root,
+      key: credentialKey,
+      value: "${secret:API_TOKEN}",
+      local,
+    });
+    expect(warnings).toMatchObject([
+      {
+        code: LINT_CODE,
+        context: { severity: "warning", total: "1" },
+        issues: [
+          {
+            rule: "env.committed-secret-literal",
+            reason: "local-file-tracked",
+            path: ["services", "app", "environment", "API_TOKEN"],
+            source: { file, layer },
+          },
+        ],
+      },
+    ]);
+  });
+}
+
+test.skipIf(!Bun.which("git"))(
+  "saving a tracked local file warns even without a credential finding",
+  async () => {
+    await seed(php);
+    const file = await trackedLocalFile("name: local\n");
+    const warnings = await gitWarnings({ cwd: root, key: "name", value: "updated", local: true });
+    expect(warnings).toMatchObject([
+      {
+        code: LINT_CODE,
+        context: { file, severity: "warning", total: "1" },
+        issues: [{ rule: "landofile.local-override-git", reason: "local-file-tracked", source: { file } }],
+      },
+    ]);
+  },
+);
+
+test.skipIf(!Bun.which("git"))(
+  "the combined Git finding on an untouched credential survives the saved warning cap",
+  async () => {
+    await seed(php);
+    const file = await trackedLocalFile(trackedCredential);
+    const warnings = await gitWarnings({
+      cwd: root,
+      key: "services.app.labels",
+      value: "A: $NAME\nB: $NAME\nC: $NAME\nD: $NAME\nE: $NAME\nF: $NAME",
+      type: "yaml",
+      local: true,
+    });
+    const [warning] = warnings;
+    expect(warning).toMatchObject({
+      code: LINT_CODE,
+      context: { file, severity: "warning", total: "7" },
+    });
+    expect(warning?.issues).toHaveLength(5);
+    expect(warning?.issues?.[0]).toMatchObject({
+      rule: "env.committed-secret-literal",
+      reason: "local-file-tracked",
+      path: ["services", "app", "environment", "API_TOKEN"],
+      source: { file },
+    });
+  },
+);
+
+test.skipIf(!Bun.which("git"))(
+  "unrelated canonical writes, dry runs, and unchanged writes do not surface tracking warnings",
+  async () => {
+    await seed(phpWithEnvironment);
+    await trackedLocalFile(trackedCredential);
+    const options = { cwd: root, key: credentialKey, value: "canary-1234" };
+    expect(await gitWarnings({ ...options, local: true })).toEqual([]);
+    expect(await gitWarnings({ ...options, value: "new-value", local: true, dryRun: true })).toEqual([]);
+    expect(await gitWarnings({ cwd: root, key: "services.app.environment.A", value: "b" })).toEqual([]);
+  },
+);
 
 test("a saved editor buffer reports errors and warnings about the lines it changed", async () => {
   await seed(`${php}${lowPost}`);

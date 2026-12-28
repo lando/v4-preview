@@ -80,10 +80,10 @@ export const appendOfferedExtension = (context: ScenarioContext) =>
         const saved = yield* context.runCli(["app:config:set", appendSelector, extension]);
         expect(saved.exitCode, saved.stderr).toBe(0);
       }
-      // Appends land after the existing names, in order, and touch no other service or setting.
+      // Appends keep the names a variant adds, and touch no other service or setting.
       expect(yield* services(context)).toEqual({
         ...before,
-        [service]: { ...before[service], extensions: [...configured[service], "soap", "ldap"] },
+        [service]: { ...before[service], extensions: ["soap", "ldap", ...configured[service]] },
       });
     }
     const lint = yield* context.runCli("lando app:config:lint --format=json");

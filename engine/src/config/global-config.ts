@@ -28,16 +28,21 @@ import { globalCommandAliasIssues } from "./global-config-aliases.ts";
 import { attributeConfigIssue, globalConfigIssuesError, rejectedEnvIssues } from "./global-config-errors.ts";
 import { controlCharacterWarnings, unknownKeyWarnings } from "./global-config-warnings.ts";
 
+interface ConfigDecodeOptions {
+  /** Ids `notify.commands` may name. */
+  readonly commandIds?: ReadonlySet<string>;
+  /** Built-in and plugin ids a global `commandAliases.custom` binding may target. */
+  readonly aliasTargetIds?: ReadonlySet<string>;
+  /** Built-in top-level aliases, whose fixed aliases no global `commandAliases` entry may name. */
+  readonly builtInAliases?: BuiltInCommandFacts["aliases"];
+  /** For a write candidate, the tree repair commands can actually address. */
+  readonly persistedFileTree?: Record<string, unknown>;
+}
+
 export const decodeGlobalConfigSources = (
   stack: readonly ConfigLayer[],
-  options: {
+  options: ConfigDecodeOptions & {
     readonly excessKeys: "warn" | "error";
-    /** Ids `notify.commands` may name. */
-    readonly commandIds?: ReadonlySet<string>;
-    /** Built-in and plugin ids a global `commandAliases.custom` binding may target. */
-    readonly aliasTargetIds?: ReadonlySet<string>;
-    /** Built-in top-level aliases, whose fixed aliases no global `commandAliases` entry may name. */
-    readonly builtInAliases?: BuiltInCommandFacts["aliases"];
   },
 ): Result.Result<
   { readonly config: GlobalConfig; readonly warnings: readonly LandoCommandWarning[] },
@@ -170,7 +175,9 @@ export const decodeGlobalConfigSources = (
     return Result.fail(
       globalConfigIssuesError(
         [
-          ...issues.map((issue) => attributeConfigIssue(issue, merged.originAt(issue.path))),
+          ...issues.map((issue) =>
+            attributeConfigIssue(issue, merged.originAt(issue.path), options.persistedFileTree),
+          ),
           ...invalidEnvRoots,
           ...rejected,
         ],
@@ -184,11 +191,7 @@ export const decodeGlobalConfigSources = (
 export const decodeGlobalConfigFile = (
   input: unknown,
   file: string,
-  options?: {
-    readonly commandIds?: ReadonlySet<string>;
-    readonly aliasTargetIds?: ReadonlySet<string>;
-    readonly builtInAliases?: BuiltInCommandFacts["aliases"];
-  },
+  options?: ConfigDecodeOptions,
 ): Result.Result<GlobalConfig, ConfigError> => {
   if (!configRecord(input))
     return Result.fail(

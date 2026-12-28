@@ -13,7 +13,7 @@ import {
   resolveDocumentEffect as resolve,
   validateWrite,
 } from "./document.ts";
-import { prepareConfigEdit, replacementSuggestion } from "./prepare-edit";
+import { prepareConfigEdit } from "./prepare-edit";
 import { selectedEntryRefusal } from "./selected-entry.ts";
 import {
   type ConfigMasking,
@@ -24,6 +24,7 @@ import {
 } from "./selector.ts";
 import type { UnsupportedEdit } from "./unsupported-edit.ts";
 import { type variantTarget, variantUnsetPath } from "./variant-target.ts";
+import { replacementSuggestion } from "./write-advice.ts";
 import { type ValueType, writeValidationErrorFromIssues } from "./write-core";
 import { setCandidates, writeIntent, writePathRefusal } from "./write-intent";
 import {
@@ -93,7 +94,7 @@ export const runSetVerb = Effect.fnUntraced(function* <
           located.failure.reason === "anchor-or-alias" &&
           located.failure.suggestion
         ) {
-          alias = { ...located.failure, suggestion: located.failure.suggestion(input.configCommand) };
+          alias = { ...located.failure, suggestion: located.failure.suggestion(input) };
           continue;
         }
       }
@@ -167,7 +168,7 @@ export const runSetVerb = Effect.fnUntraced(function* <
   const trial = path && (yield* captureCommandWarnings(Effect.result(setPath(path, true))));
   const suggestion =
     path && trial && Result.isSuccess(trial.value) && Result.isSuccess(trial.value.success)
-      ? replacementSuggestion(input.configCommand, path, input.type ?? "infer")
+      ? replacementSuggestion(input, path, input.type ?? "infer")
       : result.failure.suggestion;
   return yield* Effect.fail(
     writeValidationErrorFromIssues({

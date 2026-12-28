@@ -12,7 +12,7 @@ test.each(["events", "endpoints", "member endpoints"])(
       document(".lando.dist.yml", "name: demo\nrecipe:\n  id: lamp\n"),
       document(
         ".lando.local.yml",
-        "events:\n  post-start: [echo ready]\n  post-audit: [echo audited]\nproxy:\n  appserver: [appserver.demo:8080]\n",
+        "events:\n  post-start: [echo ready]\n  post-audit: [echo audited]\nproxy:\n  appserver: [appserver.demo:8080]\nexcludes: []\n",
       ),
     ]);
     // When the later legacy layer is converted.

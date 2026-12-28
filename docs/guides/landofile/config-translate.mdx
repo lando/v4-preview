@@ -51,6 +51,8 @@ lando app:config:lint
 
 Resolve any lint errors and review the translation diagnostics before running `lando start`. A successful write confirms the files were saved, not that the app behaves the same as before.
 
+Lando checks the converted files together with the Lando 4 files that stay beside them. If a file that loads earlier isn't a valid Lando 4 YAML file of at most 1 MiB, or wouldn't load with the converted files, translation stops, names that file, and writes nothing. Fix it and translate again.
+
 Only the `lando4` target may write. Any other `--to` target is preview-only, and pairing it with `--write` fails with `Target <id> is preview-only.`
 
 ## Read the diagnostics
@@ -85,6 +87,8 @@ lando app:config:translate --file .lando.local.yml --write
 - A target file already exists and was not selected. The error names it: `Cannot modify unselected source <path>.` Add `--file <path>` to include it.
 
 `--file` is repeatable. Paths must sit inside the app root and stay under 1 MiB.
+
+When you [convert a local Lando 3 file](./convert-from-lando-3.mdx#convert-the-file-your-team-left-behind), Lando leaves inherited variables in the file that sets them. For example, if `.lando.yml` sets `environment: [A=1]` and the local file adds `B=2`, changing `A` in `.lando.yml` still changes the app's environment after conversion.
 
 ## Pick a translator or target
 

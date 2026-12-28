@@ -175,7 +175,7 @@ describe("BuildBlock", () => {
       if (!Result.isFailure(result)) continue;
       expect(validationIssuesFromSchemaIssue(result.failure.issue)).toEqual([
         expect.objectContaining({
-          kind: "value",
+          kind: "key-name",
           reason: "build.unsupported-key",
           path: ["services", "web", "build", "no_cache"],
         }),

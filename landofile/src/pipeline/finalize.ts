@@ -41,7 +41,6 @@ import { loadVersionConstraints } from "../load-version-constraints.ts";
 import {
   type AuthoredDocument,
   type LandofileProvenance,
-  type SourceDocument,
   normalizeLocalIncludePaths,
   normalizeReferencedFiles,
 } from "../provenance.ts";
@@ -51,6 +50,7 @@ import { resolveToolingIncludes, winningInternalToolingTasks } from "../tooling-
 import { rejectUnsupportedToolingFeatures, scanToolingForUnsupported } from "../tooling-unsupported.ts";
 import { landofileValidationError, validateLandofile, validationErrorFromCause } from "../validation.ts";
 import { type LandofileFinalizeOverrides, applyFinalizeOverrides } from "./finalize-overrides.ts";
+import type { DialectLoadContext } from "./legacy.ts";
 import { finishClassifiedLoadStage } from "./load-stage.ts";
 import {
   type LandofileLoadScope,
@@ -66,7 +66,7 @@ export const finalizeLandofile = Effect.fn("Landofile.finalize")(function* (
     readonly appRoot: string;
     /** Name for a document that sets none, when `appRoot` is a copy. Defaults to `appRoot`'s folder. */
     readonly folderName?: string | undefined;
-    readonly rootDocuments?: readonly SourceDocument[];
+    readonly dialect?: DialectLoadContext;
     readonly overrides?: LandofileFinalizeOverrides | undefined;
     readonly pendingSites?: ParsedPendingSite[] | undefined;
     readonly env?: Readonly<Record<string, string>> | undefined;
@@ -220,12 +220,9 @@ export const finalizeLandofile = Effect.fn("Landofile.finalize")(function* (
     recorder,
   });
   const load =
-    context.rootDocuments === undefined
+    context.dialect === undefined
       ? finishLoadStage(file, recorder)
-      : finishClassifiedLoadStage(file, recorder, {
-          appRoot: context.appRoot,
-          documents: context.rootDocuments,
-        });
+      : finishClassifiedLoadStage(file, recorder, context.dialect);
   let diagnosticUnavailable: readonly LoadUnavailableSite[] | undefined;
   const finalize = Effect.gen(function* () {
     yield* Effect.forEach(recorder.effectiveChecks, (check) => check);

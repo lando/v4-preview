@@ -1,10 +1,11 @@
 import { makeConfigTranslators } from "@lando/lando3";
-import { ConfigTranslateInput, type LandofileLayer } from "@lando/sdk/schema";
+import { ConfigTranslateInput, LANDOFILE_EDITOR_SCHEMA_URL, type LandofileLayer } from "@lando/sdk/schema";
 import { serviceTypeFacts } from "@lando/service-lando";
-import { Effect, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 import { loadLando3TranslatorPorts } from "../../src/recipes/lando3-ports.ts";
+import { convertedFileName, emitConverted } from "../cli/lando3-corpus-fixture.ts";
 
-const document = (layerId: "canonical" | "local", path: string, text: string) => ({
+const document = (layerId: LandofileLayer, path: string, text: string) => ({
   sourceId: `app:${path}`,
   layerId,
   path,
@@ -22,7 +23,15 @@ export const convert = async (
   if (load === undefined) throw new Error("Expected the bundled Lando 3 translator.");
   const translator = await load();
   const documents = [
-    document("canonical", ".lando.yml", `name: extension-migration\n${canonical}`),
+    ...(established.length === 0
+      ? [document("canonical", ".lando.yml", `name: extension-migration\n${canonical}`)]
+      : established.map(({ layerId, fragment }) =>
+          document(
+            layerId,
+            convertedFileName(layerId),
+            `# yaml-language-server: $schema=${LANDOFILE_EDITOR_SCHEMA_URL}\n${Result.getOrThrow(emitConverted(fragment))}`,
+          ),
+        )),
     ...(local === "" ? [] : [document("local", ".lando.local.yml", local)]),
   ];
   const output = await Effect.runPromise(

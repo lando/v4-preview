@@ -1,4 +1,5 @@
 import {
+  isMergeDirective,
   isPlainRecord,
   mergeLandofiles,
   mergeValues,
@@ -6,19 +7,19 @@ import {
   reset,
   resolveLayerMergeRule,
 } from "@lando/sdk/landofile";
-import { type ConfigTranslateSourceId, type LandofileLayer, LandofileShape } from "@lando/sdk/schema";
+import { type LandofileLayer, LandofileShape } from "@lando/sdk/schema";
 import { equal, keepsKeyOrder, orderedKeys, record, sameKeyOrder, sorted } from "./layer-delta-values.ts";
 
 export interface DesiredPrefix {
   readonly layer: LandofileLayer;
-  readonly sourceIds: ReadonlyArray<ConfigTranslateSourceId>;
   readonly desired: Readonly<Record<string, unknown>>;
-  readonly existing?: Readonly<Record<string, unknown>>;
 }
 
 const unchanged = Symbol("unchanged");
 const delta = (left: unknown, right: unknown, path: ReadonlyArray<string | number>): unknown => {
   if (equal(left, right, path)) return unchanged;
+  // A directive replaces what is below it whole, so there is nothing to compare inside it.
+  if (isMergeDirective(left) || isMergeDirective(right)) return right;
   const rule = resolveLayerMergeRule(LandofileShape, path);
   const base = rule.entries(left);
   const higher = rule.entries(right);
@@ -49,6 +50,11 @@ const delta = (left: unknown, right: unknown, path: ReadonlyArray<string | numbe
       : override(right);
   }
   if (rule.replacesRecord) return right;
+  if (rule.descriptor.kind === "assignments" && Array.isArray(left) && isPlainRecord(right)) {
+    // Merging {} exposes inherited names. Replay still needs {} to produce a map when no names changed.
+    const changes = delta(mergeValues(LandofileShape, left, {}, path), right, path);
+    return changes === unchanged ? {} : changes;
+  }
   if (!isPlainRecord(left) || !isPlainRecord(right)) {
     // A legacy replacement may now inherit names through a list/map merge.
     if (rule.descriptor.kind === "assignments")
@@ -75,24 +81,16 @@ export const fragmentDelta = (left: DesiredPrefix["desired"], right: DesiredPref
   return fragment === unchanged ? {} : record(sorted(fragment));
 };
 
+/** What each layer adds to `base` and the layers before it. */
 export const planLayerDeltas = (
+  base: DesiredPrefix["desired"],
   prefixes: ReadonlyArray<DesiredPrefix>,
-): {
-  readonly emitted: ReadonlyArray<{
-    readonly layer: LandofileLayer;
-    readonly fragment: Readonly<Record<string, unknown>>;
-  }>;
-} => {
-  const emitted: { layer: LandofileLayer; fragment: Record<string, unknown> }[] = [];
-  let accumulated: Record<string, unknown> = {};
-  for (const prefix of prefixes) {
-    const candidate =
-      prefix.existing !== undefined && equal(mergeLandofiles([accumulated, prefix.existing]), prefix.desired)
-        ? prefix.existing
-        : fragmentDelta(accumulated, prefix.desired);
-    accumulated = mergeLandofiles([accumulated, candidate]);
+): ReadonlyArray<DesiredPrefix & { readonly fragment: Readonly<Record<string, unknown>> }> => {
+  let accumulated = base;
+  return prefixes.map((prefix) => {
+    const fragment = fragmentDelta(accumulated, prefix.desired);
+    accumulated = mergeLandofiles([accumulated, fragment]);
     if (!equal(accumulated, prefix.desired)) throw new Error(`Layer delta replay failed at ${prefix.layer}`);
-    emitted.push({ layer: prefix.layer, fragment: candidate });
-  }
-  return { emitted };
+    return { ...prefix, fragment };
+  });
 };

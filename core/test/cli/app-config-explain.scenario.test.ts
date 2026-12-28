@@ -57,6 +57,12 @@ const decodeResult = (stdout: string) => {
   return Schema.decodeUnknownSync(AppConfigExplainResultSchema)(envelope.result);
 };
 
+const takenOver: Readonly<Record<string, (string | undefined)[][]>> = {
+  delete: [["variants[0].when", undefined]],
+  // An app that already has its code gets no step that creates it. Two options choose that step.
+  convert: Array.from({ length: 2 }, () => ["services.appserver.build.app[0].run", undefined]),
+};
+
 describe("lando app:config:explain CLI", () => {
   test.each(["rename", "delete", "insert", "reorder", "convert"] as const)(
     "matches Drupal snapshot sites after %s",
@@ -99,7 +105,7 @@ describe("lando app:config:explain CLI", () => {
         expect(report.comparison.status).toBe("matched");
         expect(
           report.options.flatMap((option) => option.takenOver.map((site) => [site.path, site.currentValue])),
-        ).toEqual(edit === "delete" ? [["variants[0].when", undefined]] : []);
+        ).toEqual(takenOver[edit] ?? []);
         if (edit === "rename") {
           expect(report.services).toEqual([{ generated: "edge", current: "front" }]);
           expect(
@@ -129,23 +135,6 @@ describe("lando app:config:explain CLI", () => {
 
       const webroot = report.options.find((option) => option.name === "webroot");
       expect(webroot?.takenOver.map((site) => site.path)).toEqual(["services.appserver.webroot"]);
-    });
-  });
-
-  test("blocks bare provenance without failing the command", async () => {
-    await withTempCwd(async (dir) => {
-      await writeFile(
-        join(dir, ".lando.yml"),
-        'name: explain-demo\nrecipe: lamp\nservices:\n  appserver:\n    type: "php:{{ recipe.php }}"\n',
-      );
-      const result = await runCli(["app:config:explain", "--format=json"], dir);
-
-      expect(result.exitCode).toBe(0);
-      const report = decodeResult(result.stdout);
-      expect(report.form).toBe("bare");
-      expect(report.comparison.status === "blocked" ? report.comparison.reason : "matched").toBe(
-        "bare-provenance",
-      );
     });
   });
 

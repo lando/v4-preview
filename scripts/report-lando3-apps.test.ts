@@ -219,6 +219,36 @@ test.each<[string, Record<string, string>, boolean]>([
   expect(report.skipped).toEqual(isLando3 ? {} : { "already-lando4": 1 });
 });
 
+test("converts the Lando 3 file of an app whose main file is already Lando 4", async () => {
+  const root = await fixture();
+  await writeFile(
+    join(root, ".lando.yml"),
+    "name: example\nlando: ^4\nservices:\n  web:\n    type: php:8.3\n",
+  );
+  await writeFile(
+    join(root, ".lando.local.yml"),
+    "services: {web: {overrides: {environment: {LOCAL: 'yes'}}}}\n",
+  );
+  const translator = await makeConfigTranslators(
+    await loadLando3TranslatorPorts(serviceTypeFacts, undefined, {}),
+  ).get("lando3")?.();
+  if (translator === undefined) throw new Error("missing lando3 translator");
+  const seen: unknown[] = [];
+  const { report } = await scanLando3Apps(
+    {
+      ...translator,
+      translate: (input) => {
+        if (input._tag === "landofile-document-set")
+          seen.push(...input.currentLowerV4Fragments.map(({ layerId }) => layerId));
+        return translator.translate(input);
+      },
+    },
+    { roots: [root], exclude: new Set(), lint: true, showPaths: false },
+  );
+  expect(seen).toEqual(["canonical"]);
+  expect(report).toMatchObject({ outcomes: { converted: 1 }, lint: { outcomes: { valid: 1 } } });
+});
+
 test("counts a Lando 3 app that sets lando: ^4", async () => {
   const root = await fixture();
   await writeFile(join(root, ".lando.yml"), `lando: ^4\n${legacy}`);
@@ -420,11 +450,12 @@ test("planning lint reads neither project code nor accompanying files and never 
     expect(await Bun.file(join(root, name)).text()).toBe(content);
 });
 
-test("planning lint keeps a bad route invalid, but reports missing Node inference files as incomplete", async () => {
+test("planning lint keeps a bad route invalid, reports missing files as incomplete, and needs none for type: node", async () => {
   const root = await fixture();
   for (const [name, config] of [
     ["node", "services: {web: {api: 3, type: node}}\n"],
-    ["route", "services: {db: {type: mariadb:10.11}}\nproxy: {db: ['db.example.test:3306']}\n"],
+    ["files", "services: {web: {api: 3, type: nginx}}\ncompose: [compose.yml]\n"],
+    ["route", "services: {web: {api: 3, type: nginx}}\nproxy: {web: ['a.*.example.test']}\n"],
   ] as const) {
     await mkdir(join(root, name));
     await writeFile(join(root, name, ".lando.yml"), `name: example\n${config}`);
@@ -432,8 +463,10 @@ test("planning lint keeps a bad route invalid, but reports missing Node inferenc
   const result = run(root, "--lint", "--format=json");
   expect(result.exitCode).toBe(0);
   const { lint } = JSON.parse(result.stdout.toString());
-  expect(lint.outcomes).toEqual({ valid: 0, invalid: 1, incomplete: 1, failed: 0 });
-  expect(lint.invalidFindings).toEqual({ "error: landofile.route (services.<key>.routes.<index>)": 1 });
+  expect(lint.outcomes).toEqual({ valid: 1, invalid: 1, incomplete: 1, failed: 0 });
+  expect(lint.invalidFindings).toEqual({
+    "error: landofile.route (services.<key>.routes.<index>.hostname)": 1,
+  });
 });
 
 test("folds only complete byte-identical layer sets apart from the top-level name value", async () => {

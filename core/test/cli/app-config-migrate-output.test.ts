@@ -211,17 +211,17 @@ describe("renderAppConfigMigrateResult", () => {
         mode: "write",
         status: "blocked",
         blocked: {
-          reason: "bare-provenance",
-          detail: "Recipe provenance is a bare id string.",
-          remediation: "Re-init or upgrade provenance to an object with a producer.",
+          reason: "invalid-provenance",
+          detail: "Recipe provenance has no producer.",
+          remediation: "Restore the recorded producer.",
         },
         next: "Fix provenance, then re-run migrate.",
       }),
     );
 
     expect(text).toContain("Status: blocked");
-    expect(text).toContain("Blocked (bare-provenance): Recipe provenance is a bare id string.");
-    expect(text).toContain("Re-init or upgrade provenance to an object with a producer.");
+    expect(text).toContain("Blocked (invalid-provenance): Recipe provenance has no producer.");
+    expect(text).toContain("Restore the recorded producer.");
     expect(text).toContain("Fix provenance, then re-run migrate.");
     expect(text).not.toContain("run `lando start`");
   });

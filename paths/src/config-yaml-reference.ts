@@ -1,7 +1,7 @@
 import { type YamlDocument, type YamlNode, yamlChild, yamlLine } from "@lando/sdk/yaml";
 
 type KeyPath = readonly (string | number)[];
-type Definition = { readonly path: KeyPath; readonly node: YamlNode };
+type Definition = { readonly path: KeyPath; readonly node: YamlNode; readonly keyStart?: number };
 
 const references = new WeakMap<
   object,
@@ -23,8 +23,8 @@ export const retainConfigReferences = (tree: object, doc: YamlDocument): void =>
   references.set(tree, { doc, anchors });
 };
 
-/** Repair uses the authored definition; attribution continues to name the winning effective path. */
-export const configReferenceLocation = (tree: object, path: KeyPath) => {
+/** A key lookup follows parent references, but not an alias supplying the key's value. */
+export const configReferenceLocation = (tree: object, path: KeyPath, target: "key" | "value" = "value") => {
   const refs = references.get(tree);
   if (!refs) return undefined;
   const resolve = (entry: Definition): Definition => {
@@ -46,7 +46,12 @@ export const configReferenceLocation = (tree: object, path: KeyPath) => {
       return undefined;
     }
     const child = yamlChild(node, key);
-    if (child) return { node: child.value, path: [...path, key] };
+    if (child)
+      return {
+        node: child.value,
+        path: [...path, key],
+        ...("keySpan" in child ? { keyStart: child.keySpan.start } : {}),
+      };
     if (node.kind !== "mapping") return undefined;
     for (const merge of node.entries) {
       if (!merge.merge) continue;
@@ -57,15 +62,15 @@ export const configReferenceLocation = (tree: object, path: KeyPath) => {
   };
   let entry: Definition = { node: refs.doc.root, path: [] };
   let referenced = false;
-  for (const key of path) {
+  for (const [index, key] of path.entries()) {
     const node = entry.node;
     referenced ||= !!node.anchor || (node.kind === "mapping" && node.entries.some((e) => e.merge));
     const child = field(entry, key);
     if (!child) break;
-    entry = resolve(child);
+    entry = target === "key" && index === path.length - 1 ? child : resolve(child);
     referenced ||= child.node.kind === "alias";
   }
-  return referenced || entry.node.anchor
-    ? { path: entry.path, line: yamlLine(refs.doc, entry.node.start).number }
-    : undefined;
+  if (!referenced && !entry.node.anchor) return undefined;
+  const offset = target === "key" ? (entry.keyStart ?? entry.node.start) : entry.node.start;
+  return { path: entry.path, line: yamlLine(refs.doc, offset).number };
 };

@@ -20,6 +20,7 @@ export const recipeReads = (value: unknown) => {
   return parsed._tag === "Success" ? expressionScopeMembers(parsed.success, "recipe") : undefined;
 };
 
+/** `undefined` when recipe options alone do not decide the value. */
 export const recipeValue = (value: unknown, options: V4Wire): unknown => {
   if (typeof value !== "string") return value;
   const parsed = parseLandofileValueEither(value, { filePath: "established recipe" });

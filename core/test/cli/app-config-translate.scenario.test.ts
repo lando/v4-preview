@@ -122,6 +122,7 @@ describe("lando app:config:translate CLI argv parsing", () => {
             }),
           ),
         ).toEqual([
+          { kind: "generated", keyPath: ["services", "db"] },
           { kind: "dropped", keyPath: ["services", "db", "port"] },
           { kind: "unsupported", keyPath: ["services", "db", "environment", "PGPORT"] },
           { kind: "dropped", keyPath: ["services", "db", "moreHttpPorts"] },

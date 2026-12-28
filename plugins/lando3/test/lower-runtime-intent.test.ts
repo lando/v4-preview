@@ -7,6 +7,7 @@ import { withoutHostAlias, withoutHostIpVariable } from "../src/host-reachabilit
 import { lowerScannerAndHome, withHomeIntent } from "../src/lower-runtime-intent.ts";
 import type { LoweringPatch, ServiceLoweringContext } from "../src/lowering-contract.ts";
 import { document, documentSet, fakeDecomposers } from "./fixtures/fake-decomposers.ts";
+import { LANDO3_PHP_APACHE } from "./fixtures/lando3-defaults.ts";
 import { makeTestTranslator as makeLando3ConfigTranslator, testPorts } from "./fixtures/test-ports.ts";
 
 const ctx: ServiceLoweringContext = {
@@ -55,15 +56,10 @@ describe("scanner", () => {
     expect(result.patch).toEqual({ scanner: { timeoutMs: 600_000 } });
   });
 
-  test("respells a scanner path and refuses one Lando 4 cannot hold", () => {
-    const respelled = lowerScannerAndHome({ scanner: { path: "${HEALTH}" } }, ctx);
-    expect(respelled.patch).toEqual({ scanner: { path: "/$HEALTH" } });
-    const refused = lowerScannerAndHome({ scanner: { path: "${HEALTH:-x}", okCodes: 200 } }, ctx);
-    expect(refused.patch).toEqual({ scanner: {} });
-    expect(summary(refused.diagnostics)).toEqual([
-      "unsupported services.web.scanner.path",
-      "dropped services.web.scanner.okCodes",
-    ]);
+  test("keeps a scanner path that Lando 4 could read as an expression", () => {
+    const kept = lowerScannerAndHome({ scanner: { path: "${HEALTH:-x}", okCodes: 200 } }, ctx);
+    expect(kept.patch).toEqual({ scanner: { path: "/$${HEALTH:-x}" } });
+    expect(summary(kept.diagnostics)).toEqual(["dropped services.web.scanner.okCodes"]);
   });
 
   test("does not claim a rewrite when retry cannot lower", () => {
@@ -101,9 +97,9 @@ describe("home", () => {
     expect(summary(result.diagnostics)).toEqual(["dropped services.web.home"]);
   });
 
-  test("respells a home path shell reference before emitting it", () => {
+  test("keeps a home path that Lando 4 could read as an expression", () => {
     const result = lowerScannerAndHome({ home: "/var/www/${NAME}" }, ctx);
-    expect(result.patch).toEqual({ home: { path: "/var/www/$NAME" } });
+    expect(result.patch).toEqual({ home: { path: "/var/www/$${NAME}" } });
   });
 
   test.each([
@@ -272,6 +268,7 @@ describe("converted Landofile", () => {
         services: {
           appserver: {
             type: "php:8.3",
+            ...LANDO3_PHP_APACHE,
             user: "www-data",
             scanner: { okCodes: [401], retries: 3, timeoutMs: 8000 },
             environment: { XDEBUG_MODE: "debug" },

@@ -21,7 +21,10 @@ test.each([
     const layers = outputs.map(({ fragment }) =>
       Schema.decodeUnknownSync(LandofileAuthoringFragment)(fragment),
     );
-    expect(mergeLandofiles(layers)).toHaveProperty("services.db.environment", expected);
+    expect(mergeLandofiles(layers)).toHaveProperty("services.db.environment", {
+      ...expected,
+      POSTGRES_HOST_AUTH_METHOD: "trust",
+    });
   },
 );
 
@@ -39,9 +42,11 @@ test("keeps valid siblings and claims superseded list assignments", async () => 
   expect(result.outputs[0]?.fragment).toHaveProperty("services.db", {
     type: "postgres:17",
     port: 5433,
-    environment: { A: "2" },
+    creds: { user: "postgres", database: "database" },
+    environment: { A: "2", POSTGRES_HOST_AUTH_METHOD: "trust" },
   });
   expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([
+    { kind: "generated", keyPath: ["services", "db"] },
     { kind: "needs-review", keyPath: ["services", "db", "environment", 3] },
     { kind: "dropped", keyPath: ["services", "db", "environment", 4] },
   ]);
@@ -61,6 +66,7 @@ test("locates a replacement list listener in the local authored layer", async ()
   const result = await Effect.runPromise(makeTestTranslator().translate(input));
   // Then
   expect(result.diagnostics).toEqual([
+    expect.objectContaining({ kind: "generated", keyPath: ["services", "db"] }),
     expect.objectContaining({
       kind: "needs-review",
       sourceId: local.sourceId,
