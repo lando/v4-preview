@@ -3,7 +3,6 @@
 export { checkCoreReplacement, guardCoreReplacement } from "../update/compatibility.ts";
 export type { UpdateError } from "../update/errors.ts";
 export {
-  UpdateChecksumSignatureVerificationError,
   UpdateChecksumVerificationError,
   UpdateDowngradeError,
   UpdateLaunchProbeError,
@@ -48,12 +47,7 @@ export type {
   UpdateRename,
   UpdateSelfUpdateOptions,
 } from "../update/self-update.ts";
-export type {
-  UpdateChecksumSignatureInput,
-  UpdateChecksumSignatureVerifier,
-  UpdateManifestSignatureInput,
-  UpdateManifestSignatureVerifier,
-} from "../update/verify.ts";
+export type { UpdateManifestSignatureInput, UpdateManifestSignatureVerifier } from "../update/verify.ts";
 export type {
   UpdateWindowsReplacement,
   UpdateWindowsReplacementInput,

@@ -12,7 +12,6 @@ type UpdateOptions = NonNullable<Parameters<typeof update>[0]>;
 type UpdateChannel = NonNullable<UpdateOptions["channel"]>;
 type UpdateManifestFetcher = NonNullable<UpdateOptions["fetchManifestBytes"]>;
 type UpdateManifestSignatureVerifier = NonNullable<UpdateOptions["verifyManifestSignature"]>;
-type UpdateChecksumSignatureVerifier = NonNullable<UpdateOptions["verifyChecksumSignature"]>;
 const repoRoot = resolve(import.meta.dirname, "../../..");
 const installerPath = resolve(repoRoot, "scripts/install.sh");
 const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
@@ -194,27 +193,20 @@ export const manifestWithBinary = ({
 const bytes = (value: unknown): Uint8Array => encoder.encode(JSON.stringify(value));
 export const textBytes = (value: string): Uint8Array => encoder.encode(value);
 export const verifierFor = (): UpdateManifestSignatureVerifier => () => Effect.void;
-export const checksumVerifierFor = (): UpdateChecksumSignatureVerifier => () => Effect.void;
 export const fetcherForSelfUpdate =
   ({
     binaryBytes,
-    checksumsText,
     manifest,
     seen = [],
   }: {
     readonly manifest: ReturnType<typeof manifestFor>;
     readonly binaryBytes: Uint8Array;
-    readonly checksumsText: string;
     readonly seen?: string[];
   }): UpdateManifestFetcher =>
   async (url) => {
     seen.push(url);
+    if (url.endsWith(".sigstore.json")) return textBytes("manifest-bundle");
     if (url.endsWith(".json")) return bytes(manifest);
-    if (url.endsWith(".json.sig")) return textBytes("manifest-signature");
-    if (url.endsWith(".json.crt")) return textBytes("manifest-certificate");
-    if (url.endsWith("SHA256SUMS")) return textBytes(checksumsText);
-    if (url.endsWith("SHA256SUMS.sig")) return textBytes("checksums-signature");
-    if (url.endsWith("SHA256SUMS.crt")) return textBytes("checksums-certificate");
     if (Object.values(manifest.binaries).some((binary) => url === binary.url)) return binaryBytes;
     throw new Error(`unexpected fetch: ${url}`);
   };

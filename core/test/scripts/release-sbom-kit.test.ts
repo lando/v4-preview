@@ -86,6 +86,12 @@ describe("release SBOM", () => {
           ({ name }) => !name.startsWith("@lando/") && name !== "bun" && name !== "go-stdlib",
         );
         expect(npm.map(key).sort()).toEqual([...expected].sort());
+        expect(
+          npm
+            .filter(({ name }) => name.startsWith("@sigstore/"))
+            .map(({ name }) => name)
+            .sort(),
+        ).toEqual(["@sigstore/bundle", "@sigstore/core", "@sigstore/protobuf-specs", "@sigstore/verify"]);
 
         for (const name of [
           "@lando/core",
