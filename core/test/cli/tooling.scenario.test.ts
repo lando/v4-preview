@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -810,22 +810,19 @@ describe("runTooling — CLI rendering", () => {
     };
     const layer = makeLayer({ landofile, plan, provider });
 
-    const writes: string[] = [];
-    const originalWrite = process.stderr.write.bind(process.stderr) as typeof process.stderr.write;
-    (process.stderr as unknown as { write: typeof process.stderr.write }).write = ((
-      chunk: string | Uint8Array,
-    ) => {
-      writes.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk));
-      return true;
-    }) as typeof process.stderr.write;
-
+    // Native TTY writes go straight to the file descriptor, bypassing the spy.
+    const ttyDescriptor = Object.getOwnPropertyDescriptor(process.stderr, "isTTY");
+    const write = spyOn(process.stderr, "write").mockReturnValue(true);
     try {
+      Object.defineProperty(process.stderr, "isTTY", { configurable: true, value: false });
       const result = await Effect.runPromise(runTooling({ name: "composer" }).pipe(runtimeFor(layer)));
       expect(result.exitCode).toBe(1);
       expect(result.stderr).toBe("boom\n");
-      expect(writes).toHaveLength(0);
+      expect(write).not.toHaveBeenCalled();
     } finally {
-      (process.stderr as unknown as { write: typeof process.stderr.write }).write = originalWrite;
+      write.mockRestore();
+      if (ttyDescriptor) Object.defineProperty(process.stderr, "isTTY", ttyDescriptor);
+      else Reflect.deleteProperty(process.stderr, "isTTY");
     }
   });
 

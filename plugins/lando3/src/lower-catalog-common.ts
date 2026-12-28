@@ -38,8 +38,8 @@ import {
   hasPlainObjectPrototype,
   isAppMountDisabled,
   isInheritedServiceOverlay,
-  mapping,
 } from "./lowering-contract.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 import {
   droppedMoreHttpPorts,
   generatedService,

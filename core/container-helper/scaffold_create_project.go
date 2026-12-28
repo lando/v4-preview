@@ -42,6 +42,7 @@ func runCreateProject(args []string, streams helperIO, crash func(string)) int {
 		crash,
 	)
 	err = s.execute(scaffoldOptions{
+		requiredOutputs: []string{"composer.json"},
 		preflight: func(resumed bool, _ *scaffoldManifest) error {
 			if resumed {
 				return nil

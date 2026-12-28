@@ -7,8 +7,9 @@
  */
 import { typeId } from "./catalog.ts";
 import { LANDO3_DEFAULT_PORT } from "./lower-listen-port.ts";
-import { type V4Wire, asList, definesService, isRecipeExpression, mapping } from "./lowering-contract.ts";
+import { type V4Wire, asList, definesService, isRecipeExpression } from "./lowering-contract.ts";
 import { type Report, list } from "./lowering-report.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 import type { RecipePrefixFacts } from "./recipe-prefix-facts.ts";
 
 /** The tasks and events that run in a service. */

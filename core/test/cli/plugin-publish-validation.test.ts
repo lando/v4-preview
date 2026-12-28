@@ -2,6 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { EventError } from "@lando/sdk/errors";
 import { EventService, type LandoEvent } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { pluginPublish } from "../../src/cli/commands/plugin-publish";
@@ -134,6 +135,60 @@ test.each(["http", "https"])("publishes to plain %s registry with separate auth"
     expect(spawns).toHaveLength(1);
     expect(spawns[0]).toContain(registry);
     expect(JSON.stringify(spawns)).not.toContain(token);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  { dryRun: false, reject: "cli-meta:plugin:publish-start" },
+  { dryRun: false, reject: "cli-meta:plugin:publish-complete" },
+  { dryRun: false, reject: "cli-meta:plugin:publish-complete", interrupt: true },
+  { dryRun: true, reject: "cli-meta:plugin:publish-complete" },
+] as const)("preserves the registry result on CLI event delivery failure %#", async (probe) => {
+  const { dryRun, reject } = probe;
+  const root = await fs.mkdtemp(join(tmpdir(), "lando-publish-validation-"));
+  try {
+    await writePlugin(root, undefined, true);
+    const events: LandoEvent[] = [];
+    const eventService = makeTestEventService(events);
+    let spawns = 0;
+    const result = await Effect.runPromise(
+      pluginPublish({
+        cwd: root,
+        dryRun,
+        registry: "https://registry.example/",
+        noTest: true,
+        npmConfig: async () => parseNpmRegistryConfig(`//registry.example/:_authToken=${token}`),
+      }).pipe(
+        withProcess(async () => {
+          spawns++;
+          return { exitCode: 0 };
+        }),
+        Effect.provideService(EventService, {
+          ...eventService,
+          publish: (event) =>
+            eventService.publish(event).pipe(
+              Effect.andThen(
+                event._tag === reject
+                  ? "interrupt" in probe
+                    ? Effect.interrupt
+                    : Effect.fail(
+                        new EventError({
+                          message: "Event publication failed",
+                          remediation: "Check the subscriber.",
+                        }),
+                      )
+                  : Effect.void,
+              ),
+            ),
+        }),
+        Effect.match({ onFailure: (error) => error, onSuccess: (value) => value }),
+      ),
+    );
+    expect(spawns).toBe(dryRun ? 0 : 1);
+    expect(result).toMatchObject({ published: !dryRun, exitCode: 0 });
+    expect(events.filter((event) => event._tag === "cli-meta:plugin:publish-complete")).toHaveLength(1);
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }

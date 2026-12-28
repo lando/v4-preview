@@ -3,7 +3,7 @@ import { isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
 import { LandofileAuthoringFragment, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Schema } from "effect";
-import { mapping } from "../src/lowering-contract.ts";
+import { mapping } from "../src/recipe-layer-choices.ts";
 import { document, documentSet, fakeDecomposers } from "./fixtures/fake-decomposers.ts";
 import { LANDO3_PHP_APACHE } from "./fixtures/lando3-defaults.ts";
 import { makeTestTranslator as makeLando3ConfigTranslator } from "./fixtures/test-ports.ts";

@@ -25,8 +25,9 @@ import {
   lando3TargetLayer,
 } from "./contract.ts";
 import { mergedToPlain } from "./legacy-merge.ts";
-import { type V4Wire, mapping } from "./lowering-contract.ts";
+import type { V4Wire } from "./lowering-contract.ts";
 import { decodeLando3Landofile } from "./model.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 import { type Lando3Signal, lando3Signals } from "./signals.ts";
 import { isAppRootLando3Layer, sourceLayerForDocument } from "./source-layers.ts";
 import { hasTopLevelDisposition } from "./top-level-dispositions.ts";

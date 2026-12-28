@@ -1,11 +1,11 @@
-import { readdir } from "node:fs/promises";
-import { join, sep } from "node:path";
+import { lstat, readdir, realpath } from "node:fs/promises";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isPathWithin, makeLandoPaths } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
 import { isErrnoCode } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import { AbsolutePath, type ResourceOwnership } from "@lando/sdk/schema";
-import { realpathOrDeepestExisting } from "@lando/state-store/paths";
+import { findRealpathAncestor } from "@lando/state-store/paths";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
@@ -59,11 +59,28 @@ export const listResourceOwnershipRecords = Effect.fn("ResourceOwnership.listRec
   return summaries;
 });
 
+// Missing inventory is normal. A dangling link is an existing but unverifiable entry.
+const resolvePurgePath = async (path: string) => {
+  const found = await findRealpathAncestor(path, async (candidate) => {
+    const entry = await lstat(candidate).catch((cause: unknown) => {
+      if (isErrnoCode(cause, "ENOENT")) return null;
+      throw cause;
+    });
+    return entry === null ? null : realpath(candidate);
+  });
+  if (found === null) throw new Error("Cannot verify purge path");
+  return resolve(found.realAncestor, relative(found.ancestor, path));
+};
+
 export const openPurgeState = Effect.fn("ResourceOwnership.openPurgeState")(function* (
   providerId: string,
   input: { readonly dataRoot: string; readonly pluginId: string },
 ) {
   const { dataRoot } = input;
+  // Reject traversal before joining can erase a directory link followed by "..".
+  const segments = dataRoot.split(sep === "\\" ? /[\\/]/u : "/");
+  if (!isAbsolute(dataRoot) || segments.includes(".."))
+    return yield* Effect.fail(ownershipFailure(providerId));
   const paths = makeLandoPaths({
     userDataRoot: dataRoot,
     platform: sep === "\\" ? "win32" : "linux",
@@ -71,11 +88,13 @@ export const openPurgeState = Effect.fn("ResourceOwnership.openPurgeState")(func
   });
   const pluginRoot = AbsolutePath.make(paths.pluginStateDir(input.pluginId));
   const dir = inventoryDir(pluginRoot);
-  const resolved = yield* Effect.tryPromise({
-    try: () => realpathOrDeepestExisting(dir),
+  const [rootReal, inventoryReal] = yield* Effect.tryPromise({
+    try: () => Promise.all([resolvePurgePath(dataRoot), resolvePurgePath(dir)]),
     catch: (cause) => ownershipFailure(providerId, cause),
   });
-  if (!isPathWithin(dataRoot, resolved)) return yield* Effect.fail(ownershipFailure(providerId));
+  // Keep refusing aliases without treating native separator or drive casing differences as links.
+  if (relative(dataRoot, rootReal) !== "" || !isPathWithin(rootReal, inventoryReal))
+    return yield* Effect.fail(ownershipFailure(providerId));
   const access = yield* PrivateFileAccessService;
   const state = makePluginStateStore(makeStateStore({ privateFileAccess: access }), pluginRoot, access);
   return { pluginRoot, state };

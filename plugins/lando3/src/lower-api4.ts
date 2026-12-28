@@ -18,9 +18,9 @@ import {
   type V4Wire,
   asList,
   hasPlainObjectPrototype,
-  mapping,
 } from "./lowering-contract.ts";
 import { isApi4Key } from "./model.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 import {
   droppedMoreHttpPorts,
   rejectedComposeKey,

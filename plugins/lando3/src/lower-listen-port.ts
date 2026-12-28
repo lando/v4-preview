@@ -7,8 +7,8 @@ import {
   type ServiceLoweringContext,
   type V4Wire,
   hasPlainObjectPrototype,
-  mapping,
 } from "./lowering-contract.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 import { needsReviewServiceKey, rewrittenServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
 
 export const numericPort = (value: unknown): number | undefined => {

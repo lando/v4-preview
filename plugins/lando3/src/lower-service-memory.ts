@@ -5,8 +5,8 @@ import {
   type LoweringPatch,
   type ServiceLoweringContext,
   hasPlainObjectPrototype,
-  mapping,
 } from "./lowering-contract.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 import { droppedServiceKey, rewrittenServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
 import { hasAuthoredEnvironment } from "./service-option-environment.ts";
 

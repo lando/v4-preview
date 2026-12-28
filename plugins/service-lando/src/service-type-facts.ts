@@ -5,6 +5,7 @@ import type { ListenerContract } from "./services/_port-helpers.ts";
 import { ADMINER_LISTENER } from "./services/adminer.ts";
 import { APP_MOUNT_TARGET as APACHE_APP_MOUNT, APACHE_LISTENER } from "./services/apache.ts";
 import { APP_MOUNT_TARGET as COMPOSE_APP_MOUNT } from "./services/compose.ts";
+import { SUPPORTED_PHP_VERSIONS } from "./services/default-images.ts";
 import { DESKTOP_LISTENER } from "./services/desktop.ts";
 import { APP_MOUNT_TARGET as DOTNET_APP_MOUNT, DOTNET_LISTENER } from "./services/dotnet.ts";
 import { ELASTICSEARCH_LISTENER } from "./services/elasticsearch.ts";
@@ -25,7 +26,9 @@ import { APP_MOUNT_TARGET as NGINX_APP_MOUNT, NGINX_LISTENER } from "./services/
 import { APP_MOUNT_TARGET as NODE_APP_MOUNT, NODE_LISTENER } from "./services/node.ts";
 import { OPENSEARCH_LISTENER } from "./services/opensearch.ts";
 import { APP_MOUNT_TARGET as PHP_APP_MOUNT, PHP_LISTENER } from "./services/php.ts";
+import { installablePhpExtensions, phpLoadedExtensions } from "./services/php-extension-catalog.ts";
 import { phpComposerFacts } from "./services/php-prerequisites.ts";
+import { phpArtifactSource } from "./services/php-runtime-policy.ts";
 import { PHP_CONFIG_FILE_PATH } from "./services/php-settings.ts";
 import { PHP_LISTENERS } from "./services/php-via.ts";
 import { PHPMYADMIN_LISTENER } from "./services/phpmyadmin.ts";
@@ -103,6 +106,13 @@ export type ServiceTypeFacts = {
   readonly appMountTarget?: string;
   readonly configTargets?: { readonly server?: string; readonly dir?: string; readonly php?: string };
   readonly composer?: typeof phpComposerFacts;
+  readonly phpExtensions?: typeof phpExtensions;
+};
+
+const phpExtensions = (version: string, runtime: Parameters<typeof phpArtifactSource>[0]) => {
+  const supported = SUPPORTED_PHP_VERSIONS.find((entry) => entry === version);
+  if (supported === undefined || phpArtifactSource(runtime, supported) !== "stock") return undefined;
+  return { loaded: phpLoadedExtensions(supported), installable: installablePhpExtensions(supported) };
 };
 
 /** Default facts only: PHP's listener changes with via, and framework presets may change ports. */
@@ -162,6 +172,7 @@ export const buildServiceTypeFacts = (
       appMountTarget: PHP_APP_MOUNT,
       configTargets: { php: PHP_CONFIG_FILE_PATH },
       composer: phpComposerFacts,
+      phpExtensions,
     },
     adminer: { listener: ADMINER_LISTENER, httpPort: ADMINER_LISTENER.port },
     phpmyadmin: { listener: PHPMYADMIN_LISTENER, httpPort: PHPMYADMIN_LISTENER.port },

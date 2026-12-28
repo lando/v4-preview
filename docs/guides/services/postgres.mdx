@@ -410,7 +410,7 @@ You can change the service's settings in the same edit. Both servers get what `c
 
 You can skip versions, such as 15 to 19 in one step, and change between the Debian and Alpine images. The new server builds its copy of the data next to the old one, inside the same volume. While it loads, that copy needs free disk space of up to about one and a half times the size of the data. The restore point needs up to the size of the data on top. `lando start --no-snapshot` skips the restore point, so use it only if you have another backup.
 
-Lando reads the version from the image it pulled, not from the tag, and compares it with the version recorded in the data. `image: postgres:latest`, an Alpine tag, a digest, a copy on your registry mirror, and `pgvector/pgvector:pg18` all work. So does an image you build from a Dockerfile based on the official image: Lando reads its version after the build, before it stops the database. Settings that exist only in that Dockerfile's `CMD` aren't used for the move. The database can be stopped, or its container gone after `lando destroy --keep-data`.
+Lando reads the version from the image it pulled, not from the tag, and compares it with the version recorded in the data. `image: postgres:latest`, an Alpine tag, a digest, a copy on your registry mirror, and `pgvector/pgvector:pg18` all work. So does an image you build from a Dockerfile based on the official image: Lando reads its version after the build, before it stops the database. If the service inherits the image's `CMD`, Lando also uses its PostgreSQL settings for the move. For example, `CMD ["postgres", "-c", "shared_preload_libraries=pg_stat_statements"]` loads the library during the move. A service that sets its own `command:` or `entrypoint:` overrides `CMD`. The database can be stopped, or its container gone after `lando destroy --keep-data`.
 
 If you run `lando start --format=json`, the final result's `dataVersionChanges[0]` names the service, the versions it moved `from` and `to`, and the `restorePoint`. [Restore points before version upgrades](../tooling/db-import-export.mdx#restore-points-before-version-upgrades) covers listing and pruning them.
 
@@ -446,6 +446,25 @@ If you run `lando start --format=json`, the final result's `dataVersionChanges[0
         <Run command="lando db:snapshots:prune --service db --recovery --keep-latest 0 --yes" />
       </Step>
     </Hidden>
+    <Step name="cleanup"><Cleanup /><Run command="lando destroy -y --volumes" /></Step>
+  </Scenario>
+
+  <Scenario id="image-command" layer="e2e" timeout={600000} render={false} reason="Restoring the materialized view on 18 reads pg_stat_statements, which only the target Dockerfile preloads. The version filter keeps 16 from reading it.">
+    <Step name="seed">
+      <UseFixture name="postgres-image-command" />
+      <Run command="lando start" />
+      <Run command={`lando psql -c "CREATE EXTENSION pg_stat_statements; CREATE MATERIALIZED VIEW metrics AS SELECT count(*) FROM public.pg_stat_statements WHERE current_setting('server_version_num')::int >= 180000;"`} />
+    </Step>
+    <Step name="override-command">
+      <Run command={`lando app:config:set services.db.build '{"context":"."}' --type json`} />
+      <Run command={`lando app:config:set services.db.command '["postgres"]' --type json`} />
+      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"reason":"load-failed")(?=.*pg_stat_statements)(?=.*"dataState":"unchanged")' } }} />
+    </Step>
+    <Step name="inherit-command">
+      <Run command="lando app:config:unset services.db.command" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: '"dataVersionChanges":\\[\\{"service":"db","from":"16","to":"18"' } }} />
+      <Verify command="lando psql -tA -c 'SELECT count(*) FROM metrics'" expect={{ stdout: { regex: "^1\\s*$" } }} />
+    </Step>
     <Step name="cleanup"><Cleanup /><Run command="lando destroy -y --volumes" /></Step>
   </Scenario>
 

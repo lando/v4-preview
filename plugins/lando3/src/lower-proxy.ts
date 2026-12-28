@@ -10,8 +10,9 @@ import { CATALOG, catalogTypeId, resolveCatalogType } from "./catalog.ts";
 import type { ClaimReporter } from "./claims.ts";
 import type { Lando3Path, Lando3TranslatorPorts } from "./contract.ts";
 import { LANDO3_DEFAULT_PORT, numericPort } from "./lower-listen-port.ts";
-import { type V4Wire, hasPlainObjectPrototype, mapping } from "./lowering-contract.ts";
+import { type V4Wire, hasPlainObjectPrototype } from "./lowering-contract.ts";
 import { type Report, lowerText } from "./lowering-report.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 
 const expression = (text: string) => text.includes("{{") || text.includes("${");
 type RouteWire = typeof RouteObjectInput.Encoded;

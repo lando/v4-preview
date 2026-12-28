@@ -13,7 +13,7 @@ import {
   buildPodmanServiceArgs,
   podmanServiceLogPath,
 } from "../src/podman-service-runner.ts";
-import { installLinuxRuntimeFixture } from "./support/installed-runtime-fixture.ts";
+import { allPrereqs, installLinuxRuntimeFixture } from "./support/installed-runtime-fixture.ts";
 
 const userService = "/user.slice/user-1000.slice/user@1000.service";
 const scopeCgroup = `${userService}/app.slice/run-p9999-i1.scope`;
@@ -258,6 +258,7 @@ describe("ensureRuntime delegated scope launch", () => {
           ...p,
           platform: "linux",
           serviceRunner: failing,
+          rootlessProbes: { probe: allPrereqs },
           podmanApi: unreachable,
           delegatedScope: host({ eligible: true, placement: scopeCgroup }),
           readinessPolicy: { maxAttempts: 200, delay: Duration.millis(5), timeout: Duration.seconds(5) },

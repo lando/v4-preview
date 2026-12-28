@@ -571,9 +571,14 @@ test.each([
   ["mysql", "mysql:8.0", "MySQL 5.7 to 8.0"],
   ["tomcat", "tomcat:11", "Tomcat 8 to 11"],
 ])("type: %s without a version moves to %s and says so", async (type, converted, change) => {
-  const { type: written, notes } = await service(`services: {web: {type: ${type}}}`, "web");
-  expect(written).toBe(converted);
-  expect(notes.filter((note) => note.includes("version"))).toEqual([
+  const { services, diagnostics } = await convert({
+    ".lando.yml": `name: app\nservices: {web: {type: ${type}}}\n`,
+  });
+  expect(services.web).toHaveProperty("type", converted);
+  const notes = diagnostics
+    .filter(({ message, compatibility }) => compatibility === undefined && message.includes("version"))
+    .map(({ kind, message }) => `${kind}: ${message}`);
+  expect(notes).toEqual([
     `needs-review: Lando 4 doesn't have every version this app ran in Lando 3, so these change: ${change}.`,
   ]);
 });
@@ -583,7 +588,9 @@ test("one note names every version an app's services move to, whichever file has
     ".lando.yml": "name: app\nrecipe: lamp\nservices: {worker: {type: php}, js: {type: node}}\n",
     ".lando.local.yml": "services: {db: {type: postgres}}\n",
   });
-  const about = diagnostics.filter(({ message }) => message.includes("version"));
+  const about = diagnostics.filter(
+    ({ message, compatibility }) => compatibility === undefined && message.includes("version"),
+  );
   expect(about.map(({ message }) => message)).toEqual([
     `Lando 4 doesn't have every version this app ran in Lando 3, so these change: PHP 7.4 to ${DEFAULT_PHP_VERSION}, MySQL 5.7 to 8.0, Node.js 14 to ${LTS} (lts), and PostgreSQL 10 to 18.`,
   ]);

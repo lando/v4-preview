@@ -1,8 +1,9 @@
 import { isLandofileOverride, isMergeDirective, override, reset } from "@lando/sdk/landofile";
 import { PUBLIC_ROUTE_FACTS } from "@lando/sdk/schema";
 import { equal } from "./layer-delta-values.ts";
-import { type V4Wire, asList, hasPlainObjectPrototype, mapping } from "./lowering-contract.ts";
+import { type V4Wire, asList, hasPlainObjectPrototype } from "./lowering-contract.ts";
 import { list } from "./lowering-report.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 import type { RecipePrefixFacts } from "./recipe-prefix-facts.ts";
 
 /** Settings only the service that answers HTTP can use, so they follow the frontend. */

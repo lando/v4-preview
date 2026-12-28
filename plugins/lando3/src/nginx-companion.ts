@@ -8,8 +8,9 @@
  */
 import { typeId } from "./catalog.ts";
 import type { Lando3Path } from "./contract.ts";
-import { type V4Wire, asList, hasPlainObjectPrototype, mapping } from "./lowering-contract.ts";
+import { type V4Wire, asList, hasPlainObjectPrototype } from "./lowering-contract.ts";
 import type { Report } from "./lowering-report.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 import { legacyConfigKey } from "./recipe-options.ts";
 import type { RecipePrefixFacts } from "./recipe-prefix-facts.ts";
 

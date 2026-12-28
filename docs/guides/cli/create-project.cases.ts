@@ -118,9 +118,11 @@ const reviewedHugoTitle = "Reviewed Hugo site with a deliberately long title for
 /** Serve a mixed index with one Git template that shares a bundled name. */
 const serveReviewedHugo = Effect.fnUntraced(function* (testDir: string) {
   const requests: string[] = [];
-  const { origin, env } = yield* serveTrusted(testDir, (request) => {
+  const { origin, env } = yield* serveTrusted(testDir, async (request) => {
     const { pathname, origin } = new URL(request.url);
     requests.push(pathname);
+    // Keep the selected source pending past the terminal notice threshold.
+    if (pathname.startsWith("/reviewed.git/")) await Bun.sleep(1300);
     if (pathname !== "/index.json") return new Response(null, { status: 404 });
     return Response.json({
       schemaVersion: 1,
@@ -685,6 +687,50 @@ version: 1.0.0
       }),
   },
   {
+    id: "reviewed-index-display-metadata",
+    reason: "Keep reviewed names and titles when listing a fresh, cached or replaced index.",
+    tags: ["cli", "template"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const requests = new Set<string>();
+        let available = true;
+        let name = "demo";
+        const { origin, env } = yield* serveTrusted(context.testDir, (request) => {
+          const url = new URL(request.url);
+          requests.add(url.pathname);
+          if (!available) return new Response("busy", { status: 503 });
+          const metadata = name === "demo" ? { name: "other", summary: "Other title" } : undefined;
+          return Response.json({
+            schemaVersion: 1,
+            entries: [
+              {
+                name,
+                kind: "template",
+                summary: `Reviewed ${name}`,
+                metadata,
+                locator: { kind: "git", url: `${url.origin}/example.git`, commit: "a".repeat(40) },
+                runnableDigest: "b".repeat(64),
+              },
+            ],
+          });
+        });
+        const args = ["templates", "--index-url", `${origin}/index.json`, "--format=json"];
+        for (name of ["demo", "replacement"]) {
+          for (available of [true, false]) {
+            requests.clear();
+            const { exitCode, stdout, stderr } = yield* context.runCli(args, { env });
+            expect(exitCode, stdout + stderr).toBe(0);
+            expect(requests).toEqual(new Set(["/index.json"]));
+            const rows = JSON.parse(stdout).result.templates.filter(({ id }: { id: string }) =>
+              id.startsWith("index:"),
+            );
+            expect(rows).toEqual([{ id: `index:${name}`, title: `Reviewed ${name}` }]);
+          }
+        }
+      }),
+  },
+  {
     tags: ["cli", "template"],
     layer: "scenario",
     platforms: ["linux", "darwin"],
@@ -719,6 +765,7 @@ version: 1.0.0
         expect(beforeChoice).toMatch(/^ +\d+\) index:hugo \(Reviewed Hugo site/mu);
         // The fixture serves no repository, so only a pick of the reviewed source fails here.
         expect(picked.exit, picked.text).toBe(1);
+        expect(picked.text.match(/Fetching reviewed template index:hugo/g)).toHaveLength(1);
         expect(picked.text).toMatch(/^code: TemplateSourceError\r?$/mu);
         expect(requests.some((path) => path.startsWith("/reviewed.git/"))).toBe(true);
       }),

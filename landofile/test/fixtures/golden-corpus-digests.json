@@ -1290,7 +1290,7 @@
     },
     {
       "fixture": "docs/guides/laravel-vite/fixtures/laravel-vite",
-      "digest": "984dddb59da150ace33604994e7f2d7d977abe15ac2b9ffde406c329fb78edef"
+      "digest": "3befe42db05f22f5d43b018e3bf2bd330db5c449fa6de8a43302cace3e5bc681"
     },
     {
       "fixture": "docs/guides/list-and-info/fixtures/scratch-info-web",
@@ -1902,6 +1902,10 @@
     {
       "fixture": "docs/guides/postgres/fixtures/postgres-demo",
       "digest": "a9c5d23d76c646f8f1c68d0663c3b8f9cb9a649b1d40fdbd2349946f0fde9e4c"
+    },
+    {
+      "fixture": "docs/guides/postgres/fixtures/postgres-image-command",
+      "digest": "6d1369664babdcd795b4bf2594b64db8713f456625fa47c22c358565da41806c"
     },
     {
       "fixture": "docs/guides/postgres/fixtures/postgres-port-url",

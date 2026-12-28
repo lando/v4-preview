@@ -103,9 +103,11 @@ export class RouterService extends Context.Service<
      * `appNetworkAttach`. Absent means the router never joins app networks.
      */
     readonly reconcileAppNetworks?: Effect.Effect<AppNetworkReconcile | undefined, ProxyError>;
+    /** Only set previewPortsStable when startup can reuse the ports under previewConfig. */
     readonly observeRoutes: (
       owner: AppRouteOwner,
       requestedRoutes: ReadonlyArray<RoutePlan>,
+      previewConfig?: ProxyConfig,
     ) => Effect.Effect<RouteEvidence, ProxyError>;
     readonly status: Effect.Effect<ProxyStatus, ProxyError>;
     readonly stop: Effect.Effect<void, ProxyError>;

@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 import { evaluateTemplateEither, parseLandofileValueEither } from "@lando/sdk/expressions";
 import { Effect, Result } from "effect";
-import { mapping } from "../src/lowering-contract.ts";
+import { mapping } from "../src/recipe-layer-choices.ts";
 import { document, documentSet } from "./fixtures/fake-decomposers.ts";
 import { makeTestTranslator } from "./fixtures/test-ports.ts";
 

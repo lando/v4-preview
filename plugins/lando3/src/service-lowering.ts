@@ -73,7 +73,6 @@ import {
   asList,
   definesService,
   hasPlainObjectPrototype,
-  mapping,
   mergePatches,
 } from "./lowering-contract.ts";
 import {
@@ -103,6 +102,7 @@ import {
   withoutPhpImageSettings,
   withoutUnusedSetting,
 } from "./recipe-conflicts.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 import { type RecipePrefixFacts, isDefaultRoute } from "./recipe-prefix-facts.ts";
 import { phpSettingsMount, replacesImage } from "./service-config-mount.ts";
 import { droppedServiceKey, needsReviewServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
@@ -121,6 +121,7 @@ export interface LoweredServices {
   readonly prefixes: ReadonlyArray<LoweredServicePrefix>;
   readonly diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>;
   readonly expectations: ReadonlyArray<ConfigTranslateExpectation>;
+  readonly convertedServices: ReadonlyMap<string, V4Wire>;
 }
 
 const decodeServiceKey = Schema.decodeUnknownResult(LandofileAuthoringFragment);
@@ -335,6 +336,8 @@ export const lowerServiceViews = (
   const prefixes: LoweredServicePrefix[] = [];
   const diagnostics: ConfigTranslateDiagnostic[] = [];
   const expectations = new Map<string, ConfigTranslateExpectation>();
+  let convertedServices: ReadonlyMap<string, V4Wire> = new Map();
+  const finalView = folded.at(-1);
   const defaultNotes = new Set<string>();
   // A later file can add the task an event brackets, or a route to another port, so the last view decides.
   let undecided: ConfigTranslateDiagnostic[] = [];
@@ -364,7 +367,7 @@ export const lowerServiceViews = (
   const removedBelow = new Set([...facts.values()].flatMap(({ services }) => [...services.keys()]));
   for (const name of establishedBelow?.services.keys() ?? []) removedBelow.delete(name);
   // A later file can replace the image, so only the last view decides.
-  const finalServices = mapping(mapping(mergedToPlain(folded.at(-1)?.merged)).services);
+  const finalServices = mapping(mapping(mergedToPlain(finalView?.merged)).services);
   for (const view of folded) {
     const legacy = mergedToPlain(view.merged);
     const fallbackSourceId = view.sourceIds.at(-1);
@@ -1291,6 +1294,7 @@ export const lowerServiceViews = (
           "If the app needs these routes, add them to the routes of the service that serves them.",
         );
     }
+    if (view === finalView && serviceFacts.php?.phpExtensions !== undefined) convertedServices = services;
     prefixes.push({
       targetLayer: view.targetLayer,
       sourceIds: view.sourceIds,
@@ -1324,5 +1328,6 @@ export const lowerServiceViews = (
     prefixes,
     diagnostics: dedupeDiagnostics([...diagnostics, ...undecided]),
     expectations: [...expectations.values()],
+    convertedServices,
   };
 };

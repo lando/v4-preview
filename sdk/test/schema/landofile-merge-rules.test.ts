@@ -18,6 +18,13 @@ import {
 } from "@lando/sdk/schema";
 import { Schema, SchemaTransformation } from "effect";
 
+test.each(["environment", "labels", "args"] as const)("declares assignment merging for %s", (syntax) => {
+  const path = syntax === "args" ? ["build", "args"] : [syntax];
+  const policy = { kind: "assignments", syntax } as const;
+  expect(resolveLayerMergeRule(ServiceConfig, path).descriptor).toEqual(policy);
+  expect(resolveLayerMergeRule(LandofileShape, ["services", "web", ...path]).descriptor).toEqual(policy);
+});
+
 test("replaces event steps when a local layer repeats a service", () => {
   // Given inherited steps targeting different services.
   const base = {
@@ -198,6 +205,12 @@ test("union collection declarations must agree", () => {
 test("published schema artifacts carry serializable collection policies", () => {
   const artifact = JSON.stringify(getJsonSchema("LandofileShape"));
   expect(artifact).toContain('"x-lando-merge"');
+  const service = JSON.stringify(getJsonSchema("ServiceConfigInput"));
+  for (const syntax of ["environment", "labels", "args"]) {
+    const policy = JSON.stringify({ kind: "assignments", syntax });
+    expect(artifact).toContain(policy);
+    expect(service).toContain(policy);
+  }
   expect(artifact).toContain('"route-match"');
   expect(artifact).toContain('"filter-name-or-kind"');
   expect(artifact).not.toContain("lando/schema/LayerMerge");

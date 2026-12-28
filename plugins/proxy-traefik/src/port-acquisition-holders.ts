@@ -14,7 +14,11 @@ import {
 import { type OccupiedPortHolderFields, fieldsFromPortHolder } from "./occupied-port-warning.ts";
 import type { BindOutcome } from "./port-acquisition.ts";
 import { type OccupancyHolderKind, classifyOccupancyHolder } from "./preferred-host-ports-holders.ts";
-import { identifyAnyPortHolder, systemdUnitForPid } from "./preferred-host-ports-linux.ts";
+import {
+  identifyAnyPortHolder,
+  identifyPortHolders,
+  systemdUnitForPid,
+} from "./preferred-host-ports-linux.ts";
 import type { ListenTarget, ProcWalk } from "./proc-walk.ts";
 import type { ContainerPortHolder, ProxyPaths } from "./proxy-types.ts";
 import {
@@ -198,29 +202,28 @@ export const identifyExhaustedProcHolder = Effect.fnUntraced(function* (
   };
 });
 
-const identifyPortHolder = Effect.fn("TraefikRouter.identifyPortHolder")(function* (
-  walk: ProcWalk,
-  target: ListenTarget,
-): Effect.fn.Return<OccupiedPortHolderFields | undefined> {
-  const fields = yield* Effect.promise(async () => {
-    const found = await identifyAnyPortHolder(target, walk);
-    if (found === undefined) return undefined;
-    return fieldsFromPortHolder(found, await systemdUnitForPid(found.pid, walk));
-  });
-  yield* Effect.annotateCurrentSpan({
-    port: target.port,
-    bindAddress: target.address,
-    outcome: fields === undefined ? "unidentified" : "identified",
-  });
-  return fields;
-});
-
-// The holder of the listener that refused `attempt.bind`, when `lookup` names holders for that failure.
-export const holderOfFailedBind = (
+/** Name the failed preferred binds together, excluding this router's running publications. */
+export const holdersOfFailedBinds = Effect.fn("TraefikRouter.identifyPortHolders")(function* (
   walk: ProcWalk,
   lookup: HolderLookup,
-  attempt: ListenTarget & { readonly bind: BindOutcome },
-): Effect.Effect<OccupiedPortHolderFields | undefined> => {
-  const named = lookup === "occupied" ? attempt.bind.kind === "EADDRINUSE" : attempt.bind.kind !== "success";
-  return named ? identifyPortHolder(walk, attempt) : Effect.succeed(undefined);
-};
+  address: string,
+  attempts: readonly { readonly port: number; readonly bind: BindOutcome }[],
+  running: readonly number[] = [],
+): Effect.fn.Return<ReadonlyMap<number, OccupiedPortHolderFields>> {
+  const ports = attempts
+    .filter(
+      ({ port, bind }) =>
+        !running.includes(port) &&
+        (lookup === "occupied" ? bind.kind === "EADDRINUSE" : bind.kind !== "success"),
+    )
+    .map(({ port }) => port);
+  const fields = new Map<number, OccupiedPortHolderFields>();
+  if (ports.length === 0) return fields;
+  const holders = yield* Effect.promise(() => identifyPortHolders(address, ports, walk));
+  for (const [port, holder] of holders) {
+    const unit = yield* Effect.promise(() => systemdUnitForPid(holder.pid, walk));
+    fields.set(port, fieldsFromPortHolder(holder, unit));
+  }
+  yield* Effect.annotateCurrentSpan({ ports, bindAddress: address, identified: fields.size });
+  return fields;
+});

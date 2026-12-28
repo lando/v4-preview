@@ -18,8 +18,9 @@ import { equal } from "./layer-delta-values.ts";
 import { mergeValue, mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { keptPort, lando3ReachedPort } from "./lower-listen-port.ts";
 import { routedPorts } from "./lower-proxy.ts";
-import { type V4Wire, mapping } from "./lowering-contract.ts";
+import type { V4Wire } from "./lowering-contract.ts";
 import type { SourceMoves } from "./output-layout.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 import { classifyRecipe, configOption } from "./recipe-options.ts";
 import { type VersionChange, serviceVersionChanges, settleVersions, versionNote } from "./recipe-versions.ts";
 

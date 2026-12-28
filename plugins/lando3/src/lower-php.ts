@@ -8,9 +8,8 @@ import {
   type V4Wire,
   asStringArray,
   hasPlainObjectPrototype,
-  mapping,
 } from "./lowering-contract.ts";
-import { recipeValue } from "./recipe-prefix-facts.ts";
+import { mapping, recipeValue } from "./recipe-layer-choices.ts";
 import {
   droppedServiceKey,
   generatedService,

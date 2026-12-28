@@ -4,15 +4,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadLandofileLayers } from "@lando/landofile/service";
 import { ConfigError, LandofileValidationError, PluginLoadError } from "@lando/sdk/errors";
-import { AbsolutePath, LandofileShape, type ProviderCapabilities } from "@lando/sdk/schema";
-import { ConfigService, FileSystem, PluginRegistry } from "@lando/sdk/services";
+import {
+  AbsolutePath,
+  LANDO_HOST_EVENT_ENV,
+  LandofileShape,
+  type ProviderCapabilities,
+} from "@lando/sdk/schema";
+import { ConfigService, FileSystem, HostEnvironment, PluginRegistry } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
-import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
+import { Cause, Context, Effect, Exit, Layer, Option, Schema } from "effect";
 
 import { resolveKnownEventSet } from "../../src/planner/event-set.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
+import { provideRuntime } from "../../src/runtime/observability.ts";
 import * as ConfigLayer from "../../src/services/config.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
+import { HostExecutionDefaults } from "../../src/services/host-execution-context.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
 import { placedAs, planApp } from "../plan-app.ts";
 
@@ -122,3 +129,59 @@ describe("planning host shell dialect", () => {
     }
   });
 });
+
+test.each(["invocation", "retained", "runtime", "caller", "ancestor", "unmarked"])(
+  "planning respects the host event marker (%s)",
+  async (source) => {
+    const marker = { [LANDO_HOST_EVENT_ENV]: "1" };
+    const config = ConfigLayer.layerWith({
+      env: {},
+      sources: { user: false, env: false },
+      host: { hostEvents: { "pre-start": [{ cmd: "echo fixture", service: ":host" }] } },
+    });
+    const assemble = Effect.gen(function* () {
+      const landofile = yield* compileTestLandofile({
+        name: "hostguard",
+        services: { web: { image: "nginx:1.27" } },
+        events: { "pre-start": ["echo project"] },
+      });
+      return yield* planApp(
+        { purpose: "create", landofile, providerCapabilities: TestRuntimeProvider.capabilities },
+        Layer.mergeAll(
+          PluginRegistryLayer.layer,
+          BunFileSystem.layer,
+          Layer.succeed(ConfigService, yield* ConfigService),
+        ),
+      );
+    }).pipe(Effect.provide(config));
+    const captured = { PROBE: "runtime", ...(source === "runtime" ? marker : {}) };
+    const delegated = provideRuntime(
+      Effect.gen(function* () {
+        expect(yield* HostEnvironment).toBe(captured);
+        return yield* assemble.pipe(
+          Effect.provideService(
+            HostEnvironment,
+            source === "invocation" ? marker : { [LANDO_HOST_EVENT_ENV]: "0" },
+          ),
+        );
+      }),
+      Context.make(HostEnvironment, captured),
+    );
+    const plan = await Effect.runPromise(
+      provideRuntime(delegated, Context.make(HostEnvironment, source === "caller" ? marker : {})).pipe(
+        Effect.provideService(HostEnvironment, source === "ancestor" ? marker : {}),
+        Effect.provideService(HostExecutionDefaults, {
+          cwd: "/fixture",
+          platform: "linux",
+          env: source === "retained" ? marker : {},
+        }),
+      ),
+    );
+    expect(plan.events?.["pre-start"]).toMatchObject([
+      source === "unmarked" && process.env[LANDO_HOST_EVENT_ENV] !== "1"
+        ? { source: "host", status: "active" }
+        : { source: "host", status: "skipped", skipReason: `${LANDO_HOST_EVENT_ENV}=1` },
+      { source: "project", status: "active" },
+    ]);
+  },
+);

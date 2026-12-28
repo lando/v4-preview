@@ -1,4 +1,3 @@
-import { isPlainRecord } from "@lando/sdk/landofile";
 import {
   BuildBlock,
   type ConfigTranslateDiagnostic,
@@ -7,10 +6,9 @@ import {
 import { Result, Schema } from "effect";
 import type { ClaimCursor } from "./claims.ts";
 import type { Lando3Path, Lando3TranslatorPorts, LegacyOccurrence } from "./contract.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 
 export type V4Wire = Readonly<Record<string, unknown>>;
-
-export const mapping = (value: unknown): V4Wire => (isPlainRecord(value) ? value : {});
 
 export type MountFilterLocation = {
   readonly keyPath: Lando3Path;

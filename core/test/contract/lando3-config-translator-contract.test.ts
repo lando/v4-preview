@@ -974,7 +974,21 @@ test("warns once about a different producer digest without erasing established t
   ]);
   expect(result.outputs[0]?.fragment).toEqual({ recipe: { options: { php: "8.4" } } });
   expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([
-    expect.objectContaining({ sourceId: "app:.lando.local.yml", span: expect.any(Object) }),
+    expect.objectContaining({
+      sourceId: "app:.lando.local.yml",
+      keyPath: ["config"],
+      span: expect.any(Object),
+    }),
+    expect.objectContaining({
+      sourceId: "app:.lando.local.yml",
+      keyPath: ["config", "php"],
+      span: expect.objectContaining({ start: expect.objectContaining({ line: 1, column: 10 }) }),
+      compatibility: expect.objectContaining({
+        service: "appserver",
+        phpVersion: "8.4",
+        missing: expect.arrayContaining(["soap"]),
+      }),
+    }),
   ]);
 });
 
@@ -1678,7 +1692,9 @@ test.each([
   const recipeOptions = Object(loadedSettings(outputs[0]?.fragment)).recipe.options;
   if (recipe !== "lemp" && recipe !== "wordpress" && recipe !== "mean")
     expect(recipeOptions).toHaveProperty("webroot", ".");
-  const notes = diagnostics.filter(({ message }) => message.includes("version"));
+  const notes = diagnostics.filter(
+    ({ message, compatibility }) => compatibility === undefined && message.includes("version"),
+  );
   expect(notes).toHaveLength(changes.length === 0 ? 0 : 1);
   for (const change of changes)
     expect(notes[0]).toMatchObject({
@@ -1982,6 +1998,35 @@ test.each([
   expect(alone.outputs[0]?.fragment).toHaveProperty("variants");
   expect(beside.outputs).toEqual(alone.outputs);
 });
+
+test.each([
+  ["stock PHP", { environment: { EXTRA: "yes" } }, true],
+  ["a custom image", { image: "custom/php:8.3" }, false],
+  ["a replacement build context", { build: { context: "./php" } }, false],
+] as const)(
+  "checks the PHP review when the kept higher layer supplies %s",
+  async (_label, service, usesStockPhp) => {
+    const local = { services: { appserver: service } };
+    const { outputs, diagnostics } = Result.getOrThrow(
+      await convertSelected(
+        { ".lando.yml": "recipe: lamp\nconfig: {php: '8.3'}\n", ".lando.local.yml": "" },
+        [".lando.yml"],
+        { ".lando.local.yml": local },
+      ),
+    );
+    expect(outputs.map(({ targetLayer }) => targetLayer)).toEqual(["canonical"]);
+    expect(diagnostics.filter(({ compatibility }) => compatibility?._tag === "PhpExtensions")).toEqual(
+      usesStockPhp
+        ? [
+            expect.objectContaining({
+              keyPath: ["config", "php"],
+              compatibility: expect.objectContaining({ service: "appserver", phpVersion: "8.3" }),
+            }),
+          ]
+        : [],
+    );
+  },
+);
 
 const sections = [
   "compose",

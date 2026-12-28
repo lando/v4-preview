@@ -48,32 +48,45 @@ test.each(["before-narration", "mid-run", "stalled-live-write"] as const)(
     });
     const reader = proc.stdout.getReader();
     const chunks: Uint8Array[] = [];
+    // Leave time to kill and reap a stuck child before Bun abandons the test.
+    let waitingFor: string;
+    const deadline = Promise.withResolvers<never>();
+    const timer = setTimeout(() => {
+      deadline.reject(new Error(`${scenario}: timed out waiting for ${waitingFor}`));
+    }, 8000);
+    const waitFor = <T>(phase: string, pending: T | Promise<T>) => {
+      waitingFor = phase;
+      return Promise.race([pending, deadline.promise]);
+    };
     // When
     try {
-      const first = await reader.read();
+      const first = await waitFor("stdout handshake", reader.read());
       if (first.done) throw new Error("child closed stdout before the handshake");
       chunks.push(first.value);
       const stderrReader = proc.stderr.getReader();
-      let initialNarration = "";
       if (scenario === "mid-run") {
-        const narration = await stderrReader.read();
-        if (narration.done) throw new Error("child closed stderr before narration");
-        initialNarration = new TextDecoder().decode(narration.value);
+        let initialNarration = "";
+        const decoder = new TextDecoder();
+        while (!initialNarration.includes("\n")) {
+          const narration = await waitFor("first stderr narration", stderrReader.read());
+          if (narration.done) throw new Error("child closed stderr before narration");
+          initialNarration += decoder.decode(narration.value, { stream: true });
+        }
+        expect(initialNarration).toBe("first narration\n");
       }
-      await stderrReader.cancel();
-      proc.stdin.end();
+      await waitFor("stderr reader cancellation", stderrReader.cancel());
+      await waitFor("stdin close", proc.stdin.end());
       while (true) {
-        const next = await reader.read();
+        const next = await waitFor("stdout EOF after closing stderr and stdin", reader.read());
         if (next.done) break;
         chunks.push(next.value);
       }
-      const exitCode = await proc.exited;
+      const exitCode = await waitFor("child exit after stdout EOF", proc.exited);
       // Then
       const stdout = Buffer.concat(chunks).toString();
       expect(exitCode).toBe(141);
-      expect(initialNarration).toBe(scenario === "mid-run" ? "first narration\n" : "");
       if (scenario === "stalled-live-write") {
-        const [frame, finalized, end] = stdout.split("\n");
+        const [frame, ...tail] = stdout.split("\n");
         expect(JSON.parse(frame ?? "")).toEqual({
           _tag: "event",
           event: "message.info",
@@ -83,12 +96,13 @@ test.each(["before-narration", "mid-run", "stalled-live-write"] as const)(
             timestamp: "2026-10-30T00:00:00.000Z",
           },
         });
-        expect([finalized, end]).toEqual(["finalized=true", ""]);
+        expect(tail).toEqual(["finalized=true", ""]);
       } else expect(stdout).toBe("ready\nfinalized=true\n");
     } finally {
-      reader.releaseLock();
-      proc.kill();
+      clearTimeout(timer);
+      proc.kill("SIGKILL");
       await proc.exited;
+      reader.releaseLock();
     }
   },
   10000,

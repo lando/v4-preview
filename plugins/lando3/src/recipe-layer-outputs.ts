@@ -34,7 +34,8 @@ import {
   planLiveRecipeLayers,
   ungatedSettings,
 } from "./live-recipe-layers.ts";
-import { type V4Wire, asList, isRecipeExpression, mapping } from "./lowering-contract.ts";
+import { type V4Wire, asList, isRecipeExpression } from "./lowering-contract.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 import type { EstablishedLayer, LoweredRecipes } from "./recipe-lowering.ts";
 import { spanOf } from "./service-diagnostics.ts";
 import type { LoweredServicePrefix } from "./service-lowering.ts";
@@ -43,13 +44,16 @@ import { lando3Sources } from "./setting-paths.ts";
 interface RecipeLayerOutputPlan {
   readonly outputs: ReadonlyArray<ConfigTranslateOutput>;
   readonly diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>;
+  readonly written: readonly ConvertedLayer[];
 }
+
+type RecipeLayers = Pick<LoweredRecipes, "prefixes" | "diagnostics" | "live" | "established">;
 
 /** Files above the one that holds the recipe hold what they add to the documents below them. */
 const planEstablishedLayers = (
   layers: readonly LandofileLayer[],
   established: ReadonlyArray<EstablishedLayer>,
-  lowered: LoweredRecipes,
+  lowered: Pick<RecipeLayers, "prefixes">,
   authored: ReadonlyArray<LoweredServicePrefix>,
 ): readonly PlannedLayer[] => {
   const base = mergeLandofiles(established.map(({ fragment }) => fragment));
@@ -68,7 +72,7 @@ const planEstablishedLayers = (
 
 const layerSettings = (
   layers: readonly LandofileLayer[],
-  lowered: LoweredRecipes,
+  lowered: Pick<RecipeLayers, "prefixes">,
   authored: ReadonlyArray<LoweredServicePrefix>,
 ): readonly LayerSettings[] => {
   let recipe: V4Wire | undefined;
@@ -331,13 +335,13 @@ const ungatedReview = (
 
 export const recipeLayerOutputs: (
   folded: ReadonlyArray<LegacyPrefixView>,
-  lowered: LoweredRecipes,
+  lowered: RecipeLayers,
   names: ReadonlyArray<ConfigTranslateOutput>,
   established?: ReadonlyArray<EstablishedLayer>,
   authored?: ReadonlyArray<LoweredServicePrefix>,
 ) => Effect.Effect<RecipeLayerOutputPlan, ConfigTranslateError> = Effect.fnUntraced(function* (
   folded: ReadonlyArray<LegacyPrefixView>,
-  lowered: LoweredRecipes,
+  lowered: RecipeLayers,
   names: ReadonlyArray<ConfigTranslateOutput>,
   established: ReadonlyArray<EstablishedLayer> = [],
   authored: ReadonlyArray<LoweredServicePrefix> = [],
@@ -441,5 +445,6 @@ export const recipeLayerOutputs: (
       ...ungated,
       ...replacedReviews(written, established, lowered.established, fileAt),
     ]),
+    written,
   };
 });

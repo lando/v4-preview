@@ -9,8 +9,9 @@ import type { RecipeOptionType, RecipeSnapshot } from "@lando/sdk/schema";
 import { CATALOG, isVersionChange, resolveCatalogType } from "./catalog.ts";
 import type { Lando3TranslatorPorts } from "./contract.ts";
 import { LANDO3_RECIPES } from "./lando3-defaults.ts";
-import { type V4Wire, hasOwnImage, mapping } from "./lowering-contract.ts";
+import { type V4Wire, hasOwnImage } from "./lowering-contract.ts";
 import { list } from "./lowering-report.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 import { lando3Webroot } from "./unmounted-app.ts";
 
 const DATABASES: Readonly<Record<string, string>> = {

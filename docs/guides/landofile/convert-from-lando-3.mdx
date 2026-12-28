@@ -347,6 +347,7 @@ Nothing falls through silently. When a key has both a supported form and a rejec
 | A bundled recipe from the table above, with its `config:` | The matching Lando 4 recipe with `options` | No |
 | A service type and version Lando 4 ships (`php:8.3`, `mariadb:11.4`, `redis:7`) | The same service | No |
 | An exact release inside a version line Lando 4 ships (`node:24.7.0`, `php:8.2.10`) | That line (`node:24`, `php:8.2`), with a `needs-review` note | No |
+| A PHP service on Lando's stock image | The same service, with a `needs-review` note listing the common Lando 3 extensions it doesn't load. The note itself adds nothing. See [Restore PHP extensions](#restore-php-extensions) | No |
 | A service with no version | Lando 3's default version when Lando 4 ships it, otherwise Lando 4's own, with a `needs-review` note. See [Service versions](#service-versions) | No |
 | A recipe service with no `type`, or a recipe task with no `cmd` | The recipe's service or task with your changes. See [Settings on recipe services and tasks](#settings-on-recipe-services-and-tasks) | No |
 | `<service>_nginx` | The Lando 4 nginx service. See [Some services have new names](#some-services-have-new-names) | No |
@@ -430,6 +431,72 @@ An exact release such as `node:24.7.0` converts to the version line Lando 4 ship
 When a Lando 3 service names no version, Lando 3 used its plugin's default, such as `mysql` 5.7, `postgres` 10, or `node` 14. Conversion keeps that version when Lando 4 ships it. When Lando 4 doesn't, the service moves to Lando 4's own default version of the same software, such as `mysql:8.0`, `php:8.5`, or `node:lts`. One `needs-review` note lists every version that changed and the setting that picks it. Export a database from Lando 3 before you start the app in Lando 4. If your file names an image, the image decides the version, so no note mentions it.
 
 A version your file does name, such as `php:7.4`, is `unsupported` when Lando 4 doesn't ship it.
+
+### Restore PHP extensions
+
+Check the PHP `needs-review` notes before you start the app. Lando 3's PHP images loaded extensions such as `soap`, `imagick`, and `apcu` by default. Lando 4's stock PHP image [loads a smaller set](../services/php-customization.mdx#see-what-php-already-loads). Your site can start normally and still fail the first time it calls a SOAP API.
+
+Conversion doesn't add that whole set back, because compiling every extension slows the first start. It keeps what your settings already select. A Laravel app with `cache: redis` keeps `redis` on `appserver` and reports it as already configured. Each converted service that builds on stock PHP gets a note about the gaps. Add only the extensions your app uses.
+
+For example, this Lando 3 app has two services that each use stock PHP:
+
+```yaml nolint
+# Lando 3 .lando.yml
+name: old-php
+services:
+  appserver:
+    type: php:8.3
+  jobs:
+    type: php:8.3
+    via: cli
+```
+
+After `--write`, the note offers an append command for each service. To add SOAP to `appserver`, preview the edit from the app directory on your host. Run it again without `--dry-run` to save it:
+
+```sh
+lando app:config:set 'services.appserver.extensions[+]' soap --dry-run
+lando app:config:set 'services.appserver.extensions[+]' soap
+lando app:config:lint
+```
+
+`[+]` appends one entry to that service's list in `.lando.yml`. It doesn't change `jobs`. Run the saving command once, because [each run appends another entry](./your-landofile.mdx#change-one-entry-in-a-list). After the next `lando start`, [list what PHP loaded](../services/php-customization.mdx#add-a-php-extension).
+
+Which service you change depends on how it's defined:
+
+- A service with its own `type`, like `jobs`, has its own build and its own note. If the queue jobs call SOAP too, run the command again with `services.jobs.extensions[+]`.
+- A service that sets `from:` uses the build of the service it names. It gets no note. Add the extension to the service that `from:` points to.
+
+#### Read the note
+
+`--format=json` keeps one diagnostic per service and adds a `compatibility` object to it:
+
+| Field | Holds |
+| --- | --- |
+| `service`, `phpVersion` | The converted service and its PHP version |
+| `configured` | Lando 3 extensions the converted service already selects |
+| `missing` | Extensions the service doesn't load and `extensions:` can install on that PHP version |
+| `uncertain` | Installable extensions that a variant or expression may or may not select |
+| `unavailable` | Extensions that `extensions:` can't install on that PHP version |
+| `appendSelector` | The selector to pass to `lando app:config:set`, such as `services.appserver.extensions[+]` |
+| `projectRequires` | Names from these lists that your `composer.json` requires |
+
+The default output shows the same facts. It prints append commands only for a service that has an `appendSelector`. When your `composer.json` requires extensions, the commands cover the required names that are missing. Without that evidence you get one optional example, such as `soap`. Services share one entry only when their lists match. That entry names each service and its location, and the summary still counts one `needs-review` per service.
+
+`appendSelector` appears only when appending to `.lando.yml` is known to be safe:
+
+- You converted the whole app, without `--file`, and `.lando.yml` is its only Landofile.
+- That file defines the service with its own `type`, under a plain name such as `appserver`.
+- The file has no includes or variants, and the service's extension list has no expressions.
+
+Otherwise the note is review only. Run `lando app:config` in your environment to see what the service ends up with, and edit the list in the layer that owns it. To add an extension for yourself only, list it in [`.lando.local.yml`](../services/php-customization.mdx#add-an-extension-on-your-machine-only), which adds to the shared list.
+
+`projectRequires` comes from the `composer.json` at your app root: the `ext-*` names under `require` whose constraint is a non-empty string. `require-dev` doesn't count. It says the project asks for an extension, not which service needs it, so every PHP note carries the same names, and the default output lists them first. It covers only what that root file declares, not what your dependencies require or every function your own code calls.
+
+Translation captures `composer.json` with your other source files, so it shows up in `files`, including with `--detect`. Only a Lando 3 conversion reads extension requirements from it, and that never changes the converted files. If you didn't pass the file with `--file` and it's a symlink, has a second hard link, is larger than 1 MiB, can't be read, or isn't valid JSON, the conversion goes ahead and the notes have no `projectRequires`.
+
+`unavailable` names need a different fix. Lando can't install `imagick` or `memcached` through `extensions:` on PHP 8.6, for example. `imap` is listed there too, although Lando 3's PHP 8.6 image didn't load it either. Check the [PHP extension reference](../../reference/php-extensions.mdx) for a compatible PHP version. For an extension that isn't listed at all, like `oauth`, [compile it in a `build.artifact` step](../services/php-customization.mdx#install-an-extension-lando-doesnt-list) if it supports your PHP version.
+
+Lando doesn't review extensions for [a custom image or build context](../services/php-customization.mdx#replace-the-image). Conversion doesn't read included files, so it also skips the note if an include could change which image the service uses. In that case, run `lando app:config` after conversion to check the service's `image`, `build`, and `extensions` settings.
 
 ## What works differently
 

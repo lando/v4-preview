@@ -14,8 +14,9 @@ import { LANDO3_CREDS_MEMBERS, SERVES_FILES, leavesPort, readsConfigFile, typeId
 import { equal } from "./layer-delta-values.ts";
 import { LANDO3_PATH } from "./lower-builder-options.ts";
 import { numericPort, targetsPort } from "./lower-listen-port.ts";
-import { type V4Wire, asList, mapping } from "./lowering-contract.ts";
+import { type V4Wire, asList } from "./lowering-contract.ts";
 import { list } from "./lowering-report.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 
 /** The services every Lando 3 recipe had, under their Lando 4 names. MEAN calls its app server `api`. */
 export const LANDO3_RECIPE_SERVICES = ["appserver", "api", "database"] as const;

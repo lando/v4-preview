@@ -78,6 +78,18 @@ test("matches Lando 3 values in every vendored YAML file", async () => {
   }
 });
 
+test.each([
+  "path: !load 007\nother: !import true\nempty: !load\n",
+  "items: [!load null, !custom ~, !load '', !import [007, true]]",
+  "path:\n  !load 007\n",
+  "path: &a\n  !load 007\ncopy: *a",
+  "path: !load\n  &a true\ncopy: *a",
+  "\ufeff---\nname: demo\n",
+  "\ufeff\ufeffname: demo\n",
+])("matches Lando 3 tag and stream semantics for %j", (content) => {
+  compare({ source: "legacy input", content });
+});
+
 const picker = (seed: number) => {
   let state = seed;
   return <T>(choices: readonly [T, ...T[]]): T => {

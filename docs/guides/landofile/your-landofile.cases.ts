@@ -625,6 +625,9 @@ variants:
           image: nginx:stable
           environment:
             - API_TOKEN=inactive-example-value
+        worker:
+          from: web
+          command: bin/jobs
   - config:
       services:
         web:
@@ -644,12 +647,22 @@ variants:
           result: { key: selected, affectedPaths: [selected] },
           warnings: [{ code: "LANDO_CONFIG_VARIANT_TARGET", context: { selector: selected } }],
         });
+        const worker = yield* context.runCli(
+          "lando app:config set services.worker.command bin/queue --format=json",
+          { env: { TRY_NGINX: "0" } },
+        );
+        expect(worker.exitCode, worker.stdout).toBe(0);
+        expect(JSON.parse(worker.stdout)).toMatchObject({
+          result: { key: "variants[0].config.services.worker.command" },
+          warnings: [{ code: "LANDO_CONFIG_VARIANT_TARGET" }],
+        });
         for (const TRY_NGINX of ["0", "1"]) {
           const read = yield* context.runCli("lando app:config --format=json", { env: { TRY_NGINX } });
           expect(read.exitCode, read.stdout).toBe(0);
           const { landofile } = JSON.parse(read.stdout).result;
           expect(landofile).not.toHaveProperty("variants");
           expect(landofile.services.edge?.image).toBe(TRY_NGINX === "1" ? "nginx:mainline" : undefined);
+          expect(landofile.services.worker?.command).toBe(TRY_NGINX === "1" ? "bin/queue" : undefined);
         }
         for (const command of [
           "lando app:config --source raw",

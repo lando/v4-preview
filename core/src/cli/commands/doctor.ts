@@ -4,6 +4,7 @@ import { PluginContributionGraph } from "@lando/engine/plugins/contribution-grap
 import { pluginDoctorCheckIndex } from "@lando/engine/plugins/doctor-contributions";
 import { makePluginCapabilityIndex } from "@lando/engine/plugins/module-set";
 import { resolveProviderSelection } from "@lando/engine/providers/precedence";
+import { normalizeDisablePlugins } from "@lando/engine/runtime/cli-options";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import { ConfigService, PathsService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { DateTime, Effect, Layer, Option, Result } from "effect";
@@ -125,7 +126,7 @@ export const doctor = Effect.fn("Doctor.collect")(
     const userDataRootRaw = yield* configService.get("userDataRoot");
     const userDataRoot =
       typeof userDataRootRaw === "string" && userDataRootRaw.length > 0 ? userDataRootRaw : undefined;
-    const disablePlugins = (yield* configService.get("disablePlugins")) ?? [];
+    const disablePlugins = normalizeDisablePlugins((yield* configService.get("disablePlugins")) ?? []);
     if (userDataRoot !== undefined) {
       const metadataFindings = yield* probe(
         "plugin-metadata",
@@ -154,6 +155,7 @@ export const doctor = Effect.fn("Doctor.collect")(
       catalogFindings.push(
         ...pluginCatalogChecks(graph.value, redact, {
           userManifestCovered: userDataRoot !== undefined,
+          disablePlugins,
         }),
       );
     const enabledModules =

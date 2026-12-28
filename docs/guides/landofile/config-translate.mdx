@@ -68,9 +68,9 @@ Human diagnostics start with an ASCII summary counting each kind present. Blocki
 | `~` | rewritten | Equivalent behavior with a different spelling |
 | `+` | generated | Added by the translator |
 
-Blocking, review, and dropped diagnostics include the translator's remediation when available. Sibling fields share one line listing their leaf keys only when their kind, source, parent path, message, and remediation are identical. The summary counts diagnostics before grouping, not displayed lines.
+Blocking, review, and dropped diagnostics include the translator's remediation when available. Sibling fields share one line listing their leaf keys only when their kind, source, parent path, message, and remediation are identical. A translator can also mark diagnostics for different services as the same finding. The `lando3` translator does this for its [PHP extension notes](./convert-from-lando-3.mdx#restore-php-extensions): services with the same result share one entry that keeps each service's location. The summary counts diagnostics before grouping, not displayed lines.
 
-Diagnostics are redacted on both human and machine surfaces. JSON preserves the individual diagnostic entries and their original order; human grouping does not change the structured result.
+Diagnostics are redacted on both human and machine surfaces. JSON preserves the individual diagnostic entries and their original order; human grouping does not change the structured result. A diagnostic can carry a `compatibility` object with the facts behind its message, so a script doesn't have to parse the text.
 
 An `unsupported` diagnostic empties the preview content and refuses to write. A `non-portable` diagnostic still previews but refuses to write. A refused human write shows the same grouped diagnostics with remediation before the tagged `ConfigTranslateError`. No files are changed. Resolve the blockers, preview again, and retry `--write`. JSON failures keep the structured error rather than the human diagnostic comments.
 

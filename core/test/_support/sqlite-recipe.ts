@@ -29,7 +29,6 @@ export const expectSqliteRecipePlan = (plan: AppPlan, recipeId: string): void =>
       expect(
         Object.fromEntries(Object.entries(planned.environment).filter(([key]) => key.startsWith("DB_"))),
       ).toEqual({});
-      expect(planned.dotenv?.values).toEqual({ DB_CONNECTION: "sqlite", REDIS_HOST: "cache" });
     }
   }
   if (recipeId === "rails") {

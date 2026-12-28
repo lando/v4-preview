@@ -33,5 +33,6 @@ export const teardownVolumeClasses = (
   selection: TeardownVolumeSelection,
 ): ReadonlyArray<VolumeSelectorClass> => {
   if (selection.volumes === true && selection.purgeCaches === true) return ["cache", "data"];
-  return selection.purgeCaches === true ? ["cache"] : ["data"];
+  if (selection.purgeCaches === true) return ["cache"];
+  return selection.volumes === true ? ["data"] : [];
 };

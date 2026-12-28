@@ -7,14 +7,15 @@ import { type BatchCheckpoint, makeManagedFileBatches } from "@lando/managed-fil
 import { acquireColdConfig } from "@lando/paths";
 import { LANDOFILE_EDITOR_SCHEMA_URL, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
+import { serviceTypeFacts } from "@lando/service-lando";
 import { Effect, Schema } from "effect";
+import { BUILTIN_RECIPE_SNAPSHOTS } from "../../src/recipes/builtin/snapshots.ts";
 import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context";
 import { bundledRecipe } from "../_support/bundled-recipe.ts";
-
-const { decomposer: wordpressDecomposer } = bundledRecipe("wordpress");
-
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { failure, originals, snapshot, withFixture } from "./translate-lando3-fixture.ts";
+
+const { decomposer: wordpressDecomposer } = bundledRecipe("wordpress");
 
 test("full write folds recipe content and backs up every overwritten or removed source", () =>
   withFixture(async ({ root, run }) => {
@@ -30,6 +31,20 @@ test("full write folds recipe content and backs up every overwritten or removed 
     expect(result.mode).toBe("write");
     if (result.mode !== "write") throw new Error("expected write");
     expect(result.removed).toEqual([join(root, ".lando.recipe.yml")]);
+    expect(result.diagnostics.filter(({ compatibility }) => compatibility?._tag === "PhpExtensions")).toEqual(
+      [
+        expect.objectContaining({
+          kind: "needs-review",
+          keyPath: ["config", "php"],
+          compatibility: expect.objectContaining({
+            _tag: "PhpExtensions",
+            service: "appserver",
+            phpVersion: "8.3",
+            missing: expect.arrayContaining(["soap"]),
+          }),
+        }),
+      ],
+    );
     expect(result.written.map((path) => basename(path)).sort()).toEqual([
       ".lando.dist.yml",
       ".lando.local.yml",
@@ -55,6 +70,9 @@ test("full write folds recipe content and backs up every overwritten or removed 
           ),
         ),
       );
+    const canonical = Bun.YAML.parse(files[".lando.yml"] ?? "");
+    expect(canonical).toMatchObject({ services: { appserver: { type: expect.any(String) } } });
+    expect(canonical).not.toHaveProperty("services.appserver.extensions");
     expect(Bun.YAML.parse(files[".lando.dist.yml"] ?? "")).toMatchObject({
       services: { cache: { type: "redis:7" } },
     });
@@ -90,9 +108,10 @@ test("turning a recipe option off in a later file changes only that option", () 
     const local = target(".lando.local.yml");
     expect(local?.content).toContain("redis: false # true or false");
     expect(local?.content).not.toContain("services:");
+    expect(local?.content).not.toMatch(/!reset|!override/u);
     expect(
       result.diagnostics
-        .filter(({ kind }) => kind === "needs-review")
+        .filter(({ kind, compatibility }) => kind === "needs-review" && compatibility === undefined)
         .map(({ sourceId, keyPath, message }) => [
           sourceId,
           keyPath,
@@ -103,6 +122,20 @@ test("turning a recipe option off in a later file changes only that option", () 
       [".lando.yml", ["recipe"], "Lando 4 doesn't"],
       [".lando.yml", ["recipe"], "Kept the login"],
     ]);
+    expect(result.diagnostics.filter(({ compatibility }) => compatibility?._tag === "PhpExtensions")).toEqual(
+      [
+        expect.objectContaining({
+          kind: "needs-review",
+          sourceId: ".lando.yml",
+          keyPath: ["recipe"],
+          compatibility: expect.objectContaining({
+            _tag: "PhpExtensions",
+            service: "appserver",
+            missing: expect.arrayContaining(["soap"]),
+          }),
+        }),
+      ],
+    );
   }));
 
 test("comments each converted layer's options for its own recipe", () =>
@@ -167,7 +200,6 @@ test.each(boundaries)("settles an interrupted write at %s/%i as %s", (point, ind
     expect(await snapshot(root)).toEqual(outcome === "unchanged" ? originals : converted);
   }),
 );
-
 test.each([
   ["recovering", -1],
   ["after-recovery-mutation", 0],
@@ -204,6 +236,3 @@ test.each([
     );
   }),
 );
-
-import { serviceTypeFacts } from "@lando/service-lando";
-import { BUILTIN_RECIPE_SNAPSHOTS } from "../../src/recipes/builtin/snapshots.ts";

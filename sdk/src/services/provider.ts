@@ -246,6 +246,8 @@ export interface ArtifactLookupSpec {
   readonly platform?: string;
   /** Image environment variables to read back; the provider returns these and never any other. */
   readonly readEnv?: ReadonlyArray<string>;
+  /** Read the image's default command for a data migration. */
+  readonly readCommand?: boolean;
 }
 
 export interface ArtifactPullSpec extends ArtifactLookupSpec {
@@ -257,10 +259,12 @@ export interface ArtifactPullSpec extends ArtifactLookupSpec {
   readonly policy?: ArtifactPullPolicy;
 }
 
-/** What an acquisition or a lookup found. The extra facts stay in memory: never persist, log, or report `env`. */
+/** What an acquisition or a lookup found. The extra facts stay in memory: never persist, log, or report `env` or `command`. */
 export interface PulledArtifact extends ProviderArtifactRef {
   /** The engine's local id for the acquired image. */
   readonly imageId?: string;
+  /** The image's CMD, only when requested. */
+  readonly command?: ReadonlyArray<string>;
   /** Requested `readEnv` variables the image sets. */
   readonly env?: Readonly<Record<string, string>>;
 }

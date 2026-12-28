@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect } from "effect";
-import { mapping } from "../src/lowering-contract.ts";
+import { mapping } from "../src/recipe-layer-choices.ts";
 import { document, documentSet, fakeDecomposers } from "./fixtures/fake-decomposers.ts";
 import { makeTestTranslator } from "./fixtures/test-ports.ts";
 

@@ -7,8 +7,8 @@ import {
   type ServiceLoweringContext,
   type V4Wire,
   hasPlainObjectPrototype,
-  mapping,
 } from "./lowering-contract.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 import { unsupportedServiceKey } from "./service-diagnostics.ts";
 
 /** The words Lando 3 read as off. */

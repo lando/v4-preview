@@ -22,7 +22,7 @@ import {
   makeSystemPodmanServiceRunner,
   podmanServiceLogPath,
 } from "../src/podman-service-runner.ts";
-import { RootlessPrerequisiteError, type RootlessProbes } from "../src/rootless-preflight.ts";
+import { RootlessPrerequisiteError } from "../src/rootless-preflight.ts";
 import {
   writeLaunchState as persistLaunchState,
   recordedLaunchMatchesSpec,
@@ -34,6 +34,7 @@ import {
 } from "../src/setup.ts";
 import {
   TEST_INSTALLED_RUNTIME_VERSION,
+  allPrereqs,
   installLinuxRuntimeFixture,
 } from "./support/installed-runtime-fixture.ts";
 
@@ -379,15 +380,6 @@ const writeLaunchState = (p: ReturnType<typeof paths>, pid: number, runtimeBundl
       ...(runtimeBundleVersion === undefined ? {} : { runtimeBundleVersion }),
     }),
   );
-
-const allPrereqs = (): ReturnType<RootlessProbes["probe"]> => ({
-  subidConfigured: true,
-  subidRangeSufficient: true,
-  subidRangesDisjoint: true,
-  hasUidmapTools: true,
-  cgroupsV2Delegated: true,
-  xdgRuntimeDir: { privateRuntimeDir: "/run/user/1000/lando-test", base: "/run/user/1000", rejected: [] },
-});
 
 describe("ensureRuntime", () => {
   test.each([

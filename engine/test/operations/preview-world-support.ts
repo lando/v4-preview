@@ -7,6 +7,7 @@ import { type AppPlan, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import type {
   ApplyOptions,
   PathsService,
+  RouterService,
   RuntimeProviderShape,
   SecretStoreShape,
   ServiceRuntimeInfo,
@@ -57,6 +58,7 @@ export const makeWorld = (
     readonly provider?: Partial<RuntimeProviderShape>;
     readonly canPreview?: false;
     readonly layer?: Layer.Layer<CertificateAuthorityResolver | PathsService>;
+    readonly router?: Layer.Layer<RouterService>;
     readonly records?: Pick<
       NonNullable<Parameters<typeof makeHarness>[0]>,
       | "appliedPlans"
@@ -192,7 +194,7 @@ export const makeWorld = (
       Effect.runPromise(
         Effect.result(previewAppChanges(request, appTarget)).pipe(
           Effect.provide(
-            options.layer === undefined ? harness.layer : Layer.merge(harness.layer, options.layer),
+            Layer.mergeAll(harness.layer, options.layer ?? Layer.empty, options.router ?? Layer.empty),
           ),
         ),
       ),

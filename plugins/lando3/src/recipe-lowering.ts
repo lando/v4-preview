@@ -9,14 +9,16 @@ import { type LegacyPrefixView, requiredOptionViews } from "./effective-views.ts
 import { establishedRecipe, reconcileEstablishedRecipe } from "./established-recipe.ts";
 import { record, sorted } from "./layer-delta-values.ts";
 import { occurrencesAt } from "./legacy-merge.ts";
-import { type V4Wire, mapping } from "./lowering-contract.ts";
+import type { V4Wire } from "./lowering-contract.ts";
 import {
   liveRecipeVariantMatcher,
   recipeFailure,
   recipeGeneration,
   recipeViewWithLiveVariants,
 } from "./recipe-generation.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 import { classifyRecipe, mapConfigOptions, replayableOptions } from "./recipe-options.ts";
+import { type RecipePhpCandidates, recipePhpCandidates } from "./recipe-php-candidates.ts";
 import { spanOf } from "./service-diagnostics.ts";
 
 interface LoweredPrefix {
@@ -35,6 +37,7 @@ export interface LoweredRecipes {
   readonly live: boolean;
   /** What the established recipe defines at its options, once a file above it sets recipe config. */
   readonly established: V4Wire | undefined;
+  readonly phpCandidates: RecipePhpCandidates;
 }
 /** A layer already validated as v4, not a legacy source. */
 export interface EstablishedLayer {
@@ -64,6 +67,7 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
   const diagnostics: ConfigTranslateDiagnostic[] = [];
   const generation = recipeGeneration(ports);
   let establishedDefaults: V4Wire | undefined;
+  let phpCandidateSource: Parameters<typeof recipePhpCandidates>[0] | undefined;
   const layers = established.map(({ fragment }) => fragment);
   const current = establishedRecipe(mergeLandofiles(layers));
   const live = current === undefined && folded.some(({ recipe }) => recipe !== undefined);
@@ -241,16 +245,25 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
     if (rebased !== undefined) diagnostics.push(...rebased.diagnostics);
     // A recipe with its own "off" value keeps the tasks behind that option.
     const stripVariants = mapped.composerOff && mapped.options.composer !== false;
-    const newRecipe = { ...after.fragment, recipe: after.provenance };
+    const selected = {
+      ...record(sorted({ ...after.fragment, recipe: after.provenance })),
+      ...(variants === undefined
+        ? {}
+        : { variants: stripVariants ? variants.map(withoutVariantComposer) : variants }),
+    };
+    if (ports.serviceFacts.php?.phpExtensions !== undefined)
+      phpCandidateSource = {
+        finalLegacy: folded.at(-1)?.merged,
+        generated,
+        selected: { ...after, fragment: selected },
+        established: current,
+        establishedLayers: layers,
+        optionOccurrences: mapped.optionOccurrences,
+      };
     prefixes.push({
       targetLayer: view.targetLayer,
       sourceIds: view.sourceIds,
-      fragment: rebased?.fragment ?? {
-        ...record(sorted(newRecipe)),
-        ...(variants === undefined
-          ? {}
-          : { variants: stripVariants ? variants.map(withoutVariantComposer) : variants }),
-      },
+      fragment: rebased?.fragment ?? selected,
     });
     diagnostics.push(generatedRecipe({ recipeId, occurrence }));
   }
@@ -260,5 +273,6 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
     decomposeCalls: generation.decomposeCalls,
     live,
     established: establishedDefaults,
+    phpCandidates: phpCandidateSource === undefined ? new Map() : recipePhpCandidates(phpCandidateSource),
   };
 });

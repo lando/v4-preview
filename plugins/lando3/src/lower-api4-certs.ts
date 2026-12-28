@@ -7,8 +7,8 @@ import {
   type V4Wire,
   asStringArray,
   hasPlainObjectPrototype,
-  mapping,
 } from "./lowering-contract.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 
 const LEGACY_CERT = "/etc/lando/certs/cert.crt";
 const LEGACY_KEY = "/etc/lando/certs/cert.key";

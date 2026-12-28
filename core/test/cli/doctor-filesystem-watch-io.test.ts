@@ -199,11 +199,13 @@ test("interruption while reading limits prevents subsequent directory acquisitio
 });
 
 test.skipIf(process.platform !== "linux")(
-  "native smoke allocates and cleans one real watch directory",
+  "native smoke cleans the directory after watch allocation or inotify exhaustion",
   async () => {
     // Given
     let directory = "";
+    let acquired = false;
     let closed = false;
+    const watchErrors: unknown[] = [];
     const io: WatchNativeIO = {
       ...nativeWatchIO,
       makeDirectory: async () => {
@@ -211,11 +213,24 @@ test.skipIf(process.platform !== "linux")(
         return directory;
       },
       watchDirectory: (path, onError) => {
-        const watcher = nativeWatchIO.watchDirectory(path, onError);
+        expect(path).toBe(directory);
+        const report = (error: unknown) => {
+          watchErrors.push(error);
+          onError(error);
+        };
+        let watcher: ReturnType<typeof nativeWatchIO.watchDirectory>;
+        try {
+          watcher = nativeWatchIO.watchDirectory(path, report);
+          acquired = true;
+        } catch (error) {
+          watchErrors.push(error);
+          throw error;
+        }
         return {
           close: () => {
             watcher.close();
             closed = true;
+            expect(watcher.listeners("error")).toContain(report);
           },
         };
       },
@@ -223,45 +238,43 @@ test.skipIf(process.platform !== "linux")(
     // When
     const result = await Effect.runPromise(observe(io));
     // Then
-    expect(result.allocation).toEqual({ stage: "complete" });
-    expect(closed).toBe(true);
+    expect(result.cleanup).toBe("complete");
+    expect(closed).toBe(acquired);
     expect(directory).not.toBe("");
-    await access(directory).then(
-      () => expect.unreachable("Probe directory was retained"),
-      (error: unknown) => expect(error).toMatchObject({ code: "ENOENT" }),
-    );
+    await expect(access(directory)).rejects.toMatchObject({ code: "ENOENT" });
+    if (watchErrors.length === 0) {
+      expect(acquired).toBe(true);
+      expect(result.allocation).toEqual({ stage: "complete" });
+    } else {
+      expect(watchErrors).toMatchObject([{ code: "ENOSPC" }]);
+      expect(result.allocation).toEqual({ stage: "watch", errno: "ENOSPC" });
+    }
   },
 );
 
-test.skipIf(process.platform !== "linux")(
-  "native watcher handles an asynchronous error during cleanup",
-  async () => {
-    // Given
-    let emitError = () => {};
-    const io: WatchNativeIO = {
-      ...nativeWatchIO,
+test("classifies a watcher error delivered after close during directory cleanup", async () => {
+  const { io, actions } = fixture();
+  let emitError: (() => void) | undefined;
+  const result = await Effect.runPromise(
+    observe({
+      ...io,
       watchDirectory: (path, onError) => {
-        const watcher = nativeWatchIO.watchDirectory(path, onError);
         emitError = () => {
-          watcher.emit("error", systemError("ENOSPC"));
+          actions.push("error");
+          onError(systemError("ENOSPC"));
         };
-        return watcher;
+        return io.watchDirectory(path, onError);
       },
       removeDirectory: async (path) => {
-        try {
-          await Promise.resolve();
-          emitError();
-        } finally {
-          await nativeWatchIO.removeDirectory(path);
-        }
+        await Promise.resolve();
+        emitError?.();
+        await io.removeDirectory(path);
       },
-    };
-    // When
-    const result = await Effect.runPromise(observe(io));
-    // Then
-    expect(result).toMatchObject({ allocation: { stage: "watch", errno: "ENOSPC" }, cleanup: "complete" });
-  },
-);
+    }),
+  );
+  expect(actions).toEqual(["mkdir", "watch", "close", "error", "remove"]);
+  expect(result).toMatchObject({ allocation: { stage: "watch", errno: "ENOSPC" }, cleanup: "complete" });
+});
 
 test("Windows confirms an exact sentinel event and cleans the file before its directory", async () => {
   const { io, actions } = fixture();

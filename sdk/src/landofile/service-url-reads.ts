@@ -1,4 +1,5 @@
 import type { ExpressionNode, ExpressionTemplate, PathSegment } from "../expressions/ast.ts";
+import { flattenAccess, visitReads } from "../expressions/reads.ts";
 import { PUBLIC_ROUTE_FACTS, type PublicRouteFact } from "../schema/environment-value.ts";
 
 /**
@@ -78,16 +79,8 @@ export const staticServicePathName = (segment: PathSegment | undefined): string 
 
 /** `(services.web).url` and `(services).web.url` read the same path as `services.web.url`. */
 export const flattenedServicesPath = (node: ExpressionNode): readonly PathSegment[] | undefined => {
-  switch (node.kind) {
-    case "Path":
-      return node.head === "services" ? node.segments : undefined;
-    case "Access": {
-      const target = flattenedServicesPath(node.target);
-      return target === undefined ? undefined : [...target, ...node.segments];
-    }
-    default:
-      return undefined;
-  }
+  const { target, segments } = flattenAccess(node);
+  return target.kind === "Path" && target.head === "services" ? segments : undefined;
 };
 
 type Classified =
@@ -138,73 +131,38 @@ export const serviceUrlReads = (ast: ExpressionTemplate | ExpressionNode): Servi
   const services = new Map<string, Set<PublicRouteFact>>();
   const reads: ServicesRead[] = [];
   let refused: RefusedRead | undefined;
-  const visitSegments = (segments: readonly PathSegment[]): void => {
-    for (const segment of segments) if (segment.type === "dynamic") visit(segment.expr);
-  };
-  const visit = (node: ExpressionNode): void => {
-    switch (node.kind) {
-      case "Literal":
-        return;
-      case "Path":
-      case "Access": {
-        const segments = flattenedServicesPath(node);
-        if (segments === undefined) {
-          if (node.kind === "Access") visit(node.target);
-          visitSegments(node.segments);
-          return;
-        }
-        const classified = classifySegments(segments);
-        switch (classified.kind) {
-          case "route":
-            services.set(
-              classified.service,
-              new Set([...(services.get(classified.service) ?? []), classified.fact]),
-            );
-            reads.push({ kind: "route", service: classified.service, fact: classified.fact });
-            break;
-          case "named":
-            reads.push({ kind: "named", service: classified.service, member: classified.member });
-            break;
-          case "refused": {
-            const { kind: _, ...read } = classified;
-            reads.push({ kind: "unanalyzable", ...read });
-            // Tooling and events admit computed names for non-route facts. For route facts,
-            // a computed name takes precedence even at sites that ignore the other refusals.
-            if (read.refusal === "computed-service") {
-              if (read.fact !== undefined) refused = { refusal: read.refusal, fact: read.fact };
-            } else {
-              refused ??= read;
-            }
-            break;
+  visitReads(ast, {
+    path(head, segments) {
+      if (head !== "services") return;
+      const classified = classifySegments(segments);
+      switch (classified.kind) {
+        case "route":
+          services.set(
+            classified.service,
+            new Set([...(services.get(classified.service) ?? []), classified.fact]),
+          );
+          reads.push({ kind: "route", service: classified.service, fact: classified.fact });
+          break;
+        case "named":
+          reads.push({ kind: "named", service: classified.service, member: classified.member });
+          break;
+        case "refused": {
+          const { kind: _, ...read } = classified;
+          reads.push({ kind: "unanalyzable", ...read });
+          // Tooling and events admit computed names for non-route facts. For route facts,
+          // a computed name takes precedence even at sites that ignore the other refusals.
+          if (read.refusal === "computed-service") {
+            if (read.fact !== undefined) refused = { refusal: read.refusal, fact: read.fact };
+          } else {
+            refused ??= read;
           }
-          default:
-            classified satisfies never;
+          break;
         }
-        visitSegments(segments);
-        return;
+        default:
+          classified satisfies never;
       }
-      case "ArrayLiteral":
-        for (const element of node.elements) visit(element);
-        return;
-      case "ObjectLiteral":
-        for (const entry of node.entries) visit(entry.value);
-        return;
-      case "Conditional":
-        visit(node.test);
-        visit(node.consequent);
-        visit(node.alternate);
-        return;
-      case "Call":
-        for (const argument of node.args) visit(argument);
-        return;
-      default:
-        node satisfies never;
-    }
-  };
-  if ("whole" in ast) {
-    for (const segment of ast.segments)
-      if (segment.kind === "InterpolationSegment") visit(segment.expression);
-  } else visit(ast);
+    },
+  });
   return { services, reads, ...refused };
 };
 

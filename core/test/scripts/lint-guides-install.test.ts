@@ -76,7 +76,7 @@ const cases: readonly InstallCase[] = [
     name: "matches composer packages through Verify",
     prose: "lando composer create-project 'vendor/project' tmp-app '^14' --prefer-dist",
     exercise:
-      '<Verify command={`lando composer create-project vendor/project other-dir "^15"`} expect={{ exit: 0 }} />',
+      '<Verify command={`lando composer create-project vendor/project other-dir "^15"`} expectExit={0} />',
     keys: [],
   },
   {

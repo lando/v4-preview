@@ -1,10 +1,11 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, onTestFinished, test } from "bun:test";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { createRedactor } from "@lando/sdk/secrets";
-import { Logger } from "@lando/sdk/services";
+import { HostEnvironment, Logger } from "@lando/sdk/services";
 import { type Context, Effect, Layer } from "effect";
 import type { LoggerLayerOptions } from "../../src/logging/service";
 import * as LandoLogger from "../../src/logging/service";
+import { HostExecutionDefaults } from "../../src/services/host-execution-context.ts";
 
 const captureConsoleLog = async (run: () => Promise<void>): Promise<ReadonlyArray<string>> => {
   const lines: Array<string> = [];
@@ -301,4 +302,42 @@ describe("LandoLogger.layer logLevel and stderr", () => {
     expect(stderrText).not.toContain("super-secret-value");
     expect(stderrText.length).toBeGreaterThan(0);
   });
+});
+
+test("diagnostics mask captured secrets in messages and annotations", async () => {
+  const lines: string[] = [];
+  const ambient = "ambient-fixture-73915";
+  const previous = process.env.LANDO_TEST_DIAGNOSTIC_TOKEN;
+  onTestFinished(() => {
+    if (previous === undefined) Reflect.deleteProperty(process.env, "LANDO_TEST_DIAGNOSTIC_TOKEN");
+    else process.env.LANDO_TEST_DIAGNOSTIC_TOKEN = previous;
+  });
+  process.env.LANDO_TEST_DIAGNOSTIC_TOKEN = ambient;
+  const retained = "retained-fixture-81392";
+  const invocation = "invocation-fixture-49126";
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const logger = yield* Logger;
+      yield* logger.info(`first ${retained} ${ambient}`, { detail: retained });
+      yield* logger
+        .info(`second ${invocation} ${ambient}`, { detail: invocation })
+        .pipe(Effect.provideService(HostEnvironment, { DEPLOY_TOKEN: invocation }));
+    }).pipe(
+      Effect.provide(
+        LandoLogger.layer({ logLevel: "info", structured: true, writeLine: (line) => lines.push(line) }),
+      ),
+      Effect.provideService(RedactionService, makeRedactionService()),
+      Effect.provideService(HostExecutionDefaults, {
+        cwd: "/fixture",
+        platform: "linux",
+        env: { DEPLOY_TOKEN: retained },
+      }),
+    ),
+  );
+  expect(lines.map((line) => JSON.parse(line))).toMatchObject([
+    { message: "first [redacted] [redacted]", annotations: { detail: "[redacted]" } },
+    { message: "second [redacted] [redacted]", annotations: { detail: "[redacted]" } },
+  ]);
+  expect(lines.join("")).not.toContain(retained);
+  expect(lines.join("")).not.toContain(invocation);
 });

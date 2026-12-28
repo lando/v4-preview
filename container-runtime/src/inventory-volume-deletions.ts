@@ -14,6 +14,7 @@ import {
   type VolumeDeletionCandidate,
   matchesSharedCache,
   protectedSkip,
+  skippedSharedCache,
   skippedVolume,
   snapshotVolumeDeletion,
 } from "./teardown-volumes.ts";
@@ -188,7 +189,7 @@ export const planInventoryVolumeDeletions = Effect.fnUntraced(function* (input: 
         break;
       case "unverified":
         if (covered) break;
-        if (shared) skipped.push(skippedVolume(volume, "shared cache ownership could not be verified"));
+        if (shared) skipped.push(skippedSharedCache(volume, resource.providerId, observed.labels));
         else {
           const labels: Readonly<Record<string, string>> = observed.labels;
           if (labels[LANDO_DATA_ROOT_LABEL] !== undefined && labels[LANDO_DATA_ROOT_LABEL] !== dataRoot)

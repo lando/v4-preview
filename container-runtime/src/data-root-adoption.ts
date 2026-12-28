@@ -143,6 +143,7 @@ export const judgeLegacyDataRoot = Effect.fn("DataRootAdoption.judge")(function*
       )
         continue;
       const volumeInstance = labels[VOLUME_INSTANCE_LABEL];
+      if (!volumeInstance) continue;
       const witness = yield* input.volumeWitness?.(nativeName) ?? Effect.succeed(undefined);
       if (witness !== undefined && witness !== volumeInstance) continue;
       if (
@@ -155,11 +156,7 @@ export const judgeLegacyDataRoot = Effect.fn("DataRootAdoption.judge")(function*
         )
       )
         continue;
-      receipts.push({
-        ...receipt,
-        kind: "volume",
-        ...(volumeInstance === undefined ? {} : { volumeInstance }),
-      });
+      receipts.push({ ...receipt, kind: "volume", volumeInstance });
       verifiedVolumes.push(candidate);
       continue;
     }

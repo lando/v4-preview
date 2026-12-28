@@ -33,6 +33,7 @@ import {
   type EphemeralServiceTarget,
   EventService,
   type ExecChunk,
+  HostEnvironment,
   LandofileService,
   type ProviderError,
   RuntimeProviderRegistry,
@@ -1209,6 +1210,19 @@ describe("runAppEvent tooling-step kernel", () => {
     },
   );
 
+  test("masks invocation-only values in a failed event step's output", async () => {
+    const plan = withProjectEvents(eventPlan(), { "pre-start": [{ cmd: "fatal", silent: true }] });
+    const error = await Effect.runPromise(
+      Effect.flip(runAppEvent(plan, "pre-start")).pipe(
+        Effect.provide(eventRuntime([], [], new Set(["fatal"]))),
+        Effect.provideService(HostEnvironment, { DEPLOY_TOKEN: "secret-output" }),
+      ),
+    );
+    if (error._tag !== "LandofileEventStepFailedError") throw error;
+    expect(error.outputTail).not.toContain("secret-output");
+    expect(error.outputTail).toContain("[redacted]");
+  });
+
   test("redacts a secret straddling the output-tail cutoff while preserving failure identity", async () => {
     // Given
     const invocations: ToolingInvocation[] = [];
@@ -1546,7 +1560,7 @@ describe("hostEvents runtime", () => {
     expect(invocations).toEqual([]);
   });
 
-  test("redacts registered secrets when inspect fails instead of skipping", async () => {
+  test("redacts registered and invocation secrets when inspect fails instead of skipping", async () => {
     // Given
     const secret = "host-inspect-secret-1237";
     const invocations: ToolingInvocation[] = [];
@@ -1557,7 +1571,7 @@ describe("hostEvents runtime", () => {
           new ProviderInternalError({
             providerId: "test",
             operation: "inspect",
-            message: `inspect exploded: ${secret}`,
+            message: `inspect exploded: ${secret} and inspect-fixture-51833`,
             remediation:
               "Re-run the command after checking `test` logs for the `inspect` failure; if it persists, report the error with that operation name.",
           }),
@@ -1571,6 +1585,7 @@ describe("hostEvents runtime", () => {
           Effect.flatMap(RedactionService, (service) => service.registerValues([secret])),
           runAppEvent(plan, "post-start"),
         ).pipe(
+          Effect.provideService(HostEnvironment, { DEPLOY_TOKEN: "inspect-fixture-51833" }),
           Effect.provide(
             Layer.mergeAll(
               eventRuntime(invocations),
@@ -1593,6 +1608,7 @@ describe("hostEvents runtime", () => {
     expect(error.outputTail).toContain("inspect exploded");
     expect(error.outputTail).toContain("[redacted]");
     expect(error.outputTail).not.toContain(secret);
+    expect(error.outputTail).not.toContain("inspect-fixture-51833");
     expect(invocations).toHaveLength(0);
   });
 

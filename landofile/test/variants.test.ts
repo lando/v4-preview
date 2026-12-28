@@ -103,6 +103,28 @@ for (const lower of ["own", "include"]) {
   );
 }
 
+test.each(["include", "variant"])(
+  "an empty list clears service assignments across a %s boundary",
+  async (kind) => {
+    const base = { services: { web: { environment: ["A=1"], labels: ["A=1"], build: { args: ["A=1"] } } } };
+    const clear = { services: { web: { environment: [], labels: [], build: { args: [] } } } };
+    if (kind === "include") await write(emitLandofileYaml(base), "base.yml");
+    await write(
+      emitLandofileYaml({
+        name: "demo",
+        ...(kind === "include"
+          ? { includes: ["base.yml"], ...clear }
+          : { ...base, variants: [{ config: clear }] }),
+      }),
+    );
+    expect((await load()).document.services?.[ServiceName.make("web")]).toMatchObject({
+      environment: {},
+      labels: {},
+      build: { args: {} },
+    });
+  },
+);
+
 test("an override list still replaces and an inactive malformed list is not normalized", async () => {
   await write(`name: demo
 services:

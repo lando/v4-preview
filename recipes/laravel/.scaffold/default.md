@@ -47,8 +47,12 @@ lando npm run build
 `node_modules` lives in a volume private to the `node` service.
 
 `vendor` is part of your project directory, so your editor reads the same
-packages PHP does. With `--answer=worker=true`, the worker mounts that
-directory too and shares `vendor` with appserver.
+packages PHP does. With `--answer=worker=true`, the recipe adds a worker that
+runs `php artisan queue:work`. Its `from: appserver` setting shares the PHP
+build, environment, and project directory, including `vendor` and `.env`.
+Add extensions, packages, and environment variables to `appserver` once for both
+services.
+
 The worker uses `restart: unless-stopped`, so it comes back if it crashes later. Install Laravel before the first `lando start` when the worker is enabled. `lando create-project` starts `appserver` and the services it depends on, and leaves the worker down until that start. An exhausted healthcheck still fails start, even with this restart policy:
 
 ```sh

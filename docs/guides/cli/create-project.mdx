@@ -13,6 +13,8 @@ tags: [docs, cli, template, git]
 Run `lando create` without a template in a terminal to choose a bundled or reviewed Git template; Lando then asks for a new or empty folder. Run `lando create --add` to choose from the templates that support existing projects; Lando then asks which folder in your project to use. If you choose a reviewed Git template that you haven't already trusted, Lando prints a bounded summary of the planned files and asks you to choose **Cancel** (the default), **Approve once**, or **Approve and trust this revision** (the last isn't offered with `--add`).
 In a script, run `lando templates` to list available template IDs and pass one to `lando create`. The `USE` column says whether a bundled template starts a new project, adds to one you have, or does either. It shows `-` for a template from the reviewed index; run `lando templates:describe index:<name>` to find out.
 A plain ID such as `hugo` is a template bundled with Lando. An ID that starts with `index:`, such as `index:static-site`, is a reviewed Git template from Lando's index. If you mistype an ID, the error suggests a close match when there is one. Support for templates contributed by installed plugins is deferred.
+If a reviewed template takes more than a second to load, the terminal shows its index name. This also works after you choose a template in the picker. Machine-readable output stays unchanged.
+
 To use another index, set `sources.indexUrl` in global user configuration or pass `--index-url`, which takes precedence. Both accept credential-free HTTPS URLs. `lando templates` lists the index's Git templates alongside the bundled templates. It skips npm templates and recipe entries.
 For example, `lando create index:static-site my-site --dry-run` previews its files. Add `--yes` in a separate invocation for one-time approval, `--trust` to save trust for the exact source revision, or pass the digest from `--dry-run` to `--approve` to apply that exact plan.
 Approve once writes the files without saving approval. Approve and trust this revision saves the source revision for new projects at any destination. Use `lando templates:trust` to list saved approvals and `lando templates:trust --revoke <id>` to revoke one. Approvals saved by earlier releases are ignored.
@@ -24,6 +26,8 @@ add [Redis](../../../templates/redis/README.mdx) or [Mailpit](../../../templates
 or [start a Lando plugin](../../../templates/plugin/README.mdx) with its own tests and compiler.
 
 Lando reports whether it acquired a bundled, local, or Git template, including Git templates from the reviewed index. The acquisition events identify the source kind and time, and the final event records the outcome.
+
+If your integration supplies an event service, a failure in `pre-template-acquire` stops Lando before it loads the template. After a successful load, a blocking `post-template-acquire` failure stops the command before it writes project files. If loading fails or you cancel it, Lando reports the original error or cancellation even if the final notification also fails.
 
 Run `lando create ./starter my-site --dry-run` from the parent of a local template directory to preview the files Lando would write. You can do this before running `lando setup`. Choose a missing or empty destination. When you name a template but no destination, Lando uses `./<id>`, named by the template's `id`, for every kind of template; with `--name site` alone it uses `./site`. Pass `.` to use the current directory when it is empty. To put a template's files into a project that already has files, [use `--add`](#add-a-template-to-an-existing-project).
 
@@ -1007,13 +1011,17 @@ Replace `<plan-digest>` with the `result.approval.planDigest` value, which start
 
 Saved trust is for new projects only. To apply a Git or index template with `--add`, see [Add a Git template](#add-a-git-template).
 
-`lando templates:trust` lists each receipt with its source and the scope `new projects, any destination`. Approvals saved by earlier releases are ignored and left in place until the next trust grant rewrites the file. To inspect or revoke saved approvals (by full receipt ID, a unique prefix of at least 8 hex characters, or all at once), run:
+`lando templates:trust` lists each receipt with its source and the scope `new projects, any destination`. Approvals saved by earlier releases are ignored and left in place until the next trust grant rewrites the file. To inspect or revoke saved approvals (by full receipt ID, a unique prefix of at least 8 lowercase hex characters, or all at once), run:
 
 ```sh
-lando templates:trust
-lando templates:trust --revoke <receipt-id>
+lando templates:trust list
+lando templates:trust revoke <receipt-id>
 lando templates:trust --revoke-all
 ```
+
+If no approval matches, `lando templates:trust revoke <receipt-id>` reports an error. The original `--revoke <receipt-id>` flag still succeeds when the approval is already absent.
+
+For other saved permissions, run `lando plugin:trust list` or `lando app:trust list`.
 
 Without `--add`, Lando reports `TemplateTargetError` for a nonempty directory instead of overwriting files. A folder that holds only the leftovers of [an interrupted create](#if-a-create-is-interrupted) counts as empty.
 

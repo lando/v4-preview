@@ -16,9 +16,10 @@ import { isMysql } from "./lando3-defaults.ts";
 import { equal } from "./layer-delta-values.ts";
 import { LANDO3_DEFAULT_PORT, keptPort, lando3ReachedPort, numericPort } from "./lower-listen-port.ts";
 import { routedPorts, servedHttpPorts, sharedHttpPort, tcpListener } from "./lower-proxy.ts";
-import { type V4Wire, asList, mapping } from "./lowering-contract.ts";
+import { type V4Wire, asList } from "./lowering-contract.ts";
 import { type Report, list } from "./lowering-report.ts";
 import { withStartedBackend } from "./recipe-conflicts.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 
 type Tasks = Record<string, V4Wire | false>;
 

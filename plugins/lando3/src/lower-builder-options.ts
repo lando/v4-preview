@@ -15,10 +15,10 @@ import {
   asList,
   emptyPatch,
   isAppMountDisabled,
-  mapping,
   mergePatches,
 } from "./lowering-contract.ts";
 import { BUILDER_INTERNALS } from "./model.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 import { rewrittenServiceKey } from "./service-diagnostics.ts";
 
 /** Builders that ran `command` in a shell, and a list of them one after the other. */

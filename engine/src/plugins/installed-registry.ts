@@ -35,6 +35,7 @@ export interface InstalledPluginRegistryEntry {
 export type InstalledPluginRegistry = Readonly<Record<string, InstalledPluginRegistryEntry>>;
 
 export interface InstalledPluginRegistryFailure {
+  readonly wholeRegistry?: true;
   readonly pluginId: string;
   readonly pluginPath: string;
   readonly metadataPath: string;
@@ -71,7 +72,7 @@ export const inspectInstalledPluginRegistry = async (
   } catch (cause) {
     return {
       registry: {},
-      failures: [{ pluginId: "registry", pluginPath: pluginsRoot, metadataPath, cause }],
+      failures: [{ wholeRegistry: true, pluginId: "registry", pluginPath: pluginsRoot, metadataPath, cause }],
     };
   }
   const registry: Record<string, InstalledPluginRegistryEntry> = {};

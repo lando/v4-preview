@@ -17,7 +17,7 @@ import { STORE_LABEL, VOLUME_INSTANCE_LABEL } from "./labels.ts";
 import { NativeVolumeSchema, volumeCoordinationKey } from "./native-volume-identity.ts";
 import type { VolumeSelectorClass } from "./podman/volume-prune.ts";
 import { redactDetails, redactorFor } from "./redact.ts";
-import { hasSharedCacheOwnership } from "./volume-ownership.ts";
+import { hasSharedCacheOwnership, sharedCacheCreator } from "./volume-ownership.ts";
 import { removeExactVolume, teardownVolumeFailure, volumeRemovalHttpFailureOf } from "./volume-removal.ts";
 
 export interface TeardownVolumeRuntime {
@@ -168,6 +168,20 @@ export const skippedVolume = (volume: VolumeDeletion, reason: string): SkippedVo
   resource: volume.name,
   reason,
 });
+
+export const skippedSharedCache = (
+  volume: VolumeDeletion,
+  providerId: string,
+  labels: Readonly<Record<string, string>>,
+): SkippedVolume => {
+  const creator = labels[STORE_LABEL] === volume.name ? sharedCacheCreator(labels) : undefined;
+  if (creator !== undefined && creator !== providerId)
+    return skippedVolume(
+      volume,
+      `shared cache was created by provider ${creator}. Use that provider to purge it`,
+    );
+  return skippedVolume(volume, "shared cache ownership could not be verified");
+};
 
 /** The skip fields that keep a protecting failure's tag and remediation in machine output. */
 export const protectedSkip = (error: {

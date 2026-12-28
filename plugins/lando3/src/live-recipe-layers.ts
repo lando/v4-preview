@@ -19,7 +19,8 @@ import {
 import { fragmentDelta } from "./layer-delta.ts";
 import type { PlannedLayer } from "./layer-delta-replay.ts";
 import { sorted } from "./layer-delta-values.ts";
-import { type V4Wire, mapping } from "./lowering-contract.ts";
+import type { V4Wire } from "./lowering-contract.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 
 /** One target file's cumulative recipe, if any file so far names one, and cumulative user settings. */
 export interface LayerSettings {

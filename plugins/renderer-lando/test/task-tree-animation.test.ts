@@ -136,6 +136,7 @@ describe("TaskTreeAnimationController — task.detail is activity", () => {
     expect(calls.requestLive).toBe(0);
     jest.advanceTimersByTime(SPINNER_THRESHOLD_MS - 1);
     expect(viewModel.hasAnimatedAffordance()).toBe(false);
+    expect(calls.requestLive).toBe(0);
     jest.advanceTimersByTime(1);
     expect(viewModel.hasAnimatedAffordance()).toBe(true);
     expect(plainFrame(viewModel)).toContain("⠋ web service");

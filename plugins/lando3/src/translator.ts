@@ -3,6 +3,7 @@ import { ConfigTranslateError } from "@lando/sdk/errors";
 import {
   configTranslateOutputServices,
   decodeLandofileAuthoringLayer,
+  decodeLandofileSourceValue,
   isPlainRecord,
   landofileLayerRank,
   mergeLandofiles,
@@ -49,13 +50,14 @@ import { foldToTargetLayers, legacyPrefixViews } from "./effective-views.ts";
 import { emptySectionDiagnostics } from "./empty-sections.ts";
 import { establishedRecipe } from "./established-recipe.ts";
 import { settingsNow } from "./established-variants.ts";
-import { readAppFiles } from "./file-dialects.ts";
+import { type AppFile, readAppFiles } from "./file-dialects.ts";
 import { mergeLegacySources, mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { legacyReferenceDiagnostics } from "./legacy-references.ts";
 import { lowerAppNames } from "./lower-top-level.ts";
-import { mapping } from "./lowering-contract.ts";
 import { decodeLando3Landofile } from "./model.ts";
 import { type SourceMoves, withSourceLayouts } from "./output-layout.ts";
+import { phpExtensionReviews } from "./php-extension-review.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 import { recipeLayerOutputs } from "./recipe-layer-outputs.ts";
 import { type EstablishedLayer, lowerRecipeViews } from "./recipe-lowering.ts";
 import { recipePrefixFacts } from "./recipe-prefix-facts.ts";
@@ -72,12 +74,17 @@ const withoutAppName = (fragment: Readonly<Record<string, unknown>>): Readonly<R
   return rest;
 };
 
+type ConversionFiles = {
+  readonly sources: readonly Lando3Source[];
+  readonly fallback: ConfigTranslateSourceId;
+  readonly kept: readonly AppFile[];
+};
+
 /** Convert these files on top of the Lando 4 files below them. */
 const convertFiles = Effect.fnUntraced(function* (
   ports: Lando3TranslatorPorts,
   input: ConfigTranslateDocumentSetInput,
-  sources: readonly Lando3Source[],
-  fallback: ConfigTranslateSourceId,
+  { sources, fallback, kept }: ConversionFiles,
 ): Effect.fn.Return<
   { readonly result: ConfigTranslateResult; readonly moves: SourceMoves },
   ConfigTranslateError
@@ -169,6 +176,36 @@ const convertFiles = Effect.fnUntraced(function* (
   const outputServices = configTranslateOutputServices(input.currentLowerV4Fragments, outputs);
   const legacy = mergedToPlain(merged);
   const authoredServices = isPlainRecord(legacy) && isPlainRecord(legacy.services) ? legacy.services : {};
+  // Unlike lowering, the review also sees readable Lando 4 files above the ones being converted.
+  const convertedLayers = new Set(sources.map(({ layer }) => lando3TargetLayer(layer)));
+  const legacyLayers = new Set(kept.flatMap(({ dialect, layer }) => (dialect === "lando3" ? [layer] : [])));
+  const reviewLayers = [
+    ...input.currentLowerV4Fragments
+      .filter(({ layerId }) => !convertedLayers.has(layerId) && !legacyLayers.has(layerId))
+      .map(({ layerId, fragment }) => ({
+        layer: layerId,
+        fragment: mapping(decodeLandofileSourceValue(fragment)),
+      })),
+    ...planned.written,
+  ].sort((a, b) => landofileLayerRank(a.layer) - landofileLayerRank(b.layer));
+  const [onlyOutput] = outputs;
+  const extensionReviews = phpExtensionReviews({
+    phpExtensions: ports.serviceFacts.php?.phpExtensions,
+    merged,
+    layers: reviewLayers.map(({ fragment }) => fragment),
+    authored: authored.convertedServices,
+    recipeCandidates: lowered.phpCandidates,
+    legacyServices: authoredServices,
+    writableCanonical:
+      input.mode === "full" &&
+      outputs.length === 1 &&
+      reviewLayers.length === 1 &&
+      onlyOutput?.targetLayer === "canonical" &&
+      writable.has("canonical") &&
+      isPlainRecord(onlyOutput.fragment)
+        ? mapping(decodeLandofileSourceValue(onlyOutput.fragment))
+        : undefined,
+  });
   const recipeSource = occurrencesAt(merged, ["recipe"]).at(-1)?.sourceId ?? fallback;
   const expectations = [
     ...authored.expectations,
@@ -211,7 +248,10 @@ const convertFiles = Effect.fnUntraced(function* (
       ]),
     ),
   };
-  return { result: { outputs, diagnostics, deletions, expectations }, moves };
+  return {
+    result: { outputs, diagnostics: [...diagnostics, ...extensionReviews], deletions, expectations },
+    moves,
+  };
 });
 
 /** Lando 4's php type has no default version of its own. The recipes' default is the one Lando 4 suggests. */
@@ -254,7 +294,11 @@ export const makeLando3ConfigTranslator = (host: Lando3TranslatorPorts): ConfigT
       const [first] = convert;
       if (first === undefined) return { outputs: [], diagnostics: notes, deletions: [] };
       const sources = yield* Effect.forEach(convert, ({ document }) => parseSource(ports)(document));
-      const { result, moves } = yield* convertFiles(ports, input, sources, first.document.sourceId);
+      const { result, moves } = yield* convertFiles(ports, input, {
+        sources,
+        fallback: first.document.sourceId,
+        kept: files.filter((file) => !convert.includes(file)),
+      });
       const ranks = new Map(files.map(({ document }, index) => [document.sourceId, index]));
       return {
         ...result,

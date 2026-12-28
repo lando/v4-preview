@@ -998,6 +998,12 @@ A few rules keep warnings useful to scripts:
 Check the generated service, the local authoring kit, and the full authoring loop
 before you start replacing the example.
 
+If your integration provides an event service, an error from `pre-bun-self-exec`
+stops Lando before it starts Bun. A blocking `post-bun-self-exec` error can stop
+a successful build before Lando replaces `dist`, or stop publication after the
+tests pass. Check the event service before retrying. A notification failure
+after a registry publish cannot undo that publish.
+
 <Guide>
   <Scenario id="scaffold-bare" render>
     <Hidden reason="The scenario runner stores host data alongside the empty plugin directory">

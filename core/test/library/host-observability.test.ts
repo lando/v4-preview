@@ -13,7 +13,7 @@ import { makeLandoRuntime, openLandoRuntime } from "@lando/core";
 import { ProviderId } from "@lando/core/schema";
 import { RouterService, RuntimeProvider, RuntimeProviderRegistry } from "@lando/core/services";
 import { TestRuntimeProvider } from "@lando/core/testing";
-import { Logger as LandoLogger } from "@lando/sdk/services";
+import { EventService, HostEnvironment, Logger as LandoLogger } from "@lando/sdk/services";
 import { TestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import {
   Cause,
@@ -23,6 +23,7 @@ import {
   type LogLevel,
   Logger,
   Option,
+  Queue,
   References,
   Schema,
   Tracer,
@@ -277,4 +278,41 @@ describe("embedding-host observability", () => {
     expect(reports).toHaveLength(2);
     expect(reports.every(Cause.hasDies)).toBe(true);
   });
+});
+
+test("retained event delivery and history mask overrides inside and outside runtime.run", async () => {
+  const retained = "retained-credential-97431";
+  const caller = "caller-credential-94371";
+  const local = "local-credential-83472";
+  const { history, live } = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* openLandoRuntime({ bootstrap: "minimal" }).pipe(
+          Effect.provideService(HostEnvironment, { DEPLOY_TOKEN: retained }),
+        );
+        return yield* runtime
+          .run(
+            Effect.gen(function* () {
+              const events = yield* EventService;
+              const subscription = yield* events.subscribeWithHistory();
+              yield* events
+                .publish({
+                  _tag: "message.info",
+                  body: `deploy ${retained} ${caller} ${local}`,
+                  timestamp: "2026-10-30T00:00:00Z",
+                })
+                .pipe(Effect.provideService(HostEnvironment, { DEPLOY_TOKEN: local }));
+              return {
+                history: (yield* events.subscribeWithHistory()).history,
+                live: yield* Queue.clear(subscription.queue),
+              };
+            }),
+          )
+          .pipe(Effect.provideService(HostEnvironment, { DEPLOY_TOKEN: caller }));
+      }),
+    ),
+  );
+  const masked = expect.objectContaining({ body: "deploy [redacted] [redacted] [redacted]" });
+  expect(history).toContainEqual(masked);
+  expect(live).toContainEqual(masked);
 });
