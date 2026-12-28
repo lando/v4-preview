@@ -18,11 +18,13 @@ concurrency:
 
 jobs:
   container-helper:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    if: (github.event_name == 'schedule' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: ./.github/actions/setup-ci
         with:
@@ -53,7 +55,7 @@ jobs:
           job-index: ${{ strategy.job-index }}
 
   install-lifecycle-linux-x64:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    if: (github.event_name == 'schedule' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch')
     needs: [container-helper]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -85,3 +87,11 @@ jobs:
           path: ${{ runner.temp }}/install-lifecycle.json
           if-no-files-found: error
           retention-days: 14
+
+  report-failure:
+    needs: [container-helper, install-lifecycle-linux-x64]
+    if: ${{ !cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' }}
+    permissions: { actions: read, issues: write }
+    uses: ./.github/workflows/_report-failure.yml
+    with:
+      needs-json: ${{ toJSON(needs) }}

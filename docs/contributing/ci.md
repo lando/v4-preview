@@ -1359,9 +1359,11 @@ Isolate `LANDO_USER_CONF_ROOT`, `LANDO_USER_DATA_ROOT`, and `LANDO_USER_CACHE_RO
 
 ## Install, use, and uninstall on compatibility hosts
 
-The scheduled/manual `install-lifecycle` workflow runs one lifecycle on Ubuntu 24.04 (`linux-x64`). It accepts only `main`. macOS and Windows self-hosted runner coverage is deferred until those runners exist.
+The `install-lifecycle` workflow runs on Ubuntu 24.04 (`linux-x64`). Scheduled runs use `main`. To test a change before merging, dispatch the workflow from a branch of this repository. It does not run on pull requests. macOS and Windows self-hosted runner coverage is deferred until those runners exist.
 
 The scenario installs the current compiled payload outside the checkout through the real installer, checks checksum and installer ownership, runs setup, starts nginx, checks its HTTP response through `lando exec`, destroys the app, and runs `uninstall --yes --purge`. It verifies removal of the executable, install record, runtime directory, and Windows machine registration. Each run uploads its JSON evidence, including failures.
+
+A scheduled failure opens or updates the `install-lifecycle automation failure` issue with the run link. A passing scheduled run closes it unless a newer scheduled run has already failed. Manual runs provide the same evidence artifact but do not change the issue.
 
 Distribution signatures use an explicitly labeled test-only verifier fixture. This checks installer publication and ownership with real SHA256, not release-signature validity. Signature trust remains covered independently by installer tests.
 

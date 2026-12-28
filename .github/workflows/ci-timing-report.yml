@@ -35,3 +35,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: bun run scripts/ci-timing-report.ts
+
+  report-failure:
+    needs: [report]
+    if: ${{ !cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' }}
+    permissions: { actions: read, issues: write }
+    uses: ./.github/workflows/_report-failure.yml
+    with:
+      needs-json: ${{ toJSON(needs) }}
