@@ -1,0 +1,99 @@
+namespace acceptance
+
+fn hex(value: str, length: u64) -> bool {
+    if value.len() != length { return false }
+    for c in value.chars() {
+        if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { return false }
+    }
+    true
+}
+
+fn lease_from(line: str) -> Lease fails { Failure } {
+    let lease = std.json.decode<Lease>(line) ?? fail .Protocol
+    if lease.kind != "synthetic-pair-v1" || !hex(lease.endpoint, 32) || !hex(lease.run, 32) ||
+        lease.engine.len() != 36 || !hex(lease.engine.replace("-", ""), 32) ||
+        lease.engine.byte(8) != 45 || lease.engine.byte(13) != 45 || lease.engine.byte(18) != 45 ||
+        lease.engine.byte(23) != 45 || !hex(lease.image_id, 64) || lease.endpoint == lease.run { fail .Refused }
+    lease
+}
+
+fn digest() -> str {
+    "sha256:383395b794dffa5b53012a212365d40c8e37109a626ca30d6151c8348d380b5f"
+}
+
+fn image() -> str { "golang:1.23.12-alpine@${digest()}" }
+
+fn name(lease: Lease) -> str { "lando-proof-${lease.run}--web" }
+
+fn labels(lease: Lease) -> Map<str, str> {
+    let result = Map.new<str, str>()
+    result.insert("dev.lando.app", "proof-${lease.run}")
+    result.insert("dev.lando.app-root", "/synthetic/${lease.run}")
+    result.insert("dev.lando.service", "web")
+    result.insert("dev.lando.provider", "docker")
+    result.insert("dev.lando.acceptance", lease.endpoint.clone())
+    result
+}
+
+@derive(std.Json)
+struct Limits {
+    NetworkMode: str
+    IpcMode: str
+    Privileged: bool
+    ReadonlyRootfs: bool
+    CapDrop: Vec<str>
+    SecurityOpt: Vec<str>
+    PidsLimit: i64
+}
+
+@derive(std.Json)
+struct Create {
+    Image: str
+    User: str
+    Entrypoint: Vec<str>
+    Cmd: Vec<str>
+    Labels: Map<str, str>
+    HostConfig: Limits
+}
+
+fn create_body(lease: Lease) -> Create {
+    Create {
+        Image: image(), User: "65534:65534", Entrypoint: ["/bin/sleep"], Cmd: ["30"], Labels: labels(lease),
+        HostConfig: Limits {
+            NetworkMode: "none", IpcMode: "private", Privileged: false, ReadonlyRootfs: true, CapDrop: ["ALL"],
+            SecurityOpt: ["no-new-privileges"], PidsLimit: 16,
+        },
+    }
+}
+
+@derive(std.Json)
+struct Facts { ID: str, OSType: str, SecurityOptions: Vec<str> }
+
+fn confirm_engine(lease: Lease) needs { std.sys.Stdio } fails { Failure } {
+    let value = get(lease, "/info")?
+    let facts = std.json.decode<Facts>(std.json.encode(value)) ?? fail .Refused
+    if facts.ID != lease.engine || facts.OSType != "linux" { fail .Replaced }
+    for option in facts.SecurityOptions { if option == "name=rootless" { return } }
+    fail .Refused
+}
+
+@derive(std.Json)
+struct ImageConfig { Volumes: std.json.Value = std.json.Value.Null }
+@derive(std.Json)
+struct Image { Id: str, Config: ImageConfig, Os: str, Architecture: str, RepoDigests: Vec<str> }
+
+fn preflight(lease: Lease) needs { std.sys.Stdio } fails { Failure } {
+    confirm_engine(lease)?
+    let rows = get(lease, "/containers/json?all=true")?
+    if std.json.encode(rows) != "[]" { fail .Occupied }
+    // This closed reference contains only two reserved characters.
+    let encoded = image().replace(":", "%3A").replace("@", "%40")
+    let raw = get(lease, "/images/$encoded/json")?
+    let info = std.json.decode<Image>(std.json.encode(raw)) ?? fail .Image
+    if info.Os != "linux" || info.Architecture != "amd64" || info.Id != "sha256:${lease.image_id}" ||
+        !(info.Config.Volumes is .Null) { fail .Image }
+    for ref in info.RepoDigests {
+        if ref == "golang@${digest()}" { return }
+    }
+    fail .Image
+}

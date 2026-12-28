@@ -1,0 +1,5 @@
+Package {
+    name: "acceptance"
+    entry: "acceptance.main"
+    caps: [.Stdio]
+}
