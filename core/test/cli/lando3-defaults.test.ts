@@ -1301,6 +1301,22 @@ test("reports the mail settings lost when a removed sender is defined again", as
   );
 });
 
+test("reports the setting replaced by a same-named route filter with a different header", async () => {
+  const proxy = (header: string) =>
+    `proxy: {web: [{hostname: demo.example.test, middlewares: [{name: branding, key: headers.customrequestheaders.${header}, value: enabled}]}]}\n`;
+  const below = await convert({
+    [ONE]: `name: app\nservices: {web: {type: "node:22", port: 80}}\n${proxy("X-One")}`,
+  });
+  const next = await convert({ [LOCAL]: proxy("X-Two") }, below.outputs);
+  expect(next.diagnostics).toContainEqual(
+    expect.objectContaining({
+      kind: "needs-review",
+      keyPath: ["proxy", "web"],
+      message: expect.stringMatching(/services\.web\.routes.*X-One.*X-Two/u),
+    }),
+  );
+});
+
 test("a later command of a MEAN app without Node.js says that nothing installs its packages", async () => {
   const below = await convert({
     [ONE]: "name: app\nrecipe: mean\nservices: {appserver: {type: php:8.4}}\n",

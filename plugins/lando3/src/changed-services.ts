@@ -255,6 +255,28 @@ export const followChangedServices = (
     if (isMergeDirective(routed[name])) continue;
     const [before, own] = [asList(routesBelow[name]), asList(routed[name])];
     if (effective(name) === undefined && !isRemoved(name) && !app.isRemovedBelow(name)) continue;
+    for (const route of own.map(mapping)) {
+      for (const earlier of before.map(mapping)) {
+        if (
+          earlier.hostname !== route.hostname ||
+          earlier.pathPrefix !== route.pathPrefix ||
+          (earlier.scheme ?? "both") !== (route.scheme ?? "both")
+        )
+          continue;
+        for (const filter of asList(route.filters).map(mapping)) {
+          const held = asList(earlier.filters)
+            .map(mapping)
+            .find(({ name }) => name === filter.name);
+          if (held === undefined || (held.kind === filter.kind && held.header === filter.header)) continue;
+          report(
+            "needs-review",
+            ["proxy", name],
+            `In services.${name}.routes for ${route.hostname}, this filter replaces the earlier ${held.header} filter with ${filter.header} because both are named ${filter.name}.`,
+            "Give the filters different names in the converted files if both headers should stay.",
+          );
+        }
+      }
+    }
     const kept = usable(name, [...before.filter((route) => !isTakenBack(name, route)), ...own]);
     const all = [...before, ...own];
     if (kept.length !== all.length) {
