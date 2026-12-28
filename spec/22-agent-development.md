@@ -146,7 +146,7 @@ Contract rules:
 - **Path containment & data seeding:** `--path <dir>` MUST target a new/empty directory (or an existing git worktree under `--adopt`), MUST NOT lie inside `.git/`, and MUST NOT overwrite unrelated files. `--seed-data` delegates catalog SQL stores to logical `db:seed --from-path` (requiring the source app running) and uses `DataMover` volume transfer for non-SQL stores; `--from-checkpoint <id>` uses §10.11.3 cross-owner seed admission on fresh worktree stores.
 - **Library & MCP surface:** Exposed on the apps-level runtime API (`runtime.worktrees.{create,list,destroy}`, §16.3) rather than on a single `App` handle, because creating a worktree provisions a distinct app. `app:worktree:list` is default-allowed in MCP; `create` and `destroy` are excluded from sandbox MCP bridges and require explicit allowance on host MCP.
 
-The bundled [Workspaces plugin](./workspaces-plugin.md) places these environments locally or on trusted machines over SSH. It needs the worktree operations through the SDK, not just the embedding API.
+Core [Workspaces](./workspaces.md) (`apps:workspace:*`) composes these worktree operations directly in `@lando/engine` to place worktree apps locally or on trusted machines over SSH with resource budgets, per-container ceilings, Git transfer, and recovery.
 
 ### 24.9 Pre-trusted verification browser contract
 

@@ -31,8 +31,6 @@ CLI discovery precedence, from earliest to latest, is bundled plugins, system pl
 
 App-local plugins are trusted host code and do not receive a separate execution prompt. Landofile `plugins:`/`pluginDirs:` do not exist yet: neither key is modeled, nothing installs into an app-scoped store, and `.lando.lock.yml` records includes only (§7.7.4).
 
-The [Workspaces commands](./workspaces-plugin.md) cross a machine trust boundary. Only the bundled owner may serve their canonical ids. Resolve them without app-local discovery and reject a replacement before importing it, including for help and MCP. Disabling the bundled plugin leaves those ids unavailable.
-
 An explicit source on a top-level native scratch fork selects the source app's local registry under the same policy as invoking a command inside that app (§21.4.1). The caller's app-local registry does not participate, even if the source is refused. This neither grants install trust nor authorizes retargeting a retained runtime.
 
 Library runtimes discover nothing by default and independently opt into bundled, system, user, and app sources (§16.4). Enabling all four produces CLI-equivalent discovery.
@@ -93,7 +91,7 @@ The manifest is an Effect Schema validated before module import. The SDK publish
 
 Contribution entries use schema-defined identity plus a contained `module` path where code is required. They MAY carry `deprecated`; loading registers notices and use emits `deprecation-used` under §18. Entry-specific fields include provider `defaultFor`; service-type `base`, `extends`, `schema`, `creds`, `artifacts`, `tooling`, and `features`; global-service `enabledByDefault`, `requires`, `conflicts`, `summary`, and `commands`; command `id`, `summary`, `hidden`, `aliases`, `topLevelAlias`, `mcpAllowed`, `templateStepAllowed`, and `deprecated`; panel `id`, `slot`, and `watch`; translator `inputKinds`, `detects`, `refreshable`, and `optionsSchema`; init-source `summary`; remote-source `capabilities`; template `extensions` and `capabilities`; doctor-check `summary` and `tags`; secret-store `schemes`; and subscriber `id`, `selectors`, `priority`, `abortOnError`, and `configKey`.
 
-Command ids MUST be canonical and namespaced. Command descriptors carry no `namespace` field: the `id` prefix is the namespace, and the executable module's `namespace` MUST equal it. Plugins MUST NOT contribute under `plugin:`, `global:`, `scratch:`, or the reserved `meta:plugin:*`, `meta:global:*`, and `apps:scratch:*` namespaces; manifest validation rejects such ids, and plugin aliases MUST NOT claim a registered command topic. Namespaced aliases use `aliases`; bare aliases require `topLevelAlias` and follow §8.1.2 collision rules.
+Command ids MUST be canonical and namespaced. Command descriptors carry no `namespace` field: the `id` prefix is the namespace, and the executable module's `namespace` MUST equal it. Plugins MUST NOT contribute under `plugin:`, `global:`, `scratch:`, `workspace:`, or the reserved `meta:plugin:*`, `meta:global:*`, `apps:scratch:*`, and `apps:workspace:*` namespaces; manifest validation rejects such ids, and plugin aliases MUST NOT claim a registered command topic. Namespaced aliases use `aliases`; bare aliases require `topLevelAlias` and follow §8.1.2 collision rules.
 
 ### 9.5 Contribution surfaces
 
