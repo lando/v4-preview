@@ -1,14 +1,61 @@
 import { describe, expect, test } from "bun:test";
 import {
+  annotateFailureContext,
+  annotateFailureRole,
+  annotateWorkspaceReceipt,
   encodeCommandResult,
   failureOutcomeFromCause,
+  identityRedactor,
   internalErrorRemediation,
 } from "@lando/sdk/command-result";
-import { CommandResultEnvelope } from "@lando/sdk/schema";
+import { CommandResultEnvelope, type WorkspaceReceipt } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Cause, Effect, Schema } from "effect";
 
 describe("command failure projection", () => {
+  test("publishes the primary workspace receipt alongside existing context and rollback diagnostics", () => {
+    const receipt = {
+      requestId: "request-1",
+      workspaceId: "workspace-1",
+      method: "start",
+      delivery: "unfinished",
+      next: [],
+    } satisfies WorkspaceReceipt;
+    const primary = Object.freeze({
+      _tag: "ServiceStartError",
+      message: "start failed",
+      remediation: "Retry start.",
+      context: Object.freeze({ service: "app" }),
+    });
+    const rollback = { _tag: "ServiceStopError", message: "stop failed", remediation: "Retry stop." };
+    const flat = { steps: ["resolve"] };
+    const cause = annotateWorkspaceReceipt(
+      annotateFailureContext(
+        Cause.combine(annotateFailureRole(Cause.fail(rollback), "rollback"), Cause.fail(primary)),
+        flat,
+      ),
+      receipt,
+    );
+    const outcome = failureOutcomeFromCause(cause);
+    const line = Effect.runSync(
+      encodeCommandResult({
+        command: "apps:workspace:start",
+        resultSchema: Schema.Void,
+        outcome,
+        redactor: identityRedactor,
+      }),
+    );
+    const envelope = Schema.decodeUnknownSync(CommandResultEnvelope)(JSON.parse(line));
+    expect(envelope.error).toEqual({
+      ...primary,
+      context: { service: "app", ...flat, receipt },
+      additionalErrors: [{ ...rollback, role: "rollback" }],
+    });
+    expect(outcome.workspaceReceipt).toEqual(receipt);
+    expect(outcome.failureContext).toEqual(flat);
+    expect(outcome.error).toBe(primary);
+  });
+
   test.each([
     { name: "empty", additionalErrors: [] },
     {

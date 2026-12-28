@@ -634,6 +634,7 @@
       "SchemaDeclarationInputAnnotationId",
       "annotateFailureContext",
       "annotateFailureRole",
+      "annotateWorkspaceReceipt",
       "boundedDiagnosticSummary",
       "buildCommandResultEnvelope",
       "causePublishRefusal",
