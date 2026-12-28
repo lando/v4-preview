@@ -1319,6 +1319,7 @@ test("ignores top-level path and command over an established raw Compose service
     expect(next.diagnostics).toContainEqual(
       expect.objectContaining({ kind: "dropped", keyPath: ["services", "one", key] }),
     );
+  expect(next.diagnostics.filter(({ keyPath }) => keyPath.join(".") === "services.one.services")).toEqual([]);
 });
 
 test("drops an unused webroot from a layer over a legacy Compose service", async () => {

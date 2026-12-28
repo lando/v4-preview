@@ -355,6 +355,8 @@ const serviceAst = (value: Readonly<Record<string, unknown>>): SchemaAST.AST => 
 const mayRead = ({ api = 3, type }: Readonly<Record<string, unknown>>, key: string): boolean => {
   // Lando 3 handed an `l337` service to Compose whole.
   if (api === 4) return type === "l337";
+  // Without a type, it can change a Compose service from an earlier file.
+  if (api === 3 && type === undefined && key === "services") return true;
   // Only a plugin knows what its own type reads.
   return api === 3 && (BUILDER_INTERNALS.has(key) || (typeof type === "string" && !isLando3Builder(type)));
 };
