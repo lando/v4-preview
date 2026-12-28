@@ -43,22 +43,32 @@ export const resolvePluginManifests = Effect.fnUntraced(function* (input: Manife
       });
     }
     const plugins: PluginManifestEntry[] = [];
-    for (const entry of Object.values(inspection.registry)) {
-      if (disabled.has(entry.name)) {
-        matchedDisables.add(entry.name);
-        continue;
-      }
-      const result = yield* Effect.result(
+    const load = (path: string) =>
+      Effect.result(
         Effect.tryPromise({
           try: async () => {
             // Pin the package used to read the manifest and later import its implementation.
-            const packageRoot = await pinPluginPackageRoot(entry.path);
+            const packageRoot = await pinPluginPackageRoot(path);
             const manifest = await loadInstalledPluginManifest(packageRoot);
             return { manifest, source: directory.source, packageRoot };
           },
           catch: (cause) => cause,
         }),
       );
+    for (const [key, entry] of Object.entries(inspection.registry)) {
+      if (disabled.has(entry.name)) {
+        matchedDisables.add(entry.name);
+        continue;
+      }
+      let result = yield* load(entry.path);
+      if (result._tag === "Failure") {
+        const latest = yield* Effect.promise(() => inspectInstalledPluginRegistry(directory.path));
+        if (!latest.failures.some((failure) => failure.wholeRegistry || failure.pluginId === key)) {
+          const current = Object.hasOwn(latest.registry, key) ? latest.registry[key] : undefined;
+          if (current === undefined) continue;
+          if (current.path !== entry.path) result = yield* load(current.path);
+        }
+      }
       if (result._tag === "Success") plugins.push(result.success);
       else
         diagnostics.push({
