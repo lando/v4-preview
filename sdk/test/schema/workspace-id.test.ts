@@ -17,7 +17,7 @@ describe.each([
   [
     "WorkspaceInfo",
     WorkspaceInfo,
-    (workspaceId: string) => ({
+    (workspaceId: string): WorkspaceInfo => ({
       workspaceId,
       name: "NUL",
       project: "client.project",
@@ -31,7 +31,7 @@ describe.each([
   [
     "WorkspaceReceipt",
     WorkspaceReceipt,
-    (workspaceId: string) => ({
+    (workspaceId: string): WorkspaceReceipt => ({
       workspaceId,
       requestId: "req.create",
       method: "create",
@@ -39,11 +39,11 @@ describe.each([
       next: [],
     }),
   ],
-  ["WorkspaceStatus", WorkspaceStatus, (workspaceId: string) => ({ workspaceId, next: [] })],
+  ["WorkspaceStatus", WorkspaceStatus, (workspaceId: string): WorkspaceStatus => ({ workspaceId, next: [] })],
   [
     "WorkspaceAction",
     WorkspaceAction,
-    (workspaceId: string) => ({
+    (workspaceId: string): WorkspaceAction => ({
       kind: "inspect",
       id: "apps:workspace:status",
       args: { workspace: workspaceId },
