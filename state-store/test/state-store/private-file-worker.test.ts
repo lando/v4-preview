@@ -111,7 +111,7 @@ describe("private-file ACL worker lifecycle", () => {
     }
   });
 
-  test("presents the environment token as the first connection line", async () => {
+  test("presents the environment token inside the single request line", async () => {
     const spawn = makeRecordingWorkerSpawn();
     let childEnv: Readonly<Record<string, string | undefined>> | undefined;
     const worker = makePrivateFileAccessWorker({
@@ -132,14 +132,19 @@ describe("private-file ACL worker lifecycle", () => {
       await worker.close();
     }
   });
-  test("delivers sequential requests over one established connection", async () => {
+  test("delivers sequential requests over one connection each", async () => {
     const spawn = makeRecordingWorkerSpawn();
     const worker = makeWorker(spawn);
     try {
       await worker.enforce("D:\\tmp\\first.json");
       await worker.verify("D:\\tmp\\second.json");
+      // One worker process and listener, but a fresh connection per
+      // operation, each presenting the same per-worker token in its
+      // single request line: no connection ever carries a second line.
       expect(spawn.spawnCount()).toBe(1);
-      expect(spawn.tokens).toHaveLength(1);
+      expect(spawn.connectionCount()).toBe(2);
+      expect(spawn.tokens).toHaveLength(2);
+      expect(spawn.tokens[0]).toBe(spawn.tokens[1]);
       expect(spawn.requests).toEqual([
         { id: "1", operation: "enforce", path: "D:\\tmp\\first.json" },
         { id: "2", operation: "verify", path: "D:\\tmp\\second.json" },

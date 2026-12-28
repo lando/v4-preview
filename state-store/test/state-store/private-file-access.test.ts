@@ -68,8 +68,12 @@ describe("owner-only private file access", () => {
     // on itself, never its standard handles: on Windows x64, PowerShell 5.1
     // reached ReadLine on a stdin pipe the request bytes never arrived on
     // after the parent consumed its own stdin (PR #4295), while stdout
-    // wiring worked, so only the port announcement uses stdout. The first
-    // connection line must present the per-worker environment token.
+    // wiring worked, so only the port announcement uses stdout. Each
+    // operation gets its own connection whose single JSON line presents
+    // the per-worker environment token alongside the request, so no
+    // connection ever asks StreamReader for a second line (round 17:
+    // the token line returned, the request line on the same connection
+    // never did, even in one socket write).
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain(
       "[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)",
     );
@@ -77,17 +81,19 @@ describe("owner-only private file access", () => {
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("[Console]::OpenStandardOutput()");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("$workerWriter.AutoFlush = $true");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[Console]::OpenStandardInput()");
-    // Request lines are read through a StreamReader, the reader native
-    // Windows tests prove across sequential operations. A raw-chunk reader
-    // tried for the guide hang enforced successfully and then failed every
-    // subsequent verify on native Windows in both pending-state forms
-    // (PR #4295 rounds 15-16), so it must not come back; the guide hang is
-    // addressed parent-side by piggybacking the first request on the token
-    // write instead of a second pre-accept write that never arrived.
+    // The request line is read through a StreamReader, the reader native
+    // Windows tests prove. A raw-chunk reader tried for the guide hang
+    // enforced successfully and then failed every subsequent verify on
+    // native Windows in both pending-state forms (PR #4295 rounds
+    // 15-16), so it must not come back; one connection per operation is
+    // what removes the second-ReadLine dependency instead. The accept
+    // loop polls the parent pid so a listening worker never orphans.
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("[IO.StreamReader]::new($workerStream");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("$workerReader.ReadLine()");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("Read-WorkerLine");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[IO.MemoryStream]");
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("BeginAcceptTcpClient");
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("$env:LANDO_PRIVATE_FILE_WORKER_PARENT_PID");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[Console]::In");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[Console]::Out");
   });
@@ -118,9 +124,15 @@ describe("owner-only private file access", () => {
     );
 
     // Then only the worker's built-in module path is used, without changing
-    // the parent; the only addition is the per-worker protocol token
+    // the parent; the only additions are the per-worker protocol token and
+    // the parent pid the accept loop polls
     expect(childEnv?.LANDO_PRIVATE_FILE_WORKER_TOKEN).toMatch(/^[0-9a-f]{64}$/u);
-    const { LANDO_PRIVATE_FILE_WORKER_TOKEN: _token, ...restEnv } = childEnv ?? {};
+    expect(childEnv?.LANDO_PRIVATE_FILE_WORKER_PARENT_PID).toBe(String(process.pid));
+    const {
+      LANDO_PRIVATE_FILE_WORKER_TOKEN: _token,
+      LANDO_PRIVATE_FILE_WORKER_PARENT_PID: _parentPid,
+      ...restEnv
+    } = childEnv ?? {};
     expect(restEnv).toEqual({
       SystemRoot: "D:\\Windows",
       LANDO_TEST_MARKER: "retained",
@@ -174,7 +186,11 @@ describe("owner-only private file access", () => {
 
     // The parent module path is retained; the only addition is the token
     expect(childEnv?.LANDO_PRIVATE_FILE_WORKER_TOKEN).toMatch(/^[0-9a-f]{64}$/u);
-    const { LANDO_PRIVATE_FILE_WORKER_TOKEN: _token, ...restEnv } = childEnv ?? {};
+    const {
+      LANDO_PRIVATE_FILE_WORKER_TOKEN: _token,
+      LANDO_PRIVATE_FILE_WORKER_PARENT_PID: _parentPid,
+      ...restEnv
+    } = childEnv ?? {};
     expect(restEnv).toEqual(env);
   });
 
