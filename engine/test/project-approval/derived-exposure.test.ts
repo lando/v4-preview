@@ -228,7 +228,7 @@ const WORKER = `  worker:
 `;
 
 test.each([
-  ["cap_add", "    cap_add: [NET_BIND_SERVICE]\n"],
+  ["cap_add", "    cap_add: [NET_ADMIN]\n"],
   ["cap_add with a limit", "    cap_add: [ALL]\n    cap_drop: [SYS_ADMIN]\n"],
   ["logging", "    logging: { driver: syslog, options: { syslog-address: 'udp://192.0.2.1' } }\n"],
   ["a seccomp profile", "    security_opt: ['seccomp:./profile.json']\n"],
@@ -558,6 +558,7 @@ secrets:
 test("nothing asks about settings that keep a container apart, or leave it as it was", async () => {
   const { plan, review, lint, recorded } = await app(
     SECURED(`    cap_drop: [ALL]
+    cap_add: [CHOWN, cap_setuid, CAP_NET_BIND_SERVICE]
     security_opt: ["no-new-privileges:true"]
     read_only: true
     sysctls: { net.core.somaxconn: 1024 }
@@ -585,6 +586,71 @@ test("added powers are asked about together with the limit on them", async () =>
 
   const loosened = await limited("SYS_PTRACE");
   expect(await loosened.review(loosened.plan.services)).toEqual(["services.web.cap_add"]);
+});
+
+test("a config file that a service type mounts asks once a link leads it out of the project", async () => {
+  const config = join(temp, "project/php.ini");
+  await Bun.write(config, "memory_limit = 1G\n");
+  await Bun.write(join(temp, "outside/php.ini"), "secret\n");
+  const { plan, review } = await app(
+    "  web:\n    type: php:8.4\n    via: cli\n    configFiles:\n      php: php.ini\n",
+  );
+  expect(Object.values(plan.services).flatMap(({ mounts }) => mounts)).toContainEqual(
+    expect.objectContaining({ source: config, origin: "service" }),
+  );
+  expect(await review(plan.services)).toEqual([]);
+
+  await rm(config);
+  await symlink(join(temp, "outside/php.ini"), config);
+  expect(await review(plan.services)).toEqual(["services.web.mounts"]);
+});
+
+const MOUNT = (readOnly: boolean) =>
+  `    mounts:\n      - { source: ../outside, target: /outside, readOnly: ${readOnly} }\n`;
+const GPUS = (count: number) =>
+  `    deploy: { resources: { reservations: { devices: [${Array.from({ length: count }, (_, at) => `{ capabilities: [gpu], device_ids: ["${at}"] }`).join(", ")}] } } }\n`;
+const TOKEN = (services: string) => `    secrets: [token]
+${services}secrets:
+  token:
+    file: ../outside/token
+`;
+
+test.each([
+  [
+    "a capability",
+    "    cap_add: [SYS_PTRACE, NET_ADMIN]\n    cap_drop: [CHOWN]\n",
+    "    cap_add: [cap_net_admin, CHOWN]\n",
+  ],
+  [
+    "a device",
+    "    devices: [/dev/null:/dev/one, /dev/zero:/dev/two]\n",
+    "    devices: [/dev/zero:/dev/two]\n",
+  ],
+  ["a reserved device", GPUS(2), GPUS(1)],
+  [
+    "a loosened limit",
+    '    security_opt: ["label=disable", "no-new-privileges", "seccomp=unconfined"]\n',
+    '    security_opt: ["seccomp=unconfined"]\n',
+  ],
+  ["the right to change a mount", MOUNT(false), MOUNT(true)],
+  [
+    "one of the services that get a secret",
+    TOKEN("  api: { type: compose, image: alpine:3.22, command: sleep 1, secrets: [token] }\n"),
+    TOKEN(""),
+  ],
+])("a project that gives up %s asks nothing, and asks to get it back", async (_label, more, less) => {
+  await Bun.write(join(temp, "outside/token"), "a token");
+  const store = makeTestStateStore().service;
+  const all = await app(SECURED(more), landofile, store);
+  expect(await all.review(all.plan.services)).toHaveLength(1);
+  await all.trust();
+  const reduced = await app(SECURED(less), landofile, store);
+  expect(await reduced.review(reduced.plan.services)).toEqual([]);
+
+  const other = makeTestStateStore().service;
+  await (await app(SECURED(less), landofile, other)).trust();
+  const extended = await app(SECURED(more), landofile, other);
+  expect(await extended.review(extended.plan.services)).toHaveLength(1);
 });
 
 test("an edit of a seccomp profile asks again, and a new layout does not", async () => {

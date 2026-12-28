@@ -270,10 +270,76 @@ const decodeEnvFile = Schema.decodeUnknownResult(ServiceConfig.fields.env_file);
 
 const nonEmptyList = (value: unknown) => !Array.isArray(value) || value.length > 0;
 
+/** What both Docker and Podman give a container that asks for nothing. */
+const DEFAULT_CAPABILITIES: ReadonlySet<string> = new Set([
+  "CHOWN",
+  "DAC_OVERRIDE",
+  "FOWNER",
+  "FSETID",
+  "KILL",
+  "NET_BIND_SERVICE",
+  "SETFCAP",
+  "SETGID",
+  "SETPCAP",
+  "SETUID",
+  "SYS_CHROOT",
+]);
+
+/** What `ALL` stands for beside those, as of Linux 5.9. */
+const OTHER_CAPABILITIES = [
+  "AUDIT_CONTROL",
+  "AUDIT_READ",
+  "AUDIT_WRITE",
+  "BLOCK_SUSPEND",
+  "BPF",
+  "CHECKPOINT_RESTORE",
+  "DAC_READ_SEARCH",
+  "IPC_LOCK",
+  "IPC_OWNER",
+  "LEASE",
+  "LINUX_IMMUTABLE",
+  "MAC_ADMIN",
+  "MAC_OVERRIDE",
+  "MKNOD",
+  "NET_ADMIN",
+  "NET_BROADCAST",
+  "NET_RAW",
+  "PERFMON",
+  "SYS_ADMIN",
+  "SYS_BOOT",
+  "SYS_MODULE",
+  "SYS_NICE",
+  "SYS_PACCT",
+  "SYS_PTRACE",
+  "SYS_RAWIO",
+  "SYS_RESOURCE",
+  "SYS_TIME",
+  "SYS_TTY_CONFIG",
+  "SYSLOG",
+  "WAKE_ALARM",
+] as const;
+
+/** The capabilities in a list, however the project spells them. */
+const capabilityNames = (value: unknown): readonly string[] => [
+  ...new Set(list(value).map((name) => String(name).toUpperCase().replace(/^CAP_/u, ""))),
+];
+
+/** The capabilities in a list that a container doesn't have without asking. */
+const extraCapabilities = (value: unknown): readonly string[] =>
+  capabilityNames(value).filter((name) => !DEFAULT_CAPABILITIES.has(name));
+
+/** `extraCapabilities` of `added`, with each one that `ALL` still gives after `dropped`. */
+export const grantedCapabilities = (added: unknown, dropped: unknown): readonly string[] => {
+  const names = extraCapabilities(added);
+  if (!names.includes("ALL")) return names;
+  const without = new Set(capabilityNames(dropped));
+  return [...new Set([...names, ...OTHER_CAPABILITIES.filter((name) => !without.has(name))])];
+};
+
 const NO_NEW_PRIVILEGES = /^no-new-privileges(?:[:=]true)?$/u;
 
 /** Whether an entry does anything but keep the service's processes from gaining privileges. */
-const mayLoosen = (option: string) => !NO_NEW_PRIVILEGES.test(option);
+export const mayLoosen = (option: unknown) => typeof option !== "string" || !NO_NEW_PRIVILEGES.test(option);
 
 /** Drivers that keep the output where Lando's own logs are read from, or drop it. */
 const LOCAL_LOG_DRIVERS: ReadonlySet<string> = new Set([
@@ -451,7 +517,7 @@ const reviewSecurity =
   <A>(
     decode: (value: unknown, options: typeof strict) => Result.Result<A, unknown>,
     loosens: (value: A) => boolean,
-    limit?: keyof ServiceConfig,
+    limit: (value: A) => keyof ServiceConfig | undefined = () => undefined,
   ) =>
   ({ document, name, path, value, report }: ServiceSetting) => {
     const decoded = decode(value, strict);
@@ -460,7 +526,8 @@ const reviewSecurity =
       return;
     }
     if (decoded.success === undefined || !loosens(decoded.success)) return;
-    const limitPath = limit === undefined ? undefined : ["services", name, limit];
+    const limitedBy = limit(decoded.success);
+    const limitPath = limitedBy === undefined ? undefined : ["services", name, limitedBy];
     const limited = limitPath !== undefined && valueAtPath(document, limitPath) !== undefined;
     report("container-security", path, limited ? [limitPath] : []);
   };
@@ -533,7 +600,12 @@ const serviceReviews = {
     decodePrivileged,
     (value) => value === true || (typeof value === "string" && /^(true|yes|on|1)$/iu.test(value)),
   ),
-  cap_add: reviewSecurity(decodeCapAdd, nonEmptyList, "cap_drop"),
+  cap_add: reviewSecurity(
+    decodeCapAdd,
+    (names) => extraCapabilities(names).length > 0,
+    // Without `ALL`, what `cap_drop` takes away is only what a container has without asking.
+    (names) => (extraCapabilities(names).includes("ALL") ? "cap_drop" : undefined),
+  ),
   devices: reviewSecurity(decodeDevices, nonEmptyList),
   security_opt: reviewSecurity(decodeSecurityOpt, (options) => options?.some(mayLoosen) === true),
   gpus: reviewSecurity(decodeGpus, nonEmptyList),
@@ -545,7 +617,7 @@ const serviceReviews = {
   sysctls: "contained",
   // Groups only open mounts and devices, and an approval of those already covers full use of them.
   group_add: "contained",
-  // Only takes powers away. It limits `cap_add`, whose approval covers it.
+  // Only takes powers away. An approval of `cap_add: [ALL]` covers what it leaves.
   cap_drop: "contained",
   // These open a service to others, not this computer to the service.
   networks: "contained",
