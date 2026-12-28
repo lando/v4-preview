@@ -120,7 +120,7 @@ interface UninstallExecution {
   readonly runner?: Context.Service.Shape<typeof ProcessRunner>;
   readonly planBuild?: UninstallPlanBuild;
   readonly lock?: Effect.Success<ReturnType<typeof holdExclusiveLandoUse>>;
-  readonly fallbackSentinel?: string;
+  readonly fallbackLock?: Effect.Success<ReturnType<typeof holdExclusiveLandoUse>>;
   readonly signal: AbortSignal;
 }
 
@@ -211,11 +211,14 @@ export const executeUninstall = async (
   let unresolvedContainment: UninstallProtectedPathError | undefined;
   // A skipped volume sweep cannot verify ownership. Keep the whole storage tree.
   let keptStorage: ResolvedProtectedPath | undefined;
-  const lockHoles = [execution.lock?.sentinel, execution.fallbackSentinel].flatMap((path) =>
+  const lockHoles = [execution.lock?.sentinel, execution.fallbackLock?.sentinel].flatMap((path) =>
     path === undefined ? [] : [literalHole(path)],
   );
   const binaryStep = steps.find((step) => step.id === "installed-binary");
   const recordStep = steps.find((step) => step.id === "install-record");
+  const lastStep = steps.at(-1);
+  const finalConfigStep = mode === "purge" && lastStep?.id === "user-conf-root" ? lastStep : undefined;
+  let pendingConfig = finalConfigStep?.status === "owned" ? literalHole(finalConfigStep.target) : undefined;
   const pendingInstallHoles =
     recordStep?.status !== "owned"
       ? []
@@ -244,6 +247,7 @@ export const executeUninstall = async (
   const holesFor = (holes: readonly ResolvedProtectedPath[]): readonly ResolvedProtectedPath[] => [
     ...holes,
     ...(keptStorage === undefined ? [] : [keptStorage]),
+    ...(pendingConfig === undefined ? [] : [pendingConfig]),
     ...retirementHoles,
   ];
   const removeTree = async (target: string): Promise<readonly string[]> => {
@@ -256,6 +260,14 @@ export const executeUninstall = async (
     if (state?._tag === "open" || overlappingHoles(canonical, holes).length > 0) {
       const retained = await removeExcept(target, holes);
       const remaining = retained.filter((path) => !retirementHoles.some((hole) => hole.path === path));
+      const fallback = execution.fallbackLock;
+      if (
+        target === paths.roots.userConfRoot &&
+        fallback !== undefined &&
+        remaining.length === 0 &&
+        retained.includes(fallback.sentinel)
+      )
+        fallback.retireDataRoot(canonical);
       if (holdsDataRoot && (purgedThrough === undefined || isPathWithin(canonical, purgedThrough))) {
         purgedThrough = canonical;
       }
@@ -282,14 +294,7 @@ export const executeUninstall = async (
     error: cause.message,
   });
   let blockUserDataRoot = false;
-  const shellResolved = () => {
-    const shell = executed.find((step) => step.id === "shell-entries");
-    return (
-      shell?.outcome === "completed" ||
-      shell?.outcome === "skipped" ||
-      (shell?.outcome === "manual" && (mode === "keep-data" || platform === "win32"))
-    );
-  };
+  let hostProxyCleanupFailed = false;
   // Roots may be one directory (macOS keeps config and data together) or nest
   // through overrides. A step whose target holds the data root must not bypass
   // the data root's guards, so it waits at its place for that root's fate.
@@ -420,6 +425,7 @@ export const executeUninstall = async (
         );
         executed.push(removalDetail(step, [...new Set(retained)]));
       } catch (cause) {
+        hostProxyCleanupFailed = true;
         if (cause instanceof UninstallProtectedPathError) unresolvedContainment = cause;
         executed.push(
           cause instanceof UninstallProtectedPathError
@@ -440,8 +446,7 @@ export const executeUninstall = async (
       return "continue";
     }
     if (step.id === "shell-entries") {
-      // keep-data leaves every block. Purge still strips readable profiles when
-      // one sibling is unreadable; that sibling stays manual and holds the record.
+      // keep-data leaves every block. Purge still strips readable profiles when one sibling is unreadable.
       if (step.status !== "owned" && !(mode === "purge" && step.status === "manual")) {
         executed.push(skippedStepResult(step));
         return "continue";
@@ -463,7 +468,17 @@ export const executeUninstall = async (
           unresolved ||= manual;
           if (stripped) await writeText(profile, rewritten);
         }
-        executed.push(unresolved ? { ...step, outcome: "manual" } : { ...step, outcome: "completed" });
+        executed.push(
+          unresolved && step.status === "owned"
+            ? {
+                ...step,
+                outcome: "manual",
+                detail: `Review ${step.target} and remove any remaining shellenv blocks for this installation by hand.`,
+              }
+            : unresolved
+              ? { ...step, outcome: "manual" }
+              : { ...step, outcome: "completed" },
+        );
       } catch (cause) {
         const error = causeMessage(cause);
         executed.push({ ...step, outcome: "failed", error });
@@ -511,25 +526,16 @@ export const executeUninstall = async (
       return;
     }
     try {
-      if (step.id === "user-data-root" && blockUserDataRoot) {
-        // Owned contribution failure or ownership loss keeps the data root so the
-        // uninstall report and residual evidence remain for resume. outcome failed
-        // so the overall result writes a report and failed is true.
+      if (step.id === "user-data-root" && (blockUserDataRoot || hostProxyCleanupFailed)) {
+        const cleanup = hostProxyCleanupFailed
+          ? "Host-proxy session cleanup"
+          : "A host-maintainer contribution or host-change undo";
         executed.push({
           ...step,
           outcome: "failed",
           detail:
-            "Preserve the data root because a host-maintainer contribution or a recorded host-change undo failed or lost ownership; inspect the uninstall report and rerun after fixing the failure.",
-          error:
-            "A host-maintainer contribution or host-change undo did not complete; data root preserved for inspection and resume.",
-        });
-        return;
-      }
-      if (step.id === "user-data-root" && recordStep?.status === "owned" && !shellResolved()) {
-        executed.push({
-          ...step,
-          outcome: "manual",
-          detail: "Preserve the data root until shell cleanup is resolved.",
+            "Keep the data root for retry. Resolve the cleanup failure shown in the uninstall report, then rerun.",
+          error: `${cleanup} did not complete; data root preserved.`,
         });
         return;
       }
@@ -631,7 +637,7 @@ export const executeUninstall = async (
 
   for (const step of steps) {
     execution.signal.throwIfAborted();
-    if (step === binaryStep || step === recordStep) continue;
+    if (step === binaryStep || step === recordStep || step === finalConfigStep) continue;
     const nonFile = await runNonFileStep(step);
     if (nonFile === "break") break;
     if (nonFile === undefined && (await runRemovalStep(step)) === "break") break;
@@ -646,7 +652,6 @@ export const executeUninstall = async (
       (state?._tag === "open" &&
         pendingInstallHoles.some((hole) => overlappingHoles(hole.canonical, state.holes).length > 0));
     const retire =
-      shellResolved() &&
       !blockUserDataRoot &&
       unresolvedContainment === undefined &&
       !installProtected &&
@@ -707,7 +712,26 @@ export const executeUninstall = async (
     execution.lock?.retireDataRoot(purgedThrough);
   }
 
-  const failed = executed.some((step) => step.outcome === "failed");
+  const installRetained = executed.some(
+    ({ id, outcome }) => outcome === "manual" && (id === "installed-binary" || id === "install-record"),
+  );
+  if (finalConfigStep !== undefined) {
+    if (
+      finalConfigStep.status === "owned" &&
+      (installRetained || executed.some((step) => step.outcome === "failed"))
+    ) {
+      executed.push({
+        ...finalConfigStep,
+        outcome: "manual",
+        detail: "Keep the configuration so rerunning the same uninstall command selects the same data root.",
+      });
+    } else {
+      pendingConfig = undefined;
+      await runRemovalStep(finalConfigStep);
+    }
+  }
+
+  const failed = installRetained || executed.some((step) => step.outcome === "failed");
   const engines = (resourceCleanup?.engines?.() ?? []).map((engine) =>
     machineResult !== undefined &&
     engine.scope === "private-storage" &&

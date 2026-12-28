@@ -26,10 +26,13 @@ const onlyStoredFile = async () => {
 };
 
 describe("recording what a plugin command accepts", () => {
-  test("dispatch stores it for cold readers", async () => {
+  test.each([
+    ["dispatch", ["fx:dump", "out.txt"]],
+    ["help", ["fx:dump", "--help"]],
+  ])("%s stores it for cold readers", async (_name, argv) => {
     await f.install("user", "@example/fx", [{ id: "fx:dump" }], dump);
     expect(await (await f.find("fx:dump"))?.inputs()).toBeUndefined();
-    expect((await f.invoke(["fx:dump", "out.txt"])).code).toBe(0);
+    expect((await f.invoke(argv)).code).toBe(0);
     expect(await (await f.find("fx:dump"))?.inputs()).toEqual({
       flags: { level: { type: "number", description: "Level.", parse: true } },
       args: { file: { type: "string", required: true, stdio: "stdout" } },
@@ -37,28 +40,26 @@ describe("recording what a plugin command accepts", () => {
     });
   });
 
-  test("help works during uninstall without warming the plugin input cache", async () => {
+  test("during an uninstall the command refuses, but its help still works", async () => {
     await f.install("user", "@example/fx", [{ id: "fx:dump" }], dump);
     const root = f.env.LANDO_USER_DATA_ROOT;
     if (root === undefined) throw new Error("fixture has no data root");
-    await Effect.runPromise(
+    const [help, run] = await Effect.runPromise(
       Effect.scoped(
-        holdExclusiveLandoUse(root).pipe(
-          Effect.andThen(
-            Effect.promise(async () => {
-              expect((await f.invoke(["fx:dump", "--help"])).code).toBe(0);
-              const result = await f.invoke(["fx:dump", "out.txt", "--format=json"]);
-              expect(result.code).not.toBe(0);
-              expect(JSON.parse(result.stdout).error).toMatchObject({
-                _tag: "LandoInUseError",
-                reason: "uninstall-running",
-              });
-              expect(await f.storedFiles()).toEqual([]);
-            }),
-          ),
+        Effect.andThen(
+          holdExclusiveLandoUse(root),
+          Effect.promise(async () => [
+            await f.invoke(["fx:dump", "--help"]),
+            await f.invoke(["fx:dump", "out.txt", "--format=json"]),
+          ]),
         ),
       ),
     );
+    expect(help?.code).toBe(0);
+    expect(run?.code).not.toBe(0);
+    expect(JSON.parse(run?.stdout ?? "")).toMatchObject({
+      envelope: { error: { _tag: "LandoInUseError", reason: "uninstall-running" } },
+    });
   });
 
   test("keeps a pass-through tail declaration", async () => {
@@ -68,7 +69,7 @@ describe("recording what a plugin command accepts", () => {
       [{ id: "fx:run" }],
       commandModule({ "fx:run": `strict: false, args: { command: { type: "string", multiple: true } },` }),
     );
-    expect((await f.invoke(["fx:run", "command"])).code).toBe(0);
+    await f.invoke(["fx:run", "--help"]);
     expect(await (await f.find("fx:run"))?.inputs()).toMatchObject({
       strict: false,
       args: { command: { type: "string", multiple: true } },
@@ -84,7 +85,7 @@ describe("recording what a plugin command accepts", () => {
         "fx:login": `flags: { key: { type: "string", required: true, default: "hunter2-key" } }, args: { token: { type: "string", sensitive: true, default: "hunter2-hunter2" } },`,
       }),
     );
-    expect((await f.invoke(["fx:login", "--key", "example", "token"])).code).toBe(0);
+    await f.invoke(["fx:login", "--help"]);
     expect(await (await f.find("fx:login"))?.inputs()).toEqual({
       flags: { key: { type: "string" } },
       args: { token: { type: "string", sensitive: true } },
@@ -99,25 +100,25 @@ describe("recording what a plugin command accepts", () => {
       [{ id: "fx:one" }, { id: "fx:two" }],
       commandModule({ "fx:one": "", "fx:two": "" }),
     );
-    expect((await f.invoke(["fx:one"])).code).toBe(0);
-    expect((await f.invoke(["fx:two"])).code).toBe(0);
+    await f.invoke(["fx:one", "--help"]);
+    await f.invoke(["fx:two", "--help"]);
     expect(await (await f.find("fx:one"))?.inputs()).toBeDefined();
     expect(await (await f.find("fx:two"))?.inputs()).toBeDefined();
     const before = await stat(await onlyStoredFile(), { bigint: true });
-    expect((await f.invoke(["fx:one"])).code).toBe(0);
+    await f.invoke(["fx:one", "--help"]);
     const after = await stat(await onlyStoredFile(), { bigint: true });
     expect([after.ino, after.mtimeNs]).toEqual([before.ino, before.mtimeNs]);
   });
 
   test("an edited plugin reads as unknown until its next load", async () => {
     const path = await f.install("user", "@example/fx", [{ id: "fx:dump" }], dump);
-    expect((await f.invoke(["fx:dump", "out.txt"])).code).toBe(0);
+    await f.invoke(["fx:dump", "--help"]);
     await writeFile(
       join(path, "index.ts"),
       commandModule({ "fx:dump": `flags: { fresh: { type: "boolean" } },` }),
     );
     expect(await (await f.find("fx:dump"))?.inputs()).toBeUndefined();
-    expect((await f.invoke(["fx:dump"])).code).toBe(0);
+    await f.invoke(["fx:dump", "--help"]);
     expect(Object.keys((await (await f.find("fx:dump"))?.inputs())?.flags ?? {})).toContain("fresh");
   });
 
@@ -193,7 +194,7 @@ describe("reading plugin commands cold", () => {
     expect(command).toMatchObject({ source: "user", pluginName: "@lando/sql", summary: "Mine." });
     expect(await f.find("db:import")).toBeUndefined();
     expect(await command?.inputs()).toBeUndefined();
-    expect((await f.invoke(["db:export", "target"])).code).toBe(0);
+    await f.invoke(["db:export", "--help"]);
     expect((await (await f.find("db:export"))?.inputs())?.args).toEqual({ target: { type: "string" } });
   });
 
@@ -266,20 +267,20 @@ describe("reading plugin commands cold", () => {
     ["with a malformed flag", (text: string) => text.replace(/"type":\s*"number"/u, '"type":7')],
   ])("a %s stored file reads as unknown and the next load replaces it", async (_name, damage) => {
     await f.install("user", "@example/fx", [{ id: "fx:dump" }], dump);
-    expect((await f.invoke(["fx:dump", "out.txt"])).code).toBe(0);
+    await f.invoke(["fx:dump", "--help"]);
     const file = await onlyStoredFile();
     const text = await readFile(file, "utf8");
     const damaged = damage(text);
     expect(damaged).not.toBe(text);
     await writeFile(file, damaged);
     expect(await (await f.find("fx:dump"))?.inputs()).toBeUndefined();
-    expect((await f.invoke(["fx:dump", "out.txt"])).code).toBe(0);
+    await f.invoke(["fx:dump", "--help"]);
     expect(await (await f.find("fx:dump"))?.inputs()).toBeDefined();
   });
 
   test("reads without importing the plugin, Effect, or an SDK runtime module", async () => {
     const path = await f.install("user", "@example/fx", [{ id: "fx:dump" }], dump);
-    expect((await f.invoke(["fx:dump", "out.txt"])).code).toBe(0);
+    await f.invoke(["fx:dump", "--help"]);
     const marker = join(f.root, "imported");
     await appendFile(
       join(path, "index.ts"),

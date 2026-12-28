@@ -1,10 +1,8 @@
 import { realpath } from "node:fs/promises";
 import type { ManagedRuntimeTeardownResolution } from "@lando/container-runtime/podman/managed-runtime-dir";
-import { isPathWithin } from "@lando/paths";
 import { UninstallProtectedPathError, isErrnoCode } from "@lando/sdk/errors";
 import type { PreparedUninstallCleanup, UninstallPlanStep } from "./uninstall";
 import type { ContributionBinding } from "./uninstall-contributions";
-import { canonicalRoot } from "./uninstall-input";
 import {
   type PurgeProtection,
   keptDetail,
@@ -38,18 +36,12 @@ export interface UninstallPlanBuild {
     readonly read: NonNullable<ReturnType<typeof makePurgePathGuard>>;
     readonly state: PurgeProtection;
     readonly kept: ReadonlyMap<string, readonly string[]>;
-    readonly installFiles: readonly string[];
     readonly skippedSweep?: readonly string[];
   };
 }
 
 export const refusalDetail = (error: UninstallProtectedPathError): string =>
   `${error.message} ${error.remediation}`;
-
-const holdsInstallFile = (target: string, installFiles: readonly string[]): boolean => {
-  const root = canonicalRoot(target);
-  return installFiles.some((file) => isPathWithin(root, canonicalRoot(file)));
-};
 
 const keptPaths = (
   targets: readonly string[],
@@ -69,11 +61,7 @@ export const presentUninstallPlan = ({
     if (protection.state._tag === "blocked") {
       if (targets.length > 0)
         return { ...step, status: "manual", detail: refusalDetail(protection.state.error) };
-      if (
-        step.id === "installed-binary" ||
-        step.id === "install-record" ||
-        targets.some((target) => holdsInstallFile(target, protection.installFiles))
-      ) {
+      if (step.id === "installed-binary" || step.id === "install-record") {
         return { ...step, status: "manual", detail: RETAIN_INSTALL_DETAIL };
       }
       return step;
@@ -93,9 +81,8 @@ export const inspectPlanProtection = async (input: {
   readonly read: ReturnType<typeof makePurgePathGuard>;
   readonly targets: ReadonlyMap<string, readonly string[]>;
   readonly storage: string;
-  readonly installFiles: readonly string[];
 }): Promise<UninstallPlanBuild["protection"]> => {
-  const { read, targets, storage, installFiles } = input;
+  const { read, targets, storage } = input;
   if (read === undefined) return undefined;
   const state = await read();
   const kept = new Map<string, readonly string[]>();
@@ -126,7 +113,6 @@ export const inspectPlanProtection = async (input: {
     read,
     state: resolvedState,
     kept,
-    installFiles,
     ...(skippedSweep === undefined ? {} : { skippedSweep }),
   };
 };

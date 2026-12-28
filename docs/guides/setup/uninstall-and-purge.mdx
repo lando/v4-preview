@@ -77,6 +77,10 @@ On Linux, an interrupted setup can leave a partial `runtime/` directory with no 
 - User cache root (`~/.cache/lando` or `$LANDO_USER_CACHE_ROOT`), including the remote source store that [`lando sources:gc`](../cli/sources-gc.mdx) otherwise trims
 - User config root (`~/.config/lando` or `$LANDO_USER_CONF_ROOT`)
 
+When the config and data roots don't overlap, purge removes the config root last, after removing the installed executable and its record. If cleanup fails or keeps the installation, purge leaves the config in place so the same command still targets the same data root.
+
+On macOS, the config folder is also the default data root. If `config.yml` points to a different data root and the default one holds anything besides Lando settings, purge keeps the config folder, because that can be another installation's data. The preview and purge mark the config step `manual` and name the `config.yml` to delete. After the first purge succeeds, delete that file and run `lando uninstall --purge` again only if you want to remove the other installation. A config folder with only settings is still removed.
+
 Purge stops the runtime service and the file sync process before it removes their files. If one keeps running, purge fails, names the program, and keeps `lando` and your data. End that program, then run `lando uninstall --purge` again.
 
 On Windows, Podman keeps network definitions in the Windows host config outside its managed VM. Removing the VM does not remove those definitions. Current definitions have no Lando ownership label, so the purge plan reports them for manual review. Check `$env:APPDATA\containers\networks` after purge, and leave any entry whose ownership you cannot verify. Lando does not delete those files.

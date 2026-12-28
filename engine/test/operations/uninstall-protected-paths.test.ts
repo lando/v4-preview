@@ -141,9 +141,10 @@ test("a protected path whose realpath fails other than ENOENT blocks every purge
     unusablePath,
   ]);
 
-  for (const id of ["user-data-root", "user-conf-root", "user-cache-root"]) {
+  for (const id of ["user-data-root", "user-cache-root"]) {
     expect(result.steps.find((step) => step.id === id)?.outcome).toBe("failed");
   }
+  expect(result.steps.find((step) => step.id === "user-conf-root")?.outcome).toBe("manual");
   for (const path of [binary, record, roots.userConfRoot, roots.userCacheRoot]) {
     expect(existsSync(path)).toBe(true);
   }

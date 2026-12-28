@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, stat, symlink } from "node:fs/promises";
+import { chmod, chown, mkdir, realpath, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { holdExclusiveLandoUse, withLandoInUse } from "../../src/in-use-lock";
@@ -43,6 +43,7 @@ test("exclusive use refuses a command and a second uninstall", async () => {
       await expect(runWithScope(holdExclusiveLandoUse(root))).rejects.toMatchObject({
         _tag: "LandoInUseError",
         reason: "command-running",
+        remediation: expect.stringMatching(/\buninstall\b.*\bMCP tool calls?\b/u),
       });
     } finally {
       child.release();
@@ -117,3 +118,39 @@ test("uninstall does not follow a data root that is a directory link", async () 
     await removeDir(fixture);
   }
 });
+
+for (const [obstruction, cause] of [
+  ["is a directory", "not a regular file"],
+  ["has a foreign owner", "owned by another user"],
+] as const) {
+  test.skipIf(obstruction === "has a foreign owner" && process.getuid?.() !== 0)(
+    `uninstall reports the blocked lock path and cause when the sentinel ${obstruction}`,
+    async () => {
+      const fixture = await tempLockDir();
+      try {
+        const root = await realpath(fixture);
+        const sentinel = join(root, "in-use.lck");
+        if (obstruction === "is a directory") {
+          await mkdir(sentinel);
+        } else {
+          await writeFile(sentinel, "", { mode: 0o600 });
+          await chown(sentinel, 65_534, 65_534);
+        }
+
+        const result = await Effect.runPromise(Effect.result(Effect.scoped(holdExclusiveLandoUse(root))));
+
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            _tag: "LandoInUseError",
+            reason: "unavailable",
+            message: expect.stringContaining(sentinel),
+          },
+        });
+        expect(result).toMatchObject({ failure: { message: expect.stringContaining(cause) } });
+      } finally {
+        await removeDir(fixture);
+      }
+    },
+  );
+}

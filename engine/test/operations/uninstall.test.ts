@@ -136,10 +136,20 @@ describe("record-backed uninstall", () => {
                     : "user-owned";
             expect(step?.status).toBe(status);
             if (scenario === "changed-before-remove" && !dryRun) expect(step?.outcome).toBe("manual");
-            expect(result.failed).toBe(false);
+            expect(result.failed).toBe(
+              !dryRun &&
+                ["foreign-basename", "digest-mismatch", "invalid", "changed-before-remove"].includes(
+                  scenario,
+                ),
+            );
             if (scenario === "foreign-basename" || scenario === "digest-mismatch")
               expect(step?.detail).toContain(scenario);
-            expect(result.steps.at(-1)?.id).toBe("install-record");
+            if (!dryRun && scenario === "changed-before-remove") {
+              const { reportPath } = result;
+              if (reportPath === undefined) throw new Error("Expected an incomplete uninstall report.");
+              expect(JSON.parse(readFileSync(reportPath, "utf8"))).toMatchObject({ status: "failed" });
+            }
+            expect(result.steps.at(-1)?.id).toBe(purge ? "user-conf-root" : "install-record");
             if (dryRun) {
               expect(removals).toEqual([]);
               if (before !== undefined) expect(readFileSync(binary)).toEqual(before);
@@ -901,6 +911,33 @@ describe("platform-specific uninstall helpers", () => {
 });
 
 describe("uninstall shellenv profile strip", () => {
+  test.skipIf(process.platform === "win32")(
+    "purge leaves another installation's shell block but retires this executable",
+    async () => {
+      const roots = makeUninstallRoots();
+      const { binary, record } = installLando(roots);
+      const profile = [
+        LANDO_SHELLENV_BEGIN,
+        `export LANDO_USER_DATA_ROOT='${join(roots.root, "other-install")}'`,
+        LANDO_SHELLENV_END,
+        "",
+      ].join("\n");
+      writeFileSync(roots.shellProfilePath, profile);
+
+      const result = await Effect.runPromise(
+        uninstall(sandboxUninstallOptions(roots, { yes: true, purge: true })),
+      );
+
+      expect(result.failed).toBe(false);
+      expect(result.steps.find(({ id }) => id === "shell-entries")).toMatchObject({
+        status: "user-owned",
+        outcome: "manual",
+      });
+      expect(readFileSync(roots.shellProfilePath, "utf8")).toBe(profile);
+      expect([binary, record].some(existsSync)).toBe(false);
+    },
+  );
+
   test("purge reports nested markers as manual without removing user text", async () => {
     const roots = makeUninstallRoots("lando-uninstall-shellenv-malformed-");
     try {
@@ -1103,11 +1140,11 @@ describe("uninstall shellenv profile strip", () => {
       for (const id of ["install-record", "user-data-root"]) {
         expect(result.steps.find((step) => step.id === id)).toMatchObject({
           status: "owned",
-          outcome: "manual",
+          outcome: "completed",
         });
       }
-      expect(existsSync(record)).toBe(true);
-      expect(existsSync(binary)).toBe(true);
+      expect(existsSync(record)).toBe(false);
+      expect(existsSync(binary)).toBe(false);
     } finally {
       rmSync(roots.root, { recursive: true, force: true });
     }

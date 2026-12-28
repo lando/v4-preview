@@ -13,8 +13,8 @@
         throw 'Unsupported platform. Run this installer on Windows, or use install.sh on macOS or Linux.'
     }
 
-    $arch = $env:PROCESSOR_ARCHITEW6432
-    if (-not $arch) { $arch = $env:PROCESSOR_ARCHITECTURE }
+    # An x64 PowerShell on ARM64 Windows reports AMD64 in its own environment.
+    $arch = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE
     switch ($arch) {
         'AMD64' { $platform = 'windows-x64'; $digest = '@@LANDO_SHA_WINDOWS_X64@@' }
         'ARM64' { $platform = 'windows-arm64'; $digest = '@@LANDO_SHA_WINDOWS_ARM64@@' }

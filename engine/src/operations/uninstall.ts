@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import type { ManagedRuntimeDirSeams } from "@lando/container-runtime/podman/managed-runtime-base";
-import { type ColdConfigSnapshot, makeLandoPaths, normalizeHostPlatform } from "@lando/paths";
+import { type ColdConfigSnapshot, normalizeHostPlatform } from "@lando/paths";
 import {
   type ConfigError,
   type HostChangeFailedError,
@@ -52,7 +52,7 @@ import {
   stepNeedsPrivilege,
   validateUndoSelection,
 } from "./uninstall-host-changes.ts";
-import { canonicalRoot, uninstallPaths } from "./uninstall-input";
+import { canonicalRoot, uninstallFallbackPaths, uninstallPaths } from "./uninstall-input";
 import { buildUninstallPlanWithContributions } from "./uninstall-plan";
 import { type UninstallPlanBuild, presentUninstallPlan } from "./uninstall-plan-protection";
 import { validateForgetEngines } from "./uninstall-purge-claims.ts";
@@ -267,20 +267,17 @@ const runUninstall = Effect.fn("AppOperation.uninstall")(function* (
   });
   const dryRun = options.dryRun === true;
   const lock = dryRun ? undefined : yield* holdExclusiveLandoUse(paths.roots.userDataRoot);
-  let fallbackSentinel: string | undefined;
+  let fallbackLock: Effect.Success<ReturnType<typeof holdExclusiveLandoUse>> | undefined;
   if (!dryRun && options.yes === true && options.purge === true) {
     const fallback = yield* Effect.try({
-      try: () =>
-        makeLandoPaths({ ...options, sources: { user: false, env: true } }, ["userDataRoot"]).roots
-          .userDataRoot,
+      try: () => uninstallFallbackPaths(options).roots.userDataRoot,
       catch: configRootFailure,
     });
     if (canonicalRoot(fallback) !== canonicalRoot(paths.roots.userDataRoot)) {
       // Removing config.yml can send a concurrent command to the fallback root.
       const fallbackExisted = existsSync(fallback);
-      const fallbackLock = yield* holdExclusiveLandoUse(fallback);
+      fallbackLock = yield* holdExclusiveLandoUse(fallback);
       fallbackLock.retireDataRoot(fallbackExisted ? null : fallback);
-      fallbackSentinel = fallbackLock.sentinel;
     }
   }
   const hostMaintenanceRegistry = yield* Effect.serviceOption(HostMaintenanceRegistry);
@@ -372,7 +369,7 @@ const runUninstall = Effect.fn("AppOperation.uninstall")(function* (
               receiptStore,
               signal,
               ...(lock === undefined ? {} : { lock }),
-              ...(fallbackSentinel === undefined ? {} : { fallbackSentinel }),
+              ...(fallbackLock === undefined ? {} : { fallbackLock }),
               ...(runner === undefined ? {} : { runner }),
               ...(planBuild === undefined ? {} : { planBuild }),
             })),

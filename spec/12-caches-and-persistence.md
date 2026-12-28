@@ -187,6 +187,8 @@ This durable provider-private identity record lets stop, destroy, and a convergi
 
 Inventory volume records are hints, not deletion authority. Snapshot the native name, ownership and generation before removal, and recheck them under the exclusive physical-volume lock (§6.15). A global cache record proves that an app planned the store, not that the app owns the cache. Verify the provider's global-cache class instead. An in-use or unverifiable shared cache MUST be retained and reported, not fail teardown or prevent removal of other resources. Releasing caches instead of purging them (`releaseCaches`, §5.3.1; scratch teardown, §21.8) retires the shared-cache member without touching the daemon. When planful cleanup covers the provider, inventory cleanup MUST NOT rediscover shared-cache candidates on that provider.
 
+`lando uninstall --purge` instead holds the exclusive in-use lock for its data root. That excludes holders of the physical-volume locks in the same root's `operation-locks`; purge still rechecks volume ownership and generation before removal.
+
 ### 12.5 Hot-path read budgets
 
 

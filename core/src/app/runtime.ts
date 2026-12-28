@@ -1,8 +1,6 @@
 import type { ResolvedAppTarget } from "@lando/engine/landofile/app-resolution";
 import { provideRuntime, runtimeServiceContext } from "@lando/engine/runtime/observability";
-import { bootstrapError, runtimeConfigInputs } from "@lando/engine/runtime/runtime-options";
 import { acquireScratchAppWithPlan, scratchProjectRoot } from "@lando/engine/scratch-app/service";
-import { resolveLandoRoots } from "@lando/paths";
 import type { App, AppSelector, LandoRuntime, ScratchAcquireError } from "@lando/sdk/app";
 import {
   AppResolveError,
@@ -14,8 +12,9 @@ import {
 import { AbsolutePath, type BootstrapLevel } from "@lando/sdk/schema";
 import { RuntimeCwd, type ScratchAcquireInput, ScratchAppService } from "@lando/sdk/services";
 import { Context, Effect, Layer, Scope, type Tracer } from "effect";
-import { type AppRuntimeServices, type LandoRuntimeOptions, makeLandoRuntime } from "../runtime/layer";
+import type { AppRuntimeServices, LandoRuntimeOptions } from "../runtime/layer";
 import type { GuaranteedBootstrapServices } from "../runtime/layers/index";
+import { makeLandoRuntime } from "./held-runtime-layer";
 import { buildAppHandle, resolveApp } from "./resolve";
 
 /** The scratch input acquires the default app in the caller's scope. */
@@ -76,16 +75,6 @@ const openRetainedRuntime = Effect.fn("LandoRuntime.open")(function* (options: O
       stage: "minimal",
       remediation: 'Set bootstrap: "scratch", omit bootstrap, or remove the scratch input.',
     });
-  }
-
-  if (bootstrap !== "none") {
-    const root = yield* Effect.try({
-      try: () =>
-        resolveLandoRoots(runtimeConfigInputs(runtimeOptions, process.env), ["userDataRoot"]).userDataRoot,
-      catch: (cause) => bootstrapError("Could not resolve Lando's data directory.", cause),
-    });
-    const { holdLandoRuntimeInUse } = yield* Effect.promise(() => import("@lando/state-store/in-use-lock"));
-    yield* holdLandoRuntimeInUse(root);
   }
 
   if (bootstrap === "scratch") {

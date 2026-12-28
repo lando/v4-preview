@@ -3,6 +3,7 @@ import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
+import { UninstallProtectedPathError } from "@lando/sdk/errors";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { peekAdvisoryLockRecord } from "@lando/state-store/lock";
 import { Effect } from "effect";
@@ -95,6 +96,79 @@ test("host-proxy sweep leaves the tunnel run directory to its owner", async () =
     );
     // Then tunnel state remains available to its owner.
     expect(await readdir(paths.hostProxyRunRoot)).toEqual(["tunnels"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("host-proxy sweep reports every failed removal and clears the other worker directories", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-worker-sweep-"));
+  const { hostProxyRunRoot } = makeLandoPaths({ userDataRoot: root });
+  const denied = join(hostProxyRunRoot, "denied");
+  const busy = join(hostProxyRunRoot, "busy");
+  const removable = join(hostProxyRunRoot, "removable");
+  try {
+    for (const directory of [denied, busy, removable]) await mkdir(directory, { recursive: true });
+
+    const failure = await Effect.runPromise(
+      terminateOwnedHostProxyWorkersInRoot(root, {
+        privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
+        removeDir: async (path) => {
+          if (path === denied) throw new Error("EACCES");
+          if (path === busy) throw new Error("EBUSY");
+          await rm(path, { recursive: true });
+        },
+      }),
+    ).catch((cause: unknown) => cause);
+
+    expect((await readdir(hostProxyRunRoot)).sort()).toEqual(["busy", "denied"]);
+    expect(failure).toMatchObject({
+      _tag: "HostProxyWorkerSweepError",
+      message: expect.stringContaining(`${denied}: EACCES`),
+      failures: expect.arrayContaining([
+        { path: denied, detail: "EACCES" },
+        { path: busy, detail: "EBUSY" },
+      ]),
+    });
+    expect(failure).toMatchObject({ message: expect.stringContaining(`${busy}: EBUSY`) });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("host-proxy sweep passes on uninstall's refusal to delete a protected path", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-worker-sweep-"));
+  const refusal = new UninstallProtectedPathError({ message: "Protected.", remediation: "Move it." });
+  try {
+    await mkdir(join(makeLandoPaths({ userDataRoot: root }).hostProxyRunRoot, "app"), { recursive: true });
+    const failure = await Effect.runPromise(
+      terminateOwnedHostProxyWorkersInRoot(root, {
+        privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
+        removeDir: () => Promise.reject(refusal),
+      }),
+    ).catch((cause: unknown) => cause);
+    expect(failure).toBe(refusal);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("host-proxy sweep reports when the run root cannot be listed", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-worker-sweep-"));
+  const { hostProxyRunRoot } = makeLandoPaths({ userDataRoot: root });
+  try {
+    await writeFile(hostProxyRunRoot, "not a directory");
+
+    await expect(
+      Effect.runPromise(
+        terminateOwnedHostProxyWorkersInRoot(root, {
+          privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
+        }),
+      ),
+    ).rejects.toMatchObject({
+      _tag: "HostProxyWorkerSweepError",
+      failures: [{ path: hostProxyRunRoot, detail: expect.stringContaining("ENOTDIR") }],
+    });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
