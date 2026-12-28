@@ -63,9 +63,17 @@ def run(cross, arm_cc, repeat):
             f'Workspace {{ toolchain: "{VERSION}", members: ["platform", "probe"] }}\n', encoding="utf-8", newline="\n"
         )
         binary = build(workspace, "platform_probe.main", current, workspace / "installed dir")
+        # libuv on Windows restores missing profile variables from the Node
+        # process. Give the oracle only disposable temp paths and OS boot data.
+        env = {"TEMP": temp, "TMP": temp, "TMPDIR": temp}
+        if os.name == "nt":
+            env["SystemRoot"] = os.environ["SystemRoot"]
+        node = shutil.which("node")
+        if not node:
+            raise SystemExit("Node 24 required for the TypeScript oracle")
         subprocess.run(
-            ["node", "--experimental-strip-types", HERE / "probe/reference.mjs", binary, workspace],
-            check=True,
+            [node, "--experimental-strip-types", HERE / "probe/reference.mjs", binary, workspace],
+            check=True, env=env, timeout=120,
         )
         if repeat:
             second = build(workspace, "platform_probe.main", current, workspace / "repeat dir")
@@ -86,5 +94,9 @@ if __name__ == "__main__":
     parser.add_argument("--cross", action="store_true", help="Also compile foreign object files")
     parser.add_argument("--arm-cc", type=Path, help="Linux arm64 cross clang wrapper for QEMU smoke")
     parser.add_argument("--repeat", action="store_true", help="Compare two staged builds file by file")
+    parser.add_argument("--product", action="store_true", help="Also build and smoke tracked HEAD in isolation")
     args = parser.parse_args()
     run(args.cross, args.arm_cc, args.repeat)
+    if args.product:
+        import product
+        product.run()

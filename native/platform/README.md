@@ -24,7 +24,7 @@ There is no shell, interactive mode, live output or event publishing.
 
 | Outcome | Caller receives |
 | --- | --- |
-| Exit including nonzero, or signal | `std.sys.Output` with original status and lossily decoded UTF-8 streams |
+| Exit including nonzero, or signal | `std.sys.Output` with Blood exit status and lossily decoded UTF-8 streams |
 | Relative path or zero timeout | `std.sys.IoError` with kind `.Invalid` |
 | Launch or I/O failure | `std.sys.IoError` with original kind and empty path |
 | Deadline | `std.sys.IoError` with kind `.TimedOut` |
@@ -93,6 +93,21 @@ when comparing changes. These numbers describe the earlier probe only.
 
 ### Native Windows x64 validation
 
+`ci/windows-x64.yml` is an inactive draft. The proposed workflow is limited
+to relevant pushes on `lando/v4-preview` branch `blood`. It checks out the
+triggering public SHA anonymously into a path with spaces and
+uses an ephemeral Windows 2022 x64 runner. Its PowerShell entry point
+selects the preinstalled MSVC developer environment, Windows SDK, native
+Clang, lld-link and Node 24 for the duration of the step. It publishes
+nothing. Review the draft separately before any activation.
+
+The Windows installer checks the ZIP hash before extraction and restores
+the K2 proof timestamps in ZIP order using the packaged .NET tick table.
+Blood caps child working directories at 258 UTF-16 code units, even with
+long paths enabled. Keep test roots short. Windows process exit codes
+may map to a signal or an eight-bit value in Blood.
+
+
 Use a disposable native x64 Windows runner with the prerequisites above.
 Start PowerShell 7 in the x64 developer environment in a fresh LF checkout
 containing spaces. Put the official ZIP in the checkout's parent directory.
@@ -107,14 +122,40 @@ $pin = "99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb"
 if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $pin) { throw "Unexpected ZIP" }
 py -3.12 native/platform/toolchain.py setup --archive $zip
 if ($LASTEXITCODE) { throw "Setup failed" }
-py -3.12 native/platform/test.py --repeat
-if ($LASTEXITCODE) { throw "Probe failed" }
+py -3.12 -X utf8 native/platform/test.py --repeat --product
+if ($LASTEXITCODE) { throw "Qualification failed" }
 ```
 
 Record the exact commit and Windows runner version, executed `win32 x64`
 case count, file sizes and hashes. The probe covers literal argv, spaces,
 empty PWD, environment isolation, nonzero exit, timeout, byte thresholds
 and failure diagnostics. Keep the target unverified until this run passes.
+
+### Integrated CLI checks
+
+`--product` runs after the platform probe. It exports tracked HEAD into
+a separate temporary directory, configures and builds `lando.main`, then
+runs the installed CLI in an empty synthetic home with no inherited PATH.
+It compares version and version help byte-for-byte. Completion checks
+only the protocol header, or reports the exact unsupported response
+separately. Root help and JSON version must identify the actual OS.
+At `c479fd719`, `cli/help.blood` and `cli/version.blood` hardcode Linux.
+Expect an integrated failure on Windows even if all platform probes pass.
+The CLI owner must resolve platform reporting before product qualification.
+
+Run `python3 native/platform/test_qualification.py` for portable fixture
+checks. The synthetic archive and simulated label checks cannot establish
+Windows compatibility.
+
+### Follow-on native checks
+
+Run the pinned host setup and `test.py --repeat --product` separately on
+Apple Silicon macOS 15 with Xcode tools and native ARM64 Linux with Clang.
+Confirm native OS and machine before recording each result. For Intel Mac
+and Windows ARM64, first build the corresponding target with the supported
+cross host and SDK. Native execution would require a separate runner and
+a staged probe harness because this driver has no pinned compiler for those
+two hosts. Keep all four runs distinct from QEMU and object compilation.
 
 ## Target coverage
 

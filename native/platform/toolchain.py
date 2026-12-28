@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import struct
 import subprocess
 import tarfile
 import tempfile
@@ -100,11 +101,37 @@ def compiler(root, target):
     return root / ("bin/blood.exe" if target == "windows-x64" else "blood")
 
 
+def unpack_windows(release, root):
+    # The pinned ZIP normalizes entry times. Blood's K2 proof store needs the
+    # exact original timestamps, in archive order (tools/install/install.ps1).
+    if os.name == "nt":
+        path = str(root.resolve())
+        root = Path("\\\\?\\UNC\\" + path[2:] if path.startswith("\\\\") else "\\\\?\\" + path)
+    meta = ".blood-proof-mtimes"
+    files = [entry for entry in release.infolist() if entry.filename != meta]
+    proofs = [entry for entry in files if not entry.is_dir()
+              and entry.filename.startswith("share/blood/std-store/k2-std/")
+              and "/proofs/" in entry.filename]
+    times = release.read(meta)
+    if not proofs or len(times) != 8 * len(proofs):
+        raise SystemExit("Blood K2 proof timestamp count mismatch")
+    release.extractall(root, members=files)
+    for proof, (ticks,) in zip(proofs, struct.iter_unpack("<q", times), strict=True):
+        if not 0 < ticks <= 3155378975999999999:
+            raise SystemExit("Invalid Blood proof timestamp")
+        ns = (ticks - 621355968000000000) * 100  # .NET ticks to Unix nanoseconds
+        path = root / proof.filename
+        os.utime(path, ns=(ns, ns))
+        if path.stat().st_mtime_ns != ns:
+            raise SystemExit("Filesystem lost Blood proof timestamp precision")
+    print(f"Verified {len(proofs)} Blood proof timestamps")
+
+
 def unpack(target, archive, root):
     verify(archive, ARCHIVES[target][1])
     if target == "windows-x64":
         with zipfile.ZipFile(archive) as release:
-            release.extractall(root)
+            unpack_windows(release, root)
     else:
         with tarfile.open(archive) as release:
             release.extractall(root, filter="data")
@@ -146,6 +173,7 @@ def setup(archive):
         unpack(target, source, root)
         check_version(compiler(root, target))
         root.rename(dest)
+    print(f"Verified Blood {VERSION} {target}, SHA-256 {ARCHIVES[target][1]}, {len(NOTICES)} notices")
     print(compiler(dest, target))
 
 
