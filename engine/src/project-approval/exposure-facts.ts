@@ -70,10 +70,6 @@ export type DeclaredExposure = Exposure & {
   readonly layer: LandofileLayer;
   readonly composedPath: ValidationIssuePath;
 };
-export interface PlannedEnvFile extends Pick<ReadEnvFile, "path" | "source"> {
-  /** Where its values were really read from, or undefined if it changed before Lando could tell. */
-  readonly location: string | undefined;
-}
 export interface ExposureInput {
   readonly landofile: LoadScopedLandofile;
   readonly plan?: AppPlanBase;
@@ -85,7 +81,7 @@ export interface ExposureInput {
   /** What the services of a project without a plan would have, for text only. */
   readonly services?: ServiceCredsScope;
   /** The env files a plan has values from, which planning reads before anyone can approve them. */
-  readonly envFiles?: readonly PlannedEnvFile[];
+  readonly envFiles?: readonly ReadEnvFile[];
   readonly globalConfig?: GlobalConfig;
   readonly agent?: "ssh" | "gpg";
   /** Set when the plan is a scratch app made from a recipe or a source app. */

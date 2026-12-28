@@ -62,6 +62,8 @@ import { adoptDotenvFiles } from "./dotenv.ts";
 import { compileEffectiveEvents } from "./effective-events.ts";
 import { attachResolutionTooling } from "./effective-tooling.ts";
 import { finalizeServices } from "./endpoints.ts";
+import { withEnvFilesReadOnce } from "./env-file-reader.ts";
+import { envFileCacheInput } from "./env-files.ts";
 import { environmentCacheInput } from "./environment-cache-input.ts";
 import {
   type KnownEventSetResolution,
@@ -381,7 +383,7 @@ function* assemblePlan(
               invocationSites: executableSites,
               landofile: landofile.services ?? {},
               composition: {
-                topLevelEnvFileInputs: topLevelEnvFiles.inputs,
+                topLevelEnvFileInputs: topLevelEnvFiles.inputs.map(envFileCacheInput),
                 composeConfigFileInputs,
                 services: resolvedServices.map(resolvedServiceCacheInput),
                 appFeatures: appFeatures.map(appFeatureCacheInput),
@@ -585,6 +587,7 @@ export const planApp = Effect.fn("AppPlanner.assemble")(
       // An app plan reads every input it names; only a lint narrows them (`planResolvedApp`).
       Effect.provideService(PlanningInputs, PlanningInputs.defaultValue()),
       Effect.catchTag("PlanningInputUnavailableError", (error) => Effect.die(error)),
+      withEnvFilesReadOnce,
     ),
 );
 

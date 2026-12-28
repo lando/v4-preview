@@ -6,6 +6,7 @@ import { Effect, Result } from "effect";
 import { resolveAppIdentity } from "./app-identity.ts";
 import { declaredCapabilitiesFrom } from "./capability-source.ts";
 import { readAppDataIdentity } from "./data-identity.ts";
+import { withEnvFilesReadOnce } from "./env-file-reader.ts";
 import { eventHostChoiceIssues } from "./event-host-choices.ts";
 import {
   type ResolvedLandofile,
@@ -108,6 +109,7 @@ export const resolveHostCode = Effect.fnUntraced(function* (landofile: LoadScope
       return Effect.succeed(capabilities === undefined ? undefined : { provider, capabilities });
     },
   }).pipe(
+    withEnvFilesReadOnce,
     Effect.map(Result.succeed),
     // An error that names no place in the project, such as a broken plugin, is not about its content.
     Effect.catch((error) =>

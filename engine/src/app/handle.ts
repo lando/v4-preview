@@ -32,8 +32,8 @@ import { Effect, Stream } from "effect";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import type { StartManagedScope } from "../operations/start-file-sync.ts";
 import { requestedStopServices } from "../operations/stop-selection.ts";
-import { withProviderSelectionScope } from "../providers/selection-cache.ts";
 import { provideRuntime, provideRuntimeStream } from "../runtime/observability.ts";
+import { withOperationScope } from "../runtime/operation-scope.ts";
 import { type AppLifecycle, withStagedScope } from "./lifecycle.ts";
 import type { AppOperations } from "./operations.ts";
 import { confirmRemoteSyncWithInteraction } from "./remote-confirmation.ts";
@@ -61,7 +61,7 @@ export const makeAppHandle = (
   const { plan, app: ref, root } = target;
   const remotes = makeRemoteSnapshot(target);
   const provide = <A, E, R>(program: Effect.Effect<A, E, R>) =>
-    provideRuntime(withProviderSelectionScope(program), runtime);
+    provideRuntime(withOperationScope(program), runtime);
   const withReplacement = <A, E, R>(use: (managed: StartManagedScope) => Effect.Effect<A, E, R>) =>
     Effect.flatMap(lifecycle.current, (current) => {
       const replace = (resumeScope: Scope.Closeable) =>

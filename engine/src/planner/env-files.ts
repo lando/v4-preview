@@ -4,26 +4,31 @@ import { sha256Hex } from "@lando/sdk/digest";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import type { ServiceConfig, ValidationIssuePath } from "@lando/sdk/schema";
 import { validationIssue } from "@lando/sdk/schema";
-import type { FileSystem } from "@lando/sdk/services";
-import { type Context, Effect } from "effect";
+import { Effect } from "effect";
 import { bindSource } from "./authored-mount-entry.ts";
+import { type EnvFileContent, EnvFileReader } from "./env-file-reader.ts";
 import { type PlanningInputUnavailableError, requireOfferedInput } from "./input-availability.ts";
 
 type EnvFileInput = {
   readonly appRoot: string;
   readonly envFiles: ReadonlyArray<string>;
-  readonly fileSystem: Context.Service.Shape<typeof FileSystem> | undefined;
-  readonly owner: string;
   readonly readContext: string;
   readonly issuePath: ValidationIssuePath;
 };
 
-/** An env file that planning read. `path` is its entry in the Landofile, and `hash` that of its text. */
+/** An env file that planning read. `path` is its entry in the Landofile. */
 export interface ReadEnvFile {
   readonly path: ValidationIssuePath;
   readonly source: string;
-  readonly hash: string;
+  readonly content: EnvFileContent;
 }
+
+/** What a cached plan depends on. */
+export const envFileCacheInput = ({ path, source, content }: ReadEnvFile) => ({
+  path,
+  source,
+  hash: sha256Hex(content.text),
+});
 
 type LoadedEnvFiles = {
   readonly environment: Readonly<Record<string, string>>;
@@ -34,22 +39,7 @@ const loadEnvFiles = Effect.fnUntraced(function* (
   input: EnvFileInput,
 ): Effect.fn.Return<LoadedEnvFiles, LandofileValidationError | PlanningInputUnavailableError> {
   if (input.envFiles.length === 0) return { environment: {}, inputs: [] };
-  if (input.fileSystem === undefined) {
-    return yield* Effect.fail(
-      new LandofileValidationError({
-        message: `${input.owner} declares env_file, but the FileSystem service is unavailable. Provide FileSystem so env files can be read.`,
-        remediation: "Provide FileSystem so env files can be read.",
-        file: input.appRoot,
-        issues: [
-          validationIssue(
-            input.issuePath,
-            `${input.owner} declares env_file, but the FileSystem service is unavailable. Provide FileSystem so env files can be read.`,
-          ),
-        ],
-      }),
-    );
-  }
-
+  const read = yield* EnvFileReader;
   const environment: Record<string, string> = {};
   const inputs: ReadEnvFile[] = [];
   for (const [index, authoredPath] of input.envFiles.entries()) {
@@ -61,7 +51,7 @@ const loadEnvFiles = Effect.fnUntraced(function* (
       authoredPath,
       resolvedPath: source,
     });
-    const content = yield* input.fileSystem.readText(source).pipe(
+    const content = yield* read(source).pipe(
       mapFailures(
         (cause) =>
           new LandofileValidationError({
@@ -77,7 +67,7 @@ const loadEnvFiles = Effect.fnUntraced(function* (
           }),
       ),
     );
-    const parsed = parseEnvFile(content, source);
+    const parsed = parseEnvFile(content.text, source);
     if (!parsed.ok) {
       return yield* Effect.fail(
         new LandofileValidationError({
@@ -94,7 +84,7 @@ const loadEnvFiles = Effect.fnUntraced(function* (
       );
     }
     Object.assign(environment, parsed.environment);
-    inputs.push({ path: [...input.issuePath, index], source, hash: sha256Hex(content) });
+    inputs.push({ path: [...input.issuePath, index], source, content });
   }
   return { environment, inputs };
 });
@@ -102,11 +92,9 @@ const loadEnvFiles = Effect.fnUntraced(function* (
 export const loadTopLevelEnvFiles = (input: {
   readonly appRoot: string;
   readonly envFiles: ReadonlyArray<string>;
-  readonly fileSystem: Context.Service.Shape<typeof FileSystem> | undefined;
 }): Effect.Effect<LoadedEnvFiles, LandofileValidationError | PlanningInputUnavailableError> =>
   loadEnvFiles({
     ...input,
-    owner: "The Landofile",
     readContext: "declared by serviceDefaults.env_file",
     issuePath: ["serviceDefaults", "env_file"],
   });
@@ -115,7 +103,6 @@ export const loadServiceEnvFiles = (input: {
   readonly appRoot: string;
   readonly serviceName: string;
   readonly service: ServiceConfig;
-  readonly fileSystem: Context.Service.Shape<typeof FileSystem> | undefined;
 }): Effect.Effect<
   {
     readonly environment: import("@lando/sdk/schema").Environment | undefined;
@@ -126,8 +113,6 @@ export const loadServiceEnvFiles = (input: {
   loadEnvFiles({
     appRoot: input.appRoot,
     envFiles: input.service.env_file ?? [],
-    fileSystem: input.fileSystem,
-    owner: `Service ${input.serviceName}`,
     readContext: `for service ${input.serviceName}`,
     issuePath: ["services", input.serviceName, "env_file"],
   }).pipe(
