@@ -6,8 +6,6 @@ import { Effect, Schema } from "effect";
 
 import {
   DOTNET_FEATURE_ID,
-  dotnet80ServiceType,
-  dotnet90ServiceType,
   dotnetServiceFeature,
   dotnetServiceType,
   makeDotnetServiceType,
@@ -59,8 +57,8 @@ describe("dotnet ServiceType", () => {
   test("declares catalog ids, versions, artifacts, base, and schema", () => {
     const serviceTypes = [
       dotnetServiceType,
-      dotnet80ServiceType,
-      dotnet90ServiceType,
+      makeDotnetServiceType("8.0"),
+      makeDotnetServiceType("9.0"),
       makeDotnetServiceType("10.0"),
       makeDotnetServiceType("11.0"),
     ];
@@ -87,8 +85,8 @@ describe("dotnet ServiceType", () => {
 
   for (const [id, image, serviceType] of [
     ["dotnet", "mcr.microsoft.com/dotnet/sdk:10.0", dotnetServiceType],
-    ["dotnet:8.0", "mcr.microsoft.com/dotnet/sdk:8.0", dotnet80ServiceType],
-    ["dotnet:9.0", "mcr.microsoft.com/dotnet/sdk:9.0", dotnet90ServiceType],
+    ["dotnet:8.0", "mcr.microsoft.com/dotnet/sdk:8.0", makeDotnetServiceType("8.0")],
+    ["dotnet:9.0", "mcr.microsoft.com/dotnet/sdk:9.0", makeDotnetServiceType("9.0")],
     ["dotnet:10.0", "mcr.microsoft.com/dotnet/sdk:10.0", makeDotnetServiceType("10.0")],
     ["dotnet:11.0", "mcr.microsoft.com/dotnet/sdk:11.0", makeDotnetServiceType("11.0")],
   ] as const) {

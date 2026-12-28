@@ -15,7 +15,7 @@ import { composeServiceType } from "./services/compose.ts";
 import { desktopServiceType } from "./services/desktop.ts";
 import { dotnetServiceType, makeDotnetServiceType } from "./services/dotnet.ts";
 import { elasticsearch8ServiceType, elasticsearchServiceType } from "./services/elasticsearch.ts";
-import { go126ServiceType, go127ServiceType, goServiceType } from "./services/go.ts";
+import { SUPPORTED_GO_VERSIONS, makeGoServiceType } from "./services/go.ts";
 import { landoServiceType } from "./services/lando.ts";
 import { localstackServiceType } from "./services/localstack.ts";
 import { mailhogServiceType } from "./services/mailhog.ts";
@@ -80,7 +80,7 @@ export const serviceTypes: ReadonlyMap<string, ServiceType> = new Map<string, Se
   ...DOTNET_SERVICE_VERSIONS.map((version) => catalogEntry(makeDotnetServiceType(version))),
   ["elasticsearch", elasticsearchServiceType],
   ["elasticsearch:8", elasticsearch8ServiceType],
-  ...[goServiceType, go126ServiceType, go127ServiceType].map(catalogEntry),
+  ...SUPPORTED_GO_VERSIONS.map((version) => catalogEntry(makeGoServiceType(version))),
   ["lando", landoServiceType],
   ["localstack", localstackServiceType],
   ["mailhog", mailhogServiceType],

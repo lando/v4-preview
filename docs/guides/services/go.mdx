@@ -7,13 +7,13 @@ tags: [docs, go, service]
 
 # Add Go
 
-Add `type: go` to your primary service in `.lando.yml` at the root of your Go project. Lando uses `golang:1.27` by default, or you can pin `go:1.26` or `go:1.27`. Lando mounts your repository read-write at `/app` and runs commands there by default. Set `appMount: /site` to move both:
+Pin `go:1.26` or `go:1.27` on your primary service in `.lando.yml` at the root of your Go project. Lando uses the matching image, for example `golang:1.27` for `go:1.27`. Lando mounts your repository read-write at `/app` and runs commands there by default. Set `appMount: /site` to move both:
 
 ```yaml
 name: go-demo
 services:
   web:
-    type: go
+    type: "go:1.27"
 ```
 
 <Guide>

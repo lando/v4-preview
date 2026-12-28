@@ -6,7 +6,7 @@ import { Effect, Schema } from "effect";
 import { landoAppMountFeature } from "../src/features/app-mount.ts";
 import { serviceTypeResolve } from "../src/services/_feature-helpers.ts";
 import { makeLanguageRuntime } from "../src/services/_language-runtime.ts";
-import { go126ServiceType, goServiceFeature } from "../src/services/go.ts";
+import { goServiceFeature, makeGoServiceType } from "../src/services/go.ts";
 import { python312ServiceType, pythonServiceFeature } from "../src/services/python.ts";
 import { pythonServiceLaunchers } from "../src/services/python-local-launcher.ts";
 import { ruby33ServiceType, rubyServiceFeature } from "../src/services/ruby.ts";
@@ -20,7 +20,7 @@ const fixtures = [
     displayName: "Go",
     version: "1.26",
     artifact: "golang:1.26",
-    serviceType: go126ServiceType,
+    serviceType: makeGoServiceType("1.26"),
     serviceFeature: goServiceFeature,
     baseEnv: { GOPATH: "/go", GOCACHE: "/root/.cache/go-build", CGO_ENABLED: "0" },
     excludes: [],

@@ -97,7 +97,6 @@ describe("@lando/service-lando registration", () => {
       "dotnet:11.0",
       "elasticsearch",
       "elasticsearch:8",
-      "go",
       "go:1.26",
       "go:1.27",
       "lando",
@@ -657,12 +656,12 @@ describe("@lando/service-lando registration", () => {
     });
   });
 
-  test("AppPlanner resolves Go with an older pinned version and the newest version by default", async () => {
+  test("AppPlanner resolves both pinned Go versions through the PluginRegistry", async () => {
     const appPlan = await plan({
       name: "go-app",
       services: {
         [ServiceName.make("web")]: { type: "go:1.26" },
-        [ServiceName.make("api")]: { type: "go" },
+        [ServiceName.make("api")]: { type: "go:1.27" },
       },
     });
 
@@ -685,20 +684,21 @@ describe("@lando/service-lando registration", () => {
     expect(firstEndpointPort(api)).toBe(8080);
   });
 
-  test("AppPlanner rejects unsupported Go versions with Go-family remediation", async () => {
+  test.each([
+    ["go", /Unsupported service type go for service web/],
+    ["go:1.23", /Unsupported service type go:1\.23.*Supported alternatives:.*go:1\.26.*go:1\.27/],
+  ])("AppPlanner rejects unsupported Go type %s", async (type, message) => {
     await expect(
       plan({
         name: "go-bad",
-        services: { [ServiceName.make("web")]: { type: "go:1.23" } },
+        services: { [ServiceName.make("web")]: { type } },
       }),
     ).rejects.toMatchObject({
       _tag: "LandofileValidationError",
       issues: [
         expect.objectContaining({
           path: ["services", "web", "type"],
-          message: expect.stringMatching(
-            /Service web requests unsupported version 1\.23 of service type go.*Supported versions: 1\.26, 1\.27/,
-          ),
+          message: expect.stringMatching(message),
         }),
       ],
     });

@@ -8,9 +8,8 @@ import {
   GO_FEATURE_ID,
   SUPPORTED_GO_FRAMEWORKS,
   SUPPORTED_GO_VERSIONS,
-  go126ServiceType,
-  go127ServiceType,
   goServiceFeature,
+  makeGoServiceType,
 } from "../src/services/go.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
 
@@ -22,6 +21,8 @@ const metadata = {
 
 const APP_ROOT = "/srv/apps/myapp";
 const featureOverrides = new Map([[GO_FEATURE_ID, goServiceFeature]]);
+const go126ServiceType = makeGoServiceType("1.26");
+const go127ServiceType = makeGoServiceType("1.27");
 
 const decodeService = (raw: unknown): ServiceConfig => {
   const landofile = Schema.decodeUnknownSync(LandofileShape)({

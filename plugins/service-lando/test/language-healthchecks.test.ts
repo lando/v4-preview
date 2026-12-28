@@ -12,7 +12,7 @@ import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { serviceFeatures } from "../src/features/index.ts";
 import { dotnetServiceType } from "../src/services/dotnet.ts";
-import { go126ServiceType } from "../src/services/go.ts";
+import { makeGoServiceType } from "../src/services/go.ts";
 import { nodeLtsServiceType } from "../src/services/node.ts";
 import { python312ServiceType } from "../src/services/python.ts";
 import { ruby33ServiceType } from "../src/services/ruby.ts";
@@ -23,7 +23,7 @@ const runtimes = [
   nodeLtsServiceType,
   python312ServiceType,
   ruby33ServiceType,
-  go126ServiceType,
+  makeGoServiceType("1.26"),
   dotnetServiceType,
 ];
 test.each(runtimes)(
@@ -82,7 +82,7 @@ const listeners: ReadonlyArray<{
   { serviceType: ruby33ServiceType, framework: "none", port: 3000, variables: ["PORT"] },
   { serviceType: ruby33ServiceType, framework: "rails", port: 3000, variables: ["PORT"] },
   { serviceType: ruby33ServiceType, framework: "sinatra", port: 4567, variables: ["PORT"] },
-  { serviceType: go126ServiceType, port: 8080, variables: ["PORT"] },
+  { serviceType: makeGoServiceType("1.26"), port: 8080, variables: ["PORT"] },
   { serviceType: dotnetServiceType, port: 5000, variables: ["ASPNETCORE_HTTP_PORTS"] },
 ];
 

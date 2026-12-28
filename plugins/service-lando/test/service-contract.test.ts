@@ -7,14 +7,9 @@ import { adminer6ServiceType, adminerServiceType } from "../src/services/adminer
 import { apacheServiceType } from "../src/services/apache.ts";
 import { composeServiceType } from "../src/services/compose.ts";
 import { desktopServiceType } from "../src/services/desktop.ts";
-import {
-  dotnet80ServiceType,
-  dotnet90ServiceType,
-  dotnetServiceType,
-  makeDotnetServiceType,
-} from "../src/services/dotnet.ts";
+import { dotnetServiceType, makeDotnetServiceType } from "../src/services/dotnet.ts";
 import { elasticsearch8ServiceType, elasticsearchServiceType } from "../src/services/elasticsearch.ts";
-import { go126ServiceType, go127ServiceType, goServiceType } from "../src/services/go.ts";
+import { makeGoServiceType } from "../src/services/go.ts";
 import { landoServiceType } from "../src/services/lando.ts";
 import { localstackServiceType } from "../src/services/localstack.ts";
 import { mailhogServiceType } from "../src/services/mailhog.ts";
@@ -77,15 +72,14 @@ const catalogEntries: ReadonlyArray<CatalogCompositionEntry> = [
   },
   { serviceType: desktopServiceType, landofileService: { type: "desktop" } },
   { serviceType: dotnetServiceType, landofileService: { type: "dotnet" } },
-  { serviceType: dotnet80ServiceType, landofileService: { type: "dotnet:8.0" } },
-  { serviceType: dotnet90ServiceType, landofileService: { type: "dotnet:9.0" } },
+  { serviceType: makeDotnetServiceType("8.0"), landofileService: { type: "dotnet:8.0" } },
+  { serviceType: makeDotnetServiceType("9.0"), landofileService: { type: "dotnet:9.0" } },
   { serviceType: makeDotnetServiceType("10.0"), landofileService: { type: "dotnet:10.0" } },
   { serviceType: makeDotnetServiceType("11.0"), landofileService: { type: "dotnet:11.0" } },
   { serviceType: elasticsearchServiceType, landofileService: { type: "elasticsearch" } },
   { serviceType: elasticsearch8ServiceType, landofileService: { type: "elasticsearch:8" } },
-  { serviceType: goServiceType, landofileService: { type: "go" } },
-  { serviceType: go126ServiceType, landofileService: { type: "go:1.26" } },
-  { serviceType: go127ServiceType, landofileService: { type: "go:1.27" } },
+  { serviceType: makeGoServiceType("1.26"), landofileService: { type: "go:1.26" } },
+  { serviceType: makeGoServiceType("1.27"), landofileService: { type: "go:1.27" } },
   {
     serviceType: landoServiceType,
     landofileService: { type: "lando", image: "debian:12.11-slim" },
@@ -223,7 +217,6 @@ describe("service catalog per-type checklist × composition contract suite", () 
       "dotnet:9.0",
       "elasticsearch",
       "elasticsearch:8",
-      "go",
       "go:1.26",
       "go:1.27",
       "lando",

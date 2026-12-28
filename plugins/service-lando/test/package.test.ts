@@ -14,7 +14,6 @@ const expectedServiceTypes = [
   "dotnet:11.0",
   "elasticsearch",
   "elasticsearch:8",
-  "go",
   "go:1.26",
   "go:1.27",
   "lando",

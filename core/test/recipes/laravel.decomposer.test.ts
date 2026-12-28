@@ -133,7 +133,7 @@ describe("Laravel deterministic decomposition", () => {
           ],
         },
         worker: queueWorker,
-        cache: { type: "redis", image: "redis:7" },
+        cache: { type: "redis" },
       },
     });
     expect(provenance.options).toEqual(alternate);

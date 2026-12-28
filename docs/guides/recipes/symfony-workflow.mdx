@@ -45,7 +45,7 @@ lando psql
 | --- | --- |
 | `appserver` | `php:8.5`, `framework: symfony`, webroot `public`, Composer `2`, Apache on port `80`, depends on `database`, gets `DATABASE_URL` |
 | `database` | `type: postgres:18` |
-| `cache` (optional) | Redis 7 with `--answer=redis=true`, plus phpredis and `REDIS_URL` on `appserver` |
+| `cache` (optional) | `type: redis` with `--answer=redis=true`, plus phpredis and `REDIS_URL` on `appserver` |
 | Tooling | `lando console` (`php bin/console` from the app root, wherever you run it) and `lando composer` on `appserver` |
 
 `framework: symfony` makes Apache send any path that isn't a file to `index.php`, so your Symfony routes work without an `.htaccess`.

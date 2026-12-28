@@ -1,4 +1,4 @@
-import type { ServiceFeatureDefinition, ServiceType } from "@lando/sdk/services";
+import type { ServiceFeatureDefinition } from "@lando/sdk/services";
 import { Schema } from "effect";
 
 import { makeLanguageRuntime } from "./_language-runtime.ts";
@@ -53,8 +53,4 @@ const runtime = makeLanguageRuntime({
 });
 
 export const goServiceFeature: ServiceFeatureDefinition = runtime.serviceFeature;
-const makeGoServiceType = runtime.makeServiceType;
-const [previous, current] = SUPPORTED_GO_VERSIONS;
-export const go126ServiceType: ServiceType = makeGoServiceType(previous);
-export const go127ServiceType: ServiceType = makeGoServiceType(current);
-export const goServiceType: ServiceType = makeGoServiceType(current, "go");
+export const makeGoServiceType = runtime.makeServiceType;

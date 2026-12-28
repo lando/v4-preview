@@ -98,6 +98,4 @@ export const makeDotnetServiceType = (version: DotnetVersion, id = `dotnet:${ver
   },
 });
 
-export const dotnet80ServiceType = makeDotnetServiceType("8.0");
-export const dotnet90ServiceType = makeDotnetServiceType("9.0");
 export const dotnetServiceType = makeDotnetServiceType(DEFAULT_VERSION, "dotnet");

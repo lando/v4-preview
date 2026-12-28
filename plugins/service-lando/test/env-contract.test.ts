@@ -8,7 +8,7 @@ import { apacheServiceType } from "../src/services/apache.ts";
 import { composeServiceType } from "../src/services/compose.ts";
 import { dotnetServiceType } from "../src/services/dotnet.ts";
 import { elasticsearchServiceType } from "../src/services/elasticsearch.ts";
-import { go126ServiceType, go127ServiceType } from "../src/services/go.ts";
+import { makeGoServiceType } from "../src/services/go.ts";
 import { landoServiceType } from "../src/services/lando.ts";
 import { mariadbServiceType } from "../src/services/mariadb.ts";
 import { meilisearchServiceType } from "../src/services/meilisearch.ts";
@@ -77,7 +77,7 @@ describe("effective app mount paths", () => {
     { serviceType: python312ServiceType },
     { serviceType: ruby33ServiceType },
     { serviceType: ruby33ServiceType, framework: "rails", expectedWebroot: "/site/public" },
-    { serviceType: go126ServiceType },
+    { serviceType: makeGoServiceType("1.26") },
     { serviceType: dotnetServiceType },
     {
       serviceType: composeServiceType,
@@ -243,7 +243,7 @@ const cases: ReadonlyArray<CatalogCase> = [
   },
   {
     id: "go:1.26",
-    serviceType: go126ServiceType,
+    serviceType: makeGoServiceType("1.26"),
     landofileService: { type: "go:1.26" },
     expectedType: "go:1.26",
     expectsAppPaths: true,
@@ -251,7 +251,7 @@ const cases: ReadonlyArray<CatalogCase> = [
   },
   {
     id: "go:1.27",
-    serviceType: go127ServiceType,
+    serviceType: makeGoServiceType("1.27"),
     landofileService: { type: "go:1.27" },
     expectedType: "go:1.27",
     expectsAppPaths: true,
