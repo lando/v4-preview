@@ -46,11 +46,11 @@ The Laravel, Symfony, and Joomla recipes use it for `lando artisan`, `lando cons
 
 ## Where bare names resolve
 
-A bare `cmd` searches the service's `PATH`. On stock PHP, the app mount's
-`vendor/bin` and `bin` come before `/usr/local/bin`, where Composer and
-global tools from `composer.packages` are installed. Use `lando composer`
-to run the Composer bundled with the service even if the project installs
-its own copy.
+A bare `cmd` searches the service's `PATH`. On stock PHP, it searches the
+image's directories before the app mount's `vendor/bin` and `bin`. A project
+dependency can't accidentally replace the bundled `composer` or `wp`.
+To run the project's copy, use its path, such as `vendor/bin/wp` from the
+app root, or use `:php-local` in a tooling task.
 
 For a full Drupal setup with Kernel, Functional, and browser tests, see [Run Drupal tests with PHPUnit and headless Chrome](../recipes/drupal-testing.mdx).
 

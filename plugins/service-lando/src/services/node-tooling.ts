@@ -13,7 +13,7 @@ export const nodeManagerTooling = (service: string, manager: NodePackageManagerN
     managerCommands[manager].map((command) => [
       command,
       {
-        cmd: [`/usr/local/bin/${command}`],
+        cmd: [command],
         description: `Run ${command} inside the ${service} service.`,
         wrapper: true,
         // Installing dependencies must work before the service's own command can.

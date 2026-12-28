@@ -347,7 +347,7 @@ with `service: node`, `cmd: [pnpm]`, `wrapper: true`, and
       <Run command="lando app:cache:refresh --format=json" />
       <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
       <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"node\",\\s*\"type\":\\s*\"node:22\"" } }} />
-      <Verify command="lando help pnpm --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"node\"[\\s\\S]*\"program\":\\s*\"/usr/local/bin/pnpm\"" } }} />
+      <Verify command="lando help pnpm --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"node\"[\\s\\S]*\"program\":\\s*\"pnpm\"" } }} />
     </Step>
     <Step name="cleanup-pinned">
       <Cleanup />

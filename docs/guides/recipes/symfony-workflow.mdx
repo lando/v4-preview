@@ -66,7 +66,7 @@ Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests r
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"postgres:18\"" } }} />
       <Verify command={`lando app:config --jq '.result.landofile.services | [has("cache"), (.appserver.environment | has("REDIS_URL"))] | map(tostring) | join(",")'`} expect={{ stdout: "false,false\n" }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"console\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
-      <Verify command="lando help composer --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"appserver\"[\\s\\S]*\"program\":\\s*\"/usr/local/bin/composer\"" } }} />
+      <Verify command="lando help composer --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"appserver\"[\\s\\S]*\"program\":\\s*\"composer\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DATABASE_URL\":\\s*\"\\{\\{ services\\.database\\.connectionUrl \\}\\}[?]serverVersion=.*recipe\\.database" } }} />
     </Step>
     <Step name="start">

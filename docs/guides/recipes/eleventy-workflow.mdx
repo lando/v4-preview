@@ -81,7 +81,7 @@ Init writes `.lando.yml` and `package.json`. Add your templates beside them.
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"web\":\\s*\\{[^}]*\"type\":\\s*\"static:nginx\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"webroot\":\\s*\"_site\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"eleventy\":\\s*\\{[^}]*\"service\":\\s*\"builder\"" } }} />
-      <Verify command="lando help npm --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"builder\"[\\s\\S]*\"program\":\\s*\"/usr/local/bin/npm\"" } }} />
+      <Verify command="lando help npm --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"builder\"[\\s\\S]*\"program\":\\s*\"npm\"" } }} />
     </Step>
     <Step name="start">
       <Run command="lando start" />

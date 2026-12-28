@@ -93,24 +93,18 @@ const runInstallRun = async (
     await chmod(join(root, manager), 0o700);
     await Bun.write(join(root, "start.sh"), START_SCRIPT);
     await Bun.write(join(root, "once.sh"), ONCE_SCRIPT);
-    const [shell, option, body, ...args] = prefix;
-    if (option === undefined || body === undefined) throw new Error("Expected a shell launcher");
-    const imageBinary = `/usr/local/bin/${manager}`;
-    const child = Bun.spawn(
-      [shell, option, body.replaceAll(imageBinary, manager), ...args, script, "--port", "8080"],
-      {
-        cwd: root,
-        env: {
-          ...process.env,
-          PATH: `${root}:${process.env.PATH ?? ""}`,
-          STUB_INSTALL_STATUS: String(options.installStatus ?? 0),
-          STUB_INSTALL_SECONDS: String(options.installSeconds ?? 0),
-        },
-        stdout: "pipe",
-        stderr: "pipe",
-        timeout: 10_000,
+    const child = Bun.spawn([...prefix, script, "--port", "8080"], {
+      cwd: root,
+      env: {
+        ...process.env,
+        PATH: `${root}:${process.env.PATH ?? ""}`,
+        STUB_INSTALL_STATUS: String(options.installStatus ?? 0),
+        STUB_INSTALL_SECONDS: String(options.installSeconds ?? 0),
       },
-    );
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 10_000,
+    });
     let stdout = "";
     let stopWhen = options.stopWhen;
     const decoder = new TextDecoder();
@@ -169,7 +163,7 @@ describe("Node ServiceType resolution launchers", () => {
       }),
     );
     const launchers = decodeLaunchers(resolution.launchers);
-    expect(launchers[":node-local"]).toEqual(["/usr/local/bin/pnpm", "exec"]);
+    expect(launchers[":node-local"]).toEqual(["pnpm", "exec"]);
     expect(launchers[":node-install-run"]?.[0]).toBe("sh");
     expect(launchers[":node-install-run"]?.[2]).toContain("pnpm install");
   });
@@ -186,7 +180,7 @@ describe("Node ServiceType resolution launchers", () => {
       }),
     );
     const launchers = decodeLaunchers(resolution.launchers);
-    expect(launchers[":node-local"]).toEqual(["/usr/local/bin/yarn", "run"]);
+    expect(launchers[":node-local"]).toEqual(["yarn", "run"]);
     expect(launchers[":node-install-run"]?.[2]).toContain("yarn install");
   });
 
@@ -206,7 +200,7 @@ describe("Node ServiceType resolution launchers", () => {
     );
     const launchers = decodeLaunchers(resolution.launchers);
     expect(Object.keys(launchers)).toEqual([":node-local"]);
-    expect(launchers[":node-local"]).toEqual(["/usr/local/bin/npm", "exec", "--no", "--"]);
+    expect(launchers[":node-local"]).toEqual(["npm", "exec", "--no", "--"]);
   });
 
   test("BYO (no project files) keeps only :node-local", async () => {
@@ -236,8 +230,8 @@ describe("Node ServiceType resolution launchers", () => {
       }),
     );
     const launchers = decodeLaunchers(resolution.launchers);
-    expect(launchers[":node-local"]).toEqual(["/usr/local/bin/npm", "exec", "--no", "--"]);
-    expect(launchers[":node-install-run"]?.[2]).toContain("/usr/local/bin/npm install --no-audit --no-fund");
-    expect(launchers[":node-install-run"]?.[2]).toContain('exec /usr/local/bin/npm run "$script" -- "$@"');
+    expect(launchers[":node-local"]).toEqual(["npm", "exec", "--no", "--"]);
+    expect(launchers[":node-install-run"]?.[2]).toContain("npm install --no-audit --no-fund");
+    expect(launchers[":node-install-run"]?.[2]).toContain('exec npm run "$script" -- "$@"');
   });
 });

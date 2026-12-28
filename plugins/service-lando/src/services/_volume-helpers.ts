@@ -20,7 +20,7 @@ export const addProjectCommandPath = (ctx: ServiceFeatureContext, directories: r
   if (target.includes(":")) return;
   ctx.addEnv(
     "PATH",
-    [...directories.map((directory) => posix.join(target, directory)), STOCK_PATH].join(":"),
+    [STOCK_PATH, ...directories.map((directory) => posix.join(target, directory))].join(":"),
   );
 };
 

@@ -6,8 +6,8 @@ import { php83ServiceType } from "../src/services/php.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
 
 const system = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
-const php = (mount: string) => `${mount}/vendor/bin:${mount}/bin:${system}`;
-const node = (mount: string) => `${mount}/node_modules/.bin:${system}`;
+const php = (mount: string) => `${system}:${mount}/vendor/bin:${mount}/bin`;
+const node = (mount: string) => `${system}:${mount}/node_modules/.bin`;
 
 test.each([
   ["PHP Apache", php83ServiceType, {}, php("/app")],

@@ -17,7 +17,7 @@ const tooling = async (input: Readonly<Record<string, unknown>> = {}) => {
 };
 
 const composer = {
-  cmd: ["/usr/local/bin/composer"],
+  cmd: ["composer"],
   description: "Run Composer inside the web service.",
   wrapper: true,
   whenStopped: "park" as const,

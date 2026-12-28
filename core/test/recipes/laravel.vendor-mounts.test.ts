@@ -79,10 +79,7 @@ test.each([
     }
 
     // Then npm runs in a private Node service on the same project bind in either mode.
-    expect(effectiveToolingForPlan(plan)?.npm).toMatchObject({
-      service: "node",
-      cmd: ["/usr/local/bin/npm"],
-    });
+    expect(effectiveToolingForPlan(plan)?.npm).toMatchObject({ service: "node", cmd: ["npm"] });
     const node = plan.services[ServiceName.make("node")];
     expect(node).toMatchObject({
       type: "node:22",

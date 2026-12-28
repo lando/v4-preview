@@ -105,11 +105,6 @@ func lookPathIn(env map[string]string, name string) (string, error) {
 	if strings.ContainsRune(name, os.PathSeparator) {
 		return name, nil
 	}
-	// A project's vendor/bin/composer can rewrite its own vendor/ tree while
-	// running. Use Lando's Composer when installed, otherwise honor PATH.
-	if name == "composer" && isRegularFile("/usr/local/lib/lando/composer/composer.phar") {
-		return "/usr/local/bin/composer", nil
-	}
 	for _, directory := range filepath.SplitList(env["PATH"]) {
 		if directory == "" {
 			continue

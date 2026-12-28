@@ -162,7 +162,7 @@ lando db:snapshots:prune --recovery --keep-latest 0 --yes
     </Step>
     <Hidden reason="Stand in for the production server: run the documented Drush dump to stdout, keep it in appserver outside the /app mount, then change the local site so the import is visible. It runs after the Mailpit start, which recreates appserver">
       <Step name="production-dump">
-        <Run command={`lando exec appserver -- sh -c "drush sql:dump --gzip --structure-tables-list='cache,cache_*,sessions,watchdog' > /tmp/prod.sql.gz"`} />
+        <Run command={`lando exec appserver -- sh -c "vendor/bin/drush sql:dump --gzip --structure-tables-list='cache,cache_*,sessions,watchdog' > /tmp/prod.sql.gz"`} />
         <Run command="lando drush user:cancel editor --delete-content -y" />
         <Run command={`lando app:config:set tooling.stream-prod '{"service":":host","cmd":"lando exec appserver -- cat /tmp/prod.sql.gz | lando db:import - --yes"}' --type json`} />
       </Step>
@@ -216,7 +216,7 @@ lando db:snapshots:prune --recovery --keep-latest 0 --yes
     </Step>
     <Hidden reason="Follow a one-time link inside appserver and read the admin edit page to prove the login works">
       <Step name="login-request">
-        <Verify command={`lando exec appserver -- sh -c 'curl -s -o /dev/null -c /tmp/jar "$(drush user:login --name=admin --uri=http://127.0.0.1 --no-browser)" && curl -s -b /tmp/jar http://127.0.0.1/user/1/edit'`} expect={{ stdout: { regex: "user\\+1@localhost\\.localdomain" } }} />
+        <Verify command={`lando exec appserver -- sh -c 'curl -s -o /dev/null -c /tmp/jar "$(vendor/bin/drush user:login --name=admin --uri=http://127.0.0.1 --no-browser)" && curl -s -b /tmp/jar http://127.0.0.1/user/1/edit'`} expect={{ stdout: { regex: "user\\+1@localhost\\.localdomain" } }} />
       </Step>
     </Hidden>
     <Hidden reason="Stand in for the pull-prod task: the documented steps with the ssh pipe replaced by the production dump stand-in">

@@ -450,19 +450,24 @@ test("a PATH a Lando 4 file sets stays", async () => {
   expect(services.web).toEqual(web);
 });
 
+const systemPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 test.each([
-  ['type: "php:8.3"', "image: acme/php:1", "/app/vendor/bin:"],
-  ['type: "node:22"', "build: ./node", "/app/node_modules/.bin:"],
+  [
+    'type: "php:8.3"',
+    "image: acme/php:1",
+    `/app/vendor/bin:/app/bin:${systemPath}:/var/www/.composer/vendor/bin`,
+  ],
+  ['type: "node:22"', "build: ./node", `/app/node_modules/.bin:/var/www/.npm-global/bin:${systemPath}`],
 ])(
   "a later custom image gets the same PATH in separate and combined conversion: %s",
-  async (type, own, prefix) => {
+  async (type, own, path) => {
     const base = { ".lando.yml": `name: app\nservices: {web: {${type}}}\n` };
     const local = { ".lando.local.yml": `services: {web: {overrides: {${own}}}}\n` };
     const first = await convert(base);
     const separate = await convert(local, first.outputs);
     const together = await convert({ ...base, ...local });
     expect(separate.services.web).toEqual(together.services.web);
-    expect(separate.services.web).toHaveProperty("environment.PATH", expect.stringMatching(`^${prefix}`));
+    expect(separate.services.web).toHaveProperty("environment.PATH", path);
   },
 );
 

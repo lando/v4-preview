@@ -97,7 +97,7 @@ describe("drupal decomposition", () => {
         composer: {
           service: "appserver",
           description: "Run Composer inside the appserver service.",
-          cmds: ["/usr/local/bin/composer"],
+          cmds: ["composer"],
           wrapper: true,
         },
         phpcs: {

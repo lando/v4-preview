@@ -19,6 +19,6 @@ export const siteQualityTooling = {
 export const drupalComposer = {
   service: "appserver",
   description: "Run Composer inside the appserver service.",
-  cmds: ["/usr/local/bin/composer"],
+  cmds: ["composer"],
   wrapper: true,
 } as const;

@@ -50,12 +50,13 @@ fails, inspect `lando logs -s app`. Your project is mounted read-write at `/app`
 
 ## Run project commands by name
 
-Stock PHP services put `vendor/bin` and then `bin` from the app mount first
-on `PATH`. After installing PHPUnit, run `lando ssh -- phpunit --version`
-from the app root or a subdirectory. The same lookup applies to `lando exec`,
-tooling tasks such as `cmd: phpunit`, app build steps, and the service command.
-Use [a PHP launcher](../tooling/php-command-resolution.mdx) when you want to
-search up from the current directory or run a non-executable PHP script.
+Stock PHP services append the app mount's `vendor/bin` and `bin`, in that
+order, to `PATH`. Image commands such as `composer` and `wp` win when both
+locations have the same name. After installing PHPUnit, run
+`lando ssh -- phpunit --version` from the app root or a subdirectory.
+The same lookup applies to `lando exec`, tooling, app build steps, and the
+service command. To select a project's copy explicitly, use its path or the
+[`:php-local` launcher](../tooling/php-command-resolution.mdx).
 
 With `appMount: /site`, Lando uses `/site/vendor/bin` and `/site/bin`. It adds
 neither directory when `appMount: false` or the target contains `:`.
