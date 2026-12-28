@@ -45,7 +45,16 @@ export const shellProfileShellenvShell = (
 
 const posixQuote = (value: string): string => `'${value.replaceAll("'", `'"'"'`)}'`;
 
-const powerShellQuote = (value: string): string => `'${value.replaceAll("'", "''")}'`;
+const powerShellQuote = (value: string): string => {
+  const quoted = `'${value.replaceAll("'", "''")}'`;
+  const ascii = quoted.replace(/\P{ASCII}+/gu, (run) => {
+    const units = run
+      .split("")
+      .map((unit) => `[char]0x${unit.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}`);
+    return `' + ${units.join(" + ")} + '`;
+  });
+  return ascii === quoted ? quoted : `(${ascii})`;
+};
 
 const fishQuote = (value: string): string => `'${value.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`;
 

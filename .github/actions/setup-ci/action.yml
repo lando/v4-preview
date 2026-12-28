@@ -29,6 +29,10 @@ inputs:
   compile-outfile:
     description: Output binary path relative to workspace (e.g. dist/lando)
     default: ''
+  compile-version:
+    description: Version to stamp on the compiled binary. Defaults to the checkout's Git description.
+    required: false
+    default: ''
   compile-all-os:
     description: Run bun install --frozen-lockfile --os='*' --cpu='*' before compiling
     default: 'false'
@@ -132,11 +136,12 @@ runs:
         COMPILE_TARGET: ${{ inputs.compile-target }}
         COMPILE_OUTFILE: ${{ inputs.compile-outfile }}
         COMPILE_ALL_OS: ${{ inputs.compile-all-os }}
+        COMPILE_VERSION: ${{ inputs.compile-version }}
       run: |
         set -euo pipefail
         mkdir -p "$(dirname "$COMPILE_OUTFILE")"
         if [ "$COMPILE_ALL_OS" = "true" ]; then
           bun install --frozen-lockfile --os='*' --cpu='*'
         fi
-        VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "4.0.0-dev")
+        VERSION="${COMPILE_VERSION:-$(git describe --tags --always --dirty 2>/dev/null || echo "4.0.0-dev")}"
         bun run scripts/build-compiled-binary.ts --target "$COMPILE_TARGET" --outfile "./$COMPILE_OUTFILE" --version "$VERSION" --minify --sourcemap=external

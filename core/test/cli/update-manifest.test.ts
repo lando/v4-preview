@@ -4,7 +4,6 @@ import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
-  type UpdateChecksumSignatureVerifier,
   type UpdateManifestFetcher,
   type UpdateManifestSignatureVerifier,
   UpdateMinimumVersionError,
@@ -13,10 +12,10 @@ import {
   update,
   updateChannelForVersion,
 } from "@lando/engine/operations/update";
-import { type UpdateChannel, UpdateManifestSchema } from "@lando/sdk/schema";
+import type { UpdateChannel } from "@lando/sdk/schema";
 import { ProcessRunner, Telemetry } from "@lando/sdk/services";
 import * as StateStoreLayer from "@lando/state-store/service";
-import { Cause, Effect, Exit, Schema } from "effect";
+import { Cause, Effect, Exit } from "effect";
 import { updateOptionsFromInput, updateSpec } from "../../src/cli/command-specs/meta-basic.ts";
 import { compiledCommandInputFromArgv } from "../../src/cli/run.ts";
 
@@ -101,10 +100,11 @@ const manifestFor = (channel: UpdateChannel) => ({
       sha256: hex,
       size: 1,
     },
-  },
-  checksums: {
-    url: "https://github.com/lando/lando/releases/download/v4.2.0/SHA256SUMS",
-    signature: "https://github.com/lando/lando/releases/download/v4.2.0/SHA256SUMS.sig",
+    "windows-arm64": {
+      url: "https://github.com/lando/lando/releases/download/v4.2.0/lando-windows-arm64.exe",
+      sha256: hex,
+      size: 1,
+    },
   },
   notes: "https://github.com/lando/lando/releases/tag/v4.2.0",
 });
@@ -166,8 +166,7 @@ const fetcherForManifest =
   (manifest: ReturnType<typeof manifestFor>, seen: string[] = []): UpdateManifestFetcher =>
   async (url) => {
     seen.push(url);
-    if (url.endsWith(".sig")) return encoder.encode("signature");
-    if (url.endsWith(".crt")) return encoder.encode("certificate");
+    if (url.endsWith(".sigstore.json")) return encoder.encode("signature");
     return bytes(manifest);
   };
 
@@ -176,28 +175,20 @@ const fetcherFor = (channel: UpdateChannel, seen: string[] = []): UpdateManifest
 
 const verifierFor = (): UpdateManifestSignatureVerifier => () => Effect.void;
 
-const checksumVerifierFor = (): UpdateChecksumSignatureVerifier => () => Effect.void;
-
 const fetcherForSelfUpdate =
   ({
     binaryBytes,
-    checksumsText,
     manifest,
     seen = [],
   }: {
     readonly manifest: ReturnType<typeof manifestFor>;
     readonly binaryBytes: Uint8Array;
-    readonly checksumsText: string;
     readonly seen?: string[];
   }): UpdateManifestFetcher =>
   async (url) => {
     seen.push(url);
+    if (url.endsWith(".json.sigstore.json")) return textBytes("manifest-signature");
     if (url.endsWith(".json")) return bytes(manifest);
-    if (url.endsWith(".json.sig")) return textBytes("manifest-signature");
-    if (url.endsWith(".json.crt")) return textBytes("manifest-certificate");
-    if (url.endsWith("SHA256SUMS")) return textBytes(checksumsText);
-    if (url.endsWith("SHA256SUMS.sig")) return textBytes("checksums-signature");
-    if (url.endsWith("SHA256SUMS.crt")) return textBytes("checksums-certificate");
     if (Object.values(manifest.binaries).some((binary) => url === binary.url)) return binaryBytes;
     throw new Error(`unexpected fetch: ${url}`);
   };
@@ -265,10 +256,8 @@ describe("update signed manifest", () => {
           fetchManifestBytes: fetcherForSelfUpdate({
             manifest,
             binaryBytes,
-            checksumsText: `${binarySha}  lando-linux-x64\n`,
           }),
           verifyManifestSignature: verifierFor(),
-          verifyChecksumSignature: checksumVerifierFor(),
         }),
       );
       // Then the shared ownership module supplies the tagged refusal before mutation.
@@ -321,24 +310,27 @@ describe("update signed manifest", () => {
     expect(updateChannelForVersion("4.0.0")).toBe("stable");
   });
 
-  test("UpdateManifestSchema validates platform entries, checksums, signatures, and channel", () => {
-    const decoded = Schema.decodeUnknownSync(UpdateManifestSchema)(manifestFor("stable"), {
-      onExcessProperty: "error",
-    });
-
-    expect(decoded.binaries["linux-x64"].sha256).toBe(hex);
-    expect(decoded.checksums.signature).toBe(
-      "https://github.com/lando/lando/releases/download/v4.2.0/SHA256SUMS.sig",
-    );
-    expect(() =>
-      Schema.decodeUnknownSync(UpdateManifestSchema)({
-        ...manifestFor("stable"),
-        checksums: { url: "https://github.com/lando/lando/releases/download/v4.2.0/SHA256SUMS" },
+  test("rejects the obsolete release checksums field in a verified update manifest", async () => {
+    const manifest = {
+      ...manifestFor("stable"),
+      checksums: {
+        url: "https://fixture.invalid/SHA256SUMS",
+        signature: "https://fixture.invalid/SHA256SUMS.sigstore.json",
+      },
+    };
+    const tag = await failureTag(
+      runUpdate({
+        currentVersion: "4.0.0",
+        dryRun: true,
+        fetchManifestBytes: fetcherForManifest(manifest),
+        verifyManifestSignature: verifierFor(),
       }),
-    ).toThrow();
+    );
+
+    expect(tag).toBe("UpdateNetworkError");
   });
 
-  test("fetches the manifest plus sibling signature and certificate for each requested channel", async () => {
+  test("fetches the manifest and its sibling Sigstore bundle for each requested channel", async () => {
     for (const channel of ["stable", "next", "dev"] as const) {
       const fetched: string[] = [];
       await Effect.runPromise(
@@ -352,8 +344,7 @@ describe("update signed manifest", () => {
       );
       expect(fetched).toEqual([
         `https://update.lando.dev/v4/${channel}.json`,
-        `https://update.lando.dev/v4/${channel}.json.sig`,
-        `https://update.lando.dev/v4/${channel}.json.crt`,
+        `https://update.lando.dev/v4/${channel}.json.sigstore.json`,
       ]);
     }
   });
@@ -372,17 +363,15 @@ describe("update signed manifest", () => {
 
     expect(fetched).toEqual([
       "https://update.lando.dev/v4/next.json",
-      "https://update.lando.dev/v4/next.json.sig",
-      "https://update.lando.dev/v4/next.json.crt",
+      "https://update.lando.dev/v4/next.json.sigstore.json",
     ]);
   });
 
-  test("verifies the sibling signature and certificate before parsing or trusting manifest fields", async () => {
+  test("verifies the sibling Sigstore bundle before parsing or trusting manifest fields", async () => {
     const order: string[] = [];
     const fetchManifestBytes: UpdateManifestFetcher = async (url) => {
       order.push(`fetch:${url}`);
-      if (url.endsWith(".crt")) return encoder.encode("certificate");
-      return url.endsWith(".sig") ? encoder.encode("signature") : encoder.encode("not json");
+      return url.endsWith(".sigstore.json") ? encoder.encode("signature") : encoder.encode("not json");
     };
     const verifyManifestSignature: UpdateManifestSignatureVerifier = () =>
       Effect.sync(() => {
@@ -401,8 +390,7 @@ describe("update signed manifest", () => {
     expect(tag).toBe("UpdateNetworkError");
     expect(order).toEqual([
       "fetch:https://update.lando.dev/v4/stable.json",
-      "fetch:https://update.lando.dev/v4/stable.json.sig",
-      "fetch:https://update.lando.dev/v4/stable.json.crt",
+      "fetch:https://update.lando.dev/v4/stable.json.sigstore.json",
       "verify",
     ]);
   });
@@ -413,9 +401,7 @@ describe("update signed manifest", () => {
         channel: "stable",
         currentVersion: "4.0.0",
         fetchManifestBytes: async (url) =>
-          url.endsWith(".sig")
-            ? encoder.encode("bad")
-            : encoder.encode(url.endsWith(".crt") ? "cert" : "not json"),
+          url.endsWith(".sigstore.json") ? encoder.encode("bad") : encoder.encode("not json"),
         verifyManifestSignature: () => Effect.fail(new Error("bad signature")),
       }),
     );
@@ -729,16 +715,22 @@ describe("update signed manifest", () => {
     });
   });
 
-  test("POSIX self-update fails before probe or rename when the binary checksum does not match", async () => {
-    const root = await makeTempRoot("lando-self-update-checksum-");
+  test.each([
+    { platform: "linux", arch: "x64", asset: "linux-x64", mismatch: "size" },
+    { platform: "linux", arch: "x64", asset: "linux-x64", mismatch: "checksum" },
+    { platform: "win32", arch: "arm64", asset: "windows-arm64", mismatch: "checksum" },
+  ] as const)("refuses $asset $mismatch mismatch", async ({ platform, arch, asset, mismatch }) => {
+    const root = await makeTempRoot("lando-self-update-mismatch-");
     const executablePath = await seedOwnedBinary(root);
 
     const binaryBytes = textBytes("tampered-binary");
+    const actualSha = sha256(binaryBytes);
     const manifest = manifestWithBinary({
-      binarySha: "b".repeat(64),
-      binarySize: binaryBytes.byteLength,
-      platform: "linux-x64",
+      binarySha: mismatch === "checksum" ? "b".repeat(64) : actualSha,
+      binarySize: mismatch === "size" ? binaryBytes.byteLength + 1 : binaryBytes.byteLength,
+      platform: asset,
     });
+    const requestedUrls: string[] = [];
     const probeCommands: string[] = [];
     const processRunner = ProcessRunner.of({
       run: (input: Parameters<typeof ProcessRunner.Service.run>[0]) =>
@@ -750,18 +742,17 @@ describe("update signed manifest", () => {
       streamWithExit: noopProcessRunner.streamWithExit,
     } satisfies typeof ProcessRunner.Service);
 
-    const tag = await failureTag(
+    const failure = await failureValue(
       update({
         channel: "stable",
         currentVersion: "4.2.0",
         fetchManifestBytes: fetcherForSelfUpdate({
           manifest,
           binaryBytes,
-          checksumsText: `${"a".repeat(64)}  ./dist/lando-linux-x64\n`,
+          seen: requestedUrls,
         }),
-        selfUpdate: {},
+        selfUpdate: { platform, arch },
         updateStatePath: join(root, "state.json"),
-        verifyChecksumSignature: checksumVerifierFor(),
         verifyManifestSignature: verifierFor(),
       }).pipe(
         Effect.provideService(ProcessRunner, processRunner),
@@ -769,56 +760,14 @@ describe("update signed manifest", () => {
       ),
     );
 
-    expect(tag).toBe("UpdateChecksumVerificationError");
-    expect(await readFile(executablePath, "utf8")).toBe("old-binary");
-    await expect(readFile(`${executablePath}.bak`, "utf8")).rejects.toThrow();
-    expect(probeCommands).toEqual([]);
-  });
-
-  test("POSIX self-update fails before probe or rename when checksum signature verification fails", async () => {
-    const root = await makeTempRoot("lando-self-update-signature-");
-    const executablePath = await seedOwnedBinary(root);
-
-    const binaryBytes = textBytes("new-binary");
-    const binarySha = sha256(binaryBytes);
-    const manifest = manifestWithBinary({
-      binarySha,
-      binarySize: binaryBytes.byteLength,
-      platform: "linux-x64",
+    expect(requestedUrls.at(-1)).toBe(manifest.binaries[asset].url);
+    expect(failure).toMatchObject({
+      _tag: "UpdateChecksumVerificationError",
+      expected: mismatch === "size" ? String(binaryBytes.byteLength + 1) : "b".repeat(64),
+      actual: mismatch === "size" ? String(binaryBytes.byteLength) : actualSha,
     });
-    const probeCommands: string[] = [];
-    const processRunner = ProcessRunner.of({
-      run: (input: Parameters<typeof ProcessRunner.Service.run>[0]) =>
-        Effect.sync(() => {
-          probeCommands.push(input.cmd);
-          return { exitCode: 0, stdout: "", stderr: "" };
-        }),
-      stream: noopProcessRunner.stream,
-      streamWithExit: noopProcessRunner.streamWithExit,
-    } satisfies typeof ProcessRunner.Service);
-
-    const tag = await failureTag(
-      update({
-        channel: "stable",
-        currentVersion: "4.2.0",
-        fetchManifestBytes: fetcherForSelfUpdate({
-          manifest,
-          binaryBytes,
-          checksumsText: `${binarySha}  ./dist/lando-linux-x64\n`,
-        }),
-        selfUpdate: {},
-        updateStatePath: join(root, "state.json"),
-        verifyChecksumSignature: () => Effect.fail(new Error("bad signature")),
-        verifyManifestSignature: verifierFor(),
-      }).pipe(
-        Effect.provideService(ProcessRunner, processRunner),
-        Effect.provideService(Telemetry, noopTelemetry),
-      ),
-    );
-
-    expect(tag).toBe("UpdateChecksumSignatureVerificationError");
     expect(await readFile(executablePath, "utf8")).toBe("old-binary");
-    await expect(readFile(`${executablePath}.bak`, "utf8")).rejects.toThrow();
+    expect((await readdir(dirname(executablePath))).sort()).toEqual(["lando", "legacy-cli"]);
     expect(probeCommands).toEqual([]);
   });
 

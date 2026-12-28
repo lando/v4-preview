@@ -8,17 +8,25 @@ tags: [docs, installer, wsl]
 
 # Install Lando on WSL
 
-WSL runs the Linux binary inside your distro. Install it with the POSIX installer, or download `lando-linux-x64` (or `lando-linux-arm64` on ARM WSL) from a GitHub release. Windows `.exe` assets exist on the same release if you also want a native Windows CLI; that is a separate install.
+WSL runs the Linux binary inside your distro. Install it with a release's POSIX installer script, or download `lando-linux-x64` (or `lando-linux-arm64` on ARM WSL) from a GitHub release. Windows `.exe` assets exist on the same release if you also want a native Windows CLI; that is a separate install.
 
 ## Install with the installer
 
-Work inside the WSL distro shell, not a Windows prompt:
+Work inside the WSL distro shell, not a Windows prompt. Open the release you want on the [Releases page](https://github.com/lando/v4-preview/releases) and copy the install command from its notes. It has this shape, with the release tag in place of `<tag>`:
 
 ```sh
-curl -fsSL https://get.lando.dev/install.sh | sh
+curl -fsSL https://github.com/lando/v4-preview/releases/download/<tag>/install.sh | sh
 ```
 
-The installer verifies the signed checksum, installs `lando` under `~/.local/share/lando/bin`, prints the `shellenv` command that puts it on PATH, and offers to run setup. [Install with the POSIX installer](./posix-installer.mdx) covers channels and install directories. Skip to [Keep the app off /mnt/c](#keep-the-app-off-mntc) when it finishes.
+The installer checks the binary against a SHA-256 the script carries and installs `lando` under `~/.local/share/lando/bin`. When that directory isn't on your PATH yet, the output includes an `Activate this shell` command for the installed copy. Run it in the same shell:
+
+```sh
+eval "$(<installed-path> shellenv)"
+```
+
+That is the bash and zsh form. Copy the line the installer printed: it carries the real path and your login shell's syntax. On a terminal the installer then asks `Run lando setup now? [y/N]`.
+
+[Install with the POSIX installer](./posix-installer.mdx) covers what the script checks, install directories, and the variables that change its behavior. Skip to [Keep the app off /mnt/c](#keep-the-app-off-mntc) when it finishes.
 
 ## Download the Linux binary by hand
 
@@ -32,19 +40,22 @@ grep ' lando-linux-x64$' SHA256SUMS | sha256sum -c
 
 Use `lando-linux-arm64` in that grep if that is the asset you downloaded. `SHA256SUMS` lists every platform, so checking the whole file fails when the other binaries are missing. The piped command must report `OK` for the file you have. If it does not, delete both files and download them again from the same release.
 
-4. Make it executable and put it on PATH:
+4. Make it executable and run its own install command from the download directory:
 
 ```sh
 chmod +x lando-linux-x64
+./lando-linux-x64 meta:install
 ```
 
-Rename the downloaded binary to `lando` and put it in a directory on your distro’s PATH. Follow the Linux commands in [Put lando on PATH and run setup](./path-and-setup.mdx), substituting your downloaded asset name. Then verify:
+`meta:install` copies the binary to `~/.local/share/lando/bin/lando` and records the install, which is how `lando uninstall` later knows the file is Lando's. Don't rename or move the download onto PATH yourself: a copy with no install record is one Lando won't replace or remove. To install somewhere else, add `--dir <path>`.
+
+5. If the output includes an `Activate this shell` command, run it in the same shell. Then verify:
 
 ```sh
 lando --version
 ```
 
-Once `lando` is on PATH, `lando shellenv` prints a profile snippet you can append so new shells keep it. The snippet also turns on [Tab completion](../cli/shell-completion.mdx) in bash, zsh, and fish.
+The download is no longer needed after that. `lando setup` adds a PATH block to your shell's startup file, so new terminals find `lando` too. In bash, zsh, and fish the block also turns on [Tab completion](../cli/shell-completion.mdx). [Keep lando on PATH in new terminals](./path-and-setup.mdx#keep-lando-on-path-in-new-terminals) lists the file for each shell.
 
 PATH is per distro. Installing in one WSL distro does not put `lando` on PATH in another distro or in Windows.
 

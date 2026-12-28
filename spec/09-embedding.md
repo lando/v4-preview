@@ -131,7 +131,7 @@ Library runtimes discover no plugins by default. Hosts explicitly contribute dir
 
 ### 16.5 Configuration in library mode
 
-An embedder that calls `runCli` without an entry snapshot gets a fresh acquisition of the §7.5 source stack on every call, including when it reuses the same context. Pre-runtime CLI consumers (including shellenv, uninstall, and deferred-update receipts) derive their roots from that invocation's snapshot.
+An embedder that calls `runCli` without an entry snapshot gets a fresh acquisition of the §7.5 source stack on every call, including when it reuses the same context. Pre-runtime CLI consumers (including shellenv, install, and uninstall) derive their roots from that invocation's snapshot.
 
 Configuration precedence is the §7.5 stack: built-in defaults, optional user configuration (`config.yml`, `config.d/*.yml`), optional environment overrides, host `config`, then the Landofile at app bootstrap. Host `config` accepts any `GlobalConfig` field. The merged stack is decoded once per `makeLandoRuntime` build; an invalid value in any layer, including the host layer, fails the layer with `ConfigError` whose issues carry `source: { layer: "host", path }` for host-authored values. The resulting snapshot is fixed for the runtime's lifetime, `ConfigService.load`/`get` are infallible, and a host MUST build a new runtime to observe changed files or environment.
 

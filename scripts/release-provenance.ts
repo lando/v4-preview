@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path/posix";
 import { RELEASE_REPOSITORY, RELEASE_REPOSITORY_URL, RELEASE_WORKFLOW_PATH } from "./release-repository.ts";
 
-export type ReleaseProvenanceArtifactKind = "binary" | "library" | "installer" | "trust-root";
+export type ReleaseProvenanceArtifactKind = "binary" | "library" | "installer";
 
 export interface ReleaseProvenanceArtifactInput {
   readonly kind: ReleaseProvenanceArtifactKind;
@@ -80,7 +80,7 @@ const readManifest = async (manifestPath: string): Promise<ReleaseManifest> => {
       const path = entry.path;
       const sha256 = entry.sha256;
       if (
-        (kind !== "binary" && kind !== "library" && kind !== "installer" && kind !== "trust-root") ||
+        (kind !== "binary" && kind !== "library" && kind !== "installer") ||
         typeof path !== "string" ||
         typeof sha256 !== "string"
       ) {
@@ -306,10 +306,7 @@ const parseArtifact = (value: string): ReleaseProvenanceArtifactInput => {
   if (separator === -1) throw new Error(artifactFormatError);
   const kind = value.slice(0, separator);
   const path = value.slice(separator + 1);
-  if (
-    (kind !== "binary" && kind !== "library" && kind !== "installer" && kind !== "trust-root") ||
-    path === ""
-  ) {
+  if ((kind !== "binary" && kind !== "library" && kind !== "installer") || path === "") {
     throw new Error(artifactFormatError);
   }
   return { kind, path };

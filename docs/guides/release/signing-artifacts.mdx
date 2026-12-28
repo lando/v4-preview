@@ -16,5 +16,38 @@ Release signing uses different tools for each platform:
 | Windows | Authenticode `signtool` plus keyless `cosign` |
 | Linux | GPG/cosign checksum manifests |
 
+## Keyless cosign signatures
+
+GPG signs the checksum manifests and writes `SHA256SUMS.asc` and
+`SHA512SUMS.asc`. Cosign signs the files below without a stored key, using
+the release workflow's GitHub Actions identity:
+
+- each release binary
+- `SHA256SUMS`
+- each SLSA provenance attestation
+- each channel update manifest
+- `install.sh` and `install.ps1`
+
+The release uses cosign 3. Each signing step writes one Sigstore bundle beside
+the file, named `<file>.sigstore.json`, and then verifies it. For `SHA256SUMS`
+the two commands are:
+
+```sh
+cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
+cosign verify-blob \
+  --certificate-identity-regexp '^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$' \
+  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+  --bundle dist/SHA256SUMS.sigstore.json \
+  dist/SHA256SUMS
+```
+
+The bundle holds the signature, the signing certificate, and the
+transparency-log record, so the release publishes no separate `.sig` or `.crt`
+file for these blobs. A release whose verify step fails does not publish.
+
+`lando update` verifies the channel manifest's bundle inside the binary and
+never runs `cosign`. [Update channels and manifests](../update/channels-and-manifests.mdx)
+describes that check.
+
 For the release procedure and credentials, use
 [the contributor release workflow](../../contributing/release.md).

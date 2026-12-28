@@ -23,7 +23,7 @@ export const probeExecutable = Effect.fn("Install.probeExecutable")(function* (
     });
   const runner = yield* ProcessRunner;
   const result = yield* runner
-    .run({ cmd: path, args: ["--version"], timeoutMs: 15_000 })
+    .run({ cmd: path, args: ["--version"], timeoutMs: 60_000 })
     .pipe(mapFailures((cause) => error(-1, causeMessage(cause), cause)));
   if (result.exitCode !== 0 || result.stdout.trim() !== version) {
     return yield* error(result.exitCode, `${result.stdout}\n${result.stderr}`.trim());

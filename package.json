@@ -39,6 +39,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.8",
+    "@sigstore/tuf": "5.0.2",
     "@types/bun": "^1.5.0",
     "@typescript/native": "npm:typescript@^7.1.2",
     "@typescript/typescript6": "^6.0.2",

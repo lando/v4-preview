@@ -269,7 +269,7 @@ export const runShellProfileSetupStep = Effect.fn("SetupCommand.runShellProfileS
         new ShellProfileIntegrationError({
           message: `Lando could not record ${profilePath} in its install record.`,
           path: cause.file,
-          stderr: cause.detail,
+          stderr: cause.message,
           remediation: SHELL_PROFILE_REMEDIATION,
         }),
     ),

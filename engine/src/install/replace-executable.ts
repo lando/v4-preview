@@ -13,7 +13,7 @@ import { UpdateDowngradeError, UpdatePermissionError } from "../update/errors";
 import { compareVersions } from "../update/manifest";
 import { probeExecutable } from "./launch-probe";
 import { inspectInstallDestination, installOwnershipError, sameExecutablePath } from "./owned-executable";
-import { installWorkspace, previousBuild, pruneInstallWorkspace, workspaceExists } from "./previous-builds";
+import { installWorkspace, previousBuild, pruneInstallWorkspace, workspaceEntries } from "./previous-builds";
 import { type InstallBuild, InstallRecordError, readInstallRecord, withInstallRecordLock } from "./record";
 import { commitExecutable, replacementError } from "./swap-file";
 
@@ -48,6 +48,7 @@ const replaceUnderLock = Effect.fn("Install.replaceUnderLock")(function* (
   intent: ReplacementIntent,
 ) {
   const { recordFile, platform, pluginsRoot, arch } = location;
+  const executableName = landoExecutableName(platform);
   const record = yield* readInstallRecord(recordFile);
   const recorded = record?.data.executable;
   const fail = (path: string, message: string) => (cause: unknown) => replacementError(path, message, cause);
@@ -55,7 +56,7 @@ const replaceUnderLock = Effect.fn("Install.replaceUnderLock")(function* (
     intent.kind === "install"
       ? join(
           intent.directory ?? (recorded === undefined ? intent.defaultDirectory : dirname(recorded.path)),
-          landoExecutableName(platform),
+          executableName,
         )
       : recorded?.path;
   if (path === undefined) {
@@ -86,11 +87,13 @@ const replaceUnderLock = Effect.fn("Install.replaceUnderLock")(function* (
   const existing =
     recorded !== undefined && sameExecutablePath(recorded.path, path, platform) ? recorded.builds : [];
   const privateAccess = yield* PrivateFileAccessService;
+  const prune = async () => {
+    await privateAccess.verify(directory, "directory");
+    await pruneInstallWorkspace(directory, new Set(existing.map(({ sha256 }) => sha256)));
+  };
   const clean = Effect.tryPromise({
     try: async () => {
-      if (!workspaceExists(directory)) return;
-      await privateAccess.verify(directory, "directory");
-      await pruneInstallWorkspace(directory, new Set(existing.map(({ sha256 }) => sha256)));
+      if (workspaceEntries(directory)?.length) await prune();
     },
     catch: fail(path, "Cannot reconcile the private Lando install directory."),
   });
@@ -175,21 +178,28 @@ const replaceUnderLock = Effect.fn("Install.replaceUnderLock")(function* (
 
   yield* Effect.tryPromise({
     try: async () => {
-      if (!workspaceExists(directory)) {
+      let entries = workspaceEntries(directory);
+      if (entries === undefined) {
         await mkdir(dirname(path), { recursive: true, mode: 0o755 });
         try {
           await mkdir(directory, { mode: 0o700 });
-          if (platform !== "win32") await chmod(directory, 0o700);
+          entries = [];
         } catch (cause) {
-          if (!isErrnoCode(cause, "EEXIST") || !workspaceExists(directory)) throw cause;
+          if (!isErrnoCode(cause, "EEXIST")) throw cause;
+          entries = workspaceEntries(directory);
+          if (entries === undefined) throw cause;
         }
-        await privateAccess.enforce(directory, "directory");
-        await syncDirectory(dirname(path));
       }
+      if (entries.length > 0) {
+        await prune();
+        return;
+      }
+      if (platform !== "win32") await chmod(directory, 0o700);
+      await privateAccess.enforce(directory, "directory");
+      await syncDirectory(dirname(path));
     },
     catch: fail(path, "Cannot prepare the private Lando install directory."),
   });
-  yield* clean;
   yield* commitExecutable(
     { ...location, path, directory, live, record, retained: previous?.build },
     candidate,
@@ -216,13 +226,21 @@ export const replaceExecutable = (location: ReplacementLocation, intent: Replace
   ).pipe(
     Effect.provide(PrivateFileAccessService.layer),
     mapFailures((cause) =>
-      cause instanceof StateStoreError || cause instanceof InstallRecordError
-        ? replacementError(
-            location.recordFile,
-            cause instanceof InstallRecordError ? cause.detail : cause.message,
+      cause instanceof InstallRecordError
+        ? new UpdatePermissionError({
+            path: cause.file,
+            message: cause.message,
+            remediation: cause.remediation,
             cause,
-          )
-        : cause,
+          })
+        : cause instanceof StateStoreError
+          ? new UpdatePermissionError({
+              path: cause.path ?? location.recordFile,
+              message: cause.message,
+              remediation: cause.remediation,
+              cause,
+            })
+          : cause,
     ),
   );
 };
