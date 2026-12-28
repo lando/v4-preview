@@ -8,6 +8,7 @@ import tempfile
 import unittest
 
 from catalog import ROOT, generate, template
+from recipes import PINS, recipe_data
 
 
 class CatalogTests(unittest.TestCase):
@@ -36,6 +37,13 @@ class CatalogTests(unittest.TestCase):
             expected = {path: path.read_bytes() for path in (ROOT / group).glob("*/files/**/*") if path.is_file()}
             self.assertEqual(len(expected), count)
             self.assertEqual(actual, expected)
+
+    def test_unreviewed_lando_changes_block_build(self):
+        for item in generate()["templates"]:
+            if item["id"] in PINS:
+                item["steps"].append({"message": "unreviewed step"})
+                with self.assertRaisesRegex(ValueError, "Review"):
+                    recipe_data(ROOT, item)
 
     def test_duplicate_manifest_keys(self):
         with tempfile.TemporaryDirectory() as tmp:

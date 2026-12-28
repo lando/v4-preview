@@ -14,7 +14,7 @@ import yaml
 from catalog import ROOT
 
 
-class ReleaseTests(unittest.TestCase):
+class CliFixture(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -45,6 +45,8 @@ class ReleaseTests(unittest.TestCase):
         self.assertNotIn("error", wire)
         return wire["result"]
 
+
+class ReleaseTests(CliFixture):
     def test_catalog(self):
         for group, count in (("templates", 8), ("recipes", 28)):
             rows = self.machine(group)[group]
@@ -106,7 +108,7 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual((self.root / folder / path).read_bytes(), expected.encode())
 
     def test_no_fallback_for_governed_sources(self):
-        for ref in ("plugin", "mean", "redis", "rails", "mailpit", "node-postgres",
+        for ref in ("plugin", "redis", "mailpit",
                     "./hugo", "index:static-site", "https://example.invalid/template.git"):
             self.machine("create", ref, "new", "--yes", error="UnsupportedTemplate")
         for flag in ("--add", "--trust", "--approve", "--unknown"):

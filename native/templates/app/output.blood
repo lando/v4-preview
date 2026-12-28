@@ -14,12 +14,35 @@ fn reject(fmt: Format, tag: str, message: str, remedy: str) -> u8 needs { std.sy
     failure(fmt, Diagnostic { tag: tag.clone(), message: message.clone(), remedy: remedy.clone() })
 }
 
+fn reserved_error(fmt: Format, slug: str) -> u8 needs { std.sys.Stdio } {
+    let scratch = slug.starts_with("scratch-")
+    let base = slug.clone()
+    while base.starts_with("scratch-") { base = base[8..base.len()].clone() }
+    let suggested = if !scratch { "app-$slug" } else if std.text.is_ascii_lower(base.byte(0)) {
+        base.clone()
+    } else { "app-$base" }
+    let message = if scratch {
+        "The app name \"$slug\" is reserved. Names like scratch-<name>-<6 hex digits> are used by scratch apps."
+    } else {
+        "The app id \"$slug\" is reserved for the global Lando app and cannot be used as a project name."
+    }
+    failure(fmt, Diagnostic {
+        tag: "AppIdReservedError", message: message,
+        remedy: "Pass another --name (such as $suggested).",
+        fields: ",\"reserved\":\"$slug\",\"suggested\":\"$suggested\""
+    })
+}
+
 fn invalid_project(fmt: Format) -> u8 needs { std.sys.Stdio } {
     let issue = "Start with a lowercase letter and use only lowercase letters, digits and underscores."
-    let fields = ",\"promptName\":\"project\",\"promptType\":\"text\",\"issue\":${std.json.encode(issue)}"
+    invalid_option(fmt, "project", "text", issue)
+}
+
+fn invalid_option(fmt: Format, key: str, kind: str, issue: str) -> u8 needs { std.sys.Stdio } {
+    let fields = ",\"promptName\":\"$key\",\"promptType\":\"$kind\",\"issue\":${std.json.encode(issue)}"
     failure(fmt, Diagnostic {
-        tag: "PromptValidationError", message: "Invalid value for prompt \"project\": $issue",
-        remedy: "Supply a valid template answer with --project=<value>.", fields: fields
+        tag: "PromptValidationError", message: "Invalid value for prompt \"$key\": $issue",
+        remedy: "Supply a valid template answer with --$key=<value>.", fields: fields
     })
 }
 
@@ -39,7 +62,7 @@ fn failure(fmt: Format, d: Diagnostic) -> u8 needs { std.sys.Stdio } {
 
 fn usage(fmt: Format) -> u8 needs { std.sys.Stdio } {
     reject(fmt, "InvalidCliInvocationError", "Unsupported arguments for native templates.",
-        "Use recipes, templates, or create <hugo|drupal-module> [new-folder] [--yes] [--dry-run].")
+        "Use recipes, templates, or create <hugo|drupal-module|mean|rails|node-postgres> [new-folder] [--yes] [--dry-run].")
 }
 
 fn target_error(fmt: Format) -> u8 needs { std.sys.Stdio } {
@@ -53,25 +76,67 @@ struct Request {
     instance: str
     destination: str
     project: str
+    node: str
+    redis: str
+    database: str
     dry: bool
+}
+
+fn answers_json(r: Request) -> str {
+    match r.id {
+        "mean" => "{\"node\":${std.json.encode(r.node)},\"redis\":${r.redis}}",
+        "rails" => "{\"database\":${std.json.encode(r.database)}}",
+        "drupal-module" => "{\"project\":${std.json.encode(r.project)}}",
+        _ => "{}",
+    }
+}
+
+fn files_json(plan: Plan) -> str {
+    if plan.added.is_empty() { return std.json.encode(plan.files) }
+    let rows = Vec.new<str>()
+    for file in plan.files {
+        let encoded = std.json.encode(file)
+        if file.path == ".lando.yml" {
+            let prefix = encoded[0..encoded.len()-1]
+            rows.push("$prefix,\"added\":${std.json.encode(plan.added)}}")
+        } else { rows.push(encoded.clone()) }
+    }
+    let body = std.text.join(rows, ",")
+    "[$body]"
+}
+
+fn preview(lines: Vec<str>) -> str {
+    if lines.is_empty() { return "" }
+    let out: Vec<str> = ["", "Adds to .lando.yml:"]
+    for i in 0..lines.len() {
+        if i == 20 {
+            let rest = lines.len() - 20
+            let noun = if rest == 1 { "line" } else { "lines" }
+            out.push("… $rest more $noun. Use --format=json to see them all.")
+            break
+        }
+        out.push("+ ${lines[i]}")
+    }
+    std.text.join(out, "\n")
 }
 
 fn report(request: Request, absolute: str, plan: Plan, fmt: Format) -> u8 needs { std.sys.Stdio } {
     let id = request.id
-    let hugo = id == "hugo"
     let dry = request.dry
     if !fmt.json {
         let heading = if dry { "Planned" } else { "Applied" }
-        let notes = if hugo { hugo_notes() } else { drupal_module_notes() }
+        let notes = template_notes(id)
         let files = std.text.join(plan.lines, "\n")
         let display = std.text.replace(absolute, "\u{7f}", "\\u007f")
-        return output(fmt, "$heading $id at $display\n$files$notes")
+        let folder = if request.destination.contains(" ") { "'${request.destination}'" } else { request.destination.clone() }
+        let next = if recipe(id) && !dry { "\nNext:\n  cd $folder\n  lando start" } else { "" }
+        return output(fmt, "$heading $id at $display\n$files${preview(plan.added)}$notes$next")
     }
     let status = if dry { "planned" } else { "created" }
-    let meta = if hugo { hugo_meta() } else { drupal_module_meta() }
-    let answers = if hugo { "{}" } else { "{\"project\":${std.json.encode(request.project)}}" }
-    let messages = if hugo { hugo_messages() } else { drupal_module_messages() }
-    let steps = if hugo { hugo_steps() } else { drupal_module_steps() }
+    let meta = template_meta(id)
+    let answers = answers_json(request)
+    let messages = template_messages(id)
+    let steps = template_steps(id)
     let progress = std.text.replace(steps, "STATUS", if dry { "planned" } else { "completed" })
     let approval = if dry {
         r#""approval":{"requirement":"exempt","trustReasons":[],"items":[]}"#
@@ -80,10 +145,13 @@ fn report(request: Request, absolute: str, plan: Plan, fmt: Format) -> u8 needs 
     }
     let path = std.json.encode(absolute)
     let instance = std.json.encode(request.instance)
-    let files = std.json.encode(plan.files)
+    let files = files_json(plan)
+    let lando = if recipe(id) {
+        ",\"lando\":{\"app\":$instance,\"root\":\".lando.yml\",\"fragments\":[]}"
+    } else { "" }
     let identity = "\"status\":\"$status\",\"template\":$meta,\"source\":{\"kind\":\"bundled\"}"
     let location = "\"mode\":\"new\",\"project\":$path,\"destination\":$path,\"instance\":$instance"
-    let changes = "\"answers\":$answers,\"files\":$files,\"unchanged\":[],\"messages\":$messages"
+    let changes = "\"answers\":$answers,\"files\":$files,\"unchanged\":[],\"messages\":$messages$lando"
     let result = "{$identity,$location,$changes,\"steps\":$progress,$approval}"
     output(fmt, result)
 }

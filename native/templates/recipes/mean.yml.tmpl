@@ -1,0 +1,47 @@
+# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json
+lando: "^4"
+name: @NAME@
+primary: api
+recipe:
+  id: mean
+  options:
+    node: @NODE@ # lts, "22", "24" or "26"
+    redis: @REDIS@ # true or false
+  producer:
+    contentDigest: sha256:507872cb6b1ae7eeda2941088bc76d1913295ef7a6317e818906c6515da65c41
+    manifestVersion: 0.1.0
+    packageName: "@lando/recipe-mean"
+    recipeId: mean
+    sourceKind: bundled
+  version: 0.1.0
+services:
+  api:
+    command: [":node-install-run", start]
+    depends_on: [database]
+    environment:
+      MONGO_URL: "{{ services.database.connectionUrl }}"
+    port: 3000
+    routes:
+      - hostname: "{{ app.name }}.{{ router.defaultDomain }}"
+    type: "node:{{ recipe.node }}"
+  database:
+    type: mongodb
+tooling:
+  node:
+    cmds: [node]
+    description: "Run Node inside the api service."
+    service: api
+    wrapper: true
+
+# Edit the recipe options above to switch these entries on or off at the next start.
+# Matching entries override the settings above them.
+variants:
+  - when: "{{ recipe.redis }}"
+    config:
+      services:
+        api:
+          depends_on: [cache]
+          environment:
+            REDIS_URL: "{{ services.cache.connectionUrl }}"
+        cache:
+          type: redis

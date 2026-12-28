@@ -3,7 +3,7 @@ namespace templates
 pub extern service Publication {
     fn terminal() -> u64 = "lando_template_terminal_v1"
     fn cwd(mut out: [u8]) -> u64 = "lando_template_cwd_v1"
-    fn publish(destination: [u8], plan: [u8], dry_run: u64) -> u64 = "lando_template_publish_v1"
+    fn publish(destination: [u8], plan: [u8], dry_run: u64, allow_lando: u64) -> u64 = "lando_template_publish_v2"
 }
 
 struct Format { json: bool, command: str }
@@ -17,6 +17,19 @@ fn canonical(command: str) -> str {
         "create" | "apps:create" => "apps:create",
         _ => "",
     }
+}
+
+// Named choices win over one-based indices, including numeric Node versions.
+// Both bundled menus have fewer than ten options, so indices need one significant digit.
+priv fn selection(value: str, choices: Vec<str>) -> str {
+    let token = std.text.trim(value)
+    for choice in choices { if token == choice { return choice.clone() } }
+    let i = 0u64
+    while i < token.len() && token.byte(i) == '0' { i += 1 }
+    if i + 1 != token.len() || !std.text.is_ascii_digit(token.byte(i)) { return "" }
+    let index = (token.byte(i) - '0').to_u64()
+    if index == 0 || index > choices.len() { return "" }
+    choices[index - 1].clone()
 }
 
 pub fn run(argv: Vec<str>) -> u8 needs { Publication, std.sys.Stdio } {
@@ -46,16 +59,17 @@ pub fn run(argv: Vec<str>) -> u8 needs { Publication, std.sys.Stdio } {
     let validate = command == "meta:templates:validate"
     if args.len() < 2 || (!validate && !describe && command != "apps:create") { return usage(fmt) }
     let id = args[1]
-    let hugo = id == "hugo"
-    if !hugo && id != "drupal-module" {
-        return reject(fmt, "UnsupportedTemplate", "Only bundled Hugo and Drupal module file plans are supported.",
+    if template_meta(id).is_empty() {
+        return reject(fmt, "UnsupportedTemplate", "This template is unavailable for native new-project creation.",
             "Use the reference CLI for other templates, including local and remote sources.")
     }
     if describe && args.len() != 2 { return usage(fmt) }
     if describe || !validate && args.len() == 3 && args[2] == "--describe" {
-        if hugo { return output(fmt, if json { hugo_description() } else { hugo_help() }) }
-        return output(fmt, if json { drupal_module_description() } else { drupal_module_help() })
+        return output(fmt, if json { template_description(id) } else { template_help(id) })
     }
+    let node = ""
+    let redis = ""
+    let database = ""
     let dry = validate
     let defaults = json
     let instance = ""
@@ -82,22 +96,43 @@ pub fn run(argv: Vec<str>) -> u8 needs { Publication, std.sys.Stdio } {
             }
             continue
         }
-        let named = arg == "--project" || arg.starts_with("--project=")
-        let answer = arg == "--answer" || arg.starts_with("--answer=")
-        if !hugo && !supplied && (named || answer) {
-            supplied = true
-            if arg == "--project" || arg == "--answer" {
-                if i == args.len() { return usage(fmt) }
-                project = args[i].clone()
+        if arg.starts_with("--") {
+            let raw = arg[2..arg.len()].clone()
+            let parts = std.text.split(raw, "=")
+            let key = parts[0].clone()
+            if key != "answer" && key != "node" && key != "database" && key != "redis" && key != "project" {
+                return usage(fmt)
+            }
+            let value = ""
+            if parts.len() == 1 {
+                if i == args.len() || args[i].starts_with("-") { return usage(fmt) }
+                value = args[i].clone()
                 i += 1
             } else {
-                let prefix = if named { "--project=" } else { "--answer=" }
-                project = (try std.text.strip_prefix(arg, prefix)).unwrap_or("")
+                value = raw[key.len()+1..raw.len()].clone()
             }
-            if answer {
-                if !project.starts_with("project=") { return usage(fmt) }
-                project = (try std.text.strip_prefix(project, "project=")).unwrap_or("")
+            if key == "answer" {
+                let pair = std.text.split(value, "=")
+                if pair.len() != 2 { return usage(fmt) }
+                key = pair[0].clone()
+                value = pair[1].clone()
             }
+            if id == "drupal-module" && key == "project" && !supplied {
+                supplied = true
+                project = value.clone()
+            } else if id == "mean" && key == "node" && node.is_empty() {
+                node = selection(value, ["lts", "22", "24", "26"])
+                if node.is_empty() { return invalid_option(fmt, "node", "select", "Expected lts, 22, 24 or 26.") }
+            } else if id == "mean" && key == "redis" && redis.is_empty() {
+                redis = match std.text.ascii_lower_str(std.text.trim(value)) {
+                    "true" | "on" | "yes" | "y" | "1" => "true",
+                    "false" | "off" | "no" | "n" | "0" => "false",
+                    _ => return invalid_option(fmt, "redis", "confirm", "Expected yes or no."),
+                }
+            } else if id == "rails" && key == "database" && database.is_empty() {
+                database = selection(value, ["postgres", "sqlite"])
+                if database.is_empty() { return invalid_option(fmt, "database", "select", "Expected postgres or sqlite.") }
+            } else { return usage(fmt) }
             continue
         }
         if arg.starts_with("-") || arg.is_empty() || !dest.is_empty() { return usage(fmt) }
@@ -106,7 +141,22 @@ pub fn run(argv: Vec<str>) -> u8 needs { Publication, std.sys.Stdio } {
     let assume_missing = validate && dest.is_empty()
     if dest.is_empty() { dest = if instance.is_empty() { id.clone() } else { instance.clone() } }
     if instance.is_empty() { instance = dest.clone() }
-    if !hugo {
+    if recipe(id) {
+        if !valid_lando_name(instance) || !valid_lando_name(dest) { return target_error(fmt) }
+        let reserved = reserved_slug(instance)
+        if !reserved.is_empty() {
+            return reserved_error(fmt, reserved)
+        }
+        let missing = id == "mean" && (node.is_empty() || redis.is_empty()) || id == "rails" && database.is_empty()
+        if missing && !defaults && Publication.terminal() != 0 {
+            return reject(fmt, "InvalidCliInvocationError", "Interactive recipe questions are unavailable.",
+                "Supply all recipe answers or use --yes to accept defaults.")
+        }
+        if node.is_empty() { node = "lts" }
+        if redis.is_empty() { redis = "false" }
+        if database.is_empty() { database = "postgres" }
+    }
+    if id == "drupal-module" {
         if !supplied && !defaults && Publication.terminal() != 0 {
             return reject(fmt, "InvalidCliInvocationError", "Interactive module questions are unavailable.",
                 "Supply --project=<name> or use --yes to accept the folder-based default.")
@@ -117,12 +167,13 @@ pub fn run(argv: Vec<str>) -> u8 needs { Publication, std.sys.Stdio } {
         }
     }
     let request = Request {
-        id: id.clone(), destination: dest, instance: instance, project: project, dry: dry
+        id: id.clone(), destination: dest, instance: instance, project: project, dry: dry,
+        node: node, redis: redis, database: database
     }
     create(request, fmt, assume_missing)
 }
 
-fn create(request: Request, fmt: Format, assume_missing: bool) -> u8 needs { Publication, std.sys.Stdio } {
+priv fn create(request: Request, fmt: Format, assume_missing: bool) -> u8 needs { Publication, std.sys.Stdio } {
     let buf = [0u8; 4096]
     let n = Publication.cwd(mut buf)
     if n == 0 || n >= buf.len() { return target_error(fmt) }
@@ -130,7 +181,7 @@ fn create(request: Request, fmt: Format, assume_missing: bool) -> u8 needs { Pub
     let plan = render(request)
     // Validation with an implicit target checks the declaration independent of occupancy.
     let mode = if !request.dry { 0u64 } else if assume_missing { 2u64 } else { 1u64 }
-    let code = Publication.publish(request.destination, plan.payload, mode)
+    let code = Publication.publish(request.destination, plan.payload, mode, if recipe(request.id) { 1 } else { 0 })
     if code == 2 && request.id == "drupal-module" {
         return reject(fmt, "TemplatePolicyError", "Refused unsafe template path ${plan.files[0].path}.",
             "Use ordinary files and relative paths without links or reserved names.")

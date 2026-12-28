@@ -3,7 +3,7 @@ Package {
     entry: "templates.main"
     caps: [.Env, .Stdio]
     ffi: Ffi {
-        symbols: ["lando_template_terminal_v1", "lando_template_publish_v1", "lando_template_cwd_v1"]
+        symbols: ["lando_template_terminal_v1", "lando_template_publish_v2", "lando_template_cwd_v1"]
         common: Link { c_sources: ["publish.c"] }
     }
 }

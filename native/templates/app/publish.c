@@ -43,7 +43,7 @@ uint64_t lando_template_cwd_v1(uint8_t *out, size_t capacity) {
     return len;
 }
 
-// This subset has no hidden outputs. Keep names portable even on Linux.
+// Ordinary names exclude hidden files. The plan parser handles the Landofile separately.
 static bool leaf(const char *s, size_t n, bool destination) {
     if (!n || n > NAME_MAX || !safe_ascii(s, n, destination) || s[0] == '.' || s[n-1] == '.' ||
         s[n-1] == ' ' || memchr(s, '/', n) || memchr(s, ':', n)) return false;
@@ -65,7 +65,7 @@ struct file {
 };
 
 // Consume path NUL content NUL pairs. Check the entire plan before creating anything.
-static size_t parse(const uint8_t *p, size_t len, struct file *files) {
+static size_t parse(const uint8_t *p, size_t len, struct file *files, bool allow_lando) {
     size_t count = 0;
     while (len) {
         const uint8_t *sep = memchr(p, 0, len);
@@ -79,7 +79,8 @@ static size_t parse(const uint8_t *p, size_t len, struct file *files) {
             memcpy(f->dir, path, n);
         }
         f->name = slash ? slash + 1 : path;
-        if (!leaf(f->name, strlen(f->name), false)) return 0;
+        bool landofile = allow_lando && !strcmp(path, ".lando.yml");
+        if (!landofile && !leaf(f->name, strlen(f->name), false)) return 0;
         for (size_t j = 0; j < count; j++) {
             struct file *prev = &files[j];
             if ((!strcmp(prev->dir, f->dir) && !strcmp(prev->name, f->name)) ||
@@ -119,8 +120,9 @@ static bool same_directory(int parent, const char *name, int fd) {
            path.st_dev == opened.st_dev && path.st_ino == opened.st_ino;
 }
 
-uint64_t lando_template_publish_v1(const uint8_t *destination, size_t size,
-                                  const uint8_t *plan, size_t length, uint64_t dry_run) {
+uint64_t lando_template_publish_v2(const uint8_t *destination, size_t size,
+                                  const uint8_t *plan, size_t length,
+                                  uint64_t dry_run, uint64_t allow_lando) {
     uint8_t cwd[PATH_MAX], current[PATH_MAX];
     if (!leaf((const char *)destination, size, true) || !lando_template_cwd_v1(cwd, sizeof cwd)) return TARGET;
     const char *base = strrchr((char *)cwd, '/') + 1;
@@ -128,7 +130,7 @@ uint64_t lando_template_publish_v1(const uint8_t *destination, size_t size,
     char target[NAME_MAX + 1] = {0};
     memcpy(target, destination, size);
     struct file files[MAX_FILES] = {0};
-    size_t count = parse(plan, length, files);
+    size_t count = parse(plan, length, files, allow_lando == 1);
     if (!count) return PLAN;
     if (dry_run == 2) return OK; // Synthetic missing target for validation without a folder.
 

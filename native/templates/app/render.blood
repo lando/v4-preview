@@ -11,6 +11,7 @@ struct Plan {
     payload: Vec<u8> = []
     files: Vec<Receipt> = []
     lines: Vec<str> = []
+    added: Vec<str> = []
 }
 
 fn valid_instance(name: str) -> bool {
@@ -36,34 +37,59 @@ fn valid_module(key: str) -> bool {
     true
 }
 
-// Specialize only the two pinned declarations. Hugo's own template syntax
-// (layouts and archetypes) is opaque and must survive byte-for-byte.
-fn render(request: Request) -> Plan {
-    let hugo = request.id == "hugo"
-    let project = request.project
-    let plan = Plan {}
-    let assets = if hugo { hugo_assets() } else { drupal_module_assets() }
-    for asset in assets {
-        let rendered = asset.path.ends_with(".tmpl")
-        let path = std.text.replace(std.text.replace(asset.path, ".tmpl", ""), "{{ answers.project }}", project)
-        let content = if !rendered {
-            asset.content.clone()
-        } else if hugo {
+fn recipe(id: str) -> bool {
+    id == "rails" || id == "node-postgres" || id == "mean"
+}
+
+// Substitute only typed options. Keep Landofile expressions and producer
+// metadata untouched for the downstream Lando planner.
+fn landofile(request: Request) -> str {
+    let node = if request.node == "lts" { "lts" } else { std.json.encode(request.node) }
+    let config = std.text.replace(template_config(request.id), "@DATABASE@", request.database)
+    let versioned = std.text.replace(config, "@NODE@", node)
+    let services = std.text.replace(versioned, "@REDIS@", request.redis)
+    std.text.replace(services, "@NAME@", yaml_name(request.instance))
+}
+
+fn render_content(request: Request, asset: Asset) -> str {
+    if !asset.path.ends_with(".tmpl") { return asset.content.clone() }
+    match request.id {
+        "hugo" => {
             let title = std.text.replace(std.json.encode(request.destination), "\u{7f}", "\\u007f")
             std.text.replace(asset.content, r#"{{ replace(json(destination.name), "\u007f", "\\u007f") }}"#, title)
-        } else {
-            std.text.replace(asset.content, "{{ answers.project }}", project)
-        }
-        let action = if rendered { "render" } else { "copy" }
-        plan.payload.push_str(path)
-        plan.payload.push(0)
-        plan.payload.push_str(content)
-        plan.payload.push(0)
-        plan.lines.push("$action  $path")
-        plan.files.push(Receipt {
-            path: path, action: action, mode: "0644", existed: false, replaced: false,
-            digest: std.enc.hex_str(std.crypto.sha256(content)), byteLength: content.len()
-        })
+        },
+        "drupal-module" => std.text.replace(asset.content, "{{ answers.project }}", request.project),
+        "mean" => std.text.replace(asset.content, "{{ json(destination.name) }}", std.json.encode(request.destination)),
+        "node-postgres" => std.text.replace(asset.content, "@NAME@", std.json.encode(request.instance)),
+        _ => asset.content.clone(),
+    }
+}
+
+priv fn append_file(mut plan: Plan, path: str, content: str, rendered: bool, replaced: bool) {
+    let action = if rendered { "render" } else { "copy" }
+    plan.payload.push_str(path)
+    plan.payload.push(0)
+    plan.payload.push_str(content)
+    plan.payload.push(0)
+    plan.lines.push("$action  $path")
+    plan.files.push(Receipt {
+        path: path.clone(), action: action, mode: "0644", existed: false, replaced: replaced,
+        digest: std.enc.hex_str(std.crypto.sha256(content)), byteLength: content.len()
+    })
+}
+
+fn render(request: Request) -> Plan {
+    let plan = Plan {}
+    for asset in template_assets(request.id) {
+        let path = std.text.replace(std.text.replace(asset.path, ".tmpl", ""), "{{ answers.project }}", request.project)
+        // Replacements supersede recipe assets in memory, never files on disk.
+        let replaced = request.id == "rails" || request.id == "mean" && (path == "package.json" || path == "server.js")
+        append_file(mut plan, path, render_content(request, asset), asset.path.ends_with(".tmpl"), replaced)
+    }
+    if recipe(request.id) {
+        let config = landofile(request)
+        append_file(mut plan, ".lando.yml", config, true, false)
+        if request.dry { plan.added = std.text.split(std.text.trim_end(config), "\n") }
     }
     plan
 }

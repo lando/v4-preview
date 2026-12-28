@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json
+lando: "^4"
+name: @NAME@
+recipe:
+  id: node-postgres
+  options: {}
+  producer:
+    contentDigest: sha256:8fe0a4244a42a30a39c870d96e110f29a96c60b49455efe5e5093c70df013f11
+    manifestVersion: 0.1.0
+    packageName: "@lando/recipe-node-postgres"
+    recipeId: node-postgres
+    sourceKind: bundled
+  version: 0.1.0
+services:
+  database:
+    type: postgres
+  web:
+    command: [node, /app/server.js]
+    depends_on: [database]
+    ports: [3000:3000]
+    routes:
+      - hostname: "{{ app.name }}.{{ router.defaultDomain }}"
+    type: node:lts
+    volumes: [./:/app]

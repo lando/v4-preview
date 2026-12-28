@@ -1,0 +1,74 @@
+# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json
+lando: "^4"
+name: @NAME@
+recipe:
+  id: rails
+  options:
+    database: @DATABASE@ # postgres or sqlite
+  producer:
+    contentDigest: sha256:d56b7de996d46b0a98ab1d9550b4173c30f169d5b10d934b0fdd4e28edd23a77
+    manifestVersion: 0.1.0
+    packageName: "@lando/recipe-rails"
+    recipeId: rails
+    sourceKind: bundled
+  version: 0.1.0
+services:
+  cache:
+    type: redis
+  web:
+    build:
+      artifact:
+        - "apt-get update && apt-get install -y --no-install-recommends build-essential git libpq-dev libyaml-dev"
+        - "gem install rails --no-document"
+    depends_on: [cache]
+    environment:
+      RAILS_LOG_TO_STDOUT: "true"
+      REDIS_URL: "{{ services.cache.connectionUrl }}"
+    framework: rails
+    port: 3000
+    routes:
+      - hostname: "{{ app.name }}.{{ router.defaultDomain }}"
+    type: ruby:3.3
+    webroot: public
+tooling:
+  bundle:
+    cmds: [bundle]
+    description: "Run Bundler inside the web service."
+    service: web
+    wrapper: true
+  rails:
+    cmds: [rails]
+    description: "Run the Rails CLI inside the web service."
+    service: web
+    wrapper: true
+  rake:
+    cmd: [":ruby-local", rake]
+    description: "Run Rake inside the web service."
+    service: web
+    wrapper: true
+
+# Edit the recipe options above to switch these entries on or off at the next start.
+# Matching entries override the settings above them.
+variants:
+  - when: '{{ eq(recipe.database, "postgres") }}'
+    config:
+      services:
+        database:
+          creds:
+            database: app_development
+          type: postgres
+        web:
+          depends_on: [database, cache]
+          environment:
+            PGHOST: database
+            PGPASSWORD: "{{ services.database.creds.password }}"
+            PGPORT: "{{ services.database.port }}"
+            PGUSER: "{{ services.database.creds.user }}"
+  - when: '{{ eq(recipe.database, "sqlite") }}'
+    config:
+      services:
+        web:
+          appMount:
+            target: /app
+          sqlite:
+            path: storage/development.sqlite3

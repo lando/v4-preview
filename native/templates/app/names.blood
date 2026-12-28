@@ -1,0 +1,120 @@
+namespace templates
+
+fn valid_lando_name(name: str) -> bool {
+    if name.is_empty() || name.starts_with(" ") || name.ends_with(" ") { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != ' ' && c != '-' && c != '.' && c != '_' { return false }
+    }
+    true
+}
+
+// The lando- prefix leaves 57 bytes of a DNS label. Delay each separator
+// until its next word fits, equivalent to trimming after truncation.
+fn reserved_slug(name: str) -> str {
+    let words = std.text.Builder.with_capacity(57)
+    let separator = false
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !std.text.is_ascii_alnum(c) {
+            separator = !words.is_empty()
+            continue
+        }
+        if words.len() == 57 || separator && words.len() == 56 { break }
+        if separator { words.push_byte('-'); separator = false }
+        words.push_byte(std.text.ascii_lower(c))
+    }
+    let slug = words.finish()
+    if slug == "global" { return slug }
+    let n = slug.len()
+    let suffix = if slug.starts_with("global-") && n == 23 {
+        16u64
+    } else if slug.starts_with("scratch-") && n >= 16 && slug.byte(n - 7) == '-' {
+        6u64
+    } else { return "" }
+    for i in (n - suffix)..n {
+        if !std.text.is_ascii_hexdigit(slug.byte(i)) { return "" }
+    }
+    slug
+}
+
+priv fn digits(s: str, start: u64) -> u64 {
+    let i = start
+    while i < s.len() && std.text.is_ascii_digit(s.byte(i)) { i += 1 }
+    i
+}
+
+priv fn date_prefix(s: str) -> bool {
+    if s.len() < 8 || digits(s, 0) != 4 || s.byte(4) != '-' { return false }
+    let month = digits(s, 5)
+    if month < 6 || month > 7 || month == s.len() || s.byte(month) != '-' { return false }
+    let day = digits(s, month + 1)
+    if day < month + 2 || day > month + 3 { return false }
+    day == s.len() || s.byte(day) == 'T' || s.byte(day) == 't'
+}
+
+priv fn radix(s: str, start: u64, legacy: bool) -> bool {
+    if s.len() <= start + 2 || s.byte(start) != '0' { return false }
+    let base = s.byte(start + 1)
+    for i in (start + 2)..s.len() {
+        let c = s.byte(i)
+        if legacy && c == '_' { continue }
+        if base == 'x' && std.text.is_ascii_hexdigit(c) { continue }
+        if base == 'b' && (c == '0' || c == '1') { continue }
+        if !legacy && base == 'o' && c >= '0' && c <= '7' { continue }
+        return false
+    }
+    base == 'x' || base == 'b' || !legacy && base == 'o'
+}
+
+priv fn numeric_name(lower: str) -> bool {
+    let s = std.text.replace(lower, "_", "")
+    let start = if s.starts_with("-") { 1u64 } else { 0u64 }
+    if radix(s, start, false) || radix(lower, if lower.starts_with("-") { 1 } else { 0 }, true) { return true }
+    let i = digits(s, start)
+    if i < s.len() && s.byte(i) == '.' { i = digits(s, i + 1) }
+    if i == s.len() { return i > start }
+    // YAML 1.1 also resolves exponent-only values such as e10.
+    if s.byte(i) != 'e' { return false }
+    i += 1
+    if i < s.len() && s.byte(i) == '-' { i += 1 }
+    i < s.len() && digits(s, i) == s.len()
+}
+
+// sdk/src/yaml/scalar.ts yamlScalarText for the validated ASCII name subset.
+fn yaml_name(name: str) -> str {
+    let lower = std.text.ascii_lower_str(name)
+    if !valid_lando_name(name) || name.contains(" ") || date_prefix(name) || numeric_name(lower) {
+        return std.json.encode(name)
+    }
+    for word in ["true", "false", "null", "yes", "no", "on", "off", "y", "n"] {
+        if lower == word { return std.json.encode(name) }
+    }
+    for token in ["-", "---", "...", ".inf", ".Inf", ".INF", "-.inf", "-.Inf", "-.INF", ".nan", ".NaN", ".NAN"] {
+        if name == token { return std.json.encode(name) }
+    }
+    name.clone()
+}
+
+test "ASCII app names and reserved physical coordinates" {
+    assert valid_lando_name("Site 2.0_my-app")
+    assert !valid_lando_name("") && !valid_lando_name(" a") && !valid_lando_name("a ")
+    assert !valid_lando_name("é") && !valid_lando_name("a/b") && !valid_lando_name("a\nb")
+    assert reserved_slug("_GLOBAL..") == "global"
+    assert reserved_slug("Global_ABCDEF0123456789") == "global-abcdef0123456789"
+    assert reserved_slug("Scratch  My.App_00Cf09") == "scratch-my-app-00cf09"
+    assert reserved_slug("scratch-123456") == ""
+    assert reserved_slug("scratch-x-12345g") == ""
+    assert reserved_slug("global-abcdef") == ""
+    let long = "scratch-123456789012345678901234567890123456789012-123456"
+    assert reserved_slug("$long-more") == long
+}
+
+test "YAML app names remain strings across resolvers" {
+    for value in ["My App", "y", "NULL", "oFf", "1_000", "-0Xf", "0b_", "0O77", "-.1e3", "E-3", ".NaN", "-.INF", "2024-2-1T00", "---", "."] {
+        assert yaml_name(value) == std.json.encode(value)
+    }
+    for value in ["my.app", "null-app", "0o8", "0xg", "1.2.3", "2024-2-1beta", ".Nan", "___"] {
+        assert yaml_name(value) == value
+    }
+}
