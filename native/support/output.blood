@@ -1,12 +1,18 @@
 namespace support
 
-pub fn line(text: str) -> u8 needs { std.sys.Stdio } {
-    if (try std.sys.Stdio.write_out("$text\n")).is_ok() { 0 } else { 1 }
+// One terminal result per invocation. Only the CLI commits it to the host.
+pub struct Response {
+    pub text: str,
+    pub stderr: bool = false,
+    pub status: u8 = 0,
 }
 
-pub fn failure(message: str, status: u8) -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln(message)
-    status
+pub fn line(text: str) -> Response {
+    Response { text: text.clone() }
+}
+
+pub fn failure(message: str, status: u8) -> Response {
+    Response { text: message.clone(), stderr: true, status }
 }
 
 // Payload is already JSON. Keep field order stable for machine clients.

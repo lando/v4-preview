@@ -14,6 +14,35 @@ fn version() -> str {{ "{version}" }}
 fn catalog_bun() -> str {{ "{bun}" }}
 ''')
 
+# Blood 0.0.26 rejects standalone toolchain pins on workspace members.
+# Preserve the owner's independent build and inherit the identical root pin.
+def stage_member(name):
+    source = Path(name)
+    dest = Path(".local") / name
+    if dest.parent.is_symlink() or dest.is_symlink():
+        raise SystemExit("Refusing symlinked member staging directory")
+    dest.mkdir(parents=True, exist_ok=True)
+    files = {p.name: p.read_text() for p in source.glob("*.blood")}
+    if name == "config":
+        pin = '    toolchain: "0.0.26"\n'
+        manifest = files["package.blood"]
+        if manifest.count(pin) != 1 or (source / "package.lock").read_bytes() != Path("package.lock").read_bytes():
+            raise SystemExit("Review config toolchain and dependency lock")
+        files["package.blood"] = manifest.replace(pin, "")
+    for p in dest.iterdir():
+        if p.is_symlink() or not p.is_file() or p.name not in files:
+            raise SystemExit(f"Unexpected {name} staging entry {p}")
+    for filename, data in files.items():
+        path = dest / filename
+        if not path.exists() or path.read_text() != data:
+            path.unlink(missing_ok=True)
+            path.write_text(data)
+
+
+# Keep discovery's explicit ../config dependency intact.
+stage_member("config")
+stage_member("discovery")
+
 catalog = json.loads(Path("catalog.json").read_text())
 aliases = {alias for row in catalog["commands"] for alias in row[1:]}
 commands = "\n".join(" ".join(row) for row in catalog["commands"])
@@ -29,14 +58,24 @@ with open("cli/catalog.blood", "w") as out:
     print("namespace lando\n", file=out)
     print("fn aliases() -> str { " + literal(commands) + " }\n", file=out)
     print("fn page_data(topic: str) -> str {", file=out)
-    for topic, page in catalog["pages"].items():
+    pages = {**catalog["pages"], **catalog["builtins"]}
+    for topic, page in pages.items():
+        # Help is built solely from reviewed static text. Reject control bytes
+        # before encoding can conceal them in the generated raw string.
         data = json.dumps(page, ensure_ascii=False, separators=(",", ":"))
+        if re.search(r'\\(?:[bfnrt]|u00[01])', data) or not data.isprintable():
+            raise SystemExit("Unsafe control character in help metadata")
         print(f'    if topic == {literal(topic)} {{ return {literal(data)} }}', file=out)
     print('    ""\n}', file=out)
+    print('fn help_topics() -> str { ' + literal(" ".join(catalog["pages"])) + ' }', file=out)
+    print('fn fixed_aliases() -> str { ' + literal(" ".join(catalog["fixed"])) + ' }', file=out)
 
 
 # Workspace membership and dependency grants live in the tracked Blood manifests.
 # Only reviewed command owners may contribute routes. Libraries cannot opt in.
+RESERVED = {"meta:version", "help", "meta:completion", "__internal:complete", "experimental:config:fold"}
+
+
 def write_routes(owners):
     routes = {}
     for name in owners:
@@ -45,14 +84,13 @@ def write_routes(owners):
         manifest = Path(name) / "commands.txt"
         for token in manifest.read_text().splitlines():
             if (not re.fullmatch("[a-z_][a-z0-9:_-]*", token)
-                    or token in routes or token in aliases or token in ("meta:version", "help")):
+                    or token in routes or token in aliases or token in RESERVED):
                 raise SystemExit(f"Invalid or duplicate command {token!r} in {manifest}")
             routes[token] = name
 
-    needs = " needs { std.sys.Stdio }" if routes else ""
     with open("cli/routes.blood", "w") as out:
         print("namespace lando\n", file=out)
-        print("fn route(id: str, args: Vec<str>) -> Option<u8>" + needs + " {", file=out)
+        print("fn route(id: str, args: Vec<str>) -> Option<support.Response> {", file=out)
         for token, package in routes.items():
             print(f'    if id == "{token}" {{ return .Some({package}.run(args)) }}', file=out)
         print('    .None\n}', file=out)

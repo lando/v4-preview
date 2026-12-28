@@ -2,7 +2,7 @@
 
 Reference tree [48d4e918701ed311fcef13826167c09619fdc4f2](https://github.com/lando/v4-preview/tree/48d4e918701ed311fcef13826167c09619fdc4f2). Paths below start at the repository root.
 
-The first native CLI covers a subset of global argument handling, help and version output. **0 of 119 static command contracts fully verified.** All groups below remain open, including the full version contract with app aliases and machine output. A route, a help entry or a passing prototype case alone earns no command credit. User plugins, scripts, tooling, tasks and app aliases form an open-ended additional surface.
+The integrated CLI covers selected global flags, static text help, version, completion and a separate read-only YAML fold diagnostic. **0 of 119 static command contracts fully verified.** All groups below remain open, including the full version contract with app aliases and machine output. A route, a help entry or a passing prototype case alone earns no command credit. User plugins, scripts, tooling, tasks and app aliases form an open-ended additional surface.
 
 ## What closes a row
 
@@ -60,7 +60,53 @@ Separately track 72 `core/container-helper/**/*_test.go` files and 50 `*.cases.t
 
 Of [six release targets](../scripts/ci-platforms.ts), only Linux x64 is targeted for this development build. Linux arm64, Darwin arm64 and x64, and Windows arm64 and x64 are unsupported. Other targets are outside the reference matrix. Linux x64 still needs portable glibc, installation, offline first launch, update and uninstall checks. Track executable, detached libraries, helper binaries, required data and notices together, with optional assets separate. Report fresh-process timing only for cases with matching behavior. A helper-stub reference or a partial command set cannot establish full release savings.
 
-## Foundation checkpoint
+## Integrated CLI checkpoint
+
+Built on `7702b800f95637a0df5685e336490f63e1ebea25` for Linux x64 with
+Blood 0.0.26, Clang 19 and the same helper-stub reference stamp as below.
+Only the CLI, support, UI, discovery and config packages are connected.
+SDK and platform also participate in workspace tests. The installer verified
+one locked dependency, Blood YAML. The generated catalog contains 104 built-in
+pages, 12 topics, a root and a full listing. Topic names take precedence over
+command aliases in help. The listing includes unimplemented commands.
+
+- The frozen workspace passed 58 tests. Lint reported one advisory on
+  `ui.Committer` copy semantics. The compiled temporary handler checked route
+  registration, preserved argv and internal dispatch. Its build fixture also
+  rejects a different config lock, unexpected staged source and symlinked files.
+- The relocated executable passed 156 UI, help, global flag, shell and version
+  comparisons and 22 completion comparisons against the compiled reference.
+  Both streams and status are exact. Additional checks exercised broken pipes,
+  bounded diagnostic tokens, read-only fallback and stale alias isolation.
+- Eight synthetic fold checks cover layer omission, malformed inputs, conflicting
+  forms, no writes and no user key, path or value disclosure. This diagnostic
+  has no reference equivalent. It does not run schema validation. The standalone
+  config decoder still omits 33 of 102 checks. No cached command is authorized.
+- Synthetic Linux, macOS and Windows labels exercise formatting only. The OS
+  comes from Blood's build target. The host CPU query may differ from the
+  executable architecture under translation. Five targets lack native runs.
+
+The release build is 1,558,936 executable bytes, 1,589,886 with notices and
+649,967 summed gzip-9 bytes. Its only direct shared library is libc. SHA-256
+`7a14f9be503cd314f80f92a83319b60d360710e2bb39a98dcf768c080af4146f`.
+The platform driver's separate generic size-optimized build is 1,096,088 bytes
+and 1,127,038 with notices. Only its relocated-style smoke checks ran.
+Both omit most workflows. These figures do not establish release savings.
+
+The earlier 941-case gate at `eebf91b78` ran against a separate install
+verified byte-identical after the latest rebuild. It passed 216/273 non-marker
+comparisons (4 CLI, 8 completion, 15 discovery, 189 help). The 57 mismatches
+were 15 bundled plugin help pages, 28 recipe details, one recipe list, five
+config views/errors, six lint cases and two flows. All 668 marker probes
+matched. Zero complete guide scenarios ran. Release remains blocked.
+The newer acceptance matrix is pending independent evaluation.
+
+Six of nine workloads qualified for timing. Across 20 fresh launches each,
+median / p95 in ms was 1.55 / 2.07 for version and 1.68 / 3.23 for help,
+against 14.55 / 19.83 and 26.17 / 37.30 for the reference. Recipe list,
+config JSON and malformed config failed comparison and earn no timing credit.
+
+## Historical foundation checkpoint
 
 Linux x64, Clang 19.1.7, Blood 0.0.26, Bun 1.5.0 reference stamped
 `4.0.0-dev+48d4e9187` with compile-only container helper fixtures. The

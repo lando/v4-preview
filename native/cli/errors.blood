@@ -24,11 +24,12 @@ priv struct Diagnostic {
     remedy: str,
     key: str,
     detail: str,
+    source: str = "flag",
 }
 
 priv fn Diagnostic.json(d: Diagnostic) -> str {
     let body = "{\"_tag\":${std.json.encode(d.tag)},\"message\":${std.json.encode(d.message)},\"remediation\":${std.json.encode(d.remedy)},\"${d.key}\":${std.json.encode(d.detail)}"
-    if d.key == "value" { body.push(",\"source\":\"flag\"") }
+    if d.key == "value" { body.push(",\"source\":${std.json.encode(d.source)}") }
     if d.key == "commandToken" { body.push(",\"suggestions\":[]") }
     body.push("}")
     support.envelope(d.command, false, body)
@@ -49,47 +50,92 @@ fn yaml_scalar(v: str) -> str {
 priv fn Diagnostic.yaml(d: Diagnostic) -> str {
     let text = "apiVersion: v4\ncommand: ${d.command}\nok: false\nerror:\n  _tag: ${d.tag}\n  message: ${yaml_string(d.message)}\n  remediation: ${yaml_string(d.remedy)}"
     text.push("\n  ${d.key}: ${yaml_scalar(d.detail)}")
-    if d.key == "value" { text.push("\n  source: flag") }
+    if d.key == "value" { text.push("\n  source: ${d.source}") }
     if d.key == "commandToken" { text.push("\n  suggestions: []") }
     text.push("\nwarnings: []\ndeprecations: []")
     text
 }
 
-priv fn Diagnostic.emit(d: Diagnostic, format: str) -> u8 needs { std.sys.Stdio } {
+fn projection_error(inv: Invocation, keys: Vec<str>, reason: str) -> support.Response {
+    let message = "Unknown projection key."
+    let remedy = "Pass a key from the command result."
+    let command = "meta:version"
+    if reason == "non_object_result" {
+        command = "meta:completion"
+        message = "Command result is not an object."
+        remedy = "Omit result keys or use a command whose result is an object."
+    } else if reason == "duplicate_key" {
+        message = "Duplicate projection key."
+        remedy = "Pass each result key once."
+    } else if reason == "format_conflict" {
+        message = "JSON projection requires an envelope format."
+        remedy = "Use --format=json or --format=yaml, or omit --format when projecting or using --jq."
+        command = "cli:json-control"
+    }
+    let requested: Vec<str> = []
+    for field in inv.fields { requested.push(diagnostic_token(field)) }
+    let text = if inv.format == "yaml" {
+        let yaml = "apiVersion: v4\ncommand: $command\nok: false\nerror:\n  _tag: JsonProjectionError\n  message: ${std.json.encode(message)}\n  remediation: ${std.json.encode(remedy)}\n  reason: $reason\n  keys:"
+        for field in requested { yaml.push("\n    - ${yaml_scalar(field)}") }
+        yaml.push("\n  available:")
+        if keys.is_empty() { yaml.push(" []") }
+        for field in keys { yaml.push("\n    - $field") }
+        "$yaml\nwarnings: []\ndeprecations: []"
+    } else {
+        let error = "{\"_tag\":\"JsonProjectionError\",\"message\":${std.json.encode(message)},\"remediation\":${std.json.encode(remedy)},\"reason\":\"$reason\",\"keys\":${std.json.encode(requested)},\"available\":${std.json.encode(keys)}}"
+        support.envelope(command, false, error)
+    }
+    support.Response { text, status: if reason == "format_conflict" { 2 } else { 1 } }
+}
+
+priv fn Diagnostic.emit(d: Diagnostic, inv: Invocation) -> support.Response {
+    let format = if inv.json_list && inv.format == "table" { "json" } else { inv.format.clone() }
     if format == "json" || format == "ndjson" || format == "yaml" {
         let text = if format == "yaml" { d.yaml() }
             else if format == "ndjson" { "{\"_tag\":\"result\",\"envelope\":${d.json()}}" }
             else { d.json() }
-        return if support.line(text) == 0 { 2 } else { 1 }
+        return support.Response { text, status: 2 }
     }
-    let text = "${d.message}\n  ↳ ${d.remedy}\ncode: ${d.tag}\ncommandId: ${d.command}"
-    if d.key != "commandId" && !d.detail.is_empty() { text.push("\n${d.key}: ${d.detail}") }
-    if d.key == "value" { text.push("\nsource: flag") }
-    support.failure(text, 2)
+    let extra: Vec<ui.Detail> = []
+    if d.key != "commandId" { extra.push(ui.Detail { key: d.key.clone(), value: d.detail.clone() }) }
+    if d.key == "value" { extra.push(ui.Detail { key: "source", value: d.source.clone() }) }
+    let plain = ui.plain_report(ui.Report {
+        primary: ui.Failure {
+            code: d.tag.clone(), body: d.message.clone(), remediation: d.remedy.clone(), extra,
+        },
+        command_id: d.command.clone(), usage: true,
+    })
+    if inv.policy.renderer != "lando" || !inv.policy.stderr.color || format != "text" || !inv.error.is_empty() {
+        return support.failure(plain, 2)
+    }
+    let result = ""
+    let footer = false
+    for row in plain.lines() {
+        if row.starts_with("code: ") { footer = true }
+        if !result.is_empty() { result.push("\n") }
+        result.push(if footer { "\x1b[2m$row\x1b[22m" } else { row.clone() })
+    }
+    support.failure(result, 2)
 }
 
-fn selection_error(inv: Invocation) -> u8 needs { std.sys.Stdio } {
+fn selection_error(inv: Invocation) -> support.Response {
     let flag = inv.flag
     let tag = "RendererSelectionError"
     let command = "cli:renderer-selection"
-    let remedy = ""
+    let remedy = inv.remedy.clone()
     let key = "value"
     let detail = diagnostic_token(inv.value)
     let message = if detail == inv.value { inv.error.clone() } else { inv.error.replace(inv.value, detail) }
-    if flag == "--renderer" {
-        remedy = "Use --renderer=<value> where <value> is one of: lando, json, plain, verbose."
-    } else if flag == "--color" {
+    if flag == "--color" {
         tag = "ColorSelectionError"
         command = "cli:color-selection"
-        remedy = "Use --color=<value> or LANDO_COLOR=<value> where <value> is one of: auto, always, never."
     } else if flag == "--log-level" {
         tag = "LogLevelSelectionError"
         command = "cli:log-level-selection"
-        remedy = "Use --log-level=<value> where <value> is one of: none, error, warn, info, debug, trace."
     } else if flag == "--format" || flag == "--json" || flag == "--jq" {
         command = "cli:format-selection"
         remedy = "Use --format=<value> where <value> is one of: text, json, yaml, table, ndjson. Use --json or -j as a shortcut for --format=json."
-    } else {
+    } else if flag != "--renderer" {
         tag = "NotImplementedError"
         key = "commandId"
         detail = command.clone()
@@ -99,50 +145,50 @@ fn selection_error(inv: Invocation) -> u8 needs { std.sys.Stdio } {
             "The TTY `lando` renderer supports default Enter/Esc task-detail expand/collapse keybindings and publishes `task.detail.expand` / `task.detail.collapse` events. User-configurable expand/collapse control flags are not available; use the default keybindings in TTY mode, or `--renderer=json` for structured NDJSON and `--renderer=plain` for non-interactive output."
         }
     }
-    Diagnostic { command, tag, message, remedy, key, detail }.emit(inv.format)
+    Diagnostic { command, tag, message, remedy, key, detail, source: inv.source.clone() }.emit(inv)
 }
 
-fn unsupported_format(command: str, inv: Invocation) -> u8 needs { std.sys.Stdio } {
+fn unsupported_format(command: str, inv: Invocation) -> support.Response {
     Diagnostic {
         command: command.clone(), tag: "RendererSelectionError",
         message: "$command does not support result format \"${inv.format}\". Allowed: text, json, yaml.",
         remedy: "Use --format=<value> where <value> is one of: text, json, yaml.",
         key: "value", detail: inv.format.clone(),
-    }.emit(inv.format)
+    }.emit(inv)
 }
 
-fn unknown(token: str, inv: Invocation) -> u8 needs { std.sys.Stdio } {
+fn unknown(token: str, inv: Invocation) -> support.Response {
     let detail = diagnostic_token(token)
     Diagnostic {
         command: "cli:unknown-command", tag: "UnknownCommandError",
         message: "Unknown command \"$detail\".",
         remedy: "Run `lando help --all` to list commands.",
         key: "commandToken", detail,
-    }.emit(inv.format)
+    }.emit(inv)
 }
 
-fn flag_error(command: str, flag: str, inv: Invocation) -> u8 needs { std.sys.Stdio } {
+fn flag_error(command: str, flag: str, inv: Invocation) -> support.Response {
     Diagnostic {
         command: command.clone(), tag: "UnknownCliFlagError",
         message: "Nonexistent flag: $flag",
         remedy: "Remove the unknown flag or run the command with --help to inspect supported flags.",
         key: "flag", detail: flag.clone(),
-    }.emit(inv.format)
+    }.emit(inv)
 }
 
-fn version_arg_error(token: str, inv: Invocation) -> u8 needs { std.sys.Stdio } {
+fn argument_error(command: str, usage: str, token: str, inv: Invocation) -> support.Response {
     for arg in inv.rest {
         if arg == "--" { break }
         if !arg.starts_with("-") || arg == "-" { continue }
         let end = if arg.starts_with("--") { arg.find("=") ?? arg.len() } else { arg.floor_char_boundary(2) }
         let detail = diagnostic_token(arg[..end].clone())
-        return flag_error("meta:version", detail, inv)
+        return flag_error(command, detail, inv)
     }
     Diagnostic {
-        command: "meta:version", tag: "InvalidCliInvocationError",
-        message: "Unexpected argument: ${diagnostic_token(token)}", remedy: "Example: lando version",
-        key: "commandId", detail: "meta:version",
-    }.emit(inv.format)
+        command: command.clone(), tag: "InvalidCliInvocationError",
+        message: "Unexpected argument: ${diagnostic_token(token)}", remedy: "Example: lando $usage",
+        key: "commandId", detail: command.clone(),
+    }.emit(inv)
 }
 
 test "diagnostics omit opaque assignments and control characters" {

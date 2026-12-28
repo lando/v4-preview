@@ -1,0 +1,65 @@
+namespace lando
+
+// Diagnostic projection only. Never serialize a document, a file path or a
+// parser error. User-defined keys and values stay inside the config package.
+@derive(std.Json)
+priv struct FoldSection {
+    section: str,
+    count: u64,
+    layer: str,
+    line: u64,
+    column: u64,
+}
+
+priv fn fold_sections(root: str, omit_local: bool) -> Vec<FoldSection>
+    needs { std.sys.Fs } fails { std.sys.IoError, config.Diagnostic } {
+    let loaded = config.directory(root, omit_local)?
+    let merged = config.normalize_assignments(mut loaded.doc, loaded.root)?
+    let sections: Vec<FoldSection> = []
+    for key in ["services", "tooling", "events", "proxy", "volumes", "networks"] {
+        if loaded.doc.get(merged, key) is .Some(id) {
+            let node = loaded.doc.nodes[id]
+            let layer = match node.layer {
+                "base" | "dist" | "upstream" | "canonical" | "local" | "user" => node.layer.clone(),
+                _ => "unknown",
+            }
+            sections.push(FoldSection {
+                section: key.clone(), count: node.children.len(), layer,
+                line: node.line, column: node.column,
+            })
+        }
+    }
+    sections
+}
+
+priv fn fold_failure(json: bool, message: str) -> support.Response {
+    if !json { return support.failure(message, 2) }
+    let error = "{\"_tag\":\"ConfigFoldError\",\"message\":${std.json.encode(message)}}"
+    support.Response { text: support.envelope("experimental:config:fold", false, error), status: 2 }
+}
+
+fn fold(inv: Invocation) -> support.Response needs { std.sys.Fs } {
+    if inv.command != "experimental:config:fold" || inv.help || inv.version || inv.has_jq ||
+       !inv.fields.is_empty() || inv.json_list || (inv.format != "text" && inv.format != "json") {
+        return unsupported(inv)
+    }
+    let json = inv.format == "json"
+    let args = inv.rest
+    if args.is_empty() || args.len() > 2 || args[0].is_empty() || args[0].starts_with("-") ||
+       (args.len() == 2 && args[1] != "--no-local-overrides") {
+        return fold_failure(json, "Usage: lando experimental:config:fold DIRECTORY [--no-local-overrides]")
+    }
+    let sections = try { fold_sections(args[0], args.len() == 2)? } catch {
+        std.sys.IoError { .. } => return fold_failure(json, "Cannot read synthetic YAML fixture."),
+        config.Diagnostic { .. } => return fold_failure(json, "Cannot fold synthetic YAML fixture."),
+    }
+    if json {
+        let result = "{\"diagnosticOnly\":true,\"schemaValidated\":false,\"sections\":${std.json.encode(sections)}}"
+        return support.line(support.envelope("experimental:config:fold", true, result))
+    }
+    let text = "Synthetic YAML fold diagnostic (no schema validation)"
+    for row in sections {
+        text.push("\n${row.section}: ${row.count} (${row.layer}:${row.line}:${row.column})")
+    }
+    support.line(text)
+}

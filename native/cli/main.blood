@@ -1,12 +1,16 @@
 namespace lando
 
-fn unsupported(inv: Invocation) -> u8 needs { std.sys.Stdio } {
+fn unsupported(inv: Invocation) -> support.Response {
     let message = "This operation is unavailable in the native preview."
     if inv.format == "json" || inv.format == "ndjson" {
-        let payload = "{\"_tag\":\"NativeUnsupportedError\",\"message\":${std.json.encode(message)},\"remediation\":\"Use the complete Lando CLI.\"}"
-        let result = support.envelope("cli:native", false, payload)
-        let _ = support.line(if inv.format == "json" { result.clone() } else { "{\"_tag\":\"result\",\"envelope\":$result}" })
-        return 2
+        let doc = ui.Envelope {
+            command: "cli:native",
+            outcome: .Failure(ui.CommandFailure { error: ui.TaggedError {
+                tag: "NativeUnsupportedError", message, remediation: "Use the complete Lando CLI.",
+            } }),
+        }
+        let text = if inv.format == "json" { ui.json_envelope(doc) } else { ui.result_frame(doc) }
+        return support.Response { text, status: 2 }
     }
     support.failure("$message Use the complete Lando CLI.", 2)
 }
@@ -19,12 +23,11 @@ fn canonical(token: str) -> str {
     ""
 }
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
-    let args = std.os.args()
+fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs { std.sys.Env, std.sys.Fs } {
     if !args.is_empty() && args[0].starts_with("__internal:") {
         return route(args[0], args) ?? unsupported(Invocation {})
     }
-    let inv = parse(args)
+    let inv = parse(args, host)
     if !inv.error.is_empty() { return selection_error(inv) }
     if inv.command == "help" && inv.version {
         for arg in args {
@@ -33,24 +36,59 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
         }
     }
     if inv.has_jq { return unsupported(inv) }
-    if inv.help && inv.rest.is_empty() && !inv.command.is_empty() &&
-        !page_data(inv.command).is_empty() && inv.format == "text" {
-        return help(inv.command, inv)
+    if inv.command == "experimental:config:fold" { return fold(inv) }
+    if inv.help && inv.rest.is_empty() && !inv.command.is_empty() && inv.command != "help" &&
+        inv.format == "text" {
+        return help(inv.command, inv, host)
     }
     let id = canonical(inv.command)
-    if id == "meta:version" || inv.version && !inv.help && inv.command.is_empty() {
-        return print_version(inv)
+    if id == "meta:version" || inv.version && !inv.help && (inv.command.is_empty() || !id.is_empty()) {
+        return print_version(inv, host)
+    }
+    if id == "meta:completion" {
+        if inv.help && inv.format == "text" { return help(inv.command, inv, host) }
+        return completion_script(inv)
     }
     if inv.command == "help" || inv.command.is_empty() && (inv.help || inv.rest.is_empty()) {
         if inv.format != "text" || inv.rest.len() > 1 { return unsupported(inv) }
         let topic = if inv.rest.is_empty() { "" } else { inv.rest[0].clone() }
-        if canonical(topic) == "meta:version" { return version_help(topic) }
-        return help(topic, inv)
+        return help(topic, inv, host)
     }
     let token = if inv.command.is_empty() { inv.rest[0].clone() } else { inv.command.clone() }
     let key = if id.is_empty() { token.clone() } else { id.clone() }
     if key.starts_with("__internal:") { return unknown(token, inv) }
+    if inv.version || inv.help {
+        if id.is_empty() { return unknown(token, inv) }
+        return unsupported(inv)
+    }
     if route(key, args) is .Some(status) { return status }
     if !id.is_empty() { return unsupported(inv) }
     unknown(token, inv)
+}
+
+// These exact cold paths in core/bin/lando.ts ignore renderer configuration.
+priv fn cold(args: Vec<str>, host: ui.Host) -> bool {
+    if args.is_empty() || (host.settings.log_level != "" && host.settings.log_level != "none") { return false }
+    let color = host.settings.color
+    if color != "" && color != "always" && color != "auto" && color != "never" { return false }
+    if args[0] == "completion" || args[0] == "meta:completion" {
+        return args.len() == 1 || args.len() == 2 && !args[1].starts_with("-")
+    }
+    if args.len() != 1 { return false }
+    match args[0] {
+        "version" | "meta:version" | "--version" | "-V" | "-v" | "-h" | "--help" => true,
+        _ => false,
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
+    let args = std.os.args()
+    // Discovery owns the protocol stream. Never parse the words being completed.
+    if !args.is_empty() && args[0] == "__internal:complete" { return discovery.run(args, version()) }
+    let host = ui.host()
+    if cold(args, host) { host.settings.renderer = "" }
+    let response = dispatch(args, host)
+    let terminal = ui.committer()
+    let channel: ui.Channel = if response.stderr { .Stderr } else { .Stdout }
+    terminal.commit([ui.line(channel, response.text)], response.status)
 }

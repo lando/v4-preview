@@ -1,1 +1,1 @@
-Package { name: "support", caps: [.Stdio] }
+Package { name: "support", caps: [] }

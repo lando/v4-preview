@@ -37,4 +37,9 @@ actual=$(sha256sum < "$archive")
 mkdir "$stage/toolchain"
 tar --no-same-owner -xzf "$archive" -C "$stage/toolchain"
 "$stage/toolchain/blood" --version
+cd -- "$(dirname -- "$0")"
+python3 configure.py
+lock=$(sha256sum package.lock)
+"$stage/toolchain/blood" pkg fetch
+[[ $(sha256sum package.lock) == "$lock" ]] || fail "Unexpected package.lock change."
 mv -T -- "$stage/toolchain" "$dest"

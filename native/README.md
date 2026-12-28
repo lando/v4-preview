@@ -2,7 +2,9 @@
 
 Development build for Linux x86-64. Keep your working CLI installed separately.
 Help describes the reference catalog so its layout and aliases can be checked.
-Only version, selected global flags, default help and selected errors run here.
+Implemented paths include version, selected global flags and errors, static
+text help, shell completion scripts and the internal completion protocol.
+Help includes entries for operations that still have no implementation.
 A known command without a handler exits 2. No provider, app, user plugin or
 Bun fallback is invoked. See the [acceptance ledger](PORTS.md).
 
@@ -10,8 +12,9 @@ Bun fallback is invoked. See the [acceptance ledger](PORTS.md).
 
 From this directory, use Bash, Python 3.10+, Clang 16+ as `clang` with C headers
 and a linker, coreutils, curl and tar. The installer verifies the Linux release
-archive of Blood 0.0.26 before extraction. For offline setup set `BLOOD_ARCHIVE`
-to a local copy of that same tarball. Setup refuses to replace an existing
+archive of Blood 0.0.26 before extraction. Setup also verifies the locked YAML
+dependency using Git and Blood's package cache. For offline setup prepopulate
+the cache and set `BLOOD_ARCHIVE` to a local copy of that same tarball. Setup refuses to replace an existing
 toolchain. Treat the pre-alpha compiler and fixtures as development-only.
 
 ```sh
@@ -19,6 +22,7 @@ toolchain. Treat the pre-alpha compiler and fixtures as development-only.
 ./test.sh
 ./dist/lando --help
 ./dist/lando version --json=platform,core
+./dist/lando completion bash
 ```
 
 `./build.sh` configures and builds a release executable with a frozen lock.
@@ -34,39 +38,63 @@ binary smoke test and a second build with a disposable command package. This
 checks registration refusals, aliases, original argv, internal protocol routing
 and exit status. For the [platform build driver](platform/README.md), run
 `python3 native/configure.py` from the repository root before the frozen build
-to generate the CLI stamp, catalog and router.
+to generate the CLI stamp, catalog, router and config member. For existing
+0.0.26 installs run `python3 configure.py && .local/blood/blood pkg fetch`
+from this directory once to populate the YAML cache. Verify that the tracked
+lock is unchanged.
+
+## Read-only diagnostics
+
+Use `lando experimental:config:fold DIRECTORY [--no-local-overrides] [-j]`
+with a disposable YAML fixture. This explicit path folds authored layers and
+normalizes assignments. Only counts and source coordinates for six fixed
+sections are returned. It excludes user keys, values, paths and parser
+exception text. There is no schema validation, script execution, include
+acquisition, app selection, trust decision or provider action. This diagnostic
+is outside the reference command set. Do not use it to authorize operations.
+
+Tab completion falls back to static suggestions. Without a complete trusted
+host observation, app indexes are unproven. The CLI neither accepts an
+observation from argv nor rebuilds indexes or registers cached commands.
+The CLI reserves `__internal:complete` at argv[0] for discovery's own stream.
+It never treats the remainder of that protocol as global flags.
 
 ## Package boundaries
 
-- `cli/` owns argv parsing, default alias resolution, routing, help and version.
-  `support/` owns common output and machine envelopes. Import it with
-  `Dep { name: "support", caps: [.Stdio] }`. Pass only encoded JSON as the payload
-  to `support.envelope(command, ok, payload)`. It returns a string without a newline.
-- Add `native/<name>/package.blood` using a lowercase Blood identifier for both
-  directory and namespace. A package with no `commands.txt` is a library.
-  For command handlers, put one canonical ID per line in that file, e.g.
-  `app:start`. Aliases, duplicate registrations, `help` and `meta:version` are
-  rejected. Use a library entry such as
-  `pub fn run(args: Vec<str>) -> u8 needs { std.sys.Stdio }`.
-  A handler receives original argv excluding the executable and owns output,
-  option validation, consent and exit code. Never act on a help or preview
-  request. See [the compiled fixture](test-routing.py).
-- Internal `__internal:*` commands bypass all global parsing. Ordinary handlers
-  run after selection validation and global help/version checks. Unsupported
-  jq filters stop dispatch. Command-specific flag ownership, multiword
-  normalization, app and user aliases must be solved before wiring actions
-  with side effects. Prefer pure planning and explicit service effects.
-- `workspace.blood` explicitly lists CLI, support, SDK and platform. The SDK
-  shipping allowlist is empty. Platform process execution and the separate
-  probe stay outside the CLI dependency graph. The CLI has Env and Stdio
-  and grants support only Stdio.
+- `cli/` owns argv, static aliases, routing, version, completion and help.
+  It resolves UI selections in order. Regular commands return one
+  `support.Response` and the CLI commits it through one UI committer.
+  `Dep { name: "support", caps: [] }` supplies pure response helpers.
+  Validate, project and redact values before serialization.
+- For a new package use a lowercase Blood identifier for its directory and
+  namespace. Pure handlers expose
+  `pub fn run(args: Vec<str>) -> support.Response` and receive original argv
+  without the executable. Declare one canonical ID per line in `commands.txt`.
+  Aliases, duplicate registrations and reserved routes are rejected.
+  See [the compiled fixture](test-routing.py).
+- Internal commands bypass global parsing. Ordinary handlers run after
+  selection validation and global help/version checks. Unsupported jq filters
+  stop dispatch. Multiword command ownership, consent, passthrough and app
+  aliases remain open before handlers with side effects can be added.
+- The CLI grants UI Env and Stdio, and discovery and config Fs, Env and
+  Stdio. Blood requires each dependency's declared set including the standalone
+  config entry's Env and Stdio. The fold adapter uses only Fs. Blood refuses
+  a second toolchain pin in a workspace member. Configuration stages the
+  packages as siblings in `.local/config` and `.local/discovery` so the
+  declared `../config` dependency resolves. Only the redundant config pin
+  is removed after checking the pin and matching YAML lock. The product
+  builds `lando.main`. Discovery's standalone test entry stays unreachable.
+  If a file was retired upstream, inspect and move the old generated directory
+  aside before rebuilding. Staging refuses unknown entries and symlinks.
+  SDK and platform remain workspace members outside the CLI dependency graph.
+  The SDK shipping allowlist is empty. No process, network or FFI grant.
 - Integration reviews changes to the tracked workspace, package manifests
   and lock. Wiring a handler requires both an explicit CLI dependency with
   minimum capabilities and an owner in `configure.py`'s empty `write_routes`
   list. Adding `commands.txt` alone cannot register a command.
   Review any new grant, FFI, fetched source, license, archive
   or detached payload at integration. Pin external packages by immutable
-  revision and content lock. No fetched package dependencies are needed yet.
+  revision and content lock. The sole fetched dependency is Blood YAML at the compiler source revision.
 
 ## Reference comparisons
 

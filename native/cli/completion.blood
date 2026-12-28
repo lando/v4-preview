@@ -1,0 +1,59 @@
+namespace lando
+
+priv fn default_shell() -> str needs { std.sys.Env } {
+    let parts = (std.sys.Env.var("SHELL") ?? "").replace("\\", "/").split("/")
+    let name = std.text.lower(parts[parts.len() - 1])
+    if name.ends_with(".exe") { return name[..name.len()-4].clone() }
+    name
+}
+
+priv fn invalid_shell(inv: Invocation, missing: bool) -> support.Response {
+    let message = if missing { r#"Lando has no completion script for your $SHELL."# }
+        else { "meta:completion does not accept that shell." }
+    let remedy = if missing { "Name a supported shell, such as `lando completion bash`: bash, zsh, fish, powershell, pwsh." }
+        else { "shell takes one of: bash, zsh, fish, powershell, pwsh." }
+    let reason = if missing { "required" } else { "option" }
+    if inv.format == "json" {
+        let payload = "{\"_tag\":\"CommandInputValidationError\",\"message\":${std.json.encode(message)},\"remediation\":${std.json.encode(remedy)},\"reason\":\"$reason\",\"target\":\"meta:completion\",\"field\":\"shell\",\"kind\":\"arg\"}"
+        return support.Response { text: support.envelope("meta:completion", false, payload), status: 2 }
+    }
+    if inv.format == "yaml" {
+        let text = "apiVersion: v4\ncommand: meta:completion\nok: false\nerror:\n  _tag: CommandInputValidationError\n  message: ${std.json.encode(message)}\n  remediation: ${std.json.encode(remedy)}\n  reason: $reason\n  target: meta:completion\n  field: shell\n  kind: arg\nwarnings: []\ndeprecations: []"
+        return support.Response { text, status: 2 }
+    }
+    let report = ui.Report {
+        command_id: "meta:completion", usage: true,
+        primary: ui.Failure { code: "CommandInputValidationError", body: message, remediation: remedy,
+            extra: [ui.Detail { key: "target", value: "meta:completion" }, ui.Detail { key: "field", value: "shell" },
+                ui.Detail { key: "kind", value: "arg" }, ui.Detail { key: "reason", value: reason }] },
+    }
+    support.failure(ui.plain_report(report), 2)
+}
+
+fn completion_script(inv: Invocation) -> support.Response needs { std.sys.Env } {
+    if inv.help { return unsupported(inv) }
+    if inv.format == "table" || inv.format == "ndjson" { return unsupported_format("meta:completion", inv) }
+    let args: Vec<str> = []
+    let positional = false
+    for arg in inv.rest {
+        if !positional && arg == "--" { positional = true; continue }
+        if !positional && arg.starts_with("-") && arg != "-" || !args.is_empty() {
+            return argument_error("meta:completion", "completion [SHELL]", arg, inv)
+        }
+        args.push(arg.clone())
+    }
+    if inv.json_list && args.is_empty() { return support.line("[]") }
+    let shell = if args.is_empty() { default_shell() } else { args[0].clone() }
+    let .Some(body) = discovery.script(shell) else { return invalid_shell(inv, args.is_empty()) }
+    if inv.json_list { return support.line("[]") }
+    if !inv.fields.is_empty() {
+        return projection_error(inv, [], if inv.format == "text" { "format_conflict" } else { "non_object_result" })
+    }
+    if inv.format == "json" {
+        return support.line(ui.json_envelope(ui.Envelope { command: "meta:completion", outcome: .Success(.Str(body)) }))
+    }
+    if inv.format == "yaml" {
+        return support.line("apiVersion: v4\ncommand: meta:completion\nok: true\nresult: ${std.json.encode(body)}\nwarnings: []\ndeprecations: []")
+    }
+    support.line(body)
+}

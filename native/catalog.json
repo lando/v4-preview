@@ -618,7 +618,10 @@
             }
           ]
         }
-      ]
+      ],
+      "summary": "",
+      "destructive": "",
+      "footer": []
     },
     "--all": {
       "usage": "lando help --all",
@@ -1224,7 +1227,10 @@
             }
           ]
         }
-      ]
+      ],
+      "summary": "",
+      "destructive": "",
+      "footer": []
     },
     "app": {
       "usage": "lando help app",
@@ -1400,7 +1406,10 @@
             }
           ]
         }
-      ]
+      ],
+      "summary": "",
+      "destructive": "",
+      "footer": []
     },
     "apps": {
       "usage": "lando help apps",
@@ -1466,7 +1475,10 @@
             }
           ]
         }
-      ]
+      ],
+      "summary": "",
+      "destructive": "",
+      "footer": []
     },
     "meta": {
       "usage": "lando help meta",
@@ -1552,7 +1564,10 @@
             }
           ]
         }
-      ]
+      ],
+      "summary": "",
+      "destructive": "",
+      "footer": []
     },
     "plugin": {
       "usage": "lando help plugin",
@@ -1614,7 +1629,10 @@
             }
           ]
         }
-      ]
+      ],
+      "summary": "",
+      "destructive": "",
+      "footer": []
     },
     "global": {
       "usage": "lando help global",
@@ -1715,7 +1733,10 @@
             }
           ]
         }
-      ]
+      ],
+      "summary": "",
+      "destructive": "",
+      "footer": []
     },
     "recipes": {
       "usage": "lando help recipes",
@@ -1741,7 +1762,10 @@
             }
           ]
         }
-      ]
+      ],
+      "summary": "",
+      "destructive": "",
+      "footer": []
     },
     "scratch": {
       "usage": "lando help scratch",
@@ -1792,7 +1816,10 @@
             }
           ]
         }
-      ]
+      ],
+      "summary": "",
+      "destructive": "",
+      "footer": []
     },
     "agent": {
       "usage": "lando help agent",
@@ -1818,7 +1845,10 @@
             }
           ]
         }
-      ]
+      ],
+      "summary": "",
+      "destructive": "",
+      "footer": []
     },
     "snapshots": {
       "usage": "lando help snapshots",
@@ -1834,7 +1864,10 @@
             }
           ]
         }
-      ]
+      ],
+      "summary": "",
+      "destructive": "",
+      "footer": []
     },
     "sources": {
       "usage": "lando help sources",
@@ -1850,7 +1883,10 @@
             }
           ]
         }
-      ]
+      ],
+      "summary": "",
+      "destructive": "",
+      "footer": []
     },
     "storage": {
       "usage": "lando help storage",
@@ -1876,7 +1912,10 @@
             }
           ]
         }
-      ]
+      ],
+      "summary": "",
+      "destructive": "",
+      "footer": []
     },
     "templates": {
       "usage": "lando help templates",
@@ -1902,7 +1941,4493 @@
             }
           ]
         }
+      ],
+      "summary": "",
+      "destructive": "",
+      "footer": []
+    }
+  },
+  "builtins": {
+    "app:agent:skills:install": {
+      "usage": "lando agent:skills:install",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "app:agent:skills:install",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Write the Lando agent skill pack into this app (opt-in, never on start or rebuild).",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:agent:skills:remove": {
+      "usage": "lando agent:skills:remove [flags]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "app:agent:skills:remove",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--yes, -y",
+              "summary": "Accepted so scripts can confirm every destructive command the same way. This command does not prompt.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Delete Lando-owned agent skill files in this app. Adopted or user files stay.",
+      "destructive": "Destructive. Runs without asking.",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:agent:skills:update": {
+      "usage": "lando agent:skills:update",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "app:agent:skills:update",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Refresh Lando-owned agent skill files in this app.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:cache:refresh": {
+      "usage": "lando app:cache:refresh",
+      "sections": [],
+      "summary": "Rebuild the app plan, tooling graph, and command index without starting services.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:trust": {
+      "usage": "lando app:trust [flags] [ACTION]",
+      "sections": [
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--revoke",
+              "summary": "Remove the project's saved host approvals.",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "action",
+              "summary": "List saved projects (list) or remove this project's approvals (revoke). Omit to approve.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Approve or revoke host access for this project, or list all approved project roots.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:check": {
+      "usage": "lando check [flags]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "app:check",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--only <value>",
+              "summary": "Run only the check with this id (repeatable).",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Re-run the URL checks for the running app.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:config": {
+      "usage": "lando app:config [flags] [SUBCOMMAND] [KEY] [VALUE]",
+      "sections": [
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--dry-run",
+              "summary": "Report the change without writing.",
+              "aside": ""
+            },
+            {
+              "term": "--editor <value>",
+              "summary": "Editor binary for edit.",
+              "aside": ""
+            },
+            {
+              "term": "--local",
+              "summary": "Target .lando.local.yml instead of the main Landofile (set and unset only).",
+              "aside": ""
+            },
+            {
+              "term": "--path <value>",
+              "summary": "Key selector with dots, [0] for indices, and [\"key.with.dots\"] for literal keys.",
+              "aside": ""
+            },
+            {
+              "term": "--source <value>",
+              "summary": "Inspect raw layers, authored composition, or resolved config. (raw, merged, resolved)",
+              "aside": ""
+            },
+            {
+              "term": "--summary",
+              "summary": "Show only the full view's summary in table output. Use --path to inspect a section.",
+              "aside": ""
+            },
+            {
+              "term": "--type <value>",
+              "summary": "Value type for set; inferred from the config schema when omitted. (string, number, boolean, json, yaml)",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "subcommand",
+              "summary": "Subcommand to run (default: view). (view, get, set, unset, edit, validate, describe)",
+              "aside": ""
+            },
+            {
+              "term": "key",
+              "summary": "Key selector for get/set/unset/describe.",
+              "aside": ""
+            },
+            {
+              "term": "value",
+              "summary": "Value for set.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Read or write the current app's Landofile.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml, table), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:config:describe": {
+      "usage": "lando app:config:describe [KEY]",
+      "sections": [
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "key",
+              "summary": "Dot-path key; omit to list root keys.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Describe accepted values for a Landofile key.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml, table), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:config:edit": {
+      "usage": "lando app:config:edit [flags]",
+      "sections": [
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--dry-run",
+              "summary": "Report the change without writing.",
+              "aside": ""
+            },
+            {
+              "term": "--editor <value>",
+              "summary": "Editor binary for edit.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Edit the app's Landofile in $EDITOR.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:config:explain": {
+      "usage": "lando app:config:explain",
+      "sections": [],
+      "summary": "Report recipe provenance and which generated value sites are still managed.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:config:lint": {
+      "usage": "lando app:config:lint",
+      "sections": [],
+      "summary": "Check the app's Landofile without starting it; report every problem and every check that was skipped.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:config:migrate": {
+      "usage": "lando app:config:migrate [flags]",
+      "sections": [
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--dry-run",
+              "summary": "Preview every migration hunk without writing.",
+              "aside": ""
+            },
+            {
+              "term": "--no-interactive",
+              "summary": "Never prompt for migration approval.",
+              "aside": ""
+            },
+            {
+              "term": "--yes, -y",
+              "summary": "Approve selectable migration hunks.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Migrate managed recipe configuration through satisfied recipe history.",
+      "destructive": "Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:config:set": {
+      "usage": "lando app:config:set [flags] <KEY> <VALUE>",
+      "sections": [
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--dry-run",
+              "summary": "Report the change without writing.",
+              "aside": ""
+            },
+            {
+              "term": "--local",
+              "summary": "Target .lando.local.yml instead of the main Landofile (set and unset only).",
+              "aside": ""
+            },
+            {
+              "term": "--type <value>",
+              "summary": "Value type for set; inferred from the config schema when omitted. (string, number, boolean, json, yaml)",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "key",
+              "summary": "Dot-path key. [required]",
+              "aside": ""
+            },
+            {
+              "term": "value",
+              "summary": "Value to set. [required]",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Set a value in the app's Landofile.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:config:translate": {
+      "usage": "lando app:config:translate [flags]",
+      "sections": [
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--detect",
+              "summary": "Detect supported source files without generating a translated Landofile preview.",
+              "aside": ""
+            },
+            {
+              "term": "--file <value>",
+              "summary": "Translate an explicit source file (repeatable). Scopes translator input.",
+              "aside": ""
+            },
+            {
+              "term": "--from <value>",
+              "summary": "Force a specific translator by id instead of autodetecting.",
+              "aside": ""
+            },
+            {
+              "term": "--list",
+              "summary": "List installed config translators and their input kinds.",
+              "aside": ""
+            },
+            {
+              "term": "--to <value>",
+              "summary": "Target encoder id. Only `lando4` may write; other targets are preview-only.",
+              "aside": ""
+            },
+            {
+              "term": "--write",
+              "summary": "Write the declared v4 Landofile layers through the managed-file transaction; an immutable digest-named backup is kept beside each replaced file.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Translate a non-canonical config file into a canonical v4 Landofile.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml, table), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:config:unset": {
+      "usage": "lando app:config:unset [flags] <KEY>",
+      "sections": [
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--dry-run",
+              "summary": "Report the change without writing.",
+              "aside": ""
+            },
+            {
+              "term": "--local",
+              "summary": "Target .lando.local.yml instead of the main Landofile (set and unset only).",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "key",
+              "summary": "Dot-path key. [required]",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Remove a key from the app's Landofile.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:config:validate": {
+      "usage": "lando app:config:validate",
+      "sections": [],
+      "summary": "Validate the app's Landofile against the schema.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:destroy": {
+      "usage": "lando destroy [flags]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "app:destroy",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--keep-data",
+              "summary": "Keep named data volumes. Cannot be combined with --volumes or --purge.",
+              "aside": ""
+            },
+            {
+              "term": "--provider <value>",
+              "summary": "Destroy only this provider's applied app and owned resources.",
+              "aside": ""
+            },
+            {
+              "term": "--purge",
+              "summary": "Also delete this folder's snapshots, including provider-stored data.",
+              "aside": ""
+            },
+            {
+              "term": "--purge-caches",
+              "summary": "Remove cache storage volumes and built images.",
+              "aside": ""
+            },
+            {
+              "term": "--root <value>",
+              "summary": "Clean up an app whose folder no longer exists, using the path lando doctor prints.",
+              "aside": ""
+            },
+            {
+              "term": "--volumes",
+              "summary": "Explicitly remove app and service data volumes (already the default).",
+              "aside": ""
+            },
+            {
+              "term": "--yes, -y",
+              "summary": "Skip the confirmation prompt.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Destroy the current Lando app and its data volumes, including databases.",
+      "destructive": "Destructive. Asks before it runs; pass --yes to skip the question.",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:exec": {
+      "usage": "lando exec [--service SERVICE | SERVICE] -- [COMMAND...]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "app:exec",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--cwd <value>",
+              "summary": "Working directory inside the service.",
+              "aside": ""
+            },
+            {
+              "term": "--interactive, -i",
+              "summary": "Attach your terminal keyboard to the command (default when stdin and stdout are terminals). Piped stdin is always attached.",
+              "aside": ""
+            },
+            {
+              "term": "--no-interactive",
+              "summary": "Keep your terminal keyboard detached, even on a terminal. Piped stdin is still attached.",
+              "aside": ""
+            },
+            {
+              "term": "--service, -s <value>",
+              "summary": "Service to run the command in (default: the primary service).",
+              "aside": ""
+            },
+            {
+              "term": "--user, -u <value>",
+              "summary": "User to run the command as inside the service.",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "command",
+              "summary": "Command argv after `--`. An optional service name may come first.",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "EXAMPLES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "lando exec -- echo hello",
+              "summary": "",
+              "aside": ""
+            },
+            {
+              "term": "lando exec -s db -- psql",
+              "summary": "",
+              "aside": ""
+            },
+            {
+              "term": "lando exec appserver -- echo hello",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Run a command in a Lando service.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml, ndjson), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) go before the command to run, which receives everything from there on. For example: `lando exec --format=json <command>`."
+      ]
+    },
+    "app:includes:update": {
+      "usage": "lando app:includes:update [flags] [SOURCE]",
+      "sections": [
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--check",
+              "summary": "Report would-be lockfile drift without writing.",
+              "aside": ""
+            },
+            {
+              "term": "--no-network",
+              "summary": "Update strictly from cache and lockfile state; never touch the network.",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "source",
+              "summary": "Include source to refresh (repeatable). Omit to refresh every source.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Refresh includes lockfile entries; scope to named sources and run offline with --no-network.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:includes:verify": {
+      "usage": "lando app:includes:verify",
+      "sections": [],
+      "summary": "Verify the includes lockfile pins every remote include and the pinned content matches, without updating it.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:info": {
+      "usage": "lando info [flags]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "app:info",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--create-config",
+              "summary": "Describe the container the next `lando start` would create for each service, without values.",
+              "aside": ""
+            },
+            {
+              "term": "--deep",
+              "summary": "Include the host agent-context env names actually forwarded.",
+              "aside": ""
+            },
+            {
+              "term": "--service, -s <value>",
+              "summary": "Inspect a specific planned service (repeatable).",
+              "aside": ""
+            },
+            {
+              "term": "--web",
+              "summary": "Save a local HTML status report and open it in a browser when running in a desktop terminal.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Print provider-neutral runtime info for the current app.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:logs": {
+      "usage": "lando logs [--service SERVICE] [--build]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "app:logs",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--build",
+              "summary": "Show saved build output instead of service logs.",
+              "aside": ""
+            },
+            {
+              "term": "--follow, -f",
+              "summary": "Stream new log lines until interrupted.",
+              "aside": ""
+            },
+            {
+              "term": "--no-viewer",
+              "summary": "Reserved for the interactive log viewer; accepted as a no-op until the viewer exists (does not change follow behavior).",
+              "aside": ""
+            },
+            {
+              "term": "--service, -s <value>",
+              "summary": "Filter logs to a specific planned service (repeatable).",
+              "aside": ""
+            },
+            {
+              "term": "--since <value>",
+              "summary": "Only show logs since a duration (e.g. 30s, 15m, 2h) or an RFC3339 timestamp.",
+              "aside": ""
+            },
+            {
+              "term": "--source <value>",
+              "summary": "Select a declared source id, or `console` for all container logs. Console aliases and redirects select a native stdout/stderr pipe; aliases on the same pipe share its logs.",
+              "aside": ""
+            },
+            {
+              "term": "--tail <integer>",
+              "summary": "Show last N lines per service.",
+              "aside": ""
+            },
+            {
+              "term": "--timestamps, -t",
+              "summary": "Show each line's timestamp in text output.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Stream logs from the current app.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml, ndjson), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:open": {
+      "usage": "lando open [flags] [HOSTNAME]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "app:open",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--all",
+              "summary": "Open all eligible exact routes, or all eligible HTTP(S) publications if no route qualifies.",
+              "aside": ""
+            },
+            {
+              "term": "--print",
+              "summary": "Print the resolved URL(s) instead of opening a browser.",
+              "aside": ""
+            },
+            {
+              "term": "--qr",
+              "summary": "Print the resolved URL(s) and a QR instead of opening a browser.",
+              "aside": ""
+            },
+            {
+              "term": "--service, -s <value>",
+              "summary": "Scope resolution to a single service's routes.",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "hostname",
+              "summary": "Open this hostname through the route of this app that serves it, exact or wildcard.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Open a resolved app URL in the host browser.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:pull": {
+      "usage": "lando pull [flags] [ENV]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "app:pull",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--force",
+              "summary": "Confirm protected remote operations.",
+              "aside": ""
+            },
+            {
+              "term": "--no-interactive",
+              "summary": "Disable interactive confirmation prompts.",
+              "aside": ""
+            },
+            {
+              "term": "--no-snapshot",
+              "summary": "Skip the safety snapshot before applying pulled data. Has no effect on push.",
+              "aside": ""
+            },
+            {
+              "term": "--only <value>",
+              "summary": "Comma-separated dataset kinds.",
+              "aside": ""
+            },
+            {
+              "term": "--remote <value>",
+              "summary": "With several remotes, name one here or in the selector. With --remote=dev, a bare argument names the environment.",
+              "aside": ""
+            },
+            {
+              "term": "--yes, -y",
+              "summary": "Answer yes to confirmation prompts.",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "env",
+              "summary": "Remote name or remote@environment, for example dev@test. With --remote, pass the environment.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Pull remote datasets into the current app. Omit the environment only for a sole choice or unique default.",
+      "destructive": "Destructive. Asks before it runs; pass --yes to skip the question.",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:push": {
+      "usage": "lando push [flags] [ENV]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "app:push",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--force",
+              "summary": "Confirm protected remote operations.",
+              "aside": ""
+            },
+            {
+              "term": "--no-interactive",
+              "summary": "Disable interactive confirmation prompts.",
+              "aside": ""
+            },
+            {
+              "term": "--no-snapshot",
+              "summary": "Skip the safety snapshot before applying pulled data. Has no effect on push.",
+              "aside": ""
+            },
+            {
+              "term": "--only <value>",
+              "summary": "Comma-separated dataset kinds.",
+              "aside": ""
+            },
+            {
+              "term": "--remote <value>",
+              "summary": "With several remotes, name one here or in the selector. With --remote=dev, a bare argument names the environment.",
+              "aside": ""
+            },
+            {
+              "term": "--yes, -y",
+              "summary": "Confirm the push. You must still specify the environment.",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "env",
+              "summary": "Specify remote@environment, for example dev@test, or pass test with --remote=dev. Even --yes requires an environment.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Push local datasets to an explicitly selected remote environment.",
+      "destructive": "Destructive. Asks before it runs; pass --yes to skip the question.",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:rebuild": {
+      "usage": "lando rebuild [--service SERVICE] [--no-snapshot] [--restore-point ID] [--dry-run] [--yes]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "app:rebuild",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--dry-run",
+              "summary": "Report what the command would change and which secrets it needs, without changing anything.",
+              "aside": ""
+            },
+            {
+              "term": "--no-interactive",
+              "summary": "Never prompt.",
+              "aside": ""
+            },
+            {
+              "term": "--no-snapshot",
+              "summary": "Skip restore points before databases change version.",
+              "aside": ""
+            },
+            {
+              "term": "--restore-point <value>",
+              "summary": "Database restore point id to go back to if the selected version can't open newer data (repeatable).",
+              "aside": ""
+            },
+            {
+              "term": "--service, -s <value>",
+              "summary": "Rebuild a specific planned service and its prerequisites (repeatable).",
+              "aside": ""
+            },
+            {
+              "term": "--yes, -y",
+              "summary": "Skip the confirmation prompt.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Rebuild artifacts and restart the current app.",
+      "destructive": "Destructive. Asks before it runs; pass --yes to skip the question.",
+      "footer": [
+        "Global flags (--format (text, json, yaml, ndjson), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:remote:add": {
+      "usage": "lando app:remote:add [flags] [NAME] [SOURCE]",
+      "sections": [
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--set <value>",
+              "summary": "Remote config key=value pair.",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "name",
+              "summary": "Remote name.",
+              "aside": ""
+            },
+            {
+              "term": "source",
+              "summary": "RemoteSource id.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Add a remote to the current app Landofile.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:remote:env:list": {
+      "usage": "lando app:remote:env:list [flags]",
+      "sections": [
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--remote <value>",
+              "summary": "Remote name. Required when several remotes are configured.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "List environments for a configured remote.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:remote:list": {
+      "usage": "lando app:remote:list [flags]",
+      "sections": [
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--remote <value>",
+              "summary": "Remote name.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "List remotes configured for the current app.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:remote:remove": {
+      "usage": "lando app:remote:remove [flags] [NAME]",
+      "sections": [
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--remote <value>",
+              "summary": "Remote name.",
+              "aside": ""
+            },
+            {
+              "term": "--yes, -y",
+              "summary": "Accepted so scripts can confirm every destructive command the same way. This command does not prompt.",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "name",
+              "summary": "Remote name.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Remove a remote from the current app Landofile.",
+      "destructive": "Destructive. Runs without asking.",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:remote:setup": {
+      "usage": "lando app:remote:setup [flags] [ENV]",
+      "sections": [
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--force",
+              "summary": "Force remote setup checks.",
+              "aside": ""
+            },
+            {
+              "term": "--remote <value>",
+              "summary": "With several remotes, name one here or in the selector. With --remote=dev, a bare argument names the environment.",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "env",
+              "summary": "Remote selector, optionally <remote>@<env>.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Run remote setup checks for the current app.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:remote:test": {
+      "usage": "lando app:remote:test [flags] [ENV]",
+      "sections": [
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--remote <value>",
+              "summary": "With several remotes, name one here or in the selector. With --remote=dev, a bare argument names the environment.",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "env",
+              "summary": "Remote selector, optionally <remote>@<env>.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Test remote connectivity for the current app.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:restart": {
+      "usage": "lando restart [--service SERVICE] [--no-snapshot] [--restore-point ID] [--dry-run]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "app:restart",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--dry-run",
+              "summary": "Report what the command would change and which secrets it needs, without changing anything.",
+              "aside": ""
+            },
+            {
+              "term": "--no-interactive",
+              "summary": "Never prompt.",
+              "aside": ""
+            },
+            {
+              "term": "--no-snapshot",
+              "summary": "Skip restore points before databases change version.",
+              "aside": ""
+            },
+            {
+              "term": "--restore-point <value>",
+              "summary": "Database restore point id to go back to if the selected version can't open newer data (repeatable).",
+              "aside": ""
+            },
+            {
+              "term": "--service, -s <value>",
+              "summary": "Restart a specific planned service without pulling in dependencies (repeatable).",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Restart the current app (stop + start).",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:share": {
+      "usage": "lando share [flags]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "app:share",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--detach",
+              "summary": "Record the tunnel as a detached session.",
+              "aside": ""
+            },
+            {
+              "term": "--provider <value>",
+              "summary": "TunnelService provider id.",
+              "aside": ""
+            },
+            {
+              "term": "--target <value>",
+              "summary": "Tunnel target as service[:port], route id, or loopback URL.",
+              "aside": ""
+            },
+            {
+              "term": "--yes, -y",
+              "summary": "Answer yes to confirmation prompts.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Start a public tunnel for the current app.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:share:list": {
+      "usage": "lando share:list [flags]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "app:share:list",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--provider <value>",
+              "summary": "TunnelService provider id.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "List public tunnel sessions for the current app.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:share:stop": {
+      "usage": "lando share:stop [flags] [SESSION]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "app:share:stop",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--force",
+              "summary": "Force tunnel stop when supported by the provider.",
+              "aside": ""
+            },
+            {
+              "term": "--provider <value>",
+              "summary": "TunnelService provider id.",
+              "aside": ""
+            },
+            {
+              "term": "--session <value>",
+              "summary": "Tunnel session id.",
+              "aside": ""
+            },
+            {
+              "term": "--yes, -y",
+              "summary": "Accepted so scripts can confirm every destructive command the same way. This command does not prompt.",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "session",
+              "summary": "Tunnel session id.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Stop a public tunnel session.",
+      "destructive": "Destructive. Runs without asking.",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:shell": {
+      "usage": "lando shell [--service SERVICE]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "app:shell",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--host",
+              "summary": "Deprecated: host is the default; --host is redundant.",
+              "aside": ""
+            },
+            {
+              "term": "--no-history",
+              "summary": "Do not persist shell or client history for this session.",
+              "aside": ""
+            },
+            {
+              "term": "--no-interactive",
+              "summary": "Reject interactive shell startup (use app:exec for automation).",
+              "aside": ""
+            },
+            {
+              "term": "--service, -s <value>",
+              "summary": "Open a shell inside this service instead of on the host.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Open an interactive host shell for the current app, or a service shell with --service.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:ssh": {
+      "usage": "lando ssh [--service SERVICE] [COMMAND...]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "app:ssh",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--no-history",
+              "summary": "Do not persist shell or client history for this session.",
+              "aside": ""
+            },
+            {
+              "term": "--service, -s <value>",
+              "summary": "Service to open a shell in.",
+              "aside": ""
+            },
+            {
+              "term": "--sidecar",
+              "summary": "Open the shell in a per-app SSH sidecar; not supported.",
+              "aside": ""
+            },
+            {
+              "term": "--subsystem <value>",
+              "summary": "SSH subsystem to invoke; not supported.",
+              "aside": ""
+            },
+            {
+              "term": "--user, -u <value>",
+              "summary": "User to run the shell as inside the service.",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "command",
+              "summary": "Optional command to run instead of the default shell.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Open an interactive shell in a Lando service (alias of `exec --tty --interactive` with bash when present, otherwise sh).",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml, ndjson), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) go before the command to run, which receives everything from there on. For example: `lando ssh --format=json <command>`."
+      ]
+    },
+    "app:start": {
+      "usage": "lando start [--service SERVICE] [--no-snapshot] [--restore-point ID] [--park] [--dry-run] [--web]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "app:start",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--dry-run",
+              "summary": "Report what the command would change and which secrets it needs, without changing anything.",
+              "aside": ""
+            },
+            {
+              "term": "--no-interactive",
+              "summary": "Never prompt.",
+              "aside": ""
+            },
+            {
+              "term": "--no-snapshot",
+              "summary": "Skip restore points before databases change version.",
+              "aside": ""
+            },
+            {
+              "term": "--park",
+              "summary": "Park the named services: run Lando's holding process instead of each service's own, so you can work in it before its command works. Prerequisites start normally; `lando start` runs the service's own process again.",
+              "aside": ""
+            },
+            {
+              "term": "--restore-point <value>",
+              "summary": "Database restore point id to go back to if the selected version can't open newer data (repeatable).",
+              "aside": ""
+            },
+            {
+              "term": "--service, -s <value>",
+              "summary": "Service to start, with its prerequisites (repeatable).",
+              "aside": ""
+            },
+            {
+              "term": "--web",
+              "summary": "Save a local HTML status report and open it in a browser when running in a desktop terminal.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Start the current Lando app.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml, ndjson), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:stop": {
+      "usage": "lando stop [--service SERVICE]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "app:stop",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--service, -s <value>",
+              "summary": "Service to stop, without stopping its dependents (repeatable)",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Stop the current Lando app.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:storage:list": {
+      "usage": "lando storage:list",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "app:storage:list",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "List planned storage and unused volumes without starting the runtime.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml, table), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:storage:prune": {
+      "usage": "lando storage:prune [flags]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "app:storage:prune",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--approve <value>",
+              "summary": "Attempt deletion of this volume and its listed leftover containers using an approval token from storage:list (repeatable). Exit 1 if any token matches no candidate.",
+              "aside": ""
+            },
+            {
+              "term": "--yes, -y",
+              "summary": "Skip confirmation. Lando takes no snapshot; export wanted data first.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Delete this app's volumes that no service in the Landofile mounts.",
+      "destructive": "Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "app:storage:reset": {
+      "usage": "lando storage:reset --service SERVICE [--path PATH] [--yes]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "app:storage:reset",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--path <value>",
+              "summary": "Reset only the volume mounted at this container path (repeatable).",
+              "aside": ""
+            },
+            {
+              "term": "--service, -s <value>",
+              "summary": "Select a service whose storage to reset (repeatable).",
+              "aside": ""
+            },
+            {
+              "term": "--yes, -y",
+              "summary": "Skip confirmation. Lando takes no snapshot; export wanted data first.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Replace selected services' data volumes and start on fresh storage.",
+      "destructive": "Destructive. Asks before it runs; pass --yes to skip the question.",
+      "footer": [
+        "Global flags (--format (text, json, yaml, ndjson), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "apps:gc": {
+      "usage": "lando apps:gc [flags]",
+      "sections": [
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--approve <value>",
+              "summary": "With --prune, remove only the orphaned data roots and verified private runtime storage whose approval token from apps:gc is given (repeatable). Exit 1 if a token matches nothing.",
+              "aside": ""
+            },
+            {
+              "term": "--provider <value>",
+              "summary": "Inspect and clean up only this provider.",
+              "aside": ""
+            },
+            {
+              "term": "--prune",
+              "summary": "Confirm once, then clean up the reported missing app roots, orphaned data-root leftovers, and verified private runtime storage.",
+              "aside": ""
+            },
+            {
+              "term": "--purge",
+              "summary": "Delete data volumes, file-sync copies of app files, and snapshots.",
+              "aside": ""
+            },
+            {
+              "term": "--purge-caches",
+              "summary": "Delete cache volumes and built images.",
+              "aside": ""
+            },
+            {
+              "term": "--volumes",
+              "summary": "Delete data volumes and file-sync copies of app files.",
+              "aside": ""
+            },
+            {
+              "term": "--yes, -y",
+              "summary": "Skip the confirmation prompt for missing app roots. Never approves orphaned data roots or private runtime storage.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Report or clean up apps whose folders no longer exist and leftovers of deleted Lando data roots.",
+      "destructive": "Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "apps:create": {
+      "usage": "lando create [flags] [TEMPLATE] [DESTINATION]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "apps:create",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--add",
+              "summary": "Apply the template to an existing project.",
+              "aside": ""
+            },
+            {
+              "term": "--answer <value>",
+              "summary": "Supply a question answer as key=value.",
+              "aside": ""
+            },
+            {
+              "term": "--answers <value>",
+              "summary": "Read string answers from a JSON file.",
+              "aside": ""
+            },
+            {
+              "term": "--approve <value>",
+              "summary": "Apply the exact plan produced by --dry-run or templates:validate, identified by its approval.planDigest. Conflicts with --trust, --describe, and --dry-run.",
+              "aside": ""
+            },
+            {
+              "term": "--describe",
+              "summary": "Show the template's questions, steps, and required approval without planning files.",
+              "aside": ""
+            },
+            {
+              "term": "--dry-run",
+              "summary": "Plan the output files without writing them.",
+              "aside": ""
+            },
+            {
+              "term": "--index-url <value>",
+              "summary": "Select a reviewed index at a credential-free HTTPS URL.",
+              "aside": ""
+            },
+            {
+              "term": "--interactive",
+              "summary": "Prompt for missing answers.",
+              "aside": ""
+            },
+            {
+              "term": "--name <value>",
+              "summary": "Name the project instance.",
+              "aside": ""
+            },
+            {
+              "term": "--no-interactive",
+              "summary": "Never prompt for missing answers.",
+              "aside": ""
+            },
+            {
+              "term": "--trust",
+              "summary": "Approve a Git template without selecting defaults; trusts this source revision for new projects at any destination, or this run only with --add.",
+              "aside": ""
+            },
+            {
+              "term": "--yes, -y",
+              "summary": "Use default answers and approve a Git template for this run only (not enough with --add).",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "template",
+              "summary": "Template ID from lando templates, local directory, or Git locator with optional ref and subdirectory.",
+              "aside": ""
+            },
+            {
+              "term": "destination",
+              "summary": "Output directory. Defaults to --name or the template ID for new projects, or the project root with --add.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Create project files from a bundled, local, or files-only Git template.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "apps:init": {
+      "usage": "lando init [flags] [DESTINATION]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "apps:init",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--agent-skills",
+              "summary": "Install the Lando agent skill pack into the new app (off by default).",
+              "aside": ""
+            },
+            {
+              "term": "--answer <value>",
+              "summary": "Recipe answer in key=value form (repeatable).",
+              "aside": ""
+            },
+            {
+              "term": "--answers <value>",
+              "summary": "Path to a JSON answers file.",
+              "aside": ""
+            },
+            {
+              "term": "--checksum <value>",
+              "summary": "Expected SHA-256 of a --source=tarball archive (64 hex chars).",
+              "aside": ""
+            },
+            {
+              "term": "--id <value>",
+              "summary": "Recipe id for --source=registry.",
+              "aside": ""
+            },
+            {
+              "term": "--interactive",
+              "summary": "Force interactive prompting even when stdin or stderr is not a terminal.",
+              "aside": ""
+            },
+            {
+              "term": "--name <value>",
+              "summary": "App name (slugified for the project id).",
+              "aside": ""
+            },
+            {
+              "term": "--no-interactive",
+              "summary": "Disable interactive prompting. Missing required answers fail with RecipeMissingAnswerError.",
+              "aside": ""
+            },
+            {
+              "term": "--option <value>",
+              "summary": "Recipe option in key=value form (repeatable).",
+              "aside": ""
+            },
+            {
+              "term": "--package <value>",
+              "summary": "npm package spec <name>[@version] (for --source=npm).",
+              "aside": ""
+            },
+            {
+              "term": "--path <value>",
+              "summary": "Subdirectory within a remote recipe source.",
+              "aside": ""
+            },
+            {
+              "term": "--recipe <value>",
+              "summary": "Bundled recipe id or local directory (e.g. ./my-recipe). Non-interactive default: empty.",
+              "aside": ""
+            },
+            {
+              "term": "--registry-url <value>",
+              "summary": "Override the registry base URL for --source=registry or --source=npm, including npm recipe parents.",
+              "aside": ""
+            },
+            {
+              "term": "--source <value>",
+              "summary": "Remote recipe source (git, tarball, npm, registry).",
+              "aside": ""
+            },
+            {
+              "term": "--trust",
+              "summary": "Allow a local recipe.ts and its imports to run on the host.",
+              "aside": ""
+            },
+            {
+              "term": "--url <value>",
+              "summary": "Remote recipe source URL (for --source=git/tarball); git accepts @ref (tag, branch, or full commit SHA).",
+              "aside": ""
+            },
+            {
+              "term": "--yes, -y",
+              "summary": "Accept every prompt's default without asking.",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "destination",
+              "summary": "Output directory.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Generate a new Lando app.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "apps:list": {
+      "usage": "lando list [flags]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "apps:list",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--all",
+              "summary": "Include scratch apps along with every discovered user app.",
+              "aside": ""
+            },
+            {
+              "term": "--include-scratch",
+              "summary": "Include running scratch apps in the inventory.",
+              "aside": ""
+            },
+            {
+              "term": "--path <value>",
+              "summary": "Match existing paths and apps beneath them; bare words and nonexistent paths match root substrings.",
+              "aside": ""
+            },
+            {
+              "term": "--prune",
+              "summary": "Remove stale inventory only after provider absence is confirmed.",
+              "aside": ""
+            },
+            {
+              "term": "--status <value>",
+              "summary": "Filter apps by runtime status (repeatable). (active, stopped, unknown)",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "List Lando apps applied across discovered providers on this host.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml, table), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "apps:poweroff": {
+      "usage": "lando poweroff [flags]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "apps:poweroff",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--keep-global",
+              "summary": "Do not stop the global app.",
+              "aside": ""
+            },
+            {
+              "term": "--keep-scratch",
+              "summary": "Do not stop scratch apps.",
+              "aside": ""
+            },
+            {
+              "term": "--yes, -y",
+              "summary": "Skip the confirmation prompt for deleting scratch apps.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Stop every Lando-managed service across apps.",
+      "destructive": "Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "apps:scratch:destroy": {
+      "usage": "lando scratch:destroy [flags] <ID>",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "apps:scratch:destroy",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--keep-volumes",
+              "summary": "Keep scratch volumes for inspection.",
+              "aside": ""
+            },
+            {
+              "term": "--yes, -y",
+              "summary": "Accepted so scripts can confirm every destructive command the same way. This command does not prompt.",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "id",
+              "summary": "Scratch app id or the --name it was started with. [required]",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Destroy a scratch Lando app.",
+      "destructive": "Destructive. Runs without asking.",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "apps:scratch:gc": {
+      "usage": "lando scratch:gc [flags]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "apps:scratch:gc",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--prune",
+              "summary": "Reap orphaned scratch resources after reporting them.",
+              "aside": ""
+            },
+            {
+              "term": "--yes, -y",
+              "summary": "Accepted so scripts can confirm every destructive command the same way. This command does not prompt.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Inspect scratch Lando app orphans.",
+      "destructive": "Destructive. Runs without asking.",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "apps:scratch:info": {
+      "usage": "lando scratch:info [ID]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "apps:scratch:info",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "id",
+              "summary": "Scratch app id or the --name it was started with.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Show information for a scratch Lando app.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "apps:scratch:list": {
+      "usage": "lando scratch:list",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "apps:scratch:list",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "List scratch Lando apps.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml, table), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "apps:scratch:logs": {
+      "usage": "lando scratch:logs [flags] [ID]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "apps:scratch:logs",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--follow, -f",
+              "summary": "Stream new log lines until interrupted.",
+              "aside": ""
+            },
+            {
+              "term": "--service, -s <value>",
+              "summary": "Filter logs to a specific scratch service (repeatable).",
+              "aside": ""
+            },
+            {
+              "term": "--since <value>",
+              "summary": "Only show logs since a duration (e.g. 30s, 15m, 2h) or an RFC3339 timestamp.",
+              "aside": ""
+            },
+            {
+              "term": "--tail <integer>",
+              "summary": "Show last N lines per service.",
+              "aside": ""
+            },
+            {
+              "term": "--timestamps, -t",
+              "summary": "Show each line's timestamp in text output.",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "id",
+              "summary": "Scratch app id or the --name it was started with.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Show logs for a scratch Lando app.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml, ndjson), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "apps:scratch:run": {
+      "usage": "lando run [flags] [COMMAND...]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "scratch:run, apps:scratch:run",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--answer <value>",
+              "summary": "Recipe answer in key=value form (repeatable).",
+              "aside": ""
+            },
+            {
+              "term": "--from <value>",
+              "summary": "Bundled recipe id or local directory (e.g. ./my-recipe). Defaults to toolbox.",
+              "aside": ""
+            },
+            {
+              "term": "--keep",
+              "summary": "Keep the scratch app after the command exits and print its id.",
+              "aside": ""
+            },
+            {
+              "term": "--no-mount",
+              "summary": "Do not mount the current working directory into the scratch app.",
+              "aside": ""
+            },
+            {
+              "term": "--service <value>",
+              "summary": "Service to run the command in (default: the app's primary service).",
+              "aside": ""
+            },
+            {
+              "term": "--trust",
+              "summary": "Allow a local recipe.ts and its imports to run on the host.",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "command",
+              "summary": "Command argv after `--`.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Run a one-off command in a disposable scratch app.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml, ndjson), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) go before the command to run, which receives everything from there on. For example: `lando run --format=json <command>`."
+      ]
+    },
+    "apps:scratch:start": {
+      "usage": "lando scratch [flags]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "scratch:start, apps:scratch:start",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--answer <value>",
+              "summary": "Recipe answer in key=value form (repeatable).",
+              "aside": ""
+            },
+            {
+              "term": "--answers <value>",
+              "summary": "Path to a JSON answers file.",
+              "aside": ""
+            },
+            {
+              "term": "--detach",
+              "summary": "Return after acquiring the scratch app.",
+              "aside": ""
+            },
+            {
+              "term": "--exclude <value>",
+              "summary": "Add a path pattern to the .lando/fork-ignore and built-in exclusions for a fully isolated fork (repeatable; up to 128 patterns, 512 UTF-8 bytes each).",
+              "aside": ""
+            },
+            {
+              "term": "--fork",
+              "summary": "Fork an existing app.",
+              "aside": ""
+            },
+            {
+              "term": "--from <value>",
+              "summary": "Bundled recipe id or local directory (e.g. ./my-recipe).",
+              "aside": ""
+            },
+            {
+              "term": "--hostname <value>",
+              "summary": "Keep this exact planned route hostname unchanged (repeatable).",
+              "aside": ""
+            },
+            {
+              "term": "--interactive",
+              "summary": "Force interactive prompting even when stdin or stderr is not a terminal.",
+              "aside": ""
+            },
+            {
+              "term": "--isolate <value>",
+              "summary": "Scratch isolation mode. Defaults to full for forks and baked for recipes. Use cwd to share app-relative mounts from your working directory; writes can change host files. (full, baked, cwd)",
+              "aside": ""
+            },
+            {
+              "term": "--keep-on-failure",
+              "summary": "Keep the scratch root and registry entry when startup fails.",
+              "aside": ""
+            },
+            {
+              "term": "--mount-cwd=<container-path>",
+              "summary": "Add one writable bind of your working directory in the app's primary service, without changing isolation.",
+              "aside": ""
+            },
+            {
+              "term": "--name <value>",
+              "summary": "Base name for the generated scratch id.",
+              "aside": ""
+            },
+            {
+              "term": "--no-hostname-suffix",
+              "summary": "Keep every planned route hostname unchanged.",
+              "aside": ""
+            },
+            {
+              "term": "--no-interactive",
+              "summary": "Never prompt; recipe prompts must be satisfied by defaults or --answer.",
+              "aside": ""
+            },
+            {
+              "term": "--no-local-overrides",
+              "summary": "Ignore local and user Landofile layers when forking an app.",
+              "aside": ""
+            },
+            {
+              "term": "--option <value>",
+              "summary": "Alias for --answer in key=value form (repeatable).",
+              "aside": ""
+            },
+            {
+              "term": "--share-global-storage",
+              "summary": "Join the shared cross-app network and expose the global app's storage scope.",
+              "aside": ""
+            },
+            {
+              "term": "--source <value>",
+              "summary": "Directory to discover the app to fork from. Requires --fork; defaults to the current directory.",
+              "aside": ""
+            },
+            {
+              "term": "--trust",
+              "summary": "Allow a local recipe.ts and its imports to run on the host.",
+              "aside": ""
+            },
+            {
+              "term": "--yes, -y",
+              "summary": "Accept every recipe prompt's default without asking.",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "EXAMPLES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "lando scratch --fork --isolate=cwd",
+              "summary": "",
+              "aside": ""
+            },
+            {
+              "term": "lando scratch --fork --mount-cwd=/workspace",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Start a scratch Lando app.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "apps:scratch:stop": {
+      "usage": "lando scratch:stop [flags] <ID>",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "apps:scratch:stop",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--yes, -y",
+              "summary": "Accepted so scripts can confirm every destructive command the same way. This command does not prompt.",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "id",
+              "summary": "Scratch app id or the --name it was started with. [required]",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Stop and destroy a scratch Lando app.",
+      "destructive": "Destructive. Runs without asking.",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:bun": {
+      "usage": "lando bun",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:bun",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Proxy to the embedded Bun CLI using the current executable.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) go only before the command name. For example: `lando --format=json bun <args...>`."
+      ]
+    },
+    "meta:completion": {
+      "usage": "lando completion [SHELL]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:completion",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "shell",
+              "summary": "Shell to print the script for. Defaults to your $SHELL, or PowerShell on Windows. (bash, zsh, fish, powershell, pwsh)",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "EXAMPLES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "lando completion zsh > ~/.zfunc/_lando",
+              "summary": "",
+              "aside": ""
+            },
+            {
+              "term": "lando completion fish | source",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Print the tab completion script for your shell.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:config": {
+      "usage": "lando config [flags] [SUBCOMMAND] [KEY] [VALUE]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:config",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--dry-run",
+              "summary": "Report the change without writing.",
+              "aside": ""
+            },
+            {
+              "term": "--editor <value>",
+              "summary": "Editor binary for edit.",
+              "aside": ""
+            },
+            {
+              "term": "--path <value>",
+              "summary": "Key selector with dots, [0] for indices, and [\"key.with.dots\"] for literal keys.",
+              "aside": ""
+            },
+            {
+              "term": "--source <value>",
+              "summary": "Inspect raw config.yml or resolved config. (raw, resolved)",
+              "aside": ""
+            },
+            {
+              "term": "--type <value>",
+              "summary": "Value type for set; inferred from the config schema when omitted. (string, number, boolean, json, yaml)",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "subcommand",
+              "summary": "Subcommand to run (default: view). (view, get, set, unset, edit, validate, describe, telemetry, translate)",
+              "aside": ""
+            },
+            {
+              "term": "key",
+              "summary": "Key selector for view/get/set/unset/describe, or telemetry action (status or off).",
+              "aside": ""
+            },
+            {
+              "term": "value",
+              "summary": "Value for set.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Read or write the global Lando config.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml, table), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:doctor": {
+      "usage": "lando doctor [flags]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:doctor",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--after <value>",
+              "summary": "Return checks strictly after this check id; requires --limit.",
+              "aside": ""
+            },
+            {
+              "term": "--all",
+              "summary": "List every check, including passing ones, instead of only degraded checks.",
+              "aside": ""
+            },
+            {
+              "term": "--app",
+              "summary": "Also lint the current app's Landofile and check its running services' listeners.",
+              "aside": ""
+            },
+            {
+              "term": "--deprecations",
+              "summary": "Also report deprecated surfaces used by the current app and loaded plugins.",
+              "aside": ""
+            },
+            {
+              "term": "--fix",
+              "summary": "Re-run the setup step of each degraded subsystem whose recovery is safe to automate.",
+              "aside": ""
+            },
+            {
+              "term": "--limit <integer>",
+              "summary": "Return at most this many checks (1 to 1000).",
+              "aside": ""
+            },
+            {
+              "term": "--provider <value>",
+              "summary": "Report what would be selected if `--provider=…` were used (e.g. lando, docker, podman).",
+              "aside": ""
+            },
+            {
+              "term": "--section <value>",
+              "summary": "Run only the selected diagnostic sections (repeatable); always report global config. (global-config, provider, app-listeners, database-credentials, unused-volumes, certificate-authority, network-trust, subsystems, global-app, mcp, accelerated-starts, lando-roots, state-compatibility, template-consents, missing-app-roots, orphaned-volume-snapshots, legacy-snapshot-catalogs, filesystem-watch, debugger-host, app-version-constraints, deprecations, app-config)",
+              "aside": ""
+            },
+            {
+              "term": "--status <value>",
+              "summary": "Include checks with this status (repeatable). (pass, warn, fail)",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Run diagnostics for app config, host/provider setup, and plugin-contributed checks.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml, ndjson), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:events:follow": {
+      "usage": "lando events",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:events:follow",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "STATUS",
+          "intro": "Lifecycle-event streaming through `meta:events:follow` is not available.",
+          "rows": []
+        }
+      ],
+      "summary": "Follow the lifecycle event trace stream for diagnostics and e2e tests.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:global:config": {
+      "usage": "lando global:config [flags] [SUBCOMMAND] [KEY] [VALUE]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:global:config",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--dry-run",
+              "summary": "Report the change without writing.",
+              "aside": ""
+            },
+            {
+              "term": "--editor <value>",
+              "summary": "Editor binary for edit.",
+              "aside": ""
+            },
+            {
+              "term": "--path <value>",
+              "summary": "Key selector with dots, [0] for indices, and [\"key.with.dots\"] for literal keys.",
+              "aside": ""
+            },
+            {
+              "term": "--type <value>",
+              "summary": "Value type for set; inferred from the config schema when omitted. (string, number, boolean, json, yaml)",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "subcommand",
+              "summary": "Subcommand to run (default: view). (view, get, set, unset, edit, validate, describe)",
+              "aside": ""
+            },
+            {
+              "term": "key",
+              "summary": "Key selector for get/set/unset/describe.",
+              "aside": ""
+            },
+            {
+              "term": "value",
+              "summary": "Value for set.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Read or write the host-level global Lando app Landofile stack.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml, table), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:global:config:describe": {
+      "usage": "lando global:config:describe [KEY]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:global:config:describe",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "key",
+              "summary": "Dot-path key; omit to list root keys.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Describe accepted values for a global Landofile key.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml, table), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:global:config:edit": {
+      "usage": "lando global:config:edit [flags]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:global:config:edit",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--dry-run",
+              "summary": "Report the change without writing.",
+              "aside": ""
+            },
+            {
+              "term": "--editor <value>",
+              "summary": "Editor binary for edit.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Edit the global app's Landofile in $EDITOR.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:global:config:set": {
+      "usage": "lando global:config:set [flags] <KEY> <VALUE>",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:global:config:set",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--dry-run",
+              "summary": "Report the change without writing.",
+              "aside": ""
+            },
+            {
+              "term": "--type <value>",
+              "summary": "Value type for set; inferred from the config schema when omitted. (string, number, boolean, json, yaml)",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "key",
+              "summary": "Dot-path key. [required]",
+              "aside": ""
+            },
+            {
+              "term": "value",
+              "summary": "Value to set. [required]",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Set a value in the global app's Landofile.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:global:config:unset": {
+      "usage": "lando global:config:unset [flags] <KEY>",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:global:config:unset",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--dry-run",
+              "summary": "Report the change without writing.",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "key",
+              "summary": "Dot-path key. [required]",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Remove a key from the global app's Landofile.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:global:config:validate": {
+      "usage": "lando global:config:validate",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:global:config:validate",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Validate the global app's Landofile against the schema.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:global:destroy": {
+      "usage": "lando global:destroy [flags]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:global:destroy",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--provider <value>",
+              "summary": "Destroy the global app only on this provider.",
+              "aside": ""
+            },
+            {
+              "term": "--purge",
+              "summary": "Also remove global service- and app-scoped data volumes and built images.",
+              "aside": ""
+            },
+            {
+              "term": "--volumes",
+              "summary": "Also remove global service- and app-scoped data volumes; built images are released for reuse.",
+              "aside": ""
+            },
+            {
+              "term": "--yes, -y",
+              "summary": "Skip the confirmation prompt.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Destroy the host-level global Lando app provider resources.",
+      "destructive": "Destructive. Asks before it runs; pass --yes to skip the question.",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:global:disable": {
+      "usage": "lando global:disable [flags] [SELECTOR]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:global:disable",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--all",
+              "summary": "Disable every known plugin's current and future global contributions.",
+              "aside": ""
+            },
+            {
+              "term": "--allow-disruption",
+              "summary": "Acknowledge disruption to running apps or unknown consumer evidence. Volumes and resource ownership safeguards are preserved.",
+              "aside": ""
+            },
+            {
+              "term": "--dry-run",
+              "summary": "Preview policy, dependencies, routes, and unresolved evidence without changing anything.",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "selector",
+              "summary": "Contribution id or plugin package; repeat for related contributions.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Disable selected global contributions or a plugin's current and future contributions.",
+      "destructive": "Destructive. Never asks; pass --allow-disruption to approve what it would otherwise refuse or only report.",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:global:enable": {
+      "usage": "lando global:enable [flags] [SELECTOR]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:global:enable",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--all",
+              "summary": "Enable every known plugin's current and future global contributions.",
+              "aside": ""
+            },
+            {
+              "term": "--dry-run",
+              "summary": "Preview policy, dependencies, routes, and unresolved evidence without changing anything.",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "selector",
+              "summary": "Contribution id or plugin package; repeat for related contributions.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Enable selected global contributions or a plugin's current and future contributions.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:global:info": {
+      "usage": "lando global:info [flags]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:global:info",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--service, -s <value>",
+              "summary": "Filter to a specific global service (repeatable).",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Print runtime information for the host-level global Lando app.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml, table), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:global:list": {
+      "usage": "lando global:list",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:global:list",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "List every contributed global service, its source plugin, enabled state, and per-service commands.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml, table), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:global:logs": {
+      "usage": "lando global:logs [flags]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:global:logs",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--follow, -f",
+              "summary": "Stream new log lines until interrupted.",
+              "aside": ""
+            },
+            {
+              "term": "--service, -s <value>",
+              "summary": "Filter logs to a specific global service (repeatable).",
+              "aside": ""
+            },
+            {
+              "term": "--since <value>",
+              "summary": "Only show logs since a duration (e.g. 30s, 15m, 2h) or an RFC3339 timestamp.",
+              "aside": ""
+            },
+            {
+              "term": "--tail <integer>",
+              "summary": "Show last N lines per service.",
+              "aside": ""
+            },
+            {
+              "term": "--timestamps, -t",
+              "summary": "Show each line's timestamp in text output.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Stream logs from the host-level global Lando app.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml, ndjson), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:global:rebuild": {
+      "usage": "lando global:rebuild [flags]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:global:rebuild",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--yes, -y",
+              "summary": "Skip the confirmation prompt.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Rebuild the host-level global Lando app.",
+      "destructive": "Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:global:reconcile": {
+      "usage": "lando global:reconcile [flags]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:global:reconcile",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--allow-disruption",
+              "summary": "Acknowledge consumer disruption for this cleanup retry. This permission is not saved.",
+              "aside": ""
+            },
+            {
+              "term": "--dry-run",
+              "summary": "Preview reconciliation without changing files or resources.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Reconcile saved global policy and retry pending cleanup without starting services.",
+      "destructive": "Destructive. Never asks; pass --allow-disruption to approve what it would otherwise refuse or only report.",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:global:restart": {
+      "usage": "lando global:restart",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:global:restart",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Restart the host-level global Lando app (stop + start).",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:global:start": {
+      "usage": "lando global:start [--service SERVICE]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:global:start",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--service, -s <value>",
+              "summary": "Start and inspect a specific global service (repeatable).",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Start the host-level global Lando app.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:global:status": {
+      "usage": "lando global:status [--service SERVICE]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:global:status",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--service, -s <value>",
+              "summary": "Filter to a specific global service (repeatable).",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Show runtime status for the host-level global Lando app.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml, table), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:global:stop": {
+      "usage": "lando global:stop [--service SERVICE]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:global:stop",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--service, -s <value>",
+              "summary": "Stop a specific global service (repeatable).",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Stop the host-level global Lando app.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:mcp": {
+      "usage": "lando mcp [flags]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:mcp",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--allow <value>",
+              "summary": "Allow a command id as an MCP tool; repeat to allow multiple commands.",
+              "aside": ""
+            },
+            {
+              "term": "--deny <value>",
+              "summary": "Deny a command id from the effective MCP tool catalog; repeat to deny multiple commands.",
+              "aside": ""
+            },
+            {
+              "term": "--list",
+              "summary": "Print the effective MCP tool catalog instead of serving stdio MCP.",
+              "aside": ""
+            },
+            {
+              "term": "--tooling",
+              "summary": "Include tooling-task MCP tools in the effective catalog.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Serve the Model Context Protocol over stdio, or --list the effective tool catalog.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:plugin:add": {
+      "usage": "lando plugin:add [flags] [SPEC]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "plugin:install, meta:plugin:add",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--trust",
+              "summary": "Allow host code for this install. For npm only, also save that trust by package name.",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "spec",
+              "summary": "npm name[@version], [github:]owner/repo[/subdir][@ref], or Git URL[@ref][#subdir].",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Install a plugin from npm or Git after validating its manifest.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:plugin:build": {
+      "usage": "lando meta:plugin:build",
+      "sections": [],
+      "summary": "Build the current plugin source (authoring command).",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:plugin:link": {
+      "usage": "lando meta:plugin:link [PATH]",
+      "sections": [
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "path",
+              "summary": "Plugin authoring directory to link (defaults to cwd).",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Symlink the current plugin into the user-global plugin store (authoring command).",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:plugin:publish": {
+      "usage": "lando meta:plugin:publish [flags]",
+      "sections": [
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--dry-run",
+              "summary": "Validate and list package contents without publishing.",
+              "aside": ""
+            },
+            {
+              "term": "--no-interactive",
+              "summary": "Never prompt for credentials.",
+              "aside": ""
+            },
+            {
+              "term": "--no-test",
+              "summary": "Skip retesting before publish.",
+              "aside": ""
+            },
+            {
+              "term": "--registry <value>",
+              "summary": "Registry URL override.",
+              "aside": ""
+            },
+            {
+              "term": "--tag <value>",
+              "summary": "Publish dist-tag (default: latest).",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Publish the current plugin (authoring command).",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:plugin:remove": {
+      "usage": "lando plugin:remove [flags] [NAME]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:plugin:remove",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--revoke-trust",
+              "summary": "Also revoke any saved trust grant for this plugin.",
+              "aside": ""
+            },
+            {
+              "term": "--yes, -y",
+              "summary": "Skip the confirmation prompt.",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "name",
+              "summary": "Plugin name.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Remove an installed Lando plugin.",
+      "destructive": "Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:plugin:test": {
+      "usage": "lando meta:plugin:test",
+      "sections": [],
+      "summary": "Run the current plugin's Bun test suite (authoring command).",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:plugin:trust": {
+      "usage": "lando plugin:trust <ACTION> [NAME]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:plugin:trust",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "action",
+              "summary": "Plugin name, list, or revoke. [required]",
+              "aside": ""
+            },
+            {
+              "term": "name",
+              "summary": "Plugin name to revoke.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Manage trusted npm plugins and authoring roots.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:plugin:trust-authoring-root": {
+      "usage": "lando meta:plugin:trust-authoring-root <PATH>",
+      "sections": [
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "path",
+              "summary": "Absolute path to mark as a trusted authoring root. [required]",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Authorize an absolute path as a plugin authoring root.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:plugin:unlink": {
+      "usage": "lando meta:plugin:unlink [flags] <NAME>",
+      "sections": [
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--yes, -y",
+              "summary": "Accepted so scripts can confirm every destructive command the same way. This command does not prompt.",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "name",
+              "summary": "Plugin name. [required]",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Remove a previously linked plugin (authoring command).",
+      "destructive": "Destructive. Runs without asking.",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:recipes:describe": {
+      "usage": "lando recipes:describe [flags] <REF>",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:recipes:describe",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--no-interactive",
+              "summary": "Never ask before evaluating a local recipe.ts; without --trust, it is refused.",
+              "aside": ""
+            },
+            {
+              "term": "--trust",
+              "summary": "Allow a local recipe.ts and its imports to run on the host.",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "ref",
+              "summary": "Recipe ref: a bundled recipe id or a local path. [required]",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Print a recipe's prompts and metadata.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:templates:list": {
+      "usage": "lando templates [flags]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "templates:list, meta:templates:list",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--index-url <value>",
+              "summary": "Select a reviewed index at a credential-free HTTPS URL.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "List bundled and reviewed templates.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:templates:describe": {
+      "usage": "lando templates:describe [flags] [TEMPLATE]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:templates:describe",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--index-url <value>",
+              "summary": "Select a reviewed index at a credential-free HTTPS URL.",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "template",
+              "summary": "Template ID from lando templates, local directory, or Git locator with optional ref and subdirectory.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Describe a bundled, local, or Git template: its questions, steps, and required approval.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:templates:trust": {
+      "usage": "lando templates:trust [flags] [ACTION] [RECEIPT]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:templates:trust",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--revoke <value>",
+              "summary": "Revoke the saved approval matching this receipt ID or unique 8+ character hex prefix.",
+              "aside": ""
+            },
+            {
+              "term": "--revoke-all",
+              "summary": "Revoke all saved template source approvals.",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "action",
+              "summary": "List saved approvals (list, the default) or remove one (revoke).",
+              "aside": ""
+            },
+            {
+              "term": "receipt",
+              "summary": "Receipt ID or unique 8+ character hex prefix to revoke.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "List or revoke saved template source approvals.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:templates:validate": {
+      "usage": "lando templates:validate [flags] [TEMPLATE] [DESTINATION]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:templates:validate",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--add",
+              "summary": "Apply the template to an existing project.",
+              "aside": ""
+            },
+            {
+              "term": "--answer <value>",
+              "summary": "Supply a question answer as key=value.",
+              "aside": ""
+            },
+            {
+              "term": "--answers <value>",
+              "summary": "Read string answers from a JSON file.",
+              "aside": ""
+            },
+            {
+              "term": "--index-url <value>",
+              "summary": "Select a reviewed index at a credential-free HTTPS URL.",
+              "aside": ""
+            },
+            {
+              "term": "--interactive",
+              "summary": "Prompt for missing answers.",
+              "aside": ""
+            },
+            {
+              "term": "--name <value>",
+              "summary": "Name the project instance.",
+              "aside": ""
+            },
+            {
+              "term": "--no-interactive",
+              "summary": "Never prompt for missing answers.",
+              "aside": ""
+            },
+            {
+              "term": "--yes, -y",
+              "summary": "Use default answers without prompting.",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "template",
+              "summary": "Template ID from lando templates, local directory, or Git locator with optional ref and subdirectory.",
+              "aside": ""
+            },
+            {
+              "term": "destination",
+              "summary": "Output directory. Defaults to --name or the template ID for new projects, or the project root with --add.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Check a bundled, local, or Git template and its planned files.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:recipes:list": {
+      "usage": "lando recipes",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "recipes:list, meta:recipes:list",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "List canonical recipes shipped with the binary.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml, table), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:recipes:validate": {
+      "usage": "lando recipes:validate [flags] <PATH>",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:recipes:validate",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--no-interactive",
+              "summary": "Never ask before evaluating a local recipe.ts; without --trust, it is refused.",
+              "aside": ""
+            },
+            {
+              "term": "--trust",
+              "summary": "Allow a local recipe.ts and its imports to run on the host.",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "path",
+              "summary": "Path to a recipe source or directory. [required]",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Validate a recipe and lint generated Landofiles across answer variants.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:setup": {
+      "usage": "lando setup [flags]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:setup",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--dry-run",
+              "summary": "Show the host changes setup would make and the administrator access it would need, without changing anything.",
+              "aside": ""
+            },
+            {
+              "term": "--enable-linger",
+              "summary": "Approve enabling systemd lingering when no systemd user manager runs for you; setup cannot finish without it when your session has no runtime directory. It stays enabled across logout and reboot; --yes does not approve it.",
+              "aside": ""
+            },
+            {
+              "term": "--no-interactive",
+              "summary": "Do not prompt; fail or use documented non-interactive setup defaults.",
+              "aside": ""
+            },
+            {
+              "term": "--provider <value>",
+              "summary": "Choose a provider (e.g. lando, docker, podman). Overrides Landofile/env/config selection.",
+              "aside": ""
+            },
+            {
+              "term": "--runtime-bundle-sha256 <value>",
+              "summary": "Pinned SHA-256 paired with --runtime-bundle-url for verifying a local bundle.",
+              "aside": ""
+            },
+            {
+              "term": "--runtime-bundle-url <value>",
+              "summary": "Override the Lando-managed runtime bundle URL for setup.",
+              "aside": ""
+            },
+            {
+              "term": "--skip-file-sync",
+              "summary": "Skip file-sync engine installation during setup on a slow-mount host.",
+              "aside": ""
+            },
+            {
+              "term": "--skip-install-ca",
+              "summary": "Create the local certificate authority without adding it to the host trust store.",
+              "aside": ""
+            },
+            {
+              "term": "--skip-provider",
+              "summary": "Skip provider setup; continue the other setup steps.",
+              "aside": ""
+            },
+            {
+              "term": "--skip-proxy",
+              "summary": "Skip router setup.",
+              "aside": ""
+            },
+            {
+              "term": "--skip-shell-integration",
+              "summary": "Skip SSH service setup and shell profile integration.",
+              "aside": ""
+            },
+            {
+              "term": "--smoke",
+              "summary": "Verify container run, image build, and healthcheck operations during setup.",
+              "aside": ""
+            },
+            {
+              "term": "--yes, -y",
+              "summary": "Consent to confirmation prompts and privileged host changes. Does not switch providers.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Run host setup (provider, CA, router, shell integration).",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:shellenv": {
+      "usage": "lando shellenv [flags]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:shellenv",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--shell <value>",
+              "summary": "Your shell, or posix for the syntax sh, bash, zsh, and ksh share. Defaults to PowerShell on Windows and to the syntax of your $SHELL on other platforms. (posix, sh, bash, zsh, ksh, powershell, pwsh, fish, csh, tcsh)",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Print shell-profile snippets to integrate Lando into your PATH.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:snapshots:gc": {
+      "usage": "lando snapshots:gc [flags]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:snapshots:gc",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--prune",
+              "summary": "Remove orphaned snapshot images after rechecking the snapshot index.",
+              "aside": ""
+            },
+            {
+              "term": "--yes, -y",
+              "summary": "With --prune, skip the confirmation prompt.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Inspect orphaned native volume snapshots.",
+      "destructive": "Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:sources:gc": {
+      "usage": "lando sources:gc [flags]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:sources:gc",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--older-than <integer>",
+              "summary": "Only consider entries unused for at least this many days (default 30).",
+              "aside": ""
+            },
+            {
+              "term": "--prune",
+              "summary": "Remove eligible source-cache entries after rechecking reachability and leases.",
+              "aside": ""
+            },
+            {
+              "term": "--yes, -y",
+              "summary": "Accepted so scripts can confirm every destructive command the same way. This command does not prompt.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Inspect unused entries in the remote source cache.",
+      "destructive": "Destructive. Runs without asking.",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:uninstall": {
+      "usage": "lando uninstall [flags]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:uninstall",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--dry-run",
+              "summary": "Print the uninstall plan without changing the system.",
+              "aside": ""
+            },
+            {
+              "term": "--forget-engine <value>",
+              "summary": "With --purge, record this engine as gone: drop Lando's records of its resources without removing anything there (repeatable; ids come from --dry-run).",
+              "aside": ""
+            },
+            {
+              "term": "--keep-data",
+              "summary": "Remove the managed CLI while preserving app data, the managed VM, and runtime tools.",
+              "aside": ""
+            },
+            {
+              "term": "--purge",
+              "summary": "Remove Lando-owned apps, the managed VM, runtime tools, and data roots after confirmation.",
+              "aside": ""
+            },
+            {
+              "term": "--undo <value>",
+              "summary": "With --purge, also undo this recorded host change, such as provider-lando:enable-linger (repeatable; `all` for every one).",
+              "aside": ""
+            },
+            {
+              "term": "--yes, -y",
+              "summary": "Confirm destructive uninstall execution after reviewing the plan.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Remove Lando-owned installed files after confirmation.",
+      "destructive": "Destructive. Never asks; pass --yes to approve what it would otherwise refuse or only report.",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:update": {
+      "usage": "lando update [flags]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:update",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "FLAGS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "--channel <value>",
+              "summary": "Release channel to resolve. (stable, next, dev)",
+              "aside": ""
+            },
+            {
+              "term": "--dry-run",
+              "summary": "Verify update metadata without replacing the binary.",
+              "aside": ""
+            },
+            {
+              "term": "--only <value>",
+              "summary": "Update only core or installed npm and Git plugins. (core, plugins)",
+              "aside": ""
+            },
+            {
+              "term": "--trust-git <value>",
+              "summary": "Approve one Git plugin update as host code: name@full-commit. Repeat for each reviewed commit.",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Update Lando core and plugins.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:version": {
+      "usage": "lando version",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:version",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Print the Lando version.",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`."
+      ]
+    },
+    "meta:x": {
+      "usage": "lando x <PACKAGE> [-- <ARGS...>]",
+      "sections": [
+        {
+          "title": "ALIASES",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:x",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        },
+        {
+          "title": "ARGUMENTS",
+          "intro": "",
+          "rows": [
+            {
+              "term": "spec",
+              "summary": "Package spec (e.g. prettier@latest, @astrojs/cli) [required]",
+              "aside": ""
+            }
+          ]
+        }
+      ],
+      "summary": "Run a package with the embedded Bun executable (bunx-equivalent).",
+      "destructive": "",
+      "footer": [
+        "Global flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) go only before the command name. For example: `lando --format=json x <args...>`."
       ]
     }
-  }
+  },
+  "fixed": [
+    "agent:skills:install",
+    "agent:skills:remove",
+    "agent:skills:update",
+    "check",
+    "destroy",
+    "exec",
+    "info",
+    "logs",
+    "open",
+    "pull",
+    "push",
+    "rebuild",
+    "restart",
+    "share",
+    "share:list",
+    "share:stop",
+    "shell",
+    "ssh",
+    "start",
+    "stop",
+    "storage:list",
+    "storage:prune",
+    "storage:reset",
+    "create",
+    "init",
+    "scratch:destroy",
+    "scratch:gc",
+    "scratch:info",
+    "scratch:list",
+    "scratch:logs",
+    "run",
+    "scratch:run",
+    "scratch",
+    "scratch:start",
+    "scratch:stop"
+  ]
 }

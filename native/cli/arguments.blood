@@ -12,9 +12,9 @@ pub struct Invocation {
     pub fields: Vec<str> = [],
     pub has_jq: bool = false,
     pub jq: str = "",
-    pub renderer: str = "",
-    pub log_level: str = "",
-    pub color: str = "auto",
+    pub policy: ui.Policy = default_policy(),
+    pub source: str = "flag",
+    pub remedy: str = "",
     pub trace: bool = false,
     pub trust_project: bool = false,
     pub deprecation_warnings: bool = true,
@@ -55,44 +55,68 @@ priv fn Invocation.reject(mut inv: Invocation, flag: str, value: str, message: s
     inv.error = message.clone()
 }
 
-priv fn Invocation.select(mut inv: Invocation, flag: str, value: str, missing: bool) {
-    let label = "result format"
-    let choices = "text, json, yaml, table, ndjson"
-    if flag == "--renderer" {
-        label = "renderer"
-        choices = "lando, json, plain, verbose"
-    } else if flag == "--log-level" {
-        label = "log level"
-        choices = "none, error, warn, info, debug, trace"
-    } else if flag == "--color" {
-        label = "color"
-        choices = "auto, always, never"
-    }
-    if missing {
-        inv.reject(flag, value, "$flag requires a value (one of: $choices).")
-    } else if !choices.split(", ").contains(value) {
-        inv.reject(flag, value, "Unsupported $label value \"$value\" from flag. Allowed: $choices.")
-    } else if flag == "--format" {
-        inv.format = value.clone()
-    } else if flag == "--renderer" {
-        inv.renderer = value.clone()
-    } else if flag == "--color" {
-        inv.color = value.clone()
-    } else {
-        inv.log_level = value.clone()
+priv fn default_policy() -> ui.Policy {
+    ui.Policy {
+        color: "auto", renderer: "lando", level: "none",
+        stdout: ui.stream_style(false, "auto"), stderr: ui.stream_style(false, "auto"),
+        interactive: false, yes: false,
     }
 }
 
-pub fn parse(args: Vec<str>) -> Invocation {
+// Selection errors still honor the last valid output choice. Ignore invalid
+// renderers when routing the error, including a bad environment setting.
+priv fn failure_policy(flags: ui.Flags, host: ui.Host) -> ui.Policy {
+    let policy = default_policy()
+    policy.renderer = host.settings.renderer.clone()
+    if policy.renderer != "json" { policy.renderer = "plain" }
+    for item in flags.renderer {
+        if item is .Some(value) {
+            if value == "json" { policy.renderer = "json" }
+            else if value == "lando" || value == "verbose" || value == "plain" { policy.renderer = "plain" }
+        }
+    }
+    policy
+}
+
+priv fn Invocation.resolve_policy(mut inv: Invocation, flags: ui.Flags, host: ui.Host) {
+    inv.policy = try { ui.resolve(flags, host, ui.Settings {})? } catch {
+        ui.SelectionError { _tag, message, value, source, remediation } => {
+            let flag = match _tag {
+                "LogLevelSelectionError" => "--log-level",
+                "ColorSelectionError" => "--color",
+                _ => "--renderer",
+            }
+            if inv.error.is_empty() || priority(flag) < priority(inv.flag) {
+                inv.reject(flag, value, message)
+                inv.source = source
+                inv.remedy = remediation
+            }
+            failure_policy(flags, host)
+        },
+    }
+}
+
+priv fn parse_format(value: str) -> Option<ui.Format> {
+    match value {
+        "text" => .Some(.Text),
+        "json" => .Some(.Json),
+        "yaml" => .Some(.Yaml),
+        "table" => .Some(.Table),
+        "ndjson" => .Some(.Ndjson),
+        _ => .None,
+    }
+}
+
+pub fn parse(args: Vec<str>, host: ui.Host) -> Invocation {
     let inv = Invocation {}
+    let flags = ui.Flags {}
+    let formats = ui.FormatFlags {}
     let head = true
-    let json = false
-    let debug = false
-    let verbose = false
     let i = 0u64
     while i < args.len() {
         let token = args[i]
         if token == "--" {
+            if head { break }
             for n in i..args.len() { inv.rest.push(args[n].clone()) }
             break
         }
@@ -107,9 +131,9 @@ pub fn parse(args: Vec<str>) -> Invocation {
             head = false
             continue
         }
-        if token == "-j" { json = true; continue }
-        if token == "--debug" { debug = true; continue }
-        if token == "--verbose" { verbose = true; continue }
+        if token == "-j" { formats.json = true; continue }
+        if token == "--debug" { flags.debug = true; continue }
+        if token == "--verbose" { flags.verbose = true; continue }
         if token == "--trace" { inv.trace = true; continue }
         if token == "--trust-project" { inv.trust_project = true; continue }
         if token == "--no-deprecation-warnings" { inv.deprecation_warnings = false; continue }
@@ -139,19 +163,31 @@ pub fn parse(args: Vec<str>) -> Invocation {
                 if keys.contains("") {
                     inv.reject(flag, value, "Invalid --json field list \"$value\".")
                 } else {
-                    json = true
+                    formats.json = true
                     inv.json_list = keys.is_empty()
                     inv.fields = keys
                 }
             } else if flag == "--jq" {
                 if missing { inv.reject(flag, value, "--jq requires a value.") }
                 else {
-                    json = true
+                    formats.json = true
                     inv.has_jq = true
                     inv.jq = value
                 }
+            } else if flag == "--format" {
+                let choices = "text, json, yaml, table, ndjson"
+                if missing {
+                    inv.reject(flag, value, "--format requires a value (one of: $choices).")
+                } else if parse_format(value) is .Some(format) {
+                    formats.explicit = .Some(format)
+                } else {
+                    inv.reject(flag, value, "Unsupported result format value \"$value\" from flag. Allowed: $choices.")
+                }
             } else {
-                inv.select(flag, value, missing)
+                let item: Option<str> = if missing { .None } else { .Some(value) }
+                if flag == "--renderer" { flags.renderer.push(item) }
+                else if flag == "--color" { flags.color.push(item) }
+                else { flags.log_level.push(item) }
             }
             continue
         }
@@ -159,61 +195,81 @@ pub fn parse(args: Vec<str>) -> Invocation {
         else { inv.rest.push(token.clone()) }
         head = false
     }
-    if inv.renderer.is_empty() { inv.renderer = if debug || verbose { "verbose" } else { "lando" } }
-    if inv.log_level.is_empty() { inv.log_level = if debug { "debug" } else { "none" } }
-    if inv.format.is_empty() {
-        let absent = inv.command.is_empty() && inv.rest.is_empty() && !inv.version && !inv.help
-        inv.format = if json && inv.json_list && absent && inv.error.is_empty() { "text" }
-            else if json || inv.renderer == "json" { "json" } else { "text" }
-    }
+    inv.resolve_policy(flags, host)
+    formats.json_list = inv.json_list
+    formats.command_absent = inv.command.is_empty() && inv.rest.is_empty() && !inv.version && !inv.help && inv.error.is_empty()
+    let format = inv.policy.result_format(formats)
+    let route = inv.policy.route(ui.Output { format, selects_result: inv.has_jq || !inv.fields.is_empty() })
+    inv.format = if route.stdout == "envelope" { route.serialization }
+        else if route.stdout == "frames" { "ndjson" }
+        else if format == .Table { "table" }
+        else { "text" }
     inv
 }
 
 test "control flags and global selections respect the end of options" {
-    let inv = parse(["--color", "never", "start", "-h", "--", "--format", "json", "-v"])
-    assert inv.command == "start" && inv.color == "never" && inv.help && !inv.version
+    let inv = parse(["--color", "never", "start", "-h", "--", "--format", "json", "-v"], ui.Host {})
+    assert inv.command == "start" && inv.policy.color == "never" && inv.help && !inv.version
     assert inv.format == "text" && inv.rest == ["--", "--format", "json", "-v"]
-    for token in ["--version", "-v", "-V"] { assert parse([token.clone()]).version }
-    assert parse(["--help", "start"]).command.is_empty()
-    assert parse(["--verbose=true", "start"]).rest == ["--verbose=true", "start"]
+    for token in ["--version", "-v", "-V"] { assert parse([token.clone()], ui.Host {}).version }
+    assert parse(["--help", "start"], ui.Host {}).command.is_empty()
+    assert parse(["--verbose=true", "start"], ui.Host {}).rest == ["--verbose=true", "start"]
 }
 
 test "json projections preserve positionals and jq filters with equals" {
-    let inv = parse(["exec", "--json", "echo"])
+    let inv = parse(["exec", "--json", "echo"], ui.Host {})
     assert inv.json_list && inv.format == "json" && inv.rest == ["echo"]
-    assert parse(["--json"]).format == "text"
-    assert parse(["--json", "--version"]).format == "json"
-    assert parse(["--json", "--help"]).format == "json"
-    assert parse(["--jq", ""]).has_jq && !parse(["--jq="]).has_jq
-    assert parse(["--json", "app.name,_b-2", "start"]).fields == ["app.name", "_b-2"]
-    assert parse(["--json", "a,2", "start"]).command == "a,2"
-    assert parse(["--json=a, b", "--json=c"]).fields == ["c"]
-    assert parse(["--json="]).flag == "--json"
-    assert parse(["--jq=.a==1"]).jq == ".a==1"
+    assert parse(["--json"], ui.Host {}).format == "text"
+    assert parse(["--json", "--version"], ui.Host {}).format == "json"
+    assert parse(["--json", "--help"], ui.Host {}).format == "json"
+    assert parse(["--jq", ""], ui.Host {}).has_jq && !parse(["--jq="], ui.Host {}).has_jq
+    assert parse(["--json", "app.name,_b-2", "start"], ui.Host {}).fields == ["app.name", "_b-2"]
+    assert parse(["--json", "a,2", "start"], ui.Host {}).command == "a,2"
+    assert parse(["--json=a, b", "--json=c"], ui.Host {}).fields == ["c"]
+    assert parse(["--json="], ui.Host {}).flag == "--json"
+    assert parse(["--jq=.a==1"], ui.Host {}).jq == ".a==1"
 }
 
 test "explicit selections win and failures follow category order" {
-    let inv = parse(["--format=yaml", "--renderer=json", "-j", "--log-level", "warn", "--debug"])
-    assert inv.format == "yaml" && inv.renderer == "json" && inv.log_level == "warn"
-    assert parse(["--debug"]).renderer == "verbose"
-    assert parse(["--format", "--color=bad", "--log-level"]).flag == "--log-level"
-    assert parse(["--format=bad", "-j"]).format == "json"
-    assert parse(["--color", "--help"]).error == "--color requires a value (one of: auto, always, never)."
-    assert parse(["logs", "--tail", "5", "--tail=6"]).rest == ["--tail", "5", "--tail=6"]
-    assert parse(["--tail", "-h"]).flag == "--tail"
+    let inv = parse(["--format=yaml", "--renderer=json", "-j", "--log-level", "warn", "--debug"], ui.Host {})
+    assert inv.format == "yaml" && inv.policy.renderer == "json" && inv.policy.level == "warn"
+    assert parse(["--debug"], ui.Host {}).policy.renderer == "verbose"
+    assert parse(["--format", "--color=bad", "--log-level"], ui.Host {}).flag == "--log-level"
+    assert parse(["--format=bad", "-j"], ui.Host {}).format == "json"
+    assert parse(["--color", "--help"], ui.Host {}).error == "--color requires a value (one of: auto, always, never)."
+    assert parse(["logs", "--tail", "5", "--tail=6"], ui.Host {}).rest == ["--tail", "5", "--tail=6"]
+    assert parse(["--tail", "-h"], ui.Host {}).flag == "--tail"
 }
 
 test "diagnostic selections and reserved spellings retain their roles" {
-    let inv = parse(["--verbose", "--trace", "--no-deprecation-warnings", "--trust-project", "start"])
-    assert inv.renderer == "verbose" && inv.trace && !inv.deprecation_warnings && inv.trust_project
-    assert inv.log_level == "none" && inv.command == "start"
+    let inv = parse(["--verbose", "--trace", "--no-deprecation-warnings", "--trust-project", "start"], ui.Host {})
+    assert inv.policy.renderer == "verbose" && inv.trace && !inv.deprecation_warnings && inv.trust_project
+    assert inv.policy.level == "none" && inv.command == "start"
     for name in ["--expand", "--no-expand", "--collapse", "--no-collapse", "--no-tail"] {
-        assert parse(["$name=1"]).flag == name
+        assert parse(["$name=1"], ui.Host {}).flag == name
     }
-    assert parse(["--renderer=plain", "--verbose"]).renderer == "plain"
-    assert parse(["--renderer=json"]).format == "json"
-    assert parse(["--color=always", "--color", "auto"]).color == "auto"
-    assert parse(["--format", "text", "-j"]).format == "text"
-    assert parse(["--format=ndjson"]).format == "ndjson"
-    assert parse(["--format=table"]).format == "table"
+    assert parse(["--renderer=plain", "--verbose"], ui.Host {}).policy.renderer == "plain"
+    assert parse(["--renderer=json"], ui.Host {}).format == "json"
+    assert parse(["--color=always", "--color", "auto"], ui.Host {}).policy.color == "auto"
+    assert parse(["--format", "text", "-j"], ui.Host {}).format == "text"
+    assert parse(["--format=ndjson"], ui.Host {}).format == "ndjson"
+    assert parse(["--format=table"], ui.Host {}).format == "table"
+}
+
+test "UI errors preserve source, original order and the last valid output intent" {
+    let env = ui.Host { settings: ui.Settings { color: "bad", renderer: "json" } }
+    let bad_env = parse(["version"], env)
+    assert bad_env.flag == "--color" && bad_env.source == "env" && bad_env.value == "bad"
+    assert bad_env.format == "json" && bad_env.remedy.contains("LANDO_COLOR")
+    let valid = parse(["--color=always", "--color=never"], env)
+    assert valid.error.is_empty() && valid.policy.color == "never" && valid.format == "json"
+    let flag = parse(["--color=first", "--color=second", "--color=never"], env)
+    assert flag.source == "flag" && flag.value == "first"
+    assert parse(["--log-level", "bad", "--renderer=json"], ui.Host {}).format == "json"
+    assert parse(["--renderer", "json", "--color", "bad"], ui.Host {}).format == "json"
+    assert parse(["--renderer=json", "--renderer=bad"], ui.Host {}).format == "json"
+    assert parse(["--renderer=bad", "--renderer=plain"], env).format == "text"
+    assert parse(["--renderer=bad", "--tail"], env).flag == "--tail"
+    assert parse(["--color="], ui.Host {}).error.contains("requires a value")
+    assert parse(["--color", ""], ui.Host {}).error.contains("Unsupported color")
 }

@@ -1,0 +1,33 @@
+namespace lando
+
+// Match process.platform and process.arch spellings used by core's cold help.
+// Blood 0.0.26 exposes the OS target and a pure host CPU query. The latter
+// may differ from the binary architecture under translation or emulation.
+fn platform_name(os: std.os.Os) -> str {
+    match os {
+        .Linux => "linux",
+        .MacOs => "darwin",
+        .Windows => "win32",
+        .Wasm => "wasm",
+    }
+}
+
+fn help_title(os: std.os.Os, cpu: Option<std.os.CpuArch>) -> str {
+    let arch = match cpu {
+        .Some(.X86_64) => "x64",
+        .Some(.Aarch64) => "arm64",
+        .None => "unknown",
+    }
+    "Lando  ${version()}  ${platform_name(os)}-$arch"
+}
+
+test "display target labels follow core platform and architecture spellings" {
+    assert platform_name(.Windows) == "win32"
+    assert platform_name(.MacOs) == "darwin"
+    assert platform_name(.Linux) == "linux"
+    assert help_title(.Linux, .Some(.X86_64)) == "Lando  ${version()}  linux-x64"
+    assert help_title(.Windows, .Some(.X86_64)) == "Lando  ${version()}  win32-x64"
+    assert help_title(.MacOs, .Some(.Aarch64)) == "Lando  ${version()}  darwin-arm64"
+    assert help_title(.Linux, .Some(.Aarch64)) == "Lando  ${version()}  linux-arm64"
+    assert help_title(.Linux, .None) == "Lando  ${version()}  linux-unknown"
+}
