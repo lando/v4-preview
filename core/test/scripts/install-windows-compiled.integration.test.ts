@@ -31,9 +31,19 @@ test.skipIf(process.platform !== "win32" || suppliedBinary === undefined)(
         expect(result.exitCode, `${result.stderr}\n${result.stdout}`).toBe(0);
         return result.stdout.trim();
       };
-      const run = (cmd: string[]) => succeed(runBootstrap(cmd, fixture, env));
+      // Defender scans every new copy of the real executable, so one install can take 16 seconds on ARM64.
+      const timeout = 60_000;
+      const run = (cmd: string[]) => succeed(runBootstrap(cmd, fixture, env, timeout));
       const ps = (script: string) =>
-        succeed(runPowerShell(`$ErrorActionPreference = 'Stop'; ${script}`, fixture, env));
+        succeed(
+          runPowerShell(
+            `$ErrorActionPreference = 'Stop'; ${script}`,
+            fixture,
+            env,
+            "powershell.exe",
+            timeout,
+          ),
+        );
       const install = () =>
         ps(`
           Get-Content -Raw -Encoding UTF8 -LiteralPath $env:FIXTURE_INSTALLER | Invoke-Expression
@@ -99,5 +109,5 @@ test.skipIf(process.platform !== "win32" || suppliedBinary === undefined)(
       expect(await fixture.leftovers()).toEqual([]);
     });
   },
-  120_000,
+  180_000,
 );
