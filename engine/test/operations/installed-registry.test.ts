@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LandoEvent } from "@lando/sdk/events";
@@ -70,6 +70,24 @@ test("parallel installs preserve both records", async () => {
     recordInstalledPlugin(root, { ...entry, name: "other" }),
   ]);
   expect(Object.keys(await readInstalledPluginRegistry(root)).sort()).toEqual(["example", "other"]);
+});
+
+test("a registry mutation sweeps only top-level removal directories", async () => {
+  const leftover = join(root, ".removing-leftover");
+  const staging = join(root, ".staging-live");
+  const nested = join(staging, ".removing-nested");
+  const symlinkPath = join(root, ".removing-link");
+  await mkdir(leftover);
+  await mkdir(nested, { recursive: true });
+  await writeFile(join(leftover, "file"), "retired");
+  await writeFile(join(nested, "file"), "live");
+  await symlink(staging, symlinkPath, "dir");
+
+  await recordInstalledPlugin(root, entry);
+
+  await expect(readFile(join(leftover, "file"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await readFile(join(nested, "file"), "utf8")).toBe("live");
+  expect(await readlink(symlinkPath)).toBe(staging);
 });
 
 test.each(["direct", "alias"] as const)(

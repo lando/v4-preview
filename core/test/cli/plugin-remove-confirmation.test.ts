@@ -1,13 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { ConfirmationPrompt } from "@lando/engine/operations/confirmation-prompt";
 import { makePluginTrustStore } from "@lando/engine/plugins/trust-store";
-import { ConfigService, PluginTrustStore, ProcessRunner } from "@lando/sdk/services";
+import { ConfigService, PluginTrustStore } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 import { pluginRemoveSpec } from "../../src/cli/command-specs/meta-plugin";
-import { processRunnerFor } from "../_support/process-runner.ts";
 
 const name = "@acme/plugin-demo";
 let dataRoot: string;
@@ -22,13 +21,20 @@ const versionDir = (version: string) => join(dataRoot, "plugins", name, version)
 
 /** Puts the plugin's files on disk, recorded with `record` unless it is null. */
 const install = async (record: Readonly<Record<string, unknown>> | null = {}, version = "1.2.3") => {
-  await mkdir(versionDir(version), { recursive: true });
-  await Bun.write(join(versionDir(version), "package.json"), JSON.stringify({ name, version }));
+  const linked = record?.source === "linked";
+  const path = linked ? dirname(versionDir(version)) : versionDir(version);
+  if (linked) {
+    const checkout = join(dataRoot, "checkout");
+    await mkdir(checkout);
+    await mkdir(dirname(path), { recursive: true });
+    await Bun.write(join(checkout, "package.json"), JSON.stringify({ name, version }));
+    await symlink(checkout, path, "dir");
+  } else {
+    await mkdir(path, { recursive: true });
+    await Bun.write(join(path, "package.json"), JSON.stringify({ name, version }));
+  }
   if (record !== null)
-    await Bun.write(
-      registryFile(),
-      JSON.stringify({ [name]: { name, version, path: versionDir(version), ...record } }),
-    );
+    await Bun.write(registryFile(), JSON.stringify({ [name]: { name, version, path, ...record } }));
 };
 
 const remove = async (
@@ -54,10 +60,6 @@ const remove = async (
       Effect.provide(
         Layer.mergeAll(
           Layer.succeed(PluginTrustStore, trust),
-          Layer.succeed(
-            ProcessRunner,
-            processRunnerFor(() => Effect.succeed({ exitCode: 0 })),
-          ),
           Layer.succeed(
             ConfigService,
             ConfigService.of({
