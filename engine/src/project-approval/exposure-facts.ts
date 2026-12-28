@@ -288,6 +288,12 @@ export const collectSecretFileExposures = Effect.fnUntraced(function* (
       catch: () => unfollowable(root, report([item])),
     });
     const reviewed = yield* physical;
+    // Full forks lower outside secrets to absolute paths. A copied secret cannot borrow the
+    // source-root exemption if a link replaces it after planning.
+    if ("landofile" in input && input.scratch?.full === true && source.relativeTo === "app")
+      yield* verifyLeadsTo(Effect.succeed(reviewed), source.path, root, () => [
+        { kind: "plan-exposure", file: declared.file, path: declared.path },
+      ]);
     paths.add(reviewed);
     if (roots.some((candidate) => isPathWithin(candidate, reviewed))) continue;
     const outside = outsidePath(root, source.path, reviewed);

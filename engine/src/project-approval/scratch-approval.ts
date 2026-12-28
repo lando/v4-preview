@@ -55,7 +55,7 @@ export const scratchCovers = ({ source, managed }: ScratchApproval, canonicalRoo
   canonicalRoot === source?.root || canonicalRoot === managed?.root;
 
 /** The path in the source app that `file` was copied from. */
-const sourceFile = ({ source, managed }: ScratchApproval, file: string): string => {
+export const scratchSourceFile = ({ source, managed }: ScratchApproval, file: string): string => {
   const copy = [managed?.root, managed?.directory].find(
     (directory) => directory !== undefined && isPathWithin(directory, file),
   );
@@ -72,9 +72,9 @@ export const scratchSubject = <Item extends { readonly file: string }>(
   scratch: ScratchApproval,
   { appRoot, items: [first, ...rest] }: ApprovalSubject<Item>,
 ): ApprovalSubject<Item> => {
-  const inSource = (item: Item) => ({ ...item, file: sourceFile(scratch, item.file) });
+  const inSource = (item: Item) => ({ ...item, file: scratchSourceFile(scratch, item.file) });
   return {
-    appRoot: sourceFile(scratch, appRoot),
+    appRoot: scratchSourceFile(scratch, appRoot),
     items: [inSource(first), ...rest.map(inSource)],
   };
 };
