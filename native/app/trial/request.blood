@@ -1,4 +1,4 @@
-namespace trial
+namespace apptrial
 
 @derive(std.Json)
 pub struct Endpoint { pub Aliases: Vec<str>, pub GwPriority: u64 }

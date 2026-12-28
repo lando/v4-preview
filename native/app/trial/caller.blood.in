@@ -6,7 +6,7 @@ struct Input { document: str, requested: Vec<str> }
 pub fn main() -> u8 needs { std.sys.Stdio } {
     try {
         let input = std.json.decode<Input>(std.sys.Stdio.read_all_bytes(131072)?.to_str()?)?
-        let state = trial.lowerSynthetic(input.document, input.requested)?
+        let state = apptrial.lowerSynthetic(input.document, input.requested)?
         // Mutation of an exported copy must never affect subsequent reads.
         let copy = state.evidence()
         copy.steps[0].request.body.Image = "changed"

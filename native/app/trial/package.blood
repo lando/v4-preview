@@ -1,5 +1,5 @@
 Package {
-    name: "trial"
+    name: "apptrial"
     caps: []
     deps: [Dep { name: "app", caps: [] }]
 }

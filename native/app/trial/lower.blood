@@ -1,4 +1,4 @@
-namespace trial
+namespace apptrial
 
 @derive(Copy, Eq, std.Json)
 pub enum Gate { Running, Completed }

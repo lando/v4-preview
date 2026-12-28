@@ -1,6 +1,6 @@
 # Synthetic executable plan trial
 
-`trial.lowerSynthetic(document, requested)` accepts the SDK-encoded
+`apptrial.lowerSynthetic(document, requested)` accepts the SDK-encoded
 `CurrentExecutableAppPlan` for one fixed Docker fixture. The document must be
 at most 65,536 bytes. The entire app must match, including unselected services,
 image process users, resolved metadata and empty policy fields. Duplicate keys,

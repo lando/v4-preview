@@ -1,4 +1,4 @@
-namespace trial
+namespace apptrial
 
 // Closed projection of the SDK's encoded CurrentExecutableAppPlan fixture.
 // No defaults: observations must be explicit even for empty fields.
