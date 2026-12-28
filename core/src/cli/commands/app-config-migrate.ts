@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { lando3Failure } from "@lando/landofile/legacy-load-failure";
 import { parseLandofile } from "@lando/landofile/parser";
 import type {
   CommandConfirmationError,
@@ -6,7 +7,7 @@ import type {
   LandofileNotFoundError,
   ManagedFileTransactionError,
 } from "@lando/sdk/errors";
-import { isBareRecipeReference, validateLandofileRecipeProvenance } from "@lando/sdk/recipes";
+import { validateLandofileRecipeProvenance } from "@lando/sdk/recipes";
 import {
   type RecipeMigration,
   type RecipeMigrationHunk,
@@ -110,11 +111,18 @@ export const appConfigMigrate = Effect.fn("AppConfigMigrate.migrate")(
     }).pipe(Effect.result);
     if (Result.isFailure(originalBytes))
       return blocked("invalid-provenance", "Canonical YAML is unreadable.");
-    const parsed = yield* parseLandofile({
-      file: landofilePath,
-      content: new TextDecoder().decode(originalBytes.success),
-      cwd: appRoot,
-    }).pipe(Effect.result);
+    const content = new TextDecoder().decode(originalBytes.success);
+    const lando3 = yield* lando3Failure(landofilePath, content);
+    if (lando3 !== undefined)
+      return {
+        ...blocked("invalid-provenance", lando3.message),
+        blocked: {
+          reason: "invalid-provenance",
+          detail: lando3.message,
+          remediation: lando3.remediation,
+        },
+      };
+    const parsed = yield* parseLandofile({ file: landofilePath, content, cwd: appRoot }).pipe(Effect.result);
     if (Result.isFailure(parsed)) return blocked("invalid-provenance", "Canonical YAML is unreadable.");
     const document: Record<string, unknown> = yield* Schema.decodeUnknownEffect(
       Schema.Record(Schema.String, Schema.Unknown),
@@ -131,14 +139,6 @@ export const appConfigMigrate = Effect.fn("AppConfigMigrate.migrate")(
         "Recipe provenance or its service map is invalid.",
         target,
       );
-    if (isBareRecipeReference(validated.success)) {
-      const source = recipes.get(validated.success);
-      return blocked(
-        source === undefined ? "unknown-recipe" : "bare-provenance",
-        "A recipe id alone does not identify the producer or its options.",
-        source?.snapshot.identity,
-      );
-    }
     const provenance = validated.success;
     const source = recipes.get(provenance.id);
     if (source === undefined)

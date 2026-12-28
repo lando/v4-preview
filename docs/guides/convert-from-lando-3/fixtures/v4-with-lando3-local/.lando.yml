@@ -1,4 +1,4 @@
-# lando-lint: expect-invalid app:config:lint landofile.validation@services.db.portforward
+# lando-lint: expect-invalid app:config:lint landofile.load@.
 name: mixed-demo
 lando: "^4"
 primary: web

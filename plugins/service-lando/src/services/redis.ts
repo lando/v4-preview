@@ -13,7 +13,8 @@ import {
 import { launcherAuthority, primaryPortSelector, servicePortEndpoints } from "./_port-helpers.ts";
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
 
-const DEFAULT_IMAGE = "redis:7";
+export const REDIS_DEFAULT_VERSION = "7";
+const DEFAULT_IMAGE = `redis:${REDIS_DEFAULT_VERSION}`;
 const VERSIONS = ["7"] as const;
 const ARTIFACTS = { "7": DEFAULT_IMAGE } as const;
 const DEFAULT_COMMAND = ["redis-server", "--appendonly", "yes"];

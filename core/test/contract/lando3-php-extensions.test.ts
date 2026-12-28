@@ -90,8 +90,8 @@ test.each([
 
 test.each([
   ["a shadowed type", "8.1", { type: "php:8.4" }, true],
-  ["an unshadowed type", "8.3", { type: "php:8.4" }, false],
-  ["an unshadowed reset", "8.3", { _tag: "LandofileReset" }, false],
+  ["a type that would change the same base type", "8.3", { type: "php:8.4" }, true],
+  ["a reset that would remove the same base type", "8.3", { _tag: "LandofileReset" }, true],
   ["a shadowed reset", "8.1", { _tag: "LandofileReset" }, true],
   ["a custom image", "8.1", { image: "custom:1" }, false],
   ["a canonical stock image alias", "8.1", { image: "docker.io/library/php:8.3-apache-bookworm" }, true],
@@ -117,9 +117,7 @@ test.each([
         },
       },
     ]);
-    if (establishedType === "8.1")
-      expect(outputs[0]?.fragment).toHaveProperty("services.web.type", "php:8.3");
-    else expect(outputs[0]?.fragment).not.toHaveProperty("services.web.type");
+    expect(outputs[0]?.fragment).toHaveProperty("services.web.type", "php:8.3");
     expect(extensionNotes).toEqual(
       notes
         ? [

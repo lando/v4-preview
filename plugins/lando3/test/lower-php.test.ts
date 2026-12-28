@@ -12,7 +12,6 @@ const ctx: ServiceLoweringContext = {
   topLevel: { excludes: [], includes: [] },
 };
 
-const implicitReview = expect.objectContaining({ kind: "needs-review", keyPath: [...ctx.keyPath, "type"] });
 const xdebugRewrite = expect.objectContaining({ kind: "rewritten", keyPath: [...ctx.keyPath, "xdebug"] });
 
 describe("lowerPhpOptions", () => {
@@ -45,7 +44,6 @@ describe("lowerPhpOptions", () => {
       dbClient: "mysql:8.4",
     });
     expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([
-      { kind: "needs-review", keyPath: [...ctx.keyPath, "type"] },
       { kind: "needs-review", keyPath: [...ctx.keyPath, "via"] },
       { kind: "needs-review", keyPath: [...ctx.keyPath, "composer_version"] },
       { kind: "rewritten", keyPath: [...ctx.keyPath, "xdebug"] },
@@ -75,7 +73,6 @@ describe("lowerPhpOptions", () => {
       "appserver-nginx": { type: "nginx", backend: "appserver", webroot: "public" },
     });
     expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([
-      { kind: "needs-review", keyPath: [...ctx.keyPath, "type"] },
       { kind: "generated", keyPath: [...ctx.keyPath, "via"] },
       { kind: "needs-review", keyPath: [...ctx.keyPath, "via"] },
     ]);
@@ -96,7 +93,7 @@ describe("lowerPhpOptions", () => {
     // When
     const result = lowerPhpOptions(service, ctx);
     // Then
-    expect(result).toEqual({ patch: { via }, claims: [["via"]], diagnostics: [implicitReview] });
+    expect(result).toEqual({ patch: { via }, claims: [["via"]], diagnostics: [] });
   });
 
   test.each(["frankenphp", false, null, 42])("drops via when it is %p", (via) => {
@@ -106,9 +103,8 @@ describe("lowerPhpOptions", () => {
     const result = lowerPhpOptions(service, ctx);
     // Then
     expect(result.patch).toEqual({});
-    expect(result.diagnostics).toHaveLength(2);
-    expect(result.diagnostics[0]).toEqual(implicitReview);
-    expect(result.diagnostics[1]).toMatchObject({ kind: "dropped", keyPath: [...ctx.keyPath, "via"] });
+    expect(result.diagnostics).toHaveLength(1);
+    expect(result.diagnostics[0]).toMatchObject({ kind: "dropped", keyPath: [...ctx.keyPath, "via"] });
   });
 
   test("disables Composer when composer_version is false", () => {
@@ -120,7 +116,7 @@ describe("lowerPhpOptions", () => {
     expect(result).toEqual({
       patch: { composer: false },
       claims: [["composer_version"]],
-      diagnostics: [implicitReview],
+      diagnostics: [],
     });
   });
 
@@ -142,7 +138,7 @@ describe("lowerPhpOptions", () => {
     expect(result).toEqual({
       patch: { composer: { packages: { "drush/drush": "^12" } } },
       claims: [["composer", "drush/drush"]],
-      diagnostics: [implicitReview],
+      diagnostics: [],
     });
   });
 
@@ -161,7 +157,7 @@ describe("lowerPhpOptions", () => {
     // When
     const result = lowerPhpOptions(service, ctx);
     // Then
-    expect(result).toEqual({ patch: { xdebug }, claims: [["xdebug"]], diagnostics: [implicitReview] });
+    expect(result).toEqual({ patch: { xdebug }, claims: [["xdebug"]], diagnostics: [] });
   });
 
   test.each([{}, { mode: "" }, { mode: false }])(
@@ -175,7 +171,7 @@ describe("lowerPhpOptions", () => {
       expect(result).toEqual({
         patch: { xdebug: true },
         claims: Object.keys(xdebug).length === 0 ? [["xdebug"]] : [["xdebug", "mode"]],
-        diagnostics: [implicitReview, xdebugRewrite],
+        diagnostics: [xdebugRewrite],
       });
     },
   );
@@ -187,24 +183,23 @@ describe("lowerPhpOptions", () => {
     const result = lowerPhpOptions(service, ctx);
     // Then
     expect(result.patch).toEqual({ xdebug: true });
-    expect(result.diagnostics).toHaveLength(3);
-    expect(result.diagnostics[0]).toEqual(implicitReview);
-    expect(result.diagnostics[1]).toEqual(xdebugRewrite);
-    expect(result.diagnostics[2]).toMatchObject({
+    expect(result.diagnostics).toHaveLength(2);
+    expect(result.diagnostics[0]).toEqual(xdebugRewrite);
+    expect(result.diagnostics[1]).toMatchObject({
       kind: "dropped",
       keyPath: [...ctx.keyPath, "xdebug", "custom"],
     });
-    expect(result.diagnostics[2]?.remediation).toContain("PHP ini file");
+    expect(result.diagnostics[1]?.remediation).toContain("PHP ini file");
   });
 
   test.each([{}, { type: "php", build: ["ignored"] }])(
-    "reports implicit PHP behavior without adding fields when options are absent: %j",
+    "adds nothing and says nothing when options are absent: %j",
     (service) => {
       // Given: a service with no PHP-specific options.
       // When
       const result = lowerPhpOptions(service, ctx);
       // Then
-      expect(result).toEqual({ patch: {}, claims: [], diagnostics: [implicitReview] });
+      expect(result).toEqual({ patch: {}, claims: [], diagnostics: [] });
     },
   );
 });

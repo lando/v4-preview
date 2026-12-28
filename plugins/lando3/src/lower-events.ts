@@ -5,10 +5,11 @@
  * effective tooling, so an event Lando 3 would never have fired is dropped
  * rather than emitted. Bracket steps inherit the task's service when possible;
  * otherwise bare Lando 3 commands explicitly name the app's
- * default service (first primary API-4 service, first API-3 service, first
- * Compose service, then `appserver`).
+ * default service, preferring an API-3 `appserver` to other authored services.
  */
 import { isLegacyTagged } from "@lando/sdk/landofile";
+import type { ClaimReporter } from "./claims.ts";
+import { equal } from "./layer-delta-values.ts";
 import type { LoweredTask } from "./lower-tooling.ts";
 import { type V4Wire, hasPlainObjectPrototype } from "./lowering-contract.ts";
 import { type Report, lowerText } from "./lowering-report.ts";
@@ -69,21 +70,28 @@ export interface EventLoweringInput {
   readonly tasks: ReadonlyMap<string, LoweredTask>;
   /** Tasks another layer or the recipe already defines. */
   readonly inheritedTools: ReadonlySet<string>;
+  /** Steps the converted files below already run. */
+  readonly below: V4Wire;
 }
 
-const defaultEventService = ({ services, primary, recipeServices }: EventLoweringInput): string => {
-  if (primary !== undefined) return primary;
+/** Where Lando 3 ran a command that names no service. */
+export const defaultEventService = ({ services, primary, recipeServices }: EventLoweringInput): string => {
   const authored = hasPlainObjectPrototype(services)
     ? Object.entries(services).filter((entry): entry is [string, Record<string, unknown>] =>
         hasPlainObjectPrototype(entry[1]),
       )
     : [];
-  const recipe = recipeServices.includes("appserver") ? "appserver" : recipeServices[0];
+  const api3Services = authored.filter(([, service]) => (service.api ?? 3) === 3);
+  const api3Appserver = api3Services.find(
+    ([name, service]) => name === "appserver" && service.type !== "compose",
+  );
+  if (api3Appserver !== undefined || recipeServices.includes("appserver")) return "appserver";
+  if (primary !== undefined) return primary;
+  const recipe = recipeServices[0];
   if (recipe !== undefined) return recipe;
-  const api3 = authored.find(([, service]) => (service.api ?? 3) === 3 && service.type !== "compose");
+  const api3 = api3Services.find(([, service]) => service.type !== "compose");
   if (api3 !== undefined) return api3[0];
-  const compose = authored.find(([, service]) => (service.api ?? 3) === 3 && service.type === "compose");
-  return compose?.[0] ?? "appserver";
+  return api3Services.find(([name]) => name === "appserver")?.[0] ?? api3Services[0]?.[0] ?? "appserver";
 };
 
 const commandText = (value: unknown, path: ReadonlyArray<string | number>, report: Report) =>
@@ -96,11 +104,21 @@ const commandText = (value: unknown, path: ReadonlyArray<string | number>, repor
 export const lowerEvents = (
   value: unknown,
   input: EventLoweringInput,
-  report: Report,
+  { cursor, report }: ClaimReporter,
   reportUnbracketed: Report,
 ): V4Wire => {
   const events: Record<string, unknown> = {};
-  if (!hasPlainObjectPrototype(value)) return events;
+  cursor.take(["events"]);
+  if (!hasPlainObjectPrototype(value) || isLegacyTagged(value)) {
+    if (value !== undefined)
+      report(
+        "dropped",
+        ["events"],
+        "Events must be an inline mapping.",
+        "List commands under each event name.",
+      );
+    return events;
+  }
   const appDefault = defaultEventService(input);
   for (const [event, steps] of Object.entries(value)) {
     const path = ["events", event];
@@ -109,6 +127,17 @@ export const lowerEvents = (
     const bracketed =
       !lifecycle && tool !== undefined && (input.tasks.has(tool) || input.inheritedTools.has(tool));
     if (!lifecycle && !bracketed) {
+      cursor.mapTo(path);
+      const database = tool === "db-import" || tool === "db-export" ? tool.replace("-", ":") : undefined;
+      if (database !== undefined) {
+        reportUnbracketed(
+          "dropped",
+          path,
+          `Lando 4 runs no app steps around lando ${database}, so ${event} can't be converted.`,
+          `Put these commands in a tooling task, and run it ${event.startsWith("pre-") ? "before" : "after"} lando ${database}.`,
+        );
+        continue;
+      }
       reportUnbracketed(
         "dropped",
         path,
@@ -126,6 +155,7 @@ export const lowerEvents = (
       );
       continue;
     }
+    cursor.take(path);
     if (bracketed || tool === "restart") {
       report(
         "rewritten",
@@ -136,7 +166,12 @@ export const lowerEvents = (
     }
     const taskService = bracketed ? input.tasks.get(tool)?.service : undefined;
     const inheritsTaskService = bracketed && (taskService !== undefined || input.inheritedTools.has(tool));
-    const lowered: Record<string, unknown>[] = [];
+    // Lando 3 joined the lists of every file and kept one of two equal strings. Here the last list wins.
+    const below: readonly unknown[] = Array.isArray(input.below[event]) ? input.below[event] : [];
+    const lowered: unknown[] = [...below];
+    const add = (step: Record<string, unknown>) => {
+      if (!below.some((other) => equal(other, step))) lowered.push(step);
+    };
     steps.forEach((step: unknown, index) => {
       const stepPath = [...path, index];
       if (hasPlainObjectPrototype(step) && !isLegacyTagged(step)) {
@@ -151,8 +186,10 @@ export const lowerEvents = (
               "Rewrite the step as one command string before converting.",
             );
           }
+          cursor.mapTo(stepPath);
           return;
         }
+        cursor.mapTo([...stepPath, service]);
         for (const [ignored] of extra) {
           report(
             "dropped",
@@ -180,8 +217,9 @@ export const lowerEvents = (
         }
         return;
       }
+      cursor.take(stepPath);
       if (inheritsTaskService) {
-        lowered.push({ cmd });
+        add({ cmd });
         return;
       }
       report(
@@ -190,7 +228,7 @@ export const lowerEvents = (
         `Lando 3 ran this command in ${appDefault}; the step now names that service.`,
         "Review the service this step runs in.",
       );
-      lowered.push({
+      add({
         cmd,
         service: appDefault,
         ...(lifecycle ? lifecycleStepFields(event, appDefault, stepPath, report) : {}),

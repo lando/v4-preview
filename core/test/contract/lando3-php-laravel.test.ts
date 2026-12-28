@@ -1,44 +1,33 @@
 import { expect, test } from "bun:test";
-import { isPlainRecord } from "@lando/sdk/landofile";
+import { decodeLandofileSourceValue, isPlainRecord } from "@lando/sdk/landofile";
+import { mergeRecipeLayers } from "@lando/sdk/recipes";
+import { Result } from "effect";
 import { convert } from "./lando3-php-extension-fixture.ts";
 
-const convertedWorker = (fragment: unknown) => {
-  if (!isPlainRecord(fragment) || !isPlainRecord(fragment.services))
-    throw new Error("Expected a converted Laravel services map.");
-  const worker = fragment.services.worker;
-  if (!isPlainRecord(worker)) throw new Error("Expected a converted Laravel worker.");
-  return worker;
-};
+const effective = (fragments: readonly unknown[]) =>
+  Result.getOrThrow(mergeRecipeLayers(fragments.map(decodeLandofileSourceValue).filter(isPlainRecord)));
 
-test("reports each fresh Laravel PHP build owner without suggesting its configured Redis extension", async () => {
+test("reports only the PHP build owner of a fresh Laravel app without suggesting its configured Redis", async () => {
   const { extensionNotes, outputs } = await convert(
     "recipe: laravel\nconfig: {php: '8.4', cache: redis, worker: true}\n",
     "config: {php: '8.3'}\n",
   );
-  const fragment = outputs[0]?.fragment;
-  const worker = convertedWorker(fragment);
+  const fragment = effective(outputs.map(({ fragment }) => fragment));
   expect(fragment).toHaveProperty("services.appserver.extensions", ["redis"]);
-  if (worker.from === undefined) {
-    expect(worker).toMatchObject({ type: "php:{{ recipe.php }}", extensions: ["redis"] });
-  } else {
-    expect(worker.from).toBe("appserver");
-  }
-  const owners = worker.from === undefined ? ["appserver", "worker"] : ["appserver"];
-  expect(extensionNotes).toEqual(
-    owners.map((service) =>
-      expect.objectContaining({
-        sourceId: "app:.lando.local.yml",
-        keyPath: ["config", "php"],
-        span: expect.objectContaining({ start: expect.objectContaining({ line: 1 }) }),
-        compatibility: expect.objectContaining({
-          service,
-          phpVersion: "8.3",
-          configured: ["redis"],
-          missing: expect.arrayContaining(["imap", "soap"]),
-        }),
+  expect(fragment).toHaveProperty("services.worker.from", "appserver");
+  expect(extensionNotes).toEqual([
+    expect.objectContaining({
+      sourceId: "app:.lando.local.yml",
+      keyPath: ["config", "php"],
+      span: expect.objectContaining({ start: expect.objectContaining({ line: 1 }) }),
+      compatibility: expect.objectContaining({
+        service: "appserver",
+        phpVersion: "8.3",
+        configured: ["redis"],
+        missing: expect.arrayContaining(["imap", "soap"]),
       }),
-    ),
-  );
+    }),
+  ]);
   for (const { compatibility } of extensionNotes) {
     expect(compatibility.missing).not.toContain("redis");
     expect(compatibility.appendSelector).toBeUndefined();
@@ -134,32 +123,13 @@ test.each([
   },
 );
 
-test("reviews a newly materialized Laravel worker only if it owns its build", async () => {
+test("enabling a derived Laravel worker does not add a PHP review", async () => {
   const { outputs } = await convert("recipe: laravel\nconfig: {php: '8.4', worker: false}\n");
   const { extensionNotes, outputs: local } = await convert("", "config: {cache: redis, worker: true}\n", [
     { layerId: "canonical", fragment: outputs[0]?.fragment },
   ]);
-  const fragment = local[0]?.fragment;
-  const worker = convertedWorker(fragment);
-  if (worker.from !== undefined) {
-    expect(worker.from).toBe("appserver");
-    expect(extensionNotes).toEqual([]);
-    return;
-  }
-  expect(fragment).toHaveProperty("services.worker.extensions", ["redis"]);
-  expect(extensionNotes).toEqual([
-    expect.objectContaining({
-      sourceId: "app:.lando.local.yml",
-      keyPath: ["config", "worker"],
-      span: expect.objectContaining({ start: expect.objectContaining({ line: 1, column: 24 }) }),
-      compatibility: expect.objectContaining({
-        service: "worker",
-        phpVersion: "8.4",
-        configured: ["redis"],
-        missing: expect.arrayContaining(["soap"]),
-      }),
-    }),
-  ]);
-  expect(extensionNotes[0]?.compatibility.missing).not.toContain("redis");
-  expect(extensionNotes[0]?.compatibility.appendSelector).toBeUndefined();
+  const fragment = effective([...outputs, ...local].map(({ fragment }) => fragment));
+  expect(fragment).toHaveProperty("services.worker.from", "appserver");
+  expect(fragment).toHaveProperty("services.appserver.extensions", ["redis"]);
+  expect(extensionNotes).toEqual([]);
 });

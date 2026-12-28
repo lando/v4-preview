@@ -6,6 +6,7 @@ import {
   type ServiceLoweringContext,
   hasPlainObjectPrototype,
 } from "./lowering-contract.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 import { droppedServiceKey, rewrittenServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
 import { hasAuthoredEnvironment } from "./service-option-environment.ts";
 
@@ -62,7 +63,8 @@ export const lowerServiceMemory = (
       const inheritedCommand = ctx.inherited?.command;
       const commandPort = generatedMemcachedPort(inheritedCommand);
       const commandSource =
-        service.command !== undefined
+        // Lando 3 read no other command here.
+        mapping(service.overrides).command !== undefined
           ? "authored"
           : inheritedCommand !== undefined && commandPort === undefined
             ? "established"

@@ -49,6 +49,20 @@ test("previews all hunks without changing bytes when dry-run is non-interactive"
   expect(await Bun.file(join(input.cwd, ".lando.yml")).text()).toBe(input.text);
 });
 
+test.each(["recipe: lamp", "recipe: lamp\nconfig: {php: '8.3'}"])(
+  "sends the Lando 3 file %j to conversion, as loading it does",
+  async (settings) => {
+    const { cwd, recipes } = await setup();
+    await Bun.write(join(cwd, ".lando.yml"), `name: app\n${settings}\n`);
+    const result = await Effect.runPromise(appConfigMigrate({ cwd, recipes, nonInteractive: true }));
+    expect(result.blocked).toEqual({
+      reason: "invalid-provenance",
+      detail: expect.stringContaining(".lando.yml is written for Lando 3. Convert it"),
+      remediation: expect.stringContaining("lando app:config:translate --from lando3 --write"),
+    });
+  },
+);
+
 test("fails closed when selectable hunks lack non-interactive approval", async () => {
   // Given
   const input = await setup();

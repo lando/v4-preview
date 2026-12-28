@@ -40,7 +40,7 @@ type StockPhpReview = NonNullable<ReturnType<typeof assessStockPhp>>;
 
 const appendPath = (canonical: V4Wire | undefined, service: string): string | undefined => {
   if (canonical === undefined || !/^[a-z][a-z0-9_-]*$/u.test(service)) return undefined;
-  if (canonical.includes !== undefined || canonical.variants !== undefined) return undefined;
+  if (canonical.includes !== undefined) return undefined;
   const services = mapping(canonical.services);
   if (isMergeDirective(services) || !Object.hasOwn(services, service)) return undefined;
   const entry = mapping(services[service]);
@@ -50,6 +50,17 @@ const appendPath = (canonical: V4Wire | undefined, service: string): string | un
     extensions !== undefined &&
     (!Array.isArray(extensions) ||
       !extensions.every((name: unknown) => typeof name === "string" && !containsExpressionOpener(name)))
+  )
+    return undefined;
+  // Extension lists add up across variants, except where one replaces the list or something around it.
+  const variants = canonical.variants === undefined ? [] : canonical.variants;
+  if (
+    !Array.isArray(variants) ||
+    variants.some((variant: unknown) => {
+      const services = mapping(mapping(variant).config).services;
+      const entry = mapping(services)[service];
+      return [services, entry, mapping(entry).extensions].some(isMergeDirective);
+    })
   )
     return undefined;
   return `services.${service}.extensions[+]`;

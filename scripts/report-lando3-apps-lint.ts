@@ -41,7 +41,9 @@ function missingCandidateFile(issue: ConfigLintViolation, candidate: { root: str
   return issue.reason === "LandofileParseError" && issue.message.startsWith("Landofile load could not read ");
 }
 
-export async function lintConverted(outputs: readonly ConfigTranslateOutput[]) {
+export async function lintConverted(
+  outputs: readonly Pick<ConfigTranslateOutput, "targetLayer" | "fragment">[],
+) {
   const run = Effect.scoped(
     Effect.gen(function* () {
       // Candidate lint accepts one canonical document. Replay the native

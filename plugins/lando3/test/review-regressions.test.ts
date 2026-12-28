@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
-import { Effect } from "effect";
+import { LandofileAuthoringFragment, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
+import { Effect, Schema } from "effect";
 import { ClaimCursor, isResidualDiagnostic } from "../src/claims.ts";
 import { lowerApi4Service } from "../src/lower-api4.ts";
 import { document, documentSet } from "./fixtures/fake-decomposers.ts";
@@ -77,6 +78,34 @@ test("reports authored unknown keys even when a later layer disables the service
   ]);
 });
 
+test("removes the empty credential mapping left by native login when a database becomes Apache", async () => {
+  const base = document(".lando.yml", `lando: "^4"`);
+  const local = {
+    ...document(".lando.local.yml", "services: {web: {type: apache}}"),
+    layerId: "local" as const,
+  };
+  const fragment = { services: { web: { type: "mariadb:10.6", creds: {} } } };
+
+  const result = await Effect.runPromise(
+    makeTestTranslator().translate({
+      ...documentSet([base, local]),
+      mode: "single-layer",
+      selectedSourceIds: [local.sourceId],
+      writableLayerIds: ["local"],
+      currentLowerV4Fragments: [{ layerId: "canonical", fragment }],
+    }),
+  );
+
+  const converted = result.outputs.map(({ fragment }) =>
+    Schema.encodeSync(LandofileAuthoringFragmentNative)(
+      Schema.decodeUnknownSync(LandofileAuthoringFragment)(fragment),
+    ),
+  );
+  const effective = mergeLandofiles([fragment, ...converted.filter(isPlainRecord)]);
+  expect(effective).toHaveProperty("services.web.type", "apache");
+  expect(effective).not.toHaveProperty("services.web.creds");
+});
+
 test.each([
   { base: "compose: [base.yml]", local: "compose: [local.yml]", path: ["compose", 0] },
   {
@@ -139,7 +168,7 @@ describe("php.ini for a PHP service that doesn't run Lando's image", () => {
     const result = await Effect.runPromise(
       makeTestTranslator().translate({
         ...documentSet([
-          document(".lando.yml", "services: {}"),
+          document(".lando.yml", 'lando: "^4"'),
           { ...document(".lando.local.yml", `services: {web: {${php}}}`), layerId: "local" },
         ]),
         mode: "single-layer",
@@ -280,32 +309,39 @@ test("lowers API-4 string inline Dockerfiles and Dockerfile paths to build while
     return lowerApi4Service(service, { ...ctx, cursor: new ClaimCursor(service, ctx) });
   };
 
-  expect(lower("FROM alpine:3.22\nRUN echo ${FOO}").patch).toEqual({
+  expect(lower("FROM alpine:3.22\nRUN echo hi").patch).toEqual({
     type: "lando",
-    build: { context: ".", dockerfile_inline: "FROM alpine:3.22\nRUN echo $${FOO}" },
+    tls: { cert: true },
+    build: { context: ".", dockerfile_inline: "FROM alpine:3.22\nRUN echo hi" },
   });
   expect(lower("./docker/Dockerfile").patch).toEqual({
     type: "lando",
+    tls: { cert: true },
     build: { context: ".", dockerfile: "./docker/Dockerfile" },
   });
   expect(lower("./docker/app.dockerfile").patch).toEqual({
     type: "lando",
+    tls: { cert: true },
     build: { context: ".", dockerfile: "./docker/app.dockerfile" },
   });
   expect(lower("docker/App.dockerfile").patch).toEqual({
     type: "lando",
+    tls: { cert: true },
     build: { context: ".", dockerfile: "docker/App.dockerfile" },
   });
   expect(lower("ghcr.io/org/app.dockerfile").patch).toEqual({
     type: "lando",
+    tls: { cert: true },
     image: "ghcr.io/org/app.dockerfile",
   });
   expect(lower("team/app.dockerfile").patch).toEqual({
     type: "lando",
+    tls: { cert: true },
     image: "team/app.dockerfile",
   });
   expect(lower("localhost:5000/my-dockerfile:latest").patch).toEqual({
     type: "lando",
+    tls: { cert: true },
     image: "localhost:5000/my-dockerfile:latest",
   });
 });

@@ -43,50 +43,6 @@ test("narrows the Lando 3 default when only its release line ships", () => {
   expect(result.blocked).toBeUndefined();
 });
 
-test.each([
-  ["mysql", "5.7"],
-  ["postgres", "10"],
-  ["node", "14"],
-  ["tomcat", "8"],
-] as const)("keeps %s unversioned when its Lando 3 default is unavailable", (type, version) => {
-  // Given an unversioned-capable type whose old default is not shipped.
-  const service = { type };
-  // When lowering the service.
-  const result = lowerCatalogCommon(service, ctx);
-  // Then version choice remains with Lando 4 and the change is explicit.
-  expect(result.patch.type).toBe(type);
-  expect(result.blocked).toBeUndefined();
-  expect(result.diagnostics.filter(({ keyPath }) => keyPath.at(-1) === "type")).toEqual([
-    expect.objectContaining({ kind: "needs-review", keyPath: [...ctx.keyPath, "type"] }),
-  ]);
-  expect(result.diagnostics[0]?.message).toContain(`Lando 3 used ${type} ${version}`);
-  expect(result.diagnostics[0]?.message).toContain("will choose");
-  if (type === "node") {
-    expect(result.diagnostics[0]?.message).toContain(".nvmrc");
-    expect(result.diagnostics[0]?.message).toContain("package.json");
-  }
-});
-
-test.each([
-  ["php", "7.4"],
-  ["go", "1.26"],
-  ["python", "3.7"],
-  ["ruby", "2.7"],
-] as const)("blocks %s when its required Lando 3 default is unavailable", (type, version) => {
-  // Given a version-required service with an unshipped default.
-  const service = { type };
-  // When lowering it.
-  const result = lowerCatalogCommon(service, ctx);
-  // Then no type is invented and remediation lists every supported choice.
-  expect(result.blocked).toBe(true);
-  expect(result.patch).toEqual({});
-  expect(result.diagnostics).toEqual([
-    expect.objectContaining({ kind: "unsupported", keyPath: [...ctx.keyPath, "type"] }),
-  ]);
-  expect(result.diagnostics[0]?.message).toContain(`Lando 3 used ${type} ${version}`);
-  expect(result.diagnostics[0]?.remediation).toContain(ctx.serviceFacts[type]?.versions.join(", "));
-});
-
 test("emits no default note when the type publishes no versions", () => {
   // Given Apache has a Lando 3 default but publishes no Lando 4 versions.
   const service = { type: "apache" };

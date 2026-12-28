@@ -1,0 +1,14 @@
+# lando-lint: expect-invalid lando3 web server file conversion input
+name: lando3-server-files
+services:
+  php:
+    type: php:8.3
+    ssl: true
+    webroot: web
+    config:
+      vhosts: conf/apache.conf
+  static:
+    type: nginx
+    webroot: web
+    config:
+      vhosts: conf/nginx.conf
