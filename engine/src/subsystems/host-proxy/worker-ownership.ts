@@ -205,9 +205,16 @@ export const terminateOwnedHostProxyWorkersInRoot = Effect.fnUntraced(function* 
     ).pipe(
       Effect.orDie,
       Effect.catchCause((cause) => {
-        if (Cause.hasInterrupts(cause)) return Effect.failCause(cause);
+        const error = Cause.squash(cause);
+        // Uninstall stops every later removal when it sees this refusal.
+        const refused =
+          typeof error === "object" &&
+          error !== null &&
+          "_tag" in error &&
+          error._tag === "UninstallProtectedPathError";
+        if (refused || Cause.hasInterrupts(cause)) return Effect.failCause(cause);
         return Effect.sync(() => {
-          failures.push({ path: runDir, detail: causeMessage(Cause.squash(cause)) });
+          failures.push({ path: runDir, detail: causeMessage(error) });
         });
       }),
     );

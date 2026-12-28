@@ -1,9 +1,51 @@
-import { dirname } from "node:path";
-import { databaseAdminSeedPath, isPathWithin } from "@lando/paths";
-import { hostChangeReceiptsFile } from "../host-changes/receipts";
-import { serviceCertificatesOwnerDir } from "../lifecycle/service-certificate-paths";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
+import { isPathWithin } from "@lando/paths";
+import { isErrnoCode } from "@lando/sdk/errors";
 import { type LocatedUninstall, canonicalRoot, uninstallFallbackPaths } from "./uninstall-input";
-import { linkedPathStatus } from "./uninstall-plan-steps";
+
+/** What Lando, or macOS, puts in a config root. None of it is installation state. */
+const CONFIG_ENTRIES = [
+  "config.yml",
+  "config.d",
+  "global.config.yml",
+  "includes",
+  "plugin-trust.yml",
+  "host-approvals.json",
+  "template-consents.json",
+  "operation-locks",
+  "in-use.lck",
+  ".DS_Store",
+];
+
+/**
+ * The entries of a data root that aren't configuration or a root being purged. A name or folder that
+ * can't be judged counts, so a gap here keeps a folder instead of deleting someone's data.
+ */
+const otherThanConfig = (dataRoot: string, purged: readonly string[]): readonly string[] => {
+  const list = (directory: string): readonly string[] => {
+    try {
+      return readdirSync(directory);
+    } catch (cause) {
+      return isErrnoCode(cause, "ENOENT") ? [] : [directory];
+    }
+  };
+  return list(dataRoot).filter((name) => {
+    const path = join(dataRoot, name);
+    if (name === "certs") return list(path).some((file) => !file.startsWith("network-ca-"));
+    return (
+      !purged.includes(canonicalRoot(path)) &&
+      // Backups and quarantined copies add a suffix.
+      !CONFIG_ENTRIES.some((entry) => name === entry || name.startsWith(`${entry}.`))
+    );
+  });
+};
+
+const nameSome = (names: readonly string[]): string =>
+  `${names
+    .slice(0, 3)
+    .map((name) => `"${name}"`)
+    .join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}`;
 
 export const occupiedFallbackConfig = (options: LocatedUninstall) => {
   const { paths } = options;
@@ -18,28 +60,8 @@ export const occupiedFallbackConfig = (options: LocatedUninstall) => {
   )
     return undefined;
 
-  // Use data-root paths, not folder existence: the config file and the admission sentinel are not data.
-  const evidence = [
-    fallback.installRecordFile,
-    fallback.binDir,
-    fallback.runtimeDir,
-    fallback.globalAppRoot,
-    fallback.pluginsDir,
-    dirname(fallback.pluginStateDir("_")),
-    dirname(dirname(fallback.appPluginsDir("_"))),
-    fallback.keysDir,
-    dirname(serviceCertificatesOwnerDir(fallback.certsDir, "_")),
-    fallback.snapshotsDir,
-    fallback.scratchDir,
-    fallback.hostProxyRunRoot,
-    dirname(fallback.fileSyncSessionsDir),
-    dirname(dirname(fallback.shellHistoryFile("_", dataRoot))),
-    dirname(dirname(fallback.managedFileLedger("_"))),
-    hostChangeReceiptsFile(dataRoot),
-    databaseAdminSeedPath(dataRoot, fallback.platform),
-  ];
-  if (!evidence.some((path) => linkedPathStatus(path, options.exists ?? (() => false)) === "owned"))
-    return undefined;
+  const other = otherThanConfig(dataRoot, [configRoot, selected, canonicalRoot(paths.roots.userCacheRoot)]);
+  if (other.length === 0) return undefined;
 
   const pathsToKeep = [
     { path: paths.roots.userConfRoot, canonical: configRoot },
@@ -60,6 +82,6 @@ export const occupiedFallbackConfig = (options: LocatedUninstall) => {
         )
       );
     },
-    detail: `Keep this folder because it overlaps another Lando installation's data at "${dataRoot}". After this installation is removed, delete "${paths.configFile}", then run \`lando uninstall --purge\` again if you want to remove the other installation.`,
+    detail: `Keep this folder because "${dataRoot}" also holds ${nameSome(other)}, which can belong to another Lando installation. After this installation is removed, delete "${paths.configFile}", then run \`lando uninstall --purge\` again if you want to remove the rest.`,
   };
 };

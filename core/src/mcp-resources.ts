@@ -21,10 +21,12 @@ export const resources: ReadonlyArray<McpResourceEntry> = [
     description: "Resolved configuration for the current app.",
     resultSchema: AppConfigResultSchema,
     redactionTokens: appConfigRedactionTokens,
-    read: Effect.gen(function* () {
-      const app = yield* resolveApp();
-      return yield* withResolvedCwd(app.root, appConfig({ subcommand: "view" }));
-    }),
+    read: withUserDataInUse(
+      Effect.gen(function* () {
+        const app = yield* resolveApp();
+        return yield* withResolvedCwd(app.root, appConfig({ subcommand: "view" }));
+      }),
+    ),
   },
   {
     uri: "lando://app/info",
@@ -43,7 +45,7 @@ export const resources: ReadonlyArray<McpResourceEntry> = [
     name: "Apps",
     description: "Known apps and their services.",
     resultSchema: AppsListResultSchema,
-    read: listServices(),
+    read: withUserDataInUse(listServices()),
   },
   {
     uri: "lando://doctor",

@@ -187,14 +187,17 @@ test.each(resources.map((entry) => [entry.uri, entry] as const))(
   },
 );
 
-test.each(["lando://doctor", "lando://app/info"])("refuses to read %s during uninstall", async (uri) => {
-  const response = await withResourceSession((client, dataRoot) =>
-    Effect.scoped(
-      holdExclusiveLandoUse(dataRoot).pipe(Effect.andThen(client.request("resources/read", { uri }))),
-    ),
-  );
-  expect(response.error).toMatchObject({ code: -32603, data: { _tag: "LandoInUseError" } });
-});
+test.each(resources.map(({ uri }) => uri).filter((uri) => uri !== "lando://warning-codes"))(
+  "refuses to read %s during uninstall",
+  async (uri) => {
+    const response = await withResourceSession((client, dataRoot) =>
+      Effect.scoped(
+        holdExclusiveLandoUse(dataRoot).pipe(Effect.andThen(client.request("resources/read", { uri }))),
+      ),
+    );
+    expect(response.error).toMatchObject({ code: -32603, data: { _tag: "LandoInUseError" } });
+  },
+);
 
 test("reads the SDK warning catalog when app acquisition fails, even when a code matches a registered secret", async () => {
   let acquisitions = 0;

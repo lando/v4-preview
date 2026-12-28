@@ -69,6 +69,23 @@ test.each([
   });
 });
 
+test.each(["providers", "volume-initialization", "notes.txt"])(
+  "purge keeps a shared config folder that also holds %s",
+  async (entry) => {
+    const { options, fallback } = configSelectedInstall((path) => path);
+    writeFileSync(join(fallback, entry), "not a Lando setting");
+
+    const result = await uninstall(options);
+
+    expect(result.failed).toBe(false);
+    expect(result.steps.find(({ id }) => id === "user-conf-root")).toMatchObject({
+      outcome: "manual",
+      detail: expect.stringContaining(entry),
+    });
+    expect(readFileSync(join(fallback, entry), "utf8")).toBe("not a Lando setting");
+  },
+);
+
 test.each([
   ["shared with", (fallback: string) => fallback],
   ["containing", dirname],
@@ -77,6 +94,16 @@ test.each([
   const ca = networkCaCertificatePath(dirname(conf), "fixture");
   mkdirSync(dirname(ca), { recursive: true });
   writeFileSync(ca, "configuration certificate");
+  for (const name of ["config.d", "includes", "operation-locks"]) mkdirSync(join(dirname(conf), name));
+  for (const name of [
+    "global.config.yml",
+    "plugin-trust.yml",
+    "host-approvals.json",
+    "template-consents.json",
+    "template-consents.json.corrupt-1",
+    ".DS_Store",
+  ])
+    writeFileSync(join(dirname(conf), name), "");
 
   const preview = await uninstall({ ...options, dryRun: true });
   const result = await uninstall(options);
@@ -85,6 +112,18 @@ test.each([
   expect(preview.steps.find(({ id }) => id === "user-conf-root")).toMatchObject({ status: "owned" });
   expect(result.steps.find(({ id }) => id === "user-conf-root")).toMatchObject({ outcome: "completed" });
   expect(result.failed).toBe(false);
+});
+
+test("purge fully removes a shared config folder whose only data is the installation being purged", async () => {
+  const { conf, options, fallback } = configSelectedInstall((path) => path);
+  const selected = { ...makeUninstallRoots(), userDataRoot: join(fallback, "data") };
+  installLando(selected);
+  writeFileSync(conf, `userDataRoot: ${JSON.stringify(selected.userDataRoot)}\n`);
+
+  const result = await uninstall(options);
+
+  expect(result.failed).toBe(false);
+  expect(existsSync(fallback)).toBe(false);
 });
 
 test("purge protects fallback runtime state even when the cache root aliases it", async () => {
