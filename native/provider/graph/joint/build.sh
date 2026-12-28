@@ -3,7 +3,7 @@ set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-mkdir "$work"/{app,apptrial,caller,joint,lib}
+mkdir "$work"/{app,apptrial,caller,joint,lib,projection,observation}
 # disposable needs the pure ordering function only. Exclude the entire transport.
 cp ../lib/lifecycle.blood "$work/lib/"
 echo 'Package { name: "provider", caps: [] }' > "$work/lib/package.blood"
@@ -22,13 +22,18 @@ Package {
 }
 BLOOD
 echo 'Package { name: "caller", caps: [.Stdio], deps: [Dep { name: "apptrial" }, Dep { name: "joint" }], entry: "caller.main" }' > "$work/caller/package.blood"
-echo 'Workspace { toolchain: "0.0.26", members: ["app", "apptrial", "lib", "disposable", "pair", "handoff", "joint", "caller"] }' > "$work/workspace.blood"
+echo 'Workspace { toolchain: "0.0.26", members: ["app", "apptrial", "lib", "disposable", "pair", "handoff", "joint", "caller", "projection", "observation"] }' > "$work/workspace.blood"
+cp inspection/projection.blood.in "$work/projection/main.blood"
+echo 'Package { name: "projection", caps: [], deps: [Dep { name: "app" }] }' > "$work/projection/package.blood"
+cp inspection/main.blood.in "$work/observation/main.blood"
+echo 'Package { name: "observation", caps: [.Stdio], deps: [Dep { name: "projection" }], entry: "observation.main" }' > "$work/observation/package.blood"
 cd "$work"
 blood --frozen check
 blood --frozen lint
 blood --frozen build caller.main --offline --release -o "$1"
-readelf -dW "$1" > elf
+blood --frozen build observation.main --offline --release -o "$1-inspect"
+readelf -dW "$1" "$1-inspect" > elf
 if grep -q 'NEEDED.*libcurl' elf; then
-    echo "Unexpected transport dependency in joint caller" >&2
+    echo "Unexpected transport dependency in synthetic caller" >&2
     exit 1
 fi

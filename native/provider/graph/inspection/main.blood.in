@@ -1,0 +1,13 @@
+namespace observation
+
+fn read() -> projection.Report needs { std.sys.Stdio } {
+    let bytes = std.sys.Stdio.read_all_bytes(32768) ?? return projection.refused()
+    let document = bytes.to_str() ?? return projection.refused()
+    projection.inspect(document)
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let report = read()
+    std.sys.Stdio.write_out_no_sigpipe(std.json.encode(report)) ?? return 2
+    0
+}

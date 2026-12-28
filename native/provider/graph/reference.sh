@@ -6,9 +6,10 @@ stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 blood --frozen build traces.main --release --offline -o "$stage/traces"
 bash joint/build.sh "$stage/joint"
-mkdir -p "$stage/native/provider/graph" "$stage/native/app/trial"
+mkdir -p "$stage/native/provider/graph/inspection" "$stage/native/app/trial"
 cp ../../app/trial/reference.mjs "$stage/native/app/trial/"
 cp reference.ts "$stage/native/provider/graph/"
+cp inspection/reference.mjs "$stage/native/provider/graph/inspection/reference.mjs"
 readelf -dW "$stage/traces" > "$stage/elf"
 if grep -q 'NEEDED.*libcurl' "$stage/elf"; then
     echo "Unexpected transport dependency" >&2
@@ -40,3 +41,5 @@ bun build --compile --external @typescript/typescript6 native/app/trial/referenc
 bun build --compile --external @typescript/typescript6 native/provider/graph/reference.ts --outfile "$stage/scheduler"
 env -i "$stage/lowering" "$stage/joint"
 env -i "$stage/scheduler" "$stage/traces" "$stage/joint"
+bun build --compile native/provider/graph/inspection/reference.mjs --outfile "$stage/inspect-reference"
+env -i "$stage/inspect-reference" "$stage/joint-inspect"

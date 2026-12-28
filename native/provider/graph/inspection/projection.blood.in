@@ -1,0 +1,126 @@
+namespace projection
+
+@derive(Copy, Eq, std.Json)
+pub enum Finding { Known, Unknown, Refused }
+
+@derive(Copy, std.Json)
+pub struct Report {
+    pub fixture: Finding
+    pub receipt: Finding
+    pub image: Finding
+    pub process: Finding
+    pub attachments: Finding
+    pub inventory: Finding = .Unknown
+}
+
+// Contradictions outrank missing fields. Array order matters for argv and env.
+fn combine(left: Finding, right: Finding) -> Finding {
+    if left == .Refused || right == .Refused { return .Refused }
+    if left == .Unknown || right == .Unknown { return .Unknown }
+    .Known
+}
+
+fn compare(expected: std.json.Value, actual: std.json.Value) -> Finding {
+    if expected is .Object { keys, values } {
+        let .Object { keys: given, .. } = actual else { return .Refused }
+        for j in 0..given.len() { if (try expected.get(given[j])).is_err() { return .Refused } }
+        let result = Finding.Known
+        for i in 0..keys.len() {
+            let next: Finding = match try actual.get(keys[i]) {
+                .Ok(value) => compare(values[i], value),
+                _ => .Unknown,
+            }
+            result = combine(result, next)
+        }
+        return result
+    }
+    if std.json.encode(expected) == std.json.encode(actual) { .Known } else { .Refused }
+}
+
+// Single synthetic receipt from the acceptance memory fixture. The image
+// config ID here is the amd64 registry pin, replacing its placeholder.
+fn fixture() -> str {
+    r#"{
+      "receipt":{
+        "endpoint":"00112233445566778899aabbccddeeff",
+        "engine":"00000000-0000-4000-8000-000000000001",
+        "run":"ffeeddccbbaa99887766554433221100",
+        "status":201,"body":{"Id":"@id","Warnings":[]}
+      },
+      "image":{
+        "Id":"@config","Os":"linux","Architecture":"amd64",
+        "RepoDigests":["golang@@index"],
+        "Config":{"WorkingDir":"/go","Cmd":["/bin/sh"],"Entrypoint":null,"Env":@env,"Volumes":null,"Healthcheck":null}
+      },
+      "container":{
+        "Id":"@id","Image":"@config","Name":"/lando-proof-ffeeddccbbaa99887766554433221100--web",
+        "Config":{
+          "Labels":{
+            "dev.lando.app":"proof-ffeeddccbbaa99887766554433221100",
+            "dev.lando.app-root":"/synthetic/ffeeddccbbaa99887766554433221100",
+            "dev.lando.service":"web","dev.lando.provider":"docker",
+            "dev.lando.acceptance":"00112233445566778899aabbccddeeff"
+          },
+          "Image":"golang:1.23.12-alpine@@index","User":"65534:65534",
+          "WorkingDir":"/go","Entrypoint":["/bin/sleep"],"Cmd":["30"],"Env":@env,
+          "Healthcheck":null,"Volumes":null,"ExposedPorts":{},"OpenStdin":false,"Tty":false
+        },
+        "HostConfig":{
+          "NetworkMode":"none","IpcMode":"private","PidMode":"","UTSMode":"",
+          "Privileged":false,"ReadonlyRootfs":true,"CapDrop":["ALL"],"CapAdd":[],
+          "SecurityOpt":["no-new-privileges"],"PidsLimit":16,
+          "Mounts":[],"Binds":[],"VolumesFrom":[],"Tmpfs":{},"Devices":[],"DeviceRequests":[],
+          "Links":[],"ExtraHosts":[],"PortBindings":{},"PublishAllPorts":false,
+          "RestartPolicy":{"Name":"no","MaximumRetryCount":0}
+        },
+        "Mounts":[],"NetworkSettings":{"Ports":{},"Networks":{"none":{"IPAddress":"","Aliases":[]}}}
+      }
+    }"#.replace("@index", "sha256:383395b794dffa5b53012a212365d40c8e37109a626ca30d6151c8348d380b5f")
+       .replace("@config", "sha256:72fd06a5dd05d7cb31d0fa2a125e89eecc16fbff26acf95bbd2762cdcfb5af38")
+       .replace("@id", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+       .replace("@env", r#"["PATH=/go/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin","GOLANG_VERSION=1.23.12","GOTOOLCHAIN=local","GOPATH=/go"]"#)
+}
+
+fn section(expected: std.json.Value, actual: std.json.Value, field: str) -> Finding {
+    let spec = expected.get(field) ?? return .Refused
+    let observed = actual.get(field) ?? return .Unknown
+    compare(spec, observed)
+}
+
+fn subset(expected: std.json.Value, actual: std.json.Value, names: Vec<str>) -> Finding {
+    let result = Finding.Known
+    for name in names { result = combine(result, section(expected, actual, name)) }
+    result
+}
+
+pub fn refused() -> Report {
+    Report { fixture: .Refused, receipt: .Refused, image: .Refused, process: .Refused, attachments: .Refused }
+}
+
+fn closed(expected: std.json.Value, actual: std.json.Value) -> bool {
+    let .Object { keys, .. } = actual else { return false }
+    for i in 0..keys.len() { if (try expected.get(keys[i])).is_err() { return false } }
+    true
+}
+
+pub fn inspect(document: str) -> Report {
+    if document.len() > 32768 || (try app.checkDocument(document)).is_err() { return refused() }
+    let actual = std.json.decode<std.json.Value>(document) ?? return refused()
+    let expected = std.json.decode<std.json.Value>(fixture()) ?? return refused()
+    let empty = std.json.decode<std.json.Value>("{}") ?? return refused()
+    let spec = expected.get("container") ?? return refused()
+    let container = actual.get("container") ?? empty.clone()
+    let defaults = spec.get("Config") ?? return refused()
+    let config = container.get("Config") ?? empty
+    if !closed(expected, actual) || !closed(spec, container) || !closed(defaults, config) { return refused() }
+
+    let receipt = combine(section(expected, actual, "receipt"),
+        combine(subset(spec, container, ["Id", "Name"]), section(defaults, config, "Labels")))
+    let image = combine(section(expected, actual, "image"),
+        combine(section(spec, container, "Image"), section(defaults, config, "Image")))
+    let process = subset(defaults, config, ["User", "WorkingDir", "Entrypoint", "Cmd", "Env", "Healthcheck"])
+    let attachments = combine(subset(spec, container, ["Mounts", "HostConfig", "NetworkSettings"]),
+        subset(defaults, config, ["Volumes", "ExposedPorts", "OpenStdin", "Tty"]))
+    let fixture = combine(combine(receipt, image), combine(process, attachments))
+    Report { fixture, receipt, image, process, attachments }
+}
