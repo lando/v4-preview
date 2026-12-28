@@ -56,7 +56,7 @@ export const cases: readonly GuideCase[] = [
           );
           await Bun.write(
             join(context.testDir, ".lando.local.yml"),
-            "services:\n  web:\n    overrides:\n      environment: [B=2]\n",
+            "# lando-lint: expect-invalid Lando 3 service overrides\nservices:\n  web:\n    overrides:\n      environment: [B=2]\n",
           );
         });
         const preview = yield* context.runCli(
