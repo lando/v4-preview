@@ -63,9 +63,30 @@ fn materialize(s: Service, entry: ServiceType, version: str, useVersion: bool) -
     if !entry.adapter.is_empty() {
         fail unsupported("service type", "Resolve ${entry.adapter} before planning ${entry.id}.")
     }
+    let family = entry.id.split(":")[0].clone()
+    if entry.id == "compose" {
+        if s.image.is_empty() {
+            fail invalid(["services", s.name.clone(), "type"], "A Compose service requires an image or build artifact.", "Set \"image:\" or \"build:\" (Compose build block).")
+        }
+        if !s.shell.is_empty() { fail unsupported("shell", "Supply an argument vector for Compose.") }
+    }
+    if entry.id == "minio" && s.image.trim().is_empty() {
+        fail invalid(["services", s.name.clone(), "image"], "MinIO requires an effective compatible image or Compose build.", "Set image to a compatible MinIO image or provide a Compose build with context; a Lando build-script alone is not a base artifact.")
+    }
+    if !s.image.is_empty() && s.image.trim().is_empty() { fail unsupported("image", "Supply a nonblank image.") }
+    let settings = s.settings.clone() ?? Settings {}
+    if family == "python" && !settings.disableAppMount {
+        fail unsupported("service type", "Resolve generated environment jobs before planning ${entry.id}.")
+    }
+    if settings.disableAppMount && (family != "python" || !settings.mountTarget.is_empty()) {
+        fail unsupported("appMount", "Only Python with appMount disabled is supported in this mode.")
+    }
+    if family == "varnish" && settings.backend.trim().is_empty() {
+        fail invalid(["services", s.name.clone(), "backend"], "A backend naming an app service to cache is required.", "Add backend: pointing at an existing service in this Landofile.")
+    }
     let port = entry.defaultPort
     let contributed = entry.dependencies.clone()
-    if s.settings is .Some(settings) {
+    if s.settings.is_some() {
         if !settings.via.is_empty() {
             if settings.via != "fpm" || entry.fpmImage.is_empty() || !entry.fpmPort.is_some() {
                 fail unsupported("via", "Use a PHP service with an FPM listener.")
@@ -74,8 +95,8 @@ fn materialize(s: Service, entry: ServiceType, version: str, useVersion: bool) -
             port = entry.fpmPort
         }
         if !settings.backend.is_empty() {
-            if entry.id != "nginx" { fail unsupported("backend", "Use an nginx service with an FPM backend.") }
-            contributed.push(Dependency { service: settings.backend.clone(), condition: "service_healthy" })
+            if entry.id != "nginx" && family != "varnish" { fail unsupported("backend", "Use an nginx service with an FPM backend.") }
+            contributed.push(Dependency { service: settings.backend.trim(), condition: "service_healthy" })
         }
     }
     if s.image.is_empty() && pin.is_empty() {
@@ -88,11 +109,19 @@ fn materialize(s: Service, entry: ServiceType, version: str, useVersion: bool) -
             remediation: "Set image: to a container image reference or build: to a Compose build context for service ${s.name}, or have service type ${entry.id} request a feature that sets an artifact with setArtifact.",
         }
     }
+    if family == "python" && settings.framework == "flask" { port = .Some(5000) }
     if s.port.is_some() { port = s.port }
     if port is .Some(value) {
         if value == 0 || value > 65535 { fail unsupported("port", "Use a port from 1 through 65535.") }
     }
-    if s.settings is .Some(settings) { validateSettings(settings, entry, s.name, port)? }
+    let framework = settings.framework.clone()
+    let python = family == "python" && (framework == "none" || framework == "flask" || framework == "django" || framework == "fastapi")
+    let known = python || (family == "ruby" && (framework == "none" || framework == "rails")) ||
+        (family == "php" && (framework == "wordpress" || framework == "symfony"))
+    if !framework.is_empty() && !known {
+        fail unsupported("framework", "Resolve framework-specific launchers before planning.")
+    }
+    validateSettings(settings, entry, s.name, port)?
     if port is .Some(value) {
         for reserved in entry.reservedPorts {
             if reserved.port == value {
@@ -121,6 +150,9 @@ fn validateSettings(settings: Settings, entry: ServiceType, name: str, port: Opt
     for value in settings.uploadDirs {
         if value.contains("{{") { fail unsupported("expression", "Resolve upload directories before planning.") }
     }
+    for command in settings.artifactSteps {
+        if command.contains("{{") { fail unsupported("expression", "Resolve artifact steps before planning.") }
+    }
     for command in settings.appSteps {
         if command.contains("{{") { fail unsupported("expression", "Resolve app steps before planning.") }
     }
@@ -132,7 +164,9 @@ fn validateSettings(settings: Settings, entry: ServiceType, name: str, port: Opt
         if entry.bindVariables.contains(variable.key) {
             fail unsupported("listener binding", "Resolve wildcard listener bindings before planning.")
         }
-        if entry.portVariables.contains(variable.key) {
+        let frameworkPort = (settings.framework == "fastapi" && variable.key == "UVICORN_PORT") ||
+            (settings.framework == "flask" && variable.key == "FLASK_RUN_PORT")
+        if frameworkPort || entry.portVariables.contains(variable.key) {
             if port is .Some(number) { validateListener(variable, name, number, entry.reservedPorts)? }
         }
     }

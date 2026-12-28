@@ -147,6 +147,7 @@ function oracle(input) {
       { depends_on: s.dependencies },
     );
     const normalized = {
+      disableEndpoints: false,
       settings: null,
       name: s.name,
       reference: s.reference,

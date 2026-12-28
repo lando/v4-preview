@@ -2,10 +2,10 @@
 import assert from "node:assert/strict";
 import { serviceTypes } from "@lando/service-lando";
 import { BUNDLED_RECIPE_SOURCES } from "../../core/src/recipes/builtin/source-catalog.ts";
-import { defaults, reference } from "./reference.mjs";
+import { defaults, reference, rendered } from "./reference.mjs";
 
 const binary = process.argv[2];
-const metadataOnly = new Set(["compose", "minio", "node", "adminer", "phpmyadmin", "python", "varnish"]);
+const conditional = new Set(["compose", "minio", "node", "adminer", "phpmyadmin", "python", "varnish"]);
 const recipes = new Set([
   "node-postgres",
   "toolbox",
@@ -18,12 +18,15 @@ const recipes = new Set([
   "sveltekit",
   "nextjs",
   "eleventy",
+  "jekyll",
+  "hugo",
 ]);
 const fixture = "fixture";
-function run(services, recipeId = "", refusal = null) {
+function run(services, recipeId = "", refusal = null, inspectDraft = false) {
   const input = {
     config: { name: fixture, services },
     recipeId,
+    inspectDraft,
     domain: "example.test",
     registry: null,
     operation: "Info",
@@ -39,7 +42,8 @@ function run(services, recipeId = "", refusal = null) {
     return;
   }
   assert.equal(result.stderr.length, 0);
-  return JSON.parse(result.stdout.toString()).plan;
+  const output = JSON.parse(result.stdout.toString());
+  return inspectDraft ? output : output.plan;
 }
 function summary(plan) {
   return {
@@ -47,15 +51,23 @@ function summary(plan) {
     services: plan.services.map(({ config, ...service }) => ({ name: config.name, ...service })),
   };
 }
-for (const [type, key] of [
+for (const [type, key, framework] of [
   ["node:24", "PORT"],
+  ["python:3.12", "UVICORN_PORT", "fastapi"],
+  ["python:3.13", "FLASK_RUN_PORT", "flask"],
   ["postgres", "PGPORT"],
   ["mysql", "MYSQL_TCP_PORT"],
 ]) {
   for (const value of ["42", "bad", "65536", "0", ...(type === "mysql" ? ["33060", null] : [])]) {
     const error = await reference({
       name: fixture,
-      services: { web: { type, ...(value === null ? { port: 33060 } : { environment: { [key]: value } }) } },
+      services: {
+        web: {
+          type,
+          ...(framework ? { framework, appMount: false } : {}),
+          ...(value === null ? { port: 33060 } : { environment: { [key]: value } }),
+        },
+      },
     }).catch((e) => e);
     assert.equal(error._tag, "LandofileValidationError");
     const [detail] = error.issues;
@@ -64,7 +76,9 @@ for (const [type, key] of [
         {
           name: "web",
           reference: type,
-          ...(value === null ? { port: 33060 } : { settings: { environment: [{ key, value }] } }),
+          ...(value === null
+            ? { port: 33060 }
+            : { settings: { framework, disableAppMount: !!framework, environment: [{ key, value }] } }),
         },
       ],
       "",
@@ -82,8 +96,32 @@ let planned = 0;
 let pins = 0;
 for (const id of serviceTypes.keys()) {
   const service = { name: "web", reference: id };
-  if (metadataOnly.has(id.split(":")[0]) && !id.startsWith("node:")) {
-    run([service], "", "Unsupported");
+  const family = id.split(":")[0];
+  if (conditional.has(family) && !id.startsWith("node:")) {
+    run([service], "", family === "python" || id === "node" ? "Unsupported" : "LandofileValidationError");
+    if (id === "node") continue;
+    const image = ["minio", "compose"].includes(family) ? "fixture:1" : undefined;
+    const backend = family === "varnish" ? "db" : undefined;
+    const python = family === "python";
+    const sibling = ["adminer", "phpmyadmin", "varnish"].includes(family);
+    const doc = {
+      name: fixture,
+      services: {
+        web: {
+          type: id,
+          ...(image ? { image } : {}),
+          ...(backend ? { backend } : {}),
+          ...(python ? { appMount: false } : {}),
+        },
+        ...(sibling ? { db: { type: "mariadb" } } : {}),
+      },
+    };
+    const actual = run([
+      { ...service, image, settings: { backend, disableAppMount: python } },
+      ...(sibling ? [{ name: "db", reference: "mariadb" }] : []),
+    ]);
+    assert.deepEqual(summary(actual), await reference(doc), id);
+    planned++;
     continue;
   }
   const extra = id === "lando" ? { image: "fixture:1" } : {};
@@ -112,7 +150,17 @@ for (const id of BUNDLED_RECIPE_SOURCES.keys()) {
 
   const actual = run([], id);
   assert.deepEqual(summary(actual), await reference(doc), id);
-  for (const { config: s } of actual.services) {
+  compareSettings(
+    actual.services.map((s) => s.config),
+    doc,
+  );
+}
+function compareSettings(services, doc) {
+  assert.deepEqual(
+    services.map((s) => s.name),
+    Object.keys(doc.services),
+  );
+  for (const s of services) {
     const ref = doc.services[s.name];
     const opts = s.settings;
     assert.equal(s.reference, ref.type);
@@ -122,20 +170,85 @@ for (const id of BUNDLED_RECIPE_SOURCES.keys()) {
     assert.equal(s.port, ref.port ?? null);
     assert.deepEqual(s.hosts, ref.routes ? ["fixture.example.test"] : []);
     assert.deepEqual(s.command, Array.isArray(ref.command) ? ref.command : []);
-    assert.equal(s.shell, typeof ref.command === "string" ? ref.command : "");
-    assert.deepEqual(opts?.appSteps ?? [], ref.build?.app.map((step) => step.run) ?? []);
+    assert.equal(
+      s.shell,
+      typeof ref.command === "string" ? ref.command.replace("{{ service.port }}", String(ref.port)) : "",
+    );
+    assert.deepEqual(opts?.artifactSteps ?? [], ref.build?.artifact?.map((step) => step.run ?? step) ?? []);
+    assert.deepEqual(opts?.appSteps ?? [], ref.build?.app?.map((step) => step.run ?? step) ?? []);
     assert.deepEqual(
       opts?.environment ?? [],
-      Object.entries(ref.environment ?? {}).map(([key, value]) => ({ key, value })),
+      Object.entries(ref.environment ?? {})
+        .filter(([, v]) => !v.includes("{{"))
+        .map(([key, value]) => ({ key, value })),
     );
-    for (const key of ["webroot", "composer", "via", "backend"])
+    for (const key of ["webroot", "composer", "via", "backend", "framework"])
       assert.equal(opts?.[key] ?? "", ref[key] ?? "");
     assert.equal(opts?.allowOverride ?? false, ref.allowOverride ?? false);
     assert.deepEqual(opts?.uploadDirs ?? [], ref.uploadDirs ?? []);
     assert.equal(opts?.mountTarget ?? "", ref.appMount?.target ?? "");
   }
 }
+const preview = process.argv[3];
+const deferred = new Set([
+  "wordpress",
+  "bedrock",
+  "laravel",
+  "craft",
+  "drupal-cms",
+  "symfony",
+  "backdrop",
+  "node-api",
+  "mean",
+  "rails",
+]);
+for (const id of BUNDLED_RECIPE_SOURCES.keys()) {
+  const result = Bun.spawnSync([preview], { stdin: Buffer.from(JSON.stringify({ recipeId: id })) });
+  assert.equal(result.exitCode, recipes.has(id) ? 0 : 2, id);
+  if (!recipes.has(id) && !deferred.has(id)) {
+    assert.equal(result.stdout.length, 0, id);
+    continue;
+  }
+  // Feed unexpanded options and expressions through the real planner instead
+  // of using the generator's replacement code or its service fixtures.
+  const doc = await rendered(id);
+  if (deferred.has(id)) compareSettings(run([], id, null, true).services, await defaults(id));
+  const plan = await reference(doc, true);
+  const actual = JSON.parse(result.stdout.toString());
+  assert.equal(actual.conclusive, recipes.has(id), id);
+  assert.equal(actual.requirements.length > 0, deferred.has(id), id);
+  assert.equal(actual.primary, plan.primary, id);
+  assert.deepEqual(
+    actual.services,
+    plan.services.map(({ plannedPort, dependsOn, ...s }) => {
+      const authored = doc.services[s.name];
+      return {
+        ...s,
+        port: plannedPort,
+        dependencies: dependsOn,
+        appSteps: authored.build?.app?.length ?? 0,
+        artifactSteps: authored.build?.artifact?.length ?? 0,
+        framework: authored.framework ?? "",
+        disableEndpoints: authored.endpoints?.length === 0,
+      };
+    }),
+    id,
+  );
+}
+for (const type of serviceTypes.keys()) {
+  if (!type.startsWith("python:")) continue;
+  for (const framework of ["django", "fastapi", "flask", "none"]) {
+    const actual = run([{ name: "web", reference: type, settings: { framework, disableAppMount: true } }]);
+    assert.deepEqual(
+      summary(actual),
+      await reference({ name: fixture, services: { web: { type, appMount: false, framework } } }),
+      `${type} ${framework}`,
+    );
+  }
+}
 const stacks = [
+  { ui: { type: "phpmyadmin", depends_on: ["zeta"] }, zeta: { type: "mariadb" }, alpha: { type: "mysql" } },
+  { cache: { type: "varnish:7", backend: "web" }, web: { type: "php:8.3" } },
   {
     web: { type: "php:8.3", depends_on: ["db", "cache"] },
     db: { type: "mysql:8.4" },
@@ -163,5 +276,5 @@ for (const services of stacks) {
   assert.deepEqual(summary(run(input)), await reference({ name: fixture, services }));
 }
 console.log(
-  `Real planner projections passed: ${planned}/${serviceTypes.size} types, ${pins} additional pins, ${recipes.size}/${BUNDLED_RECIPE_SOURCES.size} recipes, ${stacks.length} stacks. All exclusions refused.`,
+  `Real planner projections passed: ${planned}/${serviceTypes.size} types, ${pins} additional pins, ${recipes.size} selectable and ${deferred.size} preview-only of ${BUNDLED_RECIPE_SOURCES.size} recipes, ${stacks.length} stacks. All exclusions refused.`,
 );

@@ -5,14 +5,14 @@ import { BUNDLED_RECIPE_SOURCES } from "../../core/src/recipes/builtin/source-ca
 import { listenerContracts } from "../../plugins/service-lando/src/service-type-facts.ts";
 import { defaults, reference } from "./reference.mjs";
 
-const adapters = {
-  compose: "Compose builds",
-  node: "project version inference",
-  minio: "compatible image or Compose build",
-  adminer: "database discovery",
-  phpmyadmin: "database discovery",
-  python: "generated environment jobs",
-  varnish: "backend configuration",
+// Conditional entries use real minimal fixtures. Never retain synthetic images or siblings.
+const cases = {
+  compose: { image: "fixture:1" },
+  minio: { image: "fixture:1" },
+  python: { appMount: false },
+  adminer: {},
+  phpmyadmin: {},
+  varnish: { backend: "db" },
 };
 const supported = new Set([
   "node-postgres",
@@ -26,6 +26,8 @@ const supported = new Set([
   "joomla",
   "drupal",
   "eleventy",
+  "jekyll",
+  "hugo",
 ]);
 const literal = (value) => {
   assert.equal(typeof value, "string");
@@ -44,20 +46,40 @@ for (const [id, type] of serviceTypes) {
     (key) => `Version { key: ${literal(key)}, artifact: ${literal(type.artifacts[key])} }`,
   );
   if (versions.length) fields.push(`versions: ${vector(versions)}`);
-  if (Object.hasOwn(adapters, family) && (family !== "node" || id === "node"))
-    fields.push(`adapter: ${literal(adapters[family])}`);
+  if (id === "node") fields.push('adapter: "project version inference"');
   else if (id !== "lando") {
     const fixture = async (options) => {
-      const plan = await reference({ name: "fixture", services: { web: { type: id, ...options } } });
-      assert.equal(plan.services.length, 1, id);
+      const sibling = ["adminer", "phpmyadmin", "varnish"].includes(family);
+      const services = {
+        web: { type: id, ...cases[family], ...options },
+        ...(sibling ? { db: { type: "mysql" } } : {}),
+      };
+      const plan = await reference({ name: "fixture", services });
+      assert.deepEqual(
+        plan.services.map((s) => s.name),
+        Object.keys(services),
+        id,
+      );
       const [s] = plan.services;
-      assert.deepEqual(s.dependsOn, [], id);
+      assert.deepEqual(
+        s.dependsOn,
+        ["phpmyadmin", "varnish"].includes(family)
+          ? [
+              {
+                service: "db",
+                condition: family === "varnish" ? "service_healthy" : "service_started",
+                required: true,
+              },
+            ]
+          : [],
+        id,
+      );
       assert(s.artifact && s.typeId, id);
       return s;
     };
     const s = await fixture({});
     if (id !== s.typeId) fields.push(`canonical: ${literal(s.typeId)}`);
-    fields.push(`defaultImage: ${literal(s.artifact)}`);
+    if (!cases[family]?.image) fields.push(`defaultImage: ${literal(s.artifact)}`);
     if (s.plannedPort) fields.push(`defaultPort: .Some(${s.plannedPort})`);
     const listener = listeners[family];
     if (listener?.variables) fields.push(`portVariables: ${vector(listener.variables.map(literal))}`);
@@ -88,12 +110,50 @@ ${rows.join("\n")}
 }
 `;
 
-function service(name, s) {
-  const { type, command, port, depends_on, routes, environment, build, appMount, ...rest } = s;
+// Preserve the location and kind of deferred inputs. Never embed expression
+// values, credentials or dotenv contents in the native catalog.
+const deferred = [
+  "wordpress",
+  "bedrock",
+  "laravel",
+  "craft",
+  "drupal-cms",
+  "symfony",
+  "backdrop",
+  "mean",
+  "node-api",
+  "rails",
+];
+function service(name, s, needs) {
+  function requireInput(field, adapter) {
+    needs.push(
+      `Requirement { service: ${literal(name)}, field: ${literal(field)}, adapter: ${literal(adapter)} }`,
+    );
+  }
+  const {
+    type,
+    command,
+    port,
+    depends_on,
+    routes,
+    environment,
+    build,
+    appMount,
+    dotenv,
+    creds,
+    endpoints,
+    ...rest
+  } = s;
+  if (dotenv) requireInput("dotenv", "dotenv");
+  if (creds) requireInput("creds", "credentials");
+  if (endpoints) assert.deepEqual(endpoints, []);
   const fields = [`name: ${literal(name)}`, `reference: ${literal(type)}`];
+  if (endpoints) fields.push("disableEndpoints: true");
   if (command !== undefined)
     fields.push(
-      Array.isArray(command) ? `command: ${vector(command.map(literal))}` : `shell: ${literal(command)}`,
+      Array.isArray(command)
+        ? `command: ${vector(command.map(literal))}`
+        : `shell: ${literal(port ? command.replace("{{ service.port }}", String(port)) : command)}`,
     );
   if (port !== undefined) {
     assert(Number.isInteger(port));
@@ -112,26 +172,41 @@ function service(name, s) {
     assert.deepEqual(Object.keys(appMount), ["target"]);
     options.push(`mountTarget: ${literal(appMount.target)}`);
   }
-  if (environment)
-    options.push(
-      `environment: ${vector(Object.entries(environment).map(([key, value]) => `Variable { key: ${literal(key)}, value: ${literal(value)} }`))}`,
-    );
-  if (build) {
-    assert.deepEqual(Object.keys(build), ["app"]);
-    options.push(
-      `appSteps: ${vector(
-        build.app.map((step) => {
-          assert.deepEqual(Object.keys(step), ["run"]);
-          assert(!step.run.includes("{{"));
-          return JSON.stringify(step.run).replaceAll("$", () => "$$");
-        }),
-      )}`,
-    );
+  if (environment) {
+    const variables = [];
+    for (const [key, value] of Object.entries(environment)) {
+      if (value.includes("{{")) {
+        requireInput(
+          `environment.${key}`,
+          value.includes(".creds.")
+            ? "credentials"
+            : value.includes(".connectionUrl")
+              ? "connection"
+              : value.includes("service.url")
+                ? "route"
+                : "expression",
+        );
+      } else variables.push(`Variable { key: ${literal(key)}, value: ${literal(value)} }`);
+    }
+    if (variables.length) options.push(`environment: ${vector(variables)}`);
+  }
+  for (const [phase, steps] of Object.entries(build ?? {})) {
+    assert(["app", "artifact"].includes(phase));
+    const commands = steps.map((step) => {
+      const run = typeof step === "string" ? step : step.run;
+      if (typeof step !== "string") {
+        assert.deepEqual(Object.keys(step), step.user ? ["run", "user"] : ["run"]);
+        if (step.user) requireInput(`build.${phase}.user`, "build user");
+      }
+      assert(typeof run === "string" && !run.includes("{{"));
+      return JSON.stringify(run).replaceAll("$", () => "$$");
+    });
+    options.push(`${phase}Steps: ${vector(commands)}`);
   }
   for (const [key, value] of Object.entries(rest)) {
     if (["image", "volumes", "ports"].includes(key))
       fields.push(`${key}: ${Array.isArray(value) ? vector(value.map(literal)) : literal(value)}`);
-    else if (["webroot", "composer", "via", "backend"].includes(key))
+    else if (["webroot", "composer", "via", "backend", "framework"].includes(key))
       options.push(`${key}: ${literal(value)}`);
     else if (key === "uploadDirs") options.push(`uploadDirs: ${vector(value.map(literal))}`);
     else if (key === "allowOverride" && value === true) options.push("allowOverride: true");
@@ -143,15 +218,18 @@ function service(name, s) {
 
 const recipes = [];
 const ids = [...BUNDLED_RECIPE_SOURCES.keys()];
-for (const id of supported) {
+for (const id of [...supported, ...deferred]) {
   assert(ids.includes(id));
   const config = await defaults(id);
   const names = Object.keys(config.services);
-  recipes.push(`        ${literal(id)} => Config {
-            name: name.clone(), primary: ${literal(config.primary ?? "")},
-            services: [
-${names.map((name) => service(name, config.services[name])).join("\n")}
-            ],
+  const needs = [];
+  const entries = names.map((key) => service(key, config.services[key], needs));
+  assert.equal(needs.length === 0, supported.has(id), id);
+  recipes.push(`        ${literal(id)} => RecipeDraft {
+            config: Config { name: name.clone(), primary: ${literal(config.primary ?? "")}, services: [
+${entries.join("\n")}
+            ] },
+            requirements: ${vector(needs)},
         },`);
 }
 const recipeSource =
@@ -160,9 +238,12 @@ const recipeSource =
 
 pub fn staticRecipeIds() -> Vec<str> { ${vector([...supported].map(literal))} }
 
-pub fn recipe(id: str, name: str, domain: str) -> Config fails { Issue } {
+fn recipeDraft(id: str, name: str, domain: str) -> RecipeDraft fails { Issue } {
     match id {
 ${recipes.join("\n")}
+        "django" | "fastapi" => fail unsupported("recipe", "Plan the generated Python environment job first."),
+        "drupal-contrib" | "wordpress-plugin" => fail unsupported("recipe", "Resolve site storage, launcher and healthcheck settings first."),
+        "node-ts" => fail unsupported("recipe", "Resolve host environment bindings first."),
         _ => {
             if recipeIds().contains(id) {
                 fail unsupported("recipe", "Expand dynamic recipe settings, jobs and expressions before planning.")
@@ -182,4 +263,6 @@ for (const [file, content] of [
   else if ((await Bun.file(path).text()) !== content)
     throw Error(`Stale ${file}. Run bun generate.mjs --write`);
 }
-console.log(`${rows.length} service IDs, ${recipes.length}/${ids.length} static recipes`);
+console.log(
+  `${rows.length} service IDs, ${supported.size}/${ids.length} static recipes, ${deferred.length} deferred`,
+);

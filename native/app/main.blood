@@ -2,48 +2,30 @@ namespace app
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
-struct Request {
-    config: Config,
+struct Preview {
     recipeId: str,
-    domain: str,
-    registry: Option<Vec<ServiceType>>,
-    operation: Operation,
-    requested: Vec<str>,
 }
 
-@derive(std.Json)
-@std.Json(deny_unknown_fields)
-struct Response {
-    plan: Plan,
-    selected: Vec<str>,
-}
-
-fn evaluate(input: str) -> str fails { std.json.Bad, Issue, SelectionError } {
-    let request = std.json.decode<Request>(input)?
-    if !request.recipeId.is_empty() && (!request.config.services.is_empty() || !request.config.primary.is_empty()) {
-        fail unsupported("recipe overrides", "Expand the recipe before supplying overrides.")
-    }
-    let config = if request.recipeId.is_empty() { request.config.clone() }
-        else { recipe(request.recipeId, request.config.name, request.domain)? }
-    let registry = request.registry ?? builtins()
-    let result = plan(config, registry)?
-    let selected = select(result, request.operation, request.requested)?
-    std.json.encode(Response { plan: result, selected })
-}
-
+// The strict path deliberately emits no private values, names or input text.
+// Only the separate bundled-default preview can return a service projection.
 pub fn main() -> u8 needs { std.sys.Stdio } {
     try {
         let input = std.sys.Stdio.read_all_bytes(1048576)?.to_str()?
-        std.sys.Stdio.write_out(evaluate(input)?)?
+        let preview = try std.json.decode<Preview>(input)
+        if preview is .Ok(query) {
+            checkDocument(input)?
+            let view = inspectRecipe(query.recipeId)?
+            std.sys.Stdio.write_out(std.json.encode(view))?
+            return if view.conclusive { 0u8 } else { 2u8 }
+        }
+        let state = fromStrict(input)?
+        let targets = state.targets(.Info, [])?
+        std.sys.Stdio.write_out("{\"conclusive\":true,\"services\":${targets.len()}}")?
         0u8
     } catch {
-        Issue { tag, path, message, remediation } => {
-            std.sys.Stdio.eprintln(std.json.encode(Issue { tag, path, message, remediation }))
-            1u8
-        },
-        SelectionError { service, message, remediation, requested, available, .. } => {
-            std.sys.Stdio.eprintln(std.json.encode(SelectionError { service, message, remediation, requested, available }))
-            1u8
+        Issue { tag, .. } => {
+            std.sys.Stdio.eprintln(std.json.encode(tag))
+            if tag == "Unsupported" { 2u8 } else { 1u8 }
         },
         _ => {
             std.sys.Stdio.eprintln("Invalid app request")

@@ -126,3 +126,34 @@ test "constructed nginx plans cannot omit the backend edge" {
     broken.services[2].dependsOn.clear()
     expectPlanIssue(broken, .Rebuild, ["web"], "services.web.depends_on", "Missing nginx backend")
 }
+
+test "strict desired state preserves order and infers database dependencies" {
+    let state = fromStrict("{\"name\":\"demo\",\"services\":{\"ui\":{\"type\":\"phpmyadmin\"},\"db\":{\"type\":\"mysql\"}}}")?
+    assert std.text.join(state.targets(.Info, [])?, ",") == "ui,db"
+    assert std.text.join(state.targets(.Rebuild, ["ui"])?, ",") == "db,ui"
+}
+
+test "recipe previews with requirements never produce a desired state" {
+    let view = inspectRecipe("laravel")?
+    assert !view.conclusive
+    assert !view.requirements.is_empty()
+    let result = try fromRecipe("laravel", "demo", "example.test")
+    let .Err(issue) = result else { assert false; return }
+    assert issue.tag == "Unsupported"
+}
+
+test "Varnish contributions require a healthy backend" {
+    let config = Config { name: "demo", services: [
+        Service { name: "cache", reference: "varnish", settings: .Some(Settings { backend: "web" }) },
+        Service { name: "web", reference: "mariadb" },
+    ] }
+    let result = plan(config, builtins())?
+    assert result.services[0].dependsOn[0].condition == "service_healthy"
+    assert std.text.join(select(result, .Rebuild, ["cache"])?, ",") == "web,cache"
+}
+
+test "absent optional dependencies still need resolved service names" {
+    let web = fixtureService("web", [Dependency { service: "{{ app.name }}", required: false }])
+    let broken = Plan { name: "demo", primary: "web", services: [web] }
+    expectPlanIssue(broken, .Info, [], "depends_on", "Unsupported")
+}

@@ -18,6 +18,9 @@ pub struct Variable {
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
 pub struct Settings {
+    pub disableAppMount: bool = false,
+    pub framework: str = "",
+    pub artifactSteps: Vec<str> = [],
     pub environment: Vec<Variable> = [],
     pub appSteps: Vec<str> = [],
     pub webroot: str = "",
@@ -32,6 +35,7 @@ pub struct Settings {
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
 pub struct Service {
+    pub disableEndpoints: bool = false,
     pub settings: Option<Settings> = .None,
     pub name: str,
     pub reference: str,

@@ -19,7 +19,7 @@ import { compileTestLandofile } from "../../plugins/service-lando/test/support/c
 const repositoryRoot = resolve(import.meta.dir, "../..");
 const encoder = await lando4.configTranslators.get("lando4")();
 
-export async function defaults(id) {
+export async function rendered(id) {
   const text = await Effect.runPromise(
     renderRecipeFixture({
       specPath: "recipe-fixture.yml",
@@ -31,6 +31,16 @@ export async function defaults(id) {
   const doc = await Effect.runPromise(
     parseLandofile({ file: ".lando.yml", cwd: repositoryRoot, content: text }),
   );
+  return {
+    name: "fixture",
+    recipe: doc.recipe,
+    ...(doc.primary ? { primary: doc.primary } : {}),
+    services: doc.services ?? {},
+  };
+}
+
+export async function defaults(id) {
+  const doc = await rendered(id);
   // Only literal recipe options. Leave app/domain interpolation to Blood.
   const services = JSON.parse(JSON.stringify(doc.services ?? {}), (_, value) =>
     typeof value === "string"
@@ -45,7 +55,7 @@ export async function defaults(id) {
   return { name: "fixture", ...(doc.primary ? { primary: doc.primary } : {}), services };
 }
 
-export async function reference(config) {
+export async function reference(config, includeMounts = false) {
   const cwd = process.cwd();
   const root = mkdtempSync(join(tmpdir(), "lando-static-"));
   try {
@@ -73,6 +83,9 @@ export async function reference(config) {
       services: Object.values(plan.services).map((s) => {
         const probe = effectiveReadiness(s);
         return {
+          ...(includeMounts
+            ? { mounts: s.mounts.map((m) => ({ kind: m.type, target: m.target, readOnly: m.readOnly })) }
+            : {}),
           name: s.name,
           typeId: s.serviceTypeId,
           artifact: s.artifact.ref,

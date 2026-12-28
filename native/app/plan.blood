@@ -100,6 +100,7 @@ pub fn plan(config: Config, registry: Vec<ServiceType>) -> Plan fails { Issue } 
     let primary = elect(config.primary, names)?
     let services = Vec.new<PlannedService>()
     for s in config.services { services.push(resolve(s, registry)?) }
+    wireDatabases(mut services)
     validate(services, names)?
     Plan { name: config.name.clone(), primary, services }
 }
