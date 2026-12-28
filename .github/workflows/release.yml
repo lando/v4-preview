@@ -19,9 +19,10 @@ jobs:
     if: github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     env:
-      RELEASE_TAG: v4.0.0-dev.${{ github.run_number }}
+      # ci stamps its run number on the binaries, so the release and `lando --version` agree.
+      RELEASE_TAG: v4.0.0-dev.${{ github.event.workflow_run.run_number }}
     concurrency:
-      group: dev-prerelease-${{ github.run_number }}
+      group: dev-prerelease-${{ github.event.workflow_run.run_number }}
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -112,9 +113,8 @@ jobs:
           export LANDO_INSTALL_SKIP_SETUP=1 LANDO_INSTALL_NONINTERACTIVE=1
           mkdir -p "$TMPDIR"
 
-          # The CI binaries already carry a version stamp independent of the release tag.
           version="$(./dist/lando-linux-x64 --version)"
-          test -n "$version"
+          test "v$version" = "$RELEASE_TAG"
           base_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG"
           bun scripts/render-installers.ts "$version" dist "$base_url" dist
           export LANDO_INSTALL_BASE_URL="file://$PWD/dist"
@@ -140,7 +140,7 @@ jobs:
             echo "Release $RELEASE_TAG already exists; inspect it before rerunning." >&2
             exit 1
           fi
-          release_id=$(gh api --method POST repos/{owner}/{repo}/releases -f tag_name="$RELEASE_TAG" -F draft=true -F prerelease=true -f target_commitish="${{ github.event.workflow_run.head_sha }}" -f name="Lando v4 dev ${{ github.run_number }}" -f body="$(cat dist/release-notes.md)" --jq .id)
+          release_id=$(gh api --method POST repos/{owner}/{repo}/releases -f tag_name="$RELEASE_TAG" -F draft=true -F prerelease=true -f target_commitish="${{ github.event.workflow_run.head_sha }}" -f name="Lando v4 dev ${{ github.event.workflow_run.run_number }}" -f body="$(cat dist/release-notes.md)" --jq .id)
           case "$release_id" in
             ''|*[!0-9]*) echo "Release creation returned no usable ID; preserve any created draft for inspection." >&2; exit 1 ;;
           esac
