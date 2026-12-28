@@ -4,6 +4,7 @@ from collections import Counter
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -50,7 +51,9 @@ def description(row, fmt, reference, *, eligible=True, files=(), name="synthetic
             path.parent.mkdir(exist_ok=True, parents=True)
             path.write_text(content)
         if link:
-            (cwd / link).symlink_to(root / "home")
+            target = cwd / link
+            target.parent.mkdir(exist_ok=True, parents=True)
+            target.symlink_to(root / "home")
 
         def snapshot():
             return {p: p.lstat().st_ctime_ns for p in [root, *root.rglob("*")]}
@@ -85,7 +88,7 @@ def description(row, fmt, reference, *, eligible=True, files=(), name="synthetic
     require(preview["conflicts"] == conflicts and preview["skippedScaffold"] == skipped,
             f"Bad conflicts or skipped files: {args}")
     data = preview["landofile"].encode()
-    app_name = name.replace(" ", "-")
+    app_name = re.sub("[^a-z0-9]+", "-", name.lower()).strip("-")
     require(f"\nname: {app_name}\n".encode() in data and preview["outputs"][0] == {
         "destination": ".lando.yml", "mode": 420, "digest": "sha256:" + hashlib.sha256(data).hexdigest(),
         "bytes": len(data)}, f"Invalid Landofile output: {args}")
@@ -123,10 +126,23 @@ def descriptions(rows, reference):
     for recipe in ("node-postgres", "hugo", "eleventy"):
         if recipe in eligible:
             description(rows[recipe], "json", reference, name="second-project")
-    if "hugo" in eligible:
-        for file in ("hugo.toml", "layouts/home.html"):
-            description(rows["hugo"], "json", reference, files=(file,))
-        description(rows["hugo"], "json", None, eligible=False, link="layouts")
+    # Exercise name expansion in both the Landofile and a second output.
+    for name in ("...Alpha", "Beta...", " ---MiXed--- ", "...MiXed_-.  words___", "yes-no", "a" * 40):
+        description(rows["node-postgres"], "json", reference, name=name)
+    # The reference quotes implicit YAML scalars and rewrites numeric slugs.
+    # Until the same encoding is supported, never emit a different digest.
+    for name in ("TRUE", "...False--", "null", "OFF", "On", "Yes", "no", "Y", "N",
+                 "00123", "1e3", "2025-12-31", "...", "a" * 41):
+        description(empty, "json", reference, eligible=False, name=name)
+    hugo = rows["hugo"]
+    for files in [("hugo.toml",), ("layouts/home.html",), ("archetypes/default.md",),
+                  ("content/_index.md",), ("layouts/list.html", "layouts/baseof.html"),
+                  ("layouts/unrelated.html",), (".lando.yml", "layouts/single.html")]:
+        description(hugo, "json", reference, files=files)
+    for link in ("layouts", "content", "layouts/home.html", "archetypes/default.md"):
+        description(hugo, "json", None, eligible=False, link=link)
+    description(hugo, "json", None, eligible=False, files=("layouts",))
+    description(hugo, "json", None, eligible=False, files=("hugo.toml",), link="content")
     print("Checked regular Landofile conflict, applicable scaffold skips and unsafe input refusals")
 
 
