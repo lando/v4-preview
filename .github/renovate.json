@@ -100,6 +100,13 @@
       "groupName": "Guide npm packages"
     },
     {
+      "description": "No scenario runs these scaffolders, so guide lint rejects a bump until its page has one.",
+      "matchDepTypes": ["guide-npm"],
+      "matchPackageNames": ["create-astro", "sv"],
+      "groupName": null,
+      "dependencyDashboardApproval": true
+    },
+    {
       "description": "Do not update stand-in packages used to demonstrate tooling behavior.",
       "matchDepTypes": ["guide-npm"],
       "matchPackageNames": ["is-number"],
