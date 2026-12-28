@@ -7,11 +7,15 @@ from pathlib import Path
 import platform
 import shutil
 import struct
+import sys
 import subprocess
 import tarfile
 import tempfile
 import urllib.request
 import zipfile
+
+if sys.version_info < (3, 12):
+    raise SystemExit("Python 3.12+ required for Path.is_junction()")
 
 HERE = Path(__file__).resolve().parent
 VERSION = "0.0.26"

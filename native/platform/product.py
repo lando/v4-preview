@@ -24,9 +24,10 @@ VERSION_HELP = (
 )
 
 
-def prepare(root):
+def prepare(root, *, revision=None):
     repo = HERE.parents[1]
-    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+    if revision is None:
+        revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
     print(f"Integrated CLI source {revision}")
     data = subprocess.check_output(["git", "archive", revision, ".bun-version", "native"], cwd=repo)
     with tarfile.open(fileobj=io.BytesIO(data)) as archive:

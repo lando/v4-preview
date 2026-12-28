@@ -23,11 +23,14 @@ BUILDERS = {"darwin-x64": "darwin-arm64", "windows-arm64": "windows-x64"}
 
 def revision():
     repo = HERE.parents[1]
-    changed = subprocess.check_output(["git", "status", "--porcelain", "--", "native/platform",
-                                       "paths/src/paths-platform.ts"], cwd=repo)
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+    changed = subprocess.check_output(
+        ["git", "status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=none"],
+        cwd=repo,
+    )
     if changed:
-        raise SystemExit("Use a clean checkout of the qualification code and path oracle")
-    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+        raise SystemExit("Handoff requires a clean checkout")
+    return commit
 
 
 def binaries(root, target):
@@ -61,17 +64,18 @@ def produce(root, target):
     if host() != BUILDERS[target]:
         raise SystemExit(f"Build {target} on {BUILDERS[target]}")
     commit = revision()
-    build_pair(root, target)
+    build_pair(root, target, commit)
+    digest = fingerprint(root, target, commit)
     if revision() != commit:
         raise SystemExit("Source changed during build")
-    print("Cross-built only", target, commit, "SHA-256", fingerprint(root, target, commit))
+    print("Cross-built only", target, commit, "SHA-256", digest)
 
 
-def build_pair(root, target):
+def build_pair(root, target, commit):
     root.mkdir()
     with tempfile.TemporaryDirectory(prefix="cross build ") as tmp:
         stage = Path(tmp).resolve()
-        workspace = product.prepare(stage / "source")
+        workspace = product.prepare(stage / "source", revision=commit)
         cache = stage / "verified packages"
         product.fetch_yaml(workspace, cache)
         probe = stage / "probe"
@@ -104,12 +108,13 @@ def consume(root, target, expected, *, execute):
     commit = revision()
     if fingerprint(root, target, commit) != expected:
         raise SystemExit("Handoff SHA-256 mismatch")
+    if execute:
+        require_native(target)
+        print("Execution host", platform.platform(), platform.machine())
+        run_installed(root, target, commit, expected)
+    if revision() != commit:
+        raise SystemExit("Source changed during handoff")
     print("Verified handoff", target, commit, expected)
-    if not execute:
-        return
-    require_native(target)
-    print("Execution host", platform.platform(), platform.machine())
-    run_installed(root, target, commit, expected)
 
 
 def run_installed(root, target, commit, expected):

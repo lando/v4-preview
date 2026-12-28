@@ -202,7 +202,11 @@ cached Node 24 oracle, then perform the integrated checks above. Run
 ### Local cross-build handoff
 
 `ci/handoff.py` operates on trusted local directories only. Use the same
-clean checkout at both ends. Run the builder on Apple Silicon for
+clean checkout at both ends with Python 3.12+ for `Path.is_junction()`.
+The driver checks repository-wide status and HEAD before and after each
+operation. Staged, unstaged and nonignored untracked changes fail the
+check. The probe and CLI build from a Git archive of the captured commit.
+Run the builder on Apple Silicon for
 `darwin-x64` or Windows x64 for `windows-arm64` using the pinned toolchain
 and target SDK. For Windows select the ARM64 libraries in the x64 developer
 environment. Give the builder a new output directory outside the checkout.

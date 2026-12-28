@@ -15,6 +15,38 @@ def link(*args):
     subprocess.run(args, check=True)
 
 
+class RevisionTests(unittest.TestCase):
+    def test_dirty_native_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            source = repo / "native/cli/main.blood"
+            source.parent.mkdir(parents=True)
+            source.write_text("tracked")
+            git = ["git", "-C", repo, "-c", "core.hooksPath=" + os.devnull]
+            link(*git, "init", "--quiet")
+            link(*git, "add", "native")
+            link(*git, "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+                 "commit", "--quiet", "--no-gpg-sign", "-m", "fixture")
+            with patch.object(handoff, "HERE", repo / "native/platform"):
+                handoff.revision()
+                source.write_text("unstaged")
+                with self.assertRaisesRegex(SystemExit, "clean checkout"):
+                    handoff.revision()
+                link(*git, "add", "native")
+                with self.assertRaisesRegex(SystemExit, "clean checkout"):
+                    handoff.revision()
+                # Restoring the working bytes must not conceal a dirty index.
+                source.write_text("tracked")
+                with self.assertRaisesRegex(SystemExit, "clean checkout"):
+                    handoff.revision()
+
+    def test_changed_head_during_verification(self):
+        with patch.object(handoff, "revision", side_effect=["a" * 40, "b" * 40]), \
+                patch.object(handoff, "fingerprint", return_value="digest"), \
+                self.assertRaisesRegex(SystemExit, "Source changed"):
+            handoff.consume(Path("fixture"), "darwin-x64", "digest", execute=False)
+
+
 class HandoffTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -54,7 +86,7 @@ class HandoffTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "handoff"
             commit = handoff.revision()
-            handoff.build_pair(root, target)
+            handoff.build_pair(root, target, commit)
             digest = handoff.fingerprint(root, target, commit)
             for binary in handoff.binaries(root, target):
                 binary.chmod(0o644)
