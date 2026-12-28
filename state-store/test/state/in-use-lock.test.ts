@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, symlink } from "node:fs/promises";
+import { chmod, mkdir, stat, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { holdExclusiveLandoUse, withLandoInUse } from "../../src/in-use-lock";
@@ -72,6 +72,33 @@ test("root retirement does not race an opener on the retiring sentinel", async (
     await removeDir(root);
   }
 });
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "root retirement preserves the finished result when the parent denies removal",
+  async () => {
+    const parent = await tempLockDir();
+    try {
+      const root = join(parent, "data");
+      const { mode } = await stat(parent);
+      try {
+        const result = await runWithScope(
+          Effect.gen(function* () {
+            const lock = yield* holdExclusiveLandoUse(root);
+            yield* Effect.promise(() => chmod(parent, 0o500));
+            lock.retireDataRoot();
+            return "finished";
+          }),
+        );
+        expect(result).toBe("finished");
+        expect(existsSync(root)).toBe(true);
+      } finally {
+        await chmod(parent, mode & 0o777);
+      }
+    } finally {
+      await removeDir(parent);
+    }
+  },
+);
 
 test("uninstall does not follow a data root that is a directory link", async () => {
   const fixture = await tempLockDir();

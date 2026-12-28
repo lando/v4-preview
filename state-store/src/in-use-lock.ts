@@ -84,8 +84,11 @@ const retireRoot = async (root: string, sentinel: string, through: string | null
     try {
       await rmdir(directory);
     } catch (cause) {
-      if (isErrnoCode(cause, "ENOTEMPTY") || isErrnoCode(cause, "ENOTDIR")) return;
-      if (!isErrnoCode(cause, "ENOENT")) throw cause;
+      if (!isErrnoCode(cause, "ENOENT")) {
+        // Filesystem failures here leave, at most, the directories already emptied by purge.
+        if (cause instanceof Error && "code" in cause) return;
+        throw cause;
+      }
     }
     const parent = dirname(directory);
     if (parent === directory || !isPathWithin(through, parent)) return;
