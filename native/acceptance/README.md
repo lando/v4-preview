@@ -120,6 +120,46 @@ digests and symlink targets. The gate still compares exact app trees and
 streams. Reported harness hashes identify driver source
 files. Record the build revision, toolchain and helper origin with the report.
 
+### Supplemental lint host regressions
+
+Use the same pinned source, reference and staged binary as above. Choose
+a new output directory for each profile. For the generic Linux x64 package
+add `--candidate-entry lando-linux-x64`.
+
+```bash
+python3 -B "$harness/lint_hosts.py" "$lab/source" "$lab/reference" "$stage" "$lab/lint-hosts"
+```
+
+These 39 probes have **no effect on the 424 functional cases**, grouped
+contracts, marker probes, timing or release verdict. They use isolated
+synthetic environment variables only. Each side receives the same paths
+in a fresh fixture. Exact comparison covers exit, stdout and stderr. A
+snapshot checks that neither side modified the fixture, including the home,
+cache and plugin roots. The report records stream digests and saves the
+bytes in `streams/`.
+
+- **27 parity cases** require exact lint results. The six original guide
+  projections run with and without `TERM=xterm`. A minimal demo checks
+  the baseline, TERM, PWD and USER individually and together, each of the
+  four Lando roots as an existing empty directory, all four together and
+  the combination with all three environment variables. Empty roots are
+  created in the disposable fixture and verified canonical and empty
+  before invocation. Four additional positive cases use the Node app in the
+  same host environments as the policy controls with no overrides. A
+  refusal still fails this group.
+- **12 policy controls** use a Node app under the baseline, TERM alone,
+  an empty cache root and the combined setting. Each tests an invalid
+  router port, malformed disabled-plugin setting and valid setting disabling
+  the Node service plugin. The reference must return the relevant config
+  error or a service violation respectively. Exact matches and explicit
+  safe refusals are counted separately. Only an unchanged fixture, exit 2,
+  empty stderr and the exact native unsupported JSON qualify as a safe
+  refusal. Reporting valid on these fixtures fails the policy check.
+
+A zero exit requires all 27 parity matches, all 12 policy controls handled
+safely, intact stages, correct Blood notices and unchanged harness sources.
+A successful policy check alone grants no parity credit.
+
 ### Provider evidence
 
 ```bash
