@@ -18,6 +18,7 @@ if [ "$1" = verify ]; then
     blood --frozen lint discovery
     blood --frozen test discovery
     blood --frozen build discovery.main --release -o "$2"
+    blood --frozen build discovery.fixture.main --release -o "$2-fixture"
 else
     blood --frozen "$@"
 fi

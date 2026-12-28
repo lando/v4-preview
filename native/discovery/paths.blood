@@ -1,6 +1,20 @@
 namespace discovery
 
-pub struct Roots { cache: str, data: str, conf: str }
+// Trusted host input for one invocation. Never sourced from an app or cache.
+pub struct Installation {
+    environment_names: Vec<str>,
+    system_plugin_root: str,
+    complete: bool = false
+}
+
+pub struct Roots {
+    cache: str, data: str, conf: str,
+    installation: Option<Installation> = .None
+}
+
+pub fn with_installation(paths: Roots, host: Installation) -> Roots {
+    Roots { installation: .Some(host.clone()), ..paths.clone() }
+}
 
 priv fn variable(name: str, fallback: str) -> str needs { std.sys.Env } {
     let value = std.sys.Env.var(name) ?? ""

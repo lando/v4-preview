@@ -209,10 +209,14 @@ priv fn project_static(c: config.Config, deps: Dependencies) -> Manifest fails {
     m
 }
 
+priv fn static_dependencies() -> Dependencies {
+    Dependencies { profile: "static-2", files: [".lando/scripts", ".lando/plugins", "package.json", ".yarnrc.yml"] }
+}
+
 pub fn refresh_static(paths: Roots, cwd: str, version: str) -> Manifest
-    needs { std.sys.Fs, std.sys.Env } fails { Unsupported, std.sys.IoError, config.Diagnostic } {
+    needs { std.sys.Fs } fails { Unsupported, std.sys.IoError, config.Diagnostic } {
     let .Some(root) = find_app(cwd, paths.data)? else { fail Unsupported { reason: "No app found." } }
-    let deps = Dependencies { profile: "static-1", files: [".lando/scripts", ".lando/plugins", "package.json", ".yarnrc.yml"] }
+    let deps = static_dependencies()
     let captured = Capture { compiling: true }
     let before = observe(paths, root, deps, mut captured)?
     require_static(!before.is_empty(), "Unsupported source or dependency.")?
@@ -222,22 +226,30 @@ pub fn refresh_static(paths: Roots, cwd: str, version: str) -> Manifest
     manifest
 }
 
-priv fn system_plugins() -> str needs { std.sys.Env } {
-    std.path.join(variable("LANDO_SYSTEM_PLUGIN_ROOT", "/usr/local/share/lando"), "plugins")
-}
-
-// Until the host supplies merged installation/plugin discovery, only
-// compile when no extra source can alter the bundled command surface.
-priv fn bundled_only(paths: Roots) -> bool needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+// Only the host can attest completeness. Unknown overrides may change
+// command ownership, so an unsupported observation also blocks cache reads.
+priv fn system_plugins(paths: Roots) -> Option<str> {
+    let .Some(host) = paths.installation else { return .None }
+    for root in [paths.cache.clone(), paths.data.clone(), paths.conf.clone()] {
+        if !root.starts_with("/") || root.contains("\0") { return .None }
+    }
+    if !host.complete || !host.system_plugin_root.starts_with("/") || host.system_plugin_root.contains("\0") {
+        return .None
+    }
     let allowed: Vec<str> = ["LANDO_USER_CONF_ROOT", "LANDO_USER_DATA_ROOT", "LANDO_USER_CACHE_ROOT",
         "LANDO_SYSTEM_PLUGIN_ROOT", "LANDO_CONFIG__USER_CONF_ROOT", "LANDO_CONFIG__USER_DATA_ROOT",
         "LANDO_CONFIG__USER_CACHE_ROOT"]
-    for entry in std.sys.Env.vars_bytes() {
-        let .Ok(key) = try entry.key.to_str() else { return false }
-        if key.starts_with("LANDO_") && !allowed.contains(key) { return false }
+    let seen = Set.new<str>()
+    for key in host.environment_names {
+        if key.is_empty() || key.contains("=") || !safe_text(key) || !seen.insert(key.clone()) { return .None }
+        if key.starts_with("LANDO_") && !allowed.contains(key) { return .None }
     }
+    .Some(std.path.join(host.system_plugin_root, "plugins"))
+}
+
+priv fn bundled_only(paths: Roots, system: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     for path in ["${paths.conf}/config.yml", "${paths.conf}/config.d", "${paths.conf}/global.config.yml",
-        "${paths.data}/plugins", system_plugins()] {
+        "${paths.data}/plugins", system.clone()] {
         match try std.sys.Fs.stat(path) {
             .Err(e) => { if !(e.kind is .NotFound) { fail e } },
             .Ok(_) => return false,

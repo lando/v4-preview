@@ -63,9 +63,8 @@ priv fn identity_valid(bytes: [u8]) -> bool fails { std.json.Bad } {
     version == 1 || version == 2
 }
 
-// The compiler supplies relative include, script and project inputs (including
-// optional files that were absent). Reject noncanonical or symlinked parents.
-pub fn snapshot(paths: Roots, root: str, deps: Dependencies) -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+// An empty snapshot means the host or source observations were insufficient.
+pub fn snapshot(paths: Roots, root: str, deps: Dependencies) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let capture = Capture {}
     observe(paths, root, deps, mut capture)?
 }
@@ -76,14 +75,12 @@ priv struct Layer { path: str, name: str, text: str }
 priv struct Capture { compiling: bool = false, sources: Vec<Layer> = [] }
 
 priv fn observe(paths: Roots, root: str, deps: Dependencies, mut capture: Capture) -> str
-    needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
-    if deps.files.len() > 256 || deps.environment.len() > 256 { return "" }
-    let state: Vec<str> = [root.clone(), paths.cache.clone(), paths.data.clone(), std.json.encode(deps)]
-    if !deps.profile.is_empty() {
-        if deps.profile != "static-1" || !bundled_only(paths)? { return "" }
-        state.push(paths.conf.clone())
-        state.push(system_plugins())
-    }
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !static_inputs(deps) { return "" }
+    let .Some(system) = system_plugins(paths) else { return "" }
+    if !bundled_only(paths, system)? { return "" }
+    let state: Vec<str> = [root.clone(), paths.cache.clone(), paths.data.clone(),
+        std.json.encode(deps), paths.conf.clone(), system]
     let yaml = false
     let found = false
     for name in layers() {
@@ -144,10 +141,6 @@ priv fn observe(paths: Roots, root: str, deps: Dependencies, mut capture: Captur
         if capture.compiling && file_stamp != "-" { return "" }
         state.push(file_stamp)
     }
-    for key in deps.environment {
-        if key.is_empty() || key.contains("\0") || key.contains("=") { return "" }
-        state.push(match std.sys.Env.var(key) { .Some(v) => "+$v", .None => "-" })
-    }
     digest(std.json.encode(state))
 }
 
@@ -164,8 +157,8 @@ priv fn proof_for(version: str, manifest: Manifest, stamp_value: str) -> str {
 
 // Publish only if all observed inputs still match the compiler's preflight.
 pub fn publish(paths: Roots, root: str, version: str, manifest: Manifest, before: str) -> bool
-    needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
-    if before.is_empty() || version.is_empty() || !valid(manifest) { return false }
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !static_inputs(manifest.dependencies) || before.is_empty() || version.is_empty() || !valid(manifest) { return false }
     if snapshot(paths, root, manifest.dependencies)? != before { return false }
     let ordered = manifest.clone()
     ordered.services.sort()
@@ -209,8 +202,14 @@ priv fn valid(m: Manifest) -> bool {
     true
 }
 
+// A cache cannot select which filesystem or environment inputs we observe.
+priv fn static_inputs(deps: Dependencies) -> bool {
+    let expected = static_dependencies()
+    deps.profile == expected.profile && deps.files == expected.files && deps.environment.is_empty()
+}
+
 priv fn read_index(paths: Roots, root: str, version: str) -> Index
-    needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let dir = index_dir(paths, root)
     let bytes = std.sys.Fs.read_regular_bounded_nofollow("$dir/commands.v1.json", 1048576)?
     let record = std.json.decode<Record>(bytes.to_str()?)?
@@ -219,6 +218,7 @@ priv fn read_index(paths: Roots, root: str, version: str) -> Index
     if record.version != version || record.root != root || !valid(m) { return stale }
     if record.observed.is_empty() || proof_for(version, m, record.observed) != record.proof { return stale }
     let current = (try snapshot(paths, root, m.dependencies)).ok() ?? ""
+    if current.is_empty() { return stale }
     if current != record.observed {
         return Index { status: "unproven", root: root.clone(), manifest: Manifest { name: "", aliases: m.aliases } }
     }
@@ -231,7 +231,7 @@ pub fn discover(cwd: str, version: str) -> Index needs { std.sys.Fs, std.sys.Env
 }
 
 // Call this with roots from the installation config service when already resolved.
-pub fn discover_in(paths: Roots, cwd: str, version: str) -> Index needs { std.sys.Fs, std.sys.Env } {
+pub fn discover_in(paths: Roots, cwd: str, version: str) -> Index needs { std.sys.Fs } {
     match try find_app(cwd, paths.data) {
         .Err(_) => Index { status: "unproven" },
         .Ok(.None) => Index { status: "outside" },

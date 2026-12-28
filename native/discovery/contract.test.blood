@@ -41,18 +41,47 @@ test "manifest defaults" {
 }
 
 test "publisher detects a source change between observation and publication" {
-    provide { std.sys.MemFs, std.sys.Env.Test } {
-        let paths = Roots { cache: "/cache", data: "/data", conf: "/conf" }
+    provide { std.sys.MemFs } {
+        let paths = Roots { cache: "/cache", data: "/data", conf: "/conf",
+            installation: .Some(Installation { environment_names: [], system_plugin_root: "/system", complete: true }) }
         std.sys.Fs.make_dir_all("/app")?
         std.sys.Fs.write("/app/.lando.yml", b"name: first")?
         let capture = Capture { compiling: true }
-        let deps = Dependencies { profile: "static-1" }
+        let deps = static_dependencies()
         let before = observe(paths, "/app", deps, mut capture)?
         assert !before.is_empty()
         let m = project_static(fold(capture.sources)?, deps)?
         assert m.name == "first"
         std.sys.Fs.write("/app/.lando.yml", b"name: other")?
         assert !publish(paths, "/app", "test", m, before)?
+        assert !std.sys.Fs.exists("/cache")?
+    }
+}
+
+test "no cache-selected lookup or proof downgrade" {
+    provide { std.sys.MemFs } {
+        let roots = Roots { cache: "/cache", data: "/data", conf: "/conf" }
+        let paths = with_installation(roots, Installation {
+            environment_names: ["HOME"], system_plugin_root: "/system", complete: true
+        })
+        std.sys.Fs.make_dir_all("/app")?
+        std.sys.Fs.write("/app/.lando.yml", b"name: demo")?
+        let deps = static_dependencies()
+        let before = snapshot(paths, "/app", deps)?
+        assert !before.is_empty()
+        assert snapshot(roots, "/app", deps)?.is_empty()
+        let manifest = Manifest { name: "demo", dependencies: deps.clone() }
+        assert !publish(roots, "/app", "test", manifest, before)?
+        let modified = deps.clone()
+        modified.environment.push("FIXTURE_SETTING")
+        assert snapshot(paths, "/app", modified)?.is_empty()
+        modified = deps.clone()
+        modified.files.push("extra.yml")
+        assert snapshot(paths, "/app", modified)?.is_empty()
+        modified = deps.clone()
+        modified.profile = "static-1"
+        assert snapshot(paths, "/app", modified)?.is_empty()
+        assert snapshot(paths, "/app", Dependencies {})?.is_empty()
         assert !std.sys.Fs.exists("/cache")?
     }
 }

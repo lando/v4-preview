@@ -8,12 +8,19 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-native, reference = [Path(arg).resolve() for arg in sys.argv[1:]]
+standalone, reference = [Path(arg).resolve() for arg in sys.argv[1:]]
+native = Path(f"{standalone}-fixture")
 count = 0
 failures = 0
 
 
-def run(binary, cwd, *args):
+def observation():
+    return {"names": sorted(env), "system": env["LANDO_SYSTEM_PLUGIN_ROOT"], "complete": True}
+
+
+def run(binary, cwd, *args, host=None):
+    if binary == native:
+        args = (json.dumps(observation() if host is None else host), *args)
     result = subprocess.run([binary, *args], env=env, cwd=cwd, capture_output=True, timeout=15)
     return result.returncode, result.stdout, result.stderr
 
@@ -167,6 +174,24 @@ tooling:
     fresh = (0, b"lando-completion 1 files\ncache\nweb\n", b"")
     stale = (0, b"lando-completion 1 files\n", b"")
     assert run(native, nested, *request) == fresh
+    # Only the separate fixture program accepts a synthetic host observation.
+    before = (index.stat().st_mtime_ns, index.read_bytes())
+    assert run(standalone, nested, "refresh-static")[0] == 1
+    assert run(standalone, nested, *request) == stale
+    assert run(standalone, nested, json.dumps(observation()), "refresh-static")[0] == 2
+    bad_hosts = [
+        {**observation(), "complete": False},
+        {"system": env["LANDO_SYSTEM_PLUGIN_ROOT"], "names": sorted(env)},
+        {**observation(), "system": "relative"},
+        *[{**observation(), "names": [*env, extra]} for extra in
+          ("HOME", "", "BAD=value", "BAD\nKEY", "LANDO_UNKNOWN_SETTING")],
+    ]
+    for bad in bad_hosts:
+        assert run(native, nested, "refresh-static", host=bad)[0] == 1
+        assert run(native, nested, *request, host=bad) == stale
+    assert (index.stat().st_mtime_ns, index.read_bytes()) == before
+    assert run(native, nested, *request) == fresh
+    print(f"Missing observation and {len(bad_hosts)} invalid host observations refused")
     env["LANDO_CONFIG__COMMAND_ALIASES"] = ""
     assert run(native, nested, *request) == stale
     assert run(native, nested, "refresh-static")[0] == 1

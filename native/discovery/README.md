@@ -17,7 +17,10 @@ config lockfile into a disposable directory. It moves the toolchain pin to
 the workspace declaration because Blood forbids pins in member packages.
 For foundation integration, register both packages as siblings under the
 same workspace, move that pin and the locked YAML dependency to the root
-and grant discovery Fs, Stdio and Env. No process capability is needed.
+and grant discovery Fs, Stdio and Env. Blood 0.0.26 checks the declared
+capabilities of the entire config package, including its CLI. Empty grants
+and all three pairs fail dependency checking. Keep all three until config
+publishes a pure library target. No process capability is needed.
 
 The comparison suite runs both executables with synthetic homes, explicit
 roots and a restricted PATH. Use Bun 1.5.0, the generated reference workspace
@@ -27,12 +30,34 @@ test oracle uses Bun to inspect the reference LCAC payload. It compares
 services, task metadata and input choices. Shell requests compare exit
 status and both pipes and check that native reads leave fixtures unchanged.
 
+## Trusted host observation
+
+Blood 0.0.26 exposes only key/value environment enumeration. Discovery
+never uses it. On each invocation the trusted host must supply a complete
+snapshot of environment **names** and the absolute resolved system plugin
+root from the same immutable launch context as the other roots. Pass
+`with_installation(paths, Installation { environment_names: names,
+system_plugin_root: system, complete: true })` to `refresh_static` and
+`discover_in`, or wrap it in `.Some` for `run_in(args, version, paths)`.
+The host must guarantee completeness. A caller lying about an omitted key
+cannot be detected by the compiler. Never accept this assertion from a
+project, cache, ordinary command argument or environment variable.
+
+Without a trusted source, leave installation absent. The default `roots()`,
+`run()`, `discover()` and standalone CLI cannot prove static indexes.
+Refresh declines and app completions stay unproven. Missing, incomplete,
+malformed or duplicate names and unknown LANDO_ overrides fail closed.
+Only the dedicated `discovery.fixture.main` test binary takes a synthetic
+observation from the test runner that constructs the child's entire
+environment. Never ship this test entry. The compiler, publisher and
+indexed reader require only Fs. No environment name list is stored.
+
 ## Static refresh
 
 Call `discovery.refresh_static(paths, cwd, version)` with trusted absolute
 roots, the invocation directory and actual product build version. It returns
 a `Manifest` after publication. Handle `discovery.Unsupported`,
-`config.Diagnostic` and `std.sys.IoError` separately. The standalone
+`config.Diagnostic` and `std.sys.IoError` separately. The fixture
 `refresh-static` harness prints the manifest or exits 1 with a generic
 diagnostic. Completion never calls refresh. The old seed entry has been
 removed.
@@ -40,7 +65,7 @@ removed.
 The static compiler observes the six layer pairs in discovery order and
 passes the captured bytes to `config.parse`, `config.merge` and `config.decode`.
 It rechecks the snapshot before publication. A profile change must invalidate
-existing observations. The static-1 profile supports the following cases.
+existing observations. The static-2 profile supports the following cases.
 
 * An explicit name and literal YAML with optional services, tooling and
   commandAliases. Identifiers start with a lowercase ASCII letter and use
@@ -71,18 +96,17 @@ dependency can restore freshness only when every observation matches.
   and walks at most 64 parents. It excludes the global app directory and
   scratch subtree. A missing index inside an app is distinct from being
   outside an app.
-* Lower-level compiler integrations call `snapshot(paths, root, deps)` **before** reading inputs,
-  then `publish(paths, root, version, manifest, before)` after successful
-  compilation. Use the canonical root, actual product build version and the
-  complete dependency list. If new dependencies are discovered, repeat with
-  those included. Never publish after a constraint failure. An empty snapshot
-  or false result means skip caching. IO errors propagate to the caller.
+* `snapshot(paths, root, deps)` and `publish(paths, root, version, manifest,
+  before)` accept only the current fixed static dependency profile with a
+  complete installation observation. Old, blank and modified dependency
+  profiles and nonempty environment dependencies are unproven. Recompile
+  through `refresh_static` to replace a legacy native record. Empty snapshots
+  or false publication results mean skip caching. IO errors propagate.
 * `Manifest` carries the app name, service names, tasks, effective alias policy
   and dependencies. A task name omits the leading app namespace. Include
   disabled tasks with ready=false so they keep ownership. Provide normalized
   inputs, including any implicit confirmation flag, and no defaults or secrets.
-  Files are app-relative and include optional absent inputs. Environment names
-  are observed with missing distinct from empty. Keep global configuration
+  Files are app-relative and include optional absent inputs. Keep global configuration
   aliases separate from stale app metadata when composing policies.
 * `discover_in(paths, cwd, version)` returns an `Index` with status outside,
   unproven or fresh. `commands(index.manifest)` and `resolve(entries, name)`
@@ -109,10 +133,10 @@ user-owned cache directories. The proof binds version, root, manifest and
 observations. Source or dependency changes, lock changes, identity changes,
 missing/added layers and environment changes invalidate app entries. A
 structurally valid matching-version record retains its alias policy on stale
-observations. A corrupt record contributes nothing. Conflicting layer forms,
+source observations when the host proof is still available. A corrupt record contributes nothing. Conflicting layer forms,
 symlinked inputs and over-limit inputs decline cache use. Limits are 1 MiB
 per file and index, 256 declared files totaling 16 MiB, 32 path components,
-256 environment names, 1000 services, tasks and custom bindings each.
+1000 services, tasks and custom bindings each.
 
 ## Coverage boundaries
 

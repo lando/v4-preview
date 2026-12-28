@@ -42,6 +42,10 @@ pub fn answer(before: Vec<str>, current: str, index: Index) -> str {
 
 // Full argv after the executable, including the internal command.
 pub fn run(args: Vec<str>, version: str) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
+    run_in(args, version, roots())
+}
+
+pub fn run_in(args: Vec<str>, version: str, paths: Option<Roots>) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
     if at(args, 0) != "__internal:complete" { return 2 }
     if at(args, 1) != "1" { return invalid("Unsupported completion protocol version; expected 1.") }
     let shells: Vec<str> = ["bash", "zsh", "fish", "powershell"]
@@ -53,16 +57,23 @@ pub fn run(args: Vec<str>, version: str) -> u8 needs { std.sys.Stdio, std.sys.En
     }
     let before = args.slice(5, 4+index)
     let current = at(args, 4 + index)
-    output(answer(before, current, discover(".", version)))
+    let source = match paths {
+        .Some(p) => discover_in(p, ".", version),
+        .None => Index { status: "unproven" },
+    }
+    output(answer(before, current, source))
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
-    let args = std.os.args()
-    let version = "discovery-fixture-2"
+    harness(std.os.args(), roots())
+}
+
+pub fn harness(args: Vec<str>, paths: Option<Roots>) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
+    let version = "discovery-fixture-3"
     let head = at(args, 0)
     if head == "refresh-static" {
-        let .Some(paths) = roots() else { return invalid("Invalid roots.") }
-        let result: Option<Manifest> = try refresh_static(paths, ".", version)
+        let .Some(resolved) = paths else { return invalid("Invalid roots.") }
+        let result: Option<Manifest> = try refresh_static(resolved, ".", version)
         match result {
             .Some(m) => return output("${std.json.encode(m)}\n"),
             .None => return invalid("Could not prove a static command index."),
@@ -77,5 +88,5 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
         let .Some(body) = script(requested) else { return invalid("Unsupported shell.") }
         return output("$body\n")
     }
-    run(args, version)
+    run_in(args, version, paths)
 }
