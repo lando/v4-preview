@@ -2551,7 +2551,7 @@
     },
     {
       "fixture": "docs/guides/xdebug-phpstorm/fixtures/xdebug-custom-image",
-      "digest": "fd5c8432bc15de7a6640bd5e91c7424e1fbb40df5cbefc43e5e04bb72e78ad9d"
+      "digest": "65a391116c3a228b037d66c1c86aa1244977cac974791b4c165a23ac52cc310c"
     },
     {
       "fixture": "docs/guides/xdebug-phpstorm/fixtures/xdebug-demo",
