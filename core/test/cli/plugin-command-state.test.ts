@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readdir, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as DeprecationServiceLayer from "@lando/engine/deprecation/service";
@@ -26,6 +26,7 @@ import { DEFAULT_CLI_OUTPUT_SELECTION } from "../../src/cli/invocation-selection
 import { createPluginCommandCatalog } from "../../src/cli/plugin-command-catalog.ts";
 import { withPluginCommandState } from "../../src/cli/plugin-command-state.ts";
 import { pluginFlagDefinitions } from "../../src/cli/plugin-flag-definitions.ts";
+import { runCli } from "../../src/cli/run.ts";
 import { tryPluginOwnedCommand } from "../../src/cli/run-plugin-owned-command.ts";
 import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
 import { serviceLayer } from "../../src/mcp-command-executor.ts";
@@ -800,6 +801,76 @@ describe("PluginState in event step execution", () => {
           }),
         ),
       );
+    });
+  }, 15_000);
+
+  test("runCli reuses one invocation PrivateFileAccess across cache rebuild and plugin command locking", async () => {
+    await withTempRoot(async (root) => {
+      const appDir = join(root, "app");
+      const plugins = join(appDir, ".lando", "plugins");
+      const alphaDir = join(plugins, "alpha");
+      const alphaName = "@example/shared-access";
+      await mkdir(alphaDir, { recursive: true });
+      await Promise.all([
+        Bun.write(join(appDir, ".lando.yml"), "name: shared-access-app\n"),
+        Bun.write(
+          join(plugins, "registry.json"),
+          JSON.stringify({ [alphaName]: { name: alphaName, version: "1.0.0", path: alphaDir } }),
+        ),
+        Bun.write(
+          join(alphaDir, "package.json"),
+          JSON.stringify({
+            landoPlugin: {
+              name: alphaName,
+              version: "1.0.0",
+              api: 4,
+              entry: "index.ts",
+              contributes: { commands: [{ id: "alpha:lock", summary: "Acquire plugin lock." }] },
+            },
+          }),
+        ),
+        Bun.write(
+          join(alphaDir, "index.ts"),
+          `import { PluginState } from "@lando/sdk/services";
+import { Effect, Schema } from "effect";
+const spec = {
+  id: "alpha:lock",
+  namespace: "alpha",
+  bootstrap: "minimal",
+  resultSchema: Schema.Boolean,
+  run: () => Effect.flatMap(PluginState, (state) => state.withLock("demo", Effect.succeed(true), { timeoutMs: 0 })),
+};
+export const commands = new Map([[spec.id, async () => spec]]);
+`,
+        ),
+      ]);
+      const calls: Array<{ readonly op: "enforce" | "verify"; readonly path: string }> = [];
+      const io = createBufferedRendererIO({ isTTY: false, stdoutIsTTY: false });
+      const exitCodes: number[] = [];
+      await runCli({
+        argv: ["alpha:lock", "--format=json"],
+        rootUrl: import.meta.url,
+        context: {
+          ...processInvocationContext(),
+          cwd: appDir,
+          env: envForRoot(join(root, "data")),
+          io,
+          setExitCode: (code) => exitCodes.push(code),
+          privateFileAccess: {
+            enforce: async (path) => {
+              calls.push({ op: "enforce", path });
+            },
+            verify: async (path) => {
+              calls.push({ op: "verify", path });
+            },
+          },
+        },
+      });
+      expect(exitCodes.at(-1) ?? 0, io.stderr()).toBe(0);
+      expect(JSON.parse(io.stdout())).toMatchObject({ ok: true, result: true });
+      expect(calls.some((call) => call.op === "enforce" && call.path.includes("plan.bin"))).toBe(true);
+      expect(calls.some((call) => call.op === "enforce" && call.path.endsWith("demo.lck"))).toBe(true);
+      expect(calls.some((call) => call.op === "verify" && call.path.endsWith("demo.lck"))).toBe(true);
     });
   }, 15_000);
 });

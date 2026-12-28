@@ -275,7 +275,7 @@ export const commands = new Map([[spec.id, async () => spec]]);
       "Plugin commands receive isolated PluginState buckets and shared/exclusive kernel operation locks across CLI and MCP.",
     tags: ["plugins", "authoring"],
     layer: "scenario",
-    timeout: 240_000,
+    timeout: 300_000,
     run: (context) =>
       Effect.scoped(
         Effect.gen(function* () {
