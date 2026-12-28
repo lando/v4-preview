@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { type PhpVia, phpImageFor } from "../src/services/default-images.ts";
 import { SUPPORTED_PHP_VERSIONS } from "../src/services/php.ts";
 import {
+  PHP_BASELINE_INI_PATH,
   PHP_DEVELOPMENT_DEFAULTS,
   PHP_SECURITY_BASELINE,
   phpBaselineIniCommand,
@@ -26,14 +27,23 @@ const dockerEnv = (): NodeJS.ProcessEnv => {
   return { ...process.env, DOCKER_HOST: host };
 };
 
-const baselineSettings = [...PHP_DEVELOPMENT_DEFAULTS, ...PHP_SECURITY_BASELINE];
+/** PHP reports a setting that is off as an empty string. */
+const baselineSettings = [...PHP_DEVELOPMENT_DEFAULTS, ...PHP_SECURITY_BASELINE].map(
+  ({ setting, value }) => ({ setting, value: value === "Off" ? "" : value }),
+);
+
+/** Command-line PHP sets these itself, so only the file shows what a web request gets. */
+const CLI_OVERRIDES: ReadonlySet<string> = new Set(["max_execution_time", "output_buffering"]);
 
 const phpAssertion = (): string =>
   baselineSettings
     .map((entry) => {
       const setting = JSON.stringify(entry.setting);
       const expected = JSON.stringify(entry.value);
-      return `$actual = ini_get(${setting}); if ($actual !== ${expected}) { fwrite(STDERR, ${setting} . '=' . var_export($actual, true) . "\\n"); exit(1); } echo ${setting}, '=', $actual, "\\n";`;
+      const read = CLI_OVERRIDES.has(entry.setting)
+        ? `parse_ini_file(${JSON.stringify(PHP_BASELINE_INI_PATH)})[${setting}]`
+        : `ini_get(${setting})`;
+      return `$actual = ${read}; if ($actual !== ${expected}) { fwrite(STDERR, ${setting} . '=' . var_export($actual, true) . "\\n"); exit(1); } echo ${setting}, '=', $actual, "\\n";`;
     })
     .join(" ");
 

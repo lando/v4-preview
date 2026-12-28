@@ -28,6 +28,9 @@ export const NGINX_CONFIG_PATH = "/tmp/lando-nginx.conf" as const;
 /** Where the master process writes its pid; the image default is root-owned. */
 export const NGINX_PID_PATH = "/tmp/lando-nginx.pid" as const;
 
+/** Where the image's own `nginx.conf` says the pid is, which is where `nginx -s reload` looks. */
+const NGINX_IMAGE_PID_PATH = "/run/nginx.pid" as const;
+
 const NGINX_CONFIG_HEREDOC = "LANDO_NGINX_CONF" as const;
 
 /**
@@ -141,8 +144,10 @@ export const renderNginxConfig = (input: {
  *
  * The configuration is written where the planned user can write and nginx is
  * pointed at it explicitly, so the command needs no permission on any path the
- * image owns and runs unchanged as a non-root `user:`. `httpBlock` supplies the
- * generated server and the http-level directives it depends on.
+ * image owns and runs unchanged as a non-root `user:`. Where it can, it links the
+ * pid file to the image's own path, so `nginx -s reload` reaches this master.
+ * `httpBlock` supplies the generated server and the http-level directives it
+ * depends on.
  */
 export const nginxLauncherCommand = (input: {
   readonly user: string | undefined;
@@ -155,6 +160,7 @@ export const nginxLauncherCommand = (input: {
     `cat > ${NGINX_CONFIG_PATH} <<'${NGINX_CONFIG_HEREDOC}'`,
     renderNginxConfig(input),
     NGINX_CONFIG_HEREDOC,
+    `if [ -w /run ]; then ln -sf ${NGINX_PID_PATH} ${NGINX_IMAGE_PID_PATH}; fi`,
     `exec nginx -c ${NGINX_CONFIG_PATH} -g 'daemon off;'`,
   ].join("\n"),
 ];

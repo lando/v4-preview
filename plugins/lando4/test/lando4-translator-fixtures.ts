@@ -13,7 +13,7 @@ export const CANONICAL = [
   "",
 ].join("\n");
 export const LOCAL = ["services:", "  web:", '    port: "{{ env.LOCAL_PORT }}"', ""].join("\n");
-export const LEGACY = ["name: legacy", "recipe: lamp", "config:", "  php: '7.4'", ""].join("\n");
+export const LEGACY = "name: legacy\nrecipe: lamp\n";
 
 const digest = (text: string): string =>
   `sha256:${new Bun.CryptoHasher("sha256").update(new TextEncoder().encode(text)).digest("hex")}`;

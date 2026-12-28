@@ -42,11 +42,24 @@ const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
 const runCli = (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> =>
   runSource({ root: cwd }, args);
 
+const recipe = {
+  id: "node",
+  version: "1.0.0",
+  producer: {
+    sourceKind: "bundled",
+    packageName: "@lando/core",
+    recipeId: "node",
+    manifestVersion: "1.0.0",
+    contentDigest: `sha256:${"a".repeat(64)}`,
+  },
+  options: {},
+} as const;
+
 describe("lando app:config", () => {
   test("returns the discovered Landofile name, recipe, and service list", async () => {
     const landofile = {
       name: "test-app-config",
-      recipe: "node",
+      recipe,
       services: {},
     };
     const compiled = literalLandofile(
@@ -74,7 +87,7 @@ describe("lando app:config", () => {
     expect(result.app).toBe("test-app-config");
     expect(result.source).toBe("resolved");
     expect(result.landofile?.name).toBe("test-app-config");
-    expect(result.landofile?.recipe).toBe("node");
+    expect(result.landofile?.recipe?.id).toBe("node");
     expect(result.sources).toEqual([{ id: "user:corp.yml", sha256: "a".repeat(64) }]);
     const table = renderAppConfigResult(result, "table");
     expect(table).toContain("app\ttest-app-config");
@@ -83,7 +96,7 @@ describe("lando app:config", () => {
     expect(Schema.encodeSync(AppConfigResultSchema)(result)).toMatchObject({
       app: "test-app-config",
       source: "resolved",
-      landofile: { name: "test-app-config", recipe: "node" },
+      landofile: { name: "test-app-config", recipe },
     });
   });
 
@@ -209,7 +222,6 @@ describe("lando app:config", () => {
           literalLandofile(
             {
               name: "test-app-config-get",
-              recipe: "node",
               services: { [ServiceName.make("web")]: { type: "node" } },
             },
             process.cwd(),
@@ -287,7 +299,7 @@ describe("lando app:config", () => {
     await withTempCwd(async (dir) => {
       await writeFile(
         join(dir, ".lando.yml"),
-        "name: test-app-config-typo\nrecipe: node\nservices:\n  web:\n    type: node\n",
+        "name: test-app-config-typo\nservices:\n  web:\n    type: node\n",
       );
       const result = await runCli(["app:config", "bogus", "--format", "json"], dir);
 
@@ -323,16 +335,15 @@ describe("lando app:config", () => {
     await withTempCwd(async (dir) => {
       await writeFile(
         join(dir, ".lando.yml"),
-        "name: test-app-config-json\nrecipe: node\nservices:\n  web:\n    type: node\n",
+        "name: test-app-config-json\nservices:\n  web:\n    type: node\n",
       );
       const result = await runCli(["app:config", "--format", "json"], dir);
 
       expect(result.exitCode).toBe(0);
       const parsed = parseEnvelopeResult<{
-        readonly landofile?: { readonly name?: string; readonly recipe?: string };
+        readonly landofile?: { readonly name?: string };
       }>(result.stdout);
       expect(parsed.landofile?.name).toBe("test-app-config-json");
-      expect(parsed.landofile?.recipe).toBe("node");
     });
   });
 

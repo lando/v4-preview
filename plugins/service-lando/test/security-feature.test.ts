@@ -283,18 +283,21 @@ describe("lando.security feature", () => {
     },
   );
 
-  test("adds the Requests CA bundle to Python services when CA injection is active", async () => {
-    const plan = await composeSecurityPlan(
-      {
-        injectCa: true,
-        cas: [{ path: "/host/corp.pem", digest: DIGEST_A }],
-      },
-      "python:3.12",
-    );
+  test.each(["3.11", "3.12", "3.13", "3.14", "3.15"])(
+    "adds the Requests CA bundle to Python %s when CA injection is active",
+    async (version) => {
+      const plan = await composeSecurityPlan(
+        {
+          injectCa: true,
+          cas: [{ path: "/host/corp.pem", digest: DIGEST_A }],
+        },
+        `python:${version}`,
+      );
 
-    expect(plan.environment.REQUESTS_CA_BUNDLE).toBe("/etc/lando/certs/ca-bundle.pem");
-    expect(plan.environment.SSL_CERT_FILE).toBe("/etc/lando/certs/ca-bundle.pem");
-  });
+      expect(plan.environment.REQUESTS_CA_BUNDLE).toBe("/etc/lando/certs/ca-bundle.pem");
+      expect(plan.environment.SSL_CERT_FILE).toBe("/etc/lando/certs/ca-bundle.pem");
+    },
+  );
 
   test("preserves an authored Python SSL certificate file when CA injection is active", async () => {
     const plan = await composeSecurityPlan(
@@ -302,7 +305,7 @@ describe("lando.security feature", () => {
         injectCa: true,
         cas: [{ path: "/host/corp.pem", digest: DIGEST_A }],
       },
-      "python:3.12",
+      "python:3.15",
       { SSL_CERT_FILE: "/app/certs/python.pem" },
     );
 
@@ -328,7 +331,7 @@ describe("lando.security feature", () => {
     expect(plan.environment.REQUESTS_CA_BUNDLE).toBeUndefined();
   });
 
-  for (const serviceType of ["node:22", "php:8.3", "ruby:3.3", "go:1.23"]) {
+  for (const serviceType of ["node:22", "php:8.3", "ruby:3.3", "go:1.27"]) {
     test(`does not add the Python-specific CA environment to ${serviceType}`, async () => {
       const plan = await composeSecurityPlan(
         {

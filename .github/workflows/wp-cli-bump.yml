@@ -1,0 +1,36 @@
+name: wp-cli-bump
+
+on:
+  schedule:
+    - cron: '29 5 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: wp-cli-bump
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
+  issues: write
+  pull-requests: read
+
+jobs:
+  bump:
+    uses: ./.github/workflows/_maintenance.yml
+    secrets:
+      LANDO_AUTOMATION_APP_PRIVATE_KEY: ${{ secrets.LANDO_AUTOMATION_APP_PRIVATE_KEY }}
+    with:
+      name: wp-cli-bump
+      branch: automation/wp-cli-bump
+      owned-paths: plugins/service-lando/src/services/php-wp-cli.ts
+      test-selection: wp-cli-bump
+      prepare: |
+        CANDIDATE="plugins/service-lando/src/services/php-wp-cli.ts"
+        git show "origin/main:$CANDIDATE" > "$MAINT_STATE_DIR/wp-cli-baseline.ts"
+        bun run update:wp-cli "$MAINT_STATE_DIR/wp-cli-baseline.ts"
+      check-and-report: |
+        CANDIDATE="plugins/service-lando/src/services/php-wp-cli.ts"
+        printf '%s\n' "bump WP-CLI pin" > "$MAINT_TITLE_FILE"
+        bun run scripts/report-wp-cli-update.ts "$MAINT_STATE_DIR/wp-cli-baseline.ts" "$CANDIDATE" > "$MAINT_BODY_FILE"
+      verify: bun run scripts/check-wp-cli-build.ts

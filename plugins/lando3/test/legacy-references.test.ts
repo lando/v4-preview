@@ -133,7 +133,6 @@ test("scans nested maps and arrays while leaving tagged values opaque", async ()
       .filter(({ kind }) => kind === "needs-review")
       .map(({ kind, keyPath }) => ({ kind, keyPath })),
   ).toEqual([
-    { kind: "needs-review", keyPath: ["services", "appserver", "type"] },
     { kind: "needs-review", keyPath: ["services", "appserver", "environment", "OLD"] },
     { kind: "needs-review", keyPath: ["tooling", "audit", "cmd"] },
     { kind: "needs-review", keyPath: ["events", "post-start", 0] },

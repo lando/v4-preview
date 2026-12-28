@@ -6,7 +6,7 @@ import { Effect, Schema } from "effect";
 import { landoAppMountFeature } from "../src/features/app-mount.ts";
 import { serviceTypeResolve } from "../src/services/_feature-helpers.ts";
 import { makeLanguageRuntime } from "../src/services/_language-runtime.ts";
-import { go122ServiceType, goServiceFeature } from "../src/services/go.ts";
+import { goServiceFeature, makeGoServiceType } from "../src/services/go.ts";
 import { python312ServiceType, pythonServiceFeature } from "../src/services/python.ts";
 import { pythonServiceLaunchers } from "../src/services/python-local-launcher.ts";
 import { ruby33ServiceType, rubyServiceFeature } from "../src/services/ruby.ts";
@@ -18,9 +18,9 @@ const fixtures = [
   {
     language: "go",
     displayName: "Go",
-    version: "1.22",
-    artifact: "golang:1.22",
-    serviceType: go122ServiceType,
+    version: "1.26",
+    artifact: "golang:1.26",
+    serviceType: makeGoServiceType("1.26"),
     serviceFeature: goServiceFeature,
     baseEnv: { GOPATH: "/go", GOCACHE: "/root/.cache/go-build", CGO_ENABLED: "0" },
     excludes: [],
@@ -28,11 +28,11 @@ const fixtures = [
     hasFrameworks: false,
     resolution: {
       base: "lando",
-      normalizedConfig: { type: "go:1.22" },
+      normalizedConfig: { type: "go:1.26" },
       features: [
         {
           id: "service-lando.go",
-          config: { version: "1.22", port: 8080 },
+          config: { version: "1.26", port: 8080 },
         },
         { id: "lando.env", config: {} },
         { id: "lando.app-mount", config: { target: "/app", excludes: [] } },

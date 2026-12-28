@@ -1,7 +1,7 @@
 name: corporate-ca-trust
 services:
   appserver:
-    type: python:3.12
+    type: python:3.15
     routes: []
     tls:
       ca:

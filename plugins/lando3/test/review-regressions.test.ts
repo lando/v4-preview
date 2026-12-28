@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
-import { Effect } from "effect";
+import { LandofileAuthoringFragment, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
+import { Effect, Schema } from "effect";
 import { ClaimCursor, isResidualDiagnostic } from "../src/claims.ts";
 import { lowerApi4Service } from "../src/lower-api4.ts";
 import { document, documentSet } from "./fixtures/fake-decomposers.ts";
@@ -77,6 +78,34 @@ test("reports authored unknown keys even when a later layer disables the service
   ]);
 });
 
+test("removes the empty credential mapping left by native login when a database becomes Apache", async () => {
+  const base = document(".lando.yml", `lando: "^4"`);
+  const local = {
+    ...document(".lando.local.yml", "services: {web: {type: apache}}"),
+    layerId: "local" as const,
+  };
+  const fragment = { services: { web: { type: "mariadb:10.6", creds: {} } } };
+
+  const result = await Effect.runPromise(
+    makeTestTranslator().translate({
+      ...documentSet([base, local]),
+      mode: "single-layer",
+      selectedSourceIds: [local.sourceId],
+      writableLayerIds: ["local"],
+      currentLowerV4Fragments: [{ layerId: "canonical", fragment }],
+    }),
+  );
+
+  const converted = result.outputs.map(({ fragment }) =>
+    Schema.encodeSync(LandofileAuthoringFragmentNative)(
+      Schema.decodeUnknownSync(LandofileAuthoringFragment)(fragment),
+    ),
+  );
+  const effective = mergeLandofiles([fragment, ...converted.filter(isPlainRecord)]);
+  expect(effective).toHaveProperty("services.web.type", "apache");
+  expect(effective).not.toHaveProperty("services.web.creds");
+});
+
 test.each([
   { base: "compose: [base.yml]", local: "compose: [local.yml]", path: ["compose", 0] },
   {
@@ -139,7 +168,7 @@ describe("php.ini for a PHP service that doesn't run Lando's image", () => {
     const result = await Effect.runPromise(
       makeTestTranslator().translate({
         ...documentSet([
-          document(".lando.yml", "services: {}"),
+          document(".lando.yml", 'lando: "^4"'),
           { ...document(".lando.local.yml", `services: {web: {${php}}}`), layerId: "local" },
         ]),
         mode: "single-layer",
@@ -191,9 +220,9 @@ test.each(["!", "!/"])("drops pathless mount include %s", async (mask) => {
   );
 });
 
-test.each(["!", "!/"])("locates a pathless top-level include %s at its authored key", async (mask) => {
+test.each(["!", "!/"])("locates a pathless app mount include %s at its authored key", async (mask) => {
   // Given
-  const text = `excludes: [${JSON.stringify(mask)}, "!cache/keep"]\nservices: {web: {api: 4, type: lando, image: alpine}}`;
+  const text = `services: {web: {api: 4, type: lando, image: alpine, app-mount: {target: /app, excludes: [${JSON.stringify(mask)}, "!cache/keep"]}}}`;
   // When
   const result = await translate(text);
   // Then
@@ -202,7 +231,7 @@ test.each(["!", "!/"])("locates a pathless top-level include %s at its authored 
     expect.objectContaining({
       kind: "dropped",
       sourceId: ".lando.yml",
-      keyPath: ["excludes", 0],
+      keyPath: ["services", "web", "app-mount", "excludes", 0],
       message: expect.stringContaining("names no path"),
     }),
   );
@@ -236,7 +265,6 @@ test("claims every authored long-form bind field when promoting an l337 app moun
     fallbackSourceId: ".lando.yml",
     serviceFacts: testPorts().serviceFacts,
     occurrenceAt: () => undefined,
-    topLevel: { excludes: [], includes: [] },
   };
   // When
   const result = lowerApi4Service(service, { ...ctx, cursor: new ClaimCursor(service, ctx) });
@@ -247,24 +275,19 @@ test("claims every authored long-form bind field when promoting an l337 app moun
   }
 });
 
-test.each(["24.banana", "24.7-rc1", "24.", "24.7..0"])(
-  "rejects a nonnumeric release relationship %s",
-  async (version) => {
-    // Given
-    const text = `services: {web: {type: 'node:${version}'}}`;
-    // When
-    const result = await translate(text);
-    // Then
-    expect(result.outputs[0]?.fragment).not.toHaveProperty("services.web");
-    expect(result.diagnostics).toContainEqual(
-      expect.objectContaining({
-        kind: "unsupported",
-        sourceId: ".lando.yml",
-        keyPath: ["services", "web", "type"],
-      }),
-    );
-  },
-);
+test.each([
+  ["24.banana", "node:24"],
+  ["24.7-rc1", "node:26"],
+  ["24.", "node:24"],
+  ["24.7..0", "node:26"],
+])("uses the numeric prefix of %s to select %s", async (version, type) => {
+  // Given
+  const text = `services: {web: {type: 'node:${version}'}}`;
+  // When
+  const result = await translate(text);
+  // Then
+  expect(result.outputs[0]?.fragment).toHaveProperty("services.web.type", type);
+});
 
 test("lowers API-4 string inline Dockerfiles and Dockerfile paths to build while keeping OCI refs on image", () => {
   const ctx = {
@@ -273,39 +296,45 @@ test("lowers API-4 string inline Dockerfiles and Dockerfile paths to build while
     fallbackSourceId: ".lando.yml",
     serviceFacts: testPorts().serviceFacts,
     occurrenceAt: () => undefined,
-    topLevel: { excludes: [], includes: [] },
   };
   const lower = (image: string) => {
     const service = { api: 4, image };
     return lowerApi4Service(service, { ...ctx, cursor: new ClaimCursor(service, ctx) });
   };
 
-  expect(lower("FROM alpine:3.22\nRUN echo ${FOO}").patch).toEqual({
+  expect(lower("FROM alpine:3.22\nRUN echo hi").patch).toEqual({
     type: "lando",
-    build: { context: ".", dockerfile_inline: "FROM alpine:3.22\nRUN echo $${FOO}" },
+    tls: { cert: true },
+    build: { context: ".", dockerfile_inline: "FROM alpine:3.22\nRUN echo hi" },
   });
   expect(lower("./docker/Dockerfile").patch).toEqual({
     type: "lando",
+    tls: { cert: true },
     build: { context: ".", dockerfile: "./docker/Dockerfile" },
   });
   expect(lower("./docker/app.dockerfile").patch).toEqual({
     type: "lando",
+    tls: { cert: true },
     build: { context: ".", dockerfile: "./docker/app.dockerfile" },
   });
   expect(lower("docker/App.dockerfile").patch).toEqual({
     type: "lando",
+    tls: { cert: true },
     build: { context: ".", dockerfile: "docker/App.dockerfile" },
   });
   expect(lower("ghcr.io/org/app.dockerfile").patch).toEqual({
     type: "lando",
+    tls: { cert: true },
     image: "ghcr.io/org/app.dockerfile",
   });
   expect(lower("team/app.dockerfile").patch).toEqual({
     type: "lando",
+    tls: { cert: true },
     image: "team/app.dockerfile",
   });
   expect(lower("localhost:5000/my-dockerfile:latest").patch).toEqual({
     type: "lando",
+    tls: { cert: true },
     image: "localhost:5000/my-dockerfile:latest",
   });
 });

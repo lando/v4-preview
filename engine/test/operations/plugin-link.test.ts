@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { lstat, mkdir, mkdtemp, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeFileAtomic } from "@lando/state-store/atomic";
@@ -37,7 +37,7 @@ test("unlink preserves a registry inspection failure instead of reporting a miss
     }),
   );
   const scope = join(pluginsRoot, "@acme");
-  await symlink(scope, scope);
+  await symlink(scope, scope, process.platform === "win32" ? "junction" : "dir");
   await expect(revertPluginLink({ pluginsRoot, name: pluginName })).rejects.toMatchObject({ code: "ELOOP" });
 });
 
@@ -88,7 +88,7 @@ describe("applyPluginLink rollback", () => {
       ),
     ).rejects.toBe(failure);
     // Then the original target and metadata remain
-    expect(await readlink(entryPath())).toBe(linkedPath);
+    expect(await realpath(entryPath())).toBe(await realpath(linkedPath));
     expect(await readFile(registryPath(), "utf8")).toBe(registry);
   });
 
@@ -106,7 +106,7 @@ describe("applyPluginLink rollback", () => {
     // Then the retry establishes the requested link
     expect(result.registryEntry).toBe(entryPath());
     expect((await lstat(entryPath())).isSymbolicLink()).toBe(true);
-    expect(await readlink(entryPath())).toBe(linkedPath);
+    expect(await realpath(entryPath())).toBe(await realpath(linkedPath));
   });
 
   test("restores prior state when its writer publishes and then rejects", async () => {
@@ -149,11 +149,11 @@ test("unlink tolerates a missing symlink when the registry owns the claim", asyn
 
 test("unlink refuses an unregistered symlink", async () => {
   await mkdir(join(pluginsRoot, "@acme"));
-  await symlink(linkedPath, entryPath());
+  await symlink(linkedPath, entryPath(), process.platform === "win32" ? "junction" : "dir");
   await expect(revertPluginLink({ pluginsRoot, name: pluginName })).rejects.toMatchObject({
     code: "PLUGIN_UNLINK_NOT_LINKED",
   });
-  expect(await readlink(entryPath())).toBe(linkedPath);
+  expect(await realpath(entryPath())).toBe(await realpath(linkedPath));
 });
 
 test("unlink restores the symlink and registry if publication fails after rename", async () => {
@@ -170,7 +170,7 @@ test("unlink restores the symlink and registry if publication fails after rename
       },
     ),
   ).rejects.toBe(failure);
-  expect(await readlink(entryPath())).toBe(linkedPath);
+  expect(await realpath(entryPath())).toBe(await realpath(linkedPath));
   expect(await readFile(registryPath(), "utf8")).toBe(registry);
 });
 
@@ -180,7 +180,8 @@ test("relink restores a dangling symlink when registry publication fails", async
   await expect(
     applyPluginLink({ ...input(), linkedPath: join(root, "replacement") }, { writeFileAtomic: rejectWrite }),
   ).rejects.toBe(failure);
-  expect(await readlink(entryPath())).toBe(linkedPath);
+  await mkdir(linkedPath);
+  expect(await realpath(entryPath())).toBe(await realpath(linkedPath));
 });
 
 test("install refuses a linked claim without replacing its record", async () => {
@@ -200,7 +201,7 @@ test("link migrates a pre-upgrade legacy state-only directory without blocking o
   const result = await applyPluginLink(input());
   expect(result.registryEntry).toBe(legacyDir);
   expect((await lstat(legacyDir)).isSymbolicLink()).toBe(true);
-  expect(await readlink(legacyDir)).toBe(linkedPath);
+  expect(await realpath(legacyDir)).toBe(await realpath(linkedPath));
   expect(await readFile(join(root, "plugin-state", pluginName, "sessions", "record.json"), "utf8")).toBe(
     payload,
   );

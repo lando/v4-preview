@@ -3,6 +3,7 @@ import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import type { Lando3Path } from "./contract.ts";
 import type { ServiceLoweringContext } from "./lowering-contract.ts";
 import { hasPlainObjectPrototype } from "./lowering-contract.ts";
+import type { Report } from "./lowering-report.ts";
 import {
   droppedServiceKey,
   needsReviewServiceKey,
@@ -35,7 +36,7 @@ export class ClaimCursor {
   readonly claims: Lando3Path[] = [];
   constructor(
     readonly value: unknown,
-    readonly ctx: ServiceLoweringContext,
+    readonly ctx: Pick<ServiceLoweringContext, "keyPath" | "occurrenceAt" | "fallbackSourceId">,
   ) {}
 
   peek(path: Lando3Path): unknown {
@@ -96,7 +97,8 @@ export class ClaimCursor {
     const claimed = new Set(this.claims.map((path) => JSON.stringify(path)));
     const reported = new Set(diagnostics.map(({ sourceId, keyPath }) => JSON.stringify([sourceId, keyPath])));
     return effectiveLeaves(this.value).flatMap((path) => {
-      if (claimed.has(JSON.stringify(path))) return [];
+      // A service whose only setting was dealt with before lowering has nothing left to claim.
+      if (path.length === 0 || claimed.has(JSON.stringify(path))) return [];
       if (unknownRoots.some((root) => root.every((key, index) => key === path[index]))) return [];
       const diagnostic = droppedServiceKey({
         ctx: this.ctx,
@@ -108,6 +110,20 @@ export class ClaimCursor {
     });
   }
 }
+
+export interface ClaimReporter {
+  readonly cursor: ClaimCursor;
+  readonly report: Report;
+}
+
+/** A rejection or omission disposes of that subtree; a review or rewrite does not. */
+export const claimReporter = (cursor: ClaimCursor, report: Report): ClaimReporter => ({
+  cursor,
+  report: (kind, path, message, remediation) => {
+    if (kind === "dropped" || kind === "unsupported") cursor.mapTo(path);
+    report(kind, path, message, remediation);
+  },
+});
 
 export const serviceCursor = (
   value: unknown,

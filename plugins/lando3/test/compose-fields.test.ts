@@ -9,7 +9,6 @@ const ctx: ServiceLoweringContext = {
   keyPath: ["services", "app"],
   fallbackSourceId: "canonical",
   occurrenceAt: () => undefined,
-  topLevel: { excludes: [], includes: [] },
 };
 const options = { basePath: ["overrides"] } as const;
 

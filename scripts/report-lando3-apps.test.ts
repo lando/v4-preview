@@ -9,6 +9,7 @@ import { serviceTypeFacts } from "@lando/service-lando";
 import { Effect } from "effect";
 import { loadLando3TranslatorPorts } from "../core/src/recipes/lando3-ports.ts";
 import { scanLando3Apps } from "./report-lando3-apps-data.ts";
+import { lintConverted } from "./report-lando3-apps-lint.ts";
 
 const fixtures: string[] = [];
 const fixture = async () => {
@@ -219,6 +220,36 @@ test.each<[string, Record<string, string>, boolean]>([
   expect(report.skipped).toEqual(isLando3 ? {} : { "already-lando4": 1 });
 });
 
+test("converts the Lando 3 file of an app whose main file is already Lando 4", async () => {
+  const root = await fixture();
+  await writeFile(
+    join(root, ".lando.yml"),
+    "name: example\nlando: ^4\nservices:\n  web:\n    type: php:8.3\n",
+  );
+  await writeFile(
+    join(root, ".lando.local.yml"),
+    "services: {web: {overrides: {environment: {LOCAL: 'yes'}}}}\n",
+  );
+  const translator = await makeConfigTranslators(
+    await loadLando3TranslatorPorts(serviceTypeFacts, undefined, {}),
+  ).get("lando3")?.();
+  if (translator === undefined) throw new Error("missing lando3 translator");
+  const seen: unknown[] = [];
+  const { report } = await scanLando3Apps(
+    {
+      ...translator,
+      translate: (input) => {
+        if (input._tag === "landofile-document-set")
+          seen.push(...input.currentLowerV4Fragments.map(({ layerId }) => layerId));
+        return translator.translate(input);
+      },
+    },
+    { roots: [root], exclude: new Set(), lint: true, showPaths: false },
+  );
+  expect(seen).toEqual(["canonical"]);
+  expect(report).toMatchObject({ outcomes: { converted: 1 }, lint: { outcomes: { valid: 1 } } });
+});
+
 test("counts a Lando 3 app that sets lando: ^4", async () => {
   const root = await fixture();
   await writeFile(join(root, ".lando.yml"), `lando: ^4\n${legacy}`);
@@ -420,11 +451,12 @@ test("planning lint reads neither project code nor accompanying files and never 
     expect(await Bun.file(join(root, name)).text()).toBe(content);
 });
 
-test("planning lint keeps a bad route invalid, but reports missing Node inference files as incomplete", async () => {
+test("planning lint keeps a bad route invalid, reports missing files as incomplete, and needs none for type: node", async () => {
   const root = await fixture();
   for (const [name, config] of [
     ["node", "services: {web: {api: 3, type: node}}\n"],
-    ["route", "services: {db: {type: mariadb:10.11}}\nproxy: {db: ['db.example.test:3306']}\n"],
+    ["files", "services: {web: {api: 3, type: nginx}}\ncompose: [compose.yml]\n"],
+    ["route", "services: {web: {api: 3, type: nginx}}\nproxy: {web: ['a.*.example.test']}\n"],
   ] as const) {
     await mkdir(join(root, name));
     await writeFile(join(root, name, ".lando.yml"), `name: example\n${config}`);
@@ -432,8 +464,50 @@ test("planning lint keeps a bad route invalid, but reports missing Node inferenc
   const result = run(root, "--lint", "--format=json");
   expect(result.exitCode).toBe(0);
   const { lint } = JSON.parse(result.stdout.toString());
-  expect(lint.outcomes).toEqual({ valid: 0, invalid: 1, incomplete: 1, failed: 0 });
-  expect(lint.invalidFindings).toEqual({ "error: landofile.route (services.<key>.routes.<index>)": 1 });
+  expect(lint.outcomes).toEqual({ valid: 1, invalid: 1, incomplete: 1, failed: 0 });
+  expect(lint.invalidFindings).toEqual({
+    "error: landofile.route (services.<key>.routes.<index>.hostname)": 1,
+  });
+});
+
+test.each([
+  [
+    "service config",
+    { services: { web: { type: "php:8.3", configFiles: { php: "php.ini" } } } },
+    ["candidate-file: services.<key>.configFiles.php"],
+  ],
+  [
+    "scalar default env file",
+    { serviceDefaults: { env_file: "shared.env" } },
+    ["candidate-file: serviceDefaults.env_file.<index>"],
+  ],
+  [
+    "service env file list",
+    { services: { web: { type: "nginx", env_file: ["one.env", "two.env"] } } },
+    ["candidate-file: services.<key>.env_file.<index>", "candidate-file: services.<key>.env_file.<index>"],
+  ],
+] as const)("planning lint marks a missing candidate %s incomplete", async (_case, fragment, skipped) => {
+  const result = await lintConverted([
+    {
+      targetLayer: "canonical",
+      fragment: { name: "example", services: { web: { type: "nginx" } }, ...fragment },
+    },
+  ]);
+  expect(result.status).toBe("incomplete");
+  expect(result.skipped.filter((group) => group.startsWith("candidate-file: "))).toEqual([...skipped]);
+});
+
+test.each([
+  ["config slot unused by the service", { type: "nginx", configFiles: { php: "php.ini" } }],
+  ["config file outside the candidate", { type: "php:8.3", configFiles: { php: "../php.ini" } }],
+  ["config file with a prohibited tilde", { type: "php:8.3", configFiles: { php: "~/php.ini" } }],
+  ["directory instead of an env file", { type: "nginx", env_file: ["."] }],
+  ["env file expression that resolves to a directory", { type: "nginx", env_file: ['{{ "." }}'] }],
+] as const)("planning lint keeps a %s invalid", async (_case, service) => {
+  const result = await lintConverted([
+    { targetLayer: "canonical", fragment: { name: "example", services: { web: service } } },
+  ]);
+  expect(result.status).toBe("invalid");
 });
 
 test("folds only complete byte-identical layer sets apart from the top-level name value", async () => {
@@ -458,32 +532,39 @@ services:
   }
   const result = run(root, "--format=json");
   expect(result.exitCode).toBe(0);
-  expect(JSON.parse(result.stdout.toString())).toMatchObject({
+  const report = JSON.parse(result.stdout.toString());
+  expect(report).toMatchObject({
     appsFound: 4,
     copiesFolded: 1,
     fileCombinations: { ".lando.yml": 3, ".lando.yml+.lando.local.yml": 1 },
-    outcomes: { blocked: 4 },
+    outcomes: { converted: 4, blocked: 0, refused: 0, crashed: 0 },
     diagnostics: {
-      byGroup: { "unsupported: services.<key>.type (mysql:5.7)": 4 },
-      missingVersions: { "mysql:5.7": 4 },
+      byGroup: { "needs-review: services.<key>.type (mysql:5.7)": 4 },
     },
   });
+  expect(report.diagnostics.missingVersions).toEqual({});
 });
 
-test("attributes a recipe refusal to the authored version and keeps diagnostics prose opt-in", async () => {
+test("groups an invalid non-version recipe option and keeps refusal details opt-in", async () => {
   const root = await fixture();
-  await writeFile(join(root, ".lando.yml"), "name: example\nrecipe: lamp\nconfig:\n  php: 7.4\n");
+  const privateValue = "private webroot";
+  await writeFile(
+    join(root, ".lando.yml"),
+    `name: example\nrecipe: lamp\nconfig:\n  webroot: "${privateValue}"\n`,
+  );
   const result = run(root, "--format=json");
-  const decoded = JSON.parse(result.stdout.toString());
+  const output = result.stdout.toString();
+  const report = JSON.parse(output);
+  const group = "Lando3UnsupportedRecipeError/invalid-option: config.webroot";
   expect(result.exitCode).toBe(0);
-  expect(decoded).toMatchObject({
-    reasons: { refused: { "Lando3UnsupportedRecipeError/invalid-option: config.php (php:7.4)": 1 } },
-    diagnostics: { missingVersions: { "php:7.4": 1 } },
-  });
-  expect(decoded).not.toHaveProperty("messages");
+  expect(report.outcomes).toEqual({ converted: 0, blocked: 0, refused: 1, crashed: 0 });
+  expect(report.reasons.refused).toEqual({ [group]: 1 });
+  expect(report.diagnostics.missingVersions).toEqual({});
+  expect(report).not.toHaveProperty("messages");
+  expect(output).not.toContain(privateValue);
   const local = run(root, "--format=json", "--show-paths");
   expect(JSON.parse(local.stdout.toString()).messages).toMatchObject({
-    "Lando3UnsupportedRecipeError/invalid-option: config.php (php:7.4)": [expect.any(String)],
+    [group]: [expect.any(String)],
   });
 });
 

@@ -16,6 +16,7 @@ import {
 } from "./_port-helpers.ts";
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
 import { tcpProbe } from "./_tcp-probe.ts";
+import { addProjectCommandPath } from "./_volume-helpers.ts";
 import {
   DEBIAN_APACHE_PORTS_CONF_PATH,
   apacheDebianSslBuildStep,
@@ -68,6 +69,7 @@ const applyPhpFeature = (ctx: ServiceFeatureContext): void => {
   if (policy.reference !== undefined) ctx.setArtifact({ kind: "ref", ref: policy.reference });
   const stock = policy.artifactSource === "stock";
   if (stock) {
+    addProjectCommandPath(ctx, ["vendor/bin", "bin"]);
     ctx.addExtension(ARTIFACT_REFRESH_EXTENSION, { afterMs: STOCK_TAG_REFRESH_AFTER_MS });
     // Evaluate support when the cached plan runs.
     ctx.addExtension("@lando/php-security-support", PHP_SECURITY_SUPPORT_THROUGH);

@@ -178,7 +178,7 @@ describe("updateLandofileIncludes", () => {
   });
 
   test("reports no drift for a Landofile with no remote includes", async () => {
-    const report = await runUpdate({ name: "demo", recipe: "lamp" });
+    const report = await runUpdate({ name: "demo" });
 
     expect(report.entries).toEqual([]);
     expect(report.removed).toEqual([]);

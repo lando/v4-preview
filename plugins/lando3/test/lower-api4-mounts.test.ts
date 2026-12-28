@@ -9,7 +9,6 @@ const ctx: ServiceLoweringContext = {
   keyPath: ["services", "web"],
   fallbackSourceId: ".lando.yml",
   occurrenceAt: () => undefined,
-  topLevel: { excludes: [], includes: [] },
 };
 const path = (...relative: readonly (string | number)[]) => ["services", "web", ...relative];
 

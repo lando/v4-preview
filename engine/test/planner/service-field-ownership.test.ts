@@ -98,7 +98,7 @@ describe("service field ownership (allowOverride and framework)", () => {
   });
 
   test.each(["echo", "none"])("rejects Go framework %s with Go-specific remediation", async (framework) => {
-    const violations = await lint(`    type: go:1.23\n    framework: ${framework}\n`);
+    const violations = await lint(`    type: go:1.27\n    framework: ${framework}\n`);
     expect(violations).toEqual([
       expect.objectContaining({
         path: ["services", "web", "framework"],
