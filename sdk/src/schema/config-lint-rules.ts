@@ -91,6 +91,7 @@ export const CONFIG_LINT_RULES = {
           "An environment map key contains `=`, which the container would read as the end of the name.",
       },
       { id: "environment.null-value", summary: "An environment map entry has a null value." },
+      { id: "labels.empty-name", summary: "A label list entry is empty or starts with `=`." },
       { id: "build.unsupported-key", summary: "The build object contains an unsupported key." },
       {
         id: "build.dockerfile-conflict",
