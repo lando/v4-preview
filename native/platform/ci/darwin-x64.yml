@@ -1,0 +1,62 @@
+name: Blood darwin-x64 cross-build and native qualification
+permissions: {}
+on:
+  push:
+    branches: [blood]
+    paths:
+      - native/platform/ci/darwin-x64-trigger
+
+jobs:
+  build:
+    if: github.repository == 'lando/v4-preview' && github.ref == 'refs/heads/blood' && github.run_attempt == '1'
+    runs-on: macos-15
+    timeout-minutes: 20
+    outputs:
+      sha256: ${{ steps.compile.outputs.sha256 }}
+      artifact: ${{ steps.package.outputs.artifact-id }}
+    steps:
+      - &checkout
+        name: Check out the triggering public commit anonymously
+        shell: bash
+        run: |
+          export GIT_TERMINAL_PROMPT=0
+          git init --quiet 'Lando test'
+          cd 'Lando test'
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/lando/v4-preview.git "$GITHUB_SHA"
+          git -c core.autocrlf=false checkout --quiet --detach FETCH_HEAD
+      - id: compile
+        working-directory: Lando test
+        shell: bash
+        env:
+          QUALIFICATION_RUNNER: ${{ runner.environment }}
+        run: python3 -I -B -u native/platform/ci/cross.py darwin-x64 build
+      - id: package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: darwin-x64-${{ github.sha }}
+          path: handoff/
+          retention-days: 1
+          if-no-files-found: error
+
+  execute:
+    needs: build
+    if: >-
+      github.repository == 'lando/v4-preview' && github.ref == 'refs/heads/blood' &&
+      github.run_attempt == '1' && needs.build.outputs.artifact != '' && needs.build.outputs.sha256 != ''
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          path: handoff
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Execute verified packages on darwin-x64
+        working-directory: Lando test
+        shell: bash
+        env:
+          QUALIFICATION_RUNNER: ${{ runner.environment }}
+          EXPECTED_SHA256: ${{ needs.build.outputs.sha256 }}
+        run: python3 -I -B -u native/platform/ci/cross.py darwin-x64 execute

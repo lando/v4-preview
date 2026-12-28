@@ -69,6 +69,7 @@ def produce(root, target):
     if revision() != commit:
         raise SystemExit("Source changed during build")
     print("Cross-built only", target, commit, "SHA-256", digest)
+    return digest
 
 
 def build_pair(root, target, commit):
