@@ -36,13 +36,28 @@ priv fn catalog_page(page: Page, token: str, id: str) -> ui.HelpPage {
     }
 }
 
-fn help(token: str, inv: Invocation, host: ui.Host) -> support.Response {
+// Borrow inherited stdout only for the size query. Give it back still open
+// before handling either result so the one-shot committer retains stdout.
+priv fn stdout_columns() -> u64 needs { std.sys.Tty } {
+    let fd = std.os.from_raw(1)
+    let size = try std.sys.Tty.winsize(fd)
+    let _ = std.os.into_raw(move fd)
+    match size {
+        .Ok(value) => value.cols.to_u64(),
+        .Err(_) => 0,
+    }
+}
+
+fn help(token: str, inv: Invocation, host: ui.Host) -> support.Response needs { std.sys.Tty } {
     // Interpolate only a token matched exactly against the reviewed alias table.
     let id = if help_topics().split(" ").contains(token) { "" } else { canonical(token) }
     let data = page_data(if id.is_empty() { token.clone() } else { id.clone() })
     if data.is_empty() { return unsupported(inv) }
     match try std.json.decode<Page>(data) {
-        .Ok(page) => support.line(ui.help(catalog_page(page, token, id), inv.policy, host, 0)),
+        .Ok(page) => {
+            let columns = if host.stdout_tty { stdout_columns() } else { 0 }
+            support.line(ui.help(catalog_page(page, token, id), inv.policy, host, columns))
+        }
         .Err(_) => support.failure("Invalid embedded help catalog.", 1),
     }
 }
