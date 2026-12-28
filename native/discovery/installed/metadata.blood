@@ -17,10 +17,6 @@ priv struct Layers {
     system: Vec<str>, user: Vec<str>, app: Vec<str>, disabled: Vec<str> = []
 }
 
-pub struct InstalledSnapshot {
-    priv version: str, priv app: str, priv home: str, priv entries: Vec<Command>
-}
-
 priv fn spelling(value: str) -> bool {
     if value.is_empty() || value.len() > 256 { return false }
     for part in value.split(":") {
@@ -84,18 +80,6 @@ priv fn select(layers: Layers) -> Option<InstalledSnapshot> {
         }
     }
     .Some(InstalledSnapshot { version: layers.version.clone(), app: layers.app_root.clone(), home: layers.home.clone(), entries })
-}
-
-pub fn complete_with_metadata(args: Vec<str>, version: str, paths: Option<Roots>, snapshot: Option<InstalledSnapshot>)
-    -> u8 needs { std.sys.Stdio, std.sys.Fs } {
-    if snapshot is .Some(s) && paths is .Some(p) && version == s.version &&
-        !version.trim().is_empty() && safe_text(version) && system_plugins(p).is_some() {
-        if p.cache == "${s.home}/cache" && p.conf == "${s.home}/conf" && p.data == "${s.home}/data" &&
-            p.installation is .Some(host) && host.system_plugin_root == "${s.home}/system" {
-            return protocol(args, version, paths, true, .Some(InstalledCommands { app: s.app.clone(), entries: s.entries.clone() }))
-        }
-    }
-    complete_readonly(args, version, paths)
 }
 
 pub fn synthetic(args: Vec<str>, version: str, home: str) -> u8

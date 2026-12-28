@@ -37,3 +37,35 @@ live filesystem observation or implementation identity. The fixture's
 disabled list is supplied directly. A snapshot supplied by a real registry
 would require the checks in SOURCE.md. Do not ship this fixture, derive
 authority from it or connect the default CLI.
+
+## Composed SDK and discovery fixture
+
+Run `python3 -B installed/composed.py /path/to/reference/source` from
+native/discovery on Linux with the SDK's pinned PyYAML 6.0.3, Blood 0.0.26
+and cached YAML package. The reference checkout must contain the compiled
+48d4e9187 core/dist/lando and its lando.source-digest receipt. The SDK
+verifies both the receipt and projected command inputs.
+
+This separate scratch build includes the full checkout's discovery, pure
+config and SDK packages. Only the scratch manifest grants discovery a
+dependency on sdk with zero capabilities. The test pins the SDK's
+bridge.blood.in by SHA-256 and stages its selection and conversion functions
+without its mock index or main. It excludes metadata.blood. Both fixtures
+use the same consumer.blood and read-only protocol.
+
+The synthetic observer supplies three explicit registry documents, including
+empty scopes, and package bodies on stdin. The SDK validates the documents
+and selects commands with `discover_for_completion(1, sources, occupied, [])`.
+The fixed registry roots, app, build stamp and empty disabled list belong to
+this fixture. Selection keeps SDK identity until projection to display
+entries. Input metadata remains unknown. Invalid observations return 1
+silently, non-completion requests return 2, and a different app loses the
+overlay. A new registry invalidates the bundled-only static cache. The
+installed projection can still answer from the independent observation.
+
+The SDK suite compares 41 replies, checks 9 refusals and exercises 6 valid
+and 246 invalid documents. Eight additional checks use nested and sibling
+directories, an independently encoded disposable index and filesystem
+snapshots before and after each native invocation. No default route loads
+this adapter. The fixture cannot prove the completeness or freshness of a
+live installation, grant trust, load plugin code or publish an index.
