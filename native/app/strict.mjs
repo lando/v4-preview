@@ -1,12 +1,10 @@
-// Exercise the real strict decoder boundary without printing fixture values.
+// Only the linked build can validate a single in-memory canonical layer.
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { reference } from "./reference.mjs";
 
-const [inspect, config, root] = process.argv.slice(2);
+const [standalone, linked] = process.argv.slice(2);
 const sentinel = "synthetic_unprintable";
-writeFileSync(
-  `${root}/.lando.yml`,
-  `name: demo
+const yaml = `name: demo
 services:
   web:
     type: node:24
@@ -18,14 +16,11 @@ services:
     depends_on: [db]
   db:
     type: postgres
-`,
-);
-const decoded = Bun.spawnSync([config, "validate", root]);
-assert.equal(decoded.exitCode, 0);
-assert(decoded.stdout.includes(sentinel));
-
-function check(input, status, tag) {
-  const result = Bun.spawnSync([inspect], { stdin: Buffer.from(input) });
+`;
+function check(binary, input, status, tag) {
+  const result = Bun.spawnSync([binary], {
+    stdin: Buffer.from(typeof input === "string" ? input : JSON.stringify(input)),
+  });
   assert(!result.stdout.includes(sentinel) && !result.stderr.includes(sentinel));
   assert.equal(result.exitCode, status);
   if (status) {
@@ -36,20 +31,53 @@ function check(input, status, tag) {
     assert.deepEqual(JSON.parse(result.stdout.toString()), { conclusive: true, services: 2 });
   }
 }
-check(decoded.stdout, 0);
-const doc = JSON.parse(decoded.stdout.toString());
-const amend = (fields) =>
-  JSON.stringify({ ...doc, services: { ...doc.services, web: { ...doc.services.web, ...fields } } });
-check(amend({ depends_on: [{ service: sentinel }] }), 1, "LandofileValidationError");
-check(amend({ environment: { PORT: sentinel } }), 1, "LandofileValidationError");
-check(amend({ environment: { URL: "{{ services.db.url }}" } }), 2, "Unsupported");
-for (const service of ["", "{{ app.name }}"]) {
-  check(amend({ depends_on: [{ service, required: false }] }), 2, "Unsupported");
+check(standalone, { yaml }, 2, "Unsupported");
+check(linked, { yaml }, 0);
+for (const binary of [standalone, linked]) {
+  for (const raw of [
+    { name: "demo", services: { web: { type: "postgres" } } },
+    { name: "demo", validated: true, services: {} },
+    { yaml, catalog: true },
+    { catalog: false },
+    { recipeId: "lamp", emptyEnvironment: true },
+    '{"catalog":true,"catalog":true}',
+    '{"recipeId":"wordpress","recipeId":"lamp"}',
+    '{"recipeId":"lamp","recipe\\u0049d":"lamp"}',
+  ])
+    check(binary, raw, 2, "Unsupported");
 }
-check(amend({ type: "minio", image: "  " }), 1, "LandofileValidationError");
-check(amend({ unknown: sentinel }), 2, "Unsupported");
-check(amend({ depends_on: [{ service: "db", unknown: sentinel }] }), 2, "Unsupported");
-check(amend({}).replace('"web":', '"w\\u0065b":{"type":"postgres"},"web":'), 2, "Unsupported");
-check(amend({}).replace('"PORT":', '"PORT":"1","PORT":'), 2, "Unsupported");
-check('{"recipeId":"wordpress","recipeId":"lamp"}', 2, "Unsupported");
-console.log("Strict config → desired state passed including refusals and output redaction.");
+const invalid = (text, tag = "LandofileValidationError") =>
+  check(linked, { yaml: text }, tag === "Unsupported" ? 2 : 1, tag);
+invalid(yaml.replace("[db]", `[${sentinel}]`));
+invalid(yaml.replace('"8080"', sentinel));
+invalid(yaml.replace(sentinel, "{{ services.db.url }}"), "Unsupported");
+invalid(yaml.replace(sentinel, "${UNRESOLVED}"), "Unsupported");
+invalid(yaml.replace(sentinel, "\\u0024{UNRESOLVED}"), "Unsupported");
+invalid(`${yaml}unknown: ${sentinel}`);
+invalid(`${yaml}name: second`, "LandofileParseError");
+invalid(yaml.replace("node:24", "python:3.13"), "Unsupported");
+invalid('name: demo\nservices:\n  web:\n    type: minio\n    image: "  "');
+for (const type of ["php:8.3", "apache"]) {
+  const project = (path) => `name: demo
+services:
+  web:
+    type: ${type}
+    webroot: "${path}"
+  db:
+    type: postgres
+`;
+  for (const path of ["public", "site/../public", "/srv/public", "bad path", "../outside"]) {
+    const expected = await reference({
+      name: "demo",
+      services: { web: { type, webroot: path }, db: { type: "postgres" } },
+    }).catch((e) => e);
+    if (expected._tag === "LandofileValidationError") {
+      assert.deepEqual(expected.issues[0].path, ["services", "web", "webroot"]);
+      invalid(project(path), "Unsupported");
+    } else {
+      assert.equal(expected.services.length, 2);
+      check(linked, { yaml: project(path) }, 0);
+    }
+  }
+}
+console.log("Strict linked config passed, including unverified JSON refusal and output redaction.");

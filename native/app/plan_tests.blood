@@ -127,10 +127,10 @@ test "constructed nginx plans cannot omit the backend edge" {
     expectPlanIssue(broken, .Rebuild, ["web"], "services.web.depends_on", "Missing nginx backend")
 }
 
-test "strict desired state preserves order and infers database dependencies" {
-    let state = fromStrict("{\"name\":\"demo\",\"services\":{\"ui\":{\"type\":\"phpmyadmin\"},\"db\":{\"type\":\"mysql\"}}}")?
-    assert std.text.join(state.targets(.Info, [])?, ",") == "ui,db"
-    assert std.text.join(state.targets(.Rebuild, ["ui"])?, ",") == "db,ui"
+test "decoded projection preserves order and infers database dependencies" {
+    let graph = projectionPlan("{\"name\":\"demo\",\"services\":{\"ui\":{\"type\":\"phpmyadmin\"},\"db\":{\"type\":\"mysql\"}}}")?
+    assert std.text.join(select(graph, .Info, [])?, ",") == "ui,db"
+    assert std.text.join(select(graph, .Rebuild, ["ui"])?, ",") == "db,ui"
 }
 
 test "recipe previews with requirements never produce a desired state" {
@@ -156,4 +156,15 @@ test "absent optional dependencies still need resolved service names" {
     let web = fixtureService("web", [Dependency { service: "{{ app.name }}", required: false }])
     let broken = Plan { name: "demo", primary: "web", services: [web] }
     expectPlanIssue(broken, .Info, [], "depends_on", "Unsupported")
+}
+
+test "empty Node TS environment uses both bundled fallbacks" {
+    let config = nodeWithoutEnvironment("demo", "example.test")
+    assert config.services.len() == 1
+    let web = config.services[0]
+    assert web.reference == "node:lts"
+    let .Some(settings) = web.settings else { assert false; return }
+    assert settings.environment.len() == 1
+    assert settings.environment[0].key == "LOG_LEVEL"
+    assert settings.environment[0].value == "info"
 }

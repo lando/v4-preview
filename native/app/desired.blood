@@ -131,3 +131,10 @@ fn recipeView(graph: Plan, requirements: Vec<Requirement>) -> RecipeView fails {
         primary: graph.primary.clone(), services,
     }
 }
+
+// Explicit synthetic profile only. Never infer host variables or use the
+// fallback when the caller has not established their absence.
+pub fn inspectNodeTsWithoutEnvironment() -> RecipeView fails { Issue } {
+    let defaults = nodeWithoutEnvironment("preview", "example.test")
+    recipeView(plan(defaults, builtins())?, [])?
+}

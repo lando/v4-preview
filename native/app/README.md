@@ -7,14 +7,22 @@ credentials resolve or certificates issue.
 
 ## Integration
 
-- Pass the ordered JSON from successful `config.decode` to `fromStrict`.
-  The caller owns schema and app name validation. Never pass unvalidated
-  YAML, a fold, a partial projection, or a document with fields stripped.
+- `recipeCatalog()` returns the 28 bundled IDs in source order. Use
+  `recipeMetadata(id)` for one description, status and requirements. Each
+  requirement identifies a service, field and adapter. Neither API reads
+  the current project or environment.
+- The linked `fromStrict(content)` requires one canonical YAML layer.
+  It calls `config.parse` and `config.decode` in memory before constructing
+  desired state. The standalone build returns Unsupported for this API.
+  Raw JSON projections, validation flags and folds cannot establish strict
+  validation. This replaces the earlier JSON contract.
   Supported root fields are name, primary and services. Service fields are
   type, image, argv command, port, normalized depends_on, string environment,
   framework, via, backend, webroot and boolean appMount. Unknown fields,
   duplicate JSON keys and unresolved expressions fail closed. The bridge
-  suppresses private input in errors.
+  suppresses private input in errors. Relative webroots must stay within
+  the app mount throughout traversal. This conservative subset can refuse
+  paths that leave and re-enter the mount.
 - For stock defaults use `fromRecipe(id, name, domain)` with resolved
   strings. Both paths return an opaque `Desired` with
   `targets(operation, requested)`. Neither accepts recipe overrides.
@@ -63,7 +71,10 @@ when the version is known. The other conditional cases include
   connection or route expressions, dotenv or build user resolution.
 - **5 refused** — django and fastapi need generated Python jobs,
   drupal-contrib and wordpress-plugin require site storage and launcher
-  settings, and node-ts needs host environment bindings.
+  settings, and node-ts needs host environment bindings. Only when the
+  caller explicitly establishes that both variables are absent can
+  `inspectNodeTsWithoutEnvironment()` preview Node LTS with log level
+  info. This profile does not make node-ts selectable by default.
 
 ## Verification
 
@@ -71,10 +82,19 @@ With Blood 0.0.26 and Clang on PATH, run from this directory.
 
 ```sh
 blood --frozen build app.main --release -o /tmp/app-inspect
+echo '{"catalog":true}' | /tmp/app-inspect
 echo '{"recipeId":"lemp"}' | /tmp/app-inspect
+echo '{"recipeId":"node-ts","emptyEnvironment":true}' | /tmp/app-inspect
+./build-linked.sh /tmp/app-linked
+echo '{"yaml":"name: demo\nservices:\n  web:\n    type: node:24\n"}' | /tmp/app-linked
 ```
 
-`app.main` reads one JSON request up to 1 MiB. A strict config returns
+The linked build stages a disposable workspace, omits the config CLI and
+directory reader, and replaces the standalone refusal in input.blood with
+input.blood.in. The pure config dependency has no capabilities. The app
+retains only Stdio. No root workspace changes are required.
+
+`app.main` reads one JSON request up to 1 MiB. A validated YAML request returns
 only a conclusive flag and service count. A recipe ID returns the bundled
 preview. Status 0 means conclusive, 1 means invalid plan and 2 means
 deferred, unsupported or malformed. The former full-plan JSON driver is
@@ -93,5 +113,8 @@ available. Only Linux x86-64 has been exercised.
   test provider capabilities. Rendered options are passed unexpanded to
   the preview oracle. Literal settings and build text use the generator's
   option expansion helper. The registry and oracle share upstream sources.
-- `strict.mjs` pipes a synthetic project through compiled config validation
-  and app inspection and checks refusals and redaction.
+- `metadata.mjs` checks all 28 descriptions and classifications, compares
+  blockers by field, verifies generated Python job edges against the
+  assembled planner and checks the empty-environment Node TS preview.
+- `strict.mjs` compares linked and standalone refusals, tests redaction and
+  checks webroot acceptance against assembled PHP and Apache plans.

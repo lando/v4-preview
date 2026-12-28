@@ -22,7 +22,7 @@ struct Declaration {
     framework: str = "",
     via: str = "",
     backend: str = "",
-    webroot: str = "",
+    webroot: Option<str> = .None,
     appMount: Option<bool> = .None,
 }
 
@@ -36,7 +36,16 @@ pub fn Desired.targets(state: Desired, op: Operation, requested: Vec<str>) -> Ve
     select(state.graph, op, requested)?
 }
 
-pub fn fromStrict(document: str) -> Desired fails { Issue } {
+pub fn fromStrict(content: str) -> Desired fails { Issue } {
+    let projection = strictProjection(content)?
+    // config.json emits canonical strings after YAML escapes have been decoded.
+    if projection.contains("{{") || projection.contains("$${") {
+        fail unsupported("document", "Resolve all templates before planning.")
+    }
+    Desired { graph: projectionPlan(projection)? }
+}
+
+priv fn projectionPlan(document: str) -> Plan fails { Issue } {
     checkDocument(document)?
     let input = try { std.json.decode<Authored>(document)? } catch {
         std.json.Bad { .. } => fail unsupported("document", "Provide a supported strict config projection."),
@@ -51,8 +60,9 @@ pub fn fromStrict(document: str) -> Desired fails { Issue } {
                 variables.push(Variable { key: k.clone(), value: value.to_owned() })
             }
         }
+        if s.webroot is .Some(path) { checkWebroot(path, s.appMount == .Some(false))? }
         let settings = Settings {
-            framework: s.framework.clone(), via: s.via.clone(), backend: s.backend.clone(), webroot: s.webroot.clone(),
+            framework: s.framework.clone(), via: s.via.clone(), backend: s.backend.clone(), webroot: s.webroot.clone() ?? "",
             environment: variables, disableAppMount: s.appMount == .Some(false),
         }
         services.push(Service {
@@ -67,7 +77,7 @@ pub fn fromStrict(document: str) -> Desired fails { Issue } {
             remediation: "Check service types, dependencies, listeners and required adapters.",
         },
     }
-    Desired { graph }
+    graph
 }
 
 pub fn fromRecipe(id: str, name: str, domain: str) -> Desired fails { Issue } {
@@ -103,4 +113,29 @@ fn checkDocument(document: str) fails { Issue } {
     let valid = try uniqueFields(std.json.Cursor.new(std.bytes.of_str(document).view_of()), 0)
     if valid is .Ok(true) { return }
     fail unsupported("document", "Use a strict config projection with unique fields.")
+}
+
+// A canonical layer has no custom mount target in this projection. Limit
+// relative paths to those that stay beneath the app mount throughout.
+priv fn checkWebroot(path: str, disabled: bool) fails { Issue } {
+    let absolute = path.starts_with("/")
+    if path.is_empty() || (disabled && !absolute) {
+        fail unsupported("webroot", "Use a nonempty path with an available mount.")
+    }
+    for i in 0..path.len() {
+        let c = path.byte(i)
+        if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) { continue }
+        if c != 45 && c != 46 && c != 47 && c != 95 {
+            fail unsupported("webroot", "Use a supported literal webroot path.")
+        }
+    }
+    if absolute { return }
+    let depth = 0u64
+    for segment in path.split("/") {
+        if segment.is_empty() || segment == "." { continue }
+        if segment == ".." {
+            if depth == 0 { fail unsupported("webroot", "Keep relative paths inside the app mount.") }
+            depth -= 1
+        } else { depth += 1 }
+    }
 }

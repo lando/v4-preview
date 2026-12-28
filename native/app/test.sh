@@ -16,7 +16,7 @@ cp fixture.blood.in "$work/main.blood"
 bun generate.mjs
 bun compare.mjs "$work/plan"
 bun plans.mjs "$work/plan" "$work/inspect"
-mkdir "$work/config-src" "$work/project"
-cp ../config/*.blood ../config/package.lock "$work/config-src/"
-(cd "$work/config-src" && blood --frozen build config.main -o "$work/config")
-bun strict.mjs "$work/inspect" "$work/config" "$work/project"
+bun metadata.mjs "$work/inspect"
+./build-linked.sh "$work/linked" --test
+wc -c "$work/linked"
+bun strict.mjs "$work/inspect" "$work/linked"

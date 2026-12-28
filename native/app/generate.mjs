@@ -124,11 +124,49 @@ const deferred = [
   "node-api",
   "rails",
 ];
+function requirement(name, field, adapter) {
+  return `Requirement { service: ${literal(name)}, field: ${literal(field)}, adapter: ${literal(adapter)} }`;
+}
+function binding(value) {
+  if (value.includes(".creds.")) return "credentials";
+  if (value.includes(".connectionUrl")) return "connection";
+  if (value.includes("service.url") || value.includes("services.appserver.url")) return "route";
+  if (value.includes("env.")) return "environment";
+  return "expression";
+}
+// Refuse new shapes until their blockers have been reviewed against the rendered fixture.
+function missing(id, services) {
+  const needs = [];
+  if (id === "node-ts") {
+    assert.equal(services.web.type, 'node:{{ default(env.LANDO_NODE_VERSION, "lts") }}');
+    assert.equal(services.web.environment.LOG_LEVEL, '{{ default(env.LOG_LEVEL, "info") }}');
+    needs.push(requirement("web", "type", "environment"));
+  } else if (id === "django" || id === "fastapi") {
+    assert(services.web.type.startsWith("python:") && services.web.appMount !== false);
+    needs.push(requirement("web", "type", "python-env"));
+  } else {
+    assert(["wordpress-plugin", "drupal-contrib"].includes(id), id);
+    assert.deepEqual(services.appserver.mounts, ["site:/app"]);
+    assert(services.appserver.appMount.target.startsWith("/app/"));
+    needs.push(requirement("appserver", "mounts", "nested mounts"));
+    if (id === "drupal-contrib") {
+      assert(services.chrome.healthcheck && services.chrome.shm_size);
+      needs.push(
+        requirement("chrome", "healthcheck", "healthcheck"),
+        requirement("chrome", "shm_size", "shared memory"),
+      );
+    }
+  }
+  for (const [name, service] of Object.entries(services)) {
+    for (const [key, value] of Object.entries(service.environment ?? {})) {
+      if (value.includes("{{")) needs.push(requirement(name, `environment.${key}`, binding(value)));
+    }
+  }
+  return needs;
+}
 function service(name, s, needs) {
   function requireInput(field, adapter) {
-    needs.push(
-      `Requirement { service: ${literal(name)}, field: ${literal(field)}, adapter: ${literal(adapter)} }`,
-    );
+    needs.push(requirement(name, field, adapter));
   }
   const {
     type,
@@ -176,16 +214,7 @@ function service(name, s, needs) {
     const variables = [];
     for (const [key, value] of Object.entries(environment)) {
       if (value.includes("{{")) {
-        requireInput(
-          `environment.${key}`,
-          value.includes(".creds.")
-            ? "credentials"
-            : value.includes(".connectionUrl")
-              ? "connection"
-              : value.includes("service.url")
-                ? "route"
-                : "expression",
-        );
+        requireInput(`environment.${key}`, binding(value));
       } else variables.push(`Variable { key: ${literal(key)}, value: ${literal(value)} }`);
     }
     if (variables.length) options.push(`environment: ${vector(variables)}`);
@@ -216,40 +245,69 @@ function service(name, s, needs) {
   return `                Service { ${fields.join(", ")} },`;
 }
 
+let nodeDefault;
 const recipes = [];
+const metadata = [];
 const ids = [...BUNDLED_RECIPE_SOURCES.keys()];
-for (const id of [...supported, ...deferred]) {
-  assert(ids.includes(id));
+for (const id of ids) {
+  const status = supported.has(id) ? "selectable" : deferred.includes(id) ? "preview" : "unavailable";
   const config = await defaults(id);
+  if (id === "node-ts") {
+    assert.deepEqual(Object.keys(config.services), ["web"]);
+    const web = config.services.web;
+    assert.deepEqual(Object.keys(web.environment), ["LOG_LEVEL"]);
+    const resolved = { ...web, type: "node:lts", environment: { LOG_LEVEL: "info" } };
+    const pending = [];
+    nodeDefault = service("web", resolved, pending);
+    assert.deepEqual(pending, []);
+  }
   const names = Object.keys(config.services);
-  const needs = [];
-  const entries = names.map((key) => service(key, config.services[key], needs));
+  const needs = status === "unavailable" ? missing(id, config.services) : [];
+  const entries =
+    status === "unavailable" ? [] : names.map((key) => service(key, config.services[key], needs));
   assert.equal(needs.length === 0, supported.has(id), id);
+  metadata.push(`        ${literal(id)} => RecipeMetadata {
+            id: ${literal(id)}, description: ${literal(BUNDLED_RECIPE_SOURCES.get(id).description)},
+            status: ${literal(status)}, requirements: ${vector(needs)},
+        },`);
+  if (status === "unavailable") continue;
   recipes.push(`        ${literal(id)} => RecipeDraft {
             config: Config { name: name.clone(), primary: ${literal(config.primary ?? "")}, services: [
 ${entries.join("\n")}
             ] },
-            requirements: ${vector(needs)},
+            requirements: recipeMetadata(id)?.requirements,
         },`);
 }
+assert(nodeDefault);
+for (const id of [...supported, ...deferred]) assert(ids.includes(id), id);
 const recipeSource =
   header +
   `pub fn recipeIds() -> Vec<str> { ${vector(ids.map(literal))} }
 
 pub fn staticRecipeIds() -> Vec<str> { ${vector([...supported].map(literal))} }
 
+pub fn recipeMetadata(id: str) -> RecipeMetadata fails { Issue } {
+    match id {
+${metadata.join("\n")}
+        _ => fail unsupported("recipe", "Choose a bundled recipe."),
+    }
+}
+
+fn nodeWithoutEnvironment(name: str, domain: str) -> Config {
+    Config { name: name.clone(), services: [
+${nodeDefault}
+    ] }
+}
+
 fn recipeDraft(id: str, name: str, domain: str) -> RecipeDraft fails { Issue } {
     match id {
 ${recipes.join("\n")}
-        "django" | "fastapi" => fail unsupported("recipe", "Plan the generated Python environment job first."),
-        "drupal-contrib" | "wordpress-plugin" => fail unsupported("recipe", "Resolve site storage, launcher and healthcheck settings first."),
-        "node-ts" => fail unsupported("recipe", "Resolve host environment bindings first."),
         _ => {
-            if recipeIds().contains(id) {
-                fail unsupported("recipe", "Expand dynamic recipe settings, jobs and expressions before planning.")
+            let info = recipeMetadata(id)?
+            if !info.requirements.is_empty() {
+                fail unsupported("recipe", "Resolve \${info.requirements[0].adapter} before planning this recipe.")
             }
-            let choices = std.text.join(staticRecipeIds(), ", ")
-            fail unsupported("recipe", "Choose a static recipe: $choices.")
+            fail unsupported("recipe", "No default projection is available.")
         },
     }
 }
