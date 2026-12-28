@@ -98,8 +98,8 @@ existing observations. The static-3 profile supports the following cases.
   commandAliases. Identifiers start with a lowercase ASCII letter and use
   lowercase letters, digits, underscores or hyphens, up to 128 bytes.
 * Service declarations containing only type, limited to node:22, node:24,
-  node:26, redis:7, php:8.4, localstack, mailpit and memcached. Includes
-  npm, npx, redis-cli, composer and awslocal wrappers. Toolbox requires
+  node:26, redis:7, postgres, php:8.4, localstack, mailpit and memcached. Includes
+  npm, npx, redis-cli, psql, composer and awslocal wrappers. Toolbox requires
   version evaluation and a pinned service image outside this profile.
 * Disabled tasks and literal string commands with an explicit service or
   quoted `:host`. Includes public descriptions, summaries, positional and
@@ -168,6 +168,9 @@ per file and index, 256 declared files totaling 16 MiB, 32 path components,
 1000 services, tasks and custom bindings each.
 
 ## Coverage boundaries
+
+See [the isolated cache comparison](workflow/README.md) for the seven
+synthetic refresh and completion workflows and their filename difference.
 
 The bundled catalog has 104 built-ins, 15 plugin descriptors and help.
 To refresh it after codegen, run `bun generate.ts > catalog.blood` here.

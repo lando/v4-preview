@@ -149,6 +149,7 @@ priv fn services(doc: config.Document, root: u64, mut m: Manifest) fails { Unsup
         let names: Vec<str> = match kind {
             "node:22" | "node:24" | "node:26" => ["npm", "npx"],
             "redis:7" => ["redis-cli"],
+            "postgres" => ["psql"],
             "php:8.4" => ["composer"],
             "localstack" => ["awslocal"],
             "memcached" | "mailpit" => [],
@@ -158,6 +159,7 @@ priv fn services(doc: config.Document, root: u64, mut m: Manifest) fails { Unsup
         for name in names {
             require_static(claimed.insert(name.clone()), "Ambiguous service contribution.")?
             let summary = match name {
+                "psql" => "Open the PostgreSQL client for this service.",
                 "composer" => "Run Composer inside the $service service.",
                 "npm" | "npx" => "Run $name inside the $service service.",
                 _ => "",
@@ -220,7 +222,11 @@ priv fn static_dependencies() -> Dependencies {
     Dependencies { profile: "static-3", files: [".lando/scripts", ".lando/plugins", "package.json", ".yarnrc.yml"] }
 }
 
-pub fn refresh_static(paths: Roots, cwd: str, version: str) -> Manifest
+priv struct Prepared {
+    root: str, before: str, config_data: config.Config, manifest: Manifest
+}
+
+priv fn prepare_static(paths: Roots, cwd: str) -> Prepared
     needs { std.sys.Fs } fails { Unsupported, std.sys.IoError, config.Diagnostic } {
     let .Some(root) = find_app(cwd, paths.data)? else { fail Unsupported { reason: "No app found." } }
     let deps = static_dependencies()
@@ -229,8 +235,14 @@ pub fn refresh_static(paths: Roots, cwd: str, version: str) -> Manifest
     require_static(!before.is_empty(), "Unsupported source or dependency.")?
     let authored_config = fold(captured.sources)?
     let manifest = project_static(authored_config, deps)?
-    require_static(publish(paths, root, version, manifest, before)?, "Unproven or changed inputs.")?
-    manifest
+    Prepared { root, before, config_data: move authored_config, manifest }
+}
+
+pub fn refresh_static(paths: Roots, cwd: str, version: str) -> Manifest
+    needs { std.sys.Fs } fails { Unsupported, std.sys.IoError, config.Diagnostic } {
+    let plan = prepare_static(paths, cwd)?
+    require_static(publish(paths, plan.root, version, plan.manifest, plan.before)?, "Unproven or changed inputs.")?
+    plan.manifest
 }
 
 // Only the host can attest completeness. Unknown overrides may change

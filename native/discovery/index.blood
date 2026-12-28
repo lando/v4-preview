@@ -42,6 +42,10 @@ priv fn digest(data: [u8]) -> str {
     std.enc.hex_str(std.crypto.sha256(data))
 }
 
+priv fn named_dir(paths: Roots, root: str, name: str) -> str {
+    std.path.join(paths.cache, "apps/${sanitized(name)}-${digest(root)[0..12]}")
+}
+
 priv fn index_dir(paths: Roots, root: str) -> str {
     std.path.join(paths.cache, "apps/tooling-${digest(root)[0..12]}")
 }
@@ -165,7 +169,7 @@ pub fn publish(paths: Roots, root: str, version: str, manifest: Manifest, before
     let proof = proof_for(version, ordered, before)
     let bytes = std.json.encode(Record { version: version.clone(), root: root.clone(), observed: before.clone(), proof, manifest: ordered })
     if bytes.len() > 1048576 { return false }
-    let named = std.path.join(paths.cache, "apps/${sanitized(manifest.name)}-${digest(root)[0..12]}")
+    let named = named_dir(paths, root, manifest.name)
     let dir = index_dir(paths, root)
     if named != dir {
         let existing = try std.sys.Fs.read_regular_bounded_nofollow("$named/commands.v1.json", 1048576)

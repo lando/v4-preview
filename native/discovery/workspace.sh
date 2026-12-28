@@ -11,6 +11,14 @@ sed '/^[[:space:]]*toolchain:/d' ../config/package.blood > "$out/config/package.
 cp ./*.blood "$out/discovery/"
 cp ../config/package.lock "$out/"
 echo 'Workspace { toolchain: "0.0.26", members: ["config", "discovery"] }' > "$out/workspace.blood"
+if [ "$1" = workflow ]; then
+    cp workflow/*.blood "$2/driver.blood" "$out/discovery/"
+    cd "$out"
+    blood --frozen check
+    blood --frozen lint discovery
+    blood --frozen build discovery.driver.main --release -o "$2/adapter"
+    exit
+fi
 if [ "$1" = host ]; then
     mkdir "$out/discoveryhost"
     cp host/*.blood host/names.c "$out/discoveryhost/"

@@ -231,9 +231,10 @@ services:
   cloud: {type: localstack}
   cache: {type: memcached}
   inbox: {type: mailpit}
+  store: {type: postgres}
 """)
     refresh()
-    for words in ["", "app:comp", "aws", "logs --service=", "composer --", "awslocal --"]:
+    for words in ["", "app:comp", "aws", "logs --service=", "composer --", "awslocal --", "psq", "psql --"]:
         tab(nested, *words.split(" "))
     for version in ["24", "26"]:
         source.write_text(original.replace("node:22", f"node:{version}"))
