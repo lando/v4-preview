@@ -1283,6 +1283,24 @@ test("a converted healthcheck still runs as root after a later file sets the ser
   });
 });
 
+test("reports the mail settings lost when a removed sender is defined again", async () => {
+  const below = await convert({
+    [ONE]: 'name: app\nservices: {worker: {type: "php:8.3"}, mail: {type: mailpit, mailFrom: [worker]}}\n',
+  });
+  const removed = await convert({ [LOCAL]: "services: {worker: null}\n" }, below.outputs);
+  const next = await convert({ ".lando.user.yml": 'services: {worker: {type: "node:22"}}\n' }, [
+    ...below.outputs,
+    ...removed.outputs,
+  ]);
+  expect(next.diagnostics).toContainEqual(
+    expect.objectContaining({
+      kind: "needs-review",
+      keyPath: ["services", "worker", "type"],
+      message: expect.stringMatching(/services\.worker\.environment\.(?:MAIL_HOST|MAIL_PORT)/u),
+    }),
+  );
+});
+
 test("a later command of a MEAN app without Node.js says that nothing installs its packages", async () => {
   const below = await convert({
     [ONE]: "name: app\nrecipe: mean\nservices: {appserver: {type: php:8.4}}\n",

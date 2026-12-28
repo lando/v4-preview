@@ -1103,6 +1103,25 @@ export const lowerServiceViews = (
         );
     }
     const mailServers = [...world.services].filter(([, server]) => isMailServer(server));
+    for (const [name, patch] of services) {
+      if (!removedBelow.has(name) || established.has(name) || patch.type === undefined) continue;
+      const mail = [...facts.values()]
+        .map(({ services }) => mapping(services.get(name)?.environment))
+        .findLast(({ MAIL_HOST, MAIL_PORT }) => MAIL_HOST !== undefined && MAIL_PORT !== undefined);
+      if (
+        mail === undefined ||
+        !mailServers.some(
+          ([server, { mailFrom }]) => server === mail.MAIL_HOST && !asList(mailFrom).includes(name),
+        )
+      )
+        continue;
+      report(
+        "needs-review",
+        ["services", legacyOf(name), "type"],
+        `The earlier removal of ${name} also cleared services.${name}.environment.MAIL_HOST and MAIL_PORT. Defining it again does not restore them.`,
+        `If ${name} should still send to ${mail.MAIL_HOST}, set MAIL_HOST and MAIL_PORT: ${mail.MAIL_PORT} in its environment.`,
+      );
+    }
     for (const [name, server] of established) {
       const [other] = mailServers.filter(([held]) => held !== name).at(-1) ?? [];
       if (!isMailServer(server) || other === undefined) continue;
