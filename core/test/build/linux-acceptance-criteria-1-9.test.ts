@@ -97,7 +97,7 @@ describe("release acceptance criteria 1-9 on linux-x64", () => {
     "criteria 6-9: signed update manifest verification and POSIX self-update safety",
     async () => {
       const updateSpotChecks: ReadonlyArray<string> = [
-        "verifies the sibling signature and certificate before parsing or trusting manifest fields",
+        "verifies the sibling Sigstore bundle before parsing or trusting manifest fields",
         "POSIX core-only self-update re-execs with a one-shot result handoff",
         "POSIX self-update restores the backup when the replaced binary fails its launch probe",
         "POSIX self-update reports rollback EACCES as UpdatePermissionError",

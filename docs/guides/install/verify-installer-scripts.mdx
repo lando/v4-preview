@@ -11,27 +11,27 @@ Each installer script is keyless-signed with cosign through the GitHub Actions r
 
 ## Published URLs
 
-| Script | URL | Signature | Certificate |
-| --- | --- | --- | --- |
-| POSIX installer | `https://get.lando.dev/install.sh` | `https://get.lando.dev/install.sh.sig` | `https://get.lando.dev/install.sh.crt` |
-| Windows installer | `https://get.lando.dev/install.ps1` | `https://get.lando.dev/install.ps1.sig` | `https://get.lando.dev/install.ps1.crt` |
+| Script | URL | Sigstore bundle |
+| --- | --- | --- |
+| POSIX installer | `https://get.lando.dev/install.sh` | `https://get.lando.dev/install.sh.sigstore.json` |
+| Windows installer | `https://get.lando.dev/install.ps1` | `https://get.lando.dev/install.ps1.sigstore.json` |
+
+The bundle is one file that holds the signature, the signing certificate, and the transparency-log record. You need cosign 3 or newer to read it.
 
 ## Verify a script
 
-Download the script, its signature, and its certificate, then verify the blob against the release workflow identity:
+Download the script and its bundle, then verify the script against the release workflow identity:
 
 ```sh
 curl -fsSLO https://get.lando.dev/install.sh
-curl -fsSLO https://get.lando.dev/install.sh.sig
-curl -fsSLO https://get.lando.dev/install.sh.crt
+curl -fsSLO https://get.lando.dev/install.sh.sigstore.json
 cosign verify-blob \
   --certificate-identity-regexp '^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$' \
   --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
-  --signature install.sh.sig \
-  --certificate install.sh.crt \
+  --bundle install.sh.sigstore.json \
   install.sh
 ```
 
-Replace `install.sh` with `install.ps1` to verify the Windows script. `cosign verify-blob` prints `Verified OK` when the signature matches. Run the verified file afterwards with `sh install.sh` or `powershell -ExecutionPolicy Bypass -File install.ps1`.
+Replace `install.sh` with `install.ps1` to verify the Windows script. `cosign verify-blob` prints `Verified OK` when the bundle matches the script and the release workflow signed it. If it reports anything else, don't run the script; delete both files and download them again. Run the verified file afterwards with `sh install.sh` or `powershell -ExecutionPolicy Bypass -File install.ps1`.
 
-Each release's notes repeat these commands with the exact identity used for that tag. The same keyless signatures cover the release binaries; see [Install from a GitHub release](./github-releases.mdx).
+Each release's notes repeat these commands with the exact identity used for that tag. The release binaries are signed the same way, each with its own bundle; see [Install from a GitHub release](./github-releases.mdx).

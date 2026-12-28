@@ -15,5 +15,13 @@ SBOM path of the form `dist/lando-<artifact>-<version>-sbom.cdx.json`.
 Each SBOM carries the release artifact identity, checksum, package
 components, Bun runtime component, and generator metadata. Match the artifact
 identity and version to the release you are reviewing; the SBOM is distinct from
-signature verification. For the release procedure, see
+signature verification.
+
+Each SLSA provenance attestation is signed with keyless cosign. Its Sigstore
+bundle sits beside it as `<provenance-file>.sigstore.json`. Verify it with
+`cosign verify-blob --bundle`, the same command
+[Signing release artifacts](./signing-artifacts.mdx#keyless-cosign-signatures)
+shows for `SHA256SUMS`.
+
+For the release procedure, see
 [the contributor release workflow](../../contributing/release.md).

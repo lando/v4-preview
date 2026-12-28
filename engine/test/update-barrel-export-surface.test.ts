@@ -2,7 +2,6 @@
 import { describe, expect, test } from "bun:test";
 
 const EXPECTED_RUNTIME_EXPORTS = [
-  "UpdateChecksumSignatureVerificationError",
   "UpdateChecksumVerificationError",
   "UpdateDowngradeError",
   "UpdateLaunchProbeError",
@@ -36,8 +35,6 @@ const EXPECTED_TYPE_EXPORTS = [
   "PluginUpdateRunResult",
   "PluginUpdateRunner",
   "StoredUpdateResult",
-  "UpdateChecksumSignatureInput",
-  "UpdateChecksumSignatureVerifier",
   "UpdateError",
   "UpdateExecve",
   "UpdateExecveInput",

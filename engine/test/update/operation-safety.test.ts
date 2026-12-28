@@ -151,13 +151,8 @@ test("failed re-exec cannot restore old core beneath a plugin activated after re
   // then execve fails in the original invocation.
   const result = await run({
     ...options,
-    verifyChecksumSignature: () => Effect.void,
     fetchManifestBytes: async (url) =>
-      url === "https://fixture.invalid/lando"
-        ? binaryBytes
-        : url === "https://fixture.invalid/SHA256SUMS"
-          ? new TextEncoder().encode(`${binarySha}  lando\n`)
-          : fetchManifest(url),
+      url === "https://fixture.invalid/lando" ? binaryBytes : fetchManifest(url),
     runPluginUpdates: () =>
       Effect.succeed({
         rows: [],
@@ -241,13 +236,8 @@ test.each(["post-swap-probe", "record-refresh"] as const)(
                 execs += 1;
               }),
           },
-          verifyChecksumSignature: () => Effect.void,
           fetchManifestBytes: async (url) =>
-            url === "https://fixture.invalid/lando"
-              ? binaryBytes
-              : url === "https://fixture.invalid/SHA256SUMS"
-                ? new TextEncoder().encode(`${binarySha}  lando\n`)
-                : fetchManifest(url),
+            url === "https://fixture.invalid/lando" ? binaryBytes : fetchManifest(url),
         }).pipe(
           Effect.provideService(Telemetry, { enabled: false, record: () => Effect.void }),
           Effect.provideService(ProcessRunner, {
@@ -342,13 +332,10 @@ test.each(["download", "verify", "replace"])(
       fetchManifestBytes: async (url) => {
         if (url === "https://fixture.invalid/lando") {
           if (failure === "download") throw new Error("fixture download failed");
-          return binaryBytes;
+          return failure === "verify" ? new Uint8Array(binaryBytes.length) : binaryBytes;
         }
-        if (url === "https://fixture.invalid/SHA256SUMS")
-          return new TextEncoder().encode(`${failure === "verify" ? "b".repeat(64) : binarySha}  lando\n`);
         return fetchManifestBytes(url);
       },
-      verifyChecksumSignature: () => Effect.void,
       runPluginUpdates: () =>
         Effect.succeed({ rows, updatedPlugins: ["fixture"], blockCore: false, hasFailures: false }),
     });
