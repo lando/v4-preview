@@ -7,7 +7,7 @@ priv fn isEnvironmentBudget(index: u64) -> bool { index == 68 }
 
 priv fn landofile_shape() -> str {
     r#"String nonblank
-String range
+String range inconclusive
 String recipe
 String semver
 Literal bundled
@@ -91,7 +91,7 @@ String assignment
 Array 81 -
 Union 21 82
 String user
-String minLength 1 gitLocator
+String minLength 1 gitLocator inconclusive
 String maxLength 256 imagePath
 Object req git 85 opt ref 8 req path 86
 Array 87 87
@@ -130,7 +130,7 @@ Array 119 -
 Literal trigger
 Union 13 121
 String minLength 1 extension
-String cron
+String cron inconclusive
 Array 11 8
 Union 8 125
 Literal skip
@@ -302,7 +302,7 @@ Union 238 76
 Literal command
 Literal none
 Union 293 260 204 294
-String httpUrl
+String httpUrl inconclusive
 Number min 0
 Number gt 0
 Object opt target 292 opt user 84 opt kind 295 opt command 71 opt url 296 opt port 111 opt intervalSeconds 297 opt timeoutSeconds 298 opt retries 98 opt startPeriodSeconds 297 opt startIntervalSeconds 297 opt test 71 opt disable 26 opt interval 11 opt timeout 11 opt start_period 11 opt start_interval 11

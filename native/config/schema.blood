@@ -241,8 +241,8 @@ priv fn visit_shape(doc: Document, id: u64, rows: Vec<str>, index: u64, path: st
     }
 }
 
-// A union contributes only the best matching branch's errors, and none if
-// any alternative succeeds. Keep each branch isolated from sibling failures.
+// An unresolved branch cannot be discarded as a mismatch. A later
+// alternative could decode the same authored input differently.
 priv fn check_union(doc: Document, id: u64, rows: Vec<str>, row: Vec<str>, index: u64, path: str, mut report: Diagnostics) fails { Diagnostic } {
     let best = Diagnostics {}
     let score: u64 = 0
@@ -250,6 +250,10 @@ priv fn check_union(doc: Document, id: u64, rows: Vec<str>, row: Vec<str>, index
         let candidate = schema_id(row[i])
         let branch = Diagnostics {}
         visit_shape(doc,id,rows,candidate,path,mut branch)
+        if branch.inconclusive {
+            report.append(move branch)
+            return
+        }
         if branch.issues.is_empty() {
             union_checks(doc,id,index,path)?
             return
@@ -358,6 +362,10 @@ priv fn check_shape(doc: Document, id: u64, rows: Vec<str>, index: u64, path: st
     if tag == "Boolean" && node.kind != .Bool { fail issue(node,path,"Expected boolean","Fix each listed value.") }
     if tag == "Null" && node.kind != .Null { fail issue(node,path,"Expected null","Fix each listed value.") }
     if tag == "Never" { fail issue(node,path,"Expected never","Remove this field.") }
+    if row.contains("inconclusive") {
+        let rule = row[row.len()-2]
+        fail unsupported(node,path,"Native validation cannot conclusively check $rule.")
+    }
     let problem = constraints(row,1,node.text,node.text.len())
     if !problem.is_empty() { fail issue(node,path,problem,"Fix each listed value.") }
 }

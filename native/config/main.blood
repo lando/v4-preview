@@ -25,7 +25,7 @@ priv fn read(path: str, source: Node) -> str needs { std.sys.Fs } fails { std.sy
 // Fold explicitly authored YAML only. No script execution, include acquisition or interpolation.
 pub fn directory(root: str, omit_local: bool) -> Config needs { std.sys.Fs } fails { std.sys.IoError, Diagnostic } {
     let files = std.sys.Fs.list(root)?
-    let doc = Document {}
+    let doc = document()
     let source = Node { kind: .Object, file: root.clone(), layer: "", line: 1, column: 1 }
     let current = doc.add(source.clone())
     for layer in ["base", "dist", "upstream", "canonical", "local", "user"] {
@@ -69,7 +69,7 @@ priv fn evaluate(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
         let report = Diagnostics {}
         let result = inspect(mut config.doc, config.root, mut report)
         std.sys.Stdio.write_out("${std.json.encode(report)}\n")?
-        for error in report.issues { if error.tag == "Unsupported" { return 2 } }
+        if report.inconclusive { return 2 }
         return if result.is_some() { 0u8 } else { 1u8 }
     }
     config.root = if args[0] == "validate" { decode(mut config.doc, config.root)? }

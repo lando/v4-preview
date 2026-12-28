@@ -182,9 +182,10 @@ priv fn service(mut doc: Document, id: u64, path: str, mut report: Diagnostics) 
 }
 
 // Shape checking and transforms are separate stages. Never expose a partial
-// decode on failure. Pass a fresh report for each authored tree.
+// decode on failure. Reset the output report for each authored tree.
 // No execution, network, or secret resolution occurs here.
 pub fn inspect(mut doc: Document, authored: u64, mut report: Diagnostics) -> Option<u64> {
+    report = Diagnostics {}
     let layer = match try initial_layer(mut doc,authored) {
         .Ok(id) => id,
         .Err(error) => { report.record(move error); return .None },
@@ -237,6 +238,6 @@ pub fn inspect(mut doc: Document, authored: u64, mut report: Diagnostics) -> Opt
 
 pub fn decode(mut doc: Document, authored: u64) -> u64 fails { Diagnostic } {
     let report = Diagnostics {}
-    let .Some(root) = inspect(mut doc,authored,mut report) else { fail report.issues[0].clone() }
+    let .Some(root) = inspect(mut doc,authored,mut report) else { fail report.primary() }
     root
 }

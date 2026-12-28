@@ -24,6 +24,9 @@ pub struct Document {
     priv expanded_ports: u64 = 0,
 }
 
+// External packages cannot initialize a struct with private budget fields.
+pub fn document() -> Document { Document {} }
+
 pub fn Document.add(mut doc: Document, move node: Node) -> u64 {
     let id = doc.nodes.len()
     doc.nodes.push(move node)

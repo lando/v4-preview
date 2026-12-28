@@ -15,8 +15,10 @@ import { formatValidationIssuePath } from "../../sdk/src/schema/validation-issue
 import { directiveCases } from "./directive-cases.ts";
 import { portCases } from "./port-cases.ts";
 import { refinementCases } from "./refinement-cases.ts";
+import { strictCases } from "./strict-cases.ts";
 
-if (!Bun.argv[2]) throw Error("Pass a compiled config binary");
+if (!Bun.argv[2] || !Bun.argv[3]) throw Error("Pass strict and experimental config binaries");
+const experimental = resolve(Bun.argv[3]);
 const binary = resolve(Bun.argv[2]);
 const cwd = resolve(import.meta.dir, "../..");
 const paths = Bun.spawnSync(["git", "ls-files", "-z"], { cwd });
@@ -32,8 +34,8 @@ const totals: Record<string, number> = {};
 function count(name: string) {
   totals[name] = (totals[name] ?? 0) + 1;
 }
-function invoke(mode: string, dir: string) {
-  const run = Bun.spawnSync([binary, mode, dir], { cwd, timeout: 3000 });
+function invoke(mode: string, dir: string, executable = binary) {
+  const run = Bun.spawnSync([executable, mode, dir], { cwd, timeout: 3000 });
   if (run.signalCode || run.exitCode === null || ![0, 1, 2].includes(run.exitCode))
     throw Error(`crash ${dir} ${run.signalCode} ${run.stderr}`);
   return {
@@ -80,6 +82,42 @@ transforms.push(
   "events:\n  post-start:\n    - cmd: test\n      env: {COUNT: 1}\n",
 );
 
+function characterize(dir: string, group: string, sdkValid: boolean) {
+  const strict = invoke("validate", dir);
+  if (strict.code !== 2) return { ...strict, build: "strict" };
+  equal(strict.data.tag, "Unsupported");
+  equal(strict.data.message.startsWith("Native validation cannot conclusively check "), true, dir);
+  count(group + (sdkValid ? "ValidRefused" : "InvalidRefused"));
+  return { ...invoke("validate", dir, experimental), build: "experimental" };
+}
+
+function compareStrict(dir: string) {
+  const file = join(dir, ".lando.yml");
+  for (const { content, valid, path } of strictCases) {
+    writeFileSync(file, content);
+    const input = Effect.runSync(parseLandofile({ file, content, cwd: dir }));
+    const result = Effect.runSyncExit(decodeLandofileLayer(file, input));
+    equal(result._tag === "Success", valid, path);
+    if (result._tag === "Failure") {
+      const reason = result.cause.reasons[0];
+      if (reason?._tag !== "Fail" || reason.error._tag !== "LandofileValidationError") throw Error(path);
+      deepStrictEqual(
+        reason.error.issues.map((i) => formatValidationIssuePath(i.path)),
+        [path],
+      );
+    }
+    const strict = invoke("validate", dir);
+    equal(strict.code, 2, path);
+    equal(strict.data.tag, "Unsupported", path);
+    equal(strict.data.path, path);
+    const report = invoke("diagnose", dir);
+    equal(report.code, 2, path);
+    equal(report.data.inconclusive, true, path);
+    equal(report.data.truncated, false, path);
+    count(valid ? "strictValidRefused" : "strictInvalidRefused");
+  }
+}
+
 function compareControls(dir: string) {
   mkdirSync(dir);
   const file = join(dir, ".lando.yml");
@@ -94,7 +132,7 @@ function compareControls(dir: string) {
       writeFileSync(file, content);
       const input = Effect.runSync(parseLandofile({ file, content, cwd: dir }));
       const result = Effect.runSyncExit(decodeLandofileLayer(file, input));
-      const actual = invoke("validate", dir);
+      const actual = characterize(dir, "control", result._tag === "Success");
       const context = `${group}[${index}]`;
       if (result._tag === "Failure") {
         equal(actual.code, 1, context);
@@ -111,7 +149,7 @@ function compareControls(dir: string) {
             equal(actual.data.remediation, reason.error.remediation, context);
           }
         }
-        count(`${group}Rejected`);
+        count(`${actual.build}.${group}Rejected`);
       } else {
         equal(actual.code, 0, context);
         deepStrictEqual(
@@ -119,7 +157,7 @@ function compareControls(dir: string) {
           group === "directives" ? mergeLandofiles([result.value as Record<string, unknown>]) : result.value,
           context,
         );
-        count(`${group}Decoded`);
+        count(`${actual.build}.${group}Decoded`);
       }
     }
   }
@@ -155,7 +193,8 @@ services:
   );
   writeFileSync(file, Array.from({ length: 65 }, (_, i) => `unknown${i}: true`).join("\n"));
   const bounded = invoke("diagnose", dir);
-  equal(bounded.code, 1);
+  equal(bounded.code, 2);
+  equal(bounded.data.inconclusive, true);
   equal(bounded.data.truncated, true);
   equal(bounded.data.issues.length, 64);
 }
@@ -164,6 +203,7 @@ const scratch = mkdtempSync(join(tmpdir(), "lando-config-"));
 try {
   compareControls(join(scratch, "controls"));
   compareDiagnostics(join(scratch, "controls"));
+  compareStrict(join(scratch, "controls"));
   const example = join(scratch, "synthetic");
   mkdirSync(example);
   const inputs = [
@@ -278,28 +318,28 @@ try {
     }
     const decoded = validate(expected);
     const valid = decoded._tag === "Success";
-    const check = invoke("validate", copy);
+    const check = characterize(copy, "fixture", valid);
     if ((check.code === 0) !== valid) {
       count("schemaMismatch");
       console.error("schemaMismatch", dir, valid, check.data.path, check.data.message);
     } else if (decoded._tag === "Success") {
       try {
         deepStrictEqual(check.data, decoded.value);
-        count("valid");
+        count(`${check.build}.fixtureDecoded`);
       } catch (e) {
         count("decodedMismatch");
         console.error("decodedMismatch", dir, String(e).slice(0, 900));
       }
     } else {
       equal(check.data.tag, "LandofileValidationError");
-      count("invalid");
+      count(`${check.build}.fixtureRejected`);
     }
   }
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }
 console.log(dirs.size, totals);
-equal((totals.valid ?? 0) > 0 && (totals.invalid ?? 0) > 0, true);
+equal((totals["strict.fixtureDecoded"] ?? 0) > 0 && (totals["strict.fixtureRejected"] ?? 0) > 0, true);
 if (
   totals.diagnosticMismatch ||
   totals.decodedMismatch ||

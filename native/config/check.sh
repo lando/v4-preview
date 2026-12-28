@@ -17,4 +17,7 @@ cp ./*.blood package.lock "$tmp/"
     blood --frozen build config.main --release -o "$tmp/config"
 )
 wc -c "$tmp/config"
-bun compare.ts "$tmp/config"
+# Only the temporary oracle build accepts approximate SDK predicates.
+bun shape.ts --experimental-characterization > "$tmp/shape.blood"
+(cd "$tmp" && blood --frozen build config.main -o "$tmp/experimental")
+bun compare.ts "$tmp/config" "$tmp/experimental"

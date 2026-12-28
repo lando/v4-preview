@@ -148,6 +148,12 @@ function project(ast: AST.AST, site = ""): number {
     }
     if (rules.length === before) omittedChecks.add(check);
   }
+  // Only the disposable comparison build runs approximate predicates.
+  // Mark the entire scalar even when several SDK checks share one predicate.
+  if (ast.checks?.some((check) => partialChecks.has(check))) {
+    if (ast._tag !== "String") throw Error("Unsupported approximate check site");
+    if (!Bun.argv.includes("--experimental-characterization")) rules.push("inconclusive");
+  }
   switch (ast._tag) {
     case "Declaration":
       if (ast.typeParameters.length !== 1 || !ast.typeParameters[0]) throw Error("Unknown declaration");
@@ -202,6 +208,7 @@ if (Bun.argv.includes("--audit"))
   console.error(
     `${omittedChecks.size} of ${checks.size} distinct AST checks omitted, ${partialChecks.size} approximated, excluding declaration callbacks and transforms`,
   );
+if (partialChecks.size !== 8) throw Error("Review changed approximate check coverage");
 if (omittedChecks.size > 0) throw Error("Unmapped SDK checks in the encoded Landofile shape");
 if (structured.size !== 3) throw Error("Expected all structured refinements");
 if (root !== rows.size - 1) throw Error("Expected final root row");

@@ -17,19 +17,43 @@ priv fn member_path(path: str, key: str) -> str {
 @derive(std.Json, Show)
 pub struct Diagnostics {
     pub issues: Vec<Diagnostic> = Vec.new<Diagnostic>(),
+    pub inconclusive: bool = false,
     pub truncated: bool = false,
 }
 
 fn Diagnostics.record(mut result: Diagnostics, move error: Diagnostic) {
-    if result.issues.len() >= 64 { result.truncated = true; return }
+    if result.issues.len() >= 64 {
+        // Validation stops at the cap. An unvisited sibling may require a
+        // check outside native coverage, so a truncated report is inconclusive.
+        result.truncated = true
+        result.inconclusive = true
+        return
+    }
+    if error.tag == "Unsupported" { result.inconclusive = true }
     result.issues.push(move error)
 }
 
 fn Diagnostics.append(mut result: Diagnostics, move other: Diagnostics) {
+    if other.inconclusive { result.inconclusive = true }
     if other.truncated { result.truncated = true }
     for error in move other.issues { result.record(move error) }
 }
 
+// Keep Unsupported visible to first-error callers even when ordinary
+// assignment or schema failures precede it.
+fn Diagnostics.primary(result: Diagnostics) -> Diagnostic {
+    if result.inconclusive {
+        for error in result.issues {
+            if error.tag == "Unsupported" { return error.clone() }
+        }
+        return Diagnostic {
+            tag: "Unsupported", message: "Diagnostic limit reached before validation completed.",
+            remediation: "Correct the reported issues and check again.", ..result.issues[0].clone()
+        }
+    }
+    result.issues[0].clone()
+}
+
 fn Diagnostics.require_valid(result: Diagnostics) fails { Diagnostic } {
-    if !result.issues.is_empty() { fail result.issues[0].clone() }
+    if !result.issues.is_empty() { fail result.primary() }
 }
