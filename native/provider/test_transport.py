@@ -14,7 +14,7 @@ LIST = "/containers/json?all=true&filters=%7B%22label%22%3A%5B%22dev.lando.app%2
 
 
 @contextmanager
-def fixture(*args, cancel=False):
+def peer(*args, cancel=False):
     with tempfile.TemporaryDirectory() as directory, socket.socket(socket.AF_UNIX) as server:
         path = str(Path(directory) / "engine.sock")
         server.bind(path)
@@ -24,19 +24,30 @@ def fixture(*args, cancel=False):
         cmd = [PROBE] + (["--cancel-stdin"] if cancel else []) + [backend, path, *operation]
         with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
             try:
-                conn, _ = server.accept()
-                with conn:
-                    conn.settimeout(3)
-                    head = b""
-                    while b"\r\n\r\n" not in head:
-                        part = conn.recv(4096)
-                        if not part or len(head) > 16384:
-                            raise AssertionError("incomplete request")
-                        head += part
-                    yield conn, p, head.split(b"\r\n")[0]
+                yield server, p
             finally:
                 if p.poll() is None:
                     p.kill()
+
+
+@contextmanager
+def request(server):
+    conn, _ = server.accept()
+    with conn:
+        conn.settimeout(3)
+        head = b""
+        while b"\r\n\r\n" not in head:
+            part = conn.recv(4096)
+            if not part or len(head) > 16384:
+                raise AssertionError("incomplete request")
+            head += part
+        yield conn, head.split(b"\r\n")[0]
+
+
+@contextmanager
+def fixture(*args, cancel=False):
+    with peer(*args, cancel=cancel) as (server, proc), request(server) as (conn, line):
+        yield conn, proc, line
 
 
 class Transport(unittest.TestCase):
@@ -58,6 +69,82 @@ class Transport(unittest.TestCase):
             self.assertEqual(out if exit_code else err, b"")
             self.assertNotIn(b"PRIVATE", out + err)
             return json.loads(err if exit_code else out)
+
+    def sequence(self, args, steps, code=0, cancel=False):
+        with peer(*args, cancel=cancel) as (server, proc):
+            for route, status, headers, body in steps:
+                with request(server) as (conn, line):
+                    self.assertEqual(line, f"GET {route} HTTP/1.1".encode())
+                    if status is None:
+                        proc.stdin.write(b"x")
+                        proc.stdin.flush()
+                        self.assertEqual(conn.recv(1), b"")
+                        continue
+                    conn.sendall(f"HTTP/1.1 {status} Test\r\n{headers}Content-Length: {len(body)}\r\n\r\n".encode() + body)
+            out, err = proc.communicate(timeout=2)
+            self.assertEqual(proc.returncode, code, (out, err))
+            self.assertEqual(out if code else err, b"")
+            self.assertNotIn(b"PRIVATE", out + err)
+            server.setblocking(False)
+            with self.assertRaises(BlockingIOError):
+                server.accept()
+            return json.loads(err if code else out)
+
+    def test_negotiation(self):
+        rejected = b'{"message":"client version 1.43 is too old. Minimum supported API version is 1.44"}'
+        for headers, body in [
+            ("", rejected),
+            ("Min-API-Version: 1.44\r\nApi-Version: 1.50\r\n", rejected.replace(b"1.44", b"1.45")),
+            ("", b'{"MinAPIVersion":"v1.44","message":"client version 1.43 is too old"}'),
+        ]:
+            actual = self.sequence(["docker", "info"], [
+                ("/v1.43/info", 400, headers, body),
+                ("/v1.44/info", 200, "", b'{"ServerVersion":"29.1.0"}'),
+            ])
+            self.assertEqual(actual, {"providerId": "docker", "version": "29.1.0"})
+        first = ("/v1.43" + LIST, 400, "", rejected)
+        again = ("/v1.44" + LIST, 400, "", rejected)
+        self.assertIn("HTTP 400", self.sequence(["docker", "list"], [first, again], 1)["message"])
+        cancel = ("/v1.44" + LIST, None, "", b"")
+        self.assertEqual(self.sequence(["docker", "list"], [first, cancel], 130, True)["_tag"], "Cancelled")
+
+    def test_no_retry(self):
+        for headers, body, expected in [
+            ("", b"Minimum supported API version is 1.45", "Cannot negotiate"),
+            ("API-Version: 1.42\r\n", b"Minimum supported API version is 1.44", "Cannot negotiate"),
+            ("Min-API-Version: PRIVATE\r\n", b"Minimum supported API version is 1.44", "Cannot negotiate"),
+            ("Min-API-Version: 1.44\r\n", b"unrelated error PRIVATE", "HTTP 400"),
+            ("", b"client version 1.43 is too new", "HTTP 400"),
+        ]:
+            error = self.sequence(["docker", "info"], [("/v1.43/info", 400, headers, body)], 1)
+            self.assertEqual(error["_tag"], "ProviderUnavailableError")
+            self.assertIn(expected, error["message"])
+
+    def test_capabilities(self):
+        data = b'{"ServerVersion":"28.1.0","Architecture":"amd64","SecurityOptions":["name=rootless"],"Name":"PRIVATE"}'
+        facts = self.response(["docker", "capabilities"], "/v1.43/info", data)
+        self.assertEqual(facts, dict(providerId="docker", engineVersion="28.1.0", architecture="amd64", rootless=True))
+        data = b'{"ServerVersion":"PRIVATE","Architecture":"PRIVATE"}'
+        self.assertEqual(self.response(["docker", "capabilities"], "/v1.43/info", data), {"providerId": "docker"})
+        self.assertEqual(self.response(["docker", "info"], "/v1.43/info", data)["version"], "")
+
+    def test_inspect(self):
+        cid = "abcd" * 16
+        args = ["podman", "inspect", "demo", cid]
+        labels = {"dev.lando.app": "demo", "dev.lando.service": "db", "other": "PRIVATE"}
+        route = "/v6.0.0" + LIST.replace("lando.app", "lando.app%3Ddemo")
+        listed = (route, 200, "", json.dumps([dict(Id=cid, Labels=labels)]).encode())
+        path = "/v6.0.0/containers/" + cid + "/json"
+        state = dict(Running=True, Health=dict(Status="healthy", Log=[dict(Output="PRIVATE")]))
+        doc = dict(Id=cid, Config=dict(Labels=labels, Env=["PRIVATE"]), State=state)
+        inspected = (path, 200, "", json.dumps(doc).encode())
+        self.assertEqual(self.sequence(args, [listed, inspected]),
+                         dict(providerId="podman", app="demo", service="db", containerId=cid, status="running", health="healthy"))
+        for status, body, expected in [(404, b"PRIVATE", "not found"), (200, b"{", "invalid inspection"),
+                                       (200, json.dumps(dict(doc, Id="b" * 64)).encode(), "identity changed")]:
+            self.assertIn(expected, self.sequence(args, [listed, (path, status, "", body)], 1)["message"])
+        self.assertIn("not found", self.sequence(args, [(route, 200, "", b"[]")], 1)["message"])
+        self.sequence(args[:-1] + ["../PRIVATE"], [], 1)
 
     def test_info(self):
         for backend in ("podman", "lando"):

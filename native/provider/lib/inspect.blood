@@ -1,0 +1,138 @@
+namespace provider
+
+@derive(std.Json, Eq)
+pub struct Inspection {
+    pub providerId: str
+    pub app: str
+    pub service: str
+    pub containerId: str
+    pub status: str
+    @std.Json(omit_empty) pub parked: Option<bool> = .None
+    @std.Json(omit_empty) pub health: Option<str> = .None
+    @std.Json(omit_empty) pub exitCode: Option<i64> = .None
+    @std.Json(omit_empty) pub oomKilled: Option<bool> = .None
+}
+
+// Decode only fields used below. Never retain Config.Env or health log output.
+@derive(std.Json)
+priv struct Health { Status: str = "" }
+
+@derive(std.Json)
+priv struct State {
+    Status: str = ""
+    Running: bool = false
+    Paused: bool = false
+    Restarting: bool = false
+    Health: Option<Health> = .None
+    ExitCode: std.json.Value = std.json.Value.Null
+    OOMKilled: bool = false
+}
+
+@derive(std.Json)
+priv struct Config { Labels: Map<str, str> = Map.new() }
+
+@derive(std.Json)
+priv struct Document {
+    Id: str
+    Config: Config
+    State: State = State {}
+}
+
+priv fn run_status(state: State) -> str {
+    if !state.Status.is_empty() { return status(state.Status) }
+    if state.Paused { return "paused" }
+    if state.Restarting { return "restarting" }
+    if state.Running { return "running" }
+    "unknown"
+}
+
+priv fn project(row: Service, body: str) -> Inspection fails { Failure } {
+    let doc = std.json.decode<Document>(body) ?? fail .InvalidInspect
+    let labels = doc.Config.Labels
+    if doc.Id != row.containerId ||
+        (labels.get("dev.lando.app") ?? "") != row.app ||
+        (labels.get("dev.lando.service") ?? "") != row.service {
+        fail .IdentityMismatch
+    }
+    let state = doc.State
+    let run = run_status(state)
+    let result = Inspection {
+        providerId: row.providerId.clone(), app: row.app.clone(), service: row.service.clone(),
+        containerId: row.containerId.clone(), status: run.clone(),
+    }
+    if run == "unknown" {
+        result.status = row.status.clone()
+        result.parked = row.parked
+    } else if run == "running" {
+        if (row.labels.get("dev.lando.parked") ?? "") == "true" { result.parked = .Some(true) }
+        if state.Health is .Some(check) {
+            let health = std.text.ascii_lower_str(check.Status.trim())
+            if health == "healthy" || health == "starting" || health == "unhealthy" {
+                result.health = .Some(health)
+            }
+        }
+    } else if run == "exited" {
+        result.exitCode = state.ExitCode.as_i64()
+        if state.OOMKilled { result.oomKilled = .Some(true) }
+    }
+    result
+}
+
+priv fn full_id(container: str) -> bool {
+    if container.len() != 64 { return false }
+    for c in container.chars() {
+        if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { return false }
+    }
+    true
+}
+
+pub fn inspect(engine: Engine, app: str, container: str) -> Inspection needs { Transport } fails { Failure } {
+    if app.is_empty() || !full_id(container) { fail .InvalidSelector }
+    let session = engine.clone()
+    let rows = discover_in(mut session, .Some(app.clone()))?
+    for row in rows {
+        if row.containerId != container { continue }
+        if row.service.is_empty() { fail .IdentityMismatch }
+        let body = match try read(mut session, "/containers/$container/json", .InvalidInspect) {
+            .Ok(value) => value,
+            .Err(.Http(404)) => fail .Missing,
+            .Err(e) => fail e,
+        }
+        return project(row, body)?
+    }
+    fail .Missing
+}
+
+test "inspect requires a full lowercase container ID" {
+    let suffix = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde"
+    assert full_id("${suffix}f")
+    assert !full_id(suffix)
+    assert !full_id("${suffix}F")
+    assert !full_id("${suffix}/")
+    assert !full_id("${suffix}ff")
+}
+
+test "inspect uses positive flags only when status is absent" {
+    assert run_status(State {}) == "unknown"
+    assert run_status(State { Running: true, Restarting: true }) == "restarting"
+    assert run_status(State { Running: true, Restarting: true, Paused: true }) == "paused"
+    assert run_status(State { Status: "other", Running: true }) == "unknown"
+}
+
+test "inspect limits observations to evidence for the current status" {
+    let rows = decode_rows(.Docker, r#"[{"Id":"id","State":"paused","Labels":{"dev.lando.app":"demo","dev.lando.service":"db","dev.lando.parked":"true"}}]"#)?
+    let head = r#"{"Id":"id","Config":{"Env":["PRIVATE"],"Labels":{"dev.lando.app":"demo","dev.lando.service":"db"}},"State":"#
+    let running = project(rows[0], std.text.join([head.clone(), r#"{"Running":true,"Health":{"Status":" Healthy ","Log":[{"Output":"PRIVATE"}]},"ExitCode":10}}"#], ""))?
+    assert std.json.encode(running) == r#"{"providerId":"docker","app":"demo","service":"db","containerId":"id","status":"running","parked":true,"health":"healthy"}"#
+    let exited = project(rows[0], std.text.join([head.clone(), r#"{"Status":"stopped","Running":true,"OOMKilled":true,"ExitCode":137}}"#], ""))?
+    assert exited.status == "exited" && exited.oomKilled == .Some(true) && exited.exitCode == .Some(137)
+    assert exited.parked == .None
+    let dead = project(rows[0], std.text.join([head.clone(), r#"{"Status":"dead","ExitCode":0}}"#], ""))?
+    assert dead.exitCode == .None
+    assert project(rows[0], std.text.join([head.clone(), r#"{"Status":"other","Running":true}}"#], ""))?.status == "paused"
+    for token in ["demo", "db", "id"] {
+        let changed = head.replace(token, "other")
+        assert (try project(rows[0], "$changed{}}")) == .Err(Failure.IdentityMismatch)
+    }
+    assert (try project(rows[0], "invalid")) == .Err(Failure.InvalidInspect)
+}

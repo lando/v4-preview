@@ -1,0 +1,98 @@
+namespace provider
+
+@derive(Copy, Eq)
+pub enum DockerApi { Auto, V143, V144 }
+
+fn component(value: str) -> u64 fails { Failure } {
+    if value.is_empty() { fail .IncompatibleApi }
+    for b in value.chars() { if b < 48 || b > 57 { fail .IncompatibleApi } }
+    std.num.parse_u64(value) ?? fail .IncompatibleApi
+}
+
+// Only relative order against 1.43 and 1.44 matters.
+fn api_minor(value: str) -> u64 fails { Failure } {
+    let raw = value.trim()
+    if raw.len() > 32 { fail .IncompatibleApi }
+    let digits = if raw.starts_with("v") { raw[1..].clone() } else { raw }
+    let parts = digits.split(".")
+    if parts.len() != 2 { fail .IncompatibleApi }
+    let major = component(parts[0])?
+    let minor = component(parts[1])?
+    if major == 0 { 0 } else if major == 1 { minor } else { 45 }
+}
+
+fn version_field(data: std.json.Value, keys: [str]) -> str {
+    for key in keys {
+        let field = data.get(key) ?? std.json.Value.Null
+        let value = (field.as_str() ?? "").trim()
+        if !value.is_empty() { return value }
+    }
+    ""
+}
+
+fn space(b: u8) -> bool { b == 32 || b >= 9 && b <= 13 }
+fn digit(b: u8) -> bool { b >= 48 && b <= 57 }
+
+fn message_minimum(message: str) -> str {
+    let marker = "minimum supported api version is"
+    let from_index = 0u64
+    while from_index < message.len() {
+        let start = (message.find_from(marker, from_index) ?? return "") + marker.len()
+        from_index = start
+        let i = start
+        while i < message.len() && space(message.byte(i)) { i += 1 }
+        if i == start { continue }
+        if i < message.len() && message.byte(i) == 118 { i += 1 }
+        let major = i
+        while i < message.len() && digit(message.byte(i)) { i += 1 }
+        if i == major || i == message.len() || message.byte(i) != 46 { continue }
+        i += 1
+        let minor = i
+        while i < message.len() && digit(message.byte(i)) { i += 1 }
+        if i > minor { return message[major..i].clone() }
+    }
+    ""
+}
+
+fn client_rejection(text: str) -> bool {
+    let marker = "client version"
+    let from_index = 0u64
+    while from_index < text.len() {
+        let start = (text.find_from(marker, from_index) ?? return false) + marker.len()
+        from_index = start
+        let i = start
+        while i < text.len() && space(text.byte(i)) { i += 1 }
+        if i == start { continue }
+        while i < text.len() && !space(text.byte(i)) { i += 1 }
+        while i < text.len() && space(text.byte(i)) { i += 1 }
+        if text[i..].starts_with("is too old") || text[i..].starts_with("is too new") { return true }
+    }
+    false
+}
+
+fn retry_docker(body: str, minimum: str, maximum: str) -> bool fails { Failure } {
+    let text = std.text.ascii_lower_str(body)
+    if !text.contains("minimum supported api version is") && !client_rejection(text) { return false }
+    let data = std.json.decode<std.json.Value>(body) ?? std.json.Value.Null
+    let low = if minimum.is_empty() {
+        version_field(data, ["MinAPIVersion", "MinApiVersion", "minAPIVersion"])
+    } else { minimum.clone() }
+    let message = version_field(data, ["message"])
+    let reported = message_minimum(std.text.ascii_lower_str(message))
+    let floor = if !low.is_empty() { low } else if !reported.is_empty() { reported } else { message_minimum(text) }
+    if floor.is_empty() { return false }
+    let high = if maximum.is_empty() {
+        version_field(data, ["ApiVersion", "APIVersion", "apiVersion"])
+    } else { maximum.clone() }
+    let required = api_minor(floor)?
+    let chosen = if required > 43 { required } else { 43 }
+    if chosen > 44 || (!high.is_empty() && api_minor(high)? < chosen) { fail .IncompatibleApi }
+    chosen == 44
+}
+
+test "Docker minimum parsing is bounded and honors JSON escapes" {
+    assert retry_docker(r#"{"message":"Minimum supported API version is\t1.44"}"#, "", "")?
+    assert !retry_docker("Minimum supported API version is1.44", "", "")?
+    assert !retry_docker("Minimum supported API version is 1.43", "", "1.50")?
+    assert (try retry_docker("Minimum supported API version is 1.44", "bad", "")) == .Err(Failure.IncompatibleApi)
+}

@@ -1,7 +1,7 @@
 namespace provider
 
 pub extern service Transport {
-    fn get(socket: [u8], target: [u8], cancel: i32, mut out: [u8], mut size: [u64]) -> u64 = "lando_provider_get"
+    fn get(socket: [u8], target: [u8], cancel: i32, mut out: [u8], mut size: [u64], mut minimum: [u8], mut maximum: [u8]) -> u64 = "lando_provider_get_v2"
 }
 
 @derive(Copy, Eq)
@@ -10,12 +10,14 @@ pub enum Backend { Docker, Podman, Lando }
 pub struct Engine {
     pub backend: Backend
     pub socket: str
+    pub docker_api: DockerApi = .Auto
     pub cancel_fd: i32 = -1
 }
 
 @derive(Copy, Eq, Show)
 pub enum Failure {
     Unavailable, Http { status: u64 }, Cancelled, TooLarge, Timeout,
+    InvalidSelector, InvalidInspect, Missing, IdentityMismatch, IncompatibleApi,
     CancelError, InvalidRequest, InvalidLength, InvalidJson, InvalidList, InvalidInfo
 }
 
@@ -23,17 +25,34 @@ pub fn id(backend: Backend) -> str {
     match backend { .Docker => "docker", .Podman => "podman", .Lando => "lando" }
 }
 
-fn read(engine: Engine, route: str, malformed: Failure) -> str needs { Transport } fails { Failure } {
-    let prefix = if engine.backend == .Docker { "/v1.43" } else { "/v6.0.0" }
+fn read(mut engine: Engine, route: str, malformed: Failure) -> str needs { Transport } fails { Failure } {
+    if engine.backend != .Docker { return attempt(mut engine, "/v6.0.0", route, malformed, false)? }
+    let prefix = if engine.docker_api == .V144 { "/v1.44" } else { "/v1.43" }
+    attempt(mut engine, prefix, route, malformed, engine.docker_api == .Auto)?
+}
+
+fn attempt(mut engine: Engine, prefix: str, route: str, malformed: Failure, negotiate: bool) -> str needs { Transport } fails { Failure } {
     let out = Vec.filled<u8>(4194304, 0)
-    let size = [0u64; 1]
-    let status = Transport.get(engine.socket, "$prefix$route", engine.cancel_fd, mut out.items.slice_mut(0, out.len()), mut size)
+    let size = [0u64; 3]
+    let minimum = [0u8; 32]
+    let maximum = [0u8; 32]
+    let status = Transport.get(engine.socket, "$prefix$route", engine.cancel_fd,
+        mut out.items.slice_mut(0, out.len()), mut size, mut minimum, mut maximum)
     if status == 0 { fail .Unavailable }
     if status == 1 { fail .Cancelled }
     if status == 2 { fail .TooLarge }
     if status == 3 { fail .Timeout }
     if status == 4 { fail .CancelError }
     if status == 5 { fail .InvalidRequest }
+    if status == 400 && negotiate {
+        let body = decode_body(out.view_of(), size[0], .Http(400))?
+        let low = decode_body(minimum, size[1], .IncompatibleApi)?
+        let high = decode_body(maximum, size[2], .IncompatibleApi)?
+        if retry_docker(body, low, high)? {
+            engine.docker_api = .V144
+            return attempt(mut engine, "/v1.44", route, malformed, false)?
+        }
+    }
     if status < 200 || status >= 300 { fail .Http(status) }
     decode_body(out.view_of(), size[0], malformed)?
 }
@@ -48,7 +67,8 @@ fn decode_body(out: [u8], size: u64, malformed: Failure) -> str fails { Failure 
 
 pub fn info(engine: Engine) -> std.json.Value needs { Transport } fails { Failure } {
     let docker = engine.backend == .Docker
-    let body = read(engine, if docker { "/info" } else { "/libpod/info" }, .InvalidInfo)?
+    let session = engine.clone()
+    let body = read(mut session, if docker { "/info" } else { "/libpod/info" }, .InvalidInfo)?
     match try std.json.decode<std.json.Value>(if docker && body.is_empty() { "{}" } else { body }) {
         .Ok(value) => value,
         .Err(_) => fail .InvalidInfo,
@@ -108,9 +128,14 @@ fn form(value: str) -> str {
 }
 
 pub fn discover(engine: Engine, app: Option<str>) -> Vec<Service> needs { Transport } fails { Failure } {
+    let session = engine.clone()
+    discover_in(mut session, app)?
+}
+
+fn discover_in(mut engine: Engine, app: Option<str>) -> Vec<Service> needs { Transport } fails { Failure } {
     let label = match app { .Some(name) => "dev.lando.app=$name", .None => "dev.lando.app" }
     let query = form("{\"label\":[${std.json.encode(label)}]}")
-    let body = read(engine, "/containers/json?all=true&filters=$query", .InvalidJson)?
+    let body = read(mut engine, "/containers/json?all=true&filters=$query", .InvalidJson)?
     let rows = decode_rows(engine.backend, body)?
     if app is .Some(name) { rows.retain { row => row.app == name } }
     rows

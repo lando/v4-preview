@@ -42,19 +42,59 @@ static int cancellation_status(int fd) {
     return (stop.revents & (POLLIN | POLLHUP)) ? CANCELLED : 0;
 }
 
+// Only return the final response's two version headers. Never truncate to a valid version.
+static size_t version_header(CURL *easy, const char *name, uint8_t *out, size_t capacity) {
+    struct curl_header *header;
+    if (curl_easy_header(easy, name, 0, CURLH_HEADER, -1, &header) != CURLHE_OK) return 0;
+    size_t length = strlen(header->value);
+    if (length > capacity || header->amount != 1) {
+        if (!capacity) return 0;
+        out[0] = '?';
+        return 1;
+    }
+    memcpy(out, header->value, length);
+    return length;
+}
+
+// Keep even direct Transport calls within the three read-only route families.
+// Restrict query bytes to application/x-www-form-urlencoded filter data.
+static int supported_target(const char *target) {
+    const char *route;
+    if (strncmp(target, "/v1.43/", 7) == 0 || strncmp(target, "/v1.44/", 7) == 0) {
+        route = target + 6;
+        if (strcmp(route, "/info") == 0) return 1;
+    } else if (strncmp(target, "/v6.0.0/", 8) == 0) {
+        route = target + 7;
+        if (strcmp(route, "/libpod/info") == 0) return 1;
+    } else return 0;
+
+    const char list[] = "/containers/json?all=true&filters=";
+    if (strncmp(route, list, sizeof(list) - 1) == 0) {
+        const char *query = route + sizeof(list) - 1;
+        const char *allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789%+*._-";
+        return *query && !query[strspn(query, allowed)];
+    }
+    const char containers[] = "/containers/";
+    if (strncmp(route, containers, sizeof(containers) - 1) != 0) return 0;
+    const char *id = route + sizeof(containers) - 1;
+    return strspn(id, "0123456789abcdef") == 64 && strcmp(id + 64, "/json") == 0;
+}
+
 // Only synchronous borrows. The caller never decodes a partial response.
-uint64_t lando_provider_get(const uint8_t *path, size_t plen,
+uint64_t lando_provider_get_v2(const uint8_t *path, size_t plen,
                             const uint8_t *target, size_t tlen, int32_t cancel,
-                            uint8_t *out, size_t capacity, uint64_t *length, size_t slots) {
+                            uint8_t *out, size_t capacity, uint64_t *length, size_t slots,
+                            uint8_t *minimum, size_t min_capacity, uint8_t *maximum, size_t max_capacity) {
     char socket[sizeof(((struct sockaddr_un *)0)->sun_path)] = {0};
     char url[8192] = "http://localhost";
     size_t base = strlen(url);
-    if (slots != 1) return TRANSPORT_ERROR;
+    if (slots != 3) return TRANSPORT_ERROR;
     if (!plen || plen >= sizeof(socket) || path[0] != '/' ||
         memchr(path, 0, plen) || !tlen || tlen >= sizeof(url) - base ||
         target[0] != '/' || memchr(target, 0, tlen)) return INVALID_REQUEST;
     memcpy(socket, path, plen);
     memcpy(url + base, target, tlen);
+    if (!supported_target(url + base)) return INVALID_REQUEST;
     // Blood replaces a closed stdin with /dev/null, which also polls readable.
     if (cancel != -1) {
         struct stat st;
@@ -97,7 +137,11 @@ uint64_t lando_provider_get(const uint8_t *path, size_t plen,
     else if (msg->data.result == CURLE_OPERATION_TIMEDOUT) status = TIMEOUT;
     else if (msg->data.result == CURLE_OK) {
         curl_easy_getinfo(easy, CURLINFO_RESPONSE_CODE, &status);
-        *length = body.used;
+        length[0] = body.used;
+        if (status == 400) {
+            length[1] = version_header(easy, "Min-API-Version", minimum, min_capacity);
+            length[2] = version_header(easy, "API-Version", maximum, max_capacity);
+        }
     }
 done:
     if (attached) curl_multi_remove_handle(multi, easy);

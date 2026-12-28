@@ -2,7 +2,7 @@ Package {
     name: "provider"
     version: "0.1.0"
     ffi: Ffi {
-        symbols: ["lando_provider_get"]
+        symbols: ["lando_provider_get_v2"]
         common: Link { c_sources: ["transport.c"], libs: ["curl"] }
     }
 }

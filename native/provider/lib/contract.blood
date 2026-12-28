@@ -43,3 +43,15 @@ test "invalid cancellation descriptor fails before connecting" {
         assert (try info(engine)) == .Err(Failure.CancelError)
     }
 }
+
+test "raw transport rejects other resources before connection" {
+    provide { Transport } {
+        let out = [0u8; 1]
+        let size = [0u64; 3]
+        let low = [0u8; 32]
+        let high = [0u8; 32]
+        for target in ["/v1.43/version", "/v1.44/containers/name/json", "/v6.0.0/libpod/info?extra=true"] {
+            assert Transport.get("/unused", target, -1, mut out, mut size, mut low, mut high) == 5
+        }
+    }
+}

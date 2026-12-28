@@ -1,0 +1,85 @@
+namespace provider
+
+@derive(Copy, Eq)
+pub enum Lifecycle { Start, Stop }
+
+pub struct PlannedService {
+    pub name: str
+    pub dependencies: Vec<str> = []
+}
+
+@derive(Copy, Eq, Show)
+pub enum PlanError { EmptyName, DuplicateService, MissingDependency, Cycle }
+
+@derive(Eq)
+pub struct LifecyclePlan {
+    pub action: Lifecycle
+    pub order: Vec<str>
+    pub serial_fail_fast: bool
+}
+
+// Order a closed set of services from one app plan. For stop, supply the
+// recorded dependencies of the running services. All edges order both phases.
+// This models precedence only. It neither checks ownership nor satisfies gates.
+pub fn plan_lifecycle(action: Lifecycle, services: Vec<PlannedService>) -> LifecyclePlan fails { PlanError } {
+    let index = Map.new<str, u64>()
+    let dependents = Vec.filled<Vec<u64>>(services.len(), [])
+    let pending = Vec.new<u64>()
+    let queue = Vec.new<u64>()
+    for i in 0..services.len() {
+        let item = services[i]
+        if item.name.is_empty() { fail .EmptyName }
+        if (try index.get(item.name)).is_ok() { fail .DuplicateService }
+        index.insert(item.name.clone(), i)
+        pending.push(item.dependencies.len())
+        if item.dependencies.is_empty() { queue.push(i) }
+    }
+    for i in 0..services.len() {
+        for name in services[i].dependencies {
+            match try index.get(name) {
+                .Ok(parent) => dependents[parent].push(i),
+                .Err(_) => fail .MissingDependency,
+            }
+        }
+    }
+    let order = Vec.new<str>()
+    while order.len() < queue.len() {
+        let next = queue[order.len()]
+        order.push(services[next].name.clone())
+        for child in dependents[next] {
+            pending[child] = pending[child] - 1
+            if pending[child] == 0 { queue.push(child) }
+        }
+    }
+    let cyclic = order.len() != services.len()
+    if cyclic {
+        if action == .Start { fail .Cycle }
+        // service-stop-schedule.ts falls back to serial reverse plan order.
+        order = []
+        for item in services { order.push(item.name.clone()) }
+    }
+    if action == .Stop { order.reverse() }
+    LifecyclePlan { action, order, serial_fail_fast: cyclic }
+}
+
+test "start after dependencies and stop consumers first" {
+    let app = Vec.new<PlannedService>()
+    app.push(PlannedService { name: "web", dependencies: ["cache", "db"] })
+    app.push(PlannedService { name: "cache", dependencies: ["db"] })
+    app.push(PlannedService { name: "db" })
+    assert std.json.encode(plan_lifecycle(.Start, app)?.order) == r#"["db","cache","web"]"#
+    assert std.json.encode(plan_lifecycle(.Stop, app)?.order) == r#"["web","cache","db"]"#
+}
+
+test "reject incomplete and ambiguous plans, distinguish cyclic starts and stops" {
+    let app = Vec.new<PlannedService>()
+    app.push(PlannedService { name: "web", dependencies: ["db"] })
+    assert (try plan_lifecycle(.Start, app)) == .Err(PlanError.MissingDependency)
+    app.push(PlannedService { name: "db", dependencies: ["web"] })
+    assert (try plan_lifecycle(.Start, app)) == .Err(PlanError.Cycle)
+    let stop = plan_lifecycle(.Stop, app)?
+    assert stop.serial_fail_fast
+    assert std.json.encode(stop.order) == r#"["db","web"]"#
+    app.push(PlannedService { name: "web" })
+    assert (try plan_lifecycle(.Start, app)) == .Err(PlanError.DuplicateService)
+}

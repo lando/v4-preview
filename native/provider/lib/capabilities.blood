@@ -1,0 +1,83 @@
+namespace provider
+
+// Facts from info only. An absent field supplies no evidence for capability planning.
+@derive(std.Json)
+pub struct Capabilities {
+    pub providerId: str
+    @std.Json(omit_empty) pub architecture: Option<str>
+    @std.Json(omit_empty) pub engineVersion: Option<str>
+    @std.Json(omit_empty) pub rootless: Option<bool>
+}
+
+pub fn capabilities(engine: Engine) -> Capabilities needs { Transport } fails { Failure } {
+    observations(engine.backend, info(engine)?)?
+}
+
+// Vendor suffixes are untrusted text. Expose only a numeric version.
+fn version_number(raw: str) -> Option<str> {
+    if raw.len() > 20 { return .None }
+    let parts = raw.split(".")
+    if parts.len() < 2 || parts.len() > 3 { return .None }
+    for part in parts {
+        if part.is_empty() || part.len() > 6 { return .None }
+        for c in part.chars() {
+            if c < 48 || c > 57 { return .None }
+        }
+    }
+    .Some(raw.clone())
+}
+
+fn rootless_mode(data: std.json.Value, host: std.json.Value) -> Option<bool> {
+    let security = host.get("security") ?? std.json.Value.Null
+    let flag = security.get("rootless") ?? std.json.Value.Null
+    if flag is .Bool(value) { return .Some(value) }
+    let options = data.get("SecurityOptions") ?? std.json.Value.Null
+    if options is .List(items) {
+        for i in 0..items.len() {
+            if (items.get(i).as_str() ?? "") == "name=rootless" { return .Some(true) }
+        }
+        return .Some(false)
+    }
+    .None
+}
+
+fn observations(backend: Backend, data: std.json.Value) -> Capabilities fails { Failure } {
+    if !(data is .Object { .. }) { fail .InvalidInfo }
+    let host = data.get("host") ?? std.json.Value.Null
+    let native = host.get("arch") ?? std.json.Value.Null
+    let compat = data.get("Architecture") ?? std.json.Value.Null
+    let arch = native.as_str() ?? (compat.as_str() ?? "")
+    let architecture: Option<str> = match arch {
+        "x64" | "amd64" | "x86_64" | "arm64" | "aarch64" => .Some(arch),
+        _ => .None,
+    }
+    let version = if backend == .Docker {
+        data.get("ServerVersion") ?? std.json.Value.Null
+    } else {
+        let podman = data.get("version") ?? std.json.Value.Null
+        podman.get("Version") ?? std.json.Value.Null
+    }
+    Capabilities {
+        providerId: id(backend), architecture, engineVersion: version_number(version.as_str() ?? ""),
+        rootless: rootless_mode(data, host),
+    }
+}
+
+test "engine observations expose only recognized architecture and version" {
+    let data = std.json.decode<std.json.Value>(r#"{"Architecture":"x86_64","ServerVersion":"28.0.0","SecurityOptions":[]}"#)?
+    assert std.json.encode(observations(.Docker, data)?) == r#"{"providerId":"docker","architecture":"x86_64","engineVersion":"28.0.0","rootless":false}"#
+    let pod = std.json.decode<std.json.Value>(r#"{"host":{"arch":"arm64","security":{"rootless":true}},"version":{"Version":"6.0.1"}}"#)?
+    assert std.json.encode(observations(.Lando, pod)?) == r#"{"providerId":"lando","architecture":"arm64","engineVersion":"6.0.1","rootless":true}"#
+    let bad = std.json.decode<std.json.Value>(r#"{"Architecture":"token","ServerVersion":"1.2.3-secret"}"#)?
+    assert std.json.encode(observations(.Docker, bad)?) == r#"{"providerId":"docker"}"#
+    assert (try observations(.Podman, .Null)).is_err()
+}
+
+test "rootless observation prefers native flag and falls back to Docker options" {
+    let compat = std.json.decode<std.json.Value>(r#"{"SecurityOptions":[0,"name=rootless"],"ServerVersion":"28.1"}"#)?
+    let result = observations(.Docker, compat)?
+    assert result.engineVersion == .Some("28.1")
+    assert result.rootless == .Some(true)
+    let both = std.json.decode<std.json.Value>(r#"{"host":{"security":{"rootless":false}},"SecurityOptions":["name=rootless"]}"#)?
+    assert observations(.Podman, both)?.rootless == .Some(false)
+}
