@@ -40,9 +40,8 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  * lifecycle-lock.ts, plan.ts, registry.ts, scanner.ts, service.ts, and
  * teardown-evidence.ts; the remaining plugins/service-lando/src/services/php-*.ts files;
  * logs-input.ts; the remaining plugins/proxy-traefik sources; plugins/ca-mkcert, plugins/renderer-lando,
- * plugins/ssh-agent and plugins/notify-lando; the remaining plugins/lando3 sources;
- * the remaining engine/src/operations files, engine/src/planner, landofile/src;
- * and the remaining bundled recipe sources.
+ * plugins/ssh-agent, the remaining plugins/lando3 sources, and plugins/notify-lando; the remaining
+ * engine/src/operations files, engine/src/planner, landofile/src; and the remaining bundled recipe sources.
  */
 export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
