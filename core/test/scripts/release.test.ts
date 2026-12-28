@@ -7,7 +7,7 @@ import { isPlaceholderCoreVersion } from "@lando/engine/version";
 import { UpdateManifestSchema } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import { buildUpdateManifest, updateChannelForReleaseVersion } from "../../../scripts/build-update-manifest";
-import { CI_PLATFORMS } from "../../../scripts/ci-platforms";
+import { CI_PLATFORMS, releaseBinaryFileName } from "../../../scripts/ci-platforms";
 import { resolveCompiledBinaryVersion } from "../../../scripts/compiled-binary-version.ts";
 import { releasePackageNames } from "../../../scripts/prepare-npm-dev-packages";
 import {
@@ -49,13 +49,6 @@ const writeFixtureFile = async (root: string, path: string, content: string): Pr
 const writeSbomBinaryFixture = async (root: string) => {
   const kit = await loadWorkspaceAuthoringKit({ target: "linux-x64" });
   await writeFixtureFile(root, "dist/lando-linux-x64", kitAssetNames(kit.descriptor.digest).archive);
-};
-
-const writeInstallerPublishFixtureFiles = async (root: string): Promise<void> => {
-  await writeFixtureFile(root, "scripts/install.sh", "#!/bin/sh\n");
-  await writeFixtureFile(root, "scripts/install.ps1", "Write-Output 'install'\n");
-  await writeFixtureFile(root, "scripts/install/trust/lando-release-gpg.asc", "fixture gpg root\n");
-  await writeFixtureFile(root, "scripts/install/trust/lando-release-cosign.pub", "fixture cosign root\n");
 };
 
 const sha256Text = (text: string): string => createHash("sha256").update(text).digest("hex");
@@ -1480,10 +1473,14 @@ describe("release orchestrator", () => {
         manifestGate: passingManifestGate,
         target: "binary",
         throughStage: "13-provenance-sbom",
+        hostPlatform: "win32",
         env: {
           ...manifestSigningEnv,
           ...provenanceSigningEnv,
-          LANDO_RELEASE_PLATFORM: "linux-x64",
+          ...macosSigningEnv,
+          ...windowsSigningEnv,
+          LANDO_RELEASE_TAG: "v4.0.0-beta.7",
+          LANDO_RELEASE_VERSION: "4.0.0-beta.1",
         },
         runner: {
           spawn: async ({ stageId, summary, cmd }) => {
@@ -1548,12 +1545,10 @@ describe("release orchestrator", () => {
         ],
       ]);
       const notes = releaseNoteScripts[0] ?? "";
-      expect(notes).toContain("## Installer Script Verification");
-      expect(notes).toContain("Stable URL: `https://get.lando.dev/install.sh`");
-      expect(notes).toContain("Signature: `https://get.lando.dev/install.sh.sig`");
-      expect(notes).toContain("Certificate: `https://get.lando.dev/install.sh.crt`");
-      expect(notes).toContain('curl -fsSLO "https://get.lando.dev/install.ps1"');
-      expect(notes).toContain('curl -fsSLO "https://get.lando.dev/install.ps1.sig"');
+      const releaseUrl = "https://github.com/lando/v4-preview/releases/download/v4.0.0-beta.7";
+      expect(notes).toContain(`curl -fsSL "${releaseUrl}/install.sh" | sh`);
+      expect(notes).toContain(`Invoke-RestMethod '${releaseUrl}/install.ps1' | Invoke-Expression`);
+      expect(notes).toContain(`curl -fsSLO "${releaseUrl}/install.ps1.sig"`);
       expect(notes).toContain("--signature install.ps1.sig \\");
       expect(notes).toContain("  install.ps1");
     });
@@ -1566,10 +1561,12 @@ describe("release orchestrator", () => {
           manifestGate: passingManifestGate,
           target: "binary",
           throughStage: "13-provenance-sbom",
+          hostPlatform: "win32",
           env: {
             ...manifestSigningEnv,
             ...provenanceSigningEnv,
-            LANDO_RELEASE_PLATFORM: "linux-x64",
+            ...macosSigningEnv,
+            ...windowsSigningEnv,
           },
           runner: {
             spawn: async ({ stageId, summary, cmd }) => {
@@ -1596,21 +1593,20 @@ describe("release orchestrator", () => {
       expect(installerVerifyAttempted).toBe(true);
     });
 
-    test("installer artifact staging fails closed when a trust root is missing", async () => {
+    test("full release installer rendering fails closed when a target binary is missing", async () => {
       const provenanceStage = releaseStage("13-provenance-sbom");
 
       await withReleaseFixtureRoot(async (root) => {
-        await writeFixtureFile(root, "scripts/install.sh", "#!/bin/sh\n");
-        await writeFixtureFile(root, "scripts/install.ps1", "Write-Output 'install'\n");
-        await writeFixtureFile(root, "scripts/install/trust/lando-release-gpg.asc", "fixture gpg root\n");
-        await writeFixtureFile(root, "dist/lando-linux-x64", "linux-x64 artifact");
-        await writeFixtureFile(root, "dist/release-artifacts.json", '{"schemaVersion":1,"artifacts":{}}');
+        for (const platform of CI_PLATFORMS) {
+          if (platform.id === "windows-arm64") continue;
+          await writeFixtureFile(root, `dist/${releaseBinaryFileName(platform)}`, platform.id);
+        }
 
         await withFixtureCwd(root, async () => {
           await expect(
             provenanceStage.run({
               target: "binary",
-              env: { ...provenanceSigningEnv, LANDO_RELEASE_PLATFORM: "linux-x64" },
+              env: { ...provenanceSigningEnv, LANDO_RELEASE_VERSION: "4.0.0-beta.1" },
               localRehearsal: false,
               runner: {
                 spawn: async () => {},
@@ -1624,24 +1620,21 @@ describe("release orchestrator", () => {
               logger: () => {},
               now: () => 0,
             }),
-          ).rejects.toThrow();
+          ).rejects.toThrow("lando-windows-arm64.exe");
+          expect(await Bun.file("dist/install.sh").exists()).toBe(false);
+          expect(await Bun.file("dist/install.ps1").exists()).toBe(false);
         });
       });
     });
 
     test("installer artifacts are included in the release artifact manifest", async () => {
       const provenanceStage = releaseStage("13-provenance-sbom");
+      const provenanceCommands: Array<ReadonlyArray<string>> = [];
 
       await withReleaseFixtureRoot(async (root) => {
-        await writeFixtureFile(root, "scripts/install.sh", "#!/bin/sh\n");
-        await writeFixtureFile(root, "scripts/install.ps1", "Write-Output 'install'\n");
-        await writeFixtureFile(root, "scripts/install/trust/lando-release-gpg.asc", "fixture gpg root\n");
-        await writeFixtureFile(
-          root,
-          "scripts/install/trust/lando-release-cosign.pub",
-          "fixture cosign root\n",
-        );
-        await writeSbomBinaryFixture(root);
+        for (const platform of CI_PLATFORMS) {
+          await writeFixtureFile(root, `dist/${releaseBinaryFileName(platform)}`, platform.id);
+        }
         await writeFixtureFile(root, "dist/release-artifacts.json", '{"schemaVersion":1,"artifacts":{}}');
 
         await withFixtureCwd(root, async () => {
@@ -1649,14 +1642,18 @@ describe("release orchestrator", () => {
             target: "binary",
             env: {
               ...provenanceSigningEnv,
-              LANDO_RELEASE_PLATFORM: "linux-x64",
+              LANDO_RELEASE_TAG: "v4.0.0-beta.7",
               LANDO_RELEASE_VERSION: "4.0.0-beta.1",
             },
             localRehearsal: false,
             runner: {
-              spawn: async () => {},
+              spawn: async ({ cmd }) => {
+                if (cmd.some((part) => part.includes("provenance"))) provenanceCommands.push(cmd);
+              },
               shell: async ({ script }) => {
-                await Bun.$`sh -euc ${script}`.quiet();
+                // The staged binaries are digest fixtures, not compiled binaries with authoring kits.
+                const installersOnly = script.replaceAll(/ '--artifact' 'binary:[^']+'/gu, "");
+                await Bun.$`sh -euc ${installersOnly}`.quiet();
               },
             },
             logger: () => {},
@@ -1673,12 +1670,23 @@ describe("release orchestrator", () => {
           kind: "installer",
           path: "dist/install.ps1",
         });
-        expect(manifest.artifacts["lando-release-gpg.asc"]).toMatchObject({ kind: "trust-root" });
-        expect(manifest.artifacts["lando-release-cosign.pub"]).toMatchObject({ kind: "trust-root" });
         expect(manifest.artifacts["install.sh"].sbom.path).toBe("dist/install.sh-4.0.0-beta.1-sbom.cdx.json");
         expect(manifest.artifacts["install.ps1"].provenance.path).toBe(
           "dist/install.ps1-4.0.0-beta.1-provenance.slsa.json",
         );
+        const installer = await readFile(join(root, "dist/install.sh"), "utf8");
+        expect(installer).toContain("https://github.com/lando/v4-preview/releases/download/v4.0.0-beta.7");
+        expect(installer).toContain(sha256Text("linux-x64"));
+        expect(provenanceCommands).toContainEqual([
+          "cosign",
+          "sign-blob",
+          "--yes",
+          "--output-signature",
+          "dist/install.sh-4.0.0-beta.1-provenance.slsa.json.sig",
+          "--output-certificate",
+          "dist/install.sh-4.0.0-beta.1-provenance.slsa.json.crt",
+          "dist/install.sh-4.0.0-beta.1-provenance.slsa.json",
+        ]);
       });
     });
 
@@ -1686,7 +1694,6 @@ describe("release orchestrator", () => {
       const provenanceStage = releaseStage("13-provenance-sbom");
 
       await withReleaseFixtureRoot(async (root) => {
-        await writeInstallerPublishFixtureFiles(root);
         await writeFixtureFile(root, "dist/lando-linux-arm64", "linux-arm64 artifact");
         await writeSbomBinaryFixture(root);
         await writeFixtureFile(root, "dist/lando-library-0.0.0.tgz", "library archive");
@@ -1738,7 +1745,6 @@ describe("release orchestrator", () => {
       const provenanceCommands: Array<ReadonlyArray<string>> = [];
 
       await withReleaseFixtureRoot(async (root) => {
-        await writeInstallerPublishFixtureFiles(root);
         await writeSbomBinaryFixture(root);
         await writeFixtureFile(root, "dist/lando-library-4.0.0-beta.1.tgz", "library archive");
         await writeFixtureFile(root, "dist/release-artifacts.json", '{"schemaVersion":1,"artifacts":{}}');
@@ -1821,16 +1827,6 @@ describe("release orchestrator", () => {
         ]);
         expect(provenanceCommands).toContainEqual([
           "cosign",
-          "sign-blob",
-          "--yes",
-          "--output-signature",
-          "dist/install.sh-4.0.0-beta.1-provenance.slsa.json.sig",
-          "--output-certificate",
-          "dist/install.sh-4.0.0-beta.1-provenance.slsa.json.crt",
-          "dist/install.sh-4.0.0-beta.1-provenance.slsa.json",
-        ]);
-        expect(provenanceCommands).toContainEqual([
-          "cosign",
           "verify-blob",
           "--certificate-identity-regexp",
           "^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$",
@@ -1849,7 +1845,6 @@ describe("release orchestrator", () => {
       const provenanceStage = releaseStage("13-provenance-sbom");
 
       await withReleaseFixtureRoot(async (root) => {
-        await writeInstallerPublishFixtureFiles(root);
         await writeSbomBinaryFixture(root);
         await writeFixtureFile(
           root,
@@ -1918,7 +1913,6 @@ describe("release orchestrator", () => {
       const sbom = "{}\n";
 
       await withReleaseFixtureRoot(async (root) => {
-        await writeInstallerPublishFixtureFiles(root);
         await writeSbomBinaryFixture(root);
         await writeFixtureFile(root, "dist/orphan-sbom.cdx.json", sbom);
         await writeFixtureFile(
@@ -2393,7 +2387,7 @@ describe("release orchestrator", () => {
       const artifactEntries: Record<string, unknown> = {};
       const writeArtifactEntry = async (
         name: string,
-        kind: "binary" | "library" | "installer" | "trust-root",
+        kind: "binary" | "library" | "installer",
       ): Promise<void> => {
         const path = `dist/${name}`;
         const stem = name.endsWith(".exe")
@@ -2409,7 +2403,7 @@ describe("release orchestrator", () => {
         await writeFixtureFile(root, provenancePath, `${name} provenance`);
         await writeFixtureFile(root, `${provenancePath}.sig`, `${name} provenance signature`);
         await writeFixtureFile(root, `${provenancePath}.crt`, `${name} provenance certificate`);
-        if (kind === "binary") {
+        if (kind === "binary" || kind === "installer") {
           await writeFixtureFile(root, `${path}.sig`, `${name} signature`);
           await writeFixtureFile(root, `${path}.crt`, `${name} certificate`);
         }
@@ -2431,8 +2425,6 @@ describe("release orchestrator", () => {
       await writeArtifactEntry("lando-library-4.0.0-beta.1.tgz", "library");
       await writeArtifactEntry("install.sh", "installer");
       await writeArtifactEntry("install.ps1", "installer");
-      await writeArtifactEntry("lando-release-gpg.asc", "trust-root");
-      await writeArtifactEntry("lando-release-cosign.pub", "trust-root");
       for (const path of [
         "dist/SHA256SUMS",
         "dist/SHA256SUMS.asc",
@@ -2499,6 +2491,13 @@ describe("release orchestrator", () => {
     expect(githubScript).toContain("'dist/lando-library-4.0.0-beta.1.tgz'");
     expect(githubScript).toContain("'dist/lando-library-4.0.0-beta.1-sbom.cdx.json'");
     expect(githubScript).toContain("'dist/lando-library-4.0.0-beta.1-provenance.slsa.json'");
+    for (const installer of ["install.sh", "install.ps1"]) {
+      expect(githubScript).toContain(`'dist/${installer}'`);
+      expect(githubScript).toContain(`'dist/${installer}.sig'`);
+      expect(githubScript).toContain(`'dist/${installer}.crt'`);
+      expect(githubScript).toContain(`'dist/${installer}-4.0.0-beta.1-sbom.cdx.json'`);
+      expect(githubScript).toContain(`'dist/${installer}-4.0.0-beta.1-provenance.slsa.json'`);
+    }
     expect(githubScript).toContain("'dist/SHA256SUMS'");
     expect(githubScript).toContain("'dist/THIRD_PARTY_NOTICES.md'");
     expect(githubScript).toContain("'dist/SHA256SUMS.asc'");
