@@ -30,3 +30,4 @@ for oracle in node-env node-facts; do
     bun build --compile "$oracle.mjs" --outfile "$work/$oracle"
     env -i "$work/$oracle" "$work/inspect"
 done
+./trial/test.sh

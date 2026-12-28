@@ -1,0 +1,112 @@
+namespace trial
+
+// Closed projection of the SDK's encoded CurrentExecutableAppPlan fixture.
+// No defaults: observations must be explicit even for empty fields.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct Metadata {
+    resolvedAt: str,
+    source: str,
+    runtime: u64,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Artifact {
+    pub kind: str,
+    pub ref: str,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct ProcessUser { source: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct Edge {
+    service: str,
+    condition: str,
+    required: bool,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct Spec {
+    name: str,
+    type: str,
+    provider: str,
+    artifact: Artifact,
+    environment: Map<str, str>,
+    processUser: ProcessUser,
+    mounts: Vec<str>,
+    endpoints: Vec<str>,
+    routes: Vec<str>,
+    dependsOn: Vec<Edge>,
+    hostAliases: Vec<str>,
+    metadata: Metadata,
+    extensions: Map<str, str>,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct Executable {
+    valueModel: u64,
+    id: str,
+    name: str,
+    slug: str,
+    root: str,
+    provider: str,
+    services: Map<str, Spec>,
+    primaryService: str,
+    routes: Vec<str>,
+    stores: Vec<str>,
+    fileSync: Vec<str>,
+    metadata: Metadata,
+    extensions: Map<str, str>,
+    events: Map<str, str>,
+}
+
+@derive(Copy, Eq, Show)
+pub enum Refusal { Unsupported, Identity, Policy, Dependency, Selection }
+
+fn validateMetadata(meta: Metadata) fails { Refusal } {
+    if meta.runtime != 4 || meta.source != "@lando/sdk/test" || meta.resolvedAt != "2026-05-10T18:51:00.000Z" {
+        fail .Identity
+    }
+}
+
+fn declaration(spec: Spec, key: str) -> app.Service fails { Refusal } {
+    validateMetadata(spec.metadata)?
+    if spec.name != key || spec.provider != "docker" || spec.type != "fixture" { fail .Identity }
+    if spec.artifact.kind != "ref" || spec.artifact.ref != "busybox:1.37" ||
+        spec.processUser.source != "image" || !spec.environment.is_empty() ||
+        !spec.mounts.is_empty() || !spec.endpoints.is_empty() || !spec.routes.is_empty() ||
+        !spec.hostAliases.is_empty() || !spec.extensions.is_empty() { fail .Policy }
+    let edges = Vec.new<app.Dependency>()
+    if key == "web" {
+        if spec.dependsOn.len() != 1 { fail .Dependency }
+        let edge = spec.dependsOn[0]
+        if edge.service != "db" || edge.condition != "service_completed_successfully" || !edge.required {
+            fail .Dependency
+        }
+        edges.push(app.Dependency { service: edge.service.clone(), condition: edge.condition.clone(), required: edge.required })
+    } else if !spec.dependsOn.is_empty() { fail .Dependency }
+    app.Service { name: key.clone(), reference: spec.type.clone(), image: spec.artifact.ref.clone(), dependencies: edges }
+}
+
+fn admit(document: str) -> Executable fails { Refusal } {
+    if document.len() > 65536 { fail .Unsupported }
+    let input = try {
+        app.checkDocument(document)?
+        std.json.decode<Executable>(document)?
+    } catch { _ => fail .Unsupported }
+    validateMetadata(input.metadata)?
+    if input.valueModel != 1 || input.id != "demo" || input.slug != input.id || input.name != input.id ||
+        input.root != "/synthetic" || input.provider != "docker" || input.primaryService != "web" ||
+        input.services.len() != 2 || !input.services.contains("db") || !input.services.contains("web") {
+        fail .Identity
+    }
+    if !input.routes.is_empty() || !input.stores.is_empty() || !input.fileSync.is_empty() ||
+        !input.extensions.is_empty() || !input.events.is_empty() { fail .Policy }
+    input
+}

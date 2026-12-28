@@ -1,0 +1,91 @@
+namespace trial
+
+@derive(std.Json)
+pub struct Endpoint { pub Aliases: Vec<str>, pub GwPriority: u64 }
+@derive(std.Json)
+pub struct Network { pub EndpointsConfig: Map<str, Endpoint> }
+@derive(std.Json)
+pub struct Log { pub Type: str, pub Config: Map<str, str> }
+@derive(std.Json)
+pub struct Host { pub LogConfig: Log }
+
+@derive(std.Json)
+pub struct Body {
+    pub name: str,
+    pub Image: str,
+    pub Hostname: str,
+    pub Env: Vec<str>,
+    pub Labels: Map<str, str>,
+    pub HostConfig: Host,
+    pub NetworkingConfig: Network,
+}
+
+@derive(std.Json)
+pub struct Request {
+    pub method: str,
+    pub body: Body,
+    pub path: str,
+    pub minimumApiVersions: Vec<str>,
+}
+
+// Canonical key order for precisely the admitted fixture. The SDK hashes both
+// logical attachments, even though the prepared request joins only the app network.
+@derive(std.Json)
+struct Provenance { artifact: Artifact, buildSteps: Vec<str> }
+
+@derive(std.Json)
+struct Identity {
+    artifact: Artifact,
+    artifactProvenance: str,
+    environment: Map<str, str>,
+    exposedPorts: Vec<str>,
+    hostAliases: Vec<str>,
+    knobs: Map<str, str>,
+    labels: Map<str, str>,
+    mounts: Vec<str>,
+    networks: Map<str, Vec<str>>,
+    publications: Vec<str>,
+}
+
+fn fingerprint(spec: Spec, labels: Map<str, str>, network: str, slug: str) -> str {
+    let origin = Provenance { artifact: spec.artifact.clone(), buildSteps: [] }
+    let attachments = Map.new<str, Vec<str>>()
+    attachments.insert(network.clone(), [spec.name.clone()])
+    attachments.insert("lando_bridge_network", ["${spec.name}.$slug.internal"])
+    let projection = Identity {
+        artifact: spec.artifact.clone(),
+        artifactProvenance: std.enc.hex_str(std.crypto.sha256(std.json.encode(origin))),
+        environment: spec.environment.clone(), exposedPorts: [], hostAliases: spec.hostAliases.clone(),
+        knobs: Map.new<str, str>(), labels: labels.clone(), mounts: spec.mounts.clone(),
+        networks: attachments, publications: [],
+    }
+    let digest = std.enc.hex_str(std.crypto.sha256(std.json.encode(projection)))
+    "v5:$digest"
+}
+
+fn createStep(input: Executable, spec: Spec, dependencies: Vec<app.Dependency>, gate: Gate) -> Step {
+    let network = "lando-${input.slug}"
+    let name = "${network}--${spec.name}"
+    let labels = Map.new<str, str>()
+    labels.insert("dev.lando.app", input.id.clone())
+    labels.insert("dev.lando.app-root", input.root.clone())
+    labels.insert("dev.lando.service", spec.name.clone())
+    let revision = fingerprint(spec, labels, network, input.slug)
+    labels.insert("dev.lando.create-config", revision.clone())
+    let options = Map.new<str, str>()
+    options.insert("max-size", "10m")
+    options.insert("max-file", "3")
+    let endpoints = Map.new<str, Endpoint>()
+    endpoints.insert(network, Endpoint { Aliases: [spec.name.clone()], GwPriority: 1 })
+    let body = Body {
+        name: name.clone(), Image: spec.artifact.ref.clone(), Hostname: name.clone(),
+        Env: [], Labels: labels, HostConfig: Host { LogConfig: Log { Type: "json-file", Config: options } },
+        NetworkingConfig: Network { EndpointsConfig: endpoints },
+    }
+    Step {
+        service: spec.name.clone(), name: name.clone(), artifact: spec.artifact.clone(),
+        gate,
+        dependencies: dependencies.clone(), fingerprint: revision,
+        request: Request { method: "POST", body, path: "/containers/create?name=$name", minimumApiVersions: ["1.48"] },
+    }
+}

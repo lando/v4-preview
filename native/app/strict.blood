@@ -109,7 +109,8 @@ fn uniqueFields(source: std.json.Cursor, depth: u64) -> bool fails { std.json.Ba
     true
 }
 
-fn checkDocument(document: str) fails { Issue } {
+// Structural guard only. Checks nesting and unique decoded keys before typed decoding.
+pub fn checkDocument(document: str) fails { Issue } {
     let valid = try uniqueFields(std.json.Cursor.new(std.bytes.of_str(document).view_of()), 0)
     if valid is .Ok(true) { return }
     fail unsupported("document", "Use a strict config projection with unique fields.")

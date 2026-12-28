@@ -1,0 +1,76 @@
+namespace trial
+
+@derive(Copy, Eq, std.Json)
+pub enum Gate { Running, Completed }
+
+@derive(std.Json)
+pub struct Step {
+    pub service: str,
+    pub name: str,
+    pub artifact: Artifact,
+    pub gate: Gate,
+    pub dependencies: Vec<app.Dependency>,
+    pub fingerprint: str,
+    pub request: Request,
+}
+
+@derive(std.Json)
+pub struct Evidence {
+    pub id: str,
+    pub root: str,
+    pub provider: str,
+    pub primary: str,
+    pub requested: Vec<str>,
+    pub steps: Vec<Step>,
+}
+
+// This handle has no decoder, provider, session or execution capability.
+// Only detached copies of the request evidence leave the package.
+pub struct Lowered {
+    priv resolved: Executable,
+    priv requested: Vec<str>,
+    priv steps: Vec<Step>,
+}
+
+pub fn Lowered.evidence(state: Lowered) -> Evidence {
+    Evidence {
+        id: state.resolved.id.clone(), root: state.resolved.root.clone(), provider: state.resolved.provider.clone(),
+        primary: state.resolved.primaryService.clone(), requested: state.requested.clone(), steps: state.steps.clone(),
+    }
+}
+
+pub fn lowerSynthetic(document: str, requested: Vec<str>) -> Lowered fails { Refusal } {
+    let input = admit(document)?
+    if requested.len() != 1 || (requested[0] != "web" && requested[0] != "db") { fail .Selection }
+    let declarations = Vec.new<app.Service>()
+    for key in input.services.keys_view() {
+        let .Some(spec) = input.services.get_view(key) else { fail .Identity }
+        declarations.push(declaration(spec, key)?)
+    }
+    let config = app.Config { name: input.id.clone(), primary: input.primaryService.clone(), services: declarations }
+    let graph = try app.plan(config, [app.ServiceType { id: "fixture" }])
+    let .Ok(valid) = graph else { fail .Dependency }
+    let selection: Option<Vec<str>> = try app.select(valid, .Start, requested)
+    let .Some(selected) = selection else { fail .Selection }
+    // Completion intent belongs to a selected consumer's dependency edge.
+    let completion = Vec.new<str>()
+    for key in selected {
+        let .Some(consumer) = input.services.get_view(key) else { fail .Identity }
+        for edge in consumer.dependsOn {
+            if edge.condition == "service_completed_successfully" { completion.push(edge.service.clone()) }
+        }
+    }
+    let steps = Vec.new<Step>()
+    for key in selected {
+        let .Some(spec) = input.services.get_view(key) else { fail .Identity }
+        for service in valid.services {
+            if service.config.name == key {
+                if service.artifact != spec.artifact.ref { fail .Policy }
+                let gate: Gate = if completion.contains(key) { .Completed } else { .Running }
+                steps.push(createStep(input, spec, service.dependsOn, gate))
+            }
+        }
+    }
+    if steps.len() != selected.len() { fail .Selection }
+    Lowered { resolved: input, requested: requested.clone(), steps }
+}
