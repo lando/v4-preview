@@ -13,6 +13,7 @@ sys.path.insert(0, str(HERE.parent / "acceptance"))
 from controls import reference_ok
 from gate import execute
 from next_cases import SELECTORS, next_cases
+from projection_edges import pressure_cases
 
 
 def build(work):
@@ -77,9 +78,46 @@ def cases():
                 yield replace(case, name="strict/cron/" + name, files={".lando.yml": yaml})
 
 
+def compare_edges(work, binary, reference):
+    counts = {}
+    file = str(work / "fixture/synthetic app/.lando.yml")
+    for case, target, expected, path in pressure_cases():
+        steps, error = execute(case, reference, work, "reference")
+        assert not error and len(steps) == 1, case.name
+        step = steps[0]
+        assert step.get("read_only", True) and not step["stderr"], case.name
+        assert b"synthetic_private" not in step["stdout"], case.name
+        envelope = json.loads(step["stdout"])
+        valid = case.steps[0][1] == 0
+        assert step["code"] == case.steps[0][1] and envelope["ok"] is valid, case.name
+        content = case.files[".lando.yml"].decode()
+        if path:
+            layer = envelope["result"]["layers"][0]
+            assert ("document" in layer) == (target == "found"), case.name
+            assert expected in (target, "unknown"), case.name
+            encoded = json.dumps(layer.get("document"), ensure_ascii=False, separators=(",", ":"))
+            outcome = run(binary, content, selector=path, expected=encoded)
+        else:
+            outcome = run(binary, content, file)
+            if valid:
+                assert envelope["result"]["valid"] and expected in ("validated", "unknown"), case.name
+            else:
+                error = envelope["error"]
+                assert error["_tag"] == "LandofileWriteValidationError", case.name
+                assert error["issues"][0].get("reason", "generic") == target, case.name
+                assert expected in ("issue", "suppressed", "unknown"), case.name
+            if expected == "issue":
+                assert outcome.startswith("{"), case.name
+                assert json.loads(outcome) == {k: error[k] for k in ("issues", "remediation")}, case.name
+                outcome = "issue"
+        assert outcome == expected, case.name
+        counts[expected] = counts.get(expected, 0) + 1
+    assert sum(counts.values()) == 123, counts
+    print("Edge controls", counts)
+
+
 def compare(work, binary, reference):
     negative_controls(binary)
-    subprocess.run(["cc", "-O2", HERE.parent / "acceptance/measure.c", "-o", work / "measure"], check=True)
     counts = {"validated": 0, "rejected": 0, "range": 0, "selector": 0}
     for case in cases():
         steps, error = execute(case, reference, work, "reference")
@@ -117,7 +155,10 @@ if __name__ == "__main__":
         raise SystemExit("Run with assertions enabled")
     parser = argparse.ArgumentParser()
     parser.add_argument("reference", type=Path)
+    parser.add_argument("--edges", action="store_true", help="Run the extended boundary matrix only")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(dir="/tmp") as temp:
         work = Path(temp)
-        compare(work, build(work), args.reference.resolve(strict=True))
+        subprocess.run(["cc", "-O2", HERE.parent / "acceptance/measure.c", "-o", work / "measure"], check=True)
+        suite = compare_edges if args.edges else compare
+        suite(work, build(work), args.reference.resolve(strict=True))
