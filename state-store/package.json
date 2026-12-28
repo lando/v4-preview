@@ -23,6 +23,7 @@
     "./codec": "./src/codec.ts",
     "./lock": "./src/lock.ts",
     "./lock-holder": "./src/lock-holder.ts",
+    "./lock-probe": "./src/lock-probe.ts",
     "./paths": "./src/paths.ts",
     "./plugin": "./src/plugin.ts",
     "./testing": "./src/testing.ts",
@@ -33,6 +34,7 @@
     "./read-json": "./src/read-json.ts",
     "./replaced-access": "./src/replaced-access.ts",
     "./service": "./src/service.ts",
+    "./stage-claims": "./src/stage-claims.ts",
     "./volume-initialization": "./src/volume-initialization.ts",
     "./volume-lock": "./src/volume-lock.ts",
     "./volume-publication": "./src/volume-publication.ts"

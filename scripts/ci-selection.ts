@@ -190,6 +190,7 @@ const platformBuildTestSupport: ReadonlySet<string> = new Set([
   "core/test/cli/stdio-file-status-support.ts",
   "core/test/cli/subprocess-support.ts",
   "core/test/plugins/fixtures/authoring-kit-fixture.ts",
+  "engine/test/workspaces/transients-holder.ts",
   "managed-file/test/batch-crash-child.ts",
   "managed-file/test/batch-fixture.ts",
   "managed-file/test/staged-create-child.ts",
@@ -215,6 +216,9 @@ const affectsPlatformBuild = (path: string): boolean =>
   path.startsWith("templates/plugin/files/") ||
   /^core\/src\/cli\/commands\/plugin-(?:test|build(?:-files|-package)?|publish)\.ts$/u.test(path) ||
   NATIVE_LOCK_SOURCE.test(path) ||
+  path === "engine/src/workspaces/transients.ts" ||
+  path === "state-store/src/stage-claims.ts" ||
+  path === "state-store/src/stage-directory.ts" ||
   path === "state-store/src/path-resolution.ts" ||
   // Windows access lists: only the Windows runners exercise them.
   /^state-store\/src\/(?:private-file-(?:access|worker|worker-deadline)|replaced-access)\.ts$/.test(path) ||
