@@ -6,17 +6,10 @@
  * condition, and the few a variant would otherwise override come last. A higher file holds only what
  * its Lando 3 file changed, and changing an option there reselects the variants below it.
  */
-import {
-  isMergeDirective,
-  isPlainRecord,
-  mergeLandofiles,
-  reset,
-  splitLayerConfig,
-} from "@lando/sdk/landofile";
+import { isMergeDirective, isPlainRecord, mergeLandofiles, splitLayerConfig } from "@lando/sdk/landofile";
 import { mergeRecipeLayers } from "@lando/sdk/recipes";
 import type { LandofileLayer } from "@lando/sdk/schema";
 import { Result } from "effect";
-import { readsUnavailableConnectionUrl } from "./changed-services.ts";
 import {
   type UngatedReference,
   conditionalSettings,
@@ -130,31 +123,7 @@ const liveFrom = (settings: readonly LayerSettings[]): number => {
 
 const userSettings = (recipe: V4Wire, authored: V4Wire) => {
   const definitions = definitionsOf(recipeParts(recipe));
-  const own = ownServices(authored, definitions);
-  const user = conditionalSettings(own, definitions);
-  const byCondition = new Map(user.byCondition);
-  for (const { when, config } of definitions.variants) {
-    const services = Object.entries(mapping(config.services)).flatMap(([name, service]) => {
-      const held = mapping(mapping(mapping(authored.services)[name]).environment);
-      const gone = Object.entries(mapping(mapping(service).environment)).filter(
-        ([key, value]) =>
-          !Object.hasOwn(held, key) && readsUnavailableConnectionUrl(value, mapping(own.services)),
-      );
-      return gone.length === 0
-        ? []
-        : [
-            [
-              name,
-              {
-                environment: Object.fromEntries(gone.map(([key]) => [key, reset()])),
-              },
-            ],
-          ];
-    });
-    if (services.length > 0)
-      byCondition.set(when, overlay({ services: Object.fromEntries(services) }, byCondition.get(when) ?? {}));
-  }
-  return { ...user, byCondition };
+  return conditionalSettings(ownServices(authored, definitions), definitions);
 };
 
 /** References each file keeps to a service that only one of the recipe's variants defines. */
@@ -175,7 +144,9 @@ export const planLiveRecipeLayers = (settings: readonly LayerSettings[]): readon
   const introduced = owner === undefined ? undefined : recipeParts(owner);
   const planned: PlannedLayer[] = [];
   let accumulated: V4Wire = {};
-  let previous: { readonly recipe: V4Wire; readonly user: ReturnType<typeof userSettings> } | undefined;
+  let previous:
+    | { readonly recipe: V4Wire; readonly user: ReturnType<typeof conditionalSettings> }
+    | undefined;
 
   for (const [index, { layer, recipe, authored }] of settings.entries()) {
     if (index < live || recipe === undefined || introduced === undefined) {
