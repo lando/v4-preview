@@ -376,6 +376,19 @@ export const followChangedServices = (
     if (service === undefined || !isServer(service.type)) continue;
     const added = asList(app.routes[name]).map(portOf);
     const isKept = service.port !== undefined && services.get(name)?.port === undefined;
+    if (isKept && service.port === LANDO3_DEFAULT_PORT && app.isConverted(name)) {
+      const varnish = [...removed].find((other) => {
+        const { type, backend } = app.effective(other) ?? {};
+        return typeId(type) === "varnish" && backend === name;
+      });
+      if (varnish !== undefined)
+        report(
+          "needs-review",
+          settingOf(varnish),
+          `Removing ${varnish} leaves services.${name}.port at 80, which the earlier file may have set for that backend.`,
+          `Remove services.${name}.port from the earlier file if nothing needs ${name} to listen on port 80.`,
+        );
+    }
     // Another type didn't read this, and Lando 4 sets it from the port of this one.
     const variable = serviceFacts[typeId(service.type)]?.listener?.variable ?? "";
     const asked = numericPort(mapping(service.environment)[variable]);
