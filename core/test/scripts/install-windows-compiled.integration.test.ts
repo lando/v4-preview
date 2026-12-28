@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { openStdioSession } from "../mcp/stdio-session.ts";
-import { runBootstrap, withInstallerFixture } from "./fixtures/installer.ts";
+import { runBootstrap, runPowerShell, withInstallerFixture } from "./fixtures/installer.ts";
 
 const suppliedBinary = process.env.LANDO_TEST_COMPILED_CLI;
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
@@ -23,25 +23,17 @@ test.skipIf(process.platform !== "win32" || suppliedBinary === undefined)(
         LANDO_USER_CACHE_ROOT: join(fixture.workspace, "cache"),
         LANDO_USER_CONF_ROOT: join(fixture.workspace, "config"),
         LANDO_SYSTEM_PLUGIN_ROOT: join(fixture.workspace, "system-plugins"),
-        FIXTURE_INSTALLER: fixture.windows,
         FIXTURE_EXE: installed,
         BUN_BE_BUN: undefined,
       };
-      const run = async (cmd: string[]) => {
-        const result = await runBootstrap(cmd, fixture, env);
+      const succeed = async (running: ReturnType<typeof runBootstrap>) => {
+        const result = await running;
         expect(result.exitCode, `${result.stderr}\n${result.stdout}`).toBe(0);
         return result.stdout.trim();
       };
+      const run = (cmd: string[]) => succeed(runBootstrap(cmd, fixture, env));
       const ps = (script: string) =>
-        run([
-          "powershell.exe",
-          "-NoProfile",
-          "-NonInteractive",
-          "-ExecutionPolicy",
-          "Bypass",
-          "-Command",
-          `$ErrorActionPreference = 'Stop'; ${script}`,
-        ]);
+        succeed(runPowerShell(`$ErrorActionPreference = 'Stop'; ${script}`, fixture, env));
       const install = () =>
         ps(`
           Get-Content -Raw -Encoding UTF8 -LiteralPath $env:FIXTURE_INSTALLER | Invoke-Expression

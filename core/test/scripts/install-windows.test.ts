@@ -6,19 +6,26 @@ import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 import {
   type InstallerArtifact,
   type InstallerFixture,
-  runBootstrap,
+  runPowerShell,
   withInstallerFixture,
 } from "./fixtures/installer.ts";
 
 const powershell = "powershell.exe";
-const powershellArgs = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"];
 
-const nativeCase = { PROCESSOR_ARCHITECTURE: "AMD64", PROCESSOR_ARCHITEW6432: undefined } as const;
 const amd64Artifact = "lando-windows-x64.exe";
 const arm64Artifact = "lando-windows-arm64.exe";
+const hostArtifact = process.arch === "arm64" ? arm64Artifact : amd64Artifact;
 
 const runInstaller = (fixture: InstallerFixture, env: NodeJS.ProcessEnv, shell = powershell) =>
-  runBootstrap([shell, ...powershellArgs, "-File", fixture.windows], fixture, { ...nativeCase, ...env });
+  runPowerShell("& $env:FIXTURE_INSTALLER", fixture, env, shell);
+
+/** Runs the installer on a machine whose registry names `arch`, whatever the process itself reports. */
+const runInstallerOnMachine = (fixture: InstallerFixture, arch: string) =>
+  runPowerShell(
+    "function Get-ItemProperty { @{ PROCESSOR_ARCHITECTURE = $env:FIXTURE_MACHINE_ARCH } }; & $env:FIXTURE_INSTALLER",
+    fixture,
+    { FIXTURE_MACHINE_ARCH: arch },
+  );
 
 class StandInBuildError extends Error {
   override readonly name = "StandInBuildError";
@@ -71,34 +78,20 @@ switch (command) {
     if (buildRoot !== undefined) await removeFixtureRoot(buildRoot);
   });
 
-  const stageMirror = (fixture: InstallerFixture, artifact: InstallerArtifact = amd64Artifact) =>
+  const stageMirror = (fixture: InstallerFixture, artifact: InstallerArtifact = hostArtifact) =>
     copyFile(standIn, fixture.artifactPath(artifact));
 
   test.each([
-    ["AMD64", undefined, amd64Artifact],
-    ["ARM64", undefined, arm64Artifact],
-    ["x86", "AMD64", amd64Artifact],
-    ["AMD64", "ARM64", arm64Artifact],
+    ["AMD64", amd64Artifact],
+    ["ARM64", arm64Artifact],
   ] as const)(
-    "selects the verified Windows binary for %s with native override %s",
-    async (arch, override, artifact) => {
+    "selects the verified Windows binary for an %s machine",
+    async (arch, artifact) => {
       await withInstallerFixture(async (fixture) => {
         await stageMirror(fixture, artifact);
         await fixture.render();
 
-        const result = await runBootstrap(
-          [
-            powershell,
-            ...powershellArgs,
-            "-Command",
-            // Set both values in an already-running PowerShell, which otherwise normalizes
-            // PROCESSOR_ARCHITECTURE from PROCESSOR_ARCHITEW6432 when starting.
-            "$env:PROCESSOR_ARCHITECTURE = $env:FIXTURE_ARCH; " +
-              "$env:PROCESSOR_ARCHITEW6432 = $env:FIXTURE_NATIVE_ARCH; & $env:FIXTURE_INSTALLER",
-          ],
-          fixture,
-          { FIXTURE_ARCH: arch, FIXTURE_NATIVE_ARCH: override, FIXTURE_INSTALLER: fixture.windows },
-        );
+        const result = await runInstallerOnMachine(fixture, arch);
 
         expect(result.exitCode, result.stderr).toBe(0);
         expect(result.stdout).toContain(`Downloading Lando 4.0.0-dev.123 for ${artifact.slice(6, -4)}...`);
@@ -117,7 +110,7 @@ switch (command) {
       await stageMirror(fixture);
       await fixture.render();
 
-      const result = await runInstaller(fixture, { PROCESSOR_ARCHITECTURE: "x86" });
+      const result = await runInstallerOnMachine(fixture, "x86");
 
       expect(result.exitCode).not.toBe(0);
       expect(await fixture.calls()).toEqual([]);
@@ -131,7 +124,7 @@ switch (command) {
       await withInstallerFixture(async (fixture) => {
         if (kind === "truncated") {
           await stageMirror(fixture);
-          await appendFile(fixture.artifactPath(amd64Artifact), "release binary trailer");
+          await appendFile(fixture.artifactPath(hostArtifact), "release binary trailer");
         }
         await fixture.render();
         await stageMirror(fixture);
@@ -186,20 +179,10 @@ switch (command) {
       await stageMirror(fixture);
       await fixture.render();
 
-      const result = await runBootstrap(
-        [
-          powershell,
-          ...powershellArgs,
-          "-Command",
-          "Get-Content -Raw -LiteralPath $env:FIXTURE_INSTALLER | iex; lando --version; exit $LASTEXITCODE",
-        ],
+      const result = await runPowerShell(
+        "Get-Content -Raw -LiteralPath $env:FIXTURE_INSTALLER | iex; lando --version; exit $LASTEXITCODE",
         fixture,
-        {
-          ...nativeCase,
-          FIXTURE_INSTALLER: fixture.windows,
-          LANDO_INSTALL_SKIP_SETUP: "1",
-          LANDO_INSTALL_RUN_SETUP: "1",
-        },
+        { LANDO_INSTALL_SKIP_SETUP: "1", LANDO_INSTALL_RUN_SETUP: "1" },
       );
 
       expect(result.exitCode, result.stderr).toBe(0);
@@ -217,15 +200,10 @@ switch (command) {
       const script = (await readFile(fixture.windows, "utf8")).trimEnd();
       await writeFile(fixture.windows, script.slice(0, -1));
 
-      const result = await runBootstrap(
-        [
-          powershell,
-          ...powershellArgs,
-          "-Command",
-          "Get-Content -Raw -LiteralPath $env:FIXTURE_INSTALLER | iex",
-        ],
+      const result = await runPowerShell(
+        "Get-Content -Raw -LiteralPath $env:FIXTURE_INSTALLER | iex",
         fixture,
-        { ...nativeCase, FIXTURE_INSTALLER: fixture.windows },
+        {},
       );
 
       expect(result.exitCode).not.toBe(0);
@@ -243,19 +221,11 @@ switch (command) {
       await withInstallerFixture(async (fixture) => {
         await stageMirror(fixture);
         await fixture.render();
-        const cmd = [
-          powershell,
-          ...powershellArgs,
-          "-Command",
+        const result = await runPowerShell(
           "try { & $env:FIXTURE_INSTALLER; exit 0 } catch { exit 71 }",
-        ];
-        const result = await runBootstrap(cmd, fixture, {
-          ...nativeCase,
-          FIXTURE_INSTALLER: fixture.windows,
-          FIXTURE_INSTALL_STATUS: install,
-          FIXTURE_SETUP_STATUS: setup,
-          LANDO_INSTALL_RUN_SETUP: "1",
-        });
+          fixture,
+          { FIXTURE_INSTALL_STATUS: install, FIXTURE_SETUP_STATUS: setup, LANDO_INSTALL_RUN_SETUP: "1" },
+        );
 
         expect(result.exitCode, result.stderr).toBe(71);
         expect((await fixture.calls()).map(([, command]) => command)).toEqual([...commands]);
