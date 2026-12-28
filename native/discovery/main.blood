@@ -1,0 +1,88 @@
+namespace discovery
+
+priv fn at(args: Vec<str>, i: u64) -> str {
+    if i < args.len() { args[i].clone() } else { "" }
+}
+
+priv fn invalid(message: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(message)
+    1
+}
+
+priv fn output(text: str) -> u8 needs { std.sys.Stdio } {
+    if (try std.sys.Stdio.write_out(text)).is_ok() { 0 } else { 1 }
+}
+
+priv fn encode(reply: Reply, current: str) -> str {
+    let fallback = if reply.files { "files" } else { "none" }
+    let out = "lando-completion 1 $fallback\n"
+    let seen = Set.new<str>()
+    for row in reply.rows {
+        let value = row.split("\t")[0].clone()
+        if value.is_empty() || !value.starts_with(current) || !safe_text(value) || !seen.insert(value) { continue }
+        out.push("$row\n")
+        if seen.len() == 1000 { break }
+    }
+    out
+}
+
+pub fn script(shell: str) -> Option<str> {
+    match shell {
+        "bash" => .Some(bash_script()),
+        "fish" => .Some(fish_script()),
+        "zsh" => .Some(zsh_script()),
+        "powershell" | "pwsh" => .Some(powershell_script()),
+        _ => .None,
+    }
+}
+
+pub fn answer(before: Vec<str>, current: str, index: Index) -> str {
+    encode(complete(before, current, index), current)
+}
+
+// Full argv after the executable, including the internal command.
+pub fn run(args: Vec<str>, version: str) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
+    if at(args, 0) != "__internal:complete" { return 2 }
+    if at(args, 1) != "1" { return invalid("Unsupported completion protocol version; expected 1.") }
+    let shells: Vec<str> = ["bash", "zsh", "fish", "powershell"]
+    if !shells.contains(at(args, 2)) { return invalid("Unsupported completion shell; expected one of: bash, zsh, fish, powershell.") }
+    let position = at(args, 3)
+    let index = (try std.num.parse_u64(position)).ok() ?? 0u64
+    if index == 0 || position != "$index" || position.len() > 6 || args.len() < 4 || index > args.len() - 4 {
+        return invalid("The completion word index must name a word after the program or the next one.")
+    }
+    let before = args.slice(5, 4+index)
+    let current = at(args, 4 + index)
+    output(answer(before, current, discover(".", version)))
+}
+
+// Standalone integration harness. Production compilation calls snapshot and publish directly.
+priv fn seed(path: str, version: str) -> bool needs { std.sys.Fs, std.sys.Env }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let .Some(paths) = roots() else { return false }
+    let .Some(root) = find_app(".", paths.data)? else { return false }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 1048576)?
+    let m = std.json.decode<Manifest>(bytes.to_str()?)?
+    let before = snapshot(paths, root, m.dependencies)?
+    publish(paths, root, version, m, before)?
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
+    let args = std.os.args()
+    let version = "discovery-fixture-1"
+    let head = at(args, 0)
+    if head == "seed" {
+        if (try seed(at(args, 1), version)).ok() ?? false { return 0 }
+        return invalid("Could not publish command index.")
+    }
+    if head == "completion" || head == "meta:completion" {
+        let requested = at(args, 1)
+        if args.len() == 1 {
+            let parts = variable("SHELL", "").split("/")
+            requested = parts[parts.len()-1].clone()
+        }
+        let .Some(body) = script(requested) else { return invalid("Unsupported shell.") }
+        return output("$body\n")
+    }
+    run(args, version)
+}

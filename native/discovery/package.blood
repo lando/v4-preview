@@ -1,0 +1,1 @@
+Package { name: "discovery", entry: "discovery.main" }

@@ -1,0 +1,194 @@
+namespace discovery
+
+priv struct Reply { rows: Vec<str> = [], files: bool = false }
+
+priv fn flag_input(target: Target, token: str) -> Option<Input> {
+    for input in target.inputs {
+        if !input.flag { continue }
+        if token == "--${input.name}" || !input.short.is_empty() && token == "-${input.short}" { return .Some(input.clone()) }
+        for alias in input.aliases { if token == "--$alias" { return .Some(input.clone()) } }
+    }
+    .None
+}
+
+priv fn options(target: Target, used: Vec<str>, current: str, leading: bool, help: bool) -> Reply {
+    let rows: Vec<str> = []
+    let claimed = Set.new<str>()
+    for input in target.inputs {
+        if !input.flag { continue }
+        let taken = false
+        for token in used {
+            if flag_input(target, token) is .Some(f) && f.name == input.name { taken = true }
+        }
+        if taken && !input.multiple { continue }
+        let long = if input.attached { "--${input.name}=" } else { "--${input.name}" }
+        let _ = claimed.insert(long.clone())
+        rows.push(candidate(long, input.description))
+        if !input.short.is_empty() && current == "-${input.short}" { rows.push(candidate(current, input.description)) }
+    }
+    for row in globals().lines() {
+        let fields = row.split("\t")
+        let name = fields[0].clone()
+        if used.contains(name) || claimed.contains(name) || !name.starts_with("--") && current != name { continue }
+        if !leading && (fields[3] == "version" || target.owned.contains(name) && !(help && fields[3] == "help")) { continue }
+        rows.push(candidate(name, fields[1]))
+    }
+    Reply { rows }
+}
+
+priv fn values(input: Input, target: Target, services: Vec<str>, current: str, words: Vec<str>) -> Reply {
+    if input.sensitive || input.integer || input.boolean { return Reply {} }
+    if !input.options.is_empty() { return Reply { rows: input.options.clone() } }
+    if input.name == "service" { return Reply { rows: if target.services { services.clone() } else { [] } } }
+    if !target.document.is_empty() && (input.name == "key" || input.name == "path") {
+        let verbs: Vec<str> = ["get", "set", "unset", "describe"]
+        if input.name == "key" && !words.is_empty() && !verbs.contains(words[0]) { return Reply {} }
+        let keys = if target.document == "installation" { installation_keys() } else { app_keys() }
+        let segments = current.split(".")
+        let rows: Vec<str> = []
+        for row in keys.lines() {
+            let value = row.split("\t")[0].clone()
+            let length = value.split(".").len()
+            if length != segments.len() + if value.ends_with(".") { 1u64 } else { 0u64 } { continue }
+            if !value.starts_with("services.service_placeholder.") { rows.push(row.clone()); continue }
+            if segments.len() == 2 && target.document == "app" {
+                for service in services { rows.push("services.$service.") }
+            } else if segments.len() > 2 && token(segments[1]) {
+                rows.push(row.replace("service_placeholder", segments[1]))
+            }
+        }
+        return Reply { rows }
+    }
+    Reply { files: true }
+}
+
+priv fn flag_values(target: Target, services: Vec<str>, name: str, current: str) -> Reply {
+    if flag_input(target, name) is .Some(f) { return values(f, target, services, current, []) }
+    if name == "--format" { return Reply { rows: target.formats.clone() } }
+    let rows: Vec<str> = []
+    for row in choices().lines() { if row.starts_with("$name=") { rows.push(row[name.len()+1..].clone()) } }
+    Reply { rows }
+}
+
+priv fn consumes(target: Target, token: str) -> bool {
+    if token.contains("=") { return false }
+    if flag_input(target, token) is .Some(f) { return !f.boolean && !f.attached }
+    for row in globals().lines() {
+        let fields = row.split("\t")
+        if fields[0] == token { return fields[2] == "value" }
+    }
+    false
+}
+
+priv fn cursor(target: Target, services: Vec<str>, arguments: Vec<str>, current: str,
+    leading: bool, help: bool, entries: Vec<Command>) -> Reply {
+    if target.tail == "all" { return Reply { files: true } }
+    let used: Vec<str> = []
+    let words: Vec<str> = []
+    let pending = ""
+    let stopped = false
+    for word in arguments {
+        if !pending.is_empty() {
+            let consume = !word.starts_with("-") || flag_input(target, pending).is_some()
+            pending = ""
+            if consume { continue }
+        }
+        if !stopped && word == "--" { stopped = true; continue }
+        if !stopped && word.starts_with("-") && word != "-" {
+            used.push(word.split("=")[0].clone())
+            if consumes(target, word) { pending = word.clone() }
+        } else { words.push(word.clone()) }
+    }
+    if stopped && target.tail != "none" { return Reply { files: true } }
+    if !pending.is_empty() && (!current.starts_with("-") || flag_input(target, pending).is_some()) { return flag_values(target, services, pending, current) }
+    if !stopped && current.starts_with("-") {
+        if target.tail == "command" && !words.is_empty() {
+            if !target.positional || words.len() != 1 || !services.contains(words[0]) { return Reply { files: true } }
+            used.push("--service")
+            used.push("-s")
+        }
+        if current.contains("=") {
+            let name = current.split("=")[0].clone()
+            let reply = flag_values(target, services, name, current[name.len()+1..])
+            let rows: Vec<str> = []
+            for row in reply.rows { rows.push("$name=$row") }
+            return Reply { rows, files: reply.files }
+        }
+        return options(target, used, current, leading, help)
+    }
+    if leading { return Reply { rows: suggestions(entries, current, false) } }
+    if help && words.is_empty() {
+        let rows = topics().lines()
+        for row in suggestions(entries, current, true) { rows.push(row.clone()) }
+        return Reply { rows }
+    }
+    if target.tail == "command" {
+        if target.positional && words.is_empty() && !used.contains("--service") && !used.contains("-s") {
+            return Reply { files: true, rows: services.clone() }
+        }
+        return Reply { files: true }
+    }
+    let position = 0u64
+    for input in target.inputs {
+        if input.flag { continue }
+        if position == words.len() || input.multiple { return values(input, target, services, current, words) }
+        position = position + 1
+    }
+    Reply { files: target.more }
+}
+
+priv fn json_fields(word: str) -> bool {
+    if !word.contains(",") && !word.contains(".") { return false }
+    let first = true
+    for c in word.chars() {
+        if c == 44 && !first { first = true; continue }
+        if c == 95 || c >= 65 && c <= 90 || c >= 97 && c <= 122 { first = false; continue }
+        if first || !(c == 45 || c == 46 || c >= 48 && c <= 57) { return false }
+    }
+    !first
+}
+
+priv fn complete(before: Vec<str>, current: str, index: Index) -> Reply {
+    let entries = commands(index.manifest)
+    let global = Target { formats: ["text", "json", "table", "yaml", "ndjson"] }
+    let n = 0u64
+    while n < before.len() && before[n].starts_with("-") {
+        let known = false
+        for line in globals().lines() {
+            let fields = line.split("\t")
+            if fields[3] == "selection" && fields[0] == before[n].split("=")[0] && (fields[2] != "none" || !before[n].contains("=")) {
+                known = true
+            }
+        }
+        if !known { return Reply {} }
+        let next = at(before, n + 1)
+        let takes = consumes(global, before[n]) && !next.starts_with("-") || before[n] == "--json" && json_fields(next)
+        n = n + if takes { 2 } else { 1 }
+    }
+    if n >= before.len() { return cursor(global, [], before, current, true, false, entries) }
+    let lead = before[n].clone()
+    n = n + 1
+    let more: Vec<str> = []
+    let typed = std.text.join(before, " ")
+    let prefixes = Set.new<str>()
+    for line in next_words().lines() {
+        let head = line.split("\t")[0].clone()
+        let continuation = line.split("\t")[1].clone()
+        let _ = prefixes.insert("$head $continuation")
+        if head == typed { more.push(line[head.len()+1..].clone()) }
+    }
+    while n < before.len() {
+        let joined = "$lead:${before[n]}"
+        if !prefixes.contains(joined.replace(":", " ")) { break }
+        lead = joined
+        n = n + 1
+    }
+    let .Some(entry) = resolve(entries, lead) else {
+        return Reply { files: more.is_empty() && index.status == "unproven", rows: more }
+    }
+    let .Ok(target) = try std.json.decode<Target>(entry.inputs_json) else { return Reply { rows: more } }
+    let arguments = before.slice(n, before.len())
+    let reply = cursor(target, index.manifest.services, arguments, current, false, entry.id == "help", entries)
+    for row in reply.rows { more.push(row.clone()) }
+    Reply { rows: more, files: reply.files }
+}
