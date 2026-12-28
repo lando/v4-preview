@@ -1262,6 +1262,16 @@ test("Composer packages stay out where a file turns Composer off, with a note", 
   }
 });
 
+test("keeps a previously converted app task when a later file introduces a recipe with the same task", async () => {
+  const base = "tooling: {composer: {service: appserver, cmd: custom-composer}}\n";
+  const app = "name: app\nrecipe: drupal11\n";
+  const below = await convert({ ".lando.base.yml": base });
+  const next = await convert({ [ONE]: app }, below.outputs);
+
+  expect(next.document.tooling?.composer).toMatchObject({ service: "appserver", cmd: "custom-composer" });
+  expect(next.document.tooling?.composer).not.toHaveProperty("cmds");
+});
+
 test("a later command of a MEAN app without Node.js says that nothing installs its packages", async () => {
   const below = await convert({
     [ONE]: "name: app\nrecipe: mean\nservices: {appserver: {type: php:8.4}}\n",

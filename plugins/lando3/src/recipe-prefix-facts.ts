@@ -26,6 +26,7 @@ export interface RecipePrefixFacts {
   readonly tasks: ReadonlyMap<string, V4Wire>;
   /** Every field a definition of the task sets, including definitions other options would select. */
   readonly taskFields: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly recipeTasks: ReadonlySet<string>;
   readonly nginxFrontends: ReadonlyMap<string, readonly string[]>;
   /** The recipe option that would add an nginx service in front of a PHP service without one. */
   readonly frontendOptions: ReadonlyMap<string, FrontendOption>;
@@ -162,15 +163,18 @@ export const recipePrefixFacts = (
   const establishedSelected: V4Wire[] = [];
   const establishedPossible: V4Wire[] = [];
   const taskFields = new Map<string, Set<string>>();
-  const collectTaskFields = (config: V4Wire) => {
-    for (const [name, task] of Object.entries(mapping(config.tooling)))
+  const recipeTasks = new Set<string>();
+  const collectTaskFields = (config: V4Wire, fromRecipe: boolean) => {
+    for (const [name, task] of Object.entries(mapping(config.tooling))) {
+      if (fromRecipe) recipeTasks.add(name);
       if (isPlainRecord(task))
         taskFields.set(name, new Set([...(taskFields.get(name) ?? []), ...Object.keys(task)]));
+    }
   };
   for (const { fragment, established } of layers) {
-    collectTaskFields(fragment);
+    collectTaskFields(fragment, !established);
     if (Array.isArray(fragment.variants))
-      for (const entry of fragment.variants) collectTaskFields(mapping(mapping(entry).config));
+      for (const entry of fragment.variants) collectTaskFields(mapping(mapping(entry).config), !established);
     for (const choice of recipeLayerChoices(fragment, options)) {
       if (choice.selected) {
         selected.push(choice.fragment);
@@ -234,6 +238,7 @@ export const recipePrefixFacts = (
       ),
     ),
     taskFields,
+    recipeTasks,
     nginxFrontends,
     frontendOptions: optionalFrontends(
       mapping(effective.recipe),

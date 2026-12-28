@@ -458,6 +458,16 @@ export const lowerServiceViews = (
       };
     }
     if (
+      provenance.occurrenceAt(["recipe"])?.sourceId === fallbackSourceId &&
+      establishedBelow?.recipeId === undefined
+    )
+      for (const [name, earlier] of establishedBelow?.tasks ?? []) {
+        const fields = recipe?.taskFields.get(name);
+        if (recipe?.recipeTasks.has(name) !== true || fields === undefined || tasks[name] === false) continue;
+        const task = { ...earlier, ...tasks[name] };
+        tasks[name] = { ...task, ...replacedTaskFields(task, fields) };
+      }
+    if (
       renamesAppserver &&
       [
         establishedBelow?.services.has("appserver"),
