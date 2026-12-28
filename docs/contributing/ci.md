@@ -655,7 +655,7 @@ If `publish` fails after it pushed, for example while it creates the PR, rerun t
 
 Because merging `main` alone never pushes, a rolling branch falls behind `main` until its proposal changes. That is safe: the merge queue tests every PR against current `main`. A conflict between `main` and the branch shows up the next time `bump` merges them, and the run files an automation failure issue.
 
-The PR's CI picks its profile from the owned paths. Tomcat, Node, Xdebug, PHP extension, and WP-CLI PRs get the `providers` profile, which runs the service-lando live integration tests on Linux x64. Compose, Toolbox, and test-timings PRs get the `runtime` profile. Other platforms run these paths in nightly after the PR merges.
+The PR's CI picks its profile from the owned paths. Tomcat, Node, Xdebug, PHP extension, and WP-CLI PRs get the `providers` profile, which runs the service-lando live integration tests on Linux x64. Compose and test-timings PRs get the `runtime` profile. Other platforms run these paths in nightly after the PR merges.
 
 If you close a rolling PR without merging it, the next run opens a new one while the branch still differs from `main`. Delete the branch as well to start the proposal over from `main`.
 
