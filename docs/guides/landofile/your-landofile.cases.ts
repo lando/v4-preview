@@ -123,6 +123,37 @@ export const cases: readonly GuideCase[] = [
       }),
   },
   {
+    id: "edit-inherited-environment-list",
+    reason: "Set and unset in .lando.yml keep the list from .lando.dist.yml intact and in effect.",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const dist = join(context.testDir, ".lando.dist.yml");
+        const canonical = join(context.testDir, ".lando.yml");
+        const original = new TextEncoder().encode(
+          "services:\n  web:\n    type: node:22\n    environment: [A=1]\n",
+        );
+        yield* Effect.promise(() => Bun.write(dist, original));
+        yield* Effect.promise(() => Bun.write(canonical, "name: edits\n"));
+
+        for (const [edit, environment] of [
+          ["set services.web.environment.B 2", { B: "2" }],
+          ["unset services.web.environment.B", {}],
+        ] as const) {
+          const write = yield* context.runCli(`lando app:config ${edit} --format=json`);
+          expect(write.exitCode, write.stderr || write.stdout).toBe(0);
+          expect(yield* Effect.promise(() => Bun.file(dist).bytes())).toEqual(original);
+          const saved = yield* Effect.promise(() => Bun.file(canonical).text());
+          expect(Bun.YAML.parse(saved)).toEqual({ name: "edits", services: { web: { environment } } });
+
+          const read = yield* context.runCli("lando app:config get services.web.environment --format=json");
+          expect(read.exitCode, read.stderr || read.stdout).toBe(0);
+          expect(JSON.parse(read.stdout).result.value).toEqual({ A: "1", ...environment });
+        }
+      }),
+  },
+  {
     id: "edit-under-translated-null-item",
     reason: "Translation preserves nested edits that replace a null list item with a mapping",
     tags: ["landofile"],
