@@ -614,15 +614,6 @@ export const TEST_SELECTIONS = [
     jobs: [{ workflow: "node-releases-bump.yml", job: "bump" }],
   },
   {
-    id: "toolbox-bump",
-    paths: [
-      "core/test/scripts/toolbox-image-update.test.ts",
-      "core/test/recipes/toolbox.test.ts",
-      "core/test/recipes/toolbox.decomposer.test.ts",
-    ],
-    jobs: [{ workflow: "toolbox-bump.yml", job: "bump" }],
-  },
-  {
     id: "wp-cli-bump",
     paths: [
       "core/test/recipes/wordpress.decomposer.test.ts",

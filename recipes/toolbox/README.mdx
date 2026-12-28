@@ -39,6 +39,20 @@ lando exec toolbox -- apt-get update
 To remove containers and networks but keep named data volumes, run `lando destroy --keep-data`. Without `--keep-data`, Lando deletes those volumes, including any databases stored there. See [Keep data across stop, restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
 
 <Guide>
+  <Scenario id="pinned-image" layer="e2e" timeout={180000} tags={["@smoke"]} render={false} reason="Start the pinned Toolbox image and run Bash on Debian 12">
+    <Step name="start-toolbox">
+      <Run command="lando init . --recipe toolbox --name=toolbox-smoke --yes" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="check-debian">
+      <Run command={`lando exec toolbox -- bash -ec 'source /etc/os-release; test "$ID" = debian; test "$VERSION_ID" = 12'`} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
   <Scenario id="reader-path" render>
     <Step name="scaffold">
       <Variable name="appName" value="toolbox" display="my-toolbox" />

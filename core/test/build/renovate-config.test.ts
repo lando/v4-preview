@@ -7,7 +7,10 @@ const repoRoot = resolve(import.meta.dirname, "../../..");
 const RenovateConfig = Schema.Struct({
   constraints: Schema.Struct({ bun: Schema.String }),
   customManagers: Schema.Array(
-    Schema.Struct({ depNameTemplate: Schema.String, matchStrings: Schema.Array(Schema.String) }),
+    Schema.Struct({
+      depNameTemplate: Schema.optionalKey(Schema.String),
+      matchStrings: Schema.Array(Schema.String),
+    }),
   ),
 });
 

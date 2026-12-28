@@ -128,7 +128,6 @@
     "update:node-releases": "bun run scripts/update-node-releases.ts",
     "update:xdebug": "bun run scripts/update-xdebug.ts",
     "update:wp-cli": "bun run scripts/update-wp-cli.ts",
-    "update:toolbox-image": "bun run scripts/update-toolbox-image.ts",
     "update:php-extensions": "bun run scripts/update-php-extensions.ts",
     "codegen:provider-images": "bun run scripts/build-provider-images.ts",
     "codegen:compose-vendor": "bun run scripts/build-compose-vendor.ts",
