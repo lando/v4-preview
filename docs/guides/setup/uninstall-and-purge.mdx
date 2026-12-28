@@ -8,9 +8,20 @@ tags: [docs, setup, uninstall]
 
 # Uninstall and purge
 
-Preview the plan first. `lando uninstall --dry-run` prints owned, user-owned, skipped, and manual-remediation targets without changing the system.
+Preview what uninstall would remove:
 
-Without `--yes`, Lando refuses destructive execution and tells you to rerun after review. `--yes` is required before any Lando-owned binary or data target is removed.
+<Guide>
+  <Scenario id="preview" render>
+    <Step name="inspect-uninstall-plan">
+      <Run command="lando uninstall --dry-run --format=json" expectExit={0} />
+      <Verify command="lando uninstall --dry-run --format=json" expect={{ stdout: { regex: "dryRun.:true" } }} />
+    </Step>
+  </Scenario>
+</Guide>
+
+The preview lists what Lando can remove and what it will leave alone. It doesn't reserve the state it inspected. When you confirm with `--yes`, Lando checks what it owns again before removing anything.
+
+Uninstall won't remove anything while another Lando command is running. If it refuses, close any Lando shells, stop commands such as `lando logs --follow`, and check whether your editor is using Lando MCP. Then rerun uninstall. New Lando commands wait briefly and refuse to start if uninstall is still running.
 
 ## Keep data vs purge
 
@@ -82,7 +93,7 @@ lando poweroff
 lando uninstall --yes --purge
 ```
 
-A binary outside Lando's managed bin directory is never removed automatically. The plan prints exact manual removal steps for it instead.
+Lando removes only the executable its install record identifies, including on Windows. A copy installed by another method is left alone.
 
 ## Socket proxy helper ownership
 
