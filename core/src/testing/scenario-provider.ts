@@ -128,6 +128,11 @@ export const makeScenarioProvider = (
       composeKnobs: {
         supported: [
           ...(testProvider.capabilities.composeKnobs?.supported ?? []),
+          "cap_drop",
+          "group_add",
+          "read_only",
+          "security_opt",
+          "sysctls",
           "deploy.resources",
           "gpus",
           "stop_signal",

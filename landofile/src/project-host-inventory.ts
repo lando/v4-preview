@@ -5,8 +5,10 @@ import { isPlainRecord, valueOriginAt } from "@lando/sdk/landofile";
 import {
   AppMountInput,
   ComposeBooleanOrStringField,
+  type ComposeLogging,
   type EventStep,
   GpgAgentConfig,
+  type LandofileShape,
   MountInput,
   ServiceConfig,
   ServiceName,
@@ -41,6 +43,8 @@ export type ProjectHostItem = Location & {
     | "typescript"
     | "bind-mount"
     | "secret-file"
+    | "env-file"
+    | "build-context"
     | "container-security"
     | "agent-forwarding"
     | "agent-sandbox"
@@ -167,15 +171,22 @@ interface OfflineAuthorityFacts {
   readonly unconfirmedGrants: ValidationIssuePath[];
 }
 
-const toolingItems = (
-  { defaultsValid, tooling }: ReturnType<typeof projectHostCode>,
-  report: Report,
-  offline?: OfflineAuthorityFacts,
-) => {
-  if (!defaultsValid) {
-    report("unavailable-authority", ["toolingDefaults"], [], "unresolved");
-    offline?.opaquePaths.push(["toolingDefaults"]);
-  }
+/** What the reviews of the keys of a Landofile share. */
+interface DocumentReview {
+  readonly document: AuthoredDocument["value"];
+  readonly hostCode: ReturnType<typeof projectHostCode>;
+  readonly evidence: ProjectHostEvidence | undefined;
+  readonly report: Report;
+  readonly offline: OfflineAuthorityFacts | undefined;
+}
+
+const reviewToolingDefaults = ({ hostCode, report, offline }: DocumentReview) => {
+  if (hostCode.defaultsValid) return;
+  report("unavailable-authority", ["toolingDefaults"], [], "unresolved");
+  offline?.opaquePaths.push(["toolingDefaults"]);
+};
+
+const reviewTooling = ({ hostCode: { tooling }, report, offline }: DocumentReview) => {
   for (const { name, entry, own, task } of tooling) {
     const path = ["tooling", name];
     if (own === undefined || task === undefined) {
@@ -217,13 +228,8 @@ const eventStepSites = (
   return { field: "cmd" in step && step.cmd !== undefined ? "cmd" : "defer", related: [] };
 };
 
-const eventItems = (
-  declared: unknown,
-  { events, targets }: ReturnType<typeof projectHostCode>,
-  reporting: { readonly report: Report; readonly offline?: OfflineAuthorityFacts | undefined },
-) => {
-  const { report, offline } = reporting;
-  for (const [name, event] of entries(declared))
+const reviewEvents = ({ document, hostCode: { events, targets }, report, offline }: DocumentReview) => {
+  for (const [name, event] of entries(document.events))
     if (!Array.isArray(event)) {
       report("unavailable-authority", ["events", name], [], "unresolved");
       offline?.opaquePaths.push(["events", name]);
@@ -254,25 +260,72 @@ const eventItems = (
   }
 };
 
-const securityFields = ["cap_add", "cap_drop", "devices", "security_opt", "gpus"] as const;
-const decodeSecurityField = securityFields.map(
-  (key) => [key, Schema.decodeUnknownResult(ServiceConfig.fields[key])] as const,
-);
+const decodeCapAdd = Schema.decodeUnknownResult(ServiceConfig.fields.cap_add);
+const decodeDevices = Schema.decodeUnknownResult(ServiceConfig.fields.devices);
+const decodeSecurityOpt = Schema.decodeUnknownResult(ServiceConfig.fields.security_opt);
+const decodeGpus = Schema.decodeUnknownResult(ServiceConfig.fields.gpus);
+const decodeLogging = Schema.decodeUnknownResult(ServiceConfig.fields.logging);
 const decodeDeploy = Schema.decodeUnknownResult(ServiceConfig.fields.deploy);
+const decodeEnvFile = Schema.decodeUnknownResult(ServiceConfig.fields.env_file);
 
-const serviceItems = (
-  document: AuthoredDocument["value"],
-  report: Report,
-  evidence: ProjectHostEvidence | undefined,
-) => {
+const nonEmptyList = (value: unknown) => !Array.isArray(value) || value.length > 0;
+
+const NO_NEW_PRIVILEGES = /^no-new-privileges(?:[:=]true)?$/u;
+
+/** Whether an entry does anything but keep the service's processes from gaining privileges. */
+const mayLoosen = (option: string) => !NO_NEW_PRIVILEGES.test(option);
+
+/** Drivers that keep the output where Lando's own logs are read from, or drop it. */
+const LOCAL_LOG_DRIVERS: ReadonlySet<string> = new Set([
+  "json-file",
+  "k8s-file",
+  "local",
+  "journald",
+  "none",
+]);
+/** An engine can ignore the case of a name, so any other spelling is one nobody has judged. */
+const LOCAL_LOG_OPTIONS: ReadonlySet<string> = new Set([
+  "max-size",
+  "max-file",
+  "max-buffer-size",
+  "compress",
+  "mode",
+  "tag",
+  "labels",
+  "labels-regex",
+  "env",
+  "env-regex",
+]);
+
+/** Whether the engine may write or send the output of a service somewhere of the project's choosing. */
+const logsLeave = ({ driver, options = {} }: ComposeLogging) =>
+  (driver !== undefined && !LOCAL_LOG_DRIVERS.has(driver)) ||
+  Object.keys(options).some((option) => !LOCAL_LOG_OPTIONS.has(option));
+
+/** One key of one service, with what the reviews of its keys share. */
+interface ServiceSetting {
+  readonly document: AuthoredDocument["value"];
+  readonly name: string;
+  /** Where the key is. */
+  readonly path: ValidationIssuePath;
+  readonly value: unknown;
+  readonly evidence: ProjectHostEvidence | undefined;
+  readonly report: Report;
+  readonly file: HostFileReport;
+}
+
+type HostFileReport = (
+  path: ValidationIssuePath,
+  related?: readonly ValidationIssuePath[],
+  kind?: HostFileKind,
+) => void;
+type HostFileKind = "bind-mount" | "secret-file" | "env-file" | "build-context";
+
+const hostFileReport = (report: Report, evidence: ProjectHostEvidence | undefined): HostFileReport => {
   const binds = evidence?.binds;
   const canonical = (path: unknown) =>
     typeof path === "string" && isAbsolute(path) && normalize(path) === path;
-  const bind = (
-    path: ValidationIssuePath,
-    related?: readonly ValidationIssuePath[],
-    kind: "bind-mount" | "secret-file" = "bind-mount",
-  ) => {
+  return (path, related, kind = "bind-mount") => {
     const observation = binds?.observations.get(JSON.stringify(path));
     if (observation?.selection === "inactive") report(kind, path, related, "declared");
     else if (
@@ -284,189 +337,385 @@ const serviceItems = (
       report(kind, path, related, "unresolved");
     else if (!isPathWithin(binds.canonicalAppRoot, observation.canonicalSource)) report(kind, path, related);
   };
-  // An explicit include beneath a shadow can become a separate host bind.
-  const reopens = (mount: Readonly<Record<string, unknown>>, path: ValidationIssuePath) => {
-    if (mount.includes !== undefined && !Array.isArray(mount.includes))
-      report("bind-mount", [...path, "includes"], [], "unresolved");
-    for (const [index, entry] of list(mount.includes).entries()) {
-      const candidate = [...path, "includes", index];
-      if (typeof entry !== "string" || hasTemplate(entry)) report("bind-mount", candidate, [], "unresolved");
-      else bind(candidate);
+};
+
+/** An explicit include beneath a shadow can become a separate host bind. */
+const reviewReopened = (
+  mount: Readonly<Record<string, unknown>>,
+  path: ValidationIssuePath,
+  { report, file }: Pick<ServiceSetting, "report" | "file">,
+) => {
+  if (mount.includes !== undefined && !Array.isArray(mount.includes))
+    report("bind-mount", [...path, "includes"], [], "unresolved");
+  for (const [index, entry] of list(mount.includes).entries()) {
+    const candidate = [...path, "includes", index];
+    if (typeof entry !== "string" || hasTemplate(entry)) report("bind-mount", candidate, [], "unresolved");
+    else file(candidate);
+  }
+};
+
+const reviewMounts = (field: "mounts" | "volumes") => (setting: ServiceSetting) => {
+  const { path, value, report, file } = setting;
+  if (!Array.isArray(value)) report("bind-mount", path, [], "unresolved");
+  for (const [index, entry] of list(value).entries()) {
+    const kind = mountKind(entry, field);
+    const mountPath = [...path, index];
+    if (kind === undefined) report("bind-mount", mountPath, [], "unresolved");
+    if (kind !== "bind") continue;
+    file(mountPath);
+    if (field === "mounts") reviewReopened(record(entry), mountPath, setting);
+  }
+};
+
+const reviewAppMount = (setting: ServiceSetting) => {
+  const decoded = decodeAppMount(setting.value, strict);
+  if (Result.isFailure(decoded)) setting.report("bind-mount", setting.path, [], "unresolved");
+  else reviewReopened(record(decoded.success), setting.path, setting);
+};
+
+const reviewConfigs = ({ document, path, value, report, file }: ServiceSetting) => {
+  if (!Array.isArray(value)) report("bind-mount", path, [], "unresolved");
+  for (const [index, grant] of list(value).entries()) {
+    const name = Result.getOrUndefined(decodeConfigGrant([grant], strict))?.[0]?.source;
+    const grantPath = [...path, index];
+    const configPath = name === undefined ? undefined : ["configs", name, "file"];
+    const definition = name === undefined ? {} : record(valueAtPath(document, ["configs", name]));
+    const { content, file: source, external } = definition;
+    if (typeof content === "string" && source === undefined && external !== true) continue;
+    if (
+      configPath === undefined ||
+      external === true ||
+      content !== undefined ||
+      typeof source !== "string" ||
+      source.length === 0 ||
+      hasTemplate(source)
+    )
+      report("bind-mount", grantPath, configPath && [configPath], "unresolved");
+    else file(grantPath, [configPath]);
+  }
+};
+
+const reviewSecrets = ({ document, path, value, report, file }: ServiceSetting) => {
+  if (!Array.isArray(value)) report("secret-file", path, [], "unresolved");
+  for (const [index, grant] of list(value).entries()) {
+    const name = Result.getOrUndefined(decodeSecretGrant([grant], strict))?.[0]?.source;
+    // A store reference reads no host file.
+    if (name !== undefined && (typeof name !== "string" || holdsSecretReference(name))) continue;
+    const grantPath = [...path, index];
+    if (name === undefined) {
+      report("secret-file", grantPath, [], "unresolved");
+      continue;
     }
+    const secret = record(valueAtPath(document, ["secrets", name]));
+    // Content and environment sources read no host file.
+    if (secret.file === undefined && (secret.content !== undefined || secret.environment !== undefined))
+      continue;
+    const filePath = ["secrets", name, "file"];
+    if (typeof secret.file !== "string" || secret.file.length === 0 || hasTemplate(secret.file))
+      report("secret-file", grantPath, [filePath], "unresolved");
+    else file(grantPath, [filePath], "secret-file");
+  }
+};
+
+const reviewBuild = (setting: ServiceSetting) => {
+  const { path, value, report, file } = setting;
+  const build = record(value);
+  if (build.secrets !== undefined)
+    reviewSecrets({ ...setting, path: [...path, "secrets"], value: build.secrets });
+  // Without a context of its own, an image is built from the project's folder.
+  const [context, contextPath] =
+    typeof value === "string" ? [value, path] : [build.context, [...path, "context"]];
+  if (context === undefined) return;
+  if (typeof context !== "string" || hasTemplate(context))
+    report("build-context", contextPath, [], "unresolved");
+  else file(contextPath, [], "build-context");
+};
+
+const reviewEnvFile = ({
+  path,
+  value,
+  report,
+  file,
+}: Pick<ServiceSetting, "path" | "value" | "report" | "file">) => {
+  const decoded = Result.getOrUndefined(decodeEnvFile(value, strict));
+  if (decoded === undefined) report("env-file", path, [], "unresolved");
+  for (const [index, source] of (decoded ?? []).entries()) {
+    const sourcePath = typeof value === "string" ? path : [...path, index];
+    if (hasTemplate(source)) report("env-file", sourcePath, [], "unresolved");
+    else file(sourcePath, [], "env-file");
+  }
+};
+
+/** Reports a key whose value loosens the container, or that nobody can read, with the key that limits it. */
+const reviewSecurity =
+  <A>(
+    decode: (value: unknown, options: typeof strict) => Result.Result<A, unknown>,
+    loosens: (value: A) => boolean,
+    limit?: keyof ServiceConfig,
+  ) =>
+  ({ document, name, path, value, report }: ServiceSetting) => {
+    const decoded = decode(value, strict);
+    if (Result.isFailure(decoded)) {
+      report("container-security", path, [], "unresolved");
+      return;
+    }
+    if (decoded.success === undefined || !loosens(decoded.success)) return;
+    const limitPath = limit === undefined ? undefined : ["services", name, limit];
+    const limited = limitPath !== undefined && valueAtPath(document, limitPath) !== undefined;
+    report("container-security", path, limited ? [limitPath] : []);
   };
-  for (const [name, value] of entries(document.services)) {
+
+const RESERVED_DEVICES = ["resources", "reservations", "devices"] as const;
+
+const reviewDeploy = ({ path, value, report }: ServiceSetting) => {
+  const decoded = decodeDeploy(value, strict);
+  if (Result.isFailure(decoded)) report("container-security", path, [], "unresolved");
+  else if (list(valueAtPath(decoded.success, RESERVED_DEVICES)).length > 0)
+    report("container-security", [...path, ...RESERVED_DEVICES]);
+};
+
+const reviewProbe = (role: "healthcheck" | "readiness") => (setting: ServiceSetting) => {
+  const { name, path: probePath, value, evidence, report } = setting;
+  const decoded = decodeReadiness(value, strict);
+  if (Result.isFailure(decoded)) {
+    report("readiness-command", probePath, [], "unresolved");
+    return;
+  }
+  const probe = decoded.success;
+  if (probe === undefined) return;
+  const authored = record(value);
+  const commandPath =
+    authored.command !== undefined
+      ? [...probePath, "command"]
+      : authored.test !== undefined && list(authored.test)[0] !== "NONE"
+        ? [...probePath, "test"]
+        : undefined;
+  const related = authored.target === undefined ? [] : [[...probePath, "target"]];
+  const location = commandPath ?? probePath;
+  const inactive = probe === false || probe.kind === "none";
+  const target =
+    probe === false
+      ? undefined
+      : (probe.target ??
+        (role === "readiness" && !inactive ? evidence?.readinessTargets?.get(name) : undefined));
+  const selected = probe === false || target === undefined ? probe : { ...probe, target };
+  if (authoredProbeTargetError(selected, ServiceName.make(name), role) !== undefined) {
+    if (role === "readiness") report("readiness-command", location, related, "unresolved");
+    else report("readiness-command", probePath, [], "unresolved");
+    return;
+  }
+  if (role === "healthcheck") return;
+  if (inactive) {
+    // Normalization strips disabled command content. Recover only its location.
+    if (commandPath !== undefined) report("readiness-command", commandPath, related, "declared");
+    return;
+  }
+  if (probe.kind !== "command" || probe.command === undefined || target === "service") return;
+  report("readiness-command", location, related, target === "host" ? "effective" : "unresolved");
+};
+
+/** Which review a setting needs, or why it needs none: it gives nothing of the host to a container. */
+type Reviewed<T, Review> = Record<Exclude<keyof T, `x-${string}`>, Review | "contained">;
+
+/**
+ * How each key of a service is reviewed, in the order people are asked. A key that the schema gains
+ * fails to compile until someone decides whether it needs an approval.
+ */
+const serviceReviews = {
+  mounts: reviewMounts("mounts"),
+  volumes: reviewMounts("volumes"),
+  appMount: reviewAppMount,
+  configs: reviewConfigs,
+  secrets: reviewSecrets,
+  build: reviewBuild,
+  env_file: reviewEnvFile,
+  privileged: reviewSecurity(
+    decodePrivileged,
+    (value) => value === true || (typeof value === "string" && /^(true|yes|on|1)$/iu.test(value)),
+  ),
+  cap_add: reviewSecurity(decodeCapAdd, nonEmptyList, "cap_drop"),
+  devices: reviewSecurity(decodeDevices, nonEmptyList),
+  security_opt: reviewSecurity(decodeSecurityOpt, (options) => options?.some(mayLoosen) === true),
+  gpus: reviewSecurity(decodeGpus, nonEmptyList),
+  deploy: reviewDeploy,
+  logging: reviewSecurity(decodeLogging, (logging) => logging !== undefined && logsLeave(logging)),
+  healthcheck: reviewProbe("healthcheck"),
+  readiness: reviewProbe("readiness"),
+  // The engine refuses a kernel setting that reaches past the container's own namespaces.
+  sysctls: "contained",
+  // Groups only open mounts and devices, and an approval of those already covers full use of them.
+  group_add: "contained",
+  // Only takes powers away. It limits `cap_add`, whose approval covers it.
+  cap_drop: "contained",
+  // These open a service to others, not this computer to the service.
+  networks: "contained",
+  ports: "contained",
+  endpoints: "contained",
+  // Reads only files that planning keeps inside the project.
+  configFiles: "contained",
+  dotenv: "contained",
+  packageRoot: "contained",
+  tls: "contained",
+  type: "contained",
+  image: "contained",
+  command: "contained",
+  extraArgs: "contained",
+  entrypoint: "contained",
+  user: "contained",
+  projectUser: "contained",
+  working_dir: "contained",
+  bucket: "contained",
+  sqlite: "contained",
+  persist: "contained",
+  creds: "contained",
+  hosts: "contained",
+  mailFrom: "contained",
+  cores: "contained",
+  port: "contained",
+  consolePort: "contained",
+  framework: "contained",
+  packageCache: "contained",
+  webroot: "contained",
+  backend: "contained",
+  uploadDirs: "contained",
+  allowOverride: "contained",
+  composer: "contained",
+  globals: "contained",
+  via: "contained",
+  xdebug: "contained",
+  ini: "contained",
+  cnf: "contained",
+  conf: "contained",
+  extensions: "contained",
+  xhprof: "contained",
+  schedule: "contained",
+  dbClient: "contained",
+  environment: "contained",
+  labels: "contained",
+  restart: "contained",
+  ulimits: "contained",
+  shm_size: "contained",
+  dns: "contained",
+  dns_search: "contained",
+  dns_opt: "contained",
+  extra_hosts: "contained",
+  stop_signal: "contained",
+  stop_grace_period: "contained",
+  read_only: "contained",
+  platform: "contained",
+  init: "contained",
+  pull_policy: "contained",
+  expose: "contained",
+  tmpfs: "contained",
+  profiles: "contained",
+  storage: "contained",
+  home: "contained",
+  scanner: "contained",
+  routes: "contained",
+  logs: "contained",
+  hostnames: "contained",
+  outboundProxy: "contained",
+  depends_on: "contained",
+  // Planning refuses `compose` here, the only entry whose settings reach a container.
+  providers: "contained",
+  from: "contained",
+} as const satisfies Reviewed<ServiceConfig, (setting: ServiceSetting) => void>;
+
+const reviewServices = ({ document, report, evidence }: DocumentReview) => {
+  const file = hostFileReport(report, evidence);
+  for (const [name, service] of entries(document.services)) {
     const path = ["services", name];
-    if (!isPlainRecord(value)) {
+    if (!isPlainRecord(service)) {
       report("unavailable-authority", path, [], "unresolved");
       continue;
     }
-    const service = value;
-    for (const field of ["mounts", "volumes"] as const) {
-      if (service[field] !== undefined && !Array.isArray(service[field]))
-        report("bind-mount", [...path, field], [], "unresolved");
-      for (const [index, entry] of list(service[field]).entries()) {
-        const kind = mountKind(entry, field);
-        const mountPath = [...path, field, index];
-        if (kind === undefined) report("bind-mount", mountPath, [], "unresolved");
-        if (kind !== "bind") continue;
-        bind(mountPath);
-        if (field === "mounts") reopens(record(entry), mountPath);
-      }
-    }
-    if (service.appMount !== undefined) {
-      const decoded = decodeAppMount(service.appMount, strict);
-      if (Result.isFailure(decoded)) report("bind-mount", [...path, "appMount"], [], "unresolved");
-      else reopens(record(decoded.success), [...path, "appMount"]);
-    }
-    if (service.configs !== undefined && !Array.isArray(service.configs))
-      report("bind-mount", [...path, "configs"], [], "unresolved");
-    for (const [index, grant] of list(service.configs).entries()) {
-      const name = Result.getOrUndefined(decodeConfigGrant([grant], strict))?.[0]?.source;
-      const grantPath = [...path, "configs", index];
-      const configPath = name === undefined ? undefined : ["configs", name, "file"];
-      const definition = name === undefined ? {} : record(valueAtPath(document, ["configs", name]));
-      const { content, file, external } = definition;
-      if (typeof content === "string" && file === undefined && external !== true) continue;
-      if (
-        configPath === undefined ||
-        external === true ||
-        content !== undefined ||
-        typeof file !== "string" ||
-        file.length === 0 ||
-        hasTemplate(file)
-      )
-        report("bind-mount", grantPath, configPath && [configPath], "unresolved");
-      else bind(grantPath, [configPath]);
-    }
-    const buildSecrets = record(service.build).secrets;
-    for (const [grants, grantsPath] of [
-      [service.secrets, [...path, "secrets"]],
-      [buildSecrets, [...path, "build", "secrets"]],
-    ] as const) {
-      if (grants !== undefined && !Array.isArray(grants)) report("secret-file", grantsPath, [], "unresolved");
-      for (const [index, grant] of list(grants).entries()) {
-        const name = Result.getOrUndefined(decodeSecretGrant([grant], strict))?.[0]?.source;
-        // A store reference reads no host file.
-        if (name !== undefined && (typeof name !== "string" || holdsSecretReference(name))) continue;
-        const grantPath = [...grantsPath, index];
-        if (name === undefined) {
-          report("secret-file", grantPath, [], "unresolved");
-          continue;
-        }
-        const secret = record(valueAtPath(document, ["secrets", name]));
-        // Content and environment sources read no host file.
-        if (secret.file === undefined && (secret.content !== undefined || secret.environment !== undefined))
-          continue;
-        const filePath = ["secrets", name, "file"];
-        if (typeof secret.file !== "string" || secret.file.length === 0 || hasTemplate(secret.file))
-          report("secret-file", grantPath, [filePath], "unresolved");
-        else bind(grantPath, [filePath], "secret-file");
-      }
-    }
-    if (service.privileged !== undefined) {
-      const privileged = decodePrivileged(service.privileged, strict);
-      if (Result.isFailure(privileged))
-        report("container-security", [...path, "privileged"], [], "unresolved");
-      else if (
-        privileged.success === true ||
-        (typeof privileged.success === "string" && /^(true|yes|on|1)$/iu.test(privileged.success))
-      )
-        report("container-security", [...path, "privileged"]);
-    }
-    for (const [key, decode] of decodeSecurityField) {
-      if (service[key] === undefined) continue;
-      const decoded = decode(service[key], strict);
-      if (Result.isFailure(decoded)) report("container-security", [...path, key], [], "unresolved");
-      else if (
-        decoded.success !== undefined &&
-        (!Array.isArray(decoded.success) || decoded.success.length > 0)
-      )
-        report("container-security", [...path, key]);
-    }
-    if (service.deploy !== undefined) {
-      const decoded = decodeDeploy(service.deploy, strict);
-      const devices = ["resources", "reservations", "devices"] as const;
-      if (Result.isFailure(decoded)) report("container-security", [...path, "deploy"], [], "unresolved");
-      else if (list(valueAtPath(decoded.success, devices)).length > 0)
-        report("container-security", [...path, "deploy", ...devices]);
-    }
-    for (const role of ["healthcheck", "readiness"] as const) {
-      if (service[role] === undefined) continue;
-      const probePath = [...path, role];
-      const decoded = decodeReadiness(service[role], strict);
-      if (Result.isFailure(decoded)) {
-        report("readiness-command", probePath, [], "unresolved");
-        continue;
-      }
-      const probe = decoded.success;
-      if (probe === undefined) continue;
-      const authored = record(service[role]);
-      const commandPath =
-        authored.command !== undefined
-          ? [...probePath, "command"]
-          : authored.test !== undefined && list(authored.test)[0] !== "NONE"
-            ? [...probePath, "test"]
-            : undefined;
-      const related = authored.target === undefined ? [] : [[...probePath, "target"]];
-      const location = commandPath ?? probePath;
-      const inactive = probe === false || probe.kind === "none";
-      const target =
-        probe === false
-          ? undefined
-          : (probe.target ??
-            (role === "readiness" && !inactive ? evidence?.readinessTargets?.get(name) : undefined));
-      const selected = probe === false || target === undefined ? probe : { ...probe, target };
-      if (authoredProbeTargetError(selected, ServiceName.make(name), role) !== undefined) {
-        if (role === "readiness") report("readiness-command", location, related, "unresolved");
-        else report("readiness-command", probePath, [], "unresolved");
-        continue;
-      }
-      if (role === "healthcheck") continue;
-      if (inactive) {
-        // Normalization strips disabled command content. Recover only its location.
-        if (commandPath !== undefined) report("readiness-command", commandPath, related, "declared");
-        continue;
-      }
-      if (probe.kind !== "command" || probe.command === undefined || target === "service") continue;
-      report("readiness-command", location, related, target === "host" ? "effective" : "unresolved");
+    for (const [key, review] of Object.entries(serviceReviews)) {
+      const value = service[key];
+      if (review === "contained" || value === undefined) continue;
+      review({ document, name, path: [...path, key], value, evidence, report, file });
     }
   }
 };
 
-const exposureItems = (
-  document: AuthoredDocument["value"],
-  report: Report,
-  forwarding: ProjectHostEvidence["agentForwarding"],
-) => {
-  for (const [field, key, enabled] of [
-    ["sshAgent", "mode", "host"],
-    ["gpgAgent", "forward", true],
-  ] as const) {
-    const value = document[field];
-    if (value === undefined) continue;
-    const decoded = field === "sshAgent" ? decodeSshAgent(value, strict) : decodeGpgAgent(value, strict);
-    if (decoded._tag === "Failure") {
+/** As `serviceReviews`, for the keys of `serviceDefaults`. */
+const serviceDefaultReviews = {
+  env_file: reviewEnvFile,
+  tls: "contained",
+  outboundProxy: "contained",
+} as const satisfies Reviewed<
+  NonNullable<LandofileShape["serviceDefaults"]>,
+  (setting: Pick<ServiceSetting, "path" | "value" | "report" | "file">) => void
+>;
+
+const reviewServiceDefaults = ({ document, report, evidence }: DocumentReview) => {
+  const defaults = record(document.serviceDefaults);
+  const file = hostFileReport(report, evidence);
+  for (const [key, review] of Object.entries(serviceDefaultReviews)) {
+    const value = defaults[key];
+    if (review === "contained" || value === undefined) continue;
+    review({ path: ["serviceDefaults", key], value, report, file });
+  }
+};
+
+const reviewAgent =
+  (
+    agent: "ssh" | "gpg",
+    decode: (value: unknown, options: typeof strict) => Result.Result<unknown, unknown>,
+    { key, enabled }: { readonly key: string; readonly enabled: unknown },
+  ) =>
+  ({ document, report, evidence }: DocumentReview) => {
+    const field = `${agent}Agent`;
+    const decoded = decode(document[field], strict);
+    if (Result.isFailure(decoded)) {
       report("agent-forwarding", [field], [], "unresolved");
-      continue;
+      return;
     }
     const config = record(decoded.success);
     const socket = typeof config.socket === "string" ? [field, "socket"] : undefined;
     if (typeof config.socket === "string" && hasTemplate(config.socket)) {
       report("agent-forwarding", [field, "socket"], [], "unresolved");
-      continue;
+      return;
     }
-    if (config[key] === enabled || (config[key] === undefined && socket !== undefined)) {
-      const selection = field === "sshAgent" ? forwarding?.ssh : forwarding?.gpg;
-      const path = config[key] === enabled ? [field, key] : [field, "socket"];
-      report(
-        "agent-forwarding",
-        path,
-        config[key] === enabled && socket ? [socket] : [],
-        selection === "inactive" ? "declared" : (selection ?? "unresolved"),
-      );
-    }
-  }
-};
+    const enables = config[key] === enabled;
+    if (!enables && (config[key] !== undefined || socket === undefined)) return;
+    const selection = evidence?.agentForwarding?.[agent];
+    report(
+      "agent-forwarding",
+      enables ? [field, key] : [field, "socket"],
+      enables && socket ? [socket] : [],
+      selection === "inactive" ? "declared" : (selection ?? "unresolved"),
+    );
+  };
+
+/** As `serviceReviews`, for the keys of a Landofile. */
+const landofileReviews = {
+  toolingDefaults: reviewToolingDefaults,
+  tooling: reviewTooling,
+  events: reviewEvents,
+  services: reviewServices,
+  serviceDefaults: reviewServiceDefaults,
+  sshAgent: reviewAgent("ssh", decodeSshAgent, { key: "mode", enabled: "host" }),
+  gpgAgent: reviewAgent("gpg", decodeGpgAgent, { key: "forward", enabled: true }),
+  // Read where a service is given one.
+  configs: "contained",
+  secrets: "contained",
+  // Acquisition reviews what a file is, and the credentials that reading it takes, before its settings.
+  includes: "contained",
+  name: "contained",
+  recipe: "contained",
+  lando: "contained",
+  provider: "contained",
+  toolingEngine: "contained",
+  commandAliases: "contained",
+  agentEnv: "contained",
+  remotes: "contained",
+  sync: "contained",
+  volumes: "contained",
+  networks: "contained",
+  primary: "contained",
+  router: "contained",
+  providers: "contained",
+} as const satisfies Reviewed<LandofileShape, (review: DocumentReview) => void>;
 
 /** Classify supplied facts only. Paths and provenance are reported without authored payloads. */
 const collectProjectHostAccess = (
@@ -518,10 +767,9 @@ const collectProjectHostAccess = (
           },
         },
   );
-  toolingItems(hostCode, report, offline);
-  eventItems(document.value.events, hostCode, { report, offline });
-  serviceItems(document.value, report, usable);
-  exposureItems(document.value, report, usable?.agentForwarding);
+  for (const [key, review] of Object.entries(landofileReviews))
+    if (review !== "contained" && document.value[key] !== undefined)
+      review({ document: document.value, hostCode, evidence: usable, report, offline });
   const agent = record(document.value.agent);
   const sandboxes = agent.sandboxes;
   if (sandboxes !== undefined && !isPlainRecord(sandboxes))

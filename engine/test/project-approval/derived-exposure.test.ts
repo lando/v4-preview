@@ -5,16 +5,17 @@ import { join } from "node:path";
 import { writeApproval } from "@lando/landofile/approval-text";
 import { loadLandofileFile, loadLandofileLayers } from "@lando/landofile/service";
 import { type AppPlan, AppliedAppPlan, PortablePath, ServiceName, type ServicePlan } from "@lando/sdk/schema";
-import { StateStore } from "@lando/sdk/services";
+import { FileSystem, StateStore } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { Effect, Layer, Result, Schema } from "effect";
+import { Effect, Layer, Option, Result, Schema } from "effect";
 import { waitForServiceReadiness } from "../../src/operations/service-readiness.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { projectApprovalLayer } from "../../src/project-approval/authorize.ts";
 import {
   admitProjectExposures,
   lintProjectHostAccess,
+  lintProjectInputs,
   recheckProjectExposure,
   rememberProjectExposure,
 } from "../../src/project-approval/exposure.ts";
@@ -56,11 +57,16 @@ const app = async (services: string, file = landofile, store = makeTestStateStor
             ...TestRuntimeProvider.capabilities.composeKnobs,
             supported: [
               "cap_add",
+              "cap_drop",
               "privileged",
               "devices",
               "security_opt",
               "gpus",
               "deploy.resources.reservations.devices",
+              "logging",
+              "read_only",
+              "sysctls",
+              "group_add",
             ],
           },
         },
@@ -108,7 +114,10 @@ const app = async (services: string, file = landofile, store = makeTestStateStor
           : [result.failure.message],
     );
   /** The settings lint says need approval. */
-  const findings = () => run(lintProjectHostAccess(loaded, landofile));
+  const findings = async () => [
+    ...(await run(lintProjectHostAccess(loaded, landofile))),
+    ...(await run(lintProjectInputs({ landofile: loaded }, landofile))),
+  ];
   const lint = () => findings().then((found) => found.map(({ path }) => path.join(".")));
   return {
     plan,
@@ -206,6 +215,7 @@ const SECURED = (fields: string) => `  web:
     image: alpine:3.22
     command: sleep infinity
 ${fields}`;
+const PROFILE = '{ "defaultAction": "SCMP_ACT_ERRNO", "syscalls": [] }';
 const SCHEDULE = `    schedule:
       - name: tick
         every: '@hourly'
@@ -218,6 +228,9 @@ const WORKER = `  worker:
 
 test.each([
   ["cap_add", "    cap_add: [NET_BIND_SERVICE]\n"],
+  ["cap_add with a limit", "    cap_add: [ALL]\n    cap_drop: [SYS_ADMIN]\n"],
+  ["logging", "    logging: { driver: syslog, options: { syslog-address: 'udp://192.0.2.1' } }\n"],
+  ["a seccomp profile", "    security_opt: ['seccomp:./profile.json']\n"],
   ["privileged", "    privileged: true\n"],
   ["privileged text", '    privileged: "yes"\n'],
   ["devices", "    devices: [/dev/null:/dev/fixture]\n"],
@@ -228,6 +241,7 @@ test.each([
     "    deploy:\n      resources:\n        reservations:\n          devices:\n            - capabilities: [gpu]\n",
   ],
 ])("approving %s covers the sidecar and clone that copy it, and nothing else", async (_label, fields) => {
+  await Bun.write(join(temp, "project/profile.json"), PROFILE);
   const { plan, review, trust } = await app(SECURED(fields) + SCHEDULE + WORKER);
   const names = ["web-schedule", "worker"].map((name) => ServiceName.make(name));
   expect(await review(plan.services)).toHaveLength(1);
@@ -500,6 +514,9 @@ test.each([
   ["added capabilities, for a clone and a job too", `    cap_add: [NET_ADMIN]\n${SCHEDULE}${WORKER}`],
   ["a privileged container", '    privileged: "yes"\n'],
   ["a device", "    devices: [/dev/null:/dev/fixture]\n"],
+  ["added capabilities with a limit", "    cap_add: [ALL]\n    cap_drop: [SYS_ADMIN]\n"],
+  ["output that leaves this computer", "    logging: { driver: fluentd }\n"],
+  ["a seccomp profile", "    security_opt: ['seccomp:../outside/profile.json']\n"],
   ["a readiness command on the host", "    readiness:\n      target: host\n      command: echo ready\n"],
   [
     "an argv readiness command on the host",
@@ -529,9 +546,224 @@ secrets:
   ],
 ])("the approval of %s holds for the plan that a provider recorded", async (_label, fields) => {
   await Bun.write(join(temp, "outside/token"), "a token");
+  await Bun.write(join(temp, "outside/profile.json"), PROFILE);
   await symlink(join(temp, "outside"), join(temp, "project/linked"));
   const { recorded, trust } = await app(SECURED(fields));
   expect(await recorded()).not.toEqual([]);
   await trust();
   expect(await recorded()).toEqual([]);
 });
+
+test("nothing asks about settings that keep a container apart, or leave it as it was", async () => {
+  const { plan, review, lint, recorded } = await app(
+    SECURED(`    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    sysctls: { net.core.somaxconn: 1024 }
+    group_add: [video]
+    logging: { driver: json-file, options: { max-size: 10m } }
+`),
+  );
+  expect(await review(plan.services)).toEqual([]);
+  expect(await lint()).toEqual([]);
+  expect(await recorded()).toEqual([]);
+});
+
+test("added powers are asked about together with the limit on them", async () => {
+  const store = makeTestStateStore().service;
+  const limited = (dropped: string) =>
+    app(SECURED(`    cap_add: [ALL]\n    cap_drop: [${dropped}]\n`), landofile, store);
+  const first = await limited("SYS_ADMIN, SYS_PTRACE");
+  const [item, ...rest] = await first.asked(first.plan.services);
+  expect(rest).toEqual([]);
+  expect(item?.setting).toBe("services.web.cap_add");
+  expect(item?.detail).toContain('cap_add: ["ALL"]');
+  expect(item?.detail).toContain('cap_drop: ["SYS_ADMIN","SYS_PTRACE"]');
+  await first.trust();
+  expect(await first.review(first.plan.services)).toEqual([]);
+
+  const loosened = await limited("SYS_PTRACE");
+  expect(await loosened.review(loosened.plan.services)).toEqual(["services.web.cap_add"]);
+});
+
+test("an edit of a seccomp profile asks again, and a new layout does not", async () => {
+  const store = makeTestStateStore().service;
+  const profile = join(temp, "project/profile.json");
+  const web = () => app(SECURED("    security_opt: ['seccomp:./profile.json']\n"), landofile, store);
+  await Bun.write(profile, PROFILE);
+  const first = await web();
+  const [item] = await first.asked(first.plan.services);
+  expect(item?.detail).toContain('security_opt: ["seccomp:./profile.json"]');
+  expect(item?.detail).toContain("Lando asks again when ./profile.json changes.");
+  await first.trust();
+  expect(await first.review(first.plan.services)).toEqual([]);
+
+  await Bun.write(profile, JSON.stringify(JSON.parse(PROFILE), null, 4));
+  const reformatted = await web();
+  expect(await reformatted.review(reformatted.plan.services)).toEqual([]);
+
+  await Bun.write(profile, '{ "defaultAction": "SCMP_ACT_ALLOW" }');
+  const edited = await web();
+  expect(await edited.review(edited.plan.services)).toEqual(["services.web.security_opt"]);
+});
+
+const READS_OUTSIDE = `  web:
+    type: compose
+    build: ./linked
+    command: sleep infinity
+    env_file: [.env, ../outside/web.env]
+  api:
+    type: compose
+    image: alpine:3.22
+    env_file: .env
+serviceDefaults:
+  env_file: ../outside/shared.env
+`;
+
+/** The project of `READS_OUTSIDE`, whose `linked` leads to a folder outside. */
+const readsOutside = async () => {
+  await Bun.write(join(temp, "outside/shared.env"), "SHARED=1\n");
+  await Bun.write(join(temp, "outside/web.env"), "WEB=1\n");
+  await Bun.write(join(temp, "outside/Dockerfile"), "FROM alpine:3.22\n");
+  await Bun.write(join(temp, "project/.env"), "INSIDE=1\n");
+  await symlink(join(temp, "outside"), join(temp, "project/linked"));
+};
+
+test("env files and image folders outside the project ask, and a yes covers where they lead", async () => {
+  await readsOutside();
+  const store = makeTestStateStore().service;
+  const load = () => app(READS_OUTSIDE, landofile, store);
+  const { plan, asked, review, lint, trust, recorded } = await load();
+  const shown = await asked(plan.services);
+  expect(shown.map(({ setting }) => setting)).toEqual([
+    "serviceDefaults.env_file",
+    "services.web.env_file.1",
+    "services.web.build",
+  ]);
+  const [shared, envFile, folder] = shown;
+  expect(shared?.detail).toContain(`Let every service of the app read ${join(temp, "outside/shared.env")}`);
+  expect(envFile?.detail).toContain(`Let service web read ${join(temp, "outside/web.env")}`);
+  expect(folder?.detail).toContain(`Build the image of service web from ${join(temp, "outside")}`);
+  expect(folder?.detail).toContain("The project calls it linked, which leads there.");
+  expect(await lint()).toEqual([
+    "serviceDefaults.env_file.0",
+    "services.web.env_file.1",
+    "services.web.build.context",
+  ]);
+  // The record of a plan has the values and the image, so nothing is read from there again.
+  expect(await recorded()).toEqual([]);
+
+  const at = (path: string, target = path) => [{ path, leadsTo: { kind: "path", target } }] as const;
+  const approved = await trust();
+  expect(approved.map(({ kind, outside }) => [kind, outside])).toEqual([
+    ["env-file", at(join(temp, "outside/shared.env"))],
+    ["env-file", at(join(temp, "outside/web.env"))],
+    ["build-context", at("linked", join(temp, "outside"))],
+  ]);
+  expect(await review(plan.services)).toEqual([]);
+
+  // Another value in the same file is no news. Another place is.
+  await Bun.write(join(temp, "outside/web.env"), "WEB=2\n");
+  await rm(join(temp, "project/linked"));
+  await symlink(join(temp, "elsewhere"), join(temp, "project/linked"));
+  await Bun.write(join(temp, "elsewhere/Dockerfile"), "FROM alpine:3.22\n");
+  const relinked = await load();
+  expect(await relinked.review(relinked.plan.services)).toEqual(["services.web.build"]);
+});
+
+test("lint lists an outside env file beside a build folder that leads nowhere", async () => {
+  await Bun.write(join(temp, "outside/web.env"), "WEB=1\n");
+  await symlink("loop", join(temp, "project/loop"));
+  const { lint } = await app(
+    "  web:\n    type: compose\n    build: ./loop\n    env_file: [../outside/web.env]\n",
+  );
+  expect(await lint()).toEqual(["services.web.env_file.0"]);
+});
+
+const WEB_ENV =
+  "name: derived-exposure\nservices:\n  web:\n    type: compose\n    image: alpine:3.22\n    env_file: .env\n";
+
+/** Plans the app to start it. `meanwhile` happens right after planning read an env file, before anyone is asked. */
+const startWithEnvFile = async (meanwhile: () => Promise<unknown> = async () => {}) => {
+  await Bun.write(landofile, WEB_ENV);
+  const questions: string[] = [];
+  const failure = await Effect.runPromise(
+    Effect.gen(function* () {
+      const files = yield* FileSystem;
+      const watched = Layer.succeed(FileSystem, {
+        ...files,
+        readText: (path) => Effect.tap(files.readText(path), () => Effect.promise(meanwhile)),
+      });
+      const approvals = projectApprovalLayer(undefined, ({ items }) =>
+        Effect.sync(() => {
+          questions.push(...items.map(({ path }) => path.join(".")));
+          return true;
+        }),
+      ).pipe(Layer.provide(Layer.succeed(StateStore, makeTestStateStore().service)));
+      return yield* planApp(
+        {
+          purpose: "create",
+          landofile: yield* loadLandofileFile(landofile),
+          providerCapabilities: TestRuntimeProvider.capabilities,
+        },
+        Layer.mergeAll(PluginRegistryLayer.layer, watched, approvals),
+      ).pipe(Effect.flip, Effect.option);
+    }).pipe(Effect.provide(BunFileSystem.layer)),
+  );
+  return { questions, failure: Option.getOrUndefined(failure) };
+};
+
+test("an env file that changes places while Lando reads it is refused, not taken for the one there now", async () => {
+  const file = join(temp, "project/.env");
+  await Bun.write(join(temp, "outside/web.env"), "WEB=secret\n");
+  await symlink(join(temp, "outside/web.env"), file);
+  expect(await startWithEnvFile()).toEqual({ questions: ["services.web.env_file"], failure: undefined });
+
+  const swapped = await startWithEnvFile(async () => {
+    await rm(file);
+    await Bun.write(file, "WEB=harmless\n");
+  });
+  expect(swapped.questions).toEqual([]);
+  expect(swapped.failure).toMatchObject({
+    _tag: "HostApprovalRequiredError",
+    items: [{ kind: "env-file", path: ["services", "web", "env_file"] }],
+    message: "The file in the listed setting changed while Lando read it.",
+    remediation: "Run the command again.",
+  });
+});
+
+test("an env file that Windows PowerShell saved as UTF-16 starts without a question", async () => {
+  const text = Buffer.from("WEB=\u00e9t\u00e9\n", "utf16le");
+  await Bun.write(join(temp, "project/.env"), Buffer.concat([Buffer.from([0xff, 0xfe]), text]));
+  expect(await startWithEnvFile()).toEqual({ questions: [], failure: undefined });
+});
+
+test.skipIf(process.platform === "win32")(
+  "an env file that a password manager offers as a named pipe asks only when it is outside the project",
+  async () => {
+    const served = async (pipe: string) => {
+      expect(await Bun.spawn(["mkfifo", pipe]).exited).toBe(0);
+      const writer = Bun.spawn([
+        "sh",
+        "-c",
+        'while true; do echo "WEB=secret" > "$0"; sleep 0.05; done',
+        pipe,
+      ]);
+      try {
+        return await startWithEnvFile();
+      } finally {
+        writer.kill();
+        await writer.exited;
+      }
+    };
+    const file = join(temp, "project/.env");
+    expect(await served(file)).toEqual({ questions: [], failure: undefined });
+
+    await rm(file);
+    await symlink(join(temp, "outside/web.env"), file);
+    expect(await served(join(temp, "outside/web.env"))).toEqual({
+      questions: ["services.web.env_file"],
+      failure: undefined,
+    });
+  },
+);

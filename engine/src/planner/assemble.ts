@@ -390,7 +390,10 @@ function* assemblePlan(
           }),
         };
   const routeUrlContext = { filePath: landofilePath, enabled: routerEnabled, global: kind === "global" };
-  const authorizeExposure = yield* planExposureGate(input, known);
+  const authorizeExposure = yield* planExposureGate(input, known, [
+    ...topLevelEnvFiles.inputs,
+    ...resolvedServices.flatMap(({ envFileInputs }) => envFileInputs),
+  ]);
   if (planCache !== undefined) {
     const cached = yield* readCachedAppPlan({
       cacheRoot,

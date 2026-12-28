@@ -551,6 +551,18 @@ export const CONFIG_LINT_RULES = {
       { id: "typescript", summary: "A Landofile layer is TypeScript, which runs on the host." },
       { id: "bind-mount", summary: "A mount's source is outside the project." },
       { id: "secret-file", summary: "A secret reads a file outside the project." },
+      { id: "env-file", summary: "An `env_file` is outside the project." },
+      { id: "build-context", summary: "An image is built from a folder outside the project." },
+      {
+        id: "container-security",
+        summary:
+          "A service gets devices or powers that containers do not normally have, or the container engine sends its output somewhere else.",
+      },
+      {
+        id: "readiness-command",
+        summary: "Lando runs a command on the host to see when a service is ready.",
+      },
+      { id: "agent-forwarding", summary: "The app uses your own SSH or GPG agent." },
     ],
   },
   "landofile.host-shell": {

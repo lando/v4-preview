@@ -97,7 +97,7 @@ the path rules.
 
 ## Fork an app that uses files outside its folder
 
-If your Landofile mounts a folder from outside the app, or reads a [secret file](../config/secret-files.mdx) from there, approve the app once. Run this in the app you want to fork:
+If your app needs [your approval](../config/project-approval.mdx), for example because it mounts a folder or reads an env file from outside the app, approve the app once. Run this in the app you want to fork:
 
 ```sh
 lando app:trust

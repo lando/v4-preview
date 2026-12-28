@@ -9,6 +9,7 @@ import { provenanceOf } from "@lando/landofile/provenance";
 import type { ConfigLintViolation, LoadScopedLandofile } from "@lando/sdk/schema";
 import type { FileSystem } from "@lando/sdk/services";
 import { Cache, type Context, Effect, Result } from "effect";
+import { bindSource } from "../planner/authored-mount-entry.ts";
 
 export const snapshotLintFileSystem = Effect.fnUntraced(function* (
   fileSystem: Context.Service.Shape<typeof FileSystem> | undefined,
@@ -52,7 +53,7 @@ export const lintEnvFiles = Effect.fnUntraced(function* (
         )
       )
         continue;
-      const source = resolve(dirname(file), authoredPath);
+      const source = bindSource(authoredPath, dirname(file));
       const attributed = attributeEffectiveLintIssue(
         authored,
         { rule: "env-file.read", path, message: "" },

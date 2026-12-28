@@ -331,11 +331,12 @@ export const admitProjectHostCode = Effect.fnUntraced(function* (landofile: Load
         remediation: RESOLVE_THEN_TRUST,
       });
   }
-  const exposures = yield* admitProjectExposures(
-    planned === undefined
+  const exposures = yield* admitProjectExposures({
+    ...(planned === undefined
       ? { landofile }
-      : { ...planned, landofile: retainGeneratedGlobalDefaults(landofile, planned.landofile) },
-  );
+      : { ...planned, landofile: retainGeneratedGlobalDefaults(landofile, planned.landofile) }),
+    ...(unresolved === undefined ? {} : { unplanned: unresolved.reason }),
+  });
   const reviews = yield* Effect.forEach(scripts, ({ absolutePath, relativePath }) =>
     reviewProjectScript(appRoot, absolutePath, relativePath),
   );

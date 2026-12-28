@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { installedPluginCommands } from "@lando/engine/plugins/contribution-graph";
 import type { ApprovalGrant } from "@lando/engine/project-approval/authorize";
-import { bindStaysInProject, sourceStaysInProject } from "@lando/engine/project-approval/exposure-facts";
+import { itemStaysInProject, sourceStaysInProject } from "@lando/engine/project-approval/exposure-facts";
 import { projectHostCodeGrants } from "@lando/engine/project-approval/host-code";
 import { findOutsideFiles } from "@lando/engine/project-approval/outside-files";
 import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
@@ -51,15 +51,23 @@ const exposureRefused = (hostExposures: readonly string[]) =>
     hostExposures: [...new Set(hostExposures)],
   });
 
-/** Refuse host access, except a mount or secret file from inside the project, which containers already see. */
+/** What gives a container a path of the host. */
+const HOST_PATH_KINDS: ReadonlySet<ProjectHostItem["kind"]> = new Set([
+  "bind-mount",
+  "secret-file",
+  "env-file",
+  "build-context",
+]);
+
+/** Refuse host access, except to a path inside the project, which containers already see. */
 const refuseHostAccess = Effect.fnUntraced(function* (
   root: string,
   document: AuthoredDocument,
   items: readonly ProjectHostItem[],
 ) {
   const refused = yield* Effect.filter(items, (item) =>
-    item.kind === "bind-mount" || item.kind === "secret-file"
-      ? Effect.map(bindStaysInProject(root, document.value, item), (inside) => !inside)
+    HOST_PATH_KINDS.has(item.kind)
+      ? Effect.map(itemStaysInProject(root, document.value, item), (inside) => !inside)
       : Effect.succeed(true),
   );
   if (refused.length === 0) return;

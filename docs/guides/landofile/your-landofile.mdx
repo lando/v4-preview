@@ -422,19 +422,6 @@ lando app:config --format=json
 
 A `.lando.*.ts` layer uses the same operations through helpers. Save this as `.lando.local.ts` next to the `.lando.yml` above and inspect the same merged result:
 
-A TypeScript Landofile runs code on your host, even when a command only reads configuration. Review the layer and its imports before you approve it. Run `lando app:trust` to save approval for this project. The command saves newly reviewed grants together after discovery succeeds. In a non-interactive invocation, `--trust-project` explicitly approves the reviewed configuration. Lando evaluates the reviewed module snapshot and asks for new approval when the TypeScript layer or its selected imports change. Use literal imports so Lando can capture the module graph. A graph that needs runtime module resolution is refused before evaluation. Use `lando app:trust --revoke` to remove the project's saved approval.
-
-Run `lando app:trust list` from any directory to see which project folders have saved host approvals. This reads the saved paths without checking the contents of those folders. A changed project can still need a new approval. To remove a project's approvals, enter that project and run `lando app:trust revoke` or `lando app:trust --revoke`. The same verbs work for other approvals, for example `lando plugin:trust list` and `lando templates:trust revoke <receipt-id>`.
-
-Each question says what the project gets to do on your computer, shows the exact command, folder, or setting, and names the file it comes from. `lando app:trust` prints the same list for what it approved. See [Run tasks at app lifecycle events](./events.mdx) for an example. With `--format=json`, the list is `result.items`: each item has a `kind`, `file`, `path`, and the lines of its text as `detail`, and `outside` when it leads to a file or folder outside the project.
-
-Lando also asks before it mounts a folder, config file, or [secret file](../config/secret-files.mdx) from outside the project. A link counts too, even though it looks like an ordinary folder. The question, `lando app:trust`, and `lando app:config:lint` all name the real path the link leads to. Check it before you approve. If the link later points somewhere else, a command that is already running refuses to use it, and the next one asks again.
-
-`lando start` puts everything that is new or changed in one question, before it starts anything. A TypeScript layer or a Git include that needs your credentials is a separate, earlier question, because Lando can't read the rest of the project without it. If you answer no, the command doesn't ask anything else.
-
-Your answer adds to what you approved before, so going back to an earlier version of your Landofile doesn't ask again. `lando app:trust` replaces it: only what the project needs now stays approved, plus access to your Git credentials. Use it to review the whole project at once, or to drop approvals for old versions. `--trust-project` approves only what that one command uses. It works before or after the command's name, so `lando --trust-project deploy` and `lando deploy --trust-project` both approve a host task named `deploy`. If the task takes the flag as its own argument, for example after `--`, Lando approves nothing.
-
-
 ```ts
 import { defineLandofile, override, reset } from "@lando/sdk";
 
@@ -451,6 +438,8 @@ export default defineLandofile({
 ```sh
 lando app:config --format=json
 ```
+
+A TypeScript Landofile runs code on your computer, even when a command only reads configuration. So Lando asks before it runs one, and again when the layer or a file it imports changes. Review the layer and its imports, then run `lando app:trust`, or pass `--trust-project` in a script. Write imports as plain strings so Lando can find every file. It refuses a layer whose imports it can only find by running it. [Approve what a project can do on your computer](../config/project-approval.mdx) covers the question, what else asks, and how to list or revoke approvals.
 
 A factory default export receives `LandofileContext`. Read host environment values from `ctx.env`, not `process.env`:
 
