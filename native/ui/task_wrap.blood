@@ -1,0 +1,133 @@
+namespace ui
+
+// Return a byte boundary without splitting a grapheme cluster.
+priv fn task_cut(text: str, start: u64, budget: u64) -> u64 {
+    let i = start
+    let available = budget
+    while i < text.len() {
+        let next = std.text.next_grapheme(text, i)
+        let width = std.text.grapheme_width(text[i..next])
+        if width > available { break }
+        available -= width
+        i = next
+    }
+    i
+}
+
+priv fn task_clip(text: str, width: u64) -> str {
+    text[0..task_cut(text, 0, width)].clone()
+}
+
+// The last one or two wide characters should not sit on a line by
+// themselves if a short preceding word can be brought along.
+priv fn balance_task_tail(mut parts: Vec<str>, width: u64) {
+    if parts.len() < 2 { return }
+    let last = parts.len() - 1
+    let tail = parts[last].clone()
+    if tail.is_empty() || std.text.str_width(tail) > 4 { return }
+    for c in tail.chars() {
+        if !cjk(c) && !(c >= 0xac00 && c <= 0xd7a3) { return }
+    }
+    let previous = parts[last - 1].clone()
+    let split = previous.len()
+    while split > 0 && previous.byte(split - 1) != 32 { split -= 1 }
+    if split == 0 { return }
+    let word = previous[split..previous.len()]
+    let combined = "$word $tail"
+    if std.text.str_width(word) > 4 || std.text.str_width(combined) > width { return }
+    parts[last - 1] = previous[0..split - 1].clone()
+    parts[last] = combined
+}
+
+priv fn task_part(mut parts: Vec<str>, limit: u64, text: str) fails { TaskError } {
+    if parts.len() >= limit { fail .Viewport }
+    parts.push(std.text.trim_end(text))
+}
+
+priv fn task_segments(text: str, budget: u64, limit: u64) -> Vec<str> fails { TaskError } {
+    if std.text.str_width(text) <= budget { return [text.clone()] }
+    let parts: Vec<str> = []
+    let current = ""
+    let used = 0u64
+    let i = 0u64
+    while i < text.len() {
+        let start = i
+        let space = std.text.is_whitespace(std.text.decode_char(text, i).c)
+        while i < text.len() {
+            let ch = std.text.decode_char(text, i)
+            if std.text.is_whitespace(ch.c) != space { break }
+            i += ch.len
+        }
+        let word = text[start..i]
+        let size = std.text.str_width(word)
+        if used + size <= budget {
+            current.push(word)
+            used += size
+            continue
+        }
+        if !current.is_empty() {
+            task_part(mut parts, limit, current)?
+            current = ""
+            used = 0
+        }
+        if space { continue }
+        let at = 0u64
+        while at < word.len() {
+            let end = task_cut(word, at, budget)
+            if end == word.len() {
+                current.push(word[at..end])
+                used = std.text.str_width(current)
+                break
+            }
+            // Even on a one-column budget a two-cell cluster consumes input.
+            let next = if end == at { std.text.next_grapheme(word, at) } else { end }
+            task_part(mut parts, limit, word[at..next].clone())?
+            at = next
+        }
+    }
+    if !current.is_empty() { task_part(mut parts, limit, current)? }
+    balance_task_tail(mut parts, budget)
+    parts
+}
+
+// Input is a raw task frame: one space after the rail for ordinary rows,
+// four for detail rows. The painter has already reserved its spare column.
+priv fn wrap_task_rows(lines: Vec<str>, columns: u64, limit: u64) -> Vec<str> fails { TaskError } {
+    if columns == 0 || lines.len() > limit { fail .Viewport }
+    let rows: Vec<str> = []
+    for line in lines {
+        if rows.len() == limit { fail .Viewport }
+        if line.starts_with("╭─") || line.starts_with("╰─") {
+            let cap = line[0.."╭─".len()]
+            let text = line[cap.len()..line.len()].trim()
+            let budget = if columns > 3 { columns - 3 } else { 1u64 }
+            let label = if std.text.str_width(text) > budget { "${task_clip(text, budget - 1)}…" } else { text }
+            rows.push(task_clip("$cap $label", columns))
+            continue
+        }
+        let rail = if line.starts_with("│    ") { "│   " } else { "│ " }
+        let width = std.text.str_width(rail)
+        let budget = if columns > width { columns - width } else { 1u64 }
+        let start = if line.starts_with("│") { "│".len() } else { 0u64 }
+        let content = std.text.trim_start(line[start..line.len()])
+        for part in task_segments(content, budget, limit - rows.len())? {
+            rows.push(task_clip("$rail$part", columns))
+        }
+    }
+    rows
+}
+
+test "task frame fits cap ellipses, long words and hanging detail rows" {
+    let raw: Vec<str> = ["╭─ Check plugins", "│ ✓ ABCDEFGHIJKLM", "│    ↳ Try again.", "╰─ 1 ok · 1 failed"]
+    assert wrap_task_rows(raw, 10, 7)? == [
+        "╭─ Check …", "│ ✓", "│ ABCDEFGH", "│ IJKLM", "│   ↳ Try", "│   again.", "╰─ 1 ok ·…",
+    ]
+    assert (try wrap_task_rows(raw, 10, 6)) is .Err(.Viewport)
+    assert (try wrap_task_rows(raw, 0, 20)) is .Err(.Viewport)
+}
+
+test "task frame keeps wide clusters intact and rebalances short CJK tails" {
+    assert wrap_task_rows(["│    東京です 更新 開始"], 17, 2)? == ["│   東京です", "│   更新 開始"]
+    assert wrap_task_rows(["│ xy東京"], 5, 3)? == ["│ xy", "│ 東", "│ 京"]
+    assert wrap_task_rows(["╭─ A", "│ a", "╰─ z"], 1, 3)? == ["╭", "│", "╰"]
+}

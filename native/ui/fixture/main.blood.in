@@ -37,6 +37,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     let args = std.os.args()
     if args.is_empty() { return 2 }
     if args[0] == "machine" { return machine() }
+    if args[0] == "viewport" { return viewport_probe() }
     if args[0] == "redact" { return redaction_probe() }
     if args[0] == "tasks" || args[0] == "task-snapshot" { return task_probe(args[0] == "task-snapshot") }
     let flags = ui.Flags {}

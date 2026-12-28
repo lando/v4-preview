@@ -1,0 +1,219 @@
+namespace ui
+
+@derive(Copy)
+pub struct PreviewInput {
+    pub cols: u64,
+    pub rows: u64,
+    pub has_preview: bool,
+    pub option_count: u64,
+    pub issue_rows: u64 = 0,
+    pub search_rows: u64 = 0,
+}
+
+@derive(std.Json)
+pub struct PreviewLayout {
+    pub mode: str,
+    pub list_rows: u64,
+    pub preview_rows: u64,
+    pub list_cols: u64,
+    pub preview_cols: u64,
+}
+
+@derive(std.Json)
+pub struct DescriptionWindow {
+    pub title: Vec<str> = [],
+    pub body: Vec<str> = [],
+    pub height: u64 = 0,
+    pub offset: i64,
+    pub page_size: u64 = 0,
+    pub max_offset: u64 = 0,
+}
+
+priv fn remaining(total: u64, used: u64) -> u64 {
+    total - std.num.min(total, used)
+}
+
+// plugins/renderer-lando/src/opentui/select-preview-layout.ts
+pub fn preview_layout(input: PreviewInput) -> PreviewLayout {
+    let panel = std.num.min(110, std.num.max(24, remaining(input.cols, 2)))
+    let cols = panel - 4
+    let available = remaining(remaining(input.rows, input.issue_rows), input.search_rows)
+    let rows = std.num.max(2, remaining(available, 6))
+    let wanted = std.num.min(12, std.num.max(2, input.option_count))
+    let list_rows = std.num.min(wanted, rows)
+    // Prefer side by side, even in a short terminal.
+    if input.has_preview && cols >= 24 + 1 + 40 {
+        return PreviewLayout {
+            mode: "side", list_rows, list_cols: 24, preview_cols: cols - 25,
+            preview_rows: std.num.min(rows, std.num.max(list_rows, 4)),
+        }
+    }
+    // Stacking reserves a gap and four rows without hiding a short list.
+    if input.has_preview && rows >= std.num.min(wanted, 8) + 5 {
+        return PreviewLayout {
+            mode: "stack", list_rows: std.num.min(wanted, rows - 5), list_cols: cols,
+            preview_cols: cols, preview_rows: 4,
+        }
+    }
+    PreviewLayout { mode: "hide", list_rows, list_cols: cols, preview_cols: 0, preview_rows: 0 }
+}
+
+// Pre-redacted display strings only. Bound bytes before escaping, normalize
+// explicit line breaks and show control characters as text.
+priv fn preview_text(text: str) -> str {
+    let limited = if text.len() > 8192 {
+        let end = std.text.floor_char_boundary(text, 8189)
+        "${text[..end]}…"
+    } else { text.clone() }
+    multiline(limited.replace("\r\n", "\n"), "\n")
+}
+
+// These two helpers take a single, already-safe line.
+priv fn truncate_width(text: str, width: u64) -> str {
+    if width == 0 { return "" }
+    if std.text.str_width(text) <= width { return text.clone() }
+    let at = 0u64
+    let used = 0u64
+    while at < text.len() {
+        let cluster = std.text.cluster_in(text, at, text.len())
+        if used + cluster.width >= width { break }
+        used += cluster.width
+        at = cluster.end
+    }
+    "${text[..at]}…"
+}
+
+priv fn split_long_word(mut lines: Vec<str>, word: str, width: u64) {
+    let start = 0u64
+    let at = 0u64
+    let used = 0u64
+    while at < word.len() {
+        let cluster = std.text.cluster_in(word, at, word.len())
+        if at > start && used + cluster.width > width {
+            lines.push(word[start..at].clone())
+            start = at
+            used = 0
+        }
+        used += cluster.width
+        at = cluster.end
+    }
+    lines.push(word[start..].clone())
+}
+
+priv fn wrap_words(text: str, width: u64) -> Vec<str> {
+    if text.is_empty() || width == 0 { return [""] }
+    if std.text.str_width(text) <= width { return [text.clone()] }
+    let lines: Vec<str> = []
+    let current = ""
+    let used = 0u64
+    let at = 0u64
+    while at < text.len() {
+        let start = at
+        let space = js_space(std.text.scalar_at(text, at))
+        while at < text.len() && js_space(std.text.scalar_at(text, at)) == space {
+            at += std.text.scalar_len(text.byte(at))
+        }
+        let token = text[start..at]
+        let size = std.text.str_width(token)
+        if used + size > width {
+            let line = current.trim_end()
+            if !line.is_empty() { lines.push(line) }
+            current = ""
+            used = 0
+            if space { continue }
+            if size > width {
+                split_long_word(mut lines, token, width)
+                continue
+            }
+        }
+        current.push(token)
+        used += size
+    }
+    if !current.is_empty() || lines.is_empty() { lines.push(current.trim_end()) }
+    lines
+}
+
+priv fn preview_lines(text: str, width: u64) -> Vec<str> {
+    let lines: Vec<str> = []
+    if !text.is_empty() {
+        for line in preview_text(text).split("\n") {
+            for row in wrap_words(line, width) { lines.push(row.clone()) }
+        }
+    }
+    lines
+}
+
+pub fn description_window(layout: PreviewLayout, title: str, description: str, requested_offset: i64) -> DescriptionWindow {
+    if layout.mode == "hide" || layout.preview_rows == 0 {
+        return DescriptionWindow { offset: requested_offset }
+    }
+    let width = std.num.max(1, layout.preview_cols)
+    let side = layout.mode == "side"
+    let titles: Vec<str> = if side { preview_lines(title, width) } else { [] }
+    let lines = preview_lines(description, width)
+    let height = if side {
+        std.num.min(layout.preview_rows, std.num.max(layout.list_rows, titles.len() + lines.len()))
+    } else { layout.preview_rows }
+
+    // A repeated title must leave space for text and, on overflow, navigation.
+    let reserved = if lines.is_empty() { 0u64 } else { 1u64 }
+    let title_rows = std.num.min(titles.len(), remaining(height, reserved))
+    if lines.len() > height - title_rows && height >= 2 {
+        title_rows = std.num.min(title_rows, height - 2)
+    }
+    let body_rows = height - title_rows
+    let overflow = body_rows > 0 && lines.len() > body_rows
+    let hint = overflow && body_rows > 1
+    let page_size = if hint { body_rows - 1 } else { body_rows }
+    let max_offset = if overflow { lines.len() - page_size } else { 0u64 }
+    let start = if requested_offset < 0 { 0u64 } else { std.num.min(requested_offset.to_u64(), max_offset) }
+    let end = start + std.num.min(page_size, lines.len() - start)
+    let body = lines.slice(start, end)
+    if hint { body.push(truncate_width("PgUp/Dn ${start + 1}-$end/${lines.len()}", width)) }
+    DescriptionWindow {
+        title: titles.slice(0, title_rows), body, height, offset: start.to_i64(), page_size, max_offset,
+    }
+}
+
+test "preview accounts for search, issues and short lists at exact breakpoints" {
+    let input = PreviewInput { cols: 70, rows: 19, has_preview: true, option_count: 20 }
+    assert preview_layout(input).mode == "stack"
+    assert preview_layout(PreviewInput { rows: 18, ..input }).mode == "hide"
+    input.cols = 71
+    assert preview_layout(input).preview_cols == 40
+    input.has_preview = false
+    assert preview_layout(input).mode == "hide"
+    let small = PreviewInput { cols: 50, rows: 13, has_preview: true, option_count: 2 }
+    assert preview_layout(small).mode == "stack"
+    assert preview_layout(PreviewInput { search_rows: 1, ..small }).mode == "hide"
+    assert preview_layout(PreviewInput { issue_rows: 1, ..small }).mode == "hide"
+}
+
+test "preview reserves body and hint rows, clamps offsets and retains hidden offsets" {
+    let layout = preview_layout(PreviewInput { cols: 80, rows: 24, has_preview: true, option_count: 2 })
+    let text = "one\ntwo\nthree\nfour\nfive\nsix"
+    let first = description_window(layout, "Choice", text, -1)
+    assert first.offset == 0 && first.max_offset == 4 && first.page_size == 2
+    assert first.body == ["one", "two", "PgUp/Dn 1-2/6"]
+    layout.preview_rows = 2
+    let last = description_window(layout, "Choice", text, 99)
+    assert last.title.is_empty() && last.body == ["six", "PgUp/Dn 6-6/6"]
+    layout.preview_rows = 1
+    assert description_window(layout, "Choice", text, 99).body == ["six"]
+    layout.mode = "hide"
+    assert description_window(layout, "Choice", text, 99).offset == 99
+}
+
+test "preview wraps in cells, retains empty lines and bounds untrusted text" {
+    let layout = PreviewLayout { mode: "side", list_rows: 2, list_cols: 24, preview_rows: 6, preview_cols: 12 }
+    let page = description_window(layout, "First\nSecond", "한글 한글 한글\r\n\r\nlast", 0)
+    assert page.title == ["First", "Second"]
+    assert page.body == ["한글 한글", "한글", "", "last"]
+    assert preview_text("a\r\nb\r\t") == "a\nb\\u000d\\u0009"
+    let clipped = preview_text(std.text.repeat("語", 3000))
+    assert clipped.len() <= 8192 && clipped.ends_with("…")
+    assert truncate_width("abc", 0) == ""
+    assert truncate_width("abc", 1) == "…"
+    assert truncate_width("中文abc", 4) == "中…"
+    assert wrap_words("ábc語", 1) == ["á", "b", "c", "語"]
+}

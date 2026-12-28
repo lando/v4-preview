@@ -149,9 +149,48 @@ considering any output for display. Never split sensitive text into events.
   Use the existing one-shot committer separately for the final document.
 
 This model covers one fixed tree without restarts, dynamic children,
-nested upkeep, expanded tails, wrapping, colored typography or prompt
+nested upkeep, expanded tails, colored typography or prompt
 input. The host supplies timing and owns signal handling and exit status.
 The fixture writes synthetic events directly to stderr and reads no input.
+
+## Wrapped task view and select presentation
+
+For automatic fallback use `let view = ui.task_view(columns, rows)` on a
+fresh line with an exclusive fixed cursor region. Supply the actual available
+region, including one spare row and column. Write each complete
+`view.update(event, tick)?` result in order. This owns its own display and
+painter. The strict UI4 painter still rejects oversized frames. To get only
+logical wrapped rows, use `display.wrapped(tick, columns, limit)?` with the
+usable column count and maximum rows.
+
+The view wraps task text, hangs details under the label and truncates the
+header and footer. It switches permanently to plain narration below 16
+columns or three rows, when wrapped lines overflow, or before its replay
+buffer would exceed 65,536 bytes. The transition clears previously painted
+rows and returns all released plain narration once, including the triggering
+event. The buffer limit does not cap the size of a returned patch. Before
+another writer takes over, write `view.release_cursor()` to force a handoff
+including held lines. Check `view.is_plain()` to observe the transition.
+Never clear or replay after a short write, I/O error, lost cursor or unknown
+resize. The caller must stop on those conditions.
+
+For a select prompt with described choices and no wizard steps, supply
+complete pre-redacted metadata in `ui.SelectPrompt`. The host already knows
+the filter text, match count and total. `ui.select_panel(prompt, cols, rows)`
+allocates space for the title, body, validation issue, filter and at least
+two list rows. On `.None` withhold the panel. Do not infer an answer.
+The conservative minimum is 26 columns and eight rows plus validation.
+Use `ui.description_window(panel.layout, title, description, offset)` for
+the selected choice. The lower-level `ui.preview_layout` assumes the caller
+already budgeted all outer rows. It follows the SDK's minimum geometry even
+when the physical terminal is smaller.
+
+Inputs are display strings only. Text is capped at 8,192 UTF-8 bytes per
+field before escaping. Oversized issues reject the panel. Inline terminal
+controls and joiners are escaped. Unicode width and CJK wrapping remain
+approximations. No input polling, answer selection, action dispatch, secret
+handling, validation logic, resize handling or OpenTUI dependency is added.
+Filter hints and page labels model the reference presentation only.
 
 ## Verification and size
 
@@ -167,7 +206,10 @@ bug report has a fixed synthetic expectation. Another 69 comparisons exercise
 13 text inputs, six machine outputs and all 50 two-way splits of one synthetic
 ASCII channel against the SDK's complete stdout frame. The task oracle
 compares 14 plain deltas and 14 logical frames with LineNarration and
-renderTreeFrame. Native cursor patches have separate raw PTY snapshots.
+renderTreeFrame. It also checks 42 wrapped frames at 10, 16 and 32 columns
+and the automatic fallback output. The prompt probe compares 30 composed
+panels and preview windows across five widths, three heights and two queries
+with the TypeScript layout functions. Native cursor patches have separate raw PTY snapshots.
 If dependencies are absent, the SDK comparisons print SKIP. To run it with an isolated install, set
 `UI_SDK_MODULES` to an absolute directory containing Effect 4.2.1 and semver
 7.8.6. The test stages the SDK source and disables Bun auto-install.
@@ -183,6 +225,10 @@ using `--release --opt z` linked only libc.
 | UI2 with YAML | 420,248 |
 | UI3 with YAML and redaction | 453,016 |
 | UI4 with task rendering and fixtures | 473,496 |
+| UI5 with wrapping, fallback and prompt fixtures | 502,168 |
+
+UI5 adds 28,672 bytes over UI4 including fixtures. The release probe still
+links only libc.
 
 The task probe adds 20,480 bytes over UI3, including synthetic events.
 For comparison, the Linux x64 shared library in the lockfile-pinned

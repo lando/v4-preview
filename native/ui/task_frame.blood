@@ -47,6 +47,12 @@ priv fn task_footer(state: TaskDisplay, running: u64) -> str {
 }
 
 priv fn task_frame(state: TaskDisplay, tick: u64) -> Vec<str> {
+    task_rows(state, tick, false)
+}
+
+// wrapFrameLines consumes four spaces as a hanging-indent marker. The
+// unwrapped UI4 API already returns the three-space normalized form.
+priv fn task_rows(state: TaskDisplay, tick: u64, raw: bool) -> Vec<str> {
     let lines: Vec<str> = ["╭─ ${state.label.trim()}"]
     let running = 0u64
     for task in state.tasks {
@@ -57,13 +63,18 @@ priv fn task_frame(state: TaskDisplay, tick: u64) -> Vec<str> {
             .Running => {
                 running += 1
                 lines.push(row)
-                for detail in task.details { lines.push("│   ${std.text.trim_start(detail)}") }
+                for detail in task.details {
+                    if raw { lines.push("│    $detail") }
+                    else { lines.push("│   ${std.text.trim_start(detail)}") }
+                }
             },
             .Failed => {
                 if task.exit_code is .Some(code) { row.push(" (exit $code)") }
                 row.push(task_duration(task.duration))
                 lines.push(row)
-                if task.remediation is .Some(hint) { lines.push("│   ↳ $hint") }
+                if task.remediation is .Some(hint) {
+                    lines.push(if raw { "│    ↳ $hint" } else { "│   ↳ $hint" })
+                }
             },
             _ => {
                 row.push(task_duration(task.duration))

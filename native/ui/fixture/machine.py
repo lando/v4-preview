@@ -85,3 +85,31 @@ assert len(actual) == len(expected) == 14
 for index, (observed, wanted) in enumerate(zip(actual, expected)):
     assert observed == wanted, (index, observed, wanted)
 print("Matched 14 plain deltas and 14 task frames against the SDK and renderer-lando")
+
+viewport = subprocess.run([binary, "viewport"], capture_output=True, check=True, env={}, timeout=5)
+assert not viewport.stderr
+samples = [json.loads(line) for line in viewport.stdout.splitlines()]
+assert len(samples) == 30 + 14 * 4
+Path("prompt.ts").write_bytes(Path(__file__).with_name("prompt.ts").read_bytes())
+prompts = subprocess.check_output(["bun", "--no-install", "prompt.ts", repo],
+                                  env={"PATH": os.environ["PATH"], "HOME": os.getcwd()})
+for sample, line in zip(samples[:30], prompts.splitlines(), strict=True):
+    panel = sample.pop("panel")
+    text = panel.pop("text")
+    assert text.pop("issue") == ["Select one"]
+    assert {**text, **panel, **sample} == json.loads(line), (text, sample, line)
+offset = 30
+for number, case in enumerate(scenarios):
+    for index, frames in enumerate(case["wrapped"]):
+        assert samples[offset:offset + 3] == frames, (number, index, samples[offset:offset + 3], frames)
+        # The progress detail exceeds the four-row budget before any cursor paint.
+        patch = samples[offset + 3]
+        if number == 1:
+            expected_patch = "" if index < 2 else "".join(
+                "\r\033[2K" + row + "\r\n" for row in case["frames"][index])
+            assert patch == expected_patch
+        else:
+            assert patch == case["plain"][index]
+        offset += 4
+assert offset == len(samples)
+print("Matched 30 prompt presentations, 42 wrapped frames and plain overflow narration")

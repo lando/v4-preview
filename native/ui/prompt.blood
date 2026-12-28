@@ -1,0 +1,105 @@
+namespace ui
+
+// Only presentation metadata belongs here. No responses, defaults, secret
+// values or input handlers are accepted by this model.
+pub struct SelectPrompt {
+    pub message: str,
+    pub issue: str = "",
+    pub query: str = "",
+    pub matches: u64,
+    pub total: u64,
+}
+
+@derive(std.Json)
+pub struct PromptText {
+    pub title: str,
+    pub body: Vec<str>,
+    pub issue: Vec<str>,
+    pub issue_rows: u64,
+    pub filter: str,
+}
+
+priv fn filter_status(prompt: SelectPrompt, width: u64) -> str {
+    if prompt.query.is_empty() { return truncate_width("Type to filter (${prompt.total})", width) }
+    let clear = if width >= 32 { "Esc clears" } else { "Esc" }
+    let suffix = " ${prompt.matches}/${prompt.total} $clear"
+    let budget = std.num.max(1, remaining(width, "Filter: ".len() + suffix.len()))
+    let query = truncate_width(preview_text(prompt.query).replace("\n", "\\u000a"), budget)
+    truncate_width("Filter: $query$suffix", width)
+}
+
+// Match the select panel's title, body and validation budget. Retain two
+// choice rows before allocating a gap and any optional body text.
+priv fn select_prompt(prompt: SelectPrompt, cols: u64, rows: u64) -> PromptText {
+    let width = std.num.min(110, std.num.max(24, remaining(cols, 2))) - 4
+    let message = preview_text(prompt.message)
+    let end = message.find("\n") ?? message.len()
+    let title = truncate_width(message[..end].clone(), width)
+    let issue = preview_lines(prompt.issue, width)
+    let issue_rows = if issue.is_empty() { 0u64 } else { issue.len() + 1 }
+    let budget = remaining(rows, 9 + issue_rows)
+    let body: Vec<str> = []
+    if end < message.len() && budget > 0 {
+        let content = message[end + 1..].clone()
+        if !content.trim().is_empty() {
+            for line in content.split("\n") {
+                for part in wrap_words(line, width) { body.push(part.clone()) }
+                if body.len() > budget { break }
+            }
+            if body.len() > budget {
+                body = body.slice(0, budget)
+                body[budget - 1] = truncate_width("${body[budget - 1]}…", width)
+            }
+        }
+    }
+    PromptText { title, body, issue, issue_rows, filter: filter_status(prompt, width) }
+}
+
+test "select prompt escapes controls and keeps issue and filter separate" {
+    let p = SelectPrompt { message: "Pick\x1b[2J\r\nFirst\nSecond", issue: "Invalid\x07", query: "ab\n", matches: 1, total: 5 }
+    let result = select_prompt(p, 60, 12)
+    assert result.title == "Pick\\u001b[2J"
+    assert result.body == ["First…"]
+    assert result.issue == ["Invalid\\u0007"]
+    assert result.filter == "Filter: ab\\u000a 1/5 Esc clears"
+    assert select_prompt(p, 60, 11).body.is_empty()
+}
+
+@derive(std.Json)
+pub struct SelectPanel {
+    pub text: PromptText,
+    pub layout: PreviewLayout,
+}
+
+// Described choices without wizard chrome. The filter is included in the
+// reference's six fixed rows. Only the body and its gap consume extra rows.
+pub fn select_panel(prompt: SelectPrompt, cols: u64, rows: u64) -> Option<SelectPanel> {
+    if cols < 26 || rows < 8 || prompt.matches > prompt.total || prompt.issue.len() > 8192 { return .None }
+    let text = select_prompt(prompt, cols, rows)
+    if text.issue_rows > rows - 8 { return .None }
+    let extra = if text.body.is_empty() { 0u64 } else { text.body.len() + 1 }
+    let layout = preview_layout(PreviewInput {
+        cols, rows, has_preview: true, option_count: prompt.total,
+        issue_rows: text.issue_rows, search_rows: extra,
+    })
+    .Some(SelectPanel { text, layout })
+}
+
+test "combined prompt reserves room for validation and at least two choices" {
+    let p = SelectPrompt { message: "Pick\nOne\nTwo\nThree", issue: "Retry", matches: 4, total: 9 }
+    assert select_panel(p, 25, 20) is .None
+    assert select_panel(p, 71, 9) is .None
+    for cols in [26u64, 70, 71, 120] {
+        for rows in 10..31 {
+            let .Some(panel) = select_panel(p, cols, rows) else { assert false; return }
+            let layout = panel.layout
+            let body = panel.text.body.len()
+            let extra = if body == 0 { 0u64 } else { body + 1 }
+            let used = if layout.mode == "stack" { layout.list_rows + 1 + layout.preview_rows }
+                else { std.num.max(layout.list_rows, layout.preview_rows) }
+            assert used + 6 + panel.text.issue_rows + extra <= rows
+            assert layout.list_rows >= 2
+        }
+    }
+    assert select_panel(SelectPrompt { issue: std.text.repeat("x", 1000), ..p }, 26, 24) is .None
+}

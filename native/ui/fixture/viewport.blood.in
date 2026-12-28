@@ -1,0 +1,48 @@
+namespace probe
+
+@derive(std.Json)
+priv struct PromptSample {
+    panel: ui.SelectPanel,
+    description: ui.DescriptionWindow,
+}
+
+priv fn prompts(mut output: Vec<ui.Write>) fails { ui.TaskError } {
+    for cols in [26u64, 38, 70, 71, 120] {
+        for rows in [10u64, 16, 24] {
+            for query in ["", "web-long-search-term"] {
+                let prompt = ui.SelectPrompt {
+                    message: "Choose a service to inspect\r\nUse the arrows to review the available services.\n\nPreview first.",
+                    issue: "Select one", query: query.clone(), matches: if query.is_empty() { 9 } else { 1 }, total: 9,
+                }
+                let .Some(panel) = ui.select_panel(prompt, cols, rows) else { fail .Viewport }
+                let description = ui.description_window(panel.layout, "Web server",
+                    "First\nSecond\nThird\nFourth\nFifth\nSixth\nSeventh\nEighth", 3)
+                let sample = PromptSample { panel, description }
+                output.push(ui.line(.Stdout, std.json.encode(sample)))
+            }
+        }
+    }
+}
+
+priv fn viewport_cases() -> Vec<ui.Write> fails { ui.TaskError } {
+    let output: Vec<ui.Write> = []
+    prompts(mut output)?
+    for number in 0..3 {
+        let display = ui.task_display()
+        let view = ui.task_view(30, 5)
+        for event in scenario(number) {
+            let _ = display.consume(event)?
+            for cols in [10u64, 16, 32] {
+                output.push(ui.line(.Stdout, std.json.encode(display.wrapped(0, cols, 100)?)))
+            }
+            output.push(ui.line(.Stdout, std.json.encode(view.update(event, 0)?)))
+        }
+    }
+    output
+}
+
+fn viewport_probe() -> u8 needs { std.sys.Stdio } {
+    let lines = try { viewport_cases()? } catch { _ => return 1 }
+    let terminal = ui.committer()
+    terminal.commit(lines, 0)
+}

@@ -28,6 +28,7 @@ const { renderTreeFrame } = await import(join(stage, "task-tree-render.ts"));
 function observe(events: LandoEvent[]) {
   const plain: string[] = [];
   const frames: string[][] = [];
+  const wrapped: string[][][] = [];
   let delta = "";
   const narration = new LineNarration(new QuietTreeLedger(), renderPlainLine, (line: string) => {
     delta += line + "\n";
@@ -40,8 +41,9 @@ function observe(events: LandoEvent[]) {
     model.apply(event);
     // Omit the color argument to suppress even monochrome typography.
     frames.push(renderTreeFrame(model.renderState()));
+    wrapped.push([10, 16, 32].map(terminalColumns => renderTreeFrame({ ...model.renderState(), terminalColumns })));
   }
-  return { plain, frames };
+  return { plain, frames, wrapped };
 }
 
 const timestamp = DateTime.makeUnsafe(0);

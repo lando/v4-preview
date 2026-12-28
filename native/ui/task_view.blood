@@ -1,0 +1,105 @@
+namespace ui
+
+// Pure, opt-in adapter for a fixed, exclusively owned cursor region.
+// Keep only released narration so a hidden cached tree stays hidden.
+pub struct TaskView {
+    priv display: TaskDisplay,
+    priv painter: TaskPainter,
+    priv replay: str = "",
+    priv plain: bool = false,
+}
+
+pub fn task_view(columns: u64, rows: u64) -> TaskView {
+    TaskView { display: task_display(), painter: task_painter(columns, rows) }
+}
+
+pub fn TaskView.is_plain(v: TaskView) -> bool { v.plain }
+
+pub fn TaskDisplay.wrapped(d: TaskDisplay, tick: u64, columns: u64, limit: u64) -> Vec<str> fails { TaskError } {
+    if !d.opened { fail .InvalidEvent }
+    wrap_task_rows(task_rows(d, tick, true), columns, limit)?
+}
+
+// Call only after successful writes while the original cursor position
+// relative to the block is still known. Never use as I/O error recovery.
+pub fn TaskView.release_cursor(mut v: TaskView) -> str {
+    if v.plain || v.painter.finished { return "" }
+    v.plain = true
+    let output = v.painter.clear()
+    output.push(v.replay)
+    if v.display.opened && !v.display.done { output.push(announce(mut v.display, "", true)) }
+    v.replay = ""
+    output
+}
+
+pub fn TaskView.update(mut v: TaskView, event: TaskEvent, tick: u64) -> str fails { TaskError } {
+    let delta = v.display.consume(event)?
+    if v.plain { return delta }
+    if !v.display.visible { return "" }
+    // Keep the handoff buffer bounded even if a step generates many details.
+    // A caller supplies the available rows below the cursor, not screen height.
+    if delta.len() > 65536 - v.replay.len() || v.painter.columns < 16 || v.painter.rows < 3 {
+        let output = v.release_cursor()
+        output.push(delta)
+        return output
+    }
+    v.replay.push(delta)
+    let lines = try {
+        v.display.wrapped(tick, v.painter.columns - 1, v.painter.rows - 1)?
+    } catch {
+        TaskError.Viewport => return v.release_cursor(),
+        TaskError.InvalidEvent => fail .InvalidEvent,
+        TaskError.Limit => fail .Limit,
+    }
+    if v.display.done {
+        v.replay = ""
+        v.painter.finished = true
+    }
+    repaint(mut v.painter, lines)
+}
+
+test "an overflowing frame clears the previous block and replays narration once" {
+    let v = task_view(40, 4)
+    assert v.update(sample_tree(), 0)? == ""
+    assert v.update(.Start { index: 0, label: "Web" }, 0)? == ""
+    assert v.update(.Release, 0)?.contains("│ · Web")
+    assert v.update(.Elapsed { ms: 1200 }, 0)? == ""
+    let delta = v.update(.Detail { index: 0, channel: .Stdout, line: "half" }, 0)?
+    assert delta == "\x1b[3A\r\x1b[2K\r\n\r\x1b[2K\r\n\r\x1b[2K\r\n\x1b[3A▼ Build (1 step)\n[web] start: Web\n[web] half\n"
+    assert v.is_plain()
+    assert v.release_cursor() == ""
+    assert v.update(.Detail { index: 0, channel: .Stderr, line: "next" }, 1)? == "[web] ! next\n"
+}
+
+test "a narrow viewport stays quiet until a line is released" {
+    let v = task_view(0, 0)
+    assert v.update(sample_tree(), 0)? == ""
+    assert v.update(.Release, 0)? == "▼ Build (1 step)\n"
+    assert v.is_plain()
+    assert v.update(.Close { outcome: .Interrupted, succeeded: 0, failed: 0, summary: .None, duration: .None }, 0)? ==
+        "▶ interrupted (0 ✓ · 0 ✗)\n"
+}
+
+test "explicit early handoff releases held lines before another writer" {
+    let v = task_view(40, 8)
+    let _ = v.update(sample_tree(), 0)?
+    let _ = v.update(.Start { index: 0, label: "Web" }, 0)?
+    assert v.release_cursor() == "▼ Build (1 step)\n[web] start: Web\n"
+    assert v.release_cursor() == ""
+    assert v.update(.Release, 0)? == ""
+}
+
+test "exactly 64 KiB still paints and the next byte triggers a single handoff" {
+    let v = task_view(80, 10)
+    let _ = v.update(sample_tree(), 0)?
+    let _ = v.update(.Start { index: 0, label: "Web" }, 0)?
+    let _ = v.update(.Release, 0)?
+    let line = "[web] \n"
+    v.replay = std.text.repeat("a", 65536 - line.len())
+    let detail = TaskEvent.Detail { index: 0, channel: .Stdout, line: "" }
+    let _ = v.update(detail, 0)?
+    assert v.replay.len() == 65536 && !v.is_plain()
+    assert v.update(detail, 0)?.ends_with("$line$line")
+    assert v.is_plain() && v.replay.is_empty()
+    assert v.update(detail, 0)? == line
+}
