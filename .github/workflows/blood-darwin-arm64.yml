@@ -1,0 +1,28 @@
+name: Blood darwin-arm64 qualification
+permissions: {}
+on:
+  push:
+    branches: [blood]
+    paths:
+      - native/platform/ci/darwin-arm64-trigger
+
+jobs:
+  darwin-arm64:
+    if: github.repository == 'lando/v4-preview' && github.ref == 'refs/heads/blood'
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Check out the triggering public commit anonymously
+        shell: bash
+        run: |
+          export GIT_TERMINAL_PROMPT=0
+          git init --quiet 'Lando test'
+          cd 'Lando test'
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/lando/v4-preview.git "$GITHUB_SHA"
+          git -c core.autocrlf=false checkout --quiet --detach FETCH_HEAD
+      - name: Qualify installed executables
+        working-directory: Lando test
+        env:
+          QUALIFICATION_RUNNER: ${{ runner.environment }}
+        shell: bash
+        run: python3 -I -B -u native/platform/ci/arm64.py darwin-arm64
