@@ -68,7 +68,9 @@ python3 -B "$harness/gate.py" "$lab/source" "$lab/reference" "$stage" \
 | --- | ---: | ---: | ---: | ---: |
 | `legacy` | 941 | 273 | 189 | 668 |
 | `slice` | 108 | 108 | 107 | 0 |
-| `all` (default) | 993 | 325 | 240 | 668 |
+| `prior` | 993 | 325 | 240 | 668 |
+| `next` | 146 | 146 | 115 | 0 |
+| `all` (default) | 1,092 | 424 | 309 | 668 |
 
 The slice repeats the original general CLI, completion, discovery and recipe
 cases plus 52 additions. These exercise five shell scripts, eight cursor
@@ -80,12 +82,84 @@ No shell evaluates the commands.
 
 `functional_cases` excludes every `marker/` probe. `contract_counts` also
 groups the 204 help spellings by canonical owner and both valid config
-validation spellings together. Every other non-marker scenario counts once.
+validation spellings together. Each selector groups three formats per source.
+Direct, alias and JSON plugin help group by installation scope. Other
+non-marker cases count once, including separate JSON and text metadata.
 All spellings must pass for a group to pass. A successful subset is partial.
 These are specific behaviors, never certification of a complete command.
 `marker_layouts` breaks down ten projected filename sets. Use
 `legacy_counts` and `legacy_functional_cases` to compare the original
-denominators even on larger runs. Unselected cases remain in the report.
+denominators even on larger runs. `prior_993` preserves the first expansion.
+Unselected cases remain in the report.
+
+### Authored config and installed metadata
+
+Use `--suite next --check selected --samples 1` with a new output directory
+for functional verification. It includes 47 earlier JSON metadata, authored
+view and validation cases. The 99 additions exercise the following.
+
+- 36 raw and merged selectors from the pinned `selector-quoted-key` guide
+  Landofile, from a nested directory. Arrays, quoted keys and numeric keys
+  exercise JSON, YAML and text. Only merged text for the absent key and
+  out-of-range index expects empty stdout and stderr with exit 0.
+- Ten strict validations pair valid and invalid cron, Git locator, probe URL,
+  deprecation URL and version range strings. Invalid inputs require the
+  correct issue path or the range parse diagnostic. `strict_false_acceptance`
+  flags invalid inputs exiting 0. An inconclusive native refusal still fails.
+- Text listing of 28 bundled recipes and individual text descriptions for
+  all 28 recipes and eight templates. No remote template list is requested.
+- Sixteen installed plugin cases using disposable system, user and app
+  registries. The reference loads a synthetic descriptor for direct help.
+  Its command body throws if invoked. The workflow removes the app registry
+  entry between invocations and checks completion and all-command help again.
+  It leaves the package files present. No plugin installation command runs.
+
+New commands must preserve the app and any installed fixture registry and
+package. Each read-only snapshot includes metadata, regular-file SHA-256
+digests and symlink targets. The gate still compares exact app trees and
+streams. Reported harness hashes identify driver source
+files. Record the build revision, toolchain and helper origin with the report.
+
+### Provider evidence
+
+```bash
+python3 -B "$harness/provider_plan.py"
+python3 -B "$harness/provider_plan.py" --synthetic
+```
+
+The first command verifies the pinned guide and fixture digests and prints
+14 assertions and cleanup. The second requires a Git checkout. It reads the
+explicit member list in `native/provider/workspace.blood`, stages tracked
+top-level Blood, C and header files from those flat packages and copies the
+pipe suite into a fresh temporary directory. Missing members, unsafe paths
+and symlinked inputs fail staging. Build directories and untracked generated
+sources stay out. Blood 0.0.26 runs a frozen workspace check before building
+`fixture.main` with Clang 19. GNU readelf checks for a direct libcurl
+dependency. It runs the existing provider tests over pipes. They
+exercise synthetic request order, simulated state, failure and rollback.
+The test fixture is outside both install manifests. No result from this
+command can satisfy `provider_lifecycle`.
+
+The differential inventory includes `lifecycleTest`, the existing guide
+engine's rendered test as inert text. The driver requires its live opt-in,
+socket guard, e2e context and cleanup. There is **no live runner** here.
+A future opt-in job must meet all of these conditions.
+
+1. Require explicit authorization for that run, real helpers, independent
+   disposable local engines with empty storage and isolated homes. Never
+   discover or inherit a host socket. Reject preexisting resources.
+2. Generate only `app-lifecycle/real-provider-loop` from the pinned guide.
+   The upstream test uses `LANDO_GUIDE_E2E`, `LANDO_TEST_PODMAN_SOCKET` and
+   `LANDO_SCENARIO_E2E_BINARY`. Bind each side to its own job-owned socket
+   and staged absolute binary. Verify executed hashes and reject skips.
+3. Require all 14 assertions on both sides. Capture exact exit, both raw
+   streams, app state, engine inventory and volume state after each step.
+   Verify running and stopped services, restart, retained data, repeated
+   destroy and final deletion. Preserve any differing IDs or timestamps in
+   evidence. Passing guide regexes alone cannot establish byte parity.
+4. Run the fixture cleanup finalizer even on failure or timeout. Verify no
+   leftover resources, dispose of both engines and recheck stage manifests.
+   Any missing evidence, cleanup failure or wrong target blocks the job.
 
 ### Cache controls
 
@@ -98,7 +172,7 @@ A second refresh must offer the new name. The corruption case replaces only
 the synthetic tooling index with `{}` after proving a hit. The reference uses
 `commands.bin`, the candidate `commands.v1.json`. A missing file earns no
 credit. Every internal completion request must leave the fixture snapshot
-unchanged, including cache metadata.
+unchanged, including cache metadata and file bytes.
 
 The native named and tooling records must agree byte for byte, be private
 (mode 0600), and identify the expected version, root, services and task.
@@ -131,11 +205,11 @@ Run-local absolute paths can differ across reports.
 
 `--select` searches case names by regex. An empty selection is an error.
 `--check selected` exits zero only when every selected case matches,
-notices verify and the stages remain unchanged. This can pass for a focused
+notices verify and both stages and harness sources remain unchanged. This can pass for a focused
 selection while contracts remain partial and release stays blocked.
 Default release mode exits one for any mismatch, execution or reference
 error, missing evidence, unselected case or failed performance check.
-An unexpected reference exit or empty response never counts as parity.
+Unexpected reference exits and unexpected empty responses fail controls.
 A timeout kills the invocation's process group. Missing platforms remain
 distinct from failing cases. Release stays blocked until independent evidence
 for other platforms, full scenarios, test selections, packaging and provider

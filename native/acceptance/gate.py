@@ -9,6 +9,7 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import tempfile
 from collections import Counter
@@ -24,6 +25,7 @@ from controls import (
     refused,
     valid_indexes,
 )
+from next_cases import install_plugin, next_cases
 from summary import coverage
 
 REVISION = "48d4e918701ed311fcef13826167c09619fdc4f2"
@@ -64,6 +66,16 @@ def inventory(source):
     for key, count in expected.items():
         if len(data[key]) != count:
             raise ValueError(f"Expected {count} {key} at {REVISION}, got {len(data[key])}")
+    if data["scenarios"].count(["app-lifecycle", "real-provider-loop", None]) != 1 or not all(
+        line in data["lifecycleTest"]
+        for line in (
+            'process.env.LANDO_GUIDE_E2E === "1"',
+            "hasLiveProviderSocket()",
+            "ScenarioContextFactory.e2e(",
+            '["lando","destroy","-y","--volumes"]',
+        )
+    ):
+        raise ValueError("Missing gated real-provider-loop reference test")
     return data
 
 
@@ -73,6 +85,21 @@ def digest(path):
         for block in iter(lambda: stream.read(1048576), b""):
             h.update(block)
         return h.hexdigest()
+
+
+def harness_hashes():
+    return {
+        name: digest(HERE / name)
+        for name in (
+            "gate.py",
+            "cases.py",
+            "next_cases.py",
+            "controls.py",
+            "summary.py",
+            "inventory.ts",
+            "measure.c",
+        )
+    }
 
 
 def manifest(exe, root):
@@ -128,9 +155,23 @@ def environment(root):
 
 def snapshot(root):
     files = {}
-    for path in root.rglob("*"):
+    if not root.exists() and not root.is_symlink():
+        return files
+    children = () if root.is_symlink() else root.rglob("*")
+    for path in (root, *children):
         info = path.lstat()
-        files[str(path.relative_to(root))] = (info.st_mtime_ns, info.st_ctime_ns, info.st_mode, info.st_size)
+        content = None
+        if stat.S_ISREG(info.st_mode):
+            content = digest(path)
+        elif stat.S_ISLNK(info.st_mode):
+            content = os.readlink(path)
+        files[str(path.relative_to(root))] = (
+            info.st_mtime_ns,
+            info.st_ctime_ns,
+            info.st_mode,
+            info.st_size,
+            content,
+        )
     return files
 
 
@@ -146,11 +187,15 @@ def execute(case, exe, work, side="candidate"):
     for name, body in case.files.items():
         (app / name).write_bytes(body)
     env = environment(root)
+    if case.plugin:
+        env["BUN_CONFIG_NO_INSTALL"] = "1"
+    plugins = install_plugin(env, app, case.plugin) if case.plugin else None
+    readonly = case.name.startswith(("selector/", "strict/", "catalog/", "installed/"))
     result = []
     for i, (command, _) in enumerate(case.steps):
         if i in case.edits:
             path, content = case.edits[i]
-            if (app / path).is_symlink() or app.is_symlink():
+            if (app / path).resolve() != app / path:
                 return result, "cannot mutate a symlinked fixture"
             (app / path).write_bytes(content)
         if i == case.corrupt_before:
@@ -158,6 +203,8 @@ def execute(case, exe, work, side="candidate"):
         argv = shlex.split(command)
         tab = argv[0] == "__internal:complete"
         before = snapshot(root) if tab else None
+        app_state = snapshot(app) if readonly else None
+        plugin_state = snapshot(plugins) if plugins else None
         stats = work / "stats"
         stats.unlink(missing_ok=True)
         with subprocess.Popen(
@@ -196,6 +243,10 @@ def execute(case, exe, work, side="candidate"):
             result[-1]["corruption_applied"] = corrupted
         if tab:
             result[-1]["read_only"] = before == snapshot(root)
+        if (plugins and snapshot(plugins) != plugin_state) or (
+            app_state is not None and snapshot(app) != app_state
+        ):
+            result[-1]["read_only"] = False
         if i in case.index_tasks:
             result[-1]["indexes"] = index_files(root, app, case.index_tasks[i])
     return result, None
@@ -294,7 +345,7 @@ def select_cases(data, source, suite, pattern):
     if len(plan) != 993:
         raise ValueError(f"Expected 993 total cases, got {len(plan)}")
     pools = {
-        "all": plan,
+        "prior": plan.copy(),
         "legacy": [c for c in plan if c.name in legacy],
         "slice": [
             c
@@ -303,10 +354,18 @@ def select_cases(data, source, suite, pattern):
             or c.name.startswith(("cli/", "recipe/", "recipes/", "completion/", "discovery/"))
         ],
     }
+    additions = list(next_cases(data, source))
+    if len(additions) != 99:
+        raise ValueError(f"Expected 99 new cases, got {len(additions)}")
+    pools["next"] = [
+        c for c in plan if c.name.startswith(("authored/", "validate/", "recipe/", "recipes/", "template/"))
+    ] + additions
+    plan.extend(additions)
+    pools["all"] = plan
     selected = sorted((c for c in pools[suite] if pattern.search(c.name)), key=lambda c: c.benchmark)
     if not selected or len({c.name for c in plan}) != len(plan):
         raise ValueError("Empty selection or duplicate cases")
-    return plan, selected, legacy
+    return plan, selected, legacy, pools["prior"]
 
 
 def main():
@@ -316,7 +375,7 @@ def main():
     parser.add_argument("--reference-entry", default="lando")
     parser.add_argument("--candidate-entry", default="lando")
     parser.add_argument("--check", choices=["release", "selected"], default="release")
-    parser.add_argument("--suite", choices=["all", "legacy", "slice"], default="all")
+    parser.add_argument("--suite", choices=["all", "legacy", "slice", "prior", "next"], default="all")
     parser.add_argument("--samples", type=int, default=20)
     parser.add_argument("--select", default=".*", help="case name regex, always report exclusions")
     args = parser.parse_args()
@@ -324,6 +383,7 @@ def main():
         parser.error("Need positive sample count")
     if platform.system() != "Linux":
         parser.error("Measurement runner currently supports Linux only")
+    harness = harness_hashes()
     data = inventory(args.source)
     roots = {"reference": args.reference, "candidate": args.candidate}
     installs = {
@@ -339,7 +399,7 @@ def main():
     ):
         parser.error("Reference does not match the checkout's compiled entry and build receipt")
     try:
-        plan, selected, legacy = select_cases(data, args.source, args.suite, re.compile(args.select))
+        plan, selected, legacy, prior = select_cases(data, args.source, args.suite, re.compile(args.select))
     except (ValueError, re.error) as error:
         parser.error(str(error))
     args.output.mkdir(mode=0o700)
@@ -381,6 +441,16 @@ def main():
         "benchmarks": timings,
         "cases": results,
     }
+    report["harness_sha256"] = harness
+    report["strict_false_acceptance"] = [
+        name
+        for name, case in results.items()
+        if name.startswith("strict/")
+        and name.endswith("/invalid")
+        and any(
+            run["status"] == "mismatch" and run["candidate"][0]["code"] == 0 for run in case.get("runs", [])
+        )
+    ]
     report["samples"] = args.samples
     report["inventory_sha256"] = digest(args.output / "inventory.json")
     report["unverified"] = {
@@ -393,6 +463,9 @@ def main():
         "interactive_terminal": "unverified",
     }
     report.update(coverage(plan, results, legacy))
+    old = coverage(prior, results, legacy)
+    report["prior_993"] = {key: old[key] for key in ("functional_cases", "contract_counts")}
+    report["prior_993"]["counts"] = Counter(results[c.name]["status"] for c in prior)
     report["suite"] = args.suite
     report["selection"] = args.select
     report["missing_or_modified_notices"] = missing_notices(assets["candidate"])
@@ -401,13 +474,14 @@ def main():
     report["checks"]["reference_controls"] = all(
         run["status"] != "reference-error" for case in results.values() for run in case.get("runs", [])
     )
+    report["checks"]["harness_unchanged"] = harness == harness_hashes()
     report["checks"]["assets_unchanged"] = assets == staged_assets(roots, installs)
     report["release"] = "pass" if all(report["checks"].values()) else "blocked"
     (args.output / "report.json").write_text(json.dumps(report, indent=2))
     print("Functional cases", report["functional_cases"], "contracts", report["contract_counts"])
     print("Marker probes", report["families"].get("marker"), "release", report["release"])
     if args.check == "selected":
-        required = ("selected_cases", "assets_unchanged", "blood_notices")
+        required = ("selected_cases", "assets_unchanged", "blood_notices", "harness_unchanged")
         return int(not all(report["checks"][key] for key in required))
     return int(report["release"] != "pass")
 

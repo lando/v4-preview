@@ -15,6 +15,7 @@ class Case:
     replies: dict[int, bytes] = field(default_factory=dict)
     index_tasks: dict[int, str] = field(default_factory=dict)
     corrupt_before: int | None = None
+    plugin: str = ""
 
 
 APP = {

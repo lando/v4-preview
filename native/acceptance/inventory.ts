@@ -4,7 +4,9 @@ const { buildCommandCatalog, commandView } = await source("core/src/cli/command-
 const { BUNDLED_COMMAND_DESCRIPTORS } = await source("core/src/cli/generated/bundled-command-descriptors");
 const { collectTestInventory } = await source("scripts/test-ownership");
 const { TEST_SELECTIONS } = await source("scripts/test-selections");
-const { buildGuideScenarioAst, variantsOf } = await source("scripts/build-guide-scenarios");
+const { buildGuideScenarioAst, variantsOf, renderScenarioTest, resolveGuideHost } = await source(
+  "scripts/build-guide-scenarios",
+);
 const { CI_PLATFORMS } = await source("scripts/ci-platforms");
 const { compiledBinarySourceDigest } = await source("scripts/compiled-binary-source-receipt");
 
@@ -18,10 +20,14 @@ for (const { id, tokens, hidden } of buildCommandCatalog(plugins, commandView(nu
   commands.push({ id, tokens, hidden });
 }
 const scenarios = [];
+let lifecycleTest: string | undefined;
 const guides = await buildGuideScenarioAst();
 for (const guide of guides) {
   for (const scenario of guide.scenarios) {
     for (const variant of variantsOf(guide)) {
+      if (guide.frontmatter.id === "app-lifecycle" && scenario.id === "real-provider-loop") {
+        lifecycleTest = renderScenarioTest(guide, scenario, variant, resolveGuideHost({}));
+      }
       scenarios.push([guide.frontmatter.id, scenario.id, variant]);
     }
   }
@@ -32,6 +38,7 @@ console.log(
     commands,
     guides: guides.length,
     scenarios,
+    lifecycleTest,
     tests: await collectTestInventory(),
     selections: TEST_SELECTIONS.map(({ id }: { id: string }) => id),
     platforms: CI_PLATFORMS.map(({ id }: { id: string }) => id),

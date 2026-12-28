@@ -4,6 +4,8 @@ import json
 import re
 from hashlib import sha256
 
+from next_cases import selector_ok
+
 # Blood 0.0.26 distribution notices, also shipped by the prototype.
 NOTICES = {
     "LICENSE": "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021",
@@ -88,7 +90,14 @@ def reference_ok(case, i, step):
     """Check the intended branch, even if both binaries return identical bytes."""
     command, code = case.steps[i]
     out = step["stdout"]
-    if step["code"] != code or not (out or step["stderr"]) or refused(step):
+    if step["code"] != code or refused(step):
+        return False
+    if case.name.startswith("selector/"):
+        try:
+            return not step["stderr"] and selector_ok(case.name, out)
+        except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+            return False
+    if not (out or step["stderr"]):
         return False
     if i in case.replies:
         return out == case.replies[i] and not step["stderr"]
@@ -98,6 +107,19 @@ def reference_ok(case, i, step):
         shell = case.name.split("/")[1]
         name = "powershell" if shell == "pwsh" else shell
         return f"# lando completion 1 {name}".encode() in out.splitlines()[:2]
+    if case.name == "installed/app/unregister" and i == 3:
+        return b"lando help --all" in out and b"fx:dump" not in out and not step["stderr"]
+    if case.plugin and "--format=json" not in command:
+        usage = b"lando help --all" if command == "help --all" else b"lando fx:dump"
+        return b"Run fx:dump." in out and usage in out and not step["stderr"]
+    if case.name.startswith("catalog/"):
+        parts = case.name.split("/")
+        if len(parts) == 2:
+            return b"empty" in out and b"astro" in out
+        return (
+            parts[2].encode() in out
+            and (b"Source: bundled template" if parts[1] == "templates" else b"/recipe.yml") in out
+        )
     if "--format=json" not in command:
         return True
     try:
@@ -111,6 +133,19 @@ def reference_ok(case, i, step):
             return False
         if code:
             tag = envelope["error"]["_tag"]
+            if case.name.startswith("strict/"):
+                field = case.name.split("/")[1]
+                if field == "version":
+                    return tag == "LandofileParseError" and "semver range" in envelope["error"]["message"]
+                paths = {
+                    "docs": ["tooling", "demo", "deprecated", "docsUrl"],
+                    "probe": ["services", "app", "healthcheck", "url"],
+                    "git": ["services", "app", "build", "artifact", "sources", 0, "git"],
+                    "cron": ["services", "app", "schedule", 0, "every"],
+                }
+                return tag == "LandofileWriteValidationError" and any(
+                    issue["path"] == paths[field] for issue in envelope["error"]["issues"]
+                )
             expected = {
                 "validate/schema": "LandofileWriteValidationError",
                 "validate/syntax": "LandofileParseError",
@@ -125,7 +160,9 @@ def reference_ok(case, i, step):
             return result["id"] == name
         if family == "recipes":
             return len({recipe["id"] for recipe in result["recipes"]}) == 28
-        if family == "validate":
+        if family == "installed":
+            return envelope["command"] == "cli:help" and result["target"]["canonicalId"] == "fx:dump"
+        if family in ("strict", "validate"):
             return result["valid"] is True and result["issues"] == []
         if case.name == "authored/merged":
             return result["source"] == "merged" and result["landofile"]["name"] == "demo-local"
