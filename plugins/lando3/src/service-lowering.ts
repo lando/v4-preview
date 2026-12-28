@@ -1318,10 +1318,12 @@ export const lowerServiceViews = (
       // An authored service that could not convert already has its own diagnostic.
       else if (!Object.hasOwn(authored, legacyOf(name)) || isAuthoredAway(name))
         makeReport(provenance, undecided)(
-          "dropped",
+          legacyOf(name) === "appserver" ? "needs-review" : "dropped",
           ["proxy", legacyOf(name)],
           `proxy.${legacyOf(name)} names a service this app does not define, so its routes lead nowhere: ${addressesOf(asList(routes))}.`,
-          "If the app needs these routes, add them to the routes of the service that serves them.",
+          legacyOf(name) === "appserver"
+            ? `If a later MEAN recipe supplies the server, add the routes to services.${RENAMED_APPSERVER}.routes and check services.${RENAMED_APPSERVER}.port. Otherwise add the routes to the service that serves them.`
+            : "If the app needs these routes, add them to the routes of the service that serves them.",
         );
     }
     if (view === finalView && serviceFacts.php?.phpExtensions !== undefined) convertedServices = services;
