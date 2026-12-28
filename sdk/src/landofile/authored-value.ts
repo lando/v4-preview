@@ -10,7 +10,6 @@ import type { ExpressionTemplate } from "../expressions/ast.ts";
 import { expressionCauseText } from "../expressions/cause-text.ts";
 import { containsExpressionOpener, parseLandofileValueEither } from "../expressions/parser.ts";
 import { expressionScopeMembers, expressionTouchesOnlyScopes } from "../expressions/scopes.ts";
-import { ConfigLintRule } from "../schema/config-lint-rules.ts";
 import {
   INVOCATION_SCOPES,
   commandShellAt,
@@ -54,18 +53,18 @@ export type AuthoredValueRefusal =
   | ({ readonly reason: "parse" } & RefusalText)
   | ({
       readonly reason: "key-expression" | "extra-host-key" | "route-read" | "service-port";
-      readonly rule: typeof ConfigLintRule.UnsupportedExpression;
+      readonly rule: "unsupported-expression";
     } & RefusalText)
   | ({ readonly reason: "deferred-scope"; readonly scope: string } & RefusalText)
   | ({
       readonly reason: "secret-reference";
-      readonly rule: typeof ConfigLintRule.UnsupportedSecretReference;
+      readonly rule: "unsupported-secret-reference";
       readonly references: readonly string[];
     } & RefusalText)
   | ({
       readonly reason: "expression";
       /** Unknown names are invalid at every site and keep the schema decode's rule-less finding. */
-      readonly rule: typeof ConfigLintRule.UnsupportedExpression | undefined;
+      readonly rule: "unsupported-expression" | undefined;
       readonly causes: readonly [ExpressionCause, ...ExpressionCause[]];
     } & RefusalText);
 
@@ -123,7 +122,7 @@ const refused = (refusal: AuthoredValueRefusal, parsed?: AuthoredExpression): Au
 const unsupported = (
   reason: "key-expression" | "extra-host-key" | "route-read" | "service-port",
   text: RefusalText,
-): AuthoredValueRefusal => ({ reason, rule: ConfigLintRule.UnsupportedExpression, ...text });
+): AuthoredValueRefusal => ({ reason, rule: "unsupported-expression", ...text });
 
 /** Classify authored text without evaluating it. */
 export const decideAuthoredValue = (
@@ -213,7 +212,7 @@ export const decideAuthoredValue = (
     return refused(
       {
         reason: "secret-reference",
-        rule: ConfigLintRule.UnsupportedSecretReference,
+        rule: "unsupported-secret-reference",
         references,
         ...unsupportedSecretReference({
           path,
@@ -243,7 +242,7 @@ export const decideAuthoredValue = (
     return refused(
       {
         reason: "expression",
-        rule: unknownName ? undefined : ConfigLintRule.UnsupportedExpression,
+        rule: unknownName ? undefined : "unsupported-expression",
         causes: admission.causes,
         ...expressionCauseText(cause, { shell: commandShellAt(path), loads: context.loads === true }),
       },

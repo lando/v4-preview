@@ -29,7 +29,6 @@ import {
   AbsolutePath,
   type AppPlanBase,
   type ConfigLintResult,
-  ConfigLintRule,
   type ConfigLintSkip,
   type ConfigLintViolation,
   LandofileLayer,
@@ -239,7 +238,7 @@ const lintConfig = Effect.fnUntraced(function* (
             attributeLintIssue(
               {
                 ...issue,
-                rule: ConfigLintRule.LandofileService,
+                rule: "landofile.service",
                 source: { file: document.file, layer: document.layer, path: issue.path },
               },
               "effective",
@@ -257,7 +256,7 @@ const lintConfig = Effect.fnUntraced(function* (
       ? []
       : [
           attributeEffectiveLintIssue(landofile, {
-            rule: ConfigLintRule.LandofileValidation,
+            rule: "landofile.validation",
             path: ["name"],
             message: reservedName.message,
             suggestion: reservedName.remediation,
@@ -474,7 +473,7 @@ const lintConfig = Effect.fnUntraced(function* (
   const evaluated = issues
     .filter(
       (issue) =>
-        ((issue.rule === ConfigLintRule.LandofileDnsName && issue.reason === invalidServiceDnsNameReason) ||
+        ((issue.rule === "landofile.dns-name" && issue.reason === invalidServiceDnsNameReason) ||
           !overlapsUnavailable(issue.path, unavailable)) &&
         !envFindings.some(
           (finding) =>
@@ -532,7 +531,7 @@ const lintConfig = Effect.fnUntraced(function* (
       );
       for (const warning of yield* phpEolWarnings(planned.success)) {
         planningFindings.push({
-          rule: ConfigLintRule.ServicePhpEol,
+          rule: "service.php-eol",
           severity: "warning",
           path: ["services", warning.context.service, "type"],
           message: warning.message,

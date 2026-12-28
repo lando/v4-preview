@@ -234,6 +234,9 @@ export const prepareRuntime = (
       ...(invocation.projectApprovalRootPin === undefined
         ? {}
         : { projectApprovalRootPin: invocation.projectApprovalRootPin }),
+      ...(invocation.privateFileAccess === undefined
+        ? {}
+        : { privateFileAccess: invocation.privateFileAccess }),
       configInputs,
     },
   });

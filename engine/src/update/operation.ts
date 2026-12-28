@@ -11,12 +11,7 @@ import { recordUpdateOutcomeTelemetry, updateOutcomeFromError } from "@lando/tel
 import { scrubTelemetryValue } from "@lando/telemetry/redaction";
 import { Effect, Option } from "effect";
 import { withConfigRootResolution } from "../config/roots";
-import {
-  clearPendingInstallCandidate,
-  recordPendingInstallCandidate,
-  refreshInstallRecord,
-  resolveOwnedExecutable,
-} from "../install/owned-executable.ts";
+import { refreshInstallRecord, resolveOwnedExecutable } from "../install/owned-executable.ts";
 import { CORE_VERSION } from "../version";
 import { binarySwapFileSystem, swapBinary } from "./binary-swap.ts";
 import type { CoreReplacementPrecondition } from "./compatibility.ts";
@@ -256,11 +251,6 @@ const applyPosixSelfUpdate = ({
               platform: selfUpdate.platform,
               destination: executablePath,
             });
-            const pending = yield* recordPendingInstallCandidate(selfUpdate.installRecordFile, owned, {
-              sha256: sha256Hex(binaryBytes),
-              size: binaryBytes.byteLength,
-              releaseVersion: attemptedVersion,
-            });
             yield* swapBinary(
               { executablePath, stagedBinaryPath: tempBinaryPath, backupPath },
               Effect.gen(function* () {
@@ -275,9 +265,12 @@ const applyPosixSelfUpdate = ({
                       cause,
                     }),
                 });
-                yield* refreshInstallRecord(pending, {
+                yield* refreshInstallRecord({
+                  recordFile: selfUpdate.installRecordFile,
+                  record: owned.record,
                   sha256: sha256Hex(installedBytes),
                   size: installedBytes.byteLength,
+                  releaseVersion: attemptedVersion,
                 });
               }),
               {
@@ -299,11 +292,6 @@ const applyPosixSelfUpdate = ({
                         cause,
                       }),
               },
-            ).pipe(
-              // Cleanup must not mask the replacement failure.
-              Effect.tapError(() =>
-                clearPendingInstallCandidate(pending).pipe(Effect.catch(() => Effect.void)),
-              ),
             );
           }),
         );
@@ -386,33 +374,20 @@ const applyWindowsSelfUpdate = Effect.fn("Update.applyWindowsSelfUpdate")(functi
   // that cleans up like write/probe failures (#2096).
   let schedulingAttempted = false;
   yield* guardCoreReplacement(
-    Effect.gen(function* () {
-      const owned = yield* resolveOwnedExecutable({
-        recordFile: selfUpdate.installRecordFile,
-        platform: selfUpdate.platform,
-        destination: executablePath,
-      });
-      // A scheduling failure retains the candidate for the manual swap.
-      yield* recordPendingInstallCandidate(selfUpdate.installRecordFile, owned, {
-        sha256: sha256Hex(binaryBytes),
-        size: binaryBytes.byteLength,
-        releaseVersion: attemptedVersion,
-      });
-      yield* Effect.suspend(() => {
-        schedulingAttempted = true;
-        return selfUpdate.replaceWindows(replacementInput);
-      }).pipe(
-        mapFailures(
-          (cause) =>
-            new UpdatePermissionError({
-              message: `Failed to schedule Windows Lando replacement for ${executablePath}.`,
-              path: executablePath,
-              remediation: manualFallback,
-              cause,
-            }),
-        ),
-      );
-    }),
+    Effect.suspend(() => {
+      schedulingAttempted = true;
+      return selfUpdate.replaceWindows(replacementInput);
+    }).pipe(
+      mapFailures(
+        (cause) =>
+          new UpdatePermissionError({
+            message: `Failed to schedule Windows Lando replacement for ${executablePath}.`,
+            path: executablePath,
+            remediation: manualFallback,
+            cause,
+          }),
+      ),
+    ),
   ).pipe(Effect.tapError(() => (schedulingAttempted ? Effect.void : cleanupUpdateTempDir(tempDir))));
 });
 
@@ -484,7 +459,7 @@ const defaultUpdate = Effect.fn("Update.defaultUpdate")(function* (
       new UpdateNetworkError({
         message: `Update manifest channel ${manifest.channel} does not match requested channel ${options.channel}.`,
         url: manifestUrl,
-        remediation: `Run lando update --channel=${manifest.channel}, or retry later if you need the ${options.channel} channel.`,
+        remediation: `Pass --channel=${manifest.channel} or point LANDO_UPDATE_MANIFEST_URL at a manifest for ${options.channel}.`,
       }),
     );
   }

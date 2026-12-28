@@ -1,11 +1,5 @@
 import { basename, join } from "node:path";
-import {
-  type AppPlanBase,
-  ConfigLintRule,
-  type ConfigLintViolation,
-  type LandoCommandWarning,
-  type ServiceName,
-} from "@lando/sdk/schema";
+import type { AppPlanBase, ConfigLintViolation, LandoCommandWarning, ServiceName } from "@lando/sdk/schema";
 import type { FileSystem } from "@lando/sdk/services";
 import { type Context, Effect, Predicate, Result } from "effect";
 import { type ServiceConfigOwner, serviceConfigOwners } from "./service-config-owners.ts";
@@ -445,7 +439,7 @@ export const selectFrameworkEnvLintViolations = (
   config: FrameworkEnvConfig,
 ): ReadonlyArray<ConfigLintViolation> =>
   selectFrameworkEnvFindings(plan, config).map((finding) => ({
-    rule: ConfigLintRule.ServiceFrameworkEnv,
+    rule: "service.framework-env",
     reason: finding.issue,
     severity: "warning",
     path: ["services", finding.service, "environment", finding.name],

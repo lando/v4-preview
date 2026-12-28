@@ -14,12 +14,7 @@ import {
 } from "@lando/landofile/tooling-normalize";
 import { getLandofileValueSource } from "@lando/landofile/validation";
 import { boundedDiagnosticSummary, projectToolingDiagnostic } from "@lando/sdk/command-result";
-import {
-  type AppPlanBase,
-  ConfigLintRule,
-  type LandofileShape,
-  type ValidationIssue,
-} from "@lando/sdk/schema";
+import type { AppPlanBase, LandofileShape, ValidationIssue } from "@lando/sdk/schema";
 import { Result } from "effect";
 import { type EffectiveTooling, launcherServicesForPlan } from "../planner/effective-tooling.ts";
 import { staticToolingLauncher } from "../tooling/launchers.ts";
@@ -230,7 +225,7 @@ export const scriptLoadError = (
         {
           path,
           ...(issue.reason === undefined ? {} : { reason: issue.reason }),
-          ...(issue.rule === ConfigLintRule.LandofileTooling ? { rule: issue.rule } : {}),
+          ...(issue.rule === "landofile.tooling" ? { rule: issue.rule } : {}),
           message: bound(issue.message),
           ...knownCoordinates(issue),
           ...(issue.suggestion === undefined ? {} : { suggestion: bound(issue.suggestion) }),

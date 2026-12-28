@@ -1,9 +1,4 @@
-import {
-  ConfigLintRule,
-  type ConfigLintRuleId,
-  type ConfigLintViolation,
-  type ValidationIssue,
-} from "@lando/sdk/schema";
+import type { ConfigLintRuleId, ConfigLintViolation, ValidationIssue } from "@lando/sdk/schema";
 import { type LandofileProvenance, type SourceDocument, provenanceOf } from "./provenance.ts";
 import { issueCoordinates } from "./source-coordinates.ts";
 import { getLandofileValueSource } from "./validation.ts";
@@ -38,7 +33,7 @@ export const attributeLintIssue = (
   documents: readonly SourceDocument[],
 ): ConfigLintViolation => ({
   ...issue,
-  rule: issue.rule ?? ConfigLintRule.LandofileValidation,
+  rule: issue.rule ?? "landofile.validation",
   severity: issue.severity ?? "error",
   scopes: [scope],
   ...issueCoordinates(issue.source, documents, coordinateTarget),

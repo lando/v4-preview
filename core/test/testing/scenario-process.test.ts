@@ -85,17 +85,35 @@ test("host-only scenario children preserve Windows ACL launcher env vars and dro
   const child = scenarioChild(["lando", "mcp"], {
     cwd: process.cwd(),
     env: {
+      Path: "C:\\Windows\\System32",
+      SYSTEMROOT: "C:\\Windows",
       SystemRoot: "C:\\Windows",
       ProgramFiles: "C:\\Program Files",
       PROGRAMFILES: "C:\\Program Files",
+      ProgramData: "C:\\ProgramData",
+      ALLUSERSPROFILE: "C:\\ProgramData",
+      CommonProgramFiles: "C:\\Program Files\\Common Files",
+      USERPROFILE: "C:\\Users\\runneradmin",
+      USERNAME: "runneradmin",
+      COMPUTERNAME: "WIN-RUNNER",
+      OS: "Windows_NT",
       UNRELATED_SECRET: "should-not-pass",
     },
     mode: "host-only",
   });
   expect(child.env).toMatchObject({
+    Path: "C:\\Windows\\System32",
+    SYSTEMROOT: "C:\\Windows",
     SystemRoot: "C:\\Windows",
     ProgramFiles: "C:\\Program Files",
     PROGRAMFILES: "C:\\Program Files",
+    ProgramData: "C:\\ProgramData",
+    ALLUSERSPROFILE: "C:\\ProgramData",
+    CommonProgramFiles: "C:\\Program Files\\Common Files",
+    USERPROFILE: "C:\\Users\\runneradmin",
+    USERNAME: "runneradmin",
+    COMPUTERNAME: "WIN-RUNNER",
+    OS: "Windows_NT",
   });
   expect("UNRELATED_SECRET" in child.env).toBe(false);
 });

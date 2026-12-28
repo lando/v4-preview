@@ -1,8 +1,8 @@
 import type { Schema } from "effect";
 import { LandofileShape } from "../schema/landofile.ts";
+import { assignmentOperands } from "./assignment-composition.ts";
 import { resolveLayerMergeRule } from "./layer-merge-rules.ts";
 import { isLandofileOverride, isLandofileReset } from "./merge-directives.ts";
-import { normalizeAssignmentList } from "./normalize-environment-sites.ts";
 import type { ValueOrigins, ValueWithOrigins } from "./overlay-origins.ts";
 import { isPlainRecord } from "./record.ts";
 
@@ -83,16 +83,17 @@ class OverlayMerge<Source> {
       this.tracked && (left.origins.replaced || (Array.isArray(left.value) && left.value.length === 0))
         ? { ...node, origins: { ...node.origins, replaced: true } }
         : node;
-    if (rule.descriptor.kind === "assignments" && (Array.isArray(left.value) || Array.isArray(right.value))) {
-      const { syntax } = rule.descriptor;
-      const project = (node: ValueWithOrigins<Source>) => {
-        if (!Array.isArray(node.value)) return isPlainRecord(node.value) ? node : undefined;
-        const { normalized, invalid } = normalizeAssignmentList(node.value, node.origins, syntax);
-        return invalid.length === 0 ? normalized : undefined;
-      };
-      const base = project(left);
-      const overlay = project(right);
-      if (base && overlay) return this.merge(carryReplacement(base), overlay, path);
+    if (rule.descriptor.kind === "assignments") {
+      const assignment = assignmentOperands(left, right, { syntax: rule.descriptor.syntax, path });
+      if (assignment?.kind === "inherit") return this.materialize(carryReplacement(assignment.node));
+      if (assignment !== undefined) {
+        const { lower, higher } = assignment;
+        if (!this.tracked && (lower.origins.unkeyed || higher.origins.unkeyed)) {
+          const malformed = [...(lower.origins.unkeyed ?? []), ...(higher.origins.unkeyed ?? [])];
+          return this.materialize({ value: malformed.flatMap((list) => list.value), origins: right.origins });
+        }
+        return this.merge(carryReplacement(lower), higher, path);
+      }
     }
     if (rule.descriptor.kind === "keyed") {
       const project = (node: ValueWithOrigins<Source>) => {
@@ -230,10 +231,20 @@ class OverlayMerge<Source> {
         delete result[String(key)];
       }
     }
-    return this.result(carryReplacement(right), result, children);
+    const merged = this.result(carryReplacement(right), result, children);
+    const lower = left.origins.unkeyed;
+    const higher = right.origins.unkeyed;
+    if (lower === undefined) return merged;
+    const unkeyed = higher === undefined ? lower : [...lower, ...higher];
+    return { value: result, origins: { ...merged.origins, unkeyed } };
   }
 }
 
+/**
+ * A surviving malformed assignment list is for validation only. It can retain
+ * stale entries, omit other contributions and lose original indexes. Use
+ * mergeValuesWithOrigins for the winning names and their source diagnostics.
+ */
 export const mergeValues = (
   root: Schema.Top,
   left: unknown,
@@ -257,10 +268,10 @@ export const mergeValuesWithOrigins = <Source>(
 ): ValueWithOrigins<Source> => {
   const merger = new OverlayMerge<Source>(root, true);
   const result = merger.merge(merger.materialize(left), right, []);
-  return { ...result, value: result.value === ABSENT ? undefined : result.value };
+  return result.value === ABSENT ? { ...result, value: undefined } : result;
 };
 
-/** Fold Landofile fragments from lowest to highest precedence; validation belongs to the caller. */
+/** Fold low to high. As in mergeValues, malformed lists are for validation, not effective values. */
 export const mergeLandofiles = (layers: ReadonlyArray<Record<string, unknown>>): Record<string, unknown> =>
   layers.reduce<Record<string, unknown>>((left, right) => {
     const merged = mergeValues(LandofileShape, left, right);

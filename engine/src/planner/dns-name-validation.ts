@@ -1,5 +1,4 @@
 import {
-  ConfigLintRule,
   type LandofileShape,
   type ServiceConfig,
   type ValidationIssuePath,
@@ -124,7 +123,7 @@ export const dnsNameIssues = (input: {
     if (internal !== undefined && internal.length > 253)
       issues.push({
         path: ["services", name],
-        rule: ConfigLintRule.LandofileDnsName,
+        rule: "landofile.dns-name",
         reason: invalidServiceDnsNameReason,
         message: `Service key ${JSON.stringify(name)} makes its internal DNS name exceed 253 characters.`,
         suggestion:
@@ -144,7 +143,7 @@ export const dnsNameIssues = (input: {
     if (claim.authored && !claim.name.includes(".") && /^lando-.*--/iu.test(claim.name)) {
       issues.push({
         path: claim.path,
-        rule: ConfigLintRule.LandofileDnsName,
+        rule: "landofile.dns-name",
         message: `DNS name ${claim.name} uses the lando-<app>--<service> shape reserved for Lando's container names.`,
         suggestion:
           "Rename this service or DNS alias to a name that does not start with lando- and contain --.",
@@ -160,7 +159,7 @@ export const dnsNameIssues = (input: {
         dnsCollisionSites.add(site);
         issues.push({
           path: claim.path,
-          rule: ConfigLintRule.LandofileDnsName,
+          rule: "landofile.dns-name",
           message: `DNS name ${claim.name} is already claimed by service ${other} on network ${claim.network}.`,
           suggestion:
             "Rename one of the services or its DNS aliases so each name identifies one service on this network.",
@@ -177,7 +176,7 @@ export const dnsNameIssues = (input: {
       else
         issues.push({
           path: ["services", name],
-          rule: ConfigLintRule.LandofileDnsName,
+          rule: "landofile.dns-name",
           message: `Services ${other} and ${name} would share the container name ${containerName}.`,
           suggestion: "Rename one of the services.",
         });

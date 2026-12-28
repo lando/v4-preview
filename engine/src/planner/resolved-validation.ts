@@ -3,7 +3,6 @@ import { type NormalizedRoute, normalizeRoute } from "@lando/landofile/route-nor
 import { getLandofileValueSource, pathHasPrefix } from "@lando/landofile/validation";
 import type { ConfigExpressionError } from "@lando/sdk/errors";
 import {
-  ConfigLintRule,
   type ConfigLintRuleId,
   DomainName,
   HostAliasName,
@@ -27,7 +26,7 @@ import { httpsAlternative, httpsRouteCoverageGap } from "./route-coverage.ts";
 export type PlannerIssue = ValidationIssue & { readonly rule: ConfigLintRuleId };
 
 export const expressionPlannerIssue = (error: ConfigExpressionError): PlannerIssue => ({
-  rule: ConfigLintRule.LandofileExpression,
+  rule: "landofile.expression",
   path: error.path,
   message: error.message,
   suggestion: error.remediation,
@@ -58,7 +57,7 @@ export const validateResolvedLandofile = (input: {
   const { landofile, blocked } = input;
   const issues: PlannerIssue[] = [];
   const networkIssue = (path: ValidationIssuePath, message: string, suggestion: string) => {
-    if (!isBlocked(path)) issues.push({ path, rule: ConfigLintRule.LandofileNetwork, message, suggestion });
+    if (!isBlocked(path)) issues.push({ path, rule: "landofile.network", message, suggestion });
   };
   const routes = new Map<string, ReadonlyArray<NormalizedRoute> | undefined>();
   const isLoadBlocked = (path: ValidationIssuePath) => pathIsBlocked(input.loadBlocked, path);
@@ -81,7 +80,7 @@ export const validateResolvedLandofile = (input: {
     if (gap === undefined) return undefined;
     return {
       path: hostnamePath,
-      rule: ConfigLintRule.LandofileRoute,
+      rule: "landofile.route",
       message: gap.message,
       suggestion: `${httpsAlternative(gap)}, or keep this pattern ${shorthand ? "in the object form " : ""}with scheme: http.`,
     };
@@ -102,14 +101,14 @@ export const validateResolvedLandofile = (input: {
       // A blocked value still holds expression text; report only the fields that were evaluated.
       if (Result.isFailure(result)) {
         for (const issue of result.failure)
-          if (!isBlocked(issue.path)) issues.push({ ...issue, rule: ConfigLintRule.LandofileRoute });
+          if (!isBlocked(issue.path)) issues.push({ ...issue, rule: "landofile.route" });
       } else if (coverage === undefined && !isBlocked(path)) normalized.push(result.success);
     }
     return normalized;
   };
   for (const { path, message, suggestion } of secretDefinitionIssues(landofile.secrets))
     if (!isBlocked(path) && !isDeferredAncestor(path))
-      issues.push({ rule: ConfigLintRule.LandofileSecret, path, message, suggestion });
+      issues.push({ rule: "landofile.secret", path, message, suggestion });
   const nativeSlug = input.nativeSlug ?? input.appSlug;
   const bridgeName = nativeSlug === undefined ? undefined : appNetworkName(nativeSlug);
   for (const [key, network] of Object.entries(landofile.networks ?? {})) {
@@ -209,7 +208,7 @@ export const validateResolvedLandofile = (input: {
       if (!Schema.is(HostAliasName)(hostname))
         issues.push({
           path,
-          rule: ConfigLintRule.LandofileHostname,
+          rule: "landofile.hostname",
           message: `Invalid host alias ${JSON.stringify(hostname)}.`,
           suggestion:
             "Use labels of at most 63 letters, digits, hyphens, or underscores, with no leading or trailing hyphen and at most 253 characters total; omit wildcards, schemes, ports, paths, whitespace, and trailing dots.",
@@ -236,7 +235,7 @@ export const validateResolvedLandofile = (input: {
       if (Result.isFailure(Schema.decodeUnknownResult(DomainName)(hostname))) {
         issues.push({
           path,
-          rule: ConfigLintRule.LandofileHostname,
+          rule: "landofile.hostname",
           message: `Invalid hostname ${JSON.stringify(hostname)}.`,
           suggestion:
             "Use a DNS hostname with letters, digits, and hyphens in each label, such as app.lndo.site; do not include a scheme, port, path, or wildcard.",

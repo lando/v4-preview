@@ -193,6 +193,20 @@ describe("scanRootOwnership", () => {
       scanRootOwnership({ paths, uid: 0, gid: 0 }).pipe(Effect.provideService(FileSystem, fs.service)),
     );
 
-    expect(result).toEqual({ rootOwned: [], incomplete: [] });
+    expect(result.rootOwned).toEqual([]);
+    expect(result.incomplete).toEqual([]);
+  });
+
+  test("descends into plugin-state to report root-owned plugin state directories", async () => {
+    const fs = fakeFileSystem({
+      ...baseTree,
+      [data]: { uid: 1000, children: ["plugins", "plugin-state", "runtime", "setup"] },
+      [`${data}/plugin-state`]: { uid: 1000, children: ["@lando"] },
+      [`${data}/plugin-state/@lando`]: { uid: 0, children: [] },
+    });
+
+    const result = await scan(fs);
+
+    expect(result.rootOwned.map((entry) => entry.path)).toContain(`${data}/plugin-state/@lando`);
   });
 });

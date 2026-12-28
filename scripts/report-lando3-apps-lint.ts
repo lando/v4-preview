@@ -11,7 +11,6 @@ import {
   mergeLandofiles,
 } from "@lando/sdk/landofile";
 import {
-  ConfigLintRule,
   type ConfigLintViolation,
   type ConfigTranslateOutput,
   LandofileAuthoringFragment,
@@ -24,11 +23,11 @@ import "../core/src/runtime/bundled-plugins.ts";
 function missingCandidateFile(issue: ConfigLintViolation, candidate: { root: string; effective: unknown }) {
   // Node inference has no structured omission reason in the lint result.
   if (
-    issue.rule === ConfigLintRule.LandofileService &&
+    issue.rule === "landofile.service" &&
     issue.message === "Node inference found neither .nvmrc nor package.json."
   )
     return true;
-  if (issue.rule !== ConfigLintRule.LandofileLoad) return false;
+  if (issue.rule !== "landofile.load") return false;
   if (issue.reason === "LandofileIncludeError") {
     const entry = valueAt(candidate.effective, issue.path);
     const source = typeof entry === "string" ? entry : valueAt(entry, ["source"]);

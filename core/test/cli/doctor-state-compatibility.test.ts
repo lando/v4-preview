@@ -7,7 +7,7 @@ import { Effect, Layer } from "effect";
 import { stateCompatibilityDoctor } from "../../src/cli/commands/doctor-state-compatibility";
 
 const providerId = ProviderId.make("test");
-const path = AbsolutePath.make("/data/plugins/@lando/provider-test/applied-plans/app.json");
+const path = AbsolutePath.make("/data/plugin-state/@lando/provider-test/applied-plans/app.json");
 
 const run = (
   registry: ReturnType<typeof makeTestRuntimeProviderRegistry>,

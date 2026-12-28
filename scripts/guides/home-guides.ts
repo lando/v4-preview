@@ -130,7 +130,10 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "cli-config-translate",
     guide: "docs/guides/landofile/config-translate.mdx",
-    sources: ["core/src/cli/commands/app-config-translate.ts"],
+    sources: [
+      "core/src/cli/commands/app-config-translate.ts",
+      "plugins/lando3/src/established-assignments.ts",
+    ],
   },
   {
     feature: "cli-confirmation",
@@ -168,6 +171,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/templates/consent-receipts.ts",
       "core/src/cli/templates/existing-project.ts",
       "core/src/cli/templates/lando-authority.ts",
+      "core/src/cli/templates/lando-offline-authority.ts",
       "core/src/cli/templates/lando-part.ts",
       "core/src/cli/templates/lando-candidate.ts",
       "core/src/cli/templates/lando-recipe.ts",
@@ -802,6 +806,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/commands/plugin-build.ts",
       "core/src/cli/commands/plugin-publish.ts",
       "core/src/cli/commands/plugin-test.ts",
+      "core/src/cli/plugin-command-state.ts",
       "core/src/cli/plugin-invocation-consent.ts",
       "core/src/cli/run-output-machine.ts",
       "core/src/cli/run-output.ts",
@@ -826,6 +831,18 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/plugins/authoring-kit/source.ts",
       "core/src/plugins/authoring-kit/tarball.ts",
       "engine/src/operations/plugin-scaffold.ts",
+      "sdk/src/schema/plugin-state-lock.ts",
+      "sdk/src/services/plugin-state.ts",
+      "state-store/src/plugin.ts",
+    ],
+  },
+  {
+    feature: "plugin-link",
+    guide: "docs/guides/plugins/link-local-plugin.mdx",
+    sources: [
+      "core/src/cli/commands/plugin-link.ts",
+      "core/src/cli/commands/plugin-unlink.ts",
+      "engine/src/operations/plugin-link.ts",
     ],
   },
   {

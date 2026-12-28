@@ -1,6 +1,6 @@
 import type { ExpressionNode, ExpressionTemplate } from "@lando/sdk/expressions";
-import { landofilePolicyPath } from "@lando/sdk/landofile";
-import type { ParsedPendingSite } from "@lando/sdk/schema";
+import { classifyAssignmentEntry, landofilePolicyPath, resolveLayerMergeRule } from "@lando/sdk/landofile";
+import { LandofileShape, type ParsedPendingSite } from "@lando/sdk/schema";
 import { Predicate } from "effect";
 import type { EnvironmentRecorder } from "./environment-dependencies.ts";
 import type { LandofileLoadPolicy, LandofileLoadSource } from "./load-expression-file.ts";
@@ -13,6 +13,8 @@ export interface ResolveLandofileLoadExpressionsOptions {
   readonly pathPrefix?: readonly (string | number)[];
   readonly document?: unknown;
   readonly recorder?: LoadFailureRecorder | undefined;
+  /** Composition validates unkeyable assignment entries only if they survive. */
+  readonly deferUnkeyableAssignmentExpressions?: boolean | undefined;
   /** Records static env members for every parsed expression site (deferred included). */
   readonly environmentRecorder?: EnvironmentRecorder | undefined;
   readonly value: unknown;
@@ -20,6 +22,14 @@ export interface ResolveLandofileLoadExpressionsOptions {
   readonly policy: LandofileLoadPolicy;
   readonly pendingSites?: ParsedPendingSite[] | undefined;
 }
+
+export const assignmentAt = (value: unknown, authored: readonly (string | number)[]) => {
+  if (typeof authored.at(-1) !== "number") return undefined;
+  const path = landofilePolicyPath(authored);
+  const { descriptor } = resolveLayerMergeRule(LandofileShape, path.slice(0, -1));
+  if (descriptor.kind === "assignments")
+    return { syntax: descriptor.syntax, entry: classifyAssignmentEntry(value, descriptor.syntax) };
+};
 
 export const acceptsImport = (path: readonly (string | number)[]): boolean => {
   const site = landofilePolicyPath(path);

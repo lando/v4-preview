@@ -1,5 +1,4 @@
 import { inspectToolingTask } from "@lando/landofile/tooling-normalize";
-import { ConfigLintRule } from "@lando/sdk/schema";
 import { Result } from "effect";
 import { staticToolingLauncher } from "../tooling/launchers.ts";
 import type { ResolvedLandofile } from "./event-set.ts";
@@ -30,7 +29,7 @@ export const toolingDeclarationIssues = (resolution: ResolvedLandofile): readonl
       const source = toolingIssueSource(provenance, name, issue.path);
       return {
         ...issue,
-        rule: ConfigLintRule.LandofileTooling,
+        rule: "landofile.tooling",
         path: ["tooling", name, ...issue.path],
         ...(source === undefined ? {} : { source }),
         ...(issue.related === undefined

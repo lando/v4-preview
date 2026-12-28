@@ -1,11 +1,10 @@
 import { basename, join } from "node:path";
-import {
-  type AppPlanBase,
-  ConfigLintRule,
-  type ConfigLintViolation,
-  type EnvironmentValue,
-  type LandoCommandWarning,
-  type ServiceName,
+import type {
+  AppPlanBase,
+  ConfigLintViolation,
+  EnvironmentValue,
+  LandoCommandWarning,
+  ServiceName,
 } from "@lando/sdk/schema";
 import type { FileStat, FileSystem } from "@lando/sdk/services";
 import { type Context, Effect, Result } from "effect";
@@ -293,7 +292,7 @@ export const selectPhpunitEnvLintViolations = (
   declaration: PhpunitEnvDeclaration,
 ): ReadonlyArray<ConfigLintViolation> =>
   selectPhpunitEnvShadows(plan, declaration).map((shadow) => ({
-    rule: ConfigLintRule.ServicePhpunitEnv,
+    rule: "service.phpunit-env",
     severity: "warning",
     path: ["services", shadow.service, "environment", shadow.name],
     message: shadow.message,

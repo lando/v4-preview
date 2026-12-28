@@ -4,14 +4,13 @@ import type { LandofileProvenance } from "@lando/landofile/provenance";
 import { normalizeToolingTask } from "@lando/landofile/tooling-normalize";
 import { getLandofileValueSource, landofileValidationError, pathsOverlap } from "@lando/landofile/validation";
 import { type ExpressionTemplate, parseLandofileValueEither } from "@lando/sdk/expressions";
-import {
-  ConfigLintRule,
-  type ConfigLintRuleId,
-  type EventStep,
-  type HostEvents,
-  type LandofileShape,
-  type ValidationIssue,
-  type ValidationIssuePath,
+import type {
+  ConfigLintRuleId,
+  EventStep,
+  HostEvents,
+  LandofileShape,
+  ValidationIssue,
+  ValidationIssuePath,
 } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import {
@@ -27,6 +26,8 @@ import { pathIsBlocked } from "./landofile-scopes.ts";
 import type { PlannerIssue } from "./resolved-validation.ts";
 import { enabledToolingEntries } from "./tooling-composition.ts";
 import { type EffectiveToolingResolution, toolingIssueSource } from "./tooling-provenance.ts";
+
+const RULE = "landofile.host-shell";
 
 /** An authored expression site; only `{{ ... }}` interpolations change command text at invocation. */
 export interface HostShellSite {
@@ -130,7 +131,7 @@ const findings = (
   bunShellDialectIssues(command.command)
     .filter(keep)
     .map((dialect) => ({
-      rule: ConfigLintRule.LandofileHostShell,
+      rule: RULE,
       path: [...command.path],
       message: describeBunShellIssue(dialect),
       suggestion: dialect.suggestion,
@@ -217,7 +218,7 @@ const hostEventExpressionIssues = (
       if (Result.isFailure(parsed))
         return [
           {
-            rule: ConfigLintRule.UnsupportedExpression,
+            rule: "unsupported-expression",
             path,
             message: parsed.failure.message,
             suggestion: parsed.failure.remediation,
@@ -232,7 +233,7 @@ const hostEventExpressionIssues = (
         parameter.operator === "plain" ? `{{ env.${name} }}` : `{{ default(env.${name}, 'fallback') }}`;
       return [
         {
-          rule: ConfigLintRule.UnsupportedExpression,
+          rule: "unsupported-expression",
           path,
           message: `Lando does not expand \${${name}${parameter.operator === "plain" ? "" : "..."}} in hostEvents.`,
           suggestion: `Write $${name} for ${shell} to read it when the step runs, or ${hostValue} for your host's value when Lando plans the app.`,
@@ -261,7 +262,7 @@ const hostEventUrlIssues = (
         if (Result.isFailure(parsed)) return [];
         const refusal = routeUrlSiteError(parsed.success, { file: "config.yml", layer: "config-file", path });
         return (refusal?.issues ?? []).map((issue) => ({
-          rule: ConfigLintRule.UnsupportedExpression,
+          rule: "unsupported-expression" as const,
           path: issue.path,
           message: issue.message,
           ...(issue.suggestion === undefined ? {} : { suggestion: issue.suggestion }),

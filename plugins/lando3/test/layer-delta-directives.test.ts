@@ -85,19 +85,49 @@ test("legacy assignment replacements drop names omitted from the desired prefix"
   expect(mergeLandofiles(layers.map(({ fragment }) => fragment))).toEqual(second);
 });
 
+const unkeyableEnvironment = ["A=1", "{{ env.NAME }}"];
+
+test.each([
+  {
+    direction: "an unkeyable list with a map",
+    lower: unkeyableEnvironment,
+    higher: { A: "1", B: "2" },
+  },
+  {
+    direction: "a map with an unkeyable list",
+    lower: { A: "0", OLD: "removed" },
+    higher: unkeyableEnvironment,
+  },
+])("decoded replay replaces $direction", ({ lower, higher }) => {
+  const prefixes = [
+    { layer: "dist" as const, sourceIds: [], desired: { services: { web: { environment: lower } } } },
+    { layer: "local" as const, sourceIds: [], desired: { services: { web: { environment: higher } } } },
+  ];
+  const layers = Effect.runSync(replayDecodedDeltas(prefixes, planLayerDeltas(prefixes).emitted));
+  let effective = {};
+  for (const [index, layer] of layers.entries()) {
+    const decoded = Effect.runSync(decodeLandofileAuthoringLayer(layer.layer, layer.fragment, effective));
+    effective = mergeLandofiles([effective, decoded]);
+    expect<unknown>(effective).toEqual(prefixes[index]?.desired);
+  }
+});
+
 test("three decoded prefixes preserve an existing assignment list and remove obsolete names", () => {
-  const first = { services: { web: { environment: ["OLD=1", "KEEP=2"] } } };
+  const first = { services: { web: { environment: ["OLD=1", "KEEP=2"], labels: ["role=web"] } } };
   const prefixes = [
     { layer: "dist" as const, sourceIds: [], existing: first, desired: first },
     {
       layer: "canonical" as const,
       sourceIds: [],
-      desired: { services: { web: { environment: { KEEP: "2", NEW: "3" } } } },
+      desired: { services: { web: { environment: { KEEP: "2", NEW: "3" }, labels: { role: "web" } } } },
     },
     { layer: "local" as const, sourceIds: [], desired: { services: { web: { environment: ["NEW=4"] } } } },
   ];
   const layers = Effect.runSync(replayDecodedDeltas(prefixes, planLayerDeltas(prefixes).emitted));
   expect(layers[0]?.fragment).toEqual(first);
+  expect(layers[1]?.fragment).toEqual({
+    services: { web: { environment: { OLD: reset(), NEW: "3" }, labels: {} } },
+  });
   let effective = {};
   for (const [index, layer] of layers.entries()) {
     const decoded = Effect.runSync(decodeLandofileAuthoringLayer(layer.layer, layer.fragment, effective));

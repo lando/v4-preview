@@ -1,15 +1,30 @@
 import { Schema } from "effect";
-import { openDockerHubRegistry } from "./docker-hub-registry.ts";
 import { type TomcatMajor, TomcatUpdateError, sha256 } from "./tomcat-config.ts";
 
 export type TomcatFetch = (url: string, init?: RequestInit) => Promise<Response>;
-const asConfig = Schema.decodeUnknownOption(
-  Schema.Struct({
-    os: Schema.Literal("linux"),
-    architecture: Schema.String,
-    config: Schema.Struct({ Env: Schema.Array(Schema.String) }),
-  }),
-);
+const Digest = Schema.String.pipe(Schema.check(Schema.isPattern(/^sha256:[a-f0-9]{64}$/u)));
+const Descriptor = Schema.Struct({
+  digest: Digest,
+  platform: Schema.optionalKey(Schema.Struct({ os: Schema.String, architecture: Schema.String })),
+});
+const Index = Schema.Struct({
+  schemaVersion: Schema.Literal(2),
+  mediaType: Schema.Literals([
+    "application/vnd.oci.image.index.v1+json",
+    "application/vnd.docker.distribution.manifest.list.v2+json",
+  ]),
+  manifests: Schema.Array(Descriptor),
+});
+const Manifest = Schema.Struct({
+  schemaVersion: Schema.Literal(2),
+  config: Schema.Struct({ digest: Digest }),
+});
+const Config = Schema.Struct({
+  os: Schema.Literal("linux"),
+  architecture: Schema.String,
+  config: Schema.Struct({ Env: Schema.Array(Schema.String) }),
+});
+const Token = Schema.Struct({ token: Schema.NonEmptyString });
 const Reference = Schema.Struct({
   object: Schema.Struct({
     sha: Schema.String.pipe(Schema.check(Schema.isPattern(/^[a-f0-9]{40}$/u))),
@@ -17,6 +32,8 @@ const Reference = Schema.Struct({
   }),
 });
 const Tag = Schema.Struct({ tag: Schema.String, object: Reference.fields.object });
+const accept =
+  "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json";
 const assertNever = (value: never): never => {
   throw new TomcatUpdateError(`Unexpected Apache reference type: ${String(value)}`);
 };
@@ -30,15 +47,64 @@ export const readTomcatResponse = async (response: Response, label: string): Pro
 };
 
 export const resolveTomcatImage = async (major: TomcatMajor, request: TomcatFetch) => {
-  const registry = await openDockerHubRegistry(
-    { repository: "library/tomcat", label: `Tomcat ${major}`, Error: TomcatUpdateError },
-    request,
+  const tokenResponse = await request(
+    "https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/tomcat:pull",
   );
-  const index = await registry.readImageIndex(`${major}-jre21`);
+  const { token } = Schema.decodeUnknownSync(Token)(
+    JSON.parse(await readTomcatResponse(tokenResponse, "Docker public authentication")),
+  );
+  const registry = async (path: string, expected?: string) => {
+    let response = await request(`https://registry-1.docker.io/v2/library/tomcat/${path}`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: accept },
+    });
+    if (response.status === 307 && path.startsWith("blobs/")) {
+      const location = response.headers.get("location");
+      const target = location === null ? null : URL.parse(location);
+      // Docker moves blob storage between CDNs, so any host may serve the blob: it gets no credential,
+      // and the body must still match the digest the registry named.
+      if (
+        target === null ||
+        target.protocol !== "https:" ||
+        target.port !== "" ||
+        target.username !== "" ||
+        target.password !== ""
+      ) {
+        const destination =
+          target === null ? "a missing or invalid location" : `${target.protocol}//${target.host}`;
+        throw new TomcatUpdateError(`Tomcat ${major}: unsafe registry blob redirect to ${destination}`);
+      }
+      // Docker's signed storage URL authorizes itself; the registry pull token must never leave its origin.
+      response = await request(target.href);
+    }
+    const body = await readTomcatResponse(response, `Tomcat ${major} registry object`);
+    const digest = `sha256:${sha256(body)}`;
+    const header = response.headers.get("docker-content-digest");
+    if (
+      (expected !== undefined && digest !== expected) ||
+      (header !== null && header !== digest) ||
+      (path.startsWith("manifests/") && header === null)
+    ) {
+      throw new TomcatUpdateError(`Tomcat ${major}: registry digest/body mismatch`);
+    }
+    return { body, digest };
+  };
+  const index = await registry(`manifests/${major}-jre21`);
+  const parsed = Schema.decodeUnknownSync(Index)(JSON.parse(index.body));
   const environments = [];
-  for (const { architecture, digest } of index.children) {
-    const config = await registry.readImageConfig(digest, asConfig);
-    if (config.architecture !== architecture)
+  for (const arch of ["amd64", "arm64"] as const) {
+    const children = parsed.manifests.filter(
+      ({ platform }) => platform?.os === "linux" && platform.architecture === arch,
+    );
+    const child = children[0];
+    if (children.length !== 1 || child === undefined)
+      throw new TomcatUpdateError(`Tomcat ${major}: requires exactly one linux/${arch} image`);
+    const manifest = Schema.decodeUnknownSync(Manifest)(
+      JSON.parse((await registry(`manifests/${child.digest}`, child.digest)).body),
+    );
+    const config = Schema.decodeUnknownSync(Config)(
+      JSON.parse((await registry(`blobs/${manifest.config.digest}`, manifest.config.digest)).body),
+    );
+    if (config.architecture !== arch)
       throw new TomcatUpdateError(`Tomcat ${major}: child architecture mismatch`);
     const env = (key: string) => {
       const values = config.config.Env.filter((entry) => entry.startsWith(`${key}=`));
@@ -61,7 +127,7 @@ export const resolveTomcatImage = async (major: TomcatMajor, request: TomcatFetc
   ) {
     throw new TomcatUpdateError(`Tomcat ${major}: platform version/distribution mismatch`);
   }
-  const exact = await registry.readImageIndex(`${first.version}-jre21`);
+  const exact = await registry(`manifests/${first.version}-jre21`);
   if (exact.digest !== index.digest)
     throw new TomcatUpdateError(`Tomcat ${major}: exact version tag does not match moving index`);
   return { version: first.version, indexDigest: index.digest };

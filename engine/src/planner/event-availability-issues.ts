@@ -1,4 +1,3 @@
-import { ConfigLintRule } from "@lando/sdk/schema";
 import {
   CONTAINER_UNAVAILABLE_EVENTS,
   containerCmdStepService,
@@ -24,7 +23,7 @@ export const eventContainerAvailabilityIssues = (
       return [
         {
           ...attributePlannerIssue(resolution.provenance, {
-            rule: ConfigLintRule.LandofileEvent,
+            rule: "landofile.event",
             reason: "container-step-unavailable",
             path,
             message: `events.${event}[${index}] ${advice.message}`,

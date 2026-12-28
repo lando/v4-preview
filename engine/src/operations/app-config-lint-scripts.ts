@@ -4,7 +4,7 @@ import {
   bunShellFrontMatterCoordinates,
 } from "@lando/landofile/bun-sh-discovery";
 import { projectHostScript } from "@lando/landofile/project-host-inventory";
-import { ConfigLintRule, type ConfigLintViolation, type LoadScopedLandofile } from "@lando/sdk/schema";
+import type { ConfigLintViolation, LoadScopedLandofile } from "@lando/sdk/schema";
 import { FileSystem } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 import { aliasRegistrationFindings } from "../commands/alias-registration.ts";
@@ -23,7 +23,7 @@ export const lintBunShellScripts = Effect.fn("AppOperation.configLintScripts")(f
   const fileSystem = yield* Effect.serviceOption(FileSystem);
   const findings: ConfigLintViolation[] = inspection.problems.map(
     ({ file, path, reason, message, suggestion, line, column, duplicateKey }) => ({
-      rule: ConfigLintRule.ScriptFrontMatter,
+      rule: "script.front-matter",
       ...(reason === undefined ? {} : { reason }),
       severity: "error",
       path,
@@ -45,7 +45,7 @@ export const lintBunShellScripts = Effect.fn("AppOperation.configLintScripts")(f
     ).pipe(Effect.result);
     if (read._tag === "Failure") {
       findings.push({
-        rule: ConfigLintRule.ScriptFrontMatter,
+        rule: "script.front-matter",
         severity: "error",
         path: [],
         source: { layer: "script", file: script.path, path: [] },
@@ -56,7 +56,7 @@ export const lintBunShellScripts = Effect.fn("AppOperation.configLintScripts")(f
     }
     if (script.service !== ":host")
       findings.push({
-        rule: ConfigLintRule.ScriptFrontMatter,
+        rule: "script.front-matter",
         severity: "error",
         path: ["service"],
         source: { layer: "script", file: script.path, path: ["service"] },
@@ -72,7 +72,7 @@ export const lintBunShellScripts = Effect.fn("AppOperation.configLintScripts")(f
     const issue = bunShellScriptIssue(read.success);
     if (issue !== undefined)
       findings.push({
-        rule: ConfigLintRule.ScriptHostShell,
+        rule: "script.host-shell",
         severity: "error",
         path: [],
         source: { layer: "script", file: script.path, path: [] },
@@ -103,7 +103,7 @@ export const lintBunShellScripts = Effect.fn("AppOperation.configLintScripts")(f
     if (file === undefined) continue;
     const error = aliasRegistrationError(finding);
     findings.push({
-      rule: ConfigLintRule.ScriptFrontMatter,
+      rule: "script.front-matter",
       reason: finding.reason,
       severity: "error",
       path: [],
@@ -115,7 +115,7 @@ export const lintBunShellScripts = Effect.fn("AppOperation.configLintScripts")(f
   for (const file of inspection.discoveredPaths) {
     const { kind, path, source } = projectHostScript(file);
     findings.push({
-      rule: ConfigLintRule.LandofileHostAccess,
+      rule: "landofile.host-access",
       reason: kind,
       severity: "info",
       path,

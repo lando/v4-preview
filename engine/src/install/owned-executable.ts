@@ -17,13 +17,9 @@ import { Effect, Result, Schema } from "effect";
 
 import { writeFileAtomicViaRename } from "../cache/atomic";
 import {
-  type ExecutableIdentity,
   type InstallRecord,
-  type PendingInstallCandidate,
   decodeInstallRecord,
   installRecordOwnsDestination,
-  matchesExecutableIdentity,
-  matchesInstallCandidate,
   withInstallRecordLock,
 } from "./record";
 
@@ -96,13 +92,13 @@ export interface ResolveOwnedExecutableOptions {
 }
 
 const readRecord = (recordFile: string): Result.Result<InstallRecord, InstallOwnershipError> => {
+  const recordStat = lstatSync(recordFile, { throwIfNoEntry: false });
+  if (recordStat === undefined)
+    return Result.fail(refuse("no-record", recordFile, "Lando 4 has no install record."));
+  if (!recordStat.isFile() || recordStat.isSymbolicLink() || recordStat.isDirectory())
+    return Result.fail(refuse("record-invalid", recordFile, "Install record must be a regular file."));
   let json: string;
   try {
-    const stat = lstatSync(recordFile, { throwIfNoEntry: false });
-    if (stat === undefined)
-      return Result.fail(refuse("no-record", recordFile, "Lando 4 has no install record."));
-    if (!stat.isFile())
-      return Result.fail(refuse("record-invalid", recordFile, "Install record must be a regular file."));
     json = readFileSync(recordFile, "utf8");
   } catch {
     return Result.fail(refuse("record-unreadable", recordFile, "Cannot read the install record."));
@@ -113,10 +109,9 @@ const readRecord = (recordFile: string): Result.Result<InstallRecord, InstallOwn
     : Result.succeed(decoded.success);
 };
 
-const hashFile = (path: string): Result.Result<ExecutableIdentity, "unreadable"> => {
+const hashFile = (path: string): Result.Result<string, "unreadable"> => {
   try {
-    const bytes = readFileSync(path);
-    return Result.succeed({ sha256: sha256Hex(bytes), size: bytes.byteLength });
+    return Result.succeed(sha256Hex(readFileSync(path)));
   } catch {
     return Result.fail("unreadable");
   }
@@ -154,7 +149,7 @@ const inspect = (
     return Result.fail(
       refuse("destination-unreadable", recordFile, `${destination} no longer exists.`, destination),
     );
-  const digest = stat.isFile() ? hashFile(destination) : Result.succeed({ sha256: "", size: stat.size });
+  const digest = stat.isFile() && !stat.isSymbolicLink() ? hashFile(destination) : Result.succeed("");
   if (Result.isFailure(digest))
     return Result.fail(
       refuse("destination-unreadable", recordFile, `Cannot read ${destination}.`, destination),
@@ -168,7 +163,7 @@ const inspect = (
       isDirectory: stat.isDirectory(),
       size: stat.size,
     },
-    digest.success.sha256,
+    digest.success,
   );
   if (!ownership.owned) {
     return Result.fail(
@@ -183,7 +178,7 @@ const inspect = (
   return Result.succeed({
     path: destination,
     record: record.success,
-    sha256: digest.success.sha256,
+    sha256: digest.success,
     size: stat.size,
   });
 };
@@ -202,121 +197,62 @@ export const resolveOwnedExecutable = (
     return Result.isFailure(verdict) ? Effect.fail(verdict.failure) : Effect.succeed(verdict.success);
   });
 
-type InstallReplacement = {
+export interface RefreshInstallRecordOptions {
   readonly recordFile: string;
-  readonly destination: string;
-  readonly candidate: PendingInstallCandidate;
-};
+  readonly record: InstallRecord;
+  readonly sha256: string;
+  readonly size: number;
+  readonly releaseVersion: string;
+}
 
-const rewriteInstallRecord = (
-  { recordFile, destination }: InstallReplacement,
-  operation: string,
-  next: (current: InstallRecord) => Result.Result<InstallRecord | undefined, InstallOwnershipError>,
+/**
+ * Re-point the record at the bytes now on disk. Without this an update leaves
+ * the record describing the binary it just replaced, and the next update or
+ * uninstall refuses to touch the copy Lando itself installed. The rewrite holds
+ * the record's lock and keeps the shell profiles the record lists by then, so a
+ * setup that recorded one since `options.record` was read keeps it.
+ */
+export const refreshInstallRecord = (
+  options: RefreshInstallRecordOptions,
 ): Effect.Effect<void, InstallOwnershipError> => {
   const write = Effect.suspend(() => {
-    const current = readRecord(recordFile);
-    if (Result.isFailure(current)) return Effect.fail(current.failure);
-    if (resolve(current.success.data.executable.path) !== resolve(destination)) {
-      return Effect.fail(
-        refuse(
-          "path-mismatch",
-          recordFile,
-          `${destination} is not the executable recorded by Lando 4.`,
-          destination,
-        ),
-      );
-    }
-    const planned = next(current.success);
-    if (Result.isFailure(planned)) return Effect.fail(planned.failure);
-    const record = planned.success;
-    if (record === undefined) return Effect.void;
+    const current = readRecord(options.recordFile);
+    const data = options.record.data;
+    const next: InstallRecord = {
+      version: 1,
+      data: {
+        ...data,
+        executable: {
+          ...data.executable,
+          sha256: options.sha256,
+          size: options.size,
+          releaseVersion: options.releaseVersion,
+        },
+        shellProfiles: Result.isSuccess(current) ? current.success.data.shellProfiles : data.shellProfiles,
+      },
+    };
     return Effect.tryPromise({
       try: () =>
-        writeFileAtomicViaRename(recordFile, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 }),
+        writeFileAtomicViaRename(options.recordFile, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 }),
       catch: () =>
         refuse(
           "record-unreadable",
-          recordFile,
+          options.recordFile,
           "Cannot rewrite the install record for the installed executable.",
-          destination,
+          options.record.data.executable.path,
         ),
     });
   });
-  return withInstallRecordLock(recordFile, operation, write).pipe(
+  return withInstallRecordLock(options.recordFile, "refresh-install-record", write).pipe(
     mapFailures((cause: InstallOwnershipError | StateStoreError) =>
       cause instanceof InstallOwnershipError
         ? cause
         : refuse(
             "record-unreadable",
-            recordFile,
+            options.recordFile,
             "Cannot lock the install record to rewrite it.",
-            destination,
+            options.record.data.executable.path,
           ),
     ),
   );
 };
-
-const withoutPending = (record: InstallRecord, identity?: PendingInstallCandidate): InstallRecord => {
-  const { pending: _pending, ...executable } = record.data.executable;
-  return { ...record, data: { ...record.data, executable: { ...executable, ...identity } } };
-};
-
-export const recordPendingInstallCandidate = (
-  recordFile: string,
-  owned: OwnedExecutable,
-  candidate: PendingInstallCandidate,
-): Effect.Effect<InstallReplacement, InstallOwnershipError> => {
-  const replacement = { recordFile, destination: owned.path, candidate };
-  return rewriteInstallRecord(replacement, "record-pending-install-candidate", (current) => {
-    const executable = current.data.executable;
-    const pending = executable.pending;
-    // If the previous candidate landed, keep its ownership proof before replacing it.
-    const promoted = pending !== undefined && matchesExecutableIdentity(pending, owned) ? pending : undefined;
-    if (promoted === undefined && !matchesExecutableIdentity(executable, owned)) {
-      return Result.fail(
-        refuse("digest-mismatch", recordFile, "The install record changed before replacement.", owned.path),
-      );
-    }
-    return Result.succeed({
-      ...current,
-      data: { ...current.data, executable: { ...executable, ...promoted, pending: candidate } },
-    });
-  }).pipe(Effect.as(replacement));
-};
-
-export const clearPendingInstallCandidate = (
-  replacement: InstallReplacement,
-): Effect.Effect<void, InstallOwnershipError> =>
-  rewriteInstallRecord(replacement, "clear-pending-install-candidate", (current) => {
-    const executable = current.data.executable;
-    if (!matchesInstallCandidate(executable.pending, replacement.candidate)) return Result.succeed(undefined);
-    const onDisk = hashFile(executable.path);
-    // Keep pending unless the current entry alone proves ownership after rollback.
-    return Result.succeed(
-      Result.isSuccess(onDisk) && matchesExecutableIdentity(executable, onDisk.success)
-        ? withoutPending(current)
-        : undefined,
-    );
-  });
-
-export const refreshInstallRecord = (
-  replacement: InstallReplacement,
-  installed: ExecutableIdentity,
-): Effect.Effect<void, InstallOwnershipError> =>
-  rewriteInstallRecord(replacement, "refresh-install-record", (current) => {
-    const { candidate, destination, recordFile } = replacement;
-    if (
-      !matchesInstallCandidate(current.data.executable.pending, candidate) ||
-      !matchesExecutableIdentity(candidate, installed)
-    ) {
-      return Result.fail(
-        refuse(
-          "digest-mismatch",
-          recordFile,
-          `${destination} does not match the recorded update candidate.`,
-          destination,
-        ),
-      );
-    }
-    return Result.succeed(withoutPending(current, candidate));
-  });

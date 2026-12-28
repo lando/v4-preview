@@ -13,6 +13,7 @@ export {
 } from "../schema/landofile-directive-codec.ts";
 export type { LandofileDecodedOverlay, LandofileOverlayInput } from "../schema/landofile-overlay.ts";
 export type { ImportRefValue as ImportRef } from "../schema/landofile-reference.ts";
+export { classifyAssignmentEntry } from "./assignment-entry.ts";
 export { decodeLandofileAuthoringLayer } from "./authoring-layer-decode.ts";
 export { type SplitCommand, splitComposeCommand } from "./compose-command.ts";
 export {
@@ -83,6 +84,7 @@ export {
   routeFilterMatches,
 } from "./overlay-merge.ts";
 export {
+  type InvalidAssignmentList,
   type ValueOrigins,
   type ValueWithOrigins,
   valueOriginAt,

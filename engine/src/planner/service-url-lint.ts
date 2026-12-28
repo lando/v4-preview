@@ -1,7 +1,6 @@
 import type { NormalizedRoute } from "@lando/landofile/route-normalize";
 import { serviceUrlReads } from "@lando/sdk/landofile/execution-sites";
 import {
-  ConfigLintRule,
   type EndpointPlan,
   type ParsedPendingSite,
   isWildcardHostname,
@@ -46,7 +45,7 @@ export const serviceUrlLintIssues = (input: {
         suggestion: string,
       ) => [
         {
-          rule: ConfigLintRule.LandofileTooling,
+          rule: "landofile.tooling" as const,
           severity: reason === "routing-disabled" ? ("warning" as const) : ("error" as const),
           reason,
           path: site.path,

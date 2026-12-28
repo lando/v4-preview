@@ -30,12 +30,14 @@ test("replaces event steps when a local layer repeats a service", () => {
   const base = {
     events: {
       "post-start": [
-        { service: "appserver", cmd: "composer install" },
+        { service: "appserver", cmd: "composer install", env: ["LOWER=old"] },
         { service: "database", cmd: "seed" },
       ],
     },
   };
-  const local = { events: { "post-start": [{ service: "appserver", cmd: "echo local" }] } };
+  const local = {
+    events: { "post-start": [{ service: "appserver", cmd: "echo local", env: { UPPER: "new" } }] },
+  };
   // When a higher layer supplies its steps.
   const result: unknown = mergeLandofiles([base, local]);
   // Then only the local steps remain.

@@ -293,7 +293,7 @@ export const createConfigFingerprint = (
 ): Result.Result<string, ServiceLoweringError> =>
   Result.map(
     createConfigProjection(plan, service, labels),
-    (projection) => `v4:${sha256Hex(canonicalJson(projection))}`,
+    (projection) => `v5:${sha256Hex(canonicalJson(projection))}`,
   );
 
 const same = (left: unknown, right: unknown): boolean =>

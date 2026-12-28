@@ -20,7 +20,7 @@ const service = (body: string): SourceDocument =>
   document(`name: demo\nservices:\n  web:\n    type: compose\n${body}\n`);
 
 const shellWarnings = (source: SourceDocument) =>
-  fragmentIssues(source).filter(({ rule }) => rule === "landofile.literal-shell-parameter");
+  fragmentIssues(source).issues.filter(({ rule }) => rule === "landofile.literal-shell-parameter");
 
 test.each([
   ["map value", "    environment:\n      DB_HOST: $DB_HOST", "DB_HOST", 7, 16],
@@ -238,7 +238,7 @@ test.each([
     const source = service(field[0] === "image" ? body : `    image: alpine\n${body}`);
     const path = ["services", "web", ...field].join(".");
     // When
-    const issues = fragmentIssues(source).filter((issue) => issue.path.join(".") === path);
+    const issues = fragmentIssues(source).issues.filter((issue) => issue.path.join(".") === path);
     // Then
     expect(issues).toEqual([
       expect.objectContaining({

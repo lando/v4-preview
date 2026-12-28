@@ -2,7 +2,7 @@ import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProxyError } from "@lando/sdk/errors";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
-import { AbsolutePath, type HostPlatform } from "@lando/sdk/schema";
+import type { HostPlatform } from "@lando/sdk/schema";
 import {
   type CertificateAuthority,
   ConfigService,
@@ -14,8 +14,9 @@ import {
   RouterService,
   StateStore,
 } from "@lando/sdk/services";
+import { preparePluginStateRoot } from "@lando/state-store/plugin";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Context, Effect, Layer, Schema } from "effect";
+import { Context, Effect, Layer } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 
 import { bundledPluginModules } from "../../composition.ts";
@@ -155,7 +156,7 @@ const registrationsFromModules = Effect.fnUntraced(function* (
         }),
       );
     }
-    return Schema.decodeUnknownEffect(AbsolutePath)(dependencies.paths.pluginStateDir(module.name)).pipe(
+    return preparePluginStateRoot(dependencies.paths, module.name).pipe(
       mapFailures(descriptorError),
       Effect.map((pluginStateRoot) => {
         const publishRender =

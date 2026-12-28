@@ -16,7 +16,6 @@ import {
   wholeSecretOrCompositePattern,
   wholeTagPattern,
 } from "./authoring-text-pattern.ts";
-import { ConfigLintRule } from "./config-lint-rules.ts";
 import { SchemaExpressionSlotAnnotationId } from "./expression-slot.ts";
 
 // ==== Parsed authoring expressions retain source without resolving values.
@@ -151,9 +150,9 @@ export const authoringExpressionSlot = (
             const { message, suggestion } = expressionCauseText(cause);
             const reason =
               cause._tag === "ShellParameter"
-                ? ConfigLintRule.UnsupportedExpression
+                ? "unsupported-expression"
                 : cause._tag === "SecretNotAdmitted"
-                  ? ConfigLintRule.UnsupportedSecretReference
+                  ? "unsupported-secret-reference"
                   : undefined;
             return fail(message, {
               [EXPRESSION_CAUSE]: JSON.stringify(cause),

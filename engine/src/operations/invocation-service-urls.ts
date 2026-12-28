@@ -4,7 +4,6 @@ import { AppliedStateVersionError, ToolingCompileError } from "@lando/sdk/errors
 import { serviceUrlReads } from "@lando/sdk/landofile/execution-sites";
 import {
   type AppPlanBase,
-  ConfigLintRule,
   type LandofileEventName,
   type PublicRouteFact,
   type ValidationIssue,
@@ -149,7 +148,7 @@ export const resolveInvocationServiceUrls = Effect.fnUntraced(function* (input: 
         located.add(site);
         const text = serviceUrlFailureText(reason, { service, fact }, extra);
         issues.push({
-          rule: ConfigLintRule.LandofileTooling,
+          rule: "landofile.tooling",
           reason,
           path: input.effectivePath(site),
           source: site.source,

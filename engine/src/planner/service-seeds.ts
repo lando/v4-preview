@@ -5,7 +5,6 @@ import {
   LandofileValidationError,
 } from "@lando/sdk/errors";
 import {
-  ConfigLintRule,
   type LogSource,
   type PortNumber,
   ServiceName,
@@ -60,7 +59,7 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
   const capabilityRefusals = new Map<string, CapabilityRefusal>();
   const record = (error: LandofileValidationError) => {
     const attributed = error.issues.map((issue) =>
-      attributePlannerIssue(input.provenance, { ...issue, rule: ConfigLintRule.LandofileService }),
+      attributePlannerIssue(input.provenance, { ...issue, rule: "landofile.service" }),
     );
     issues.push(...attributed);
     return attributed;
@@ -71,7 +70,7 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
   const unavailableRead = (error: PlanningInputUnavailableError): readonly PlannerIssue[] => {
     const issue = attributePlannerIssue(input.provenance, {
       path: error.path,
-      rule: ConfigLintRule.LandofileLoad,
+      rule: "landofile.load",
       message: error.message,
       suggestion: error.remediation,
     });
@@ -149,7 +148,7 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
     if (landofile.services?.[ServiceName.make(name)] === undefined) continue;
     const reason: PlannerIssue = {
       path: site.path,
-      rule: ConfigLintRule.LandofileLoad,
+      rule: "landofile.load",
       message: site.failure.message,
       suggestion: site.failure.remediation,
     };
@@ -176,7 +175,7 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
     ];
     if (causes.length > 0) {
       unavailable.set(name, causes);
-      const expression = causes.find(({ rule }) => rule === ConfigLintRule.LandofileExpression);
+      const expression = causes.find(({ rule }) => rule === "landofile.expression");
       if (expression !== undefined) skippedServices.set(name, expression);
       continue;
     }
@@ -222,7 +221,7 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
           const { key, message, remediation } = resolved.error;
           const issue = attributePlannerIssue(input.provenance, {
             path: ["services", name, ...(key === undefined ? [] : key.split("."))],
-            rule: ConfigLintRule.LandofileCapability,
+            rule: "landofile.capability",
             message,
             suggestion: remediation,
           });
@@ -258,7 +257,7 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
       else
         issues.push(
           attributePlannerIssue(input.provenance, {
-            rule: ConfigLintRule.LandofileService,
+            rule: "landofile.service",
             reason: "derived-service.missing-parent",
             path: ["services", name, "from"],
             message: "The derived service has no ordinary parent.",
@@ -270,7 +269,7 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
     if (normalizeBuildScripts(parent.service.build?.prepare).length > 0)
       issues.push(
         attributePlannerIssue(input.provenance, {
-          rule: ConfigLintRule.LandofileService,
+          rule: "landofile.service",
           reason: "derived-service.build-prepare",
           path: ["services", name, "from"],
           message: "The parent uses build.prepare, which cannot prepare this derived service independently.",

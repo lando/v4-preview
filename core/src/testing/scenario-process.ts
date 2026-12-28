@@ -14,24 +14,46 @@ export const errorTagFromStderr = (stderr: string): string | undefined => {
 
 type ChildEnvironment = Readonly<Record<string, string | undefined>>;
 
-const sourceEnvKeys = [
-  "PATH",
-  "PATHEXT",
-  "SystemRoot",
-  "ProgramFiles",
-  "PROGRAMFILES",
-  "ComSpec",
-  "WINDIR",
-  "TEMP",
-  "TMP",
-  "TMPDIR",
-  "LANG",
-  "LC_ALL",
-  "LANDO_USER_DATA_ROOT",
-  "LANDO_USER_CACHE_ROOT",
-  "LANDO_USER_CONF_ROOT",
-  "LANDO_SYSTEM_PLUGIN_ROOT",
-] as const;
+const sourceEnvKeys = new Set([
+  "path",
+  "pathext",
+  "systemroot",
+  "systemdrive",
+  "programfiles",
+  "programfiles(x86)",
+  "programw6432",
+  "commonprogramfiles",
+  "commonprogramfiles(x86)",
+  "commonprogramw6432",
+  "programdata",
+  "allusersprofile",
+  "public",
+  "os",
+  "processor_architecture",
+  "number_of_processors",
+  "username",
+  "userdomain",
+  "computername",
+  "comspec",
+  "windir",
+  "userprofile",
+  "appdata",
+  "localappdata",
+  "homedrive",
+  "homepath",
+  "temp",
+  "tmp",
+  "tmpdir",
+  "lang",
+  "lc_all",
+  "lando_user_data_root",
+  "lando_user_cache_root",
+  "lando_user_conf_root",
+  "lando_system_plugin_root",
+]);
+
+const filterSourceEnv = (env: ChildEnvironment): Record<string, string | undefined> =>
+  Object.fromEntries(Object.entries(env).filter(([key]) => sourceEnvKeys.has(key.toLowerCase())));
 
 export const scenarioChild = (
   launcher: readonly string[],
@@ -45,7 +67,7 @@ export const scenarioChild = (
   cwd,
   env: {
     // Source children inherit OS process basics, not endpoint or configuration hints.
-    ...(mode === "host-only" ? Object.fromEntries(sourceEnvKeys.map((key) => [key, env[key]])) : env),
+    ...(mode === "host-only" ? filterSourceEnv(env) : env),
     PWD: cwd,
     BUN_BE_BUN: undefined,
     LANDO_DISALLOW_BUN_BE_BUN_REENTRY: undefined,

@@ -89,8 +89,8 @@ export const sourceCoordinates = (
     const child = yamlChild(node, segment);
     if (!child) return {};
     node = child.value;
+    while (node?.kind === "tagged" && node.mode === "wrap") node = node.payload;
     if (target === "value") {
-      while (node?.kind === "tagged" && node.mode === "wrap") node = node.payload;
       offset = node?.anchor?.valueStart ?? node?.start;
     } else {
       offset = "keySpan" in child ? child.keySpan.start : (child.marker ?? child.value).start;

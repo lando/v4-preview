@@ -49,12 +49,19 @@ const delta = (left: unknown, right: unknown, path: ReadonlyArray<string | numbe
       : override(right);
   }
   if (rule.replacesRecord) return right;
-  if (!isPlainRecord(left) || !isPlainRecord(right)) {
-    // A legacy replacement may now inherit names through a list/map merge.
-    if (rule.descriptor.kind === "assignments")
-      return equal(mergeValues(LandofileShape, left, right, path), right, path) ? right : override(right);
-    return right;
+  if (rule.descriptor.kind === "assignments") {
+    if (Array.isArray(left) && isPlainRecord(right)) {
+      const projected = mergeValues(LandofileShape, left, {}, path);
+      if (!isPlainRecord(projected)) return override(right);
+      // Replay still needs {} to produce a map when no names changed.
+      const changes = delta(projected, right, path);
+      return changes === unchanged ? {} : changes;
+    }
+    // A by-name merge cannot generally preserve a nonempty list as written.
+    if (Array.isArray(right) && right.length > 0 && (Array.isArray(left) || isPlainRecord(left)))
+      return override(right);
   }
+  if (!isPlainRecord(left) || !isPlainRecord(right)) return right;
   const fragment: Record<string, unknown> = {};
   for (const key of Object.keys(left).sort()) if (!Object.hasOwn(right, key)) fragment[key] = reset();
   for (const key of orderedKeys(right, path)) {

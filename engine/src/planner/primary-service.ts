@@ -1,9 +1,4 @@
-import {
-  ConfigLintRule,
-  ServiceName,
-  type ValidationIssuePath,
-  suggestionForUnknownKey,
-} from "@lando/sdk/schema";
+import { ServiceName, type ValidationIssuePath, suggestionForUnknownKey } from "@lando/sdk/schema";
 import { Context } from "effect";
 import type { PlannerIssue } from "./resolved-validation.ts";
 
@@ -43,7 +38,7 @@ export const electPrimaryService = (input: {
       status: "invalid",
       primary: undefined,
       issue: {
-        rule: ConfigLintRule.LandofileService,
+        rule: "landofile.service",
         reason: "unknown-primary-service",
         path: ["primary"],
         message: `Primary service ${JSON.stringify(explicit)} is not defined by the app.`,

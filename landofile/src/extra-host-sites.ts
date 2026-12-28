@@ -1,12 +1,7 @@
 import { LandofileValidationError } from "@lando/sdk/errors";
 import { type ExpressionTemplate, expressionInterpolationsTouchOnlyScopes } from "@lando/sdk/expressions";
 import type { ExtraHostEntry } from "@lando/sdk/landofile/execution-sites";
-import {
-  ConfigLintRule,
-  HostAliasName,
-  type ParsedPendingSite,
-  type ValidationIssuePath,
-} from "@lando/sdk/schema";
+import { HostAliasName, type ParsedPendingSite, type ValidationIssuePath } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import { consumeSites, replaceSiteValue } from "./compiled-sites.ts";
 import { type LoadFailureRecorder, loadPathBlocked } from "./load-failures.ts";
@@ -67,9 +62,7 @@ export const prepareDeferredExtraHosts = (
           file,
           message,
           remediation: suggestion,
-          issues: [
-            { rule: ConfigLintRule.UnsupportedExpression, path: source.path, source, message, suggestion },
-          ],
+          issues: [{ rule: "unsupported-expression", path: source.path, source, message, suggestion }],
         }),
         { kind: "local", source },
       );
@@ -96,13 +89,7 @@ export const prepareDeferredExtraHosts = (
           message,
           remediation: suggestion,
           issues: [
-            {
-              rule: ConfigLintRule.LandofileHostname,
-              path: site.source.path,
-              source: site.source,
-              message,
-              suggestion,
-            },
+            { rule: "landofile.hostname", path: site.source.path, source: site.source, message, suggestion },
           ],
         }),
         { kind: "local", source: site.source },

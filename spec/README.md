@@ -188,7 +188,6 @@ If you are looking for a public surface or policy:
 | `RuntimeStorageOutcome` `apps:gc` runtime storage removal outcome schema | 08 | §8.2 |
 | Missing app roots known only from ownership hints, host workers, command caches, or data identity (`apps:gc` `appCaches` / `unreadableRecords` / `unattributableRecords`, doctor `missing-app-root`) | 07 + 08 + 12 | §7.4 + §8.2 + §12.7.2 |
 | Host-side app record retirement (`LANDO_APP_RECORD_NOT_REMOVED`, `forgetDisposal`) | 11 + 12 | §10.6.1 + §12.4 |
-| Early conditional non-root low-port warning without runtime probing | 06 | §6.15 |
 | Service `dotenv`, activation and scratch/global warnings, `ensureBlock`, and Laravel scaffold seeding | 06 + 07 + 08 + 11 | §6.2 + §6.15 + §7.3.1 + §8.8.10 + §10.13 |
 | Framework/recipe test-environment isolation: unset `RAILS_ENV`/`DJANGO_SETTINGS_MODULE`/`FLASK_APP`/`NODE_ENV`, Rails libpq variables and `app_development` default, and Symfony Doctrine test-schema isolation | 06 + 08 | §6.12.2 + §6.12.4 + §8.8.10 |
 | User-app admission order, single admission for whole-app restart and rebuild, and the activation applier | 06 + 11 | §6.15 + §10.3 |
@@ -197,7 +196,7 @@ If you are looking for a public surface or policy:
 | Library log follow (`App.logs`): live delivery, arrival merging, backpressure, provider stream release, and raw lines | 06 + 09 | §6.14.4 + §6.14.5 + §16.3 |
 | Landofile discovery and file forms | 07 | §7.1 |
 | Host-owned SDK and Effect modules for author code | 07 | §7.1.1 |
-| Six-layer Landofile merge, service `environment`, `labels` and `build.args` by name, endpoint alias, filter-kind, and PHP `extensions` identities, form and kind replacement, empty-list clearing, and effective-only route listener derivation | 07 | §7.2 |
+| Six-layer Landofile merge, service `environment`, `labels`, `build.args` and tooling `env` by name, endpoint alias, filter-kind, and PHP `extensions` identities, form and kind replacement, empty-list clearing, and effective-only route listener derivation | 07 | §7.2 |
 | Conditional Landofile `variants`, recipe and environment switches, merge order, indexed edits and inspection | 07 + 08 | §7.2 + §8.2.1 |
 | Private overrides: per-user Git excludes, setup and uninstall ownership, start, lint and doctor warnings | 06 + 07 + 11 | §6.15 + §7.2 + §7.8 + §10.8 + §10.9 |
 | Compilation carrier and evaluation stages | 07 | §7.2.1 |
@@ -217,7 +216,7 @@ If you are looking for a public surface or policy:
 | Project host approval for host code and host exposure | 07 | §7.9 |
 | Include-entry failure paths and declaring-file attribution | 07 | §7.7.2 |
 | Schema and generated-reference publication, build and environment input parity, encoded decoding-default metadata, indexed endpoint diagnostics, resolved `kind` encoding, and shared provider-free route listener derivation | 07 | §7.8 |
-| Shared Landofile and SDK layer validation, `ValidationIssue` kinds (including `key-name` in global service defaults), open diagnostic reasons, env/build repairs, the `ConfigLintRule` constants export, and the generated lint rule reference | 07 + 08 | §7.3.1 + §7.5 + §7.8 + §8.2.1 + §8.11.1 |
+| Shared Landofile and SDK layer validation, `ValidationIssue` kinds (including `key-name` in global service defaults), open diagnostic reasons, env/build repairs, and the generated lint rule reference | 07 + 08 | §7.3.1 + §7.5 + §7.8 + §8.2.1 + §8.11.1 |
 | Committed credential lint (`env.committed-secret-literal`), its git file-state port, public credential exclusions, and the docs-site root for remediation links | 03 + 07 | §3.7 + §7.8 |
 | Bare Compose variable lint (`landofile.literal-shell-parameter`) at environment values and service name and path fields, source coordinates, and quoted whole-value repairs | 07 | §7.8 |
 | Canonical authored key spelling, cross-service defaults, and unreleased spelling removals | 06 + 07 + 16 | §6.2 + §7.4–§7.6 + §7.8 + §18.1 |
@@ -279,7 +278,7 @@ If you are looking for a public surface or policy:
 | Plugin contribution surfaces | 10 | §9.5 |
 | Plugin install, loading, trust (`trustSource`, `trustScope`, `trustStatus`, `meta:plugin:remove --revoke-trust`), Git commit pins, and source-preserving updates | 10 | §9.6 + §9.7 |
 | Installed plugin command input projection (`plugin-command-inputs`): freshness, writers, and readers | 07 + 08 + 10 + 12 | §7.8 + §8.11.3 + §9.7 + §12.1 |
-| `LandoPluginContext` capabilities | 10 | §9.8 |
+| `LandoPluginContext` capabilities, `PluginState` command service, and shared/exclusive plugin operation locks | 08 + 10 | §8.3 + §9.8 |
 | Durable `lando` grants, scope-local `lando-session`, and 1Password references | 10 | §9.5.1 |
 | Plugin authoring commands (`PluginLinkConflictError`, `PluginUnlinkNotLinkedError`) | 10 | §9.10 |
 | Networking, same-provider routes, provider mismatch rejection, tunnels, and host ports | 11 | §10.1 + §10.2 |
@@ -332,7 +331,7 @@ If you are looking for a public surface or policy:
 | Managed-file transaction journal and recovery | 12 | §12.4.1 |
 | Durable resource-ownership manifest | 12 | §12.4.2 |
 | Hot-path caches, compiled decoder targets, and offline-state policies | 12 | §12.5 + §12.6 |
-| `StateStore`, buckets, newer-version policy (`newer-version` reason, `onNewerVersion` discard opt-ins, record classes), kernel lock modes and waits, app/worker locks, consumers, and plugin access | 12 | §12.1 + §12.7 |
+| `StateStore`, `PluginState`, buckets, newer-version policy (`newer-version` reason, `onNewerVersion` discard opt-ins, record classes), kernel lock modes and waits, app/worker locks, consumers, and plugin access | 08 + 10 + 12 | §8.3 + §9.8 + §12.1 + §12.7 |
 | Source store: layout, integrity, publication and leases, offline reuse, and `meta:sources:gc` | 12 | §12.8 |
 | Test and contract-suite layers, including app-feature contract outcomes and synthetic plan fixtures | 13 | §13.1 |
 | Schema, documentation, type, native-lock, and PR gates, including merge-gate job results and automatic reruns after runner loss | 13 | §13.2 + §13.3 + §13.4 |
@@ -341,8 +340,8 @@ If you are looking for a public surface or policy:
 | Boundary gate policy | 13 | §13.8 |
 | Provider-neutral vocabulary, forbidden dependencies, acceptance, glossary | 14 | §15 |
 | Release pipeline, codegen ownership, and embedded assets | 15 | §17.1 + §17.3 |
-| Paired Tomcat image/config maintenance, WP-CLI pin maintenance (verified release asset and commit, fresh-project check on every supported PHP line), Toolbox image maintenance (Debian 12 family, verified multi-platform index and one-shot exec smoke), offline catalog generation, stock freshness canary, and automation and main CI failure reporting | 15 | §17.2 |
-| Signing, supply chain, update and install-record ownership, and installation | 15 | §17.4 + §17.6.2 + §17.7 |
+| Paired Tomcat image/config maintenance, offline catalog generation, stock freshness canary, and automation and main CI failure reporting | 15 | §17.2 |
+| Signing, supply chain, update, and installation | 15 | §17.4 + §17.7 |
 | Release workflow and shipping criteria | 15 | §17.8 + §17.9 |
 | Unreleased endpoint/filter `kind` vocabulary, declaration wire form, applied/cache bumps, and authored spelling removals; unreleased provider applied-state contract changes for newer-format protection; `HealthcheckTargetUnsupportedError.probeRole`, `mapStreamCause`, `resolveRedactedObjectKey`, `collectSensitiveInputTokens`, `ExecutableCommandFlagSpec.sensitive`/`ExecutableCommandArgSpec.sensitive`, and retirement of the public `HealthcheckRunner` tag and test contract | 16 | §18.1 |
 | Deprecation schema, service, event, and surface matrix | 16 | §18.2 + §18.5 |

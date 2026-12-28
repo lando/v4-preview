@@ -2,7 +2,6 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import {
   type AppPlanBase,
-  ConfigLintRule,
   CurrentExecutableAppPlan,
   type RoutePlan,
   ServicePlan,
@@ -37,7 +36,7 @@ const uncoverableHttpsRouteIssues = (routes: ReadonlyArray<RoutePlan>): Readonly
       ? []
       : [
           {
-            rule: ConfigLintRule.LandofileRoute,
+            rule: "landofile.route" as const,
             path: ["routes", index, "hostname"],
             message: `${gap.message} Service ${route.service} would receive it.`,
             suggestion: `${httpsAlternative(gap)}, or set scheme: http. If the Landofile does not declare this route, update the plugin or feature that generates it.`,
@@ -51,7 +50,7 @@ const invalidBackendTlsIssues = (routes: ReadonlyArray<RoutePlan>): ReadonlyArra
       ? []
       : [
           {
-            rule: ConfigLintRule.LandofileRoute,
+            rule: "landofile.route" as const,
             path: ["routes", index, "backend", "tls"],
             message: `Route for service ${route.service} with hostname ${route.hostname} carries verified backend TLS intent on a plain ${route.backend.protocol} backend.`,
             suggestion:
@@ -67,7 +66,7 @@ const unroutableHostnameIssues = (routes: ReadonlyArray<RoutePlan>): ReadonlyArr
       ? []
       : [
           {
-            rule: ConfigLintRule.LandofileRoute,
+            rule: "landofile.route" as const,
             path: ["routes", index, "hostname"],
             message: `${problem.message} Service ${route.service} would receive it.`,
             suggestion: `${problem.suggestion} If the Landofile does not declare this route, update the plugin or feature that generates it.`,
@@ -102,7 +101,7 @@ const planSchemaIssues = (plan: unknown, cause: Parameters<typeof validationIssu
     if (!Predicate.isObject(route)) return issue;
     return {
       ...issue,
-      rule: issue.rule ?? ConfigLintRule.LandofileRoute,
+      rule: issue.rule ?? ("landofile.route" as const),
       message: `Route for service ${String(route.service)} with hostname ${String(route.hostname)}: ${issue.message}`,
       ...(issue.suggestion === undefined && issue.path[2] === "hostname"
         ? {

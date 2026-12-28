@@ -2,7 +2,7 @@ import type { NormalizedBunShellScript } from "@lando/landofile/bun-sh-metadata"
 import { evaluateInvocationSite } from "@lando/landofile/compiled-sites";
 import { ConfigExpressionError, ToolingCompileError } from "@lando/sdk/errors";
 import { serviceUrlReads } from "@lando/sdk/landofile/execution-sites";
-import { AbsolutePath, type AppPlanBase, ConfigLintRule, type ValidationIssue } from "@lando/sdk/schema";
+import { AbsolutePath, type AppPlanBase, type ValidationIssue } from "@lando/sdk/schema";
 import { AppPlanner, LandofileService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 import { loadUserLandofileAt } from "../landofile/app-resolution.ts";
@@ -21,7 +21,7 @@ const siteIssues = (
     const text = serviceUrlFailureText(reason, { service, fact: facts.values().next().value ?? "url" });
     return [
       {
-        rule: ConfigLintRule.LandofileTooling,
+        rule: "landofile.tooling" as const,
         reason,
         path: entry.site.path,
         source: entry.site.source,
@@ -67,7 +67,7 @@ const nonTextValue = (tool: string, entry: NormalizedBunShellScript["env"][numbe
     remediation,
     issues: [
       {
-        rule: ConfigLintRule.LandofileTooling,
+        rule: "landofile.tooling",
         reason: "non-text-value",
         path: entry.site.path,
         source,
@@ -94,7 +94,7 @@ const invalidEnvValue = (tool: string, entry: NormalizedBunShellScript["env"][nu
     remediation: detail.suggestion ?? "Use literal text or a public service route fact.",
     issues: [
       {
-        rule: ConfigLintRule.LandofileTooling,
+        rule: "landofile.tooling",
         reason: "invalid-env-value",
         path: entry.site.path,
         source: entry.site.source,

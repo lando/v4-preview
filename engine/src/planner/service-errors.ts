@@ -7,7 +7,7 @@ import {
   type ServiceTypeCollisionError,
   ServiceTypeError,
 } from "@lando/sdk/errors";
-import { ConfigLintRule, type ValidationIssue, validationIssue } from "@lando/sdk/schema";
+import { type ValidationIssue, validationIssue } from "@lando/sdk/schema";
 import type { ServiceTypeProjectFileInput } from "@lando/sdk/services";
 import { endpointDeclarationValidationError } from "../services/endpoint-declaration.ts";
 
@@ -27,27 +27,6 @@ export const serviceTypeCollision = (
       ),
     ],
   });
-
-export const defaultRouteHostnameTooLong = (
-  appRoot: string,
-  serviceName: string,
-  hostname: string,
-): LandofileValidationError => {
-  const message = `Default route hostname ${hostname} exceeds the 253-character limit.`;
-  const remediation =
-    "Shorten router.defaultDomain or author routes for this service with a shorter hostname.";
-  return new LandofileValidationError({
-    file: appRoot,
-    message,
-    remediation,
-    issues: [
-      {
-        ...validationIssue(["services", serviceName], message, remediation),
-        rule: ConfigLintRule.LandofileRoute,
-      },
-    ],
-  });
-};
 
 /**
  * Resolve a service-type's project-file reference against the files the planner actually read.
@@ -97,7 +76,7 @@ export const servicePlanError = ({ appRoot, serviceName, cause, projectFiles }: 
           const attributed = attributeProjectFileIssue(appRoot, issue, projectFiles);
           return {
             ...attributed,
-            rule: attributed.rule ?? ConfigLintRule.LandofileService,
+            rule: attributed.rule ?? "landofile.service",
             path: ["services", serviceName, ...attributed.path],
             suggestion: attributed.suggestion ?? cause.remediation,
           };
@@ -109,7 +88,7 @@ export const servicePlanError = ({ appRoot, serviceName, cause, projectFiles }: 
               cause instanceof Error ? cause.message : `Invalid service ${serviceName}.`,
               remediation,
             ),
-            rule: ConfigLintRule.LandofileService,
+            rule: "landofile.service",
           },
         ];
   return new LandofileValidationError({

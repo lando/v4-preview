@@ -426,9 +426,18 @@ test("keeps an ordinary container whose create fingerprint bytes are unchanged",
     processUser: { source: "user", user: "node" },
   });
   const labels = {
-    [CREATE_CONFIG_LABEL]: "v4:dd5cd07fb2e8c27e40f883d031c4b1b47868b0d2276cd94a5ce83a5ab6e50870",
+    [CREATE_CONFIG_LABEL]: "v5:dd5cd07fb2e8c27e40f883d031c4b1b47868b0d2276cd94a5ce83a5ab6e50870",
   };
 
   // When bring-up compares the desired service with that existing container.
   expect(Result.getOrThrow(bringUpRecreateReasons(plan, desired, { labels }))).toEqual([]);
+});
+
+test("recreates a Podman container made before Lando let non-root services bind low ports", () => {
+  // Given the same configuration under the digest version that release used.
+  const current = Result.getOrThrow(commonContainerLabels(plan, service))[CREATE_CONFIG_LABEL] ?? "";
+  const labels = { [CREATE_CONFIG_LABEL]: current.replace("v5:", "v4:") };
+
+  // Then starting the app replaces it once instead of leaving port 80 refused.
+  expect(Result.getOrThrow(bringUpRecreateReasons(plan, service, { labels }))).toEqual(["config"]);
 });

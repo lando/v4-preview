@@ -571,6 +571,8 @@ checks:
 
 `landofileReadable()` is false when the project uses a `.lando.ts` file, a `template:` directive or a Git include, because Lando doesn't run or download configuration to add a template. Test it first: reading `project.landofile` from such a project stops the run.
 
+If the project has a `web` service, `keys(default(project.landofile.services.web.environment, {}))` lists its variable names [across Landofile layers](../landofile/your-landofile.mdx#override-a-list-in-a-local-layer), even when a file uses a `KEY=value` list. If a layer clears the environment with `[]`, the template sees an empty mapping, so `keys(...)` returns no names.
+
 `project.landofile` leaves out the fragments this template and the templates it applies added earlier under the same names. The check above therefore passes when someone repeats the command, and still catches a service that came from anywhere else. A step's `when` does see that step's own fragment, so `when: '{{ !contains(keys(project.landofile.services), "cache") }}'` leaves alone a `cache` the project already has.
 
 When `choicesFrom` produces `null`, a `select` question takes any text instead of offering a list.
@@ -624,8 +626,11 @@ Lando edits `.lando.yml` only when it can check the result without running your 
 - the root is `.lando.ts`, or uses a `template:` directive
 - part of your configuration can't be read offline, for example a Git include, and the fragment does more than add container services
 - one of your `variants:` doesn't apply right now and sets tasks, tooling defaults or events that could affect the fragment
+- Lando can't tell where a task or event will run because it can't read a task, `toolingDefaults:` or an event step the fragment depends on
 
 The command then prints the line to add, such as `Add "- .lando/checks.yml" under includes: in .lando.yml to load this fragment.` In JSON, that fragment has `included: false`.
+
+For example, if a task sets `env: bad`, Lando won't automatically include an event that runs that task. Run [`lando app:config:lint`](../landofile/config-lint.mdx) and fix the `env` entry before adding the line. The same error doesn't stop Lando from adding an unrelated database service.
 
 ### Add a Git template
 

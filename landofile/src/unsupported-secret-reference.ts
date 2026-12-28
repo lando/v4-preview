@@ -3,7 +3,7 @@ import {
   type UnsupportedSecretReferenceInput,
   unsupportedSecretReference,
 } from "@lando/sdk/landofile/execution-sites";
-import { ConfigLintRule, type LandofileLayer, type ValidationIssuePath } from "@lando/sdk/schema";
+import type { LandofileLayer, ValidationIssuePath } from "@lando/sdk/schema";
 
 export const unsupportedSecretReferenceError = (
   input: Omit<UnsupportedSecretReferenceInput, "path"> & {
@@ -20,6 +20,6 @@ export const unsupportedSecretReferenceError = (
     file: source.file,
     message: diagnostic.message,
     remediation: diagnostic.suggestion,
-    issues: [{ ...diagnostic, path: source.path, rule: ConfigLintRule.UnsupportedSecretReference, source }],
+    issues: [{ ...diagnostic, path: source.path, rule: "unsupported-secret-reference", source }],
   });
 };

@@ -1,9 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { chmod, link, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Deferred, Effect, Fiber, Result } from "effect";
+import { Effect, Result } from "effect";
 import { binarySwapFileSystem, swapBinary } from "../../src/update/binary-swap.ts";
 import { UpdatePermissionError } from "../../src/update/errors.ts";
 
@@ -34,37 +33,6 @@ const options = {
   rollbackError: (error: unknown, cause: unknown) =>
     permissionError("Rollback failed", { failure: error, rollbackFailure: cause }),
 };
-
-test("cancellation waits for publication before releasing the replacement guard", async () => {
-  const paths = await fixture();
-  const started = Deferred.makeUnsafe<void>();
-  const publish = Deferred.makeUnsafe<void>();
-  let bytesAtRelease: string | undefined;
-  const fiber = Effect.runFork(
-    swapBinary(paths, Effect.void, {
-      ...options,
-      fs: {
-        ...binarySwapFileSystem,
-        rename: async (from, to) => {
-          Effect.runSync(Deferred.succeed(started, undefined));
-          await Effect.runPromise(Deferred.await(publish));
-          await binarySwapFileSystem.rename(from, to);
-        },
-      },
-    }).pipe(
-      Effect.ensuring(
-        Effect.sync(() => {
-          bytesAtRelease = readFileSync(paths.executablePath, "utf8");
-        }),
-      ),
-    ),
-  );
-  await Effect.runPromise(Deferred.await(started).pipe(Effect.timeout("2 seconds")));
-  fiber.interruptUnsafe();
-  Effect.runSync(Deferred.succeed(publish, undefined));
-  await Effect.runPromise(Fiber.await(fiber));
-  expect(bytesAtRelease).toBe(newBinary);
-});
 
 test.each([
   { failure: "none", fallback: false, installed: newBinary },

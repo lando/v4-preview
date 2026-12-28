@@ -1,10 +1,5 @@
 import { EnvironmentAssignment, keyValueEntryPath, landofilePolicyPath } from "@lando/sdk/landofile";
-import {
-  ConfigLintRule,
-  type ConfigLintViolation,
-  type ValidationIssue,
-  type ValidationIssuePath,
-} from "@lando/sdk/schema";
+import type { ConfigLintViolation, ValidationIssue, ValidationIssuePath } from "@lando/sdk/schema";
 import { quoteYamlScalar } from "@lando/sdk/yaml";
 import { Schema } from "effect";
 import {
@@ -92,7 +87,7 @@ const warning = (
 ): ConfigLintViolation =>
   attributeLintIssue(
     {
-      rule: ConfigLintRule.LandofileLiteralShellParameter,
+      rule: "landofile.literal-shell-parameter",
       severity: "warning",
       path,
       message: literalMessage(names),

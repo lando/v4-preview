@@ -4,6 +4,7 @@ import { CommandContribution } from "./command-contribution.ts";
 import { withDefaultKey } from "./default-key.ts";
 
 export { CommandContribution, DestructivePolicy } from "./command-contribution.ts";
+export { PluginStateLockOptions } from "./plugin-state-lock.ts";
 
 import { DeprecationNotice } from "./deprecation.ts";
 import { DownloaderCapabilities } from "./downloader.ts";
@@ -16,30 +17,6 @@ import { DatasetContribution, RemoteSourceContribution } from "./remote-sync.ts"
 import { RendererPanelManifestEntry } from "./renderer-panel.ts";
 import { SubscriberManifestEntry } from "./subscriber.ts";
 import { TunnelServiceContribution } from "./tunnel.ts";
-
-// ==== Plugin-scoped durable-state lock acquisition.
-
-/** A finite wait for a plugin state lock; live owners are never expired. */
-export const PluginStateLockOptions = Schema.Struct({
-  wait: Schema.optionalKey(Schema.Literals(["brief", "operation"])).annotate({
-    description:
-      "Wait class: `brief` (default, 2 seconds) for a short read-modify-write, `operation` for work that can take minutes; `operation` waits up to LANDO_LOCK_TIMEOUT_MS.",
-  }),
-  timeoutMs: Schema.optionalKey(
-    Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 0, maximum: 600_000 }))),
-  ).annotate({
-    description:
-      "Maximum time in milliseconds to wait for an owned plugin state lock (0–600000); overrides the wait class.",
-  }),
-  resource: Schema.optionalKey(Schema.String.pipe(Schema.check(Schema.isMaxLength(512)))).annotate({
-    description:
-      "What the lock protects, as wait notices and timeout errors name it (for example `the router configuration`).",
-  }),
-}).annotate({
-  identifier: "PluginStateLockOptions",
-  description: "Bounded acquisition options for a plugin-scoped durable-state lock.",
-});
-export type PluginStateLockOptions = typeof PluginStateLockOptions.Type;
 
 export const DeprecatedContributionRef = Schema.Struct({
   id: Schema.String,

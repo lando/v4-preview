@@ -119,117 +119,6 @@ const runInstaller = async (
 };
 
 describe("scripts/install.sh", () => {
-  test.each([
-    { scenario: "first install", beforeMove: true },
-    { scenario: "first install", beforeMove: false },
-    { scenario: "replacement", beforeMove: false },
-    { scenario: "replacement of a published pending binary", beforeMove: false },
-  ])(
-    "can rerun after killing $scenario (before binary move: $beforeMove)",
-    async ({ scenario, beforeMove }) => {
-      const root = makeTempRoot();
-      const fixture = await createReleaseFixture(root);
-      const { gpgPath, logPath } = await createFakeGpg(root);
-      const dataRoot = join(root, "data");
-      const installDir = join(root, "bin");
-      const destination = join(installDir, "lando");
-      const recordPath = join(dataRoot, "install", "record.json");
-      const env = {
-        HOME: root,
-        TMPDIR: root,
-        LANDO_INSTALL_DIR: installDir,
-        LANDO_USER_DATA_ROOT: dataRoot,
-        GPG_LOG: logPath,
-        LANDO_INSTALL_GPG: gpgPath,
-        LANDO_INSTALL_MANIFEST_URL: fileUrl(fixture.manifestPath),
-        LANDO_INSTALL_OS: "Linux",
-        LANDO_INSTALL_ARCH: "x86_64",
-        LANDO_INSTALL_LIBC: "glibc",
-      };
-      const identity = (bytes: Uint8Array, releaseVersion: string) => ({
-        sha256: sha256(bytes),
-        size: bytes.length,
-        releaseVersion,
-      });
-      const prior = identity(Buffer.from("prior binary"), "4.0.0-alpha.1");
-      const currentBytes = Buffer.from("binary before interruption");
-      const current = identity(currentBytes, "4.0.0-alpha.2");
-      const metadata = { path: destination, channel: "stable", platform: "linux-x64" };
-      const profiles = [{ path: join(root, ".profile"), blockSha256: "a".repeat(64) }];
-      const first = scenario === "first install";
-      if (!first) {
-        await mkdir(installDir);
-        await mkdir(join(dataRoot, "install"), { recursive: true });
-        await writeFile(destination, currentBytes, { mode: 0o755 });
-        const executable =
-          scenario === "replacement"
-            ? { ...metadata, ...current }
-            : { ...metadata, ...prior, pending: current };
-        await writeFile(
-          recordPath,
-          JSON.stringify({ version: 1, data: { executable, shellProfiles: profiles } }),
-        );
-      }
-
-      const realMove = Bun.which("mv");
-      if (realMove === null) throw new Error("Expected mv on PATH");
-      const shim = join(root, "mv");
-      const killed = join(root, "killed");
-      await writeExecutable(
-        shim,
-        `#!/bin/sh
-for target do :; done
-if [ "$target" = "$KILL_AFTER_MOVE" ] && [ "$KILL_BEFORE" = 1 ]; then
-  : > "$KILLED"
-  kill -KILL "$PPID"
-  exit 1
-fi
-"$REAL_MV" "$@" || exit $?
-if [ "$target" = "$KILL_AFTER_MOVE" ]; then
-  : > "$KILLED"
-  kill -KILL "$PPID"
-fi
-`,
-      );
-      const interrupted = await runInstaller({
-        ...env,
-        PATH: `${root}:${process.env.PATH}`,
-        REAL_MV: realMove,
-        KILL_AFTER_MOVE: destination,
-        KILL_BEFORE: beforeMove ? "1" : "0",
-        KILLED: killed,
-      });
-      expect(interrupted.exitCode).not.toBe(0);
-      expect(await Bun.file(killed).exists()).toBe(true);
-      const bytes = await readFile(fixture.binaryPath);
-      if (beforeMove) expect(await Bun.file(destination).exists()).toBe(false);
-      else expect(await readFile(destination)).toEqual(bytes);
-      const interim = (await Bun.file(recordPath).exists()) ? await readFile(recordPath, "utf8") : "";
-
-      expect(await runInstaller(env)).toMatchObject({ exitCode: 0, stderr: "" });
-      const { decodeInstallRecord, installRecordOwnsDestination } = await import(
-        "@lando/engine/install/record"
-      );
-      const candidate = identity(bytes, "4.0.0-test");
-      const record = await Effect.runPromise(decodeInstallRecord(interim, recordPath));
-      expect(record.data.executable).toEqual(
-        first ? { ...metadata, ...candidate } : { ...metadata, ...current, pending: candidate },
-      );
-      expect(record.data.shellProfiles).toEqual(first ? [] : profiles);
-      if (!beforeMove) {
-        const stat = { isFile: true, isDirectory: false, isSymbolicLink: false, size: bytes.length };
-        expect(installRecordOwnsDestination(record, destination, stat, candidate.sha256)).toEqual({
-          owned: true,
-        });
-      }
-      const final = await Effect.runPromise(
-        decodeInstallRecord(await readFile(recordPath, "utf8"), recordPath),
-      );
-      expect(final.data.executable).toEqual({ ...metadata, ...candidate });
-      expect(final.data.shellProfiles).toEqual(first ? [] : profiles);
-    },
-  );
-
   test.each(["install", "a b$c;d'e\\\"f"])("records an atomic lando install in %s", async (directory) => {
     // Given a verified release and an isolated destination.
     const root = makeTempRoot();
@@ -381,19 +270,17 @@ fi
   });
 
   test.each([
-    { kind: "owned" },
-    { kind: "no-record" },
-    { kind: "directory" },
-    { kind: "symlink" },
-    { kind: "dangling" },
-    { kind: "digest-drift" },
-    { kind: "size-drift" },
-    { kind: "corrupt" },
-    { kind: "version" },
-    { kind: "wrong-path" },
-    { kind: "pending-owned", pendingSizeOffset: 0 },
-    { kind: "pending-mixed", pendingSizeOffset: 1 },
-  ])("bounds replacement when destination is $kind", async ({ kind, pendingSizeOffset }) => {
+    "owned",
+    "no-record",
+    "directory",
+    "symlink",
+    "dangling",
+    "digest-drift",
+    "size-drift",
+    "corrupt",
+    "version",
+    "wrong-path",
+  ])("bounds replacement when destination is %s", async (kind) => {
     // Given a destination with independently seeded ownership evidence.
     const root = makeTempRoot();
     const fixture = await createReleaseFixture(root);
@@ -403,16 +290,6 @@ fi
     const destination = join(installDir, "lando");
     const target = join(root, "target");
     const bytes = await readFile(fixture.binaryPath);
-    const previous = Buffer.alloc(bytes.length + 1, 65);
-    const current = pendingSizeOffset === undefined ? bytes : previous;
-    const pending =
-      pendingSizeOffset === undefined
-        ? undefined
-        : {
-            sha256: sha256(bytes),
-            size: bytes.length + pendingSizeOffset,
-            releaseVersion: "4.0.0-test",
-          };
     await writeFile(target, "untouched target", { mode: 0o700 });
     switch (kind) {
       case "directory":
@@ -425,9 +302,7 @@ fi
         await symlink(join(root, "missing"), destination);
         break;
       default:
-        await writeFile(destination, bytes, {
-          mode: kind === "owned" || kind === "pending-owned" ? 0o755 : 0o700,
-        });
+        await writeFile(destination, bytes, { mode: kind === "owned" ? 0o755 : 0o700 });
     }
     const recordPath = join(root, "data/install/record.json");
     if (kind !== "no-record") {
@@ -441,11 +316,10 @@ fi
               data: {
                 executable: {
                   path: kind === "wrong-path" ? target : destination,
-                  sha256: sha256(current),
-                  size: current.length,
+                  sha256: sha256(bytes),
+                  size: bytes.length,
                   channel: "stable",
                   platform: "linux-x64",
-                  pending,
                 },
                 shellProfiles: [],
               },
@@ -472,9 +346,8 @@ fi
     const result = await runInstaller(env);
     if (kind === "owned") expect((await runInstaller(env)).exitCode).toBe(0);
     // Then only record-owned, unchanged files may be replaced.
-    if (kind === "owned" || kind === "pending-owned") {
-      expect(result).toMatchObject({ exitCode: 0, stderr: "" });
-    } else {
+    if (kind === "owned") expect(result).toMatchObject({ exitCode: 0, stderr: "" });
+    else {
       expect(result.exitCode).not.toBe(0);
       expect(result.stderr).toContain(destination);
       expect(result.stderr).toContain("LANDO_INSTALL_DIR");
@@ -487,11 +360,6 @@ fi
     if (beforeLink) expect(await readlink(destination)).toBe(beforeLink);
     expect(await readFile(target, "utf8")).toBe("untouched target");
     expect(await readdir(installDir)).toEqual(["lando"]);
-    if (kind === "pending-owned") {
-      const record = JSON.parse(await readFile(recordPath, "utf8"));
-      expect(record.data.executable.sha256).toBe(sha256(bytes));
-      expect(record.data.executable.pending).toBeUndefined();
-    }
   });
   test("verifies SHA256SUMS.asc with the vendored GPG trust root", async () => {
     const root = makeTempRoot();

@@ -1,8 +1,8 @@
-import { ConfigLintRule, type ValidationIssue } from "@lando/sdk/schema";
+import type { ValidationIssue } from "@lando/sdk/schema";
 import type { ServiceEndpointProjection } from "./endpoint-availability.ts";
 
 type ServiceSettingsWarning = ValidationIssue & {
-  readonly rule: typeof ConfigLintRule.ServiceSettings;
+  readonly rule: "service.settings";
   readonly severity: "warning";
 };
 
@@ -17,7 +17,7 @@ export const serviceSettingsWarnings = (
           .flatMap((feature) => feature.validation?.warnings ?? [])
           .map((warning) => ({
             ...warning,
-            rule: ConfigLintRule.ServiceSettings,
+            rule: "service.settings",
             severity: "warning",
             path: ["services", name, ...warning.path],
           })),

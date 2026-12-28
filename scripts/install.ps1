@@ -146,19 +146,8 @@ function Assert-OwnedDestination([string] $Destination, [string] $RecordPath) {
     $owned = $record.data.executable
     if ($owned.path -isnot [string] -or -not [string]::Equals([IO.Path]::GetFullPath($owned.path), [IO.Path]::GetFullPath($Destination), [StringComparison]::Ordinal)) { Fail $message }
     if ($owned.sha256 -isnot [string] -or $owned.sha256 -cnotmatch '^[0-9a-f]{64}$') { Fail $message }
-    if ($owned.size -isnot [long] -and $owned.size -isnot [int]) { Fail $message }
-    $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $Destination).Hash.ToLowerInvariant()
-    if ($owned.sha256 -cne $digest -or $owned.size -ne $item.Length) {
-      $owned = $owned.pending
-      if ($owned -isnot [System.Management.Automation.PSCustomObject] -or
-          $owned.sha256 -isnot [string] -or $owned.sha256 -cne $digest -or
-          ($owned.size -isnot [long] -and $owned.size -isnot [int]) -or
-          $owned.size -ne $item.Length) { Fail $message }
-    }
-    $identity = [ordered]@{ sha256 = $digest; size = $item.Length }
-    $version = $owned.PSObject.Properties["releaseVersion"]
-    if ($null -ne $version -and $version.Value -is [string]) { $identity.releaseVersion = $version.Value }
-    return $identity
+    if (($owned.size -isnot [long] -and $owned.size -isnot [int]) -or $owned.size -ne $item.Length) { Fail $message }
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $Destination).Hash.ToLowerInvariant() -cne $owned.sha256) { Fail $message }
   }
   catch { Fail $message }
 }
@@ -194,7 +183,7 @@ function Get-RecordedShellProfiles([string] $RecordPath) {
 
 # The install record as compact JSON. Assembled here because Windows PowerShell 5.1's ConvertTo-Json
 # does not write a one-element array as an array, and the record's shellProfiles must be one.
-function ConvertTo-InstallRecordJson($Executable, $ShellProfiles) {
+function ConvertTo-InstallRecordJson([string] $Path, [string] $Sha256, [long] $Size, [string] $Channel, [string] $Platform, $ShellProfiles) {
   # @() makes a lone profile (hashtable or object) a one-entry list and leaves a list as it is.
   $entries = @()
   foreach ($entry in @($ShellProfiles)) {
@@ -202,23 +191,8 @@ function ConvertTo-InstallRecordJson($Executable, $ShellProfiles) {
     $entries += "{""path"":$(ConvertTo-Json -InputObject $entry.path -Compress),""blockSha256"":$(ConvertTo-Json -InputObject $entry.blockSha256 -Compress)}"
   }
   $profiles = $entries -join ","
-  $executable = ConvertTo-Json -InputObject $Executable -Depth 4 -Compress
+  $executable = "{""path"":$(ConvertTo-Json -InputObject $Path -Compress),""sha256"":$(ConvertTo-Json -InputObject $Sha256 -Compress),""size"":$Size,""channel"":$(ConvertTo-Json -InputObject $Channel -Compress),""platform"":$(ConvertTo-Json -InputObject $Platform -Compress)}"
   return "{""version"":1,""data"":{""executable"":$executable,""shellProfiles"":[$profiles]}}"
-}
-
-function Publish-InstallFile([string] $Stage, [string] $Destination) {
-  if ([IO.File]::Exists($Destination)) {
-    [IO.File]::Replace($Stage, $Destination, [System.Management.Automation.Language.NullString]::Value)
-  }
-  else {
-    [IO.File]::Move($Stage, $Destination)
-  }
-}
-
-function Write-InstallRecord($Executable, $ShellProfiles) {
-  $json = ConvertTo-InstallRecordJson $Executable $ShellProfiles
-  [IO.File]::WriteAllText($recordStage, $json, (New-Object Text.UTF8Encoding $false))
-  Publish-InstallFile $recordStage $recordPath
 }
 
 function Basename-FromUrl([string] $Url) {
@@ -313,7 +287,7 @@ if ([string]::IsNullOrWhiteSpace($manifestUrl)) { $manifestUrl = "$($baseUrl.Tri
 $installDir = [IO.Path]::GetFullPath((Default-InstallDir))
 $installedPath = Join-Path $installDir "lando.exe"
 $recordPath = Join-Path ([IO.Path]::GetFullPath((Default-UserDataRoot))) "install/record.json"
-$null = Assert-OwnedDestination $installedPath $recordPath
+Assert-OwnedDestination $installedPath $recordPath
 $binaryStage = Join-Path $installDir ".lando-$([Guid]::NewGuid().ToString('n')).tmp"
 $recordStage = "$recordPath.$([Guid]::NewGuid().ToString('n')).tmp"
 $tmp = Join-Path ([IO.Path]::GetTempPath()) "lando-install-$([Guid]::NewGuid().ToString('n'))"
@@ -327,10 +301,6 @@ try {
 
   Download-File $manifestUrl $manifestPath
   $manifest = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
-  $latest = $manifest.PSObject.Properties["latest"]
-  if ($null -eq $latest -or $latest.Value -isnot [string] -or $latest.Value.Length -eq 0) {
-    Fail "Release manifest is missing latest"
-  }
   $binaryUrl = Get-ManifestBinaryField $manifest $platform "url"
   $sumsUrl = Get-ManifestChecksumField $manifest "url"
   $signatureUrl = Get-ManifestChecksumField $manifest "signature"
@@ -345,26 +315,17 @@ try {
 
   New-Item -ItemType Directory -Path $installDir -Force | Out-Null
   Copy-Item -LiteralPath $binary -Destination $binaryStage
+  $record = ConvertTo-InstallRecordJson `
+    -Path $installedPath `
+    -Sha256 (Get-FileHash -Algorithm SHA256 -LiteralPath $binaryStage).Hash.ToLowerInvariant() `
+    -Size (Get-Item -LiteralPath $binaryStage -Force).Length `
+    -Channel $channel `
+    -Platform $platform `
+    -ShellProfiles (Get-RecordedShellProfiles $recordPath)
+  Move-Item -LiteralPath $binaryStage -Destination $installedPath -Force
   New-Item -ItemType Directory -Path (Split-Path -Parent $recordPath) -Force | Out-Null
-  $current = Assert-OwnedDestination $installedPath $recordPath
-  $profiles = Get-RecordedShellProfiles $recordPath
-  $metadata = [ordered]@{ path = $installedPath; channel = $channel; platform = $platform }
-  $candidate = [ordered]@{
-    sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $binaryStage).Hash.ToLowerInvariant()
-    size = (Get-Item -LiteralPath $binaryStage -Force).Length
-    releaseVersion = $latest.Value
-  }
-  $final = $metadata + $candidate
-  if ($null -eq $current) {
-    Write-InstallRecord $final $profiles
-  }
-  else {
-    Write-InstallRecord ($metadata + $current + @{ pending = $candidate }) $profiles
-  }
-  Publish-InstallFile $binaryStage $installedPath
-  if ($null -ne $current) {
-    Write-InstallRecord $final $profiles
-  }
+  [IO.File]::WriteAllText($recordStage, $record, (New-Object Text.UTF8Encoding $false))
+  Move-Item -LiteralPath $recordStage -Destination $recordPath -Force
 
   Write-Output "channel: $channel"
   Write-Output "platform: $platform"

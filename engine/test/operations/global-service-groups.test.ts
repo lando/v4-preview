@@ -676,16 +676,15 @@ describe("global service groups", () => {
   });
 
   test("reports each start warning once before fanning out, even when every build fails", async () => {
-    // Given two independent groups that each run a low-port listener as a named user.
-    const lowPort = (name: string): ServicePlan =>
+    // Given two independent groups whose services both declare dotenv files.
+    const withDotenv = (name: string): ServicePlan =>
       makeServicePlanFixture({
         ...service(name),
-        user: "nobody",
-        processUser: { source: "user", user: "nobody" },
-        endpoints: [{ kind: "internal", protocol: "http", port: 80 }],
+        dotenv: { file: ".env", values: { A: "1" } },
       });
-    const plan = planWith([lowPort("first"), lowPort("second")]);
+    const plan = planWith([withDotenv("first"), withDotenv("second")]);
     const warnings = makeCommandWarnings();
+    const warningsBeforeBuild: (string | undefined)[][] = [];
     // When both builds fail.
     const outcome = await Effect.runPromise(
       applyGlobalServiceGroups(
@@ -695,16 +694,24 @@ describe("global service groups", () => {
           services: Object.values(plan.services),
           options: { reconcile: false },
         },
-        (plan) => Effect.fail(failure(Object.keys(plan.services).join(","))),
+        (plan) =>
+          Effect.gen(function* () {
+            warningsBeforeBuild.push((yield* warnings.list).map(({ context }) => context?.service));
+            return yield* Effect.fail(failure(Object.keys(plan.services).join(",")));
+          }),
       ).pipe(Effect.provideService(CommandWarnings, warnings)),
     );
     // Then each service's warning was recorded once, before any group built.
     expect(outcome.failures).toHaveLength(2);
+    expect(warningsBeforeBuild).toEqual([
+      ["first", "second"],
+      ["first", "second"],
+    ]);
     expect(
       (await Effect.runPromise(warnings.list)).map(({ code, context }) => [code, context?.service]),
     ).toEqual([
-      ["LANDO_NONROOT_LOW_PORT_UNVERIFIED", "first"],
-      ["LANDO_NONROOT_LOW_PORT_UNVERIFIED", "second"],
+      ["LANDO_DOTENV_NOT_WRITTEN", "first"],
+      ["LANDO_DOTENV_NOT_WRITTEN", "second"],
     ]);
   });
 

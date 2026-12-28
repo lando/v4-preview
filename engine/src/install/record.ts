@@ -8,29 +8,6 @@ import { Effect, Option, Schema, Stream } from "effect";
 import { writeFileAtomicViaRename } from "../cache/atomic";
 
 const Sha256 = Schema.String.pipe(Schema.check(Schema.isPattern(/^[0-9a-f]{64}$/)));
-const ByteSize = Schema.Number.pipe(
-  Schema.check(Schema.isInt()),
-  Schema.check(Schema.isGreaterThanOrEqualTo(0)),
-);
-
-const PendingInstallCandidate = Schema.Struct({
-  sha256: Sha256,
-  size: ByteSize,
-  releaseVersion: Schema.String,
-});
-export type PendingInstallCandidate = typeof PendingInstallCandidate.Type;
-export type ExecutableIdentity = Pick<PendingInstallCandidate, "sha256" | "size">;
-
-export const matchesExecutableIdentity = (a: ExecutableIdentity, b: ExecutableIdentity): boolean =>
-  a.sha256 === b.sha256 && a.size === b.size;
-
-export const matchesInstallCandidate = (
-  recorded: PendingInstallCandidate | undefined,
-  candidate: PendingInstallCandidate,
-): boolean =>
-  recorded !== undefined &&
-  recorded.releaseVersion === candidate.releaseVersion &&
-  matchesExecutableIdentity(recorded, candidate);
 
 export const InstallRecord = Schema.Struct({
   version: Schema.Literal(1),
@@ -38,11 +15,10 @@ export const InstallRecord = Schema.Struct({
     executable: Schema.Struct({
       path: Schema.String,
       sha256: Sha256,
-      size: ByteSize,
+      size: Schema.Number.pipe(Schema.check(Schema.isInt()), Schema.check(Schema.isGreaterThanOrEqualTo(0))),
       channel: Schema.String,
       platform: Schema.String,
       releaseVersion: Schema.optionalKey(Schema.String),
-      pending: Schema.optionalKey(PendingInstallCandidate),
     }),
     shellProfiles: Schema.Array(Schema.Struct({ path: Schema.String, blockSha256: Sha256 })),
   }),
@@ -114,6 +90,7 @@ export type InstallRecordOwnership =
         | "no-record";
     };
 
+// Four required arguments prevent callers from omitting the record, path, metadata, or content proof.
 export const installRecordOwnsDestination = (
   record: InstallRecord,
   destination: string,
@@ -124,15 +101,9 @@ export const installRecordOwnsDestination = (
   if (resolve(executable.path) !== resolve(destination)) return { owned: false, reason: "path-mismatch" };
   if (!stat.isFile || stat.isSymbolicLink || stat.isDirectory)
     return { owned: false, reason: "not-regular-file" };
-  const candidates = executable.pending === undefined ? [executable] : [executable, executable.pending];
-  if (
-    candidates.some((candidate) => matchesExecutableIdentity(candidate, { sha256: digest, size: stat.size }))
-  ) {
-    return { owned: true };
-  }
-  if (candidates.some((candidate) => candidate.sha256 === digest))
-    return { owned: false, reason: "size-mismatch" };
-  return { owned: false, reason: "digest-mismatch" };
+  if (digest !== executable.sha256) return { owned: false, reason: "digest-mismatch" };
+  if (stat.size !== executable.size) return { owned: false, reason: "size-mismatch" };
+  return { owned: true };
 };
 
 export const readInstallRecord = Effect.fnUntraced(function* (
@@ -231,8 +202,7 @@ export const withInstallRecordLock = <A, E, R>(
     withAdvisoryLockUsing(access, { resource: "Lando install record", wait: "operation" })(
       file,
       operation,
-      // An atomic write already in flight must finish before the lock is released.
-      body.pipe(Effect.uninterruptible),
+      body,
     );
   return Effect.serviceOption(PrivateFileAccessService).pipe(
     Effect.flatMap((access) =>

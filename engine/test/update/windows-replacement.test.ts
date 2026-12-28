@@ -1,19 +1,16 @@
 // allow: SIZE_OK — Required deferred-swap acceptance matrix stays with its existing lock regressions in this owned test file.
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveOwnedExecutable } from "@lando/engine/install/owned-executable";
-import { ProcessRunner, StateStore, Telemetry } from "@lando/sdk/services";
 import { ADVISORY_LOCK_SUFFIX, acquireAdvisoryLockAt } from "@lando/state-store/lock";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Deferred, Effect, Result } from "effect";
 import { EventPublicationObserver, layer as eventLayer } from "../../src/services/event-service.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
-import { guardCoreReplacement } from "../../src/update/compatibility.ts";
 import { makeUpdateHandoff } from "../../src/update/handoff.ts";
-import { update } from "../../src/update/operation.ts";
-import { runWindowsReplacement, scheduleWindowsReplacement } from "../../src/update/windows.ts";
+import { runWindowsReplacement } from "../../src/update/windows.ts";
 
 const pluginMutationSentinel = (pluginsRoot: string): string =>
   join(pluginsRoot, `.lando-plugin-mutation${ADVISORY_LOCK_SUFFIX}`);
@@ -22,7 +19,7 @@ const roots: string[] = [];
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
-const fixture = async (name = "lando.exe", staged = "new") => {
+const fixture = async (name = "lando.exe") => {
   const root = await mkdtemp(join(tmpdir(), "lando-windows-replace-"));
   roots.push(root);
   const pluginsRoot = join(root, "plugins");
@@ -30,7 +27,7 @@ const fixture = async (name = "lando.exe", staged = "new") => {
   const executablePath = join(root, name);
   const stagedBinaryPath = join(root, "candidate.exe");
   await writeFile(executablePath, "old", { mode: 0o755 });
-  await writeFile(stagedBinaryPath, staged, { mode: 0o755 });
+  await writeFile(stagedBinaryPath, "new", { mode: 0o755 });
   const installRecordFile = join(root, "record.json");
   const record = {
     version: 1,
@@ -42,11 +39,6 @@ const fixture = async (name = "lando.exe", staged = "new") => {
         channel: "stable",
         platform: "windows-x64",
         releaseVersion: "4.1.0",
-        pending: {
-          sha256: Bun.SHA256.hash(staged, "hex"),
-          size: staged.length,
-          releaseVersion: "4.2.0",
-        },
       },
       shellProfiles: [{ path: join(root, "profile.ps1"), blockSha256: "a".repeat(64) }],
     },
@@ -100,11 +92,12 @@ test.each(["lando.exe", "LANDO.EXE", "lando4.exe", "LANDO4.EXE"])(
   "refreshes ownership after replacing %s without touching Lando 3",
   async (name) => {
     // Given an owned executable beside an unrelated Lando 3 installation.
-    const f = await fixture(name, "new-version-bytes");
+    const f = await fixture(name);
     const foreign = join(f.root, "legacy", "lando.exe");
     await mkdir(join(f.root, "legacy"));
     await writeFile(foreign, "lando3");
-    const { pending: _pending, ...executable } = f.record.data.executable;
+    await writeFile(f.input.stagedBinaryPath, "new-version-bytes");
+    const finish = spyOn(f.handoff, "finishDeferred");
     const moves: string[][] = [];
     // When the helper swaps temp fixtures through an observed filesystem adapter.
     await Effect.runPromise(
@@ -113,15 +106,6 @@ test.each(["lando.exe", "LANDO.EXE", "lando4.exe", "LANDO4.EXE"])(
         expect(await Bun.file(f.input.executablePath).text()).toBe("old");
         expect(await Bun.file(f.input.backupPath).text()).toBe("old");
         await rename(from, to);
-        // Interruption window: published, not yet refreshed, still owned.
-        const owned = await Effect.runPromise(
-          resolveOwnedExecutable({
-            recordFile: f.input.installRecordFile,
-            platform: "win32",
-            destination: f.input.executablePath,
-          }),
-        );
-        expect(owned.sha256).toBe(Bun.SHA256.hash("new-version-bytes", "hex"));
       }),
     );
     // Then only Lando 4 is replaced and its durable ownership follows the new bytes.
@@ -133,163 +117,16 @@ test.each(["lando.exe", "LANDO.EXE", "lando4.exe", "LANDO4.EXE"])(
       data: {
         ...f.record.data,
         executable: {
-          ...executable,
+          ...f.record.data.executable,
           sha256: Bun.SHA256.hash("new-version-bytes", "hex"),
           size: 17,
           releaseVersion: "4.2.0",
         },
       },
     });
-    expect((await Effect.runPromise(f.handoff.consumeDeferred(f.input.token)))?.updatedCore).toBe(true);
+    expect(finish).toHaveBeenCalledWith(f.input.token, undefined);
   },
 );
-
-test.each([
-  { scenario: "missing candidate", pending: undefined },
-  {
-    scenario: "different bytes",
-    pending: { sha256: Bun.SHA256.hash("bad", "hex"), size: 3, releaseVersion: "4.2.0" },
-  },
-  {
-    scenario: "different size",
-    pending: { sha256: Bun.SHA256.hash("new", "hex"), size: 4, releaseVersion: "4.2.0" },
-  },
-  {
-    scenario: "different release",
-    pending: { sha256: Bun.SHA256.hash("new", "hex"), size: 3, releaseVersion: "4.3.0" },
-  },
-])("does not publish a Windows candidate when the record has $scenario", async ({ pending }) => {
-  const f = await fixture();
-  const { pending: _pending, ...executable } = f.record.data.executable;
-  const recorded = {
-    ...f.record,
-    data: {
-      ...f.record.data,
-      executable: {
-        ...executable,
-        ...(pending === undefined ? {} : { pending }),
-      },
-    },
-  };
-  await writeFile(f.input.installRecordFile, JSON.stringify(recorded), { mode: 0o600 });
-  const ok = await Effect.runPromise(runWindowsReplacement(f.input, f.handoff));
-  expect(ok).toBe(false);
-  expect(await Bun.file(f.input.backupPath).exists()).toBe(false);
-  expect(await Bun.file(f.input.executablePath).text()).toBe("old");
-  expect(await Bun.file(f.input.stagedBinaryPath).text()).toBe("new");
-  expect(await Bun.file(f.input.installRecordFile).json()).toEqual(recorded);
-  const receipt = await Effect.runPromise(f.handoff.consumeDeferred(f.input.token));
-  expect(receipt?.coreFailure?.tag).toBe("UpdatePermissionError");
-});
-
-test("only the latest of two scheduled Windows replacements can publish", async () => {
-  const f = await fixture();
-  const { installRecordFile, executablePath, backupPath } = f.input;
-  const encode = (text: string) => new TextEncoder().encode(text);
-  const schedule = async (latest: string, bytes: string) => {
-    const precondition = { ...f.input.precondition, targetCoreVersion: latest };
-    const url = "https://fixture.invalid/lando.exe";
-    const sums = "https://fixture.invalid/SHA256SUMS";
-    const sha256 = Bun.SHA256.hash(bytes, "hex");
-    const binary = { url, sha256, size: bytes.length };
-    const manifest = {
-      channel: "stable",
-      latest,
-      released: "2026-06-17T00:00:00Z",
-      minimum: "4.0.0",
-      binaries: {
-        "linux-x64": binary,
-        "linux-arm64": binary,
-        "darwin-x64": binary,
-        "darwin-arm64": binary,
-        "windows-x64": binary,
-      },
-      checksums: { url: sums, signature: `${sums}.sig` },
-      notes: "https://fixture.invalid/notes",
-    };
-    let stagingDir: string | undefined;
-    const result = await Effect.runPromise(
-      update({
-        currentVersion: precondition.currentCoreVersion,
-        updateStatePath: join(f.root, "state.json"),
-        verifyManifestSignature: () => Effect.void,
-        verifyChecksumSignature: () => Effect.void,
-        fetchManifestBytes: async (asset) => {
-          if (asset === url) return encode(bytes);
-          if (asset === sums) return encode(`${sha256}  lando.exe\n`);
-          return encode(JSON.stringify(manifest));
-        },
-        runPluginUpdates: () =>
-          Effect.succeed({
-            rows: [],
-            updatedPlugins: [],
-            hasFailures: false,
-            blockCore: false,
-            coreReplacementPrecondition: precondition,
-            guardCoreReplacement: (body) => guardCoreReplacement(precondition, body),
-          }),
-        selfUpdate: {
-          platform: "win32",
-          arch: "x64",
-          installRecordFile,
-          execve: () => Effect.void,
-          replaceWindows: (input) =>
-            scheduleWindowsReplacement(input, ({ cwd }) => {
-              stagingDir = cwd;
-            }).pipe(Effect.provideService(StateStore, f.store.service)),
-        },
-      }).pipe(
-        Effect.provideService(Telemetry, { enabled: false, record: () => Effect.void }),
-        Effect.provideService(ProcessRunner, {
-          run: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
-          stream: () => {
-            throw new Error("unused stream");
-          },
-          streamWithExit: () => {
-            throw new Error("unused streamWithExit");
-          },
-        }),
-      ),
-    );
-    expect(result.coreReplacementPending).toBe(true);
-    if (stagingDir === undefined) throw new Error("Expected Windows replacement to be scheduled");
-    const request: unknown = await Bun.file(join(stagingDir, "replacement.json")).json();
-    if (
-      typeof request !== "object" ||
-      request === null ||
-      !("token" in request) ||
-      typeof request.token !== "string" ||
-      !("stagedBinaryPath" in request) ||
-      typeof request.stagedBinaryPath !== "string"
-    ) {
-      throw new Error("Expected a deferred replacement request");
-    }
-    return {
-      ...f.input,
-      attemptedVersion: latest,
-      precondition,
-      token: request.token,
-      stagedBinaryPath: request.stagedBinaryPath,
-    };
-  };
-  const first = await schedule("4.2.0", "first");
-  const second = await schedule("4.3.0", "second");
-
-  expect(await Effect.runPromise(runWindowsReplacement(first, f.handoff))).toBe(false);
-  expect(await Bun.file(first.stagedBinaryPath).text()).toBe("first");
-  expect(await Bun.file(executablePath).text()).toBe("old");
-  expect(await Bun.file(backupPath).exists()).toBe(false);
-  expect((await Effect.runPromise(f.handoff.consumeDeferred(first.token)))?.coreFailure?.tag).toBe(
-    "UpdatePermissionError",
-  );
-  expect(await Effect.runPromise(runWindowsReplacement(second, f.handoff))).toBe(true);
-  expect(await Bun.file(executablePath).text()).toBe("second");
-  const { record } = await Effect.runPromise(
-    resolveOwnedExecutable({ recordFile: installRecordFile, platform: "win32" }),
-  );
-  expect(record.data.executable.releaseVersion).toBe("4.3.0");
-  expect(record.data.executable.pending).toBeUndefined();
-});
 
 test.each(["other.exe", "lando4", "digest-drift", "path-mismatch"])(
   "refuses %s at swap time without moving anything",
@@ -341,7 +178,7 @@ test.each(["replacement", "record-refresh"])(
   async (failure) => {
     // Given an owned binary and a recoverable original record.
     const f = await fixture();
-    const { pending: _pending, ...executable } = f.record.data.executable;
+    const before = await Bun.file(f.input.installRecordFile).text();
     const moves: string[][] = [];
     // When either installation or record persistence fails after backup creation.
     await Effect.runPromise(
@@ -365,12 +202,7 @@ test.each(["replacement", "record-refresh"])(
           ],
     );
     expect(await Bun.file(f.input.executablePath).text()).toBe("old");
-    if (failure === "replacement") {
-      expect(await Bun.file(f.input.installRecordFile).json()).toEqual({
-        ...f.record,
-        data: { ...f.record.data, executable },
-      });
-    }
+    if (failure === "replacement") expect(await Bun.file(f.input.installRecordFile).text()).toBe(before);
     const coreFailure = (await Effect.runPromise(f.handoff.consumeDeferred(f.input.token)))?.coreFailure;
     expect(coreFailure?.tag).toBe(
       failure === "replacement" ? "UpdatePermissionError" : "InstallOwnershipError",

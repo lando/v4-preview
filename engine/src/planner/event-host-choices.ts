@@ -1,6 +1,5 @@
 import type { InvocationProgram } from "@lando/landofile/compiled-sites";
 import { eventHostChoices } from "@lando/landofile/event-host-data";
-import { ConfigLintRule } from "@lando/sdk/schema";
 import { eventHasData } from "./event-names.ts";
 import type { ResolvedLandofile } from "./event-set.ts";
 import { bracketDisabled } from "./event-step-reach.ts";
@@ -39,7 +38,7 @@ export const eventHostChoiceIssues = (
           ? toolingIssueSource(toolingResolution.provenance, String(name), rest)
           : undefined;
       return attributePlannerIssue(provenance, {
-        rule: ConfigLintRule.LandofileEvent,
+        rule: "landofile.event",
         reason: "host-choice",
         ...choice,
         ...(source === undefined ? {} : { source }),

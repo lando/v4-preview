@@ -1,5 +1,4 @@
 import {
-  ConfigLintRule,
   type ConfigLintViolation,
   type ValidationIssue,
   type ValidationIssuePath,
@@ -44,8 +43,7 @@ const isSavedGitFinding = (file: string, finding: ConfigLintViolation) => {
   const { rule, reason } = finding;
   return (
     sourceInFile(file, finding) !== undefined &&
-    (rule === ConfigLintRule.LandofileLocalOverrideGit ||
-      rule === ConfigLintRule.EnvCommittedSecretLiteral) &&
+    (rule === "landofile.local-override-git" || rule === "env.committed-secret-literal") &&
     (reason === "local-file-tracked" || reason === "local-file-not-ignored")
   );
 };

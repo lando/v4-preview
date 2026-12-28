@@ -3,12 +3,7 @@ import { runProbe } from "@lando/sdk/probe";
 import { StateStore } from "@lando/sdk/services";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { Duration, Effect, Result, Schema } from "effect";
-import {
-  clearPendingInstallCandidate,
-  refreshInstallRecord,
-  resolveOwnedExecutable,
-} from "../install/owned-executable.ts";
-import { matchesInstallCandidate } from "../install/record.ts";
+import { refreshInstallRecord, resolveOwnedExecutable } from "../install/owned-executable.ts";
 import { CORE_VERSION } from "../version.ts";
 import { binarySwapFileSystem, swapBinary } from "./binary-swap.ts";
 import { CoreReplacementPreconditionSchema, guardCoreReplacement } from "./compatibility.ts";
@@ -52,31 +47,6 @@ export const runWindowsReplacement = Effect.fn("Update.runWindowsReplacement")(f
           platform: "win32",
           destination: input.executablePath,
         });
-        const stagedBytes = yield* Effect.tryPromise({
-          try: () => Bun.file(input.stagedBinaryPath).bytes(),
-          catch: swapError,
-        });
-        const candidate = {
-          sha256: Bun.SHA256.hash(stagedBytes, "hex"),
-          size: stagedBytes.byteLength,
-          releaseVersion: input.attemptedVersion,
-        };
-        if (!matchesInstallCandidate(owned.record.data.executable.pending, candidate)) {
-          return yield* Effect.fail(
-            new UpdatePermissionError({
-              message:
-                "Windows core replacement aborted because the staged binary is not the recorded candidate.",
-              remediation:
-                "Close other Lando processes and re-run lando update; completed plugin updates remain active.",
-              path: input.stagedBinaryPath,
-            }),
-          );
-        }
-        const pending = {
-          recordFile: input.installRecordFile,
-          destination: input.executablePath,
-          candidate,
-        };
         yield* swapBinary(
           input,
           Effect.gen(function* () {
@@ -84,9 +54,12 @@ export const runWindowsReplacement = Effect.fn("Update.runWindowsReplacement")(f
               try: () => Bun.file(input.executablePath).bytes(),
               catch: swapError,
             });
-            yield* refreshInstallRecord(pending, {
+            yield* refreshInstallRecord({
+              recordFile: input.installRecordFile,
+              record: owned.record,
               sha256: Bun.SHA256.hash(bytes, "hex"),
               size: bytes.byteLength,
+              releaseVersion: input.attemptedVersion,
             });
           }),
           {
@@ -108,9 +81,6 @@ export const runWindowsReplacement = Effect.fn("Update.runWindowsReplacement")(f
                 cause: { failure: error, rollbackFailure: cause },
               }),
           },
-        ).pipe(
-          // Cleanup must not mask the replacement failure.
-          Effect.tapError(() => clearPendingInstallCandidate(pending).pipe(Effect.catch(() => Effect.void))),
         );
       }),
     ),

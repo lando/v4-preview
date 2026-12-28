@@ -49,7 +49,7 @@ const fingerprint = (value: ServicePlan, app: AppPlan = plan) =>
 test("a service without dotenv keeps its create fingerprint", () => {
   // Given the fixture service from before the optional dotenv field existed.
   // Then the label is byte-identical to that release, so no container is replaced.
-  expect(fingerprint(service)).toBe("v4:8391d67fcfc606a9c5fbe2b72d44c3695bcdc8c22729e500f24fb6fd057f5404");
+  expect(fingerprint(service)).toBe("v5:8391d67fcfc606a9c5fbe2b72d44c3695bcdc8c22729e500f24fb6fd057f5404");
 });
 
 test("dotenv file and values participate in container identity but the seed does not", () => {
@@ -135,7 +135,7 @@ test("excludes listenerAuthority from the container create identity", () => {
   const changedAdvice = fingerprint(advised, advisedPlan);
 
   // Then listener ownership advice cannot force container recreation, unlike launcher changes.
-  expect(original).toStartWith("v4:");
+  expect(original).toStartWith("v5:");
   expect(changedAdvice).toBe(original);
   expect(fingerprint({ ...advised, command: ["mongod", "--port", "27018"] }, advisedPlan)).not.toBe(original);
 });
@@ -247,7 +247,7 @@ describe("desired immutable create config", () => {
   test("pins the mount-list-only default fingerprint bytes", () => {
     // Given the default plan without authored networks or bridge aliases.
     // When / Then the mount-only create projection stays pinned.
-    expect(fingerprint(service)).toBe("v4:8391d67fcfc606a9c5fbe2b72d44c3695bcdc8c22729e500f24fb6fd057f5404");
+    expect(fingerprint(service)).toBe("v5:8391d67fcfc606a9c5fbe2b72d44c3695bcdc8c22729e500f24fb6fd057f5404");
   });
 
   test("invalidates numeric image-renumber fingerprints once while ordinary containers keep their bytes", () => {
@@ -272,7 +272,7 @@ describe("desired immutable create config", () => {
       processUser: { source: "user", user: "node" },
     });
     expect(minimalFingerprint(ordinary)).toBe(
-      "v4:162867dc3062b52a23b423335334549bbc0b4e00dcb2f5808679505623fb3d86",
+      "v5:162867dc3062b52a23b423335334549bbc0b4e00dcb2f5808679505623fb3d86",
     );
     // The composed build user and the process-user source label do not change it.
     expect(minimalFingerprint({ ...ordinary, user: "builder" })).toBe(minimalFingerprint(ordinary));
@@ -305,7 +305,7 @@ describe("desired immutable create config", () => {
       extensions: brokenMapping,
     });
     expect(minimalFingerprint(broken)).not.toBe(
-      "v4:21a60358fe3c2b3d0783107b20080800adc7f7a4146ae833e7e2d29a713a2d08",
+      "v5:21a60358fe3c2b3d0783107b20080800adc7f7a4146ae833e7e2d29a713a2d08",
     );
 
     // Given the parent numeric image-renumber service, its hashed user moves from the composed label to the host ids it runs as.
@@ -317,7 +317,7 @@ describe("desired immutable create config", () => {
       extensions: brokenMapping,
     });
     expect(minimalFingerprint(parent)).not.toBe(
-      "v4:0d254ebc5eb12b95eaf55eaaa5387d729ae58ef576a9d290fda7f2339e9bfadd",
+      "v5:0d254ebc5eb12b95eaf55eaaa5387d729ae58ef576a9d290fda7f2339e9bfadd",
     );
   });
   test("keeps explicit shared membership attachments and fingerprint byte-identical to the legacy plan", () => {
@@ -333,7 +333,7 @@ describe("desired immutable create config", () => {
     // When
     const actual = fingerprint(service, explicit);
     // Then
-    expect(actual).toBe("v4:8391d67fcfc606a9c5fbe2b72d44c3695bcdc8c22729e500f24fb6fd057f5404");
+    expect(actual).toBe("v5:8391d67fcfc606a9c5fbe2b72d44c3695bcdc8c22729e500f24fb6fd057f5404");
   });
 
   test.each(["membership", "bridge aliases", "authored aliases"])("fingerprints %s changes", (change) => {
@@ -457,7 +457,7 @@ describe("desired immutable create config", () => {
     const actual = fingerprint(updated);
     // Then drift is visible without putting configuration bytes in labels.
     expect(actual).not.toBe(fingerprint(service));
-    expect(actual).toMatch(/^v4:[a-f0-9]{64}$/u);
+    expect(actual).toMatch(/^v5:[a-f0-9]{64}$/u);
   });
 
   test("normalizes command and entrypoint representations without sorting argv", () => {
@@ -527,7 +527,7 @@ describe("desired immutable create config", () => {
     const lan = fingerprint(published("0.0.0.0"));
     // Then a bind change is visible create-config drift.
     expect(lan).not.toBe(loopback);
-    expect(lan).toMatch(/^v4:[a-f0-9]{64}$/u);
+    expect(lan).toMatch(/^v5:[a-f0-9]{64}$/u);
   });
 
   test("ignores map order, metadata, runtime host ports, and unrelated extensions", () => {
@@ -575,7 +575,7 @@ describe("desired immutable create config", () => {
     const after = fingerprint(desired);
     // Then redaction cannot collapse distinct desired values or expose raw values in the label.
     expect(after).toBe(before);
-    expect(after).toMatch(/^v4:[a-f0-9]{64}$/u);
+    expect(after).toMatch(/^v5:[a-f0-9]{64}$/u);
     expect(after).not.toContain("credential-canary");
     expect(after).not.toBe(
       fingerprint({ ...desired, environment: { ...desired.environment, PASSWORD: "${secret:db/other}" } }),

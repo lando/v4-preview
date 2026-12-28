@@ -1,11 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ProcessRunner, Telemetry } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
-import { resolveOwnedExecutable } from "../../src/install/owned-executable";
 import { withPluginMutationLock } from "../../src/plugins/mutation-lock";
 import { guardCoreReplacement } from "../../src/update/compatibility";
 import { type UpdateOptions, update } from "../../src/update/operation";
@@ -14,12 +13,6 @@ const roots: string[] = [];
 const originalDataRoot = process.env.LANDO_USER_DATA_ROOT;
 const binaryBytes = new TextEncoder().encode("candidate");
 const binarySha = createHash("sha256").update(binaryBytes).digest("hex");
-const priorBytes = "previously-published";
-const prior = {
-  sha256: createHash("sha256").update(priorBytes).digest("hex"),
-  size: priorBytes.length,
-  releaseVersion: "4.1.0",
-};
 afterEach(async () => {
   if (originalDataRoot === undefined) Reflect.deleteProperty(process.env, "LANDO_USER_DATA_ROOT");
   else process.env.LANDO_USER_DATA_ROOT = originalDataRoot;
@@ -90,12 +83,12 @@ test.each([
   expect(records).toHaveLength(1);
   expect(records[0]?.outcome).toBe(outcome);
 });
-const fixture = async (interrupted = false): Promise<UpdateOptions> => {
+const fixture = async (): Promise<UpdateOptions> => {
   const root = await mkdtemp(join(tmpdir(), "lando-core-safety-"));
   roots.push(root);
   await mkdir(join(root, "bin"));
   await mkdir(join(root, "install"));
-  await writeFile(join(root, "bin", "lando4"), interrupted ? priorBytes : "old", { mode: 0o755 });
+  await writeFile(join(root, "bin", "lando4"), "old", { mode: 0o755 });
   await writeFile(join(root, "bin", "lando"), "hostile-lando3", { mode: 0o755 });
   await writeFile(
     join(root, "install", "record.json"),
@@ -108,8 +101,7 @@ const fixture = async (interrupted = false): Promise<UpdateOptions> => {
           size: 3,
           channel: "stable",
           platform: "linux-x64",
-          releaseVersion: interrupted ? "4.0.0" : "4.1.0",
-          ...(interrupted ? { pending: prior } : {}),
+          releaseVersion: "4.1.0",
         },
         shellProfiles: [],
       },
@@ -216,89 +208,24 @@ test("failed re-exec cannot restore old core beneath a plugin activated after re
   expect(result.coreFailure?.tag).toBe("UpdatePermissionError");
   expect(await Bun.file(executablePath).text()).toBe("candidate");
   expect(await Bun.file(`${executablePath}.bak`).text()).toBe("old");
-  const refreshed = (await Bun.file(join(root, "install", "record.json")).json()).data.executable;
-  expect(refreshed).toMatchObject({
+  expect((await Bun.file(join(root, "install", "record.json")).json()).data.executable).toMatchObject({
     sha256: binarySha,
     size: binaryBytes.length,
     releaseVersion: "4.2.0",
   });
-  expect(refreshed.pending).toBeUndefined();
 });
-
-test.each([
-  { interrupted: false, installed: "old", releaseVersion: "4.1.0" },
-  { interrupted: true, installed: priorBytes, releaseVersion: prior.releaseVersion },
-])(
-  "owns the binary on both sides of POSIX publication (previously interrupted: $interrupted, #2090)",
-  async ({ interrupted, installed, releaseVersion }) => {
-    const options = await fixture(interrupted);
-    const root = roots[roots.length - 1];
-    const fetchManifest = options.fetchManifestBytes;
-    if (root === undefined || fetchManifest === undefined) throw new Error("missing fixture");
-    const executablePath = join(root, "bin", "lando4");
-    const recordFile = join(root, "install", "record.json");
-    let publications = 0;
-    const result = await run({
-      ...options,
-      verifyChecksumSignature: () => Effect.void,
-      fetchManifestBytes: async (url) =>
-        url === "https://fixture.invalid/lando"
-          ? binaryBytes
-          : url === "https://fixture.invalid/SHA256SUMS"
-            ? new TextEncoder().encode(`${binarySha}  lando\n`)
-            : fetchManifest(url),
-      selfUpdate: {
-        platform: "linux",
-        arch: "x64",
-        argv: [],
-        execve: () => Effect.void,
-        rename: async (from, to) => {
-          if (to === executablePath && from !== `${executablePath}.bak`) {
-            publications += 1;
-            const before = await Effect.runPromise(
-              resolveOwnedExecutable({ recordFile, platform: "linux", destination: executablePath }),
-            );
-            expect(before.record.data.executable).toMatchObject({
-              sha256: createHash("sha256").update(installed).digest("hex"),
-              size: installed.length,
-              releaseVersion,
-            });
-            expect(before.record.data.executable.pending).toEqual({
-              sha256: binarySha,
-              size: binaryBytes.length,
-              releaseVersion: "4.2.0",
-            });
-            await rename(from, to);
-            // Interruption window: published, not yet refreshed, still owned.
-            const owned = await Effect.runPromise(
-              resolveOwnedExecutable({ recordFile, platform: "linux", destination: executablePath }),
-            );
-            expect(owned.sha256).toBe(binarySha);
-            return;
-          }
-          await rename(from, to);
-        },
-      },
-    });
-    expect(result.updatedCore).toBe(true);
-    expect(publications).toBe(1);
-    expect(await readFile(executablePath, "utf8")).toBe("candidate");
-    const refreshed = (await Bun.file(recordFile).json()).data.executable;
-    expect(refreshed.sha256).toBe(binarySha);
-    expect(refreshed.pending).toBeUndefined();
-  },
-);
 
 test.each(["post-swap-probe", "record-refresh"] as const)(
   "restores the binary and old record after %s failure",
   async (failure) => {
     // Given an owned binary and a real, readable install record.
-    const options = await fixture(failure === "post-swap-probe");
+    const options = await fixture();
     const root = roots[0];
     const fetchManifest = options.fetchManifestBytes;
     if (root === undefined || fetchManifest === undefined) throw new Error("missing fixture");
     const executablePath = join(root, "bin", "lando4");
     const recordFile = join(root, "install", "record.json");
+    const originalRecord = await readFile(recordFile, "utf8");
     let probes = 0;
     let execs = 0;
     try {
@@ -350,23 +277,8 @@ test.each(["post-swap-probe", "record-refresh"] as const)(
       expect(outcome.failure._tag).toBe(
         failure === "record-refresh" ? "InstallOwnershipError" : "UpdateLaunchProbeError",
       );
-      const owned = await Effect.runPromise(
-        resolveOwnedExecutable({ recordFile, platform: "linux", destination: executablePath }),
-      );
-      if (failure === "post-swap-probe") {
-        expect(await readFile(executablePath, "utf8")).toBe(priorBytes);
-        expect(owned.record.data.executable).toMatchObject(prior);
-        expect(owned.record.data.executable.pending).toBeUndefined();
-      } else {
-        expect(await readFile(executablePath, "utf8")).toBe("old");
-        // The record directory was unwritable, so the pending candidate
-        // could not be dropped either; the restored binary is still owned
-        // through the record's current digest.
-        expect(owned.record.data.executable).toMatchObject({
-          sha256: createHash("sha256").update("old").digest("hex"),
-          pending: { sha256: binarySha, size: binaryBytes.length, releaseVersion: "4.2.0" },
-        });
-      }
+      expect(await readFile(executablePath, "utf8")).toBe("old");
+      expect(await readFile(recordFile, "utf8")).toBe(originalRecord);
       expect(probes).toBe(2);
       expect(execs).toBe(0);
       expect((await readdir(join(root, "bin"))).sort()).toEqual(["lando", "lando4"]);

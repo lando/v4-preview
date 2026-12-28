@@ -4,7 +4,6 @@ import {
   type PublicationUnsupportedError,
 } from "@lando/sdk/errors";
 import {
-  ConfigLintRule,
   ServiceName,
   type ServicePlan,
   type ValidationIssuePath,
@@ -95,7 +94,7 @@ export const lintCapabilityIssues = Effect.fn("AppPlanner.lintCapabilities")(fun
   if (placement === undefined)
     return [
       {
-        rule: ConfigLintRule.LandofileCapability,
+        rule: "landofile.capability",
         severity: "warning",
         path: ["provider"],
         message: `Provider ${provider} has no offline capability declaration; final planning and capability checks run at lando start.`,
@@ -113,7 +112,7 @@ export const lintCapabilityIssues = Effect.fn("AppPlanner.lintCapabilities")(fun
     path = capabilityPath(error, resolution),
   ) =>
     issues.push({
-      rule: ConfigLintRule.LandofileCapability,
+      rule: "landofile.capability",
       severity: "error",
       path,
       message: error.message,
@@ -143,7 +142,7 @@ export const lintCapabilityIssues = Effect.fn("AppPlanner.lintCapabilities")(fun
     );
     if (config.init === undefined && capabilities.serviceInit !== true)
       issues.push({
-        rule: ConfigLintRule.LandofileCapability,
+        rule: "landofile.capability",
         severity: "warning",
         path: ["services", name, "init"],
         message: `Provider ${provider} does not declare native init support; effective init for service ${name} depends on feature contributions.`,
@@ -238,9 +237,7 @@ export const lintCapabilityIssues = Effect.fn("AppPlanner.lintCapabilities")(fun
         }),
       ),
     );
-  else
-    for (const issue of normalized.failure.issues)
-      issues.push({ ...issue, rule: ConfigLintRule.LandofileNetwork });
+  else for (const issue of normalized.failure.issues) issues.push({ ...issue, rule: "landofile.network" });
   yield* check(
     assertRouteNetworkingSupported(
       provider,

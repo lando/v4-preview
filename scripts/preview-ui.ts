@@ -23,7 +23,7 @@ import {
   renderStartAppResult,
 } from "@lando/core/cli/operations";
 import { formatRailDocument } from "@lando/renderer/ui";
-import { AbsolutePath, type ColorMode, ConfigLintRule, PortablePath, ServiceName } from "@lando/sdk/schema";
+import { AbsolutePath, type ColorMode, PortablePath, ServiceName } from "@lando/sdk/schema";
 import { uiCallout, uiDiff, uiDocument, uiKv, uiVerdict } from "@lando/sdk/ui";
 import { renderGlobalConfigResult } from "../core/src/cli/commands/meta/global-config.ts";
 
@@ -126,7 +126,7 @@ const previews: ReadonlyArray<{ readonly id: string; readonly render: () => stri
           valid: false,
           violations: [
             {
-              rule: ConfigLintRule.LandofileValidation,
+              rule: "landofile.validation",
               severity: "error",
               path: ["services", "web", "unknown_key"],
               message: "Expected no excess property on this service definition",

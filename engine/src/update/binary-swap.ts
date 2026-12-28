@@ -45,11 +45,9 @@ export const swapBinary = Effect.fn("Update.swapBinary")(function* <R>(
   const backupError = (cause: unknown) =>
     error(`Failed to back up ${executablePath} to ${backupPath}.`, cause);
 
-  // Cancellation must not release the guard while a filesystem mutation is in flight.
-  // Unlink the backup first: it may still be a hardlink to the live inode.
-  yield* Effect.tryPromise({ try: () => fs.remove(backupPath), catch: backupError }).pipe(
-    Effect.uninterruptible,
-  );
+  // A previous interrupted attempt can leave a hardlink to the live inode here.
+  // Unlink only the backup; copying over that inode could corrupt the live file.
+  yield* Effect.tryPromise({ try: () => fs.remove(backupPath), catch: backupError });
   yield* Effect.tryPromise({
     try: () => fs.link(executablePath, backupPath),
     catch: backupError,
@@ -64,7 +62,6 @@ export const swapBinary = Effect.fn("Update.swapBinary")(function* <R>(
         catch: backupError,
       }),
     ),
-    Effect.uninterruptible,
   );
 
   // Both publication and rollback replace an occupied path atomically. A failed
@@ -72,13 +69,13 @@ export const swapBinary = Effect.fn("Update.swapBinary")(function* <R>(
   yield* Effect.tryPromise({
     try: () => fs.rename(stagedBinaryPath, executablePath),
     catch: (cause) => error(`Failed to rename ${stagedBinaryPath} to ${executablePath}.`, cause),
-  }).pipe(Effect.uninterruptible);
+  });
   yield* verify.pipe(
     Effect.catch((failure) =>
       Effect.tryPromise({
         try: () => fs.rename(backupPath, executablePath),
         catch: (cause) => rollbackError(failure, cause),
-      }).pipe(Effect.uninterruptible, Effect.andThen(Effect.fail(failure))),
+      }).pipe(Effect.andThen(Effect.fail(failure))),
     ),
   );
 });

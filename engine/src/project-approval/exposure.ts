@@ -4,12 +4,7 @@ import { typeScriptApproval } from "@lando/landofile/approval-text";
 import { attributeLintIssue } from "@lando/landofile/lint";
 import { provenanceOf } from "@lando/landofile/provenance";
 import { HostApprovalRequiredError, type LandofileValidationError } from "@lando/sdk/errors";
-import {
-  type AppPlanBase,
-  ConfigLintRule,
-  type ConfigLintViolation,
-  type LoadScopedLandofile,
-} from "@lando/sdk/schema";
+import type { AppPlanBase, ConfigLintViolation, LoadScopedLandofile } from "@lando/sdk/schema";
 import { ConfigService, StateStore } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 import {
@@ -236,7 +231,7 @@ export const lintProjectHostAccess = Effect.fnUntraced(function* (
   );
   const report = (finding: Pick<ConfigLintViolation, "reason" | "path" | "source" | "message" | "detail">) =>
     attributeLintIssue(
-      { rule: ConfigLintRule.LandofileHostAccess, severity: "info", ...finding },
+      { rule: "landofile.host-access", severity: "info", ...finding },
       "effective",
       inventory.provenance.documents,
     );

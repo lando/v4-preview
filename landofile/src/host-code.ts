@@ -9,8 +9,10 @@ import { isPlainRecord } from "@lando/sdk/landofile";
 import {
   EventStep,
   ToolingDefaultsShape,
+  ToolingStepShape,
   ToolingTaskInput,
-  type ToolingTaskShape,
+  ToolingTaskShape,
+  ToolingVarSh,
   type ValidationIssuePath,
 } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
@@ -135,34 +137,55 @@ const stepReach = (service: string | undefined): HostReach => {
 const strongest = (sites: readonly { readonly reach: "host" | "unresolved" }[]): HostReach =>
   (sites.find(({ reach }) => reach === "host") ?? sites[0])?.reach;
 
-/** Each place a task runs, or may run, code on the host. */
-export const toolingHostSites = (task: ToolingTaskShape): readonly ToolingHostSite[] => {
+const isTaskCommand = Schema.is(ToolingTaskShape.fields.cmd);
+const isStepCommand = Schema.is(ToolingStepShape.fields.cmd);
+const isVariableCommand = Schema.is(ToolingVarSh.fields.sh);
+
+const walkToolingHostSites = (
+  task: Partial<Record<"service" | "cmd" | "cmds" | "vars", unknown>>,
+  proof?: { readonly defaultsService: unknown },
+): readonly ToolingHostSite[] => {
   const sites: ToolingHostSite[] = [];
+  // A malformed explicit selector is not absent and must never inherit a host target.
+  const targetOf = (owner: { readonly service?: unknown } | undefined, fallback: unknown): unknown =>
+    proof !== undefined && owner !== undefined && Object.hasOwn(owner, "service")
+      ? owner.service
+      : (owner?.service ?? fallback);
+  const taskTarget = targetOf(task, proof?.defaultsService);
   const add = (
-    service: string | undefined,
+    owner: { readonly service?: unknown } | undefined,
     site: Pick<ToolingHostSite, "kind" | "path" | "command">,
   ): void => {
-    const reach = targetReach(service ?? task.service);
+    const target = targetOf(owner, taskTarget);
+    if (typeof target !== "string") return;
+    const reach = targetReach(target);
     if (reach === undefined) return;
     sites.push({
       ...site,
       reach,
-      ...(service === undefined ? {} : { selector: [...site.path, "service"] }),
+      ...(owner?.service === undefined ? {} : { selector: [...site.path, "service"] }),
     });
   };
-  if (task.cmd !== undefined) add(undefined, { kind: "tooling-command", path: ["cmd"], command: ["cmd"] });
-  for (const [index, step] of (task.cmds ?? []).entries()) {
+  if (task.cmd !== undefined && (proof === undefined || isTaskCommand(task.cmd)))
+    add(undefined, { kind: "tooling-command", path: ["cmd"], command: ["cmd"] });
+  const steps: readonly unknown[] = Array.isArray(task.cmds) ? task.cmds : [];
+  for (const [index, step] of steps.entries()) {
     const path = ["cmds", index];
     if (typeof step === "string") add(undefined, { kind: "tooling-command", path, command: path });
-    else add(step.service, { kind: "tooling-command", path, command: [...path, "cmd"] });
+    else if (isPlainRecord(step) && (proof === undefined || isStepCommand(step.cmd)))
+      add(step, { kind: "tooling-command", path, command: [...path, "cmd"] });
   }
-  for (const [name, variable] of Object.entries(task.vars ?? {})) {
-    if (typeof variable !== "object") continue;
+  for (const [name, variable] of Object.entries(isPlainRecord(task.vars) ? task.vars : {})) {
+    if (!isPlainRecord(variable) || (proof !== undefined && !isVariableCommand(variable.sh))) continue;
     const path = ["vars", name];
-    add(variable.service, { kind: "tooling-var", path, command: [...path, "sh"] });
+    add(variable, { kind: "tooling-var", path, command: [...path, "sh"] });
   }
   return sites;
 };
+
+/** Each place a decoded task runs, or may run, code on the host. */
+export const toolingHostSites = (task: ToolingTaskShape): readonly ToolingHostSite[] =>
+  walkToolingHostSites(task);
 
 /** A step that can never run: `if: false`, or a loop over nothing. */
 export const isInactiveEventStep = (step: EventStep): boolean => {
@@ -406,7 +429,7 @@ const entries = (value: unknown) => (isPlainRecord(value) ? Object.entries(value
 
 /**
  * The tooling and event declarations of a composed document, decoded one by one. An entry without a
- * `task` or `step` could not be decoded, so nothing about where it runs is known.
+ * `task` or `step` could not be decoded and cannot be used for event dispatch.
  */
 export const projectHostCode = (
   document: Readonly<Record<string, unknown>>,
@@ -416,12 +439,27 @@ export const projectHostCode = (
     readonly isPluginCommand?: EventHostTargets["isPluginCommand"] | undefined;
     readonly sites?: InvocationProgram | undefined;
     readonly hasData?: EventHostTargets["hasData"] | undefined;
+    readonly onUndecodableTask?: ((name: string, reachesHost: boolean) => void) | undefined;
   } = {},
 ) => {
   const defaults = decodeDefaults(document.toolingDefaults ?? {}, strict);
+  const defaultsService = isPlainRecord(document.toolingDefaults)
+    ? document.toolingDefaults.service
+    : undefined;
   const tooling = entries(document.tooling).map(([name, entry]) => {
     const own = Result.getOrUndefined(decodeTask(entry, strict));
-    if (own === undefined || Result.isFailure(defaults)) return { name, entry };
+    if (own === undefined || Result.isFailure(defaults)) {
+      if (known.onUndecodableTask !== undefined) {
+        const task = own ?? (isPlainRecord(entry) ? entry : undefined);
+        known.onUndecodableTask(
+          name,
+          task !== undefined &&
+            (task.disabled === undefined || task.disabled === false) &&
+            walkToolingHostSites(task, { defaultsService }).some(({ reach }) => reach === "host"),
+        );
+      }
+      return { name, entry };
+    }
     return { name, entry, own, task: applyToolingDefaults({ [name]: own }, defaults.success)?.[name] ?? own };
   });
   const events = entries(document.events).flatMap(([event, steps]) =>

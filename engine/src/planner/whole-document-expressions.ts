@@ -1,12 +1,7 @@
 import { compiledValueError } from "@lando/landofile/compiled-sites";
 import { mapFailures } from "@lando/sdk/command-result";
 import type { ExpressionContext } from "@lando/sdk/expressions";
-import {
-  ConfigLintRule,
-  NamedLandofile,
-  type ParsedPendingSite,
-  type ValidationIssuePath,
-} from "@lando/sdk/schema";
+import { NamedLandofile, type ParsedPendingSite, type ValidationIssuePath } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import { materializeServiceScopeSites, referencedServices } from "./landofile-scopes.ts";
 import type { PlannerIssue } from "./resolved-validation.ts";
@@ -41,7 +36,7 @@ export const pendingAfterSeeds = (
       continue;
     }
     blocked.push(site);
-    const cause = unavailable.find(({ rule }) => rule === ConfigLintRule.LandofileExpression);
+    const cause = unavailable.find(({ rule }) => rule === "landofile.expression");
     if (cause !== undefined) dependentSkips.push({ path: site.path, cause });
   }
   return { blocked, available, dependentSkips };

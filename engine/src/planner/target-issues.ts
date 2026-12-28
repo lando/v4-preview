@@ -5,7 +5,6 @@ import { getLandofileValueSource, pathsOverlap } from "@lando/landofile/validati
 import {
   type AppPlan,
   type AppPlanBase,
-  ConfigLintRule,
   type EventStep,
   type LandoCommandWarning,
   type LoadScopedLandofile,
@@ -135,7 +134,7 @@ const commandTargets = (
 const serviceIssue = (
   scope: TargetScope,
   target: {
-    readonly rule: typeof ConfigLintRule.LandofileEvent | typeof ConfigLintRule.LandofileTooling;
+    readonly rule: "landofile.event" | "landofile.tooling";
     readonly name: string;
     readonly path: ValidationIssuePath;
     readonly source: PlannerIssue["source"];
@@ -167,7 +166,7 @@ const serviceIssue = (
       suggestion:
         skipped === undefined
           ? text.remediation
-          : `Define the service unconditionally, or put this ${rule === ConfigLintRule.LandofileEvent ? "step" : "task"} in a variant with the same condition. ${text.remediation}`,
+          : `Define the service unconditionally, or put this ${rule === "landofile.event" ? "step" : "task"} in a variant with the same condition. ${text.remediation}`,
       ...(source === undefined ? {} : { source }),
     },
   ];
@@ -198,13 +197,9 @@ const toolingServiceIssues = (
       )
         return [];
       const source = toolingIssueSource(tooling.provenance, name, relative);
-      return serviceIssue(scope, {
-        rule: ConfigLintRule.LandofileTooling,
-        name: service,
-        path,
-        source,
-        tolerated,
-      }).map((issue) => ({ key: JSON.stringify([service, source ?? path]), issue }));
+      return serviceIssue(scope, { rule: "landofile.tooling", name: service, path, source, tolerated }).map(
+        (issue) => ({ key: JSON.stringify([service, source ?? path]), issue }),
+      );
     };
     const vars = Object.entries(task.vars ?? {}).flatMap(([key, value]) =>
       typeof value === "object" ? [{ key, service: value.service }] : [],
@@ -295,7 +290,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
       .find((candidate) => candidate !== undefined);
     return [
       {
-        rule: ConfigLintRule.LandofileEvent,
+        rule: "landofile.event",
         reason,
         severity: hidden || text.doubt !== undefined ? "warning" : "error",
         path,
@@ -352,7 +347,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
       if (leaf.service === undefined || leaf.service === ":host" || isInactiveEventStep(step)) return [];
       return literal("service")
         ? serviceIssue(scope, {
-            rule: ConfigLintRule.LandofileEvent,
+            rule: "landofile.event",
             name: leaf.service,
             path,
             source: getLandofileValueSource(scope.provenance, path),
