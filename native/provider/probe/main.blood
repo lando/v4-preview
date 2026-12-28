@@ -1,0 +1,85 @@
+namespace probe
+
+// The probe never prints arbitrary engine information or additional container labels.
+@derive(std.Json)
+priv struct Version { providerId: str, version: str }
+
+fn probe(engine: provider.Engine, operation: str, app: Option<str>) -> str needs { provider.Transport } fails { provider.Failure } {
+    if operation == "info" {
+        let data = provider.info(engine)?
+        let version = if engine.backend == .Docker {
+            data.get("ServerVersion") ?? std.json.Value.Null
+        } else {
+            let podman = data.get("version") ?? std.json.Value.Null
+            podman.get("Version") ?? std.json.Value.Null
+        }
+        return std.json.encode(Version { providerId: provider.id(engine.backend), version: version.as_str() ?? "" })
+    }
+    let rows = provider.discover(engine, app)?
+    for i in 0..rows.len() {
+        rows[i].labels = Map.new()
+    }
+    std.json.encode(rows)
+}
+
+@derive(std.Json)
+priv struct Diagnostic {
+    _tag: str
+    providerId: str
+    operation: str
+    message: str
+    remediation: str = "Check the engine and its Unix socket."
+}
+
+fn diagnostic(backend: provider.Backend, operation: str, error: provider.Failure) -> str {
+    let name = provider.id(backend)
+    let tag = match error {
+        .InvalidJson | .InvalidList | .TooLarge => "ProviderInternalError",
+        .InvalidInfo => "ProviderCapabilityError",
+        .Cancelled => "Cancelled",
+        _ => "ProviderUnavailableError",
+    }
+    let message = match error {
+        .InvalidJson => "provider-$name API returned invalid JSON.",
+        .InvalidList => "Container engine returned an invalid container list.",
+        .InvalidInfo => if backend == .Docker { "Docker API returned malformed info JSON." } else { "Podman API returned malformed JSON — could not parse info response." },
+        .Http(code) => if operation == "list" { "provider-$name list failed with HTTP $code." }
+            else if backend == .Docker { "Docker info failed with HTTP $code." }
+            else { "Podman API info request failed with HTTP $code." },
+        .Cancelled => "Request cancelled.",
+        .TooLarge => "Engine response exceeded 4 MiB.",
+        .Timeout => "Engine request timed out.",
+        .Unavailable => "Engine request failed.",
+    }
+    std.json.encode(Diagnostic {
+        _tag: tag, providerId: name, operation: if operation == "info" { "capabilities" } else { "list" }, message,
+    })
+}
+
+fn usage() -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("Usage: provider [--cancel-stdin] docker|podman|lando /absolute/socket info|list [APP]")
+    2
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let raw = std.os.args()
+    let cancel = !raw.is_empty() && raw[0] == "--cancel-stdin"
+    let args = if cancel { raw.slice(1, raw.len()) } else { raw }
+    if args.len() < 3 || args.len() > 4 || !args[1].starts_with("/") { return usage() }
+    let backend: provider.Backend = match args[0] {
+        "docker" => .Docker, "podman" => .Podman, "lando" => .Lando, _ => return usage(),
+    }
+    let op = args[2]
+    if op != "list" && !(op == "info" && args.len() == 3) { return usage() }
+    let app: Option<str> = if args.len() == 4 { Option.Some(args[3].clone()) } else { .None }
+    let engine = provider.Engine { backend, socket: args[1].clone(), cancel_fd: if cancel { 0 } else { -1 } }
+    provide { provider.Transport } {
+        match try probe(engine, op, app) {
+            .Ok(data) => if (try std.sys.Stdio.write_out("$data\n")).is_ok() { 0 } else { 1 },
+            .Err(e) => {
+                std.sys.Stdio.eprintln(diagnostic(backend, op, e))
+                if e == .Cancelled { 130 } else { 1 }
+            },
+        }
+    }
+}

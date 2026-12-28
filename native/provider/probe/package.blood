@@ -1,0 +1,6 @@
+Package {
+    name: "probe"
+    entry: "probe.main"
+    caps: [.Env, .Stdio]
+    deps: [Dep { name: "provider", allow_ffi: true }]
+}

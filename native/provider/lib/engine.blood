@@ -1,0 +1,137 @@
+namespace provider
+
+pub extern service Transport {
+    fn get(socket: [u8], target: [u8], cancel: i32, mut out: [u8], mut size: [u64]) -> u64 = "lando_provider_get"
+}
+
+@derive(Copy, Eq)
+pub enum Backend { Docker, Podman, Lando }
+
+pub struct Engine {
+    pub backend: Backend
+    pub socket: str
+    pub cancel_fd: i32 = -1
+}
+
+@derive(Copy, Eq, Show)
+pub enum Failure { Unavailable, Http { status: u64 }, Cancelled, TooLarge, Timeout, InvalidJson, InvalidList, InvalidInfo }
+
+pub fn id(backend: Backend) -> str {
+    match backend { .Docker => "docker", .Podman => "podman", .Lando => "lando" }
+}
+
+fn read(engine: Engine, route: str, malformed: Failure) -> str needs { Transport } fails { Failure } {
+    let prefix = if engine.backend == .Docker { "/v1.43" } else { "/v6.0.0" }
+    let out = Vec.filled<u8>(4194304, 0)
+    let size = [0u64; 1]
+    let status = Transport.get(engine.socket, "$prefix$route", engine.cancel_fd, mut out.items.slice_mut(0, out.len()), mut size)
+    if status == 0 { fail .Unavailable }
+    if status == 1 { fail .Cancelled }
+    if status == 2 { fail .TooLarge }
+    if status == 3 { fail .Timeout }
+    if status < 200 || status >= 300 { fail .Http(status) }
+    match try std.bytes.to_str(out.view_of()[..size[0]]) {
+        .Ok(body) => body,
+        .Err(_) => fail malformed,
+    }
+}
+
+pub fn info(engine: Engine) -> std.json.Value needs { Transport } fails { Failure } {
+    let docker = engine.backend == .Docker
+    let body = read(engine, if docker { "/info" } else { "/libpod/info" }, .InvalidInfo)?
+    match try std.json.decode<std.json.Value>(if docker && body.is_empty() { "{}" } else { body }) {
+        .Ok(value) => value,
+        .Err(_) => fail .InvalidInfo,
+    }
+}
+
+@derive(std.Json)
+struct Row {
+    Id: str
+    State: str = ""
+    Names: Vec<str> = []
+    Labels: Map<str, str> = Map.new()
+}
+
+@derive(std.Json)
+pub struct Publications { pub status: str = "unknown" }
+
+@derive(std.Json)
+pub struct Service {
+    pub providerId: str
+    pub app: str
+    @std.Json(omit_empty) pub appRoot: Option<str>
+    pub service: str
+    pub containerId: str
+    @std.Json(omit_empty) pub nativeName: Option<str>
+    pub status: str
+    @std.Json(omit_empty) pub parked: Option<bool>
+    pub publications: Publications = Publications {}
+    pub labels: Map<str, str>
+}
+
+fn status(raw: str) -> str {
+    let state = std.text.ascii_lower_str(raw.trim())
+    match state {
+        "running" | "paused" | "restarting" | "removing" | "dead" => state,
+        "created" | "configured" | "initialized" => "created",
+        "exited" | "stopped" => "exited",
+        _ => "unknown",
+    }
+}
+
+fn form(value: str) -> str {
+    let digits = "0123456789ABCDEF"
+    let out = std.bytes.Bytes.new()
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b == 32 { out.push_byte(43) }
+        else if b >= 65 && b <= 90 || b >= 97 && b <= 122 || b >= 48 && b <= 57 || b == 42 || b == 45 || b == 46 || b == 95 {
+            out.push_byte(b)
+        } else {
+            out.push_byte(37)
+            out.push_byte(digits.byte(b.to_u64() / 16))
+            out.push_byte(digits.byte(b.to_u64() % 16))
+        }
+    }
+    out.to_str() ?? ""
+}
+
+pub fn discover(engine: Engine, app: Option<str>) -> Vec<Service> needs { Transport } fails { Failure } {
+    let label = match app { .Some(name) => "dev.lando.app=$name", .None => "dev.lando.app" }
+    let query = form("{\"label\":[${std.json.encode(label)}]}")
+    let body = read(engine, "/containers/json?all=true&filters=$query", .InvalidJson)?
+    let rows = decode_rows(engine.backend, body)?
+    if app is .Some(name) { rows.retain { row => row.app == name } }
+    rows
+}
+
+fn decode_rows(backend: Backend, body: str) -> Vec<Service> fails { Failure } {
+    let rows = match try std.json.decode<Vec<Row>>(body) {
+        .Ok(data) => data,
+        .Err(_) => {
+            if !body.is_empty() && (try std.json.decode<std.json.Value>(body)).is_err() { fail .InvalidJson }
+            fail .InvalidList
+        },
+    }
+    let result = Vec.new<Service>()
+    for row in rows {
+        let labels = row.Labels
+        let name = match try labels.get("dev.lando.app") { .Ok(x) => x, .Err(_) => continue }
+        let service = match try labels.get("dev.lando.service") { .Ok(x) => x, .Err(_) => continue }
+        let root: Option<str> = match try labels.get("dev.lando.app-root") {
+            .Ok(x) => Option.Some(x),
+            .Err(_) => Option.None,
+        }
+        let first = if row.Names.is_empty() { "" } else { row.Names[0].clone() }
+        let native = if first.starts_with("/") { first[1..].clone() } else { first }
+        let run = status(row.State)
+        let parked = run == "running" && (labels.get("dev.lando.parked") ?? "") == "true"
+        result.push(Service {
+            providerId: id(backend), app: name, appRoot: root,
+            service, containerId: row.Id.clone(), nativeName: if native.is_empty() { .None } else { .Some(native) },
+            status: run, parked: if parked { .Some(true) } else { .None }, labels: labels.clone(),
+        })
+    }
+    result
+}

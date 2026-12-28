@@ -1,0 +1,32 @@
+namespace provider
+
+test "discover.test.ts orphan rows preserve engine identity, labels and unknown publications" {
+    let rows = decode_rows(.Podman, r#"[
+        {"Id":"running-id","State":"running","Labels":{"dev.lando.app":"orphan","dev.lando.service":"db","dev.lando.app-root":"/tmp/deleted"}},
+        {"Id":"stopped-id","State":"exited","Labels":{"dev.lando.app":"orphan","dev.lando.service":"worker"}},
+        {"Id":"no-service","Labels":{"dev.lando.app":"orphan"}},
+        {"Id":"no-app","Labels":{"dev.lando.service":"db"}}
+    ]"#)?
+    assert std.json.encode(rows) == r#"[{"providerId":"podman","app":"orphan","appRoot":"/tmp/deleted","service":"db","containerId":"running-id","status":"running","publications":{"status":"unknown"},"labels":{"dev.lando.app":"orphan","dev.lando.service":"db","dev.lando.app-root":"/tmp/deleted"}},{"providerId":"podman","app":"orphan","service":"worker","containerId":"stopped-id","status":"exited","publications":{"status":"unknown"},"labels":{"dev.lando.app":"orphan","dev.lando.service":"worker"}}]"#
+}
+
+test "run-observation.test.ts engine spellings" {
+    for name in ["running", "paused", "restarting", "removing", "created", "exited", "dead"] {
+        assert status(name) == name
+    }
+    assert status(" Running ") == "running"
+    assert status("configured") == "created"
+    assert status("initialized") == "created"
+    assert status("stopped") == "exited"
+    assert status("stopping") == "unknown"
+    assert status("absent") == "unknown"
+    assert status("") == "unknown"
+}
+
+test "provider label does not override the listing engine" {
+    let rows = decode_rows(.Lando, r#"[{"Id":"a","Names":["/web"],"Labels":{"dev.lando.app":"app","dev.lando.service":"web","dev.lando.provider":"docker"}}]"#)?
+    assert rows[0].providerId == "lando"
+    assert rows[0].nativeName == .Some("web")
+    assert rows[0].labels.get("dev.lando.provider")? == "docker"
+    assert rows[0].status == "unknown"
+}
