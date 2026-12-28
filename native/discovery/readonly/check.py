@@ -18,7 +18,7 @@ def build(work, home, version=None):
     shutil.copy(NATIVE.parent / ".bun-version", work)
     for name in ["configure.py", "package.lock", "catalog.json"]:
         shutil.copy(NATIVE / name, root)
-    for name in ["config", "discovery"]:
+    for name in ["config", "config/configcli", "discovery"]:
         (root / name).mkdir()
         for path in (NATIVE / name).glob("*.blood"):
             shutil.copy(path, root / name)
@@ -31,7 +31,7 @@ def build(work, home, version=None):
     (cli / "catalog.blood").unlink()
     (cli / "routes.blood").unlink()
     (root / "workspace.blood").write_text(
-        'Workspace { toolchain: "0.0.26", members: ["cli", ".local/config", ".local/discovery"] }\n')
+        'Workspace { toolchain: "0.0.26", members: ["cli", ".local/config", ".local/configcli", ".local/discovery"] }\n')
     (cli / "package.blood").write_text('''Package {
     name: "lando"
     entry: "lando.main"

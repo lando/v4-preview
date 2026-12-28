@@ -209,7 +209,6 @@ stamp, independently encodes disposable static-3 records, and checks bytes
 and timestamps across completion requests. The fixture is synthetic.
 Checksums detect corruption and cannot establish who wrote a record.
 
-When the pure config package is published, keep the discovery dependency
-path `../config` and change only its grant to `caps: []` in package.blood.
-Keep the host's existing discovery grants and omit configcli. Coordinate
-the root and scratch package staging changes with the config owner.
+The reader fixture runs the root configurator, so it copies config/configcli
+and includes the staged .local/configcli sibling. Discovery still depends
+only on the pure `../config` package with `caps: []`.
