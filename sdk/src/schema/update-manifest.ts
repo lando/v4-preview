@@ -12,6 +12,7 @@ export const UpdateManifestPlatform = Schema.Literals([
   "linux-x64",
   "linux-arm64",
   "windows-x64",
+  "windows-arm64",
 ]);
 export type UpdateManifestPlatform = typeof UpdateManifestPlatform.Type;
 
@@ -43,6 +44,7 @@ export const UpdateManifestBinaries = Schema.Struct({
   "linux-x64": UpdateManifestBinary,
   "linux-arm64": UpdateManifestBinary,
   "windows-x64": UpdateManifestBinary,
+  "windows-arm64": UpdateManifestBinary,
 });
 export type UpdateManifestBinaries = typeof UpdateManifestBinaries.Type;
 

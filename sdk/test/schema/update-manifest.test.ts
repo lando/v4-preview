@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
+import { UpdateManifestSchema } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
-
-import { UpdateManifestSchema } from "../../src/schema/index.ts";
 
 const hex = "a".repeat(64);
 
@@ -40,6 +39,11 @@ const validManifest = {
       sha256: hex,
       size: 1,
     },
+    "windows-arm64": {
+      url: "https://github.com/lando/lando/releases/download/v4.2.0/lando-windows-arm64.exe",
+      sha256: "b".repeat(64),
+      size: 2,
+    },
   },
   notes: "https://github.com/lando/lando/releases/tag/v4.2.0",
 };
@@ -50,7 +54,13 @@ describe("UpdateManifestSchema", () => {
 
     expect(decoded).toMatchObject({
       _tag: "Success",
-      success: { channel: "next", binaries: { "linux-x64": { sha256: hex, size: 1 } } },
+      success: {
+        channel: "next",
+        binaries: {
+          "linux-x64": { sha256: hex, size: 1 },
+          "windows-arm64": validManifest.binaries["windows-arm64"],
+        },
+      },
     });
   });
 
@@ -65,8 +75,11 @@ describe("UpdateManifestSchema", () => {
     insecure.binaries["linux-x64"].url = "http://example.test/lando-linux-x64";
     const withoutWindows = structuredClone(validManifest);
     Reflect.deleteProperty(withoutWindows.binaries, "windows-x64");
+    const withoutWindowsArm = structuredClone(validManifest);
+    Reflect.deleteProperty(withoutWindowsArm.binaries, "windows-arm64");
 
     expect(Result.isFailure(decodeManifest(insecure))).toBe(true);
     expect(Result.isFailure(decodeManifest(withoutWindows))).toBe(true);
+    expect(Result.isFailure(decodeManifest(withoutWindowsArm))).toBe(true);
   });
 });

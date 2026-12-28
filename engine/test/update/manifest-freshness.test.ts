@@ -30,6 +30,7 @@ const manifest = (latest: string) =>
       "darwin-x64": { url: "https://fixture.invalid/lando", sha256: hex, size: 1 },
       "darwin-arm64": { url: "https://fixture.invalid/lando", sha256: hex, size: 1 },
       "windows-x64": { url: "https://fixture.invalid/lando", sha256: hex, size: 1 },
+      "windows-arm64": { url: "https://fixture.invalid/lando", sha256: hex, size: 1 },
     },
     notes: "https://fixture.invalid/notes",
   });

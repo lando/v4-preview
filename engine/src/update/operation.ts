@@ -1,10 +1,14 @@
 /** Verify a signed release and apply it through the shared installer. */
 import { makeLandoPaths } from "@lando/paths";
-import type { UpdateChannel, UpdateManifestSchema as UpdateManifest } from "@lando/sdk/schema";
+import {
+  type UpdateChannel,
+  type UpdateManifestSchema as UpdateManifest,
+  UpdateManifestPlatform,
+} from "@lando/sdk/schema";
 import { Downloader, type ProcessRunner, Telemetry } from "@lando/sdk/services";
 import { recordUpdateOutcomeTelemetry, updateOutcomeFromError } from "@lando/telemetry/events";
 import { scrubTelemetryValue } from "@lando/telemetry/redaction";
-import { Effect, Option } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { withConfigRootResolution } from "../config/roots";
 import { type ReplacementLocation, replaceExecutable } from "../install/replace-executable";
 import { CORE_VERSION } from "../version";
@@ -145,8 +149,7 @@ const defaultUpdate = Effect.fn("Update.defaultUpdate")(function* (
     );
   }
   const manifestPlatform = updateManifestPlatform(selfUpdate);
-  const binary = manifest.binaries[manifestPlatform];
-  if (binary === undefined) {
+  if (!Schema.is(UpdateManifestPlatform)(manifestPlatform)) {
     return yield* Effect.fail(
       new UpdateNetworkError({
         message: `Update manifest at ${manifestUrl} has no binary entry for ${manifestPlatform}.`,
@@ -155,6 +158,7 @@ const defaultUpdate = Effect.fn("Update.defaultUpdate")(function* (
       }),
     );
   }
+  const binary = manifest.binaries[manifestPlatform];
   if (isPlaceholderBinary(binary)) {
     return yield* Effect.fail(
       new UpdateNetworkError({

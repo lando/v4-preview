@@ -100,6 +100,11 @@ const manifestFor = (channel: UpdateChannel) => ({
       sha256: hex,
       size: 1,
     },
+    "windows-arm64": {
+      url: "https://github.com/lando/lando/releases/download/v4.2.0/lando-windows-arm64.exe",
+      sha256: hex,
+      size: 1,
+    },
   },
   notes: "https://github.com/lando/lando/releases/tag/v4.2.0",
 });
@@ -710,7 +715,11 @@ describe("update signed manifest", () => {
     });
   });
 
-  test.each(["size", "checksum"] as const)("self-update refuses a %s mismatch", async (mismatch) => {
+  test.each([
+    { platform: "linux", arch: "x64", asset: "linux-x64", mismatch: "size" },
+    { platform: "linux", arch: "x64", asset: "linux-x64", mismatch: "checksum" },
+    { platform: "win32", arch: "arm64", asset: "windows-arm64", mismatch: "checksum" },
+  ] as const)("refuses $asset $mismatch mismatch", async ({ platform, arch, asset, mismatch }) => {
     const root = await makeTempRoot("lando-self-update-mismatch-");
     const executablePath = await seedOwnedBinary(root);
 
@@ -719,8 +728,9 @@ describe("update signed manifest", () => {
     const manifest = manifestWithBinary({
       binarySha: mismatch === "checksum" ? "b".repeat(64) : actualSha,
       binarySize: mismatch === "size" ? binaryBytes.byteLength + 1 : binaryBytes.byteLength,
-      platform: "linux-x64",
+      platform: asset,
     });
+    const requestedUrls: string[] = [];
     const probeCommands: string[] = [];
     const processRunner = ProcessRunner.of({
       run: (input: Parameters<typeof ProcessRunner.Service.run>[0]) =>
@@ -739,8 +749,9 @@ describe("update signed manifest", () => {
         fetchManifestBytes: fetcherForSelfUpdate({
           manifest,
           binaryBytes,
+          seen: requestedUrls,
         }),
-        selfUpdate: { platform: "linux", arch: "x64" },
+        selfUpdate: { platform, arch },
         updateStatePath: join(root, "state.json"),
         verifyManifestSignature: verifierFor(),
       }).pipe(
@@ -749,6 +760,7 @@ describe("update signed manifest", () => {
       ),
     );
 
+    expect(requestedUrls.at(-1)).toBe(manifest.binaries[asset].url);
     expect(failure).toMatchObject({
       _tag: "UpdateChecksumVerificationError",
       expected: mismatch === "size" ? String(binaryBytes.byteLength + 1) : "b".repeat(64),
