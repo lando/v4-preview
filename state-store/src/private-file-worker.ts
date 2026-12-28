@@ -295,7 +295,7 @@ export const privateFileAclExecutable = (input: PrivateFileAclExecutableInput): 
 
 /** The established loopback connection to one worker process. */
 export interface PrivateFileAccessWorkerConnection {
-  readonly write: (data: string) => Promise<void>;
+  readonly write: (data: string, label?: "token" | "request") => Promise<void>;
   readonly reader: {
     readonly read: () => Promise<{ readonly done: boolean; readonly value: Uint8Array | undefined }>;
   };
@@ -484,7 +484,9 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
     privateFileDebug("worker-connected", `port=${port}`);
     connection = established;
     pendingToken = undefined;
-    await established.write(`${token}\n`);
+    await established.write(`${token}\n`, "token");
+    // TEMPORARY value-file diagnostic (see privateFileDebug).
+    privateFileDebug("worker-token-written");
     return established;
   };
 
@@ -518,7 +520,7 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
         async () => {
           const child = running ?? start();
           const established = connection ?? (await establishConnection(child));
-          await established.write(`${JSON.stringify({ id, operation, pathBase64 })}\n`);
+          await established.write(`${JSON.stringify({ id, operation, pathBase64 })}\n`, "request");
           // TEMPORARY value-file diagnostic (see privateFileDebug).
           privateFileDebug("worker-request-written", `operation=${operation}`);
           return Promise.race([
@@ -586,28 +588,92 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
  * pipe the request bytes never arrived on, while stdout and stderr wiring
  * worked. A loopback socket the worker listens on itself has no inherited
  * handle to substitute.
+ *
+ * Keep the socket flowing under this adapter's own data queue rather than
+ * handing it to a pull-based web-stream reader. Round 13 proved the token
+ * write reached PowerShell but the following request write did not, even
+ * though its callback resolved; a reader that can pause the socket between
+ * protocol writes couples response backpressure to request delivery. Here
+ * response bytes are buffered as they arrive, the socket is resumed around
+ * every write, and each write is traced with the socket's byte counters so
+ * CI can distinguish bytes accepted by the parent from bytes the worker
+ * actually received.
  */
 const connectPrivateFileWorkerSocket = (port: number): Promise<PrivateFileAccessWorkerConnection> =>
   new Promise((resolve, reject) => {
     const socket = connect({ host: "127.0.0.1", port });
     socket.setNoDelay(true);
+    const chunks: Uint8Array[] = [];
+    const waiters: Array<
+      (result: { readonly done: boolean; readonly value: Uint8Array | undefined }) => void
+    > = [];
+    let queuedBytes = 0;
+    let ended = false;
+    const wakeReaders = (): void => {
+      while (waiters.length > 0 && (chunks.length > 0 || ended)) {
+        const waiter = waiters.shift();
+        if (waiter === undefined) return;
+        const value = chunks.shift();
+        if (value !== undefined) queuedBytes -= value.byteLength;
+        waiter(value === undefined ? { done: true, value: undefined } : { done: false, value });
+      }
+    };
+    const finishReading = (): void => {
+      ended = true;
+      wakeReaders();
+    };
+    socket.on("data", (chunk: Buffer) => {
+      // Flowing mode must not turn a broken or hostile worker into an
+      // unbounded buffer; protocol responses are far below this cap.
+      if (queuedBytes + chunk.byteLength > MAX_RESPONSE_BYTES * 2) {
+        chunks.length = 0;
+        queuedBytes = 0;
+        finishReading();
+        socket.destroy();
+        return;
+      }
+      chunks.push(chunk);
+      queuedBytes += chunk.byteLength;
+      wakeReaders();
+    });
+    socket.once("end", finishReading);
+    socket.once("close", finishReading);
     const onError = (cause: Error): void => reject(cause);
     socket.once("error", onError);
     socket.once("connect", () => {
       socket.removeListener("error", onError);
       // Later socket failures surface through the response reader and the
       // request deadline; an unhandled error would crash the host process.
-      socket.on("error", () => undefined);
+      socket.on("error", finishReading);
+      socket.resume();
       resolve({
-        write: (data) =>
+        write: (data, label = "request") =>
           new Promise<void>((resolveWrite, rejectWrite) => {
+            const bytes = Buffer.byteLength(data);
+            const before = socket.bytesWritten;
+            socket.resume();
             socket.write(data, (cause) => {
+              socket.resume();
+              // TEMPORARY value-file diagnostic (see privateFileDebug).
+              privateFileDebug(
+                "worker-socket-write",
+                `label=${label} bytes=${bytes} before=${before} after=${socket.bytesWritten} writable=${socket.writableLength} flowing=${socket.readableFlowing ?? "unknown"} paused=${socket.isPaused() ? "yes" : "no"} error=${cause ? "yes" : "no"}`,
+              );
               if (cause) rejectWrite(cause);
               else resolveWrite();
             });
           }),
-        reader: Readable.toWeb(socket).getReader() as ByteReader,
+        reader: {
+          read: () =>
+            new Promise((resolveRead) => {
+              waiters.push(resolveRead);
+              wakeReaders();
+            }),
+        },
         destroy: () => {
+          chunks.length = 0;
+          queuedBytes = 0;
+          finishReading();
           socket.destroy();
         },
       });

@@ -132,6 +132,23 @@ describe("private-file ACL worker lifecycle", () => {
       await worker.close();
     }
   });
+  test("delivers sequential requests over one established connection", async () => {
+    const spawn = makeRecordingWorkerSpawn();
+    const worker = makeWorker(spawn);
+    try {
+      await worker.enforce("D:\\tmp\\first.json");
+      await worker.verify("D:\\tmp\\second.json");
+      expect(spawn.spawnCount()).toBe(1);
+      expect(spawn.tokens).toHaveLength(1);
+      expect(spawn.requests).toEqual([
+        { id: "1", operation: "enforce", path: "D:\\tmp\\first.json" },
+        { id: "2", operation: "verify", path: "D:\\tmp\\second.json" },
+      ]);
+    } finally {
+      await worker.close();
+    }
+  });
+
   test.each(["enforce", "verify"] as const)(
     "bounds a stalled %s during lock acquisition",
     async (operation) => {
