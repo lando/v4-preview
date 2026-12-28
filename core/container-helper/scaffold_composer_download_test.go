@@ -200,6 +200,32 @@ func TestComposerRetryAtTerminal(t *testing.T) {
 	}
 }
 
+func TestDrupalCmsAuditFollowsComposerAdvisorySwitch(t *testing.T) {
+	const advisories = `"advisories":{"drupal/gin":[{"advisoryId":"SA-CONTRIB-2026-219"}]}`
+	reports := map[string]string{
+		"advisories": `{` + advisories + `,"abandoned":[],"filter":[]}`,
+		"malware":    `{` + advisories + `,"abandoned":[],"filter":{"drupal/gin":[{"listName":"malware"}]}}`,
+		"abandoned":  `{` + advisories + `,"abandoned":{"drupal/gin":null},"filter":[]}`,
+		"no report":  ``,
+	}
+	for value, off := range map[string]bool{"0": true, "false": true, "off": true, "": false, "1": false} {
+		for name, report := range reports {
+			t.Run("value "+value+" "+name, func(t *testing.T) {
+				f := newScaffoldFixture(t, map[string]string{
+					"LANDO_TEST_COMPOSER_RECIPE": "cms",
+					"LANDO_TEST_COMPOSER_MODE":   "audit-report",
+					"LANDO_TEST_COMPOSER_AUDIT":  report,
+				})
+				f.env["COMPOSER_POLICY_ADVISORIES_BLOCK"] = value
+				code := f.run(t, "drupal-cms-scaffold", "web", "--testing=false")
+				if (code == 0) != (off && name == "advisories") {
+					t.Fatalf("exit %d: %s", code, f.stderr.String())
+				}
+			})
+		}
+	}
+}
+
 func TestDrupalCmsAuditFailure(t *testing.T) {
 	const outage = "could not reach the security advisory database"
 	const failure = "dependency audit failed"
