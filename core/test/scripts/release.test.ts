@@ -651,8 +651,8 @@ describe("release orchestrator", () => {
     const manifestScripts = shellStages
       .filter(({ stageId }) => stageId === "12-manifest")
       .map(({ script }) => script);
-    expect(manifestScripts.some((script) => script.includes("dist/SHA256SUMS"))).toBe(true);
-    expect(manifestScripts.some((script) => script.includes("dist/SHA512SUMS"))).toBe(true);
+    expect(manifestScripts.some((script) => script.includes("SHA256SUMS"))).toBe(true);
+    expect(manifestScripts.some((script) => script.includes("SHA512SUMS"))).toBe(true);
     expect(manifestScripts.some((script) => script.includes("dist/update-manifest.json"))).toBe(true);
     expect(manifestScripts.some((script) => script.includes("build-update-manifest.ts"))).toBe(true);
     expect(manifestScripts.some((script) => script.includes("'--version'"))).toBe(true);
@@ -980,8 +980,8 @@ describe("release orchestrator", () => {
       const manifestScript = shellStages.find(
         ({ stageId, script }) => stageId === "12-manifest" && script.includes("SHA256SUMS"),
       )?.script;
-      expect(manifestScript).toContain(": > dist/SHA256SUMS");
-      expect(manifestScript).toContain(": > dist/SHA512SUMS");
+      expect(manifestScript).toContain(": > SHA256SUMS");
+      expect(manifestScript).toContain(": > SHA512SUMS");
       expect(manifestScript).not.toContain("lando-linux-");
       expect(manifestScript).not.toContain("build-update-manifest.ts");
       expect(manifestScript).not.toContain("dist/update-manifest.json");
@@ -995,7 +995,7 @@ describe("release orchestrator", () => {
       expect(signingScript).not.toContain("'cosign' 'sign-blob'");
     });
 
-    test("writes checksum manifests for every release binary and GPG-signs them in the manifest stage", async () => {
+    test("GPG-signs checksum manifests in the manifest stage", async () => {
       const shellStages: Array<{ stageId: string; script: string }> = [];
 
       await runRelease({
@@ -1014,15 +1014,6 @@ describe("release orchestrator", () => {
       });
 
       const manifestScripts = shellStages.filter(({ stageId }) => stageId === "12-manifest");
-      expect(manifestScripts[0]?.script).toContain("./dist/lando-darwin-arm64");
-      expect(manifestScripts[0]?.script).toContain("./dist/lando-darwin-x64");
-      expect(manifestScripts[0]?.script).toContain("./dist/lando-linux-arm64");
-      expect(manifestScripts[0]?.script).toContain("./dist/lando-linux-x64");
-      expect(manifestScripts[0]?.script).toContain("./dist/lando-windows-x64.exe");
-      expect(manifestScripts[0]?.script).toContain('sha256sum "./dist/lando-darwin-x64"');
-      expect(manifestScripts[0]?.script).toContain('sha256sum "./dist/lando-linux-arm64"');
-      expect(manifestScripts[0]?.script).toContain('sha512sum "./dist/lando-linux-x64"');
-      expect(manifestScripts[0]?.script).toContain('sha512sum "./dist/lando-windows-x64.exe"');
       expect(manifestScripts[0]?.script).toContain("bun");
       expect(manifestScripts[0]?.script).toContain("build-update-manifest.ts");
       expect(manifestScripts[0]?.script).toContain("dist/update-manifest.json");
@@ -1045,6 +1036,41 @@ describe("release orchestrator", () => {
       expect(manifestScripts[1]?.script).toContain(
         "'--bundle' 'dist/update-manifest.json.sigstore.json' 'dist/update-manifest.json'",
       );
+    });
+
+    test.skipIf(process.platform !== "linux")("verifies both checksum manifests from dist", async () => {
+      const assets = CI_PLATFORMS.map(releaseBinaryFileName);
+      await withReleaseFixtureRoot(async (root) => {
+        for (const name of assets) {
+          await writeFixtureFile(root, `dist/${name}`, `fixture ${name}\n`);
+        }
+
+        const scripts: string[] = [];
+        await releaseStage("12-manifest").run({
+          target: "binary",
+          env: { ...manifestSigningEnv, LANDO_RELEASE_VERSION: "4.0.0-beta.1" },
+          localRehearsal: false,
+          runner: {
+            spawn: async () => {},
+            shell: async ({ script }) => {
+              scripts.push(script);
+            },
+          },
+          logger: () => {},
+          now: () => 0,
+        });
+
+        // Execute generation without invoking the separate credential-gated signing script.
+        await Bun.$`sh -euc ${scripts[0] ?? ""}`.cwd(root).quiet();
+        const dist = join(root, "dist");
+        for (const [tool, manifest] of [
+          ["sha256sum", "SHA256SUMS"],
+          ["sha512sum", "SHA512SUMS"],
+        ] as const) {
+          const result = await Bun.$`${tool} -c ${manifest}`.cwd(dist).quiet();
+          expect(result.text().trim().split("\n").sort()).toEqual(assets.map((name) => `${name}: OK`).sort());
+        }
+      });
     });
 
     test("checksum manifest generation fails when a required Linux binary is missing", async () => {

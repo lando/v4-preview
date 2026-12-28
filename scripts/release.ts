@@ -320,8 +320,8 @@ const macosReleaseArtifactPaths = (platforms: ReadonlyArray<CiPlatform>): Readon
     .sort((left, right) => (left.id === "darwin-x64" ? -1 : right.id === "darwin-x64" ? 1 : 0))
     .map(releaseBinaryPath);
 
-const checksumManifestArtifactPaths = (platforms: ReadonlyArray<CiPlatform>): ReadonlyArray<string> =>
-  [...platforms].sort((left, right) => left.id.localeCompare(right.id)).map(releaseBinaryPath);
+const checksumManifestArtifactNames = (platforms: ReadonlyArray<CiPlatform>): ReadonlyArray<string> =>
+  [...platforms].sort((left, right) => left.id.localeCompare(right.id)).map(releaseBinaryFileName);
 
 const macosCodesignCommands = (
   env: ReleaseEnvironment,
@@ -439,14 +439,17 @@ const nonSigningManifestScript = (
   platforms: ReadonlyArray<CiPlatform>,
   env: ReleaseEnvironment = process.env,
 ): string => {
-  const checksumArtifacts = checksumManifestArtifactPaths(platforms);
+  const checksumArtifacts = checksumManifestArtifactNames(platforms);
   return [
     "mkdir -p dist",
-    ...checksumArtifacts.map((artifactPath) => `test -f "${artifactPath}"`),
-    ": > dist/SHA256SUMS",
-    ...checksumArtifacts.map((artifactPath) => `sha256sum "${artifactPath}" >> dist/SHA256SUMS`),
-    ": > dist/SHA512SUMS",
-    ...checksumArtifacts.map((artifactPath) => `sha512sum "${artifactPath}" >> dist/SHA512SUMS`),
+    "(",
+    "  cd dist",
+    ...checksumArtifacts.map((name) => `  test -f "${name}"`),
+    "  : > SHA256SUMS",
+    ...checksumArtifacts.map((name) => `  sha256sum "${name}" >> SHA256SUMS`),
+    "  : > SHA512SUMS",
+    ...checksumArtifacts.map((name) => `  sha512sum "${name}" >> SHA512SUMS`),
+    ")",
     ...(shouldSignUpdateManifest(platforms) ? [releaseUpdateManifestScript(platforms, env)] : []),
   ].join("\n");
 };
