@@ -16,7 +16,7 @@ from readonly.check import digest, encode, prebuilt, snapshot
 VERSION = "4.0.0-dev+48d4e9187"
 
 
-def build(work, root):
+def stage(work, root):
     for name in ("config", "sdk", "discovery"):
         dest = work / name
         dest.mkdir()
@@ -30,9 +30,6 @@ def build(work, root):
     host = work / "discovery"
     package = host / "package.blood"
     package.write_text(package.read_text().replace("deps: [", 'deps: [Dep { name: "sdk", caps: [] }, '))
-    shutil.copy(HERE / "consumer.blood", host)
-    shutil.copy(HERE / "composed.blood.in", host / "composed.blood")
-
     # Use the reviewed selection and conversion verbatim, excluding the SDK's mock index and main.
     template = (bridge.HERE / "bridge.blood.in").read_bytes()
     if sha256(template).hexdigest() != "504d1e7f9e001740a1ead6366e4e21e75178b8171d8118c11eea52d770c26276":
@@ -43,11 +40,23 @@ def build(work, root):
     (host / "selection.blood").write_text(selection +
         f'priv fn host_root() -> str {{ "{root}" }}\n'
         f'priv fn occupied() -> Vec<str> {{ {json.dumps(sorted(occupied))} }}\n')
+    return host
+
+
+def build(work, root):
+    host = stage(work, root)
+    shutil.copy(HERE / "consumer.blood", host)
+    shutil.copy(HERE / "composed.blood.in", host / "composed.blood")
+
     (host / "driver.blood").write_text(f'''namespace discovery.driver
 pub fn main() -> u8 needs {{ std.sys.Env, std.sys.Stdio, std.sys.Fs }} {{
     discovery.composed(std.os.args(), "{VERSION}")
 }}
 ''')
+    return compile_driver(work)
+
+
+def compile_driver(work):
     binary = work / "complete"
     for args in (["check"], ["lint", "discovery"], ["build", "discovery.driver.main", "--release", "-o", binary]):
         subprocess.run(["blood", "--frozen", *args], cwd=work, check=True)

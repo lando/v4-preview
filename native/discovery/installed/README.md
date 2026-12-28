@@ -69,3 +69,40 @@ directories, an independently encoded disposable index and filesystem
 snapshots before and after each native invocation. No default route loads
 this adapter. The fixture cannot prove the completeness or freshness of a
 live installation, grant trust, load plugin code or publish an index.
+
+## Linux filesystem fixture
+
+Run `python3 -B installed/filesystem.py /path/to/reference/source` with the
+same dependencies as composed.py, a C compiler and Linux openat2 support.
+The disposable build uses the same SHA-pinned SDK selector and conversion,
+with a separate entry that reads no stdin or environment values. It accepts
+only Bash completion in the exact synthetic app cwd. The driver has a
+single fixture-specific C service for acquisition. No shipped package,
+manifest, CLI route or workspace includes that service.
+
+The harness pins the private root path and both root and app device/inode
+pairs in a generated header. It creates synthetic registry and package
+files in three fixed subtrees. The reader opens only registry.json and
+package.json. It derives a single package directory from a validated scoped
+name and requires the registry path to agree. Directory traversal, symlinks,
+mount crossings beneath the root, nonregular files, multiple hard links and
+foreign file owners fail closed. Each registry has three possible outcomes.
+
+- A complete read provides the original UTF-8 bytes to the SDK.
+- ENOENT for a registry means absence. After two matching scans it becomes
+  an explicit empty SDK scope. Unregistered package files stay inert.
+- An unknown result refuses the whole request with status 1 and no output.
+  This includes an unreadable file, missing registered package, short or
+  excess read, malformed or ambiguous document, and inconsistent scans.
+
+The limits are 32 registrations per tier, 32 KiB per registry, 16 KiB per
+package and 256 KiB total per scan. The SDK validates identity, versions,
+visibility and precedence. A valid selection feeds the discovery catalog
+and cursor with an unproven index. This fixture deliberately avoids all
+cache access. The composed fixture separately tests cache and app policy.
+
+The tests assume a stationary private filesystem during each invocation.
+The two scans detect content differences but cannot guarantee an atomic
+snapshot or protect against concurrent substitution between opens. No
+production completeness, disabled policy, plugin execution, trust, help
+rendering, nested cwd support or portability beyond Linux is established.
