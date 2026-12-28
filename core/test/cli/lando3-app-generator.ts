@@ -610,5 +610,26 @@ export const appsOfEverything = (
     ],
     ["above the recipe", { ".lando.yml": { name: "app", ...named }, ".lando.local.yml": all }],
     ["below the recipe", { ".lando.base.yml": all, ".lando.yml": { name: "app", ...named } }],
+    [
+      "with an app task below the recipe",
+      {
+        ".lando.base.yml": { tooling: { composer: { service: "appserver", cmd: "custom-composer" } } },
+        ".lando.yml": { name: "app", ...named },
+      },
+    ],
+    [
+      "with a tooling option selecting nginx before it is removed",
+      {
+        ".lando.yml": {
+          name: "app",
+          ...named,
+          config: { via: "nginx" },
+          tooling: {
+            inspect: { service: ":host", cmd: "nginx -t", options: { host: { default: "appserver_nginx" } } },
+          },
+        },
+        ".lando.local.yml": { config: { via: "apache" } },
+      },
+    ],
   ];
 };
