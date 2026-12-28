@@ -3,7 +3,14 @@ import { rm, rmdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { isPathWithin, normalizeHostPlatform } from "@lando/paths";
 import { createStandaloneRedactor } from "@lando/redaction";
-import { causeMessage, isErrnoCode } from "@lando/sdk/errors";
+import {
+  UninstallContributionConflictError,
+  UninstallProtectedPathError,
+  UninstallRelocatedStorageError,
+  UninstallRuntimeDirError,
+  causeMessage,
+  isErrnoCode,
+} from "@lando/sdk/errors";
 import type { HostChangeReceipt, UninstallStepResult } from "@lando/sdk/schema";
 import type { ProcessRunner } from "@lando/sdk/services";
 import type { holdExclusiveLandoUse } from "@lando/state-store/in-use-lock";
@@ -13,17 +20,12 @@ import { hostChangeStepRunner } from "../host-changes/apply.ts";
 import type { HostChangeReceiptStore } from "../host-changes/receipts.ts";
 import { installWorkspace } from "../install/previous-builds";
 import type { PurgeEngineResult } from "../install/purge-engine-report";
-import {
-  UninstallRelocatedStorageError,
-  inspectUninstallStorage,
-  relocatedStorageRefusalDetail,
-} from "../install/relocated-storage-refusal";
+import { inspectUninstallStorage, relocatedStorageRefusalDetail } from "../install/relocated-storage-refusal";
 import { type HostMaintenanceRegistryShape, notStoppedMessage } from "../runtime/host-maintenance";
 import { teardownManagedProviderMachine } from "../runtime/managed-provider-machine";
 import type { UninstallMode, UninstallOptions, UninstallPlanStep, UninstallResult } from "./uninstall";
 import {
   type ElevateCapability,
-  UninstallContributionConflictError,
   conflictResultStep,
   contributionBlocksUserDataRoot,
   executeHostUninstallContribution,
@@ -54,14 +56,13 @@ import {
 import {
   type PurgeProtection,
   type ResolvedProtectedPath,
-  UninstallProtectedPathError,
   keptDetail,
   overlappingHoles,
   removeExcept,
 } from "./uninstall-protected-paths.ts";
 import { fallbackUninstallReportPath, uninstallReportPath, writeUninstallReport } from "./uninstall-report";
 import { defaultTerminateRuntimeBinProcesses } from "./uninstall-runtime-dir";
-import { UninstallRuntimeDirError, formatUninstallRuntimeDirStepError } from "./uninstall-runtime-error";
+import { formatUninstallRuntimeDirStepError } from "./uninstall-runtime-error";
 import { removeUninstallRuntime } from "./uninstall-runtime-removal";
 
 const skippedStepResult = (step: UninstallPlanStep): UninstallStepResult => {

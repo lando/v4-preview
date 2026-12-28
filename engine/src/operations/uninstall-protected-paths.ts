@@ -1,15 +1,10 @@
 import { lstat, readdir, realpath, rm, rmdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { isPathWithin } from "@lando/paths";
-import { isErrnoCode } from "@lando/sdk/errors";
+import { UninstallProtectedPathError, isErrnoCode } from "@lando/sdk/errors";
 import type { HostUninstallInput } from "@lando/sdk/plugins";
-import { Effect, Exit, Schema } from "effect";
+import { Effect, Exit } from "effect";
 import type { HostMaintenanceRegistryShape } from "../runtime/host-maintenance.ts";
-
-export class UninstallProtectedPathError extends Schema.TaggedError<UninstallProtectedPathError>()(
-  "UninstallProtectedPathError",
-  { message: Schema.String, remediation: Schema.String },
-) {}
 
 const unresolved = (message: string, remediation: string) =>
   new UninstallProtectedPathError({

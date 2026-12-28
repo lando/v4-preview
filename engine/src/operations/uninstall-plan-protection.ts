@@ -1,13 +1,12 @@
 import { realpath } from "node:fs/promises";
 import type { ManagedRuntimeTeardownResolution } from "@lando/container-runtime/podman/managed-runtime-dir";
 import { isPathWithin } from "@lando/paths";
-import { isErrnoCode } from "@lando/sdk/errors";
+import { UninstallProtectedPathError, isErrnoCode } from "@lando/sdk/errors";
 import type { PreparedUninstallCleanup, UninstallPlanStep } from "./uninstall";
 import type { ContributionBinding } from "./uninstall-contributions";
 import { canonicalRoot } from "./uninstall-input";
 import {
   type PurgeProtection,
-  UninstallProtectedPathError,
   keptDetail,
   type makePurgePathGuard,
   overlappingHoles,
