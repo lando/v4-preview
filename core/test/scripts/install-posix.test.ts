@@ -119,6 +119,117 @@ const runInstaller = async (
 };
 
 describe("scripts/install.sh", () => {
+  test.each([
+    { scenario: "first install", beforeMove: true },
+    { scenario: "first install", beforeMove: false },
+    { scenario: "replacement", beforeMove: false },
+    { scenario: "replacement of a published pending binary", beforeMove: false },
+  ])(
+    "can rerun after killing $scenario (before binary move: $beforeMove)",
+    async ({ scenario, beforeMove }) => {
+      const root = makeTempRoot();
+      const fixture = await createReleaseFixture(root);
+      const { gpgPath, logPath } = await createFakeGpg(root);
+      const dataRoot = join(root, "data");
+      const installDir = join(root, "bin");
+      const destination = join(installDir, "lando");
+      const recordPath = join(dataRoot, "install", "record.json");
+      const env = {
+        HOME: root,
+        TMPDIR: root,
+        LANDO_INSTALL_DIR: installDir,
+        LANDO_USER_DATA_ROOT: dataRoot,
+        GPG_LOG: logPath,
+        LANDO_INSTALL_GPG: gpgPath,
+        LANDO_INSTALL_MANIFEST_URL: fileUrl(fixture.manifestPath),
+        LANDO_INSTALL_OS: "Linux",
+        LANDO_INSTALL_ARCH: "x86_64",
+        LANDO_INSTALL_LIBC: "glibc",
+      };
+      const identity = (bytes: Uint8Array, releaseVersion: string) => ({
+        sha256: sha256(bytes),
+        size: bytes.length,
+        releaseVersion,
+      });
+      const prior = identity(Buffer.from("prior binary"), "4.0.0-alpha.1");
+      const currentBytes = Buffer.from("binary before interruption");
+      const current = identity(currentBytes, "4.0.0-alpha.2");
+      const metadata = { path: destination, channel: "stable", platform: "linux-x64" };
+      const profiles = [{ path: join(root, ".profile"), blockSha256: "a".repeat(64) }];
+      const first = scenario === "first install";
+      if (!first) {
+        await mkdir(installDir);
+        await mkdir(join(dataRoot, "install"), { recursive: true });
+        await writeFile(destination, currentBytes, { mode: 0o755 });
+        const executable =
+          scenario === "replacement"
+            ? { ...metadata, ...current }
+            : { ...metadata, ...prior, pending: current };
+        await writeFile(
+          recordPath,
+          JSON.stringify({ version: 1, data: { executable, shellProfiles: profiles } }),
+        );
+      }
+
+      const realMove = Bun.which("mv");
+      if (realMove === null) throw new Error("Expected mv on PATH");
+      const shim = join(root, "mv");
+      const killed = join(root, "killed");
+      await writeExecutable(
+        shim,
+        `#!/bin/sh
+for target do :; done
+if [ "$target" = "$KILL_AFTER_MOVE" ] && [ "$KILL_BEFORE" = 1 ]; then
+  : > "$KILLED"
+  kill -KILL "$PPID"
+  exit 1
+fi
+"$REAL_MV" "$@" || exit $?
+if [ "$target" = "$KILL_AFTER_MOVE" ]; then
+  : > "$KILLED"
+  kill -KILL "$PPID"
+fi
+`,
+      );
+      const interrupted = await runInstaller({
+        ...env,
+        PATH: `${root}:${process.env.PATH}`,
+        REAL_MV: realMove,
+        KILL_AFTER_MOVE: destination,
+        KILL_BEFORE: beforeMove ? "1" : "0",
+        KILLED: killed,
+      });
+      expect(interrupted.exitCode).not.toBe(0);
+      expect(await Bun.file(killed).exists()).toBe(true);
+      const bytes = await readFile(fixture.binaryPath);
+      if (beforeMove) expect(await Bun.file(destination).exists()).toBe(false);
+      else expect(await readFile(destination)).toEqual(bytes);
+      const interim = (await Bun.file(recordPath).exists()) ? await readFile(recordPath, "utf8") : "";
+
+      expect(await runInstaller(env)).toMatchObject({ exitCode: 0, stderr: "" });
+      const { decodeInstallRecord, installRecordOwnsDestination } = await import(
+        "@lando/engine/install/record"
+      );
+      const candidate = identity(bytes, "4.0.0-test");
+      const record = await Effect.runPromise(decodeInstallRecord(interim, recordPath));
+      expect(record.data.executable).toEqual(
+        first ? { ...metadata, ...candidate } : { ...metadata, ...current, pending: candidate },
+      );
+      expect(record.data.shellProfiles).toEqual(first ? [] : profiles);
+      if (!beforeMove) {
+        const stat = { isFile: true, isDirectory: false, isSymbolicLink: false, size: bytes.length };
+        expect(installRecordOwnsDestination(record, destination, stat, candidate.sha256)).toEqual({
+          owned: true,
+        });
+      }
+      const final = await Effect.runPromise(
+        decodeInstallRecord(await readFile(recordPath, "utf8"), recordPath),
+      );
+      expect(final.data.executable).toEqual({ ...metadata, ...candidate });
+      expect(final.data.shellProfiles).toEqual(first ? [] : profiles);
+    },
+  );
+
   test.each(["install", "a b$c;d'e\\\"f"])("records an atomic lando install in %s", async (directory) => {
     // Given a verified release and an isolated destination.
     const root = makeTempRoot();

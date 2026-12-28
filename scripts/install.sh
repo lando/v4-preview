@@ -292,29 +292,45 @@ reject_destination() {
 }
 
 check_destination() {
+  installed_sha=
   [ ! -L "$destination" ] || reject_destination
+  [ ! -L "$record" ] || reject_destination
+  [ ! -e "$record" ] || [ -f "$record" ] || reject_destination
   [ ! -e "$destination" ] || {
     [ -f "$destination" ] || reject_destination
-    [ ! -L "$record" ] || reject_destination
     [ -f "$record" ] || reject_destination
     [ -r "$record" ] || reject_destination
+    installed_sha=$(file_digest "$destination") || reject_destination
+    installed_size=$(wc -c < "$destination" | tr -d '[:space:]')
     # Compare encoded paths, never evaluate file content as shell code.
-    RECORD_PATH=$(json_string "$destination") RECORD_SHA="\"$(file_digest "$destination")\"" \
-      RECORD_SIZE=$(wc -c < "$destination" | tr -d '[:space:]') LC_ALL=C awk "$json_document_awk"'
+    installed_version=$(RECORD_PATH=$(json_string "$destination") RECORD_SHA="\"$installed_sha\"" \
+      RECORD_SIZE=$installed_size LC_ALL=C awk "$json_document_awk"'
       END {
         base = "/\"data\"/\"executable\""
         pending = base "/\"pending\""
         if (types[""] != "{" || types["/\"data\""] != "{" || types[base] != "{" ||
             values["/\"version\""] != "1" || values[base "/\"path\""] != ENVIRON["RECORD_PATH"]) exit 1
-        if (values[base "/\"sha256\""] == ENVIRON["RECORD_SHA"] &&
-            values[base "/\"size\""] == ENVIRON["RECORD_SIZE"]) exit 0
-        if (types[pending] == "{" &&
-            values[pending "/\"sha256\""] == ENVIRON["RECORD_SHA"] &&
-            values[pending "/\"size\""] == ENVIRON["RECORD_SIZE"]) exit 0
-        exit 1
+        if (values[base "/\"sha256\""] != ENVIRON["RECORD_SHA"] ||
+            values[base "/\"size\""] != ENVIRON["RECORD_SIZE"]) {
+          if (types[pending] != "{" ||
+              values[pending "/\"sha256\""] != ENVIRON["RECORD_SHA"] ||
+              values[pending "/\"size\""] != ENVIRON["RECORD_SIZE"]) exit 1
+          base = pending
+        }
+        version = values[base "/\"releaseVersion\""]
+        if (substr(version, 1, 1) == "\"") printf ",\"releaseVersion\":%s", version
       }
-    ' "$record" || reject_destination
+    ' "$record") || reject_destination
   }
+}
+
+write_install_record() {
+  record_tmp=$(mktemp "$record.tmp.XXXXXX")
+  printf '{"version":1,"data":{"executable":{"path":%s,"channel":%s,"platform":%s,%s%s},"shellProfiles":[%s]}}\n' \
+    "$(json_string "$destination")" "$(json_string "$channel")" "$(json_string "$platform")" \
+    "$1" "${2:-}" "$shell_profiles" > "$record_tmp"
+  mv -f "$record_tmp" "$record"
+  record_tmp=
 }
 
 # The shell profiles the current record lists, as JSON array members, so a reinstall keeps them
@@ -450,6 +466,13 @@ sums=$tmp/SHA256SUMS
 binary=$tmp/lando
 
 download "$manifest_url" "$manifest"
+release_version=$(LC_ALL=C awk "$json_document_awk"'
+  END {
+    version = values["/\"latest\""]
+    if (substr(version, 1, 1) != "\"" || version == "\"\"") exit 1
+    print version
+  }
+' "$manifest") || fail "Release manifest is missing latest"
 binary_url=$(manifest_binary_field "$manifest" "$platform" "url")
 sums_url=$(manifest_checksum_field "$manifest" "url")
 signature_url=$(posix_checksum_signature_url "$sums_url" "$(manifest_checksum_field "$manifest" "signature")")
@@ -468,19 +491,22 @@ umask 077
 install_tmp=$(mktemp "$install_dir/.lando.tmp.XXXXXX")
 cp "$binary" "$install_tmp"
 chmod 0755 "$install_tmp"
+mkdir -p "$user_data_root/install"
 check_destination
+shell_profiles=$(recorded_shell_profiles)
+new_identity=$(printf '"sha256":"%s","size":%s,"releaseVersion":%s' \
+  "$actual" "$(wc -c < "$install_tmp" | tr -d '[:space:]')" "$release_version")
+if [ -z "$installed_sha" ]; then
+  write_install_record "$new_identity"
+else
+  installed_identity=$(printf '"sha256":"%s","size":%s%s' "$installed_sha" "$installed_size" "$installed_version")
+  write_install_record "$installed_identity" ",\"pending\":{$new_identity}"
+fi
 mv -f "$install_tmp" "$destination"
 install_tmp=
-mkdir -p "$user_data_root/install"
-shell_profiles=$(recorded_shell_profiles)
-record_candidate="$record.tmp.$$"
-(set -C; : > "$record_candidate")
-record_tmp=$record_candidate
-printf '{"version":1,"data":{"executable":{"path":%s,"sha256":"%s","size":%s,"channel":%s,"platform":%s},"shellProfiles":[%s]}}\n' \
-  "$(json_string "$destination")" "$actual" "$(wc -c < "$binary" | tr -d '[:space:]')" \
-  "$(json_string "$channel")" "$(json_string "$platform")" "$shell_profiles" > "$record_tmp"
-mv -f "$record_tmp" "$record"
-record_tmp=
+if [ -n "$installed_sha" ]; then
+  write_install_record "$new_identity"
+fi
 
 printf 'channel: %s\n' "$channel"
 printf 'platform: %s\n' "$platform"

@@ -15,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { Effect } from "effect";
 import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
@@ -143,8 +144,9 @@ const hostEnvWithoutLandoRoots = (): Record<string, string | undefined> =>
 
 const runInstaller = async (
   env: Record<string, string | undefined>,
+  script = installerPath,
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> => {
-  const proc = Bun.spawn(["pwsh", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", installerPath], {
+  const proc = Bun.spawn(["pwsh", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script], {
     cwd: roots.at(-1) ?? repoRoot,
     env: {
       ...hostEnvWithoutLandoRoots(),
@@ -212,6 +214,104 @@ const ownershipFixture = async () => {
 };
 
 describe("Windows installer ownership", () => {
+  for (const { scenario, beforeMove } of [
+    { scenario: "first install", beforeMove: true },
+    { scenario: "first install", beforeMove: false },
+    { scenario: "replacement", beforeMove: false },
+    { scenario: "replacement of a published pending binary", beforeMove: false },
+  ] as const) {
+    powershellTest(`can rerun after killing ${scenario} (before binary move: ${beforeMove})`, async () => {
+      const fixture = await ownershipFixture();
+      const { root, env, destination, recordPath, bytes } = fixture;
+      const identity = (binary: Uint8Array, releaseVersion: string) => ({
+        sha256: sha256(binary),
+        size: binary.length,
+        releaseVersion,
+      });
+      const prior = identity(Buffer.from("prior binary"), "4.0.0-alpha.1");
+      const currentBytes = Buffer.from("binary before interruption");
+      const current = identity(currentBytes, "4.0.0-alpha.2");
+      const metadata = { path: destination, channel: "stable", platform: "windows-x64" };
+      const profiles = [{ path: join(root, "profile.ps1"), blockSha256: "a".repeat(64) }];
+      const first = scenario === "first install";
+      if (!first) {
+        await mkdir(join(env.LANDO_USER_DATA_ROOT, "install"), { recursive: true });
+        await writeFile(destination, currentBytes);
+        const executable =
+          scenario === "replacement"
+            ? { ...metadata, ...current }
+            : { ...metadata, ...prior, pending: current };
+        await writeFile(
+          recordPath,
+          JSON.stringify({ version: 1, data: { executable, shellProfiles: profiles } }),
+        );
+      }
+      const harness = join(root, "interrupt.ps1");
+      const killed = join(root, "killed");
+      const candidate = identity(bytes, "4.0.0-test");
+      await writeFile(
+        harness,
+        `
+$ErrorActionPreference = "Stop"
+Set-PSBreakpoint -Script $env:INSTALLER -Command New-Item, Write-InstallRecord, Publish-InstallFile, Write-Output -Action {
+  $installed = Test-Path -LiteralPath $env:DESTINATION -PathType Leaf
+  if ($env:BEFORE_MOVE -eq "1") {
+    $interrupt = !$installed -and (Test-Path -LiteralPath $env:RECORD -PathType Leaf)
+  } else {
+    $interrupt = $installed -and (Get-FileHash -LiteralPath $env:DESTINATION -Algorithm SHA256).Hash -eq $env:NEW_DIGEST
+  }
+  if ($interrupt) {
+    [IO.File]::WriteAllText($env:KILLED, "interrupted")
+    Stop-Process -Id $PID -Force
+  }
+} | Out-Null
+& $env:INSTALLER
+`,
+      );
+      const interrupted = await runInstaller(
+        {
+          ...env,
+          TMPDIR: root,
+          TEMP: root,
+          TMP: root,
+          INSTALLER: installerPath,
+          DESTINATION: destination,
+          RECORD: recordPath,
+          BEFORE_MOVE: beforeMove ? "1" : "0",
+          NEW_DIGEST: candidate.sha256,
+          KILLED: killed,
+        },
+        harness,
+      );
+      expect(interrupted.exitCode).not.toBe(0);
+      expect(await Bun.file(killed).text()).toBe("interrupted");
+      if (beforeMove) expect(await Bun.file(destination).exists()).toBe(false);
+      else expect(await readFile(destination)).toEqual(bytes);
+      const interim = (await Bun.file(recordPath).exists()) ? await readFile(recordPath, "utf8") : "";
+
+      expect(await runInstaller(env)).toMatchObject({ exitCode: 0, stderr: "" });
+      const { decodeInstallRecord, installRecordOwnsDestination } = await import(
+        "@lando/engine/install/record"
+      );
+      const record = await Effect.runPromise(decodeInstallRecord(interim, recordPath));
+      expect(record.data.executable).toEqual(
+        first ? { ...metadata, ...candidate } : { ...metadata, ...current, pending: candidate },
+      );
+      expect(record.data.shellProfiles).toEqual(first ? [] : profiles);
+      if (!beforeMove) {
+        const stat = { isFile: true, isDirectory: false, isSymbolicLink: false, size: bytes.length };
+        expect(installRecordOwnsDestination(record, destination, stat, candidate.sha256)).toEqual({
+          owned: true,
+        });
+      }
+      const final = await Effect.runPromise(
+        decodeInstallRecord(await readFile(recordPath, "utf8"), recordPath),
+      );
+      expect(final.data.executable).toEqual({ ...metadata, ...candidate });
+      expect(final.data.shellProfiles).toEqual(first ? [] : profiles);
+    });
+  }
+
   powershellTest("writes a valid install record and no legacy executable or temporary files", async () => {
     // Given a verified release and an empty destination.
     const fixture = await ownershipFixture();
@@ -226,7 +326,13 @@ describe("Windows installer ownership", () => {
     const decoded = await Effect.runPromise(
       decodeInstallRecord(await readFile(fixture.recordPath, "utf8"), fixture.recordPath),
     );
-    expect(decoded).toEqual({ ...fixture.record, version: 1 });
+    expect(decoded).toEqual({
+      version: 1,
+      data: {
+        ...fixture.record.data,
+        executable: { ...fixture.record.data.executable, releaseVersion: "4.0.0-test" },
+      },
+    });
     expect((await lstat(fixture.recordPath)).isFile()).toBe(true);
     expect(await readdir(fixture.installDir)).toEqual(["lando.exe"]);
     expect(await readdir(join(fixture.env.LANDO_USER_DATA_ROOT, "install"))).toEqual(["record.json"]);
@@ -405,7 +511,7 @@ describe("Windows installer ownership", () => {
     powershellTest(`the record the installer writes lists ${name} as a JSON array`, async () => {
       const text = await callInstallerFunction(
         "ConvertTo-InstallRecordJson",
-        `ConvertTo-InstallRecordJson -Path 'C:\\lando\\lando.exe' -Sha256 '${"f".repeat(64)}' -Size 3 -Channel 'stable' -Platform 'windows-x64' -ShellProfiles (${value})`,
+        `ConvertTo-InstallRecordJson -Executable @{path='C:\\lando\\lando.exe'; sha256='${"f".repeat(64)}'; size=3; channel='stable'; platform='windows-x64'} -ShellProfiles (${value})`,
       );
 
       // The text itself, not only a parse of it: the list is an array however many entries it has.
