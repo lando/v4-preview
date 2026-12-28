@@ -83,7 +83,7 @@ import {
   resolveInvocationSelections,
 } from "./invocation-selections";
 import { matchLandoFlag } from "./lando-flags";
-import { isLifecyclePreview } from "./lifecycle-preview";
+import { hasLifecyclePreview, isLifecyclePreview } from "./lifecycle-preview";
 import { type PluginCommandCatalog, createPluginCommandCatalog } from "./plugin-command-catalog";
 import { pluginFlagDefinitions } from "./plugin-flag-definitions";
 import { projectApprovalPromptEligible } from "./project-approval-interaction";
@@ -339,6 +339,13 @@ const runCompiledCli = async (
     );
     if (saved._tag === "Failure") throw saved.cause;
   };
+  // A command with a preview saves them once its flags are read.
+  if (
+    owner.kind === "tooling" ||
+    owner.kind === "plugin" ||
+    (owner.kind === "built-in" && !hasLifecyclePreview(owner.entry.id))
+  )
+    await saveHeldApprovals();
   // Dynamic commands own their tail until routing has supplied an argument policy.
   if (
     hostProxy === undefined &&
@@ -597,7 +604,7 @@ const runCompiledCli = async (
         // A preview never asks for approval, in routing or in any later phase.
         if (previewsLifecycle)
           context = { ...context, projectApprovalPrompt: { allowed: false, dryRun: "preview" } };
-        else await saveHeldApprovals();
+        else if (hasLifecyclePreview(entry.id)) await saveHeldApprovals();
 
         if (selections.jsonControl.mode === "list") {
           const spec = await entry.load();
@@ -749,7 +756,6 @@ const runCompiledCli = async (
           const formatAfterName = format === undefined ? {} : { format };
           const ownership: ToolingSelectionOwnership | undefined =
             toolingOwnership === undefined ? undefined : { ...toolingOwnership, ...formatAfterName };
-          await saveHeldApprovals();
           await routeResolvedTooling(route, tokens.argv, {
             ...(signal === undefined ? {} : { signal }),
             context,
@@ -768,7 +774,6 @@ const runCompiledCli = async (
             await answerLandoVersion();
             return;
           }
-          await saveHeldApprovals();
           await tryPluginOwnedCommand(owner.token, owner.row, tokens, signal, catalog, selections);
           return;
         }
