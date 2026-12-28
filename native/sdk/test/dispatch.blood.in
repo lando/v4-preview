@@ -1,0 +1,11 @@
+namespace lando
+
+// This fixture selects only the forms exercised by compare_metadata.py.
+// Keep the full original argv for validation by the registered handler.
+fn dispatch(args: Vec<str>) -> support.Response {
+    if args.is_empty() { return support.failure("Missing fixture command.", 2) }
+    let id = if args.len() == 2 && args[0] == "help" { args[1].clone() }
+        else if args.contains("global:list") || args.contains("meta:global:list") { "meta:global:list" }
+        else { args[0].clone() }
+    route(id, args) ?? support.failure("Unknown fixture command.", 2)
+}

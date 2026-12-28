@@ -1,4 +1,4 @@
-namespace inspection
+namespace lando
 
 // Only the test host receives a synthetic document over stdin. Production
 // must use its own read-only trust store and distinguish missing from errors.
@@ -18,7 +18,7 @@ priv fn snapshot() -> sdk.TrustSnapshot needs { std.sys.Stdio } {
     }
 }
 
-pub fn run(args: Vec<str>) -> u8 needs { std.sys.Stdio } {
+fn dispatch(args: Vec<str>) -> support.Response needs { std.sys.Stdio } {
     let output = try {
         let plan = sdk.register_inspection(1, args)?
         let data = if sdk.needs_snapshot(plan) { snapshot() } else { sdk.TrustSnapshot.Unavailable }
@@ -32,5 +32,5 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Stdio } {
     }
     let text = if output.envelope { support.envelope(sdk.inspection_id(), output.status == 0, output.payload) }
         else { output.payload.clone() }
-    if support.line(text) != 0 { 1 } else { output.status }
+    support.Response { text, status: output.status }
 }

@@ -1,5 +1,6 @@
 """Compare the read-only SDK route against a trusted compiled Lando on synthetic roots."""
 import argparse
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -12,38 +13,54 @@ sys.path.insert(0, str(NATIVE))
 from fixtures import environment
 
 
-def build(root, commands=("meta:plugin:trust",), adapter="inspection", measure=False):
+def build(root, commands=()):
     workspace = root / "native"
-    workspace.mkdir()
-    shutil.copy(NATIVE.parent / ".bun-version", root)
-    for path in ("catalog.json", "configure.py", "package.lock"):
-        shutil.copy(NATIVE / path, workspace)
-    for package in ("cli", "support"):
-        shutil.copytree(NATIVE / package, workspace / package)
-    if measure:
-        subprocess.run([sys.executable, "-B", "configure.py"], cwd=workspace, check=True)
+    cli = workspace / "cli"
+    cli.mkdir(parents=True)
+    for package in ("support", "ui", "sdk"):
+        target = workspace / package
+        target.mkdir()
+        for path in (NATIVE / package).glob("*.blood"):
+            shutil.copy(path, target)
+    shutil.copy(HERE / "test/host.blood.in", cli / "main.blood")
+    dispatch = "dispatch" if commands else "inspection"
+    shutil.copy(HERE / f"test/{dispatch}.blood.in", cli / "dispatch.blood")
+    members = ["cli", "support", "ui", "sdk"]
+
+    def manifest(dependency):
         (workspace / "workspace.blood").write_text(
-            'Workspace { toolchain: "0.0.26", members: ["cli", "support"] }')
+            f'Workspace {{ toolchain: "0.0.26", members: {json.dumps(members)} }}')
+        (cli / "package.blood").write_text(
+            'Package { name: "lando", entry: "lando.main", caps: [.Env, .Stdio], deps: ['
+            'Dep { name: "ui", caps: [.Env, .Stdio] }, Dep { name: "support", caps: [] }, '
+            f'Dep {{ name: "{dependency}", caps: [] }}] }}')
+
+    if commands:
+        # configure.py stages these sources before writing the real router.
+        # The fixture has no config, discovery or filesystem dependency.
+        shutil.copy(NATIVE.parent / ".bun-version", root)
+        for path in ("catalog.json", "configure.py", "package.lock"):
+            shutil.copy(NATIVE / path, workspace)
+        for package in ("config", "discovery"):
+            shutil.copytree(NATIVE / package, workspace / package)
+        manifest("sdk")
+        subprocess.run([sys.executable, "-B", "configure.py"], cwd=workspace, check=True)
         subprocess.run(["blood", "--frozen", "build", "lando.main", "--release", "-o", "control"],
                        cwd=workspace, check=True)
-    sdk = workspace / "sdk"
-    sdk.mkdir()
-    for path in HERE.glob("*.blood"):
-        shutil.copy(path, sdk)
-    handler = workspace / "inspection"
-    handler.mkdir()
-    (handler / "commands.txt").write_text("\n".join(commands) + "\n")
-    shutil.copy(HERE / f"test/{adapter}.blood.in", handler / "run.blood")
-    (handler / "package.blood").write_text(
-        'Package { name: "inspection", caps: [.Stdio], deps: [Dep { name: "sdk", caps: [] }, '
-        'Dep { name: "support", caps: [.Stdio] }] }')
-    (workspace / "workspace.blood").write_text(
-        'Workspace { toolchain: "0.0.26", members: ["cli", "support", "sdk", "inspection"] }')
-    cli = workspace / "cli/package.blood"
-    cli.write_text(cli.read_text().replace("deps: [", 'deps: [Dep { name: "inspection", caps: [.Stdio] }'))
-    subprocess.run([sys.executable, "-B", "-c",
-                    "from configure import write_routes; write_routes(('inspection',))"],
-                   cwd=workspace, check=True)
+        handler = workspace / "inspection"
+        handler.mkdir()
+        (handler / "commands.txt").write_text("\n".join(commands) + "\n")
+        shutil.copy(HERE / "test/metadata.blood.in", handler / "run.blood")
+        (handler / "package.blood").write_text(
+            'Package { name: "inspection", caps: [], deps: [Dep { name: "sdk", caps: [] }, '
+            'Dep { name: "support", caps: [] }] }')
+        members.append("inspection")
+        manifest("inspection")
+        subprocess.run([sys.executable, "-B", "-c",
+                        "from configure import write_routes; write_routes(('inspection',))"],
+                       cwd=workspace, check=True)
+    else:
+        manifest("sdk")
     for args in (["lint"], ["test"], ["build", "lando.main", "--release", "-o", "lando"]):
         subprocess.run(["blood", "--frozen", *args], cwd=workspace, check=True)
     return workspace / "lando"

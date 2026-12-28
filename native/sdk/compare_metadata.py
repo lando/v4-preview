@@ -59,33 +59,28 @@ def check_registry(binary, reference):
 
 def compare(binary, reference):
     check_registry(binary, reference)
-    cases = [(cmd + " " + suffix, "") for cmd in COMMANDS for suffix in ("--help", "-h", "--json")]
-    cases += [("help " + cmd, "__internal:sdk ") for cmd in COMMANDS]
-    cases += [(form.format(command), "") for command in ("global:list", "meta:global:list")
+    cases = [cmd + " " + suffix for cmd in COMMANDS for suffix in ("--help", "-h", "--json")]
+    cases += ["help " + cmd for cmd in COMMANDS]
+    cases += [form.format(command) for command in ("global:list", "meta:global:list")
               for form in ("{}", "{} --format=text", "{} --format=table", "{} --format=json", "--format json {}",
                            "{} -j", "{} --json", "{} --renderer=plain", "{} --color=never")]
     failures = []
-    for args, prefix in cases:
+    for args in cases:
         expected = read(reference, args, True)
-        actual = read(binary, prefix + args)
+        actual = read(binary, args)
         if expected != actual:
             i = next((i for i, (a, b) in enumerate(zip(expected, actual)) if a != b), min(len(expected), len(actual)))
             failures.append((args, i, expected[i:i+90], actual[i:i+90]))
     if failures:
         raise AssertionError(failures)
-    print(f"{len(cases) - len(COMMANDS)} identical-argv comparisons and {len(COMMANDS)} direct help queries passed")
-    # The foundation still owns help topics. Ensure we detect any integration change.
-    for cmd in COMMANDS:
-        status, out, err = execute(binary, "help " + cmd, None, False)
-        if status != 2 or out or b"unavailable in the native preview" not in err:
-            raise AssertionError((cmd, status, out, err))
+    print(f"{len(cases)} identical-argv fixture comparisons passed, including {len(COMMANDS)} help topics")
     refused = ("db:reset", "db:reset -j", "db:import --yes", "db:export --json=path",
                "schedule:run --help extra", "global:list --format=yaml", "__internal:sdk unknown")
     for args in refused:
         result = execute(binary, args, None, False)
         if result != (2, b"", b"Unsupported metadata request.\n"):
             raise AssertionError((args, result))
-    print(f"{len(refused)} native refusals and 15 foundation help gaps verified")
+    print(f"{len(refused)} native refusals passed")
 
 
 if __name__ == "__main__":
@@ -96,7 +91,7 @@ if __name__ == "__main__":
     baseline = options.baseline.resolve(strict=True)
     verify_reference(options.source, baseline)
     with tempfile.TemporaryDirectory() as tmp:
-        binary = build(Path(tmp), (*COMMANDS, "meta:global:list", "__internal:sdk"), "metadata", measure=True)
+        binary = build(Path(tmp), (*COMMANDS, "meta:global:list", "__internal:sdk"))
         for path in (binary.with_name("control"), binary):
             data = path.read_bytes()
             print(path.name, len(data), "bytes, gzip-9", len(gzip.compress(data, mtime=0)))

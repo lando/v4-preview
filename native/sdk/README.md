@@ -108,9 +108,10 @@ from commit `48d4e918701ed311fcef13826167c09619fdc4f2`.
 python3 -B native/sdk/compare.py --baseline "$reference"
 ```
 
-The comparison stages the foundation CLI and its actual router in a disposable
-workspace, explicitly adds an `inspection` package with the single canonical
-command ID and grants it Stdio. It builds `lando.main` with `--frozen --release`.
+The comparison builds a disposable `lando.main` with `--frozen --release`.
+Only its test host reads stdin. It calls the SDK directly and commits one
+`support.Response` through the same UI committer as the CLI. This exercises
+the inspection contract separately from production argument routing.
 For each case, the reference reads a synthetic file in a private config root.
 The fixture adapter receives the same bytes over stdin. The comparison checks
 exit code and both streams byte for byte and verifies the fixture store is
@@ -118,8 +119,8 @@ unchanged. Only the native side receives mutation attempts.
 
 ### Production adapter still required
 
-The shipping CLI does not select this route. Its router currently provides
-only Stdio to handlers. Keep stdin reserved for the caller in production.
+The shipping CLI does not select this route. Its generated router expects
+pure handlers. Keep stdin reserved for the caller in production.
 A host adapter needs a read-only trust-store service tied to resolved platform
 roots, with existing trust-file access and redaction policies. The SDK itself
 continues to use `caps: []`.
@@ -188,8 +189,10 @@ Write successful text with one final newline. Handle `DiscoveryError` at the
 host boundary without echoing arbitrary input. No production route is wired.
 There is no standalone plugin list/describe/inspect verb in the reference.
 The test-only `__internal:sdk` adapter exposes inventory and namespace
-queries and forwards `help ID` to the SDK. The foundation owns `help` and
-currently refuses these 15 topics. Production integration must also account
+queries. A fixture dispatcher selects the command ID and passes unchanged
+argv through the real generated router to a capability-free handler. The
+fixture does not exercise the production CLI parser or its help selection.
+Production integration must also account
 for redaction, renderer negotiation, dynamic ownership and policy changes.
 Interactive, styled and structured command help, other flag combinations,
 external plugins, nondefault global resolution and other platforms are
@@ -212,9 +215,9 @@ result key order from nine schema declarations and checks the property
 sets against generated schemas. Omit `--check` only to refresh the reviewed
 `inputs.blood`. Neither generator evaluates TypeScript. The second gate
 checks the pinned source digest and both executable hashes against the trusted
-build receipt, repeats the projection check and compiles a control and a temporary routed host, checks 17 packages against
-the projection and 15 commands against compiled JSON help, then compares
-63 identical argument lists and 15 direct help queries for exact status
-and streams. It also checks seven refusals and the 15 foundation gaps.
-The binary delta includes the adapter and its test routes. Both builds
-share the existing notice obligations and require no additional payload.
+build receipt and repeats the projection check. It compiles a control and
+a routed fixture host, checks 17 packages against the projection and 15
+commands against compiled JSON help, then compares 78 identical argument
+lists including 15 `help ID` queries for exact status and streams. It also
+checks seven refusals. The binary delta measures the fixture adapter and
+test routes only. The integrated build and help acceptance gate are separate.
