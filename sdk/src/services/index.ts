@@ -29,6 +29,7 @@ export * from "./paths.ts";
 export * from "./plan-sanitizer.ts";
 export * from "./planner.ts";
 export * from "./platform.ts";
+export * from "./plugin-state.ts";
 export * from "./plugin-trust.ts";
 export * from "./plugins.ts";
 export * from "./process.ts";

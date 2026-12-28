@@ -6,7 +6,7 @@ import {
   ConfigError,
   type StateStoreError,
 } from "@lando/sdk/errors";
-import { type ValidationIssue, validationIssue } from "@lando/sdk/schema";
+import { type LoadScopedLandofile, type ValidationIssue, validationIssue } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Result } from "effect";
@@ -60,6 +60,13 @@ export const appConfigStore = (target: AppConfigTarget, verb: AppConfigVerb) => 
 const reservedNameIssues = (refusal: AppIdReservedError | undefined): readonly ValidationIssue[] =>
   refusal === undefined ? [] : [validationIssue(["name"], refusal.message, refusal.remediation)];
 
+export type AppConfigCandidate = Result.Result<LoadScopedLandofile | undefined, readonly ValidationIssue[]>;
+
+const candidate = (
+  issues: readonly ValidationIssue[],
+  landofile?: LoadScopedLandofile,
+): AppConfigCandidate => (issues.length === 0 ? Result.succeed(landofile) : Result.fail(issues));
+
 export const appConfigDocument = <ERead, EWrite, RRead>(
   target: AppConfigTarget,
   attempt: ConfigWriteAttempt<ERead, EWrite, RRead>,
@@ -74,17 +81,15 @@ export const appConfigDocument = <ERead, EWrite, RRead>(
           ? warnUnusedRecipeOption(landofile, edit.key, file)
           : Effect.void,
       ),
-      Effect.map((landofile) => reservedNameIssues(reservedLandofileNameError(landofile))),
+      Effect.map((landofile) =>
+        candidate(reservedNameIssues(reservedLandofileNameError(landofile)), landofile),
+      ),
       Effect.catchTag("LandofileWriteValidationError", (error) =>
         syntax.parse(content).pipe(
           Effect.orElseSucceed(() => undefined),
           Effect.flatMap((document) => findReservedAppName(appRoot, new Map([[layer, document]]))),
-          Effect.map((found) => [...error.issues, ...reservedNameIssues(found?.refusal)]),
+          Effect.map((found) => candidate([...error.issues, ...reservedNameIssues(found?.refusal)])),
         ),
-      ),
-      Effect.map(
-        (issues): Result.Result<undefined, readonly ValidationIssue[]> =>
-          issues.length === 0 ? Result.succeed(undefined) : Result.fail(issues),
       ),
     );
   return {

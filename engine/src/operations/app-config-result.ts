@@ -1,6 +1,7 @@
 import { selectedValue } from "@lando/sdk/command-result";
 import {
   ConfigAffectedPaths,
+  LandofileLayer,
   LandofileShape,
   LandofileSourceDocument,
   LandofileSourceProjection,
@@ -35,6 +36,16 @@ const SelectedValue = LandofileSourceValue.annotate(selectedValue);
 const selection = { value: Schema.optionalKey(SelectedValue) };
 const write = { filePath: Schema.String, dryRun: Schema.optionalKey(Schema.Boolean) };
 const fullView = { path: Schema.optionalKey(Schema.Never), subcommand: Schema.optionalKey(Schema.Never) };
+
+const origin = { layer: LandofileLayer, file: Schema.String };
+export const AppConfigSetEffective = Schema.Struct({
+  kind: Schema.Literals(["shadowed", "reset"]),
+  ...origin,
+});
+export const AppConfigUnsetEffective = Schema.Union([
+  Schema.Struct({ kind: Schema.Literals(["inherited", "still-present", "reset"]), ...origin }),
+  Schema.Struct({ kind: Schema.Literal("absent") }),
+]);
 
 export const AppConfigResultSchema = Schema.Union([
   ConfigDescribeResultSchema,
@@ -94,6 +105,7 @@ export const AppConfigResultSchema = Schema.Union([
     key: Schema.String,
     value: SelectedValue,
     changed: Schema.Boolean,
+    effective: Schema.optionalKey(AppConfigSetEffective),
   }),
   Schema.Struct({
     ...write,
@@ -101,6 +113,7 @@ export const AppConfigResultSchema = Schema.Union([
     affectedPaths: ConfigAffectedPaths,
     key: Schema.String,
     changed: Schema.Boolean,
+    effective: Schema.optionalKey(AppConfigUnsetEffective),
   }),
   Schema.Struct({
     ...write,

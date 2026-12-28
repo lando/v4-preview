@@ -536,7 +536,13 @@ lando app:config unset name --local
 
 A local key combines with `.lando.yml` by the [layer merge rules](#override-a-list-in-a-local-layer). For example, if `.lando.yml` sets `services.web.environment` to a map with `A`, `lando app:config set services.web.environment.B 2 --local` adds `B` for this checkout and the app keeps `A`. Unset `B` with `--local` and `A` is still there.
 
-The local layer sits above `.lando.yml` and below `.lando.user.yml`. If your user layer sets the same key, the write is saved and the effective value stays the user layer's. Check the result with `lando app:config --format=json`.
+The local layer sits above `.lando.yml` and below `.lando.user.yml`. If `.lando.user.yml` sets `name: mine`, the first command saves `shop-feature` in `.lando.local.yml` and tells you that `.lando.user.yml` overrides it. The app's name is `mine`. Check it with `lando app:config get name`.
+
+In `--format=json` output, `result.changed` tells you whether the file you targeted changed or would change. If you start without a local file, it's `true` on the first `set` and `false` if you repeat it. Both times, `result.effective.kind` is `shadowed`, and `result.effective.layer` and `result.effective.file` identify the source without showing its value.
+
+Lando can identify a variable by name even when another layer uses a list. For example, if `.lando.user.yml` sets `environment: [APP_ENV=staging]` on `web`, `lando app:config set services.web.environment.APP_ENV dev --local --format=json` reports `shadowed`.
+
+After `unset`, `inherited` means a lower layer supplies the key and `still-present` means a higher one does. `absent` means the key isn't in the resolved Landofile. Either command can report `reset` when another layer uses `!reset` on the key. Lando leaves out `effective` when it can't identify the outcome, for example when a list item may move during merging. It also leaves out `effective` for `lando:` because version constraints from different layers apply together. A missing `effective` doesn't mean your edit took precedence.
 
 Lando refuses `--local` when it can't edit the local layer safely: the layer is `.lando.local.ts`, or `.lando.local.yml` is a symlink or starts with a `template:` directive. The command fails with `NotImplementedError` and writes nothing, so edit those by hand. Only `set` and `unset` take the flag. `edit`, `get`, and the other `app:config` commands reject it as a usage error, and so do `lando config` and `lando global:config`.
 
@@ -758,7 +764,7 @@ This check covers `set`, `unset`, and `edit` in `lando app:config`. It doesn't d
 
 ### Preview with `--dry-run`
 
-Add `--dry-run` to any of the three to run the same validation and report the outcome without writing. The text result says what Lando `would` do and ends with `(dry run)`; `--format=json` carries `"dryRun": true` and the value Lando would write. A dry-run `edit` still opens your editor; Lando validates what you save and then discards it.
+Add `--dry-run` to any of the three to run the same validation and report the outcome without writing. The text result says what Lando `would` do. `--format=json` carries `"dryRun": true` and, for `set`, the value Lando would write. Any `effective` details describe that preview. A dry-run `edit` still opens your editor; Lando validates what you save and then discards it.
 
 ```sh
 lando app:config set services.web.port 4000 --dry-run --format=json
@@ -1435,6 +1441,23 @@ for (const { source, includes } of sources) {
     <Step name="unset-keeps-the-shared-key">
       <Run command="lando app:config unset services.web.environment.B --local" />
       <Verify command={`lando app:config --jq '.result.landofile.services.web.environment | [has("B"), has("A")]'`} expect={{ stdout: "[false,true]\n" }} />
+    </Step>
+  </Scenario>
+  <Scenario id="named-list-assignment-outcomes" render={false} reason="A named variable has a source even when another layer writes it in a list">
+    <Step name="inherit-a-named-assignment">
+      <Run command={`lando bun -e 'await Bun.write(".lando.yml", "name: outcomes\\nservices:\\n  web:\\n    type: node:22\\n    environment: [A=1, APP_ENV=base]\\n    command: [APP_ENV=other]\\n")'`} />
+      <Verify command={`lando app:config unset services.web.environment.APP_ENV --local --jq '.result | [.changed, .effective.kind, .effective.layer]'`} expect={{ stdout: '[false,"inherited","canonical"]\n' }} />
+      <Verify command={`lando app:config unset services.web.command.APP_ENV --local --jq '.result | has("effective")'`} expect={{ stdout: "false\n" }} />
+    </Step>
+    <Step name="report-the-user-layer-without-its-value">
+      <Run command={`lando bun -e 'await Bun.write(".lando.user.yml", "services:\\n  web:\\n    environment: [APP_ENV=staging]\\n")'`} />
+      <Verify command={`lando app:config set services.web.environment.APP_ENV dev --local --jq '.result.effective | [.kind, .layer, (.file | endswith(".lando.user.yml")), keys]'`} expect={{ stdout: '["shadowed","user",true,["file","kind","layer"]]\n' }} />
+      <Verify command={`lando app:config unset services.web.environment.APP_ENV --local --jq '.result | [.changed, .effective.kind, .effective.layer]'`} expect={{ stdout: '[true,"still-present","user"]\n' }} />
+      <Verify command={`lando app:config unset 'services.web.environment[0]' --dry-run --jq '.result | has("effective")'`} expect={{ stdout: "false\n" }} />
+    </Step>
+    <Step name="omit-a-variant-assignment">
+      <Run command={`lando bun -e 'await Bun.write(".lando.user.yml", "variants:\\n  - config:\\n      services:\\n        web:\\n          environment: [APP_ENV=variant]\\n")'`} />
+      <Verify command={`lando app:config unset services.web.environment.APP_ENV --local --jq '.result | has("effective")'`} expect={{ stdout: "false\n" }} />
     </Step>
   </Scenario>
   <Scenario id="writes-below-override" render={false} reason="A write below !override must not report success without changing the selected field">

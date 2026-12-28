@@ -60,7 +60,10 @@ const makeMinimalBootstrapCoreLayer = (inputs: BootstrapLayerInputs) => {
     ),
   );
   const redactionLayer = RedactionService.layer;
-  const privateFileAccessLayer = PrivateFileAccessService.layer;
+  const privateFileAccessLayer =
+    inputs.privateFileAccess === undefined
+      ? PrivateFileAccessService.layer
+      : Layer.succeed(PrivateFileAccessService, inputs.privateFileAccess);
   const eventServiceLayer = LandoEventService.layerWith().pipe(
     Layer.provide(redactionLayer),
     Layer.tap((context) => inputs.lifecycle.useBaseEventService(Context.get(context, EventService))),

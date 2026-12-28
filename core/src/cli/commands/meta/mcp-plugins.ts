@@ -25,6 +25,7 @@ import { destructivePolicyOf } from "../../destructive-policy";
 import { validateEventCommandInput } from "../../event-command-input";
 import { type ResolvedPluginCommandSpec, loadPluginSpec } from "../../event-command-target";
 import type { PluginCommandDiagnostic } from "../../plugin-command-diagnostic";
+import { withPluginCommandState } from "../../plugin-command-state";
 import { withPluginInvocationConsent } from "../../plugin-invocation-consent";
 import { boundedText } from "../../require-confirmation";
 import { UNIVERSAL_FORMAT_FLAG_NAMES } from "../../spec/format-capabilities";
@@ -75,13 +76,16 @@ const pluginSpec = (candidate: GraphCommandCandidate, spec: ResolvedPluginComman
         parsedArgv: input.parsedArgv ?? [],
         interaction: "non-interactive" as const,
       };
-      return yield* withPluginInvocationConsent(() => spec.run(pluginInput), {
-        command: spec,
-        flags: input.flags,
-        canAsk: true,
-        // Nothing can catch an unreviewed plugin that deletes before it asks.
-        askFirst: candidate.source !== "bundled",
-      });
+      return yield* withPluginInvocationConsent(
+        () => withPluginCommandState(candidate.pluginName, spec.run(pluginInput), spec.bootstrap),
+        {
+          command: spec,
+          flags: input.flags,
+          canAsk: true,
+          // Nothing can catch an unreviewed plugin that deletes before it asks.
+          askFirst: candidate.source !== "bundled",
+        },
+      );
     }),
     ...(completion === undefined
       ? {}
