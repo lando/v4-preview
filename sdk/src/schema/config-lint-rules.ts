@@ -479,7 +479,7 @@ export const CONFIG_LINT_RULES = {
     stages: ["resolve", "planning"],
     severities: ["error", "warning"],
     summary:
-      "No enabled tooling task takes `run`, `scratch`, a `scratch:*` name, `init`, or `create`, which belong to built-in commands, or a name whose `pre-` or `post-` events Lando reserves, such as `start` or `pull`; no `commandAliases` entry remaps or disables one of those built-in names or a fixed alias such as `start`, which always runs `app:start`. A task that does not answer to one of its spellings is a warning naming what runs instead and the spelling that still reaches the task. Lint-only declaration checks require valid flag aliases, defaults, positional ordering, wrappers, service selectors, and environments without reserved runtime keys. Lint-only invocation checks require declared flags/args references, safe raw argument placement, and var definitions and task placement independent of shell-computed vars.",
+      "No enabled tooling task takes `run`, `scratch`, a `scratch:*` or `global:*` name, `init`, or `create`, which belong to built-in commands, or a name whose `pre-` or `post-` events Lando reserves, such as `start` or `pull`; no `commandAliases` entry remaps or disables one of those built-in names or a fixed alias such as `start`, which always runs `app:start`. A task that does not answer to one of its spellings is a warning naming what runs instead and the spelling that still reaches the task. Lint-only declaration checks require valid flag aliases, defaults, positional ordering, wrappers, service selectors, and environments without reserved runtime keys. Lint-only invocation checks require declared flags/args references, safe raw argument placement, and var definitions and task placement independent of shell-computed vars.",
     examplePaths: ["tooling.run", "tooling.info"],
     reasons: [
       {
@@ -525,7 +525,7 @@ export const CONFIG_LINT_RULES = {
       {
         id: "reserved-alias",
         summary:
-          "A `commandAliases.custom` key or `commandAliases.excludes` entry names `run`, `scratch`, a `scratch:*` name, `init`, or `create`, which keep their built-in under every alias policy.",
+          "A `commandAliases.custom` key or `commandAliases.excludes` entry names `run`, `scratch`, a `scratch:*` or `global:*` name, `init`, or `create`, which keep their built-in under every alias policy.",
       },
       {
         id: "fixed-alias",

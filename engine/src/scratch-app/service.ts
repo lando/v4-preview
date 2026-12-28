@@ -104,6 +104,7 @@ import {
   TrustScratch,
 } from "../project-approval/scratch-approval.ts";
 import { rememberExplicitScratchCwd } from "../project-approval/scratch-infrastructure.ts";
+import { RoutedProjectApprovals, makeHostApprovalStore } from "../project-approval/store.ts";
 import { ensureAppPlacementState, requireOwningEngine } from "../providers/app-placement.ts";
 import { hostProviderId } from "../providers/host-provider.ts";
 import { prepareProvider } from "../providers/prepared.ts";
@@ -1108,9 +1109,24 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
       trusted: yield* TrustScratch,
       answered: new Set<string>(),
     } satisfies ScratchApproval;
-    return yield* acquirePinnedFork(input, hostCwd, { selected, inputs, fork }).pipe(
-      Effect.provideService(CurrentScratchApproval, fork),
+    const answers = (yield* RoutedProjectApprovals).filter(
+      ({ canonicalRoot }) => canonicalRoot === fork.source.root,
     );
+    return yield* Effect.gen(function* () {
+      if (answers.length > 0) {
+        yield* makeHostApprovalStore(stateStore).pipe(
+          Effect.flatMap((store) => store.approve(fork.source.root, answers, Effect.void)),
+          mapFailures((cause) =>
+            scratchAppError(
+              "acquire",
+              "Unable to carry the source project's approvals into the fork.",
+              cause,
+            ),
+          ),
+        );
+      }
+      return yield* acquirePinnedFork(input, hostCwd, { selected, inputs, fork });
+    }).pipe(Effect.provideService(CurrentScratchApproval, fork));
   });
 
   const acquirePinnedFork = Effect.fnUntraced(function* (

@@ -37,6 +37,12 @@ export const PendingProjectApprovals = Context.Reference<PendingApprovals | unde
   { defaultValue: () => undefined },
 );
 
+/** What the user approved while Lando worked out which command to run. A fork takes over those of its source app. */
+export const RoutedProjectApprovals = Context.Reference<PendingApprovals["entries"]>(
+  "@lando/engine/RoutedProjectApprovals",
+  { defaultValue: () => [] },
+);
+
 export const hostApprovalTransitions = defineTransitions<"absent" | "present">()({
   approve: { from: ["absent"], to: "present", settledIn: ["present"] },
   revoke: { from: ["present"], to: "absent", settledIn: ["absent"] },

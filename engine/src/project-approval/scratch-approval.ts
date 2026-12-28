@@ -104,25 +104,30 @@ export const reportAtSource =
       ),
     );
 
+/** What a person can do about a refusal. A preview takes no approval, so there the flag would not help. */
+const scratchRemediation = ({ source }: ScratchApproval, appRoot: string, preview: boolean) => {
+  if (preview)
+    return appRoot === source?.root
+      ? `Review the listed items, then run \`lando app:trust\` in ${appRoot}, or start the fork again and approve them when Lando asks.`
+      : "Start the scratch app again, and approve the listed items when Lando asks.";
+  if (source === undefined)
+    return "Review the listed items, then start the scratch app yourself with `--trust-project`. That approves only the one scratch app it starts.";
+  return appRoot === source.root
+    ? `Review the listed items, then run \`lando app:trust\` in ${source.root}, or start the fork with \`--trust-project\` to approve only that fork. Approving the app doesn't cover an item that differs in the fork.`
+    : "Review the listed items, then start the fork with `--trust-project` to approve only that fork. An approval of the app doesn't cover them in a copy.";
+};
+
 /** Nobody approved `subject` for the scratch app. */
 export const scratchRefusal = (
   scratch: ScratchApproval,
   subject: Pick<HostApprovalRequiredError, "appRoot" | "items">,
+  preview: boolean,
 ) => {
-  if (scratch.source === undefined)
-    return new HostApprovalRequiredError({
-      ...subject,
-      message: `${recipeScratchName(scratch)} needs your approval to use your computer.`,
-      remediation:
-        "Review the listed items, then start the scratch app yourself with `--trust-project`. That approves only the one scratch app it starts.",
-    });
-  const { root } = scratch.source;
+  const name =
+    scratch.source === undefined ? recipeScratchName(scratch) : `The fork of ${scratch.source.root}`;
   return new HostApprovalRequiredError({
     ...scratchSubject(scratch, subject),
-    message: `The fork of ${root} needs your approval to use your computer.`,
-    remediation:
-      subject.appRoot === root
-        ? `Review the listed items, then run \`lando app:trust\` in ${root}, or pass \`--trust-project\` to approve only this fork. Approving the app doesn't cover an item that differs in the fork.`
-        : "Review the listed items, then pass `--trust-project` to approve only this fork. An approval of the app doesn't cover them in a copy.",
+    message: `${name} needs your approval to use your computer.`,
+    remediation: scratchRemediation(scratch, subject.appRoot, preview),
   });
 };

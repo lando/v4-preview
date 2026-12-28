@@ -326,6 +326,34 @@ test.each(["trust", "answer"] as const)(
   },
 );
 
+test("a preview of a trusted fork passes, and a refused one doesn't suggest a flag it can't take", async () => {
+  await withApp(async (app) => {
+    const link = join(app.outside, "current");
+    await symlink(app.shared, link);
+    await app.write([`${link}:/shared`]);
+    started(
+      await app.fork({
+        trust: true,
+        use: (plan) =>
+          Effect.gen(function* () {
+            const preview = recheckProjectExposure(plan).pipe(
+              Effect.provideService(ProjectApprovalPrompt, { allowed: false, dryRun: "preview" }),
+            );
+            yield* preview;
+            yield* Effect.promise(async () => {
+              await rm(link);
+              await symlink(join(app.outside, "elsewhere"), link);
+            });
+            const { remediation } = yield* Effect.flip(preview);
+            expect(remediation).toContain("`lando app:trust` in ");
+            expect(remediation).toContain("start the fork again");
+            expect(remediation).not.toContain("--trust-project");
+          }),
+      }),
+    );
+  });
+});
+
 test("later operations on a fork ask nothing, and stop when the approval or a link changes", async () => {
   await withApp(async (app) => {
     const link = join(app.outside, "current");
