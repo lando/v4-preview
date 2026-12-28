@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as DeprecationServiceLayer from "@lando/engine/deprecation/service";
@@ -315,7 +315,7 @@ describe("PluginState in CLI plugin command dispatch", () => {
         result: {
           before: null,
           after: { count: 1, owner: "fixture:alpha" },
-          path: join(root, "plugins", "@example", "alpha", "state.json"),
+          path: join(root, "plugin-state", "@example", "alpha", "state.json"),
         },
       });
       // Beta sees null, never alpha's or core's record.
@@ -325,7 +325,7 @@ describe("PluginState in CLI plugin command dispatch", () => {
         result: {
           before: null,
           after: { count: 2, owner: "fixture:beta" },
-          path: join(root, "plugins", "@example", "beta", "state.json"),
+          path: join(root, "plugin-state", "@example", "beta", "state.json"),
         },
       });
       // Alpha still reads its own prior write, and core's record stays untouched.
@@ -744,7 +744,7 @@ describe("PluginState in event step execution", () => {
               returnValue: true,
             });
             expect(alphaResult.value).toEqual({
-              path: join(root, "plugins", "@example", "alpha", "state.json"),
+              path: join(root, "plugin-state", "@example", "alpha", "state.json"),
               before: null,
             });
 
@@ -764,7 +764,7 @@ describe("PluginState in event step execution", () => {
               })
               .pipe(Effect.provideService(PluginState, fakeOuterStore));
             expect(betaResult.value).toEqual({
-              path: join(root, "plugins", "@example", "beta", "state.json"),
+              path: join(root, "plugin-state", "@example", "beta", "state.json"),
               before: null,
             });
 
@@ -871,6 +871,89 @@ export const commands = new Map([[spec.id, async () => spec]]);
       expect(calls.some((call) => call.op === "enforce" && call.path.includes("plan.bin"))).toBe(true);
       expect(calls.some((call) => call.op === "enforce" && call.path.endsWith("demo.lck"))).toBe(true);
       expect(calls.some((call) => call.op === "verify" && call.path.endsWith("demo.lck"))).toBe(true);
+    });
+  }, 15_000);
+
+  test("withPluginCommandState prepares and migrates lazily on first PluginState use without caching failures", async () => {
+    await withTempRoot(async (root) => {
+      const legacyDir = join(root, "plugins", "@example", "lazy");
+      const targetDir = join(root, "plugin-state", "@example", "lazy");
+      await mkdir(legacyDir, { recursive: true });
+      await Bun.write(
+        join(legacyDir, "counter.json"),
+        JSON.stringify({ version: 1, data: { count: 7, owner: "legacy" } }),
+      );
+      const hostPlatform =
+        process.platform === "win32" ? "win32" : process.platform === "darwin" ? "darwin" : "linux";
+      const paths = makeLandoPathsFromRoots(rootsFor(root), hostPlatform);
+      const storeLayer = StateStoreLayer.layerAt(rootsFor(root));
+      const runWith = <A, E>(effect: Effect.Effect<A, E, PluginState>) =>
+        Effect.runPromise(
+          Effect.scoped(
+            withPluginCommandState("@example/lazy", effect, "minimal").pipe(
+              Effect.provide(storeLayer),
+              Effect.provideService(PathsService, paths),
+            ),
+          ),
+        );
+
+      // 1. Commands that never use PluginState do not touch or migrate legacy state.
+      await runWith(Effect.succeed("idle"));
+      expect(await Bun.file(join(legacyDir, "counter.json")).exists()).toBe(true);
+      expect(await Bun.file(join(targetDir, "counter.json")).exists()).toBe(false);
+
+      // 2. First PluginState use migrates legacy state and supports nested open inside withLock.
+      const nested = await runWith(
+        Effect.flatMap(PluginState, (state) =>
+          state.withLock(
+            "op",
+            state
+              .open({ key: "counter.json", schema: CounterSchema, version: 1, lock: "none" })
+              .pipe(Effect.flatMap((bucket) => bucket.get)),
+            { timeoutMs: 0 },
+          ),
+        ),
+      );
+      expect(nested).toEqual({ count: 7, owner: "legacy" });
+      expect(await Bun.file(join(targetDir, "counter.json")).exists()).toBe(true);
+      expect(await Bun.file(join(legacyDir, "counter.json")).exists()).toBe(false);
+
+      // 3. A failed preparation is not cached on the PluginState instance after the obstacle is removed.
+      const blockedRoot = join(root, "blocked");
+      const outside = join(root, "outside");
+      await mkdir(blockedRoot, { recursive: true });
+      await mkdir(outside, { recursive: true });
+      await symlink(
+        outside,
+        join(blockedRoot, "plugin-state"),
+        process.platform === "win32" ? "junction" : "dir",
+      );
+      const blockedPaths = makeLandoPathsFromRoots(rootsFor(blockedRoot), hostPlatform);
+      const blockedStoreLayer = StateStoreLayer.layerAt(rootsFor(blockedRoot));
+      const outcome = await Effect.runPromise(
+        Effect.scoped(
+          withPluginCommandState(
+            "@example/retry",
+            Effect.gen(function* () {
+              const state = yield* PluginState;
+              const first = yield* Effect.result(
+                state.open({ key: "state.json", schema: CounterSchema, version: 1, lock: "none" }),
+              );
+              yield* Effect.promise(() => rm(join(blockedRoot, "plugin-state"), { force: true }));
+              const second = yield* Effect.result(
+                state.open({ key: "state.json", schema: CounterSchema, version: 1, lock: "none" }),
+              );
+              return { first, second };
+            }),
+            "minimal",
+          ).pipe(Effect.provide(blockedStoreLayer), Effect.provideService(PathsService, blockedPaths)),
+        ),
+      );
+      expect(outcome.first).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "StateStoreError", reason: "path", operation: "open" },
+      });
+      expect(outcome.second._tag).toBe("Success");
     });
   }, 15_000);
 });

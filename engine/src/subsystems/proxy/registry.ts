@@ -14,7 +14,7 @@ import {
   RouterService,
   StateStore,
 } from "@lando/sdk/services";
-import { resolvePluginStateRoot } from "@lando/state-store/plugin";
+import { preparePluginStateRoot } from "@lando/state-store/plugin";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect, Layer } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -156,7 +156,7 @@ const registrationsFromModules = Effect.fnUntraced(function* (
         }),
       );
     }
-    return Effect.fromResult(resolvePluginStateRoot(dependencies.paths, module.name)).pipe(
+    return preparePluginStateRoot(dependencies.paths, module.name).pipe(
       mapFailures(descriptorError),
       Effect.map((pluginStateRoot) => {
         const publishRender =

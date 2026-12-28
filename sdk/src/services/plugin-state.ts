@@ -9,7 +9,7 @@ import type { StateBucket } from "./state-store.ts";
  * Durable state and per-key advisory locks for the running plugin command.
  *
  * Lando binds this service per invocation to the command's owning plugin under
- * `<userDataRoot>/plugins/<plugin-id>/`. Commands open versioned buckets and
+ * `<userDataRoot>/plugin-state/<plugin-id>/`. Commands open versioned buckets and
  * coordinate across processes with exclusive (default) or shared kernel locks
  * without accessing core or other-plugin state.
  */

@@ -996,9 +996,10 @@ A few rules keep warnings useful to scripts:
 ### Store state and coordinate concurrent runs
 
 Commands that persist plugin metadata or guard shared resources across processes
-read `PluginState` from `@lando/sdk/services`. Lando scopes `PluginState` to the
-calling plugin's state directory under Lando's plugins root, isolating its
-buckets and locks from core Lando state and from other plugins.
+read `PluginState` from `@lando/sdk/services`. Lando scopes `PluginState` to
+`<userDataRoot>/plugin-state/<plugin-id>/` (separate from installed and linked
+plugin packages under `<userDataRoot>/plugins/`), isolating its buckets and locks
+from core Lando state, from other plugins, and from linked source checkouts.
 
 `PluginState` exposes two methods:
 

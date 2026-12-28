@@ -2,7 +2,7 @@
 // `managedFiles`, a `ManagedFileService` view pre-namespaced to the plugin id.
 // Plugin writes always record `owner: <plugin-id>`; a plugin cannot see, remove,
 // or adopt files owned by another plugin or by core. `stateStore` is likewise
-// pre-rooted to `<userDataRoot>/plugins/<plugin-id>/` by the host; plugin code
+// pre-rooted to `<userDataRoot>/plugin-state/<plugin-id>/` by the host; plugin code
 // cannot select another durable-state root. `httpClient` is the host-owned
 // Effect HttpClient for outbound HTTP; construction sites must supply the
 // real runtime client with no silent fake fallback.

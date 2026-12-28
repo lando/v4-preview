@@ -35,7 +35,7 @@ import {
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
-import { resolvePluginStateRoot } from "@lando/state-store/plugin";
+import { preparePluginStateRoot } from "@lando/state-store/plugin";
 import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect, Layer, Option, Result } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -242,7 +242,7 @@ export const makeRuntimeProviderRegistry = (
           );
         }
 
-        const pluginStateRoot = yield* Effect.fromResult(resolvePluginStateRoot(paths, module.name)).pipe(
+        const pluginStateRoot = yield* preparePluginStateRoot(paths, module.name).pipe(
           mapFailures(
             (cause) =>
               new ProviderUnavailableError({

@@ -12,7 +12,7 @@ import {
   ProcessRunner,
   StateStore,
 } from "@lando/sdk/services";
-import { resolvePluginStateRoot } from "@lando/state-store/plugin";
+import { preparePluginStateRoot } from "@lando/state-store/plugin";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect, Layer, Predicate, Result, Scope } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -242,7 +242,7 @@ const loadContributionLayer = (
     contribution: FileSyncEngineContribution,
     pluginName: string,
   ) {
-    const pluginStateRoot = yield* Effect.fromResult(resolvePluginStateRoot(deps.paths, pluginName)).pipe(
+    const pluginStateRoot = yield* preparePluginStateRoot(deps.paths, pluginName).pipe(
       mapFailures(
         (cause) =>
           new FileSyncStartError({

@@ -833,6 +833,15 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "plugin-link",
+    guide: "docs/guides/plugins/link-local-plugin.mdx",
+    sources: [
+      "core/src/cli/commands/plugin-link.ts",
+      "core/src/cli/commands/plugin-unlink.ts",
+      "engine/src/operations/plugin-link.ts",
+    ],
+  },
+  {
     feature: "post-start-url-scan",
     guide: "docs/guides/services/router-and-scanner.mdx",
     sources: [

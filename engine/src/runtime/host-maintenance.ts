@@ -10,7 +10,7 @@ import type { HostPlatform } from "@lando/sdk/schema";
 import type { StateStoreShape } from "@lando/sdk/services";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Context, Effect, Layer, Result, Schema } from "effect";
-import { makePluginStateStore, resolvePluginStateRoot } from "../plugins/context-state.ts";
+import { makePluginStateStore, preparePluginStateRoot } from "../plugins/context-state.ts";
 import { CORE_VERSION } from "../version.ts";
 
 export interface HostMaintenanceRegistryShape {
@@ -65,7 +65,7 @@ export const notStoppedMessage = (
 export const teardownHostMaintainers = (
   registry: HostMaintenanceRegistryShape,
   input: {
-    readonly paths: HostRuntimePaths & Pick<LandoPaths, "pluginsDir" | "pluginStateDir">;
+    readonly paths: HostRuntimePaths & Pick<LandoPaths, "roots" | "pluginsDir" | "pluginStateDir">;
     readonly platform: HostPlatform;
     readonly stateStore: StateStoreShape;
     readonly privateFileAccess: PrivateFileAccess;
@@ -75,40 +75,43 @@ export const teardownHostMaintainers = (
     if (teardown === undefined) {
       return Effect.succeed({ plugin: pluginId, result: { state: "idle" } satisfies HostTeardownResult });
     }
-    const root = resolvePluginStateRoot(input.paths, pluginId);
-    const stateStore = Result.isSuccess(root)
-      ? makePluginStateStore(input.stateStore, root.success, input.privateFileAccess, {
-          writer: CORE_VERSION,
-        })
-      : {
-          open: () =>
-            Effect.fail(
-              new StateStoreError({
-                reason: "path",
-                operation: "open",
-                path: root.failure.path,
-                cause: root.failure,
-                message: root.failure.message,
-                remediation: root.failure.remediation,
-              }),
-            ),
-          withLock: () =>
-            Effect.fail(
-              new StateStoreError({
-                reason: "path",
-                operation: "withLock",
-                path: root.failure.path,
-                cause: root.failure,
-                message: root.failure.message,
-                remediation: root.failure.remediation,
-              }),
-            ),
-        };
-    return teardown({
-      paths: input.paths,
-      platform: input.platform,
-      stateStore,
-    }).pipe(Effect.map((result) => ({ plugin: pluginId, result })));
+    return Effect.result(preparePluginStateRoot(input.paths, pluginId)).pipe(
+      Effect.flatMap((root) => {
+        const stateStore = Result.isSuccess(root)
+          ? makePluginStateStore(input.stateStore, root.success, input.privateFileAccess, {
+              writer: CORE_VERSION,
+            })
+          : {
+              open: () =>
+                Effect.fail(
+                  new StateStoreError({
+                    reason: root.failure.reason,
+                    operation: "open",
+                    path: root.failure.path,
+                    cause: root.failure,
+                    message: root.failure.message,
+                    remediation: root.failure.remediation,
+                  }),
+                ),
+              withLock: () =>
+                Effect.fail(
+                  new StateStoreError({
+                    reason: root.failure.reason,
+                    operation: "withLock",
+                    path: root.failure.path,
+                    cause: root.failure,
+                    message: root.failure.message,
+                    remediation: root.failure.remediation,
+                  }),
+                ),
+            };
+        return teardown({
+          paths: input.paths,
+          platform: input.platform,
+          stateStore,
+        }).pipe(Effect.map((result) => ({ plugin: pluginId, result })));
+      }),
+    );
   }).pipe(
     Effect.map((results) => ({
       stopped: results.flatMap(({ plugin, result }) =>
