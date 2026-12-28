@@ -81,10 +81,43 @@ when the version is known. The other conditional cases include
     and nested checkout bind in target depth order. Drupal also shows the
     browser service with a readiness probe. Neither preview allocates
     storage, validates launchers or resolves database bindings.
-- **1 refused** — node-ts needs host environment bindings. Only when the
-  caller explicitly establishes that both variables are absent can
-  `inspectNodeTsWithoutEnvironment()` preview Node LTS with log level
-  info. This profile does not make node-ts selectable by default.
+- **1 refused by default** — node-ts needs caller-supplied environment
+  observations. An explicit profile allows a preview only.
+
+## Node observations
+
+Both interfaces are pure and require two explicit observations. Set
+`present` to false and `value` to an empty string only for confirmed absence.
+Unknown or unreadable inputs must stay unresolved. Supplying a path does
+not trigger file access. No service is selected for execution.
+
+`inspectNodeTs(environment)` applies the bundled defaults only to absent
+variables. Empty LOG_LEVEL stays empty. Versions must be exact bundled
+Node channels. The preview exposes the image and service shape without
+returning environment values. The old `emptyEnvironment: true` shorthand
+means both observations are absent.
+
+```json
+{"recipeId":"node-ts","environment":{"LANDO_NODE_VERSION":{"present":true,"value":"24"},"LOG_LEVEL":{"present":false,"value":""}}}
+```
+
+`inferNode(facts)` accepts .nvmrc text and an already validated
+engines.node string from the same package root. It returns only typeId,
+artifact and a fixed source label. The caller owns observation and manifest
+validation. There is no project discovery, package-manager detection, mount
+resolution or registry override. Bare Node still refuses general planning.
+
+```json
+{"nodeFacts":{"nvmrc":{"present":true,"value":"v24.2.1"},"engine":{"present":true,"value":">=22 <26"}}}
+```
+
+Supported pins include major, minor, exact, LTS codename, lts/* and LTS
+offsets. Engine predicates cover empty or wildcard, N, N.x, N.*, ^N,
+>=N, <N and >=N <M with a single space. A compatible pin takes priority.
+Without a pin the current LTS wins when compatible, otherwise the highest
+supported matching major wins. Complex npm ranges, uncommon Unicode whitespace, ambiguous separators,
+conflicts, templates and missing evidence return Unsupported. Reference
+validation errors are intentionally collapsed to a redacted refusal.
 
 ## Verification
 
@@ -130,3 +163,6 @@ available. Only Linux x86-64 has been exercised.
   assembled planner and checks the empty-environment Node TS preview.
 - `strict.mjs` compares linked and standalone refusals, tests redaction and
   checks webroot acceptance against assembled PHP and Apache plans.
+- `node-env.mjs` and `node-facts.mjs` compare compiled programs using
+  synthetic in-memory observations against the SDK expression evaluator
+  and Node inference helper. They receive an empty process environment.

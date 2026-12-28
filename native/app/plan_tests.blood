@@ -198,3 +198,49 @@ test "a broken structural preview fails without a partial graph" {
     let .Err(issue) = result else { assert false; return }
     assert issue.tag == "Unsupported"
 }
+
+test "Node TS distinguishes empty and absent log observations" {
+    let absent = Observation { present: false, value: "" }
+    let empty = Observation { present: true, value: "" }
+    let supplied = nodeProfile(NodeEnvironment { LANDO_NODE_VERSION: absent.clone(), LOG_LEVEL: empty.clone() })?
+    let .Some(settings) = supplied.services[0].settings else { assert false; return }
+    assert settings.environment[0].value == ""
+    let defaults = nodeProfile(NodeEnvironment { LANDO_NODE_VERSION: absent.clone(), LOG_LEVEL: absent.clone() })?
+    let .Some(fallback) = defaults.services[0].settings else { assert false; return }
+    assert fallback.environment[0].value == "info"
+    let explicit = nodeProfile(NodeEnvironment {
+        LANDO_NODE_VERSION: absent.clone(), LOG_LEVEL: Observation { present: true, value: "debug" },
+    })?
+    let .Some(actual) = explicit.services[0].settings else { assert false; return }
+    assert actual.environment[0].value == "debug"
+    let invalid = try inspectNodeTs(NodeEnvironment { LANDO_NODE_VERSION: empty, LOG_LEVEL: absent })
+    let .Err(issue) = invalid else { assert false; return }
+    assert issue.tag == "Unsupported"
+}
+
+test "bare Node pins require compatible major channels" {
+    let pin = Observation { present: true, value: "# fixture\r\nv24.2.1 # selected" }
+    let matchRange = Observation { present: true, value: ">=22 <26" }
+    let selection = inferNode(NodeFacts { nvmrc: pin.clone(), engine: matchRange.clone() })?
+    assert selection.artifact == "node:24.2.1"
+    assert selection.source == ".nvmrc"
+    let absent = Observation { present: false, value: "" }
+    let inferred = inferNode(NodeFacts { nvmrc: absent, engine: matchRange })?
+    assert inferred.artifact == "node:24"
+    assert inferred.source == "package.json"
+    let conflict = try inferNode(NodeFacts { nvmrc: pin, engine: Observation { present: true, value: "^26" } })
+    let .Err(issue) = conflict else { assert false; return }
+    assert issue.tag == "Unsupported"
+}
+
+test "version observations never relax unconditional node admission" {
+    let selection = inferNode(NodeFacts {
+        nvmrc: Observation { present: true, value: "24" },
+        engine: Observation { present: false, value: "" },
+    })?
+    let result = try plan(Config { name: "demo", services: [
+        Service { name: "web", reference: selection.typeId.clone() },
+    ] }, builtins())
+    let .Err(issue) = result else { assert false; return }
+    assert issue.tag == "Unsupported"
+}

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { serviceTypes } from "@lando/service-lando";
 import { BUNDLED_RECIPE_SOURCES } from "../../core/src/recipes/builtin/source-catalog.ts";
 import { listenerContracts } from "../../plugins/service-lando/src/service-type-facts.ts";
+import { SUPPORTED_NODE_MAJORS } from "../../plugins/service-lando/src/services/node-versions.ts";
 import { defaults, reference } from "./reference.mjs";
 
 // Conditional entries use real minimal fixtures. Never retain synthetic images or siblings.
@@ -101,9 +102,21 @@ for (const [id, type] of serviceTypes) {
   }
   rows.push(`        ServiceType { ${fields.join(", ")} },`);
 }
+const nodeReleases = SUPPORTED_NODE_MAJORS.toSorted((a, b) => a.major - b.major).map(
+  ({ major, codename, lts }) => {
+    assert(serviceTypes.has(`node:${major}`));
+    return `        NodeRelease { major: ${major}, codename: ${literal(codename ?? "")}, lts: ${lts !== null} },`;
+  },
+);
 const registry =
   header +
-  `pub fn builtins() -> Vec<ServiceType> {
+  `fn nodeReleases() -> Vec<NodeRelease> {
+    [
+${nodeReleases.join("\n")}
+    ]
+}
+
+pub fn builtins() -> Vec<ServiceType> {
     [
 ${rows.join("\n")}
     ]

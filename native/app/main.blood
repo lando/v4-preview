@@ -2,6 +2,19 @@ namespace app
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
+struct NodeRequest {
+    recipeId: str,
+    environment: NodeEnvironment,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct InferenceRequest {
+    nodeFacts: NodeFacts,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
 struct Preview {
     recipeId: str,
     emptyEnvironment: bool = false,
@@ -20,7 +33,7 @@ struct CatalogRequest {
 }
 
 // The strict path deliberately emits no private values, names or input text.
-// Only the separate bundled-default preview can return a service projection.
+// Only bundled previews and explicit Node selections expose artifact identities.
 pub fn main() -> u8 needs { std.sys.Stdio } {
     try {
         let input = std.sys.Stdio.read_all_bytes(1048576)?.to_str()?
@@ -39,6 +52,17 @@ pub fn main() -> u8 needs { std.sys.Stdio } {
             } else { inspectRecipe(query.recipeId)? }
             std.sys.Stdio.write_out(std.json.encode(view))?
             return if view.conclusive { 0u8 } else { 2u8 }
+        }
+        let profile = try std.json.decode<NodeRequest>(input)
+        if profile is .Ok(query) {
+            if query.recipeId != "node-ts" { fail unsupported("recipe", "Supply the Node TS profile.") }
+            std.sys.Stdio.write_out(std.json.encode(inspectNodeTs(query.environment)?))?
+            return 0u8
+        }
+        let inference = try std.json.decode<InferenceRequest>(input)
+        if inference is .Ok(query) {
+            std.sys.Stdio.write_out(std.json.encode(inferNode(query.nodeFacts)?))?
+            return 0u8
         }
         let strict = try std.json.decode<StrictRequest>(input)
         if strict is .Ok(request) {

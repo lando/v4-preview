@@ -131,8 +131,8 @@ fn recipeView(graph: Plan, requirements: Vec<Requirement>) -> RecipeView fails {
 // Explicit synthetic profile only. Never infer host variables or use the
 // fallback when the caller has not established their absence.
 pub fn inspectNodeTsWithoutEnvironment() -> RecipeView fails { Issue } {
-    let defaults = nodeWithoutEnvironment("preview", "example.test")
-    recipeView(plan(defaults, builtins())?, [])?
+    let absent = Observation { present: false, value: "" }
+    inspectNodeTs(NodeEnvironment { LANDO_NODE_VERSION: absent.clone(), LOG_LEVEL: absent })?
 }
 
 fn serviceView(s: PlannedService) -> ServiceView fails { Issue } {
