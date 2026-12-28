@@ -625,6 +625,8 @@ export const TEST_SELECTIONS = [
   {
     id: "wp-cli-bump",
     paths: [
+      "core/test/recipes/wordpress.decomposer.test.ts",
+      "core/test/recipes/wordpress-plugin.tooling.test.ts",
       "core/test/scripts/wp-cli-update.test.ts",
       "plugins/service-lando/test/php-prerequisites.test.ts",
       "plugins/service-lando/test/php-file-acquisition.test.ts",

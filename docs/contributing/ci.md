@@ -460,6 +460,8 @@ Only the serialized default-branch workflow job receives `issues: write` and pas
 
 The report covers bundled service defaults and catalog versions, including the stock PHP Apache, FPM, and CLI base images. It does not inspect custom or derived app images. For a digest pin, such as Tomcat, it checks the image at that digest rather than the mutable tag, and it verifies registry config blobs against their SHA-256 digest before reading their creation timestamp.
 
+Two pins have a separate lifecycle and never appear in this report. The WP-CLI pin is a tool that Lando installs on top of a stock PHP image, not a stock image input. The Toolbox image belongs to one recipe, not to a stock service. The [`wp-cli-bump`](#update-the-wp-cli-pin) and [`toolbox-bump`](#update-the-toolbox-recipe-image) workflows keep them current.
+
 For a stock image bump, confirm the new reference exists for each supported container architecture, then start an isolated app and exercise the service over its normal protocol. For a stateful service, write data on the old image, rebuild with the new one, and verify that the same data is readable. Record the versions, provider, and result in the PR. A passing plan test proves the selected reference, not that the image starts or can open existing data.
 
 ## Track CI queue and run times
@@ -613,9 +615,51 @@ To add an extension, add its recipe to `php-extension-catalog.ts`, run the updat
 
 The nightly `php-extensions` job builds the whole catalog on the oldest, default, and newest PHP versions on both architectures. On every PHP version it also checks that the image loads exactly the extensions the catalog says it does.
 
+## Update the WP-CLI pin
+
+A stock PHP service with `framework: wordpress` installs one pinned WP-CLI release as `wp`. To look for a newer release, run the network updater from the repository root:
+
+```bash
+bun run update:wp-cli
+```
+
+The updater verifies the committed PHAR against its SHA-256 checksum before looking for updates. It then picks the newest stable release from the WP-CLI GitHub releases and checks that the downloaded PHAR matches the release asset's SHA-256 digest. It resolves the release tag to a commit and reads `composer.json` at that commit to confirm the release allows every supported PHP version. It does not downgrade or fall back when the newest candidate lacks a verified PHAR. If the release search reaches its page limit without seeing a release at least as new as the current pin, it fails. It writes `plugins/service-lando/src/services/php-wp-cli.ts` only if the pin changes.
+
+Set `GITHUB_TOKEN` or `GH_TOKEN` to authenticate the GitHub API requests (for example `GH_TOKEN="$(gh auth token)" bun run update:wp-cli`). The updater never sends the token with the PHAR download. If GitHub rate-limits an unauthenticated run, the error names both variables.
+
+With Docker running, check the pin locally:
+
+```bash
+bun run scripts/check-wp-cli-build.ts
+```
+
+The check runs Lando's install step on the stock PHP CLI image for every supported PHP version and confirms `wp --version` reports the pinned release. It then downloads a fresh WordPress, prints its version, verifies the core checksums, and creates a `wp-config.php`. None of that needs a database.
+
+The daily `wp-cli-bump` workflow runs the same check on Linux x64 and Linux arm64 runners before it opens or updates the PR. A failure on either one blocks publication. The workflow does not auto-merge. A failed run changes nothing for apps, which keep installing the committed pin. If you see a `wp-cli-bump automation failure` issue, its quoted log shows which check failed; the linked run has the rest.
+
+## Update the Toolbox recipe image
+
+The Toolbox recipe pins its one service to a Debian 12 slim point release and its image index digest. To look for a newer point release, run the network updater from the repository root:
+
+```bash
+bun run update:toolbox-image
+```
+
+The updater lists the `debian` tags on Docker Hub and picks the newest `12.<n>-slim` tag. It never moves to another Debian release and never moves the pin backwards. It requires exactly one `linux/amd64` and one `linux/arm64` image in the index and checks each manifest's bytes against its digest. A rebuilt index under the same tag counts as an update. It writes `core/src/recipes/builtin/toolbox/image.ts` only if the tag or digest changes. Moving to another Debian release is a compatibility decision for a normal PR.
+
+With Docker running, check the pin locally:
+
+```bash
+bash scripts/check-toolbox-image.sh
+```
+
+The check starts the pinned image with an init process and `sleep infinity`, then runs one `bash` command in the container. That command confirms the container is Debian 12 and prints its architecture.
+
+The daily `toolbox-bump` workflow runs the same check on Linux x64 and Linux arm64 runners before it opens or updates the PR. A failure on either one blocks publication. The workflow does not auto-merge. The pin is recipe-scoped: it changes what `lando init --recipe toolbox` writes, and an existing app keeps the image its Landofile names.
+
 ## Extend the internal maintenance workflows
 
-`.github/workflows/_maintenance.yml` and `scripts/ci-maintenance-pr.ts` provide the shared reusable workflow used by `tomcat-bump.yml`, `compose-vendor-bump.yml`, `node-releases-bump.yml`, `xdebug-bump.yml`, `php-extensions-bump.yml`, and `test-timings-refresh.yml`. It runs only on `main` and keeps one rolling PR per caller up to date with the caller's owned paths. The `Lando Maintenance` GitHub App, not `GITHUB_TOKEN`, pushes the branch and opens the PR, so each new head starts the PR's own `pull_request` CI without manual run approval, including the required `ci` check. The workflow never force-pushes or auto-merges.
+`.github/workflows/_maintenance.yml` and `scripts/ci-maintenance-pr.ts` provide the shared reusable workflow used by `tomcat-bump.yml`, `compose-vendor-bump.yml`, `node-releases-bump.yml`, `xdebug-bump.yml`, `php-extensions-bump.yml`, `wp-cli-bump.yml`, `toolbox-bump.yml`, and `test-timings-refresh.yml`. It runs only on `main` and keeps one rolling PR per caller up to date with the caller's owned paths. The `Lando Maintenance` GitHub App, not `GITHUB_TOKEN`, pushes the branch and opens the PR, so each new head starts the PR's own `pull_request` CI without manual run approval, including the required `ci` check. The workflow never force-pushes or auto-merges.
 
 ### Know when a run publishes
 
@@ -629,7 +673,7 @@ If `publish` fails after it pushed, for example while it creates the PR, rerun t
 
 Because merging `main` alone never pushes, a rolling branch falls behind `main` until its proposal changes. That is safe: the merge queue tests every PR against current `main`. A conflict between `main` and the branch shows up the next time `bump` merges them, and the run files an automation failure issue.
 
-The PR's CI picks its profile from the owned paths. Tomcat, Node, Xdebug, and PHP extension PRs get the `providers` profile, which runs the service-lando live integration tests on Linux x64. Compose and test-timings PRs get the `runtime` profile. Other platforms run these paths in nightly after the PR merges.
+The PR's CI picks its profile from the owned paths. Tomcat, Node, Xdebug, PHP extension, and WP-CLI PRs get the `providers` profile, which runs the service-lando live integration tests on Linux x64. Compose, Toolbox, and test-timings PRs get the `runtime` profile. Other platforms run these paths in nightly after the PR merges.
 
 If you close a rolling PR without merging it, the next run opens a new one while the branch still differs from `main`. Delete the branch as well to start the proposal over from `main`.
 

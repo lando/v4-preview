@@ -1,9 +1,10 @@
 #!/usr/bin/env bun
 import { resolve } from "node:path";
-import { causeMessage } from "@lando/sdk/errors";
 import { Schema } from "effect";
 import { SUPPORTED_PHP_VERSIONS } from "../plugins/service-lando/src/services/default-images.ts";
 import { writeFormattedOutput } from "./_codegen-output.ts";
+import { githubRepository, resolveGitHubReleaseCommit, scanGitHubReleases } from "./github-releases.ts";
+import { type ReleaseFetch, makeTarballDownloader, releaseFetch, verifyPin } from "./pecl-release.ts";
 import {
   WP_CLI_PIN_PATH,
   type WpCliPin,
@@ -16,101 +17,38 @@ import {
   wpCliPharUrl,
 } from "./wp-cli-pin.ts";
 
-const RELEASES_URL = "https://api.github.com/repos/wp-cli/wp-cli/releases";
-const RELEASE_PAGES = 3;
-const PAGE_SIZE = 30;
 const Releases = Schema.Array(
   Schema.Struct({
     tag_name: Schema.String,
     draft: Schema.Boolean,
     prerelease: Schema.Boolean,
-    assets: Schema.Array(Schema.Struct({ name: Schema.String })),
+    assets: Schema.Array(
+      Schema.Struct({ name: Schema.String, digest: Schema.optionalKey(Schema.NullOr(Schema.String)) }),
+    ),
   }),
 );
 const Composer = Schema.Struct({
   name: Schema.String,
   require: Schema.Struct({ php: Schema.String }),
 });
+type GitHubRepository = ReturnType<typeof githubRepository>;
 
-export type WpCliFetch = (url: string, init?: RequestInit) => Promise<Response>;
-
-// Scripts own their HTTP egress; the shipped runtime uses @lando/http-client.
-const wpCliFetch: WpCliFetch = (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(30_000) });
-
-const githubHeaders = (token: string | undefined, accept: string): Headers => {
-  const headers = new Headers({ Accept: accept });
-  if (token) headers.set("Authorization", `Bearer ${token}`);
-  return headers;
+const discoverStableRelease = async (github: GitHubRepository) => {
+  const { releases, full } = await scanGitHubReleases(github, Schema.decodeUnknownSync(Releases));
+  const newest = releases
+    .flatMap(({ tag_name, draft, prerelease, assets }) => {
+      const version = tag_name.slice(1);
+      return tag_name.startsWith("v") && !draft && !prerelease && isStableWpCliVersion(version)
+        ? [{ version, assets }]
+        : [];
+    })
+    .sort((a, b) => Bun.semver.order(b.version, a.version))[0];
+  return { newest, full };
 };
 
-const discoverStableVersions = async (request: WpCliFetch, token: string | undefined): Promise<string[]> => {
-  const versions: { version: string; assetNames: ReadonlySet<string> }[] = [];
-  for (let page = 1; page <= RELEASE_PAGES; page += 1) {
-    const url = `${RELEASES_URL}?per_page=${PAGE_SIZE}&page=${page}`;
-    const response = await request(url, {
-      headers: githubHeaders(token, "application/vnd.github+json"),
-      redirect: "error",
-    });
-    if (!response.ok) throw new WpCliUpdateError(`${url}: HTTP ${response.status}`);
-    const releases = Schema.decodeUnknownSync(Releases)(await response.json());
-    for (const release of releases) {
-      const version = release.tag_name.replace(/^v/u, "");
-      if (release.draft || release.prerelease || !isStableWpCliVersion(version)) continue;
-      versions.push({ version, assetNames: new Set(release.assets.map((asset) => asset.name)) });
-    }
-    if (releases.length < PAGE_SIZE) break;
-  }
-  versions.sort((a, b) => Bun.semver.order(b.version, a.version));
-  const newest = versions[0];
-  // Older releases predate the published checksum asset; only the candidate
-  // must carry its PHAR and checksum. Skipping a newest release that lacks
-  // them would silently pin an older release, so fail instead.
-  if (
-    newest !== undefined &&
-    (!newest.assetNames.has(`wp-cli-${newest.version}.phar`) ||
-      !newest.assetNames.has(`wp-cli-${newest.version}.phar.sha256`))
-  ) {
-    throw new WpCliUpdateError(
-      `WP-CLI ${newest.version} release is missing its PHAR or published SHA-256 asset.`,
-    );
-  }
-  return versions.map(({ version }) => version);
-};
-
-const downloadPhar = async (request: WpCliFetch, version: string) => {
-  const url = wpCliPharUrl(version);
-  const response = await request(url);
-  if (!response.ok) throw new WpCliUpdateError(`${url}: HTTP ${response.status}`);
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  const stub = new TextDecoder().decode(bytes.slice(0, 64));
-  if (!stub.startsWith("#!/usr/bin/env php")) {
-    throw new WpCliUpdateError(`${url}: downloaded artifact is not a PHP PHAR (missing php shebang).`);
-  }
-  return { url, sha256: Bun.CryptoHasher.hash("sha256", bytes, "hex") };
-};
-
-const verifyUpstreamChecksum = async (request: WpCliFetch, version: string, sha256: string) => {
-  const url = `${wpCliPharUrl(version)}.sha256`;
-  const response = await request(url);
-  if (!response.ok) throw new WpCliUpdateError(`${url}: HTTP ${response.status}`);
-  const published = /^([a-f0-9]{64})(?:\s.*)?$/u.exec((await response.text()).trim())?.[1];
-  if (published === undefined) {
-    throw new WpCliUpdateError(`${url}: published SHA-256 asset is not a bare hex digest.`);
-  }
-  if (published !== sha256) {
-    throw new WpCliUpdateError(
-      `WP-CLI ${version} PHAR SHA-256 mismatch: upstream publishes ${published}, downloaded ${sha256}.`,
-    );
-  }
-};
-
-const verifyPhpCompatibility = async (request: WpCliFetch, token: string | undefined, version: string) => {
-  const url = `https://api.github.com/repos/wp-cli/wp-cli/contents/composer.json?ref=v${version}`;
-  const response = await request(url, {
-    headers: githubHeaders(token, "application/vnd.github.raw+json"),
-    redirect: "error",
-  });
-  if (!response.ok) throw new WpCliUpdateError(`${url}: HTTP ${response.status}`);
+const verifyPhpCompatibility = async (github: GitHubRepository, version: string) => {
+  const commit = await resolveGitHubReleaseCommit(github, `v${version}`, WpCliUpdateError);
+  const response = await github(`contents/composer.json?ref=${commit}`, "application/vnd.github.raw+json");
   const composer = Schema.decodeUnknownSync(Composer)(await response.json());
   if (composer.name !== "wp-cli/wp-cli") {
     throw new WpCliUpdateError(`WP-CLI ${version} composer.json names ${composer.name}, not wp-cli/wp-cli.`);
@@ -123,79 +61,86 @@ const verifyPhpCompatibility = async (request: WpCliFetch, token: string | undef
   }
 };
 
-export const refreshWpCliPin = async (
-  previous: WpCliPin,
-  options: {
-    readonly request?: WpCliFetch;
-    readonly baseline?: WpCliPin;
-    readonly token?: string | undefined;
-    readonly warn?: (message: string) => void;
-  } = {},
-): Promise<WpCliPin> => {
+interface UpdateOptions {
+  readonly request?: ReleaseFetch;
+  readonly baseline?: WpCliPin;
+  readonly token?: string | undefined;
+  readonly warn?: (message: string) => void;
+}
+
+export const refreshWpCliPin = async (previous: WpCliPin, options: UpdateOptions = {}): Promise<WpCliPin> => {
   const {
-    request = wpCliFetch,
+    request = releaseFetch,
     baseline,
-    token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || undefined,
     warn = (message) => process.stderr.write(`${message}\n`),
   } = options;
+  const token = "token" in options ? options.token : process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
+  // The release downloads may redirect to GitHub storage, without an API token.
+  const download = makeTarballDownloader(request);
+  const github = githubRepository({ repository: "wp-cli/wp-cli", request, Failure: WpCliUpdateError, token });
 
-  // One download per version, however many pins name it (the xdebug pattern):
-  // baseline, committed pin, and candidate often coincide.
-  const phars = new Map<string, Awaited<ReturnType<typeof downloadPhar>>>();
-  const downloadOnce = async (version: string) => {
-    const cached = phars.get(version);
-    if (cached !== undefined) return cached;
-    const phar = await downloadPhar(request, version);
-    phars.set(version, phar);
-    return phar;
-  };
-
-  // The committed pin (and the main-branch baseline, when reconciling a rolling
-  // branch) must still verify before any candidate is considered.
   for (const pin of [baseline, previous]) {
-    if (pin === undefined) continue;
-    try {
-      const { sha256 } = await downloadOnce(pin.version);
-      if (sha256 !== pin.sha256) {
-        throw new WpCliUpdateError(`SHA-256 mismatch: expected ${pin.sha256}, got ${sha256}`);
-      }
-    } catch (cause) {
-      throw new WpCliUpdateError(`Current WP-CLI pin ${pin.url}: ${causeMessage(cause)}`, { cause });
-    }
+    if (pin !== undefined) await verifyPin(download, "Current WP-CLI", pin);
   }
 
-  const [newest] = await discoverStableVersions(request, token);
-  if (newest === undefined) {
-    throw new WpCliUpdateError("No stable WP-CLI release found in the bounded release search.");
+  const current =
+    baseline !== undefined && Bun.semver.order(baseline.version, previous.version) > 0 ? baseline : previous;
+  const { newest, full } = await discoverStableRelease(github);
+  if (full && (newest === undefined || Bun.semver.order(newest.version, current.version) < 0)) {
+    throw new WpCliUpdateError(
+      `Bounded WP-CLI release search found no stable release at or above ${current.version}.`,
+    );
   }
-  if (Bun.semver.order(newest, previous.version) < 0) {
-    warn(`Newest stable WP-CLI ${newest} is older than the pinned ${previous.version}; keeping the pin.`);
-    await verifyPhpCompatibility(request, token, previous.version);
-    return previous;
+  if (newest === undefined) throw new WpCliUpdateError("No stable WP-CLI release found.");
+  const { version, assets } = newest;
+  if (Bun.semver.order(version, current.version) < 0) {
+    warn(`Newest stable WP-CLI ${version} is older than the pinned ${current.version}; keeping the pin.`);
+    await verifyPhpCompatibility(github, current.version);
+    return current;
   }
 
-  const { url, sha256 } = await downloadOnce(newest);
-  await verifyUpstreamChecksum(request, newest, sha256);
-  await verifyPhpCompatibility(request, token, newest);
-  return { version: newest, sha256, url };
+  const [asset, duplicate] = assets.filter(({ name }) => name === `wp-cli-${version}.phar`);
+  const expected = asset?.digest;
+  if (duplicate !== undefined || !expected || !/^sha256:[a-f0-9]{64}$/u.test(expected)) {
+    throw new WpCliUpdateError(
+      `WP-CLI ${version} latest release lacks a unique PHAR with a published SHA-256 digest.`,
+    );
+  }
+  const url = wpCliPharUrl(version);
+  const { bytes, sha256 } = await download(url);
+  const stub = new TextDecoder().decode(bytes.slice(0, 4096));
+  if (!stub.startsWith("#!/usr/bin/env php\n") || !stub.includes("__HALT_COMPILER();")) {
+    throw new WpCliUpdateError(`${url}: downloaded artifact is not a PHP PHAR (unexpected archive stub).`);
+  }
+  if (`sha256:${sha256}` !== expected) {
+    throw new WpCliUpdateError(
+      `WP-CLI ${version} PHAR SHA-256 mismatch: expected ${expected}, downloaded sha256:${sha256}.`,
+    );
+  }
+  await verifyPhpCompatibility(github, version);
+  return { version, sha256, url };
+};
+
+export const updateWpCliPin = async (path: string, options?: UpdateOptions) => {
+  const source = await Bun.file(path).text();
+  const previous = parseWpCliPin(source);
+  const candidate = await refreshWpCliPin(previous, options);
+  const changed = !Bun.deepEquals(previous, candidate);
+  if (changed) await writeFormattedOutput(path, renderWpCliPin(source, candidate));
+  return { changed, candidate };
 };
 
 if (import.meta.main) {
   const [baselinePath, ...extra] = process.argv.slice(2);
   if (extra.length > 0) throw new TypeError("Usage: bun run update:wp-cli [baseline-pin-source]");
   const path = resolve(import.meta.dirname, "..", WP_CLI_PIN_PATH);
-  const source = await Bun.file(path).text();
-  const previous = parseWpCliPin(source);
-  const candidate = await refreshWpCliPin(
-    previous,
+  const { changed, candidate } = await updateWpCliPin(
+    path,
     baselinePath === undefined ? {} : { baseline: await readWpCliPin(baselinePath) },
   );
-  if (Bun.deepEquals(previous, candidate)) {
-    process.stdout.write(`Verified WP-CLI ${previous.version} pin; no changes.\n`);
-  } else {
-    await writeFormattedOutput(path, renderWpCliPin(source, candidate));
-    process.stdout.write(
-      `Verified current WP-CLI pin and updated ${WP_CLI_PIN_PATH} to ${candidate.version}.\n`,
-    );
-  }
+  process.stdout.write(
+    changed
+      ? `Verified current WP-CLI pin and updated ${WP_CLI_PIN_PATH} to ${candidate.version}.\n`
+      : `Verified WP-CLI ${candidate.version} pin; no changes.\n`,
+  );
 }

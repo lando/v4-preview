@@ -4,7 +4,7 @@ export const WP_CLI_PIN_PATH = "plugins/service-lando/src/services/php-wp-cli.ts
 export const wpCliPharUrl = (version: string): string =>
   `https://github.com/wp-cli/wp-cli/releases/download/v${version}/wp-cli-${version}.phar`;
 
-const versionPattern = /^\d+\.\d+\.\d+$/u;
+const versionPattern = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u;
 const sha256Pattern = /^[a-f0-9]{64}$/u;
 export const isStableWpCliVersion = (version: string): boolean => versionPattern.test(version);
 
@@ -61,83 +61,16 @@ export const renderWpCliPin = (source: string, pin: WpCliPin): string => {
   );
 };
 
-const parsePhpVersion = (version: string): readonly [number, number, number] | undefined => {
-  const match = /^(\d+)(?:\.(\d+))?(?:\.(\d+))?$/u.exec(version);
-  if (match === null) return undefined;
-  return [Number(match[1]), Number(match[2] ?? 0), Number(match[3] ?? 0)];
-};
-
-const comparePhp = (a: readonly number[], b: readonly number[]): number => {
-  for (let index = 0; index < 3; index += 1) {
-    const delta = (a[index] ?? 0) - (b[index] ?? 0);
-    if (delta !== 0) return delta;
-  }
-  return 0;
-};
-
-/**
- * Evaluates the Composer `require.php` subset WP-CLI publishes (`>=`, `>`, `<=`, `<`,
- * `^`, `~`, exact, `x.*` wildcards, space/comma conjunctions, `||` alternatives).
- * Anything outside that subset fails closed instead of guessing compatibility.
- */
+// Bun ignores unrecognized range tokens, so check every alternative before evaluating
+// the subset whose Composer and semver meanings agree on stable PHP versions.
+const phpConstraint =
+  /^(?:\*|[1-9]\d*(?:\.(?:0|[1-9]\d*))?\.\*|(?:\^|>=|<)[1-9]\d*\.(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*))?|(?:~|=|>|<=)?[1-9]\d*\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$/u;
 export const phpSatisfiesRange = (phpLine: string, range: string): boolean => {
-  const php = parsePhpVersion(`${phpLine}.0`);
-  if (php === undefined) throw new WpCliUpdateError(`Unrecognized supported PHP line: ${phpLine}`);
-  const alternatives = range.split("||").map((part) => part.trim());
-  if (alternatives.some((part) => part === "")) {
+  const alternatives = range.split("||").map((part) => part.trim().split(/(?:\s*,\s*|\s+)/u));
+  if (alternatives.some((parts) => parts.some((part) => !phpConstraint.test(part)))) {
     throw new WpCliUpdateError(`Unrecognized WP-CLI PHP requirement: ${range}`);
   }
-  return alternatives.some((alternative) =>
-    alternative
-      .split(/[\s,]+/u)
-      .filter((token) => token !== "")
-      .every((token) => {
-        if (token === "*") return true;
-        const match = /^(>=|<=|>|<|\^|~|=)?(.+)$/u.exec(token);
-        const operator = match?.[1] ?? "";
-        const operand = match?.[2] ?? "";
-        const wildcard = /^(\d+)(?:\.(\d+))?\.\*$/u.exec(operand);
-        if (wildcard !== null && operator === "") {
-          const floor: readonly [number, number, number] = [Number(wildcard[1]), Number(wildcard[2] ?? 0), 0];
-          const ceiling: readonly [number, number, number] =
-            wildcard[2] === undefined ? [floor[0] + 1, 0, 0] : [floor[0], floor[1] + 1, 0];
-          return comparePhp(php, floor) >= 0 && comparePhp(php, ceiling) < 0;
-        }
-        const bound = parsePhpVersion(operand);
-        if (bound === undefined) {
-          throw new WpCliUpdateError(`Unrecognized WP-CLI PHP requirement: ${range}`);
-        }
-        const order = comparePhp(php, bound);
-        switch (operator) {
-          case ">=":
-            return order >= 0;
-          case ">":
-            return order > 0;
-          case "<=":
-            return order <= 0;
-          case "<":
-            return order < 0;
-          case "^": {
-            // Composer caret: below the next release that changes the leftmost non-zero part.
-            const ceiling: readonly [number, number, number] =
-              bound[0] > 0
-                ? [bound[0] + 1, 0, 0]
-                : bound[1] > 0
-                  ? [0, bound[1] + 1, 0]
-                  : [0, 0, bound[2] + 1];
-            return order >= 0 && comparePhp(php, ceiling) < 0;
-          }
-          case "~": {
-            const specified = operand.split(".").length;
-            const ceiling: readonly [number, number, number] =
-              specified >= 3 ? [bound[0], bound[1] + 1, 0] : [bound[0] + 1, 0, 0];
-            return order >= 0 && comparePhp(php, ceiling) < 0;
-          }
-          default:
-            return order === 0;
-        }
-      }),
-  );
+  return alternatives.some((parts) => parts.every((part) => Bun.semver.satisfies(`${phpLine}.0`, part)));
 };
 
 export const reportWpCliUpdate = (baseline: WpCliPin, candidate: WpCliPin): string => {
@@ -149,9 +82,11 @@ export const reportWpCliUpdate = (baseline: WpCliPin, candidate: WpCliPin): stri
     lines.push(
       `- WP-CLI: ${baseline.version} -> ${candidate.version}${major(baseline.version) === major(candidate.version) ? "" : " (major version change; review upstream breaking changes)"}`,
       `- PHAR: ${candidate.url}`,
-      `- SHA-256: \`${candidate.sha256}\` (matches the upstream published \`wp-cli-${candidate.version}.phar.sha256\`)`,
-      "- Verified the PHAR identity and that upstream `composer.json` (`wp-cli/wp-cli`) admits every supported PHP version before proposing this pin.",
+      `- SHA-256: \`${candidate.sha256}\` (matches the GitHub release asset digest)`,
+      "- Verified the release commit's `composer.json` admits every supported PHP version.",
+      "- Linux amd64 and arm64 must pass Lando's PHP build step and a fresh WordPress download, checksum and config check before publication.",
       `- Release notes: https://github.com/wp-cli/wp-cli/releases/tag/v${candidate.version}`,
+      `- Release comparison: https://github.com/wp-cli/wp-cli/compare/v${baseline.version}...v${candidate.version}`,
     );
   }
   lines.push("");

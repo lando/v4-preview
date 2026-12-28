@@ -1,16 +1,22 @@
 import { expect, test } from "bun:test";
-import { type WpCliFetch, refreshWpCliPin } from "../../../scripts/update-wp-cli.ts";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ReleaseFetch } from "../../../scripts/pecl-release.ts";
+import { refreshWpCliPin, updateWpCliPin } from "../../../scripts/update-wp-cli.ts";
 import {
   type WpCliPin,
   parseWpCliPin,
   phpSatisfiesRange,
   renderWpCliPin,
-  reportWpCliUpdate,
   wpCliPharUrl,
 } from "../../../scripts/wp-cli-pin.ts";
 
-const phar = (version: string) => `#!/usr/bin/env php\n<?php // wp-cli ${version} fixture\n`;
+const phar = (version: string) =>
+  `#!/usr/bin/env php\n<?php // wp-cli ${version} fixture\n__HALT_COMPILER();`;
 const sha256 = (text: string) => Bun.CryptoHasher.hash("sha256", text, "hex");
+const commit = "d".repeat(40);
+const annotatedTag = "a".repeat(40);
 const pinFor = (version: string): WpCliPin => ({
   version,
   sha256: sha256(phar(version)),
@@ -18,18 +24,28 @@ const pinFor = (version: string): WpCliPin => ({
 });
 
 interface FixtureOptions {
-  readonly releases?: readonly { tag: string; draft?: boolean; prerelease?: boolean; assets?: string[] }[];
+  readonly releases?: readonly {
+    readonly tag: string;
+    readonly draft?: boolean;
+    readonly prerelease?: boolean;
+    readonly missingAsset?: boolean;
+  }[];
   readonly phpRange?: string;
   readonly composerName?: string;
-  readonly publishedSha256?: (version: string) => string;
+  readonly assetDigest?: string | null;
   readonly pharBody?: (version: string) => string;
+  readonly githubStatus?: number;
+  readonly tagType?: "commit" | "annotated" | "wrong-annotated-tag";
 }
 
 const fixture = (options: FixtureOptions = {}) => {
   const releases = options.releases ?? [{ tag: "v2.13.0" }, { tag: "v2.12.0" }];
-  const requested: string[] = [];
-  const request: WpCliFetch = async (url) => {
-    requested.push(url);
+  const authorized: string[] = [];
+  const request: ReleaseFetch = async (url, init) => {
+    if (new Headers(init?.headers).has("Authorization")) authorized.push(new URL(url).host);
+    if (options.githubStatus !== undefined && url.startsWith("https://api.github.com/")) {
+      return new Response(null, { status: options.githubStatus });
+    }
     if (url.startsWith("https://api.github.com/repos/wp-cli/wp-cli/releases")) {
       return Response.json(
         releases.map((release) => {
@@ -38,23 +54,40 @@ const fixture = (options: FixtureOptions = {}) => {
             tag_name: release.tag,
             draft: release.draft ?? false,
             prerelease: release.prerelease ?? false,
-            assets: (release.assets ?? [`wp-cli-${version}.phar`, `wp-cli-${version}.phar.sha256`]).map(
-              (name) => ({ name }),
-            ),
+            assets: release.missingAsset
+              ? []
+              : [
+                  {
+                    name: `wp-cli-${version}.phar`,
+                    digest:
+                      options.assetDigest === undefined
+                        ? `sha256:${sha256(phar(version))}`
+                        : options.assetDigest,
+                  },
+                ],
           };
         }),
       );
     }
-    const composer = /composer\.json\?ref=v([\d.]+)$/u.exec(url);
-    if (composer !== null) {
+    if (url.includes("/git/ref/tags/v")) {
+      return Response.json({
+        object:
+          options.tagType === undefined || options.tagType === "commit"
+            ? { type: "commit", sha: commit }
+            : { type: "tag", sha: annotatedTag },
+      });
+    }
+    if (url.endsWith(`/git/tags/${annotatedTag}`)) {
+      return Response.json({
+        tag: options.tagType === "wrong-annotated-tag" ? "v2.14.0" : "v2.13.0",
+        object: { type: "commit", sha: commit },
+      });
+    }
+    if (url.endsWith(`composer.json?ref=${commit}`)) {
       return Response.json({
         name: options.composerName ?? "wp-cli/wp-cli",
         require: { php: options.phpRange ?? ">=7.2.24 || ^8.0" },
       });
-    }
-    const checksum = /wp-cli-([\d.]+)\.phar\.sha256$/u.exec(url);
-    if (checksum !== null && checksum[1] !== undefined) {
-      return new Response(`${options.publishedSha256?.(checksum[1]) ?? sha256(phar(checksum[1]))}\n`);
     }
     const download = /wp-cli-([\d.]+)\.phar$/u.exec(url);
     if (download !== null && download[1] !== undefined) {
@@ -62,7 +95,7 @@ const fixture = (options: FixtureOptions = {}) => {
     }
     return new Response(null, { status: 404 });
   };
-  return { request, requested };
+  return { request, authorized };
 };
 
 test("proposes the newest stable release with its upstream-verified checksum", async () => {
@@ -78,12 +111,25 @@ test("proposes the newest stable release with its upstream-verified checksum", a
   expect(await refreshWpCliPin(pinFor("2.12.0"), { request, token: undefined })).toEqual(pinFor("2.13.0"));
 });
 
-test("is a no-op when the pin already names the newest stable release", async () => {
-  const { request, requested } = fixture();
+const pinSource = ({ version, sha256, url }: WpCliPin) =>
+  `export const PHP_WP_CLI = {\n  version: "${version}",\n  sha256: "${sha256}",\n  url: "${url}",\n} as const;\n`;
 
-  expect(await refreshWpCliPin(pinFor("2.13.0"), { request, token: undefined })).toEqual(pinFor("2.13.0"));
-  // Verifying the pin and the identical candidate downloads the PHAR once.
-  expect(requested.filter((url) => url.endsWith("wp-cli-2.13.0.phar"))).toHaveLength(1);
+test("does not rewrite a pin that already names the newest verified release", async () => {
+  const { request, authorized } = fixture({ tagType: "annotated" });
+  const directory = await mkdtemp(join(tmpdir(), "wp-cli-update-"));
+  try {
+    const path = join(directory, "php-wp-cli.ts");
+    const original = `\n${pinSource(pinFor("2.13.0"))}`;
+    await Bun.write(path, original);
+    expect(await updateWpCliPin(path, { request, token: "fixture-token" })).toEqual({
+      candidate: pinFor("2.13.0"),
+      changed: false,
+    });
+    expect(await Bun.file(path).text()).toBe(original);
+    expect(new Set(authorized)).toEqual(new Set(["api.github.com"]));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test("never downgrades when the bounded search only sees older releases", async () => {
@@ -101,35 +147,61 @@ test("never downgrades when the bounded search only sees older releases", async 
 });
 
 test.each([
-  ["checksum mismatch", { publishedSha256: () => "0".repeat(64) }, /SHA-256 mismatch/],
-  ["non-PHAR artifact", { pharBody: () => "not a phar" }, /not a PHP PHAR/],
+  ["checksum mismatch", { assetDigest: `sha256:${"0".repeat(64)}` }, /SHA-256 mismatch/],
+  ["asset without a digest", { assetDigest: null }, /published SHA-256 digest/],
+  [
+    "non-PHAR artifact",
+    { pharBody: (version: string) => (version === "2.13.0" ? "not a phar" : phar(version)) },
+    /not a PHP PHAR/,
+  ],
   ["wrong package identity", { composerName: "someone/else" }, /not wp-cli\/wp-cli/],
   ["PHP range excluding a supported line", { phpRange: "^8.2" }, /excludes supported PHP 8\.1/],
-  ["unrecognized PHP range", { phpRange: "dev-main" }, /Unrecognized WP-CLI PHP requirement/],
+  [
+    "unknown alternative after a valid PHP range",
+    { phpRange: ">=7.2.24 || dev-main" },
+    /Unrecognized WP-CLI PHP requirement/,
+  ],
+  ["wrong annotated tag", { tagType: "wrong-annotated-tag" }, /does not identify a release commit/],
+  ["unauthenticated API refusal", { githubStatus: 403 }, /set GITHUB_TOKEN or GH_TOKEN/],
 ] as const)("rejects a candidate with %s and writes nothing", async (_label, options, reason) => {
   const { request } = fixture(options);
-
-  await expect(refreshWpCliPin(pinFor("2.12.0"), { request, token: undefined })).rejects.toThrow(reason);
+  const directory = await mkdtemp(join(tmpdir(), "wp-cli-invalid-"));
+  try {
+    const path = join(directory, "php-wp-cli.ts");
+    const original = pinSource(pinFor("2.12.0"));
+    await Bun.write(path, original);
+    await expect(updateWpCliPin(path, { request, token: undefined })).rejects.toThrow(reason);
+    expect(await Bun.file(path).text()).toBe(original);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
-test("rejects a stable release missing its published checksum asset", async () => {
+test("rejects a stable release missing its PHAR instead of using older assets", async () => {
   const { request } = fixture({
-    releases: [{ tag: "v2.13.0", assets: ["wp-cli-2.13.0.phar"] }, { tag: "v2.12.0" }],
+    releases: [{ tag: "v2.13.0", missingAsset: true }, { tag: "v2.12.0" }],
   });
 
   await expect(refreshWpCliPin(pinFor("2.12.0"), { request, token: undefined })).rejects.toThrow(
-    /missing its PHAR or published SHA-256/,
+    /lacks a unique PHAR/,
   );
 });
 
-test("rejects an unverifiable current pin before release discovery", async () => {
-  const { request, requested } = fixture();
+test("rejects a full release search without a release at or above the current pin", async () => {
+  const { request } = fixture({ releases: Array.from({ length: 30 }, (_, n) => ({ tag: `v2.11.${n}` })) });
+
+  await expect(refreshWpCliPin(pinFor("2.12.0"), { request, token: undefined })).rejects.toThrow(
+    /no stable release at or above 2\.12\.0/,
+  );
+});
+
+test("rejects an unverifiable current pin", async () => {
+  const { request } = fixture();
   const broken = { ...pinFor("2.12.0"), sha256: "0".repeat(64) };
 
   await expect(refreshWpCliPin(broken, { request, token: undefined })).rejects.toThrow(
     /Current WP-CLI pin .*SHA-256 mismatch/,
   );
-  expect(requested.some((url) => url.startsWith("https://api.github.com/"))).toBe(false);
 });
 
 test("parses and rewrites only the pin block in the reviewed source", () => {
@@ -166,12 +238,4 @@ test("evaluates Composer PHP ranges against supported lines", () => {
   expect(phpSatisfiesRange("8.6", "~8.1.0")).toBe(false);
   expect(phpSatisfiesRange("8.6", "8.*")).toBe(true);
   expect(() => phpSatisfiesRange("8.6", ">=8.1 ||")).toThrow(/Unrecognized/);
-});
-
-test("reports major version changes for review", () => {
-  const report = reportWpCliUpdate(pinFor("2.12.0"), pinFor("3.0.1"));
-
-  expect(report).toContain("2.12.0 -> 3.0.1 (major version change");
-  expect(report).toContain(pinFor("3.0.1").sha256);
-  expect(reportWpCliUpdate(pinFor("2.12.0"), pinFor("2.12.0"))).toContain("unchanged");
 });

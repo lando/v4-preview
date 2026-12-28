@@ -337,8 +337,8 @@ If you are looking for a public surface or policy:
 | Boundary gate policy | 13 | §13.8 |
 | Provider-neutral vocabulary, forbidden dependencies, acceptance, glossary | 14 | §15 |
 | Release pipeline, codegen ownership, and embedded assets | 15 | §17.1 + §17.3 |
-| Paired Tomcat image/config maintenance, WP-CLI pin maintenance (newest stable, gated on every supported PHP line), Toolbox image maintenance (Debian 12 family, `linux/amd64` + `linux/arm64` index digest), offline catalog generation, stock freshness canary, and automation and main CI failure reporting | 15 | §17.2 |
-| Signing, supply chain, update (including the pending-candidate ownership invariant and pre-change excess-property rejection), and installation | 15 | §17.4 + §17.6.2 + §17.7 |
+| Paired Tomcat image/config maintenance, WP-CLI pin maintenance (verified release asset and commit, fresh-project check on every supported PHP line), Toolbox image maintenance (Debian 12 family, verified multi-platform index and one-shot exec smoke), offline catalog generation, stock freshness canary, and automation and main CI failure reporting | 15 | §17.2 |
+| Signing, supply chain, update and install-record ownership, and installation | 15 | §17.4 + §17.6.2 + §17.7 |
 | Release workflow and shipping criteria | 15 | §17.8 + §17.9 |
 | Unreleased endpoint/filter `kind` vocabulary, declaration wire form, applied/cache bumps, and authored spelling removals; unreleased provider applied-state contract changes for newer-format protection; `HealthcheckTargetUnsupportedError.probeRole`, `mapStreamCause`, `resolveRedactedObjectKey`, `collectSensitiveInputTokens`, `ExecutableCommandFlagSpec.sensitive`/`ExecutableCommandArgSpec.sensitive`, and retirement of the public `HealthcheckRunner` tag and test contract | 16 | §18.1 |
 | Deprecation schema, service, event, and surface matrix | 16 | §18.2 + §18.5 |

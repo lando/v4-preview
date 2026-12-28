@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { dockerDigestPattern } from "./docker-hub-registry.ts";
 
 export const TOOLBOX_IMAGE_PATH = "core/src/recipes/builtin/toolbox/image.ts";
 /** Reviewed update policy: point releases within this Debian family only. */
@@ -9,15 +9,9 @@ export class ToolboxImageUpdateError extends Error {
 }
 
 const toolboxTagPattern = new RegExp(`^${TOOLBOX_DEBIAN_FAMILY}\\.(\\d+)-slim$`, "u");
-const toolboxDigestPattern = /^sha256:[a-f0-9]{64}$/u;
-const ToolboxImagePin = Schema.Struct({
-  tag: Schema.String.check(Schema.isPattern(toolboxTagPattern)),
-  digest: Schema.optionalKey(Schema.String.check(Schema.isPattern(toolboxDigestPattern))),
-});
-export type ToolboxImagePin = typeof ToolboxImagePin.Type;
+export type ToolboxImagePin = { readonly tag: string; readonly digest: string };
 
-export const toolboxImageRef = (pin: ToolboxImagePin): string =>
-  `debian:${pin.tag}${pin.digest === undefined ? "" : `@${pin.digest}`}`;
+export const toolboxImageRef = (pin: ToolboxImagePin): string => `debian:${pin.tag}@${pin.digest}`;
 
 export const toolboxTagPointRelease = (tag: string): number => {
   const match = toolboxTagPattern.exec(tag);
@@ -36,23 +30,22 @@ export const newestToolboxTag = (tags: readonly string[]): string | undefined =>
     .sort((a, b) => toolboxTagPointRelease(b) - toolboxTagPointRelease(a))[0];
 
 const imagePattern = /export const TOOLBOX_IMAGE =\s*"([^"]+)";/u;
-const refPattern = new RegExp(
-  `^debian:(${TOOLBOX_DEBIAN_FAMILY}\\.\\d+-slim)(?:@(sha256:[a-f0-9]{64}))?$`,
-  "u",
-);
+const refPattern = /^debian:([^@]+)@([^@]+)$/u;
 
 export const parseToolboxImagePin = (source: string): ToolboxImagePin => {
   const ref = imagePattern.exec(source)?.[1];
-  const match = ref === undefined ? null : refPattern.exec(ref);
-  if (match === null || match[1] === undefined) {
+  const [, tag, digest] = (ref === undefined ? null : refPattern.exec(ref)) ?? [];
+  if (
+    tag === undefined ||
+    digest === undefined ||
+    !toolboxTagPattern.test(tag) ||
+    !dockerDigestPattern.test(digest)
+  ) {
     throw new ToolboxImageUpdateError(
-      `toolbox/image.ts does not pin a debian:${TOOLBOX_DEBIAN_FAMILY}.x-slim image reference.`,
+      `toolbox/image.ts must pin debian:${TOOLBOX_DEBIAN_FAMILY}.x-slim with an immutable SHA-256 digest.`,
     );
   }
-  return Schema.decodeUnknownSync(ToolboxImagePin)({
-    tag: match[1],
-    ...(match[2] === undefined ? {} : { digest: match[2] }),
-  });
+  return { tag, digest };
 };
 
 export const readToolboxImagePin = async (path: string): Promise<ToolboxImagePin> =>
@@ -62,11 +55,8 @@ export const readToolboxImagePin = async (path: string): Promise<ToolboxImagePin
 export const renderToolboxImagePin = (source: string, pin: ToolboxImagePin): string => {
   parseToolboxImagePin(source);
   toolboxTagPointRelease(pin.tag);
-  if (pin.digest === undefined) {
-    throw new ToolboxImageUpdateError("Refusing to write a Toolbox pin without an immutable digest.");
-  }
-  if (!toolboxDigestPattern.test(pin.digest)) {
-    throw new ToolboxImageUpdateError(`Refusing to write a Toolbox pin with malformed digest ${pin.digest}.`);
+  if (!dockerDigestPattern.test(pin.digest)) {
+    throw new ToolboxImageUpdateError("Refusing to write a Toolbox pin with a malformed digest.");
   }
   return source.replace(imagePattern, `export const TOOLBOX_IMAGE = "${toolboxImageRef(pin)}";`);
 };
@@ -79,15 +69,14 @@ export const reportToolboxImageUpdate = (baseline: ToolboxImagePin, candidate: T
     const change =
       baseline.tag !== candidate.tag
         ? `Debian point release ${baseline.tag} -> ${candidate.tag} (within the reviewed Debian ${TOOLBOX_DEBIAN_FAMILY} family)`
-        : baseline.digest === undefined
-          ? `Debian ${candidate.tag} pinned to its immutable multi-platform index digest`
-          : `Debian ${candidate.tag} index rebuilt under the same tag`;
+        : `Debian ${candidate.tag} index rebuilt under the same tag`;
     lines.push(
       `- ${change}.`,
       `- Image: \`${toolboxImageRef(candidate)}\``,
-      `- Index digest: \`${candidate.digest ?? "missing"}\``,
+      `- Index digest: \`${candidate.digest}\``,
       "- Verified exactly one linux/amd64 and one linux/arm64 image in the index, and that each child manifest matches its named digest.",
       "- The bundled recipe snapshot was regenerated with the new reference.",
+      "- Both architectures must start the pinned image and pass a one-shot Bash exec before publication.",
     );
   }
   lines.push("");
