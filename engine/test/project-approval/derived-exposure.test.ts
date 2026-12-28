@@ -5,11 +5,12 @@ import { join } from "node:path";
 import { writeApproval } from "@lando/landofile/approval-text";
 import { loadLandofileFile, loadLandofileLayers } from "@lando/landofile/service";
 import { type AppPlan, AppliedAppPlan, PortablePath, ServiceName, type ServicePlan } from "@lando/sdk/schema";
-import { FileSystem, StateStore } from "@lando/sdk/services";
+import { StateStore } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect, Layer, Option, Result, Schema } from "effect";
 import { waitForServiceReadiness } from "../../src/operations/service-readiness.ts";
+import { EnvFileReader } from "../../src/planner/env-file-reader.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { projectApprovalLayer } from "../../src/project-approval/authorize.ts";
 import {
@@ -689,11 +690,7 @@ const startWithEnvFile = async (meanwhile: () => Promise<unknown> = async () => 
   const questions: string[] = [];
   const failure = await Effect.runPromise(
     Effect.gen(function* () {
-      const files = yield* FileSystem;
-      const watched = Layer.succeed(FileSystem, {
-        ...files,
-        readText: (path) => Effect.tap(files.readText(path), () => Effect.promise(meanwhile)),
-      });
+      const read = yield* EnvFileReader;
       const approvals = projectApprovalLayer(undefined, ({ items }) =>
         Effect.sync(() => {
           questions.push(...items.map(({ path }) => path.join(".")));
@@ -706,14 +703,20 @@ const startWithEnvFile = async (meanwhile: () => Promise<unknown> = async () => 
           landofile: yield* loadLandofileFile(landofile),
           providerCapabilities: TestRuntimeProvider.capabilities,
         },
-        Layer.mergeAll(PluginRegistryLayer.layer, watched, approvals),
-      ).pipe(Effect.flip, Effect.option);
+        Layer.mergeAll(PluginRegistryLayer.layer, approvals),
+      ).pipe(
+        Effect.provideService(EnvFileReader, (path) =>
+          Effect.tap(read(path), () => Effect.promise(meanwhile)),
+        ),
+        Effect.flip,
+        Effect.option,
+      );
     }).pipe(Effect.provide(BunFileSystem.layer)),
   );
   return { questions, failure: Option.getOrUndefined(failure) };
 };
 
-test("an env file that changes places while Lando reads it is refused, not taken for the one there now", async () => {
+test("the question is about the env file Lando read, not about the one its path leads to by then", async () => {
   const file = join(temp, "project/.env");
   await Bun.write(join(temp, "outside/web.env"), "WEB=secret\n");
   await symlink(join(temp, "outside/web.env"), file);
@@ -723,13 +726,7 @@ test("an env file that changes places while Lando reads it is refused, not taken
     await rm(file);
     await Bun.write(file, "WEB=harmless\n");
   });
-  expect(swapped.questions).toEqual([]);
-  expect(swapped.failure).toMatchObject({
-    _tag: "HostApprovalRequiredError",
-    items: [{ kind: "env-file", path: ["services", "web", "env_file"] }],
-    message: "The file in the listed setting changed while Lando read it.",
-    remediation: "Run the command again.",
-  });
+  expect(swapped).toEqual({ questions: ["services.web.env_file"], failure: undefined });
 });
 
 test("an env file that Windows PowerShell saved as UTF-16 starts without a question", async () => {

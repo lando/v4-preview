@@ -28,7 +28,7 @@ import { LANDO_BASE_DEFAULT_FEATURE_IDS } from "../services/base/lando.ts";
 import { isComposeBuild } from "../services/compose-build-artifact.ts";
 import type { ApplicationConfig, PreparedServiceComposition } from "../services/feature-preparation.ts";
 import type { AuthoredSecretFile } from "./authored-secret-files.ts";
-import type { ReadEnvFile } from "./env-files.ts";
+import { type ReadEnvFile, envFileCacheInput } from "./env-files.ts";
 import type { ServiceHomeIntent } from "./home.ts";
 import type { ServiceConfigSource } from "./service-config-files.ts";
 
@@ -236,7 +236,7 @@ export const resolvedServiceCacheInput = (entry: ResolvedService) => ({
     originalConfig: feature.originalRawConfig,
     applicationConfig: entry.applicationConfigs.get(feature.index) ?? { _tag: "Original" },
   })),
-  envFileInputs: entry.envFileInputs,
+  envFileInputs: entry.envFileInputs.map(envFileCacheInput),
   projectFiles: entry.projectFiles.map((file) => ({
     path: file.path,
     present: file.present,

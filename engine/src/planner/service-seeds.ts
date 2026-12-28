@@ -50,7 +50,7 @@ export interface PlanningUnavailableInput extends PlanningUnavailableSite {
 export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(function* (
   input: ServiceSeedInput,
 ) {
-  const { landofile, fileSystem, appRoot } = input;
+  const { landofile, appRoot } = input;
   const appSlug = input.nativeDataSlug ?? normalizeAppSlug(input.dataName ?? landofile.name, appRoot);
   const issues: PlannerIssue[] = [];
   // A service type's capability refusal stays typed for planning, so a caller holding a stricter
@@ -92,7 +92,6 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
   const loadedTopLevelEnvFiles = yield* loadTopLevelEnvFiles({
     appRoot,
     envFiles: landofile.serviceDefaults?.env_file ?? [],
-    fileSystem,
   }).pipe(Effect.result);
   // Every service's environment includes the shared env files.
   const topLevelUnavailable =

@@ -8,7 +8,7 @@
  */
 
 import { resolveRouterDefaultDomain } from "@lando/engine/config/router-default-domain";
-import { withFreshProviderSelectionScope } from "@lando/engine/providers/selection-cache";
+import { withFreshOperationScope } from "@lando/engine/runtime/operation-scope";
 import type { CommandWarningsShape } from "@lando/engine/services/command-warnings";
 import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import { GlobalConfigSnapshot } from "@lando/engine/services/config";
@@ -309,7 +309,7 @@ export const runCommandInScope = <A, E, R, RE>(
     const commandExit =
       invocation === undefined
         ? yield* Effect.exit(
-            withFreshProviderSelectionScope(run).pipe(
+            withFreshOperationScope(run).pipe(
               Effect.map((value) => resolveCommandCompletion(command, value, options.completion)),
             ),
           )

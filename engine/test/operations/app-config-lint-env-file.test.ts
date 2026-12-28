@@ -3,11 +3,12 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
-import { FileSystem, PathsService, PluginRegistry, StateStore } from "@lando/sdk/services";
+import { PathsService, PluginRegistry, StateStore } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Layer } from "effect";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
+import { EnvFileReader } from "../../src/planner/env-file-reader.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 
@@ -116,15 +117,14 @@ test("does not read env-file sites held behind an unavailable service credential
     );
     const envReads: string[] = [];
     const result = await Effect.runPromise(
-      Effect.flatMap(FileSystem, (fs) =>
+      Effect.flatMap(EnvFileReader, (read) =>
         appConfigLint({ cwd: root }).pipe(
-          Effect.provideService(FileSystem, {
-            ...fs,
-            readText: (path) =>
-              Effect.sync(() => {
-                if (path.endsWith(".env")) envReads.push(path);
-              }).pipe(Effect.andThen(fs.readText(path))),
-          }),
+          Effect.provideService(EnvFileReader, (path) =>
+            Effect.suspend(() => {
+              envReads.push(path);
+              return read(path);
+            }),
+          ),
         ),
       ).pipe(Effect.provide(Layer.merge(PluginRegistryLayer.layer, BunFileSystem.layer))),
     );
@@ -332,20 +332,16 @@ test("uses one env-file snapshot for diagnostics and service resolution", async 
     );
     let reads = 0;
     const result = await Effect.runPromise(
-      Effect.flatMap(FileSystem, (fs) =>
-        appConfigLint({ cwd: root }).pipe(
-          Effect.provideService(FileSystem, {
-            ...fs,
-            readText: (path) =>
-              path === join(root, "runtime.env")
-                ? Effect.sync(() => {
-                    reads += 1;
-                    return reads === 1 ? 'PATH="C:\\new"\n' : "NAME\n";
-                  })
-                : fs.readText(path),
-          }),
-        ),
-      ).pipe(Effect.provide(Layer.merge(PluginRegistryLayer.layer, BunFileSystem.layer))),
+      appConfigLint({ cwd: root })
+        .pipe(
+          Effect.provideService(EnvFileReader, (path) =>
+            Effect.sync(() => {
+              reads += 1;
+              return { text: reads === 1 ? 'PATH="C:\\new"\n' : "NAME\n", location: path };
+            }),
+          ),
+        )
+        .pipe(Effect.provide(Layer.merge(PluginRegistryLayer.layer, BunFileSystem.layer))),
     );
     expect(result.valid).toBe(true);
     expect(reads).toBe(1);

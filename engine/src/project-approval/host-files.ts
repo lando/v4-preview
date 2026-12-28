@@ -41,14 +41,12 @@ const readUpTo = async (handle: FileHandle, limit: number) => {
   return bytes.slice(0, length);
 };
 
-const PIPE_WAIT_MS = 5_000;
-
 /** All that a writer puts into a named pipe. Until it opens the pipe, a read finds nothing. */
-const readPipe = async (handle: FileHandle) => {
-  const deadline = performance.now() + PIPE_WAIT_MS;
+const readPipe = async (handle: FileHandle, signal: AbortSignal) => {
   const buffer = new Uint8Array(64 * 1024);
   const chunks: Uint8Array[] = [];
-  while (performance.now() < deadline) {
+  while (true) {
+    signal.throwIfAborted();
     const bytesRead = await handle.read(buffer, 0, buffer.length, null).then(
       (read) => read.bytesRead,
       (error: unknown) => {
@@ -60,24 +58,24 @@ const readPipe = async (handle: FileHandle) => {
     if (bytesRead === undefined || bytesRead === 0) await Bun.sleep(5);
     else chunks.push(buffer.slice(0, bytesRead));
   }
-  throw new Error("Nothing wrote the whole pipe in time.");
 };
 
 /**
  * The bytes of a regular host file and where that file really is, unless `admits` refuses its place. Reads
- * one byte past `limit`, so that a caller notices a larger file. With `pipes`, a named pipe counts as a
- * file, because password managers offer an env file as one.
+ * one byte past `limit`, so that a caller notices a larger file. With `pipe`, a named pipe counts as a file,
+ * because password managers offer an env file as one. The read calls `opened`, then waits for a writer until
+ * the signal.
  */
 export const readHostFile = async (
   path: string,
   {
     limit,
     admits = () => true,
-    pipes = false,
+    pipe,
   }: {
     readonly limit?: number;
     readonly admits?: (location: string) => boolean;
-    readonly pipes?: boolean;
+    readonly pipe?: { readonly opened: () => void; readonly signal: AbortSignal };
   } = {},
 ) => {
   const physical = await physicalBind(path);
@@ -88,8 +86,10 @@ export const readHostFile = async (
     const { location, replaced } = await locateOpened({ handle, path: physical });
     if (replaced || !admits(location)) return { kind: "refused" } as const;
     const opened = await handle.stat();
-    if (pipes && opened.isFIFO())
-      return { kind: "content", content: await readPipe(handle), location } as const;
+    if (pipe !== undefined && opened.isFIFO()) {
+      pipe.opened();
+      return { kind: "content", content: await readPipe(handle, pipe.signal), location, pipe: true } as const;
+    }
     if (!opened.isFile()) return { kind: "not-a-file" } as const;
     const content = await (limit === undefined ? handle.readFile() : readUpTo(handle, limit + 1));
     return { kind: "content", content, location } as const;

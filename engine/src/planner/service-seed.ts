@@ -156,7 +156,7 @@ export const resolveSeed = Effect.fnUntraced(function* (
     pathPrefix,
     landofilePath: input.landofilePath,
   });
-  const loadedEnvFiles = yield* loadServiceEnvFiles({ appRoot, serviceName: name, service, fileSystem });
+  const loadedEnvFiles = yield* loadServiceEnvFiles({ appRoot, serviceName: name, service });
   const serviceWithEnvironment = withUserAppDefaults({
     service,
     defaults: appDefaults,
