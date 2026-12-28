@@ -1,6 +1,6 @@
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { type PathInputs, makeLandoPaths } from "@lando/paths";
-import { PathEnvironmentError, canRepresentOnPath } from "@lando/paths/executable";
+import { PathEnvironmentError, canRepresentOnPath, landoExecutableName } from "@lando/paths/executable";
 import { Effect } from "effect";
 import { withConfigRootResolution } from "../config/roots";
 import { UpdatePermissionError } from "../update/errors";
@@ -24,7 +24,13 @@ export const install = Effect.fn("Install.install")(function* (options: InstallO
   }
   const paths = yield* withConfigRootResolution(() => makeLandoPaths(options));
   const directory = options.directory === undefined ? undefined : resolve(options.cwd, options.directory);
-  const existing = directory === undefined ? yield* readInstallRecord(paths.installRecordFile) : undefined;
+  const existing =
+    directory === undefined
+      ? yield* readInstallRecord(
+          paths.installRecordFile,
+          join(paths.binDir, landoExecutableName(paths.platform)),
+        )
+      : undefined;
   const selected =
     directory ?? (existing === undefined ? paths.binDir : dirname(existing.data.executable.path));
   if (!canRepresentOnPath(selected, paths.platform)) {

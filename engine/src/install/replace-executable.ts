@@ -48,14 +48,20 @@ const replaceUnderLock = Effect.fn("Install.replaceUnderLock")(function* (
   intent: ReplacementIntent,
 ) {
   const { recordFile, platform, pluginsRoot, arch } = location;
-  const record = yield* readInstallRecord(recordFile);
+  const executableName = landoExecutableName(platform);
+  const record = yield* readInstallRecord(
+    recordFile,
+    intent.kind === "install"
+      ? join(intent.directory ?? intent.defaultDirectory, executableName)
+      : process.execPath,
+  );
   const recorded = record?.data.executable;
   const fail = (path: string, message: string) => (cause: unknown) => replacementError(path, message, cause);
   const path =
     intent.kind === "install"
       ? join(
           intent.directory ?? (recorded === undefined ? intent.defaultDirectory : dirname(recorded.path)),
-          landoExecutableName(platform),
+          executableName,
         )
       : recorded?.path;
   if (path === undefined) {
@@ -225,13 +231,16 @@ export const replaceExecutable = (location: ReplacementLocation, intent: Replace
   ).pipe(
     Effect.provide(PrivateFileAccessService.layer),
     mapFailures((cause) =>
-      cause instanceof StateStoreError || cause instanceof InstallRecordError
-        ? replacementError(
-            location.recordFile,
-            cause instanceof InstallRecordError ? cause.detail : cause.message,
+      cause instanceof InstallRecordError
+        ? new UpdatePermissionError({
+            path: cause.file,
+            message: cause.detail,
+            remediation: cause.remediation,
             cause,
-          )
-        : cause,
+          })
+        : cause instanceof StateStoreError
+          ? replacementError(cause.path ?? location.recordFile, cause.message, cause)
+          : cause,
     ),
   );
 };

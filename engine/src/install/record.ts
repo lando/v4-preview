@@ -46,40 +46,58 @@ const recordError = ({
   file,
   detail,
   cause,
-}: Pick<InstallRecordError, "reason" | "file" | "detail" | "cause">): InstallRecordError =>
-  new InstallRecordError({
-    reason,
-    file,
-    detail,
-    cause,
-    remediation:
-      "Check the install record and executable permissions; rerun the Lando 4 installer to repair the record. Do not adopt an unrecognized executable.",
-  });
+  executable,
+}: Pick<InstallRecordError, "reason" | "file" | "detail" | "cause"> & {
+  readonly executable?: string | undefined;
+}): InstallRecordError => {
+  const binary =
+    executable === undefined ? "the existing Lando executable" : `the Lando executable at ${executable}`;
+  const remediation = (() => {
+    switch (reason) {
+      case "io":
+        return `Check permissions for the install record at ${file} and its parent directory, then retry.`;
+      case "unsupported-version":
+        return `Use a Lando release that supports the install record at ${file} before changing ${binary}.`;
+      case "invalid-json":
+      case "schema":
+      case "not-regular-file":
+        return `Close other Lando commands. Restore a trusted backup of the install record at ${file} that matches ${binary}, or move the unreadable record aside and run a verified release binary with \`meta:install --dir <empty-directory>\`. Leave any existing executable untouched.`;
+    }
+  })();
+  return new InstallRecordError({ reason, file, detail, cause, remediation });
+};
 
 export const decodeInstallRecord = Effect.fnUntraced(function* (
   json: string,
   file: string,
+  executable?: string,
 ): Effect.fn.Return<InstallRecord, InstallRecordError> {
   const value: unknown = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(json).pipe(
     mapFailures(() =>
-      recordError({ reason: "invalid-json", file, detail: "Install record is not valid JSON." }),
+      recordError({ reason: "invalid-json", file, executable, detail: "Install record is not valid JSON." }),
     ),
   );
   if (typeof value === "object" && value !== null && "version" in value && value.version !== 1) {
     return yield* recordError({
       reason: "unsupported-version",
       file,
+      executable,
       detail: "Only install record version 1 is supported.",
     });
   }
   return yield* Schema.decodeUnknownEffect(InstallRecord)(value, { onExcessProperty: "error" }).pipe(
     mapFailures(() =>
-      recordError({ reason: "schema", file, detail: "Install record does not match the version 1 schema." }),
+      recordError({
+        reason: "schema",
+        file,
+        executable,
+        detail: "Install record does not match the version 1 schema.",
+      }),
     ),
   );
 });
 
-export const readInstallRecord = (file: string) =>
+export const readInstallRecord = (file: string, executable?: string) =>
   Effect.try({
     try: () => {
       const stat = lstatSync(file, { throwIfNoEntry: false });
@@ -88,6 +106,7 @@ export const readInstallRecord = (file: string) =>
         throw recordError({
           reason: "not-regular-file",
           file,
+          executable,
           detail: "Install record must be a regular file.",
         });
       }
@@ -102,7 +121,7 @@ export const readInstallRecord = (file: string) =>
       isErrnoCode(cause.cause, "ENOENT") ? Effect.succeed(undefined) : Effect.fail(cause),
     ),
     Effect.flatMap((json) =>
-      json === undefined ? Effect.succeed(undefined) : decodeInstallRecord(json, file),
+      json === undefined ? Effect.succeed(undefined) : decodeInstallRecord(json, file, executable),
     ),
   );
 

@@ -57,7 +57,11 @@ interface SwapPaths {
   readonly backup: string;
 }
 
-const swapExecutableFile = async ({ live, stage, backup }: SwapPaths, beforeSwap: () => void) => {
+const swapExecutableFile = async (
+  { live, stage, backup }: SwapPaths,
+  previous: InstallBuild,
+  beforeSwap: () => void,
+) => {
   beforeSwap();
   if (process.platform === "win32") {
     replaceWindowsFile(live, stage, backup);
@@ -67,7 +71,18 @@ const swapExecutableFile = async ({ live, stage, backup }: SwapPaths, beforeSwap
     await link(live, backup);
   } catch (cause) {
     if (!hardlinkUnsupported(cause)) throw cause;
-    await stageExecutable(backup, await Bun.file(live).bytes(), live);
+    const copyStage = stagedBuildPath(dirname(backup), previous.sha256);
+    try {
+      await stageExecutable(copyStage, await Bun.file(live).bytes(), live);
+      beforeSwap();
+      if (lstatSync(backup, { throwIfNoEntry: false }) !== undefined) {
+        throw new Error(`The Lando backup path ${backup} is already occupied.`);
+      }
+      await rename(copyStage, backup);
+    } catch (error) {
+      await unlink(copyStage).catch(() => undefined);
+      throw error;
+    }
   }
   await syncDirectory(dirname(backup));
   beforeSwap();
@@ -76,7 +91,11 @@ const swapExecutableFile = async ({ live, stage, backup }: SwapPaths, beforeSwap
   await syncDirectory(dirname(stage));
 };
 
-const restoreExecutableFile = async ({ live, stage, backup }: SwapPaths, build: InstallBuild) => {
+const restoreExecutableFile = async (
+  { live, stage, backup }: SwapPaths,
+  build: InstallBuild,
+  failedBuild: InstallBuild,
+) => {
   const stat = lstatSync(backup);
   if (
     !isRegularExecutableFile(backup, stat) ||
@@ -86,10 +105,11 @@ const restoreExecutableFile = async ({ live, stage, backup }: SwapPaths, build: 
     throw new Error(`The previous build at ${backup} is not intact.`);
   }
   if (process.platform === "win32") {
+    const failedStage = stagedBuildPath(dirname(stage), failedBuild.sha256);
     await stageExecutable(stage, await Bun.file(backup).bytes(), backup);
-    replaceWindowsFile(live, stage, `${stage}.failed.exe`);
+    replaceWindowsFile(live, stage, failedStage);
     try {
-      await unlink(`${stage}.failed.exe`);
+      await unlink(failedStage);
     } catch (cause) {
       if (!isErrnoCode(cause, "ENOENT")) throw cause;
     }
@@ -160,7 +180,7 @@ export const commitExecutable = Effect.fn("Install.commitExecutable")(function* 
           try: () =>
             backup === undefined || live === undefined
               ? publishExecutable(stage, path)
-              : swapExecutableFile({ stage, live: path, backup }, () => {
+              : swapExecutableFile({ stage, live: path, backup }, live.build, () => {
                   const current = inspectInstallDestination(location, record);
                   if (Result.isFailure(current)) throw current.failure;
                   if (current.success === undefined || !sameExecutableFile(live.stat, current.success.stat)) {
@@ -194,7 +214,7 @@ export const commitExecutable = Effect.fn("Install.commitExecutable")(function* 
                 if (Result.isFailure(current)) throw current.failure;
                 if (current.success?.build.sha256 !== candidate.sha256) return;
                 if (backup !== undefined && live !== undefined) {
-                  await restoreExecutableFile({ live: path, stage, backup }, live.build);
+                  await restoreExecutableFile({ live: path, stage, backup }, live.build, candidate);
                 } else {
                   await unlink(path);
                 }
