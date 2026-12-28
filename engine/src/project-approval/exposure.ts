@@ -7,6 +7,7 @@ import { HostApprovalRequiredError, type LandofileValidationError } from "@lando
 import type { AppPlanBase, ConfigLintViolation, LoadScopedLandofile } from "@lando/sdk/schema";
 import { ConfigService, StateStore } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
+import { resolveScopedHostEnv } from "../services/host-execution-context.ts";
 import {
   type ApprovalGrant,
   type ApprovalRequest,
@@ -15,6 +16,7 @@ import {
   requireProjectApprovals,
   verifyNativeProjectRootPin,
 } from "./authorize.ts";
+import { collectEnvironmentExposures, recordedEnvironmentExposures } from "./environment-exposure.ts";
 import {
   type DeclaredExposure,
   type Exposure,
@@ -122,6 +124,7 @@ const exposureRequest = Effect.fnUntraced(function* (input: ExposureInput) {
       ? [
           ...(yield* collectBindExposures(input, roots, file)),
           ...(yield* collectInputExposures(input, roots, file)),
+          ...collectEnvironmentExposures(input, file),
         ]
       : []),
     ...(secretFiles?.exposures ?? []),
@@ -164,7 +167,7 @@ export const requireProjectExposures = (
 
 /** Approve everything the project exposes, and return it. Only a planned project shows what a start covers. */
 export const admitProjectExposures = Effect.fnUntraced(function* (
-  project: Pick<ExposureInput, "landofile" | "services" | "unplanned" | "unfilled">,
+  project: Pick<ExposureInput, "landofile" | "services" | "tasks" | "unplanned" | "unfilled">,
 ) {
   const config = yield* Effect.serviceOption(ConfigService);
   const globalConfig = Option.isSome(config) ? yield* config.value.load : undefined;
@@ -184,6 +187,17 @@ export const rememberProjectExposure = (plan: AppPlanBase, input: ExposureInput)
 };
 export const reviewedInput = (plan: AppPlanBase) => reviewedPlans.get(plan.metadata);
 
+/** Container invocations can run without activation, but still use the project's environment grants. */
+export const planEnvironmentGrants = Effect.fnUntraced(function* (plan: AppPlanBase) {
+  const input = reviewedInput(plan);
+  const file = plan.metadata.source;
+  const exposures =
+    input === undefined
+      ? recordedEnvironmentExposures(plan, file, (yield* resolveScopedHostEnv(process.env)) ?? {})
+      : collectEnvironmentExposures(input, file);
+  return yield* Effect.forEach(exposures, exposureGrant);
+});
+
 export const recheckProjectExposure = Effect.fnUntraced(function* (
   plan: AppPlanBase,
   mode: "ask" | "check" = "check",
@@ -201,12 +215,17 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (
   }
   // A plan that a provider recorded comes without its Landofile, but holds all that an approval covers.
   const settings = recordedConfigurationExposures(plan, file);
+  const environment = recordedEnvironmentExposures(
+    plan,
+    file,
+    (yield* resolveScopedHostEnv(process.env)) ?? {},
+  );
   const readsHost = Object.values(plan.services).some(
     ({ mounts, secretFiles = [], buildSecrets = [] }) =>
       mounts.some((mount) => mount.type === "bind" && pickedByProject([plan.root], mount)) ||
       [...secretFiles, ...buildSecrets].some(({ source }) => source.kind === "file"),
   );
-  if (settings.length === 0 && !readsHost) return;
+  if (settings.length === 0 && environment.length === 0 && !readsHost) return;
   const root = yield* Effect.tryPromise({
     try: () => realpath(plan.root),
     catch: () => projectRootChanged(plan.root, [{ kind: "project-root", file, path: [] }]),
@@ -215,7 +234,7 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (
     Effect.catchTag("LandofileValidationError", (error) => Effect.fail(landofileInvalid(root, file, error))),
   );
   const { exposures, paths } = yield* collectSecretFileExposures({ plan }, [root], file);
-  const grants = yield* exposureGrants(root, [...settings, ...binds, ...exposures]);
+  const grants = yield* exposureGrants(root, [...settings, ...binds, ...exposures, ...environment]);
   yield* requireApprovals({ canonicalRoot: root, grants }, "check");
   rememberReviewedSecretFiles(plan, paths);
 });
@@ -276,7 +295,9 @@ export const lintProjectHostAccess = Effect.fnUntraced(function* (
   landofile: LoadScopedLandofile,
   file: string,
 ) {
-  const input = { landofile };
+  const config = yield* Effect.serviceOption(ConfigService);
+  const globalConfig = Option.isSome(config) ? yield* config.value.load : undefined;
+  const input = { landofile, ...(globalConfig === undefined ? {} : { globalConfig }) };
   const inventory = projectInventory(input, file);
   const report = hostAccessFinding(inventory.provenance.documents);
   const approvals: ConfigLintViolation[] = [];
@@ -323,13 +344,25 @@ export const lintProjectHostAccess = Effect.fnUntraced(function* (
   return approvals;
 });
 
-/** The env files and build folders a project asks to use. Their paths can hold what only planning knows. */
-export const lintProjectInputs = (input: Pick<ExposureInput, "landofile" | "unfilled">, file: string) =>
-  lintExposures(
+/**
+ * The env files, build folders, variables and secret references a project asks to use. Their paths and
+ * names can hold what only planning knows.
+ */
+export const lintProjectInputs = Effect.fnUntraced(function* (
+  project: Pick<ExposureInput, "landofile" | "tasks" | "unfilled">,
+  file: string,
+) {
+  const config = yield* Effect.serviceOption(ConfigService);
+  const globalConfig = Option.isSome(config) ? yield* config.value.load : undefined;
+  const input = { ...project, ...(globalConfig === undefined ? {} : { globalConfig }) };
+  return yield* lintExposures(
     input,
-    (roots) =>
-      inputExposures(input, roots, file).map((found) =>
+    (roots) => [
+      ...inputExposures(input, roots, file).map((found) =>
         Effect.map(found, (exposures) => exposures.filter(({ unresolved }) => unresolved !== true)),
       ),
+      Effect.sync(() => collectEnvironmentExposures(input, file)),
+    ],
     hostAccessFinding(provenanceOf(input.landofile)?.documents ?? []),
   );
+});

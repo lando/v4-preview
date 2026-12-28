@@ -32,6 +32,8 @@ variants:
             cmd: echo ran > marker
 `,
     );
+    const trusted = await run("1", "app:trust");
+    expect(trusted.exitCode, trusted.stdout + trusted.stderr).toBe(0);
     const refreshed = await run("1", "app:cache:refresh");
     expect(refreshed.exitCode, refreshed.stdout + refreshed.stderr).toBe(0);
     const dispatched = await run("1", "--trust-project", "variant-task");

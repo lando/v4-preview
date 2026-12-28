@@ -7,6 +7,7 @@ import {
   isInactiveEventStep,
   isTemplated,
   projectScriptId,
+  stepNamesHost,
   valuesOfItems,
 } from "@lando/landofile/host-code";
 import { provenanceOf } from "@lando/landofile/provenance";
@@ -18,11 +19,12 @@ import {
   type AppPlan,
   type AppRef,
   type CurrentExecutableAppPlan,
+  type EventStepPlan,
   type LandofileEventName,
   type LoadScopedLandofile,
 } from "@lando/sdk/schema";
-import type { AppPlanPurpose } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { type AppPlanPurpose, ConfigService } from "@lando/sdk/services";
+import { Effect, Option } from "effect";
 import { effectiveToolingForPlan, toolingSourceResolverForPlan } from "../planner/effective-tooling.ts";
 import type { ReadEnvFile } from "../planner/env-files.ts";
 import { eventHasData } from "../planner/event-names.ts";
@@ -30,19 +32,23 @@ import type { KnownEventSetResolution } from "../planner/event-set.ts";
 import { invocationAuthorityForPlan, shownSitesForPlan } from "../planner/invocation-authority.ts";
 import { planUsesEphemeralSteps } from "../planner/resource-capabilities.ts";
 import { installedPluginCommands } from "../plugins/contribution-graph.ts";
+import type { ResolvedToolingStepLeaf } from "../tooling/step-runner-types.ts";
 import {
   type ApprovalGrant,
   ProjectApprovals,
   missingProjectApproval,
   requireApprovals,
 } from "./authorize.ts";
+import { holdsUserValues } from "./container-use.ts";
+import { collectEnvironmentExposures, isHostOnlyTask } from "./environment-exposure.ts";
 import {
+  planEnvironmentGrants,
   recheckProjectExposure,
   rememberProjectExposure,
   requireProjectExposures,
   reviewedInput,
 } from "./exposure.ts";
-import type { ExposureInput } from "./exposure-facts.ts";
+import { type ExposureInput, exposureGrant } from "./exposure-facts.ts";
 import { retainGeneratedGlobalDefaults } from "./global-defaults.ts";
 import { type HostCode, eventGrant, projectRequest, taskGrant } from "./host-code.ts";
 import { findOutsideFiles } from "./outside-files.ts";
@@ -203,6 +209,43 @@ const CREATE_COMMANDS: ReadonlySet<string> = new Set([
 export const STOP_EVENTS = ["pre-init", "post-init", "pre-stop", "post-stop"] as const;
 const DESTROY_EVENTS = [...STOP_EVENTS, "pre-destroy", "post-destroy"] as const;
 
+/** The names that `field` of a step may have when it runs, or nothing when only the run knows them. */
+const namesOf = (
+  plan: AppPlan,
+  event: string,
+  { source, sourceIndex, step }: EventStepPlan,
+  field: "lando" | "task",
+): readonly string[] | undefined => {
+  if (typeof step === "string") return [];
+  const name = field in step ? Reflect.get(step, field) : undefined;
+  if (typeof name !== "string") return [];
+  if (!isTemplated(name)) return [name];
+  const sites = invocationAuthorityForPlan(plan)?.sites ?? [];
+  const own = sitesUnder(sites, [source === "host" ? "hostEvents" : "events", event, sourceIndex]);
+  return valuesOfItems(step, field, own, eventHasData(event));
+};
+
+/**
+ * Whether a step passes on a value of the user's, itself or through the task it runs in a container. The
+ * hooks of that task are steps too, so they are looked at on their own.
+ */
+const stepHoldsUserValues = (plan: AppPlan, event: string, entry: EventStepPlan): boolean => {
+  const { source, sourceIndex, step } = entry;
+  if (typeof step === "object" && isInactiveEventStep(step)) return false;
+  const own = source === "project" && holdsUserValues(plan, ["events", event, sourceIndex]);
+  if (typeof step === "string" || !("task" in step || "lando" in step)) return own && !stepNamesHost(step);
+  if (own) return true;
+  const tasks = effectiveToolingForPlan(plan) ?? {};
+  const names = [namesOf(plan, event, entry, "task"), namesOf(plan, event, entry, "lando")];
+  const reached = names.some((known) => known === undefined)
+    ? Object.keys(tasks)
+    : names.flatMap((known) => (known ?? []).map((name) => name.replace(/^app:/u, "")));
+  return reached.some((name) => {
+    const task = Object.hasOwn(tasks, name) ? tasks[name] : undefined;
+    return task !== undefined && !isHostOnlyTask(task) && holdsUserValues(plan, ["tooling", name]);
+  });
+};
+
 /**
  * Whether a step of `events`, or of the events that it fires, may run one of those commands. When none does,
  * `seen` ends up with every event that the steps reach.
@@ -211,13 +254,9 @@ const mayCreate = (plan: AppPlan, events: readonly LandofileEventName[], seen: S
   events.some((event) => {
     if (seen.has(event)) return false;
     seen.add(event);
-    return (plan.events?.[event] ?? []).some(({ source, sourceIndex, step }) => {
-      if (typeof step === "string" || step.lando === undefined || isInactiveEventStep(step)) return false;
-      const sites = invocationAuthorityForPlan(plan)?.sites ?? [];
-      const own = sitesUnder(sites, [source === "host" ? "hostEvents" : "events", event, sourceIndex]);
-      const commands = isTemplated(step.lando)
-        ? valuesOfItems(step, "lando", own, eventHasData(event))
-        : [step.lando];
+    return (plan.events?.[event] ?? []).some((entry) => {
+      if (typeof entry.step === "object" && isInactiveEventStep(entry.step)) return false;
+      const commands = namesOf(plan, event, entry, "lando");
       // A name that only the run knows may be any of them.
       if (commands === undefined) return true;
       return commands.some((command) => {
@@ -253,19 +292,56 @@ export const firedEventNeeds = Effect.fnUntraced(function* (
     planUsesEphemeralSteps(
       Object.fromEntries(Object.entries(plan.events ?? {}).filter(([event]) => seen.has(event))),
     );
+  // A command step fires the hooks of its task, so those run too.
+  const container = [...new Set([...fired, ...seen])].some((event) =>
+    (plan.events?.[event] ?? []).some((entry) => stepHoldsUserValues(plan, event, entry)),
+  );
   return {
     steps: yield* eventStepGrants(plan, fired),
     exposes: uses ? reviewedInput(plan) : undefined,
+    container,
   };
 });
 
 export const requireFiredEvents = Effect.fnUntraced(function* (
   plan: AppPlan,
-  { exposes }: Pick<Effect.Success<ReturnType<typeof firedEventNeeds>>, "exposes">,
+  { exposes, container }: Pick<Effect.Success<ReturnType<typeof firedEventNeeds>>, "exposes" | "container">,
   grants: readonly ApprovalGrant[],
 ) {
   if (exposes !== undefined) return yield* requireProjectExposures({ ...exposes, plan }, "ask", grants);
-  if (grants.length > 0) yield* requireApprovals(yield* projectRequest(String(plan.root), grants), "ask");
+  const needed = container ? [...grants, ...(yield* planEnvironmentGrants(plan))] : grants;
+  if (needed.length > 0) yield* requireApprovals(yield* projectRequest(String(plan.root), needed), "ask");
+});
+
+export const requirePlanEnvironment = Effect.fnUntraced(function* (plan: AppPlan, mode: "ask" | "check") {
+  const grants = yield* planEnvironmentGrants(plan);
+  if (grants.length > 0) yield* requireApprovals(yield* projectRequest(String(plan.root), grants), mode);
+});
+
+/** Check a step that is about to run, when it passes on a value of the user's. */
+export const requireStepEnvironment = Effect.fnUntraced(function* (
+  plan: AppPlan,
+  event: LandofileEventName,
+  leaf: ResolvedToolingStepLeaf,
+) {
+  if (leaf.source === "host" || (leaf.kind === "cmd" && leaf.service === ":host")) return;
+  // A step in a container of its own gives that container all that the service may use.
+  if (
+    (leaf.kind === "cmd" && leaf.ephemeral === true) ||
+    holdsUserValues(plan, ["events", event, leaf.authoredIndex])
+  )
+    yield* requirePlanEnvironment(plan, "check");
+});
+
+/** Remote commands use a loaded configuration without needing a container plan. */
+export const requireLoadedProjectEnvironment = Effect.fnUntraced(function* (landofile: LoadScopedLandofile) {
+  const { appRoot } = landofile.context;
+  const config = yield* Effect.serviceOption(ConfigService);
+  const globalConfig = Option.isSome(config) ? yield* config.value.load : undefined;
+  const input = { landofile, ...(globalConfig === undefined ? {} : { globalConfig }) };
+  const file = provenanceOf(landofile)?.landofilePath ?? appRoot;
+  const grants = yield* Effect.forEach(collectEnvironmentExposures(input, file), exposureGrant);
+  if (grants.length > 0) yield* requireApprovals(yield* projectRequest(appRoot, grants), "ask");
 });
 
 /**

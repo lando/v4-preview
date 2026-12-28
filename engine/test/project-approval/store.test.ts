@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { StateStore } from "@lando/sdk/services";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect } from "effect";
@@ -8,9 +8,11 @@ import {
   requireProjectApprovals,
   withProjectApprovalTransaction,
 } from "../../src/project-approval/authorize.ts";
+import { CurrentScratchApproval } from "../../src/project-approval/scratch-approval.ts";
 import {
   PendingProjectApprovals,
   coveredContentDigest,
+  exposureDigest,
   makeHostApprovalStore,
 } from "../../src/project-approval/store.ts";
 
@@ -203,4 +205,74 @@ test("replacing a project's approvals keeps one that another command saved meanw
       expect(yield* store.missing("/app", [old, meanwhile])).toEqual([old]);
     }).pipe(Effect.provideService(StateStore, state)),
   );
+});
+
+describe("an approval of the whole environment", () => {
+  const environment = (name: string) => ({
+    ...grantOf(`environment:${name}`),
+    digests: [exposureDigest(name, [])] as const,
+  });
+  const [whole, one] = [environment("*"), environment("ONE")];
+
+  test("covers every single variable, and not the other way around", async () => {
+    const store = await Effect.runPromise(makeHostApprovalStore(makeTestStateStore().service));
+    await Effect.runPromise(store.approve("/one", [one], verified));
+    expect(await Effect.runPromise(store.missing("/one", [one, whole]))).toEqual([whole]);
+    await Effect.runPromise(store.approve("/all", [whole], verified));
+    expect(await Effect.runPromise(store.missing("/all", [one, whole]))).toEqual([]);
+    expect(await Effect.runPromise(store.missing("/other", [one]))).toEqual([one]);
+  });
+
+  test("counts for a scratch app too", async () => {
+    const state = makeTestStateStore().service;
+    const scratch = {
+      source: { root: "/app", identity: "app" } as never,
+      full: false,
+      trusted: false,
+      answered: new Set<string>(),
+    };
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const store = yield* makeHostApprovalStore(state);
+        yield* store.approve("/app", [whole], verified);
+        expect(yield* store.missing("/app", [one])).toEqual([]);
+      }).pipe(Effect.provideService(CurrentScratchApproval, scratch)),
+    );
+  });
+
+  test("gives way to a single variable in a review of the project", async () => {
+    const state = makeTestStateStore().service;
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const store = yield* makeHostApprovalStore(state);
+        const old = grantOf("event:pre-start");
+        yield* store.approve("/app", [whole, old], verified);
+        const questions: unknown[] = [];
+        yield* withProjectApprovalTransaction(
+          requireProjectApprovals(state, { canonicalRoot: "/app", grants: [one] }, ({ items }) => {
+            questions.push(items);
+            return Effect.succeed(true);
+          }),
+          "/app",
+        );
+        expect(questions).toHaveLength(1);
+        expect(yield* store.missing("/app", [one, whole, old])).toEqual([whole, old]);
+      }).pipe(Effect.provideService(StateStore, state)),
+    );
+  });
+
+  test("outlives newer approvals while a variable relies on it", async () => {
+    const store = await Effect.runPromise(makeHostApprovalStore(makeTestStateStore().service));
+    await Effect.runPromise(store.approve("/app", [whole], verified));
+    for (let edit = 0; edit < 3; edit += 1)
+      await Effect.runPromise(
+        store.approve(
+          "/app",
+          Array.from({ length: 500 }, (_, index) => grantOf(`runtime:${edit}-${index}`)),
+          verified,
+          [one],
+        ),
+      );
+    expect(await Effect.runPromise(store.missing("/app", [one]))).toEqual([]);
+  });
 });

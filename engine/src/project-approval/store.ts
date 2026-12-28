@@ -34,7 +34,17 @@ export const approvalsOf = (canonicalRoot: string, { scope, digests }: Covered):
 const isGitCredential = ({ scope }: Approval) => scope.startsWith("git:");
 
 /** Every entry of a list has the scope of the list, so an approval of one says nothing about another. */
-const isListEntry = ({ scope }: Covered) => /^(?:event|env-file):/u.test(scope);
+const isListEntry = ({ scope }: Covered) => /^(?:event|env-file|environment):/u.test(scope);
+
+/** `links` say where the host paths of the content lead. */
+export const exposureDigest = (content: unknown, links: readonly (readonly [string, string])[]): string =>
+  coveredContentDigest("exposure", [content, links]);
+
+/** The approvals that each cover `approval`: itself, and for one variable also the whole environment. */
+const covering = (approval: Approval): readonly Approval[] =>
+  approval.scope.startsWith("environment:")
+    ? [approval, { ...approval, scope: "environment:*", digest: exposureDigest("*", []) }]
+    : [approval];
 
 /** Approvals that are saved together, once everything they came from is read. */
 export interface PendingApprovals {
@@ -163,10 +173,14 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
       return grants.filter((grant) => {
         const kept: Approval[] = [];
         for (const approval of approvalsOf(canonicalRoot, grant)) {
-          const matches = (entry: Approval) => same(entry, approval);
-          if (answered?.has(answerKey(approval)) || pending?.entries.some(matches)) continue;
-          if (!stored.some(matches)) return true;
-          kept.push(approval);
+          // A new review saves only what the project asks for now.
+          const enough = pending?.replaces === canonicalRoot ? [approval] : covering(approval);
+          const matches = (entry: Approval) => enough.some((other) => same(entry, other));
+          if (enough.some((other) => answered?.has(answerKey(other))) || pending?.entries.some(matches))
+            continue;
+          const saved = stored.find(matches);
+          if (saved === undefined) return true;
+          kept.push(saved);
         }
         if (pending?.replaces === canonicalRoot) pending.entries.push(...kept);
         return false;
@@ -201,7 +215,7 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
         pending.entries.push(...approvals);
         pending.checks.push(verify);
       } else {
-        const inUse = used.flatMap((grant) => approvalsOf(canonicalRoot, grant));
+        const inUse = used.flatMap((grant) => approvalsOf(canonicalRoot, grant)).flatMap(covering);
         yield* commit(approvals, verify, [], inUse);
       }
     }),

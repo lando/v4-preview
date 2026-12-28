@@ -7,7 +7,7 @@ tags: [docs, config, approval]
 
 # Approve what a project can do on your computer
 
-Lando asks before a project reaches past its own folder and containers: before it runs a command on your computer, reads a file outside the project, or gives a container more power over your machine. To review everything a project needs and approve it at once, run this from the app directory:
+Lando asks before a project reaches past its own folder and containers: before it runs a command on your computer, reads from your environment, reads a file outside the project, or gives a container more power over your machine. To review everything a project needs and approve it at once, run this from the app directory:
 
 ```sh
 lando app:trust
@@ -73,6 +73,7 @@ Approved for /home/you/work/shop:
 | Host tooling, event steps that run on your computer, and project scripts | Run those commands. [Run tasks at app lifecycle events](../landofile/events.mdx) shows the question and its rules, and [Run host scripts with Bun Shell](../tooling/bun-shell-scripts.mdx) covers scripts. |
 | A [TypeScript Landofile layer](../landofile/your-landofile.mdx#replace-or-remove-a-value-with-override-and-reset) | Run that file and its imports on your computer. |
 | A [Git include](../landofile/includes-and-lockfile.mdx#pin-a-remote-include) that needs your credentials | Sign in to fetch it. |
+| A variable set in your host environment | Let the project read that variable, including when a container task uses it or a secret takes its value from it. |
 
 A link inside the project that leads outside it counts as outside, even though it looks like an ordinary folder. The question, `lando app:trust`, and `lando app:config:lint` all name the real path. If the link later points somewhere else, a command that is already running refuses to use it, and the next one asks again.
 
@@ -88,7 +89,17 @@ Settings that only take power away from a service need no approval: `cap_drop`, 
 
 Neither do settings that stay inside the app: files and folders in the project, named volumes, networks, ports, routes, resource limits, labels, `sysctls`, and `group_add`. A file you name yourself on the command line, such as `lando db:import ../dump.sql`, needs none either.
 
-A project can also read your environment variables without a question, with [`{{ env.NAME }}`](../landofile/expressions.mdx) or a [secret's `environment`](./secret-files.mdx), and give them to its containers. Before you start a project you don't know, look at which ones it names.
+An unset environment variable doesn't ask. Neither do common settings such as `USER`, `HOME`, `LANG`, and `CI`, or values read from the project's own `.env` or other in-project files. Lando covers host-only tasks and steps with the approval to run them on your computer, not with separate variable approvals.
+
+## Approve environment access
+
+Lando names each variable and one place where the project reads it, not what it contains. Changing the value doesn't ask again. If the project reads the entire environment or computes a variable name, Lando asks for access to any variable instead, and that approval covers every variable the project names later.
+
+A task or event step in a running container asks only when it can use a value from your environment. Then one question covers every variable the project reads, even if the command you ran needs only one of them, so later commands don't ask.
+
+Approving a [TypeScript Landofile layer](../landofile/your-landofile.mdx#replace-or-remove-a-value-with-override-and-reset) covers what its code reads. If that layer sets a secret's `environment` source or `outboundProxy.inherit`, Lando still asks about the variable, as it does for YAML.
+
+`lando app:config:lint` lists the variables under `landofile.host-access` with reason `environment`, including after you've approved them. A remote include can need approval earlier, before Lando fetches it.
 
 ## What Lando refuses
 
@@ -99,7 +110,7 @@ Two settings fail `lando app:config:lint` and `lando start`, and no approval all
 
 ## When Lando asks again
 
-`lando start` puts everything that is new or changed in one question, before it starts anything. A TypeScript layer or a Git include that needs your credentials is a separate, earlier question, because Lando can't read the rest of the project without it. If you answer no, the command stops and asks nothing else.
+`lando start` puts everything that is new or changed in one question, before it starts anything. Lando asks earlier for a TypeScript layer, an include that uses a variable from your environment, or a Git include that needs your credentials. If you answer no, the command stops and asks nothing else.
 
 The question marks a setting that you approved before with another value: `This changed since you approved it.` In JSON, that item has `"changed": true`. Lando can't tell this for an entry of `env_file`, or for a step of an event unless a task or script that it runs changed.
 
@@ -117,7 +128,7 @@ Run `lando app:trust` once before the script, or pass `--trust-project` to a com
 lando start --trust-project
 ```
 
-The flag approves only what that command uses, and saves it like a yes to the question. It works before or after the command's name, so `lando --trust-project deploy` and `lando deploy --trust-project` both approve a host task named `deploy`. If the task takes the flag as its own argument, for example after `--`, Lando approves nothing.
+The flag approves only what that command asks for, and saves it like a yes to the question. It works before or after the command's name, so `lando --trust-project deploy` and `lando deploy --trust-project` both approve a host task named `deploy`. If the task takes the flag as its own argument, for example after `--`, Lando approves nothing.
 
 You can't combine `--trust-project` with `lando start --dry-run`. For a [scratch app](../scratch/scratch-from-recipe.mdx#approve-what-a-recipe-uses-on-your-computer), the flag approves only the one it starts and saves nothing. A [fork](../scratch/fork-existing-app.mdx) also uses what you approved for its app.
 

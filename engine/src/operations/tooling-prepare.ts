@@ -12,8 +12,15 @@ import { Effect, Option } from "effect";
 import { toolingSourceResolverForPlan } from "../planner/effective-tooling.ts";
 import { shownSitesForPlan } from "../planner/invocation-authority.ts";
 import { requireApprovals } from "../project-approval/authorize.ts";
+import { holdsUserValues } from "../project-approval/container-use.ts";
+import { isHostOnlyTask } from "../project-approval/environment-exposure.ts";
+import { planEnvironmentGrants } from "../project-approval/exposure.ts";
 import { projectRequest, toolingGrant } from "../project-approval/host-code.ts";
-import { firedEventNeeds, requireFiredEvents } from "../project-approval/plan-exposure.ts";
+import {
+  firedEventNeeds,
+  requireFiredEvents,
+  requirePlanEnvironment,
+} from "../project-approval/plan-exposure.ts";
 import { registerPlanRedaction } from "../services/plan-redaction.ts";
 import { preserveInvocationRefusal } from "../tooling/event-errors.ts";
 import { resolveToolingTaskShape } from "../tooling/step-runner.ts";
@@ -97,22 +104,40 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
   const hooks =
     input.bracketed === true
       ? yield* firedEventNeeds(input.plan, [`pre-${lookupKey}`, `post-${lookupKey}`])
-      : { steps: [], exposes: undefined };
+      : { steps: [], exposes: undefined, container: false };
   // A task that only may reach this computer is asked about once its inputs say that it does.
+  const hostSites = toolingHostSites(input.options.task);
+  const usesContainer =
+    !isHostOnlyTask(input.options.task) &&
+    holdsUserValues(input.plan, ["tooling", lookupKey], {
+      task: input.options.task,
+      sites: approval.shownSites,
+    });
   const asks =
     hooks.steps.length > 0 ||
     hooks.exposes !== undefined ||
-    toolingHostSites(input.options.task).some(({ reach }) => reach === "host");
+    hooks.container ||
+    hostSites.some(({ reach }) => reach === "host") ||
+    (usesContainer && hostSites.length === 0);
   const own = toolingGrant(approval, false);
   if (asks)
-    yield* requireFiredEvents(input.plan, hooks, own === undefined ? hooks.steps : [own, ...hooks.steps]);
+    yield* requireFiredEvents(
+      input.plan,
+      { ...hooks, container: hooks.container || usesContainer },
+      own === undefined ? hooks.steps : [own, ...hooks.steps],
+    );
   const forced = toolingGrant(approval, true);
   const authorizeHost =
     forced === undefined
       ? Effect.void
-      : Effect.flatMap(projectRequest(String(input.plan.root), [forced]), (request) =>
-          requireApprovals(request, asks ? "check" : "ask"),
-        );
+      : Effect.gen(function* () {
+          const environment = !asks && usesContainer ? yield* planEnvironmentGrants(input.plan) : [];
+          const request = yield* projectRequest(String(input.plan.root), [forced, ...environment]);
+          yield* requireApprovals(request, asks ? "check" : "ask");
+        });
+  const authorizeContainer = usesContainer
+    ? yield* Effect.cached(requirePlanEnvironment(input.plan, asks ? "check" : "ask"))
+    : Effect.void;
   return yield* Effect.gen(function* () {
     const preparedInput = { ...admitted, redactionTokens };
     const name = input.options.lookupKey;
@@ -155,6 +180,7 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
           options,
           admitted: preparedInput,
           authorizeHost: () => authorizeHost,
+          authorizeContainer,
         }),
         register,
         validate: (task) =>
@@ -171,6 +197,7 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
       input.plan,
     );
     if (compiled.invocations.some((invocation) => invocation.service === ":host")) yield* authorizeHost;
+    if (compiled.invocations.some((invocation) => invocation.service !== ":host")) yield* authorizeContainer;
     return { ...compiled, admitted: preparedInput, authorizeHost };
   }).pipe(
     Effect.catchCause((cause) =>

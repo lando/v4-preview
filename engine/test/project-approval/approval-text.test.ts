@@ -592,8 +592,8 @@ events:
   for (const text of [lint, asked, trusted]) expect(JSON.stringify(text)).not.toContain("From-my-0wn-shell");
 
   const shown = Object.fromEntries(
-    lint.violations.flatMap(({ rule, path, detail }) =>
-      rule === "landofile.host-access" ? [[path.join("."), detail?.[1]]] : [],
+    lint.violations.flatMap(({ rule, reason, path, detail }) =>
+      rule === "landofile.host-access" && reason !== "environment" ? [[path.join("."), detail?.[1]]] : [],
     ),
   );
   // An expression can hide a command as well as a value of the user's, so each item says that it holds one.

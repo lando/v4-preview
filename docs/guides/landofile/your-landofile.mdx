@@ -547,7 +547,7 @@ After a change, Lando lints the app as it does for any saved write. Git ignores 
 
 ### Check and edit remotes
 
-Run `lando app:remote:list --format=json` to see your effective remotes with credentials masked. The list reflects your includes, matching variants, local layers, and expression values. All remote commands that use these settings see the same remotes. Pull and push also use the effective `sync` settings.
+Run `lando app:remote:list --format=json` to see your effective remotes with credentials masked. The list reflects your includes, matching variants, local layers, and expression values. All remote commands that use these settings see the same remotes. Pull and push also use the effective `sync` settings. If the project reads variables from your environment, Lando [asks for your approval](../config/project-approval.mdx#approve-environment-access) before a command contacts a remote.
 
 Lando selects a lone configured remote automatically. With several, name the one you want. If you omit the name or misspell it, `pull`, `push`, `app:remote:test`, `app:remote:setup`, and `app:remote:env:list` list the available names. A missing source plugin is a separate error: check the selected remote's `source` setting.
 
