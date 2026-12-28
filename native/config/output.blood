@@ -1,0 +1,43 @@
+namespace config
+
+priv fn emit(doc: Document, id: u64, mut out: std.text.Builder, origins: bool) {
+    let node = doc.nodes[id]
+    if origins {
+        out.push_str("{\"file\":")
+        out.push_str(std.json.encode(node.file))
+        out.push_str(",\"layer\":")
+        out.push_str(std.json.encode(node.layer))
+        out.push_str(",\"line\":${node.line},\"column\":${node.column},\"children\":")
+    }
+    if node.kind == .Object || node.kind == .Array {
+        let obj = node.kind == .Object
+        out.push_str(if obj { "{" } else { "[" })
+        for i in 0..node.children.len() {
+            if i != 0 { out.push_str(",") }
+            if obj {
+                out.push_str(std.json.encode(node.keys[i]))
+                out.push_str(":")
+            }
+            emit(doc, node.children[i], mut out, origins)
+        }
+        out.push_str(if obj { "}" } else { "]" })
+    } else if origins { out.push_str("null") }
+    else if node.kind == .String { out.push_str(std.json.encode(node.text)) }
+    else { out.push_str(node.text) }
+    if origins {
+        out.push_str(",\"deleted\":{")
+        for i in 0..node.deleted.len() {
+            if i != 0 { out.push_str(",") }
+            out.push_str(std.json.encode(node.deleted_keys[i]))
+            out.push_str(":")
+            emit(doc, node.deleted[i], mut out, true)
+        }
+        out.push_str("}}")
+    }
+}
+
+pub fn json(doc: Document, root: u64, origins: bool) -> str {
+    let out = std.text.Builder.new()
+    emit(doc, root, mut out, origins)
+    out.finish()
+}

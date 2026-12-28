@@ -1,0 +1,40 @@
+namespace config
+
+test "scalar spelling, empty maps, explicit overrides and quoted text" {
+    let doc = Document {}
+    let root = parse(mut doc, "a", "base", "a: !override false\nb: !override 015\nc: !override 'false'\nd: !override null\ne:\nf: [yes, off, 0.25, 0008]\n")?
+    assert json(doc, root, false) == r#"{"a":false,"b":15,"c":"false","d":null,"e":{},"f":["yes","off",0.25,8]}"#
+}
+
+test "octal is contextual, even for aliases and dotted service names" {
+    let doc = Document {}
+    let root = parse(mut doc, "a", "base", "x-mode: &mode 0644\nservices:\n  web.app:\n    configs: [{source: cfg, mode: *mode}]\n")?
+    assert json(doc, root, false) == r#"{"x-mode":644,"services":{"web.app":{"configs":[{"source":"cfg","mode":420}]}}}"#
+}
+
+test "YAML merges use first source and explicit keys win" {
+    let doc = Document {}
+    let root = parse(mut doc, "a", "base", "a: &a {x: 1, y: 1}\nb: &b {x: 2, z: 2}\nc:\n  y: 3\n  <<: *a\n  <<: *b\n")?
+    let .Some(child) = doc.get(root,"c") else { assert false; return }
+    assert json(doc, child, false) == r#"{"x":1,"y":3,"z":2}"#
+}
+
+test "noncanonical spelling and unsupported YAML diagnose the authored input" {
+    for value in ["TRUE", "Null", "~", ".nan", "1e2", "1.", "0xA", "+2", "0o12"] {
+        let doc = Document {}
+        let .Err(e) = try parse(mut doc,"a","local","x: $value") else { assert false; return }
+        assert e.tag == "LandofileParseError" && e.line == 1 && e.column == 4 && e.layer == "local"
+    }
+    for text in ["a: &x 1\nb: &x 2", "  name: bad", "a:\n  hello", "a: b\r", "x: 1\nx: 2", "x: !override", "x: !reset [1]"] {
+        let doc = Document {}
+        let .Err(e) = try parse(mut doc,"a","base",text) else { assert false; return }
+        assert e.tag == "LandofileParseError"
+    }
+}
+
+test "decode accepts parsed assignment lists before any directory fold" {
+    let doc = Document {}
+    let root = parse(mut doc, "a", "canonical", "services:\n  web:\n    image: alpine\n    environment: [X=one, Y=two]\n    labels: [a, b=c]\n")?
+    let result = decode(mut doc, root)?
+    assert json(doc, result, false) == r#"{"services":{"web":{"image":"alpine","environment":{"X":"one","Y":"two"},"labels":{"a":"","b":"c"}}}}"#
+}

@@ -1,0 +1,417 @@
+namespace config
+
+// Schema path and diagnostic path are distinct. A dotted key cannot introduce
+// extra segments into a schema path.
+priv fn policy_child(parent: str, key: str) -> str {
+    match parent {
+        "services" | "events" | "tooling" | "tooling.*.vars" | "configs" | "secrets" => "$parent.*",
+        _ => {
+            if key.contains(".") || key.contains("[") { return "?" }
+            if parent == "" { return key.clone() }
+            "$parent.$key"
+        },
+    }
+}
+
+priv fn assignment_site(site: str) -> bool {
+    match site {
+        "services.*.environment" | "services.*.labels" | "services.*.build.args" |
+        "toolingDefaults.env" | "tooling.*.env" | "tooling.*.cmds[].env" |
+        "tooling.*.vars.*.env" | "events.*[].env" => true,
+        _ => false,
+    }
+}
+
+priv fn assignment_map(mut doc: Document, id: u64, site: str, path: str) -> u64 fails { Diagnostic } {
+    if doc.nodes[id].kind != .Array { return id }
+    let out = blank_like(doc.nodes[id], .Object)
+    let items = doc.nodes[id].children.clone()
+    for i in 0..items.len() {
+        let item = doc.nodes[items[i]]
+        let eq = item.text.find("=") ?? item.text.len()
+        let key = item.text[0..eq]
+        if item.kind != .String || key == "" || key == "__proto__" || (eq == item.text.len() && site != "services.*.labels") {
+            fail issue(item, "$path[$i]", "Invalid assignment.", "Use KEY=value or the map form.")
+        }
+        if key.contains("{{") || key.contains("$${") {
+            fail unsupported(item, "$path[$i]", "Expressions in assignment names")
+        }
+        let value = blank_like(item, .String)
+        if eq < item.text.len() { value.text = item.text[eq+1..item.text.len()].clone() }
+        let name = key.clone()
+        let child = doc.add(move value)
+        put_child(mut out, name, child)
+    }
+    doc.add(move out)
+}
+
+priv fn normalized(mut doc: Document, id: u64, site: str, path: str) -> u64 fails { Diagnostic } {
+    if doc.nodes[id].children.len() == 0 { return id }
+    if site != "" && site != "services" && site != "tooling" && site != "events" &&
+       site != "toolingDefaults" && !site.contains(".") { return id }
+    if assignment_site(site) { return assignment_map(mut doc, id, site, path)? }
+    let out = doc.nodes[id].clone()
+    let changed = false
+    for i in 0..out.children.len() {
+        let child = out.children[i]
+        let next = if out.kind == .Array {
+            normalized(mut doc, child, "$site[]", "$path[$i]")?
+        } else {
+            let key = out.keys[i]
+            let sub = if path == "" { key.clone() } else { "$path.$key" }
+            normalized(mut doc, child, policy_child(site, key), sub)?
+        }
+        if next != child {
+            changed = true
+            out.children[i] = next
+        }
+    }
+    if changed { return doc.add(move out) }
+    id
+}
+
+pub fn normalize_assignments(mut doc: Document, root: u64) -> u64 fails { Diagnostic } {
+    normalized(mut doc, root, "", "")?
+}
+
+// Unchanged subtrees retain the exact authored node and source coordinates.
+priv fn materialized(mut doc: Document, id: u64) -> u64 {
+    if doc.nodes[id].children.len() == 0 && doc.nodes[id].directive == "" { return id }
+    let out = doc.nodes[id].clone()
+    let changed = out.directive != ""
+    out.directive = ""
+    let i: u64 = 0
+    while i < out.children.len() {
+        let child = out.children[i]
+        if doc.nodes[child].directive == "!reset" {
+            if out.kind == .Object {
+                out.deleted_keys.push(out.keys.remove(i) ?? "")
+                out.deleted.push(child)
+            }
+            let _ = out.children.remove(i) ?? 0
+            changed = true
+            continue
+        }
+        let next = materialized(mut doc, child)
+        if next != child {
+            changed = true
+            out.children[i] = next
+        }
+        i += 1
+    }
+    if changed { return doc.add(move out) }
+    id
+}
+
+priv fn merge_object(mut doc: Document, base: u64, overlay: u64, site: str, path: str) -> u64 fails { Diagnostic } {
+    let out = blank_like(doc.nodes[overlay], .Object)
+    let lower = doc.nodes[base].clone()
+    let higher = doc.nodes[overlay].clone()
+    let incoming = Map.new<str, u64>()
+    for i in 0..higher.keys.len() { incoming.insert(higher.keys[i].clone(), i) }
+    for i in 0..lower.deleted.len() {
+        let key = lower.deleted_keys[i]
+        if incoming.get_view(key).is_none() {
+            out.deleted_keys.push(key.clone())
+            out.deleted.push(lower.deleted[i])
+        }
+    }
+    // Visit inherited keys in place, then append new keys in overlay order.
+    // Keeping positions in a map makes this linear even for large mappings.
+    let used = Vec.filled(higher.keys.len(), false)
+    for i in 0..lower.keys.len() {
+        let key = lower.keys[i]
+        let child = lower.children[i]
+        if incoming.get_view(key) is .Some(pos) {
+            used[pos] = true
+            let id = higher.children[pos]
+            if doc.nodes[id].directive == "!reset" { continue }
+            let sub = if path == "" { key.clone() } else { "$path.$key" }
+            child = merge_at(mut doc, child, id, policy_child(site, key), sub)?
+        }
+        out.keys.push(key.clone())
+        out.children.push(child)
+    }
+    for i in 0..higher.keys.len() {
+        let id = higher.children[i]
+        if doc.nodes[id].directive == "!reset" {
+            out.deleted_keys.push(higher.keys[i].clone())
+            out.deleted.push(id)
+        } else if !used[i] {
+            out.keys.push(higher.keys[i].clone())
+            out.children.push(materialized(mut doc, id))
+        }
+    }
+    doc.add(move out)
+}
+
+priv fn merge_at(mut doc: Document, base: u64, overlay: u64, site: str, path: str) -> u64 fails { Diagnostic } {
+    let a = doc.nodes[base].kind
+    let b = doc.nodes[overlay].kind
+    if doc.nodes[overlay].directive != "" || (b == .Array && doc.nodes[overlay].children.len() == 0) ||
+        site == "configs.*" || site == "secrets.*" {
+        return materialized(mut doc, overlay)
+    }
+    if (a == .Object || a == .Array) && (b == .Object || b == .Array) {
+        if assignment_site(site) {
+            let lower = assignment_map(mut doc, base, site, path)?
+            let higher = assignment_map(mut doc, overlay, site, path)?
+            return merge_object(mut doc, lower, higher, site, path)?
+        }
+        if site == "services.*.depends_on" && a != b {
+            return dependencies(mut doc, base, overlay, site, path)?
+        }
+        if a == .Object && b == .Object { return merge_object(mut doc, base, overlay, site, path)? }
+        if a == .Array && b == .Array { return merge_list(mut doc, base, overlay, site, path)? }
+    }
+    materialized(mut doc, overlay)
+}
+
+pub fn merge(mut doc: Document, base: u64, overlay: u64) -> u64 fails { Diagnostic } {
+    merge_at(mut doc, base, overlay, "", "")?
+}
+
+// A short dependency implies service_started only when promoted to a map.
+// An explicit condition inherited from the lower map still wins.
+priv fn dependencies(mut doc: Document, base: u64, overlay: u64, site: str, path: str) -> u64 fails { Diagnostic } {
+    let short_first = doc.nodes[base].kind == .Array
+    let list = if short_first { base } else { overlay }
+    let record = if short_first { overlay } else { base }
+    let out = blank_like(doc.nodes[list], .Object)
+    let items = doc.nodes[list].children.clone()
+    for id in items {
+        let item = doc.nodes[id]
+        if item.kind != .String || item.text == "" { return materialized(mut doc, overlay) }
+        let name = item.text.clone()
+        let spec = blank_like(item, .Object)
+        let condition = blank_like(item, .String)
+        condition.text = "service_started"
+        let inherited = false
+        if !short_first {
+            if doc.get(record, name) is .Some(prev) { inherited = doc.get(prev, "condition").is_some() }
+        }
+        if !inherited { put_child(mut spec, "condition", doc.add(move condition)) }
+        put_child(mut out, name, doc.add(move spec))
+    }
+    let projected = doc.add(move out)
+    if short_first { return merge_object(mut doc, projected, record, site, path)? }
+    merge_object(mut doc, record, projected, site, path)?
+}
+
+priv fn valid_alias(s: str, schedule: bool) -> bool {
+    if s == "" || !std.text.is_ascii_alnum(s.byte(0)) { return false }
+    if schedule && !std.text.is_ascii_alpha(s.byte(0)) { return false }
+    for i in 1..s.len() {
+        let c = s.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != 95 && c != 45 { return false }
+    }
+    true
+}
+
+priv fn entry_key(doc: Document, id: u64, site: str) -> str {
+    let item = doc.nodes[id]
+    match site {
+        "services.*.extensions" | "services.*.depends_on" => {
+            if item.kind == .String { return item.text.clone() }
+            ""
+        },
+        "services.*.schedule" => {
+            let name = field_text(doc, id, "name", "")
+            if valid_alias(name, true) { return move name }
+            ""
+        },
+        "services.*.ports" => field_text(doc, id, "name", ""),
+        "services.*.endpoints" => {
+            if item.kind == .String {
+                let eq = item.text.find("=") ?? 0
+                if valid_alias(item.text[0..eq], false) { return item.text[0..eq].clone() }
+                return ""
+            }
+            field_text(doc, id, "name", "")
+        },
+        "services.*.logs" => {
+            if doc.get(id, "id") is .Some(log_id) {
+                if doc.nodes[log_id].kind != .Null { return field_text(doc, id, "id", "") }
+            }
+            let file = field_text(doc, id, "path", "")
+            let end = file.len()
+            while end > 0 && file.byte(end-1) == 47 { end -= 1 }
+            let start = end
+            while start > 0 && file.byte(start-1) != 47 { start -= 1 }
+            file[start..end].clone()
+        },
+        "services.*.routes[].filters" => {
+            let field = if doc.get(id, "name").is_some() { "name" } else { "kind" }
+            let text = field_text(doc, id, field, "")
+            if text == "" { return "" }
+            "$field:$text"
+        },
+        _ => "",
+    }
+}
+
+priv fn merge_list(mut doc: Document, base: u64, overlay: u64, site: str, path: str) -> u64 fails { Diagnostic } {
+    if site == "services.*.routes" { return merge_routes(mut doc, base, overlay, path)? }
+    let duplicate = site == "services.*.ports" || site == "services.*.logs" || site == "services.*.schedule"
+    let endpoint = site == "services.*.endpoints"
+    let by_kind = endpoint || site == "services.*.routes[].filters"
+    let out = blank_like(doc.nodes[overlay], .Array)
+    out.children = doc.nodes[base].children.clone()
+    let keys = Vec.new<str>()
+    for id in out.children {
+        let key = entry_key(doc, id, site)
+        if key == "" || (endpoint && keys.contains(key)) { return materialized(mut doc, overlay) }
+        keys.push(move key)
+    }
+    let higher = doc.nodes[overlay].children.clone()
+    let incoming = Vec.new<str>()
+    for id in higher {
+        let key = entry_key(doc, id, site)
+        if key == "" || (endpoint && incoming.contains(key)) { return materialized(mut doc, overlay) }
+        incoming.push(move key)
+    }
+    for i in 0..higher.len() {
+        let key = incoming[i]
+        let id = higher[i]
+        let at = keys.index_of(key) ?? keys.len()
+        if at == keys.len() {
+            if !duplicate { keys.push(key.clone()) }
+            out.children.push(materialized(mut doc, id))
+            continue
+        }
+        if duplicate { keys[at] = "" }
+        let prev = out.children[at]
+        let a = field_text(doc, prev, "kind", "")
+        let b = field_text(doc, id, "kind", "")
+        if by_kind && a != "" && b != "" && a != b {
+            out.children[at] = materialized(mut doc, id)
+        } else {
+            out.children[at] = merge_at(mut doc, prev, id, "$site[]", "$path[$at]")?
+        }
+    }
+    doc.add(move out)
+}
+
+// The atomic route key omits the endpoint. Preserve authored shorthand and
+// "both" until a match requires a sparse mapping or an independent scheme.
+priv struct RoutePart {
+    key: str,
+    original: u64,
+    object: u64,
+    group: u64,
+    matched: bool = false,
+}
+
+priv fn host_pattern(s: str) -> bool {
+    if s == "" || s.len() > 253 { return false }
+    let count: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == 46 {
+            if count == 0 || s.byte(i-1) == 45 { return false }
+            count = 0
+            continue
+        }
+        if !std.text.is_ascii_alnum(c) && c != 42 && !(c == 45 && count > 0) { return false }
+        count += 1
+        if count > 63 { return false }
+    }
+    count > 0 && !s.ends_with("-")
+}
+
+priv fn route_object(mut doc: Document, id: u64) -> u64 {
+    if doc.nodes[id].kind != .String { return id }
+    let raw = doc.nodes[id].text.clone()
+    if raw.contains("?") || raw.contains("#") || raw.contains("://") { return id }
+    for i in 0..raw.len() {
+        if std.text.is_ascii_space(raw.byte(i)) { return id }
+    }
+    let slash = raw.find("/") ?? raw.len()
+    let colon = raw[0..slash].find(":") ?? slash
+    let host = raw[0..colon]
+    if !host_pattern(host) { return id }
+    let out = blank_like(doc.nodes[id], .Object)
+    put_child(mut out, "hostname", atom(mut doc, id, .String, host))
+    if colon < slash {
+        let text = raw[colon+1..slash]
+        for i in 0..text.len() {
+            if !std.text.is_ascii_digit(text.byte(i)) { return id }
+        }
+        let port = std.text.parse_u64(text) ?? 0
+        if port == 0 || port > 65535 { return id }
+        put_child(mut out, "endpoint", atom(mut doc, id, .Number, "$port"))
+    }
+    if slash < raw.len() {
+        put_child(mut out, "pathPrefix", atom(mut doc, id, .String, raw[slash..raw.len()]))
+    }
+    doc.add(move out)
+}
+
+priv fn route_parts(mut doc: Document, list: u64, path: str) -> Option<Vec<RoutePart>> fails { Diagnostic } {
+    let parts = Vec.new<RoutePart>()
+    let children = doc.nodes[list].children.clone()
+    for i in 0..children.len() {
+        let id = children[i]
+        let object = route_object(mut doc, id)
+        let host = field_text(doc, object, "hostname", "")
+        let prefix = field_text(doc, object, "pathPrefix", "/")
+        let scheme = field_text(doc, object, "scheme", "https")
+        for text in [doc.nodes[id].text.clone(), host.clone(), prefix.clone()] {
+            if text.contains("{{") || text.contains("$${") {
+                fail unsupported(doc.nodes[id], "$path[$i]", "Templates in route identities")
+            }
+        }
+        if !host_pattern(host) || !prefix.starts_with("/") { return .None }
+        let suffix = "${std.text.ascii_lower_str(host)}$prefix"
+        if scheme == "both" {
+            let .Some(source) = doc.get(object, "scheme") else { return .None }
+            for protocol in ["http", "https"] {
+                let entry = doc.nodes[object].clone()
+                put_child(mut entry, "scheme", atom(mut doc, source, .String, protocol))
+                let part = doc.add(move entry)
+                parts.push(RoutePart { key: "$protocol:$suffix", original: part, object: part, group: i })
+            }
+        } else {
+            if scheme != "http" && scheme != "https" { return .None }
+            parts.push(RoutePart { key: "$scheme:$suffix", original: id, object, group: i })
+        }
+    }
+    .Some(move parts)
+}
+
+priv fn merge_routes(mut doc: Document, base: u64, overlay: u64, path: str) -> u64 fails { Diagnostic } {
+    let .Some(lower) = route_parts(mut doc, base, path)? else { return materialized(mut doc, overlay) }
+    let .Some(higher) = route_parts(mut doc, overlay, path)? else { return materialized(mut doc, overlay) }
+    let out = blank_like(doc.nodes[overlay], .Array)
+    let touched = Vec.filled(doc.nodes[base].children.len(), false)
+    let consumed = Vec.filled(doc.nodes[overlay].children.len(), false)
+    for part in mut lower {
+        for next in mut higher {
+            if next.matched || next.key != part.key { continue }
+            next.matched = true
+            touched[part.group] = true
+            consumed[next.group] = true
+            part.original = merge_at(mut doc, part.object, next.object, "services.*.routes[]", "$path[${part.group}]")?
+            break
+        }
+    }
+    for i in 0..lower.len() {
+        let part = lower[i]
+        if touched[part.group] {
+            out.children.push(part.original)
+        } else if i == 0 || lower[i-1].group != part.group {
+            out.children.push(doc.nodes[base].children[part.group])
+        }
+    }
+    for i in 0..higher.len() {
+        let part = higher[i]
+        if part.matched { continue }
+        if consumed[part.group] {
+            out.children.push(materialized(mut doc, part.original))
+        } else if i == 0 || higher[i-1].group != part.group {
+            let id = doc.nodes[overlay].children[part.group]
+            out.children.push(materialized(mut doc, id))
+        }
+    }
+    doc.add(move out)
+}

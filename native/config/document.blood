@@ -1,0 +1,93 @@
+namespace config
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Object, Array, String, Number, Bool, Null }
+
+// Child ids keep source locations attached to the winning values across folds.
+pub struct Node {
+    pub kind: Kind,
+    pub text: str = "",
+    pub keys: Vec<str> = Vec.new<str>(),
+    pub children: Vec<u64> = Vec.new<u64>(),
+    pub deleted_keys: Vec<str> = Vec.new<str>(),
+    pub deleted: Vec<u64> = Vec.new<u64>(),
+    pub file: str,
+    pub layer: str,
+    pub line: u64,
+    pub column: u64,
+    pub directive: str = "",
+}
+
+pub struct Document {
+    pub nodes: Vec<Node> = Vec.new<Node>(),
+}
+
+pub fn Document.add(mut doc: Document, move node: Node) -> u64 {
+    let id = doc.nodes.len()
+    doc.nodes.push(move node)
+    id
+}
+
+pub fn Document.get(doc: Document, id: u64, key: str) -> Option<u64> {
+    let node = doc.nodes[id]
+    for i in 0..node.keys.len() {
+        if node.keys[i] == key { return .Some(node.children[i]) }
+    }
+    .None
+}
+
+@derive(Show, std.Json)
+pub struct Diagnostic {
+    pub tag: str,
+    pub file: str,
+    pub layer: str,
+    pub line: u64,
+    pub column: u64,
+    pub path: str,
+    pub message: str,
+    pub remediation: str,
+}
+
+priv fn diagnostic(tag: str, node: Node, path: str, message: str, remedy: str) -> Diagnostic {
+    Diagnostic {
+        tag: tag.clone(), file: node.file.clone(), layer: node.layer.clone(),
+        line: node.line, column: node.column, path: path.clone(),
+        message: message.clone(), remediation: remedy.clone(),
+    }
+}
+
+fn issue(node: Node, path: str, message: str, remedy: str) -> Diagnostic {
+    diagnostic("LandofileValidationError", node, path, message, remedy)
+}
+
+fn unsupported(node: Node, path: str, message: str) -> Diagnostic {
+    diagnostic("Unsupported", node, path, message, "Use the TypeScript implementation for this feature.")
+}
+
+priv fn blank_like(source: Node, kind: Kind) -> Node {
+    Node { kind, file: source.file.clone(), layer: source.layer.clone(), line: source.line, column: source.column }
+}
+
+priv fn put_child(mut out: Node, key: str, id: u64) {
+    let at = out.keys.index_of(key) ?? out.keys.len()
+    if at < out.keys.len() {
+        out.children[at] = id
+    } else {
+        out.keys.push(key.clone())
+        out.children.push(id)
+    }
+}
+
+priv fn field_text(doc: Document, id: u64, key: str, fallback: str) -> str {
+    if doc.get(id, key) is .Some(child) {
+        if doc.nodes[child].kind != .String { return "" }
+        return doc.nodes[child].text.clone()
+    }
+    fallback.clone()
+}
+
+priv fn atom(mut doc: Document, origin: u64, kind: Kind, text: str) -> u64 {
+    let child = blank_like(doc.nodes[origin], kind)
+    child.text = text.clone()
+    doc.add(move child)
+}

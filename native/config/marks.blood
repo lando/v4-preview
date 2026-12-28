@@ -1,0 +1,272 @@
+namespace config
+
+@derive(Copy, Eq, Show)
+pub struct Mark {
+    pub line: u64 = 1,
+    pub column: u64 = 1,
+}
+
+// yaml.Doc exposes preorder ids and decoded scalars but no source offsets.
+// Follow its structure with one forward cursor. Columns count UTF-16 units
+// like the SDK, even though Blood addresses strings by byte.
+priv struct SourceCursor {
+    text: view str,
+    file: str,
+    layer: str,
+    pos: u64 = 0,
+    here: Mark = Mark {},
+    locations: Vec<Mark> = Vec.new<Mark>(),
+}
+
+priv fn SourceCursor.peek(c: SourceCursor) -> u8 {
+    if c.pos < c.text.len() { c.text.byte(c.pos) } else { 0 }
+}
+
+priv fn SourceCursor.step(mut c: SourceCursor) {
+    let b = c.peek()
+    if b == 0 { return }
+    c.pos += 1
+    if b == '\n' {
+        c.here.line += 1
+        c.here.column = 1
+    } else if b >= 240 { c.here.column += 2 }
+    else if b < 128 || b >= 192 { c.here.column += 1 }
+}
+
+priv fn SourceCursor.problem(c: SourceCursor, at: Mark, message: str, remedy: str) -> Diagnostic {
+    Diagnostic {
+        tag: "LandofileParseError", file: c.file.clone(), layer: c.layer.clone(),
+        line: at.line, column: at.column, path: "",
+        message: message.clone(), remediation: remedy.clone(),
+    }
+}
+
+priv fn SourceCursor.malformed(c: SourceCursor) -> Diagnostic {
+    let n = c.here.line
+    let file = c.file
+    c.problem(c.here, "Malformed YAML at line $n", "Correct the YAML syntax in $file at line $n.")
+}
+
+priv fn SourceCursor.rest_of_line(mut c: SourceCursor) {
+    while c.peek() != 0 && c.peek() != '\n' { c.step() }
+    c.step()
+}
+
+priv fn SourceCursor.spaces(mut c: SourceCursor) {
+    while c.peek() == ' ' || c.peek() == '\t' { c.step() }
+}
+
+priv fn SourceCursor.skip(mut c: SourceCursor) {
+    loop {
+        c.spaces()
+        if c.peek() == '#' { c.rest_of_line() }
+        else if c.peek() == '\r' || c.peek() == '\n' { c.step() }
+        else { break }
+    }
+}
+
+priv fn SourceCursor.reference(mut c: SourceCursor) {
+    c.step()
+    while c.peek() > 32 {
+        let b = c.peek()
+        if b == ',' || b == '[' || b == ']' || b == '{' || b == '}' { break }
+        c.step()
+    }
+}
+
+priv fn SourceCursor.quoted(mut c: SourceCursor) fails { Diagnostic } {
+    let quote = c.peek()
+    let start = c.here
+    c.step()
+    while c.peek() != 0 && c.peek() != '\n' {
+        let b = c.peek()
+        c.step()
+        if b == quote {
+            if quote != '\'' || c.peek() != quote { return }
+            c.step()
+        } else if b == '\\' && quote == '"' && c.peek() != '\n' { c.step() }
+    }
+    let n = start.line
+    let file = c.file
+    fail c.problem(start, "Malformed YAML quoted scalar.", "Correct the YAML syntax in $file at line $n.")
+}
+
+priv fn SourceCursor.block(mut c: SourceCursor, column: u64) fails { Diagnostic } {
+    let start = c.here
+    c.step()
+    if c.peek() == '-' || c.peek() == '+' { c.step() }
+    if c.peek() >= '0' && c.peek() <= '9' {
+        fail c.problem(start, "Block scalar indentation indicators are not supported in Landofiles.",
+            "Remove the indentation digit from the block scalar header.")
+    }
+    c.rest_of_line()
+    while c.peek() != 0 {
+        while c.peek() == ' ' { c.step() }
+        if c.peek() != '\n' && c.peek() != '\r' && c.here.column <= column { break }
+        c.rest_of_line()
+    }
+}
+
+priv fn plain_key(s: str) -> bool {
+    if s == "<<" { return true }
+    if s.starts_with(":") || s.ends_with(":") || s.contains("::") { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') { continue }
+        if b != '_' && b != '.' && b != '@' && b != '/' && b != '-' && b != ':' { return false }
+    }
+    !s.is_empty()
+}
+
+priv fn SourceCursor.scalar(mut c: SourceCursor, tree: yaml.Doc, id: yaml.NodeId, column: u64, key: bool) fails { Diagnostic } {
+    match tree.scalar_style(id) {
+        .Single | .Double => c.quoted()?,
+        .Literal | .Folded => c.block(column)?,
+        .Plain => {
+            let s = tree.as_str(id) ?? ""
+            if key && !plain_key(s) { fail c.malformed() }
+            for i in 0..s.len() {
+                if c.peek() != s.byte(i) { fail c.malformed() }
+                c.step()
+            }
+        },
+    }
+}
+
+priv fn SourceCursor.collection(mut c: SourceCursor, tree: yaml.Doc, id: yaml.NodeId) fails { Diagnostic } {
+    let flow = tree.is_flow(id)
+    let mapping = tree.kind(id) == .Map
+    let start = c.here
+    if flow {
+        let opener: u8 = if mapping { '{' } else { '[' }
+        if c.peek() != opener { fail c.malformed() }
+        c.step()
+    }
+    let cur = tree.first_child(id)
+    while cur is .Some(child) {
+        c.skip()
+        let entry = c.here
+        let value = child
+        if mapping {
+            if tree.kind(child) != .Scalar || tree.tag(child).is_some() || tree.anchor(child).is_some() { fail c.malformed() }
+            c.locations.push(entry)
+            c.scalar(tree, child, entry.column, true)?
+            if flow { c.spaces() }
+            if c.peek() != ':' { fail c.malformed() }
+            c.step()
+            let .Some(v) = tree.next_child(id, child) else { fail c.malformed() }
+            value = v
+        } else if !flow {
+            if c.peek() != '-' { fail c.malformed() }
+            c.step()
+            c.spaces()
+            if c.peek() == 0 || c.peek() == '\n' || c.peek() == '\r' || c.peek() == '#' {
+                let line = entry.line
+                fail c.problem(entry, "A list item needs its value on the - line at line $line",
+                    "Write the item's first key or its value after the -.")
+            }
+            if tree.kind(child) == .Seq && !tree.is_flow(child) && c.peek() == '-' {
+                fail c.problem(c.here, "Nested block sequences are not supported in Landofiles.",
+                    "Use a flow list for the nested sequence or quote the whole value to read it as a string.")
+            }
+        }
+        c.value(tree, value, entry.column, flow)?
+        cur = tree.next_child(id, value)
+        if flow {
+            c.skip()
+            if c.peek() == ',' { c.step() }
+        }
+    }
+    if flow {
+        c.skip()
+        if start.line != c.here.line {
+            let kind = if mapping { "mapping" } else { "list" }
+            fail c.problem(start, "Unclosed inline $kind.",
+                "Close the $kind on the line it starts on and quote any value that contains #, or write it as an indented block.")
+        }
+        let closer: u8 = if mapping { '}' } else { ']' }
+        if c.peek() != closer { fail c.malformed() }
+        c.step()
+    }
+}
+
+priv fn SourceCursor.value(mut c: SourceCursor, tree: yaml.Doc, id: yaml.NodeId, column: u64, flow: bool) fails { Diagnostic } {
+    let empty = tree.kind(id) == .Scalar && tree.scalar_style(id) == .Plain && tree.as_bytes(id).len == 0
+    if empty && !tree.anchor(id).is_some() && !tree.tag(id).is_some() {
+        if flow {
+            c.spaces()
+            fail c.problem(c.here, "Missing value in an inline mapping.",
+                "Write each entry as key: value with a space after the colon, and null for an empty value.")
+        }
+        c.locations.push(c.here)
+        return
+    }
+    let source_line = c.here.line
+    c.skip()
+    if !flow && c.here.line > source_line {
+        if tree.kind(id) == .Seq && !tree.is_flow(id) && c.here.column <= column {
+            let line = c.here.line
+            let file = c.file
+            fail c.problem(c.here, "Malformed YAML indentation at line $line", "Correct the YAML syntax in $file at line $line.")
+        }
+        if c.peek() == '&' || tree.kind(id) == .Scalar { fail c.malformed() }
+    }
+    c.locations.push(c.here)
+    while c.peek() == '&' || c.peek() == '!' {
+        if c.peek() == '!' {
+            let start = c.pos
+            let at = c.here
+            c.reference()
+            let tag = c.text[start..c.pos]
+            if flow || (tag != "!override" && tag != "!reset") {
+                fail c.problem(at, "YAML tags are supported only as !override or !reset on the values of block mapping keys.",
+                    "Write the mapping as an indented block and tag the key's value, or !override the containing value.")
+            }
+        } else { c.reference() }
+        if empty { return }
+        c.skip()
+    }
+    match tree.kind(id) {
+        .Map | .Seq => c.collection(tree, id)?,
+        .Scalar => c.scalar(tree, id, column, false)?,
+        .Alias => c.reference(),
+        .Doc => fail c.malformed(),
+    }
+}
+
+pub fn marks(tree: yaml.Doc, content: str, file: str, layer: str) -> Vec<Mark> fails { Diagnostic } {
+    let c = SourceCursor { text: content, file: file.clone(), layer: layer.clone() }
+    if content.len() >= 3 && content.byte(0) == 239 && content.byte(1) == 187 && content.byte(2) == 191 { c.pos = 3 }
+    c.skip()
+    if c.here.column != 1 && c.peek() != 0 {
+        let line = c.here.line
+        fail c.problem(c.here, "Malformed YAML indentation at line $line", "Correct the YAML syntax in $file at line $line.")
+    }
+    if tree.doc_count() > 0 {
+        c.locations.push(c.here)
+        if tree.root_id() is .Some(root) { c.value(tree, root, 1, false)? }
+    }
+    c.skip()
+    if c.peek() != 0 || c.locations.len() != tree.node_count() { fail c.malformed() }
+    move c.locations
+}
+
+fn check_lines(content: str, node: Node) fails { Diagnostic } {
+    if content.is_empty() { return }
+    let c = SourceCursor { text: content, file: node.file.clone(), layer: node.layer.clone() }
+    while c.pos < content.len() {
+        let b = c.peek()
+        if b == 0 { fail c.malformed() }
+        let code = ""
+        if b == '\r' && (c.pos+1 == content.len() || content.byte(c.pos+1) != '\n') { code = "U+000D" }
+        if b == 226 && c.pos+2 < content.len() && content.byte(c.pos+1) == 128 {
+            if content.byte(c.pos+2) == 168 { code = "U+2028" }
+            if content.byte(c.pos+2) == 169 { code = "U+2029" }
+        }
+        if code != "" {
+            fail c.problem(c.here, "Unsupported line break character $code at line ${c.here.line}, column ${c.here.column}",
+                "Save the file with LF or CRLF line endings.")
+        }
+        c.step()
+    }
+}

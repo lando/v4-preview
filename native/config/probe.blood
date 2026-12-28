@@ -1,0 +1,174 @@
+namespace config
+
+priv fn bad_duration(node: Node) -> Diagnostic {
+    issue(node, "", "Landofile service Compose duration is invalid; expected one or more decimal-unit groups such as \"30s\", \"1m30s\", or \"1h2m3s\" (units: ns, us, µs, μs, ms, s, m, h), or bare \"0\".",
+        "Write a duration such as 30s or 1m30s.")
+}
+
+priv fn seconds(node: Node) -> f64 fails { Diagnostic } {
+    let s = node.text
+    if node.kind != .String { fail bad_duration(node) }
+    if s == "0" || s == "+0" { return 0.0 }
+    let pos: u64 = if s.starts_with("+") { 1 } else { 0 }
+    if pos >= s.len() { fail bad_duration(node) }
+    let total: f64 = 0.0
+    while pos < s.len() {
+        let start = pos
+        while pos < s.len() && std.text.is_ascii_digit(s.byte(pos)) { pos += 1 }
+        if pos == start { fail bad_duration(node) }
+        if pos < s.len() && s.byte(pos) == '.' {
+            pos += 1
+            let decimal = pos
+            while pos < s.len() && std.text.is_ascii_digit(s.byte(pos)) { pos += 1 }
+            if decimal == pos { fail bad_duration(node) }
+        }
+        let n = std.num.parse_f64(s[start..pos]) ?? -1.0
+        if n < 0.0 { fail bad_duration(node) }
+        let unit = pos
+        while pos < s.len() && !std.text.is_ascii_digit(s.byte(pos)) { pos += 1 }
+        total += match s[unit..pos] {
+            "ns" => n / 1000000000.0,
+            "us" | "µs" | "μs" => n / 1000000.0,
+            "ms" => n / 1000.0,
+            "s" => n,
+            "m" => n * 60.0,
+            "h" => n * 3600.0,
+            _ => fail bad_duration(node),
+        }
+    }
+    if !total.is_finite() { fail bad_duration(node) }
+    total
+}
+
+pub fn duration(mut doc: Document, id: u64) -> u64 fails { Diagnostic } {
+    if doc.nodes[id].kind == .Number { return id }
+    let value = seconds(doc.nodes[id])?
+    if value > 9007199254740991.0 { fail bad_duration(doc.nodes[id]) }
+    atom(mut doc, id, .Number, std.json.encode(value))
+}
+
+priv fn check_command(doc: Document, id: u64) fails { Diagnostic } {
+    let node = doc.nodes[id]
+    if node.kind == .String && !node.text.trim_view().is_empty() { return }
+    if node.kind == .Array && node.children.len() > 0 {
+        for child in node.children {
+            if doc.nodes[child].kind != .String {
+                fail issue(doc.nodes[child], "command", "Invalid command argument.", "Use a list of strings.")
+            }
+        }
+        if !doc.nodes[node.children[0]].text.trim_view().is_empty() { return }
+    }
+    fail issue(node, "command", "Healthcheck command must not be empty; use healthcheck: false to disable the probe.",
+        "Use a nonempty command or false.")
+}
+
+priv fn test_command(mut doc: Document, id: u64) -> Option<u64> fails { Diagnostic } {
+    let input = doc.nodes[id]
+    if input.kind == .String { return .Some(id) }
+    let count = input.children.len()
+    let remedy = "Use CMD, CMD-SHELL or NONE."
+    if input.kind != .Array || count == 0 {
+        fail issue(input, "test", "Landofile service healthcheck.test must use a non-empty array beginning with \"CMD\", \"CMD-SHELL\", or \"NONE\".", remedy)
+    }
+    match doc.nodes[input.children[0]].text {
+        "NONE" => {
+            if count != 1 { fail issue(input, "test", "Landofile service healthcheck.test marker \"NONE\" must be the only array entry.", remedy) }
+            .None
+        },
+        "CMD-SHELL" => {
+            if count != 2 { fail issue(input, "test", "Landofile service healthcheck.test marker \"CMD-SHELL\" requires exactly one command string.", remedy) }
+            .Some(input.children[1])
+        },
+        "CMD" => {
+            if count < 2 { fail issue(input, "test", "Landofile service healthcheck.test marker \"CMD\" requires at least one argv entry.", remedy) }
+            let argv = input.clone()
+            argv.children.drop_front(1)
+            .Some(doc.add(move argv))
+        },
+        _ => fail issue(input, "test", "Landofile service healthcheck.test marker is unsupported; expected \"CMD\", \"CMD-SHELL\", or \"NONE\".", remedy),
+    }
+}
+
+priv fn retries_number(mut doc: Document, id: u64) -> u64 fails { Diagnostic } {
+    let node = doc.nodes[id]
+    let ok = node.kind == .Number || node.kind == .String
+    for i in 0..node.text.len() {
+        if !std.text.is_ascii_digit(node.text.byte(i)) { ok = false }
+    }
+    let count = std.text.parse_u64(node.text) ?? std.u64.MAX
+    if !ok || count > 9007199254740991 {
+        fail issue(node, "retries", "Landofile service healthcheck.retries must be a non-negative decimal integer.",
+            "Use a non-negative integer.")
+    }
+    atom(mut doc, id, .Number, "$count")
+}
+
+pub fn probe(mut doc: Document, id: u64) -> u64 fails { Diagnostic } {
+    let node = doc.nodes[id].clone()
+    if node.kind == .Bool && node.text == "false" { return id }
+    let out = blank_like(node, .Object)
+    if node.kind != .Object {
+        check_command(doc, id)?
+        put_child(mut out, "kind", atom(mut doc, id, .String, "command"))
+        put_child(mut out, "command", id)
+        return doc.add(move out)
+    }
+
+    // Lando fields select the whole probe dialect, including timing fields.
+    let lando = false
+    for key in ["kind", "command", "url", "port", "intervalSeconds", "timeoutSeconds", "startPeriodSeconds", "startIntervalSeconds"] {
+        if node.keys.contains(key) { lando = true }
+    }
+    let disabled = field_text(doc, id, "kind", "") == "none"
+    let command = doc.get(id, "command")
+    if !lando || disabled {
+        if doc.get(id, "disable") is .Some(flag) {
+            let value = std.text.ascii_lower_str(doc.nodes[flag].text.trim())
+            if value != "true" && value != "false" {
+                fail issue(doc.nodes[flag], "disable", "Landofile service healthcheck.disable must be a boolean or the string \"true\" or \"false\".", "Use true or false.")
+            }
+            if value == "true" { disabled = true }
+        }
+        if doc.get(id, "test") is .Some(test_id) {
+            let parsed = test_command(mut doc, test_id)?
+            if parsed.is_none() { disabled = true }
+            if command.is_none() { command = move parsed }
+        }
+    }
+    if command is .Some(cmd) { check_command(doc, cmd)? }
+    if !disabled {
+        if doc.get(id, "kind") is .Some(kind) { put_child(mut out, "kind", kind) }
+        else if command is .Some(cmd) { put_child(mut out, "kind", atom(mut doc, cmd, .String, "command")) }
+        if command is .Some(cmd) { put_child(mut out, "command", cmd) }
+        for key in ["url", "port"] {
+            if doc.get(id, key) is .Some(child) { put_child(mut out, key, child) }
+        }
+    }
+    for key in ["target", "user", "retries", "startIntervalSeconds", "start_interval"] {
+        if doc.get(id, key) is .Some(child) {
+            if key == "start_interval" { let _ = seconds(doc.nodes[child])? }
+            let value = if key == "retries" { retries_number(mut doc, child)? } else { child }
+            put_child(mut out, key, value)
+        }
+    }
+    for key in ["interval", "timeout", "start_period"] {
+        let field = if key == "start_period" { "startPeriodSeconds" } else { "${key}Seconds" }
+        if lando {
+            if doc.get(id, field) is .Some(child) { put_child(mut out, field, child) }
+        }
+        if !lando || disabled {
+            if doc.get(id, key) is .Some(child) {
+                let value = seconds(doc.nodes[child])?
+                if key == "timeout" && value <= 0.0 {
+                    fail issue(doc.nodes[child], key, "Probe timeout must be greater than zero.", "Use a positive duration.")
+                }
+                if !lando { put_child(mut out, field, atom(mut doc, child, .Number, std.json.encode(value))) }
+            }
+        }
+    }
+    if disabled {
+        if out.keys.len() == 0 { return atom(mut doc, id, .Bool, "false") }
+        put_child(mut out, "kind", atom(mut doc, id, .String, "none"))
+    }
+    doc.add(move out)
+}

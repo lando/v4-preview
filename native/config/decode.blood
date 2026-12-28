@@ -1,0 +1,185 @@
+namespace config
+
+priv fn wrap(mut doc: Document, id: u64, key: str) -> u64 {
+    let node = blank_like(doc.nodes[id], .Object)
+    put_child(mut node, key, id)
+    doc.add(move node)
+}
+
+priv fn scalar_map(mut doc: Document, id: u64, hosts: bool) -> u64 fails { Diagnostic } {
+    let input = doc.nodes[id].clone()
+    let field = if hosts { "extra_hosts" } else { "sysctls" }
+    let reserved = "The key __proto__ is reserved. Choose another key."
+    if input.kind == .Object {
+        if input.keys.contains("__proto__") { fail issue(input, field, reserved, "Rename the key.") }
+        return id
+    }
+    let out = blank_like(input, .Object)
+    for item in input.children {
+        let text = doc.nodes[item].text.clone()
+        let sep = text.find("=") ?? text.len()
+        let colon = text.find(":") ?? text.len()
+        if hosts && colon < sep { sep = colon }
+        if sep == 0 || sep+1 >= text.len() {
+            fail issue(doc.nodes[item], field, "Invalid mapping entry.", if hosts { "Use HOST=IP or HOST:IP." } else { "Use KEY=value." })
+        }
+        let name = text[0..sep].clone()
+        if name == "__proto__" { fail issue(doc.nodes[item],field,reserved,"Rename the key.") }
+        let value = atom(mut doc,item,.String,text[sep+1..text.len()])
+        let i = out.keys.index_of(name) ?? out.keys.len()
+        if hosts && i < out.keys.len() {
+            let prior = out.children[i]
+            if doc.nodes[prior].kind != .Array {
+                let addresses = blank_like(doc.nodes[prior],.Array)
+                addresses.children.push(prior)
+                out.children[i] = doc.add(move addresses)
+            }
+            doc.nodes[out.children[i]].children.push(value)
+        } else { put_child(mut out,name,value) }
+    }
+    doc.add(move out)
+}
+
+priv fn service_list(mut doc: Document, id: u64, field: str) -> u64 fails { Diagnostic } {
+    let input = doc.nodes[id].clone()
+    let out = blank_like(input, if field == "networks" { .Object } else { .Array })
+    for i in 0..input.children.len() {
+        let item = input.children[i]
+        let node = doc.nodes[item].clone()
+        if field == "depends_on" {
+            if input.kind == .Array { out.children.push(wrap(mut doc, item, "service")) }
+            else {
+                let entry = move node
+                put_child(mut entry, "service", atom(mut doc, item, .String, input.keys[i]))
+                out.children.push(doc.add(move entry))
+            }
+        } else if field == "networks" {
+            let name = if input.kind == .Array { node.text } else { input.keys[i] }
+            let value = if node.kind == .Object { item } else { doc.add(blank_like(node, .Object)) }
+            put_child(mut out, name, value)
+        } else if field == "ports" || field == "endpoints" || field == "volumes" {
+            out.children.push(compose_entry(mut doc, item, field)?)
+        } else if field == "logs" {
+            let entry = move node
+            if doc.get(item,"id").is_none() {
+                if doc.get(item,"path") is .Some(path) {
+                    let parts = doc.nodes[path].text.split("/")
+                    put_child(mut entry, "id", atom(mut doc, path, .String, parts[parts.len()-1]))
+                }
+            }
+            if doc.get(item,"stream").is_none() { put_child(mut entry, "stream", atom(mut doc, item, .String, "stderr")) }
+            if doc.get(item,"timestamps").is_none() { put_child(mut entry, "timestamps", atom(mut doc, item, .Bool, "false")) }
+            put_child(mut entry, "required", atom(mut doc, item, .Bool, "false"))
+            put_child(mut entry, "strategy", atom(mut doc, item, .String, "follow"))
+            out.children.push(doc.add(move entry))
+        } else if node.kind == .String { out.children.push(wrap(mut doc, item, "source")) }
+        else { out.children.push(item) }
+    }
+    doc.add(move out)
+}
+
+priv fn strings(mut doc: Document, id: u64) -> u64 {
+    let out = doc.nodes[id].clone()
+    out.kind = .Object
+    for i in 0..out.children.len() {
+        let item = out.children[i]
+        let value = doc.nodes[item]
+        if value.kind == .Number || value.kind == .Bool || value.kind == .Null {
+            let text = if value.kind == .Null { "" } else { value.text.clone() }
+            out.children[i] = atom(mut doc, item, .String, text)
+        }
+    }
+    doc.add(move out)
+}
+
+priv fn env_files(mut doc: Document, id: u64) -> u64 {
+    if doc.nodes[id].kind != .String { return id }
+    let out = blank_like(doc.nodes[id], .Array)
+    out.children.push(id)
+    doc.add(move out)
+}
+
+priv fn build_block(mut doc: Document, id: u64) -> u64 fails { Diagnostic } {
+    if doc.nodes[id].kind == .String { return wrap(mut doc, id, "context") }
+    let out = doc.nodes[id].clone()
+    let compose = false
+    for i in 0..out.keys.len() {
+        match out.keys[i] {
+            "dockerfile_inline" => { out.keys[i] = "dockerfileInline"; compose = true },
+            "dockerfile" | "target" | "args" => { compose = true },
+            "secrets" => { out.children[i] = service_list(mut doc, out.children[i], "secrets")? },
+            _ => {},
+        }
+    }
+    if compose && doc.get(id,"context").is_none() { put_child(mut out, "context", atom(mut doc, id, .String, ".")) }
+    doc.add(move out)
+}
+
+priv fn service(mut doc: Document, id: u64) -> u64 fails { Diagnostic } {
+    let out = doc.nodes[id].clone()
+    for i in 0..out.keys.len() {
+        let child = out.children[i]
+        let field = out.keys[i]
+        out.children[i] = match field {
+            "sysctls" | "extra_hosts" => scalar_map(mut doc, child, field == "extra_hosts")?,
+            "init" if doc.nodes[child].kind == .String => {
+                let text = doc.nodes[child].text.lower()
+                let enabled = text == "true" || text == "on" || text == "1" || text == "yes"
+                atom(mut doc,child,.Bool,if enabled { "true" } else { "false" })
+            },
+            "depends_on" | "networks" | "configs" | "secrets" | "logs" |
+            "ports" | "endpoints" | "volumes" => service_list(mut doc, child, field)?,
+            "environment" | "labels" => strings(mut doc, child),
+            "env_file" => env_files(mut doc, child),
+            "appMount" if doc.nodes[child].kind == .String => wrap(mut doc, child, "target"),
+            "build" => build_block(mut doc, child)?,
+            "readiness" | "healthcheck" => probe(mut doc, child)?,
+            "stop_grace_period" if doc.nodes[child].kind == .String => duration(mut doc, child)?,
+            "dotenv" => {
+                if doc.get(child,"values") is .Some(values) {
+                    let data = doc.nodes[child].clone()
+                    put_child(mut data, "values", strings(mut doc, values))
+                    doc.add(move data)
+                } else { child }
+            },
+            "shm_size" => {
+                let bytes = memory_bytes(mut doc, child)?
+                if doc.nodes[bytes].text == "0" { fail issue(doc.nodes[child],field,"Invalid shared memory size.","Specify a positive size.") }
+                bytes
+            },
+            "deploy" => deploy(mut doc, child)?,
+            _ => child,
+        }
+    }
+    doc.add(move out)
+}
+
+// Decode only after validating the merged authored form. Leave the input tree available to diagnostics.
+pub fn decode(mut doc: Document, authored: u64) -> u64 fails { Diagnostic } {
+    let root = normalize_assignments(mut doc, authored)?
+    validate(doc, root)?
+    let out = doc.nodes[root].clone()
+    for i in 0..out.keys.len() {
+        let field = out.keys[i]
+        let id = out.children[i]
+        if field != "services" && field != "tooling" && field != "networks" && field != "serviceDefaults" { continue }
+        let group = doc.nodes[id].clone()
+        for j in 0..group.children.len() {
+            let child = group.children[j]
+            let kind = doc.nodes[child].kind
+            if field == "services" { group.children[j] = service(mut doc, child)? }
+            else if field == "networks" && kind == .Null {
+                group.children[j] = doc.add(blank_like(doc.nodes[child], .Object))
+            } else if field == "serviceDefaults" && group.keys[j] == "env_file" {
+                group.children[j] = env_files(mut doc, child)
+            } else if field == "tooling" && kind != .Object {
+                if kind == .Bool {
+                    let disabled = atom(mut doc, child, .Bool, "true")
+                    group.children[j] = wrap(mut doc, disabled, "disabled")
+                } else { group.children[j] = wrap(mut doc, child, "cmd") }
+            }
+        }
+        out.children[i] = doc.add(move group)
+    }
+    doc.add(move out)
+}

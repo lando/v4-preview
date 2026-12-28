@@ -1,0 +1,95 @@
+namespace config
+
+fn syntax(node: Node, message: str, remedy: str) -> Diagnostic {
+    diagnostic("LandofileParseError", node, "", message, remedy)
+}
+
+priv fn permission(path: str) -> bool {
+    if !path.ends_with(".mode") { return false }
+    let parts = path.split(".")
+    let i: u64 = if path.starts_with("variants.*.config.") { 3 } else { 0 }
+    if parts.len() < i+5 || parts[i] != "services" { return false }
+    let key = parts[i+2]
+    if parts.len() == i+5 && parts[i+3] == "*" {
+        return key == "configs" || key == "mounts" || key == "secrets"
+    }
+    if parts.len() != i+6 { return false }
+    (key == "build" && parts[i+3] == "secrets" && parts[i+4] == "*") ||
+        (key == "volumes" && parts[i+3] == "*" && parts[i+4] == "tmpfs")
+}
+
+priv fn number_error(node: Node, key: bool, name: str, fix: str) -> Diagnostic {
+    if key {
+        return syntax(node, "YAML reads this unquoted key as $name and changes its spelling.",
+            "Quote the key to keep it as written.")
+    }
+    syntax(node, "YAML reads this unquoted value as $name.", "$fix, or quote the value to keep it as text.")
+}
+
+priv fn radix_number(s: str) -> bool {
+    if s.len() < 3 || !(s.starts_with("0o") || s.starts_with("0x")) { return false }
+    for i in 2..s.len() {
+        let b = s.byte(i)
+        if b >= '0' && b <= '7' { continue }
+        if s.byte(1) == 'x' && (b == '8' || b == '9' || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')) { continue }
+        return false
+    }
+    true
+}
+
+// SDK plain scalars reject noncanonical Core spellings. Quoted scalars never coerce.
+fn scalar(tree: yaml.Doc, id: yaml.NodeId, path: str, key: bool, mut node: Node) fails { Diagnostic } {
+    let text = tree.as_str(id) ?? ""
+    node.kind = .String
+    if tree.scalar_style(id) == .Plain {
+        if text.is_empty() {
+            node.kind = .Object
+            return
+        }
+        // The YAML library suppresses Core resolution for explicitly tagged scalars.
+        if tree.tag(id).is_some() {
+            let plain = try { yaml.parse(text)? } catch {
+                yaml.Error { .. } => fail unsupported(node, path, "Tagged scalar syntax."),
+            }
+            let .Some(root) = plain.root_id() else { fail unsupported(node, path, "Empty tagged scalar.") }
+            if plain.kind(root) != .Scalar || plain.tag(root).is_some() { fail unsupported(node, path, "Nested tagged scalar.") }
+            scalar(plain, root, path, key, mut node)?
+            return
+        }
+        if tree.is_null(id) {
+            if text != "null" { fail number_error(node, key, "null", "Write null for a null value") }
+            node.kind = .Null
+        } else if tree.as_bool(id).is_some() {
+            if text != "true" && text != "false" { fail number_error(node, key, "a boolean", "Write true or false for a boolean") }
+            node.kind = .Bool
+        } else if radix_number(text) {
+            fail number_error(node, key, "a number", "Write the number as a plain decimal")
+        } else if tree.as_f64(id) is .Some(n) {
+            if text.starts_with("+") || text.starts_with(".") || text.starts_with("-.") ||
+                text.ends_with(".") || text.contains("e") || text.contains("E") {
+                fail number_error(node, key, "a number", "Write the number as a plain decimal")
+            }
+            if !n.is_finite() {
+                fail syntax(node, "YAML decimal exceeds the finite number range.", "Use a smaller decimal or quote the value as a string.")
+            }
+            node.kind = .Number
+            node.text = if n == 0.0 { "0" } else { std.json.encode(n) }
+            if node.text.ends_with(".0") { node.text = node.text[0..node.text.len()-2].clone() }
+            if key && text != node.text {
+                fail number_error(node, key, "a number", "Write the number as a plain decimal")
+            }
+            if !key && text.len() > 1 && text.starts_with("0") && permission(path) {
+                let mode: u64 = 0
+                for i in 1..text.len() {
+                    let b = text.byte(i)
+                    if b < '0' || b > '7' { return }
+                    if mode > std.u64.MAX / 8 { fail unsupported(node, path, "Permission exceeds 64 bits.") }
+                    mode = mode * 8 + (b - '0').to_u64()
+                }
+                node.text = "$mode"
+            }
+            return
+        }
+    }
+    node.text = move text
+}

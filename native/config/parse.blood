@@ -1,0 +1,172 @@
+namespace config
+
+// Alias expansion copies decoded strings. Cap both expanded nodes and bytes.
+@derive(Copy)
+priv struct Budget {
+    nodes: u64,
+    bytes: u64 = 16777216,
+}
+
+priv fn Budget.charge(mut b: Budget, node: Node, size: u64) fails { Diagnostic } {
+    if size > b.bytes { fail unsupported(node, "", "Expanded YAML exceeds 16 MiB of scalar data.") }
+    b.bytes -= size
+}
+
+priv struct Projection {
+    tree: yaml.Doc,
+    marks: Vec<Mark>,
+    file: str,
+    layer: str,
+}
+
+fn Projection.at(p: Projection, id: yaml.NodeId) -> Node {
+    let loc = p.marks[id.idx.to_u64()]
+    Node { kind: .Object, file: p.file.clone(), layer: p.layer.clone(), line: loc.line, column: loc.column }
+}
+
+priv fn inherit(source: Node, mut target: Node, mut index: Map<str, u64>) fails { Diagnostic } {
+    if source.kind != .Object || !source.directive.is_empty() {
+        fail syntax(source, "YAML merge target must be a mapping or a sequence of mappings.",
+            "Define each anchor once before use, avoid recursive aliases, and merge only mapping aliases.")
+    }
+    for i in 0..source.keys.len() {
+        let key = source.keys[i]
+        if index.get_view(key).is_some() { continue }
+        index.insert(key.clone(), target.keys.len())
+        target.keys.push(key.clone())
+        target.children.push(source.children[i])
+    }
+}
+
+priv fn child_path(path: str, key: str) -> str {
+    if path == "services" || path == "variants.*.config.services" { return "$path.*" }
+    if key.contains(".") || key == "*" { return "?" }
+    if path.is_empty() { return key.clone() }
+    "$path.$key"
+}
+
+priv fn mapping(p: Projection, id: yaml.NodeId, path: str, depth: u64,
+                mut doc: Document, mut node: Node, mut budget: Budget) fails { Diagnostic } {
+    let index = Map.new<str, u64>()
+    let seen = Map.new<str, Mark>()
+    // YAML << sources are first-wins. Explicit members take precedence regardless of order.
+    for merges in [true, false] {
+        let cur = p.tree.first_child(id)
+        while cur is .Some(k) {
+            let .Some(v) = p.tree.next_child(id, k) else { fail unsupported(node, path, "Missing mapping value.") }
+            cur = p.tree.next_child(id, v)
+            let merge_key = p.tree.scalar_style(k) == .Plain && (p.tree.as_str(k) ?? "") == "<<"
+            if merge_key != merges { continue }
+            let field = p.at(k)
+            if p.tree.kind(k) != .Scalar || p.tree.tag(k).is_some() || p.tree.anchor(k).is_some() {
+                fail unsupported(field, path, "Only plain and quoted mapping keys are supported.")
+            }
+            scalar(p.tree, k, path, true, mut field)?
+            budget.charge(field, field.text.len())?
+            let key = field.text
+            if !merges && seen.get_view(key) is .Some(first) {
+                fail syntax(field, "Duplicate mapping key ${std.json.encode(key)} at line ${field.line}, column ${field.column} (first at line ${first.line}, column ${first.column}).",
+                    "Combine the entries under one key or remove the unwanted entry.")
+            }
+            if !merges { seen.insert(key.clone(), Mark { line: field.line, column: field.column }) }
+            let nested = child_path(path, key)
+            let site = if merges { path } else { nested }
+            let child = project(p, v, site, depth+1, !p.tree.is_flow(id) && !merges, merges, mut doc, mut budget)?
+            if merges {
+                let source = doc.nodes[child]
+                if source.kind == .Array {
+                    for item in source.children { inherit(doc.nodes[item], mut node, mut index)? }
+                } else { inherit(source, mut node, mut index)? }
+            } else if index.get_view(key) is .Some(i) {
+                node.children[i] = child
+            } else {
+                index.insert(key.clone(), node.keys.len())
+                node.keys.push(key.clone())
+                node.children.push(child)
+            }
+        }
+    }
+}
+
+priv fn project(p: Projection, input: yaml.NodeId, path: str, depth: u64, member: bool,
+                merges: bool, mut doc: Document, mut budget: Budget) -> u64 fails { Diagnostic } {
+    let node = p.at(input)
+    if depth > 64 || budget.nodes == 0 {
+        fail syntax(node, "Landofile nesting or expansion limit exceeded.", "Reduce nesting and YAML alias expansion.")
+    }
+    budget.nodes -= 1
+    let .Some(id) = p.tree.resolve(input) else {
+        fail syntax(node, "Unknown YAML alias.", "Define each anchor once before use, avoid recursive aliases, and merge only mapping aliases.")
+    }
+    if p.tree.tag(id) is .Some(tag) {
+        let name = std.text.from_utf8_lossy(tag)
+        if !member || (name != "!reset" && name != "!override") {
+            fail syntax(node, "YAML tags are supported only as !override or !reset on the values of block mapping keys.",
+                "Write the mapping as an indented block and tag the key's value, or !override the containing value.")
+        }
+        node.directive = move name
+        let fix = "Use !override with an explicit value, or !reset with an ignored scalar or empty collection, on a mapping member."
+        if node.directive == "!reset" {
+            if p.tree.child_count(id) != 0 { fail syntax(node, "!reset does not accept a populated collection payload.", fix) }
+            return doc.add(move node)
+        }
+        if p.tree.kind(id) == .Scalar && p.tree.scalar_style(id) == .Plain && (p.tree.as_str(id) ?? "").is_empty() {
+            fail syntax(node, "!override requires an explicit value or an indented payload.", fix)
+        }
+    }
+    match p.tree.kind(id) {
+        .Map => mapping(p, id, path, depth, mut doc, mut node, mut budget)?,
+        .Seq => {
+            node.kind = .Array
+            let site = if merges { path.clone() } else { "$path.*" }
+            let cur = p.tree.first_child(id)
+            while cur is .Some(v) {
+                let child = project(p, v, site, depth+1, false, false, mut doc, mut budget)?
+                node.children.push(child)
+                cur = p.tree.next_child(id, v)
+            }
+        },
+        .Scalar => {
+            budget.charge(node, p.tree.as_bytes(id).len)?
+            scalar(p.tree, id, path, false, mut node)?
+        },
+        _ => fail unsupported(node, path, "Unsupported YAML node."),
+    }
+    doc.add(move node)
+}
+
+pub fn parse(mut doc: Document, file: str, layer: str, content: str) -> u64 fails { Diagnostic } {
+    let origin = Node { kind: .Object, file: file.clone(), layer: layer.clone(), line: 1, column: 1 }
+    check_lines(content, origin)?
+    let tree = try {
+        yaml.parse_with(content, yaml.Options { max_depth: 64, max_input_bytes: 1048576, validate_aliases: true })?
+    } catch {
+        yaml.Error { line, col, .. } => {
+            origin.line = line
+            origin.column = col
+            fail syntax(origin, "Malformed YAML at line $line", "Correct the YAML syntax in $file at line $line.")
+        },
+    }
+    let .Some(root) = tree.root_id() else { return doc.add(move origin) }
+    if tree.kind(root) != .Map || (tree.is_flow(root) && tree.child_count(root) != 0) {
+        fail syntax(origin, "Malformed YAML at line 1", "Correct the YAML syntax in $file at line 1.")
+    }
+    let positions = marks(tree, content, file, layer)?
+    let anchors = Set.new<str>()
+    for i in 0..tree.node_count() {
+        let id = yaml.NodeId { idx: i.to_u32() }
+        if tree.anchor(id) is .Some(raw) {
+            let name = std.text.from_utf8_lossy(raw)
+            if anchors.contains(name) {
+                origin.line = positions[i].line
+                origin.column = positions[i].column
+                fail syntax(origin, "Duplicate YAML anchor &$name.",
+                    "Define each anchor once before use, avoid recursive aliases, and merge only mapping aliases.")
+            }
+            anchors.insert(move name)
+        }
+    }
+    let p = Projection { tree: move tree, marks: move positions, file: file.clone(), layer: layer.clone() }
+    let budget = Budget { nodes: if content.len() > 50000 { content.len() } else { 50000 } }
+    project(p, root, "", 1, false, false, mut doc, mut budget)?
+}

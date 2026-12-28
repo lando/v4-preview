@@ -1,0 +1,61 @@
+namespace config
+
+priv fn pick(doc: Document, id: u64, key: str) -> u64 {
+    let .Some(child) = doc.get(id, key) else { assert false; return 0 }
+    child
+}
+
+test "fold services" {
+    let doc = Document {}
+    let base = parse(mut doc, "a", "base", "services:\n  web:\n    routes: [{hostname: app.test, scheme: both}]\n    environment: [A=one, X=two]\n    extensions: [x, y]\n    depends_on: [db]\n    other: thing\n")?
+    let overlay = parse(mut doc, "b", "local", "services:\n  web:\n    routes: [APP.test:8080]\n    environment: {X: three}\n    extensions: [x, z]\n    depends_on: {db: {required: false}}\n    other: !reset null\n")?
+    let root = merge(mut doc, base, overlay)?
+    let web = pick(doc, pick(doc, root, "services"), "web")
+    let env = pick(doc, web, "environment")
+    assert doc.nodes[pick(doc, env, "A")].layer == "base"
+    assert doc.nodes[pick(doc, env, "X")].text == "three"
+    assert doc.nodes[pick(doc, web, "extensions")].children.len() == 3
+    assert doc.nodes[web].deleted_keys[0] == "other"
+    let routes = doc.nodes[pick(doc, web, "routes")]
+    assert routes.children.len() == 2
+    assert doc.nodes[pick(doc, routes.children[1], "endpoint")].text == "8080"
+    let db = pick(doc, pick(doc, web, "depends_on"), "db")
+    assert doc.nodes[pick(doc, db, "condition")].text == "service_started"
+}
+
+test "keyed entries consume one duplicate, replace by kind, and clear on empty" {
+    let doc = Document {}
+    let base = parse(mut doc, "a", "base", "services:\n  web:\n    ports: [{name: x, port: 1}, {name: x, port: 2}]\n    endpoints: [{name: ui, kind: internal, port: 8080}]\n    extensions: [a]\n")?
+    let overlay = parse(mut doc, "b", "local", "services:\n  web:\n    ports: [{name: x, port: 3}]\n    endpoints: [{name: ui, kind: published}]\n    extensions: []\n")?
+    let root = merge(mut doc, base, overlay)?
+    let web = pick(doc, pick(doc, root, "services"), "web")
+    let ports = doc.nodes[pick(doc, web, "ports")]
+    assert ports.children.len() == 2
+    assert doc.nodes[pick(doc, ports.children[0], "port")].text == "3"
+    assert doc.nodes[pick(doc, ports.children[1], "port")].text == "2"
+    let endpoint = doc.nodes[pick(doc, web, "endpoints")].children[0]
+    assert doc.get(endpoint, "port").is_none()
+    assert doc.nodes[pick(doc, web, "extensions")].children.len() == 0
+}
+
+test "assignments split on first equals and reject bare environment names" {
+    let doc = Document {}
+    let root = parse(mut doc, "a", "base", "toolingDefaults:\n  env: [A=abc=def, X=, A=new=value]\n")?
+    let result = normalize_assignments(mut doc, root)?
+    let env = pick(doc, pick(doc, result, "toolingDefaults"), "env")
+    assert doc.nodes[pick(doc, env, "A")].text == "new=value"
+    assert doc.nodes[pick(doc, env, "X")].text == ""
+    let bad = parse(mut doc, "b", "local", "services:\n  web:\n    environment: [BARE]\n")?
+    let .Err(err) = try normalize_assignments(mut doc, bad) else { assert false; return }
+    assert err.tag == "LandofileValidationError"
+    assert err.path == "services.web.environment[0]"
+}
+test "normalize probe" {
+    let doc = Document {}
+    let id = parse(mut doc,"a","base","test: [CMD, echo, ok]\ninterval: 1m30s\ntimeout: 250ms\nretries: '03'\n")?
+    let result = probe(mut doc,id)?
+    assert doc.nodes[pick(doc,result,"command")].children.len() == 2
+    assert std.num.parse_f64(doc.nodes[pick(doc,result,"intervalSeconds")].text)? == 90.0
+    assert std.num.parse_f64(doc.nodes[pick(doc,result,"timeoutSeconds")].text)? == 0.25
+    assert doc.nodes[pick(doc,result,"retries")].text == "3"
+}

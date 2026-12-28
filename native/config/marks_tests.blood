@@ -1,0 +1,29 @@
+namespace config
+
+test "source positions count UTF-16 columns in flow lists" {
+    let src = "# hi\nweb:\n  - type: php\n    env: {k: ['😊', true], b: 2}\n"
+    let tree = yaml.parse(src)?
+    let ms = marks(tree, src, "file", "layer")?
+    assert ms.len() == tree.node_count()
+    assert ms[5] == Mark {line: 3, column: 5}
+    assert ms[6] == Mark {line: 3, column: 11}
+    assert ms[12] == Mark {line: 4, column: 21}
+}
+
+test "block scalars end before sibling keys and aliases" {
+    let src = "foo: &base\n  web: |\n    hello\n    world\n  bar: 2\nbaz: *base\nzap: !reset\n"
+    let tree = yaml.parse(src)?
+    let ms = marks(tree, src, "file", "layer")?
+    assert ms[6] == Mark {line: 5, column: 3}
+    assert ms[9] == Mark {line: 6, column: 6}
+    assert ms[11] == Mark {line: 7, column: 6}
+}
+
+test "an indentless sequence fails at its first dash" {
+    let src = "services:\n  web:\n    volumes:\n    - ./public:/app\n"
+    let tree = yaml.parse(src)?
+    let result = try marks(tree, src, "file", "layer")
+    let .Err(e) = result else { assert false; return }
+    assert e.line == 4 && e.column == 5
+    assert e.message == "Malformed YAML indentation at line 4"
+}
