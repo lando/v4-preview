@@ -60,6 +60,7 @@ fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs { std.sys.E
         return completion_script(inv)
     }
     if inv.command == "help" || inv.command.is_empty() && (inv.help || inv.rest.is_empty()) {
+        if inv.format != "text" && inv.rest.len() == 1 { return machine_help(inv.rest[0], inv) }
         if inv.format != "text" || inv.rest.len() > 1 { return unsupported(inv) }
         let topic = if inv.rest.is_empty() { "" } else { inv.rest[0].clone() }
         return help(topic, inv, host)
@@ -71,6 +72,7 @@ fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs { std.sys.E
         if id.is_empty() { return unknown(token, inv) }
         return unsupported(inv)
     }
+    if id == "app:config:lint" { return lint(inv) }
     if id == "app:config" || id == "app:config:validate" { return authored(id, inv) }
     if id == "meta:templates:describe" { return describe_template(inv) }
     if id == "meta:recipes:list" || id == "meta:recipes:describe" { return recipes(id, inv) }

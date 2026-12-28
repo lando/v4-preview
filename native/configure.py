@@ -82,7 +82,7 @@ with open("cli/catalog.blood", "w") as out:
 # Only reviewed command owners may contribute routes. Libraries cannot opt in.
 RESERVED = {
     "meta:version", "help", "meta:completion", "__internal:complete", "experimental:config:fold",
-    "app:config", "app:config:validate", "meta:recipes:list", "meta:recipes:describe", "meta:templates:describe",
+    "app:config", "app:config:validate", "app:config:lint", "meta:recipes:list", "meta:recipes:describe", "meta:templates:describe",
 }
 
 

@@ -12,13 +12,16 @@ fn platform_name(os: std.os.Os) -> str {
     }
 }
 
-fn help_title(os: std.os.Os, cpu: Option<std.os.CpuArch>) -> str {
-    let arch = match cpu {
+fn arch_name(cpu: Option<std.os.CpuArch>) -> str {
+    match cpu {
         .Some(.X86_64) => "x64",
         .Some(.Aarch64) => "arm64",
         .None => "unknown",
     }
-    "Lando  ${version()}  ${platform_name(os)}-$arch"
+}
+
+fn help_title(os: std.os.Os, cpu: Option<std.os.CpuArch>) -> str {
+    "Lando  ${version()}  ${platform_name(os)}-${arch_name(cpu)}"
 }
 
 test "display target labels follow core platform and architecture spellings" {

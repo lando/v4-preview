@@ -42,6 +42,14 @@ def views():
 
 
 def cases():
+    reordered = {".lando.yml": "tooling:\n  greet: {cmd: echo hello, service: api}\nservices:\n  api: {type: node:22}\nname: sample\n"}
+    for fmt in ("text", "json", "yaml"):
+        for cfg in (VALID, reordered, {".lando.yml": "name: example\n"}):
+            yield "resolved", cfg, ["app:config", "--format", fmt], 0
+    for extra in (["--source=resolved"], ["get", "name"], ["--path", "services.web.type"], ["get", "missing"]):
+        yield "selector", VALID, ["app:config", *extra, "-j"], 0
+    yield "missing", {}, ["app:config", "--format=json"], 1
+    yield "malformed", {".lando.yml": "name: [\n"}, ["app:config", "--format=json"], 1
     for args in views():
         yield "view", LAYERS, args, 0
     for fmt in ("text", "json", "yaml"):
@@ -110,12 +118,25 @@ def main():
     failures = []
     refusals = 0
     for label, files in REFUSALS.items():
-        for args in (["app:config", "--source", "raw", "-j"],
+        for args in (["app:config", "-j"], ["app:config", "--source", "raw", "-j"],
                      ["app:config", "--source", "merged", "-j"], ["app:config:validate", "-j"]):
             refusals += 1
             error = check(files, args)
             if error:
                 failures.append(f"{label} {' '.join(args)}: {error}")
+    for content in ("name: global\n", "name: Global\n", "name: scratch-app\n",
+                    CANONICAL.replace("node:22", "undefined"), CANONICAL.replace("service: web", "service: missing"),
+                    CANONICAL + "x-extra: other\n", CANONICAL.replace("postgres", "23")):
+        refusals += 1
+        error = check({".lando.yml": content}, ["app:config", "-j"])
+        if error:
+            failures.append(f"unexpected resolved success: {error}")
+    for files, args in [({".lando.yml": CANONICAL, ".env": f"X={MARKER}"}, []),
+                        (VALID, ["get", "variants"]), (VALID, ["--trust-project"])]:
+        refusals += 1
+        error = check(files, ["app:config", "-j", *args])
+        if error:
+            failures.append(f"unsafe resolved context: {error}")
     print(f"Authored refusals {refusals - len(failures)}/{refusals}")
     probes = list(cases())
     if options.baseline:

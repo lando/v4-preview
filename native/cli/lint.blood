@@ -1,0 +1,182 @@
+namespace lando
+
+// Lint includes effective planning. Only accept a closed set of static inputs
+// for which local references, service choices and command ownership are known.
+priv fn lint_field(doc: config.Document, id: u64, key: str) -> str {
+    let .Some(value) = doc.get(id, key) else { return "" }
+    if doc.nodes[value].kind != .String { return "" }
+    doc.nodes[value].text.clone()
+}
+
+priv fn lint_command(node: config.Node) -> bool {
+    if node.kind != .String || node.text.len() > 128 { return false }
+    for part in node.text.split(" ") { if !view_atom(part) { return false } }
+    true
+}
+
+priv fn lint_tooling(doc: config.Document, tools: u64, names: Vec<str>) -> bool {
+    let group = doc.nodes[tools]
+    if group.kind != .Object || group.keys.len() > 32 { return false }
+    for i in 0..group.keys.len() {
+        let name = group.keys[i]
+        if !static_slug(name) || !canonical(name).is_empty() || !canonical("app:$name").is_empty() ||
+            help_topics().split(" ").contains(name) { return false }
+        let task = group.children[i]
+        if doc.nodes[task].keys.len() != 2 || !names.contains(lint_field(doc, task, "service")) { return false }
+        if doc.get(task, "cmd") is .Some(cmd) {
+            if !lint_command(doc.nodes[cmd]) { return false }
+        } else if doc.get(task, "cmds") is .Some(cmds) {
+            let items = doc.nodes[cmds]
+            if items.kind != .Array || items.children.is_empty() { return false }
+            for item in items.children { if !lint_command(doc.nodes[item]) { return false } }
+        } else { return false }
+    }
+    true
+}
+
+priv fn lint_service(doc: config.Document, service: u64, app: str) -> bool {
+    let kind = lint_field(doc, service, "type")
+    if kind == "postgres" || kind == "adminer" { return doc.nodes[service].keys.len() == 1 }
+    if kind != "node:22" { return false }
+    for key in doc.nodes[service].keys {
+        if key == "type" { continue }
+        let .Some(child) = doc.get(service, key) else { return false }
+        let value = doc.nodes[child]
+        if key == "logging" {
+            if value.keys.len() != 1 || lint_field(doc, child, "driver") != "passthrough" { return false }
+        } else if key == "routes" {
+            if value.kind != .Array || value.children.len() != 1 { return false }
+            let route = value.children[0]
+            if doc.nodes[route].keys.len() != 2 || lint_field(doc, route, "scheme") != "both" ||
+                lint_field(doc, route, "hostname") != "app.$app.lndo.site" { return false }
+        } else if key == "environment" {
+            if value.kind != .Object { return false }
+            for i in 0..value.keys.len() {
+                let label = value.keys[i]
+                // Local application labels and positional string keys only.
+                if label != "APP_ENV" && (label.len() != 1 || !std.text.is_ascii_digit(label.byte(0))) { return false }
+                let item = doc.nodes[value.children[i]]
+                if item.kind != .String || !static_slug(item.text) { return false }
+            }
+        } else { return false }
+    }
+    true
+}
+
+// A final standalone "key" can be part of a public project identifier.
+// Reject qualified key names and apply the stricter atom check to its stem.
+priv fn lint_app_name(app: str) -> bool {
+    if !static_slug(app) || !std.text.is_ascii_alpha(app.byte(0)) || app.starts_with("global") ||
+        app.starts_with("scratch") || app.starts_with("lando") || ui.secret_field(app) { return false }
+    if !app.ends_with("-key") { return view_atom(app) }
+    let stem = app[0..app.len()-4].clone()
+    let sensitive: Vec<str> = ["api", "access", "public", "master", "session", "signing", "encryption", "client"]
+    for word in stem.split("-") { if sensitive.contains(word) { return false } }
+    view_atom(stem)
+}
+
+priv fn lint_static(doc: config.Document, root: u64, app: str) -> bool {
+    if !lint_app_name(app) { return false }
+    for node in doc.nodes { if !node.directive.is_empty() { return false } }
+    for key in doc.nodes[root].keys {
+        if key != "name" && key != "services" && key != "primary" && key != "tooling" { return false }
+    }
+    let names: Vec<str> = []
+    let routed = false
+    let postgres = 0u64
+    let adminer = 0u64
+    if doc.get(root, "services") is .Some(services) {
+        let group = doc.nodes[services]
+        if group.kind != .Object || group.keys.len() > 16 { return false }
+        for i in 0..group.keys.len() {
+            let name = group.keys[i]
+            let child = group.children[i]
+            if !static_slug(name) || !std.text.is_ascii_alpha(name.byte(0)) || name.starts_with("lando") ||
+                !lint_service(doc, child, app) { return false }
+            let kind = lint_field(doc, child, "type")
+            if kind == "adminer" { adminer += 1 }
+            if kind == "postgres" { postgres += 1 }
+            if doc.get(child, "routes").is_some() {
+                if routed { return false }
+                routed = true
+            }
+            names.push(name.clone())
+        }
+    }
+    // Adminer must have an unambiguous browsable database.
+    if adminer > 0 && (adminer != 1 || postgres != 1) { return false }
+    if doc.get(root, "primary").is_some() && !names.contains(lint_field(doc, root, "primary")) { return false }
+    if doc.get(root, "tooling") is .Some(tools) { return lint_tooling(doc, tools, names) }
+    true
+}
+
+priv fn lint_result(inv: Invocation, app: str, path: str, issue: Option<config.Diagnostic>) -> support.Response {
+    let output = std.json.Writer.new()
+    output.begin_object()
+    output.field_str("app", app)
+    output.field_str("file", path)
+    output.field_str("landofile", path)
+    output.field("valid", issue.is_none())
+    let status = 0u8
+    if issue is .Some(problem) {
+        if problem.tag != "LandofileParseError" || problem.message != "YAML reads this unquoted value as a boolean." ||
+            problem.line == 0 || problem.column == 0 { return unsupported(inv) }
+        let source = "{\"file\":${std.json.encode(path)},\"layer\":\"canonical\",\"path\":[]}"
+        let violation = "{\"rule\":\"landofile.load\",\"reason\":\"LandofileParseError\",\"severity\":\"error\",\"path\":[],\"message\":${std.json.encode(problem.message)},\"suggestion\":${std.json.encode(problem.remediation)},\"line\":${problem.line},\"column\":${problem.column},\"scopes\":[\"effective\"],\"source\":$source}"
+        let message = "Full effective validation, service resolution, and final planning did not run because loading failed at $path."
+        let skipped = "{\"stage\":\"effective\",\"reason\":\"load-failure\",\"source\":$source,\"message\":${std.json.encode(message)}}"
+        let .Ok(row) = try std.json.Value.parse("[$violation]") else { return unsupported(inv) }
+        let .Ok(skip) = try std.json.Value.parse("[$skipped]") else { return unsupported(inv) }
+        output.field("violations", row)
+        output.field("skipped", skip)
+        status = 1
+    } else {
+        output.field("violations", Vec.new<str>())
+    }
+    output.end_object()
+    let .Ok(value) = try std.json.Value.parse(output.finish()) else { return unsupported(inv) }
+    let .Ok(envelope) = try ui.redactor([]).success("app:config:lint", value) else { return unsupported(inv) }
+    support.Response { text: ui.json_envelope(envelope), status }
+}
+
+fn lint(inv: Invocation) -> support.Response needs { std.sys.Fs, std.sys.Env } {
+    if inv.trust_project || !inv.rest.is_empty() || inv.help || inv.version || inv.has_jq || inv.format != "json" ||
+        inv.json_list || !inv.fields.is_empty() { return unsupported(inv) }
+    let .Some(paths) = discovery.roots() else { return unsupported(inv) }
+    let .Some(system) = std.sys.Env.var("LANDO_SYSTEM_PLUGIN_ROOT") else { return unsupported(inv) }
+    // This profile assumes bundled service metadata and default app policy.
+    // Check absence only. Never read installed configuration or plugin files.
+    for outside in [paths.conf.clone(), paths.data.clone(), system.clone()] {
+        if !outside.starts_with("/") { return unsupported(inv) }
+        match try std.sys.Fs.stat(outside) {
+            .Err(e) => { if !(e.kind is .NotFound) { return unsupported(inv) } },
+            .Ok(_) => return unsupported(inv),
+        }
+    }
+    let .Ok(.Some(root)) = try discovery.find_app(".", paths.data) else { return unsupported(inv) }
+    if !view_path(root) || ui.redactor([]).text(root) != root { return unsupported(inv) }
+    let .Ok(entries) = try std.sys.Fs.list(root) else { return unsupported(inv) }
+    // Adjacent files can add scripts, dotenv data, includes or additional layers.
+    for entry in entries {
+        if entry.name != ".lando.yml" && entry.name != "README.md" && entry.name != "LICENSE" {
+            return unsupported(inv)
+        }
+    }
+    let path = std.path.join(root, ".lando.yml")
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded_nofollow(path, 65536) else { return unsupported(inv) }
+    let .Ok(content) = try bytes.to_str() else { return unsupported(inv) }
+    let doc = config.document()
+    let item = match try config.parse(mut doc, path, "canonical", content) {
+        .Ok(node) => node,
+        .Err(problem) => {
+            let parts = root.split("/")
+            return lint_result(inv, parts[parts.len()-1], path, .Some(problem))
+        },
+    }
+    let app = lint_field(doc, item, "name")
+    if doc.nodes.len() > 1024 || !lint_static(doc, item, app) { return unsupported(inv) }
+    let report = config.Diagnostics {}
+    let decoded = config.inspect(mut doc, item, mut report)
+    if decoded.is_none() || report.truncated || report.inconclusive || !report.issues.is_empty() { return unsupported(inv) }
+    lint_result(inv, app, path, .None)
+}

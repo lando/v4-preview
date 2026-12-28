@@ -26,6 +26,8 @@ priv fn structured_version(inv: Invocation) -> support.Response {
 
 fn print_version(inv: Invocation, host: ui.Host) -> support.Response {
     if inv.help {
+        if inv.rest.is_empty() && (inv.format == "table" || inv.format == "ndjson") { return help(inv.command, inv, host) }
+        if inv.format != "text" && inv.rest.is_empty() { return machine_help(inv.command, inv) }
         if inv.format != "text" { return unsupported(inv) }
         return help(inv.command, inv, host)
     }

@@ -2,7 +2,7 @@
 
 Reference tree [48d4e918701ed311fcef13826167c09619fdc4f2](https://github.com/lando/v4-preview/tree/48d4e918701ed311fcef13826167c09619fdc4f2). Paths below start at the repository root.
 
-The integrated CLI covers selected global flags, static text help, version, completion and a separate read-only YAML fold diagnostic. **0 of 119 static command contracts fully verified.** All groups below remain open, including the full version contract with app aliases and machine output. A route, a help entry or a passing prototype case alone earns no command credit. User plugins, scripts, tooling, tasks and app aliases form an open-ended additional surface.
+The integrated CLI covers selected global flags, static text help, machine-readable version help, version, completion, static metadata, bounded config views, validation and lint. **0 of 119 static command contracts fully verified.** All groups below remain open, including the full version contract with app aliases and machine output. A route, a help entry or a passing prototype case alone earns no command credit. User plugins, scripts, tooling, tasks and app aliases form an open-ended additional surface.
 
 ## What closes a row
 
@@ -59,6 +59,42 @@ Separately track 72 `core/container-helper/**/*_test.go` files and 50 `*.cases.t
 ## Platform and distribution gates
 
 Of [six release targets](../scripts/ci-platforms.ts), only Linux x64 is targeted for this development build. Linux arm64, Darwin arm64 and x64, and Windows arm64 are unsupported. The separate Windows x64 workflow [run 52400736182](https://github.com/lando/v4-preview/actions/runs/52400736182) qualified the size-optimized package at `88483a3e` (1.26 MB installed). This candidate has no Windows qualification. Other targets are outside the reference matrix. Linux x64 still needs portable glibc, installation, offline first launch, update and uninstall checks. Track executable, detached libraries, helper binaries, required data and notices together, with optional assets separate. Report fresh-process timing only for cases with matching behavior. A helper-stub reference or a partial command set cannot establish full release savings.
+
+## Lint, version help and static config checkpoint
+
+The Linux x64 build from this change used the suite published at
+`9b13c008710b195cd71e39698976ff2e11052a60`. Against the pinned compiled
+reference it passed **288/325 functional cases** (203/240 grouped), including
+all six lint fixtures, five default config cases and the version help envelope.
+There were 37 explicit refusals, zero executed mismatches and zero reference
+errors. The release gate remains blocked by 28 recipe previews, seven cache
+cases and two workflows. Separately, 668 marker probes passed. They exercise
+discovery only. None of the 1,607 guide scenarios was executed in this run.
+The expanded 424-case functional suite was unavailable in this checkout.
+One sample per workload cannot establish a latency result.
+
+The release executable measured 2,115,992 bytes and the installation with
+notices measured 2,146,942 bytes. A separate size-optimized Linux x64 build
+measured 1,501,592 and 1,532,542 bytes respectively and passed smoke only.
+The other five release targets remain unverified for this change.
+
+### Boundaries for differential testing
+
+- Compare exit code and both streams in equivalent private roots. Config
+  file diagnostics contain absolute paths. Reuse the fixture path and run
+  native first. Check that reads leave the fixture unchanged.
+- `app:config get` and `--path` share a bounded selector parser. Test dotted
+  names, quoted bracket keys, array indices and missing paths separately.
+  Check eligibility of the entire layer before any field projection. Numeric
+  keys versus array indices, variants and sensitive or dynamic contexts
+  require separate coverage. A successful selector on a reduced fixture
+  gives no credit for a refused guide.
+- `app:config:validate` requires a decoded root, no diagnostics, and neither
+  truncation nor an inconclusive report for success. Only explicitly mapped
+  errors produce status 1. Treat unsupported status 2 as uncovered for both
+  valid and invalid inputs. Lint has its own static eligibility checks and
+  projects a load failure with `ok: true`, `valid: false` and status 1.
+  None of these results permit execution.
 
 ## Read-only command checkpoint before SDK integration
 

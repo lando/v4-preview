@@ -35,7 +35,8 @@ priv fn view_request(id: str, args: Vec<str>) -> Option<ViewRequest> {
         if words.len() == 2 && req.selector.is_empty() { req.selector = words[1].clone() }
         else if words.len() != 1 || req.selector.is_empty() { return .None }
     } else if !words.is_empty() && words != ["view"] { return .None }
-    if req.source != "raw" && req.source != "merged" { return .None }
+    if req.source.is_empty() { req.source = "resolved" }
+    if req.source != "raw" && req.source != "merged" && req.source != "resolved" { return .None }
     .Some(req)
 }
 
@@ -107,9 +108,19 @@ priv fn select_node(doc: config.Document, root: u64, parts: Vec<str>) -> Option<
     .Some(id)
 }
 
+fn static_slug(name: str) -> bool {
+    if name.is_empty() || name.len() > 40 || name.ends_with("-") || name.contains("--") { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || i > 0 && c == '-' { continue }
+        return false
+    }
+    true
+}
+
 // Restrict the authored surface before applying the shared UI redactor.
 // Check every layer before folding and before any selector or projection.
-priv fn view_atom(text: str) -> bool {
+fn view_atom(text: str) -> bool {
     if text.is_empty() || text.len() > 96 || ui.secret_field(text) { return false }
     for i in 0..text.len() {
         let c = text.byte(i)
@@ -126,7 +137,7 @@ priv fn view_atom(text: str) -> bool {
     true
 }
 
-priv fn view_path(path: str) -> bool {
+fn view_path(path: str) -> bool {
     for part in path.replace(" ", "-").split("/") {
         if !part.is_empty() && !view_atom(part) { return false }
     }
@@ -194,14 +205,20 @@ priv fn view_output(id: str, inv: Invocation, req: ViewRequest, doc: config.Docu
     let out = std.json.Writer.new()
     out.begin_object()
     let text = ""
-    if req.source == "merged" && parts.is_empty() {
+    if req.source != "raw" && parts.is_empty() {
         let .Some(name) = doc.get(root, "name") else { return unsupported(inv) }
         let app = doc.nodes[name].text
         if doc.nodes[name].kind != .String || !view_atom(app) { return unsupported(inv) }
         out.field_str("app", app)
-        out.field_str("source", "merged")
+        out.field_str("source", req.source)
         let .Ok(tree) = try std.json.Value.parse(config.json(doc, root, false)) else { return unsupported(inv) }
+        if req.source == "resolved" && inv.format == "yaml" && inv.fields.is_empty() && !inv.json_list {
+            let .Ok(public) = try ui.redactor([]).value(tree) else { return unsupported(inv) }
+            let .Ok(yaml) = try ui.yaml_document(public) else { return unsupported(inv) }
+            return support.line("$yaml\n")
+        }
         out.field("landofile", tree)
+        if req.source == "resolved" { out.field("sources", Vec.new<str>()) }
         let services = "(none)"
         if doc.get(root, "services") is .Some(group) && !doc.nodes[group].keys.is_empty() {
             services = std.text.join(doc.nodes[group].keys, ", ")
@@ -210,6 +227,11 @@ priv fn view_output(id: str, inv: Invocation, req: ViewRequest, doc: config.Docu
         for layer in layers { names.push(layer.name.clone()) }
         text = "app\t$app\nservices\t$services\nlayers\t${std.text.join(names, ", ")}"
     } else {
+        if req.source == "resolved" {
+            let .Some(name) = doc.get(root, "name") else { return unsupported(inv) }
+            out.field_str("app", doc.nodes[name].text)
+            out.field("sources", Vec.new<str>())
+        }
         out.field_str("source", req.source)
         if req.get { out.field_str("subcommand", "get") }
         if !parts.is_empty() { out.field_str(if req.get { "key" } else { "path" }, req.selector) }
@@ -263,6 +285,9 @@ priv fn load_view(id: str, inv: Invocation, req: ViewRequest, root: str, parts: 
     let names = ["base", "dist", "upstream", "canonical", "local", "user"]
     let files = Set.new<str>()
     for entry in entries {
+        if req.source == "resolved" && (entry.name == ".lando" || entry.name.starts_with(".env")) {
+            return unsupported(inv)
+        }
         if !entry.name.starts_with(".lando") { continue }
         files.insert(entry.name.clone())
     }
@@ -293,6 +318,10 @@ priv fn load_view(id: str, inv: Invocation, req: ViewRequest, root: str, parts: 
         if req.source != "raw" { merged = config.merge(mut doc, merged, item)? }
     }
     if req.validate { return validate_view(id, inv, mut doc, merged, layers, root) }
+    if req.source == "resolved" {
+        let .Some(decoded) = resolved_root(mut doc, merged) else { return unsupported(inv) }
+        merged = decoded
+    }
     view_output(id, inv, req, doc, merged, layers, parts)
 }
 
@@ -301,8 +330,17 @@ fn authored(id: str, inv: Invocation) -> support.Response needs { std.sys.Fs, st
     let .Some(req) = view_request(id, inv.rest) else { return unsupported(inv) }
     if inv.format == "ndjson" || req.validate && (inv.json_list || !inv.fields.is_empty()) { return unsupported(inv) }
     let .Some(parts) = selector_parts(req.selector) else { return unsupported(inv) }
+    // Implicit variant selection addresses raw authored data in the reference.
+    if req.source == "resolved" && (inv.trust_project || !parts.is_empty() && parts[0] == "variants") {
+        return unsupported(inv)
+    }
     let .Some(paths) = discovery.roots() else { return unsupported(inv) }
-    let .Ok(.Some(root)) = try discovery.find_app(".", paths.data) else { return unsupported(inv) }
+    let .Ok(found) = try discovery.find_app(".", paths.data) else { return unsupported(inv) }
+    let .Some(root) = found else {
+        if req.source != "resolved" || inv.format != "json" { return unsupported(inv) }
+        let missing: Option<support.Response> = try missing_view(id, inv, paths.data)
+        return missing ?? unsupported(inv)
+    }
     let response: Option<support.Response> = try load_view(id, inv, req, root, parts)
     response ?? unsupported(inv)
 }

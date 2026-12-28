@@ -1,0 +1,94 @@
+namespace lando
+
+// The reference encodes typed records in schema order and preserves service
+// and tooling map order. Decline excess fields instead of dropping them.
+priv fn order_record(mut doc: config.Document, index: u64, fields: Vec<str>) -> bool {
+    if doc.nodes[index].kind != .Object { return false }
+    let names: Vec<str> = []
+    let children: Vec<u64> = []
+    for field in fields {
+        if doc.get(index, field) is .Some(child) {
+            names.push(field.clone())
+            children.push(child)
+        }
+    }
+    if names.len() != doc.nodes[index].keys.len() { return false }
+    doc.nodes[index].keys = names
+    doc.nodes[index].children = children
+    true
+}
+
+// Only literal typed records with no lookup, expansion or event processing.
+// No plan, plugin policy or execution decision is produced here.
+fn resolved_root(mut doc: config.Document, merged: u64) -> Option<u64> {
+    let report = config.Diagnostics {}
+    let .Some(root) = config.inspect(mut doc, merged, mut report) else { return .None }
+    if report.inconclusive || report.truncated || !report.issues.is_empty() { return .None }
+    if !order_record(mut doc, root, ["name", "services", "tooling"]) { return .None }
+    let .Some(name) = doc.get(root, "name") else { return .None }
+    let app = doc.nodes[name].text
+    if doc.nodes[name].kind != .String || !static_slug(app) || !std.text.is_ascii_alpha(app.byte(0)) || !view_atom(app) ||
+        app.starts_with("scratch") || app.starts_with("global") { return .None }
+    let services = Set.new<str>()
+    let types: Vec<str> = ["node:22", "postgres"]
+    if doc.get(root, "services") is .Some(group) {
+        let entries = doc.nodes[group]
+        if entries.kind != .Object { return .None }
+        for i in 0..entries.keys.len() {
+            let key = entries.keys[i]
+            if !static_slug(key) || !std.text.is_ascii_alpha(key.byte(0)) { return .None }
+            let service = entries.children[i]
+            if doc.nodes[service].keys != ["type"] { return .None }
+            let kind = doc.nodes[doc.nodes[service].children[0]]
+            if kind.kind != .String || !types.contains(kind.text) { return .None }
+            services.insert(key.clone())
+        }
+    }
+    if doc.get(root, "tooling") is .Some(group) {
+        let entries = doc.nodes[group].clone()
+        if entries.kind != .Object { return .None }
+        for i in 0..entries.children.len() {
+            if !static_slug(entries.keys[i]) || !std.text.is_ascii_alpha(entries.keys[i].byte(0)) { return .None }
+            let task = entries.children[i]
+            if !order_record(mut doc, task, ["service", "cmd"]) { return .None }
+            let .Some(target) = doc.get(task, "service") else { return .None }
+            let .Some(command) = doc.get(task, "cmd") else { return .None }
+            if !services.contains(doc.nodes[target].text) || doc.nodes[command].kind != .String { return .None }
+        }
+    }
+    .Some(root)
+}
+
+// Reproduce only an observed marker stop after discovery reported no app.
+// Never guess a search boundary after an I/O failure or an excluded root.
+fn missing_view(id: str, inv: Invocation, data: str) -> support.Response
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let cwd = std.sys.Fs.resolve(".")?
+    if !view_path(cwd) || ui.redactor([]).text(cwd) != cwd { return unsupported(inv) }
+    let scratch = std.path.join(data, "scratch")
+    let global = std.path.join(data, "global")
+    let dir = cwd.clone()
+    for depth in 0..65 {
+        if dir == global || dir == scratch || dir.starts_with("$scratch/") { break }
+        match try std.sys.Fs.stat(std.path.join(dir, ".lando.stop")) {
+            .Err(e) => { if !(e.kind is .NotFound) { fail e } },
+            .Ok(info) => {
+                if !(info.kind is .File) { return unsupported(inv) }
+                let message = "No .lando.yml or .lando.ts found. Searched from $cwd through $dir; stopped at .lando.stop at $dir."
+                let remedy = "Run `lando init` in $cwd, or move/remove the .lando.stop at $dir to search above it."
+                let out = std.json.Writer.new()
+                out.begin_object()
+                out.field_str("_tag", "LandofileNotFoundError")
+                out.field_str("message", message)
+                out.field_str("remediation", remedy)
+                out.field_str("cwd", cwd)
+                out.end_object()
+                return view_error(id, inv, out.finish(), message)
+            },
+        }
+        let .Ok(parent) = try std.path.parent(dir) else { break }
+        if parent == dir { break }
+        dir = parent
+    }
+    unsupported(inv)
+}

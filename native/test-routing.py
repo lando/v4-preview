@@ -69,7 +69,7 @@ pub fn run(args: Vec<str>) -> support.Response {
     if "fixture.run" in (workspace / "cli/routes.blood").read_text():
         raise SystemExit("Unreviewed package registered itself")
     for invalid in ["db:reset", "schedule:run", "start", "version", "meta:completion", "__internal:complete", "experimental:config:fold",
-                    "app:config", "app:config:validate", "meta:recipes:list", "meta:recipes:describe",
+                    "app:config", "app:config:validate", "app:config:lint", "meta:recipes:list", "meta:recipes:describe",
                     "meta:templates:describe", "app:start\napp:start", 'bad"token']:
         commands.write_text(invalid)
         check = subprocess.run(configure, cwd=workspace, capture_output=True)

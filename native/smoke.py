@@ -76,7 +76,11 @@ def compare(binary, reference):
     catalog = json.loads((ROOT / "catalog.json").read_text())
     plugins = {row[0] for row in catalog["commands"]} - catalog["builtins"].keys()
     assert len(plugins) == 15
-    cases.append("db:reset --version")
+    cases.extend(["db:reset --version", "help version --format=json", "help meta:version --format=json",
+                  "version --help --format=json", "meta:version -h -j", "help version --format=yaml",
+                  "help version --json", "help version --json=target", "help version --format=ndjson",
+                  "help version --format=table",
+                  "version --help --format=table", "version --help --format=ndjson"])
     for name in sorted(plugins):
         cases.extend([f"help {name}", f"{name} -h", f"{name} --help", f"{name} --json"])
     probes = [(case.split(), {}) for case in cases]

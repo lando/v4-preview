@@ -3,8 +3,8 @@
 Development build for Linux x86-64. Keep your working CLI installed separately.
 Help describes the reference catalog so its layout and aliases can be checked.
 Implemented paths include version, selected global flags and errors, static
-text help, typo suggestions, shell completion scripts and the internal
-completion protocol. Selected authored config and bundled metadata commands
+text help, JSON and YAML help for version, typo suggestions, shell completion
+scripts and the internal completion protocol. Selected authored config and bundled metadata commands
 are available below.
 Help includes entries for operations that still have no implementation.
 A known command without a handler exits 2. No provider, app, user plugin or
@@ -48,6 +48,9 @@ lock is unchanged.
 ## Read-only config and bundled metadata
 
 ```sh
+./dist/lando help version --format=json
+./dist/lando app:config --format=yaml
+./dist/lando app:config:lint --format=json
 ./dist/lando app:config --source raw --format=json
 ./dist/lando app:config --source merged --path services.web.type --format=yaml
 ./dist/lando app:config get 'x-list[0]' --source merged -j
@@ -62,8 +65,23 @@ and checks each bounded layer before selection. It supports a conservative
 ASCII subset of name, services, tooling and extension fields. It refuses
 unsupported source forms, sensitive contexts, environment maps, dynamic
 expressions, directives and any layer changed by the UI redactor. A refusal
-exits 2. Only explicit raw and merged views are available. No resolved
-plan, jq, app mutation or trust override is implemented.
+exits 2. Explicit raw and merged views show authored inputs. Default and
+`--source resolved` views require a conclusive strict decode of literal
+name, services and tooling fields. Only simple Node 22 and PostgreSQL
+type records and commands targeting those services are supported. The
+resolved YAML view emits the document directly. The missing-app diagnostic
+requires an observed regular `.lando.stop` boundary. No plan, jq, app
+mutation or trust override is implemented.
+
+JSON lint has a narrower scope. It accepts one canonical YAML layer with
+only optional README.md and LICENSE siblings. The user config and data
+roots and explicit `LANDO_SYSTEM_PLUGIN_ROOT` must be absolute and absent.
+Supported records include a named empty app and selected static Node 22,
+PostgreSQL and Adminer configurations. The adapter checks references and
+rejects ambiguous database selection before returning a valid result. Only
+an unquoted boolean spelling error has a projected violation and skipped
+stage. Other diagnostics and inconclusive contexts exit 2. No provider,
+installed plugin or full application planner runs.
 
 Validation uses the published strict config decoder. Success requires a
 decoded root, no issues, and a complete report. Inconclusive or truncated
