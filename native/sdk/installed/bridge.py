@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 
 from build import HERE
+from documents import check_documents
 from check import verify_reference
 from comparison import _fixture, _observation, _wire, _read, _compare, SCOPES
 
@@ -130,6 +131,7 @@ def compare(root, binary, reference):
     if count != 41:
         raise AssertionError(count)
     print(count, "exact comparisons and 9 refusals passed")
+    check_documents(root, binary, roots)
 
 
 def main():

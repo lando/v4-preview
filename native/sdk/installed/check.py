@@ -7,14 +7,16 @@ import sys
 import tempfile
 
 from build import build
-from comparison import check, _snapshot, _wire
+from comparison import check, _fixture, _snapshot, _wire
+from documents import check_documents
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from compare_metadata import verify_reference
 
 
 def refusals(binary, root):
-    data = _snapshot("app", root, "Run fx:dump.")
+    _, _, roots = _fixture(str(root))
+    data = _snapshot("app", roots, "Run fx:dump.")
 
     def reject(payload, *args, status=1):
         result = subprocess.run([binary, *args], input=payload, capture_output=True, env={}, cwd=root, timeout=5)
@@ -43,6 +45,7 @@ def refusals(binary, root):
         pkg["body"] = pkg["body"].replace(old, new)
         reject(_wire(request), "__internal:metadata")
     print("28 release refusals passed")
+    check_documents(root, binary, roots)
 
 
 def main():

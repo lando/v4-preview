@@ -133,7 +133,9 @@ priv fn registrations(source: InstalledSource, disabled: Vec<str>) -> Vec<Observ
 }
 
 priv fn validate_sources(sources: Vec<InstalledSource>) fails { DiscoveryError } {
-    if sources.len() > 3 { fail .UnsupportedRequest }
+    // This API describes an app invocation. An omitted layer is unknown,
+    // even when another scope already provides matching commands.
+    if sources.len() != 3 { fail .Unavailable }
     let scopes: Vec<str> = []
     let roots: Vec<str> = []
     let total: u64 = 0

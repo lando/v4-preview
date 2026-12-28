@@ -19,10 +19,11 @@ No plugin entry file is created or imported. The SDK has no host services.
 Call `sdk.discover_installed(1, sources, occupied, disabled)` on every fresh
 observation. It returns `sdk.Installed` or fails with `sdk.DiscoveryError`.
 
-* Supply a complete Vec of InstalledSource observations with unique scope
+* Supply exactly three InstalledSource observations with unique scopes
   (system, user, app), absolute plugins root, raw registry JSON and packages.
   Each InstalledPackage has an independently observed absolute directory
-  path and raw package.json body. Omit app for global selection. Exclude
+  path and raw package.json body. This API requires an app context. Global
+  selection is unsupported. Never manufacture an empty app layer. Exclude
   disabled package bytes when possible. The host must independently verify
   root provenance and path containment, including symlinks, and obtain a
   coherent snapshot. Never use registry strings to authorize file reads.
@@ -128,3 +129,22 @@ unknown inputs, aliases, reserved spellings, competing owners and hidden
 commands. Nine candidate refusals cover direct, alias and JSON help,
 invocation and invalid observations. Direct help needs a loaded descriptor.
 Only completion queries run against the compiled reference in this bridge.
+
+## Document rejection tests
+
+Both release probes run `installed/documents.py` on the compiled completion
+entry point. For every key in the registry, Registration, Envelope, Descriptor,
+contributions and command objects, the generator duplicates the member with
+an equal and a conflicting value. It tries literal keys and a Unicode escape
+in either occurrence. The same matrix covers the outer observation document.
+
+Each probe must reject 108 registry/package duplicates, 90 observation
+duplicates, 34 malformed inputs and 14 incomplete observations with exit 1
+and empty stdout and stderr. Six controls exercise valid inputs, including
+escaped keys, reordered scopes and trailing JSON whitespace. All seven proper
+subsets of system, user and app are incomplete. A verified empty registry is
+still a valid observation. Disabled owners contribute no package metadata.
+
+Blood 0.0.26 typed decoding rejects these nested duplicates. Rerun the matrix
+when updating the compiler or changing schemas. These checks establish
+behavior for the tested documents only. They provide no proof of file origin.

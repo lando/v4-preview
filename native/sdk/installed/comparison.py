@@ -43,8 +43,10 @@ def _observation(scope, root, summary, extra=False, *, other=False, claims=None)
     return {"scope": scope, "root": str(plugins), "registry": raw, "packages": packages}
 
 
-def _snapshot(scope, root, summary):
-    return _wire({"sources": [_observation(scope, root, summary)]})
+def _snapshot(scope, roots, summary, extra=False):
+    sources = [_observation(scope, roots[scope], summary, extra)]
+    sources.extend(_observation(s, roots[s], None) for s in SCOPES if s != scope)
+    return _wire({"sources": sources})
 
 
 def _read(reference, app, env, args):
@@ -94,12 +96,12 @@ def _unregister(binary, reference):
     hit = b"lando-completion 1 none\nfx:dump\tRun fx:dump.\n"
     with tempfile.TemporaryDirectory() as tmp:
         env, app, roots = _fixture(tmp)
-        data = _snapshot("app", roots["app"], "Run fx:dump.")
+        data = _snapshot("app", roots, "Run fx:dump.")
         package = app / ".lando/plugins/@example-fx/package.json"
         original = package.read_bytes()
         for step, args in enumerate((HELP, COMPLETE, COMPLETE, HELP)):
             if step == 2:
-                data = _snapshot("app", roots["app"], None)
+                data = _snapshot("app", roots, None)
             out = _read(reference, app, env, args)
             if (b"fx:dump" in out) != (step < 2):
                 raise AssertionError((step, out[:500]))
@@ -116,7 +118,7 @@ def check(binary: Path, reference: Path) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             env, app, roots = _fixture(tmp)
             for summary in (None, "Run fx:dump.", "New fx:dump.", None):
-                data = _snapshot(scope, roots[scope], summary)
+                data = _snapshot(scope, roots, summary)
                 for args, out in _baseline(reference, app, env, scope, summary).items():
                     _compare(binary, app, env, data, args, out)
     with tempfile.TemporaryDirectory() as tmp:
@@ -130,7 +132,7 @@ def check(binary: Path, reference: Path) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         env, app, roots = _fixture(tmp)
         summary = "Run fx:dump."
-        data = _wire({"sources": [_observation("app", roots["app"], summary, extra=True)]})
+        data = _snapshot("app", roots, summary, extra=True)
         for args, out in _baseline(reference, app, env, "app", summary, extra=True).items():
             _compare(binary, app, env, data, args, out)
     _unregister(binary, reference)
