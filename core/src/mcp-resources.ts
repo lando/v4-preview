@@ -8,6 +8,7 @@ import {
 } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { resolveApp } from "./app/resolve";
+import { withUserDataInUse } from "./cli/command-in-use";
 import { AppConfigResultSchema, appConfig, appConfigRedactionTokens } from "./cli/commands/app-config";
 import { resilientDoctorReport } from "./cli/commands/doctor-bootstrap";
 import { DoctorReportSchema } from "./cli/commands/doctor-contract";
@@ -30,10 +31,12 @@ export const resources: ReadonlyArray<McpResourceEntry> = [
     name: "App information",
     description: "Services and endpoints for the current app.",
     resultSchema: InfoAppResult,
-    read: Effect.gen(function* () {
-      const app = yield* resolveApp();
-      return yield* app.info({ deep: true });
-    }),
+    read: withUserDataInUse(
+      Effect.gen(function* () {
+        const app = yield* resolveApp();
+        return yield* app.info({ deep: true });
+      }),
+    ),
   },
   {
     uri: "lando://apps",
@@ -47,7 +50,7 @@ export const resources: ReadonlyArray<McpResourceEntry> = [
     name: "Doctor",
     description: "Host-safe diagnostics without applying fixes.",
     resultSchema: DoctorReportSchema,
-    read: resilientDoctorReport(),
+    read: withUserDataInUse(resilientDoctorReport()),
   },
   {
     uri: "lando://warning-codes",

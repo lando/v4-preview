@@ -19,6 +19,7 @@ import {
   makeTestRuntimeProviderRegistry,
   planWithCapabilities,
 } from "@lando/sdk/test";
+import { holdExclusiveLandoUse } from "@lando/state-store/in-use-lock";
 import { Context, Effect, Fiber, Layer, Schema } from "effect";
 import { MCP_BUILT_IN_COMMAND_FACTS } from "../../src/cli/commands/meta/mcp-registry";
 import { serviceLayer } from "../../src/mcp-command-executor";
@@ -30,11 +31,12 @@ type Client = Effect.Success<ReturnType<typeof startStdioClient>>;
 const secret = "mcp-resource-config-planted-secret";
 
 const withResourceSession = async <A, E>(
-  run: (client: Client) => Effect.Effect<A, E>,
+  run: (client: Client, dataRoot: string) => Effect.Effect<A, E>,
   options: { readonly withApp?: boolean; readonly apps?: McpAppGenerationsSource } = {},
 ): Promise<A> => {
   const { withApp = true, apps } = options;
   const root = await mkdtemp(join(tmpdir(), "lando-mcp-resources-"));
+  const dataRoot = join(root, "data");
   let mutations = 0;
   const rejectMutation = () =>
     Effect.sync(() => {
@@ -61,7 +63,7 @@ const withResourceSession = async <A, E>(
       telemetry: false,
       config: {
         userConfRoot: AbsolutePath.make(join(root, "config")),
-        userDataRoot: AbsolutePath.make(join(root, "data")),
+        userDataRoot: AbsolutePath.make(dataRoot),
         userCacheRoot: AbsolutePath.make(join(root, "cache")),
         defaultProvider: ProviderId.make(provider.id),
       },
@@ -115,7 +117,7 @@ const withResourceSession = async <A, E>(
             );
             const service = yield* McpService.pipe(Effect.provide(host));
             const client = yield* startStdioClient(service.serve({ transport: "stdio", cwd: root }));
-            const result = yield* run(client);
+            const result = yield* run(client, dataRoot);
             yield* client.close;
             yield* Fiber.join(client.fiber);
             return result;
@@ -184,6 +186,15 @@ test.each(resources.map((entry) => [entry.uri, entry] as const))(
     if (uri === "lando://app/info") expect(payload).toMatchObject({ app: "resource-app" });
   },
 );
+
+test.each(["lando://doctor", "lando://app/info"])("refuses to read %s during uninstall", async (uri) => {
+  const response = await withResourceSession((client, dataRoot) =>
+    Effect.scoped(
+      holdExclusiveLandoUse(dataRoot).pipe(Effect.andThen(client.request("resources/read", { uri }))),
+    ),
+  );
+  expect(response.error).toMatchObject({ code: -32603, data: { _tag: "LandoInUseError" } });
+});
 
 test("reads the SDK warning catalog when app acquisition fails, even when a code matches a registered secret", async () => {
   let acquisitions = 0;
