@@ -1,0 +1,159 @@
+namespace config
+
+// Canonical authored validation only. No raw parser diagnostics, decoded
+// values, file names, selector text or unapproved names leave this API.
+pub enum ValidationProjection {
+    Validated,
+    Rejected(ProjectedIssue),
+    SuppressedRange,
+    Suppressed,
+    Unknown,
+}
+
+pub enum PathPart { Key(str), Index(u64) }
+
+pub struct ProjectedIssue {
+    pub path: Vec<PathPart> = [],
+    pub display_path: str = "",
+    pub kind: str = "value",
+    pub message: str = "",
+    pub reason: str = "",
+    pub suggestion: str = "",
+    pub line: u64,
+    pub column: u64,
+    pub remediation: str = "Fix the reported issue(s), then retry the write. The file was left unchanged.",
+}
+
+priv fn write_path(mut out: std.json.Writer, parts: Vec<PathPart>) {
+    out.begin_array()
+    for part in parts {
+        match part {
+            .Key(key) => out.value(key),
+            .Index(index) => out.value(index),
+        }
+    }
+    out.end_array()
+}
+
+// file must be the caller's public path, never an authored scalar.
+pub fn ProjectedIssue.json(item: ProjectedIssue, file: str) -> str {
+    let out = std.json.Writer.new()
+    out.begin_object()
+    if !item.reason.is_empty() { out.field_str("reason",item.reason) }
+    out.key("path")
+    write_path(mut out,item.path)
+    if !item.display_path.is_empty() { out.field_str("displayPath",item.display_path) }
+    out.field_str("kind",item.kind)
+    out.field_str("message",item.message)
+    if !item.suggestion.is_empty() { out.field_str("suggestion",item.suggestion) }
+    out.key("source")
+    out.begin_object()
+    out.field_str("file",file)
+    out.field_str("layer","canonical")
+    out.key("path")
+    write_path(mut out,item.path)
+    out.end_object()
+    out.field("line",item.line)
+    out.field("column",item.column)
+    out.end_object()
+    out.finish()
+}
+
+// The reference message interpolates the rejected range. Only the remedy
+// is safe to reproduce independently of that input.
+pub fn range_remediation(file: str) -> str {
+    "Edit the lando: field in $file to a valid npm semver range such as \">=4.1 <5\", \"^4\", or \"4.x\"."
+}
+
+priv fn public_name(names: Vec<str>, key: str) -> bool {
+    key.len() <= 63 && identifier_chars(key,"_-") && letter(key.byte(0)) && names.contains(key)
+}
+
+priv fn cron_message(text: str) -> Option<str> {
+    for c in text.chars() {
+        if c < 32 || c >= 127 && c <= 159 || c == 8232 || c == 8233 {
+            return .Some("Write the schedule on one line with its fields separated by spaces. Line breaks, tabs, and other control characters are not allowed.")
+        }
+    }
+    let value = text.trim()
+    if value.starts_with("@every ") {
+        // Distinguish a positive, well-formed step that cannot be mapped
+        // to the clock from a malformed or sub-millisecond duration.
+        let duration = value[7..value.len()].trim()
+        if duration.len() < 2 || duration.starts_with("0") { return .None }
+        let last = duration.len()-1
+        let unit = duration.byte(last)
+        if unit != 's' && unit != 'm' && unit != 'h' { return .None }
+        if !decimal_digits(duration[0..last]) { return .None }
+        return .Some("@every follows the clock, so it only means every N when seconds and minutes divide 60 and hours divide 24. Use a 5-field cron expression instead.")
+    }
+    .Some(r#"Expected a 5-field cron expression, a named schedule (@hourly, @daily, @weekly, @monthly, @yearly, @annually, @midnight), or @every with seconds or minutes that divide 60, or hours that divide 24, such as "1s", "5m", or "1h"."#)
+}
+
+priv fn project_rejection(doc: Document, root: u64, err: Diagnostic, names: Vec<str>) -> ValidationProjection {
+    if err.tag != "LandofileValidationError" { return .Suppressed }
+    let .Some(parts) = segments(err.path) else { return .Suppressed }
+    let .Found(id) = walk_selector(doc,root,parts) else { return .Suppressed }
+    let node = doc.nodes[id]
+    if node.kind != .String || node.line != err.line || node.column != err.column { return .Suppressed }
+    if err.path == "lando" && strict_range(node.text) == .Reject { return .SuppressedRange }
+    if parts.len() < 4 { return .Suppressed }
+    let .Bare(owner) = parts[1] else { return .Suppressed }
+    if !public_name(names,owner) { return .Suppressed }
+    let .Ok(mark) = try doc.key_marks.get(id) else { return .Suppressed }
+    let item = ProjectedIssue { line: mark.line, column: mark.column }
+    let service = "services.$owner"
+    if err.path == "$service.healthcheck.url" && strict_http(node.text,true) == .Reject {
+        item.message = "Supply an absolute HTTP or HTTPS URL."
+    } else if err.path == "tooling.$owner.deprecated.docsUrl" && strict_http(node.text,false) == .Reject {
+        item.message = "docsUrl must be an absolute http(s) URL."
+    } else if parts.len() == 5 && strict_cron(node.text) == .Reject {
+        let .Index(i) = parts[3] else { return .Suppressed }
+        if err.path != "$service.schedule[$i].every" { return .Suppressed }
+        let .Found(list) = select_authored(doc,root,"$service.schedule") else { return .Suppressed }
+        let entries = doc.nodes[list].children
+        if i >= entries.len() { return .Suppressed }
+        let name = field_text(doc,entries[i],"name","")
+        if !public_name(names,name) { return .Suppressed }
+        for entry in entries {
+            if entry != entries[i] && field_text(doc,entry,"name","") == name { return .Suppressed }
+        }
+        item.display_path = "$service.schedule[name=$name].every"
+        let .Some(message) = cron_message(node.text) else { return .Suppressed }
+        item.message = move message
+    } else if parts.len() == 7 && strict_git(node.text) == .Reject {
+        let .Index(i) = parts[5] else { return .Suppressed }
+        if err.path != "$service.build.artifact.sources[$i].git" { return .Suppressed }
+        // The Git filter groups several distinct SDK reasons. Only publish
+        // an unambiguous relative path. Never print the rejected locator.
+        let value = node.text
+        if value.is_empty() || value.trim_view() != value || value.contains(":") ||
+            value.starts_with("/") || value.starts_with("\\") { return .Suppressed }
+        item.reason = "build.git-relative-path"
+        item.message = "Git source paths must be absolute; host Git does not run in the app folder."
+        item.suggestion = "Use the repository's absolute path on your machine, or a remote URL."
+    } else { return .Suppressed }
+    for part in parts {
+        match part {
+            .Bare(key) => item.path.push(.Key(key.clone())),
+            .Index(index) => item.path.push(.Index(index)),
+            .Key(_) => return .Suppressed,
+        }
+    }
+    .Rejected(move item)
+}
+
+// public_names is a trusted caller policy, never derived from the input.
+// A suppressed or unknown result cannot supply a successful validation.
+pub fn project_canonical(content: str, public_names: Vec<str>) -> ValidationProjection {
+    if public_names.len() > 64 { return .Unknown }
+    let doc = Document { capture_keys: true }
+    let .Ok(root) = try parse(mut doc,".lando.yml","canonical",content) else { return .Unknown }
+    if doc.indirect || doc.get(root,"includes").is_some() { return .Unknown }
+    let report = Diagnostics {}
+    let decoded = inspect(mut doc,root,mut report)
+    if report.truncated || report.inconclusive { return .Unknown }
+    if decoded.is_some() && report.issues.is_empty() { return .Validated }
+    if report.issues.len() != 1 { return .Suppressed }
+    project_rejection(doc,root,report.issues[0],public_names)
+}

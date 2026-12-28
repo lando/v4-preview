@@ -22,6 +22,10 @@ pub struct Node {
 pub struct Document {
     pub nodes: Vec<Node> = Vec.new<Node>(),
     priv expanded_ports: u64 = 0,
+    // Only the canonical diagnostic projection needs YAML key positions.
+    priv capture_keys: bool = false,
+    priv key_marks: Map<u64, Mark> = Map.new<u64, Mark>(),
+    priv indirect: bool = false,
 }
 
 // External packages cannot initialize a struct with private budget fields.

@@ -1,0 +1,52 @@
+namespace configconsumer
+
+test "only approved labels appear in a projected failure" {
+    let yaml = "services:\n  app:\n    schedule: [{name: demo, every: '99 * * * *', run: test}]\n"
+    let .Rejected(issue) = config.project_canonical(yaml,["app","demo"]) else { assert false; return }
+    assert issue.line == 3 && issue.column == 29
+    assert issue.display_path == "services.app.schedule[name=demo].every"
+    assert !issue.json(".lando.yml").contains("99 *")
+    assert config.project_canonical(yaml,[]) is .Suppressed
+    assert config.project_canonical(yaml,["app"]) is .Suppressed
+    assert config.project_canonical(yaml.replace("99","05"),[]) is .Validated
+}
+
+test "suppression and uncertainty never become successful projections" {
+    assert config.project_canonical("lando: 'not a range'",[]) is .SuppressedRange
+    assert config.project_canonical("lando: '1.x.2'",[]) is .Unknown
+    assert config.project_canonical("name: x\nname: y",[]) is .Unknown
+    assert config.project_canonical("name: [",[]) is .Unknown
+    assert config.project_canonical("includes: [anything]",[]) is .Unknown
+    assert config.project_canonical("<<: {name: demo}",[]) is .Unknown
+    assert config.project_canonical("name: &n demo\nx-alias: *n",[]) is .Unknown
+    assert config.project_canonical("unknown: 1\nlando: '1.x.2'",[]) is .Unknown
+    assert config.project_canonical("name: 1\nunknown: true",[]) is .Suppressed
+    let text = std.text.Builder.new()
+    for i in 0..65 { text.push_str("unknown$i: 1\n") }
+    assert config.project_canonical(text.finish(),[]) is .Unknown
+}
+
+test "selection distinguishes missing, present null, malformed and unsupported" {
+    let doc = config.document()
+    let root = config.parse(mut doc,"x","canonical","a: [null, two]\nb: {\"0\": zero, \"a.b\": true}\n")?
+    let .Found(id) = config.select_authored(doc,root,"a[0]") else { assert false; return }
+    assert doc.nodes[id].kind == .Null
+    assert config.select_authored(doc,root,"a[01]") is .Found(_)
+    assert config.select_authored(doc,root,"a[2]") is .Missing
+    assert config.select_authored(doc,root,"b.no") is .Missing
+    assert config.select_authored(doc,root,"b[\"0\"]") is .Found(_)
+    assert config.select_authored(doc,root,"b[\"a.b\"]") is .Found(_)
+    for text in ["a.01","a[\"0\"]","a[+]","a[name=x]","a[-1]","a[9007199254740992]","b[0]","b.","a..x","a.[0]","b[\"oops","b[\"x\"]z",""] {
+        assert config.select_authored(doc,root,text) is .Unknown
+    }
+}
+
+test "raw transport envelopes are never traversed or exposed as ordinary maps" {
+    for yaml in ["x-test: !override {inner: demo}", "x-test: !reset", "x-test: {_tag: LandofileReset}"] {
+        let doc = config.document()
+        let root = config.parse(mut doc,"x","canonical",yaml)?
+        for key in ["x-test","x-test.inner","x-test._tag"] {
+            assert config.select_authored(doc,root,key) is .Unknown
+        }
+    }
+}

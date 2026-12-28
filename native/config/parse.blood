@@ -64,6 +64,8 @@ priv fn mapping(p: Projection, id: yaml.NodeId, path: str, depth: u64,
             scalar(p.tree, k, path, true, mut field)?
             budget.charge(field, field.text.len())?
             let key = field.text
+            // Raw SDK reads wrap literal directive envelopes before selection.
+            if key == "_tag" { doc.indirect = true }
             if !merges && seen.get_view(key) is .Some(first) {
                 fail syntax(field, "Duplicate mapping key ${std.json.encode(key)} at line ${field.line}, column ${field.column} (first at line ${first.line}, column ${first.column}).",
                     "Combine the entries under one key or remove the unwanted entry.")
@@ -72,6 +74,7 @@ priv fn mapping(p: Projection, id: yaml.NodeId, path: str, depth: u64,
             let nested = child_path(path, key)
             let site = if merges { path } else { nested }
             let child = project(p, v, site, depth+1, !p.tree.is_flow(id) && !merges, merges, mut doc, mut budget)?
+            if doc.capture_keys { doc.key_marks.insert(child, Mark { line: field.line, column: field.column }) }
             if merges {
                 let source = doc.nodes[child]
                 if source.kind == .Array {
@@ -91,6 +94,7 @@ priv fn mapping(p: Projection, id: yaml.NodeId, path: str, depth: u64,
 priv fn project(p: Projection, input: yaml.NodeId, path: str, depth: u64, member: bool,
                 merges: bool, mut doc: Document, mut budget: Budget) -> u64 fails { Diagnostic } {
     let node = p.at(input)
+    if merges || p.tree.kind(input) == .Alias || p.tree.tag(input).is_some() { doc.indirect = true }
     if depth > 64 || budget.nodes == 0 {
         fail syntax(node, "Landofile nesting or expansion limit exceeded.", "Reduce nesting and YAML alias expansion.")
     }

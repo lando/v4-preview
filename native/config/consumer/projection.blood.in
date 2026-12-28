@@ -1,0 +1,45 @@
+namespace configprobe
+
+// Disposable adapter. Only fixture equality crosses the selector boundary.
+@derive(std.Json)
+struct Request { content: str, file: str, merged: bool, selector: str, expected: str }
+
+priv fn probe(request: Request) -> str {
+    if !request.selector.is_empty() {
+        let doc = config.document()
+        let .Ok(root) = try config.parse(mut doc,request.file,"canonical",request.content) else { return "unknown" }
+        if request.merged {
+            let .Ok(empty) = try config.parse(mut doc,"base","base","") else { return "unknown" }
+            let .Ok(folded) = try config.merge(mut doc,empty,root) else { return "unknown" }
+            root = folded
+        }
+        match config.select_authored(doc,root,request.selector) {
+            .Found(id) => return if config.json(doc,id,false) == request.expected { "found" } else { "wrong" },
+            .Missing => return "missing",
+            .Unknown => return "unknown",
+        }
+    }
+    match config.project_canonical(request.content,["app","demo"]) {
+        .Validated => "validated",
+        .Rejected(item) => {
+            let issue = item.json(request.file)
+            let remedy = std.json.encode(item.remediation)
+            "{\"issues\":[$issue],\"remediation\":$remedy}"
+        },
+        .SuppressedRange => {
+            let remedy = config.range_remediation(request.file)
+            "range:$remedy"
+        },
+        .Suppressed => "suppressed",
+        .Unknown => "unknown",
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    try {
+        let input = std.sys.Stdio.read_all_bytes(1048576)?.to_str()?
+        let request = std.json.decode<Request>(input)?
+        std.sys.Stdio.write_out(probe(request))?
+        0u8
+    } catch { _ => 2u8 }
+}
