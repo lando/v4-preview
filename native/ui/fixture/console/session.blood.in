@@ -1,0 +1,123 @@
+namespace consoleprobe
+
+// Pure script of console operations. Neither field below is a native handle.
+@derive(Copy, Eq)
+priv enum Pair { Exclusive, Missing, Redirected, Mismatched, Busy }
+
+@derive(Copy, Eq, Show)
+priv enum Op {
+    Acquire, GetInput, GetOutput, SetInput, SetOutput, Handoff, Draw,
+    Wait, Read, Redraw, Erase, RestoreOutput, RestoreInput,
+    VerifyOutput, VerifyInput, Release, Publish,
+}
+
+priv struct Console {
+    pair: Pair = .Exclusive,
+    input: u32 = 0x03f7,
+    output: u32 = 0x0012,
+    faults: Vec<Op> = [],
+    fail_step: u64 = 0,
+    short: Option<Op> = .None,
+    trace: Vec<Op> = [],
+    leased: bool = false,
+    cursor: bool = false,
+    closed: bool = false,
+}
+
+@derive(Copy)
+priv struct Arrival {
+    record: Record,
+    delay_ms: u64 = 0,
+    cancelled: bool = false,
+}
+
+@derive(Copy, Eq, Show)
+priv enum ResultCode { Selected(u64), Rejected, Cancelled, TimedOut, Unavailable, Error }
+
+priv fn perform(mut c: Console, op: Op) -> bool {
+    c.trace.push(op)
+    c.trace.len() != c.fail_step && !c.faults.contains(op)
+}
+
+// WriteConsoleW counts UTF-16 units. A short write makes even an erase unsafe.
+priv fn draw(mut c: Console, op: Op, text: str) -> bool {
+    let units = std.utf16.utf8_to_utf16(text).len()
+    let ok = perform(mut c, op)
+    let reported = if !ok { 0u64 } else if c.short == .Some(op) { units - 1 } else { units }
+    c.cursor = ok && reported == units
+    c.cursor
+}
+
+priv fn present(mut c: Console, menu: Menu, op: Op) -> bool {
+    let labels = ["Web", "DB", "Cache"]
+    draw(mut c, op, "\r\x1b[2KService > ${labels[menu.index]}")
+}
+
+priv fn process(mut c: Console, arrivals: Vec<Arrival>) -> ResultCode {
+    let menu = Menu {}
+    if !draw(mut c, .Handoff, "▼ Prepare (1 step)\r\n[web] start: Web\r\n") ||
+       !present(mut c, menu, .Draw) { return .Error }
+    let remaining_ms = 750u64
+    for item in arrivals {
+        if !perform(mut c, .Wait) { return .Error }
+        if item.cancelled { return .Cancelled }
+        if item.delay_ms >= remaining_ms { return .TimedOut }
+        remaining_ms -= item.delay_ms
+        if !perform(mut c, .Read) { return .Error }
+        if item.record.kind == .Resize { c.cursor = false }
+        match decode(mut menu, item.record) {
+            .Moved => {
+                if !present(mut c, menu, .Redraw) { return .Error }
+                remaining_ms = 750
+            },
+            .Pending => {},
+            .Cancel => return .Cancelled,
+            .Invalid => return .Rejected,
+            .Timeout => return .TimedOut,
+            .Accept => return .Selected(menu.index + 1),
+        }
+    }
+    if !perform(mut c, .Wait) { return .Error }
+    .TimedOut
+}
+
+priv fn configure(mut c: Console, arrivals: Vec<Arrival>) -> ResultCode {
+    // Disable processed, line, echo, quick edit and VT input. Set extended
+    // flags so Quick Edit is controllable and window input for resize events.
+    let input = (c.input & 0xfffffdb8u32) | 0x0088u32
+    let output = c.output | 0x0005u32
+    if c.input != input {
+        if !perform(mut c, .SetInput) { return .Error }
+        c.input = input
+    }
+    if c.output != output {
+        if !perform(mut c, .SetOutput) { return .Error }
+        c.output = output
+    }
+    process(mut c, arrivals)
+}
+
+priv fn run(mut c: Console, arrivals: Vec<Arrival>) -> ResultCode {
+    if c.closed || c.leased { return .Unavailable }
+    c.closed = true
+    if !perform(mut c, .Acquire) || c.pair != .Exclusive { return .Unavailable }
+    c.leased = true
+    let result = ResultCode.Error
+    if perform(mut c, .GetInput) && perform(mut c, .GetOutput) {
+        let input = c.input
+        let output = c.output
+        result = configure(mut c, arrivals)
+        if c.cursor && !draw(mut c, .Erase, "\r\x1b[2K") { result = .Error }
+        c.cursor = false
+        // No early exits here. A failed restoration must not skip its peer.
+        if c.output != output && perform(mut c, .RestoreOutput) { c.output = output }
+        if c.input != input && perform(mut c, .RestoreInput) { c.input = input }
+        let out_ok = perform(mut c, .VerifyOutput) && c.output == output
+        let in_ok = perform(mut c, .VerifyInput) && c.input == input
+        if !out_ok || !in_ok { result = .Error }
+    }
+    if !perform(mut c, .Release) { return .Error }
+    c.leased = false
+    if result is .Selected(_) && !perform(mut c, .Publish) { return .Error }
+    result
+}

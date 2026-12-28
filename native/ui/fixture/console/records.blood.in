@@ -1,0 +1,164 @@
+namespace consoleprobe
+
+@derive(Copy, Eq)
+priv enum Decision { Pending, Moved, Accept, Cancel, Invalid, Timeout }
+
+@derive(Copy, Eq)
+priv enum RecordKind { Key, Focus, Resize, Mouse, Paste, Other }
+
+@derive(Copy, Eq)
+priv enum Key { Down, Up, Return, Control, Shift, Alt, C, Escape, Other }
+
+// Only the key identity and modifiers enter the model. No character buffer
+// or native INPUT_RECORD layout is assumed.
+@derive(Copy)
+priv struct Record {
+    kind: RecordKind = .Key,
+    key: Key = .Other,
+    down: bool = true,
+    repeat: u16 = 1,
+    ctrl: bool = false,
+    alt: bool = false,
+    shift: bool = false,
+}
+
+// Keep one owner of the remaining record budget and the final decision.
+priv struct Menu {
+    index: u64 = 0,
+    remaining: u64 = 96,
+    decision: Decision = .Pending,
+}
+
+// Winuser.h virtual keys, with generic and side-specific modifiers.
+// KEY_EVENT_RECORD control state bits 5..8 are locks and ENHANCED_KEY.
+// They do not turn an arrow or keypad Return into a modified chord.
+priv fn key_record(vk: u16, flags: u32, down: bool, repeat: u16) -> Record {
+    let key: Key = match vk {
+        0x26 => .Up,
+        0x28 => .Down,
+        0x0d => .Return,
+        0x1b => .Escape,
+        0x43 => .C,
+        0x10 | 0xa0 | 0xa1 => .Shift,
+        0x11 | 0xa2 | 0xa3 => .Control,
+        0x12 | 0xa4 | 0xa5 => .Alt,
+        _ => .Other,
+    }
+    Record {
+        key: if flags > 0x01ff { .Other } else { key },
+        down, repeat,
+        ctrl: (flags & 0x0c) != 0,
+        alt: (flags & 0x03) != 0,
+        shift: (flags & 0x10) != 0,
+    }
+}
+
+priv fn key_action(mut menu: Menu, record: Record) -> Decision {
+    if !record.down || record.key == .Control || record.key == .Shift || record.key == .Alt {
+        return .Pending
+    }
+    if record.alt || record.shift { return .Invalid }
+    if record.ctrl {
+        return if record.key == .C && record.repeat == 1 { .Cancel } else { .Invalid }
+    }
+    match record.key {
+        .Down | .Up => {
+            // Web, DB and Cache. Account for the entire repeat in one move.
+            let step = if record.key == .Down { 1u64 } else { 2u64 }
+            menu.index = (menu.index + step * record.repeat.to_u64()) % 3
+            .Moved
+        },
+        .Return => if record.repeat == 1 { .Accept } else { .Invalid },
+        .Escape => if record.repeat == 1 { .Cancel } else { .Invalid },
+        _ => .Invalid,
+    }
+}
+
+priv fn decode(mut menu: Menu, record: Record) -> Decision {
+    if menu.decision != .Pending { return menu.decision }
+    let cost = if record.kind == .Key { record.repeat.to_u64() } else { 1u64 }
+    if cost == 0 || cost > menu.remaining {
+        menu.decision = .Invalid
+        return .Invalid
+    }
+    menu.remaining -= cost
+    let action: Decision = match record.kind {
+        .Focus => .Pending,
+        .Resize => .Cancel,
+        .Key => key_action(mut menu, record),
+        .Mouse | .Paste | .Other => .Invalid,
+    }
+    // A move is transient. The last budget unit can settle an answer, but
+    // never authorizes another read or a redraw with no way to answer.
+    if action == .Moved || action == .Pending {
+        if menu.remaining > 0 { return action }
+        menu.decision = .Invalid
+    } else {
+        menu.decision = action
+    }
+    menu.decision
+}
+
+test "console records wrap in both directions and charge repeated arrows" {
+    let menu = Menu {}
+    assert decode(mut menu, key_record(0x26, 0x0100, true, 1)) == .Moved
+    assert menu.index == 2
+    assert decode(mut menu, key_record(0x28, 0x01e0, true, 2)) == .Moved
+    assert menu.index == 1
+    assert decode(mut menu, key_record(0x0d, 0x0100, true, 1)) == .Accept
+    assert decode(mut menu, Record { key: .Down }) == .Accept
+    assert menu.index == 1 && menu.remaining == 92
+}
+
+test "console record modifiers, focus and releases never move a choice" {
+    let menu = Menu {}
+    for vk in [0x10u16, 0x11u16, 0x12u16, 0xa0u16, 0xa1u16, 0xa2u16, 0xa3u16, 0xa4u16, 0xa5u16] {
+        assert decode(mut menu, key_record(vk, 0x1f, true, 1)) == .Pending
+    }
+    assert decode(mut menu, key_record(0x28, 0, false, 2)) == .Pending
+    assert decode(mut menu, Record { kind: .Focus }) == .Pending
+    assert menu.index == 0 && menu.remaining == 84
+    for ctrl in [0x04u32, 0x08u32] {
+        let chord = Menu {}
+        assert decode(mut chord, key_record(0x43, ctrl, true, 1)) == .Cancel
+        assert decode(mut chord, Record { key: .Return }) == .Cancel
+    }
+}
+
+test "console record refusals cannot be followed by acceptance" {
+    for record in [
+        Record { kind: .Mouse }, Record { kind: .Paste }, Record { kind: .Other },
+        key_record(0x41, 0, true, 1), key_record(0x43, 0, true, 1),
+        key_record(0x43, 0x09, true, 1), key_record(0x43, 0x14, true, 1),
+        key_record(0x0d, 0x01, true, 1), key_record(0x0d, 0x02, true, 1),
+        key_record(0x0d, 0x0200, true, 1), key_record(0x0d, 0, true, 2),
+        key_record(0x28, 0, true, 0), key_record(0x28, 0, true, 65535),
+    ] {
+        let menu = Menu {}
+        assert decode(mut menu, record) == .Invalid
+        assert decode(mut menu, Record { key: .Return }) == .Invalid
+        assert menu.index == 0
+    }
+    for record in [Record { kind: .Resize }, key_record(0x1b, 0, true, 1)] {
+        let menu = Menu {}
+        assert decode(mut menu, record) == .Cancel
+        assert decode(mut menu, Record { key: .Return }) == .Cancel
+    }
+    let expired = Menu { decision: .Timeout }
+    assert decode(mut expired, Record { key: .Return }) == .Timeout
+}
+
+test "console record budget checks precede movement, including ignored records" {
+    let menu = Menu {}
+    assert decode(mut menu, Record { key: .Down, repeat: 95 }) == .Moved
+    assert menu.index == 2
+    assert decode(mut menu, Record { key: .Return }) == .Accept
+    assert menu.remaining == 0
+    let short = Menu { remaining: 1 }
+    assert decode(mut short, Record { key: .Up, repeat: 2 }) == .Invalid
+    assert short.index == 0
+    let ignored = Menu {}
+    for _ in 0..95 { assert decode(mut ignored, Record { kind: .Focus }) == .Pending }
+    assert decode(mut ignored, Record { kind: .Focus }) == .Invalid
+    assert decode(mut ignored, Record { key: .Return }) == .Invalid
+}

@@ -1,0 +1,148 @@
+namespace consoleprobe
+
+priv fn key(vk: u16) -> Arrival {
+    Arrival { record: key_record(vk, 0, true, 1) }
+}
+
+priv fn select_db() -> Vec<Arrival> { [key(0x28), key(0x0d)] }
+
+priv fn expected() -> Vec<Op> {
+    [.Acquire, .GetInput, .GetOutput, .SetInput, .SetOutput, .Handoff, .Draw,
+     .Wait, .Read, .Redraw, .Wait, .Read, .Erase, .RestoreOutput, .RestoreInput,
+     .VerifyOutput, .VerifyInput, .Release, .Publish]
+}
+
+// Exercise the model in an ordinary compiled entry point without any host capability.
+pub fn main() -> u8 {
+    let c = Console {}
+    if run(mut c, select_db()) != .Selected(2) || c.trace != expected() { return 1 }
+    let broken = Console { faults: [.RestoreOutput] }
+    if run(mut broken, select_db()) != .Error || broken.trace.contains(.Publish) { return 2 }
+    let cancel = Console {}
+    if run(mut cancel, [key(0x1b)]) != .Cancelled { return 3 }
+    0
+}
+
+test "success publishes once after verified restoration and release" {
+    let c = Console {}
+    assert run(mut c, select_db()) == .Selected(2)
+    assert !c.cursor && !c.leased && c.input == 0x03f7 && c.output == 0x0012
+    assert run(mut c, select_db()) == .Unavailable
+    assert c.trace == expected()
+}
+
+test "reject invalid pairs before any mode calls" {
+    for pair in [Pair.Missing, .Redirected, .Busy, .Mismatched] {
+        let c = Console { pair }
+        assert run(mut c, select_db()) == .Unavailable
+        assert c.trace == [Op.Acquire]
+    }
+}
+
+test "each operation can fail without yielding an accepted result" {
+    let operations = expected()
+    for i in 0..operations.len() {
+        let op = operations[i]
+        let c = Console { fail_step: i + 1 }
+        let result = run(mut c, select_db())
+        assert result == .Error || result == .Unavailable
+        assert c.trace.slice(0, i + 1) == operations.slice(0, i + 1)
+        assert c.trace.contains(.Release) == (op != .Acquire)
+        assert c.trace.contains(.Publish) == (op == .Publish)
+        assert c.leased == (op == .Release)
+        assert c.input == (if op == .RestoreInput { 0x01b8u32 } else { 0x03f7u32 })
+        assert c.output == (if op == .RestoreOutput { 0x0017u32 } else { 0x0012u32 })
+    }
+}
+
+test "attempt both restorations and both verifications even on simultaneous errors" {
+    let c = Console { faults: [.RestoreOutput, .RestoreInput, .VerifyOutput, .VerifyInput] }
+    assert run(mut c, select_db()) == .Error
+    assert c.trace == expected().slice(0, 18)
+    assert c.input == 0x01b8 && c.output == 0x0017
+}
+
+test "partial setup rolls back only the mode actually changed" {
+    let c = Console { faults: [.SetOutput] }
+    assert run(mut c, select_db()) == .Error
+    assert c.trace == [Op.Acquire, .GetInput, .GetOutput, .SetInput, .SetOutput,
+        .RestoreInput, .VerifyOutput, .VerifyInput, .Release]
+    let ready = Console { input: 0x01b8, output: 0x0017 }
+    assert run(mut ready, [key(0x0d)]) == .Selected(1)
+    assert ready.trace == [Op.Acquire, .GetInput, .GetOutput, .Handoff, .Draw, .Wait, .Read,
+        .Erase, .VerifyOutput, .VerifyInput, .Release, .Publish]
+}
+
+test "short writes invalidate cursor ownership before cleanup" {
+    for op in [Op.Handoff, .Draw, .Redraw, .Erase] {
+        let c = Console { short: .Some(op) }
+        assert run(mut c, select_db()) == .Error
+        assert c.trace.contains(.Erase) == (op == .Erase)
+        assert c.trace.contains(.RestoreInput) && c.trace.contains(.RestoreOutput)
+        assert !c.trace.contains(.Publish)
+    }
+}
+
+test "ignored records cannot prolong the idle deadline" {
+    let c = Console {}
+    let focus = Arrival { record: Record { kind: .Focus }, delay_ms: 500 }
+    let enter = Arrival { record: Record { key: .Return }, delay_ms: 250 }
+    assert run(mut c, [focus, enter]) == .TimedOut
+    assert !c.trace.contains(.Publish)
+    let moved = Console {}
+    let down = Arrival { record: Record { key: .Down }, delay_ms: 500 }
+    assert run(mut moved, [down, enter]) == .Selected(2)
+}
+
+test "resize stops drawing and cancellation is final" {
+    let c = Console {}
+    assert run(mut c, [Arrival { record: Record { kind: .Resize } }, key(0x0d)]) == .Cancelled
+    assert !c.trace.contains(.Erase) && !c.trace.contains(.Publish)
+    let ctrl = Console {}
+    assert run(mut ctrl, [key(0x11), Arrival { record: key_record(0x43, 8, true, 1) }, key(0x0d)]) == .Cancelled
+    assert ctrl.trace.contains(.Erase) && !ctrl.trace.contains(.Publish)
+}
+
+test "window input and extended flags are enabled while unrelated bits survive" {
+    let c = Console { input: 0x8047, output: 0x4000, faults: [.RestoreInput, .RestoreOutput] }
+    assert run(mut c, [key(0x0d)]) == .Error
+    assert c.input == 0x8088 && c.output == 0x4005
+}
+
+test "loss of readiness after a highlight still erases and restores" {
+    let c = Console { fail_step: 11 }
+    assert run(mut c, select_db()) == .Error
+    assert c.trace == [Op.Acquire, .GetInput, .GetOutput, .SetInput, .SetOutput,
+        .Handoff, .Draw, .Wait, .Read, .Redraw, .Wait, .Erase, .RestoreOutput,
+        .RestoreInput, .VerifyOutput, .VerifyInput, .Release]
+}
+
+test "UI6 byte arrows and synthetic console records agree for every four-step path" {
+    for bits in 0..16 {
+        let bytes = ByteMenu {}
+        let records = Menu {}
+        for i in 0..4 {
+            let up = (bits & (1u64 << i)) != 0
+            assert decode_byte(mut bytes, 27) == .Pending
+            assert decode_byte(mut bytes, if i % 2 == 0 { 91 } else { 79 }) == .Pending
+            assert decode_byte(mut bytes, if up { 65 } else { 66 }) == .Moved
+            let vk = if up { 0x26u16 } else { 0x28u16 }
+            assert decode(mut records, key_record(vk, 0x100, true, 1)) == .Moved
+            assert bytes.index == records.index
+        }
+        assert decode_byte(mut bytes, 13) == .Accept
+        assert decode(mut records, key_record(0x0d, 0, true, 1)) == .Accept
+    }
+    let bytes = ByteMenu {}
+    let records = Menu {}
+    assert decode_byte(mut bytes, 3) == .Cancel
+    assert decode(mut records, key_record(0x43, 4, true, 1)) == .Cancel
+}
+
+test "a cancelled wait wins over a ready Return without consuming input" {
+    let c = Console {}
+    assert run(mut c, [Arrival { cancelled: true, record: Record { key: .Return } }]) == .Cancelled
+    assert c.trace == [Op.Acquire, .GetInput, .GetOutput, .SetInput, .SetOutput,
+        .Handoff, .Draw, .Wait, .Erase, .RestoreOutput, .RestoreInput,
+        .VerifyOutput, .VerifyInput, .Release]
+}
