@@ -9,58 +9,24 @@ tags: [docs, installer]
 
 The [POSIX](./posix-installer.mdx) and [Windows](./windows-installer.mdx) installers do this for you. Use this page when you downloaded a binary from a [GitHub release](./github-releases.mdx) by hand.
 
-After you download and verify the platform-qualified binary, put it on PATH as `lando`. These commands preserve an existing executable in a unique backup before installing. For Linux x64, run these commands from the download directory. On another Linux or macOS architecture, replace `lando-linux-x64` with the asset you downloaded before running them:
+Run the verified binary's `meta:install` command from the download directory. It installs `lando` in your Lando user bin directory by default. For Linux x64:
 
 ```sh
-(
-  set -eu
-  chmod +x lando-linux-x64
-  mkdir -p "$HOME/.local/bin"
-  if [ -e "$HOME/.local/bin/lando" ] || [ -L "$HOME/.local/bin/lando" ]; then
-    landoBackup=$(mktemp "$HOME/.local/bin/lando.bak.XXXXXX")
-    mv "$HOME/.local/bin/lando" "$landoBackup"
-  fi
-  mv -n lando-linux-x64 "$HOME/.local/bin/lando"
-  test ! -e lando-linux-x64
-) &&
-export PATH="$HOME/.local/bin:$PATH" &&
-command -v lando &&
-lando --version
+chmod +x lando-linux-x64
+./lando-linux-x64 meta:install
 ```
 
-Replace `lando-linux-x64` with the asset you downloaded on Linux or macOS. Add `$HOME/.local/bin` to your shell profile's PATH to keep `lando` available in new terminals.
+Replace `lando-linux-x64` with the asset you downloaded on Linux or macOS.
 
-On Windows, see [which shell to use for the guides](./windows-installer.mdx#choose-a-shell-for-the-guides). Name the downloaded asset `lando.exe`, then move it into a directory on PATH. The commands below back up an existing `lando.exe` in that directory before installing the new binary. In PowerShell from the download directory, use the following commands. On ARM64 Windows, replace `lando-windows-x64.exe` with `lando-windows-arm64.exe` first:
+On Windows, run this in PowerShell from the download directory. Use `lando-windows-arm64.exe` on ARM64 Windows:
 
 ```powershell
-Rename-Item .\lando-windows-x64.exe lando.exe
-$landoInstallDir = "$env:LOCALAPPDATA\Programs\Lando"
-New-Item -ItemType Directory -Force $landoInstallDir | Out-Null
-$landoExe = Join-Path $landoInstallDir 'lando.exe'
-if (Test-Path -LiteralPath $landoExe) {
-  Move-Item -LiteralPath $landoExe -Destination "$landoExe.bak.$(Get-Date -Format yyyyMMddHHmmss)"
-}
-Move-Item .\lando.exe $landoExe
-$env:PATH = "$env:LOCALAPPDATA\Programs\Lando;$env:PATH"
-Get-Command lando | Select-Object -ExpandProperty Source
-lando --version
+.\lando-windows-x64.exe meta:install
 ```
 
-Use `lando-windows-arm64.exe` on ARM64 Windows. `Get-Command` should point to the `lando.exe` you just moved. If it points to an older installation, correct your PATH or remove an older `lando` alias from your PowerShell profile before continuing. To keep this directory first on PATH in new PowerShell sessions, append the PATH entry to your profile. These commands create the profile if it is missing and preserve any existing content:
+To choose a different directory for a new installation, add `--dir <path>`. Lando refuses to replace a file it didn't install, including an existing Lando 3 executable. If you're moving a Lando 4 installation, uninstall it before changing directories.
 
-```powershell
-New-Item -ItemType Directory -Force -Path (Split-Path -Parent $PROFILE) | Out-Null
-if (-not (Test-Path -LiteralPath $PROFILE)) { New-Item -ItemType File -Path $PROFILE | Out-Null }
-$landoProfilePath = @'
-$landoBin = Join-Path $env:LOCALAPPDATA 'Programs\Lando'
-if (($env:PATH -split [IO.Path]::PathSeparator)[0] -ne $landoBin) {
-  $env:PATH = $landoBin + [IO.Path]::PathSeparator + $env:PATH
-}
-'@
-Add-Content -LiteralPath $PROFILE -Value $landoProfilePath
-```
-
-Run these once for each profile where you want Lando. The current session already has the PATH entry from the earlier command. For Tab completion in PowerShell, see [Complete lando commands with Tab](../cli/shell-completion.mdx#turn-it-on-in-powershell).
+Run the PATH command printed by `meta:install` and check `lando --version`. If you have another Lando on PATH, use `command -v lando` on Linux or macOS, or `Get-Command lando` in PowerShell, to check that your shell selects the newly installed executable.
 
 Run setup in your terminal and follow the prompts. Choose the recommended Lando-managed runtime on supported hosts; Docker is not required. On an Intel Mac (`darwin-x64`), install and start Docker Desktop first, then choose Docker when setup asks. Setup does not install Docker for you:
 
@@ -221,4 +187,4 @@ eval "`lando shellenv`"
 
 The POSIX, fish, and PowerShell snippets move Lando's directory to the front of PATH and drop any other copy of it, keeping your other entries in order. They also register Tab completion, which the csh snippet doesn't. The csh snippet puts the directory first only when PATH does not already hold it, so it never adds a second copy and leaves your PATH alone when Lando's directory is already on it. When that directory's path holds `*`, `?`, or `[`, the csh snippet only checks whether it is already first.
 
-A manually installed compiled binary adds its own directory when there is no install record. An installer-managed copy uses the verified directory from its install record. The profile commands above keep your chosen directory first on PATH.
+`lando shellenv` uses the recorded install directory when the recorded file is there. Otherwise, it uses the directory of the running `lando` executable, or the Lando user bin directory. If the directory contains a PATH separator or a line break, Lando stops rather than printing a snippet your shell can't apply.

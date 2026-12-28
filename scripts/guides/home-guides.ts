@@ -237,7 +237,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "cli-shellenv",
     guide: "docs/guides/install/path-and-setup.mdx",
-    sources: ["core/src/cli/commands/shellenv.ts"],
+    sources: [
+      "core/src/cli/commands/shellenv.ts",
+      "core/src/cli/command-specs/meta-install.ts",
+      "engine/src/install/operation.ts",
+    ],
   },
   {
     feature: "cli-sources-gc",
@@ -253,6 +257,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "container-runtime/src/service-environment-snapshot.ts",
       "core/src/cli/service-login-shell.ts",
     ],
+  },
+  {
+    feature: "cli-update",
+    guide: "docs/guides/update/channels-and-manifests.mdx",
+    sources: ["engine/src/install/replace-executable.ts", "engine/src/update/operation.ts"],
   },
   {
     feature: "cli-web-status",

@@ -16,7 +16,7 @@ tags: [docs, update, supply-chain]
 | `next` | `https://update.lando.dev/v4/next.json` |
 | `dev` | `https://update.lando.dev/v4/dev.json` |
 
-The installers read the same manifests, and `LANDO_CHANNEL` on the installer scripts uses the same three names.
+The installation scripts are attached to individual releases. They don't read the update manifests.
 
 ## Which channel you are on
 
@@ -33,6 +33,20 @@ If Lando reports that a newer Lando wrote the local freshness record, leave that
 Run `lando update --dry-run` to see the resolved channel and target version without changing anything. See [Update permission errors](./permission-errors.mdx) when the swap cannot write the install path.
 
 Use `lando update --only=plugins --dry-run --format=json` to preview plugin changes without checking for a core binary update.
+
+## Roll back the Lando executable
+
+Preview the previous version, then restore it if you need to:
+
+```sh
+lando update --rollback --dry-run
+lando update --rollback
+lando --version
+```
+
+Rollback works offline and changes only the executable. It does not undo state changes a newer version already made, roll back plugins, or change the verified release history. An installed plugin that requires a newer Lando can block the rollback. If you roll back again, Lando switches back to the build you just left.
+
+If the new executable can't start, run the previous executable in `.lando-install` beside `lando` (`lando.exe` on Windows) with `update --rollback`, or use the installer for a known-good release.
 
 ## Share one data root carefully
 

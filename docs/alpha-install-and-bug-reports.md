@@ -39,7 +39,7 @@ grep ' lando-linux-x64$' SHA256SUMS | sha256sum -c
 
 Replace `lando-linux-x64` with the asset you downloaded. `SHA256SUMS` lists every platform; checking the whole file fails when the other binaries are not in this directory. The piped command must report `OK` for that file (for example `lando-linux-x64: OK`). If it does not, delete the binary and `SHA256SUMS`, then download them again from the same dev prerelease.
 
-On Windows, check the downloaded asset in PowerShell before renaming it:
+On Windows, check the downloaded asset in PowerShell before installing it:
 
 ```powershell
 $asset = 'lando-windows-x64.exe'
@@ -50,20 +50,20 @@ if (-not $expected -or $actual -ne $expected) { throw "SHA-256 mismatch for $ass
 
 Use `lando-windows-arm64.exe` for ARM64 Windows. The command exits with an error if the downloaded binary does not match its `SHA256SUMS` entry.
 
-4. On Unix, make it executable and test. On Windows, run the `.exe` instead of `chmod`.
+4. Install the verified binary. On Linux or macOS, make it executable first:
 
 ```bash
 chmod +x lando-linux-x64
-./lando-linux-x64 --version
+./lando-linux-x64 meta:install
 ```
 
 Replace `lando-linux-x64` with your asset name. Windows:
 
 ```powershell
-.\lando-windows-x64.exe --version
+.\lando-windows-x64.exe meta:install
 ```
 
-Rename the verified Windows binary to `lando.exe` and put it on PATH before setup. Verify that `Get-Command lando` points to the Alpha binary, especially if Lando 3 is already installed. See [Put lando on PATH and run setup](./guides/install/path-and-setup.mdx).
+Run the PATH command printed by `meta:install`, then check `lando --version`. If you have Lando 3 installed, verify that `command -v lando` (or `Get-Command lando` in PowerShell) points to the Alpha binary. See [Put lando on PATH and run setup](./guides/install/path-and-setup.mdx).
 
 Prefer the GitHub release. If no dev prerelease exists yet, download the `lando-<platform>` artifact from a successful main CI run (GitHub login required). Extract the zip and verify the binary yourself.
 
