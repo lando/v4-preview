@@ -94,3 +94,9 @@ if the pinned recipe inputs stay the same.
   orphaned staging directories is implemented.
 - `templates.bundled_hunk_id` is a tested SDK helper for validated inputs
   only. Blood lint reports it as unwired until migration planning is connected.
+
+## Fixture transactions
+
+[The in-memory transaction tests](fixture/README.md) model review, ownership,
+stale reads and rollback for Redis and Mailpit. Their temporary probe is
+excluded from both release binaries. Existing-project writes remain disabled.

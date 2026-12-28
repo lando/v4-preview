@@ -114,9 +114,11 @@ priv fn absent(path: str) -> Entry {
     Entry { path: path.clone(), kind: "missing", mode: "", digest: "", content: "" }
 }
 
+struct Prepared { app: str, fragment: Fragment, changes: Changes }
+
 // No path resolution or host access. Missing means absent in the supplied
 // complete fixture inventory, never an observation of a live project.
-pub fn plan(input: Snapshot) -> str fails { Invalid } {
+fn prepare(input: Snapshot) -> Prepared fails { Invalid } {
     if input.template != "redis" && input.template != "mailpit" { fail .Input }
     if !input.service.is_empty() {
         if input.template == "mailpit" { fail .Input }
@@ -159,5 +161,5 @@ pub fn plan(input: Snapshot) -> str fails { Invalid } {
     let changes = Changes {}
     record(mut changes, previous, fragment.content, fragment.content)
     record(mut changes, base, updated, if fresh { updated.clone() } else { addition.clone() })
-    response(input, root.name, fragment, changes)
+    Prepared { app: root.name, fragment: fragment, changes: changes }
 }

@@ -1,0 +1,140 @@
+namespace preview
+
+// Compiled only in the disposable test workspace. Owner labels are assertions
+// of the synthetic fixture, never evidence about a filesystem.
+@derive(std.Json)
+struct State {
+    anchor: str
+    generation: u64
+    pending: bool
+    projectOwner: str
+    directoryOwner: str
+    rootOwner: str
+    fragmentOwner: str
+    snapshot: Snapshot
+}
+
+@derive(std.Json)
+struct Request {
+    action: str
+    reviewed: State
+    current: State
+    decision: str
+    scope: str
+    fault: str
+}
+
+@derive(Copy, Eq, Show)
+enum Refusal { Input, Busy, Ownership, Consent, Stale, InvalidPlan }
+
+priv fn preflight(state: State) -> Prepared fails { Refusal } {
+    if !state.anchor.starts_with("fixture-") || state.generation > 4294967295 { fail .Input }
+    if (try identifier(state.anchor)).is_err() { fail .Input }
+    if state.pending { fail .Busy }
+    if state.projectOwner != "project" { fail .Ownership }
+    let batch = match try prepare(state.snapshot) {
+        .Ok(value) => value,
+        .Err(_) => fail .InvalidPlan,
+    }
+    if state.generation == 4294967295 && !batch.changes.writes.is_empty() { fail .Input }
+    if state.directoryOwner != "project" && state.directoryOwner != "missing" { fail .Ownership }
+    for condition in batch.changes.conditions {
+        let root = condition.path == ".lando.yml"
+        let owner = if root { state.rootOwner.clone() } else { state.fragmentOwner.clone() }
+        if condition.kind == "missing" {
+            if owner != "missing" { fail .Ownership }
+        } else if owner != "project" || !root && state.directoryOwner != "project" {
+            fail .Ownership
+        }
+    }
+    batch
+}
+
+// This key only correlates an explicit test decision with an exact review.
+// The manifest pins come from the same checked build inputs as the preview.
+priv fn review_key(state: State, proposal: str) -> str {
+    let pin = if state.snapshot.template == "redis" { redis_pin() } else { mailpit_pin() }
+    let fields: Vec<str> = ["fixture-only/add/files/v1", pin, std.json.encode(state), proposal.clone()]
+    digest(std.json.encode(fields))
+}
+
+priv fn stage(mut next: State, write: Write, receipt: Receipt) {
+    let entry = Entry {
+        path: write.path.clone(), kind: "file", mode: receipt.mode.clone(),
+        digest: receipt.digest.clone(), content: write.content.clone()
+    }
+    if entry.path == ".lando.yml" {
+        next.rootOwner = "project"
+    } else {
+        next.directoryOwner = "project"
+        next.fragmentOwner = "project"
+    }
+    for i in 0..next.snapshot.files.len() {
+        if next.snapshot.files[i].path == entry.path {
+            next.snapshot.files[i] = entry
+            return
+        }
+    }
+    next.snapshot.files.push(entry)
+}
+
+@derive(std.Json)
+struct Outcome {
+    fixtureOnly: bool = true
+    applyEnabled: bool = false
+    status: str
+    staged: u64
+    state: State
+    receipts: Vec<Receipt> = []
+}
+
+priv fn rollback(current: State, count: u64) -> str {
+    std.json.encode(Outcome { status: "rolled-back", staged: count, state: current.clone() })
+}
+
+fn transaction(request: Request) -> str fails { Refusal } {
+    let before = request.reviewed
+    let batch = preflight(before)?
+    let proposed = response(before.snapshot, batch.app, batch.fragment, batch.changes)
+    let scope = review_key(before, proposed)
+    let current = request.current
+    if request.action == "review" {
+        if request.decision != "" || request.scope != "" || request.fault != "none" ||
+            std.json.encode(before) != std.json.encode(current) { fail .Input }
+        return "{\"fixtureOnly\":true,\"applyEnabled\":false,\"status\":\"review\",\"scope\":\"$scope\",\"preview\":$proposed}"
+    }
+    if request.action != "simulate" { fail .Input }
+    if request.decision != "approve-fixture-files" || request.scope != scope { fail .Consent }
+    let changes = batch.changes
+    let stop = request.fault
+    let staged = 0u64
+    let interrupted = false
+    let next = before.clone()
+    for i in 0..changes.writes.len() {
+        let write = changes.writes[i]
+        stage(mut next, write, changes.files[i])
+        staged += 1
+        let point = if write.path == ".lando.yml" { "after-root" } else { "after-fragment" }
+        if stop == point {
+            interrupted = true
+            break
+        }
+    }
+
+    // Compare the complete read set immediately before swapping. An
+    // intervening edit must survive even when it changes an unchanged path.
+    if std.json.encode(before) != std.json.encode(current) { fail .Stale }
+    if changes.writes.is_empty() {
+        if stop != "none" { fail .Input }
+        return std.json.encode(Outcome { status: "unchanged", staged: 0, state: current.clone() })
+    }
+    if interrupted { return rollback(current, staged) }
+    if stop != "none" && stop != "before-swap" { fail .Input }
+    next.generation += 1
+    let check = preflight(next)?
+    if !check.changes.writes.is_empty() { fail .InvalidPlan }
+    if stop == "before-swap" { return rollback(current, staged) }
+    std.json.encode(Outcome {
+        status: "committed", staged: staged, state: next, receipts: changes.files
+    })
+}

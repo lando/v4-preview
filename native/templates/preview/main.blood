@@ -1,31 +1,8 @@
 namespace preview
 
-@derive(std.Json)
-struct Step { id: str, kind: str, status: str }
-
-fn response(input: Snapshot, app: str, fragment: Fragment, changes: Changes) -> str {
-    let redis = input.template == "redis"
-    let meta = if redis { redis_meta() } else { mailpit_meta() }
-    let project = std.json.encode(input.project)
-    let instance = std.json.encode(input.instance)
-    let answers = if redis { "{\"service\":${std.json.encode(fragment.service)}}" } else { "{}" }
-    let steps = Vec.new<Step>()
-    for i in 0..fragment.active.len() {
-        steps.push(Step {
-            id: "${i+1}", kind: if i == 0 { "lando" } else { "message" },
-            status: if fragment.active[i] { "planned" } else { "skipped" }
-        })
-    }
-    let source = "\"status\":\"planned\",\"template\":$meta,\"source\":{\"kind\":\"bundled\"},\"mode\":\"add\""
-    let target = "\"project\":$project,\"destination\":$project,\"instance\":$instance,\"answers\":$answers"
-    let files = "\"files\":${std.json.encode(changes.files)},\"unchanged\":${std.json.encode(changes.unchanged)}"
-    let messages = "\"messages\":${std.json.encode(fragment.messages)},\"steps\":${std.json.encode(steps)}"
-    let lando = "\"lando\":{\"app\":${std.json.encode(app)},\"root\":\".lando.yml\",\"fragments\":[{\"path\":${std.json.encode(changes.conditions[0].path)},\"included\":true}]}"
-    let approval = r#""approval":{"requirement":"exempt","trustReasons":[],"items":[]}"#
-    let result = "{$source,$target,$files,$messages,$lando,$approval}"
-    let conditions = std.json.encode(changes.conditions)
-    let writes = std.json.encode(changes.writes)
-    "{\"ok\":true,\"applyEnabled\":false,\"result\":$result,\"preconditions\":$conditions,\"writes\":$writes}"
+pub fn plan(input: Snapshot) -> str fails { Invalid } {
+    let prepared = prepare(input)?
+    response(input, prepared.app, prepared.fragment, prepared.changes)
 }
 
 fn preview_json(text: str) -> str fails { Invalid } {

@@ -1,0 +1,30 @@
+namespace preview
+
+fn decode_request(text: str) -> str fails { Refusal } {
+    let request = match try std.json.decode<Request>(text) {
+        .Ok(value) => value,
+        .Err(_) => fail .Input,
+    }
+    if std.json.encode(request) != text { fail .Input }
+    transaction(request)?
+}
+
+priv fn refuse(reason: Refusal) -> u8 needs { std.sys.Stdio } {
+    let result = "{\"fixtureOnly\":true,\"applyEnabled\":false,\"error\":\"$reason\"}\n"
+    if (try std.sys.Stdio.write_out(result)).is_ok() { 1 } else { 2 }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let bytes = match try std.sys.Stdio.read_all_bytes(131072) {
+        .Ok(value) => value,
+        .Err(_) => return refuse(.Input),
+    }
+    let text = match try bytes.to_str() {
+        .Ok(value) => value,
+        .Err(_) => return refuse(.Input),
+    }
+    match try decode_request(std.text.trim_end(text)) {
+        .Ok(value) => if (try std.sys.Stdio.write_out("$value\n")).is_ok() { 0 } else { 2 },
+        .Err(reason) => refuse(reason),
+    }
+}
