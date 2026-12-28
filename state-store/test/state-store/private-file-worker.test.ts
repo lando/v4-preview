@@ -124,8 +124,10 @@ describe("private-file ACL worker lifecycle", () => {
     });
     try {
       await worker.enforce("D:\\tmp\\token.json");
-      expect(childEnv?.LANDO_PRIVATE_FILE_WORKER_TOKEN).toMatch(/^[0-9a-f]{64}$/u);
-      expect(spawn.tokens).toEqual([childEnv?.LANDO_PRIVATE_FILE_WORKER_TOKEN]);
+      const token = childEnv?.LANDO_PRIVATE_FILE_WORKER_TOKEN;
+      expect(token).toBeDefined();
+      expect(token ?? "").toMatch(/^[0-9a-f]{64}$/u);
+      expect(spawn.tokens).toEqual([token]);
     } finally {
       await worker.close();
     }
