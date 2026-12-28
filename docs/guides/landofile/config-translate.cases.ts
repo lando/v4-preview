@@ -24,7 +24,8 @@ export const cases: readonly GuideCase[] = [
     run: (context) =>
       Effect.gen(function* () {
         const canonical = Bun.file(join(context.testDir, ".lando.yml"));
-        const base = "name: layers\nservices:\n  web:\n    type: node:22\n    environment: [A=1, WIN=old]\n";
+        const base =
+          "name: layers\nlando: ^4\nservices:\n  web:\n    type: node:22\n    environment: [A=1, WIN=old]\n";
         yield* Effect.promise(async () => {
           await Bun.write(canonical, base);
           await Bun.write(
