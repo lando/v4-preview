@@ -430,7 +430,15 @@ export const cases: readonly GuideCase[] = [
         yield* write(".lando.yml", localApp);
 
         // Nothing to remove is not a reason to create the file.
-        expect((yield* json(context, 0, "app:config unset name --local")).result.changed).toBe(false);
+        const inherited = {
+          kind: "inherited",
+          layer: "canonical",
+          file: join(context.testDir, ".lando.yml"),
+        };
+        expect((yield* json(context, 0, "app:config unset name --local")).result).toMatchObject({
+          changed: false,
+          effective: inherited,
+        });
         expect(yield* Effect.promise(() => file(".lando.local.yml").exists())).toBe(false);
 
         yield* json(context, 0, "app:config set name shop-feature --local");
@@ -451,13 +459,53 @@ export const cases: readonly GuideCase[] = [
         expect(yield* read(".lando.local.yml")).toBe(`${rest}name: shop-hotfix\n`);
 
         // A user layer above the local one still decides the value.
-        yield* write(".lando.user.yml", "name: mine\n");
-        yield* json(context, 0, "app:config set name shop-feature --local");
+        yield* write(
+          ".lando.user.yml",
+          "name: mine\nservices:\n  web:\n    environment:\n      API_TOKEN: user-private\n",
+        );
+        const user = { file: join(context.testDir, ".lando.user.yml"), layer: "user" };
+        const shadowed = { ...user, kind: "shadowed" };
+        const preview = "app:config:set services.web.environment.API_TOKEN local-private --local --dry-run";
+        const masked = yield* json(context, 0, preview);
+        expect(masked.result).toMatchObject({
+          changed: true,
+          dryRun: true,
+          value: "[redacted]",
+          effective: shadowed,
+        });
+        const text = yield* context.runCli(`lando ${preview} --renderer=plain`);
+        expect(text.exitCode, text.stderr).toBe(0);
+        expect(text.stdout).toContain(".lando.user.yml");
+        expect(`${text.stdout}${text.stderr}${JSON.stringify(masked)}`).not.toMatch(
+          /user-private|local-private/u,
+        );
+        expect(yield* read(".lando.local.yml")).toBe(`${rest}name: shop-hotfix\n`);
+
+        for (const changed of [true, false]) {
+          expect((yield* json(context, 0, "app:config set name shop-feature --local")).result).toMatchObject({
+            changed,
+            effective: shadowed,
+          });
+        }
+        expect((yield* json(context, 0, "app:config unset name --local --dry-run")).result).toMatchObject({
+          changed: true,
+          effective: { ...user, kind: "still-present" },
+        });
+        const unset = yield* context.runCli("lando app:config unset name --local --dry-run --renderer=plain");
+        expect(unset.exitCode, unset.stderr).toBe(0);
+        expect(unset.stdout).toContain(".lando.user.yml");
+        expect(unset.stdout).not.toContain("mine");
         expect(yield* read(".lando.local.yml")).toBe(`${rest}name: shop-feature\n`);
         expect(yield* app).toBe("mine");
+        yield* write(".lando.user.yml", "name: !reset\n");
+        const reset = yield* json(context, 0, "app:config set name shop-reset --local --dry-run");
+        expect(reset.result.effective).toEqual({ ...user, kind: "reset" });
         yield* Effect.promise(() => rm(join(context.testDir, ".lando.user.yml")));
 
-        yield* json(context, 0, "app:config:unset name --local");
+        expect((yield* json(context, 0, "app:config:unset name --local")).result).toMatchObject({
+          changed: true,
+          effective: inherited,
+        });
         expect(yield* read(".lando.local.yml")).toBe(rest);
         expect(yield* app).toBe("shop");
 
@@ -466,6 +514,9 @@ export const cases: readonly GuideCase[] = [
         expect(yield* read(".lando.local.yml")).toBe(rest);
         yield* json(context, 0, "app:config set --local x-option -- -1");
         expect(yield* read(".lando.local.yml")).toContain('x-option: "-1"\n');
+        expect((yield* json(context, 0, "app:config unset x-option --local")).result.effective).toEqual({
+          kind: "absent",
+        });
         expect(yield* read(".lando.yml")).toBe(localApp);
 
         const env = {

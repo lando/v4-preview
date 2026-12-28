@@ -707,3 +707,82 @@ test("every destroy command a purge refusal prints names a root its own provider
     expect(reasons).toHaveLength(2);
     for (const text of reasons) assertDestroyCommandsPairProviders(text, ownership);
   }));
+
+test("purge preflight inspects pre-upgrade legacy applied plans under plugins/ read-only even with extra files", () =>
+  withInventory(async (opts) => {
+    const appRoot = AbsolutePath.make("/apps/legacy-app");
+    const pluginId = "@lando/provider-docker";
+    const legacyRoot = join(opts.dataRoot, "plugins", "@lando", "provider-docker");
+    const access = { enforce: async () => undefined, verify: async () => undefined };
+    const state = makePluginStateStore(
+      makeStateStore({ privateFileAccess: access }),
+      AbsolutePath.make(legacyRoot),
+      access,
+    );
+    const store = makeAppliedPlanStore({ providerId: "docker", layout: "per-app" });
+    await Effect.runPromise(
+      store.persistAppliedPlan(state, {
+        ...plan,
+        id: AppId.make("legacy-app"),
+        root: appRoot,
+        identity: { appRoot, ownerKey: appIdentityKey("owner", appRoot) },
+        provider: ProviderId.make("docker"),
+      }),
+    );
+    // An unrelated file blocks automatic move migration, but read-only purge preflight still inspects records.
+    await Bun.write(join(legacyRoot, "notes.txt"), "keep");
+
+    const prepared = await Effect.runPromise(
+      preflightRecordedPurge(
+        { providerId: "docker", remediation: "Start the engine and retry.", env: {} },
+        { ...opts, pluginId },
+        { list: store.listAppliedPlans, remove: store.removeAppliedPlan },
+        { kind: "skipped", endpoint: "docker socket", reason: "No engine answered" },
+      ),
+    );
+    expect(prepared?.unattributableRecords).toEqual([
+      { kind: "applied-plan", appRoots: [appRoot], resources: 1 },
+    ]);
+    // Preflight stays read-only: the legacy record remains in place without migration.
+    expect(await Bun.file(join(legacyRoot, "applied-plans", "legacy-app.json")).exists()).toBe(true);
+  }));
+
+test("purge preflight does not follow a symlinked legacy plugin directory", () =>
+  withInventory(async (opts) => {
+    const externalDir = await realpath(await mkdtemp(join(tmpdir(), "lando-linked-checkout-")));
+    try {
+      const appRoot = AbsolutePath.make("/apps/outside-app");
+      const pluginId = "@lando/provider-docker";
+      const access = { enforce: async () => undefined, verify: async () => undefined };
+      const externalState = makePluginStateStore(
+        makeStateStore({ privateFileAccess: access }),
+        AbsolutePath.make(externalDir),
+        access,
+      );
+      const store = makeAppliedPlanStore({ providerId: "docker", layout: "per-app" });
+      await Effect.runPromise(
+        store.persistAppliedPlan(externalState, {
+          ...plan,
+          id: AppId.make("outside-app"),
+          root: appRoot,
+          identity: { appRoot, ownerKey: appIdentityKey("owner", appRoot) },
+          provider: ProviderId.make("docker"),
+        }),
+      );
+      const scopeDir = join(opts.dataRoot, "plugins", "@lando");
+      await mkdir(scopeDir, { recursive: true });
+      await symlink(externalDir, join(scopeDir, "provider-docker"), "dir");
+
+      const prepared = await Effect.runPromise(
+        preflightRecordedPurge(
+          { providerId: "docker", remediation: "Start the engine and retry.", env: {} },
+          { ...opts, pluginId },
+          { list: store.listAppliedPlans, remove: store.removeAppliedPlan },
+          { kind: "skipped", endpoint: "docker socket", reason: "No engine answered" },
+        ),
+      );
+      expect(prepared?.unattributableRecords).toBeUndefined();
+    } finally {
+      await rm(externalDir, { recursive: true, force: true });
+    }
+  }));

@@ -2,7 +2,7 @@
 // `managedFiles`, a `ManagedFileService` view pre-namespaced to the plugin id.
 // Plugin writes always record `owner: <plugin-id>`; a plugin cannot see, remove,
 // or adopt files owned by another plugin or by core. `stateStore` is likewise
-// pre-rooted to `<userDataRoot>/plugins/<plugin-id>/` by the host; plugin code
+// pre-rooted to `<userDataRoot>/plugin-state/<plugin-id>/` by the host; plugin code
 // cannot select another durable-state root. `httpClient` is the host-owned
 // Effect HttpClient for outbound HTTP; construction sites must supply the
 // real runtime client with no silent fake fallback.
@@ -27,6 +27,7 @@ import type { Context, Scope } from "effect";
 import { Effect } from "effect";
 import type * as HttpClient from "effect/http/HttpClient";
 
+import { CORE_VERSION } from "../version.ts";
 import { type PluginStateStore, makePluginStateStore } from "./context-state.ts";
 
 type ManagedFileServiceImpl = Context.Service.Shape<typeof ManagedFileService>;
@@ -197,7 +198,9 @@ export const makeLandoPluginContext = (input: {
 }): LandoPluginContext => ({
   id: input.id,
   managedFiles: makePluginManagedFiles(input.id, input.managedFileService),
-  stateStore: makePluginStateStore(input.stateStore, input.pluginStateRoot, input.privateFileAccess),
+  stateStore: makePluginStateStore(input.stateStore, input.pluginStateRoot, input.privateFileAccess, {
+    writer: CORE_VERSION,
+  }),
   httpClient: input.httpClient,
   events: {
     publishRender: input.publishRender ?? publishRenderNotWired,

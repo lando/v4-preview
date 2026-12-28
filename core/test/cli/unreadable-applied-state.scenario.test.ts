@@ -13,10 +13,10 @@ const newerRecord = JSON.stringify({ version: newerVersion, writtenBy, data: { f
 const withIsolatedState = async (use: (root: string, env: NodeJS.ProcessEnv) => Promise<void>) => {
   const root = await mkdtemp(join(tmpdir(), "lando-unreadable-cli-"));
   const data = join(root, "data");
-  const applied = join(data, "plugins/@lando/provider-lando/applied-plans");
+  const applied = join(data, "plugin-state/@lando/provider-lando/applied-plans");
   await mkdir(applied, { recursive: true });
   await writeFile(join(applied, "damaged-a.json"), "unreadable applied state", { mode: 0o600 });
-  const podman = join(data, "plugins/@lando/provider-podman");
+  const podman = join(data, "plugin-state/@lando/provider-podman");
   await mkdir(podman, { recursive: true });
   await writeFile(join(podman, "applied-plans.json"), "unreadable aggregate state", { mode: 0o600 });
   try {
@@ -33,7 +33,7 @@ const withIsolatedState = async (use: (root: string, env: NodeJS.ProcessEnv) => 
 
 test("doctor reports newer applied state from disk without selecting a runtime", async () => {
   await withIsolatedState(async (root, env) => {
-    const path = join(root, "data/plugins/@lando/provider-lando/applied-plans/damaged-a.json");
+    const path = join(root, "data/plugin-state/@lando/provider-lando/applied-plans/damaged-a.json");
     await writeFile(path, newerRecord, { mode: 0o600 });
     const child = Bun.spawn(
       [process.execPath, cliEntry, "doctor", "--section", "state-compatibility", "--format=json"],
@@ -87,7 +87,7 @@ test.each([false, true])(
       const appRoot = join(root, "app-b");
       await mkdir(appRoot);
       await writeFile(join(appRoot, ".lando.yml"), "name: readable-b\nservices: {}\n");
-      const applied = join(root, "data/plugins/@lando/provider-docker/applied-plans");
+      const applied = join(root, "data/plugin-state/@lando/provider-docker/applied-plans");
       await mkdir(applied, { recursive: true });
       await writeFile(
         join(applied, "readable-b.json"),
@@ -110,7 +110,7 @@ test.each([false, true])(
         }),
         { mode: 0o600 },
       );
-      const path = join(root, "data/plugins/@lando/provider-lando/applied-plans/damaged-a.json");
+      const path = join(root, "data/plugin-state/@lando/provider-lando/applied-plans/damaged-a.json");
       const cwd = nested ? join(appRoot, "child") : appRoot;
       if (nested) {
         await mkdir(cwd);
@@ -169,7 +169,7 @@ for (const { provider, record, scope } of [
       const appRoot = join(root, "app-a");
       await mkdir(appRoot);
       await writeFile(join(appRoot, ".lando.yml"), `name: damaged-a\nprovider: ${provider}\nservices: {}\n`);
-      const path = join(root, "data", "plugins", "@lando", `provider-${provider}`, record);
+      const path = join(root, "data", "plugin-state", "@lando", `provider-${provider}`, record);
       const bytes = newerRecord;
       await writeFile(path, bytes, { mode: 0o600 });
       const proc = Bun.spawn([process.execPath, cliEntry, "stop", "--format=json"], {

@@ -14,7 +14,7 @@ export class StateStoreError extends Schema.TaggedError<StateStoreError>()("Stat
   operation: Schema.String,
   path: Schema.optional(Schema.String),
   message: Schema.optional(Schema.String),
-  lockFailure: Schema.optional(Schema.Literals(["timeout", "refused"])),
+  lockFailure: Schema.optional(Schema.Literals(["timeout", "refused", "invalid"])),
   resource: Schema.optional(Schema.String),
   ownerPid: Schema.optional(Schema.Int),
   heldMs: Schema.optional(Schema.Number),
@@ -27,5 +27,10 @@ export class StateStoreError extends Schema.TaggedError<StateStoreError>()("Stat
   cause: Schema.optional(Schema.Unknown),
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
 }) {
-  override readonly message = `State store ${this.operation} failed (${this.reason}).`;
+  override readonly message: string = (() => {
+    const provided = Object.getOwnPropertyDescriptor(this, "message")?.value;
+    return typeof provided === "string" && provided.length > 0
+      ? provided
+      : `State store ${this.operation} failed (${this.reason}).`;
+  })();
 }
