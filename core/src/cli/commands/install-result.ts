@@ -1,7 +1,9 @@
 import { delimiter, resolve } from "node:path";
 import { sameRealpath } from "@lando/paths";
+import { uiCode, uiDocument, uiKv, uiSection } from "@lando/sdk/ui";
 import { Schema } from "effect";
 import type { CliInvocationContext } from "../../runtime/invocation-context";
+import { type RenderContext, renderUiResult } from "../renderer-boundary";
 import { defaultShellenvShell, shellenvActivation } from "./shellenv";
 
 const resultFields = {
@@ -62,10 +64,22 @@ const installHeadline = (result: InstallResult): string => {
   }
 };
 
-export const renderInstallResult = (result: InstallResult): string =>
-  [
-    `${installHeadline(result)}\nPath: ${result.path}`,
-    ...result.nextCommands.map(
-      (command) => `${command === setupCommand ? "Set up Lando" : "Activate this shell"}:\n${command}`,
-    ),
-  ].join("\n\n");
+const commandPurpose = (command: string): string =>
+  command === setupCommand ? "Set up Lando" : "Activate this shell";
+
+export const renderInstallResult = (result: InstallResult, ctx?: RenderContext): string =>
+  renderUiResult(
+    uiDocument({
+      title: installHeadline(result),
+      tone: "ok",
+      blocks: [uiKv([{ label: "Path", value: result.path }])],
+      // Code blocks never wrap, so a long activation command still copies whole.
+      sections: result.nextCommands.map((command) => uiSection(commandPurpose(command), [uiCode(command)])),
+    }),
+    ctx,
+    () =>
+      [
+        `${installHeadline(result)}\nPath: ${result.path}`,
+        ...result.nextCommands.map((command) => `${commandPurpose(command)}:\n${command}`),
+      ].join("\n\n"),
+  );
