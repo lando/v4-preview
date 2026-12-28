@@ -1,0 +1,23 @@
+namespace proof
+
+// Measurement control only. Never used as a fallback when QuickJS is missing.
+fn native_result(req: Request) -> str {
+    if req.action == .Greet { return "Hello, ${req.input}!" }
+    let kind = req.expected.clone()
+    let id = if kind.is_empty() { "" } else { "${req.cspace}-example" }
+    std.json.encode(Contribution { kind, id })
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let text = try {
+        let pkg = register("scaffold-demo", [])?
+        let req = request(pkg, std.os.args())?
+        render(req, native_result(req))?
+    } catch { e => return report(e) }
+    try {
+        std.sys.Stdio.write_out("$text\n")?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}

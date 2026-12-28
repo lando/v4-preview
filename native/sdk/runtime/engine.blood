@@ -1,0 +1,47 @@
+namespace proof
+
+extern service Fixture {
+    fn call(action: u64, input: [u8], mut out: [u8]) -> u64 = "lando_fixture_v1"
+}
+
+fn execute(req: Request) -> str needs { Fixture } fails { Refusal } {
+    let action = match req.action { .Greet => 1u64, .Project => 2u64 }
+    let out = [0u8; 256]
+    let n = Fixture.call(action, req.input, mut out)
+    if n == 257 { fail .Interrupted }
+    if n > out.len() { fail .Oversize }
+    if n == 0 { fail .Engine }
+    try { std.bytes.to_str(out[..n])? } catch {
+        std.Malformed { .. } => fail .InvalidResult,
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    provide { Fixture } {
+        let text = try {
+            let pkg = register("scaffold-demo", [])?
+            let req = request(pkg, std.os.args())?
+            render(req, execute(req)?)?
+        } catch { e => return report(e) }
+        try {
+            std.sys.Stdio.write_out("$text\n")?
+            0
+        } catch {
+            std.sys.IoError { .. } => 1,
+        }
+    }
+}
+
+test "fresh VM after exception, deadline, allocation failure and invalid output" {
+    provide { Fixture } {
+        let out = [0u8; 256]
+        assert Fixture.call(3, "x", mut out) == 0
+        assert Fixture.call(4, "x", mut out) == 257
+        assert Fixture.call(5, "x", mut out) == 0
+        assert Fixture.call(6, "x", mut out) == 258
+        assert Fixture.call(7, "x", mut out) == 0
+        assert Fixture.call(8, "x", mut out) == 0
+        assert Fixture.call(1, "Ada", mut out[..2]) == 258
+        assert execute(Request { action: .Greet, input: "Ada" })? == "Hello, Ada!"
+    }
+}
