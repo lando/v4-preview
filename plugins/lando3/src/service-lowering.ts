@@ -726,32 +726,6 @@ export const lowerServiceViews = (
           });
           services.set(name, mergeService(mergeService(moved.frontend, services.get(name) ?? {}), generated));
           underTasks(moved.tasks);
-          if (
-            moved.frontend.uploadDirs === undefined &&
-            [...facts].some(
-              ([layer, { services }]) =>
-                landofileLayerRank(layer) < landofileLayerRank(view.targetLayer) &&
-                services.get(serviceName)?.uploadDirs !== undefined,
-            )
-          )
-            report(
-              "needs-review",
-              ["services", legacyName, "via"],
-              `The earlier upload directories of ${serviceName} were cleared before nginx was added. They were not moved to services.${name}.uploadDirs.`,
-              `If nginx should serve those directories, set services.${name}.uploadDirs.`,
-            );
-          const priorType = establishedBelow?.services.get(serviceName)?.type;
-          if (priorType !== undefined && typeId(priorType) !== "php" && Object.keys(moved.tasks).length > 0)
-            report(
-              "needs-review",
-              ["services", legacyName, "via"],
-              `Now that ${serviceName} runs PHP behind nginx, these tasks read the new frontend: ${Object.keys(
-                moved.tasks,
-              )
-                .map((task) => `tooling.${task}`)
-                .join(", ")}.`,
-              "Check whether the tasks should be enabled and that they use the address nginx serves.",
-            );
         }
       }
     }
@@ -770,16 +744,8 @@ export const lowerServiceViews = (
       if (type === undefined) continue;
       if (type !== recipeType && services.get(name)?.type === undefined)
         services.set(name, { type, ...services.get(name) });
-      if (typeId(type) !== typeId(recipeType)) {
-        kept.add(name);
-        if (typeId(type) === "compose" && below(name).framework !== undefined)
-          report(
-            "needs-review",
-            ["recipe"],
-            `The earlier file made ${name} a Compose service, which does not use the recipe's services.${name}.framework setting.`,
-            `If this is the recipe's PHP service with a custom image, set a PHP type and restore services.${name}.framework in the converted recipe layer.`,
-          );
-      } else {
+      if (typeId(type) !== typeId(recipeType)) kept.add(name);
+      else {
         const held = established.get(name) ?? {};
         const own = Object.fromEntries(
           ["command", "composer", "port", "via", "webroot"].flatMap((key) =>
@@ -1137,25 +1103,6 @@ export const lowerServiceViews = (
         );
     }
     const mailServers = [...world.services].filter(([, server]) => isMailServer(server));
-    for (const [name, patch] of services) {
-      if (!removedBelow.has(name) || established.has(name) || patch.type === undefined) continue;
-      const mail = [...facts.values()]
-        .map(({ services }) => mapping(services.get(name)?.environment))
-        .findLast(({ MAIL_HOST, MAIL_PORT }) => MAIL_HOST !== undefined && MAIL_PORT !== undefined);
-      if (
-        mail === undefined ||
-        !mailServers.some(
-          ([server, { mailFrom }]) => server === mail.MAIL_HOST && !asList(mailFrom).includes(name),
-        )
-      )
-        continue;
-      report(
-        "needs-review",
-        ["services", legacyOf(name), "type"],
-        `The earlier removal of ${name} also cleared services.${name}.environment.MAIL_HOST and MAIL_PORT. Defining it again does not restore them.`,
-        `If ${name} should still send to ${mail.MAIL_HOST}, set MAIL_HOST and MAIL_PORT: ${mail.MAIL_PORT} in its environment.`,
-      );
-    }
     for (const [name, server] of established) {
       const [other] = mailServers.filter(([held]) => held !== name).at(-1) ?? [];
       if (!isMailServer(server) || other === undefined) continue;
@@ -1352,12 +1299,10 @@ export const lowerServiceViews = (
       // An authored service that could not convert already has its own diagnostic.
       else if (!Object.hasOwn(authored, legacyOf(name)) || isAuthoredAway(name))
         makeReport(provenance, undecided)(
-          legacyOf(name) === "appserver" ? "needs-review" : "dropped",
+          "dropped",
           ["proxy", legacyOf(name)],
           `proxy.${legacyOf(name)} names a service this app does not define, so its routes lead nowhere: ${addressesOf(asList(routes))}.`,
-          legacyOf(name) === "appserver"
-            ? `If a later MEAN recipe supplies the server, add the routes to services.${RENAMED_APPSERVER}.routes and check services.${RENAMED_APPSERVER}.port. Otherwise add the routes to the service that serves them.`
-            : "If the app needs these routes, add them to the routes of the service that serves them.",
+          "If the app needs these routes, add them to the routes of the service that serves them.",
         );
     }
     if (view === finalView && serviceFacts.php?.phpExtensions !== undefined) convertedServices = services;

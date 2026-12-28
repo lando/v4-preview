@@ -265,14 +265,11 @@ test("runs a catalog service healthcheck once at start, not as a container monit
 for (const service of ["api: 4, type: lando", "type: lando, services: {image: 'alpine:3.21'}"]) {
   test.each([
     { authored: "false", expected: false },
-    { authored: '"test -f ready"', expected: { command: "test -f ready", user: "root" } },
-    {
-      authored: '["ready", "literal argument"]',
-      expected: { command: ["ready", "literal argument"], user: "root" },
-    },
+    { authored: '"test -f ready"', expected: "test -f ready" },
+    { authored: '["ready", "literal argument"]', expected: ["ready", "literal argument"] },
     {
       authored: '{command: ["ready"], retry: 0, delay: 0}',
-      expected: { command: ["ready"], user: "root", retries: 0, intervalSeconds: 0 },
+      expected: { command: ["ready"], retries: 0, intervalSeconds: 0 },
     },
   ])(
     `maps lifecycle healthcheck forms to readiness for ${service}: $authored`,

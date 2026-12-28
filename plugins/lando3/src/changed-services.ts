@@ -255,28 +255,6 @@ export const followChangedServices = (
     if (isMergeDirective(routed[name])) continue;
     const [before, own] = [asList(routesBelow[name]), asList(routed[name])];
     if (effective(name) === undefined && !isRemoved(name) && !app.isRemovedBelow(name)) continue;
-    for (const route of own.map(mapping)) {
-      for (const earlier of before.map(mapping)) {
-        if (
-          earlier.hostname !== route.hostname ||
-          earlier.pathPrefix !== route.pathPrefix ||
-          (earlier.scheme ?? "both") !== (route.scheme ?? "both")
-        )
-          continue;
-        for (const filter of asList(route.filters).map(mapping)) {
-          const held = asList(earlier.filters)
-            .map(mapping)
-            .find(({ name }) => name === filter.name);
-          if (held === undefined || (held.kind === filter.kind && held.header === filter.header)) continue;
-          report(
-            "needs-review",
-            ["proxy", name],
-            `In services.${name}.routes for ${route.hostname}, this filter replaces the earlier ${held.header} filter with ${filter.header} because both are named ${filter.name}.`,
-            "Give the filters different names in the converted files if both headers should stay.",
-          );
-        }
-      }
-    }
     const kept = usable(name, [...before.filter((route) => !isTakenBack(name, route)), ...own]);
     const all = [...before, ...own];
     if (kept.length !== all.length) {
@@ -376,19 +354,6 @@ export const followChangedServices = (
     if (service === undefined || !isServer(service.type)) continue;
     const added = asList(app.routes[name]).map(portOf);
     const isKept = service.port !== undefined && services.get(name)?.port === undefined;
-    if (isKept && service.port === LANDO3_DEFAULT_PORT && app.isConverted(name)) {
-      const varnish = [...removed].find((other) => {
-        const { type, backend } = app.effective(other) ?? {};
-        return typeId(type) === "varnish" && backend === name;
-      });
-      if (varnish !== undefined)
-        report(
-          "needs-review",
-          settingOf(varnish),
-          `Removing ${varnish} leaves services.${name}.port at 80, which the earlier file may have set for that backend.`,
-          `Remove services.${name}.port from the earlier file if nothing needs ${name} to listen on port 80.`,
-        );
-    }
     // Another type didn't read this, and Lando 4 sets it from the port of this one.
     const variable = serviceFacts[typeId(service.type)]?.listener?.variable ?? "";
     const asked = numericPort(mapping(service.environment)[variable]);
@@ -647,7 +612,7 @@ export const followChangedServices = (
       "needs-review",
       settingOf(name, "type"),
       `Turned off ${list(gone.map((task) => `tooling.${task}`))}, which cannot use ${name} as configured here.`,
-      "Check the task's service, command, and any service values it reads before turning it on again.",
+      "Add a task under tooling for what the app still needs.",
     );
   return { routes: routed, removed };
 };

@@ -794,7 +794,7 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
         "healthcheck",
         "{command: echo ok, retry: 10, delay: 1000}",
         "readiness",
-        { command: "echo ok", user: "root", retries: 10, intervalSeconds: 1 },
+        { command: "echo ok", retries: 10, intervalSeconds: 1 },
       ],
       [
         "ports",

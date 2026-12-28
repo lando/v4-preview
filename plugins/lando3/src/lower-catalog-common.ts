@@ -278,8 +278,8 @@ export const lowerCatalogCommon = (
   } else if (service.webroot !== undefined && ["compose", "lando"].includes(resolution.id))
     drop(
       ["webroot"],
-      "Lando 3's raw Compose builder did not use webroot, and the converted service does not use it either.",
-      "If you need to change where the server finds files, configure it in the image or its own configuration.",
+      `Lando 3 ignored webroot on a ${resolution.id} service, and Lando 4 takes it on services that serve files.`,
+      "Remove webroot. Set the folder in the server's own configuration.",
     );
   else if (service.webroot !== undefined && !SERVES_FILES.has(resolution.id))
     drop(

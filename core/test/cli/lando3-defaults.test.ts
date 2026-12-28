@@ -1272,51 +1272,6 @@ test("keeps a previously converted app task when a later file introduces a recip
   expect(next.document.tooling?.composer).not.toHaveProperty("cmds");
 });
 
-test("a converted healthcheck still runs as root after a later file sets the service user", async () => {
-  const below = await convert({
-    [ONE]: 'name: app\nservices: {web: {type: "php:8.3", healthcheck: "id -u"}}\n',
-  });
-  const next = await convert({ [LOCAL]: "services: {web: {meUser: www-data}}\n" }, below.outputs);
-  expect(next.services.web).toMatchObject({
-    user: "www-data",
-    readiness: { command: "id -u", user: "root" },
-  });
-});
-
-test("reports the mail settings lost when a removed sender is defined again", async () => {
-  const below = await convert({
-    [ONE]: 'name: app\nservices: {worker: {type: "php:8.3"}, mail: {type: mailpit, mailFrom: [worker]}}\n',
-  });
-  const removed = await convert({ [LOCAL]: "services: {worker: null}\n" }, below.outputs);
-  const next = await convert({ ".lando.user.yml": 'services: {worker: {type: "node:22"}}\n' }, [
-    ...below.outputs,
-    ...removed.outputs,
-  ]);
-  expect(next.diagnostics).toContainEqual(
-    expect.objectContaining({
-      kind: "needs-review",
-      keyPath: ["services", "worker", "type"],
-      message: expect.stringMatching(/services\.worker\.environment\.(?:MAIL_HOST|MAIL_PORT)/u),
-    }),
-  );
-});
-
-test("reports the setting replaced by a same-named route filter with a different header", async () => {
-  const proxy = (header: string) =>
-    `proxy: {web: [{hostname: demo.example.test, middlewares: [{name: branding, key: headers.customrequestheaders.${header}, value: enabled}]}]}\n`;
-  const below = await convert({
-    [ONE]: `name: app\nservices: {web: {type: "node:22", port: 80}}\n${proxy("X-One")}`,
-  });
-  const next = await convert({ [LOCAL]: proxy("X-Two") }, below.outputs);
-  expect(next.diagnostics).toContainEqual(
-    expect.objectContaining({
-      kind: "needs-review",
-      keyPath: ["proxy", "web"],
-      message: expect.stringMatching(/services\.web\.routes.*X-One.*X-Two/u),
-    }),
-  );
-});
-
 test("drops an unused webroot from a layer over a legacy Compose service", async () => {
   const main = "name: app\nservices: {one: {type: compose, services: {image: traefik/whoami}}}\n";
   const local = "# Keep this note.\nservices: {one: {webroot: web}}\n";

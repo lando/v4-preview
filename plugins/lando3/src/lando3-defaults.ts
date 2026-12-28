@@ -875,20 +875,5 @@ export const withLando3Defaults = (name: string, patch: V4Wire, ctx: DefaultsCon
     after,
     forwarded: single === undefined ? forwarded : undefined,
   });
-  const oldPublication = before.ports?.find((port) => Number(port) === forwarded);
-  if (
-    oldPublication !== undefined &&
-    asList(inherited.ports).includes(oldPublication) &&
-    asList(settled.ports).some(
-      (port) => namesHostPort(port) && targetsPort([port], Number(oldPublication)),
-    ) &&
-    !asList(settled.ports).includes(oldPublication)
-  )
-    ctx.report(
-      "needs-review",
-      "ports",
-      `This replaces the earlier ${oldPublication} entry in services.${name}.ports. The converted file does not show whether the recipe or overrides.ports supplied it.`,
-      `If overrides.ports listed ${oldPublication} in Lando 3, add "${oldPublication}" beside the new entry in services.${name}.ports.`,
-    );
   return withoutSecondLogin(name, settled, ctx);
 };
