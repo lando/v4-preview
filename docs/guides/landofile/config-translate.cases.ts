@@ -17,6 +17,33 @@ services:
 
 export const cases: readonly GuideCase[] = [
   {
+    id: "translate-over-v4-assignments",
+    reason: "After local conversion, inherited variables still follow edits to the v4 Landofile.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const canonical = Bun.file(join(context.testDir, ".lando.yml"));
+        const base = "name: layers\nservices:\n  web:\n    type: node:22\n    environment: [A=1, WIN=old]\n";
+        yield* Effect.promise(async () => {
+          await Bun.write(canonical, base);
+          await Bun.write(
+            join(context.testDir, ".lando.local.yml"),
+            "# lando-lint: expect-invalid Lando 3 service overrides\nservices:\n  web:\n    overrides:\n      environment: [B=2, WIN=local]\n",
+          );
+        });
+        const translated = yield* context.runCli(
+          "lando app:config:translate --from lando3 --file .lando.local.yml --write --format=json",
+        );
+        expect(translated.exitCode, translated.stdout).toBe(0);
+        expect(yield* Effect.promise(() => canonical.text())).toBe(base);
+        yield* Effect.promise(() => Bun.write(canonical, base.replace("A=1", "A=updated")));
+        const config = yield* context.runCli("lando app:config get services.web.environment --format=json");
+        expect(config.exitCode, config.stdout).toBe(0);
+        expect(JSON.parse(config.stdout).result.value).toEqual({ A: "updated", B: "2", WIN: "local" });
+      }),
+  },
+  {
     id: "translate-preview-secrets",
     reason: "A preview hides a whole password but shows an expression that only names one.",
     tags: ["translate"],

@@ -49,6 +49,11 @@ const delta = (left: unknown, right: unknown, path: ReadonlyArray<string | numbe
       : override(right);
   }
   if (rule.replacesRecord) return right;
+  if (rule.descriptor.kind === "assignments" && Array.isArray(left) && isPlainRecord(right)) {
+    // Merging {} exposes inherited names. Replay still needs {} to produce a map when no names changed.
+    const changes = delta(mergeValues(LandofileShape, left, {}, path), right, path);
+    return changes === unchanged ? {} : changes;
+  }
   if (!isPlainRecord(left) || !isPlainRecord(right)) {
     // A legacy replacement may now inherit names through a list/map merge.
     if (rule.descriptor.kind === "assignments")

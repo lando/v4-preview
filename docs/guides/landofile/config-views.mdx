@@ -25,6 +25,8 @@ Merged shows the authored composition, including included fragments and canonica
 
 Resolved is the default. It shows the canonical configuration after expression materialization and validation. Raw and merged still work when a later runtime-schema check would reject the configuration. A syntax error can still stop raw; a broken include can stop merged.
 
+For example, if `.lando.yml` sets a service's `environment` as a map and `.lando.local.yml` adds a variable with a `KEY=value` list, raw shows the map and list separately. Merged and resolved show one map with the [variables from both files](./your-landofile.mdx#override-a-list-in-a-local-layer).
+
 <Guide>
   <Scenario id="compare-stages" render>
     <Step name="inspect-layers">
@@ -221,6 +223,12 @@ for (const source of ["resolved", "merged", "raw"]) {
   "      ADMIN_PASSWORD: canary-task-3",
   "",
 ].join(String.fromCharCode(10))));
+yield* Effect.promise(() => Bun.write(context.testDir + "/.lando.local.yml", [
+  "services:",
+  "  web:",
+  "    environment: [API_TOKEN=canary-local-4]",
+  "",
+].join(String.fromCharCode(10))));
 const reference = "$" + "{secret:EXISTING}";
 for (const source of ["raw", "merged", "resolved"]) {
   const run = yield* context.runCli(["app:config", "--source", source, "--format=json"]);
@@ -233,7 +241,9 @@ for (const source of ["raw", "merged", "resolved"]) {
   expect(view.services.web.environment).toEqual({
     STORE_TOKEN: resolved ? { _tag: "SecretRef", reference: "EXISTING" } : reference,
     DB_PASSWORD: "[redacted]",
+    ...(source === "raw" ? {} : { API_TOKEN: "[redacted]" }),
   });
+  if (source === "raw") expect(result.layers[1].document.services.web.environment).toEqual(["API_TOKEN=[redacted]"]);
   expect(view.services["auth-token"]).toMatchObject({
     type: "node:22",
     command: "sleep infinity",
