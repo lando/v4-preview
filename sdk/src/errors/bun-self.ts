@@ -16,7 +16,7 @@ export class PluginPackageOperationError extends Schema.TaggedError<PluginPackag
     message: Schema.String,
     remediation: Remediation,
     commandId: Schema.String,
-    operation: Schema.Literals(["resolve", "download", "verify", "extract", "postinstall", "remove"]),
+    operation: Schema.Literals(["resolve", "download", "verify", "extract", "postinstall"]),
     packageSpec: Schema.String,
     cwd: Schema.String,
     exitCode: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
