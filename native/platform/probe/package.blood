@@ -1,0 +1,5 @@
+Package {
+    name: "platform_probe"
+    entry: "platform_probe.main"
+    deps: [Dep { name: "platform", caps: [.Env, .Process] }]
+}

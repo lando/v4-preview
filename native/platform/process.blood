@@ -1,0 +1,15 @@
+namespace platform
+
+/// Caller supplies the resolved directory and complete KEY=VALUE snapshot (None inherits).
+/// Direct argv, null stdin, captured text. Nonzero exits are results, spawn errors are failures.
+pub fn run(program: str, args: Vec<str>, cwd: str, move environment: Option<Vec<str>>, timeout_ns: u64)
+    -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(program)
+    for arg in args { std.sys.arg(mut cmd, arg) }
+    std.sys.in_dir(mut cmd, cwd)
+    cmd.env = environment
+    cmd.timeout_ns = timeout_ns
+    let output = std.sys.Process.run_status(cmd)?
+    if output.timed_out { fail std.sys.io(std.sys.IoKind.TimedOut, program) }
+    output
+}

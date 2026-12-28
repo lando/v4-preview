@@ -1,0 +1,79 @@
+"""Build a disposable consumer and compare its native output to the path reference."""
+
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+from toolchain import HERE, TRIPLES, VERSION, build, compiler, compiler_env, host
+
+
+def cross_objects(exe, workspace, target):
+    triple = TRIPLES[target]
+    ir = workspace / target
+    subprocess.run(
+        [exe, "--frozen", "build", "platform_probe.main", "--offline", "--target", triple,
+         "--emit", "ir", "-o", ir], cwd=workspace, check=True, env=compiler_env(),
+    )
+    shards = sorted(ir.glob("*.ll"))
+    marker = f'target triple = "{triple}"'.encode("ascii")
+    if not shards or any(marker not in p.read_bytes() for p in shards):
+        raise SystemExit(f"Unexpected or missing IR for {target}")
+    flags = ["-mmacosx-version-min=15.0"] if target.startswith("darwin") else []
+    subprocess.run(
+        ["clang", "-c", "-Wno-override-module", "--target=" + triple, *flags, *shards],
+        cwd=ir, check=True,
+    )
+    print(f"{target}  {len(shards)} object files only, no link or execution", flush=True)
+
+
+def arm_smoke(workspace, cc):
+    qemu = shutil.which("qemu-aarch64")
+    if not qemu or not os.environ.get("QEMU_LD_PREFIX"):
+        raise SystemExit("ARM smoke needs qemu-aarch64 on PATH and QEMU_LD_PREFIX")
+    binary = build(workspace, "platform_probe.main", "linux-arm64", workspace / "arm package", cc=cc)
+    result = subprocess.run(
+        [qemu, binary, "roots", "linux"], check=True, capture_output=True,
+        env={"HOME": "/home/test user", "QEMU_LD_PREFIX": os.environ["QEMU_LD_PREFIX"]},
+    )
+    expected = (b"/home/test user/.config/lando\n/home/test user/.cache/lando\n"
+                b"/home/test user/.local/share/lando\n/usr/local/share/lando\n")
+    if result.stdout != expected or result.stderr:
+        raise SystemExit(f"Unexpected emulated output: {result}")
+    print("linux-arm64  QEMU roots smoke passed")
+
+
+def run(cross, arm_cc):
+    current = host()
+    exe = compiler(HERE / ".local" / current, current)
+    with tempfile.TemporaryDirectory(prefix="platform probe ") as temp:
+        workspace = Path(temp).resolve()
+        package = workspace / "platform"
+        package.mkdir()
+        for source in HERE.glob("*.blood"):
+            shutil.copyfile(source, package / source.name)
+        shutil.copytree(HERE / "probe", workspace / "probe")
+        (workspace / "workspace.blood").write_text(
+            f'Workspace {{ toolchain: "{VERSION}", members: ["platform", "probe"] }}\n', encoding="utf-8", newline="\n"
+        )
+        binary = build(workspace, "platform_probe.main", current, workspace / "installed dir")
+        subprocess.run(
+            ["node", "--experimental-strip-types", HERE / "probe/reference.mjs", binary, workspace],
+            check=True,
+        )
+        if cross:
+            for target in TRIPLES:
+                if target != current:
+                    cross_objects(exe, workspace, target)
+        if arm_cc:
+            arm_smoke(workspace, arm_cc)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cross", action="store_true", help="Also compile foreign object files")
+    parser.add_argument("--arm-cc", type=Path, help="Linux arm64 cross clang wrapper for QEMU smoke")
+    args = parser.parse_args()
+    run(args.cross, args.arm_cc)

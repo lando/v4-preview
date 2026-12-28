@@ -1,0 +1,78 @@
+namespace platform
+
+@derive(Copy, Eq, Show)
+pub enum Host { Linux, Wsl, Darwin, Win32 }
+
+pub fn normalize(name: str, wsl_marker: bool) -> Host {
+    if name == "win32" { return .Win32 }
+    if name == "darwin" { return .Darwin }
+    if name == "wsl" || name == "linux" && wsl_marker { return .Wsl }
+    .Linux
+}
+
+pub fn host() -> Host needs { std.sys.Env } {
+    if std.os.target() is .Windows { return .Win32 }
+    if std.os.target() is .MacOs { return .Darwin }
+    normalize("linux", std.sys.Env.var("WSL_DISTRO_NAME").is_some() || std.sys.Env.var("WSL_INTEROP").is_some())
+}
+
+priv fn separator(c: u8) -> bool { c == '/' || c == 92u8 }
+
+/// Match paths/src/paths-platform.ts even when building paths for a different host.
+pub fn join_for(os: Host, parts: Vec<str>) -> str {
+    let result = ""
+    for i in 0..parts.len() {
+        let part = parts[i]
+        let start = 0u64
+        let end = part.len()
+        while i != 0 && start < end && separator(part.byte(start)) { start += 1 }
+        while end > start && separator(part.byte(end - 1)) { end -= 1 }
+        if start == end { continue }
+        if i != 0 { result.push(if os is .Win32 { "\\" } else { "/" }) }
+        result.push(part[start..end])
+    }
+    result
+}
+
+pub struct Roots {
+    pub user_conf_root: str,
+    pub user_cache_root: str,
+    pub user_data_root: str,
+    pub system_plugin_root: str,
+}
+
+pub fn home() -> str needs { std.sys.Env } {
+    std.sys.Env.var("HOME").unwrap_or_else(|| std.sys.Env.var("USERPROFILE").unwrap_or("."))
+}
+
+pub fn defaults(os: Host, root: str) -> Roots needs { std.sys.Env } {
+    if os is .Darwin {
+        let support = join_for(os, [root.clone(), "Library", "Application Support", "Lando"])
+        return Roots {
+            user_conf_root: support.clone(),
+            user_cache_root: join_for(os, [root.clone(), "Library", "Caches", "Lando"]),
+            user_data_root: support,
+            system_plugin_root: "/usr/local/share/lando",
+        }
+    }
+    if os is .Win32 {
+        let roaming = std.sys.Env.var_non_empty("APPDATA").unwrap_or(join_for(os, [root.clone(), "AppData", "Roaming"]))
+        let local = std.sys.Env.var_non_empty("LOCALAPPDATA").unwrap_or(join_for(os, [root.clone(), "AppData", "Local"]))
+        let shared = std.sys.Env.var_non_empty("PROGRAMDATA").unwrap_or("C:\\ProgramData")
+        return Roots {
+            user_conf_root: join_for(os, [roaming, "Lando"]),
+            user_cache_root: join_for(os, [local.clone(), "Lando", "Cache"]),
+            user_data_root: join_for(os, [local, "Lando", "Data"]),
+            system_plugin_root: join_for(os, [shared, "Lando"]),
+        }
+    }
+    let config = std.sys.Env.var_non_empty("XDG_CONFIG_HOME").unwrap_or(join_for(os, [root.clone(), ".config"]))
+    let cache = std.sys.Env.var_non_empty("XDG_CACHE_HOME").unwrap_or(join_for(os, [root.clone(), ".cache"]))
+    let data = std.sys.Env.var_non_empty("XDG_DATA_HOME").unwrap_or(join_for(os, [root.clone(), ".local", "share"]))
+    Roots {
+        user_conf_root: join_for(os, [config, "lando"]),
+        user_cache_root: join_for(os, [cache, "lando"]),
+        user_data_root: join_for(os, [data, "lando"]),
+        system_plugin_root: "/usr/local/share/lando",
+    }
+}
