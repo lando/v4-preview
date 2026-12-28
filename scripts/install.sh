@@ -43,7 +43,7 @@ lando_install() (
 
   download() {
     case "$url" in
-      file://*) if [ -f "${url#file://}" ]; then cp "${url#file://}" "$binary"; return; fi ;;
+      file://*) if [ -f "${url#file://}" ]; then cat "${url#file://}" > "$binary"; return; fi ;;
       https://*|http://*) ;;
       *) fail "Use an HTTPS, HTTP, or file:// artifact directory for LANDO_INSTALL_BASE_URL." ;;
     esac
