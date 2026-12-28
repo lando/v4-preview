@@ -9,7 +9,6 @@ const ctx: ServiceLoweringContext = {
   keyPath: ["services", "appserver"],
   fallbackSourceId: "base",
   occurrenceAt: () => undefined,
-  topLevel: { excludes: [], includes: [] },
 };
 
 const xdebugRewrite = expect.objectContaining({ kind: "rewritten", keyPath: [...ctx.keyPath, "xdebug"] });

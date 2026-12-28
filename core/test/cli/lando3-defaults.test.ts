@@ -1217,6 +1217,36 @@ test("a task in an nginx that another file takes away goes, with a note where th
   expect(dropped(chosen)).toEqual(["tooling.reload.options.at.default"]);
 });
 
+test.each([
+  ["lamp", "appserver-nginx", "cli"],
+  ["drupal11", "edge", "apache"],
+])(
+  "clears a converted service flag default when a later %s file removes nginx",
+  async (recipe, nginx, via) => {
+    const main = `name: app
+recipe: ${recipe}
+config: {via: nginx}
+tooling:
+  reload:
+    service: ":host"
+    cmd: nginx -s reload
+    options: {host: {default: appserver_nginx}}
+`;
+    const below = await convert({ [ONE]: main });
+    expect(below.document.tooling?.reload).toHaveProperty("flags.host-service.default", nginx);
+
+    const next = await convert({ [LOCAL]: `config: {via: ${via}}\n` }, below.outputs);
+    expect(next.services).not.toHaveProperty(nginx);
+    expect(next.document.tooling?.reload).not.toHaveProperty("flags.host-service.default");
+    expect(next.diagnostics).toContainEqual(
+      expect.objectContaining({
+        kind: "needs-review",
+        message: expect.stringContaining("tooling.reload.flags.host-service"),
+      }),
+    );
+  },
+);
+
 test("Composer packages stay out where a file turns Composer off, with a note", async () => {
   const main = 'name: app\nservices: {web: {type: "php:8.3", composer_version: false}}\n';
   const packages = 'services: {web: {composer: {phpunit/phpunit: "*"}}}\n';
@@ -1230,6 +1260,81 @@ test("Composer packages stay out where a file turns Composer off, with a note", 
       expect.objectContaining({ kind: "dropped", keyPath: ["services", "web", "composer"] }),
     );
   }
+});
+
+test("keeps a previously converted app task when a later file introduces a recipe with the same task", async () => {
+  const base = "tooling: {composer: {service: appserver, cmd: custom-composer}}\n";
+  const app = "name: app\nrecipe: drupal11\n";
+  const below = await convert({ ".lando.base.yml": base });
+  const next = await convert({ [ONE]: app }, below.outputs);
+
+  expect(next.document.tooling?.composer).toMatchObject({ service: "appserver", cmd: "custom-composer" });
+  expect(next.document.tooling?.composer).not.toHaveProperty("cmds");
+});
+
+test.each([
+  {
+    name: "composer",
+    earlier: { cmd: "old-composer" },
+    current: "[prepare-composer, run-composer]",
+    replaced: "cmd",
+    expected: { cmds: ["prepare-composer", "run-composer"] },
+  },
+  {
+    name: "drush",
+    earlier: { cmds: ["old-drush"] },
+    current: "new-drush",
+    replaced: "cmds",
+    expected: { cmd: "new-drush" },
+  },
+])(
+  "keeps only the new command when a recipe layer redefines the established $name task",
+  async ({ name, earlier, current, replaced, expected }) => {
+    const below = established({
+      name: "app",
+      tooling: { [name]: { _tag: "LandofileOverride", value: { service: "appserver", ...earlier } } },
+    });
+    const next = await convert(
+      { [LOCAL]: `recipe: drupal11\ntooling: {${name}: {cmd: ${current}}}\n` },
+      below,
+    );
+
+    expect(next.document.tooling?.[name]).toMatchObject({ service: "appserver", ...expected });
+    expect(next.document.tooling?.[name]).not.toHaveProperty(replaced);
+  },
+);
+
+test("ignores top-level path and command over an established raw Compose service", async () => {
+  const main = "name: app\nservices: {one: {type: compose, services: {image: traefik/whoami}}}\n";
+  const local =
+    "services: {one: {path: [/unused], command: ignored, services: {command: [actual-command]}}}\n";
+  const below = await convert({ [ONE]: main });
+  const next = await convert({ [LOCAL]: local }, below.outputs);
+  const whole = await convert({ [ONE]: main, [LOCAL]: local });
+
+  expect(next.services.one).not.toHaveProperty("environment.PATH");
+  expect(next.services.one).toHaveProperty("command", ["actual-command"]);
+  expect(next.services.one).toEqual(whole.services.one);
+  for (const key of ["path", "command"])
+    expect(next.diagnostics).toContainEqual(
+      expect.objectContaining({ kind: "dropped", keyPath: ["services", "one", key] }),
+    );
+  expect(next.diagnostics.filter(({ keyPath }) => keyPath.join(".") === "services.one.services")).toEqual([]);
+});
+
+test("drops an unused webroot from a layer over a legacy Compose service", async () => {
+  const main = "name: app\nservices: {one: {type: compose, services: {image: traefik/whoami}}}\n";
+  const local = "# Keep this note.\nservices: {one: {webroot: web}}\n";
+  const converted = await convert({ [ONE]: main, [LOCAL]: local });
+  expect(converted.diagnostics).toContainEqual(
+    expect.objectContaining({
+      kind: "dropped",
+      sourceId: LOCAL,
+      keyPath: ["services", "one", "webroot"],
+      remediation: expect.not.stringContaining("LANDO_WEBROOT"),
+    }),
+  );
+  expect(converted.services.one).not.toHaveProperty("webroot");
 });
 
 test("a later command of a MEAN app without Node.js says that nothing installs its packages", async () => {
@@ -1251,7 +1356,6 @@ test("a later command of a MEAN app without Node.js says that nothing installs i
 test.each([
   ["proxy", "proxy: {appserver: [a.lndo.site, b.lndo.site]}", "proxy:"],
   ["proxy.appserver", "proxy: {appserver: [a.lndo.site, b.lndo.site]}", "proxy: {appserver: }"],
-  ["excludes", "excludes: [vendor]\nservices: {worker: {type: node:22}}", "excludes:"],
 ])("an empty %s says that converted files still set it", async (setting, main, local) => {
   const below = await convert({ [ONE]: `name: app\nrecipe: lamp\n${main}\n` });
   const { diagnostics } = await convert({ [LOCAL]: `${local}\n` }, below.outputs);

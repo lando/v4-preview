@@ -227,7 +227,6 @@ test.each(["environment", "build-args"] as const)(
         keyPath: ["services", "web"],
         fallbackSourceId: "canonical",
         occurrenceAt: () => undefined,
-        topLevel: { excludes: [], includes: [] },
       },
       { basePath: ["overrides"] },
     );

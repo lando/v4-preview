@@ -10,7 +10,6 @@ const ctx: ServiceLoweringContext = {
   keyPath: ["services", "app"],
   fallbackSourceId: "base",
   occurrenceAt: () => undefined,
-  topLevel: { excludes: [], includes: [] },
 };
 
 type CredentialFinding = ["dropped" | "needs-review" | "unsupported", Array<string | number>];

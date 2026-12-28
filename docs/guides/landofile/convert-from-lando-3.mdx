@@ -46,6 +46,8 @@ lando app:config:translate --detect --format=json
 
 The match lists the files `--from lando3` would convert. It leaves out a file that's valid in both versions beside a Lando 4 one, which conversion takes only when the app needs it to pass lint. A Lando 3 file that is also valid Lando 4 (a `name`, a couple of services with only `type`) matches `lando3` as `possible` at most, and the bare command round-trips it as Lando 4. Pass `--from lando3` when you know where the file came from.
 
+The `lando4` translator only handles the app's own Landofile layers. Other JSON and YAML files, such as `composer.json`, don't affect detection or conversion. Selecting one with `--file` doesn't turn it into a Landofile.
+
 ## Preview the layers
 
 ```sh
@@ -296,6 +298,8 @@ See [Replace or remove a value with `!override` and `!reset`](./your-landofile.m
 
 ### Files that change a service
 
+If one file lists Compose `depends_on` services and another sets dependency conditions, conversion merges them by service name. A list entry means `condition: service_started`.
+
 A Lando 3 file can give a service another type, or take it away. The converted file then also changes what depended on that service. If `.lando.local.yml` makes the `appserver` of a Laravel app a Node.js service, for example, the file also turns off `lando artisan` and removes the settings only PHP has. A `needs-review` note lists each change.
 
 Convert all of an app's files together when you can. An earlier file that is already in Lando 4 form doesn't show which values you wrote and which came from the recipe. When Lando 3 would have needed to know, a `needs-review` note names the settings to compare with your Lando 3 files.
@@ -309,7 +313,7 @@ Convert all of an app's files together when you can. An earlier file that is alr
 | `dropped` | No Lando 4 equivalent; set it by hand if you still need it | No |
 | `needs-review` | Converted, but the behavior may differ from Lando 3; read it before you start the app | No |
 | `non-portable` | Previews, but will not write | Yes |
-| `unsupported` | Cannot be expressed; empties the preview | Yes |
+| `unsupported` | Lando 4 can't run this as written. The preview is empty, unless only the app name or a Compose include needs a change | Yes |
 
 Each diagnostic carries `sourceId`, `keyPath` (the key or list index in the file that set it), `message`, and `remediation`. Preview and `--write` emit the same list, so what you reviewed is what lands. The human output starts with a count per kind, lists blocking and review items first with their remediation, and folds sibling keys that share one message into a single line; `--format=json` keeps every diagnostic.
 
@@ -665,6 +669,8 @@ services:
 PHP with Apache had no `config.server` in Lando 3, so conversion drops it.
 
 ## Mounts on `api: 4` services
+
+Conversion drops top-level `excludes`, including any `!path` entries. It was a Lando 3 file sharing setting, not a way to hide project files. The folders stay in your project, and Lando 4 handles file sync where needed. Use [service-level `appMount.excludes`](../setup/file-sync-excludes.mdx) only when you want a service to start with an empty folder there.
 
 Conversion reads `app-mount`, `mounts`, and `storage` on `api: 4` services the way Lando 3 did, including the aliases Lando 3 accepted, and reports each setting Lando 4 can't express. For native Lando 4 declarations, see [Choose mount and storage keys](./your-landofile.mdx#choose-mount-and-storage-keys).
 

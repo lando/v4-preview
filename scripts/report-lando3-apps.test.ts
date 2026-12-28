@@ -9,6 +9,7 @@ import { serviceTypeFacts } from "@lando/service-lando";
 import { Effect } from "effect";
 import { loadLando3TranslatorPorts } from "../core/src/recipes/lando3-ports.ts";
 import { scanLando3Apps } from "./report-lando3-apps-data.ts";
+import { lintConverted } from "./report-lando3-apps-lint.ts";
 
 const fixtures: string[] = [];
 const fixture = async () => {
@@ -467,6 +468,46 @@ test("planning lint keeps a bad route invalid, reports missing files as incomple
   expect(lint.invalidFindings).toEqual({
     "error: landofile.route (services.<key>.routes.<index>.hostname)": 1,
   });
+});
+
+test.each([
+  [
+    "service config",
+    { services: { web: { type: "php:8.3", configFiles: { php: "php.ini" } } } },
+    ["candidate-file: services.<key>.configFiles.php"],
+  ],
+  [
+    "scalar default env file",
+    { serviceDefaults: { env_file: "shared.env" } },
+    ["candidate-file: serviceDefaults.env_file.<index>"],
+  ],
+  [
+    "service env file list",
+    { services: { web: { type: "nginx", env_file: ["one.env", "two.env"] } } },
+    ["candidate-file: services.<key>.env_file.<index>", "candidate-file: services.<key>.env_file.<index>"],
+  ],
+] as const)("planning lint marks a missing candidate %s incomplete", async (_case, fragment, skipped) => {
+  const result = await lintConverted([
+    {
+      targetLayer: "canonical",
+      fragment: { name: "example", services: { web: { type: "nginx" } }, ...fragment },
+    },
+  ]);
+  expect(result.status).toBe("incomplete");
+  expect(result.skipped.filter((group) => group.startsWith("candidate-file: "))).toEqual([...skipped]);
+});
+
+test.each([
+  ["config slot unused by the service", { type: "nginx", configFiles: { php: "php.ini" } }],
+  ["config file outside the candidate", { type: "php:8.3", configFiles: { php: "../php.ini" } }],
+  ["config file with a prohibited tilde", { type: "php:8.3", configFiles: { php: "~/php.ini" } }],
+  ["directory instead of an env file", { type: "nginx", env_file: ["."] }],
+  ["env file expression that resolves to a directory", { type: "nginx", env_file: ['{{ "." }}'] }],
+] as const)("planning lint keeps a %s invalid", async (_case, service) => {
+  const result = await lintConverted([
+    { targetLayer: "canonical", fragment: { name: "example", services: { web: service } } },
+  ]);
+  expect(result.status).toBe("invalid");
 });
 
 test("folds only complete byte-identical layer sets apart from the top-level name value", async () => {

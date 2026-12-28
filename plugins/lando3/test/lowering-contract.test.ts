@@ -37,7 +37,6 @@ const context = (located: LegacyOccurrence | undefined): ServiceLoweringContext 
   keyPath: ["services", "web"],
   fallbackSourceId: ".lando.yml",
   occurrenceAt: () => located,
-  topLevel: { excludes: [], includes: [] },
 });
 const ctx = context(occurrence);
 const diagnostic = droppedServiceKey({

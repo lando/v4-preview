@@ -470,7 +470,15 @@ const withRareChange = (
           },
           { extra: false, cache: { backends: ["api2"] } },
         ]
-      : [{ appserver: { config: { php: "php.ini" } } }, { appserver: { build: ["make install"] } }];
+      : [
+          { appserver: { config: { php: "php.ini" }, overrides: { depends_on: ["database"] } } },
+          {
+            appserver: {
+              build: ["make install"],
+              overrides: { depends_on: { database: { condition: "service_started" } } },
+            },
+          },
+        ];
   const withServices = (file: Mapping, added: Mapping): Mapping => ({
     ...file,
     services: {
@@ -594,6 +602,8 @@ export const appsOfEverything = (
 ): readonly (readonly [string, Readonly<Record<string, unknown>>])[] => {
   const all: unknown = Bun.YAML.parse(FILE_OF_EVERYTHING);
   const named = { recipe };
+  // Drupal 8 converts only on a PHP version of its own.
+  const php8 = recipe === "drupal8" ? { php: "8.1" } : undefined;
   return [
     ["in one file", { ".lando.yml": { ...named, ...mapping(all) } }],
     [
@@ -602,5 +612,26 @@ export const appsOfEverything = (
     ],
     ["above the recipe", { ".lando.yml": { name: "app", ...named }, ".lando.local.yml": all }],
     ["below the recipe", { ".lando.base.yml": all, ".lando.yml": { name: "app", ...named } }],
+    [
+      "with an app task below the recipe",
+      {
+        ".lando.base.yml": { tooling: { composer: { service: "appserver", cmd: "custom-composer" } } },
+        ".lando.yml": { name: "app", ...named, ...(php8 && { config: php8 }) },
+      },
+    ],
+    [
+      "with a tooling option selecting nginx before it is removed",
+      {
+        ".lando.yml": {
+          name: "app",
+          ...named,
+          config: { ...php8, via: "nginx" },
+          tooling: {
+            inspect: { service: ":host", cmd: "nginx -t", options: { host: { default: "appserver_nginx" } } },
+          },
+        },
+        ".lando.local.yml": { config: { via: "apache" } },
+      },
+    ],
   ];
 };

@@ -8,7 +8,6 @@ const ctx: ServiceLoweringContext = {
   keyPath: ["services", "example"],
   fallbackSourceId: "primary",
   occurrenceAt: () => undefined,
-  topLevel: { excludes: [], includes: [] },
 };
 
 const diagnostic = (kind: string, key: string) =>
