@@ -50,6 +50,12 @@ test's working directory and disposable Lando roots. This gate compares
 parsed JSON envelopes, exact file bytes, permissions and project contents.
 It never runs generated code, starts an app or installs plugins.
 
+Use `reference_fixture.Fixture.run` for every exploratory comparison too.
+It creates disposable roots and checks the child environment before launch.
+Do not source shell setup files. The allowlist disables Lando telemetry via
+`LANDO_CONFIG__TELEMETRY__ENABLED=false`. This is configuration isolation
+only. It cannot restrict filesystem or network access by an executable.
+
 The five inert inputs in `recipes/` come from the TypeScript CLI at
 `c5f904d84f19985756f8cd1db488d12168828f34`. To review a change, create each
 recipe template with `--name seedapp --yes` in a new disposable folder.

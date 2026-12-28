@@ -2,10 +2,9 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
-import subprocess
-import tempfile
+
+from reference_fixture import Fixture
 
 SDK = Path(__file__).resolve().parents[1] / "sdk"
 
@@ -37,13 +36,14 @@ console.log(JSON.stringify({
 
 
 def measure_reference(workspace, bun):
-    with tempfile.TemporaryDirectory() as directory:
-        env = {"HOME": directory, "TMPDIR": directory, "PATH": os.defpath,
-               "LANDO_PROVIDER": "disabled", "LANDO_TELEMETRY": "0"}
-        output = subprocess.check_output(
-            [bun.resolve(strict=True), "--no-install", "-e", PACK, str(workspace.resolve(strict=True))],
-            env=env, cwd=directory, stdin=subprocess.DEVNULL, timeout=120)
-        return json.loads(output)
+    fixture = Fixture()
+    with fixture:
+        work = fixture.root / "pack"
+        work.mkdir()
+        args = ["--no-install", "-e", PACK, str(workspace.resolve(strict=True))]
+        proc = fixture.run(bun.resolve(strict=True), work, args, timeout=120)
+        proc.check_returncode()
+        return json.loads(proc.stdout)
 
 
 def main():

@@ -1,12 +1,10 @@
 """Optional differential checks for the read-only bundled add planner."""
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
-import subprocess
-import tempfile
 import unittest
 
+from reference_fixture import Fixture
 from test_reference import NATIVE, REFERENCE, snapshot
 
 PREVIEW = NATIVE.with_name("preview")
@@ -28,30 +26,19 @@ class AddReferenceTests(unittest.TestCase):
     def setUp(self):
         if not Path(REFERENCE).is_absolute() or any(Path(REFERENCE).samefile(p) for p in (NATIVE, PREVIEW)):
             raise ValueError("Use an independent absolute LANDO_TEMPLATE_REFERENCE executable")
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
-        self.project = self.root / "shop"
+        self.fixture = Fixture()
+        self.addCleanup(self.fixture.cleanup)
+        self.project = self.fixture.root / "shop"
         self.project.mkdir()
 
     def invoke(self, binary, *args, request=None, status=0):
-        with tempfile.TemporaryDirectory(dir=self.root) as home:
-            env = {
-                "HOME": home, "TMPDIR": home, "PATH": os.defpath,
-                "LANDO_USER_CONF_ROOT": home + "/conf",
-                "LANDO_USER_CACHE_ROOT": home + "/cache",
-                "LANDO_USER_DATA_ROOT": home + "/data",
-                "LANDO_SYSTEM_PLUGIN_ROOT": home + "/plugins",
-                "LANDO_PROVIDER": "disabled", "LANDO_TELEMETRY": "0",
-            }
-            before = snapshot(self.project)
-            payload = b"" if request is None else json.dumps(request, separators=(",", ":")).encode()
-            proc = subprocess.run([binary, *args], cwd=self.project, env=env, input=payload,
-                                  capture_output=True, timeout=45)
-            self.assertEqual(snapshot(self.project), before)
-            self.assertEqual(proc.returncode, status, proc)
-            self.assertEqual(proc.stderr, b"")
-            return json.loads(proc.stdout)
+        before = snapshot(self.project)
+        payload = b"" if request is None else json.dumps(request, separators=(",", ":")).encode()
+        proc = self.fixture.run(binary, self.project, args, payload)
+        self.assertEqual(snapshot(self.project), before)
+        self.assertEqual(proc.returncode, status, proc)
+        self.assertEqual(proc.stderr, b"")
+        return json.loads(proc.stdout)
 
     def test_describe(self):
         for template in ("redis", "mailpit", "plugin"):

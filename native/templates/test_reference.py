@@ -3,9 +3,9 @@ import json
 import os
 from pathlib import Path
 import stat
-import subprocess
-import tempfile
 import unittest
+
+from reference_fixture import Fixture
 
 REFERENCE = os.environ.get("LANDO_TEMPLATE_REFERENCE")
 NATIVE = Path(__file__).resolve().parent / "dist/templates"
@@ -39,22 +39,9 @@ class ReferenceTests(unittest.TestCase):
         if Path(REFERENCE).samefile(NATIVE):
             raise ValueError("Reference and native executable must be different files")
 
-    def invoke(self, cli, work, home, args):
+    def invoke(self, fixture, cli, work, args):
         work.mkdir()
-        home.mkdir()
-        env = {
-            "HOME": str(home),
-            "PATH": os.defpath,
-            "TMPDIR": str(home),
-            "LANDO_USER_CONF_ROOT": str(home / "conf"),
-            "LANDO_USER_CACHE_ROOT": str(home / "cache"),
-            "LANDO_USER_DATA_ROOT": str(home / "data"),
-            "LANDO_SYSTEM_PLUGIN_ROOT": str(home / "plugins"),
-            "LANDO_PROVIDER": "disabled",
-            "LANDO_TELEMETRY": "0",
-        }
-        proc = subprocess.run([cli, *args, "--format=json"], cwd=work, env=env,
-                              stdin=subprocess.DEVNULL, capture_output=True, timeout=45)
+        proc = fixture.run(cli, work, [*args, "--format=json"])
         self.assertEqual(proc.returncode, 0, proc)
         self.assertEqual(proc.stderr, b"")
         wire = json.loads(proc.stdout)
@@ -62,17 +49,18 @@ class ReferenceTests(unittest.TestCase):
         return wire, snapshot(work)
 
     def compare(self, *args):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
+        fixture = Fixture()
+        with fixture:
+            root = fixture.root
             work = root / "work"
-            expected, files = self.invoke(REFERENCE, work, root / "reference-home", args)
+            expected, files = self.invoke(fixture, REFERENCE, work, args)
             if args[0] == "create" and "--dry-run" not in args:
                 self.assertTrue((work / "demo-site/.lando.yml").is_file())
             else:
                 self.assertEqual(files, {})
             # Reuse the exact absolute destination without editing the returned JSON.
             work.rename(root / "reference-output")
-            actual, emitted = self.invoke(NATIVE, work, root / "native-home", args)
+            actual, emitted = self.invoke(fixture, NATIVE, work, args)
             self.assertEqual(emitted, files)
             # JSON booleans and numbers must remain distinct (True == 1 in Python).
             self.assertEqual(json.dumps(actual, sort_keys=True), json.dumps(expected, sort_keys=True))
