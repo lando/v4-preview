@@ -134,7 +134,7 @@ test.skipIf(process.platform === "win32" && !process.env.LANDO_TEST_BASH)(
 );
 
 test.skipIf(process.platform === "win32" && !process.env.LANDO_TEST_BASH)(
-  "delivers complete Tomcat notices when the manual binary release is published",
+  "delivers complete Tomcat notices and verification bundles when the manual binary release is published",
   async () => {
     // Given: the manual release stage's binary manifest and companion artifacts.
     const stage = RELEASE_STAGES.find(({ id }) => id === "14-publish");
@@ -144,25 +144,24 @@ test.skipIf(process.platform === "win32" && !process.env.LANDO_TEST_BASH)(
       const artifact = { path: "dist/lando-linux-x64", sha256: "fixture" };
       const sbom = { path: "dist/sbom.json", sha256: "fixture" };
       const provenance = { path: "dist/provenance.json", sha256: "fixture" };
+      const bundles = [
+        "lando-linux-x64.sigstore.json",
+        "provenance.json.sigstore.json",
+        "SHA256SUMS.sigstore.json",
+        "update-manifest.json.sigstore.json",
+      ];
       for (const name of [
         "lando-linux-x64",
-        "lando-linux-x64.sig",
-        "lando-linux-x64.crt",
         "sbom.json",
         "provenance.json",
-        "provenance.json.sig",
-        "provenance.json.crt",
         "SHA256SUMS",
         "SHA256SUMS.asc",
-        "SHA256SUMS.sig",
-        "SHA256SUMS.crt",
         "SHA512SUMS",
         "SHA512SUMS.asc",
         "update-manifest.json",
-        "update-manifest.json.sig",
-        "update-manifest.json.crt",
         "release-notes.md",
         "THIRD_PARTY_NOTICES.md",
+        ...bundles,
       ])
         await writeFile(join(root, "dist", name), name);
       await writeFile(
@@ -198,6 +197,9 @@ test.skipIf(process.platform === "win32" && !process.env.LANDO_TEST_BASH)(
       expect(await readFile(join(root, "published/THIRD_PARTY_NOTICES.md"), "utf8")).toBe(
         "THIRD_PARTY_NOTICES.md",
       );
+      for (const bundle of bundles) {
+        expect(await readFile(join(root, "published", bundle), "utf8")).toBe(bundle);
+      }
     });
   },
 );

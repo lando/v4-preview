@@ -60,6 +60,25 @@ const writeInstallerPublishFixtureFiles = async (root: string): Promise<void> =>
 
 const sha256Text = (text: string): string => createHash("sha256").update(text).digest("hex");
 
+const expectedBundleSigning = (path: string) =>
+  ["cosign", "sign-blob", "--yes", "--bundle", `${path}.sigstore.json`, path] as const;
+
+const expectedBundleVerification = (path: string) =>
+  [
+    "cosign",
+    "verify-blob",
+    "--certificate-identity-regexp",
+    "^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$",
+    "--certificate-oidc-issuer",
+    "https://token.actions.githubusercontent.com",
+    "--bundle",
+    `${path}.sigstore.json`,
+    path,
+  ] as const;
+
+const expectedBundleCommands = (paths: ReadonlyArray<string>) =>
+  paths.flatMap((path) => [expectedBundleSigning(path), expectedBundleVerification(path)]);
+
 const releaseStage = (id: string): ReleaseStage => {
   const stage = RELEASE_STAGES.find((candidate) => candidate.id === id);
   expect(stage).toBeDefined();
@@ -552,7 +571,8 @@ describe("release orchestrator", () => {
         expect(decoded.binaries["windows-x64"].size).toBe(0);
         expect(decoded.checksums).toEqual({
           url: "https://github.com/lando/v4-preview/releases/download/v4.0.0-next.2/SHA256SUMS",
-          signature: "https://github.com/lando/v4-preview/releases/download/v4.0.0-next.2/SHA256SUMS.sig",
+          signature:
+            "https://github.com/lando/v4-preview/releases/download/v4.0.0-next.2/SHA256SUMS.sigstore.json",
         });
         expect(decoded.notes).toBe("https://github.com/lando/v4-preview/releases/tag/v4.0.0-next.2");
       });
@@ -1026,11 +1046,13 @@ describe("release orchestrator", () => {
         "gpg --batch --verify dist/SHA512SUMS.asc dist/SHA512SUMS",
       );
       expect(manifestScripts[1]?.script).toContain("'cosign' 'sign-blob'");
-      expect(manifestScripts[1]?.script).toContain("'--output-signature' 'dist/update-manifest.json.sig'");
-      expect(manifestScripts[1]?.script).toContain("'--output-certificate' 'dist/update-manifest.json.crt'");
+      expect(manifestScripts[1]?.script).toContain(
+        "'cosign' 'sign-blob' '--yes' '--bundle' 'dist/update-manifest.json.sigstore.json'",
+      );
       expect(manifestScripts[1]?.script).toContain("'cosign' 'verify-blob'");
-      expect(manifestScripts[1]?.script).toContain("'--signature' 'dist/update-manifest.json.sig'");
-      expect(manifestScripts[1]?.script).toContain("'--certificate' 'dist/update-manifest.json.crt'");
+      expect(manifestScripts[1]?.script).toContain(
+        "'--bundle' 'dist/update-manifest.json.sigstore.json' 'dist/update-manifest.json'",
+      );
     });
 
     test("checksum manifest generation fails when a required Linux binary is missing", async () => {
@@ -1113,31 +1135,7 @@ describe("release orchestrator", () => {
       });
 
       const checksumCommands = provenanceCommands.filter((cmd) => cmd.includes("dist/SHA256SUMS"));
-      expect(checksumCommands).toEqual([
-        [
-          "cosign",
-          "sign-blob",
-          "--yes",
-          "--output-signature",
-          "dist/SHA256SUMS.sig",
-          "--output-certificate",
-          "dist/SHA256SUMS.crt",
-          "dist/SHA256SUMS",
-        ],
-        [
-          "cosign",
-          "verify-blob",
-          "--certificate-identity-regexp",
-          "^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$",
-          "--certificate-oidc-issuer",
-          "https://token.actions.githubusercontent.com",
-          "--signature",
-          "dist/SHA256SUMS.sig",
-          "--certificate",
-          "dist/SHA256SUMS.crt",
-          "dist/SHA256SUMS",
-        ],
-      ]);
+      expect(checksumCommands).toEqual(expectedBundleCommands(["dist/SHA256SUMS"]));
       const verifyIndex = events.findIndex((event) =>
         event.includes("13-provenance-sbom:cosign verify-blob"),
       );
@@ -1206,153 +1204,20 @@ describe("release orchestrator", () => {
         logger: () => {},
       });
 
-      expect(binaryCommands).toEqual([
-        [
-          "cosign",
-          "sign-blob",
-          "--yes",
-          "--output-signature",
-          "dist/lando-darwin-arm64.sig",
-          "--output-certificate",
-          "dist/lando-darwin-arm64.crt",
+      expect(binaryCommands).toEqual(
+        expectedBundleCommands([
           "dist/lando-darwin-arm64",
-        ],
-        [
-          "cosign",
-          "verify-blob",
-          "--certificate-identity-regexp",
-          "^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$",
-          "--certificate-oidc-issuer",
-          "https://token.actions.githubusercontent.com",
-          "--signature",
-          "dist/lando-darwin-arm64.sig",
-          "--certificate",
-          "dist/lando-darwin-arm64.crt",
-          "dist/lando-darwin-arm64",
-        ],
-        [
-          "cosign",
-          "sign-blob",
-          "--yes",
-          "--output-signature",
-          "dist/lando-darwin-x64.sig",
-          "--output-certificate",
-          "dist/lando-darwin-x64.crt",
           "dist/lando-darwin-x64",
-        ],
-        [
-          "cosign",
-          "verify-blob",
-          "--certificate-identity-regexp",
-          "^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$",
-          "--certificate-oidc-issuer",
-          "https://token.actions.githubusercontent.com",
-          "--signature",
-          "dist/lando-darwin-x64.sig",
-          "--certificate",
-          "dist/lando-darwin-x64.crt",
-          "dist/lando-darwin-x64",
-        ],
-        [
-          "cosign",
-          "sign-blob",
-          "--yes",
-          "--output-signature",
-          "dist/lando-linux-arm64.sig",
-          "--output-certificate",
-          "dist/lando-linux-arm64.crt",
           "dist/lando-linux-arm64",
-        ],
-        [
-          "cosign",
-          "verify-blob",
-          "--certificate-identity-regexp",
-          "^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$",
-          "--certificate-oidc-issuer",
-          "https://token.actions.githubusercontent.com",
-          "--signature",
-          "dist/lando-linux-arm64.sig",
-          "--certificate",
-          "dist/lando-linux-arm64.crt",
-          "dist/lando-linux-arm64",
-        ],
-        [
-          "cosign",
-          "sign-blob",
-          "--yes",
-          "--output-signature",
-          "dist/lando-linux-x64.sig",
-          "--output-certificate",
-          "dist/lando-linux-x64.crt",
           "dist/lando-linux-x64",
-        ],
-        [
-          "cosign",
-          "verify-blob",
-          "--certificate-identity-regexp",
-          "^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$",
-          "--certificate-oidc-issuer",
-          "https://token.actions.githubusercontent.com",
-          "--signature",
-          "dist/lando-linux-x64.sig",
-          "--certificate",
-          "dist/lando-linux-x64.crt",
-          "dist/lando-linux-x64",
-        ],
-        [
-          "cosign",
-          "sign-blob",
-          "--yes",
-          "--output-signature",
-          "dist/lando-windows-x64.exe.sig",
-          "--output-certificate",
-          "dist/lando-windows-x64.exe.crt",
           "dist/lando-windows-x64.exe",
-        ],
-        [
-          "cosign",
-          "verify-blob",
-          "--certificate-identity-regexp",
-          "^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$",
-          "--certificate-oidc-issuer",
-          "https://token.actions.githubusercontent.com",
-          "--signature",
-          "dist/lando-windows-x64.exe.sig",
-          "--certificate",
-          "dist/lando-windows-x64.exe.crt",
-          "dist/lando-windows-x64.exe",
-        ],
-        [
-          "cosign",
-          "sign-blob",
-          "--yes",
-          "--output-signature",
-          "dist/lando-windows-arm64.exe.sig",
-          "--output-certificate",
-          "dist/lando-windows-arm64.exe.crt",
           "dist/lando-windows-arm64.exe",
-        ],
-        [
-          "cosign",
-          "verify-blob",
-          "--certificate-identity-regexp",
-          "^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$",
-          "--certificate-oidc-issuer",
-          "https://token.actions.githubusercontent.com",
-          "--signature",
-          "dist/lando-windows-arm64.exe.sig",
-          "--certificate",
-          "dist/lando-windows-arm64.exe.crt",
-          "dist/lando-windows-arm64.exe",
-        ],
-      ]);
+        ]),
+      );
       expect(releaseNoteScripts).toHaveLength(1);
       const notes = releaseNoteScripts[0] ?? "";
-      expect(notes).toContain("Signature: `dist/lando-linux-x64.sig`");
-      expect(notes).toContain("Certificate: `dist/lando-linux-x64.crt`");
-      expect(notes).toContain("cosign verify-blob \\");
-      expect(notes).toContain("--signature dist/lando-linux-x64.sig \\");
-      expect(notes).toContain("dist/lando-linux-x64");
+      expect(notes).toContain("'cosign' 'verify-blob'");
+      expect(notes).toContain("'--bundle' 'lando-linux-x64.sigstore.json' 'lando-linux-x64'");
     });
 
     test("binary verification uses the configured identity in CI and release notes", async () => {
@@ -1385,11 +1250,11 @@ describe("release orchestrator", () => {
 
       expect(binaryCommands[1]).toContain("^https://github.com/example/repo/.+$");
       expect(releaseNoteScripts[0]).toContain(
-        '--certificate-identity-regexp "^https://github.com/example/repo/.+$" \\',
+        "'--certificate-identity-regexp' '^https://github.com/example/repo/.+$'",
       );
     });
 
-    test("binary verification fails closed when a binary signature is missing", async () => {
+    test("binary verification fails closed when a binary bundle is missing", async () => {
       let binaryVerifyAttempted = false;
 
       await expect(
@@ -1411,7 +1276,7 @@ describe("release orchestrator", () => {
                 cmd.at(-1) === "dist/lando-linux-x64"
               ) {
                 binaryVerifyAttempted = true;
-                throw new Error("missing signature");
+                throw new Error("missing bundle");
               }
             },
             shell: async () => {},
@@ -1499,66 +1364,17 @@ describe("release orchestrator", () => {
         logger: () => {},
       });
 
-      expect(installerCommands).toEqual([
-        [
-          "cosign",
-          "sign-blob",
-          "--yes",
-          "--output-signature",
-          "dist/install.sh.sig",
-          "--output-certificate",
-          "dist/install.sh.crt",
-          "dist/install.sh",
-        ],
-        [
-          "cosign",
-          "verify-blob",
-          "--certificate-identity-regexp",
-          "^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$",
-          "--certificate-oidc-issuer",
-          "https://token.actions.githubusercontent.com",
-          "--signature",
-          "dist/install.sh.sig",
-          "--certificate",
-          "dist/install.sh.crt",
-          "dist/install.sh",
-        ],
-        [
-          "cosign",
-          "sign-blob",
-          "--yes",
-          "--output-signature",
-          "dist/install.ps1.sig",
-          "--output-certificate",
-          "dist/install.ps1.crt",
-          "dist/install.ps1",
-        ],
-        [
-          "cosign",
-          "verify-blob",
-          "--certificate-identity-regexp",
-          "^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$",
-          "--certificate-oidc-issuer",
-          "https://token.actions.githubusercontent.com",
-          "--signature",
-          "dist/install.ps1.sig",
-          "--certificate",
-          "dist/install.ps1.crt",
-          "dist/install.ps1",
-        ],
-      ]);
+      expect(installerCommands).toEqual(expectedBundleCommands(["dist/install.sh", "dist/install.ps1"]));
       const notes = releaseNoteScripts[0] ?? "";
       expect(notes).toContain("## Installer Script Verification");
       expect(notes).toContain("Stable URL: `https://get.lando.dev/install.sh`");
-      expect(notes).toContain("Signature: `https://get.lando.dev/install.sh.sig`");
-      expect(notes).toContain("Certificate: `https://get.lando.dev/install.sh.crt`");
+      expect(notes).toContain('curl -fsSLO "https://get.lando.dev/install.sh.sigstore.json"');
       expect(notes).toContain('curl -fsSLO "https://get.lando.dev/install.ps1"');
-      expect(notes).toContain('curl -fsSLO "https://get.lando.dev/install.ps1.sig"');
-      expect(notes).toContain("--signature install.ps1.sig \\");
-      expect(notes).toContain("  install.ps1");
+      expect(notes).toContain('curl -fsSLO "https://get.lando.dev/install.ps1.sigstore.json"');
+      expect(notes).toContain("'--bundle' 'install.ps1.sigstore.json' 'install.ps1'");
     });
 
-    test("installer script verification fails closed when an installer signature is missing", async () => {
+    test("installer script verification fails closed when an installer bundle is missing", async () => {
       let installerVerifyAttempted = false;
 
       await expect(
@@ -1580,7 +1396,7 @@ describe("release orchestrator", () => {
                 cmd.at(-1) === "dist/install.sh"
               ) {
                 installerVerifyAttempted = true;
-                throw new Error("missing installer signature");
+                throw new Error("missing installer bundle");
               }
             },
             shell: async () => {},
@@ -1796,52 +1612,13 @@ describe("release orchestrator", () => {
           "refs/tags/v4.0.0-beta.1",
         );
 
-        expect(provenanceCommands).toContainEqual([
-          "cosign",
-          "sign-blob",
-          "--yes",
-          "--output-signature",
-          "dist/lando-linux-x64-4.0.0-beta.1-provenance.slsa.json.sig",
-          "--output-certificate",
-          "dist/lando-linux-x64-4.0.0-beta.1-provenance.slsa.json.crt",
+        for (const command of expectedBundleCommands([
           "dist/lando-linux-x64-4.0.0-beta.1-provenance.slsa.json",
-        ]);
-        expect(provenanceCommands).toContainEqual([
-          "cosign",
-          "verify-blob",
-          "--certificate-identity-regexp",
-          "^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$",
-          "--certificate-oidc-issuer",
-          "https://token.actions.githubusercontent.com",
-          "--signature",
-          "dist/lando-linux-x64-4.0.0-beta.1-provenance.slsa.json.sig",
-          "--certificate",
-          "dist/lando-linux-x64-4.0.0-beta.1-provenance.slsa.json.crt",
-          "dist/lando-linux-x64-4.0.0-beta.1-provenance.slsa.json",
-        ]);
-        expect(provenanceCommands).toContainEqual([
-          "cosign",
-          "sign-blob",
-          "--yes",
-          "--output-signature",
-          "dist/install.sh-4.0.0-beta.1-provenance.slsa.json.sig",
-          "--output-certificate",
-          "dist/install.sh-4.0.0-beta.1-provenance.slsa.json.crt",
           "dist/install.sh-4.0.0-beta.1-provenance.slsa.json",
-        ]);
-        expect(provenanceCommands).toContainEqual([
-          "cosign",
-          "verify-blob",
-          "--certificate-identity-regexp",
-          "^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$",
-          "--certificate-oidc-issuer",
-          "https://token.actions.githubusercontent.com",
-          "--signature",
-          "dist/lando-library-4.0.0-beta.1-provenance.slsa.json.sig",
-          "--certificate",
-          "dist/lando-library-4.0.0-beta.1-provenance.slsa.json.crt",
           "dist/lando-library-4.0.0-beta.1-provenance.slsa.json",
-        ]);
+        ])) {
+          expect(provenanceCommands).toContainEqual(command);
+        }
       });
     });
 
@@ -1998,30 +1775,9 @@ describe("release orchestrator", () => {
           "certs/windows-release.pfx",
           "./dist/lando-windows-x64.exe",
         ],
-        [
-          "cosign",
-          "sign-blob",
-          "--yes",
-          "--output-signature",
-          "./dist/lando-windows-x64.exe.sig",
-          "--output-certificate",
-          "./dist/lando-windows-x64.exe.crt",
-          "./dist/lando-windows-x64.exe",
-        ],
+        expectedBundleSigning("./dist/lando-windows-x64.exe"),
         ["signtool", "verify", "/pa", "/v", "./dist/lando-windows-x64.exe"],
-        [
-          "cosign",
-          "verify-blob",
-          "--certificate-identity-regexp",
-          "^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$",
-          "--certificate-oidc-issuer",
-          "https://token.actions.githubusercontent.com",
-          "--signature",
-          "./dist/lando-windows-x64.exe.sig",
-          "--certificate",
-          "./dist/lando-windows-x64.exe.crt",
-          "./dist/lando-windows-x64.exe",
-        ],
+        expectedBundleVerification("./dist/lando-windows-x64.exe"),
       ]);
       expect(spawnStages.findIndex(({ stageId }) => stageId === "10-sign")).toBeLessThan(
         logs.findIndex((line) => line.startsWith("[release] -> 12-manifest")),
@@ -2304,21 +2060,17 @@ describe("release orchestrator", () => {
       const provenancePath = `dist/${artifactName}-4.0.0-beta.1-provenance.slsa.json`;
       for (const path of [
         `dist/${artifactName}`,
-        `dist/${artifactName}.sig`,
-        `dist/${artifactName}.crt`,
+        `dist/${artifactName}.sigstore.json`,
         sbomPath,
         provenancePath,
-        `${provenancePath}.sig`,
-        `${provenancePath}.crt`,
+        `${provenancePath}.sigstore.json`,
         "dist/SHA256SUMS",
         "dist/SHA256SUMS.asc",
-        "dist/SHA256SUMS.sig",
-        "dist/SHA256SUMS.crt",
+        "dist/SHA256SUMS.sigstore.json",
         "dist/SHA512SUMS",
         "dist/SHA512SUMS.asc",
         "dist/update-manifest.json",
-        "dist/update-manifest.json.sig",
-        "dist/update-manifest.json.crt",
+        "dist/update-manifest.json.sigstore.json",
         "dist/release-notes.md",
       ]) {
         await writeFixtureFile(root, path, path);
@@ -2407,11 +2159,9 @@ describe("release orchestrator", () => {
         await writeFixtureFile(root, path, `${name} artifact`);
         await writeFixtureFile(root, sbomPath, `${name} sbom`);
         await writeFixtureFile(root, provenancePath, `${name} provenance`);
-        await writeFixtureFile(root, `${provenancePath}.sig`, `${name} provenance signature`);
-        await writeFixtureFile(root, `${provenancePath}.crt`, `${name} provenance certificate`);
+        await writeFixtureFile(root, `${provenancePath}.sigstore.json`, `${name} provenance bundle`);
         if (kind === "binary") {
-          await writeFixtureFile(root, `${path}.sig`, `${name} signature`);
-          await writeFixtureFile(root, `${path}.crt`, `${name} certificate`);
+          await writeFixtureFile(root, `${path}.sigstore.json`, `${name} bundle`);
         }
         artifactEntries[name] = {
           kind,
@@ -2436,13 +2186,11 @@ describe("release orchestrator", () => {
       for (const path of [
         "dist/SHA256SUMS",
         "dist/SHA256SUMS.asc",
-        "dist/SHA256SUMS.sig",
-        "dist/SHA256SUMS.crt",
+        "dist/SHA256SUMS.sigstore.json",
         "dist/SHA512SUMS",
         "dist/SHA512SUMS.asc",
         "dist/update-manifest.json",
-        "dist/update-manifest.json.sig",
-        "dist/update-manifest.json.crt",
+        "dist/update-manifest.json.sigstore.json",
         "dist/release-notes.md",
       ]) {
         await writeFixtureFile(root, path, path);
@@ -2489,26 +2237,23 @@ describe("release orchestrator", () => {
       const binaryName = `lando-${platform.id}${platform.id.startsWith("windows-") ? ".exe" : ""}`;
       const binaryStem = binaryName.endsWith(".exe") ? binaryName.slice(0, -".exe".length) : binaryName;
       expect(githubScript).toContain(`'dist/${binaryName}'`);
-      expect(githubScript).toContain(`'dist/${binaryName}.sig'`);
-      expect(githubScript).toContain(`'dist/${binaryName}.crt'`);
+      expect(githubScript).toContain(`'dist/${binaryName}.sigstore.json'`);
       expect(githubScript).toContain(`'dist/${binaryStem}-4.0.0-beta.1-sbom.cdx.json'`);
       expect(githubScript).toContain(`'dist/${binaryStem}-4.0.0-beta.1-provenance.slsa.json'`);
-      expect(githubScript).toContain(`'dist/${binaryStem}-4.0.0-beta.1-provenance.slsa.json.sig'`);
-      expect(githubScript).toContain(`'dist/${binaryStem}-4.0.0-beta.1-provenance.slsa.json.crt'`);
+      expect(githubScript).toContain(`'dist/${binaryStem}-4.0.0-beta.1-provenance.slsa.json.sigstore.json'`);
     }
     expect(githubScript).toContain("'dist/lando-library-4.0.0-beta.1.tgz'");
     expect(githubScript).toContain("'dist/lando-library-4.0.0-beta.1-sbom.cdx.json'");
     expect(githubScript).toContain("'dist/lando-library-4.0.0-beta.1-provenance.slsa.json'");
+    expect(githubScript).toContain("'dist/lando-library-4.0.0-beta.1-provenance.slsa.json.sigstore.json'");
     expect(githubScript).toContain("'dist/SHA256SUMS'");
     expect(githubScript).toContain("'dist/THIRD_PARTY_NOTICES.md'");
     expect(githubScript).toContain("'dist/SHA256SUMS.asc'");
-    expect(githubScript).toContain("'dist/SHA256SUMS.sig'");
-    expect(githubScript).toContain("'dist/SHA256SUMS.crt'");
+    expect(githubScript).toContain("'dist/SHA256SUMS.sigstore.json'");
     expect(githubScript).toContain("'dist/SHA512SUMS'");
     expect(githubScript).toContain("'dist/SHA512SUMS.asc'");
     expect(githubScript).toContain("'dist/update-manifest.json'");
-    expect(githubScript).toContain("'dist/update-manifest.json.sig'");
-    expect(githubScript).toContain("'dist/update-manifest.json.crt'");
+    expect(githubScript).toContain("'dist/update-manifest.json.sigstore.json'");
     expect(githubScript).toContain("'dist/release-artifacts.json'");
     expect(githubScript).toContain("'dist/release-notes.md'");
     expect(

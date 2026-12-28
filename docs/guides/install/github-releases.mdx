@@ -20,10 +20,11 @@ agents get pulled in when you run `lando setup`.
 ## Verify what you downloaded
 
 Each release publishes `SHA256SUMS` and `SHA512SUMS` beside the binaries, with
-a detached GPG signature (`.asc`) for each, a keyless cosign signature
-(`SHA256SUMS.sig` plus `SHA256SUMS.crt`) for the SHA-256 manifest, a cosign
-signature for each binary, a CycloneDX SBOM, and signed SLSA provenance. The
-release notes carry the exact `cosign verify-blob` command for each asset.
+a detached GPG signature (`.asc`) for each. `SHA256SUMS` and every binary also
+have a keyless cosign signature, published as one Sigstore bundle named after
+the file: `SHA256SUMS.sigstore.json`, `lando-linux-x64.sigstore.json`, and so
+on. A CycloneDX SBOM and signed SLSA provenance complete the set. The release
+notes carry the exact `cosign verify-blob` command for each asset.
 
 Check only the asset you downloaded. `SHA256SUMS` lists every platform, so
 checking the whole file fails when the other binaries are not in this directory:
@@ -36,10 +37,24 @@ Replace `lando-linux-x64` with your asset name. The command must report `OK`
 for that file. If it does not, delete the binary and `SHA256SUMS` and download
 them again from the same release.
 
-To verify the checksum manifest itself, run `cosign verify-blob` with the
-`SHA256SUMS.sig` and `SHA256SUMS.crt` assets and the release workflow identity
-shown in [Verify the installer scripts](./verify-installer-scripts.mdx), or
-`gpg --verify SHA256SUMS.asc SHA256SUMS` after importing the Lando release GPG
-key, the same key the [POSIX installer](./posix-installer.mdx) embeds.
+To verify the checksum manifest itself, download `SHA256SUMS.sigstore.json`
+from the same release and run cosign 3 or newer:
+
+```sh
+cosign verify-blob \
+  --certificate-identity-regexp '^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$' \
+  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+  --bundle SHA256SUMS.sigstore.json \
+  SHA256SUMS
+```
+
+`cosign verify-blob` prints `Verified OK` when the bundle matches the file and
+the release workflow signed it. To verify a binary directly, use its own
+bundle the same way, for example `--bundle lando-linux-x64.sigstore.json
+lando-linux-x64`.
+
+If you'd rather use GPG, import the Lando release GPG key, the same key the
+[POSIX installer](./posix-installer.mdx) embeds, and run
+`gpg --verify SHA256SUMS.asc SHA256SUMS`.
 
 After the checksum matches, follow [Put lando on PATH and run setup](./path-and-setup.mdx) to install the executable, select the provider for your platform, and verify it with `lando doctor`.
