@@ -1,8 +1,42 @@
 import { expect, test } from "bun:test";
-import { decodeLandofileLayer, mergeLandofiles, override, reset } from "@lando/sdk/landofile";
+import {
+  decodeLandofileAuthoringLayer,
+  decodeLandofileLayer,
+  mergeLandofiles,
+  override,
+  reset,
+} from "@lando/sdk/landofile";
 import { Cause, Effect } from "effect";
 
 const decode = (value: unknown) => Effect.runSync(decodeLandofileLayer(".lando.local.yml", value));
+
+test.each([
+  ["runtime", decodeLandofileLayer],
+  ["authoring", decodeLandofileAuthoringLayer],
+] as const)("%s layer keeps name-only guidance distinct from value guidance", (_stage, decodeLayer) => {
+  const failure = (value: unknown) => {
+    const result = Effect.runSync(Effect.result(decodeLayer(".lando.local.yml", value)));
+    if (result._tag !== "Failure" || result.failure._tag !== "LandofileValidationError")
+      throw new Error("Expected a layer validation error");
+    return result.failure;
+  };
+  const nameOnly = failure({ services: { "Bad Name": {} } });
+  const nameWithDirective = failure({
+    services: { "Bad Name": {}, web: { working_dir: override("/app") } },
+  });
+  const valueOnly = failure({ services: { web: { working_dir: 42 } } });
+  const mixed = failure({ services: { "Bad Name": { working_dir: 42 } } });
+
+  expect(nameOnly.issues.map(({ path, kind }) => ({ path, kind }))).toEqual([
+    { path: ["services", "Bad Name"], kind: "key-name" },
+  ]);
+  expect(mixed.issues.map(({ path, kind }) => ({ path, kind }))).toEqual([
+    { path: ["services", "Bad Name"], kind: "key-name" },
+    { path: ["services", "Bad Name", "working_dir"], kind: "type" },
+  ]);
+  expect(nameOnly.remediation).not.toBe(valueOnly.remediation);
+  expect(nameWithDirective.remediation).toBe(nameOnly.remediation);
+});
 
 test("canonical authored resets beat sibling service fields", () => {
   const result = decode({

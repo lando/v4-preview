@@ -68,6 +68,23 @@ describe("Landofile validation issues", () => {
     }
   });
 
+  test("only advises changing the expression on the value issue, not the key-name issue", async () => {
+    const value = { services: { "bad key": "{{ app.name }}" } };
+
+    const error = await Effect.runPromise(validateLandofile("/app/.lando.yml", value).pipe(Effect.flip));
+
+    expect(error._tag).toBe("LandofileValidationError");
+    if (error._tag !== "LandofileValidationError") return;
+    expect(error.issues.find(({ kind }) => kind === "key-name")).toMatchObject({
+      path: ["services", "bad key"],
+    });
+    expect(error.issues.find(({ kind }) => kind === "key-name")).not.toHaveProperty("suggestion");
+    expect(error.issues.find(({ kind }) => kind === "type")).toMatchObject({
+      path: ["services", "bad key"],
+      suggestion: expect.stringContaining("literal"),
+    });
+  });
+
   test("names tls.cert when a service sets tls to a boolean", async () => {
     const error = await Effect.runPromise(
       validateLandofile("/app/.lando.yml", { services: { db: { type: "postgres", tls: true } } }).pipe(
@@ -97,6 +114,28 @@ describe("Landofile validation issues", () => {
     expect(error.message).not.toContain("Remove unsupported keys");
     expect(error.message).not.toContain("?.");
     expect(error.message).not.toContain("..");
+  });
+
+  test.each([
+    [{}, "invalid key names"],
+    [{ init: "maybe" }, "invalid key names and invalid values"],
+    [{ imgae: "php:8.3" }, "unknown keys and invalid key names"],
+  ])("reports bad directive names as %s", async (additionalFields, headline) => {
+    const value = { services: { web: { type: "php:8.3", ini: { "9bad": 5 }, ...additionalFields } } };
+
+    const error = await Effect.runPromise(
+      validateLandofile("/app/.lando.local.yml", value).pipe(Effect.flip),
+    );
+
+    expect(error).toBeInstanceOf(LandofileValidationError);
+    if (error._tag === "LandofileValidationError") {
+      expect(error.message).toContain(`has ${headline} (`);
+      expect(error.issues).toContainEqual(
+        expect.objectContaining({ path: ["services", "web", "ini", "9bad"], kind: "key-name" }),
+      );
+      expect(error.remediation).toContain("Correct each listed key name.");
+      expect(error.remediation.includes("Fix each listed value.")).toBe("init" in additionalFields);
+    }
   });
 
   test("summarizes issues in the headline and keeps their messages and suggestions structured", () => {
