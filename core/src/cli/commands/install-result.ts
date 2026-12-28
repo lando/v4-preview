@@ -1,3 +1,4 @@
+import { delimiter, resolve } from "node:path";
 import { sameRealpath } from "@lando/paths";
 import { Schema } from "effect";
 import type { CliInvocationContext } from "../../runtime/invocation-context";
@@ -25,10 +26,18 @@ export const installResult = (
 ): InstallResult => {
   const { path, status } = change;
   const searchPath =
-    process.platform === "win32"
+    (process.platform === "win32"
       ? Object.entries(env).find(([key]) => key.toUpperCase() === "PATH")?.[1]
-      : env.PATH;
-  const resolved = Bun.which("lando", { PATH: searchPath ?? "", cwd });
+      : env.PATH) ?? "";
+  // On Windows Bun resolves relative PATH entries against the process cwd, not its cwd option.
+  const lookupPath =
+    process.platform === "win32"
+      ? searchPath
+          .split(delimiter)
+          .map((entry) => (entry === "" ? entry : resolve(cwd, entry)))
+          .join(delimiter)
+      : searchPath;
+  const resolved = Bun.which("lando", { PATH: lookupPath, cwd });
   return {
     ...change,
     nextCommands: [
