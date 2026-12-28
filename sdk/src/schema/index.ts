@@ -258,3 +258,4 @@ export {
   VolumeRootInitializationPhase,
 } from "./volume-initialization.ts";
 export * from "./volume-removal.ts";
+export * from "./workspace.ts";
