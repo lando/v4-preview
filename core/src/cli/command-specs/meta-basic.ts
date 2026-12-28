@@ -91,7 +91,7 @@ import { confirmCommand } from "../require-confirmation";
 import { extractSpecParsedArgv } from "../spec/command-boundary";
 import { EmptyResultSchema, type LandoCommandSpec, notImplementedErrorForMeta } from "../spec/command-spec";
 import { booleanFlag, specArgsOf, specFlagsOf, stringArrayFlag, stringFlag } from "../spec/input-coercion";
-import { configWriteOptionsFromInput } from "./shared";
+import { configWriteOptionsFromInput, validateConfigInput } from "./shared";
 
 const extractRawArgv = (input: unknown): ReadonlyArray<string> => {
   if (typeof input !== "object" || input === null || !("argv" in input)) return [];
@@ -132,6 +132,7 @@ export const metaConfigOptionsFromInput = (
 export const metaConfigSpec: LandoCommandSpec<ConfigResult> = withMaskedSelection<ConfigResult>({
   ...builtInMeta("meta:config"),
   resultSchema: ConfigResultSchema,
+  validateInput: (input) => validateConfigInput("meta:config", input),
   redactionTokens: configRedactionTokens,
   run: Effect.fn("ConfigCommand.run")(function* (input: unknown) {
     return yield* runConfig(metaConfigOptionsFromInput(input, yield* CliInvocation));

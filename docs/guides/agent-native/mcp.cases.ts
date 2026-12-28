@@ -16,6 +16,25 @@ const decodeCall = Schema.decodeUnknownSync(
 const toolName = "meta:templates:list";
 const validateTool = "meta:templates:validate";
 
+const startMcp = Effect.fnUntraced(function* (
+  context: Parameters<GuideCase["run"]>[0],
+  options?: { readonly timeoutMs?: number },
+) {
+  const child = yield* context.startCli("lando mcp", { stdin: "pipe" });
+  const request = Effect.fnUntraced(function* (id: number, method: string, params: Schema.JsonObject) {
+    yield* child.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+    const line = yield* child.stdoutLine((text) => decodeFrame(text).id === id, options);
+    return decodeFrame(line).result;
+  });
+  yield* request(1, "initialize", {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "guide", version: "1" },
+  });
+  yield* child.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
+  return { child, request };
+});
+
 const serveTemplateIndex = Effect.fnUntraced(function* (testDir: string) {
   const leaf = yield* makeMintingCertificateAuthority().issueCert({ cn: "127.0.0.1", sans: ["127.0.0.1"] });
   const requests = new Set<string>();
@@ -61,6 +80,55 @@ tls:
 });
 
 export const cases: readonly GuideCase[] = [
+  {
+    id: "config-get-selectors",
+    reason: "Reject duplicate selectors while keeping single-selector reads and missing-selector failures",
+    tags: ["mcp", "config"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          Bun.write(join(context.testDir, ".lando.yml"), "name: mcp-selectors\nx-label: path-value\n"),
+        );
+        const { child, request } = yield* startMcp(context);
+        const name = "app:config:get";
+        const call = (id: number, args: Schema.JsonObject) =>
+          request(id, "tools/call", { name, arguments: args }).pipe(Effect.map(decodeCall));
+        for (const [id, input, key, value] of [
+          [2, { args: { key: "name" } }, "name", "mcp-selectors"],
+          [3, { flags: { path: "x-label" } }, "x-label", "path-value"],
+        ] as const) {
+          expect(yield* call(id, input)).toMatchObject({
+            isError: false,
+            structuredContent: { ok: true, command: name, result: { subcommand: "get", key, value } },
+          });
+        }
+        expect(yield* call(4, {})).toMatchObject({
+          isError: true,
+          structuredContent: { ok: false, error: { _tag: "LandofileWriteValidationError" } },
+        });
+        for (const [id, path] of [
+          [5, "x-label"],
+          [6, "name"],
+        ] as const) {
+          expect(yield* call(id, { args: { key: "name" }, flags: { path } })).toMatchObject({
+            isError: true,
+            structuredContent: {
+              ok: false,
+              error: {
+                _tag: "CommandInputValidationError",
+                target: name,
+                kind: "flag",
+                field: "path",
+                reason: "conflict",
+              },
+            },
+          });
+        }
+        yield* child.closeInput;
+        expect(yield* child.result).toMatchObject({ exitCode: 0, stderr: "" });
+      }),
+  },
   {
     id: "list-bundled-templates",
     reason: "Check that MCP and the CLI list the same bundled and reviewed templates offline.",
@@ -147,18 +215,7 @@ export const cases: readonly GuideCase[] = [
           skipped: expect.arrayContaining([expect.objectContaining({ stage: "planning" })]),
         });
 
-        const child = yield* context.startCli("lando mcp", { stdin: "pipe" });
-        const request = Effect.fnUntraced(function* (id: number, method: string, params: Schema.JsonObject) {
-          yield* child.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
-          const line = yield* child.stdoutLine((text) => decodeFrame(text).id === id, { timeoutMs: 60_000 });
-          return decodeFrame(line).result;
-        });
-        yield* request(1, "initialize", {
-          protocolVersion: "2025-06-18",
-          capabilities: {},
-          clientInfo: { name: "guide", version: "1" },
-        });
-        yield* child.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
+        const { child, request } = yield* startMcp(context, { timeoutMs: 60_000 });
         const lint = (id: number, args: Schema.JsonObject) =>
           request(id, "tools/call", { name: "app:config:lint", arguments: args }).pipe(
             Effect.map(decodeCall),
