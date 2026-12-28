@@ -226,10 +226,7 @@ export class PluginContributionGraph extends Context.Service<
             },
           );
         let loadedPlugins = yield* loadPlugins(selected);
-        if (
-          selected.refresh !== undefined &&
-          loadedPlugins.some((plugin) => plugin.loadFailure !== undefined)
-        ) {
+        if (loadedPlugins.some((plugin) => plugin.loadFailure !== undefined)) {
           const refreshed = yield* Option.getOrElse(pinnedSelection, selected.refresh);
           if (
             !samePluginSelection(selected.plugins, refreshed.plugins) ||
@@ -238,7 +235,7 @@ export class PluginContributionGraph extends Context.Service<
               ({ loadFailure }) => loadFailure !== undefined && isPluginImplementationRace(loadFailure),
             )
           ) {
-            selected = { ...refreshed, refresh: undefined };
+            selected = { ...selected, ...refreshed };
             loadedPlugins = yield* loadPlugins(selected);
           }
         }

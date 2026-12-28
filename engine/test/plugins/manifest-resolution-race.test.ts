@@ -88,7 +88,7 @@ test.each(["removed", "replaced", "reinstalled", "unchanged", "corrupt"] as cons
   },
 );
 
-test.each(["removed", "reinstalled", "same-manifest", "broken"] as const)(
+test.each(["removed", "removed-beside-broken", "reinstalled", "same-manifest", "broken"] as const)(
   "the contribution graph handles a plugin %s after its manifest was selected",
   async (change) => {
     const root = await mkdtemp(join(tmpdir(), "lando-import-race-"));
@@ -96,6 +96,11 @@ test.each(["removed", "reinstalled", "same-manifest", "broken"] as const)(
     const version = "1.0.0";
     const path = join(root, "package");
     const registry = join(root, "registry.json");
+    const removed = change === "removed" || change === "removed-beside-broken";
+    const neighbors =
+      change === "removed-beside-broken"
+        ? { "@example/broken": { name: "@example/broken", version, path: join(root, "missing") } }
+        : {};
     const publish = async (entry: string, command: string, implementation: string) => {
       await mkdir(path, { recursive: true });
       await writeFile(
@@ -111,7 +116,7 @@ test.each(["removed", "reinstalled", "same-manifest", "broken"] as const)(
         }),
       );
       await writeFile(join(path, entry), implementation);
-      await writeFile(registry, JSON.stringify({ [name]: { name, version, path } }));
+      await writeFile(registry, JSON.stringify({ ...neighbors, [name]: { name, version, path } }));
     };
     try {
       const replacement = join(root, "replacement.js");
@@ -141,8 +146,8 @@ ${broken}`
         resolvePluginManifests({ bundled: [], directories: [{ source: "user", path: root }] }),
       );
       expect(selection.commands.map(({ id }) => id)).toEqual(["old:run"]);
-      if (change === "removed" || change === "reinstalled") {
-        await writeFile(registry, "{}");
+      if (removed || change === "reinstalled") {
+        await writeFile(registry, JSON.stringify(neighbors));
         await rm(path, { recursive: true });
         if (change === "reinstalled") {
           await publish(
@@ -174,11 +179,11 @@ ${broken}`
         Effect.scoped(PluginContributionGraph.pipe(Effect.provide(layer))),
       );
 
-      if (change === "removed") {
+      if (removed) {
         expect(graph.plugins).toEqual([]);
         expect(graph.globalPlugins).toEqual([]);
         expect(graph.commands).toEqual([]);
-        expect(graph.diagnostics).toEqual([]);
+        expect(graph.diagnostics?.map(({ loser }) => loser?.pluginName)).toEqual(Object.keys(neighbors));
       } else if (change === "reinstalled") {
         expect(graph.commands.map(({ id }) => id)).toEqual(["new:run"]);
         expect(graph.diagnostics).toEqual([]);

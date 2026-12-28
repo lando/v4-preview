@@ -101,9 +101,8 @@ const inspectPluginManifests = Effect.fnUntraced(function* (input: ManifestResol
 export const resolvePluginManifests = Effect.fnUntraced(function* (input: ManifestResolutionInput) {
   const refresh = () => inspectPluginManifests(input);
   const selection = yield* refresh();
-  // Manifest resolution and the contribution graph share one failure-only retry.
-  if (selection.manifestFailed) return { ...(yield* refresh()), refresh: undefined };
-  return { ...selection, refresh };
+  // A manifest that failed to load may belong to a plugin that was just removed or replaced.
+  return { ...(selection.manifestFailed ? yield* refresh() : selection), refresh };
 });
 
 export type ResolvedPluginManifests = Effect.Success<ReturnType<typeof resolvePluginManifests>>;
