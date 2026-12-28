@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
+import { mkdir, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { holdExclusiveLandoUse, withLandoInUse } from "../../src/in-use-lock";
@@ -69,5 +70,23 @@ test("root retirement does not race an opener on the retiring sentinel", async (
     expect(existsSync(root)).toBe(false);
   } finally {
     await removeDir(root);
+  }
+});
+
+test("uninstall does not follow a data root that is a directory link", async () => {
+  const fixture = await tempLockDir();
+  try {
+    const actual = join(fixture, "actual");
+    const linked = join(fixture, "linked");
+    await mkdir(actual);
+    await symlink(actual, linked, process.platform === "win32" ? "junction" : "dir");
+    await expect(runWithScope(holdExclusiveLandoUse(linked))).rejects.toMatchObject({
+      _tag: "LandoInUseError",
+      reason: "unavailable",
+    });
+    expect(existsSync(join(actual, "in-use.lck"))).toBe(false);
+    expect(existsSync(linked)).toBe(true);
+  } finally {
+    await removeDir(fixture);
   }
 });

@@ -93,7 +93,7 @@ lando poweroff
 lando uninstall --yes --purge
 ```
 
-Lando removes only the executable its install record identifies, including on Windows. A copy installed by another method is left alone.
+Lando removes only the executable its install record identifies, including on Windows. It leaves unrelated files in the recorded install directory alone, even if that directory is inside the data root. It clears older builds and incomplete installs before removing the executable. If earlier cleanup fails, resolve the reported problem and rerun uninstall with the executable still in place.
 
 ## Socket proxy helper ownership
 

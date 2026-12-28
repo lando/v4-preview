@@ -3,12 +3,11 @@ import type { LandoPaths, normalizeHostPlatform } from "@lando/paths";
 import { Result } from "effect";
 import { inspectOwnedExecutable } from "../install/owned-executable";
 import type { ManagedProviderMachineClassification } from "../runtime/managed-provider-machine";
-import type { UninstallMode, UninstallPlanStep } from "./uninstall";
+import type { UninstallPlanStep } from "./uninstall";
 import { linkedPathStatus, managedProviderMachineStep, pathStatus } from "./uninstall-plan-steps";
 
 export const builtInUninstallSteps = (input: {
   readonly paths: LandoPaths;
-  readonly mode: UninstallMode | undefined;
   readonly platform: ReturnType<typeof normalizeHostPlatform>;
   readonly exists: (path: string) => boolean;
   readonly machineClassification: ManagedProviderMachineClassification;
@@ -21,7 +20,6 @@ export const builtInUninstallSteps = (input: {
 }): UninstallPlanStep[] => {
   const {
     paths,
-    mode,
     platform,
     exists,
     machineClassification,
@@ -115,7 +113,6 @@ export const builtInUninstallSteps = (input: {
       status: pathStatus(hostProxySessions, exists),
       detail: "Terminate owned host-proxy workers and remove only app-scoped host-proxy sockets and shims.",
     }),
-    ...(mode === "purge" ? [] : [binaryStep]),
     platform === "win32"
       ? {
           ...shellStep,
@@ -150,7 +147,7 @@ export const builtInUninstallSteps = (input: {
       status: pathStatus(userCacheRoot, exists),
       detail: "Remove Lando cache root.",
     }),
-    ...(mode === "purge" ? [binaryStep] : []),
+    binaryStep,
     {
       id: "install-record",
       label: "install record",

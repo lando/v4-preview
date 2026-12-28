@@ -1105,7 +1105,7 @@ describe("uninstall shellenv profile strip", () => {
         });
       }
       expect(existsSync(record)).toBe(true);
-      expect(existsSync(binary)).toBe(false);
+      expect(existsSync(binary)).toBe(true);
     } finally {
       rmSync(roots.root, { recursive: true, force: true });
     }

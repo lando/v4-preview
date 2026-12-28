@@ -61,7 +61,7 @@ const launchCleanup = (temporary: string): void => {
   }
 };
 
-export const removeRunningWindowsExecutable = (installed: string): string | undefined => {
+export const stageRunningWindowsExecutable = (installed: string) => {
   const temporary = win32.join(tmpdir(), `lando-uninstall-${randomUUID()}.exe`);
   try {
     moveWindowsFile(installed, temporary);
@@ -76,10 +76,16 @@ export const removeRunningWindowsExecutable = (installed: string): string | unde
     );
   }
 
-  try {
-    launchCleanup(temporary);
-    return undefined;
-  } catch (cause) {
-    return `Lando was removed from ${installed}, but Windows could not start cleanup for ${temporary}: ${causeMessage(cause)}`;
-  }
+  return {
+    path: temporary,
+    restore: () => moveWindowsFile(temporary, installed),
+    finish: () => {
+      try {
+        launchCleanup(temporary);
+        return undefined;
+      } catch (cause) {
+        return `Lando was removed from ${installed}, but Windows could not start cleanup for ${temporary}: ${causeMessage(cause)}`;
+      }
+    },
+  };
 };

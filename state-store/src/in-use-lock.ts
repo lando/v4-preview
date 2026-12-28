@@ -1,4 +1,4 @@
-import { rmdir, unlink } from "node:fs/promises";
+import { lstat, rmdir, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { isPathWithin } from "@lando/paths";
 import { LandoInUseError, isErrnoCode } from "@lando/sdk/errors";
@@ -95,6 +95,21 @@ const retireRoot = async (root: string, sentinel: string, through: string | null
 
 export const holdExclusiveLandoUse = Effect.fnUntraced(function* (root: string) {
   if ((yield* SharedUseRoots).has(root)) return yield* commandInUse();
+  const placement = yield* Effect.tryPromise({
+    try: () =>
+      lstat(root).catch((cause: unknown) => {
+        if (isErrnoCode(cause, "ENOENT")) return undefined;
+        throw cause;
+      }),
+    catch: lockUnavailable,
+  });
+  if (placement?.isSymbolicLink()) {
+    return yield* new LandoInUseError({
+      reason: "unavailable",
+      message: `The data directory ${root} is a symbolic link. Nothing was removed.`,
+      remediation: "Point Lando directly at the data directory, then rerun uninstall.",
+    });
+  }
   const sentinel = sentinelPath(root);
   let retireThrough: string | null | undefined;
   // Registered before acquisition so it runs after the kernel handle closes.

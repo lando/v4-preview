@@ -94,20 +94,6 @@ export const removeExcept = async (
   return [...new Set(retained)];
 };
 
-/** Prove a purge tree can be resolved. Does not delete. An unresolvable child must fail before the CLI is retired. */
-export const assertPurgeTreeResolvable = async (target: string): Promise<void> => {
-  const stats = await lstat(target).catch((cause: unknown) => {
-    if (isErrnoCode(cause, "ENOENT")) return undefined;
-    throw unresolved(`Could not resolve "${target}".`, `Make "${target}" accessible, then rerun uninstall.`);
-  });
-  if (stats === undefined) return;
-  await resolvePath(target);
-  if (!stats.isDirectory() || stats.isSymbolicLink()) return;
-  for (const name of await readdir(target)) {
-    await assertPurgeTreeResolvable(join(target, name));
-  }
-};
-
 export const makePurgePathGuard = (
   registry: HostMaintenanceRegistryShape | undefined,
   input: HostUninstallInput,

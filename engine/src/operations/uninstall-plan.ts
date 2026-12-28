@@ -191,7 +191,6 @@ export const buildUninstallPlanWithContributions = async (
 
   const steps = builtInUninstallSteps({
     paths,
-    mode,
     platform,
     exists,
     machineClassification,
