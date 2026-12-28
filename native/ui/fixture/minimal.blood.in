@@ -1,0 +1,5 @@
+namespace probe.minimal
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    if (try std.sys.Stdio.write_out("Lando\n")).is_ok() { 0 } else { 1 }
+}

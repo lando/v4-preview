@@ -1,0 +1,136 @@
+namespace ui
+
+@derive(Copy, Eq)
+pub enum Format { Text, Table, Json, Yaml, Ndjson }
+
+@derive(Copy)
+pub struct FormatFlags {
+    pub explicit: Option<Format> = .None,
+    pub json: bool = false,
+    pub json_list: bool = false,
+    pub command_absent: bool = false,
+    pub fallback: Format = .Text,
+}
+
+pub fn Policy.result_format(p: Policy, flags: FormatFlags) -> Format {
+    if flags.explicit is .Some(format) { return format }
+    if flags.json_list && flags.command_absent { return .Text }
+    if flags.json || flags.json_list || p.renderer == "json" { .Json } else { flags.fallback }
+}
+
+@derive(Copy)
+pub struct Output {
+    pub format: Format,
+    pub frames: bool = false,
+    pub live: bool = false,
+    pub report: bool = false,
+    // A jq expression or a projection of result keys selects the envelope.
+    pub selects_result: bool = false,
+}
+
+@derive(std.Json)
+pub struct Route {
+    pub stdout: str,
+    pub events: str,
+    pub sink: str,
+    pub serialization: str = "",
+}
+
+pub fn Policy.route(p: Policy, output: Output) -> Route {
+    let framed = output.frames || output.live
+    let sink = if output.live { "live" } else { "none" }
+    let format = output.format
+    if format == .Json && framed && !output.selects_result ||
+       format == .Ndjson && (!output.report || framed) {
+        return Route { stdout: "frames", events: "frames", sink }
+    }
+    if format == .Json || format == .Yaml {
+        let events = match p.renderer {
+            "lando" => "silent-lando-consumer",
+            "json" => "notifications-only",
+            "verbose" => "verbose-dump",
+            _ => "none",
+        }
+        return Route {
+            stdout: "envelope", events,
+            serialization: if format == .Json { "json" } else { "yaml" },
+            sink: if format == .Json && output.live { "discard" } else { "none" },
+        }
+    }
+    let events = match p.renderer {
+        "json" => "json-event-dump",
+        "verbose" => "verbose-dump",
+        _ => "mode-narration",
+    }
+    Route { stdout: if format == .Ndjson { "report" } else { "human" }, events, sink }
+}
+
+@derive(Copy, Eq)
+pub enum Channel { Stdout, Stderr }
+
+// The caller's streaming redactor must finish processing each field first.
+pub struct Chunk {
+    pub channel: Channel,
+    pub text: str,
+    pub service: Option<str> = .None,
+    pub source: Option<str> = .None,
+}
+
+pub fn chunk_frame(chunk: Chunk) -> str {
+    let tag = if chunk.channel == .Stdout { "stdout" } else { "stderr" }
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_str("_tag", tag)
+    out.field_str("chunk", chunk.text)
+    out.field_opt("service", chunk.service)
+    out.field_opt("source", chunk.source)
+    out.end_object()
+    out.finish()
+}
+
+pub enum Write {
+    Text { channel: Channel, text: str },
+    Bytes { channel: Channel, data: Vec<u8> },
+}
+
+pub fn line(channel: Channel, value: str) -> Write {
+    .Text { channel, text: "$value\n" }
+}
+
+pub fn interruption(stderr_tty: bool) -> Vec<Write> {
+    if stderr_tty { [line(.Stderr, "")] } else { [] }
+}
+
+// Consume each run's terminal document at most once, including after partial I/O.
+pub struct Committer { priv status: Option<u8> }
+
+pub fn committer() -> Committer { Committer { status: .None } }
+
+priv fn write(channel: Channel, data: [u8]) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    match channel {
+        .Stdout => std.sys.Stdio.write_out_no_sigpipe(data)?,
+        .Stderr => std.sys.Stdio.write_err_bytes_no_sigpipe(data)?,
+    }
+}
+
+priv fn deliver(writes: Vec<Write>) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for item in writes {
+        match item {
+            .Text { channel, text } => write(channel, text)?,
+            .Bytes { channel, data } => write(channel, data)?,
+        }
+    }
+}
+
+pub fn Committer.commit(mut c: Committer, writes: Vec<Write>, status: u8) -> u8 needs { std.sys.Stdio } {
+    if c.status is .Some(previous) { return previous }
+    let code = try {
+        deliver(writes)?
+        status
+    } catch {
+        std.sys.IoError { kind: .BrokenPipe, .. } => 141u8,
+        std.sys.IoError { .. } => 1u8,
+    }
+    c.status = .Some(code)
+    code
+}

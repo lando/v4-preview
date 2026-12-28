@@ -1,0 +1,305 @@
+namespace ui
+
+// Callers supply projected and redacted fields. Never serialize an arbitrary error.
+pub struct Detail { pub key: str, pub value: str }
+
+pub struct Failure {
+    pub code: str
+    pub body: str
+    pub remediation: str
+    pub extra: Vec<Detail> = []
+    pub structured: StructuredDetails = StructuredDetails {}
+    pub plain_remediation: Option<str> = .None
+}
+
+@derive(Copy)
+pub enum FailureRole { Peer, Rollback, Cleanup }
+
+pub struct AdditionalError {
+    pub role: FailureRole
+    pub failure: Failure
+}
+
+pub struct Report {
+    pub primary: Failure
+    pub command_id: str
+    pub app_id: str = ""
+    pub provider_id: str = ""
+    pub logs_dir: str = "Unavailable"
+    pub cache_dir: str = "Unavailable"
+    pub usage: bool = false
+    pub additional: Vec<AdditionalError> = []
+    // The non-interactive confirmation path supplies its already bounded display steps.
+    pub steps: Vec<str> = []
+}
+
+// Cc, line separators and Default_Ignorable_Code_Point. Escape even emoji
+// joiners until an RGI sequence recognizer is available.
+priv fn unseen(c: u32) -> bool {
+    c < 32 || c >= 127 && c <= 159 || c == 0xad || c == 0x34f || c == 0x61c ||
+    c >= 0x115f && c <= 0x1160 || c >= 0x17b4 && c <= 0x17b5 ||
+    c >= 0x180b && c <= 0x180f || c >= 0x200b && c <= 0x200f ||
+    c >= 0x2028 && c <= 0x202e || c >= 0x2060 && c <= 0x206f ||
+    c == 0x3164 || c >= 0xfe00 && c <= 0xfe0f || c == 0xfeff || c == 0xffa0 ||
+    c >= 0xfff0 && c <= 0xfff8 || c >= 0x1bca0 && c <= 0x1bca3 ||
+    c >= 0x1d173 && c <= 0x1d17a || c >= 0xe0000 && c <= 0xe0fff
+}
+
+pub fn escape_diagnostic(text: str) -> str {
+    let out = std.text.with_capacity(text.len())
+    for c in text.chars() {
+        if !unseen(c) {
+            out.push_scalar(c)
+            continue
+        }
+        out.push("\\u")
+        if c > 0xffff { out.push("{") }
+        let divisor = if c > 0xffff { 65536u32 } else { 4096u32 }
+        while divisor > 0 {
+            out.push_scalar(std.enc.hex_digit_lower((c / divisor % 16).to_u64()).to_u32())
+            divisor = divisor / 16
+        }
+        if c > 0xffff { out.push("}") }
+    }
+    out
+}
+
+priv fn multiline(text: str, continuation: str) -> str {
+    let out = ""
+    let first = true
+    for line in text.split("\n") {
+        if !first { out.push(continuation) }
+        first = false
+        out.push(escape_diagnostic(line))
+    }
+    out
+}
+
+priv fn report_text(text: str) -> str { multiline(text, "\n") }
+
+priv fn leading(key: str) -> bool { key == "failures" || key == "items" }
+
+priv fn explain(mut out: str, failure: Failure, steps: Vec<str>) {
+    for field in failure.extra {
+        if leading(field.key) { out.push("\n${report_text(field.value)}") }
+    }
+    if !steps.is_empty() {
+        out.push("\nThis would:")
+        for step in steps { out.push("\n  - ${escape_diagnostic(step)}") }
+    }
+    out.push("\n  ↳ ")
+    out.push(multiline(failure.plain_remediation ?? failure.remediation, "\n  ↳ "))
+}
+
+priv fn role_label(role: FailureRole) -> str {
+    match role {
+        .Peer => "Also failed",
+        .Rollback => "Rollback also failed",
+        .Cleanup => "Cleanup also failed",
+    }
+}
+
+// core/src/cli/bug-report.ts renderPlainBugReport, unwrapped layout.
+// The terminal writer owns the final newline.
+pub fn plain_report(report: Report) -> str {
+    let primary = report.primary
+    let out = report_text(primary.body)
+    explain(mut out, primary, report.steps)
+    for other in report.additional {
+        let failure = other.failure
+        out.push("\n${role_label(other.role)} (${report_text(failure.code)}): ")
+        out.push(multiline(failure.body, "\n  "))
+        explain(mut out, failure, [])
+        for field in failure.extra {
+            if !leading(field.key) {
+                out.push("\n  ${report_text(field.key)}: ")
+                out.push(multiline(field.value, "\n  "))
+            }
+        }
+    }
+    out.push("\ncode: ${report_text(primary.code)}\ncommandId: ${report_text(report.command_id)}")
+    if !report.app_id.is_empty() { out.push("\nappId: ${report_text(report.app_id)}") }
+    if !report.provider_id.is_empty() { out.push("\nproviderId: ${report_text(report.provider_id)}") }
+    for field in primary.extra {
+        if leading(field.key) || field.value.is_empty() { continue }
+        if field.key == "steps" && primary.code == "CommandConfirmationError" { continue }
+        out.push("\n${report_text(field.key)}: ${report_text(field.value)}")
+    }
+    if !report.usage {
+        out.push("\nlogsDir: ${report_text(report.logs_dir)}\ncacheDir: ${report_text(report.cache_dir)}")
+    }
+    out
+}
+
+@derive(Copy, Eq)
+pub enum LogLevel { None, Error, Warn, Info, Debug, Trace }
+
+pub struct LogEvent {
+    pub level: LogLevel
+    pub message: str
+    pub timestamp: str
+    pub fiber_id: u64
+    pub annotations: Map<str, str> = Map.new<str, str>()
+    pub spans: Map<str, u64> = Map.new<str, u64>()
+    pub cause: str = ""
+}
+
+priv fn severity(level: LogLevel) -> (u8, str) {
+    match level {
+        .None => (0, ""),
+        .Error => (1, "ERROR"),
+        .Warn => (2, "WARN"),
+        .Info => (3, "INFO"),
+        .Debug => (4, "DEBUG"),
+        .Trace => (5, "TRACE"),
+    }
+}
+
+// Effect Logger.formatJson for string messages and string annotations.
+// An empty result suppresses the write entirely, including its newline.
+pub fn log_json(threshold: LogLevel, event: LogEvent) -> str {
+    let level = severity(event.level)
+    if event.level == .None || level.0 > severity(threshold).0 { return "" }
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_str("message", event.message)
+    out.field_str("level", level.1)
+    out.field_str("timestamp", event.timestamp)
+    if !event.cause.is_empty() { out.field_str("cause", event.cause) }
+    out.field("annotations", event.annotations)
+    out.field("spans", event.spans)
+    out.field_str("fiberId", "#${event.fiber_id}")
+    out.end_object()
+    out.finish()
+}
+
+test "plain report places details after remediation and secondary errors" {
+    let report = Report {
+        command_id: "start",
+        primary: Failure {
+            code: "StartError", body: "Cannot start.", remediation: "Check.\nRetry.",
+            extra: [
+                Detail { key: "service", value: "db" },
+                Detail { key: "failures", value: "db: timeout" },
+            ],
+        },
+        additional: [
+            AdditionalError {
+                role: .Cleanup,
+                failure: Failure {
+                    code: "StopError", body: "Cannot stop.\nStill running.", remediation: "Stop.",
+                    extra: [Detail { key: "outputTail", value: "first\nlast" }],
+                },
+            },
+        ],
+    }
+    assert plain_report(report) == r#"Cannot start.
+db: timeout
+  ↳ Check.
+  ↳ Retry.
+Cleanup also failed (StopError): Cannot stop.
+  Still running.
+  ↳ Stop.
+  outputTail: first
+  last
+code: StartError
+commandId: start
+service: db
+logsDir: Unavailable
+cacheDir: Unavailable"#
+}
+
+test "escape diagnostic controls without corrupting printable UTF-8" {
+    let hidden = std.text.from_scalar(0xe0001)
+    let rtl = std.text.from_scalar(0x202e)
+    assert escape_diagnostic("é\t\r$rtl$hidden") == "é\\u0009\\u000d\\u202e\\u{e0001}"
+}
+
+test "structured logs filter before writing and encode one JSON line" {
+    let event = LogEvent {
+        level: .Info, message: "record\nmarker", timestamp: "2025-01-03T14:28:57.508Z",
+        fiber_id: 1,
+    }
+    event.annotations.insert("operation", "characterize")
+    assert log_json(.None, event) == ""
+    assert log_json(.Warn, event) == ""
+    assert log_json(.Info, event) == r##"{"message":"record\nmarker","level":"INFO","timestamp":"2025-01-03T14:28:57.508Z","annotations":{"operation":"characterize"},"spans":{},"fiberId":"#1"}"##
+}
+
+// Redacted schema-owned arrays stay structured. Never reparse the display
+// text of aggregate failures or validation issues to recover machine data.
+pub struct StructuredDetails {
+    pub items: Option<Vec<std.json.Value>> = .None,
+    pub holders: Option<Vec<std.json.Value>> = .None,
+    pub port_reasons: Option<Vec<std.json.Value>> = .None,
+    pub issues: Option<Vec<std.json.Value>> = .None,
+    pub failures: Option<Vec<std.json.Value>> = .None,
+}
+
+priv fn json_extra(mut out: std.json.Writer, failure: Failure, secondary: bool) {
+    let fields = failure.structured
+    // Object.fromEntries retains the first position and the last value.
+    let order: Vec<str> = []
+    let values = Map.new<str, str>()
+    for field in failure.extra {
+        if !values.contains(field.key) { order.push(field.key.clone()) }
+        values.insert(field.key.clone(), field.value.clone())
+    }
+    for key in order {
+        if key == "issues" || (!secondary && key == "failures") ||
+           (key == "items" && !secondary && fields.items.is_some()) ||
+           (key == "holders" && fields.holders.is_some()) ||
+           (key == "portReasons" && fields.port_reasons.is_some()) { continue }
+        // The projector normally consumes these. Guard against overwriting
+        // the diagnostic identity if a plugin supplies a colliding key.
+        if key == "_tag" || key == "code" || key == "body" || key == "remediation" ||
+           (secondary && key == "role") || (!secondary && (key == "timestamp" ||
+           key == "commandId" || key == "logsDir" || key == "cacheDir" ||
+           key == "appId" || key == "providerId" || key == "additionalErrors")) { continue }
+        if values.get_view(key) is .Some(value) { out.field_str(key, value) }
+    }
+}
+
+pub fn json_report(report: Report, timestamp: str) -> str {
+    let out = std.json.Writer.new()
+    let primary = report.primary
+    out.begin_object()
+    out.field_str("_tag", "message.error")
+    out.field_str("code", primary.code)
+    out.field_str("commandId", report.command_id)
+    out.field_str("body", primary.body)
+    out.field_str("remediation", primary.remediation)
+    if !report.app_id.is_empty() { out.field_str("appId", report.app_id) }
+    if !report.provider_id.is_empty() { out.field_str("providerId", report.provider_id) }
+    out.field_str("logsDir", report.logs_dir)
+    out.field_str("cacheDir", report.cache_dir)
+    out.field_opt("items", primary.structured.items)
+    out.field_opt("holders", primary.structured.holders)
+    out.field_opt("portReasons", primary.structured.port_reasons)
+    json_extra(mut out, primary, false)
+    out.field_opt("issues", primary.structured.issues)
+    out.field_opt("failures", primary.structured.failures)
+    if !report.additional.is_empty() {
+        out.key("additionalErrors")
+        out.begin_array()
+        for other in report.additional {
+            let failure = other.failure
+            out.begin_object()
+            json_extra(mut out, failure, true)
+            out.field_str("role", match other.role {
+                .Peer => "peer", .Rollback => "rollback", .Cleanup => "cleanup",
+            })
+            out.field_str("code", failure.code)
+            out.field_str("body", failure.body)
+            out.field_str("remediation", failure.remediation)
+            out.field_opt("issues", failure.structured.issues)
+            out.field_opt("holders", failure.structured.holders)
+            out.field_opt("portReasons", failure.structured.port_reasons)
+            out.end_object()
+        }
+        out.end_array()
+    }
+    out.field_str("timestamp", timestamp)
+    out.end_object()
+    out.finish()
+}

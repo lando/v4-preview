@@ -1,0 +1,75 @@
+namespace ui
+
+test "protocol stdout keeps its default renderer under debug" {
+    let p = resolve(Flags { debug: true, protocol_stdout: true }, Host {}, Settings {})?
+    assert p.renderer == "lando"
+    assert p.log_level() == .Debug
+}
+
+test "config can force styling for a pipe, explicit auto defers to the host" {
+    let h = Host { no_color: "1", force_color: "1" }
+    let config = Settings { color: "always", renderer: "json", log_level: "error" }
+    let p = resolve(Flags {}, h, config)?
+    assert p.stdout.color && !p.style_help()
+    assert p.result_format(FormatFlags {}) == .Json
+    assert p.result_format(FormatFlags { explicit: .Some(.Table), json: true }) == .Table
+    assert p.result_format(FormatFlags { json_list: true, command_absent: true }) == .Text
+    let plain = resolve(Flags { color: [.Some("auto")] }, h, config)?
+    assert !plain.stdout.color
+    assert plain.log_level() == .Error
+}
+
+test "pipe columns are bounded and require styling" {
+    assert columns(0, true, "123456") == 1000
+    assert columns(0, true, "08") == 0
+    assert columns(0, true, "1234567") == 0
+    assert columns(0, false, "100") == 0
+    assert columns(40, false, "80") == 40
+}
+
+test "terminal streams are independent and yes is orthogonal" {
+    let p = resolve(Flags { yes: true }, Host { stderr_tty: true }, Settings {})?
+    assert p.stderr.color && !p.stdout.color && !p.interactive && p.yes
+    let off = resolve(Flags { no_interactive: true }, Host { stdin_tty: true }, Settings {})?
+    assert !off.interactive
+}
+
+test "broken pipes stop terminal delivery" {
+    provide { std.sys.Stdio.BrokenPipe } {
+        let c = committer()
+        assert c.commit([line(.Stdout, "x")], 0) == 141
+        assert c.commit([], 0) == 141
+    }
+}
+
+test "rollback failure preserves primary advice and indents continuations" {
+    let report = Report {
+        primary: Failure { code: "A", body: "Error", remediation: "Try again" },
+        command_id: "test", usage: true,
+        additional: [AdditionalError {
+            role: .Rollback, failure: Failure { code: "B", body: "Oops\nmore", remediation: "Fix" },
+        }],
+    }
+    assert plain_report(report) == "Error\n  ↳ Try again\nRollback also failed (B): Oops\n  more\n  ↳ Fix\ncode: A\ncommandId: test"
+    assert escape_diagnostic("\x1b[31m\r") == "\\u001b[31m\\u000d"
+}
+
+test "JSON keeps machine advice and structured failures separate from plain details" {
+    let report = Report {
+        primary: Failure {
+            code: "Failed", body: "Oops", remediation: "Full", plain_remediation: .Some("Short"),
+            extra: [
+                Detail { key: "failures", value: "web" },
+                Detail { key: "service", value: "old" },
+                Detail { key: "service", value: "db" },
+            ],
+            structured: StructuredDetails { failures: .Some([.Str("web")]) },
+        },
+        command_id: "start",
+    }
+    assert plain_report(report).starts_with("Oops\nweb\n  ↳ Short")
+    let line = json_report(report, "now")
+    assert line.contains("\"service\":\"db\"") && !line.contains("old")
+    assert line.contains("\"remediation\":\"Full\"")
+    assert line.contains("\"failures\":[\"web\"]")
+}

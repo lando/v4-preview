@@ -1,0 +1,175 @@
+namespace ui
+
+pub struct Settings {
+    pub color: str = "",
+    pub renderer: str = "",
+    pub log_level: str = "",
+}
+
+pub struct Host {
+    pub settings: Settings = Settings {},
+    pub term: str = "",
+    pub no_color: str = "",
+    pub force_color: str = "",
+    pub clicolor_force: str = "",
+    pub columns: str = "",
+    pub stdin_tty: bool = false,
+    pub stdout_tty: bool = false,
+    pub stderr_tty: bool = false,
+}
+
+priv fn env(name: str) -> str needs { std.sys.Env } {
+    std.sys.Env.var(name) ?? ""
+}
+
+pub fn host() -> Host needs { std.sys.Stdio, std.sys.Env } {
+    Host {
+        settings: Settings {
+            color: env("LANDO_COLOR"), renderer: env("LANDO_RENDERER"), log_level: env("LANDO_LOG_LEVEL"),
+        },
+        term: env("TERM"), no_color: env("NO_COLOR"), force_color: env("FORCE_COLOR"),
+        clicolor_force: env("CLICOLOR_FORCE"), columns: env("COLUMNS"),
+        stdin_tty: std.sys.Stdio.is_tty(0), stdout_tty: std.sys.Stdio.is_tty(1),
+        stderr_tty: std.sys.Stdio.is_tty(2),
+    }
+}
+
+// The dispatcher passes every occurrence in order. None means missing
+// (including --color=), while Some("") is an explicitly empty separate value.
+pub struct Flags {
+    pub color: Vec<Option<str>> = [],
+    pub renderer: Vec<Option<str>> = [],
+    pub log_level: Vec<Option<str>> = [],
+    pub protocol_stdout: bool = false,
+    pub debug: bool = false,
+    pub verbose: bool = false,
+    pub interactive: bool = false,
+    pub no_interactive: bool = false,
+    pub yes: bool = false,
+}
+
+@derive(std.Json, Show)
+pub struct SelectionError {
+    pub _tag: str,
+    pub message: str,
+    pub value: str,
+    pub source: str,
+    pub remediation: str,
+}
+
+priv struct Setting {
+    flag: str,
+    label: str,
+    tag: str,
+    allowed: Vec<str>,
+    fallback: str,
+}
+
+priv fn select(spec: Setting, flags: Vec<Option<str>>, environment: str, config: str) -> str fails { SelectionError } {
+    let selected = ""
+    for flag in flags {
+        let value = flag ?? ""
+        if !spec.allowed.contains(value) { fail invalid(spec, value, "flag", flag.is_none()) }
+        selected = value.clone()
+    }
+    if !flags.is_empty() { return selected }
+    if environment != "" {
+        if !spec.allowed.contains(environment) { fail invalid(spec, environment, "env", false) }
+        return environment.clone()
+    }
+    if spec.allowed.contains(config) { config.clone() } else { spec.fallback.clone() }
+}
+
+priv fn invalid(spec: Setting, value: str, source: str, missing: bool) -> SelectionError {
+    let allowed = std.text.join(spec.allowed, ", ")
+    let alternative = if spec.flag == "--color" { " or LANDO_COLOR=<value>" } else { "" }
+    let message = if missing {
+        "${spec.flag} requires a value (one of: $allowed)."
+    } else {
+        "Unsupported ${spec.label} value \"$value\" from $source. Allowed: $allowed."
+    }
+    SelectionError {
+        _tag: spec.tag.clone(), message, value: value.clone(), source: source.clone(),
+        remediation: "Use ${spec.flag}=<value>$alternative where <value> is one of: $allowed.",
+    }
+}
+
+priv fn forced(value: str) -> bool {
+    value != "" && value != "0" && value != "false"
+}
+
+priv fn host_color(h: Host) -> str {
+    if h.no_color != "" || h.term == "dumb" { return "never" }
+    if forced(h.force_color) || forced(h.clicolor_force) { return "always" }
+    "auto"
+}
+
+@derive(Copy, std.Json)
+pub struct StreamStyle {
+    pub styled: bool,
+    pub color: bool,
+}
+
+pub fn stream_style(tty: bool, mode: str) -> StreamStyle {
+    let styled = tty || mode == "always"
+    StreamStyle { styled, color: styled && mode != "never" }
+}
+
+pub fn columns(actual: u64, styled: bool, fallback: str) -> u64 {
+    if actual > 0 { return actual }
+    if !styled || fallback.is_empty() || fallback.len() > 6 || fallback.starts_with("0") { return 0 }
+    let n = 0u64
+    for i in 0..fallback.len() {
+        let b = fallback.byte(i)
+        if b < 48 || b > 57 { return 0 }
+        n = n * 10 + (b - 48).to_u64()
+    }
+    if n > 1000 { 1000 } else { n }
+}
+
+@derive(std.Json)
+pub struct Policy {
+    pub color: str,
+    pub renderer: str,
+    pub level: str,
+    pub stdout: StreamStyle,
+    pub stderr: StreamStyle,
+    pub interactive: bool,
+    pub yes: bool,
+}
+
+pub fn Policy.style_help(p: Policy) -> bool { p.renderer == "lando" && p.stdout.color }
+
+pub fn resolve(flags: Flags, h: Host, config: Settings) -> Policy fails { SelectionError } {
+    let log_env = if flags.debug { "debug" } else { h.settings.log_level.clone() }
+    let level = select(Setting {
+        flag: "--log-level", label: "log level", tag: "LogLevelSelectionError",
+        allowed: ["none", "error", "warn", "info", "debug", "trace"], fallback: "none",
+    }, flags.log_level, log_env, config.log_level)?
+    let renderer = select(Setting {
+        flag: "--renderer", label: "renderer", tag: "RendererSelectionError",
+        allowed: ["lando", "json", "plain", "verbose"],
+        fallback: if !flags.protocol_stdout && (flags.debug || flags.verbose) { "verbose" } else { "lando" },
+    }, flags.renderer, h.settings.renderer, config.renderer)?
+    let mode = select(Setting {
+        flag: "--color", label: "color", tag: "ColorSelectionError",
+        allowed: ["auto", "always", "never"], fallback: "auto",
+    }, flags.color, h.settings.color, config.color)?
+    let color = if mode == "auto" { host_color(h) } else { mode }
+    Policy {
+        stdout: stream_style(h.stdout_tty, color), stderr: stream_style(h.stderr_tty, color),
+        color, renderer, level,
+        interactive: flags.interactive || (!flags.no_interactive && h.stdin_tty), yes: flags.yes,
+    }
+}
+
+pub fn Policy.log_level(p: Policy) -> LogLevel {
+    match p.level {
+        "error" => .Error,
+        "warn" => .Warn,
+        "info" => .Info,
+        "debug" => .Debug,
+        "trace" => .Trace,
+        _ => .None,
+    }
+}

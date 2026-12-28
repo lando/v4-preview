@@ -1,0 +1,117 @@
+namespace probe
+
+priv fn page() -> ui.HelpPage {
+    ui.HelpPage {
+        title: "Lando", summary: "Manage your development environment.",
+        usage: "lando [command] [--color <value>]",
+        sections: [ui.HelpSection { title: "COMMANDS", rows: [
+            ui.HelpRow { term: "start", summary: "Start this app", aside: "app:start" },
+            ui.HelpRow { term: "help", summary: "Show help for a command or topic" },
+        ] }],
+        footer: ["Run `lando help --all` to list commands."],
+    }
+}
+
+priv fn routes(p: ui.Policy) -> Vec<ui.Write> {
+    let lines: Vec<ui.Write> = []
+    for format in [ui.Format.Text, .Table, .Json, .Yaml, .Ndjson] {
+        for frames in [false, true] {
+            for live in [false, true] {
+                for report in [false, true] {
+                    for selects_result in [false, true] {
+                        let route = p.route(ui.Output { format, frames, live, report, selects_result })
+                        lines.push(ui.line(.Stdout, std.json.encode(route)))
+                    }
+                }
+            }
+        }
+    }
+    lines
+}
+
+priv fn value(arg: str, start: u64) -> Option<str> {
+    if arg.len() == start { .None } else { .Some(arg[start..arg.len()].clone()) }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.is_empty() { return 2 }
+    let flags = ui.Flags {}
+    for arg in args.slice(1, args.len()) {
+        if arg.starts_with("--color=") { flags.color.push(value(arg, 8)) }
+        else if arg.starts_with("--renderer=") { flags.renderer.push(value(arg, 11)) }
+        else if arg.starts_with("--log-level=") { flags.log_level.push(value(arg, 12)) }
+        else if arg == "--debug" { flags.debug = true }
+        else if arg == "--verbose" { flags.verbose = true }
+        else if arg == "--interactive" { flags.interactive = true }
+        else if arg == "--no-interactive" { flags.no_interactive = true }
+        else if arg == "--yes" { flags.yes = true }
+        else { return 2 }
+    }
+    let h = ui.host()
+    let terminal = ui.committer()
+    let p = try { ui.resolve(flags, h, ui.Settings {})? } catch {
+        ui.SelectionError { _tag, message, value, source, remediation } => {
+            let err = ui.SelectionError { _tag, message, value, source, remediation }
+            return terminal.commit([ui.line(.Stderr, std.json.encode(err))], 2)
+        },
+    }
+    let writes: Vec<ui.Write> = []
+    let status = 0u8
+    match args[0] {
+        "help" => {
+            writes.push(ui.line(.Stdout, ui.help(page(), p, h, 0)))
+        },
+        "document" => writes.push(ui.line(.Stdout, ui.plain_document(ui.Document {
+            title: "Status", subtitle: .Some("demo"),
+            blocks: [
+                ui.items(.Rows, [ui.Item { label: "web", fields: [ui.Detail { key: "port", value: "80" }] }], "(none)"),
+                ui.items(.KeyValue, [ui.Item { label: "id", value: "test" }], "(none)"),
+                ui.table([ui.Column { label: "Service" }, ui.Column { label: "Port", right: true }],
+                    [["日本", "80"], ["👨‍👧", "9000"], ["db"]], "(none)"),
+                ui.diff([ui.Diff { kind: .Modify, path: "db", before: .Some("1"), after: .Some("2") }], "(none)"),
+            ],
+            sections: [ui.Section { title: "Details", blocks: [
+                ui.text_block("safe\x1b[31m"), ui.code_block("ls\r\npwd"),
+                ui.items(.Bullets, [ui.Item { label: "retry" }], "(none)"),
+                ui.callout(.Some("Warning"), "down", .Some("Restart")),
+            ] }],
+            next_commands: [.Info, .Exec], footer: "End",
+        }))),
+        "binary" => writes.push(.Bytes { channel: .Stdout, data: [0, 255, 10] }),
+        "policy" => writes.push(ui.line(.Stdout, std.json.encode(p))),
+        "routes" => writes = routes(p),
+        "interrupt" => {
+            writes = ui.interruption(h.stderr_tty)
+            status = 130
+        },
+        "chunk" => writes.push(ui.line(.Stdout, ui.chunk_frame(ui.Chunk {
+            channel: .Stderr, text: "line\n\"quoted\" ✓", service: .Some("web"), source: .Some("app"),
+        }))),
+        "log" => {
+            let log = ui.log_json(p.log_level(), ui.LogEvent {
+                level: .Info, message: "record-marker", timestamp: "2025-01-03T14:28:57.508Z", fiber_id: 1,
+            })
+            if log != "" { writes.push(ui.line(.Stderr, log)) }
+        },
+        "failure" | "failure-json" => {
+            let report = ui.Report {
+                primary: ui.Failure {
+                    code: "UsageError", body: "No such command.", remediation: "Run lando --help.",
+                    extra: [ui.Detail { key: "flag", value: "--x" }],
+                },
+                command_id: "cli:unknown", usage: true,
+            }
+            let diagnostic = if args[0] == "failure-json" {
+                ui.json_report(report, "2025-01-03T14:28:57.508Z")
+            } else { ui.plain_report(report) }
+            writes.push(ui.line(.Stderr, diagnostic))
+            status = 1
+        },
+        _ => return 2,
+    }
+    let first = terminal.commit(writes, status)
+    let second = terminal.commit([ui.line(.Stdout, "duplicate")], 99)
+    if first != second { return 99 }
+    first
+}

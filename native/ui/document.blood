@@ -1,0 +1,182 @@
+namespace ui
+
+// Plain SDK document builders take already-redacted strings. Escape controls
+// before computing widths so the output remains aligned after escaping.
+priv fn clean(text: str) -> str {
+    let out = std.text.with_capacity(text.len())
+    for c in text.replace("\r\n", "\n").chars() {
+        if (c < 32 && c != 9 && c != 10) || (c >= 127 && c <= 159) {
+            out.push(escape_diagnostic(std.text.from_scalar(c)))
+        } else {
+            out.push_scalar(c)
+        }
+    }
+    out
+}
+
+pub struct Block { priv lines: Vec<str> }
+pub struct Section { pub title: str, pub blocks: Vec<Block> = [] }
+@derive(Copy)
+pub enum Next { Info, Logs, Exec }
+
+pub struct Document {
+    pub title: str,
+    pub subtitle: Option<str> = .None,
+    pub blocks: Vec<Block> = [],
+    pub sections: Vec<Section> = [],
+    pub next_steps: Vec<str> = [],
+    pub next_commands: Vec<Next> = [],
+    pub footer: str = "",
+}
+
+pub fn plain_document(doc: Document) -> str {
+    let groups: Vec<str> = [clean(doc.title)]
+    if doc.subtitle is .Some(s) { groups[0].push("\n${clean(s)}") }
+    for block in doc.blocks {
+        if !block.lines.is_empty() { groups.push(std.text.join(block.lines, "\n")) }
+    }
+    for section in doc.sections {
+        let group = "${clean(section.title)}:"
+        if section.blocks.is_empty() { group.push("\n  (none)") }
+        for block in section.blocks {
+            for line in block.lines { group.push("\n  $line") }
+        }
+        groups.push(group)
+    }
+    if !doc.next_steps.is_empty() || !doc.next_commands.is_empty() {
+        let steps = "Next:"
+        for step in doc.next_steps { steps.push("\n  ${clean(step)}") }
+        for command in doc.next_commands {
+            steps.push(match command {
+                .Info => "\n  lando info",
+                .Logs => "\n  lando logs",
+                .Exec => "\n  lando exec <service> -- <command>",
+            })
+        }
+        groups.push(steps)
+    }
+    if !doc.footer.is_empty() { groups.push(clean(doc.footer)) }
+    std.text.join(groups, "\n\n")
+}
+
+pub fn text_block(text: str) -> Block { Block { lines: [clean(text)] } }
+
+pub fn code_block(code: str) -> Block {
+    let lines: Vec<str> = []
+    for line in clean(code).split("\n") { lines.push(line.clone()) }
+    Block { lines }
+}
+
+priv fn append_note(mut lines: Vec<str>, note: Option<str>) {
+    if note is .Some(text) { lines.push("  ${clean(text)}") }
+}
+
+pub fn callout(title: Option<str>, body: str, remedy: Option<str>) -> Block {
+    let lines: Vec<str> = [clean(body)]
+    if title is .Some(label) { lines[0] = "${clean(label)}: ${lines[0]}" }
+    append_note(mut lines, remedy)
+    Block { lines }
+}
+
+@derive(Copy)
+pub enum Layout { Rows, KeyValue, List, Bullets }
+
+pub struct Item {
+    pub label: str,
+    pub value: str = "",
+    pub fields: Vec<Detail> = [],
+    pub detail: Option<str> = .None,
+    pub remedy: Option<str> = .None,
+}
+
+pub fn items(layout: Layout, entries: Vec<Item>, empty: str) -> Block {
+    if entries.is_empty() { return text_block(empty) }
+    let lines: Vec<str> = []
+    for item in entries {
+        let label = clean(item.label)
+        match layout {
+            .List => lines.push(label),
+            .Bullets => lines.push("- $label"),
+            .Rows | .KeyValue => {
+                if layout is .Rows && item.value.is_empty() { lines.push(label) }
+                else { lines.push("$label: ${clean(item.value)}") }
+                if layout is .Rows {
+                    for field in item.fields { lines.push("  ${clean(field.key)}: ${clean(field.value)}") }
+                }
+            },
+        }
+        append_note(mut lines, item.detail)
+        append_note(mut lines, item.remedy)
+    }
+    Block { lines }
+}
+
+@derive(Copy)
+pub enum Change { Add, Remove, Modify, Unchanged }
+pub struct Diff {
+    pub kind: Change,
+    pub path: str,
+    pub before: Option<str> = .None,
+    pub after: Option<str> = .None,
+    pub detail: Option<str> = .None,
+}
+
+pub fn diff(entries: Vec<Diff>, empty: str) -> Block {
+    if entries.is_empty() { return text_block(empty) }
+    let lines: Vec<str> = []
+    for entry in entries {
+        let prefix = match entry.kind { .Add => "+ ", .Remove => "- ", .Modify => "~ ", .Unchanged => "  " }
+        let change = match (entry.before, entry.after) {
+            (.Some(a), .Some(b)) => ": ${clean(a)} -> ${clean(b)}",
+            (.Some(a), _) => " (was ${clean(a)})",
+            (_, .Some(b)) => " = ${clean(b)}",
+            _ => "",
+        }
+        lines.push("$prefix${clean(entry.path)}$change")
+        append_note(mut lines, entry.detail)
+    }
+    Block { lines }
+}
+
+pub struct Column { pub label: str, pub right: bool = false }
+
+pub fn table(columns: Vec<Column>, rows: Vec<Vec<str>>, empty: str) -> Block {
+    if rows.is_empty() { return text_block(empty) }
+    let count = columns.len()
+    for row in rows { count = std.num.max(count, row.len()) }
+    if count == 0 { return Block { lines: [] } }
+    let header: Vec<str> = []
+    let widths: Vec<u64> = []
+    let show_header = false
+    for i in 0..count {
+        let label = if i < columns.len() { clean(columns[i].label).replace("\n", " ") } else { "" }
+        if !label.is_empty() { show_header = true }
+        widths.push(std.text.str_width(label))
+        header.push(label)
+    }
+    let grid: Vec<Vec<str>> = []
+    if show_header { grid.push(header) }
+    for row in rows {
+        let cells: Vec<str> = []
+        for i in 0..count {
+            let cell = if i < row.len() { clean(row[i]) } else { "" }
+            widths[i] = std.num.max(widths[i], std.text.str_width(cell))
+            cells.push(cell)
+        }
+        grid.push(cells)
+    }
+    let lines: Vec<str> = []
+    for row in grid {
+        let line = ""
+        for i in 0..count {
+            if i != 0 { line.push("  ") }
+            let right = i < columns.len() && columns[i].right
+            let padding = std.text.repeat(" ", widths[i] - std.text.str_width(row[i]))
+            if right { line.push(padding) }
+            line.push(row[i])
+            if !right && i + 1 < count { line.push(padding) }
+        }
+        lines.push(line)
+    }
+    Block { lines }
+}
