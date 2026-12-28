@@ -24,12 +24,9 @@ priv fn recipe_result(command: str, result: str, inv: Invocation) -> support.Res
 // validated preview. A projection may only request immutable bundled metadata.
 priv fn describe_metadata(row: RecipeMetadata, inv: Invocation) -> support.Response {
     if inv.fields.is_empty() || inv.format != "json" && inv.format != "yaml" { return unsupported(inv) }
-    let keys: Vec<str> = []
     let out = std.json.Writer.new()
     out.begin_object()
     for key in inv.fields {
-        if keys.contains(key) { return unsupported(inv) }
-        keys.push(key.clone())
         match key {
             "id" => out.field_str(key, row.id),
             "title" => out.field_str(key, row.title),
@@ -92,11 +89,26 @@ fn recipes(id: str, inv: Invocation) -> support.Response {
         args = args.slice(1, args.len())
     }
     let .Ok(rows) = try std.json.decode<Vec<RecipeMetadata>>(recipe_catalog()) else { return unsupported(inv) }
+    if args.contains("--preview") { return preview_recipes(rows, describe, args, inv) }
     if !describe {
         if !args.is_empty() && args != ["--"] { return argument_error(id, "recipes:list", args[0], inv) }
         return list_recipes(rows, inv)
     }
+    if !inv.fields.is_empty() && inv.format != "json" && inv.format != "yaml" {
+        let error = command_projection_error("meta:recipes:describe", inv, [], "format_conflict")
+        if inv.format == "ndjson" { error.text = "{\"_tag\":\"result\",\"envelope\":${error.text}}" }
+        return error
+    }
     if inv.format == "ndjson" || inv.format == "table" { return unsupported_format("meta:recipes:describe", inv) }
+    let keys: Vec<str> = ["id", "title", "description", "version", "source", "tags", "prompts", "files",
+        "initializable", "readiness", "conflicts", "missingAnswers", "historyEligible", "preview"]
+    if inv.json_list { return support.line(std.json.encode(keys)) }
+    let seen: Vec<str> = []
+    for key in inv.fields {
+        if seen.contains(key) { return command_projection_error("meta:recipes:describe", inv, keys, "duplicate_key") }
+        if !keys.contains(key) { return command_projection_error("meta:recipes:describe", inv, keys, "unknown_key") }
+        seen.push(key.clone())
+    }
     if args.len() == 1 {
         for row in rows { if row.id == args[0] { return describe_metadata(row, inv) } }
     }
@@ -109,4 +121,95 @@ test "recipe projections follow requested order and never imply readiness" {
     assert answer.status == 0 && answer.text.contains(r#"{"title":"Hugo","id":"hugo"}"#)
     inv.fields.push("readiness")
     assert recipes("meta:recipes:describe", inv).status == 2
+}
+
+// Native-only inspection of stock defaults. The caller supplies both Node
+// observations or explicitly requests the synthetic absent/absent profile.
+priv fn node_preview(args: Vec<str>) -> Option<app.RecipeView> {
+    if args == ["--empty-environment"] {
+        let .Ok(view) = try app.inspectNodeTsWithoutEnvironment() else { return .None }
+        return .Some(view)
+    }
+    if args.len() != 2 { return .None }
+    let version = ""
+    let level = ""
+    for token in args {
+        if token.starts_with("--node-version=") { version = token["--node-version=".len()..].clone() }
+        if token.starts_with("--node-log-level=") { level = token["--node-log-level=".len()..].clone() }
+    }
+    let levels: Vec<str> = ["debug", "info", "warn", "error"]
+    if version.is_empty() || !levels.contains(level) { return .None }
+    let .Ok(view) = try app.inspectNodeTs(app.NodeEnvironment {
+        LANDO_NODE_VERSION: app.Observation { present: true, value: version },
+        LOG_LEVEL: app.Observation { present: true, value: level },
+    }) else { return .None }
+    .Some(view)
+}
+
+priv fn preview_recipes(rows: Vec<RecipeMetadata>, describe: bool, args: Vec<str>, inv: Invocation) -> support.Response {
+    if inv.json_list || !inv.fields.is_empty() || inv.format != "json" && inv.format != "yaml" { return unsupported(inv) }
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_str("scope", "bundled-defaults")
+    if !describe {
+        if args != ["--preview"] { return unsupported(inv) }
+        let .Ok(catalog) = try app.recipeCatalog() else { return unsupported(inv) }
+        if catalog.len() != rows.len() { return unsupported(inv) }
+        out.key("recipes")
+        out.begin_array()
+        for i in 0..rows.len() {
+            let entry = catalog[i]
+            if rows[i].id != entry.id || rows[i].description != entry.description { return unsupported(inv) }
+            let status = match entry.status {
+                "selectable" => "conclusive",
+                "preview" => "preview",
+                "unavailable" => "refused",
+                _ => return unsupported(inv),
+            }
+            out.begin_object()
+            out.field_str("id", entry.id)
+            out.field_str("title", rows[i].title)
+            out.field_str("description", entry.description)
+            out.field_str("status", status)
+            out.field("requirements", entry.requirements)
+            out.end_object()
+        }
+        out.end_array()
+        out.end_object()
+        return recipe_result("meta:recipes:list", out.finish(), inv)
+    }
+    if args.len() < 2 || args[1] != "--preview" { return unsupported(inv) }
+    for row in rows {
+        if row.id != args[0] { continue }
+        out.field_str("id", row.id)
+        out.field_str("title", row.title)
+        out.field_str("description", row.description)
+        out.field_str("version", row.version)
+        out.field_str("source", row.source)
+        out.field("tags", row.tags)
+        out.field("prompts", row.prompts)
+        out.field("files", row.files)
+        let status = "preview"
+        if row.id == "node-ts" {
+            if args.len() == 2 {
+                let .Ok(entry) = try app.recipeMetadata(row.id) else { return unsupported(inv) }
+                status = "refused"
+                out.field("requirements", entry.requirements)
+            } else {
+                let .Some(view) = node_preview(args.slice(2, args.len())) else { return unsupported(inv) }
+                out.field("preview", view)
+            }
+        } else {
+            if args.len() != 2 { return unsupported(inv) }
+            let .Ok(view) = try app.inspectRecipe(row.id) else { return unsupported(inv) }
+            if view.conclusive { status = "conclusive" }
+            out.field("preview", view)
+        }
+        out.field_str("status", status)
+        out.end_object()
+        let answer = recipe_result("meta:recipes:describe", out.finish(), inv)
+        if status != "conclusive" { answer.status = 2 }
+        return answer
+    }
+    unsupported(inv)
 }

@@ -4,6 +4,20 @@ Reference tree [48d4e918701ed311fcef13826167c09619fdc4f2](https://github.com/lan
 
 The integrated CLI covers selected global flags, static text help, machine-readable version help, version, completion, static metadata, bounded config views, validation and lint. **0 of 119 static command contracts fully verified.** All groups below remain open, including the full version contract with app aliases and machine output. A route, a help entry or a passing prototype case alone earns no command credit. User plugins, scripts, tooling, tasks and app aliases form an open-ended additional surface.
 
+## Bundled recipe inspection
+
+Linux x64 release on the `c8dd0b42` base, Blood 0.0.26, measured 2,357,688
+executable bytes and 2,388,638 installed bytes with notices (+233,472).
+[Compiled comparisons](test-recipes.py) cover 28 stock JSON and 28 text
+descriptions, all explicitly refused because directory readiness is unknown.
+Six schema and projection controls matched the compiled reference exactly.
+
+The native-only `--preview` inspection matched the separate app inspector
+for 13 conclusive defaults, 14 deferred graphs and one refusal. Explicit
+Node TS observations allow a synthetic preview only. These checks share the
+app implementation. They earn no full description, guide or lifecycle credit.
+No new platform has been verified.
+
 ## What closes a row
 
 Record the candidate commit, reference build and platform. Run both installed executables against equivalent disposable fixtures with private HOME and Lando roots, no inherited credentials and telemetry disabled. Compare exit code, stdout and stderr byte for byte where deterministic. For generated IDs, paths and timing, document each normalization and compare the entire remaining envelope or frame sequence. Exercise failure, cancellation and refusal as well as success. Check file contents, permissions and side effects before and after. Record unsupported inputs and skipped cases alongside results. Keep provider, network and privileged operations confined to test doubles until separately authorized.

@@ -7,7 +7,7 @@ text help, JSON and YAML help for version, typo suggestions, shell completion
 scripts and the internal completion protocol. Selected authored config and bundled metadata commands
 are available below.
 Help includes entries for operations that still have no implementation.
-A known command without a handler exits 2. No provider, app, user plugin or
+A known command without a handler exits 2. No provider, app lifecycle, user plugin or
 Bun fallback is invoked. See the [acceptance ledger](PORTS.md).
 
 ## Build and test
@@ -57,6 +57,11 @@ lock is unchanged.
 ./dist/lando app:config:validate -j
 ./dist/lando recipes -j
 ./dist/lando recipes:describe hugo --json=id,title,description,version
+./dist/lando recipes --preview -j
+./dist/lando recipes:describe hugo --preview -j
+./dist/lando recipes:describe laravel --preview --format=yaml
+./dist/lando recipes:describe node-ts --preview --empty-environment -j
+./dist/lando recipes:describe node-ts --preview --node-version=24 --node-log-level=info -j
 ./dist/lando templates:describe redis -j
 ```
 
@@ -101,6 +106,30 @@ creation and publication remain unavailable. Regeneration requires a trusted
 bootstrapped reference checkout for `python3 recipe_catalog.py CHECKOUT` and
 PyYAML 6 for `python3 template_catalog.py` (review stdout against
 `template_metadata.json`). Normal builds consume only the checked-in data.
+
+### Inspect bundled defaults
+
+`--preview` is a native-only extension for JSON and YAML. The list reports
+all 28 recipes. Each description contains immutable metadata and an inspection
+status. The scope is `bundled-defaults`. The envelope's `ok` means the CLI
+reported the inspection result. Check the outer `result.status` before
+using the service view.
+
+| Status | Description exit | Meaning |
+|---|---:|---|
+| conclusive | 0 | The stock service graph resolves from bundled defaults alone. |
+| preview | 2 | The graph needs additional inputs or uses supplied synthetic Node facts. |
+| refused | 2 | No graph is available. Requirements identify missing observations. |
+
+For Node TS, explicitly assume both variables absent with
+`--empty-environment` or specify a supported Node major or `lts` together
+with a log level (`debug`, `info`, `warn`, `error`). The CLI never looks up
+these observations. A nested `preview.conclusive` describes the service graph
+under the supplied assumptions only. No status establishes project readiness,
+permission to execute or a provider connection. Ordinary descriptions still
+refuse requests for runtime fields. Bare `--json` lists the reference schema.
+
+### Compiled plugin metadata
 
 The SDK dependency has no capabilities. For 15 compiled plugin commands,
 redirected plain `help ID`, `ID --help` and `ID -h` read static documentation.
@@ -148,6 +177,9 @@ It never treats the remainder of that protocol as global flags.
   and refuses partial buffers. The CLI reads only the required roots and
   telemetry setting for this check. An unavailable host observation refuses
   lint. No platform without the name reader gains a fallback.
+- The staged app library has zero capabilities. Configuration checks the
+  standalone manifest and excludes its stdin inspector and Stdio grant.
+  The CLI uses only bundled recipe metadata and service projections.
 - The CLI grants UI Env and Stdio, and discovery and configcli Fs, Env
   and Stdio. The SDK and config parser receive empty grants. Authored views
   and discovery pass captured bytes to the pure config API. Only the

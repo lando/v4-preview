@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
     for file in ["catalog.json", "configure.py", "package.lock", "recipe_catalog.py", "recipe_catalog.json",
                  "template_catalog.py", "template_metadata.json"]:
         shutil.copy(ROOT / file, workspace)
-    for package in ["cli", "support", "ui", "sdk", "discovery", "config"]:
+    for package in ["cli", "support", "ui", "sdk", "discovery", "config", "app"]:
         shutil.copytree(ROOT / package, workspace / package)
 
     fixture = workspace / "fixture"
@@ -27,7 +27,7 @@ pub fn run(args: Vec<str>) -> support.Response {
 ''')
     # Grant only this temporary consumer access to the test handler.
     (workspace / "workspace.blood").write_text(
-        'Workspace { toolchain: "0.0.26", members: ["cli", "support", "ui", "sdk", ".local/discovery", ".local/config", ".local/configcli", "fixture"] }')
+        'Workspace { toolchain: "0.0.26", members: ["cli", "support", "ui", "sdk", ".local/discovery", ".local/config", ".local/configcli", ".local/app", "fixture"] }')
     package = workspace / "cli/package.blood"
     package.write_text(package.read_text().replace(
         "deps: [", 'deps: [Dep { name: "fixture", caps: [] }'))
@@ -44,6 +44,14 @@ pub fn run(args: Vec<str>) -> support.Response {
         if result.returncode == 0 or reason not in result.stderr:
             raise SystemExit(f"Expected staging refusal: {reason!r}")
 
+    app = workspace / ".local/app"
+    if (app / "main.blood").exists() or (app / "package.blood").read_text() != (
+            'Package {\n    name: "app"\n    version: "0.1.0"\n    caps: []\n}\n'):
+        raise SystemExit("App staging must grant no host access")
+    manifest = workspace / "app/package.blood"
+    manifest.write_text(manifest.read_text().replace(".Stdio", ".Env"))
+    reject_stage(b"Review app inspector manifest")
+    shutil.copy(ROOT / "app/package.blood", manifest)
     metadata = workspace / "template_metadata.json"
     changed = json.loads(metadata.read_text())
     changed[0]["template"]["title"] = "Unreviewed"

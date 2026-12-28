@@ -7,4 +7,5 @@ BLOOD_NO_VERDICT_CACHE=1 .local/blood/blood --frozen test --release
 python3 smoke.py "$@"
 python3 test-authored.py "$@"
 python3 test-lint.py "$@"
+python3 test-recipes.py "$@"
 python3 test-routing.py
