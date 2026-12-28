@@ -153,16 +153,19 @@ must never be used to make authorization decisions.
 
 ## Bundled metadata v1
 
-`sdk.register_metadata(1, .CompiledLinuxDefaults, occupied)` returns an opaque
-snapshot. Pass occupied commands and aliases (up to 4,096 strings of 256
-bytes each). It reserves the bundled command names and the global list
-canonical name and alias for inspection. The constructor only reads the
-compiled catalog. It cannot accept a package supplied by the caller. The
-host must independently establish a clean Linux x64 default Lando provider
+`sdk.register_metadata(1, .CompiledOnly, occupied)` returns an opaque
+snapshot of compiled descriptors for platform-independent help and field
+discovery. Pass occupied commands and aliases (up to 4,096 strings of 256
+bytes each). Both compiled scopes reject bundled command collisions. The
+static scope leaves both global list names free. It says nothing about
+which plugins are installed, enabled or usable at runtime.
+
+Only `.CompiledLinuxDefaults` also reserves `global:list` and
+`meta:global:list` and permits the default service projection. The host
+must independently establish a clean Linux x64 default Lando provider
 context, including absence of saved global policy, authored inputs, external
-sources and runtime overrides. Otherwise select the corresponding unavailable
-scope. A matching package name on disk proves nothing. Never expose this
-scope selection to an end user or use discovery as authorization.
+sources and runtime overrides. Other runtime scopes fail registration.
+Never expose scope selection to an end user or use discovery as authorization.
 
 * `list_bundled(snapshot)` and `describe_bundled(snapshot, name)` return copies
   of package metadata. Use exact names such as `@lando/sql`.

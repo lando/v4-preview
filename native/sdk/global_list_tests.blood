@@ -44,3 +44,21 @@ test "canonical and alias queries see the same resolved services" {
     assert json.contains(r#""requiredServices":["traefik-diagnostics"]"#)
     assert json == global_list(snapshot, ["--format=json", "meta:global:list"])?
 }
+
+test "global queries require independently established Linux defaults" {
+    let snapshot = register_metadata(1, .CompiledOnly, ["global:list", "meta:global:list"])?
+    assert command_metadata(snapshot, ["db:export", "--help"])?.contains("db:export")
+    for command in ["global:list", "meta:global:list"] {
+        for source in [MetadataSource.CompiledOnly, MetadataSource.UserInstalled,
+                       MetadataSource.RuntimeOverride, MetadataSource.Unavailable] {
+            let result = try {
+                let data = register_metadata(1, source, [])?
+                global_list(data, [command.clone(), "--json"])?
+            }
+            match result {
+                .Err(e) => assert e == DiscoveryError.Unavailable,
+                .Ok(_) => assert false,
+            }
+        }
+    }
+}

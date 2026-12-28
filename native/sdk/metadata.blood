@@ -1,8 +1,11 @@
 namespace sdk
 
-// The host selects the scope after discovery. An unknown scope is never empty.
+// CompiledOnly describes the build without making runtime availability claims.
 @derive(Copy, Eq, Show)
-pub enum MetadataSource { CompiledLinuxDefaults, UserInstalled, System, App, Authored, SavedPolicy, RuntimeOverride, Mixed, Unavailable }
+pub enum MetadataSource {
+    CompiledOnly, CompiledLinuxDefaults, UserInstalled, System, App, Authored,
+    SavedPolicy, RuntimeOverride, Mixed, Unavailable
+}
 
 @derive(Copy, Eq, Show)
 pub enum DiscoveryError {
@@ -10,6 +13,7 @@ pub enum DiscoveryError {
 }
 
 pub struct Metadata {
+    priv source: MetadataSource
     priv plugins: Vec<Builtin>
 }
 
@@ -17,10 +21,11 @@ pub struct Metadata {
 // supplied by a plugin can introduce an owner into this registry.
 pub fn register_metadata(api: u64, source: MetadataSource, occupied: Vec<str>) -> Metadata fails { DiscoveryError } {
     if api != 1 { fail .UnsupportedApi }
-    if source != .CompiledLinuxDefaults { fail .Unavailable }
+    if source != .CompiledOnly && source != .CompiledLinuxDefaults { fail .Unavailable }
     if occupied.len() > 4096 { fail .UnsupportedRequest }
     for token in occupied { if token.len() > 256 { fail .UnsupportedRequest } }
-    if occupied.contains("global:list") || occupied.contains("meta:global:list") { fail .Conflict }
+    if source == .CompiledLinuxDefaults &&
+        (occupied.contains("global:list") || occupied.contains("meta:global:list")) { fail .Conflict }
     let plugins = builtins()
     let owners: Vec<str> = []
     let ids: Vec<str> = []
@@ -32,7 +37,7 @@ pub fn register_metadata(api: u64, source: MetadataSource, occupied: Vec<str>) -
             ids.push(command.id.clone())
         }
     }
-    Metadata { plugins: move plugins }
+    Metadata { source: source, plugins: move plugins }
 }
 
 pub fn list_bundled(snapshot: Metadata) -> Vec<Builtin> { snapshot.plugins.clone() }

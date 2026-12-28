@@ -77,6 +77,7 @@ priv fn global_format(args: Vec<str>) -> str fails { DiscoveryError } {
 }
 
 pub fn global_list(snapshot: Metadata, args: Vec<str>) -> str fails { DiscoveryError } {
+    if snapshot.source != .CompiledLinuxDefaults { fail .Unavailable }
     let format = global_format(args)?
     let rows = default_globals(snapshot.plugins)?
     if format == "keys" { return r#"["revision","diagnostics","services","retainedPolicies"]"# }

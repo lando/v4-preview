@@ -1,6 +1,6 @@
 namespace sdk
 
-test "metadata requires an exclusive compiled default scope and a free route" {
+test "metadata refuses runtime sources and occupied routes" {
     for source in [MetadataSource.UserInstalled, MetadataSource.System, MetadataSource.App,
                    MetadataSource.Authored, MetadataSource.SavedPolicy, MetadataSource.RuntimeOverride,
                    MetadataSource.Mixed, MetadataSource.Unavailable] {
@@ -11,14 +11,16 @@ test "metadata requires an exclusive compiled default scope and a free route" {
     }
     assert (try register_metadata(2, .CompiledLinuxDefaults, [])).is_err()
     assert (try register_metadata(1, .CompiledLinuxDefaults, ["global:list"])).is_err()
-    match try register_metadata(1, .CompiledLinuxDefaults, ["db:reset"]) {
-        .Err(e) => assert e == DiscoveryError.Conflict,
-        .Ok(_) => assert false,
+    for source in [MetadataSource.CompiledOnly, MetadataSource.CompiledLinuxDefaults] {
+        match try register_metadata(1, source, ["db:reset"]) {
+            .Err(e) => assert e == DiscoveryError.Conflict,
+            .Ok(_) => assert false,
+        }
     }
 }
 
 test "compiled metadata resolves by exact owner and contribution kind" {
-    let snapshot = register_metadata(1, .CompiledLinuxDefaults, ["meta:version"])?
+    let snapshot = register_metadata(1, .CompiledOnly, ["meta:version"])?
     let plugins = list_bundled(snapshot)
     assert plugins.len() == 17
     let commands = 0u64
@@ -47,7 +49,7 @@ test "compiled metadata resolves by exact owner and contribution kind" {
 }
 
 test "help does not accept a command invocation or result selector" {
-    let snapshot = register_metadata(1, .CompiledLinuxDefaults, [])?
+    let snapshot = register_metadata(1, .CompiledOnly, [])?
     let text = command_metadata(snapshot, ["help", "db:reset"])?
     assert text.contains("Destructive.") && text == command_metadata(snapshot, ["db:reset", "--help"])?
     for arg in ["-j", "--yes", "--json=path", "--", "run"] {
