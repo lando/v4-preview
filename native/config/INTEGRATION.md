@@ -7,10 +7,15 @@ A missing root with `inconclusive` set means native coverage or the diagnostic
 budget was exhausted. A truncated report holds at most 64 issues. Never infer
 success from the list of visible issues alone.
 
-The compiled CLI returns 2 for unsupported inputs, including every string at
-the SDK's cron, Git locator, Lando version range, probe URL and deprecation URL
-checks. This includes valid values. The strict build still covers only authored
-YAML and a subset of SDK behavior. It provides no runtime authorization.
+The CLI returns 2 for inconclusive inputs. Eight SDK checks use bounded
+native predicates. Cron supports five fields, named schedules and clock-aligned
+steps. Version ranges cover common npm syntax up to 192 bytes. Git locators
+cover common absolute paths, SCP and URL forms. HTTP probes enforce stricter
+syntax than deprecation links. Cron and locator checks stop at 4,096 bytes.
+Unclassified inputs include unusual npm wildcard combinations, Unicode
+whitespace, internationalized host names and ambiguous URL authorities.
+These checks only classify authored YAML. They neither resolve external
+addresses nor authorize runtime operations.
 The shape-only `validate` function skips assignment and transformation stages.
 The CLI's `validate` command uses `decode`.
 
@@ -20,22 +25,29 @@ builds a second experimental executable only in disposable storage. Counts
 prefixed with `experimental.` characterize cases the strict binary refused.
 Never distribute that executable or substitute its output after a refusal.
 
-## Planned package split
+## Package boundary
 
-The current package grants Fs, Stdio and Env because it includes the CLI.
-The following coordinated migration was tested in a disposable workspace.
+The top-level Blood files form the pure `config` package with `caps: []`.
+`config.Config` holds a document and root ID. The external test package
+`consumer/` exercises the public API with an empty capability grant.
+`configcli/` owns directory acquisition and the standalone command.
+`configcli.directory(root, omit_local)` needs only Fs and returns
+`config.Config`. The entry point `configcli.main` also needs Stdio and Env.
+The pure package has no entry point.
 
-1. Keep the `config` namespace, pinned YAML dependency and all Blood files
-   except `main.blood` in the pure package. Set `caps: []`, remove the entry
-   point and inherit the Blood pin from the workspace.
-2. Move `main.blood` to a sibling `configcli` package with entry
-   `configcli.main`, capabilities `[.Fs, .Stdio, .Env]` and dependency
-   `Dep { name: "config", caps: [] }`. Qualify pure symbols and rename the
-   local variable shadowing `config`. Expose the diagnostic, syntax and
-   unsupported constructors or construct equivalent diagnostics in the CLI.
-3. Migrate filesystem callers of `config.directory` to `configcli.directory`.
-   Discovery can instead supply bytes to the pure API with the same zero-capability
-   dependency. It owns any file acquisition.
-4. Coordinate both workspace member entries, the workspace YAML lock and the
-   standalone check script together. Rebuild both CLI variants and retain a
-   zero-capability consumer test for parse, merge, decode and JSON projection.
+The standalone script stages all three packages in a disposable workspace,
+inherits Blood 0.0.26 from that workspace and uses the frozen YAML lock.
+Run with a populated Blood package cache and the repository Bun dependencies.
+Only the temporary experimental build replaces the staged strict schema.
+
+## Root and discovery consumers
+
+The root workspace stages config, configcli and discovery as siblings in
+`.local/`. The CLI's authored views use the pure config API after their own
+bounded reads and redaction checks. The separate diagnostic fold uses
+`configcli.directory` for directory acquisition. Discovery grants config no
+capabilities and supplies its captured YAML bytes directly.
+
+Keep the CLI's filesystem grant out of the SDK inspection host. Its metadata
+fixture stages the workspace members to exercise the production router, with
+no dependency on their I/O entry points.

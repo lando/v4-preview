@@ -1,0 +1,89 @@
+namespace config
+
+// The SDK checks syntax with strict npm validRange. It does not ask whether
+// the range is satisfiable or whether the running CLI is in range.
+priv fn range_atom(raw: str) -> Decision {
+    if raw.is_empty() { return .Unknown }
+    if raw.starts_with("vv") { return .Unknown }
+    let value = if raw.starts_with("v") { raw[1..raw.len()].clone() } else { raw.clone() }
+    let sections = value.split("+")
+    if sections.len() > 2 || sections.len() == 2 && !version_parts(sections[1]) { return .Unknown }
+    let version = sections[0]
+    let dash = version.find("-") ?? version.len()
+    let fields = version[0..dash].clone().split(".")
+    let wildcard = false
+    let plain = !value.contains("+") && !value.contains("-") && !value.contains("*")
+    for field in fields {
+        if field == "*" || field == "x" || field == "X" {
+            wildcard = true
+            continue
+        }
+        // npm rewrites some apparently malformed comparators and wildcard
+        // combinations. Reject only unambiguous malformed numeric cores.
+        if wildcard { return .Unknown }
+        if !decimal_digits(field) {
+            if plain && identifier_chars(field,"") { return .Reject }
+            return .Unknown
+        }
+        if field.len() > 1 && field.starts_with("0") { return if plain { .Reject } else { .Unknown } }
+        // Expanding a partial comparator can increment a component. Keep
+        // even the incremented value below JavaScript's safe integer limit.
+        if field.len() > 15 { return .Unknown }
+    }
+    if fields.len() > 3 { return if plain { .Reject } else { .Unknown } }
+    if dash < version.len() || sections.len() > 1 {
+        if wildcard || fields.len() != 3 { return .Unknown }
+        if dash < version.len() {
+            for part in version[dash+1..version.len()].clone().split(".") {
+                if !identifier_chars(part,"-") { return .Unknown }
+                if decimal_digits(part) && part.len() > 1 && part.starts_with("0") { return .Reject }
+            }
+        }
+    }
+    .Accept
+}
+
+priv fn range_clause(clause: str) -> Decision {
+    let tokens = Vec.new<str>()
+    for token in clause.split(" ") { if !token.is_empty() { tokens.push(token.clone()) } }
+    if tokens.is_empty() { return .Unknown }
+    if tokens.contains("-") {
+        if tokens.len() != 3 || tokens[1] != "-" { return .Unknown }
+        if range_atom(tokens[0]) != .Accept || range_atom(tokens[2]) != .Accept { return .Unknown }
+        return .Accept
+    }
+    let i: u64 = 0
+    while i < tokens.len() {
+        let token = tokens[i]
+        let offset: u64 = 0
+        for op in [">=","<=","~>",">","<","~","^","="] {
+            if token.starts_with(op) { offset = op.len(); break }
+        }
+        i += 1
+        if offset == token.len() {
+            if i == tokens.len() { return .Unknown }
+            token = tokens[i]
+            offset = 0
+            i += 1
+        }
+        let decision = range_atom(token[offset..token.len()])
+        if decision != .Accept { return decision }
+    }
+    .Accept
+}
+
+fn strict_range(text: str) -> Decision {
+    // Limit work and leave headroom under npm's 256-character version cap.
+    if text.len() > 192 { return .Unknown }
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c >= 127 || c < 32 && (c < 9 || c > 13) { return .Unknown }
+    }
+    let normalized = text.replace("\t"," ").replace("\n"," ").replace("\r"," ")
+    if normalized.trim_view().is_empty() { return .Reject }
+    for clause in normalized.split("||") {
+        let decision = range_clause(clause)
+        if decision != .Accept { return decision }
+    }
+    .Accept
+}

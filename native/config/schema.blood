@@ -322,7 +322,10 @@ priv fn check_object(doc: Document, id: u64, rows: Vec<str>, row: Vec<str>, inde
             visit_shape(doc,child,rows,schema_id(row[i+2]),at,mut report)
         }
     }
-    if report.issues.len() == before { object_checks(doc,id,index,path)? }
+    if !report.truncated && report.issues.len() == before {
+        object_checks(doc,id,index,path)?
+        if row.contains("docsUrl") { removal_version(doc,id,path)? }
+    }
 }
 
 priv fn check_shape(doc: Document, id: u64, rows: Vec<str>, index: u64, path: str, mut report: Diagnostics) fails { Diagnostic } {
@@ -362,10 +365,7 @@ priv fn check_shape(doc: Document, id: u64, rows: Vec<str>, index: u64, path: st
     if tag == "Boolean" && node.kind != .Bool { fail issue(node,path,"Expected boolean","Fix each listed value.") }
     if tag == "Null" && node.kind != .Null { fail issue(node,path,"Expected null","Fix each listed value.") }
     if tag == "Never" { fail issue(node,path,"Expected never","Remove this field.") }
-    if row.contains("inconclusive") {
-        let rule = row[row.len()-2]
-        fail unsupported(node,path,"Native validation cannot conclusively check $rule.")
-    }
+    if tag == "String" && row.len() > 1 && row[1] == "bounded" { return bounded_check(node,path,row[2])? }
     let problem = constraints(row,1,node.text,node.text.len())
     if !problem.is_empty() { fail issue(node,path,problem,"Fix each listed value.") }
 }

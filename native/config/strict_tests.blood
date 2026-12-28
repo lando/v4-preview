@@ -2,9 +2,9 @@ namespace config
 
 test "an unresolved union branch cannot fall through to an unrefined string" {
     let doc = document()
-    let id = parse(mut doc,"a","base","value: unresolved\n")?
+    let id = parse(mut doc,"a","base","value: https://xn--demo.example/\n")?
     let value = pick(doc,id,"value")
-    let rows = "String cron inconclusive\nString\nUnion 0 1".lines()
+    let rows = "String bounded httpUrl\nString\nUnion 0 1".lines()
     let report = Diagnostics {}
     visit_shape(doc,value,rows,2,"value",mut report)
     assert report.inconclusive && report.primary().tag == "Unsupported"
@@ -13,7 +13,7 @@ test "an unresolved union branch cannot fall through to an unrefined string" {
 
 test "strict decode prioritizes unresolved rules over ordinary failures" {
     let doc = document()
-    let root = parse(mut doc,"a","base","name: 9\nlando: '>=4.1 <5'\n")?
+    let root = parse(mut doc,"a","base","name: 9\nlando: '≥4'\n")?
     let .Err(err) = try decode(mut doc,root) else { assert false; return }
     assert err.tag == "Unsupported" && err.path == "lando"
 }
@@ -33,10 +33,22 @@ test "a truncated report cannot certify an unvisited approximate field" {
 test "inspect does not inherit suppression from a reused output report" {
     let doc = document()
     let report = Diagnostics { truncated: true, inconclusive: true }
-    let bad = parse(mut doc,"a","base","lando: 'not a range'")?
+    let bad = parse(mut doc,"a","base","lando: '≥4'")?
     assert inspect(mut doc,bad,mut report).is_none()
     assert report.inconclusive && !report.truncated && report.issues.len() == 1
     let good = parse(mut doc,"b","base","name: demo")?
     assert inspect(mut doc,good,mut report).is_some()
     assert !report.inconclusive && !report.truncated && report.issues.is_empty()
+}
+
+test "a truncated child skips removal ordering on a malformed version" {
+    let content = std.text.Builder.new()
+    content.push_str("tooling:\n  demo:\n    cmd: test\n")
+    for i in 0..64 { content.push_str("    unknown$i: true\n") }
+    content.push_str("    deprecated: {since: '1.0.0', note: old, removeIn: '1'}\n")
+    let doc = document()
+    let root = parse(mut doc,"a","base",content.finish())?
+    let report = Diagnostics {}
+    assert inspect(mut doc,root,mut report).is_none()
+    assert report.truncated && report.inconclusive && report.issues.len() == 64
 }

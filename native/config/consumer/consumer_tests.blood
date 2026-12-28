@@ -1,0 +1,25 @@
+namespace configconsumer
+
+test "a caller with no capabilities can fold supplied bytes and read the winning origin" {
+    let doc = config.document()
+    let base = config.parse(mut doc, "base.yml", "base", "name: original\n")?
+    let local = config.parse(mut doc, "local.yml", "local", "name: demo\n")?
+    let merged = config.merge(mut doc, base, local)?
+    let root = config.decode(mut doc, merged)?
+    let result = config.Config { doc: move doc, root }
+    assert config.json(result.doc, result.root, false) == r#"{"name":"demo"}"#
+    let .Some(id) = result.doc.get(result.root, "name") else { assert false; return }
+    assert result.doc.nodes[id].file == "local.yml"
+    assert result.doc.nodes[id].layer == "local"
+}
+
+test "strict inspection exposes incomplete coverage without returning a decoded tree" {
+    let doc = config.document()
+    let root = config.parse(mut doc, "demo.yml", "canonical", "lando: '1.x.2'\n")?
+    let report = config.Diagnostics {}
+    assert config.inspect(mut doc, root, mut report).is_none()
+    assert report.inconclusive && report.issues.len() == 1
+    assert report.issues[0].tag == "Unsupported" && report.issues[0].path == "lando"
+    let .Err(err) = try config.decode(mut doc, root) else { assert false; return }
+    assert err.tag == "Unsupported" && err.file == "demo.yml"
+}

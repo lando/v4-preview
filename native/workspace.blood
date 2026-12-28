@@ -1,1 +1,1 @@
-Workspace { toolchain: "0.0.26", members: ["cli", "support", "sdk", "platform", "ui", ".local/discovery", ".local/config"] }
+Workspace { toolchain: "0.0.26", members: ["cli", "support", "sdk", "platform", "ui", ".local/discovery", ".local/config", ".local/configcli"] }

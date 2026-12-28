@@ -272,7 +272,7 @@ priv fn scalar_refinement(rule: str, text: str) -> str {
         "containerPath" if !text.starts_with("/") || text.contains("\\") || text.contains("\0") => "Expected an absolute container path",
         "relativeFile" if !relative_file(text) => "Expected a relative file path without parent segments.",
         "bindAddress" if !bind_address(text) => "Expected a whole IPv4 or IPv6 address without brackets or a zone id.",
-        "httpUrl" if !web_url(text) => "Supply an absolute HTTP or HTTPS URL.",
+        "httpUrl" | "docsUrl" if !web_url(text) => "Supply an absolute HTTP or HTTPS URL.",
         "range" if !version_range(text) => "lando must be a valid npm semver range.",
         "semver" if !version(text,true,false) => "Recipe version must be a semver string (e.g. 1.0.0).",
         "semverCore" if !version(text,false,false) => "Version must be a semver string in major.minor.patch form.",

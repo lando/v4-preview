@@ -27,7 +27,7 @@ pub fn run(args: Vec<str>) -> support.Response {
 ''')
     # Grant only this temporary consumer access to the test handler.
     (workspace / "workspace.blood").write_text(
-        'Workspace { toolchain: "0.0.26", members: ["cli", "support", "ui", "sdk", ".local/discovery", ".local/config", "fixture"] }')
+        'Workspace { toolchain: "0.0.26", members: ["cli", "support", "ui", "sdk", ".local/discovery", ".local/config", ".local/configcli", "fixture"] }')
     package = workspace / "cli/package.blood"
     package.write_text(package.read_text().replace(
         "deps: [", 'deps: [Dep { name: "fixture", caps: [] }'))
@@ -58,14 +58,15 @@ pub fn run(args: Vec<str>) -> support.Response {
     extra.write_text("namespace config")
     reject_stage(b"Unexpected config staging entry")
     extra.unlink()
-    staged = workspace / ".local/config/main.blood"
-    staged.unlink()
-    staged.symlink_to(workspace / "config/main.blood")
-    reject_stage(b"Unexpected config staging entry")
-    staged.unlink()
-    subprocess.run(["python3", "configure.py"], cwd=workspace, check=True)
-    if staged.read_bytes() != (workspace / "config/main.blood").read_bytes():
-        raise SystemExit("Config source was not staged verbatim")
+    for member, source in [("config", "config/main.blood"), ("configcli", "config/configcli/main.blood")]:
+        staged = workspace / ".local" / member / "main.blood"
+        staged.unlink()
+        staged.symlink_to(workspace / source)
+        reject_stage(f"Unexpected {member} staging entry".encode())
+        staged.unlink()
+        subprocess.run(["python3", "configure.py"], cwd=workspace, check=True)
+        if staged.read_bytes() != (workspace / source).read_bytes():
+            raise SystemExit(f"{member} source was not staged verbatim")
     if "fixture.run" in (workspace / "cli/routes.blood").read_text():
         raise SystemExit("Unreviewed package registered itself")
     for invalid in ["db:reset", "schedule:run", "start", "version", "meta:completion", "__internal:complete", "experimental:config:fold",

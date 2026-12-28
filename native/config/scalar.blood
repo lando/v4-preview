@@ -1,6 +1,6 @@
 namespace config
 
-fn syntax(node: Node, message: str, remedy: str) -> Diagnostic {
+pub fn syntax(node: Node, message: str, remedy: str) -> Diagnostic {
     diagnostic("LandofileParseError", node, "", message, remedy)
 }
 

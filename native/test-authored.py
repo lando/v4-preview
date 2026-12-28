@@ -41,6 +41,11 @@ def views():
         yield [*command, "get", "name", "--json=key,value"]
 
 
+def schedule(every):
+    job = f"    schedule:\n      - name: report\n        every: '{every}'\n        run: test"
+    return {".lando.yml": CANONICAL.replace("    type: node:22", f"    type: node:22\n{job}")}
+
+
 def cases():
     reordered = {".lando.yml": "tooling:\n  greet: {cmd: echo hello, service: api}\nservices:\n  api: {type: node:22}\nname: sample\n"}
     for fmt in ("text", "json", "yaml"):
@@ -54,6 +59,7 @@ def cases():
         yield "view", LAYERS, args, 0
     for fmt in ("text", "json", "yaml"):
         yield "valid", VALID, ["app:config:validate", "--format", fmt], 0
+    yield "schedule", schedule("0 6 1 1 5"), ["app:config:validate", "--format=json"], 0
     yield "subcommand", {".lando.yml": CANONICAL}, ["app:config", "validate", "--format=json"], 0
     for label, content in [
         ("syntax", "name: [\n"),
@@ -137,6 +143,11 @@ def main():
         error = check(files, ["app:config", "-j", *args])
         if error:
             failures.append(f"unsafe resolved context: {error}")
+    # The public CLI supports fewer diagnostic renderings than the parser.
+    refusals += 1
+    error = check(schedule("99 6 1 1 5"), ["app:config:validate", "--format=json"])
+    if error:
+        failures.append(f"invalid schedule: {error}")
     print(f"Authored refusals {refusals - len(failures)}/{refusals}")
     probes = list(cases())
     if options.baseline:

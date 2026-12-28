@@ -91,15 +91,22 @@ priv fn strings(mut doc: Document, id: u64) -> u64 {
     doc.add(move out)
 }
 
-// Visit only the SDK's env fields, leaving task literals and event payloads intact.
-priv fn command_env(mut doc: Document, id: u64, site: str) -> u64 {
+// Normalize only known command sites, leaving task literals and event payloads intact.
+priv fn command_fields(mut doc: Document, id: u64, site: str) -> u64 {
     if assignment_site(site) { return strings(mut doc,id) }
+    if site == "tooling.*.deprecated" || site == "tooling.*.flags.*.deprecated" || site == "tooling.*.args.*.deprecated" {
+        if doc.get(id,"severity").is_some() { return id }
+        let notice = doc.nodes[id].clone()
+        put_child(mut notice,"severity",atom(mut doc,id,.String,"warn"))
+        return doc.add(move notice)
+    }
     if doc.nodes[id].children.is_empty() { return id }
     let out = doc.nodes[id].clone()
     let changed = false
     for i in 0..out.children.len() {
-        let next = if out.kind == .Object { policy_child(site,out.keys[i]) } else { "$site[]" }
-        let child = command_env(mut doc,out.children[i],next)
+        let next = if site == "tooling.*.flags" || site == "tooling.*.args" { "$site.*" }
+            else if out.kind == .Object { policy_child(site,out.keys[i]) } else { "$site[]" }
+        let child = command_fields(mut doc,out.children[i],next)
         if child != out.children[i] { changed = true; out.children[i] = child }
     }
     if changed { return doc.add(move out) }

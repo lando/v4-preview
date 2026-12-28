@@ -1,0 +1,89 @@
+namespace configcli
+
+priv fn read(path: str, source: config.Node) -> str needs { std.sys.Fs } fails { std.sys.IoError, config.Diagnostic } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close(move fd)?
+    let info = std.sys.Fs.stat_fd(fd)?
+    if info.kind != .File { fail config.unsupported(source, "", "Expected a regular file.") }
+    if info.len > 1048576 {
+        fail config.syntax(source, "Landofile exceeds the maximum input size: ${info.len} bytes > 1048576 bytes",
+            "Split the document or raise the configured maximum input size.")
+    }
+    let bytes = std.bytes.Bytes.new()
+    let n = std.sys.Fs.read_at(fd, 0, 1048577, mut bytes)?
+    if n != info.len { fail config.diagnostic("InputError", source, "", "File length changed.", "Retry with a stable file.") }
+    try { bytes.to_str()? } catch {
+        std.Malformed { .. } => fail config.syntax(source, "Invalid encoding.", "Use UTF-8."),
+    }
+}
+
+// Fold explicitly authored YAML only. No script execution, include acquisition or interpolation.
+pub fn directory(root: str, omit_local: bool) -> config.Config needs { std.sys.Fs } fails { std.sys.IoError, config.Diagnostic } {
+    let files = std.sys.Fs.list(root)?
+    let doc = config.document()
+    let source = config.Node { kind: .Object, file: root.clone(), layer: "", line: 1, column: 1 }
+    let current = doc.add(source.clone())
+    for layer in ["base", "dist", "upstream", "canonical", "local", "user"] {
+        if omit_local && (layer == "local" || layer == "user") { continue }
+        let stem = if layer == "canonical" { ".lando" } else { ".lando.$layer" }
+        let file = "$root/$stem.yml"
+        let ts = "$root/$stem.ts"
+        let yaml_found = false
+        let ts_found = false
+        for entry in files {
+            if entry.name == "$stem.ts" { ts_found = true }
+            if entry.name == "$stem.yml" { yaml_found = true }
+        }
+        source.layer = layer.clone()
+        source.file = file.clone()
+        if ts_found && yaml_found {
+            fail config.diagnostic("LandofileFormConflictError", source, "", "Both $file and $ts are present for the $layer Landofile layer.",
+                "Remove either $file or $ts; each layer accepts exactly one form.")
+        }
+        if ts_found { fail config.unsupported(source, "", "TypeScript authoring requires the TypeScript loader.") }
+        if !yaml_found { continue }
+        let content = read(file, source)?
+        let overlay = config.parse(mut doc, file, layer, content)?
+        current = config.merge(mut doc, current, overlay)?
+    }
+    if current == 0 {
+        fail config.diagnostic("LandofileNotFoundError", source, "", "No eligible Landofile layer found at $root.",
+            "Specify a directory containing a Landofile.")
+    }
+    config.Config { doc: move doc, root: current }
+}
+
+priv fn evaluate(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, config.Diagnostic } {
+    if args.len() < 2 || args.len() > 3 || (args.len() == 3 && args[2] != "--no-local-overrides") ||
+        !(args[0] == "fold" || args[0] == "origins" || args[0] == "diagnose" || args[0] == "validate") {
+        std.sys.Stdio.eprintln("Usage: config fold|origins|validate|diagnose DIRECTORY [--no-local-overrides]")
+        return 2
+    }
+    let cfg = directory(args[1], args.len() == 3)?
+    if args[0] == "diagnose" {
+        let report = config.Diagnostics {}
+        let result = config.inspect(mut cfg.doc, cfg.root, mut report)
+        std.sys.Stdio.write_out("${std.json.encode(report)}\n")?
+        if report.inconclusive { return 2 }
+        return if result.is_some() { 0u8 } else { 1u8 }
+    }
+    cfg.root = if args[0] == "validate" { config.decode(mut cfg.doc, cfg.root)? }
+        else { config.normalize_assignments(mut cfg.doc, cfg.root)? }
+    let result = config.json(cfg.doc, cfg.root, args[0] == "origins")
+    std.sys.Stdio.write_out("$result\n")?
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
+    try { evaluate(std.os.args())? } catch {
+        config.Diagnostic { tag, file, layer, line, column, path, message, remediation } => {
+            let code = if tag == "Unsupported" || tag == "InputError" { 2u8 } else { 1u8 }
+            std.sys.Stdio.eprintln(std.json.encode(config.Diagnostic { tag, file, layer, line, column, path, message, remediation }))
+            code
+        },
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("{\"tag\":\"InputError\",\"message\":\"Check directory and file accessibility.\"}")
+            2u8
+        },
+    }
+}

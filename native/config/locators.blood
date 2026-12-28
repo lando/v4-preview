@@ -1,0 +1,130 @@
+namespace config
+
+// This checks syntax of inert authored strings only. No resolution or I/O.
+// Limit splitting and case conversion before inspecting URL components.
+priv fn ascii_locator(s: str) -> bool {
+    if s.len() > 4096 { return false }
+    for c in s.chars() { if c < 32 || c > 126 { return false } }
+    true
+}
+
+// Special URLs reinterpret numeric final labels as IPv4, and xn-- labels
+// require IDNA. Admit ordinary ASCII DNS names and canonical IP forms only.
+priv fn simple_host(host: str) -> bool {
+    if host.starts_with("[") && host.ends_with("]") && host.contains(":") {
+        return bind_address(host[1..host.len()-1])
+    }
+    if dotted_quad(host) { return true }
+    if !domain_labels(host) { return false }
+    let labels = host.lower().split(".")
+    for label in labels { if label.starts_with("xn--") { return false } }
+    let last = labels[labels.len()-1]
+    !decimal_digits(last) && !last.starts_with("0x")
+}
+
+priv fn simple_authority(s: str) -> Decision {
+    if s.contains("@") { return .Unknown }
+    let end = s.find(":") ?? s.len()
+    if s.starts_with("[") {
+        let close = s.find("]") ?? s.len()
+        if close == s.len() { return .Unknown }
+        end = close+1
+    }
+    if !simple_host(s[0..end]) { return .Unknown }
+    if end == s.len() { return .Accept }
+    if s.byte(end) != ':' { return .Unknown }
+    let port = s[end+1..s.len()]
+    if !decimal_digits(port) || port.len() > 6 { return .Unknown }
+    if (std.num.parse_u64(port) ?? 65536) > 65535 { return .Reject }
+    .Accept
+}
+
+priv fn authority_end(s: str) -> u64 {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '/' || c == '?' || c == '#' { return i }
+    }
+    s.len()
+}
+
+// Probe inputs additionally require the literal separator, no third slash,
+// no backslash and no whitespace. docsUrl instead uses the URL constructor.
+fn strict_http(text: str, probe: bool) -> Decision {
+    if !ascii_locator(text) { return .Unknown }
+    if probe && (text.contains(" ") || text.contains("\\")) { return .Reject }
+    let s = text.trim()
+    let lower = s.lower()
+    if !lower.starts_with("http:") && !lower.starts_with("https:") { return .Reject }
+    let start: u64 = if lower.starts_with("https:") { 8 } else { 7 }
+    if !lower.starts_with("http://") && !lower.starts_with("https://") ||
+        s.len() <= start || s.byte(start) == '/' || s.contains("\\") {
+        return if probe { Decision.Reject } else { Decision.Unknown }
+    }
+    let tail = s[start..s.len()]
+    simple_authority(tail[0..authority_end(tail)])
+}
+
+priv fn git_scheme(s: str) -> bool {
+    match s {
+        "http" | "https" | "ssh" | "git" | "git+ssh" | "ssh+git" | "file" => true,
+        _ => false,
+    }
+}
+
+priv fn local_git(path: str) -> Decision {
+    if path.contains(":") && path.contains("@") { return .Reject }
+    .Accept
+}
+
+priv fn git_url(scheme: str, tail: str) -> Decision {
+    if !git_scheme(scheme) { return .Reject }
+    if tail.contains("?") || tail.contains("#") {
+        // WHATWG reports empty search and fragment suffixes as absent.
+        if tail.ends_with("?") || tail.ends_with("#") { return .Unknown }
+        return .Reject
+    }
+    if tail.contains("\\") { return .Unknown }
+    if scheme == "file" {
+        if !tail.starts_with("/") || tail.starts_with("//") || tail.contains("%") ||
+            tail.contains(":") || tail.contains("@") { return .Unknown }
+        return .Accept
+    }
+    let authority = tail[0..authority_end(tail)].clone()
+    let parts = authority.split("@")
+    if parts.len() > 2 { return .Unknown }
+    if parts.len() == 2 {
+        if scheme == "http" || scheme == "https" { return .Reject }
+        let user = parts[0]
+        if user.lower().contains("%3a") { return .Reject }
+        if user.contains(":") && !user.ends_with(":") { return .Reject }
+        if !identifier_chars(user,"._~-") { return .Unknown }
+    }
+    simple_authority(parts[parts.len()-1])
+}
+
+fn strict_git(s: str) -> Decision {
+    if !ascii_locator(s) { return .Unknown }
+    if s.is_empty() || s.trim_view() != s || s.starts_with("//") { return .Reject }
+    if s.starts_with("/\\") || s.starts_with("\\") { return .Unknown }
+    if s.starts_with("/") { return local_git(s) }
+    let colon = s.find(":") ?? s.len()
+    if colon == s.len() { return .Reject }
+    let prefix = s[0..colon].clone()
+    let tail = s[colon+1..s.len()]
+    if colon > 0 && letter(s.byte(0)) && identifier_chars(prefix,"+.-") {
+        if tail.starts_with("//") { return git_url(prefix.lower(),tail[2..tail.len()]) }
+        if tail.starts_with(":") { return .Reject }
+        if colon == 1 {
+            if tail.starts_with("/") || tail.starts_with("\\") { return local_git(tail) }
+            return .Reject
+        }
+    }
+    // Simple SCP-style [user@]host:path only. Leave bracketed hosts and
+    // ambiguous path/user boundaries to the complete SDK grammar.
+    let parts = prefix.split("@")
+    if parts.len() > 2 || (parts.len() == 2 && !identifier_chars(parts[0],"._~-")) { return .Unknown }
+    let host = parts[parts.len()-1]
+    if !domain_labels(host) || tail.contains("@") { return .Unknown }
+    if git_scheme(host.lower()) || tail.contains("?") || tail.contains("#") || tail.contains(":") { return .Reject }
+    .Accept
+}

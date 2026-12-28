@@ -11,6 +11,7 @@ Package {
         Dep { name: "support", caps: [] }
         Dep { name: "ui", caps: [.Env, .Stdio] }
         Dep { name: "discovery", caps: [.Fs, .Env, .Stdio] }
-        Dep { name: "config", caps: [.Fs, .Env, .Stdio] }
+        Dep { name: "config", caps: [] }
+        Dep { name: "configcli", caps: [.Fs, .Env, .Stdio] }
     ]
 }

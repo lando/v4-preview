@@ -1,49 +1,130 @@
-// Inert authored strings. "valid" describes the SDK result, independent of
-// whether native strict decoding can conclusively handle that input.
-function service(field: string, body: string, valid: boolean) {
-  return { content: `services:\n  app:\n    ${body}\n`, path: `services.app.${field}`, valid };
+// All strings pass through the SDK's actual YAML parser and layer decoder.
+// No URL, path or Git locator is resolved.
+import { cronCases } from "./cron-cases.ts";
+import { rangeCases } from "./range-cases.ts";
+
+type Decision = "accept" | "reject" | "unknown";
+type Case = [string, Decision];
+
+const gitCases: Case[] = [
+  ["example.test:", "accept"],
+  ["git@example.test:", "accept"],
+  ["ssh://example.test", "accept"],
+  ["git://example.test", "accept"],
+  ["git://example.test/", "accept"],
+  ["ssh://example.test/%", "accept"],
+  ["git://example.test/%ZZ", "accept"],
+  ["file:///srv/%ZZ", "unknown"],
+  ["ssh://@example.test/repo", "unknown"],
+  ["@example.test:repo", "unknown"],
+  ["ssh://example.test:/repo", "unknown"],
+  ["ssh://example.test:", "unknown"],
+  ["example.test:repo:", "reject"],
+  ["example.test:repo?", "reject"],
+  ["example.test:repo#ref", "reject"],
+  ["example.test:dir/@tag", "unknown"],
+  ["ssh://example.test/repo?", "unknown"],
+  ["git://example.test/repo#", "unknown"],
+  ["git://example.test/a:b", "accept"],
+  ["ssh://example.test/a%2Fb", "accept"],
+  ["ssh://example.test/%GG", "accept"],
+  ["https://example.test/%", "accept"],
+  ["git://example.test?branch", "reject"],
+  ["git://example.test/#ref", "reject"],
+  ["git://example.test/%2F", "accept"],
+  ["https://example.test/repo", "accept"],
+  ["https://example.test/repo?x=y", "reject"],
+  ["https://synthetic@example.test/repo", "reject"],
+  ["https://@example.test/repo", "reject"],
+  ["ssh://synthetic@example.test/repo", "accept"],
+  ["ssh://synthetic:dummy@example.test/repo", "reject"],
+  ["ssh://example.test:22/repo", "accept"],
+  ["ssh://example.test/repo#branch", "reject"],
+  ["git://example.test/repo", "accept"],
+  ["git+ssh://example.test/repo", "accept"],
+  ["file:///srv/demo", "accept"],
+  ["file:///srv/demo%20app", "unknown"],
+  ["ftp://example.test/repo", "reject"],
+  ["example.test:repo", "accept"],
+  ["synthetic@example.test:path/repo", "accept"],
+  ["https:example.test/repo", "reject"],
+  ["[::1]:repo", "unknown"],
+  ["/srv/repo", "accept"],
+  ["/srv/my repo", "accept"],
+  ["/srv/repo#suffix", "accept"],
+  ["C:/repo", "accept"],
+  ["C:repo", "reject"],
+  ["C:\\repo", "accept"],
+  ["\\\\server\\share", "unknown"],
+  ["//host/repo", "reject"],
+  ["../repo", "reject"],
+  [" /srv/repo", "reject"],
+  ["/srv/日本語", "unknown"],
+  ["https://xn--demo.example/repo", "unknown"],
+];
+const urlCases: Case[] = [
+  ["https://example.test/ready", "accept"],
+  ["https://example.test:65536/ready", "reject"],
+  ["https://example.test:65535/ready", "accept"],
+  ["http://127.0.0.1:3000/", "accept"],
+  ["HTTP://localhost:0/health?check=1#ready", "accept"],
+  ["https://[::1]/ready", "accept"],
+  ["https://[2001:db8::1]:443/ready", "accept"],
+  ["http://example.test/docs", "accept"],
+  ["file:///tmp/docs", "reject"],
+  ["not-an-http-url", "reject"],
+  ["https://example.123/", "unknown"],
+  ["http://127.1/", "unknown"],
+  ["http://0x7f000001/", "unknown"],
+  ["https://xn--invalid-.test/", "unknown"],
+  ["https://例子.test/", "unknown"],
+  ["https://[::bogus]/", "unknown"],
+  ["https://example.test:/", "unknown"],
+  ["https://%65xample.test/", "unknown"],
+];
+const probeCases: Case[] = [
+  ...urlCases,
+  ["https:example.test", "reject"],
+  ["http:///example.test", "reject"],
+  ["https://example.test/a b", "reject"],
+];
+const docsCases: Case[] = [
+  ...urlCases,
+  ["https:example.test", "unknown"],
+  ["http:///example.test", "unknown"],
+  ["https://example.test/a b", "accept"],
+];
+
+function service(path: string, body: string, decision: Decision) {
+  return { content: `services:\n  app:\n    ${body}\n`, path: `services.app.${path}`, decision };
 }
 
-function cron(every: string, valid: boolean) {
-  return service("schedule[0].every", `schedule: [{name: demo, every: '${every}', run: test}]`, valid);
-}
-
-function git(locator: string, valid: boolean) {
-  return service(
-    "build.artifact.sources[0].git",
-    `build: {artifact: {run: test, sources: [{git: '${locator}', path: /srv/app}]}}`,
-    valid,
-  );
-}
-
-function probe(url: string, valid: boolean) {
-  return service("healthcheck.url", `healthcheck: {kind: http, url: '${url}'}`, valid);
-}
-
-function docs(url: string, valid: boolean) {
-  return {
-    content: `tooling:\n  demo:\n    cmd: test\n    deprecated: {since: '1.0.0', note: old, docsUrl: '${url}'}\n`,
+export const strictCases = [
+  ...rangeCases.map(([value, decision]) => ({
+    content: `lando: ${JSON.stringify(value)}\n`,
+    path: "lando",
+    decision,
+  })),
+  ...cronCases.map(([value, decision]) =>
+    service(
+      "schedule[0].every",
+      `schedule: [{name: demo, every: ${JSON.stringify(value)}, run: test}]`,
+      decision,
+    ),
+  ),
+  ...gitCases.map(([value, decision]) =>
+    service(
+      "build.artifact.sources[0].git",
+      `build: {artifact: {run: test, sources: [{git: ${JSON.stringify(value)}, path: /srv/app}]}}`,
+      decision,
+    ),
+  ),
+  ...probeCases.map(([value, decision]) =>
+    service("healthcheck.url", `healthcheck: {kind: http, url: ${JSON.stringify(value)}}`, decision),
+  ),
+  ...docsCases.map(([value, decision]) => ({
+    content: `tooling:\n  demo:\n    cmd: test\n    deprecated: {since: '1.0.0', note: old, docsUrl: ${JSON.stringify(value)}}\n`,
     path: "tooling.demo.deprecated.docsUrl",
-    valid,
-  };
-}
-
-export const strictCases: { content: string; valid: boolean; path: string }[] = [
-  cron("*/15 * * * *", true),
-  cron("99 * * * *", false),
-  cron("a b c d e", false),
-  cron("0 9 * * MON-FRI", true),
-  git("https://example.test/repo", true),
-  git("https://example.test/repo?x=y", false),
-  git("https://synthetic@example.test/repo", false),
-  git("ssh://synthetic@example.test/repo", true),
-  git("ssh://synthetic:dummy@example.test/repo", false),
-  git("/srv/repo", true),
-  git("../repo", false),
-  probe("https://example.test/ready", true),
-  probe("https://example.test:65536/ready", false),
-  docs("http://example.test/docs", true),
-  docs("file:///tmp/docs", false),
-  { content: "lando: '>=4.1 <5'\n", path: "lando", valid: true },
-  { content: "lando: 'not a range'\n", path: "lando", valid: false },
+    decision,
+  })),
 ];

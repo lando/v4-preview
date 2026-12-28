@@ -12,7 +12,7 @@ from pathlib import Path
 from toolchain import HERE, build, check_version, compiler, host, verify
 
 # Sole LockedDep: anomalyco/blood 5e39bf1df33b6f948a10ad29dc8060682bf0233d, pkg/yaml.
-CONFIG_SHA256 = "bb766a0da91e51dd932942bb2a910be21962a6c76dd5134e30e85707dc82bb6d"
+CONFIG_SHA256 = "2484c385a694b82ab534c31e3704b931111aaef499db98f290f64b6cb37a6e9c"
 LOCK_SHA256 = "edbb289a17b683818d7d1a02a7dfe43f0d701024471cefd50783e3323d1e668b"
 COMPLETION = b"lando-completion 1 none\nstart\tStart the current Lando app.\n"
 STAMP = "4.0.0-dev+native"
@@ -41,7 +41,7 @@ def prepare(root, *, revision=None):
     )
     # configure.py writes host newlines to generated CLI and staged members.
     files = [workspace / "cli" / f"{name}.blood" for name in ("catalog", "routes", "stamp")]
-    for member in ("config", "discovery"):
+    for member in ("config", "configcli", "discovery"):
         files.extend((workspace / ".local" / member).glob("*.blood"))
     for generated in files:
         generated.write_bytes(generated.read_bytes().replace(b"\r\n", b"\n"))

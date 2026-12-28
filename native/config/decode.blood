@@ -210,7 +210,7 @@ pub fn inspect(mut doc: Document, authored: u64, mut report: Diagnostics) -> Opt
         let field = out.keys[i]
         let id = out.children[i]
         if field == "tooling" || field == "toolingDefaults" || field == "events" {
-            id = command_env(mut doc,id,field)
+            id = command_fields(mut doc,id,field)
             out.children[i] = id
         }
         if field != "services" && field != "tooling" && field != "networks" && field != "serviceDefaults" { continue }

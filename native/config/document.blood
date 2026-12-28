@@ -53,7 +53,7 @@ pub struct Diagnostic {
     pub remediation: str,
 }
 
-priv fn diagnostic(tag: str, node: Node, path: str, message: str, remedy: str) -> Diagnostic {
+pub fn diagnostic(tag: str, node: Node, path: str, message: str, remedy: str) -> Diagnostic {
     Diagnostic {
         tag: tag.clone(), file: node.file.clone(), layer: node.layer.clone(),
         line: node.line, column: node.column, path: path.clone(),
@@ -65,7 +65,7 @@ fn issue(node: Node, path: str, message: str, remedy: str) -> Diagnostic {
     diagnostic("LandofileValidationError", node, path, message, remedy)
 }
 
-fn unsupported(node: Node, path: str, message: str) -> Diagnostic {
+pub fn unsupported(node: Node, path: str, message: str) -> Diagnostic {
     diagnostic("Unsupported", node, path, message, "Use the TypeScript implementation for this feature.")
 }
 

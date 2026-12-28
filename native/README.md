@@ -40,7 +40,7 @@ binary smoke test and a second build with a disposable command package. This
 checks registration refusals, aliases, original argv, internal protocol routing
 and exit status. For the [platform build driver](platform/README.md), run
 `python3 native/configure.py` from the repository root before the frozen build
-to generate the CLI stamp, catalog, router and config member. For existing
+to generate the CLI stamp, catalog, router and staged members. For existing
 0.0.26 installs run `python3 configure.py && .local/blood/blood pkg fetch`
 from this directory once to populate the YAML cache. Verify that the tracked
 lock is unchanged.
@@ -148,18 +148,17 @@ It never treats the remainder of that protocol as global flags.
   and refuses partial buffers. The CLI reads only the required roots and
   telemetry setting for this check. An unavailable host observation refuses
   lint. No platform without the name reader gains a fallback.
-- The CLI grants UI Env and Stdio, and discovery and config Fs, Env and
-  Stdio. Blood requires each dependency's declared set including the standalone
-  config entry's Env and Stdio. The fold adapter uses only Fs. Blood refuses
-  a second toolchain pin in a workspace member. Configuration stages the
-  packages as siblings in `.local/config` and `.local/discovery` so the
-  declared `../config` dependency resolves. Only the redundant config pin
-  is removed after checking the pin and matching YAML lock. The product
-  builds `lando.main`. Discovery's standalone test entry stays unreachable.
-  If a file was retired upstream, inspect and move the old generated directory
-  aside before rebuilding. Staging refuses unknown entries and symlinks.
-  SDK and platform remain workspace members outside the CLI dependency graph.
-  The SDK shipping allowlist is empty. No process, network or FFI grant.
+- The CLI grants UI Env and Stdio, and discovery and configcli Fs, Env
+  and Stdio. The SDK and config parser receive empty grants. Authored views
+  and discovery pass captured bytes to the pure config API. Only the
+  diagnostic fold delegates directory acquisition to configcli.
+  Configuration stages `.local/config`, `.local/configcli` and
+  `.local/discovery` as siblings so the declared `../config` dependency
+  resolves. The workspace supplies the Blood pin after checking the
+  standalone config pin and matching YAML lock. The product builds
+  `lando.main`. Standalone test entries stay unreachable. If a file was
+  retired upstream, inspect and move the old generated directory aside before
+  rebuilding. Staging refuses unknown entries and symlinks.
 - Integration reviews changes to the tracked workspace, package manifests
   and lock. Wiring a handler requires both an explicit CLI dependency with
   minimum capabilities and an owner in `configure.py`'s empty `write_routes`

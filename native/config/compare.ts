@@ -1,6 +1,6 @@
 // Development oracle only. Compare entire authored trees, including array order and scalar types.
 import { deepStrictEqual, equal } from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { Effect, Schema } from "effect";
@@ -76,6 +76,10 @@ const transforms = [
   "build: {args: []}",
 ].map(serviceInput);
 transforms.push(
+  "tooling: {demo: {cmd: test, deprecated: {since: '1.0.0', note: old, severity: info, removeIn: '2.0.0'}}}",
+  "tooling: {demo: {cmd: test, deprecated: {since: '2.0.0', note: old, removeIn: '1.0.0'}}}",
+  "tooling: {demo: {cmd: test, flags: {x: {deprecated: {since: '1.0.0', note: old}}}, args: {y: {deprecated: {since: '1.0.0', note: old}}}}}",
+
   "toolingDefaults:\n  env: []\n",
   "toolingDefaults:\n  env: {FLAG: false, COUNT: 2}\n",
   "tooling:\n  demo:\n    cmds: [{cmd: test, env: {NUMBER: 3}}]\n    env: {FLAG: true}\n",
@@ -93,11 +97,11 @@ function characterize(dir: string, group: string, sdkValid: boolean) {
 
 function compareStrict(dir: string) {
   const file = join(dir, ".lando.yml");
-  for (const { content, valid, path } of strictCases) {
+  for (const { content, decision, path } of strictCases) {
     writeFileSync(file, content);
     const input = Effect.runSync(parseLandofile({ file, content, cwd: dir }));
     const result = Effect.runSyncExit(decodeLandofileLayer(file, input));
-    equal(result._tag === "Success", valid, path);
+    if (decision !== "unknown") equal(result._tag === "Success", decision === "accept", content);
     if (result._tag === "Failure") {
       const reason = result.cause.reasons[0];
       if (reason?._tag !== "Fail" || reason.error._tag !== "LandofileValidationError") throw Error(path);
@@ -107,14 +111,27 @@ function compareStrict(dir: string) {
       );
     }
     const strict = invoke("validate", dir);
-    equal(strict.code, 2, path);
-    equal(strict.data.tag, "Unsupported", path);
-    equal(strict.data.path, path);
+    const expected = decision === "accept" ? 0 : decision === "reject" ? 1 : 2;
+    equal(strict.code, expected, content);
+    if (result._tag === "Success" && expected === 0) {
+      deepStrictEqual(strict.data, result.value, content);
+    } else {
+      equal(strict.data.tag, expected === 2 ? "Unsupported" : "LandofileValidationError", content);
+      equal(strict.data.path, path, content);
+    }
     const report = invoke("diagnose", dir);
-    equal(report.code, 2, path);
-    equal(report.data.inconclusive, true, path);
-    equal(report.data.truncated, false, path);
-    count(valid ? "strictValidRefused" : "strictInvalidRefused");
+    equal(report.code, expected, content);
+    equal(report.data.inconclusive, expected === 2, content);
+    equal(report.data.truncated, false, content);
+    count(
+      expected === 2
+        ? result._tag === "Success"
+          ? "strictValidRefused"
+          : "strictInvalidRefused"
+        : expected === 0
+          ? "strictAccepted"
+          : "strictRejected",
+    );
   }
 }
 
@@ -163,6 +180,32 @@ function compareControls(dir: string) {
   }
 }
 
+// These failures happen before parse/merge, in the capability-bearing package.
+function checkAcquisition(dir: string) {
+  mkdirSync(dir);
+  const file = join(dir, ".lando.yml");
+  const missing = invoke("validate", dir);
+  equal(missing.code, 1);
+  equal(missing.data.tag, "LandofileNotFoundError");
+  writeFileSync(file, new Uint8Array(1048577));
+  const oversized = invoke("validate", dir);
+  equal(oversized.code, 1);
+  equal(oversized.data.tag, "LandofileParseError");
+  equal(oversized.data.message, "Landofile exceeds the maximum input size: 1048577 bytes > 1048576 bytes");
+  equal(oversized.data.remediation, "Split the document or raise the configured maximum input size.");
+  writeFileSync(file, new Uint8Array([0xff]));
+  const encoding = invoke("validate", dir);
+  equal(encoding.code, 1);
+  equal(encoding.data.tag, "LandofileParseError");
+  equal(encoding.data.message, "Invalid encoding.");
+  unlinkSync(file);
+  writeFileSync(join(dir, "target.yml"), "name: demo\n");
+  symlinkSync("target.yml", file);
+  const symlink = invoke("validate", dir);
+  equal(symlink.code, 2);
+  equal(symlink.data.tag, "InputError");
+}
+
 function compareDiagnostics(dir: string) {
   const file = join(dir, ".lando.yml");
   const content = `name: 9
@@ -201,6 +244,7 @@ services:
 
 const scratch = mkdtempSync(join(tmpdir(), "lando-config-"));
 try {
+  checkAcquisition(join(scratch, "acquisition"));
   compareControls(join(scratch, "controls"));
   compareDiagnostics(join(scratch, "controls"));
   compareStrict(join(scratch, "controls"));
@@ -340,6 +384,9 @@ try {
 }
 console.log(dirs.size, totals);
 equal((totals["strict.fixtureDecoded"] ?? 0) > 0 && (totals["strict.fixtureRejected"] ?? 0) > 0, true);
+// The tracked fixture corpus must stay conclusive. Dedicated controls above
+// separately exercise the unsupported boundaries.
+equal((totals["strict.fixtureDecoded"] ?? 0) + (totals["strict.fixtureRejected"] ?? 0), totals.equal);
 if (
   totals.diagnosticMismatch ||
   totals.decodedMismatch ||

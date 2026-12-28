@@ -1,0 +1,5 @@
+Package {
+    name: "configconsumer"
+    caps: []
+    deps: [Dep { name: "config", caps: [] }]
+}

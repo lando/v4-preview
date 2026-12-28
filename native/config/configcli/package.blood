@@ -1,0 +1,6 @@
+Package {
+    name: "configcli"
+    entry: "configcli.main"
+    caps: [.Fs, .Stdio, .Env]
+    deps: [Dep { name: "config", caps: [] }]
+}

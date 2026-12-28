@@ -1,0 +1,75 @@
+namespace config
+
+// Effect Cron accepts unsigned decimal components including leading zeros.
+// No value or step in the five authored fields can exceed 59.
+priv fn cron_number(raw: str) -> Option<u64> {
+    if raw.is_empty() { return .None }
+    let n: u64 = 0
+    for i in 0..raw.len() {
+        let c = raw.byte(i)
+        if !digit(c) { return .None }
+        n = 10*n + (c - '0').to_u64()
+        if n > 59 { return .None }
+    }
+    .Some(n)
+}
+
+priv fn cron_value(raw: str, field: u64) -> Option<u64> {
+    if raw.len() == 3 && (field == 3 || field == 4) {
+        let names = if field == 3 { "jan feb mar apr may jun jul aug sep oct nov dec" }
+            else { "sun mon tue wed thu fri sat" }
+        let i = names.split(" ").index_of(raw.lower()) ?? 12
+        if i < 12 {
+            return if field == 3 { .Some(i+1) } else { .Some(i) }
+        }
+    }
+    cron_number(raw)
+}
+
+// Validate lists without expanding the sets. Sunday's alias 7 is normalized
+// only after range validation in Effect, so 7-0 is a descending range.
+priv fn cron_field(text: str, field: u64) -> bool {
+    let min: u64 = if field == 2 || field == 3 { 1 } else { 0 }
+    let max: u64 = match field { 0 => 59, 1 => 23, 2 => 31, 3 => 12, _ => 7 }
+    for part in text.split(",") {
+        let slash = part.find("/") ?? part.len()
+        if slash < part.len() {
+            let .Some(step) = cron_number(part[slash+1..part.len()]) else { return false }
+            if step == 0 || step > max { return false }
+        }
+        let raw = part[0..slash]
+        if raw == "*" { continue }
+        let dash = raw.find("-") ?? raw.len()
+        let .Some(left) = cron_value(raw[0..dash],field) else { return false }
+        if left < min || left > max { return false }
+        if dash < raw.len() {
+            let .Some(right) = cron_value(raw[dash+1..raw.len()],field) else { return false }
+            if right < left || right > max { return false }
+        }
+    }
+    true
+}
+
+fn strict_cron(text: str) -> Decision {
+    if text.len() > 4096 { return .Unknown }
+    for c in text.chars() {
+        if c < 32 || c >= 127 && c <= 159 || c == 8232 || c == 8233 { return .Reject }
+        // Avoid assuming that Blood and JavaScript agree on Unicode whitespace.
+        if c > 127 && c != 181 && c != 956 { return .Unknown }
+    }
+    let s = text.trim()
+    if s.starts_with("@every ") {
+        return if clock_step(s[7..s.len()].trim()) { .Accept } else { .Reject }
+    }
+    match s {
+        "@hourly" | "@daily" | "@weekly" | "@monthly" | "@yearly" | "@annually" | "@midnight" => return .Accept,
+        _ => {},
+    }
+    let field: u64 = 0
+    for part in s.split(" ") {
+        if part.is_empty() { continue }
+        if field >= 5 || !cron_field(part,field) { return .Reject }
+        field += 1
+    }
+    if field == 5 { .Accept } else { .Reject }
+}

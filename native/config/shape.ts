@@ -64,7 +64,7 @@ function project(ast: AST.AST, site = ""): number {
         partialChecks.add(check);
       }
       if (message.startsWith("Supply an absolute HTTP") || message.startsWith("docsUrl must")) {
-        rules.push("httpUrl");
+        rules.push(message.startsWith("docsUrl must") ? "docsUrl" : "httpUrl");
         partialChecks.add(check);
       }
       if (
@@ -152,7 +152,18 @@ function project(ast: AST.AST, site = ""): number {
   // Mark the entire scalar even when several SDK checks share one predicate.
   if (ast.checks?.some((check) => partialChecks.has(check))) {
     if (ast._tag !== "String") throw Error("Unsupported approximate check site");
-    if (!Bun.argv.includes("--experimental-characterization")) rules.push("inconclusive");
+    // A bounded handler owns the whole scalar. Fail generation on an
+    // additional predicate until that handler accounts for it too.
+    const bounded = new Map([
+      ["range", "range"],
+      ["cron", "cron"],
+      ["httpUrl", "httpUrl"],
+      ["docsUrl", "docsUrl"],
+      ["minLength 1 gitLocator", "gitLocator"],
+    ]);
+    const rule = bounded.get(rules.join(" "));
+    if (!rule) throw Error(`Unreviewed bounded predicates at ${site}`);
+    if (!Bun.argv.includes("--experimental-characterization")) return intern("String", "bounded", rule);
   }
   switch (ast._tag) {
     case "Declaration":
@@ -206,7 +217,7 @@ function project(ast: AST.AST, site = ""): number {
 const root = project(AST.toEncoded(LandofileShape.ast));
 if (Bun.argv.includes("--audit"))
   console.error(
-    `${omittedChecks.size} of ${checks.size} distinct AST checks omitted, ${partialChecks.size} approximated, excluding declaration callbacks and transforms`,
+    `${omittedChecks.size} of ${checks.size} distinct AST checks omitted, ${partialChecks.size} bounded, excluding declaration callbacks and transforms`,
   );
 if (partialChecks.size !== 8) throw Error("Review changed approximate check coverage");
 if (omittedChecks.size > 0) throw Error("Unmapped SDK checks in the encoded Landofile shape");

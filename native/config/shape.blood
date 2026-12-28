@@ -7,7 +7,7 @@ priv fn isEnvironmentBudget(index: u64) -> bool { index == 68 }
 
 priv fn landofile_shape() -> str {
     r#"String nonblank
-String range inconclusive
+String bounded range
 String recipe
 String semver
 Literal bundled
@@ -91,7 +91,7 @@ String assignment
 Array 81 -
 Union 21 82
 String user
-String minLength 1 gitLocator inconclusive
+String bounded gitLocator
 String maxLength 256 imagePath
 Object req git 85 opt ref 8 req path 86
 Array 87 87
@@ -130,7 +130,7 @@ Array 119 -
 Literal trigger
 Union 13 121
 String minLength 1 extension
-String cron inconclusive
+String bounded cron
 Array 11 8
 Union 8 125
 Literal skip
@@ -302,7 +302,7 @@ Union 238 76
 Literal command
 Literal none
 Union 293 260 204 294
-String httpUrl inconclusive
+String bounded httpUrl
 Number min 0
 Number gt 0
 Object opt target 292 opt user 84 opt kind 295 opt command 71 opt url 296 opt port 111 opt intervalSeconds 297 opt timeoutSeconds 298 opt retries 98 opt startPeriodSeconds 297 opt startIntervalSeconds 297 opt test 71 opt disable 26 opt interval 11 opt timeout 11 opt start_period 11 opt start_interval 11
@@ -352,46 +352,47 @@ Literal info
 Literal warn
 Literal error
 Union 342 343 344
-Object req since 341 opt removeIn 341 opt severity 345 opt replacement 11 req note 11 opt docsUrl 296 opt ticket 11
-Object opt alias 11 opt choices 20 opt boolean 13 opt required 13 opt sensitive 263 opt description 11 opt default 14 opt prompt 340 opt deprecated 346
-Object dict 11 347
-Object opt choices 20 opt order 184 opt sensitive 263 opt description 11 opt required 13 opt default 14 opt prompt 340 opt deprecated 346
-Object dict 11 349
+String bounded docsUrl
+Object req since 341 opt removeIn 341 opt severity 345 opt replacement 11 req note 11 opt docsUrl 346 opt ticket 11
+Object opt alias 11 opt choices 20 opt boolean 13 opt required 13 opt sensitive 263 opt description 11 opt default 14 opt prompt 340 opt deprecated 347
+Object dict 11 348
+Object opt choices 20 opt order 184 opt sensitive 263 opt description 11 opt required 13 opt default 14 opt prompt 340 opt deprecated 347
+Object dict 11 350
 Object req sh 11 opt service 11 opt env 138 opt sensitive 263
-Union 14 351
-Object dict 11 352
-Object opt user 11 opt disabled 13 opt service 11 opt description 11 opt summary 11 opt cmd 71 opt cmds 339 opt flags 348 opt args 350 opt arguments 104 opt wrapper 13 opt destructive 13 opt dir 11 opt whenStopped 336 opt env 138 opt vars 353 opt deprecated 346
+Union 14 352
+Object dict 11 353
+Object opt user 11 opt disabled 13 opt service 11 opt description 11 opt summary 11 opt cmd 71 opt cmds 339 opt flags 349 opt args 351 opt arguments 104 opt wrapper 13 opt destructive 13 opt dir 11 opt whenStopped 336 opt env 138 opt vars 354 opt deprecated 347
 String minLength 1 command
-Union 104 355
-Union 354 356
-Object dict 11 357
+Union 104 356
+Union 355 357
+Object dict 11 358
 Union 11 13
-Object req cmd 11 opt task 207 opt lando 207 opt defer 207 opt for 207 opt service 11 opt dir 11 opt env 138 opt user 11 opt ephemeral 13 opt ignoreError 13 opt if 359 opt silent 13
+Object req cmd 11 opt task 207 opt lando 207 opt defer 207 opt for 207 opt service 11 opt dir 11 opt env 138 opt user 11 opt ephemeral 13 opt ignoreError 13 opt if 360 opt silent 13
 Object opt yes 13
-Object opt cmd 207 req task 11 opt lando 207 opt defer 207 opt for 207 opt vars 31 opt flags 361 opt ignoreError 13 opt if 359 opt silent 13
+Object opt cmd 207 req task 11 opt lando 207 opt defer 207 opt for 207 opt vars 31 opt flags 362 opt ignoreError 13 opt if 360 opt silent 13
 Array 12 -
 Array 13 -
-Union 14 20 363 364
-Object dict 11 365
-Object opt cmd 207 opt task 207 req lando 11 opt defer 207 opt for 207 opt flags 366 opt args 366 opt raw 20 opt ignoreError 13 opt if 359 opt silent 13
-Object opt cmd 207 opt task 207 opt lando 207 req defer 11 opt for 207 opt service 11 opt dir 11 opt env 138 opt user 11 opt ephemeral 13 opt ignoreError 13 opt if 359 opt silent 13
-Object req cmd 11 opt task 207 opt lando 207 req defer 263 opt for 207 opt service 11 opt dir 11 opt env 138 opt user 11 opt ephemeral 13 opt ignoreError 13 opt if 359 opt silent 13
-Object opt cmd 207 req task 11 opt lando 207 req defer 263 opt for 207 opt vars 31 opt flags 361 opt ignoreError 13 opt if 359 opt silent 13
-Object opt cmd 207 opt task 207 req lando 11 req defer 263 opt for 207 opt flags 366 opt args 366 opt raw 20 opt ignoreError 13 opt if 359 opt silent 13
-Union 368 369 370 371
+Union 14 20 364 365
+Object dict 11 366
+Object opt cmd 207 opt task 207 req lando 11 opt defer 207 opt for 207 opt flags 367 opt args 367 opt raw 20 opt ignoreError 13 opt if 360 opt silent 13
+Object opt cmd 207 opt task 207 opt lando 207 req defer 11 opt for 207 opt service 11 opt dir 11 opt env 138 opt user 11 opt ephemeral 13 opt ignoreError 13 opt if 360 opt silent 13
+Object req cmd 11 opt task 207 opt lando 207 req defer 263 opt for 207 opt service 11 opt dir 11 opt env 138 opt user 11 opt ephemeral 13 opt ignoreError 13 opt if 360 opt silent 13
+Object opt cmd 207 req task 11 opt lando 207 req defer 263 opt for 207 opt vars 31 opt flags 362 opt ignoreError 13 opt if 360 opt silent 13
+Object opt cmd 207 opt task 207 req lando 11 req defer 263 opt for 207 opt flags 367 opt args 367 opt raw 20 opt ignoreError 13 opt if 360 opt silent 13
+Union 369 370 371 372
 Object req var 11 opt matrix 207 opt sources 207 opt generates 207
 Object dict 11 15
-Object opt var 207 req matrix 374 opt sources 207 opt generates 207
+Object opt var 207 req matrix 375 opt sources 207 opt generates 207
 Object opt var 207 opt matrix 207 req sources 263 opt generates 207
 Object opt var 207 opt matrix 207 opt sources 207 req generates 263
-Union 15 373 375 376 377
-Object req cmd 11 opt task 207 opt lando 207 opt defer 207 req for 378 opt service 11 opt dir 11 opt env 138 opt user 11 opt ephemeral 13 opt ignoreError 13 opt if 359 opt silent 13
-Object opt cmd 207 req task 11 opt lando 207 opt defer 207 req for 378 opt vars 31 opt flags 361 opt ignoreError 13 opt if 359 opt silent 13
-Object opt cmd 207 opt task 207 req lando 11 opt defer 207 req for 378 opt flags 366 opt args 366 opt raw 20 opt ignoreError 13 opt if 359 opt silent 13
-Object opt cmd 207 opt task 207 opt lando 207 req defer 11 req for 378 opt service 11 opt dir 11 opt env 138 opt user 11 opt ephemeral 13 opt ignoreError 13 opt if 359 opt silent 13
-Union 379 380 381 382
-Union 11 360 362 367 372 383
-Array 384 -
-Object opt pre-init 385 opt post-init 385 opt pre-start 385 opt post-start 385 opt pre-stop 385 opt post-stop 385 opt pre-restart 385 opt post-restart 385 opt pre-rebuild 385 opt post-rebuild 385 opt pre-destroy 385 opt post-destroy 385 dict 11 385
-Object opt name 0 opt lando 1 opt recipe 19 opt provider 11 opt toolingEngine 11 opt commandAliases 22 opt agentEnv 25 opt includes 34 opt remotes 37 opt sync 39 opt volumes 41 opt networks 44 opt configs 46 opt secrets 70 opt serviceDefaults 74 opt sshAgent 78 opt gpgAgent 79 opt primary 11 opt services 330 opt router 332 opt providers 328 opt toolingDefaults 333 opt tooling 358 opt events 386 ext x- 35"#
+Union 15 374 376 377 378
+Object req cmd 11 opt task 207 opt lando 207 opt defer 207 req for 379 opt service 11 opt dir 11 opt env 138 opt user 11 opt ephemeral 13 opt ignoreError 13 opt if 360 opt silent 13
+Object opt cmd 207 req task 11 opt lando 207 opt defer 207 req for 379 opt vars 31 opt flags 362 opt ignoreError 13 opt if 360 opt silent 13
+Object opt cmd 207 opt task 207 req lando 11 opt defer 207 req for 379 opt flags 367 opt args 367 opt raw 20 opt ignoreError 13 opt if 360 opt silent 13
+Object opt cmd 207 opt task 207 opt lando 207 req defer 11 req for 379 opt service 11 opt dir 11 opt env 138 opt user 11 opt ephemeral 13 opt ignoreError 13 opt if 360 opt silent 13
+Union 380 381 382 383
+Union 11 361 363 368 373 384
+Array 385 -
+Object opt pre-init 386 opt post-init 386 opt pre-start 386 opt post-start 386 opt pre-stop 386 opt post-stop 386 opt pre-restart 386 opt post-restart 386 opt pre-rebuild 386 opt post-rebuild 386 opt pre-destroy 386 opt post-destroy 386 dict 11 386
+Object opt name 0 opt lando 1 opt recipe 19 opt provider 11 opt toolingEngine 11 opt commandAliases 22 opt agentEnv 25 opt includes 34 opt remotes 37 opt sync 39 opt volumes 41 opt networks 44 opt configs 46 opt secrets 70 opt serviceDefaults 74 opt sshAgent 78 opt gpgAgent 79 opt primary 11 opt services 330 opt router 332 opt providers 328 opt toolingDefaults 333 opt tooling 359 opt events 387 ext x- 35"#
 }

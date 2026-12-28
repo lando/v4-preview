@@ -17,11 +17,15 @@ def build(root, commands=()):
     workspace = root / "native"
     cli = workspace / "cli"
     cli.mkdir(parents=True)
-    for package in ("support", "ui", "sdk"):
-        target = workspace / package
+
+    def copy_package(name):
+        target = workspace / name
         target.mkdir()
-        for path in (NATIVE / package).glob("*.blood"):
+        for path in (NATIVE / name).glob("*.blood"):
             shutil.copy(path, target)
+
+    for package in ("support", "ui", "sdk"):
+        copy_package(package)
     shutil.copy(HERE / "test/host.blood.in", cli / "main.blood")
     dispatch = "dispatch" if commands else "inspection"
     shutil.copy(HERE / f"test/{dispatch}.blood.in", cli / "dispatch.blood")
@@ -36,13 +40,16 @@ def build(root, commands=()):
             f'Dep {{ name: "{dependency}", caps: [] }}] }}')
 
     if commands:
-        # configure.py stages these sources before writing the real router.
-        # The fixture has no config, discovery or filesystem dependency.
+        # Resolve the staged product packages without granting the fixture
+        # access to discovery, configcli or the filesystem. No recipe or
+        # template handlers are copied, so their catalog emitters stay out.
         shutil.copy(NATIVE.parent / ".bun-version", root)
         for path in ("catalog.json", "configure.py", "package.lock"):
             shutil.copy(NATIVE / path, workspace)
-        for package in ("config", "discovery"):
-            shutil.copytree(NATIVE / package, workspace / package)
+        for package in ("config", "config/configcli", "discovery"):
+            copy_package(package)
+        shutil.copy(NATIVE / "config/package.lock", workspace / "config")
+        members.extend([".local/config", ".local/configcli", ".local/discovery"])
         manifest("sdk")
         subprocess.run([sys.executable, "-B", "configure.py"], cwd=workspace, check=True)
         subprocess.run(["blood", "--frozen", "build", "lando.main", "--release", "-o", "control"],

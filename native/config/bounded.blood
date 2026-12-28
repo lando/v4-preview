@@ -1,0 +1,46 @@
+namespace config
+
+@derive(Copy, Eq)
+enum Decision { Accept, Reject, Unknown }
+
+// The projected rows are scalar filters. Never fall back to a permissive
+// experimental predicate when a strict check cannot classify the value.
+priv fn bounded_check(node: Node, path: str, rule: str) fails { Diagnostic } {
+    let text = node.text
+    let result = match rule {
+        "range" => strict_range(text),
+        "cron" => strict_cron(text),
+        "httpUrl" | "docsUrl" => strict_http(text,rule == "httpUrl"),
+        "gitLocator" => strict_git(text),
+        _ => Decision.Unknown,
+    }
+    if result == .Unknown { fail unsupported(node,path,"Native validation cannot conclusively check $rule.") }
+    if result == .Reject {
+        let message = match rule {
+            "range" => r#"lando must be a valid npm semver range such as ">=4.1 <5", "^4", or "4.x"."#,
+            "cron" => "Expected a 5-field cron expression, a named schedule or a clock-aligned @every duration.",
+            "httpUrl" => "Supply an absolute HTTP or HTTPS URL.",
+            "docsUrl" => "docsUrl must be an absolute http(s) URL.",
+            _ => "Expected a supported Git locator or absolute repository path.",
+        }
+        fail issue(node,path,message,"Fix each listed value.")
+    }
+}
+
+// DeprecationNotice applies this after decoding both semver-core strings.
+priv fn removal_version(doc: Document, id: u64, path: str) fails { Diagnostic } {
+    let .Some(removal) = doc.get(id,"removeIn") else { return }
+    let .Some(since) = doc.get(id,"since") else { return }
+    let left = doc.nodes[removal].text.split(".")
+    let right = doc.nodes[since].text.split(".")
+    for i in 0..3 {
+        if left[i].len() > 15 || right[i].len() > 15 {
+            fail unsupported(doc.nodes[removal],path,"Native validation cannot conclusively check removal versions.")
+        }
+        let a = std.num.parse_u64(left[i]) ?? 0
+        let b = std.num.parse_u64(right[i]) ?? 0
+        if a > b { return }
+        if a < b { break }
+    }
+    fail issue(doc.nodes[id],path,"removeIn must be a later release than since.","Fix each listed value.")
+}

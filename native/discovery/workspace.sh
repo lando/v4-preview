@@ -1,6 +1,5 @@
 #!/bin/sh
-# The parent workspace doesn't include config and discovery yet. Stage the
-# two packages unchanged except for moving config's toolchain pin to the root.
+# Only the pure config library and discovery are needed for this standalone check.
 set -eu
 cd "$(dirname "$0")"
 out=$(mktemp -d)

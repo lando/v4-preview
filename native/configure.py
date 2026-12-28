@@ -18,8 +18,8 @@ fn catalog_bun() -> str {{ "{bun}" }}
 
 # Blood 0.0.26 rejects standalone toolchain pins on workspace members.
 # Preserve the owner's independent build and inherit the identical root pin.
-def stage_member(name):
-    source = Path(name)
+def stage_member(name, source=None):
+    source = Path(source or name)
     dest = Path(".local") / name
     if dest.parent.is_symlink() or dest.is_symlink():
         raise SystemExit("Refusing symlinked member staging directory")
@@ -43,6 +43,7 @@ def stage_member(name):
 
 # Keep discovery's explicit ../config dependency intact.
 stage_member("config")
+stage_member("configcli", "config/configcli")
 stage_member("discovery")
 
 catalog = json.loads(Path("catalog.json").read_text())

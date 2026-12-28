@@ -145,7 +145,7 @@ and failure diagnostics.
 ### Integrated CLI checks
 
 `--product` exports tracked HEAD, runs root configuration and normalizes
-generated CLI, config and discovery sources to LF. It requires Git and
+generated CLI, config, configcli and discovery sources to LF. It requires Git and
 network access for one dependency. Before online fetch, the driver checks
 the root and standalone config locks and config manifest against reviewed
 SHA-256 pins. Only that standalone manifest and lock are used to fetch

@@ -15,14 +15,10 @@ directory run
 The temporary workspace copies the config and discovery Blood sources and
 config lockfile into a disposable directory. It moves the toolchain pin to
 the workspace declaration because Blood forbids pins in member packages.
-For foundation integration, register both packages as siblings under the
-same workspace, move that pin and the locked YAML dependency to the root
-and grant discovery Fs, Stdio and Env. Blood 0.0.26 checks the declared
-capabilities of the entire config package, including its CLI. Empty grants
-and all three pairs fail dependency checking. Keep all three until config
-publishes a pure library target. The compiler uses `config.document()`.
-The planned split can retain the same config package path and remove the
-dependency grants without adding configcli. No process capability is needed.
+Discovery grants the pure config dependency no capabilities. The discovery
+entry itself uses Fs, Stdio and Env. Its captured-byte fold calls
+`config.document()`, `config.parse`, `config.merge` and `config.decode`.
+The standalone workspace does not need configcli.
 
 The comparison suite runs both executables with synthetic homes, explicit
 roots and a restricted PATH. Use Bun 1.5.0, the generated reference workspace
