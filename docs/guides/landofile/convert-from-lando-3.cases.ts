@@ -125,6 +125,52 @@ const diagnoseLegacyLayer =
 
 export const cases: readonly GuideCase[] = [
   {
+    id: "merge-compose-dependency-forms",
+    reason: "Compose dependency lists and mappings merge the same way in full and incremental conversion.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const canonical = Bun.file(join(context.testDir, ".lando.yml"));
+        const local = Bun.file(join(context.testDir, ".lando.local.yml"));
+        for (const [definition, nested, later] of [
+          ['type: "php:8.3"', "overrides", "overrides"],
+          ["type: compose", "services", "services"],
+          ["type: compose", "services", "overrides"],
+        ]) {
+          for (const listFirst of [true, false]) {
+            const list = "[db]";
+            const map =
+              "{db: {condition: service_healthy, required: false}, cache: {condition: service_healthy}}";
+            const base = `name: deps\nservices:
+  db: {type: redis:7}
+  cache: {type: redis:7}
+  web:
+    ${definition}
+    ${nested}: {${nested === "services" ? "image: busybox, " : ""}depends_on: ${listFirst ? list : map}}
+`;
+            const overlay = `services: {web: {${later}: {depends_on: ${listFirst ? map : list}}}}\n`;
+            for (const incremental of [false, true]) {
+              yield* Effect.promise(() => Bun.write(canonical, base));
+              yield* Effect.promise(() => Bun.write(local, overlay));
+              if (incremental) {
+                const first = yield* context.runCli(`${write} --file .lando.yml`);
+                expect(first.exitCode, first.stdout).toBe(0);
+              }
+              const result = yield* context.runCli(incremental ? `${write} --file .lando.local.yml` : write);
+              expect(result.exitCode, result.stdout).toBe(0);
+              const config = yield* context.runCli("lando app:config --format=json");
+              expect(config.exitCode, config.stdout).toBe(0);
+              expect(JSON.parse(config.stdout).result.landofile.services.web.depends_on).toEqual({
+                db: { condition: listFirst ? "service_healthy" : "service_started", required: !listFirst },
+                cache: { condition: "service_healthy" },
+              });
+            }
+          }
+        }
+      }),
+  },
+  {
     id: "drop-legacy-sharing-excludes",
     reason: "Legacy sharing exclusions must not hide project files from converted services.",
     tags: ["translate"],

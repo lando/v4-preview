@@ -19,6 +19,7 @@ import { lowerBuildHooks } from "./build-hooks.ts";
 import { typeId } from "./catalog.ts";
 import { followChangedServices } from "./changed-services.ts";
 import { ClaimCursor, claimReporter } from "./claims.ts";
+import { mergeMixedComposeDependencies } from "./compose-dependencies.ts";
 import { lowerComposeFields } from "./compose-fields.ts";
 import { isAppserverComposerTask } from "./composer-version.ts";
 import { withoutServices } from "./conditional-settings.ts";
@@ -175,11 +176,11 @@ const withEarlierLists = (
   { isHostWritten }: { readonly isHostWritten: boolean },
 ): V4Wire => {
   const isDefaultHost = equal(earlier?.hosts, ["database"]) && !isHostWritten;
-  const joinedLists = Object.entries(patch).flatMap(([key, value]) => {
+  const joinedLists = Object.entries(patch).flatMap<readonly [string, unknown]>(([key, value]) => {
     const held = earlier?.[key];
-    if (key === "depends_on" && isPlainRecord(value) && Array.isArray(held)) {
-      const started = held.map((name) => [String(name), { condition: "service_started" }]);
-      return [[key, { ...Object.fromEntries(started), ...value }] as const];
+    if (key === "depends_on") {
+      const dependencies = mergeMixedComposeDependencies(held, value);
+      if (dependencies !== undefined) return [[key, dependencies]];
     }
     if (
       !Array.isArray(value) ||
@@ -304,7 +305,13 @@ const withoutBuiltImageName = (lowered: LoweringPatch, ctx: ServiceLoweringConte
 const lowerService = (service: Record<string, unknown>, ctx: ServiceLoweringContext): LoweringPatch => {
   const overrides = lowerComposeFields(service.overrides ?? {}, ctx, { basePath: ["overrides"] });
   ctx.cursor?.take(["api"]);
-  const raw = service.api !== 4 && (service.type === "lando" || service.type === "compose");
+  const raw =
+    service.api !== 4 &&
+    (service.type === "lando" ||
+      service.type === "compose" ||
+      (service.type === undefined &&
+        ctx.inherited?.type === "compose" &&
+        Object.hasOwn(service, "services")));
   const nested = raw
     ? lowerComposeFields(service.services ?? {}, ctx, { basePath: ["services"] })
     : { patch: {}, diagnostics: [] };

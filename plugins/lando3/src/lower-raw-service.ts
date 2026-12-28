@@ -1,5 +1,6 @@
 import { isValidImageReference } from "@lando/sdk/schema";
 import { serviceCursor } from "./claims.ts";
+import { mergeMixedComposeDependencies } from "./compose-dependencies.ts";
 import { lowerBuilderOptions } from "./lower-builder-options.ts";
 import { lowerCatalogCommon } from "./lower-catalog-common.ts";
 import { lowerHealthcheck } from "./lower-healthcheck.ts";
@@ -86,5 +87,15 @@ export const lowerRawService = (
     claims: cursor.claims,
   });
   const type = { id: String(service.type), raw: true };
-  return mergePatches(earlier, lowerBuilderOptions(service, type, ctx, { earlier, overrides }));
+  const dependencies = mergeMixedComposeDependencies(nested.patch.depends_on, overrides.patch.depends_on);
+  return mergePatches(
+    earlier,
+    lowerBuilderOptions(service, type, ctx, {
+      earlier,
+      overrides:
+        dependencies === undefined
+          ? overrides
+          : { ...overrides, patch: { ...overrides.patch, depends_on: dependencies } },
+    }),
+  );
 };

@@ -470,7 +470,15 @@ const withRareChange = (
           },
           { extra: false, cache: { backends: ["api2"] } },
         ]
-      : [{ appserver: { config: { php: "php.ini" } } }, { appserver: { build: ["make install"] } }];
+      : [
+          { appserver: { config: { php: "php.ini" }, overrides: { depends_on: ["database"] } } },
+          {
+            appserver: {
+              build: ["make install"],
+              overrides: { depends_on: { database: { condition: "service_started" } } },
+            },
+          },
+        ];
   const withServices = (file: Mapping, added: Mapping): Mapping => ({
     ...file,
     services: {

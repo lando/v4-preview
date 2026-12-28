@@ -295,6 +295,8 @@ See [Replace or remove a value with `!override` and `!reset`](./your-landofile.m
 
 ### Files that change a service
 
+If one file lists Compose `depends_on` services and another sets dependency conditions, conversion merges them by service name. A list entry means `condition: service_started`.
+
 A Lando 3 file can give a service another type, or take it away. The converted file then also changes what depended on that service. If `.lando.local.yml` makes the `appserver` of a Laravel app a Node.js service, for example, the file also turns off `lando artisan` and removes the settings only PHP has. A `needs-review` note lists each change.
 
 Convert all of an app's files together when you can. An earlier file that is already in Lando 4 form doesn't show which values you wrote and which came from the recipe. When Lando 3 would have needed to know, a `needs-review` note names the settings to compare with your Lando 3 files.

@@ -7,6 +7,7 @@
 import type { LegacyDocument } from "@lando/sdk/landofile";
 import { LEGACY_TAGGED, isLegacyTagged } from "@lando/sdk/landofile";
 import type { ConfigTranslateSourceId } from "@lando/sdk/schema";
+import { shortComposeDependency } from "./compose-dependencies.ts";
 import type {
   Lando3Path,
   Lando3Source,
@@ -128,13 +129,51 @@ export const toMergedValue = (args: {
   return visit(args.document.value, []);
 };
 
-/** Lando 3's own merge: mappings merge deeply, sequences join, anything else is replaced by `fresh`. */
+const dependencyMap = (
+  sequence: Extract<MergedLegacyValue, { kind: "sequence" }>,
+  held?: Extract<MergedLegacyValue, { kind: "mapping" }>,
+) => {
+  const entries = new Map<string, MergedLegacyValue>();
+  for (const { value, occurrences } of sequence.items) {
+    if (value.kind !== "scalar" || typeof value.value !== "string") return undefined;
+    const previous = held?.entries.get(value.value);
+    const required = previous?.kind === "mapping" ? previous.entries.get("required") : undefined;
+    entries.set(value.value, {
+      kind: "mapping",
+      occurrences,
+      entries: new Map(
+        Object.entries(shortComposeDependency(required?.kind === "scalar" && required.value === false)).map(
+          ([key, literal]) => [key, { ...value, value: literal }],
+        ),
+      ),
+    });
+  }
+  return { kind: "mapping", entries, occurrences: sequence.occurrences } as const;
+};
+
+/** Compose merges dependency lists as maps. Other values follow Lando 3's own merge. */
 export const mergeValue = (
   old: MergedLegacyValue | undefined,
   fresh: MergedLegacyValue | undefined,
+  path: Lando3Path = [],
 ): MergedLegacyValue | undefined => {
   if (fresh === undefined) return old;
   if (old === undefined) return fresh;
+  if (
+    path.length === 4 &&
+    path[0] === "services" &&
+    (path[2] === "services" || path[2] === "overrides") &&
+    path[3] === "depends_on"
+  ) {
+    if (old.kind === "sequence" && fresh.kind === "mapping") {
+      const mapped = dependencyMap(old);
+      if (mapped !== undefined) return mergeValue(mapped, fresh, path);
+    }
+    if (old.kind === "mapping" && fresh.kind === "sequence") {
+      const mapped = dependencyMap(fresh, old);
+      if (mapped !== undefined) return mergeValue(old, mapped, path);
+    }
+  }
   // The customizer runs on the destination array even when the source is not an array.
   if (old.kind === "sequence") {
     const incoming =
@@ -150,7 +189,7 @@ export const mergeValue = (
   if (old.kind === "mapping" && fresh.kind === "mapping") {
     const entries = new Map(old.entries);
     for (const [key, value] of fresh.entries) {
-      const merged = mergeValue(entries.get(key), value);
+      const merged = mergeValue(entries.get(key), value, [...path, key]);
       if (merged !== undefined) entries.set(key, merged);
     }
     return { kind: "mapping", entries, occurrences: [...old.occurrences, ...fresh.occurrences] };
