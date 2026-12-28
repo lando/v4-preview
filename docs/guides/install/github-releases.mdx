@@ -42,8 +42,8 @@ grep ' lando-darwin-arm64$' SHA256SUMS | shasum -a 256 -c
 Replace the asset name with the one you downloaded, such as `lando-linux-arm64`
 or `lando-darwin-x64`. Both commands must report `OK` for that file.
 
-In PowerShell on Windows, set `$asset` to `lando-windows-arm64.exe` on ARM64
-Windows:
+On Windows, run this in PowerShell. If you downloaded `lando-windows-arm64.exe`,
+replace the asset name on the first line:
 
 ```powershell
 $asset = 'lando-windows-x64.exe'
