@@ -1421,7 +1421,7 @@ test.each(["laravel", "symfony"])(
     expect(loadedSettings(outputs[0]?.fragment)).toMatchObject({
       services: {
         appserver: { extensions: ["redis"], depends_on: expect.arrayContaining(["cache"]) },
-        cache: { type: "redis:7", ports: ["6379"], persist: true },
+        cache: { type: "redis:8", ports: ["6379"], persist: true },
       },
     });
   },
@@ -1806,8 +1806,8 @@ test("a database image the app picked keeps its own version", async () => {
 
 test("Laravel's bare redis cache moves from Redis 5", async () => {
   const { diagnostics, outputs } = await convertRecipe("laravel", "config: {cache: redis}\n");
-  expect(loadedSettings(outputs[0]?.fragment)).toHaveProperty("services.cache.type", "redis:7");
-  expect(diagnostics.filter(({ message }) => message.includes("Redis 5 to 7"))).toHaveLength(1);
+  expect(loadedSettings(outputs[0]?.fragment)).toHaveProperty("services.cache.type", "redis:8");
+  expect(diagnostics.filter(({ message }) => message.includes("Redis 5 to 8"))).toHaveLength(1);
   expect(diagnostics.filter(({ message }) => message.includes("redis 7.4"))).toEqual([]);
 });
 
